@@ -1,9 +1,8 @@
 use std::collections::HashMap;
-use std::ffi::OsString;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
@@ -121,13 +120,13 @@ impl FileVersion {
 
 const DIGEST_CACHE_LIMIT: usize = 256;
 const RUNNER_CACHE_LIMIT: usize = 256;
-const RUNNER_CACHE_TTL: Duration = Duration::from_secs(30);
 
 static DIGEST_CACHE: PerScope<HashMap<FileVersion, String>> = PerScope::new();
 
-type RunnerCacheKey = (FileVersion, String, Option<OsString>);
+type FolderVersions = Vec<(std::path::PathBuf, FileVersion)>;
+type RunnerCacheKey = (FileVersion, String, FolderVersions);
 
-static RUNNER_VERDICT_CACHE: PerScope<HashMap<RunnerCacheKey, (bool, Instant)>> = PerScope::new();
+static RUNNER_VERDICT_CACHE: PerScope<HashMap<RunnerCacheKey, bool>> = PerScope::new();
 
 pub(super) fn executable_digest(file: &mut std::fs::File, limit: u64) -> Option<String> {
     let before = file.metadata().ok()?;
@@ -292,19 +291,26 @@ pub(super) fn within<T: Send + 'static>(
     finished.recv_timeout(deadline).ok()
 }
 
-fn copies_a_runner_in_time(running: &std::fs::Metadata, digest: &str) -> Option<bool> {
-    let key = (
-        FileVersion::of(running),
-        digest.to_owned(),
-        std::env::var_os("PATH"),
-    );
-    let now = Instant::now();
-    if let Some(verdict) = RUNNER_VERDICT_CACHE.with(|cache| {
-        cache
-            .get(&key)
-            .filter(|(_, checked_at)| now.saturating_duration_since(*checked_at) < RUNNER_CACHE_TTL)
-            .map(|(verdict, _)| *verdict)
-    }) {
+fn folder_versions(folders: &[std::path::PathBuf]) -> Option<FolderVersions> {
+    folders
+        .iter()
+        .map(|folder| {
+            let meta = std::fs::metadata(folder).ok()?;
+            Some((folder.clone(), FileVersion::of(&meta)))
+        })
+        .collect()
+}
+
+pub(super) fn copies_a_runner_in_folders(
+    folders: Vec<std::path::PathBuf>,
+    running: &std::fs::Metadata,
+    digest: &str,
+) -> Option<bool> {
+    let cache_key = folder_versions(&folders)
+        .map(|versions| (FileVersion::of(running), digest.to_owned(), versions));
+    if let Some(key) = &cache_key
+        && let Some(verdict) = RUNNER_VERDICT_CACHE.with(|cache| cache.get(key).copied())
+    {
         return Some(verdict);
     }
     let running = running.clone();
@@ -313,15 +319,21 @@ fn copies_a_runner_in_time(running: &std::fs::Metadata, digest: &str) -> Option<
         &RUNNER_SCANS,
         RUNNER_SCAN_LIMIT,
         RUNNER_SCAN_DEADLINE,
-        move || copies_a_runner(&runner_folders(), &running, &digest),
+        move || copies_a_runner(&folders, &running, &digest),
     )?;
-    RUNNER_VERDICT_CACHE.with(|cache| {
-        if cache.len() >= RUNNER_CACHE_LIMIT {
-            cache.clear();
-        }
-        cache.insert(key, (found, Instant::now()));
-    });
+    if let Some(key) = cache_key {
+        RUNNER_VERDICT_CACHE.with(|cache| {
+            if cache.len() >= RUNNER_CACHE_LIMIT {
+                cache.clear();
+            }
+            cache.insert(key, found);
+        });
+    }
     Some(found)
+}
+
+fn copies_a_runner_in_time(running: &std::fs::Metadata, digest: &str) -> Option<bool> {
+    copies_a_runner_in_folders(runner_folders(), running, digest)
 }
 
 pub(super) type RunnerCheck = dyn Fn(&std::fs::Metadata, &str) -> Option<bool>;

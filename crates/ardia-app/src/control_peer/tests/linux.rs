@@ -516,3 +516,21 @@ fn repeated_linux_peer_resolution_hits_digest_and_runner_caches() {
         "expected warm resolve ({warm_us:.1}us) to be >10x faster than cold ({cold_us}us)"
     );
 }
+
+#[test]
+fn adding_a_matching_runner_copy_to_a_searched_folder_invalidates_the_runner_cache() {
+    let dir = tempfile::tempdir().expect("dir");
+    let runners = tempfile::tempdir().expect("runners");
+    let agent = programs::install_as(dir.path(), "agent");
+    let running = programs::run(&agent);
+    let folders = vec![runners.path().canonicalize().expect("canonical")];
+    let check = move |meta: &std::fs::Metadata, digest: &str| {
+        linux::copies_a_runner_in_folders(folders.clone(), meta, digest)
+    };
+    let first = linux::resolve_checking(&running.token, &check);
+    assert!(first.approval_key().is_some());
+    programs::copy_as(agent.to_str().expect("utf-8"), runners.path(), "python3");
+    let second = linux::resolve_checking(&running.token, &check);
+    assert_eq!(second.cdhash, None);
+    assert_eq!(second.approval_key(), None);
+}

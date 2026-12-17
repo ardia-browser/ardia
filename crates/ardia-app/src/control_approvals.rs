@@ -1,10 +1,14 @@
+#[cfg(unix)]
 use std::collections::HashMap;
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+#[cfg(unix)]
 use crate::control_scope::PerScope;
 
 pub const FILE_NAME: &str = "ArdiaControlApprovals.json";
@@ -79,31 +83,63 @@ impl FileStamp {
     }
 }
 
-#[cfg(not(unix))]
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct FileStamp {
-    size: u64,
-    modified: Option<std::time::SystemTime>,
-}
-
-#[cfg(not(unix))]
-impl FileStamp {
-    fn of(meta: &std::fs::Metadata) -> Self {
-        Self {
-            size: meta.len(),
-            modified: meta.modified().ok(),
-        }
-    }
-}
-
+#[cfg(unix)]
 struct CachedApprovals {
     stamp: FileStamp,
-    entries: Option<Vec<StoredApproval>>,
+    entries: Vec<StoredApproval>,
 }
 
+#[cfg(unix)]
 const APPROVALS_CACHE_LIMIT: usize = 32;
 
+#[cfg(unix)]
 static APPROVALS_CACHE: PerScope<HashMap<PathBuf, CachedApprovals>> = PerScope::new();
+
+#[cfg(unix)]
+fn evict_cache(path: &Path) {
+    APPROVALS_CACHE.with(|cache| {
+        cache.remove(path);
+    });
+}
+
+#[cfg(not(unix))]
+fn evict_cache(_path: &Path) {}
+
+#[cfg(unix)]
+fn cached_entries(path: &Path, meta: &std::fs::Metadata) -> Option<Vec<StoredApproval>> {
+    let stamp = FileStamp::of(meta);
+    APPROVALS_CACHE.with(|cache| {
+        cache
+            .get(path)
+            .filter(|cached| cached.stamp == stamp)
+            .map(|cached| cached.entries.clone())
+    })
+}
+
+#[cfg(not(unix))]
+fn cached_entries(_path: &Path, _meta: &std::fs::Metadata) -> Option<Vec<StoredApproval>> {
+    None
+}
+
+#[cfg(unix)]
+fn remember_entries(path: &Path, meta: &std::fs::Metadata, entries: &[StoredApproval]) {
+    let stamp = FileStamp::of(meta);
+    APPROVALS_CACHE.with(|cache| {
+        if cache.len() >= APPROVALS_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(
+            path.to_path_buf(),
+            CachedApprovals {
+                stamp,
+                entries: entries.to_vec(),
+            },
+        );
+    });
+}
+
+#[cfg(not(unix))]
+fn remember_entries(_path: &Path, _meta: &std::fs::Metadata, _entries: &[StoredApproval]) {}
 
 fn filter_live(entries: Vec<StoredApproval>, now_seconds: f64) -> Loaded {
     let live: Vec<StoredApproval> = entries
@@ -122,18 +158,14 @@ pub fn load(dir: &Path, now_seconds: f64) -> Loaded {
     let (file, meta) = match crate::opened_file::open(&path, crate::opened_file::Links::Refuse) {
         crate::opened_file::Opened::File(file, meta) => (file, meta),
         crate::opened_file::Opened::Missing => {
-            APPROVALS_CACHE.with(|cache| {
-                cache.remove(&path);
-            });
+            evict_cache(&path);
             return Loaded {
                 entries: Vec::new(),
                 problem: None,
             };
         }
         crate::opened_file::Opened::Failed(error) if crate::opened_file::is_link_error(&error) => {
-            APPROVALS_CACHE.with(|cache| {
-                cache.remove(&path);
-            });
+            evict_cache(&path);
             return Loaded {
                 entries: Vec::new(),
                 problem: Some(format!(
@@ -142,9 +174,7 @@ pub fn load(dir: &Path, now_seconds: f64) -> Loaded {
             };
         }
         crate::opened_file::Opened::Failed(error) => {
-            APPROVALS_CACHE.with(|cache| {
-                cache.remove(&path);
-            });
+            evict_cache(&path);
             return Loaded {
                 entries: Vec::new(),
                 problem: Some(format!("Couldn't read {FILE_NAME} ({error}).")),
@@ -152,9 +182,7 @@ pub fn load(dir: &Path, now_seconds: f64) -> Loaded {
         }
     };
     if !private_file(&meta) || meta.len() > MAX_BYTES {
-        APPROVALS_CACHE.with(|cache| {
-            cache.remove(&path);
-        });
+        evict_cache(&path);
         return Loaded {
             entries: Vec::new(),
             problem: Some(format!(
@@ -162,42 +190,23 @@ pub fn load(dir: &Path, now_seconds: f64) -> Loaded {
             )),
         };
     }
-    let stamp = FileStamp::of(&meta);
-    let hit = APPROVALS_CACHE.with(|cache| {
-        cache
-            .get(&path)
-            .filter(|cached| cached.stamp == stamp)
-            .map(|cached| cached.entries.clone())
-    });
-    if let Some(entries) = hit {
-        return match entries {
-            Some(entries) => filter_live(entries, now_seconds),
-            None => Loaded {
-                entries: Vec::new(),
-                problem: Some(format!("{FILE_NAME} is damaged, so Ardia ignores it.")),
-            },
-        };
+    if let Some(entries) = cached_entries(&path, &meta) {
+        return filter_live(entries, now_seconds);
     }
     let parsed = crate::opened_file::read_limited(file, MAX_BYTES)
         .and_then(|bytes| serde_json::from_slice::<Vec<StoredApproval>>(&bytes).ok());
-    APPROVALS_CACHE.with(|cache| {
-        if cache.len() >= APPROVALS_CACHE_LIMIT {
-            cache.clear();
-        }
-        cache.insert(
-            path,
-            CachedApprovals {
-                stamp,
-                entries: parsed.clone(),
-            },
-        );
-    });
     match parsed {
-        Some(entries) => filter_live(entries, now_seconds),
-        None => Loaded {
-            entries: Vec::new(),
-            problem: Some(format!("{FILE_NAME} is damaged, so Ardia ignores it.")),
-        },
+        Some(entries) => {
+            remember_entries(&path, &meta, &entries);
+            filter_live(entries, now_seconds)
+        }
+        None => {
+            evict_cache(&path);
+            Loaded {
+                entries: Vec::new(),
+                problem: Some(format!("{FILE_NAME} is damaged, so Ardia ignores it.")),
+            }
+        }
     }
 }
 
@@ -278,9 +287,7 @@ fn save(dir: &Path, entries: &[StoredApproval]) -> Result<(), String> {
         let _ = std::fs::remove_file(&temporary);
         return Err(error.to_string());
     }
-    APPROVALS_CACHE.with(|cache| {
-        cache.remove(&dir.join(FILE_NAME));
-    });
+    evict_cache(&dir.join(FILE_NAME));
     Ok(())
 }
 

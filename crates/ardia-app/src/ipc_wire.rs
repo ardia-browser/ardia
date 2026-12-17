@@ -163,7 +163,9 @@ fn answer_parsed(
         note_socket_call(socket_family, &answer);
         return reply(id, answer);
     }
-    if (method == "methods" || method == "status") && (params.is_null() || params.is_object()) {
+    if (method == "methods" || (method == "status" && !crate::synthetic_input::enabled()))
+        && (params.is_null() || params.is_object())
+    {
         let answer = coordinator.control_admits(connection, &method).map(|()| {
             if method == "methods" {
                 crate::control_protocol::catalog()

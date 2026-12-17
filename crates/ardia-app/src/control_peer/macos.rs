@@ -143,6 +143,22 @@ const PEER_CACHE_LIMIT: usize = 128;
 
 static PEER_CACHE: PerScope<HashMap<PeerToken, ControlPeer>> = PerScope::new();
 
+fn cached_peer_valid(code: &Owned, peer: &ControlPeer) -> bool {
+    let signer_ok = match &peer.signer {
+        Signer::Team(team) => satisfies(
+            code,
+            &format!("anchor apple generic and certificate leaf[subject.OU] = \"{team}\""),
+        ),
+        Signer::Apple => satisfies(code, "anchor apple"),
+        Signer::Other => true,
+    };
+    signer_ok
+        && peer
+            .cdhash
+            .as_deref()
+            .is_none_or(|hash| satisfies(code, &format!("cdhash H\"{hash}\"")))
+}
+
 pub fn resolve(token: &PeerToken) -> ControlPeer {
     let Some(code) = guest(token) else {
         PEER_CACHE.with(|cache| {
@@ -151,15 +167,22 @@ pub fn resolve(token: &PeerToken) -> ControlPeer {
         return ControlPeer::unknown(token.pid());
     };
     if let Some(cached) = PEER_CACHE.with(|cache| cache.get(token).cloned()) {
-        return cached;
+        if cached_peer_valid(&code, &cached) {
+            return cached;
+        }
+        PEER_CACHE.with(|cache| {
+            cache.remove(token);
+        });
     }
     let resolved = resolve_code(&code, token.pid());
-    PEER_CACHE.with(|cache| {
-        if cache.len() >= PEER_CACHE_LIMIT {
-            cache.clear();
-        }
-        cache.insert(*token, resolved.clone());
-    });
+    if resolved.path.is_some() {
+        PEER_CACHE.with(|cache| {
+            if cache.len() >= PEER_CACHE_LIMIT {
+                cache.clear();
+            }
+            cache.insert(*token, resolved.clone());
+        });
+    }
     resolved
 }
 

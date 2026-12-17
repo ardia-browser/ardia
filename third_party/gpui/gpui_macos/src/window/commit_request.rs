@@ -17,7 +17,6 @@ pub(super) enum BeforeWaiting {
 }
 
 impl CommitRequest {
-    #[cfg(test)]
     pub(super) fn requested(&self) -> bool {
         self.require_presentation
     }

@@ -932,7 +932,8 @@ pub(super) struct Layout {
     has_groups: bool,
     scale_factor: f64,
     gpui_frame: [f64; 4],
-    pub(super) gesture_started: Option<f64>,
+    pub(super) deferred_gesture: Option<crate::DeferredGesture>,
+    pub(super) deferred_input: Option<(crate::PendingInput, crate::FrameTimes)>,
     pub(super) traffic_light: Option<TrafficLightRequest>,
     idle: bool,
 }
@@ -1065,7 +1066,7 @@ impl super::deferred_presents::Supersedes for Layout {
         placements.append(&mut self.placements);
         Layout {
             placements,
-            gesture_started: self.gesture_started.or(older.gesture_started),
+            deferred_input: older.deferred_input.or(self.deferred_input),
             traffic_light: TrafficLightRequest::newer(self.traffic_light, older.traffic_light),
             idle: self.idle && older.idle,
             ..self
@@ -1271,7 +1272,8 @@ pub(super) fn plan_layout(
         surfaces: ShownSurfaces::default(),
         scale_factor,
         gpui_frame,
-        gesture_started: None,
+        deferred_gesture: None,
+        deferred_input: None,
         traffic_light: None,
         idle: false,
     }

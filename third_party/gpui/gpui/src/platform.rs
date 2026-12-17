@@ -1420,6 +1420,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn debug_state(&self) -> serde_json::Value {
         serde_json::Value::Null
     }
+    #[allow(missing_docs)]
+    fn begin_material_motion(&self) {}
+
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
         None
     }

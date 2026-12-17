@@ -123,8 +123,11 @@ fn check_resize_before_present() {
     ));
     scene.finish();
     let draw = || {
-        assert!(window.draw(&scene));
+        assert!(window.draw(&scene), "{}", window.debug_state());
         gpui_macos::wait_for_last_frame(&*window).unwrap();
+        assert!(run_main_queue_until(|| {
+            window.debug_state()["renderer"]["deferred_presents_pending"] == 0
+        }));
         assert_eq!(
             shown_classes(content)
                 .iter()
@@ -190,6 +193,7 @@ fn check_resize_before_present() {
             );
         }
     }
+    assert!(run_main_queue_until(|| !in_gesture_mode(&*window)));
     draw();
 }
 

@@ -138,6 +138,15 @@ impl PresentMode {
         }
     }
 
+    pub(super) fn finish_gesture(&mut self, has_work: bool) -> bool {
+        if !self.direct || has_work {
+            return true;
+        }
+        self.detached();
+        self.last_discrete = None;
+        false
+    }
+
     pub(super) fn detached(&mut self) {
         if self.direct {
             self.presentation = Presentation::IdleDetached;
@@ -172,6 +181,22 @@ mod tests {
 
     fn ms(value: u64) -> Duration {
         Duration::from_millis(value)
+    }
+
+    #[test]
+    fn idle_gestures_retire_burst_state_without_reattaching() {
+        let now = Instant::now();
+        let mut mode = PresentMode::new(true);
+        assert_eq!(
+            mode.after_discrete_frame(true, now),
+            FrameRoute::DisplayLink
+        );
+        assert!(mode.finish_gesture(true));
+        assert!(mode.wants_link());
+        assert!(!mode.finish_gesture(false));
+        assert!(!mode.wants_link());
+        assert_eq!(mode.on_wake(now), FrameRoute::Direct);
+        assert!(PresentMode::new(false).finish_gesture(false));
     }
 
     #[test]

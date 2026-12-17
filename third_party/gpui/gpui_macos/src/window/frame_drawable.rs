@@ -46,8 +46,8 @@ fn with_unlocked<S, L, R>(
 pub(super) const IMMEDIATE_DRAWABLE_WAIT: Duration = Duration::from_millis(17);
 pub(super) const FRAME_DRAWABLE_WAIT: Duration = Duration::from_millis(4);
 
-fn frame_drawable_wait(in_live_resize: bool) -> Duration {
-    if in_live_resize {
+fn frame_drawable_wait(in_live_resize: bool, has_frame_driver: bool) -> Duration {
+    if in_live_resize || !has_frame_driver {
         IMMEDIATE_DRAWABLE_WAIT
     } else {
         FRAME_DRAWABLE_WAIT
@@ -162,7 +162,12 @@ pub(super) fn next_drawable(window_state: &Mutex<MacWindowState>) -> FrameDrawab
                 Some(layer) => DrawableNeed::Acquire(
                     state.drawable_acquisition.clone(),
                     layer.retain(),
-                    frame_drawable_wait(state.native_window().inLiveResize()),
+                    frame_drawable_wait(
+                        state.native_window().inLiveResize(),
+                        state.request_frame_callback.is_some()
+                            || state.in_frame_callback
+                            || state.in_commit_frame,
+                    ),
                 ),
                 None => DrawableNeed::Supplied,
             }
@@ -241,10 +246,11 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_waits_half_a_promotion_refresh_for_a_drawable_except_in_live_resize() {
-        assert_eq!(frame_drawable_wait(false), Duration::from_millis(4));
-        assert!(frame_drawable_wait(false) < Duration::from_secs_f64(1.0 / 120.0));
-        assert_eq!(frame_drawable_wait(true), IMMEDIATE_DRAWABLE_WAIT);
+    fn only_frames_with_a_retry_driver_outside_live_resize_use_the_short_wait() {
+        assert_eq!(frame_drawable_wait(false, true), Duration::from_millis(4));
+        assert!(frame_drawable_wait(false, true) < Duration::from_secs_f64(1.0 / 120.0));
+        assert_eq!(frame_drawable_wait(true, true), IMMEDIATE_DRAWABLE_WAIT);
+        assert_eq!(frame_drawable_wait(false, false), IMMEDIATE_DRAWABLE_WAIT);
     }
 
     #[test]

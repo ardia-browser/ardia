@@ -7,7 +7,7 @@ use objc2::{
 use objc2_quartz_core::CAMetalDrawable;
 use scheduler::Instant;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fs::{File, OpenOptions},
     io::Write,
     sync::{
@@ -109,15 +109,16 @@ impl InputLatencyTracker {
 
     /// Starts an update, returning the input its frame would show.
     pub fn begin_frame(&mut self) -> Option<PendingInput> {
-        self.in_flight = self.pending;
+        self.in_flight = self.pending.take();
         self.in_flight
     }
 
     /// Ends an update that `drew` a frame, or `went_idle` without one.
     pub fn end_frame(&mut self, drew: bool, went_idle: bool) {
         let in_flight = self.in_flight.take();
-        if (drew && in_flight.is_some()) || (!drew && went_idle) {
-            self.pending = None;
+        if !drew && !went_idle && in_flight.is_some() {
+            self.pending = in_flight;
+            self.recorded_in_dispatch = false;
         }
     }
 }
@@ -265,6 +266,7 @@ pub struct InputLatencyLog {
     file: Option<Arc<Mutex<File>>>,
     sink: Option<Arc<LatencySink>>,
     tracker: RefCell<InputLatencyTracker>,
+    frame: Cell<Option<FrameTimes>>,
     watching: RefCell<Option<Arc<AtomicBool>>>,
 }
 
@@ -286,6 +288,7 @@ impl InputLatencyLog {
             file,
             sink,
             tracker: RefCell::default(),
+            frame: Cell::default(),
             watching: RefCell::default(),
         }
     }
@@ -322,22 +325,64 @@ impl InputLatencyLog {
         self.tracker.borrow_mut().end_dispatch(requested_frame);
     }
 
-    /// Starts an update, logging when `drawable` presents if its frame would
-    /// show a waiting input. A drawable the update leaves unused logs nothing,
-    /// even when it is presented by a later update.
-    pub fn begin_frame(&self, drawable: &ProtocolObject<dyn CAMetalDrawable>, frame: FrameTimes) {
-        let Some(input) = self.tracker.borrow_mut().begin_frame() else {
-            return;
-        };
-        let file = self.file.clone();
-        let sink = self.sink.clone();
+    pub fn begin_frame(&self, frame: FrameTimes) {
+        self.frame.set(Some(frame));
+        self.tracker.borrow_mut().begin_frame();
+    }
+
+    pub fn watch(
+        &self,
+        drawable: &ProtocolObject<dyn CAMetalDrawable>,
+        older: Option<PendingInput>,
+    ) {
+        if let Some(handler) = self.arm(older) {
+            Self::observe(drawable, handler);
+        }
+    }
+
+    fn arm(&self, older: Option<PendingInput>) -> Option<impl Fn(f64) + Send + use<>> {
+        let frame = self.frame.get()?;
+        let input = older.or(self.tracker.borrow().in_flight)?;
+        if self.watching.borrow().is_some() {
+            return None;
+        }
         let armed = Arc::new(AtomicBool::new(true));
         self.watching.replace(Some(armed.clone()));
-        let handler = RcBlock::new(move |presented: *mut AnyObject| {
-            if presented.is_null() || !armed.swap(false, Ordering::Relaxed) {
+        Some(self.handler(input, frame, armed))
+    }
+
+    pub fn defer(&self) -> Option<(PendingInput, FrameTimes)> {
+        let frame = self.frame.take()?;
+        if let Some(armed) = self.watching.take() {
+            armed.store(false, Ordering::Relaxed);
+        }
+        Some((self.tracker.borrow_mut().in_flight.take()?, frame))
+    }
+
+    pub fn watch_input(
+        &self,
+        drawable: &ProtocolObject<dyn CAMetalDrawable>,
+        input: PendingInput,
+        frame: FrameTimes,
+    ) {
+        Self::observe(
+            drawable,
+            self.handler(input, frame, Arc::new(AtomicBool::new(true))),
+        );
+    }
+
+    fn handler(
+        &self,
+        input: PendingInput,
+        frame: FrameTimes,
+        armed: Arc<AtomicBool>,
+    ) -> impl Fn(f64) + Send + use<> {
+        let file = self.file.clone();
+        let sink = self.sink.clone();
+        move |presented_time| {
+            if !armed.swap(false, Ordering::Relaxed) {
                 return;
             }
-            let presented_time: f64 = unsafe { msg_send![presented, presentedTime] };
             report_presentation(
                 PresentedInput {
                     input,
@@ -347,12 +392,24 @@ impl InputLatencyLog {
                 file.as_deref(),
                 sink.as_deref(),
             );
+        }
+    }
+
+    fn observe(
+        drawable: &ProtocolObject<dyn CAMetalDrawable>,
+        handler: impl Fn(f64) + Send + 'static,
+    ) {
+        let handler = RcBlock::new(move |presented: *mut AnyObject| {
+            if !presented.is_null() {
+                handler(unsafe { msg_send![presented, presentedTime] });
+            }
         });
         let _: () = unsafe { msg_send![drawable, addPresentedHandler: &*handler] };
     }
 
     /// Ends an update. See [`InputLatencyTracker::end_frame`].
     pub fn end_frame(&self, drew: bool, went_idle: bool) {
+        self.frame.set(None);
         if let Some(armed) = self.watching.take()
             && !drew
         {
@@ -446,6 +503,67 @@ mod tests {
         tracker.record_input(input(InputKind::Magnify, 3.0));
         tracker.end_frame(true, false);
         assert_eq!(tracker.begin_frame(), Some(input(InputKind::Magnify, 3.0)));
+    }
+
+    #[test]
+    fn direct_observation_survives_retry_and_supersession_without_taking_demand() {
+        let frames = super::super::MetalFrames::default();
+        let sink = Arc::new(LatencySink::new(|| {}));
+        frames.set_latency_sink(Some(sink.clone()));
+        let logs = frames.latency_log();
+        let log = logs.as_ref().unwrap();
+        let first = input(InputKind::Scroll, 1.);
+        log.record_input(first);
+        frames.wake();
+        frames.begin_commit_frame();
+        let failed = log.arm(None).unwrap();
+        frames.end_commit_frame(false, false);
+        failed(1.005);
+        frames.begin_commit_frame();
+        let held = log.arm(None).unwrap();
+        let (oldest, _) = log.defer().unwrap();
+        frames.end_commit_frame(true, false);
+        held(1.010);
+        assert!(sink.take().is_empty());
+
+        log.record_input(input(InputKind::Momentum, 1.015));
+        frames.begin_commit_frame();
+        let submitted = log.arm(Some(oldest)).unwrap();
+        assert!(log.arm(None).is_none());
+        frames.end_commit_frame(true, false);
+        assert!(frames.demand.pending());
+        drop(logs);
+        drop(frames);
+        std::thread::spawn(move || {
+            submitted(1.020);
+            submitted(1.021);
+        })
+        .join()
+        .unwrap();
+        let samples = sink.take();
+        assert_eq!(samples.len(), 1);
+        assert_eq!(samples[0].input, first);
+        assert_eq!(samples[0].frame.target, None);
+        assert_eq!(samples[0].presented_time, 1.020);
+    }
+
+    #[test]
+    fn a_direct_retry_retains_the_oldest_input_and_submission_preserves_newer_input() {
+        let log = InputLatencyLog::new(None, None);
+        let first = input(InputKind::Scroll, 1.0);
+        let second = input(InputKind::Momentum, 2.0);
+        log.record_input(first);
+        log.begin_frame(frame(1.01, None));
+        log.end_frame(false, false);
+        log.begin_frame(frame(1.02, None));
+        assert_eq!(log.tracker.borrow().in_flight, Some(first));
+        log.record_input(second);
+        log.end_frame(true, false);
+        let times = frame(2.01, None);
+        log.begin_frame(times);
+        assert_eq!(log.defer(), Some((second, times)));
+        log.end_frame(true, false);
+        assert_eq!(log.tracker.borrow_mut().begin_frame(), None);
     }
 
     #[test]

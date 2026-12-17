@@ -4816,6 +4816,11 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn begin_material_motion(&self) {
+        self.platform_window.begin_material_motion();
+    }
+
+    #[allow(missing_docs)]
     #[track_caller]
     pub fn request_interactive_frame(&self) {
         self.hold_interactive_motion();

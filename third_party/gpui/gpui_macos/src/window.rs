@@ -750,6 +750,8 @@ pub(crate) struct MacWindowState {
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     in_frame_callback: bool,
     in_commit_frame: bool,
+    commit_frame_drew: bool,
+    dispatching_movement: bool,
     pending_material_motion: bool,
     frame_drawable_discarded: bool,
     last_present_deferred: bool,
@@ -1332,6 +1334,7 @@ impl MacWindowState {
         let Some(display_id) = display_id_for_screen(screen) else {
             return;
         };
+        let interval = self.cached_refresh_interval();
         match &mut self.frame_source {
             FrameSource::Metal(metal_frames) => {
                 let Some(layer) = self.renderer.layer() else {
@@ -1340,7 +1343,7 @@ impl MacWindowState {
                 let main_thread =
                     crate::main_thread_marker().expect("macOS windows require the main thread");
                 let window_state = Rc::downgrade(window_state);
-                let source = MetalFrameSource::new(layer, main_thread, move |update| {
+                let source = MetalFrameSource::new(layer, main_thread, interval, move |update| {
                     if let Some(window_state) = window_state.upgrade() {
                         metal_frame(&window_state, update);
                     }
@@ -1661,7 +1664,13 @@ fn wake_frame(window_state: &Rc<Mutex<MacWindowState>>) {
                 && !in_frame
                 && !state.in_commit_frame
                 && !frames.is_in_gesture_mode())
-            .then(|| state.present_mode.on_wake(std::time::Instant::now()));
+            .then(|| {
+                if state.pending_material_motion || state.dispatching_movement {
+                    present_mode::FrameRoute::Direct
+                } else {
+                    state.present_mode.on_wake(std::time::Instant::now())
+                }
+            });
             drop(lock);
             frames.wake();
             if !in_frame && frames.is_in_gesture_mode() {
@@ -1878,6 +1887,8 @@ impl MacWindow {
                 request_frame_callback: None,
                 in_frame_callback: false,
                 in_commit_frame: false,
+                commit_frame_drew: false,
+                dispatching_movement: false,
                 pending_material_motion: false,
                 frame_drawable_discarded: false,
                 last_present_deferred: false,
@@ -2283,11 +2294,6 @@ impl MacWindow {
         }
         native_view_layout.apply_composited(&this, scene, composited.groups);
         native_view_layout.set_traffic_light(this.traffic_light_requests.for_frame());
-        if this.in_frame_callback
-            && let Some(metal_frames) = &metal_frames
-        {
-            native_view_layout.gesture_started = metal_frames.gesture_frame_started();
-        }
         native_views::update_background(&mut this, scene);
         native_views::scene_drawn(&mut this, scene);
         this.renderer.set_composited_targets(composited.targets);
@@ -2390,13 +2396,27 @@ impl MacWindow {
         mut this: parking_lot::MutexGuard<'_, MacWindowState>,
         drawable: frame_drawable::FrameDrawable,
         scene: &gpui::Scene,
-        native_view_layout: native_views::Layout,
+        mut native_view_layout: native_views::Layout,
     ) -> bool {
+        if this.renderer.presents_with_transaction() {
+            let interval = this.cached_refresh_interval();
+            this.renderer.set_display_refresh_interval(interval);
+        }
+        let watch =
+            |this: &MacWindowState,
+             drawable: &ProtocolObject<dyn objc2_quartz_core::CAMetalDrawable>| {
+                if let FrameSource::Metal(frames) = &this.frame_source
+                    && let Some(log) = &*frames.latency_log()
+                {
+                    log.watch(drawable, this.deferred_presents.oldest_input());
+                }
+            };
         let drew = match drawable {
             frame_drawable::FrameDrawable::Acquired(drawable)
                 if !this.renderer.is_display_link_attached() =>
             {
                 if this.can_draw_acquired(&drawable) {
+                    watch(&this, &drawable);
                     frame_drawable::draw_into(&mut this.renderer, drawable, scene)
                 } else {
                     log::warn!("skipped a frame: acquired a parked-size drawable");
@@ -2407,15 +2427,29 @@ impl MacWindow {
                 log::warn!("skipped a frame: the layer had no drawable to give");
                 false
             }
-            _ => this.renderer.draw(scene).is_some(),
+            _ => {
+                if let Some(drawable) = this.renderer.supplied_drawable() {
+                    watch(&this, drawable);
+                }
+                this.renderer.draw(scene).is_some()
+            }
         };
         if drew {
+            this.commit_frame_drew |= this.in_commit_frame;
             this.pending_drawable_size = None;
             crate::fast::anchored_popup::drawn(&this);
             this.unpresented_frames = 0;
             let needs_idle_park = this.note_idle_park_activity();
             if let Some(present) = this.renderer.take_deferred_present() {
                 this.last_present_deferred = true;
+                if let FrameSource::Metal(frames) = &this.frame_source {
+                    if this.in_frame_callback {
+                        native_view_layout.deferred_gesture = frames.deferred_gesture();
+                    }
+                    if let Some(log) = &*frames.latency_log() {
+                        native_view_layout.deferred_input = log.defer();
+                    }
+                }
                 this.deferred_presents.push(present, native_view_layout);
                 drop(this);
                 if needs_idle_park {
@@ -2431,6 +2465,7 @@ impl MacWindow {
                 schedule_idle_park(&self.0);
             }
         } else {
+            this.frame_drawable_discarded |= this.in_frame_callback;
             this.unpresented_frames = this.unpresented_frames.saturating_add(1);
             this.layouts_held_for_present += 1;
         }
@@ -3596,6 +3631,26 @@ impl PlatformWindow for MacWindow {
 
     fn films_while_hidden(&self) -> bool {
         gpui::frame_tap::films_hidden_windows()
+    }
+
+    fn begin_material_motion(&self) {
+        let mut lock = self.0.lock();
+        if lock.closed.load(Ordering::Acquire) || lock.keeps_drawables_parked() {
+            return;
+        }
+        let FrameSource::Metal(frames) = &lock.frame_source else {
+            return;
+        };
+        if !frames.supports_gesture_present() {
+            return;
+        }
+        frames.note_material_motion();
+        if !frames.is_in_gesture_mode() {
+            lock.pending_material_motion = true;
+            if !lock.in_frame_callback && !lock.in_commit_frame {
+                lock.request_direct_frame(&self.0);
+            }
+        }
     }
 
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
@@ -5468,13 +5523,9 @@ extern "C" fn window_did_change_screen(this: &AnyObject, _: Sel, _: *mut AnyObje
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.as_ref().lock();
     lock.invalidate_screen_cache();
-    let in_gesture = match &lock.frame_source {
-        FrameSource::Metal(metal_frames) if metal_frames.is_in_gesture_mode() => {
-            Some(metal_frames.clone())
-        }
-        _ => None,
-    };
-    if let Some(metal_frames) = in_gesture {
+    if let FrameSource::Metal(metal_frames) = &lock.frame_source
+        && (metal_frames.is_attached() || metal_frames.is_in_gesture_mode())
+    {
         metal_frames.set_refresh_interval(gesture_present::refresh_interval(&lock));
     } else {
         lock.start_display_link(&window_state);
@@ -5714,7 +5765,11 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         queue_display_frame(window_state, lock);
         return;
     }
+    if lock.in_frame_callback || lock.in_commit_frame {
+        return;
+    }
     if std::mem::take(&mut lock.pending_material_motion)
+        && !lock.keeps_drawables_parked()
         && let FrameSource::Metal(frames) = &lock.frame_source
     {
         let frames = frames.clone();
@@ -5746,6 +5801,10 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         let requested = lock.commit_request.take_for_layer(pending);
         crate::fast::composition::set_presents_with_transaction(&mut lock, true);
         lock.in_commit_frame = true;
+        lock.commit_frame_drew = false;
+        if let FrameSource::Metal(frames) = &lock.frame_source {
+            frames.begin_commit_frame();
+        }
         lock.frame_demand.take();
         if pending {
             lock.frame_demand.request();
@@ -5761,12 +5820,22 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
 
         let mut lock = window_state.lock();
         lock.in_commit_frame = false;
+        if let FrameSource::Metal(frames) = &lock.frame_source {
+            let idle = !lock.frame_demand.pending()
+                && lock.unpresented_frames == 0
+                && !lock.commit_request.is_pending();
+            frames.end_commit_frame(lock.commit_frame_drew, idle);
+        }
         if lock.closed.load(Ordering::Acquire) {
             return;
         }
         lock.request_frame_callback = Some(callback);
         crate::fast::composition::set_presents_with_transaction(&mut lock, false);
         let wants_more = lock.frame_demand.pending() || lock.unpresented_frames > 0;
+        if lock.pending_material_motion && wants_more {
+            lock.request_direct_frame(window_state);
+            return;
+        }
         let route = lock
             .present_mode
             .after_discrete_frame(wants_more, std::time::Instant::now());
@@ -6161,7 +6230,7 @@ fn metal_frame(
         return;
     }
     let Some(mut callback) = lock.request_frame_callback.take() else {
-        if !lock.in_frame_callback {
+        if !lock.in_frame_callback && !lock.in_commit_frame {
             metal_frames.begin_frame();
             metal_frames.end_frame(false);
         }
@@ -6191,7 +6260,7 @@ fn metal_frame(
     }
     lock.request_frame_callback = Some(callback);
     let used_drawable = !discarded && lock.renderer.set_frame_drawable(None).is_none();
-    let paused = metal_frames.end_frame(used_drawable);
+    let paused = metal_frames.end_update(used_drawable, requested || discarded);
     lock.present_mode.note_link_frame(std::time::Instant::now());
     if paused {
         schedule_link_detach(&mut lock, window_state);

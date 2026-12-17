@@ -366,9 +366,15 @@ impl Drop for GpuQueueStall {
 
 const TRANSACTION_SCHEDULE_WAIT: Duration = Duration::from_millis(50);
 const DEFERRED_TRANSACTION_SCHEDULE_WAIT: Duration = Duration::from_millis(2);
+const STANDARD_REFRESH_TRANSACTION_SCHEDULE_WAIT: Duration = Duration::from_millis(8);
 const TRANSACTION_SCHEDULE_WAIT_OVERRIDE: &str = "ARDIA_GPUI_TX_WAIT_MS";
 
-fn transaction_schedule_wait(deferred: bool) -> Duration {
+#[allow(missing_docs)]
+pub fn is_standard_refresh_interval(interval: f64) -> bool {
+    interval.is_finite() && interval >= 1.0 / 60.5
+}
+
+fn transaction_schedule_wait(deferred: bool, refresh_interval: f64) -> Duration {
     static OVERRIDE: OnceLock<Option<Duration>> = OnceLock::new();
     let wait_override = *OVERRIDE.get_or_init(|| {
         parse_transaction_schedule_wait(
@@ -377,7 +383,7 @@ fn transaction_schedule_wait(deferred: bool) -> Duration {
                 .as_deref(),
         )
     });
-    choose_transaction_schedule_wait(deferred, wait_override)
+    choose_transaction_schedule_wait(deferred, refresh_interval, wait_override)
 }
 
 fn parse_transaction_schedule_wait(value: Option<&str>) -> Option<Duration> {
@@ -385,14 +391,20 @@ fn parse_transaction_schedule_wait(value: Option<&str>) -> Option<Duration> {
     Some(Duration::from_millis(millis.min(1000)))
 }
 
-fn choose_transaction_schedule_wait(deferred: bool, wait_override: Option<Duration>) -> Duration {
+fn choose_transaction_schedule_wait(
+    deferred: bool,
+    refresh_interval: f64,
+    wait_override: Option<Duration>,
+) -> Duration {
     if let Some(wait) = wait_override {
         return wait;
     }
-    if deferred {
-        DEFERRED_TRANSACTION_SCHEDULE_WAIT
-    } else {
+    if !deferred {
         TRANSACTION_SCHEDULE_WAIT
+    } else if is_standard_refresh_interval(refresh_interval) {
+        STANDARD_REFRESH_TRANSACTION_SCHEDULE_WAIT
+    } else {
+        DEFERRED_TRANSACTION_SCHEDULE_WAIT
     }
 }
 
@@ -738,6 +750,11 @@ pub struct DeferredPresent {
 
 impl DeferredPresent {
     #[allow(missing_docs)]
+    pub fn drawable(&self) -> &ProtocolObject<dyn CAMetalDrawable> {
+        &self.drawable
+    }
+
+    #[allow(missing_docs)]
     pub fn is_ready(&self) -> bool {
         self.handoff.is_scheduled_after_hand_off()
     }
@@ -856,6 +873,7 @@ pub struct MetalRenderer {
     opaque: bool,
     shows_native_views: bool,
     transaction_presents_handed_off: u64,
+    display_refresh_interval: f64,
     deferred_present_ready: Option<DeferredPresentReady>,
     deferred_present: Option<DeferredPresent>,
     composited_targets: Vec<CompositedTarget>,
@@ -1226,6 +1244,7 @@ impl MetalRenderer {
             opaque,
             shows_native_views: false,
             transaction_presents_handed_off: 0,
+            display_refresh_interval: 0.,
             deferred_present_ready: None,
             deferred_present: None,
             composited_targets: Vec::new(),
@@ -1600,7 +1619,10 @@ impl MetalRenderer {
             command_buffer.addScheduledHandler(RcBlock::as_ptr(&scheduled));
         }
         command_buffer.commit();
-        let wait = transaction_schedule_wait(self.deferred_present_ready.is_some());
+        let wait = transaction_schedule_wait(
+            self.deferred_present_ready.is_some(),
+            self.display_refresh_interval,
+        );
         if handoff.wait_for_schedule(wait) {
             set_layer_opacity(&layer, layer_opaque);
             drawable.present();
@@ -1632,6 +1654,11 @@ impl MetalRenderer {
     }
 
     #[allow(missing_docs)]
+    pub fn set_display_refresh_interval(&mut self, interval: f64) {
+        self.display_refresh_interval = interval;
+    }
+
+    #[allow(missing_docs)]
     pub fn set_deferred_present_ready(&mut self, ready: Option<DeferredPresentReady>) {
         self.deferred_present_ready = ready;
         if self.deferred_present_ready.is_none() {
@@ -1657,6 +1684,14 @@ impl MetalRenderer {
     #[allow(missing_docs)]
     pub fn records_frames(&self) -> bool {
         self.frame_tap.is_some()
+    }
+
+    #[allow(missing_docs)]
+    pub fn supplied_drawable(&self) -> Option<&ProtocolObject<dyn CAMetalDrawable>> {
+        match &self.display_link_mode {
+            DisplayLinkMode::Attached { drawable } => drawable.as_deref(),
+            _ => None,
+        }
     }
 
     #[allow(missing_docs)]
@@ -5758,20 +5793,28 @@ mod tests {
 
     #[test]
     fn transaction_waits_stay_short_when_an_owner_takes_late_presents() {
+        for hz in [30., 59.94, 60., 60.5] {
+            assert_eq!(
+                choose_transaction_schedule_wait(true, 1. / hz, None),
+                Duration::from_millis(8)
+            );
+        }
+        for interval in [0., -1., f64::NAN, f64::INFINITY, 1. / 60.51, 1. / 120.] {
+            assert_eq!(
+                choose_transaction_schedule_wait(true, interval, None),
+                Duration::from_millis(2)
+            );
+        }
         assert_eq!(
-            choose_transaction_schedule_wait(true, None),
-            Duration::from_millis(2)
-        );
-        assert_eq!(
-            choose_transaction_schedule_wait(false, None),
+            choose_transaction_schedule_wait(false, 1. / 120., None),
             Duration::from_millis(50)
         );
         assert_eq!(
-            choose_transaction_schedule_wait(true, Some(Duration::from_millis(7))),
+            choose_transaction_schedule_wait(true, 1. / 120., Some(Duration::from_millis(7))),
             Duration::from_millis(7)
         );
         assert_eq!(
-            choose_transaction_schedule_wait(false, Some(Duration::ZERO)),
+            choose_transaction_schedule_wait(false, 1. / 60., Some(Duration::ZERO)),
             Duration::ZERO
         );
         assert_eq!(

@@ -84,20 +84,22 @@ pub(super) fn power_state(root: &Path) -> (bool, Option<f64>) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return (false, None);
     };
-    let mut plugged = false;
+    let mut mains_online = false;
     let mut mains_known = false;
+    let mut external_online = false;
     let mut batteries = 0usize;
     let mut discharging = false;
     let mut charges = Vec::new();
     for entry in entries.flatten() {
         let dir = entry.path();
-        if attribute(&dir, "scope").is_some_and(|scope| scope == "Device") {
+        let scope = attribute(&dir, "scope");
+        if scope.as_deref() == Some("Device") {
             continue;
         }
         match attribute(&dir, "type").as_deref() {
             Some("Mains") => {
                 if let Some(online) = number(&dir, "online") {
-                    plugged |= online != 0;
+                    mains_online |= online != 0;
                     mains_known = true;
                 }
             }
@@ -106,12 +108,18 @@ pub(super) fn power_state(root: &Path) -> (bool, Option<f64>) {
                 discharging |= attribute(&dir, "status").as_deref() == Some("Discharging");
                 charges.extend(battery_charge(&dir));
             }
+            Some(_) if scope.as_deref() == Some("System") => {
+                if let Some(online) = number(&dir, "online") {
+                    external_online |= online != 0;
+                }
+            }
             _ => {}
         }
     }
     if batteries == 0 {
         return (false, None);
     }
+    let plugged = mains_online || (external_online && !discharging);
     let on_battery = !plugged && (discharging || mains_known);
     (on_battery, battery_level(&charges))
 }
@@ -448,8 +456,18 @@ fn open_profile() -> Option<File> {
     Some(file)
 }
 
-fn poll_ready(fds: &mut [libc::pollfd], timeout_ms: i32) -> libc::c_int {
+fn remaining_timeout_ms(deadline: Instant, now: Instant) -> i32 {
+    let left = deadline.saturating_duration_since(now);
+    let ceil_ms = left.as_millis() + u128::from(!left.subsec_nanos().is_multiple_of(1_000_000));
+    ceil_ms.min(i32::MAX as u128) as i32
+}
+
+fn poll_ready(fds: &mut [libc::pollfd], deadline: Instant) -> libc::c_int {
     loop {
+        let timeout_ms = remaining_timeout_ms(deadline, Instant::now());
+        if timeout_ms == 0 {
+            return 0;
+        }
         let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
         if ready >= 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
             return ready;
@@ -458,7 +476,7 @@ fn poll_ready(fds: &mut [libc::pollfd], timeout_ms: i32) -> libc::c_int {
 }
 
 struct Watcher {
-    uevents: OwnedFd,
+    uevents: Option<OwnedFd>,
     profile: Option<File>,
     psi: Vec<PsiSource>,
     started: Instant,
@@ -471,8 +489,23 @@ impl Watcher {
             if let Some(hub) = super::WATCH_HUB.get() {
                 hub.refresh();
             }
-            while !self.wait() {}
+            let deadline = Instant::now() + Duration::from_millis(self.next_timeout_ms());
+            self.wait_for_cycle(deadline);
         }
+    }
+
+    fn wait_for_cycle(&mut self, deadline: Instant) {
+        while !self.wait_until(deadline) {}
+    }
+
+    fn next_timeout_ms(&self) -> u64 {
+        let timeout_ms = self
+            .psi
+            .iter()
+            .map(|source| source.tracker.wait_ms(source.armed))
+            .min()
+            .unwrap_or(POLLED_WAIT_MS);
+        u64::try_from(timeout_ms).unwrap_or(POLLED_WAIT_MS as u64)
     }
 
     fn sample_psi(&mut self) {
@@ -494,19 +527,17 @@ impl Watcher {
         PSI_LEVEL.store(severity, Ordering::Release);
     }
 
-    fn wait(&mut self) -> bool {
-        let timeout_ms = self
-            .psi
-            .iter()
-            .map(|source| source.tracker.wait_ms(source.armed))
-            .min()
-            .unwrap_or(POLLED_WAIT_MS);
+    fn wait_until(&mut self, deadline: Instant) -> bool {
         let watch = |fd: i32, events: i16| libc::pollfd {
             fd,
             events,
             revents: 0,
         };
-        let mut fds = vec![watch(self.uevents.as_raw_fd(), libc::POLLIN)];
+        let mut fds = Vec::new();
+        let uevent_at = self.uevents.as_ref().map(|socket| {
+            fds.push(watch(socket.as_raw_fd(), libc::POLLIN));
+            fds.len() - 1
+        });
         let profile_at = self.profile.as_ref().map(|profile| {
             fds.push(watch(profile.as_raw_fd(), libc::POLLPRI));
             fds.len() - 1
@@ -520,9 +551,19 @@ impl Watcher {
                 .iter()
                 .map(|index| watch(self.psi[*index].file.as_raw_fd(), libc::POLLPRI)),
         );
-        let ready = poll_ready(&mut fds, timeout_ms);
+        if fds.is_empty() {
+            let sleep_for = deadline.saturating_duration_since(Instant::now());
+            if !sleep_for.is_zero() {
+                std::thread::sleep(sleep_for);
+            }
+            return true;
+        }
+        let ready = poll_ready(&mut fds, deadline);
         if ready < 0 {
-            std::thread::sleep(Duration::from_millis(timeout_ms.unsigned_abs().into()));
+            let sleep_for = deadline.saturating_duration_since(Instant::now());
+            if !sleep_for.is_zero() {
+                std::thread::sleep(sleep_for);
+            }
             return true;
         }
         if ready == 0 {
@@ -554,11 +595,21 @@ impl Watcher {
                 self.profile = None;
             }
         }
-        if fds[0].revents != 0 {
-            std::thread::sleep(UEVENT_COALESCE);
-            changed |= drain_uevents(&self.uevents);
+        if let Some(at) = uevent_at
+            && fds[at].revents != 0
+        {
+            if fds[at].revents & broken != 0 {
+                self.uevents = None;
+            } else if let Some(socket) = self.uevents.as_ref() {
+                let coalesce =
+                    UEVENT_COALESCE.min(deadline.saturating_duration_since(Instant::now()));
+                if !coalesce.is_zero() {
+                    std::thread::sleep(coalesce);
+                }
+                changed |= drain_uevents(socket);
+            }
         }
-        changed
+        changed || Instant::now() >= deadline
     }
 }
 
@@ -567,7 +618,7 @@ pub fn start_notifications() -> bool {
         return false;
     };
     let watcher = Watcher {
-        uevents,
+        uevents: Some(uevents),
         profile: open_profile(),
         psi: own_pressure_files()
             .iter()
@@ -675,6 +726,77 @@ mod tests {
         supply(root, "ucsi-source-psy-USBC000:001", &[("online", "0")]);
         supply(root, "BAT1", &[("status", "Full")]);
         assert_eq!(power_state(root), (false, Some(0.5)));
+    }
+
+    #[test]
+    fn system_scoped_usbc_charger_overrides_offline_mains_and_replugs_cleanly() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let r = root.path();
+        let (u1, u2) = ("ucsi-source-psy-USBC000:001", "ucsi-source-psy-USBC000:002");
+        supply(r, "AC0", &[("type", "Mains"), ("online", "0")]);
+        supply(
+            r,
+            "BAT0",
+            &[
+                ("type", "Battery"),
+                ("status", "Charging"),
+                ("capacity", "42"),
+            ],
+        );
+        supply(
+            r,
+            u1,
+            &[("type", "USB"), ("scope", "System"), ("online", "1")],
+        );
+        supply(
+            r,
+            u2,
+            &[("type", "USB"), ("scope", "System"), ("online", "0")],
+        );
+        assert_eq!(power_state(r), (false, Some(0.42)));
+        supply(r, u1, &[("online", "0")]);
+        supply(r, u2, &[("online", "1")]);
+        assert_eq!(power_state(r), (false, Some(0.42)));
+        supply(r, "BAT0", &[("status", "Discharging")]);
+        assert_eq!(power_state(r), (true, Some(0.42)));
+        supply(r, u2, &[("online", "0")]);
+        supply(r, "BAT0", &[("status", "Not charging")]);
+        assert_eq!(power_state(r), (true, Some(0.42)));
+    }
+
+    #[test]
+    fn remaining_timeout_and_unrelated_events_honor_deadline() {
+        let ms = Duration::from_millis;
+        let start = Instant::now();
+        let dl = start + ms(250);
+        assert_eq!(remaining_timeout_ms(dl, start), 250);
+        assert_eq!(remaining_timeout_ms(dl, start + ms(249)), 1);
+        assert_eq!(remaining_timeout_ms(dl, dl - Duration::from_micros(200)), 1);
+        assert_eq!(remaining_timeout_ms(dl, dl), 0);
+        assert_eq!(remaining_timeout_ms(dl, dl + ms(10)), 0);
+
+        let mut pair = [0i32; 2];
+        let kind = libc::SOCK_DGRAM | libc::SOCK_NONBLOCK;
+        assert_eq!(
+            unsafe { libc::socketpair(libc::AF_UNIX, kind, 0, pair.as_mut_ptr()) },
+            0
+        );
+        let (rfd, wfd) = unsafe { (OwnedFd::from_raw_fd(pair[0]), OwnedFd::from_raw_fd(pair[1])) };
+        let mut w = Watcher {
+            uevents: Some(rfd),
+            profile: None,
+            psi: Vec::new(),
+            started: start,
+        };
+        let end = Instant::now() + ms(220);
+        let msg = b"change@/devices/pci\0SUBSYSTEM=usb\0";
+        assert_eq!(
+            unsafe { libc::send(wfd.as_raw_fd(), msg.as_ptr().cast(), msg.len(), 0) },
+            msg.len() as isize
+        );
+        w.wait_for_cycle(end);
+        let done = Instant::now();
+        assert!(done + ms(5) >= end && done < end + ms(180));
     }
 
     #[test]

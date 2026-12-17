@@ -821,9 +821,8 @@ impl OnboardingWindowView {
         if topics.contains(crate::host_data::HostTopics::PLUGINS) {
             self.official_plugins = self.host.official_plugins();
         }
-        if crate::platform::capabilities(cx).async_import_refresh()
-            && topics.contains(crate::host_data::HostTopics::IMPORT)
-        {
+        let refresh = crate::platform::capabilities(cx).async_import_refresh();
+        if refresh && topics.contains(crate::host_data::HostTopics::IMPORT) {
             self.refresh_tiles();
         }
         cx.notify();
@@ -1060,11 +1059,9 @@ impl OnboardingWindowView {
         if keystroke.modifiers.platform || keystroke.modifiers.control || keystroke.modifiers.alt {
             return;
         }
+        let native_desktop = crate::platform::capabilities(cx).native_onboarding_desktop();
         match keystroke.key.as_str() {
-            "tab"
-                if self.current() == Some(QuestionId::Default)
-                    && crate::platform::capabilities(cx).native_onboarding_desktop() =>
-            {
+            "tab" if self.current() == Some(QuestionId::Default) && native_desktop => {
                 if keystroke.modifiers.shift {
                     window.focus_prev_in(&self.focus, cx);
                 } else {

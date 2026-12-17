@@ -343,7 +343,7 @@ mod tests {
         assert!(!major_at_least(None, TRANSLATION_MACOS));
     }
 
-    #[cfg(translate_shim)]
+    #[cfg(all(target_os = "macos", translate_shim))]
     #[test]
     fn the_translation_library_loads_on_first_use_and_names_a_language() {
         assert!(swift::library().is_some(), "libardia_translate.dylib loads");

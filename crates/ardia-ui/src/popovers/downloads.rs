@@ -27,14 +27,14 @@ use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
-pub const WIDTH: f32 = 300.0;
+pub const WIDTH: f32 = ardia_theme::tokens::popover_width::S;
 
 pub const ROW: f32 = 40.0;
 pub const FILE_ICON: f32 = 24.0;
 pub const HEADER: f32 = 24.0;
 pub const VISIBLE_ROWS: usize = 8;
 pub(super) const PROGRESS_MIN: f32 = 0.03;
-const ROW_BUTTON: f32 = 24.0;
+const ROW_BUTTON: f32 = ardia_theme::tokens::icon_button::M.box_size;
 const INK_INSET: f32 = panel::INSET + 1.0;
 const PAD_TOP: f32 = INK_INSET - 7.5;
 const PAD_BOTTOM: f32 = INK_INSET - 12.0;
@@ -205,7 +205,7 @@ fn row_button(
     msg: Msg,
 ) -> impl IntoElement {
     IconButton::new(SharedString::from(id), glyph, c.p)
-        .square(ROW_BUTTON, 6.)
+        .square(ROW_BUTTON, panel::row_radius())
         .glyph(panel::ICON_SIZE)
         .tooltip(tooltip, c.p)
         .on_click(c.emit.click(msg))
@@ -260,14 +260,20 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
         .on_mouse_down(gpui::MouseButton::Right, {
             let emit = c.emit.clone();
             let id = id.clone();
-            let path = download.path.clone();
+            let pressed = download.clone();
             move |event, window, cx| {
                 cx.stop_propagation();
-                crate::pages::downloads::recheck_file(&path);
-                emit.send(
-                    Msg::Menu(Some((MenuTarget::Download(id.clone()), event.position))),
-                    window,
+                let (emit, id, at) = (emit.clone(), id.clone(), event.position);
+                let handle = window.window_handle();
+                crate::pages::downloads::after_file_probe(
+                    &pressed,
+                    crate::pages::downloads::MenuScope::Panel,
                     cx,
+                    move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            emit.send(Msg::Menu(Some((MenuTarget::Download(id), at))), window, cx)
+                        });
+                    },
                 );
             }
         })
@@ -278,7 +284,11 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .opacity(if exists { 1.0 } else { 0.45 })
+                .opacity(if exists {
+                    1.0
+                } else {
+                    ardia_theme::tokens::DISABLED_OPACITY
+                })
                 .child(
                     match c.host.file_icon(
                         if !download.path.is_empty() {
@@ -651,6 +661,10 @@ impl Motion {
             if open {
                 virtual_list::forget(&list_key(window));
                 crate::pages::downloads::recheck_files();
+            } else {
+                crate::pages::downloads::forget_menu_requests(
+                    crate::pages::downloads::MenuScope::Panel,
+                );
             }
         }
         if self.flight_progress(now).is_none() {
@@ -1154,17 +1168,10 @@ pub fn download_menu(download: &Download, opens_when_done: bool) -> Vec<MenuEntr
         ]
         .into_iter()
         .chain(trash.map(|request| {
-            MenuItem::new(
-                "trash",
-                if cfg!(target_os = "macos") {
-                    "Move to Trash"
-                } else {
-                    "Move to Recycle Bin"
-                },
-            )
-            .icon(Icon::Trash)
-            .msg(Msg::TrashDownload(Box::new(request)))
-            .entry()
+            MenuItem::new("trash", crate::platform_copy::MOVE_TO_TRASH)
+                .icon(Icon::Trash)
+                .msg(Msg::TrashDownload(Box::new(request)))
+                .entry()
         }))
         .collect(),
     ])
@@ -1424,13 +1431,22 @@ mod tests {
             0,
         );
         let window = ardia_state::WindowId::new("panel-window");
+        file_exists(&done);
+        crate::pages::download_files::settle_file_probes_now();
         assert!(!file_exists(&done));
         std::fs::write(&done.path, b"x").expect("the file");
         let mut motion = Motion::default();
         let now = Instant::now();
         motion.update(false, &state, &window, true, now);
+        file_exists(&done);
+        crate::pages::download_files::settle_file_probes_now();
         assert!(!file_exists(&done), "a closed panel doesn't look again");
         motion.update(true, &state, &window, true, now);
+        assert!(
+            !file_exists(&done),
+            "the panel opens on what it knew without waiting for the disk"
+        );
+        crate::pages::download_files::settle_file_probes_now();
         assert!(
             file_exists(&done),
             "opening the panel shows the file that arrived"

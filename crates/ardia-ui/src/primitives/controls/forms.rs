@@ -115,7 +115,7 @@ impl ToggleMotion {
         self.target = on;
         self.progress.retarget(
             if on { 1.0 } else { 0.0 },
-            duration::BASE,
+            duration::base(),
             Curve::Enter,
             now,
         );
@@ -539,7 +539,7 @@ impl RenderOnce for Slider {
 
 mod segmented;
 mod select;
-pub use segmented::{Segmented, segmented_metrics};
+pub use segmented::{SegmentFace, Segmented, SegmentedSize, segmented_metrics};
 pub use select::Select;
 
 pub const CHECK_BOX: f32 = 14.;
@@ -740,7 +740,10 @@ impl RenderOnce for Checkbox {
                 .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
         })
         .when_some(self.on_toggle.filter(|_| interactive), |this, handler| {
-            this.on_click(move |_, window, cx| handler(!checked, window, cx))
+            this.on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                handler(!checked, window, cx)
+            })
         })
         .child(face.when(!label.is_empty(), |face| {
             face.mt(px((line_height::body() - CHECK_BOX).max(0.) / 2.))
@@ -1101,9 +1104,9 @@ pub fn hover_fill_tween(tween: &mut Tween, shown: bool, instant: bool, now: Inst
         tween.retarget(
             target,
             if shown {
-                hover_fade::SHOW
+                hover_fade::show()
             } else {
-                hover_fade::HIDE
+                hover_fade::hide()
             },
             Curve::Fade,
             now,
@@ -1174,7 +1177,10 @@ mod form_tests {
 
     #[test]
     fn segment_and_check_geometry_match_the_control_tokens() {
-        assert_eq!(segmented_metrics::segment_radius(), capsule(PUSH_HEIGHT));
+        assert_eq!(
+            segmented_metrics::segment_radius(),
+            ardia_theme::tokens::concentric(radius::control(), space::XXS)
+        );
         assert_eq!(check_glyph(true, true), Some(Mark::Check));
         assert_eq!(check_glyph(false, true), Some(Mark::Dash));
         assert_eq!(mark_points(Mark::Dash, 18.)[1], (7., 0.));

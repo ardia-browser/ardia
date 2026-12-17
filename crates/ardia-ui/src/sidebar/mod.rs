@@ -50,6 +50,7 @@ pub mod tab_strip;
 pub mod tab_switcher;
 pub mod tidy_tabs;
 pub mod tile_letters;
+pub mod tile_transition;
 pub mod update_button;
 
 use std::cell::RefCell;
@@ -92,16 +93,16 @@ pub const DOCKED_ROW_PAD: f32 = ardia_theme::tokens::space::S;
 pub const DOCKED_LIST_PAD: f32 = ardia_theme::tokens::space::XXXL;
 pub const TILES_TO_LIST: f32 = 6.0;
 pub const DOCKED_TILES_GAP: f32 = ardia_theme::tokens::space::S;
-pub const FIELD_BORDER: f32 = 0.5;
+pub const FIELD_BORDER: f32 = ardia_theme::tokens::hairline::PANEL;
 pub const FIELD_PLACEHOLDER: &str = "Search or enter address";
-pub const FIELD_CONTROL_BOX: f32 = 24.0;
+pub const FIELD_CONTROL_BOX: f32 = ardia_theme::tokens::icon_button::M.box_size;
 pub const FIELD_CONTROL_INSET: f32 = (ARC_FIELD_ROW - FIELD_CONTROL_BOX) / 2.0;
 pub const FIELD_TEXT_GAP: f32 = ardia_theme::tokens::space::S;
-pub const FIELD_TEXT_ALONE: f32 = 10.0;
+pub const FIELD_TEXT_ALONE: f32 = ardia_theme::tokens::space::ML;
 pub const FIELD_TRAIL_FADE: f32 = 14.0;
-const FIELD_EMPTY_LEFT: f32 = 12.0;
+const FIELD_EMPTY_LEFT: f32 = ardia_theme::tokens::space::L;
 const FIELD_INCOGNITO_ICON: f32 = 16.0;
-const FIELD_INCOGNITO_MARGIN: f32 = FIELD_CONTROL_INSET + 2.0;
+const FIELD_INCOGNITO_MARGIN: f32 = FIELD_CONTROL_INSET + ardia_theme::tokens::space::XXS;
 pub const FIELD_ACTIONS_TRIGGER_WIDTH: f32 = FIELD_CONTROL_BOX + FIELD_CONTROL_INSET;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -662,7 +663,7 @@ fn field_load(c: &Chrome, tab: &ardia_state::tabs::Tab) -> AnyElement {
             progress: tab.live.progress,
             width,
             height: ARC_FIELD_ROW,
-            color: crate::content::toolbar::field_load_color(c),
+            color: crate::content::toolbar::field_load_color_on(c, c.p.card),
             radius: row_look::chrome_radius(),
         })
         .into_any_element()
@@ -682,7 +683,6 @@ fn field_control_button(
             FIELD_CONTROL_BOX,
             row_look::concentric(row_look::chrome_radius(), FIELD_CONTROL_INSET),
         )
-        .glyph(13.0)
         .toggled(active.then_some(p.toolbar_pressed))
         .tooltip(tip, p)
 }
@@ -1177,7 +1177,7 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
     let top_gap = sidebar_top_gap(c);
     let was_docked = docked_for(&key);
     let player_height = crate::media::sidebar_player::player_height(c, profile, was_docked);
-    let has_tiles = pinned_shown() && (!sections.tiles.is_empty() || slots::has_pinned(c, profile));
+    let has_tiles = pinned_shown() && slots::tiles_shown(c, profile, sections.tiles.is_empty());
     let cells = folders::cell_count(&sections.tiles);
     let fixed = has_tiles && top_apps_fit(c, cells, page_height - player_height);
     let lift = if has_tiles && fixed {
@@ -1270,51 +1270,61 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
         ))
         .child(
             div()
-                .id(SharedString::from(format!("sidebar-list:{key}")))
-                .debug_selector(|| "sidebar-list".into())
+                .relative()
                 .flex_1()
                 .min_h_0()
-                .mx(px(-sidebar::INSET - side_room))
-                .px(px(sidebar::INSET + side_room))
-                .mt(px(-glow_room))
-                .pt(px(glow_room))
                 .flex()
                 .flex_col()
-                .overflow_y_scroll()
-                .restrict_scroll_to_axis()
-                .track_scroll(&handle)
                 .child(
                     div()
-                        .flex_none()
+                        .id(SharedString::from(format!("sidebar-list:{key}")))
+                        .debug_selector(|| "sidebar-list".into())
+                        .flex_1()
+                        .min_h_0()
+                        .mx(px(-sidebar::INSET - side_room))
+                        .px(px(sidebar::INSET + side_room))
+                        .mt(px(-glow_room))
+                        .pt(px(glow_room))
                         .flex()
                         .flex_col()
-                        .children(drag::pin_slot_gap(c))
-                        .when(has_tiles && !fixed, |this| {
-                            this.child(crate::window::parts::inline_while(scrolling, || {
-                                tile_grid(c, profile, inner, drag::GridPlace::Scrolling)
-                            }))
-                        })
-                        .child(crate::window::parts::inline_while(scrolling, || {
-                            rows(
-                                c,
-                                sections,
-                                profile,
-                                !docked,
-                                has_tiles.then_some(fixed),
-                                (&key, &handle),
-                                (page_height - player_height).max(0.0),
-                            )
-                        }))
-                        .children(
-                            (*profile == c.window.profile_id)
-                                .then(|| clean_up_upsell::upsell(c))
-                                .flatten(),
-                        ),
+                        .overflow_y_scroll()
+                        .restrict_scroll_to_axis()
+                        .track_scroll(&handle)
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .flex_col()
+                                .children(drag::pin_slot_gap(c))
+                                .when(has_tiles && !fixed, |this| {
+                                    this.child(crate::window::parts::inline_while(
+                                        scrolling,
+                                        || tile_grid(c, profile, inner, drag::GridPlace::Scrolling),
+                                    ))
+                                })
+                                .child(crate::window::parts::inline_while(scrolling, || {
+                                    rows(
+                                        c,
+                                        sections,
+                                        profile,
+                                        !docked,
+                                        has_tiles.then_some(fixed),
+                                        (&key, &handle),
+                                        (page_height - player_height).max(0.0),
+                                    )
+                                }))
+                                .children(
+                                    (*profile == c.window.profile_id)
+                                        .then(|| clean_up_upsell::upsell(c))
+                                        .flatten(),
+                                ),
+                        )
+                        .child(empty_area(c, &key, docked))
+                        .when(docked, |this| {
+                            this.child(div().flex_none().h(px(DOCKED_LIST_PAD)))
+                        }),
                 )
-                .child(empty_area(c, &key, docked))
-                .when(docked, |this| {
-                    this.child(div().flex_none().h(px(DOCKED_LIST_PAD)))
-                }),
+                .children(selected_pill::selected_row_pill(c, inner)),
         )
         .child(edge_slot(bottom_line, -sidebar::SCROLL_EDGE_LINE))
         .children(crate::media::sidebar_player::sidebar_player(
@@ -2172,6 +2182,11 @@ pub fn floating_sidebar(
             radius,
             keep_active: keep_vibrancy_active,
             painted: painted_backdrop,
+            elevation: if c.layout.float_morph > 0.0 {
+                c.layout.float_morph
+            } else {
+                1.0
+            },
         },
         body.unwrap_or_else(|| sidebar_body(c, window)),
     )

@@ -8,6 +8,7 @@ use ardia_engine::{
     AutofillPromptAction, DownloadCommand, NativeViewHandle, PasswordPromptAction, PermissionResult,
 };
 use ardia_state::ids::IdGen;
+use ardia_state::new_tab_home::NewTabHome;
 use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserState, BrowserStore, PageUpdate, ProfileId, TabId, WindowId};
@@ -26,6 +27,7 @@ use crate::host_data::{
 use crate::pages::reader::ReaderStatus;
 
 mod find;
+mod new_tab;
 
 pub const ZOOM_LEVELS: [f64; 17] = [
     0.25,
@@ -316,6 +318,7 @@ pub struct Staged {
     pub navigation: HashMap<TabId, Vec<crate::window::page_overlays::NavigationStep>>,
     pub program_control: Option<crate::window::page_overlays::ProgramControl>,
     pub program_control_note: Option<String>,
+    pub official_installing: Vec<String>,
     pub open_at_login: Option<crate::host::LoginItemState>,
     pub app_icons: Vec<crate::host::AppIconChoice>,
     pub app_icon_note: Option<&'static str>,
@@ -351,6 +354,10 @@ struct Recorded {
     user_zooms: Vec<(WindowId, TabId)>,
     sidebar_edges: HashMap<WindowId, crate::sidebar::edge_peek::SidebarEdgeSink>,
     calls: Vec<HostCall>,
+    #[cfg(any(test, feature = "preview"))]
+    onboarding_record: Option<crate::host::OnboardingRecord>,
+    #[cfg(test)]
+    new_tab_hooks: new_tab::NewTabHooks,
     report: Option<Arc<crate::report::state::ReportView>>,
     official_plugins: Option<Vec<crate::host::OfficialPlugin>>,
     official_plugins_calls: usize,
@@ -1413,6 +1420,11 @@ impl UiHost for MockUiHost {
         self.staged().program_control_note
     }
 
+    fn official_install_progress(&self, name: String) -> Option<crate::host::OfficialInstallPhase> {
+        let installing = self.staged().official_installing.contains(&name);
+        installing.then_some(crate::host::OfficialInstallPhase::Installing)
+    }
+
     fn stop_program_control(&self) {
         self.record(HostCall::StopProgramControl);
     }
@@ -1665,20 +1677,12 @@ impl UiHost for MockUiHost {
         let (answer, reply) = futures::channel::oneshot::channel();
         let result = {
             let mut recorded = self.recorded.lock();
-            match recorded.official_failure.clone() {
-                Some(reason) => Err(reason),
-                None => {
-                    if let Some(plugin) = recorded
-                        .official_plugins
-                        .iter_mut()
-                        .flatten()
-                        .find(|p| p.name == name)
-                    {
-                        plugin.state = crate::host::OfficialPluginState::Installed;
-                    }
-                    Ok(())
-                }
+            let result = recorded.official_failure.clone().map_or(Ok(()), Err);
+            let plugins = recorded.official_plugins.iter_mut().flatten();
+            for plugin in plugins.filter(|p| result.is_ok() && p.name == name) {
+                plugin.state = crate::host::OfficialPluginState::Installed;
             }
+            result
         };
         if result.is_ok() {
             self.signal.emit(crate::host_data::HostTopics::PLUGINS);
@@ -1838,7 +1842,15 @@ impl UiHost for MockUiHost {
     }
 
     fn dispatch(&self, action: Action) {
-        self.act(action);
+        self.dispatch_impl(action);
+    }
+
+    fn dispatch_new_tab(
+        &self,
+        window: WindowId,
+        tab: ardia_state::NewTab,
+    ) -> Option<crate::host::DispatchedNewTab> {
+        self.dispatch_new_tab_impl(window, tab)
     }
 
     fn pop_out_top_app(&self, source: Arc<ardia_state::tabs::Tab>) {
@@ -2296,9 +2308,9 @@ impl UiHost for MockUiHost {
         tab_id: &TabId,
         home: &ardia_state::new_tab_extensions::NewTabChoice,
     ) {
-        if home.via == Some(ardia_state::new_tab_extensions::NewTabVia::Override)
-            && let Some(url) = &home.url
-        {
+        let Some(url) = &home.url else { return };
+        self.act(NewTabHome::opening(tab_id.clone()));
+        if home.via == Some(ardia_state::new_tab_extensions::NewTabVia::Override) {
             self.recorded
                 .lock()
                 .extension_new_tab_tabs
@@ -2888,16 +2900,7 @@ impl UiHost for MockUiHost {
         &self,
         tab_id: TabId,
     ) -> futures::channel::oneshot::Receiver<Option<String>> {
-        let (answer, reply) = futures::channel::oneshot::channel();
-        let recorded = self.recorded.lock();
-        let text = recorded.live_selections.get(&tab_id).cloned().or_else(|| {
-            recorded
-                .selections
-                .get(&tab_id)
-                .map(|selection| selection.text.clone())
-        });
-        let _ = answer.send(text);
-        reply
+        self.selection_for_find_impl(tab_id)
     }
 
     fn content_blocker(&self) -> Option<crate::site::model::ContentBlockerView> {
@@ -2908,19 +2911,13 @@ impl UiHost for MockUiHost {
         self.record(HostCall::ContentBlocker(command));
     }
 
-    #[cfg(feature = "preview")]
+    #[cfg(any(test, feature = "preview"))]
     fn onboarding_record(&self) -> Option<crate::host::OnboardingRecord> {
-        self.recorded.lock().calls.iter().rev().find_map(|call| {
-            if let HostCall::SaveOnboarding(record) = call {
-                Some(record.clone())
-            } else {
-                None
-            }
-        })
+        self.recorded.lock().onboarding_record.clone()
     }
 
     fn save_onboarding(&self, record: crate::host::OnboardingRecord) {
-        self.record(HostCall::SaveOnboarding(record));
+        self.save_onboarding_impl(record);
     }
 
     fn apply_onboarding_system(&self, choice: crate::host::OnboardingSystemChoice) {

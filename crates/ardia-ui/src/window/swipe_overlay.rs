@@ -405,7 +405,7 @@ impl SwipeOverlay {
             radius::sheet(),
             now,
         );
-        self.list.retarget(1.0, duration::SLOW, Curve::Fade, now);
+        self.list.retarget(1.0, duration::slow(), Curve::Fade, now);
         if let Some(shown) = self.shown.as_mut() {
             shown.list = Some(list);
             shown.selected = 0;
@@ -416,7 +416,7 @@ impl SwipeOverlay {
 
     fn fold_list(&mut self, out: &mut SwipeEffects, now: Instant) {
         self.nudge = 0.0;
-        self.list.retarget(0.0, duration::SLOW, Curve::Fade, now);
+        self.list.retarget(0.0, duration::slow(), Curve::Fade, now);
         if let Some(shown) = self.shown.as_mut() {
             shown.list = None;
             shown.selected = 0;
@@ -707,7 +707,7 @@ impl SwipeOverlay {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.0 * k))
+                        .text_size(px(crate::primitives::tokens::type_size::body() * k))
                         .font_weight(FontWeight::NORMAL)
                         .text_color(if i == selected {
                             p.text
@@ -733,7 +733,10 @@ impl SwipeOverlay {
                     .right(px(space::M * k))
                     .top(px((LIST_PAD + self.pill.value(now)) * k))
                     .h(px(LIST_ROW * k))
-                    .rounded(px((radius::sheet() - space::M).max(0.0) * k))
+                    .rounded(px(ardia_theme::tokens::concentric(
+                        radius::sheet(),
+                        space::M,
+                    ) * k))
                     .bg(colors.selection),
             )
             .child(

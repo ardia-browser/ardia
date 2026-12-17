@@ -2,13 +2,12 @@ use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window,
 
 use super::SettingsWindowView;
 
-use crate::primitives::controls::{KeyCap, search_field_box};
+use crate::primitives::controls::{KeyCap, field_metrics, search_field_box};
 use crate::primitives::text_input;
 
 use crate::window::caption_buttons::{WindowFrame, captions, platform};
 
-const SEARCH_HEIGHT: f32 = 28.0;
-const SEARCH_IN_TOOLBAR_ROW: f32 = (super::TITLEBAR - SEARCH_HEIGHT) / 2.0;
+const SEARCH_IN_TOOLBAR_ROW: f32 = (super::TITLEBAR - field_metrics::TEXT_HEIGHT) / 2.0;
 
 pub(super) fn nav_top(window: &Window) -> f32 {
     let platform = platform();
@@ -82,15 +81,16 @@ impl SettingsWindowView {
                 .child(KeyCap::hint("/", &p))
             });
         search_field_box(&self.search, &p)
-            .when(self.look.glass, |field| {
-                field
-                    .bg(gpui::transparent_black())
-                    .border_color(gpui::transparent_black())
-                    .glass_surface(
-                        crate::primitives::glass::GlassRole::Command.style(p.glass_panel_tint),
-                    )
-            })
             .id("settings-search")
+            .when(self.look.glass, |field| {
+                crate::primitives::glass::glass_surface_on(
+                    field
+                        .bg(gpui::transparent_black())
+                        .border_color(gpui::transparent_black()),
+                    crate::primitives::glass::GlassRole::Command,
+                    p.glass_panel_tint,
+                )
+            })
             .occlude()
             .debug_selector(|| "settings-search".into())
             .children(hint)

@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::look::Palette;
 use crate::msg::{MenuTarget, Msg};
-use crate::primitives::controls::{keyboard_focus, presses_focused_button};
+use crate::primitives::controls::{IconButton, keyboard_focus, presses_focused_button};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::{a11y::Accessible, theme_bridge::hsla};
 use crate::scale::px;
@@ -740,22 +740,22 @@ pub fn inked_caption_button(
     };
     let glyph = |color: Hsla| icon(control.glyph(), m.glyph, color);
     let pressed_with = std::rc::Rc::clone(&close_with);
-    let button = placed_sized(selector, center, m.button, m.height)
-        .id(selector)
-        .group(selector)
-        .a11y_button(control.label())
-        .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
-            press_caption(control, &pressed_with, window, cx)
-        })
-        .w(px(m.button))
-        .h(px(m.height))
-        .rounded(px(m.radius))
-        .flex()
-        .items_center()
-        .justify_center()
-        .occlude()
-        .hover(move |style| style.bg(hover))
-        .active(move |style| style.bg(pressed));
+    let button = IconButton::toolbar_surface_on(
+        placed_sized(selector, center, m.button, m.height),
+        selector,
+        control.label(),
+        m.button,
+        m.radius,
+        false,
+        (hover, pressed),
+    )
+    .absolute()
+    .h(px(m.height))
+    .group(selector)
+    .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
+        press_caption(control, &pressed_with, window, cx)
+    })
+    .occlude();
     let button = match control.area() {
         Some(area) => button.window_control_area(area),
         None => button,
@@ -2792,78 +2792,85 @@ mod tests {
     }
 
     #[gpui::test]
-    #[cfg(not(target_os = "macos"))]
     fn the_menu_button_opens_the_app_menu_on_windows_and_linux(cx: &mut gpui::TestAppContext) {
-        let browser = crate::tests::support::Browser::open(cx);
-        let button = browser
-            .bounds(cx, "app-menu")
-            .expect("the menu button is drawn");
-        let header = browser
-            .bounds(cx, "sidebar-header")
-            .expect("the sidebar header is drawn");
-        let in_corner = browser
-            .bounds(cx, "caption-corner")
-            .is_some_and(|corner| corner.contains(&button.center()));
-        assert!(
-            header.contains(&button.center()) || in_corner,
-            "{button:?} in {header:?} or the corner"
-        );
-        browser.click(cx, "app-menu");
-        let menu = browser.view(cx, |view| view.ui.menu.clone());
-        assert!(
-            matches!(menu, Some((crate::msg::MenuTarget::App, _))),
-            "the app menu opens: {menu:?}"
-        );
-    }
-
-    #[gpui::test]
-    #[cfg(not(target_os = "macos"))]
-    fn tab_from_the_window_reaches_the_menu_button_on_windows_and_linux(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use crate::msg::{MenuTarget, Msg};
-        let browser = crate::tests::support::Browser::open(cx);
-        browser.redraw(cx);
-        for keys in ["tab", "shift-tab"] {
-            browser
-                .handle
-                .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-                .expect("the window is open");
-            cx.run_until_parked();
-            let mut reached = false;
-            for _ in 0..32 {
-                browser.keys(cx, keys);
-                browser.keys(cx, "enter");
-                let menu = browser.view(cx, |view| view.ui.menu.clone());
-                if matches!(menu, Some((MenuTarget::App, _))) {
-                    reached = true;
-                    break;
-                }
-                if menu.is_some() {
-                    browser
-                        .handle
-                        .update(cx, |view, window, cx| {
-                            view.handle(Msg::Menu(None), window, cx)
-                        })
-                        .expect("the window is open");
-                    browser.redraw(cx);
-                }
-            }
-            assert!(reached, "{keys} then Enter reaches the menu button");
-            browser
-                .handle
-                .update(cx, |view, window, cx| {
-                    view.handle(Msg::Menu(None), window, cx)
-                })
-                .expect("the window is open");
-            browser.redraw(cx);
+        for platform in [Platform::Windows, Platform::Linux] {
+            let _pin = Pinned::on(platform);
+            let browser = crate::tests::support::Browser::open_on(cx, platform);
+            let button = browser
+                .bounds(cx, "app-menu")
+                .expect("the menu button is drawn");
+            let header = browser
+                .bounds(cx, "sidebar-header")
+                .expect("the sidebar header is drawn");
+            let in_corner = browser
+                .bounds(cx, "caption-corner")
+                .is_some_and(|corner| corner.contains(&button.center()));
+            assert!(
+                header.contains(&button.center()) || in_corner,
+                "{platform:?}: {button:?} in {header:?} or the corner"
+            );
+            browser.click(cx, "app-menu");
+            let menu = browser.view(cx, |view| view.ui.menu.clone());
+            assert!(
+                matches!(menu, Some((crate::msg::MenuTarget::App, _))),
+                "{platform:?}: the app menu opens: {menu:?}"
+            );
         }
     }
 
     #[gpui::test]
-    #[cfg(not(target_os = "macos"))]
+    fn tab_from_the_window_reaches_the_menu_button_on_windows_and_linux(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::msg::{MenuTarget, Msg};
+        for platform in [Platform::Windows, Platform::Linux] {
+            let _pin = Pinned::on(platform);
+            let browser = crate::tests::support::Browser::open_on(cx, platform);
+            browser.redraw(cx);
+            for keys in ["tab", "shift-tab"] {
+                browser
+                    .handle
+                    .update(cx, |view, window, cx| window.focus(&view.focus, cx))
+                    .expect("the window is open");
+                cx.run_until_parked();
+                let mut reached = false;
+                for _ in 0..32 {
+                    browser.keys(cx, keys);
+                    browser.keys(cx, "enter");
+                    let menu = browser.view(cx, |view| view.ui.menu.clone());
+                    if matches!(menu, Some((MenuTarget::App, _))) {
+                        reached = true;
+                        break;
+                    }
+                    if menu.is_some() {
+                        browser
+                            .handle
+                            .update(cx, |view, window, cx| {
+                                view.handle(Msg::Menu(None), window, cx)
+                            })
+                            .expect("the window is open");
+                        browser.redraw(cx);
+                    }
+                }
+                assert!(
+                    reached,
+                    "{platform:?}: {keys} then Enter reaches the menu button"
+                );
+                browser
+                    .handle
+                    .update(cx, |view, window, cx| {
+                        view.handle(Msg::Menu(None), window, cx)
+                    })
+                    .expect("the window is open");
+                browser.redraw(cx);
+            }
+        }
+    }
+
+    #[gpui::test]
     fn escape_from_the_menu_button_returns_focus_to_the_page(cx: &mut gpui::TestAppContext) {
-        let browser = crate::tests::support::Browser::open(cx);
+        let _pin = Pinned::on(Platform::Linux);
+        let browser = crate::tests::support::Browser::open_on(cx, Platform::Linux);
         browser.redraw(cx);
         browser
             .handle
@@ -2887,10 +2894,10 @@ mod tests {
     }
 
     #[gpui::test]
-    #[cfg(target_os = "windows")]
     fn pressing_a_caption_button_never_starts_a_window_drag(cx: &mut gpui::TestAppContext) {
+        let _pin = Pinned::on(Platform::Windows);
         let sharing = crate::tests::sharing::on("caption-buttons-no-drag");
-        let browser = crate::tests::support::Browser::open(cx);
+        let browser = crate::tests::support::Browser::open_on(cx, Platform::Windows);
         browser.redraw(cx);
         let _ = sharing.taken("window_drags_native");
         for selector in [

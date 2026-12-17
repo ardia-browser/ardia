@@ -6,12 +6,11 @@ use crate::scale::px;
 use ardia_state::TabId;
 use ardia_theme::layout::sidebar;
 use gpui::{
-    AnchoredPositionMode, AnyElement, IntoElement, MouseButton, ParentElement, Pixels, Styled,
-    anchored, deferred, div, point, prelude::*,
+    AnyElement, ElementId, IntoElement, MouseButton, ParentElement, Pixels, SharedString, Styled,
+    div, point, prelude::*,
 };
 
 use crate::primitives::favicon::render_favicon;
-use crate::primitives::glass::{GlassShadowSize, glass_shadow};
 use crate::primitives::glass_states::{
     GLASS_CONTROL_GROUP, GlassBacking, GlassStates, stateful_glass,
 };
@@ -27,11 +26,11 @@ pub const PAD_LEFT: f32 = 10.0;
 pub const PAD_RIGHT: f32 = 9.0;
 pub const ICON_GAP: f32 = ardia_theme::tokens::space::S;
 pub const ARROW: f32 = 10.0;
-pub const ENTER_SCALE_RISE: f32 = 18.0;
-pub const EXIT_DROP: f32 = 4.0;
-pub const ENTER_MS: u64 = 140;
-pub const ENTER_SCALE: f32 = 0.3;
-pub const EXIT_SCALE: f32 = 0.8;
+pub const ENTER_SCALE_RISE: f32 = 13.0;
+pub const EXIT_DROP: f32 = 2.0;
+pub const ENTER_MS: u64 = 150;
+pub const ENTER_SCALE: f32 = 0.2;
+pub const EXIT_SCALE: f32 = 0.5;
 pub const EXIT_MS: u64 = 60;
 pub const SETTLE_MS: u64 = 400;
 pub const REVEAL_MARGIN: f32 = ardia_theme::tokens::space::S;
@@ -329,7 +328,7 @@ pub fn active_on_page(c: &Chrome, slot_key: &str, active: Option<&TabId>) -> boo
     .is_some()
 }
 
-pub fn selected_row_pill(c: &Chrome) -> Option<AnyElement> {
+pub fn selected_row_pill(c: &Chrome, inner: f32) -> Option<AnyElement> {
     let window_key = c.window.id.as_str().to_owned();
     let pill_key = page_key(c);
     let handle = scroll_edge::handle(&pill_key);
@@ -406,29 +405,23 @@ pub fn selected_row_pill(c: &Chrome) -> Option<AnyElement> {
     let side = transition.side;
     let tab = c.state.tab(transition.tab.as_str())?.clone();
     let pose = transition.pose(now, still);
-    let opacity = pose.opacity;
-    let travel = pose.travel;
-    let scale_now = pose.scale;
     let running = transition.running(now, still);
     let width = PAD_LEFT + ICON + ICON_GAP + ARROW + PAD_RIGHT;
-    let x = f32::from(view.center().x) - width * scale / 2.0;
-    let y = match side {
-        Side::Above => f32::from(view.origin.y) + GAP * scale,
-        Side::Below => f32::from(view.bottom()) - (GAP + HEIGHT) * scale,
-    } + travel * scale;
+    let x = (inner - width) / 2.0;
     let marks = row_look::row_marks(c.state, &tab);
     let favicon = c.favicon(&tab);
     let reveal_handle = handle;
     let reveal_key = window_key;
     let reveal_tab = listed.unwrap_or_else(|| tab.id.clone());
-    let face = pill_face("selected-row-pill", side, c.look, &favicon, marks)
+    let pill_id = ElementId::Name(SharedString::from(format!("selected-row-pill:{pill_key}")));
+    let face = pill_face_with_id(pill_id, "selected-row-pill", side, c.look, &favicon, marks)
         .when(c.layout.sidebar.is_none(), |this| {
             this.on_drop::<crate::bookmarks_bar::BarDrag>(
                 crate::bookmarks_bar::drop_on_floating_sidebar(c),
             )
         })
-        .opacity(opacity)
-        .scale(scale_now)
+        .opacity(pose.opacity)
+        .scale(pose.scale)
         .on_click(move |_, window, _| {
             ardia_telemetry::counts::count("selected_row_pill_presses");
             reveal(&reveal_handle, &reveal_key, &reveal_tab);
@@ -436,20 +429,34 @@ pub fn selected_row_pill(c: &Chrome) -> Option<AnyElement> {
         })
         .when(running, |d| d.child(crate::sidebar::tab_row::frame_pump()))
         .children(quiet_wake);
-    Some(
-        deferred(
-            anchored()
-                .position_mode(AnchoredPositionMode::Window)
-                .position(point(gpui::px(x), gpui::px(y)))
-                .child(face),
-        )
-        .with_priority(1)
-        .into_any_element(),
-    )
+    let placed = div().absolute().left(px(x));
+    let placed = match side {
+        Side::Above => placed.top(px(GAP + pose.travel)),
+        Side::Below => placed.bottom(px(GAP - pose.travel)),
+    };
+    Some(placed.child(face).into_any_element())
 }
 
 pub(crate) fn pill_face(
     id: &'static str,
+    side: Side,
+    look: &crate::look::Look,
+    favicon: &crate::primitives::favicon::Favicon,
+    marks: row_look::RowMarks,
+) -> gpui::Stateful<gpui::Div> {
+    pill_face_with_id(
+        ElementId::Name(SharedString::new_static(id)),
+        id,
+        side,
+        look,
+        favicon,
+        marks,
+    )
+}
+
+fn pill_face_with_id(
+    element_id: ElementId,
+    selector: &'static str,
     side: Side,
     look: &crate::look::Look,
     favicon: &crate::primitives::favicon::Favicon,
@@ -467,12 +474,12 @@ pub(crate) fn pill_face(
     let lift = row_look::favicon_lift_on(look, favicon, row_look::surfaces_under(look, &[fill]));
     let arrow_ink = if look.glass { p.text } else { p.icon };
     div()
-        .id(id)
+        .id(element_id)
         .a11y_button(match side {
             Side::Below => "Scroll down to the selected tab",
             Side::Above => "Scroll up to the selected tab",
         })
-        .debug_selector(move || id.into())
+        .debug_selector(move || selector.into())
         .relative()
         .occlude()
         .h(px(HEIGHT))
@@ -480,15 +487,12 @@ pub(crate) fn pill_face(
         .pr(px(PAD_RIGHT))
         .rounded(px(radius))
         .when(look.glass, |this| {
-            this.group(GLASS_CONTROL_GROUP)
-                .shadow(glass_shadow(GlassShadowSize::Control))
-                .shadow_outside_only()
-                .child(stateful_glass(
-                    look,
-                    radius,
-                    GlassStates::TILE,
-                    GlassBacking::Native,
-                ))
+            this.group(GLASS_CONTROL_GROUP).child(stateful_glass(
+                look,
+                radius,
+                GlassStates::TILE,
+                GlassBacking::Native,
+            ))
         })
         .when(!look.glass, |this| {
             this.bg(fill)

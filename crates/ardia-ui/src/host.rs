@@ -11,6 +11,9 @@ use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image, Window};
 
 pub use crate::onboarding::OnboardingRecord;
 use crate::pages::reader::ReaderStatus;
+pub use dispatched_new_tab::DispatchedNewTab;
+
+mod dispatched_new_tab;
 
 pub const SETTINGS_WINDOW_ID: &str = "settings";
 
@@ -269,9 +272,20 @@ pub enum HostCommand {
 pub trait UiHost: Send + Sync + 'static {
     fn store(&self) -> &Arc<BrowserStore>;
     fn dispatch(&self, action: Action);
+    fn dispatch_new_tab(
+        &self,
+        window: WindowId,
+        tab: ardia_state::NewTab,
+    ) -> Option<DispatchedNewTab> {
+        self.dispatch(Action::NewTab { window, tab });
+        None
+    }
     fn pop_out_top_app(&self, source: Arc<ardia_state::tabs::Tab>);
     fn send(&self, cmd: HostCommand);
     fn note_typed_navigation(&self, _tab_id: &TabId, _url: &str) {}
+    fn opens_as_child_popup(&self, _window: &WindowId) -> bool {
+        false
+    }
     fn note_bar_load(&self, _tab_id: &TabId) {}
     fn is_launch_card(&self, _tab_id: &TabId) -> bool {
         false

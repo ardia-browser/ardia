@@ -523,17 +523,18 @@ fn pip_button(c: &Chrome, tab: &Tab) -> Option<AnyElement> {
     let (w, h) = STATUS_GLYPH_FRAME;
     let host = std::sync::Arc::clone(c.host);
     let id = tab.id.clone();
+    let button = TabControl::action(
+        row_id("pip", tab.id.as_str()),
+        "Exit Picture in Picture",
+        c.look.icon_points(h),
+        0.,
+    );
     Some(
-        div()
-            .id(row_id("pip", tab.id.as_str()))
-            .a11y_button("Exit Picture in Picture")
+        button
             .flex_none()
             .ml(px(-TITLE_GAP + STATUS_GAP * frame.presence))
             .w(px(c.points(w) * frame.presence))
-            .h(px(c.look.icon_points(h)))
             .overflow_hidden()
-            .flex()
-            .items_center()
             .justify_center()
             .when(open, |this| {
                 this.tooltip(tooltip("Exit Picture in Picture".into(), c.p))
@@ -1958,11 +1959,7 @@ fn new_tab_tooltip(c: &Chrome) -> String {
     };
     format!(
         "{title} — {}-click to open in Split View",
-        if cfg!(target_os = "macos") {
-            "⌥"
-        } else {
-            "Alt"
-        }
+        crate::platform_copy::ALT_KEY_LABEL
     )
 }
 
@@ -2195,7 +2192,6 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
         .children(drag_motion::landing_ghost(c.window.id.as_str()))
         .when(drag::external_live(c), |this| this.child(frame_pump()))
         .children(drag::edge_glow(c))
-        .children(crate::sidebar::selected_pill::selected_row_pill(c))
         .child(
             div()
                 .id("new-tab-row")
@@ -2298,7 +2294,7 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
                                     })
                                     .child(
                                         IconButton::new("new-tab-overflow", Icon::ChevronDown, c.p)
-                                            .glyph(10.)
+                                            .glyph(ardia_theme::tokens::icon_button::S.glyph)
                                             .square(
                                                 row_look::CLOSE_BOX,
                                                 crate::sidebar::row_look::close_radius(),
@@ -2308,7 +2304,6 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
                                             } else {
                                                 p.text_tertiary
                                             })
-                                            .fills(p.toolbar_hover, p.toolbar_pressed)
                                             .tooltip("Open and recently closed tabs", c.p)
                                             .on_click({
                                                 let emit = c.emit.clone();

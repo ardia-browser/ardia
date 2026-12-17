@@ -15,9 +15,10 @@ use crate::icon_picker::{
 };
 use crate::look::{Look, Palette};
 use crate::primitives::controls::{
-    ButtonKind, PushButton, RadioLook, Toggle, profile_swatch, radio,
+    ButtonKind, PushButton, RadioLook, Toggle, profile_swatch, radio, text_field,
 };
 use crate::primitives::list::{ListRow, Row, group_frame};
+use crate::primitives::sheets::{dialog_actions, dialog_title};
 use crate::primitives::text_input::{InputEvent, TextInput, focus_input};
 use crate::profiles::create::{
     self, CreateForm, SHEET_WIDTH, SUBTITLE, TITLE, chosen_name, selected_group, share_description,
@@ -25,6 +26,10 @@ use crate::profiles::create::{
 };
 use crate::profiles::{PROFILE_SYMBOLS, tokens, unused_profile_color};
 use crate::scale::px;
+
+mod filter;
+
+use filter::FilterSheet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProfilePlace {
@@ -43,6 +48,7 @@ pub enum PeopleMsg {
     },
     AnchorAt(Option<Anchor>),
     RenameLiveFolder(String),
+    FilterLiveFolder(String),
     OpenLiveIconPicker(String),
 }
 
@@ -73,6 +79,7 @@ pub struct PeopleLayer {
     anchor: Option<Anchor>,
     create: Option<CreateSheet>,
     rename: Option<RenameSheet>,
+    filter: Option<FilterSheet>,
     picker: Option<Picker>,
     opener: Option<gpui::FocusHandle>,
 }
@@ -97,6 +104,7 @@ impl PeopleLayer {
             anchor: None,
             create: None,
             rename: None,
+            filter: None,
             picker: None,
             opener: None,
         }
@@ -111,7 +119,10 @@ impl PeopleLayer {
     }
 
     pub fn is_open(&self) -> bool {
-        self.create.is_some() || self.rename.is_some() || self.picker.is_some()
+        self.create.is_some()
+            || self.rename.is_some()
+            || self.filter.is_some()
+            || self.picker.is_some()
     }
 
     pub fn creating(&self) -> bool {
@@ -128,6 +139,7 @@ impl PeopleLayer {
             .as_ref()
             .map(|sheet| &sheet.input)
             .or_else(|| self.rename.as_ref().map(|sheet| &sheet.input))
+            .or_else(|| self.filter.as_ref().map(|sheet| &sheet.input))
     }
 
     pub fn picking_for(&self) -> Option<&ProfileId> {
@@ -149,6 +161,7 @@ impl PeopleLayer {
             }
             PeopleMsg::AnchorAt(anchor) => self.anchor = anchor,
             PeopleMsg::RenameLiveFolder(folder) => self.open_live_rename(folder, window, cx),
+            PeopleMsg::FilterLiveFolder(folder) => self.open_live_filter(folder, window, cx),
             PeopleMsg::OpenLiveIconPicker(folder) => self.open_live_picker(folder, window, cx),
         }
         cx.notify();
@@ -157,6 +170,7 @@ impl PeopleLayer {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.create = None;
         self.rename = None;
+        self.filter = None;
         self.picker = None;
         cx.notify();
     }
@@ -553,13 +567,13 @@ impl PeopleLayer {
                     .flex()
                     .flex_col()
                     .gap(px(space::XL))
-                    .child(create::title_block(TITLE, Some(SUBTITLE), p))
+                    .child(dialog_title(TITLE, Some(SUBTITLE.into()), None, p))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(px(space::L))
-                            .child(create::field(&sheet.input, p))
+                            .child(text_field(&sheet.input, p, false))
                             .child(swatches),
                     )
                     .child(group)
@@ -590,16 +604,17 @@ impl PeopleLayer {
                     .flex()
                     .flex_col()
                     .gap(px(space::L))
-                    .child(create::title_block(
+                    .child(dialog_title(
                         if sheet.live_folder.is_some() {
                             "Rename Live Folder"
                         } else {
                             "Rename Profile"
                         },
                         None,
+                        None,
                         p,
                     ))
-                    .child(create::field(&sheet.input, p))
+                    .child(text_field(&sheet.input, p, false))
                     .into_any_element(),
                 actions(
                     p,
@@ -613,8 +628,6 @@ impl PeopleLayer {
     }
 }
 
-type ClickHandler = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static>;
-
 fn actions(
     p: &Palette,
     cancel: (&'static str, &'static str),
@@ -622,21 +635,21 @@ fn actions(
     on_cancel: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_confirm: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
-    let on_cancel: ClickHandler = Box::new(on_cancel);
-    let on_confirm: ClickHandler = Box::new(on_confirm);
-    div()
-        .mt(px(space::XL))
-        .flex()
-        .items_center()
-        .gap(px(space::M))
-        .child(div().flex_1())
-        .child(PushButton::new(cancel.0, cancel.1, p).on_click(on_cancel))
-        .child(
+    dialog_actions(
+        None,
+        None,
+        [
+            PushButton::new(cancel.0, cancel.1, p)
+                .on_click(on_cancel)
+                .into_any_element(),
             PushButton::new(confirm.0, confirm.1, p)
                 .kind(ButtonKind::Primary)
-                .on_click(on_confirm),
-        )
-        .into_any_element()
+                .on_click(on_confirm)
+                .into_any_element(),
+        ],
+        p,
+    )
+    .into_any_element()
 }
 
 fn sheet_frame(
@@ -726,6 +739,7 @@ impl Render for PeopleLayer {
             .rename
             .as_ref()
             .map(|sheet| self.render_rename(sheet, &p, cx));
+        let filter = self.render_filter(&p, cx);
         let picker = self.picker.as_ref().map(|picker| {
             div()
                 .id("icon-picker-layer")
@@ -748,6 +762,7 @@ impl Render for PeopleLayer {
                 .inset_0()
                 .children(create)
                 .children(rename)
+                .children(filter)
                 .children(picker),
         )
         .with_priority(3)

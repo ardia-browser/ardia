@@ -25,19 +25,21 @@ use crate::primitives::theme_bridge::hsla;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
+mod little_extensions;
 mod pane;
 mod trailing;
 
 use crate::chrome_slots::{self, SlotId};
 use trailing::{leading_width, slot_needed, trailing, trailing_row};
 
+pub(crate) use little_extensions::LittleExtensions;
 use pane::pane_buttons;
 pub use pane::{
     PaneBadges, PaneControlLook, PaneOverflow, empty_pane_height, has_lower_row, lower_pane_bar,
     pane_controls, toolbar_width,
 };
 
-pub const FIELD_TEXT_LEFT: f32 = 8.0;
+pub const FIELD_TEXT_LEFT: f32 = space::M;
 pub const FIELD_TRAILING_INSET: f32 = ardia_theme::tokens::space::XS;
 pub const FIELD_GLYPH: f32 = 13.0;
 pub const LOCK_LEFT: f32 = 7.0;
@@ -46,7 +48,7 @@ pub const BLOCKED_POPUPS: &str = "Pop-ups blocked on this page";
 pub const LOCK_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const EXTENSION_GLYPH: f32 = 14.0;
 pub const FIELD_MIN_WIDTH: f32 = 160.0;
-pub const DIVIDER: f32 = 0.5;
+pub const DIVIDER: f32 = ardia_theme::tokens::hairline::PANEL;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IncognitoCuePlacement {
@@ -73,7 +75,8 @@ pub fn incognito_cue_placement(c: &Chrome) -> IncognitoCuePlacement {
         return IncognitoCuePlacement::TabStrip;
     }
     let has_toolbar_row = c.layout.toolbar_row > 0.0;
-    let docked_sidebar = rect_on_screen(c.layout.sidebar, c.layout.width);
+    let docked_sidebar =
+        c.layout.sidebar_uncovered() && rect_on_screen(c.layout.sidebar, c.layout.width);
     let peek_sidebar = rect_on_screen(c.layout.peek, c.layout.width);
     let sidebar_shows_field = c.layout.sidebar_field || crate::sidebar::footer::bottom_field(c);
     let sidebar_header_can_show =
@@ -651,7 +654,12 @@ pub fn page_action(c: &Chrome, tab: &Tab) -> PageAction {
                 "bookmarkPage",
             )
         }
-        AddressBarAction::Share if cfg!(target_os = "macos") && on_site() => {
+        AddressBarAction::Share
+            if ardia_state::platform::PlatformProfile::current()
+                .capabilities
+                .address_bar_share()
+                && on_site() =>
+        {
             action("url-share", "field-share", Icon::Share, "Share…", "share")
         }
         AddressBarAction::FindOnPage if on_site() => action(
@@ -1075,7 +1083,7 @@ fn address(
             progress: tab.live.progress,
             width: width.max(0.0),
             height: row.field,
-            color: field_load_color(c),
+            color: field_load_color_on(c, ink.fill.unwrap_or(c.p.card)),
             radius: row.field_radius,
         })
         .children(badges.elements(c, tab, *ink, row.field, LOCK_LEFT))
@@ -1266,20 +1274,19 @@ fn action_button(
         .into_any_element(),
     };
     let action_selector = format!("toolbar-action:{}", action.id);
-    crate::primitives::controls::TabControl::frame(
+    IconButton::toolbar_surface_on(
+        div(),
         SharedString::from(action_selector.clone()),
+        "",
         row.extension_button,
         row.button_radius,
+        action.open,
+        (ink.hover, ink.pressed),
     )
     .debug_selector(move || action_selector)
     .a11y_raw(crate::primitives::a11y::Role::Button, action.title.clone())
     .aria_disabled(!action.enabled)
-    .relative()
-    .flex_none()
-    .w(px(row.extension_button))
-    .justify_center()
     .left(px(shift))
-    .when(action.open, |this| this.bg(ink.pressed))
     .when(reorderable, |this| {
         let drag = crate::content::toolbar_extensions::ExtensionDrag {
             window: c.window.id.clone(),
@@ -1301,8 +1308,6 @@ fn action_button(
             },
         )
     })
-    .hover(move |style| style.bg(ink.hover))
-    .active(move |style| style.bg(ink.pressed))
     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     .on_mouse_down(MouseButton::Right, {
         let emit = c.emit.clone();
@@ -1561,6 +1566,10 @@ pub fn field_load_color(c: &Chrome) -> Hsla {
     hsla(preset.spec().swatch)
 }
 
+pub fn field_load_color_on(c: &Chrome, backdrop: Hsla) -> Hsla {
+    crate::content::load_color::legible_on(field_load_color(c), backdrop)
+}
+
 pub const DIM: f32 = 0.5;
 pub const DIM_MOTION: std::time::Duration = std::time::Duration::from_millis(150);
 pub const BAND_MOTION: std::time::Duration = std::time::Duration::from_millis(150);
@@ -1717,7 +1726,12 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
             window,
             key,
             || {
-                let right = (cfg!(target_os = "linux") && pane.upper)
+                let right = (ardia_state::platform::PlatformProfile::for_os(
+                    crate::window::caption_buttons::platform(),
+                )
+                .capabilities
+                .toolbar_right_menu()
+                    && pane.upper)
                     .then(window_menu::ToolbarRight::default);
                 div()
                     .relative()

@@ -19,9 +19,9 @@ use crate::site::model::{
 };
 use crate::site::parts::{
     Chip, Click, ExtensionCell, HIDDEN_ELEMENTS_WIDTH, PanelRow, SECTION_GAP, SECTION_TOP,
-    SETTING_BADGE, SETTING_HEIGHT, SITE_PANEL_WIDTH, ZOOM_WIDTH, action_tile, caution, chip_button,
-    emit_click, extension_tile, grid_columns, more_button, panel_header, panel_separator,
-    section_label, setting_row, tile_grid, tile_row,
+    SETTING_BADGE, SETTING_HEIGHT, SITE_PANEL_WIDTH, ZOOM_BAR, ZOOM_WIDTH, action_tile, caution,
+    chip_button, emit_click, extension_tile, grid_columns, more_button, panel_header,
+    panel_separator, section_label, setting_row, tile_grid, tile_row,
 };
 use crate::site::prompts::PromptPlace;
 use crate::site::spec::{PanelSpec, Run, panel_spec};
@@ -361,15 +361,12 @@ pub fn site_controls_panel(
     }
     let look = connection_look(spec.level, p.destructive);
     body.push(
-        div()
-            .mx(px(space::XL))
+        crate::primitives::list::divider(p, false, panel::INSET)
             .mt(px(if spec.rows.is_some() {
                 space::M
             } else {
                 space::XL
             }))
-            .h(px(0.5))
-            .bg(p.divider)
             .into_any_element(),
     );
     body.push(
@@ -449,7 +446,7 @@ fn menu_click(c: &Chrome, target: MenuTarget) -> Click {
 
 pub fn zoom_panel(c: &Chrome, ui: &SiteUi, tab: &Tab, place: PanelPlace) -> AnyElement {
     let p = c.p;
-    let bar = 48.0;
+    let bar = ZOOM_BAR;
     let emit_in = c.emit.clone();
     let row = div()
         .id("site-zoom-panel-row")

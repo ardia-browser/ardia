@@ -467,9 +467,18 @@ impl OnboardingWindowView {
     }
 
     pub(super) fn warm_desktop_icons(&self) {
-        for path in std::iter::once(FINDER).chain(DOCK_APPS) {
+        for path in std::iter::once(FINDER)
+            .chain(DOCK_APPS)
+            .chain(source::own_bundle())
+        {
             self.host.file_icon(path, 64.0);
         }
+    }
+
+    fn ardia_dock_icon(&self, size: f32) -> AnyElement {
+        img(source::system_app_icon(self.host.as_ref(), 64.0))
+            .size(px(size))
+            .into_any_element()
     }
 
     fn desktop_icon(&self, path: &'static str, size: f32) -> AnyElement {
@@ -578,7 +587,7 @@ impl OnboardingWindowView {
                                 cx.new(|_| crate::primitives::controls::EmptyDrag)
                             })
                         })
-                        .child(img(source::app_icon()).size(px(icon.side)))
+                        .child(self.ardia_dock_icon(icon.side))
                         .when(frame.open > 0.0, |el| {
                             el.child(
                                 at(icon.side * 0.5 - 2., icon.side - 1., 4., 4.)
@@ -615,12 +624,14 @@ mod tests {
         login: false,
     };
 
-    #[cfg(target_os = "macos")]
     #[gpui::test]
     fn desktop_buttons_follow_tab_order_and_activate_on_key_up(cx: &mut gpui::TestAppContext) {
         use crate::onboarding::Step;
 
-        cx.update(crate::bind_global_keybindings);
+        cx.update(|cx| {
+            crate::platform::set(ardia_state::platform::Platform::Mac, cx);
+            crate::bind_global_keybindings(cx);
+        });
         let host = crate::mock::MockUiHost::fresh();
         let handle = cx.add_window(|window, cx| {
             cx.set_reduce_motion(true);

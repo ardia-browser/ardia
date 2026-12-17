@@ -7,8 +7,8 @@ use ardia_state::{Action, BrowserState, TabId, WindowId};
 use ardia_theme::layout::panel;
 use ardia_theme::tokens::{radius, space};
 use gpui::{
-    AnyElement, App, ClickEvent, FontWeight, Hsla, IntoElement, ParentElement, ScrollDelta,
-    ScrollEvent, SharedString, Styled, TouchPhase, Window, div, prelude::*,
+    AnimationExt, AnyElement, App, ClickEvent, FontWeight, Hsla, IntoElement, ParentElement,
+    ScrollDelta, ScrollEvent, SharedString, Styled, TouchPhase, Window, div, prelude::*,
 };
 
 use crate::content::load_fill::{LoadFill, LoadFrame};
@@ -84,10 +84,12 @@ pub fn control_line(caller: Option<&ControlCaller>) -> (String, String, String) 
 }
 
 pub const CONTROL_HOLD: Duration = Duration::from_millis(3000);
-pub const CONTROL_PILL_MOTION: Duration = Duration::from_millis(150);
+pub const CONTROL_PILL_MOTION: Duration = crate::window::overlay_stage::APPEAR;
 pub const CONTROL_PILL_HEIGHT: f32 = 32.0;
 pub const CONTROL_PILL_BOTTOM: f32 = 12.0;
 pub const CONTROL_DOT: f32 = 20.0;
+pub const CONTROL_PILL_ROOM: f32 = 320.0;
+pub const HANDOFF_CARD_ESTIMATE: f32 = 150.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NavigationStep {
@@ -230,9 +232,15 @@ pub const LOADING_GLOW_WIDTH: f32 = 280.0;
 pub const LOADING_GLOW_PAGE_SHARE: f32 = 0.8;
 pub const LOADING_GLOW_HEIGHT: f32 = 48.0;
 pub const LOADING_GLOW_EDGE_SHARE: f32 = 0.4;
+
+pub fn loading_glow_room(layout: &ChromeLayout, toolbar_collapsed: bool) -> bool {
+    let field_in_toolbar = layout.toolbar > 0.0 && !toolbar_collapsed;
+    let field_in_sidebar = layout.sidebar_field && layout.sidebar.is_some();
+    !field_in_toolbar && !field_in_sidebar
+}
 pub const NOTICE_HEIGHT: f32 = 28.0;
 pub const TAB_SWIPE_DISTANCE: f32 = 16.0;
-pub const HAIRLINE: f32 = 0.5;
+pub use crate::primitives::tokens::HAIRLINE;
 const UNRESPONSIVE_WIDTH: f32 = 320.0;
 const HANDOFF_WIDTH: f32 = 320.0;
 const HANDOFF_PILL_WIDTH: f32 = 300.0;
@@ -1096,6 +1104,7 @@ impl PaneOverlays {
         tab: &TabId,
         overlay: &PageOverlay,
         now: Instant,
+        stage: &crate::window::overlay_stage::OverlayStage,
     ) -> Vec<AnyElement> {
         let mut out = Vec::new();
         if let Some(text) = self.status.text.as_ref() {
@@ -1130,7 +1139,7 @@ impl PaneOverlays {
                 ));
             }
         }
-        out.extend(pane_marks(c, page, tab, overlay));
+        out.extend(pane_marks(c, page, tab, overlay, Some(stage)));
         out
     }
 
@@ -1306,7 +1315,46 @@ fn crashed_page(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
     .into_any_element()
 }
 
-fn handoff_card(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyElement {
+pub fn handoff_rect(
+    layout: &ChromeLayout,
+    page: Rect,
+    card: &HandoffCard,
+    measured: Option<f32>,
+) -> Rect {
+    let (width, height) = if card.collapsed {
+        (HANDOFF_PILL_WIDTH, CONTROL_PILL_HEIGHT)
+    } else {
+        (HANDOFF_WIDTH, measured.unwrap_or(HANDOFF_CARD_ESTIMATE))
+    };
+    let width = width.min((page.w - 2.0 * space::L).max(0.0));
+    let left = (page.x + page.w - width - space::L).max(page.x);
+    let edge =
+        crate::window::caption_buttons::page_top_clear_of_corner(layout, left, width, page.y);
+    Rect::new(left, edge + space::L, width, height)
+}
+
+fn stage_appear<E: IntoElement + Styled + 'static>(element: E, id: String, top: f32) -> AnyElement {
+    element
+        .with_animation(
+            SharedString::from(id),
+            gpui::Animation::new(crate::window::overlay_stage::APPEAR)
+                .with_easing(crate::window::overlay_stage::appear_ease),
+            move |this, progress| {
+                this.opacity(progress).top(px(
+                    top - crate::window::overlay_stage::appear_travel(progress)
+                ))
+            },
+        )
+        .into_any_element()
+}
+
+fn handoff_card(
+    c: &Chrome,
+    page: Rect,
+    tab: &TabId,
+    card: &HandoffCard,
+    stage: Option<&crate::window::overlay_stage::OverlayStage>,
+) -> AnyElement {
     let p = c.p;
     let answer = |done: bool| {
         Msg::PaneOverlay(PaneOverlayMsg::AnswerHandoff {
@@ -1326,31 +1374,22 @@ fn handoff_card(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
             id: card.id.clone(),
         }),
     ));
-    let width = HANDOFF_WIDTH.min((page.w - 2.0 * space::L).max(0.0));
-    let left = (page.x + page.w - width - space::L).max(page.x);
-    let edge =
-        crate::window::caption_buttons::page_top_clear_of_corner(c.layout, left, width, page.y);
-    div()
-        .id("handoff-card")
+    let key = crate::window::overlay_stage::StageKey::Handoff(tab.clone());
+    let rect = handoff_rect(c.layout, page, card, None);
+    let top = rect.y + stage.map_or(0.0, |stage| stage.shift(&key));
+    let panel = p
+        .sheet_panel("handoff-card", radius::sheet())
         .debug_selector(|| "handoff-card".into())
         .a11y(
             Role::Alert,
             format!("Your turn in {}: {}", card.site, card.reason),
         )
         .absolute()
-        .left(px(left))
-        .top(px(edge + space::L))
-        .w(px(width))
-        .occlude()
+        .left(px(rect.x))
+        .w(px(rect.w))
         .p(px(space::L))
-        .rounded(px(radius::sheet()))
-        .bg(p.popover_fill)
-        .border(px(HAIRLINE))
-        .border_color(p.popover_border)
-        .shadow(vec![shadow(p.shadow, 10.0, 48.0)])
         .flex()
         .flex_col()
-        .child(crate::content::web_slot::page_hole(radius::sheet()))
         .child(
             div()
                 .flex()
@@ -1415,10 +1454,19 @@ fn handoff_card(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
                         .child(div().debug_selector(|| "handoff-done".into()).child(done)),
                 ),
         )
-        .into_any_element()
+        .children(
+            stage.map(|_| crate::window::overlay_stage::measure(c.window.id.as_str(), key.clone())),
+        );
+    stage_appear(panel, format!("handoff-appear:{}", card.id), top)
 }
 
-fn handoff_pill(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyElement {
+fn handoff_pill(
+    c: &Chrome,
+    page: Rect,
+    tab: &TabId,
+    card: &HandoffCard,
+    stage: Option<&crate::window::overlay_stage::OverlayStage>,
+) -> AnyElement {
     let p = c.p;
     let answer = |done: bool| {
         Msg::PaneOverlay(PaneOverlayMsg::AnswerHandoff {
@@ -1435,36 +1483,25 @@ fn handoff_pill(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
         .chip()
         .keyboard()
         .on_click(c.emit.click(answer(true)));
-    let width = HANDOFF_PILL_WIDTH.min((page.w - 2.0 * space::L).max(0.0));
-    let left = (page.x + page.w - width - space::L).max(page.x);
-    let edge =
-        crate::window::caption_buttons::page_top_clear_of_corner(c.layout, left, width, page.y);
-    div()
-        .id("handoff-pill")
+    let key = crate::window::overlay_stage::StageKey::Handoff(tab.clone());
+    let rect = handoff_rect(c.layout, page, card, None);
+    let top = rect.y + stage.map_or(0.0, |stage| stage.shift(&key));
+    let pill = p
+        .control_panel("handoff-pill", capsule(CONTROL_PILL_HEIGHT))
         .debug_selector(|| "handoff-pill".into())
         .a11y(
             Role::Alert,
             format!("Waiting for you in {}: {}", card.site, card.reason),
         )
         .absolute()
-        .left(px(left))
-        .top(px(edge + space::L))
-        .w(px(width))
+        .left(px(rect.x))
+        .w(px(rect.w))
         .h(px(CONTROL_PILL_HEIGHT))
-        .occlude()
         .pl(px(space::M))
         .pr(px(space::XS))
-        .rounded(px(CONTROL_PILL_HEIGHT / 2.0))
-        .bg(p.popover_fill)
-        .border(px(HAIRLINE))
-        .border_color(p.popover_border)
-        .shadow(vec![shadow(p.shadow, 6.0, 24.0)])
         .flex()
         .items_center()
         .gap(px(space::S))
-        .child(crate::content::web_slot::page_hole(
-            CONTROL_PILL_HEIGHT / 2.0,
-        ))
         .child(icon(Icon::Shield, 12.0, p.text_secondary))
         .child(
             div()
@@ -1489,11 +1526,17 @@ fn handoff_pill(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
                 .debug_selector(|| "handoff-pill-done".into())
                 .flex_none()
                 .child(done),
-        )
-        .into_any_element()
+        );
+    stage_appear(pill, format!("handoff-appear:{}", card.id), top)
 }
 
-pub fn pane_marks(c: &Chrome, page: Rect, tab: &TabId, overlay: &PageOverlay) -> Vec<AnyElement> {
+pub fn pane_marks(
+    c: &Chrome,
+    page: Rect,
+    tab: &TabId,
+    overlay: &PageOverlay,
+    stage: Option<&crate::window::overlay_stage::OverlayStage>,
+) -> Vec<AnyElement> {
     let mut out = Vec::new();
     if overlay.agent {
         out.push(agent_edge(c, page));
@@ -1503,9 +1546,9 @@ pub fn pane_marks(c: &Chrome, page: Rect, tab: &TabId, overlay: &PageOverlay) ->
     }
     if let Some(card) = overlay.handoff.as_ref() {
         out.push(if card.collapsed {
-            handoff_pill(c, page, tab, card)
+            handoff_pill(c, page, tab, card, stage)
         } else {
-            handoff_card(c, page, tab, card)
+            handoff_card(c, page, tab, card, stage)
         });
     }
     out
@@ -1625,6 +1668,12 @@ fn loading_glow(c: &Chrome, page: Rect, frame: LoadFrame) -> AnyElement {
     use crate::content::load_fill::{centred_fade, edge_layers};
     let width = loading_glow_width(page.w);
     let height = LOADING_GLOW_HEIGHT.min(page.h.max(0.0));
+    let page_ground = c
+        .active
+        .and_then(|tab| {
+            ardia_state::adaptive_dark::page_tint(c.state, tab, c.look.app_dark(c.state))
+        })
+        .map(crate::primitives::theme_bridge::hsla);
     div()
         .id("loading-glow")
         .a11y(Role::ProgressIndicator, "Loading page")
@@ -1636,7 +1685,10 @@ fn loading_glow(c: &Chrome, page: Rect, frame: LoadFrame) -> AnyElement {
         .h(px(height))
         .child(edge_layers(
             frame,
-            crate::content::toolbar::field_load_color(c),
+            crate::content::load_color::legible_on_known(
+                crate::content::toolbar::field_load_color(c),
+                page_ground,
+            ),
             width,
             height,
             &centred_fade(LOADING_GLOW_EDGE_SHARE),
@@ -1745,13 +1797,21 @@ fn control_pill(
     let slide = if reduce_motion {
         0.0
     } else {
-        8.0 * (1.0 - appear)
+        crate::window::overlay_stage::appear_travel(appear)
     };
+    let (lean_left, lean_right) = crate::window::overlay_stage::centring_insets(
+        c.layout,
+        page.x + space::L,
+        page.right() - space::L,
+        CONTROL_PILL_ROOM,
+    );
     div()
         .absolute()
         .debug_selector(|| "control-pill".into())
         .left(px(page.x + space::L))
         .w(px((page.w - 2.0 * space::L).max(0.0)))
+        .pl(px(lean_left))
+        .pr(px(lean_right))
         .top(px(page.y + page.h
             - CONTROL_PILL_BOTTOM
             - CONTROL_PILL_HEIGHT
@@ -2523,6 +2583,43 @@ mod tests {
             peek,
             ..crate::window::layout::LayoutInput::for_tests(kind)
         })
+    }
+
+    fn minimal_layout_of(kind: EffectiveLayout) -> ChromeLayout {
+        crate::window::layout::chrome_layout(crate::window::layout::LayoutInput {
+            width: 1200.0,
+            height: 800.0,
+            layout: kind,
+            inset: 9.0,
+            sidebar_width: 236.0,
+            trailing: false,
+            dock: 1.0,
+            peek: 0.0,
+            compact: false,
+            full_screen: false,
+            titled_by_desktop: false,
+            page_full_screen: false,
+            has_sidebar: true,
+            field_hidden: true,
+            window_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
+            window_edge_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
+        })
+    }
+
+    #[test]
+    fn the_loading_glow_shows_whenever_no_address_field_can_carry_the_load() {
+        let arc_field = layout_of(EffectiveLayout::ArcSidebar, 1.0, 0.0);
+        assert!(arc_field.sidebar_field && arc_field.sidebar.is_some());
+        assert!(!loading_glow_room(&arc_field, false));
+        let arc_minimal = minimal_layout_of(EffectiveLayout::ArcSidebar);
+        assert!(arc_minimal.sidebar.is_some() && !arc_minimal.sidebar_field);
+        assert!(loading_glow_room(&arc_minimal, false));
+        let arc_hidden = layout_of(EffectiveLayout::ArcSidebar, 0.0, 0.0);
+        assert!(loading_glow_room(&arc_hidden, false));
+        let toolbar = layout_of(EffectiveLayout::Sidebar, 1.0, 0.0);
+        assert!(toolbar.toolbar > 0.0);
+        assert!(!loading_glow_room(&toolbar, false));
+        assert!(loading_glow_room(&toolbar, true));
     }
 
     fn opened_in(placement: HistoryPlacement) -> PaneOverlays {

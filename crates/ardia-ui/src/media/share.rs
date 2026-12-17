@@ -14,8 +14,8 @@ use gpui::{
 
 use crate::host::UiHost;
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
-use crate::popovers::panel::{header, pill, pill_with, surface};
-use crate::primitives::controls::{BadgeTone, Checkbox, Segmented, badge};
+use crate::popovers::panel::{header, pill, primary_pill, surface};
+use crate::primitives::controls::{BadgeTone, ButtonKind, Checkbox, PushButton, Segmented, badge};
 use crate::primitives::favicon::render_favicon;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
@@ -316,7 +316,7 @@ fn source_card(
     let share_id = card.id.clone();
     let share_host = Arc::clone(c.host);
     let kind = card.kind;
-    let button = crate::primitives::controls::PushButton::surface(
+    let button = PushButton::surface(
         SharedString::from(format!("share-card:{}", card.id)),
         card.title.clone(),
         move |event, window, _| {
@@ -597,7 +597,16 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
                     .child(crate::i18n::t("To share a window or your entire screen, turn on Ardia in System Settings › Privacy & Security › Screen Recording, then quit and reopen Ardia.")),
             )
             .child(
-                crate::primitives::controls::inline_action("share-open-settings","Open System Settings",p.accent,move |_,_,_|{ardia_telemetry::counts::count("share_picker_screen_recording_asked");host.screen_share_command(crate::host::ScreenShareCommand::RequestRecording)}).debug_selector(|| "share-open-settings".into()).text_size(px(TypeSize::Small.points())).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("Open System Settings")),
+                div().flex().child(
+                    div().debug_selector(|| "share-open-settings".into()).child(
+                        PushButton::new("share-open-settings", "Open System Settings", p)
+                            .kind(ButtonKind::Link)
+                            .on_click(move |_, _, _| {
+                                ardia_telemetry::counts::count("share_picker_screen_recording_asked");
+                                host.screen_share_command(crate::host::ScreenShareCommand::RequestRecording)
+                            }),
+                    ),
+                ),
             )
             .into_any_element()
     } else if cards.is_empty() {
@@ -690,7 +699,8 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
                                 "share-segments",
                                 Segment::ALL.iter().position(|s| *s == segment).unwrap_or(0),
                                 p,
-                            ),
+                            )
+                            .label("Share"),
                             |seg, s| seg.option(s.title(), None),
                         )
                         .fill(true)
@@ -735,21 +745,17 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
                     },
                 )))
                 .child(
-                    div()
-                        .debug_selector(|| "share-confirm".into())
-                        .when(share_pick.is_none(), |this| this.opacity(0.4))
-                        .child(pill_with(
-                            true,
-                            "share-confirm",
-                            "Share",
-                            p,
-                            move |_, _, _| {
+                    div().debug_selector(|| "share-confirm".into()).child(
+                        PushButton::new("share-confirm", "Share", p)
+                            .kind(ButtonKind::Primary)
+                            .disabled(share_pick.is_none())
+                            .on_click(move |_, _, _| {
                                 share(&share_host, &share_tab, &share_request, share_pick.clone())
-                            },
-                        )),
+                            }),
+                    ),
                 ),
         );
-    let left = page.x + (page.w - width) / 2.0;
+    let left = crate::window::overlay_stage::centred_left(c.layout, page, width);
     let edge =
         crate::window::caption_buttons::page_top_clear_of_corner(c.layout, left, width, page.y);
     Some(
@@ -840,8 +846,7 @@ pub fn share_bar(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
         } else if share.switchable {
             div()
                 .debug_selector(|| "share-instead".into())
-                .child(pill_with(
-                    true,
+                .child(primary_pill(
                     "share-instead",
                     "Share This Tab Instead",
                     p,

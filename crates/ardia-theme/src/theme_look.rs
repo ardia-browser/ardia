@@ -410,12 +410,14 @@ pub(crate) fn set_plugin_style(style: crate::plugin_style::Style) {
 }
 
 pub fn configured_width() -> Option<f32> {
-    ACTIVE
-        .read()
-        .unwrap_or_else(|p| p.into_inner())
-        .base
-        .as_ref()?
-        .sidebar_width
+    crate::dev_tokens::value(crate::dev_tokens::TokenSlot::MetricsSidebarWidth).or_else(|| {
+        ACTIVE
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .base
+            .as_ref()?
+            .sidebar_width
+    })
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -535,11 +537,13 @@ pub fn new_tab_at_top() -> Option<bool> {
 }
 
 pub fn themed_metrics() -> Option<LookMetrics> {
-    with_look(|look| look.map(|l| l.metrics))
+    crate::dev_tokens::metrics_over(with_look(|look| look.map(|l| l.metrics)))
 }
 
 pub fn home_sidebar_width() -> f32 {
-    with_look(|look| look?.sidebar_width).map_or(crate::layout::DEFAULT_SIDEBAR_WIDTH, f32::round)
+    crate::dev_tokens::value(crate::dev_tokens::TokenSlot::MetricsSidebarWidth)
+        .or_else(|| with_look(|look| look?.sidebar_width))
+        .map_or(crate::layout::DEFAULT_SIDEBAR_WIDTH, f32::round)
 }
 
 #[cfg(test)]
@@ -663,7 +667,7 @@ mod tests {
                 radius::chrome(),
                 radius::pinned(),
             ],
-            [4.0, 8.0, 12.0, 16.0, 8.0, 8.0, 12.0]
+            [4.0, 8.0, 12.0, 16.0, 8.0, 10.0, 10.0]
         );
         let (look, _) = parsed(json!({"metrics": {"radius": {"panel": 20, "row": 4}}}));
         assert!(set_active_look(look));

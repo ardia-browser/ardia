@@ -159,7 +159,7 @@ pub fn shortcut_of_on(platform: Platform, keystroke: &Keystroke) -> Option<Short
     ))
 }
 
-pub use delete_profile::delete_profile_question;
+pub use delete_profile::{delete_profile_question, delete_profile_question_on};
 pub use destination::{SettingsDestination, request};
 
 pub fn request_pane(pane: Pane, cx: &mut App) {
@@ -213,7 +213,6 @@ pub struct SettingsWindowView {
     pub(crate) menu_active: Option<usize>,
     menu_return: Option<FocusHandle>,
     pub(crate) system: rows::System,
-    app_icons: std::cell::OnceCell<Vec<crate::host::AppIconChoice>>,
     pub(crate) login: Option<crate::host::LoginItemState>,
     pub(crate) menu: Option<SharedString>,
     pub(crate) profile: Option<ardia_state::ProfileId>,
@@ -349,6 +348,11 @@ impl SettingsWindowView {
             cx.observe_window_appearance(window, |this, window, cx| {
                 this.sync(Topics::ALL, window, cx)
             }),
+            cx.observe_global_in::<gpui::HotReloadGeneration>(window, |this, window, cx| {
+                crate::look::clear_dev_caches();
+                this.look.forget();
+                this.sync(Topics::ALL, window, cx)
+            }),
             cx.observe_button_layout_changed(window, |this, _, cx| {
                 crate::scale::sync(&this.state, cx);
             }),
@@ -432,7 +436,6 @@ impl SettingsWindowView {
             menu_active: None,
             menu_return: None,
             system: rows::System::default(),
-            app_icons: std::cell::OnceCell::new(),
             login: None,
             menu: None,
             profile: requested.as_ref().and_then(|d| d.profile.clone()),
@@ -789,8 +792,8 @@ impl SettingsWindowView {
         }
     }
 
-    pub(crate) fn app_icons(&self) -> &[crate::host::AppIconChoice] {
-        self.app_icons.get_or_init(|| self.host.app_icons())
+    pub(crate) fn app_icons(&self) -> Vec<crate::host::AppIconChoice> {
+        self.host.app_icons()
     }
 
     pub fn detail(&self) -> Option<&subpages::Detail> {
@@ -2729,7 +2732,7 @@ impl SettingsWindowView {
                     }),
             )
             .child(self.nav(window, cx))
-            .child(div().flex_none().w(px(1.)).h_full().bg(p.divider))
+            .child(crate::primitives::shapes::Divider::vertical(&p).thick())
             .child(
                 div()
                     .id("settings-card")

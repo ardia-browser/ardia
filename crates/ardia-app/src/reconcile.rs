@@ -112,6 +112,7 @@ const PAGE_SLOT_ATTEMPTS: u32 = 3;
 const PAGE_SLOT_ATTACH_WAITS: u32 = 100;
 const PAGE_SLOT_RETRY_DELAY: Duration = Duration::from_millis(50);
 const PAGE_SLOT_SLOW_ATTACH_DELAY: Duration = Duration::from_secs(1);
+const BUSY_ADOPTION_RETRY: Duration = Duration::from_millis(32);
 
 fn is_still_opening(problem: &EngineError) -> bool {
     matches!(problem, EngineError::Failed(message) if message.contains("still opening"))
@@ -388,7 +389,6 @@ impl AppCoordinator {
             None
         };
         self.open_new_windows(&state, &engine, only_window);
-        #[cfg(windows)]
         self.hold_wanted_pages();
         if shows_before_tabs && self.bridge.lock().gpui_requested.len() > requested {
             self.windows_waiting_to_show
@@ -460,35 +460,6 @@ impl AppCoordinator {
         self.apply_mouse_gestures(state.settings.mouse_gestures);
         self.apply_middle_click_autoscroll(state.settings.middle_click_autoscroll);
         self.apply_page_scroll_bars(state.settings.page_scroll_bars);
-    }
-
-    #[cfg(windows)]
-    pub(crate) fn hold_page(&self, window: &WindowId) {
-        let native = self.engine().and_then(|engine| {
-            let engine_window = self.engine_window(window)?;
-            engine
-                .native_window_handle(engine_window)
-                .ok()
-                .map(|native| native.handle().as_ptr() as isize)
-        });
-        if let Some(native) = native.filter(|native| *native != 0) {
-            crate::page_inert::hold(self.weak(), window.clone(), native);
-        }
-    }
-
-    #[cfg(windows)]
-    pub(crate) fn hold_wanted_pages(&self) {
-        let wanted: Vec<WindowId> = self
-            .bridge
-            .lock()
-            .page_inert_wanted
-            .iter()
-            .filter(|window| !crate::page_inert::holds(window))
-            .cloned()
-            .collect();
-        for window in wanted {
-            self.hold_page(&window);
-        }
     }
 
     fn primary_tabs_released(&self, has_primary: bool, primary_tabs: Option<WindowTabs>) -> bool {
@@ -685,7 +656,10 @@ impl AppCoordinator {
                 bridge.unattached.remove(window);
                 bridge.windows.insert(window.clone(), engine_window);
                 drop(bridge);
-                #[cfg(windows)]
+                self.register_app_window(
+                    window,
+                    ardia_platform::HostWindowHandle::from_ptr(native.as_ptr()),
+                );
                 self.hold_wanted_pages();
                 self.mark_dirty();
             }
@@ -706,13 +680,11 @@ impl AppCoordinator {
         let Some(engine) = self.engine().filter(|engine| engine.app_owns_windows()) else {
             return;
         };
-        let windows: Vec<EngineWindowId> = self
-            .bridge
-            .lock()
-            .windows
-            .iter()
-            .map(|(_, window)| *window)
-            .collect();
+        let windows: Vec<EngineWindowId> = {
+            let mut bridge = self.bridge.lock();
+            bridge.app_windows.clear();
+            bridge.windows.iter().map(|(_, window)| *window).collect()
+        };
         for window in windows {
             engine.detach_app_window(window);
         }
@@ -795,7 +767,7 @@ impl AppCoordinator {
             };
             let adoption = engine.adopt_tab(engine_window, stray);
             if matches!(adoption, Ok(Adoption::Busy)) {
-                self.mark_dirty();
+                self.retry_busy_adoption();
                 continue;
             }
             let placeholder = {
@@ -858,7 +830,7 @@ impl AppCoordinator {
                     self.bridge.lock().set_tab_home(tab, target);
                     self.forget_page_views(engine_tab);
                 }
-                Ok(Adoption::Busy) => self.mark_dirty(),
+                Ok(Adoption::Busy) => self.retry_busy_adoption(),
                 Ok(Adoption::Refused) | Err(_) => {
                     log::info!(
                         "{tab} couldn't move with its page, so it reloads in its new window"
@@ -904,6 +876,7 @@ impl AppCoordinator {
     }
 
     fn refresh_profile_bindings(&self, state: &BrowserState) {
+        let mut abandoned = Vec::new();
         let cleared_settings = {
             let mut bridge = self.bridge.lock();
             let stale: Vec<ProfileId> = bridge
@@ -925,7 +898,7 @@ impl AppCoordinator {
                 bridge.stale_profile_recoveries.remove(profile);
                 bridge.profile_waits.remove(profile);
                 bridge.settings_services.forget_profile(profile);
-                bridge.new_tab_pages.forget_profile(profile);
+                abandoned.extend(bridge.new_tab_pages.forget_profile(profile));
                 bridge.toolbar_snapshots.retain(|window, _| {
                     state
                         .window(window.as_str())
@@ -969,6 +942,9 @@ impl AppCoordinator {
             }
             cleared_settings
         };
+        for tab in abandoned {
+            self.clear_extension_wait(&tab);
+        }
         if cleared_settings {
             self.signal.emit(ardia_ui::host_data::HostTopics::SYNC);
         }
@@ -1136,6 +1112,25 @@ impl AppCoordinator {
         }
     }
 
+    fn retry_busy_adoption(&self) {
+        if std::mem::replace(&mut self.bridge.lock().busy_adoption_retry, true) {
+            return;
+        }
+        let wait = self
+            .clock()
+            .sleep("ardia-busy-adoption-retry", BUSY_ADOPTION_RETRY);
+        let me = self.weak();
+        self.spawn_under(crate::counted::token(), async move {
+            let _ = wait.await;
+            if let Some(coordinator) = me.upgrade() {
+                coordinator.bridge.lock().busy_adoption_retry = false;
+                if !coordinator.is_shutting_down() {
+                    coordinator.mark_dirty();
+                }
+            }
+        });
+    }
+
     fn schedule_page_slot_retry(&self, window: &WindowId, at: Instant, now: Instant) {
         let should_schedule = {
             let mut bridge = self.bridge.lock();
@@ -1222,6 +1217,7 @@ impl AppCoordinator {
                 bridge.placeholders.remove(&window);
                 bridge.gpui_requested.remove(&window);
                 bridge.unattached.remove(&window);
+                bridge.app_windows.remove(&window);
             }
             self.forget_closed_window(&window);
             self.rehome_waiting_links(&window, state, engine);
@@ -1741,7 +1737,7 @@ impl AppCoordinator {
         bridge.forget_extension_load(profile);
         bridge.settings_services.forget_profile(profile);
         bridge.settings_data.forget_profile(profile);
-        bridge.new_tab_pages.forget_profile(profile);
+        let abandoned = bridge.new_tab_pages.forget_profile(profile);
         bridge.toolbar_snapshots.retain(|window, _| {
             state
                 .window(window.as_str())
@@ -1796,6 +1792,10 @@ impl AppCoordinator {
             bridge
                 .window_profiles
                 .retain(|_, current| current != profile);
+        }
+        drop(bridge);
+        for tab in abandoned {
+            self.clear_extension_wait(&tab);
         }
     }
 
@@ -2003,6 +2003,7 @@ impl AppCoordinator {
                 }
                 self.note_recovered_stale_profile(&wanted);
                 self.content_blocker_profile_loaded(profile, id);
+                self.watch_chromium_groups(profile);
                 self.note_profile_loaded(profile);
                 self.note_profile_reloaded(profile);
                 self.page_icons_profile_opened();
@@ -2237,6 +2238,7 @@ impl AppCoordinator {
                     self.push_memory_saver();
                 }
                 self.mark_dirty();
+                self.watch_chromium_groups(profile);
                 self.note_profile_loaded(profile);
                 self.note_profile_reloaded(profile);
                 self.page_icons_profile_opened();
@@ -2613,6 +2615,7 @@ impl AppCoordinator {
         let Ok(info) = engine.tab_info(engine_tab) else {
             return;
         };
+        self.note_group_tab(tab, &info);
         let Some(folder) = self.service_profile_dir(profile) else {
             return;
         };
@@ -2658,6 +2661,9 @@ impl AppCoordinator {
             let prev = bridge.tabs.by_left(tab).copied();
             let fresh = prev != Some(engine_tab);
             bridge.tabs.insert(tab.clone(), engine_tab);
+            if fresh {
+                bridge.chromium_groups.sessions.remove_left(tab);
+            }
             let container = if fresh {
                 listed.and_then(|listed| listed.container_id.clone())
             } else if let Some(existing) = bridge.tab_bindings.get(tab) {
@@ -2742,6 +2748,9 @@ impl AppCoordinator {
                 ardia_telemetry::counts::count("tab_loading_backdrops_applied");
             }
         }
+        if let Some(info) = native.as_ref() {
+            self.note_group_tab(tab, info);
+        }
         self.replay_asks_held_for(engine_tab);
         self.note_tab_had_page(tab);
         self.dispatch_quietly(Action::UpdatePage {
@@ -2755,34 +2764,42 @@ impl AppCoordinator {
         if let Some(engine) = engine {
             let _ = engine.tab_command(engine_tab, TabCommand::DeliverHeldPageMessages);
         }
-        self.flush_hard_reload(tab, engine_tab, true);
+        self.flush_deferred_reload(tab, engine_tab, true);
         self.mark_dirty();
     }
 
-    pub(crate) fn flush_hard_reload(
+    pub(crate) fn flush_deferred_reload(
         &self,
         tab: &TabId,
         engine_tab: EngineTabId,
         defer_if_opening: bool,
     ) {
-        if !self.bridge.lock().hard_reload_on_bind(tab) {
+        let Some(reload) = self.bridge.lock().runtime(tab).reload_on_bind else {
             return;
-        }
+        };
         let Some(engine) = self.engine() else {
             return;
         };
         if self.engine_tab(tab) != Some(engine_tab) {
             return;
         }
-        match engine.reload_ignoring_cache(engine_tab) {
-            Ok(()) => {
-                self.bridge.lock().set_hard_reload_on_bind(tab, false);
+        if reload == crate::coordinator::ReloadOnBind::Soft {
+            if !defer_if_opening
+                || engine
+                    .tab_info(engine_tab)
+                    .is_ok_and(|info| info.tab_id > 0 && !info.closed)
+            {
+                self.reload_accepted(tab);
             }
+            return;
+        }
+        match engine.reload_ignoring_cache(engine_tab) {
+            Ok(()) => self.reload_accepted(tab),
             Err(EngineError::Failed(message))
                 if defer_if_opening && message.contains("still opening") => {}
             Err(problem) if problem.is_gone() => {}
             Err(problem) => {
-                self.bridge.lock().set_hard_reload_on_bind(tab, false);
+                self.bridge.lock().cancel_reload(tab);
                 log::warn!("{tab} couldn't hard reload after materializing: {problem}");
             }
         }
@@ -2814,6 +2831,7 @@ impl AppCoordinator {
         let (engine_tab, share_idle) = {
             let mut bridge = self.bridge.lock();
             let engine_tab = bridge.tabs.remove_left(tab);
+            bridge.chromium_groups.sessions.remove_left(tab);
             bridge.tab_bindings.remove(tab);
             if let Some(runtime) = bridge.tab_runtime.get_mut(tab) {
                 runtime.engine = Default::default();
@@ -2862,12 +2880,17 @@ impl AppCoordinator {
         if engine_tab.is_some() {
             self.end_upload_arms_for_unbound_tab(tab);
         }
-        if engine_tab.is_some() && self.store().snapshot().tab(tab.as_str()).is_some() {
+        if engine_tab.is_some()
+            && let Some(listed) = self.store().snapshot().tab(tab.as_str())
+        {
             self.dispatch_quietly(Action::UpdatePage {
                 tab: tab.clone(),
                 update: PageUpdate {
                     engine_tab_id: Some(None),
                     loading: Some(false),
+                    new_tab_home: (listed.live.new_tab_home
+                        == Some(ardia_state::new_tab_home::NewTabHome::Opening))
+                    .then_some(Some(ardia_state::new_tab_home::NewTabHome::Opening)),
                     ..PageUpdate::default()
                 },
             });
@@ -3001,11 +3024,13 @@ impl AppCoordinator {
 
 impl AppCoordinator {
     pub(crate) fn forget_closed_window(&self, window: &WindowId) {
+        crate::popup_host::forget_window(self, window);
         self.end_capture_in(window);
         crate::little_handoff::closed(window);
         self.close_popup(window);
         self.shut_side_panel(window);
         let mut bridge = self.bridge.lock();
+        bridge.app_windows.remove(window);
         bridge.toolbar_snapshots.remove(window);
         bridge.snapshots_pending.remove(window);
         bridge.pin_dialogs.remove(window);
@@ -3285,6 +3310,126 @@ mod little_frame_tests {
         engine.calls()[since..]
             .iter()
             .any(|call| matches!(call, MockCall::Service { name, .. } if name == expected))
+    }
+
+    #[test]
+    fn a_page_moving_into_a_busy_browser_waits_without_spinning_the_pump() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine) = coordinator_with_backend(EngineBackend::Mac);
+        let settle = |app: &AppCoordinator| {
+            for _ in 0..12 {
+                if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                    break;
+                }
+            }
+        };
+        let frame = Rect::new(240.0, 45.0, 700.0, 560.0);
+        let window = app.store().snapshot().window_order[0].clone();
+        app.attach_app_window(
+            &window,
+            ardia_engine::NativeWindowHandle(std::ptr::dangling_mut::<std::ffi::c_void>()),
+            frame,
+        );
+        let tab = new_tab(&app, &window, "https://moving.test/", None);
+        settle(&app);
+        let page = app.engine_tab(&tab).expect("the tab has a page");
+        let home = app
+            .engine_window(&window)
+            .expect("the window has a Browser");
+        let other = app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .expect("a second window");
+        app.attach_app_window(
+            &other,
+            ardia_engine::NativeWindowHandle(0x80 as *mut std::ffi::c_void),
+            frame,
+        );
+        settle(&app);
+        let target = app
+            .engine_window(&other)
+            .expect("the second window has a Browser");
+        let busy_pump = |app: &AppCoordinator| {
+            let report = app.pump();
+            assert!(
+                !app.has_pending_work() && report.rounds < 4,
+                "a busy Browser leaves the pump idle instead of spinning it: {report:?}"
+            );
+            assert!(app.bridge.lock().busy_adoption_retry);
+        };
+
+        let now = Arc::new(parking_lot::Mutex::new(Instant::now()));
+        let reading = now.clone();
+        app.set_clock(move || *reading.lock());
+        let pass_retry = |app: &AppCoordinator| {
+            *now.lock() += BUSY_ADOPTION_RETRY;
+            app.clock().moved();
+            app.poll_parked();
+            settle(app);
+        };
+
+        engine.force_adoption(page, Some(Adoption::Busy));
+        app.dispatch_action(Action::MoveTab {
+            tab: tab.clone(),
+            window: other,
+            index: 0,
+        })
+        .unwrap();
+        busy_pump(&app);
+        assert!(!engine.window_tabs(target).contains(&page));
+        engine.force_adoption(page, None);
+        engine.emit(EngineEvent::WindowCanTakeTabs { window: target });
+        settle(&app);
+        assert!(engine.window_tabs(target).contains(&page));
+        assert_eq!(
+            app.engine_tab(&tab),
+            Some(page),
+            "the page moves once the Browser can take it, without reloading"
+        );
+        pass_retry(&app);
+        assert!(!app.bridge.lock().busy_adoption_retry);
+
+        engine.force_adoption(page, Some(Adoption::Busy));
+        app.dispatch_action(Action::MoveTab {
+            tab: tab.clone(),
+            window: window.clone(),
+            index: 0,
+        })
+        .unwrap();
+        busy_pump(&app);
+        engine.force_adoption(page, None);
+        settle(&app);
+        assert!(
+            !engine.window_tabs(home).contains(&page),
+            "nothing retries before the retry is due"
+        );
+        pass_retry(&app);
+        assert!(
+            engine.window_tabs(home).contains(&page),
+            "the retry timer finishes the move when no readiness event comes"
+        );
+        assert_eq!(app.engine_tab(&tab), Some(page));
+
+        let stray = app.engine_tab(&tab).expect("the tab has a page");
+        engine.force_adoption(stray, Some(Adoption::Busy));
+        app.bridge.lock().strays.insert(window.clone(), stray);
+        app.mark_dirty();
+        busy_pump(&app);
+        assert_eq!(app.bridge.lock().strays.get(&window), Some(&stray));
+        engine.force_adoption(stray, None);
+        engine.emit(EngineEvent::WindowCanTakeTabs { window: home });
+        settle(&app);
+        assert_eq!(
+            app.bridge.lock().strays.get(&window),
+            None,
+            "a stray waiting on a busy Browser is taken in once it can be"
+        );
     }
 
     #[test]
@@ -7426,6 +7571,42 @@ mod tests {
     }
 
     #[test]
+    fn deferred_home_reloads_only_count_when_the_engine_accepts_them() {
+        use ardia_state::new_tab_home::NewTabHome;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for hard in [false, true] {
+            for cancel in [false, true] {
+                let world = World::new(1);
+                let tab = world.front.clone();
+                unbind_and_close(&world, &tab);
+                world.engine.defer_tab_opens(true);
+                world.app.dispatch_quietly(NewTabHome::opening(tab.clone()));
+                world.app.send(HostCommand::Reload(tab.clone(), hard));
+                world.pump();
+                let opening = world.app.engine_tab(&tab).unwrap();
+                let untouched = || {
+                    world.app.store().snapshot().tabs[&tab]
+                        .live
+                        .new_tab_home
+                        .is_some()
+                };
+                assert!(untouched());
+                if cancel {
+                    world.app.send(HostCommand::StopLoading(tab.clone()));
+                }
+                world.engine.finish_tab_open(opening);
+                world.pump();
+                assert_eq!(untouched(), cancel);
+                assert_eq!(
+                    hard_reload_count(&world, opening),
+                    usize::from(hard && !cancel)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn reload_and_hard_reload_edge_cases_across_sleep_closing_deferred_and_stale_profiles() {
         let world = World::new(1);
         let tab = world.hidden[0].clone();
@@ -7515,9 +7696,16 @@ mod tests {
             .lock()
             .closing_windows
             .insert(ew, crate::counted::token());
+        world
+            .app
+            .dispatch_quietly(ardia_state::new_tab_home::NewTabHome::opening(tab.clone()));
         world.app.send(HostCommand::Reload(tab.clone(), true));
         world.pump();
         assert_eq!(world.app.engine_tab(&tab), None);
+        assert_eq!(
+            world.app.store().snapshot().tabs[&tab].live.new_tab_home,
+            Some(ardia_state::new_tab_home::NewTabHome::Opening)
+        );
         assert_eq!(
             world
                 .app
@@ -7767,7 +7955,7 @@ mod tests {
         assert!(world.app.engine_tab(tab).is_some());
         {
             let mut bridge = world.app.bridge.lock();
-            bridge.set_hard_reload_on_bind(tab, true);
+            bridge.defer_reload(tab, true);
             bridge.set_link_peek(tab, Instant::now());
             let runtime = bridge.runtime_mut(tab);
             runtime.engine = crate::coordinator::EngineTabState {
@@ -7780,6 +7968,14 @@ mod tests {
                 ))),
                 new_tab: true,
                 theme_stale: true,
+                home: crate::coordinator::TabHomeState {
+                    pending_auto_home: true,
+                    document: Some(crate::coordinator::HomeDocument {
+                        count: 1,
+                        history_index: Some(0),
+                    }),
+                    over_new_tab: Some(crate::coordinator::HomeOverNewTab::Committed(1)),
+                },
             };
             runtime.media_access = Some(ardia_engine::MediaAccess {
                 camera: true,
@@ -7797,7 +7993,14 @@ mod tests {
                 at_ms: 0,
             });
         }
+        world
+            .app
+            .dispatch_quietly(ardia_state::new_tab_home::NewTabHome::opening(tab.clone()));
         world.app.unbind_tab(tab);
+        assert_eq!(
+            world.app.store().snapshot().tabs[tab].live.new_tab_home,
+            Some(ardia_state::new_tab_home::NewTabHome::Opening)
+        );
         let bridge = world.app.bridge.lock();
         let runtime = &bridge.tab_runtime[tab];
         assert_eq!(runtime.engine, Default::default());

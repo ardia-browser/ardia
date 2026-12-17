@@ -139,7 +139,7 @@ impl Scene {
         if sidebar_hidden {
             browser.update(cx, |view, window, cx| {
                 view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-                view.dock.snap(0.0);
+                view.snap_dock(0.0);
             });
         }
         for tab in &tabs {
@@ -323,7 +323,7 @@ fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_pla
         set(&browser, cx, "addressBar", "sidebar");
         browser.update(cx, |view, window, cx| {
             view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-            view.dock.snap(0.0);
+            view.snap_dock(0.0);
         });
         let tab = browser.active();
         browser.host.set_cast_panel(
@@ -510,7 +510,7 @@ fn toast_with(action: Option<&str>) -> ardia_state::windows::Toast {
 
 #[test]
 fn a_two_button_toast_and_its_entrance_stay_clear_of_the_corner_plate() {
-    use crate::popovers::toast::{PASSWORD_APP_COPY, has_two_buttons, stack_top};
+    use crate::popovers::toast::{PASSWORD_APP_COPY, has_two_buttons, placement};
     use crate::primitives::sheets::toast_width;
     use crate::window::caption_buttons::page_corner_plate;
     use crate::window::layout::Rect;
@@ -527,7 +527,7 @@ fn a_two_button_toast_and_its_entrance_stay_clear_of_the_corner_plate() {
         crate::popovers::toast_motion::ARRIVE_DROP.max(crate::popovers::toast_motion::LEAVE_RISE);
     for (name, toast) in [("two buttons", &paired), ("one line", &plain)] {
         let width = toast_width(Some(page.w), has_two_buttons(toast));
-        let top = stack_top(&layout, page, &[toast]);
+        let top = placement::stack(&layout, page, &[toast]).top;
         let card = Rect::new(page.x + (page.w - width) / 2.0, top, width, 32.0);
         let highest = Rect {
             y: top - travel,

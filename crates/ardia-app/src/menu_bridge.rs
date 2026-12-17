@@ -634,6 +634,10 @@ impl AppCoordinator {
                 tab: need_tab()?,
                 background: false,
             }),
+            BridgeCommand::App(Command::SleepOtherTabs) => {
+                self.sleep_other_tabs_from_menu(need_window()?);
+                ran
+            }
             BridgeCommand::App(Command::NewGroupWithTabs) => {
                 let window = need_window()?;
                 let selected = state

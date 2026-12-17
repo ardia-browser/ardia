@@ -326,6 +326,19 @@ fn can_sleep(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
         && !top_app_unloads(state, tab)
 }
 
+pub fn sleepable_other_tabs(state: &BrowserState, window: &BrowserWindow) -> Vec<TabId> {
+    let Some(active) = window.active_tab() else {
+        return Vec::new();
+    };
+    state
+        .view_tabs(window.id.as_str(), None)
+        .into_iter()
+        .filter(|tab| &tab.id != active && !state.in_pinned_container(tab.id.as_str()))
+        .filter(|tab| can_sleep(state, window, tab))
+        .map(|tab| tab.id.clone())
+        .collect()
+}
+
 pub fn tab_or_selection(
     state: &BrowserState,
     window: &BrowserWindow,
@@ -1100,16 +1113,7 @@ pub fn tab_menu_full(
         );
     }
     if !f.housed {
-        let other_sleepers: Vec<TabId> = f
-            .others
-            .iter()
-            .filter(|id| {
-                state
-                    .tab(id.as_str())
-                    .is_some_and(|t| can_sleep(state, window, t))
-            })
-            .cloned()
-            .collect();
+        let other_sleepers = sleepable_other_tabs(state, window);
         last.push(
             MenuItem::new("sleepOthers", "Sleep Other Tabs")
                 .icon(Icon::Moon)

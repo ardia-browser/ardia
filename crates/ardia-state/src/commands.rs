@@ -67,7 +67,7 @@ string_enum!(Command {
     SelectLastTab = "selectLastTab",
     TogglePin = "togglePin",
     TogglePinnedRow = "togglePinnedRow",
-    DuplicateTab = "duplicateTab",
+    DuplicateTab = "duplicateTab", SleepOtherTabs = "sleepOtherTabs",
     MoveTabToProfile = "moveTabToProfile",
     MoveTabToWindow = "moveTabToWindow",
     BookmarkPage = "bookmarkPage",
@@ -606,10 +606,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec(Command::SelectLastTab, "Select Last Tab")
         .keys(&["⌘9"])
         .window_off(),
-    spec(Command::TogglePin, "Move to Top Apps")
-        .symbol("pin")
-        .window_off()
-        .variants(PINS),
+    spec(Command::TogglePin, "Move to Top Apps").symbol("pin").window_off().variants(PINS),
     spec(Command::TogglePinnedRow, "Move to Pinned")
         .keys(&["⌥⇧⌘D"])
         .window_off(),
@@ -617,6 +614,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         .bar("Duplicate Tab")
         .symbol("plus.square.on.square")
         .window_off(),
+    spec(Command::SleepOtherTabs, "Sleep Other Tabs").symbol("moon.zzz").window_off(),
     spec(Command::MoveTabToProfile, "Move Tab to Profile").window_off(),
     spec(Command::MoveTabToWindow, "Move Tab to Window").window_off(),
     spec(Command::BookmarkPage, "Add to Bookmarks…")

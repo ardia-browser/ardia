@@ -99,6 +99,7 @@ pub fn home(command: Command) -> CommandHome {
         | TogglePin
         | TogglePinnedRow
         | DuplicateTab
+        | SleepOtherTabs
         | MoveTabToProfile
         | MoveTabToWindow
         | BookmarkPage

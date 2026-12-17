@@ -258,6 +258,9 @@ pub fn menu_marks(
                 .map(|spec| spec.command.id()),
         ),
         Some(w) => {
+            if ardia_ui::popovers::menu_items::sleepable_other_tabs(state, w).is_empty() {
+                marks.disable([Command::SleepOtherTabs.id()]);
+            }
             marks.disable(
                 COMMANDS
                     .iter()

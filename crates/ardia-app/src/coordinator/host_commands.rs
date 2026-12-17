@@ -389,6 +389,17 @@ impl AppCoordinator {
         self.dispatch(Action::SleepTabs { tabs });
     }
 
+    pub(crate) fn sleep_other_tabs_from_menu(&self, window: ardia_state::WindowId) {
+        let state = self.store().snapshot();
+        let Some(window_state) = state.window(window.as_str()) else {
+            return;
+        };
+        let tabs = ardia_ui::popovers::menu_items::sleepable_other_tabs(&state, window_state);
+        if !tabs.is_empty() {
+            self.sleep_tabs_from_menu(tabs);
+        }
+    }
+
     fn go_back(&self, tab: TabId) {
         if self.back_from_internal_page(&tab) || self.go_back_across_engines(&tab) {
             return;

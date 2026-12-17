@@ -1217,6 +1217,7 @@ impl BrowserWindowView {
                     send(self, Msg::Stores(actions), window, cx);
                 }
             }
+            Command::SleepOtherTabs => self.host.run_app_command(window_id, id),
             Command::Downloads => self.handle(Msg::TogglePopover(Popover::Downloads), window, cx),
             Command::SwitchProfile => {
                 if let Some(profile) = arg.map(ProfileId::new) {

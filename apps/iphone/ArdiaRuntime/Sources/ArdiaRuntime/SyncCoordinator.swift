@@ -112,6 +112,7 @@ public final class SyncCoordinator {
     self.pairing = pairing
     health = .connecting
     _ = await secrets.migrate(deviceId: pairing.deviceId)
+    guard self.pairing?.deviceId == pairing.deviceId else { return }
     let secret: Data
     do {
       secret = try secrets.startSecret(deviceId: pairing.deviceId)

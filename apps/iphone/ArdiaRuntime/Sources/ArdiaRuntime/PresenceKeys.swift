@@ -73,6 +73,8 @@ actor EnclavePresenceKeys: PresenceKeys {
       return try opener.open(body)
     } catch let problem as VaultKeyProblem {
       throw problem
+    } catch let error as LAError {
+      throw Self.problem(error)
     } catch {
       throw .keyLost
     }

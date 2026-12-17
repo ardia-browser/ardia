@@ -8,9 +8,9 @@
         VStack(spacing: Spacing.medium) {
           HStack(spacing: Spacing.medium) {
             tile(width: 158, height: 158) {
-              SearchWidgetContent(size: .small, showsBackground: false, key: nil)
+              SearchWidgetContent(size: .small, showsBackground: true, key: nil)
             } background: {
-              WidgetPalette.plainBackground
+              WidgetBackdrop(color: "plum")
             }
             tile(width: 158, height: 158) {
               RecentTabsWidgetContent(snapshot: SystemDemo.phoneTabs, size: .small, key: nil)
@@ -33,6 +33,11 @@
           } background: {
             WidgetPalette.plainBackground
           }
+          tile(width: 338, height: 158) {
+            MacTabsWidgetContent(snapshot: SystemDemo.studioTabs, size: .medium, key: nil)
+          } background: {
+            WidgetPalette.plainBackground
+          }
           tile(width: 338, height: 354) {
             MacTabsWidgetContent(snapshot: SystemDemo.macTabs, size: .large, key: nil)
           } background: {
@@ -50,6 +55,11 @@
           }
           tile(width: 338, height: 158) {
             RecentTabsWidgetContent(snapshot: SystemDemo.phoneTabs, size: .medium, key: nil)
+          } background: {
+            WidgetPalette.plainBackground
+          }
+          tile(width: 338, height: 158) {
+            RecentTabsWidgetContent(snapshot: SystemDemo.oneRecentTab, size: .medium, key: nil)
           } background: {
             WidgetPalette.plainBackground
           }

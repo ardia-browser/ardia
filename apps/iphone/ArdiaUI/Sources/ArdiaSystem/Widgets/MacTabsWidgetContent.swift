@@ -37,20 +37,33 @@
           size: size
         )
         .widgetURL(SystemLink.macTabs.url(signedWith: key))
-      } else {
+      } else if size == .large {
         VStack(alignment: .leading, spacing: 10) {
           ForEach(MacTabsLayout.sections(snapshot, size: size, roomyType: typeSize <= .large)) { section in
             header(for: section.device)
             ForEach(section.tabs) { tab in
-              if let destination = MacTabsLayout.link(for: tab, key: key) {
-                Link(destination: destination) { MacTabRow(tab: tab) }
-                  .buttonStyle(.plain)
-              }
+              row(tab, compact: false)
             }
           }
           Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      } else if let section = MacTabsLayout.sections(snapshot, size: size, roomyType: typeSize <= .large).first {
+        SpreadRows(count: section.tabs.count, slots: MacTabsLayout.rowLimit(size: size, roomyType: typeSize <= .large)) {
+          header(for: section.device)
+        } row: { index in
+          row(section.tabs[index], compact: true)
+        }
+      }
+    }
+
+    @ViewBuilder
+    private func row(_ tab: SystemTab, compact: Bool) -> some View {
+      if let destination = MacTabsLayout.link(for: tab, key: key) {
+        Link(destination: destination) { MacTabRow(tab: tab, compact: compact) }
+          .buttonStyle(.plain)
+      } else {
+        MacTabRow(tab: tab, compact: compact)
       }
     }
 

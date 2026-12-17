@@ -1441,6 +1441,15 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn on_hit_test_window_control(&self, callback: Box<dyn FnMut() -> Option<WindowControlArea>>);
     fn on_close(&self, callback: Box<dyn FnOnce()>);
 
+    #[allow(missing_docs)]
+    fn try_adopt_staged_native_view(
+        &self,
+        _id: crate::NativeViewId,
+        _view: std::ptr::NonNull<std::ffi::c_void>,
+    ) -> Result<Option<Box<dyn std::any::Any>>> {
+        Ok(None)
+    }
+
     /// Adds a platform view beneath the window's rendered content, hidden
     /// until a drawn scene contains a [`PaintNativeView`](crate::PaintNativeView)
     /// for it. Dropping the returned value removes the view from the window.

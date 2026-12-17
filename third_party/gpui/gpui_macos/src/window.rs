@@ -2497,9 +2497,9 @@ impl MacWindow {
 
 impl Drop for MacWindow {
     fn drop(&mut self) {
+        let host_closed = self.0.lock().closed.swap(true, Ordering::AcqRel);
+        native_views::cancel_pending(&self.0);
         let mut this = self.0.lock();
-        let host_closed = this.closed.load(Ordering::Acquire);
-        this.closed.store(true, Ordering::Release);
         this.traffic_light_watch = None;
         drop(this.accesskit_adapter.take());
         this.pending_a11y_updates.clear();
@@ -3421,13 +3421,19 @@ impl PlatformWindow for MacWindow {
         drew
     }
 
+    fn try_adopt_staged_native_view(
+        &self,
+        id: gpui::NativeViewId,
+        view: NonNull<c_void>,
+    ) -> Result<Option<Box<dyn std::any::Any>>> {
+        native_views::try_adopt(&self.0, id, view)
+    }
+
     unsafe fn attach_native_view(
         &self,
         id: gpui::NativeViewId,
         view: NonNull<c_void>,
     ) -> Option<Box<dyn std::any::Any>> {
-        // SAFETY: The caller guarantees `view` is a live `NSView` with no superview, and
-        // platform windows are only used on the main thread.
         unsafe { native_views::attach(&self.0, id, view) }
     }
 
@@ -5593,8 +5599,8 @@ extern "C" fn window_should_close(this: &AnyObject, _: Sel, _: *mut AnyObject) -
 
 extern "C" fn close_window(this: &AnyObject, _: Sel) {
     unsafe {
+        let window_state = get_window_state(this);
         let (close_callback, simple_fullscreen_state) = {
-            let window_state = get_window_state(this);
             let mut lock = window_state.as_ref().lock();
             lock.closed.store(true, Ordering::Release);
             lock.exit_gesture_mode();
@@ -5606,6 +5612,7 @@ extern "C" fn close_window(this: &AnyObject, _: Sel) {
             )
         };
 
+        native_views::cancel_pending(&window_state);
         if simple_fullscreen_state.is_some() {
             pop_simple_fullscreen_presentation_options();
         }

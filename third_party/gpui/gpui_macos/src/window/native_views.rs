@@ -43,6 +43,10 @@ use std::{
     sync::OnceLock,
 };
 
+mod staging;
+
+pub(super) use staging::{cancel_pending, try_adopt};
+
 type HitTestCallback = Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>;
 type NativeViewInputObserver = fn(Option<&NSView>, &AnyObject);
 type NativeViewHidingObserver = fn(&NSView);
@@ -683,12 +687,29 @@ fn mount_attached_container(
     mount_container(&container, gpui_view, &placeholders, held_elsewhere);
 }
 
+fn new_container() -> Retained<NSView> {
+    let container: Retained<NSView> = unsafe { msg_send![container_class(), new] };
+    unsafe {
+        let _: () = msg_send![&*container, setClipsToBounds: true];
+        let _: () = msg_send![&*container, setAutoresizesSubviews: Bool::NO];
+    }
+    CornerShape::Square.apply(&container);
+    anchor_to_metal(&container, true);
+    container
+}
+
 pub(super) unsafe fn attach(
     window_state: &Rc<Mutex<MacWindowState>>,
     id: NativeViewId,
     view: NonNull<c_void>,
 ) -> Option<Box<dyn Any>> {
     let view = unsafe { Retained::retain(view.as_ptr().cast::<NSView>()) }?;
+    if unsafe { view.superview() }.is_some_and(|parent| ptr::eq(parent.class(), container_class()))
+    {
+        return try_adopt(window_state, id, NonNull::from(&*view).cast())
+            .ok()
+            .flatten();
+    }
     let placeholders = take_held_placeholders(&view);
     let held_elsewhere = !placeholders.is_empty() && unsafe { view.superview() }.is_some();
     let defer_mount = layout_writes::in_layout_or_display_callback();
@@ -699,12 +720,8 @@ pub(super) unsafe fn attach(
         }
         lock.native_view.as_ptr()
     };
-    let container = unsafe {
-        let container: Retained<NSView> = msg_send![container_class(), new];
-        let _: () = msg_send![&*container, setClipsToBounds: true];
-        let _: () = msg_send![&*container, setAutoresizesSubviews: Bool::NO];
-        CornerShape::Square.apply(&container);
-        anchor_to_metal(&container, true);
+    let container = {
+        let container = new_container();
         container.setHidden(true);
         if held_elsewhere {
             for placeholder in &placeholders {
@@ -719,32 +736,46 @@ pub(super) unsafe fn attach(
         }
         container
     };
-    window_state.lock().native_views.views.push(AttachedView {
+    let attachment = register_attachment(window_state, id, view, container, false);
+    if defer_mount {
+        super::after_window_callbacks(window_state, move |state| {
+            mount_attached_container(state, id, placeholders, held_elsewhere);
+        });
+    }
+    Some(attachment)
+}
+
+fn register_attachment(
+    window_state: &Rc<Mutex<MacWindowState>>,
+    id: NativeViewId,
+    view: Retained<NSView>,
+    container: Retained<NSView>,
+    warming: bool,
+) -> Box<dyn Any> {
+    let attached = AttachedView {
         id,
         view,
         container,
         placement: None,
         background: None,
         placed_while_away: false,
-        warming: false,
+        warming,
         corner_radii: [0.; 4],
         corners: CornerShape::Square,
         responder: None,
         _gesture_monitor: GestureMonitor::acquire(),
-    });
-    if defer_mount {
-        super::after_window_callbacks(window_state, move |state| {
-            mount_attached_container(state, id, placeholders, held_elsewhere);
-        });
-    }
-    Some(Box::new(Attachment {
+    };
+    let mut lock = window_state.lock();
+    lock.native_views.stacked.clear();
+    lock.native_views.views.push(attached);
+    Box::new(Attachment {
         window_state: Rc::downgrade(window_state),
         id,
-    }))
+    })
 }
 
 /// The class of the view each native view is put inside.
-fn container_class() -> &'static AnyClass {
+pub(crate) fn container_class() -> &'static AnyClass {
     static CONTAINER_CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
     CONTAINER_CLASS.get_or_init(|| {
         super::ensure_classes();
@@ -764,6 +795,7 @@ fn container_class() -> &'static AnyClass {
                 container_perform_key_equivalent as extern "C" fn(_, Sel, *mut AnyObject) -> Bool,
             );
         }
+        staging::register(&mut decl);
         decl.register()
     })
 }
@@ -2387,7 +2419,9 @@ impl AttachedView {
     }
 
     fn needs_placement(&self, placement: Option<Placement>) -> bool {
-        self.placement != placement || (self.placed_while_away && self.is_in_container())
+        self.placement != placement
+            || (self.warming && placement.is_none())
+            || (self.placed_while_away && self.is_in_container())
     }
 
     fn covers(&self, position_in_window: NSPoint) -> bool {

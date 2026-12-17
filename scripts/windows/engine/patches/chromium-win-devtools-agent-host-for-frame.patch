@@ -1,0 +1,37 @@
+diff --git a/content/public/browser/devtools_agent_host.h b/content/public/browser/devtools_agent_host.h
+--- a/content/public/browser/devtools_agent_host.h
++++ b/content/public/browser/devtools_agent_host.h
+@@ -84,6 +84,11 @@ class CONTENT_EXPORT DevToolsAgentHost
+   static scoped_refptr<DevToolsAgentHost> GetOrCreateFor(
+       WebContents* web_contents);
+ 
++  // Returns the agent host for the local root containing |frame_host|.
++  // A new DevToolsAgentHost will be created if it does not exist.
++  static scoped_refptr<DevToolsAgentHost> GetOrCreateFor(
++      RenderFrameHost* frame_host);
++
+   // Similar to the above, but returns a DevToolsAgentHost representing 'tab'
+   // target. Unlike the one for RenderFrame, this will remain the same through
+   // all possible transitions of underlying frame trees.
+diff --git a/content/browser/devtools/render_frame_devtools_agent_host.cc b/content/browser/devtools/render_frame_devtools_agent_host.cc
+--- a/content/browser/devtools/render_frame_devtools_agent_host.cc
++++ b/content/browser/devtools/render_frame_devtools_agent_host.cc
+@@ -188,6 +188,18 @@ scoped_refptr<DevToolsAgentHost> DevToolsAgentHost::GetOrCreateFor(
+   return RenderFrameDevToolsAgentHost::GetOrCreateFor(node);
+ }
+ 
++// static
++scoped_refptr<DevToolsAgentHost> DevToolsAgentHost::GetOrCreateFor(
++    RenderFrameHost* render_frame_host) {
++  if (!render_frame_host) {
++    return nullptr;
++  }
++  auto* frame_host_impl =
++      static_cast<RenderFrameHostImpl*>(render_frame_host);
++  return RenderFrameDevToolsAgentHost::GetOrCreateFor(
++      frame_host_impl->frame_tree_node());
++}
++
+ // static
+ DevToolsAgentHostImpl* RenderFrameDevToolsAgentHost::GetFor(
+     FrameTreeNode* frame_tree_node) {

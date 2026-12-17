@@ -16,7 +16,10 @@ namespace ardia_win {
 
 using namespace links;
 
-void PageLinks::PeekLink(const base::DictValue& data, int context, bool main) {
+void PageLinks::PeekLink(content::DevToolsAgentHost* agent_host,
+                         const base::DictValue& data,
+                         int context,
+                         bool main) {
   const GURL url(Field(data, "url", kLongestUrl));
   const std::string key = Field(data, "key", 8);
   const bool other_site = key == kOtherSiteKey;
@@ -49,7 +52,7 @@ void PageLinks::PeekLink(const base::DictValue& data, int context, bool main) {
   }
   if (!refused.empty()) {
     LOG(WARNING) << "[ardia links] no peek: " << refused;
-    FallBack(data, url, context, refused);
+    FallBack(agent_host, data, url, context, refused);
     return;
   }
   up.used_seq = up.seq;
@@ -81,7 +84,8 @@ void PageLinks::PeekLink(const base::DictValue& data, int context, bool main) {
   OpenWindow(std::move(payload));
 }
 
-void PageLinks::FallBack(const base::DictValue& data,
+void PageLinks::FallBack(content::DevToolsAgentHost* agent_host,
+                         const base::DictValue& data,
                          const GURL& url,
                          int context,
                          const std::string& reason) {
@@ -91,7 +95,7 @@ void PageLinks::FallBack(const base::DictValue& data,
     refusal.Set("url", url.spec());
     refusal.Set("reason", reason);
     refusal.Set("follow", true);
-    Refuse(context, std::move(refusal));
+    Refuse(agent_host, context, std::move(refusal));
     return;
   }
   const int page_flag = LinkKeyFlags(key);
@@ -124,7 +128,7 @@ void PageLinks::FallBack(const base::DictValue& data,
     refusal.Set("url", url.spec());
     refusal.Set("reason", reason);
     refusal.Set("download", true);
-    Refuse(context, std::move(refusal));
+    Refuse(agent_host, context, std::move(refusal));
     return;
   }
   base::DictValue payload;
@@ -134,8 +138,10 @@ void PageLinks::FallBack(const base::DictValue& data,
   OpenWindow(std::move(payload));
 }
 
-void PageLinks::Refuse(int context, base::DictValue refusal) {
-  Evaluate(context, "ardiaPeek.refused(" +
+void PageLinks::Refuse(content::DevToolsAgentHost* agent_host,
+                       int context,
+                       base::DictValue refusal) {
+  Evaluate(agent_host, context, "ardiaPeek.refused(" +
                         base::WriteJson(refusal).value_or("null") + ");");
 }
 

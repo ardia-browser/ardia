@@ -163,7 +163,8 @@ base::DictValue PointValue(gfx::PointF point) {
 }
 
 PageLinks::PageLinks(content::WebContents* contents)
-    : content::WebContentsUserData<PageLinks>(*contents) {
+    : content::WebContentsUserData<PageLinks>(*contents),
+      content::WebContentsObserver(contents) {
   Live().insert(this);
 }
 
@@ -171,6 +172,9 @@ PageLinks::~PageLinks() {
   Live().erase(this);
   if (host_) {
     host_->DetachClient(this);
+  }
+  for (const auto& [agent_host, retained] : frame_hosts_) {
+    agent_host->DetachClient(this);
   }
 }
 
@@ -270,12 +274,14 @@ std::string PageLinks::ConfigJson() {
   return base::WriteJson(config).value_or("{}");
 }
 
-void PageLinks::Heard(int context, const std::string& payload) {
+void PageLinks::Heard(content::DevToolsAgentHost* agent_host,
+                      int context,
+                      const std::string& payload) {
   if (payload.size() > kLongestMessage) {
     NoteReportForTest(std::string(), std::string(), "too large");
     return;
   }
-  auto found = contexts_.find(context);
+  auto found = contexts_.find(ContextKey{agent_host, context});
   content::RenderFrameHost* frame =
       found == contexts_.end() ? nullptr
                                : ActiveFrameWithToken(found->second.frame_token);
@@ -295,7 +301,7 @@ void PageLinks::Heard(int context, const std::string& payload) {
     return;
   }
   if (*kind == "peek") {
-    PeekLink(*data, context, frame->IsInPrimaryMainFrame());
+    PeekLink(agent_host, *data, context, frame->IsInPrimaryMainFrame());
   } else if (*kind == "newTabLink") {
     NoteNewTabLink(*data);
   } else if (*kind == "theme" && frame->IsInPrimaryMainFrame()) {
@@ -336,7 +342,7 @@ void PageLinks::ResampleThemeNow() {
                                      .ToString();
   for (const auto& entry : contexts_) {
     if (entry.second.frame_token == main_token) {
-      Evaluate(entry.first,
+      Evaluate(entry.first.first, entry.first.second,
                "globalThis.ardiaTheme && globalThis.ardiaTheme.resample();");
     }
   }

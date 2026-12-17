@@ -174,8 +174,8 @@ pub fn resolve(token: &PeerToken) -> ControlPeer {
             cache.remove(token);
         });
     }
-    let resolved = resolve_code(&code, token.pid());
-    if resolved.path.is_some() {
+    let (resolved, complete) = resolve_code(&code, token.pid());
+    if complete {
         PEER_CACHE.with(|cache| {
             if cache.len() >= PEER_CACHE_LIMIT {
                 cache.clear();
@@ -229,11 +229,11 @@ fn static_path(code: &Owned) -> Option<String> {
     url.path().map(|p| p.to_string())
 }
 
-fn resolve_code(code: &Owned, pid: i32) -> ControlPeer {
+fn resolve_code(code: &Owned, pid: i32) -> (ControlPeer, bool) {
     let mut fixed: CFTypeRef = std::ptr::null();
     let status = unsafe { SecCodeCopyStaticCode(code.0, 0, &mut fixed) };
     let Some(fixed) = Owned::take(status, fixed) else {
-        return ControlPeer::unknown(pid);
+        return (ControlPeer::unknown(pid), false);
     };
     let mut info: CFTypeRef = std::ptr::null();
     let status = unsafe {
@@ -244,6 +244,7 @@ fn resolve_code(code: &Owned, pid: i32) -> ControlPeer {
         )
     };
     let info = Owned::take(status, info);
+    let complete = info.is_some();
     let dict = info
         .as_ref()
         .and_then(|info| unsafe { (info.0 as *const AnyObject).as_ref() });
@@ -298,14 +299,17 @@ fn resolve_code(code: &Owned, pid: i32) -> ControlPeer {
             .map(|summary| developer_name(&summary.to_string())),
         _ => None,
     };
-    ControlPeer {
-        pid,
-        path,
-        identifier,
-        signer,
-        developer,
-        cdhash,
-        hardened: flags & CODE_SIGNING_RUNTIME != 0,
-        bundle_name,
-    }
+    (
+        ControlPeer {
+            pid,
+            path,
+            identifier,
+            signer,
+            developer,
+            cdhash,
+            hardened: flags & CODE_SIGNING_RUNTIME != 0,
+            bundle_name,
+        },
+        complete,
+    )
 }

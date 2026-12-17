@@ -1508,7 +1508,7 @@ impl MacWindowState {
         }
     }
 
-    pub(crate) fn stop_display_link(&mut self) {
+    fn cancel_pending_material_motion(&mut self) {
         let canceled_material_motion = std::mem::take(&mut self.pending_material_motion);
         if canceled_material_motion
             && !matches!(
@@ -1518,6 +1518,10 @@ impl MacWindowState {
         {
             self.renderer.set_presents_with_transaction(false);
         }
+    }
+
+    pub(crate) fn stop_display_link(&mut self) {
+        self.cancel_pending_material_motion();
         match &mut self.frame_source {
             FrameSource::Metal(metal_frames) => {
                 if metal_frames.is_attached() {
@@ -6265,12 +6269,21 @@ fn metal_frame(
     if paused {
         schedule_link_detach(&mut lock, window_state);
     }
-    let recommit = !lock.closed.load(Ordering::Acquire)
-        && if (requested || discarded) && !used_drawable {
-            lock.commit_request.request()
-        } else {
-            lock.pending_material_motion && lock.commit_request.display()
-        };
+    let recommit = if lock.closed.load(Ordering::Acquire) {
+        false
+    } else {
+        let missed = (requested || discarded) && !used_drawable;
+        let motion = lock.pending_material_motion;
+        let idle = paused && !used_drawable && lock.unpresented_frames == 0;
+        match lock.commit_request.after_link_frame(missed, motion, idle) {
+            commit_request::LinkCommit::Schedule => true,
+            commit_request::LinkCommit::CancelMotion => {
+                lock.cancel_pending_material_motion();
+                false
+            }
+            commit_request::LinkCommit::None => false,
+        }
+    };
     drop(lock);
     if recommit {
         schedule_commit_display(window_state);

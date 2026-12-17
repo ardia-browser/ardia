@@ -16,7 +16,37 @@ pub(super) enum BeforeWaiting {
     YieldFor(Duration),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LinkCommit {
+    None,
+    Schedule,
+    CancelMotion,
+}
+
 impl CommitRequest {
+    pub(super) fn after_link_frame(
+        &mut self,
+        missed: bool,
+        pending_motion: bool,
+        idle: bool,
+    ) -> LinkCommit {
+        let schedule = if missed {
+            self.request()
+        } else if pending_motion {
+            if idle && !self.requested() && !self.is_pending() {
+                return LinkCommit::CancelMotion;
+            }
+            self.display()
+        } else {
+            false
+        };
+        if schedule {
+            LinkCommit::Schedule
+        } else {
+            LinkCommit::None
+        }
+    }
+
     pub(super) fn requested(&self) -> bool {
         self.require_presentation
     }
@@ -96,6 +126,42 @@ mod tests {
     use super::*;
 
     const YIELD: Duration = Duration::from_millis(7);
+
+    #[test]
+    fn an_empty_link_tick_does_not_rearm_a_consumed_material_request() {
+        let mut commit = CommitRequest::default();
+        assert_eq!(
+            commit.after_link_frame(false, true, false),
+            LinkCommit::Schedule
+        );
+        assert!(!commit.take());
+        assert_eq!(
+            commit.after_link_frame(false, true, true),
+            LinkCommit::CancelMotion
+        );
+        assert_eq!(
+            commit.before_waiting(false, Instant::now()),
+            BeforeWaiting::Idle
+        );
+        assert!(!commit.is_pending());
+    }
+
+    #[test]
+    fn a_missed_drawable_or_a_new_request_keeps_the_material_handoff() {
+        let mut commit = CommitRequest::default();
+        assert_eq!(
+            commit.after_link_frame(true, true, true),
+            LinkCommit::Schedule
+        );
+        assert!(commit.take());
+        assert!(commit.request());
+        assert_eq!(commit.after_link_frame(false, true, true), LinkCommit::None);
+        assert_eq!(
+            commit.before_waiting(false, Instant::now()),
+            BeforeWaiting::Commit
+        );
+        assert!(commit.take());
+    }
 
     #[test]
     fn an_unpark_without_a_drawable_waits_for_a_native_frame_without_forcing_a_commit() {

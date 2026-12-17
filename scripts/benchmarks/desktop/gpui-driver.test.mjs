@@ -24,7 +24,8 @@ function fakeGpuiApp(dir) {
 test("native-bench's default phases all run against the GPUI app", () => {
   assert.deepEqual(gpuiPhaseProblems(["launch", "session", "throttle", "sample"]), []);
   assert.deepEqual(gpuiPhaseProblems(["launch", "session", "windows", "churn", "prepare"]), []);
-  assert.ok(GPUI_PHASES.includes("throttle") && GPUI_PHASES.includes("sample"));
+  assert.deepEqual(gpuiPhaseProblems(["launch-five", "sleepwake", "synthetic"]), []);
+  assert.ok(GPUI_PHASES.includes("throttle") && GPUI_PHASES.includes("sample") && GPUI_PHASES.includes("launch-five"));
 });
 
 test("a phase that still needs the JS bench channel is named before anything runs", () => {

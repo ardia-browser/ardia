@@ -456,8 +456,10 @@ mod tests {
     #[test]
     fn footprint_sample_keeps_overlapping_credits_and_invalidates_failed_samples() {
         const GIB: u64 = 1 << 30;
-        let mut watch = FootprintWatch::default();
-        watch.sample_seq = 1;
+        let mut watch = FootprintWatch {
+            sample_seq: 1,
+            ..Default::default()
+        };
         watch.publish_sample(1, Some(4 * GIB), 16 * GIB, MemoryPressure::Normal);
         watch.record_credit(TabId::new("before"), 10, 500 << 20);
 

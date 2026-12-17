@@ -6,6 +6,7 @@
 
 #include "ardia/core/mojom/ardiacore.mojom.h"
 #include "base/functional/bind.h"
+#include "base/memory/discardable_memory_allocator.h"
 #include "base/no_destructor.h"
 #include "content/public/renderer/render_thread_observer.h"
 #include "mojo/public/cpp/bindings/associated_receiver_set.h"
@@ -35,6 +36,12 @@ class ACRenderThreadObserver : public content::RenderThreadObserver,
 
   void SetPageScript(const std::string& script) override {
     ScriptSource().code = blink::WebString::FromUtf8(script);
+  }
+
+  void ReleaseFreeDiscardableMemory() override {
+    if (base::DiscardableMemoryAllocator::HasInstance()) {
+      base::DiscardableMemoryAllocator::GetInstance()->ReleaseFreeMemory();
+    }
   }
 
  private:

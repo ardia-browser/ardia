@@ -67,4 +67,20 @@ mod tests {
             assert_eq!(cx.read(copy), PlatformCopy::for_os(os));
         }
     }
+
+    #[gpui::test]
+    fn browser_routes_undo_and_redo_on_the_selected_platform(cx: &mut TestAppContext) {
+        let browser = crate::tests::support::Browser::open(cx);
+        for platform in Platform::ALL {
+            cx.update(|cx| set(platform, cx));
+            for id in ["std:undo:", "std:redo:"] {
+                browser.host.take_calls();
+                browser.run(cx, id);
+                let forwarded = browser.host.take_calls().into_iter().any(|call| {
+                    matches!(call, crate::mock::HostCall::AppCommand { command, .. } if command == id)
+                });
+                assert_eq!(forwarded, !platform.is_mac(), "{platform:?} {id}");
+            }
+        }
+    }
 }

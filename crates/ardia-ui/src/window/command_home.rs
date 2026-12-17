@@ -182,5 +182,9 @@ pub fn home_on(platform: ardia_state::platform::Platform, command: Command) -> C
 }
 
 pub fn home_of(id: &str) -> Option<CommandHome> {
-    Command::parse_id(id).map(|(command, _)| home(command))
+    home_of_on(ardia_state::platform::Platform::current(), id)
+}
+
+pub fn home_of_on(platform: ardia_state::platform::Platform, id: &str) -> Option<CommandHome> {
+    Command::parse_id(id).map(|(command, _)| home_on(platform, command))
 }

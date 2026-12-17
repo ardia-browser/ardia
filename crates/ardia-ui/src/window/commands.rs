@@ -1638,7 +1638,7 @@ impl BrowserWindowView {
             | Command::SearchWithLittleArdia
             | Command::ArrangeInFront => self.host.run_app_command(window_id, id),
             Command::Undo | Command::Redo
-                if crate::window::command_home::home(command)
+                if crate::window::command_home::home_on(crate::platform::current(cx), command)
                     == crate::window::command_home::CommandHome::App =>
             {
                 self.host.run_app_command(window_id, id)

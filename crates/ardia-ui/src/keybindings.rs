@@ -804,9 +804,9 @@ pub fn page_command_for_keys_on(
     page_command_on(platform, &sources, &map, keys, little_ardia, reach)
 }
 
-fn bound_in_window(id: &str, little_ardia: bool) -> bool {
+fn bound_in_window(platform: Platform, id: &str, little_ardia: bool) -> bool {
     if little_ardia {
-        return crate::little_ardia::handles_command(id)
+        return crate::little_ardia::handles_command_on(platform, id)
             && contexts_for(id)
                 .iter()
                 .any(|context| matches!(*context, APP_CONTEXT | LITTLE_CONTEXT));
@@ -861,7 +861,7 @@ fn page_command_on(
         .filter(|source| {
             !handled_by_platform_on(platform, &source.id)
                 && (reach == PageKeyReach::Unhandled || is_reserved_on(platform, &source.id))
-                && bound_in_window(&source.id, little_ardia)
+                && bound_in_window(platform, &source.id, little_ardia)
         })
         .collect();
     with_shifted_symbols(keys, map.layer())
@@ -1175,7 +1175,7 @@ mod tests {
                 for keys in keystrokes_on(Platform::Linux, shortcut, &us) {
                     if let Some(id) = in_little(&keys) {
                         assert!(
-                            crate::little_ardia::handles_command(&id),
+                            crate::little_ardia::handles_command_on(Platform::Linux, &id),
                             "{keys} ran {id}, which Little Ardia's handler ignores"
                         );
                         assert!(
@@ -1642,6 +1642,19 @@ mod tests {
                     actions(keys, vec![window.clone()]),
                     vec![id.to_owned()],
                     "{keys} runs {id} on {platform:?} when no text field has focus"
+                );
+                assert_eq!(
+                    page_command_on(
+                        platform,
+                        &sources,
+                        &map,
+                        &[keys.to_owned()],
+                        true,
+                        PageKeyReach::Unhandled
+                    )
+                    .as_deref(),
+                    Some(id),
+                    "{keys} reaches Little Ardia when the page declines it on {platform:?}"
                 );
                 assert_eq!(
                     actions(keys, vec![little.clone()]),

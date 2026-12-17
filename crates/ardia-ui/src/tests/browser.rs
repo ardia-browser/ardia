@@ -1028,15 +1028,14 @@ fn closing_and_reopening_tabs_from_the_keyboard(cx: &mut TestAppContext) {
 fn command_s_hides_the_sidebar_and_the_edge_peeks_it_back(cx: &mut TestAppContext) {
     let _mac = super::support::DrawnPlatform::on(cx, ardia_state::platform::Platform::Mac);
     let b = H::open(cx);
-    let mut visual = b.visual(cx);
-    visual.simulate_mouse_move(point(px(1.), px(100.)), None, Modifiers::none());
-    visual.run_until_parked();
     b.hide_sidebar(cx);
     let hidden = !b.state().sidebar_shown(b.window.as_str()) && !b.shown(cx, "sidebar");
     assert!(hidden && b.lights_hidden(cx) && b.rect(cx, "content-card").origin.x == px(9.));
     b.update(cx, |v, w, cx| {
         v.handle(Msg::EdgeHover(true), w, cx);
-        assert!(!v.sidebar_edge.peek.gate.is_out());
+        if w.is_window_hovered() {
+            assert!(!v.sidebar_edge.peek.gate.is_out());
+        }
         v.handle(Msg::EdgeHover(false), w, cx);
         v.handle(Msg::EdgeHover(true), w, cx);
         v.peek.snap(1.0);

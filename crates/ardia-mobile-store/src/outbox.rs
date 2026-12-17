@@ -205,7 +205,6 @@ struct OutboxLock {
 }
 
 impl OutboxLock {
-    // A marker file, not flock: iOS kills a suspended extension that holds a file lock in the App Group (0xdead10cc).
     fn acquire(dir: &Path, wait: Duration) -> StoreResult<Self> {
         let path = dir.join(LOCK_NAME);
         let token = uuid::Uuid::new_v4().hyphenated().to_string();

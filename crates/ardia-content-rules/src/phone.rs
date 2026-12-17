@@ -343,7 +343,7 @@ mod tests {
             text: ListText::Mine("||other.example^\n@@||broken.example^\n".to_owned()),
         });
         let built = build(Some(dir.path()), &lists);
-        assert!(built.skipped.is_empty());
+        assert_eq!(built.skipped, Vec::new());
         let ads: String = built
             .chunks
             .iter()

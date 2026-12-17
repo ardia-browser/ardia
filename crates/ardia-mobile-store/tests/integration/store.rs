@@ -211,7 +211,7 @@ fn a_full_backlog_refuses_tab_changes_whole_but_still_closes_private_tabs() {
     let last = format!("Title {}", saved - 1);
     assert_eq!(store.snapshot().open[0].title, last);
     store.apply(TabAction::CloseAllPrivate, 1_000).unwrap();
-    assert!(store.snapshot().privates.is_empty());
+    assert_eq!(store.snapshot().privates, Vec::new());
     holder.execute_batch("COMMIT").unwrap();
     store.close().unwrap();
     let reopened = open_store(dir.path()).snapshot();

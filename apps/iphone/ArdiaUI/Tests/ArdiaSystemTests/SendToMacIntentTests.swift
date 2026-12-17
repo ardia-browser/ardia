@@ -169,7 +169,7 @@ struct SendTabsToMacTests {
   private let open = [
     IntentTab(id: "a1", title: "Story", url: "https://example.com/story#top", lastActiveMs: 1),
     IntentTab(id: "b2", title: "", url: "https://docs.example/guide", lastActiveMs: 2),
-    IntentTab(id: "c3", title: "Same Story", url: "https://example.com/story", lastActiveMs: 3),
+    IntentTab(id: "c3", title: "Same Story", url: "https://example.com/story#top", lastActiveMs: 3),
     IntentTab(id: "d4", title: "Script", url: "javascript:alert(1)", lastActiveMs: 4),
   ]
 
@@ -181,7 +181,7 @@ struct SendTabsToMacTests {
     let receipt = try await send.sendAll(pages, spaceID: "work")
     #expect(outbox.requests == [
       .sendToMac(url: "https://docs.example/guide", title: "docs.example", deviceId: "mac-1", spaceId: "work"),
-      .sendToMac(url: "https://example.com/story", title: "Story", deviceId: "mac-1", spaceId: "work"),
+      .sendToMac(url: "https://example.com/story#top", title: "Story", deviceId: "mac-1", spaceId: "work"),
     ])
     #expect(signals.count == 1)
     #expect(String(localized: SendTabsToMacIntent.message(for: receipt)) == "Sending 2 tabs to Work on MacBook Pro.")

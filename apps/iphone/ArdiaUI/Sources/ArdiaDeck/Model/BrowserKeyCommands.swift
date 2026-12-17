@@ -56,7 +56,7 @@ public struct BrowserKeyCommands {
     case .showTab(let number): isReady && tab(number: number) != nil
     case .nextTab: neighbour(forward: true) != nil
     case .previousTab: neighbour(forward: false) != nil
-    case .pinPage: page != nil && pageMenu?.canPin == true
+    case .addBookmark: page != nil && pageMenu?.canPin == true
     case .reader: page.map { $0.isReaderAvailable || $0.isReaderShown } == true
     case .zoomIn: page?.canZoomIn == true
     case .zoomOut: page?.canZoomOut == true
@@ -82,7 +82,7 @@ public struct BrowserKeyCommands {
     case .showAllTabs: toggleDeck()
     case .nextTab: if let tab = neighbour(forward: true) { app.selectTab(id: tab.id) }
     case .previousTab: if let tab = neighbour(forward: false) { app.selectTab(id: tab.id) }
-    case .pinPage: pageMenu?.perform(.togglePin)
+    case .addBookmark: pageMenu?.perform(.togglePin)
     case .reader: app.pageCommands?.toggleReader()
     case .zoomIn: app.pageCommands?.zoom(.zoomIn)
     case .zoomOut: app.pageCommands?.zoom(.zoomOut)

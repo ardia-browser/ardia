@@ -28,7 +28,7 @@ struct BrowserCommands: Commands {
       button(.showAllTabs)
     }
     CommandMenu("Bookmarks") {
-      button(.pinPage)
+      button(.addBookmark)
       button(.showLibrary(.bookmarks))
     }
     CommandMenu("History") {

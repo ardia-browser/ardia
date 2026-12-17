@@ -15,7 +15,7 @@ nonisolated public enum BrowserKeyCommand: Hashable, Sendable, Identifiable {
   case showAllTabs
   case nextTab
   case previousTab
-  case pinPage
+  case addBookmark
   case reader(isShown: Bool)
   case zoomIn
   case zoomOut
@@ -29,7 +29,7 @@ nonisolated public enum BrowserKeyCommand: Hashable, Sendable, Identifiable {
   public static let all: [BrowserKeyCommand] =
     [
       .newTab, .newIncognitoTab, .openLocation, .closeTab, .reopenClosedTab, .reload, .find, .back, .forward, .showAllTabs,
-      .nextTab, .previousTab, .pinPage, .reader(isShown: false), .zoomIn, .zoomOut, .actualSize, .settings, .stop,
+      .nextTab, .previousTab, .addBookmark, .reader(isShown: false), .zoomIn, .zoomOut, .actualSize, .settings, .stop,
       .showLibrary(.history), .showLibrary(.bookmarks), .showLibrary(.downloads),
     ] + tabNumbers.map(BrowserKeyCommand.showTab)
 
@@ -56,7 +56,7 @@ nonisolated public enum BrowserKeyCommand: Hashable, Sendable, Identifiable {
     case .showAllTabs: String(localized: "Show All Tabs")
     case .nextTab: String(localized: "Show Next Tab")
     case .previousTab: String(localized: "Show Previous Tab")
-    case .pinPage: String(localized: "Pin Page")
+    case .addBookmark: String(localized: "Add Bookmark")
     case .reader(let isShown): isShown ? String(localized: "Hide Reader") : String(localized: "Show Reader")
     case .zoomIn: String(localized: "Zoom In")
     case .zoomOut: String(localized: "Zoom Out")
@@ -84,7 +84,7 @@ nonisolated public enum BrowserKeyCommand: Hashable, Sendable, Identifiable {
     case .showAllTabs: "\\"
     case .nextTab: "]"
     case .previousTab: "["
-    case .pinPage: "d"
+    case .addBookmark: "d"
     case .reader: "r"
     case .zoomIn: "+"
     case .zoomOut: "-"
@@ -100,7 +100,7 @@ nonisolated public enum BrowserKeyCommand: Hashable, Sendable, Identifiable {
   public var modifiers: EventModifiers {
     switch self {
     case .newIncognitoTab, .reopenClosedTab, .showAllTabs, .nextTab, .previousTab, .reader: [.command, .shift]
-    case .pinPage, .showLibrary(.bookmarks), .showLibrary(.downloads): [.command, .option]
+    case .showLibrary(.bookmarks), .showLibrary(.downloads): [.command, .option]
     default: .command
     }
   }

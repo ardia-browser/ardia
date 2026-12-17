@@ -182,11 +182,11 @@ struct BrowserKeyCommandsTests {
     (.paired(devices: [], isPinned: true), false, false),
     (.paired(devices: [], isPinned: false), true, false),
   ])
-  func `pin page is offered only when the page can still be pinned`(sync: PageMenuSync, isPrivate: Bool, enabled: Bool) {
+  func `add bookmark is offered only while the page is not bookmarked`(sync: PageMenuSync, isPrivate: Bool, enabled: Bool) {
     let menu = RecordingPageMenu(sync: sync, isPrivate: isPrivate)
     let keys = BrowserKeyCommands(deck: deck, pageMenu: menu)
-    #expect(keys.isEnabled(.pinPage) == enabled)
-    keys.perform(.pinPage)
+    #expect(keys.isEnabled(.addBookmark) == enabled)
+    keys.perform(.addBookmark)
     #expect(menu.actions == (enabled ? [.togglePin] : []))
   }
 

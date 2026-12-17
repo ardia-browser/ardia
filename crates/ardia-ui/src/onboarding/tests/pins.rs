@@ -33,7 +33,7 @@ impl Setup {
         let handle = cx
             .update(|cx| {
                 cx.set_reduce_motion(true);
-                open_onboarding_picker(host.clone(), cx)
+                open_onboarding_picker(host.clone(), true, cx)
             })
             .unwrap()
             .downcast::<OnboardingWindowView>()

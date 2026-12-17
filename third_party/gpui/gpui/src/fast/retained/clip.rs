@@ -261,7 +261,7 @@ impl Element for Stationary {
                     }
                     let eligible = added.is_empty()
                         && window.next_frame.input_handlers.len() == inputs
-                        && scene.native_views.is_empty()
+                        && scene.attached_native_views().next().is_none()
                         && scene.fast_rounded_clip.scopes.is_empty()
                         && scene.surfaces.is_empty()
                         && scene.animations.is_empty()

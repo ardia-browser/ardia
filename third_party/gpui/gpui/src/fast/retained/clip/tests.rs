@@ -22,6 +22,31 @@ impl Render for Tile {
                 .w(px(300.))
                 .h(px(50.))
                 .bg(rgb(self.color))
+                .child(
+                    crate::canvas(
+                        |_, _, _| (),
+                        |bounds, _, window, _| {
+                            let bounds = window.cover_bounds(bounds);
+                            let mask = window.cover_bounds(window.content_mask().bounds);
+                            window
+                                .next_frame
+                                .scene
+                                .insert_liquid_glass(crate::LiquidGlassRegion {
+                                    id: 17,
+                                    order: 0,
+                                    bounds,
+                                    content_mask: mask,
+                                    corner_radius: crate::ScaledPixels(3.),
+                                    tint: None,
+                                    style: Default::default(),
+                                    group_id: None,
+                                    alpha: 1.,
+                                    triangle: None,
+                                });
+                        },
+                    )
+                    .size_full(),
+                )
                 .on_mouse_down(MouseButton::Left, move |_, _, _| {
                     clicks.set(clicks.get() + 1)
                 }),
@@ -77,10 +102,15 @@ fn a_stationary_clip_reveals_original_geometry_and_retargets_input(cx: &mut Test
                 .iter()
                 .find(|quad| quad.background == color);
             if width == 0. {
+                assert!(frame.scene.liquid_glass_regions.is_empty());
                 assert!(quad.is_none_or(|quad| quad.content_mask.bounds.is_empty()));
             } else {
                 let expected =
                     Bounds::new(point(px(10.), px(10.)), size(px(width.min(210.)), px(50.)));
+                let regions = &frame.scene.liquid_glass_regions;
+                assert_eq!(regions.len(), 1);
+                assert_eq!(regions[0].visible_bounds(), window.cover_bounds(expected));
+                assert!(!frame.scene.native_views.is_empty());
                 assert_eq!(
                     quad.unwrap().content_mask.bounds,
                     window.cover_bounds(expected)

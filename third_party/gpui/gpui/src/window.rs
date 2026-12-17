@@ -3719,6 +3719,14 @@ impl Window {
                     .log_err();
             }
         }));
+        platform_window.on_idle_park(Box::new({
+            let mut cx = cx.to_async();
+            move || {
+                handle
+                    .update(&mut cx, |_, window, cx| window.trim_idle_memory_now(cx))
+                    .log_err();
+            }
+        }));
         platform_window.on_hover_status_change(Box::new({
             let mut cx = cx.to_async();
             move |active| {
@@ -4328,6 +4336,12 @@ impl Window {
         }
     }
 
+    fn trim_idle_memory_now(&mut self, cx: &mut App) {
+        cx.sweep_unused_images(None);
+        self.sweep_unused_atlas_images();
+        self.trim_idle_memory();
+    }
+
     #[allow(missing_docs)]
     pub fn trim_idle_memory(&mut self) {
         if !self.invalidator.not_drawing() {
@@ -4769,6 +4783,11 @@ impl Window {
     pub fn wake_native_view_behind(&self, view: &NativeView, behind: &NativeView) -> bool {
         self.platform_window
             .wake_native_view_behind(view.id(), behind.id())
+    }
+
+    #[allow(missing_docs)]
+    pub fn reveal_native_view_immediately(&self, view: &NativeView) -> bool {
+        self.platform_window.reveal_native_view(view.id())
     }
 
     /// Schedule a frame to be drawn on the next animation frame.

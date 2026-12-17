@@ -1531,6 +1531,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     ) -> bool {
         false
     }
+    #[allow(missing_docs)]
+    fn reveal_native_view(&self, _id: crate::NativeViewId) -> bool {
+        false
+    }
+    #[allow(missing_docs)]
+    fn on_idle_park(&self, _callback: Box<dyn FnMut()>) {}
     /// Draws `scene`, returning whether a frame was submitted. A platform that
     /// skips the frame, like one with no drawable to draw into, returns false.
     fn draw(&self, scene: &Scene) -> bool;

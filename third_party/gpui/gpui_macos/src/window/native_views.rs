@@ -1674,6 +1674,86 @@ pub(super) fn wake_behind(
     true
 }
 
+pub(super) fn reveal(window_state: &Rc<Mutex<MacWindowState>>, id: NativeViewId) -> bool {
+    if layout_writes::in_layout_or_display_callback() {
+        return false;
+    }
+    let prepared = {
+        let mut lock = window_state.lock();
+        if lock.closed.load(std::sync::atomic::Ordering::Acquire)
+            || !lock.deferred_presents.is_empty()
+        {
+            return false;
+        }
+        let siblings: Vec<*const NSView> = lock
+            .native_views
+            .views
+            .iter()
+            .filter(|attached| attached.id != id)
+            .map(|attached| Retained::as_ptr(&attached.container))
+            .collect();
+        let Some(target) = lock
+            .native_views
+            .views
+            .iter_mut()
+            .find(|attached| attached.id == id)
+            .filter(|attached| attached.is_in_container())
+        else {
+            return false;
+        };
+        let Some(mut placement) = target
+            .placement
+            .filter(|placement| placement.layer.is_none())
+        else {
+            return false;
+        };
+        placement.alpha = 1.0;
+        target.placement = Some(placement);
+        target.warming = false;
+        let view = target.view.clone();
+        let container = target.container.clone();
+        let gpui_view = lock.native_view.as_ptr();
+        lock.native_views.stacked.clear();
+        lock.native_views.drew_since_pointer_check = true;
+        (gpui_view, view, container, siblings, placement)
+    };
+    let (gpui_view, view, container, siblings, placement) = prepared;
+    unsafe {
+        let content_view: *mut NSView = msg_send![gpui_view, superview];
+        if let Some(content_view) = content_view.as_ref() {
+            let current: Vec<*const NSView> = content_view
+                .subviews()
+                .iter()
+                .map(|subview| Retained::as_ptr(&subview))
+                .collect();
+            let target_ptr = Retained::as_ptr(&container);
+            let top_sibling = current.iter().rposition(|view| siblings.contains(view));
+            if let (Some(target_pos), Some(top_pos)) = (
+                current.iter().position(|view| *view == target_ptr),
+                top_sibling,
+            ) && target_pos < top_pos
+            {
+                let mut order = PlaceBehind {
+                    target: target_ptr,
+                    behind_pos: top_pos + 1,
+                    current,
+                };
+                content_view.sortSubviewsUsingFunction_context(
+                    compare_place_behind,
+                    (&raw mut order).cast(),
+                );
+            }
+        }
+    }
+    with_disabled_actions(|| {
+        place_view(&view, &container, &placement);
+        container.setAlphaValue(1.0);
+    });
+    set_accessibility_hidden(&container, false);
+    container.setHidden(false);
+    true
+}
+
 fn still_warming(was_warming: bool, placement: Option<&Placement>) -> bool {
     was_warming && placement.is_some_and(|placement| placement.alpha <= 0.0)
 }

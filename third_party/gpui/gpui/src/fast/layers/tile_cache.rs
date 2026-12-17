@@ -9,7 +9,7 @@ use crate::{
 
 const DEFAULT_BUDGET_BYTES: u64 = 64 * 1024 * 1024;
 const LAYER_KEEP_FRAMES: u64 = 120;
-const POOL_LIMIT: usize = 8;
+const POOL_LIMIT: usize = 2;
 const ROUNDED_CLIP_TEXTURE_BASE: u32 = 0xF100_0000;
 const ROUNDED_CLIP_KEY_OFFSET: u32 = 0xF000_0000;
 

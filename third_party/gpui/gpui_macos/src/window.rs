@@ -758,6 +758,7 @@ pub(crate) struct MacWindowState {
     input_latency_delivery: Option<InputLatencyDelivery>,
     pub(crate) event_callback: Option<Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>>,
     activate_callback: Option<Box<dyn FnMut(bool)>>,
+    idle_park_callback: Option<Box<dyn FnMut()>>,
     visibility_callback: Option<Box<dyn FnMut(WindowVisibility)>>,
     // `None` until a callback is registered, so notifications during
     // construction are not queued for delivery to a callback registered later.
@@ -1885,6 +1886,7 @@ impl MacWindow {
                 input_latency_delivery: None,
                 event_callback: None,
                 activate_callback: None,
+                idle_park_callback: None,
                 visibility_callback: None,
                 last_visibility: None,
                 resize_callback: None,
@@ -3284,6 +3286,10 @@ impl PlatformWindow for MacWindow {
 
     fn on_hover_status_change(&self, _: Box<dyn FnMut(bool)>) {}
 
+    fn on_idle_park(&self, callback: Box<dyn FnMut()>) {
+        self.0.as_ref().lock().idle_park_callback = Some(callback);
+    }
+
     fn on_resize(&self, callback: Box<dyn FnMut(Size<Pixels>, f32)>) {
         self.0.as_ref().lock().resize_callback = Some(callback);
     }
@@ -3517,6 +3523,10 @@ impl PlatformWindow for MacWindow {
             }
         }
         woken
+    }
+
+    fn reveal_native_view(&self, id: gpui::NativeViewId) -> bool {
+        native_views::reveal(&self.0, id)
     }
 
     fn draw_composed(&self, scene: gpui::ComposedScene<'_>) {
@@ -6042,6 +6052,15 @@ fn schedule_idle_park(window_state: &Rc<Mutex<MacWindowState>>) {
             lock.idle_park_task.take();
             if lock.deferred_presents.is_empty() && !lock.frame_demand.pending() {
                 lock.park_idle_drawables();
+                let callback = lock.idle_park_callback.take();
+                drop(lock);
+                if let Some(mut callback) = callback {
+                    callback();
+                    let mut lock = window_state.lock();
+                    if lock.idle_park_callback.is_none() {
+                        lock.idle_park_callback = Some(callback);
+                    }
+                }
             }
             return;
         }

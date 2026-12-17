@@ -646,6 +646,7 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
         "profiles.icon"
         | "profiles.syncThisProfile"
         | "profiles.clearBrowsingData"
+        | "profiles.hideProfile"
         | "profiles.deleteProfile"
         | "profiles.shareTopApps" => crate::settings::profiles::description(view, row.id),
         _ => None,
@@ -2168,7 +2169,7 @@ fn other_keys(
 
 fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
     let platform = Platform::current();
-    let sources = ardia_state::shortcuts::default_sources(platform, &view.state.profile_order);
+    let sources = view.state.shortcut_sources(platform);
     let overrides = &view.state.settings.shortcuts;
     let map = crate::keybindings::resolve_bindings_on(&sources, overrides, &view.shift_layer);
     let paths = menu_paths();
@@ -2758,6 +2759,7 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
         }
         Custom::ProfileIcon => crate::settings::profiles::icon_control(view),
         Custom::ProfileSync => crate::settings::profiles::sync_toggle(view),
+        Custom::ProfileHidden => crate::settings::profiles::hide_control(view),
         Custom::ProfileName => {
             crate::primitives::controls::text_field(&view.profile_name, &view.look.p, false)
                 .debug_selector(|| "profile-name".into())
@@ -3750,7 +3752,7 @@ fn resolve_key_hits(view: &SettingsWindowView) -> Vec<KeyHit> {
     let Some(combo) = ardia_state::shortcuts::Shortcut::parse_search(&view.query, platform) else {
         return Vec::new();
     };
-    let sources = ardia_state::shortcuts::default_sources(platform, &view.state.profile_order);
+    let sources = view.state.shortcut_sources(platform);
     let map = crate::keybindings::resolve_bindings_on(
         &sources,
         &view.state.settings.shortcuts,

@@ -1214,7 +1214,7 @@ fn profile_fields(p: &ardia_state::profiles::Profile) -> Map<String, Value> {
     }
 }
 
-const PROFILE_KEYS: [&str; 8] = [
+const PROFILE_KEYS: [&str; 9] = [
     "name",
     "color",
     "icon",
@@ -1223,6 +1223,7 @@ const PROFILE_KEYS: [&str; 8] = [
     "pinnedCollapsed",
     "shareTopApps",
     "syncTabs",
+    "hidden",
 ];
 
 pub fn diff(

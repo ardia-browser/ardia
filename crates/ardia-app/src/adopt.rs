@@ -662,9 +662,9 @@ fn read_manifest(backup: &Path) -> Option<(Vec<Listed>, String)> {
 }
 
 fn kept_document(name: &str) -> bool {
-    name != ADOPTED_FILE
+    !matches!(name, ADOPTED_FILE | "sync-journal.nns")
         && !name.starts_with('.')
-        && (name.ends_with(".json") || name.ends_with(".nns"))
+        && (name.ends_with(".json") || name.ends_with(".nns") && !name.starts_with("sync-journal-"))
 }
 
 fn engine_profiles(engine: &Path) -> std::io::Result<Vec<String>> {
@@ -695,11 +695,10 @@ fn kept_sources(data_dir: &Path) -> std::io::Result<Vec<String>> {
         let entry = entry.map_err(|problem| read_problem(problem, data_dir))?;
         let file = entry.file_name();
         let Some(file) = file.to_str() else {
-            if kept_document(&file.to_string_lossy()) {
-                return Err(std::io::Error::other(format!(
-                    "a document's name isn't UTF-8: {}",
-                    file.to_string_lossy()
-                )));
+            let shown = file.to_string_lossy();
+            if kept_document(&shown) {
+                let message = format!("a document's name isn't UTF-8: {shown}");
+                return Err(std::io::Error::other(message));
             }
             continue;
         };
@@ -2675,6 +2674,25 @@ mod tests {
             "looking for {}",
             not_a_folder.join(BACKUPS_DIR).display()
         )));
+    }
+
+    #[test]
+    fn sync_journal_parts_are_neither_counted_nor_copied() {
+        let dir = react_native_folder();
+        for n in 1..=(MAX_ENTRIES + 10) {
+            fs::write(dir.join(format!("sync-journal-{n}.nns")), "journal").unwrap();
+        }
+        let Adopted { backup, files, .. } = adopt_now(&dir).unwrap();
+        assert_eq!(files, 7);
+        assert!(backup.join("sync-state.nns").is_file());
+        assert!(!backup.join("sync-journal-1.nns").exists());
+        let copied = read_json(&backup.join(MANIFEST_FILE));
+        let paths = copied["files"].as_array().unwrap();
+        assert!(paths.iter().all(|file| {
+            file["path"]
+                .as_str()
+                .is_some_and(|path| !path.starts_with("sync-journal"))
+        }));
     }
 
     #[test]

@@ -25,6 +25,12 @@ Options:
                        (--emit-compact-unwind-non-canonical), so the executable keeps ~60 KB of DWARF
                        __eh_frame instead of ~9 MB: that much less for macOS to scan on the first launch
                        after an install or update (#8235)
+  --profile dev-hot    Build with Cargo's dev-hot profile (target/dev-hot): opt-level 0 and 256 codegen units for
+                       the workspace, opt-level 2 for dependencies, so ardia-hotpatch recompiles one crate and
+                       relinks a few object files per edit (scripts/dev-hot). Not with --release
+  --hot-reload         Turn on GPUI's hot reload (the ardia-app hot-reload feature, else gpui/hot-reload) and link
+                       for patching: -C link-arg=-Wl,-export_dynamic -C link-arg=-Wl,-no_deduplicate
+                       -C symbol-mangling-version=v0 on Apple Silicon only. A dev build only, never --release
   --brand <dev|release>
                        dev (the default) names the app "Ardia Dev" and gives it the old app's
                        Debug icon (crates/ardia-app/resources/AppIcon-Dev.icon), so a local
@@ -113,6 +119,8 @@ fail() {
 }
 
 release=0
+cargo_profile=""
+hot_reload=0
 arch="${ARDIA_ARCH:-}"
 brand=dev
 test_build=0
@@ -131,6 +139,13 @@ strict_engine=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --release) release=1 ;;
+    --profile)
+      [[ $# -ge 2 && "$2" == dev-hot ]] || fail "--profile needs dev-hot"
+      cargo_profile="$2"
+      shift
+      ;;
+    --profile=dev-hot) cargo_profile=dev-hot ;;
+    --hot-reload) hot_reload=1 ;;
     --brand)
       [[ $# -ge 2 && ( "$2" == dev || "$2" == release ) ]] || fail "--brand needs dev or release"
       brand="$2"
@@ -221,6 +236,30 @@ if [[ $release -eq 1 ]]; then
 fi
 if [[ $test_build -eq 1 ]]; then
   cargo_flags+=(--features test-build)
+fi
+if [[ -n "$cargo_profile" || $hot_reload -eq 1 ]]; then
+  [[ $release -eq 0 && "$brand" != release ]] || fail "--profile dev-hot and --hot-reload are dev builds; drop --release and --brand release"
+fi
+if [[ -n "$cargo_profile" ]]; then
+  profile="$cargo_profile"
+  cargo_flags+=(--profile "$cargo_profile")
+fi
+if [[ $hot_reload -eq 1 ]]; then
+  [[ "$(mac_arch "${arch:-${ARDIA_HOST_ARCH:-$(uname -m)}}")" == arm64 ]] || fail "--hot-reload patches arm64 code; build it for arm64"
+  if grep -q '^hot-reload *=' "$crate/Cargo.toml"; then
+    cargo_flags+=(--features hot-reload)
+  else
+    cargo_flags+=(--features gpui/hot-reload)
+  fi
+  hot_link="-C link-arg=-Wl,-export_dynamic -C link-arg=-Wl,-no_deduplicate -C symbol-mangling-version=v0"
+  release_rustflags=("CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS=${CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS:+$CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS }$hot_link")
+  for rustflags_var in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS; do
+    if [[ -n "${!rustflags_var:-}" ]]; then
+      printf 'build-gpui-macos: warning: %s overrides the hot reload link flags (%s), so ardia-hotpatch cannot patch this build\n' "$rustflags_var" "$hot_link" >&2
+    elif [[ -n "${!rustflags_var+set}" ]]; then
+      empty_rustflags_unset+=(-u "$rustflags_var")
+    fi
+  done
 fi
 binary="$profile_dir/$profile/ardia"
 out="${out:-$repo/target/gpui-app}"

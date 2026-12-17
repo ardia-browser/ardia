@@ -137,6 +137,7 @@ struct ToastCard: View {
     .background { surface }
     .offset(y: drag)
     .opacity(leaving ? 0 : 1)
+    .allowsHitTesting(!leaving)
     .contentShape(.rect(cornerRadius: corner, style: .continuous))
     .gesture(dragToDismiss)
     .accessibilityElement(children: .combine)

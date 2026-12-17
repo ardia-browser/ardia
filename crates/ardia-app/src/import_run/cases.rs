@@ -1205,7 +1205,7 @@ fn pinned_folder_dedupes_same_url_across_nested_folders() {
                 children: vec![
                     PinNode {
                         title: "Same Again".into(),
-                        url: Some("https://dup.example/#frag".into()),
+                        url: Some("https://dup.example/#".into()),
                         ..PinNode::default()
                     },
                     PinNode {
@@ -1231,6 +1231,62 @@ fn pinned_folder_dedupes_same_url_across_nested_folders() {
             .count(),
         1
     );
+}
+
+#[test]
+fn imports_keep_every_screen_of_a_web_app_and_drop_true_duplicates() {
+    let app = coordinator(|_| {});
+    let profile = app.store().snapshot().last_active_profile();
+    let tab = |url: &str| IncomingTab {
+        url: url.into(),
+        title: url.into(),
+        custom_title: None,
+        pin: Some(ardia_state::model::TabPin::Row),
+        split_id: None,
+    };
+    let first = ["https://app.example/#/a", "https://docs.example/x"].map(tab);
+    assert_eq!(app.import_tab_list(&profile, &first, None, false).len(), 2);
+    let second = [
+        "https://app.example/#/a",
+        "https://app.example/#/b",
+        "https://docs.example/x/",
+        "https://docs.example/x#",
+    ]
+    .map(tab);
+    let made = app.import_tab_list(&profile, &second, None, false);
+    let state = app.store().snapshot();
+    let urls: Vec<_> = made
+        .iter()
+        .map(|id| state.tab(id.as_str()).unwrap().url.as_str())
+        .collect();
+    assert_eq!(urls, ["https://app.example/#/b"]);
+
+    let link = |url: &str| PinNode {
+        title: url.into(),
+        url: Some(url.into()),
+        ..PinNode::default()
+    };
+    let folder = PinNode {
+        title: "Mail".into(),
+        children: vec![
+            link("https://mail.example/mail/u/0/#inbox"),
+            link("https://mail.example/mail/u/0/#sent"),
+            link("https://mail.example/mail/u/0#inbox"),
+            PinNode {
+                title: "Split".into(),
+                role: Some(crate::import_readers::SPLIT_ROLE.into()),
+                children: vec![
+                    link("https://mail.example/mail/u/0/#inbox"),
+                    link("https://mail.example/mail/u/0/#spam"),
+                ],
+                ..PinNode::default()
+            },
+        ],
+        ..PinNode::default()
+    };
+    let mut skipped = 0;
+    let (tabs, groups) = app.import_folder_tree(&profile, &folder, true, &mut skipped);
+    assert_eq!((tabs, groups, skipped), (4, 1, 0));
 }
 
 #[test]

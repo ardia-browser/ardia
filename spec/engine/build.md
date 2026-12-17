@@ -286,10 +286,23 @@ apply.sh also has two hooks for idle wakeups:
 - `cpu_health_tracker.cc`: with `g_ardia_skip_cpu_health_sampling`, `CpuHealthTracker` gets no `CpuProbe`, so there's
   no 15 s CPU sampling. That sampling only feeds Chrome's performance-intervention toolbar button.
 - `disk_space_memory_pressure_evaluator_mac.cc`: with `g_ardia_disk_space_check_seconds`, free disk is checked at that
-  period while more than 20 GiB are free, and at Chrome's 5 s otherwise.
+  period while more than 5 GiB are free. At or below 5 GiB, or if the check fails, Chrome checks every 5 s.
 
 `ACMainDelegate::BasicStartupComplete` sets the first two (60 s) and turns on
 `PartitionAllocAdaptiveMemoryReclaimInterval`. HangWatcher stays on.
+
+In the browser process, `BasicStartupComplete` disables `TabHoverCardImages` to avoid generating thumbnails
+for unused hover cards. It enables `DeferSpellcheckInitialization` to start the Cocoa spellchecker after startup
+and `OnlyUseWindowResizeHelperOnResize` to keep the full pre-commit wait limited to live resize.
+Explicit feature switches take precedence.
+
+`LazyKeyedServiceInstantiation` defers services such as autofill until first use. The default and a bare enable
+keep all three extension parameters off so extension services still start with the profile. An explicit disable,
+field trial or parameter list takes precedence.
+
+Extension renderers use V8's idle memory reducer even if the launch flags disable it or select the limit-based
+reducer. They default to `--memory-reducer-gc-count=2 --no-memory-reducer-for-small-heaps --optimize-for-size`
+and keep explicit overrides of those three flags. Other renderers keep their launch flags.
 
 `settings_storage_quota_enforcer.cc`: with `g_ardia_lazy_storage_usage` (set by `ACMainDelegate`), a write that ignores
 the quota (an extension with `unlimitedStorage`, or sync) and any `remove` or `clear` go straight to the store while

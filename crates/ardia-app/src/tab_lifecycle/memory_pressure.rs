@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Weak;
 use std::time::{Duration, Instant};
 
@@ -25,8 +26,31 @@ pub(super) struct FootprintWatch {
     pub(super) pressure: MemoryPressure,
     pub(super) last_sample_at: Option<Instant>,
     pub(super) bytes: Option<u64>,
-    pub(super) credited: u64,
+    pub(super) credited: HashMap<TabId, (i64, u64)>,
     pub(super) os_pressure: MemoryPressure,
+}
+
+impl FootprintWatch {
+    pub(super) fn credited_bytes(&self, mut still_credited: impl FnMut(&TabId) -> bool) -> u64 {
+        self.credited
+            .iter()
+            .filter(|(tab, _)| still_credited(tab))
+            .fold(0u64, |sum, (_, (_, bytes))| sum.saturating_add(*bytes))
+    }
+
+    pub(super) fn credited_by_pid(
+        &self,
+        mut still_credited: impl FnMut(&TabId) -> bool,
+    ) -> HashMap<i64, u64> {
+        let mut by_pid: HashMap<i64, u64> = HashMap::new();
+        for (tab, (pid, bytes)) in &self.credited {
+            if still_credited(tab) {
+                let total = by_pid.entry(*pid).or_default();
+                *total = total.saturating_add(*bytes);
+            }
+        }
+        by_pid
+    }
 }
 
 #[derive(Debug, Default)]
@@ -181,7 +205,7 @@ impl AppCoordinator {
                 bridge.lifecycle.footprint.pressure = MemoryPressure::Normal;
                 bridge.lifecycle.footprint.last_sample_at = None;
                 bridge.lifecycle.footprint.bytes = None;
-                bridge.lifecycle.footprint.credited = 0;
+                bridge.lifecycle.footprint.credited.clear();
                 (false, MemoryPressure::Normal, had)
             } else {
                 let due = bridge.lifecycle.footprint.last_sample_at.is_none_or(|at| {
@@ -201,7 +225,7 @@ impl AppCoordinator {
                 bridge.lifecycle.footprint.pressure =
                     footprint_memory_pressure(bytes, system.physical_memory, current);
                 bridge.lifecycle.footprint.bytes = Some(bytes);
-                bridge.lifecycle.footprint.credited = 0;
+                bridge.lifecycle.footprint.credited.clear();
             }
             bridge.lifecycle.footprint.pressure
         };

@@ -1,16 +1,23 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
-use ardia_state::TabId;
 use ardia_state::model::Millis;
 use ardia_state::settings::{MemorySaverMode, Settings};
+use ardia_state::{BrowserState, TabId};
 use serde_json::Value;
 
+use crate::coordinator::AppCoordinator;
 use crate::system_state::{MemoryPressure, SystemState};
 
-use super::{SleepPlan, SleepRules, TabSleepFacts, sleep_veto, tabs_to_sleep};
+use super::memory_pressure::sleep_floor;
+use super::{
+    SleepPlan, SleepRules, TabSleepFacts, delay_then, is_awake_engine_tab, sleep_rules, sleep_veto,
+    tabs_to_sleep,
+};
 
 const GIB: u64 = 1 << 30;
+const TAB_MEMORY_WARMS_AFTER: Duration = Duration::from_millis(2200);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TabProcess {
@@ -96,11 +103,12 @@ impl SharedProcess {
 pub fn tabs_to_sleep_within(
     awake: &[TabSleepFacts],
     memory: &TabMemory,
+    credited_by_pid: &HashMap<i64, u64>,
     excess: u64,
     floor: usize,
     now: Millis,
     rules: &SleepRules,
-) -> (SleepPlan, HashMap<TabId, u64>) {
+) -> (SleepPlan, HashMap<TabId, (i64, u64)>) {
     let count = tabs_to_sleep(awake, now, rules).sleep.len();
     let mut processes: HashMap<i64, SharedProcess> = HashMap::new();
     let mut plan = SleepPlan::default();
@@ -116,6 +124,11 @@ pub fn tabs_to_sleep_within(
         match veto {
             Some(veto) => plan.vetoed.push((tab.id.clone(), veto)),
             None => eligible.push(tab),
+        }
+    }
+    for (pid, shared) in &mut processes {
+        if let Some(&already) = credited_by_pid.get(pid) {
+            shared.bytes_left = shared.bytes_left.saturating_sub(already);
         }
     }
     let mut ranked: Vec<(u64, &TabSleepFacts)> = eligible
@@ -152,15 +165,166 @@ pub fn tabs_to_sleep_within(
         if !wanted || plan.sleep.len() >= room {
             break;
         }
-        let bytes = memory
-            .get(&tab.id)
-            .and_then(|process| processes.get_mut(&process.pid))
-            .map_or(0, SharedProcess::release_one);
+        let released = memory.get(&tab.id).and_then(|process| {
+            processes
+                .get_mut(&process.pid)
+                .map(|shared| (process.pid, shared.release_one()))
+        });
+        let bytes = released.map_or(0, |(_, bytes)| bytes);
         left = left.saturating_sub(bytes);
-        freed.insert(tab.id.clone(), bytes);
+        if let Some((pid, bytes)) = released
+            && bytes > 0
+        {
+            freed.insert(tab.id.clone(), (pid, bytes));
+        }
         plan.sleep.push(tab.id.clone());
     }
     (plan, freed)
+}
+
+pub(super) fn memory_excess(
+    bridge: &crate::coordinator::Bridge,
+    state: &BrowserState,
+    system: &SystemState,
+) -> u64 {
+    let book = &bridge.lifecycle;
+    let os = SystemState {
+        memory_pressure: book.footprint.os_pressure,
+        ..*system
+    };
+    let credited = book
+        .footprint
+        .credited_bytes(|tab| !is_awake_engine_tab(bridge, state, tab));
+    book.footprint
+        .bytes
+        .zip(memory_budget(&state.settings, &os))
+        .map_or(0, |(bytes, budget)| {
+            bytes.saturating_sub(credited).saturating_sub(budget)
+        })
+}
+
+impl AppCoordinator {
+    pub(super) fn sweep_if_due(&self, state: &BrowserState, now: Millis, pressure_rose: bool) {
+        let (rules, over_budget) = {
+            let bridge = self.bridge.lock();
+            let book = &bridge.lifecycle;
+            let Some(system) = book.system else {
+                return;
+            };
+            let Some(rules) = sleep_rules(&state.settings, Some(&system)) else {
+                return;
+            };
+            if (rules.pressure != MemoryPressure::Normal && !book.pressure_armed(Instant::now()))
+                || (!pressure_rose && book.next_sweep_at(&rules).is_some_and(|at| now < at))
+                || !Self::sweep_wanted(&bridge, state, &system, &rules)
+            {
+                return;
+            }
+            let awake = Self::awake_tab_count(&bridge, state);
+            (
+                rules,
+                Self::memory_excess_with_room(&bridge, state, &system, awake) > 0,
+            )
+        };
+        let awake = self.awake_engine_tabs(state);
+        if awake.len() <= rules.tabs && !over_budget {
+            return;
+        }
+        let read = {
+            let mut bridge = self.bridge.lock();
+            let book = &mut bridge.lifecycle;
+            book.last_sweep_at = Some(now);
+            book.sweep_backlog = false;
+            book.memory_reads += 1;
+            book.memory_reads
+        };
+        if over_budget {
+            self.read_tab_memory(now, read, false);
+        } else {
+            self.sweep(state, &awake, &rules, now, None);
+        }
+    }
+
+    pub(super) fn memory_excess_with_room(
+        bridge: &crate::coordinator::Bridge,
+        state: &BrowserState,
+        system: &SystemState,
+        awake: usize,
+    ) -> u64 {
+        if awake > sleep_floor(state.settings.memory_saver_mode) {
+            memory_excess(bridge, state, system)
+        } else {
+            0
+        }
+    }
+
+    pub(super) fn read_tab_memory(&self, now: Millis, read: u64, warm: bool) {
+        let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
+            return;
+        };
+        let reply = engine.call_service("ac_tasks_list", "", "{}");
+        let me = self.weak();
+        self.spawn(async move {
+            let tasks = reply.await;
+            let Some(me) = me.upgrade() else {
+                return;
+            };
+            let memory = match tasks {
+                Ok(tasks) => Some(tab_memory(&tasks, &me.session_tab_map())),
+                Err(problem) => {
+                    log::debug!("Memory Saver couldn't read tab memory: {problem}");
+                    None
+                }
+            };
+            if !warm
+                && memory
+                    .as_ref()
+                    .is_some_and(|m| m.values().all(|p| p.bytes == 0))
+            {
+                delay_then(me.weak(), TAB_MEMORY_WARMS_AFTER, move |me| {
+                    let state = me.store().snapshot();
+                    if me
+                        .memory_sweep_still_wanted(&state, read)
+                        .is_some_and(|(_, excess)| excess > 0)
+                    {
+                        me.read_tab_memory(now, read, true);
+                    } else {
+                        me.sweep_with_tab_memory(now, read, None);
+                    }
+                });
+                return;
+            }
+            me.sweep_with_tab_memory(now, read, memory.as_ref());
+        });
+    }
+
+    fn memory_sweep_still_wanted(
+        &self,
+        state: &BrowserState,
+        read: u64,
+    ) -> Option<(SleepRules, u64)> {
+        let bridge = self.bridge.lock();
+        let book = &bridge.lifecycle;
+        let system = book.system.filter(|_| book.memory_reads == read)?;
+        let rules = sleep_rules(&state.settings, Some(&system))?;
+        let awake = Self::awake_tab_count(&bridge, state);
+        Some((
+            rules,
+            Self::memory_excess_with_room(&bridge, state, &system, awake),
+        ))
+    }
+
+    fn sweep_with_tab_memory(&self, now: Millis, read: u64, memory: Option<&TabMemory>) {
+        let state = self.store().snapshot();
+        let Some((rules, excess)) = self.memory_sweep_still_wanted(&state, read) else {
+            return;
+        };
+        let awake = self.awake_engine_tabs(&state);
+        let within = memory.filter(|_| excess > 0).map(|memory| (memory, excess));
+        if within.is_some() || awake.len() > rules.tabs {
+            self.sweep(&state, &awake, &rules, now, within);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -223,8 +387,16 @@ mod tests {
         excess_mib: u64,
         floor: usize,
         tabs: usize,
-    ) -> (SleepPlan, HashMap<TabId, u64>) {
-        tabs_to_sleep_within(awake, memory, excess_mib * MIB, floor, NOW, &rules(tabs))
+    ) -> (SleepPlan, HashMap<TabId, (i64, u64)>) {
+        tabs_to_sleep_within(
+            awake,
+            memory,
+            &HashMap::new(),
+            excess_mib * MIB,
+            floor,
+            NOW,
+            &rules(tabs),
+        )
     }
 
     fn ids(plan: &SleepPlan) -> Vec<&str> {
@@ -242,7 +414,7 @@ mod tests {
         }
         let (slept, freed) = plan(&awake, &memory(&rows), 300, 4, 20);
         assert_eq!(ids(&slept), ["heavy"]);
-        assert_eq!(freed[&TabId::new("heavy")], 900 * MIB);
+        assert_eq!(freed[&TabId::new("heavy")], (1, 900 * MIB));
         let even: Vec<_> = (0..5).map(|i| idle(&format!("tab-{i}"), 100 + i)).collect();
         let rows: Vec<_> = (0..5)
             .map(|i| (even[i].id.as_str(), i as i64 + 1, 500))
@@ -427,5 +599,55 @@ mod tests {
         let unique: HashSet<_> = slept.sleep.iter().collect();
         assert_eq!(unique.len(), slept.sleep.len());
         assert!(!slept.sleep.is_empty() && slept.sleep.len() <= 400 - 12);
+    }
+
+    #[test]
+    fn shared_renderer_credit_is_bounded_across_batches_with_unchanged_task_reading() {
+        let mut awake: Vec<_> = (0..6)
+            .map(|i| {
+                let mut tab = idle(&format!("kept-{i}"), 5);
+                tab.shown = true;
+                tab
+            })
+            .collect();
+        awake.extend((0..5).map(|i| idle(&format!("shared-{i}"), 200 + i)));
+        awake.push(idle("sole", 150));
+        let mut rows: Vec<_> = (0..6)
+            .map(|i| (awake[i].id.as_str(), i as i64 + 1, 200))
+            .collect();
+        rows.extend((6..11).map(|i| (awake[i].id.as_str(), 50, 500)));
+        rows.push(("sole", 60, 80));
+        let mem = memory(&rows);
+        let (batch1, freed1) = plan(&awake, &mem, 565, 6, 8);
+        let slept1: Vec<TabId> = batch1.sleep.into_iter().take(4).collect();
+        let mut credited_by_pid: HashMap<i64, u64> = HashMap::new();
+        let mut total_credited = 0u64;
+        for tab in &slept1 {
+            let (pid, bytes) = freed1[tab];
+            *credited_by_pid.entry(pid).or_default() += bytes;
+            total_credited += bytes;
+        }
+        assert_eq!(credited_by_pid[&50], 400 * MIB);
+        let remaining_awake: Vec<_> = awake
+            .into_iter()
+            .filter(|tab| !slept1.contains(&tab.id))
+            .collect();
+        let remaining_excess = (565 * MIB).saturating_sub(total_credited);
+        let (batch2, freed2) = tabs_to_sleep_within(
+            &remaining_awake,
+            &mem,
+            &credited_by_pid,
+            remaining_excess,
+            6,
+            NOW,
+            &rules(8),
+        );
+        assert_eq!(ids(&batch2), ["shared-0", "sole"]);
+        assert_eq!(freed2[&TabId::new("shared-0")], (50, 100 * MIB));
+        assert_eq!(freed2[&TabId::new("sole")], (60, 80 * MIB));
+        assert_eq!(
+            credited_by_pid[&50] + freed2[&TabId::new("shared-0")].1,
+            500 * MIB
+        );
     }
 }

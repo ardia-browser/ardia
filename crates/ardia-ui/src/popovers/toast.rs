@@ -1323,18 +1323,31 @@ impl ToastStack {
     }
 }
 
+fn widest(page: Rect, shown: &[&Toast]) -> f32 {
+    shown
+        .iter()
+        .map(|toast| crate::primitives::sheets::toast_width(Some(page.w), has_two_buttons(toast)))
+        .fold(0.0, f32::max)
+}
+
+pub fn stack_insets(
+    layout: &crate::window::layout::ChromeLayout,
+    page: Rect,
+    shown: &[&Toast],
+) -> (f32, f32) {
+    crate::window::overlay_stage::centring_insets(layout, page.x, page.right(), widest(page, shown))
+}
+
 pub fn stack_top(
     layout: &crate::window::layout::ChromeLayout,
     page: Rect,
     shown: &[&Toast],
 ) -> f32 {
-    let widest = shown
-        .iter()
-        .map(|toast| crate::primitives::sheets::toast_width(Some(page.w), has_two_buttons(toast)))
-        .fold(0.0, f32::max);
+    let widest = widest(page, shown);
+    let (lean_left, lean_right) = stack_insets(layout, page, shown);
     let edge = crate::window::caption_buttons::page_top_clear_of_corner(
         layout,
-        page.x + (page.w - widest) / 2.0,
+        page.x + lean_left + (page.w - lean_left - lean_right - widest) / 2.0,
         widest,
         page.y,
     );
@@ -1358,6 +1371,7 @@ pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Statef
     let now = motion_clock::now();
     let now_ms = stack.frame_ms();
     let top = stack_top(c.layout, page, &shown);
+    let (lean_left, lean_right) = stack_insets(c.layout, page, &shown);
     Some(
         div()
             .id("toasts")
@@ -1365,6 +1379,8 @@ pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Statef
             .absolute()
             .left(px(page.x))
             .w(px(page.w))
+            .pl(px(lean_left))
+            .pr(px(lean_right))
             .top(px(top))
             .flex()
             .flex_col()

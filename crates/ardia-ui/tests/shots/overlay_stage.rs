@@ -1,6 +1,5 @@
 use super::*;
 
-use ardia_ui::live::{CalendarEvent, CalendarView};
 use ardia_ui::window::page_overlays::{ControlCaller, HandoffCard, PageOverlay, ProgramControl};
 
 const LAYOUTS: [&str; 2] = ["toolbar", "sidebar"];
@@ -16,19 +15,6 @@ fn open_in(address_bar: &str, prepare: impl FnOnce(&MockUiHost)) -> Shot {
         });
         prepare(host);
     })
-}
-
-fn meeting_alert(host: &MockUiHost) {
-    host.stage(|data| {
-        data.calendar = Some(Arc::new(CalendarView {
-            alert: Some(CalendarEvent {
-                occurrence: "standup".into(),
-                title: "Design standup".into(),
-                ..CalendarEvent::default()
-            }),
-            ..CalendarView::default()
-        }));
-    });
 }
 
 fn agent_control(host: &MockUiHost) {
@@ -95,33 +81,31 @@ fn new_tab_toast(shot: &mut Shot) {
     let opened = shot
         .host
         .store()
-        .snapshot()
-        .view_tabs(shot.window.as_str(), None)
-        .into_iter()
-        .map(|tab| tab.id.clone())
-        .last()
-        .expect("a tab");
+        .dispatch(Action::NewTab {
+            window: shot.window.clone(),
+            tab: NewTab {
+                url: Some("https://opened.example/".into()),
+                background: true,
+                ..NewTab::default()
+            },
+        })
+        .expect("a tab")
+        .tab
+        .expect("a tab id");
     shot.host.dispatch(Action::PushToast {
         window: shot.window.clone(),
         toast: ardia_ui::popovers::toast::new_tab_toast(&opened, ardia_state::store::now_ms()),
     });
 }
 
-fn let_the_alert_appear(shot: &mut Shot) {
-    shot.cx.advance_clock(std::time::Duration::from_millis(
-        ardia_ui::live::views::ALERT_APPEAR_MS + 1,
-    ));
-    shot.settle();
-}
-
 pub(super) fn shoot_the_top_corner_overlays() {
     for layout in LAYOUTS {
-        let mut shot = open_in(layout, meeting_alert);
+        let mut shot = open_in(layout, |_| {});
         open_find(&mut shot);
         shot.settle();
         key(&mut shot, "cmd-=");
         handoff_pill(&mut shot);
-        let_the_alert_appear(&mut shot);
+        shot.settle();
         shot.save(&format!("overlay-top-{layout}"), 0, 2000);
     }
 }
@@ -156,7 +140,7 @@ fn film_frames(shot: &mut Shot, name: &str, next: &mut usize, frames: usize) {
 pub(super) fn film_overlays_arriving_and_leaving() {
     for layout in LAYOUTS {
         let name = format!("overlay-film-{layout}");
-        let mut shot = open_in(layout, meeting_alert);
+        let mut shot = open_in(layout, |_| {});
         let mut next = 0;
         film_frames(&mut shot, &name, &mut next, 10);
         open_find(&mut shot);
@@ -164,13 +148,10 @@ pub(super) fn film_overlays_arriving_and_leaving() {
         press_key(&mut shot, "cmd-=");
         film_frames(&mut shot, &name, &mut next, 18);
         handoff_pill(&mut shot);
-        film_frames(&mut shot, &name, &mut next, 18);
-        shot.cx.advance_clock(std::time::Duration::from_millis(
-            ardia_ui::live::views::ALERT_APPEAR_MS + 1,
-        ));
         film_frames(&mut shot, &name, &mut next, 24);
         agent_control(&shot.host);
         new_tab_toast(&mut shot);
+        shot.settle();
         film_frames(&mut shot, &name, &mut next, 30);
         close_find(&mut shot);
         film_frames(&mut shot, &name, &mut next, 30);

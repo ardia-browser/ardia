@@ -44,6 +44,7 @@ const EXPECTED_SCENARIOS = [
   "settings-updates",
   "settings-general",
   "split-view",
+  "page-overlays",
   "update-button",
 ];
 

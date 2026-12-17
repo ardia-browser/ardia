@@ -27,8 +27,8 @@ pub fn find_font() -> f32 {
     crate::primitives::tokens::type_size::title()
 }
 pub const FIND_PLACEHOLDER: &str = "Find on Page";
-pub const FIND_APPEAR: Duration = Duration::from_millis(150);
-pub const FIND_APPEAR_RISE: f32 = 6.0;
+pub const FIND_APPEAR: Duration = crate::window::overlay_stage::APPEAR;
+pub const FIND_APPEAR_RISE: f32 = crate::window::overlay_stage::APPEAR_RISE;
 const BUTTON_BOX: f32 = icon_button::L.box_size;
 const INLINE_WIDTH: f32 = 264.;
 const ACTION_ROW: f32 = BUTTON_BOX + space::XXS;
@@ -60,7 +60,7 @@ pub fn match_count(find: &FindState) -> MatchCount {
 }
 
 pub fn appear_offset(progress: f32) -> f32 {
-    -FIND_APPEAR_RISE * (1.0 - progress.clamp(0.0, 1.0))
+    -crate::window::overlay_stage::appear_travel(progress)
 }
 
 fn counter(find: &FindState, c: &Chrome, live: bool) -> Option<AnyElement> {
@@ -213,6 +213,7 @@ impl FindMemory {
             input,
             scroll: self.scrolls.get(tab),
             in_flow: false,
+            shift: 0.0,
         }
     }
 }
@@ -332,6 +333,13 @@ pub struct FindPane<'a> {
     pub input: Option<&'a Entity<TextInput>>,
     pub scroll: Option<&'a gpui::ScrollHandle>,
     pub in_flow: bool,
+    pub shift: f32,
+}
+
+impl FindPane<'_> {
+    pub fn shifted(self, shift: f32) -> Self {
+        FindPane { shift, ..self }
+    }
 }
 
 pub(crate) fn fit_split_finds<T>(page: Rect, stock: bool, finds: &mut [(T, Rect, bool)]) {
@@ -384,6 +392,18 @@ pub fn find_bar_rect(page: Rect, corner_plate: Option<Rect>) -> Rect {
     let edge =
         crate::window::caption_buttons::top_below_corner_plate(corner_plate, left, width, page.y);
     Rect::new(left, edge + FIND_TOP, width, row_height(width, FIND_HEIGHT))
+}
+
+pub fn find_bar_claim(page: Rect, corner_plate: Option<Rect>, replace: bool) -> Rect {
+    let rect = find_bar_rect(page, corner_plate);
+    if replace {
+        Rect {
+            h: rect.h + REPLACE_HEIGHT + POPOVER_BORDER,
+            ..rect
+        }
+    } else {
+        rect
+    }
 }
 
 fn find_row(
@@ -498,7 +518,7 @@ pub fn find_bar(
     let (left, top) = if pane.in_flow {
         (left - page.x, 0.)
     } else {
-        (left, top)
+        (left, top + pane.shift)
     };
     let has_query = !find.query.is_empty();
     let buttons = div()
@@ -594,8 +614,7 @@ pub fn find_bar(
     .child(crate::chrome_surfaces::find(c, pane.tab, rows))
     .with_animation(
         SharedString::from(format!("find-bar-appear:{}", pane.tab)),
-        Animation::new(FIND_APPEAR)
-            .with_easing(|t| crate::primitives::tokens::Curve::Enter.ease(t)),
+        Animation::new(FIND_APPEAR).with_easing(crate::window::overlay_stage::appear_ease),
         move |bar, progress| bar.opacity(progress).top(px(top + appear_offset(progress))),
     )
     .into_any_element()

@@ -182,6 +182,7 @@ pub struct BrowserWindowView {
     toast_timers: crate::popovers::toast::ToastTimers,
     toast_seen: std::collections::HashSet<u64>,
     toast_stack: crate::popovers::toast::ToastStack,
+    overlay_stage: crate::window::overlay_stage::OverlayStage,
     toast_focus: [FocusHandle; 2],
     pub(crate) removed: bool,
     frame_removed_in_full_screen: bool,
@@ -594,6 +595,7 @@ impl BrowserWindowView {
             toast_timers: Default::default(),
             toast_seen: std::collections::HashSet::new(),
             toast_stack: crate::popovers::toast::ToastStack::default(),
+            overlay_stage: Default::default(),
             toast_focus,
             removed: false,
             frame_removed_in_full_screen: false,
@@ -1380,14 +1382,21 @@ impl BrowserWindowView {
             draft: self.find_memory.draft(&tab.id),
             note: self.host.replace_note(&tab.id),
         };
+        let shift = self
+            .overlay_stage
+            .shift(&crate::window::overlay_stage::StageKey::Find(
+                tab.id.clone(),
+            ));
         find_bar(
             chrome,
-            self.find_memory.pane(
-                &tab.id,
-                rect,
-                corner_plate,
-                live.then_some(&self.find_input),
-            ),
+            self.find_memory
+                .pane(
+                    &tab.id,
+                    rect,
+                    corner_plate,
+                    live.then_some(&self.find_input),
+                )
+                .shifted(shift),
             &tab.live.find,
             Some(replace),
         )
@@ -5359,6 +5368,7 @@ impl BrowserWindowView {
                     self.active_pane(page, &tab),
                     &tab,
                     &overlay,
+                    None,
                 );
                 (!marks.is_empty()).then(|| {
                     div()
@@ -6030,6 +6040,65 @@ impl BrowserWindowView {
             })
             .collect();
         fit_split_finds(page, stock_shown, &mut finds);
+        let alert_front = window.is_window_active()
+            || self.keeps_calendar_alert_with_pip()
+            || super::preview_hooks::alert_active(cx);
+        let stage_claims = {
+            use crate::window::overlay_stage::{StageClaim, StageKey};
+            let mut claims: Vec<StageClaim> = finds
+                .iter()
+                .map(|(tab, rect, _)| StageClaim {
+                    key: StageKey::Find(tab.id.clone()),
+                    rect: crate::content::find_bar::find_bar_claim(
+                        *rect,
+                        find_plate,
+                        tab.live.find.replace,
+                    ),
+                })
+                .collect();
+            let zoom_shown = [&site_panels.leaving, &site_panels.active]
+                .into_iter()
+                .flatten()
+                .any(|(popover, _)| *popover == Popover::Zoom);
+            if zoom_shown && active.is_some() {
+                claims.push(StageClaim {
+                    key: StageKey::Zoom,
+                    rect: crate::site::render::zoom_rect(&chrome, page, sidebar_toggle),
+                });
+            }
+            if let Some(tab) = active_id.as_ref().filter(|_| !root_replaced)
+                && let Some(card) = pane_overlay.handoff.as_ref()
+            {
+                let key = StageKey::Handoff(tab.clone());
+                claims.push(StageClaim {
+                    rect: crate::window::page_overlays::handoff_rect(
+                        &layout,
+                        self.active_pane(page, tab),
+                        card,
+                        self.overlay_stage.height(&key),
+                    ),
+                    key,
+                });
+            }
+            if let Some(rect) = crate::live::views::alert_claim(
+                &chrome,
+                crate::scale::points(window.viewport_size().width),
+                alert_front,
+            ) {
+                claims.push(StageClaim {
+                    key: StageKey::MeetingAlert,
+                    rect,
+                });
+            }
+            claims
+        };
+        if self.overlay_stage.arrange(
+            &stage_claims,
+            crate::sidebar::motion_clock::now(),
+            self.reduce_motion(cx),
+        ) {
+            window.request_animation_frame();
+        }
         let active_downloads = state
             .downloads
             .items()
@@ -6459,6 +6528,8 @@ impl BrowserWindowView {
                     popover,
                     sidebar_toggle,
                     exit,
+                    self.overlay_stage
+                        .shift(&crate::window::overlay_stage::StageKey::Zoom),
                 )
             })
         };
@@ -6467,9 +6538,16 @@ impl BrowserWindowView {
                 active_id.as_ref().filter(|_| !root_replaced),
                 |this, tab| {
                     let pane = self.active_pane(page, tab);
-                    this.children(self.overlays.render(&chrome, pane, tab, &pane_overlay, now))
-                        .children(self.swipe.render(&chrome, pane, swipe_closes, now))
-                        .children(self.other_pane_marks(&chrome, page, tab))
+                    this.children(self.overlays.render(
+                        &chrome,
+                        pane,
+                        tab,
+                        &pane_overlay,
+                        now,
+                        &self.overlay_stage,
+                    ))
+                    .children(self.swipe.render(&chrome, pane, swipe_closes, now))
+                    .children(self.other_pane_marks(&chrome, page, tab))
                 },
             )
             .when_some(
@@ -6705,9 +6783,9 @@ impl BrowserWindowView {
             .children(crate::live::views::window_alert(
                 &chrome,
                 crate::scale::points(window.viewport_size().width),
-                window.is_window_active()
-                    || self.keeps_calendar_alert_with_pip()
-                    || super::preview_hooks::alert_active(cx),
+                alert_front,
+                self.overlay_stage
+                    .shift(&crate::window::overlay_stage::StageKey::MeetingAlert),
             ))
             .child(self.people.clone())
             .child(self.report_sheet.clone())

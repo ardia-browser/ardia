@@ -9114,10 +9114,18 @@ impl Window {
 
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
         let content_mask = self.snapped_content_mask();
-        if visible_bounds_snapped
-            .intersect(&content_mask.bounds)
-            .is_empty()
-        {
+        let (effective_bounds, effective_mask) = match self.next_frame.scene.paint_transform() {
+            Some(transform) => (
+                if transform.rotates() {
+                    transform.upright_bounds(visible_bounds_snapped)
+                } else {
+                    transform.bounds(visible_bounds_snapped)
+                },
+                transform.content_mask(content_mask).bounds,
+            ),
+            None => (visible_bounds_snapped, content_mask.bounds),
+        };
+        if effective_bounds.intersect(&effective_mask).is_empty() {
             return Ok(());
         }
 

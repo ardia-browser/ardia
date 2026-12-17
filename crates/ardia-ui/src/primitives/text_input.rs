@@ -894,6 +894,13 @@ pub struct EngineClipboard(
 
 impl gpui::Global for EngineClipboard {}
 
+type PasteboardRead = futures::future::BoxFuture<'static, Option<String>>;
+
+#[derive(Clone)]
+pub struct PasteboardLater(pub std::sync::Arc<dyn Fn() -> Option<PasteboardRead> + Send + Sync>);
+
+impl gpui::Global for PasteboardLater {}
+
 fn engine_answer_or(
     answer: Option<String>,
     unanswered: impl FnOnce() -> Option<String>,
@@ -2313,14 +2320,35 @@ impl TextInput {
 
     fn paste_clipboard(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(engine) = cx.try_global::<EngineClipboard>().cloned() else {
-            if let Some(text) = clipboard_text(cx) {
+            let later = cx
+                .try_global::<PasteboardLater>()
+                .and_then(|later| (later.0)());
+            if let Some(reading) = later {
+                let reading = futures::FutureExt::boxed_local(reading);
+                self.paste_when_ready(reading, Self::paste_answer, window, cx);
+            } else if let Some(text) = clipboard_text(cx) {
                 self.insert_pasted(&text, cx);
             }
             return;
         };
-        let mut reading = (engine.0)();
+        self.paste_when_ready((engine.0)(), Self::paste_engine_answer, window, cx);
+    }
+
+    fn paste_answer(&mut self, answer: Option<String>, cx: &mut Context<Self>) {
+        if let Some(text) = answer.filter(|text| !text.is_empty()) {
+            self.insert_pasted(&text, cx);
+        }
+    }
+
+    fn paste_when_ready(
+        &mut self,
+        mut reading: futures::future::LocalBoxFuture<'static, Option<String>>,
+        paste: fn(&mut Self, Option<String>, &mut Context<Self>),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(answer) = futures::FutureExt::now_or_never(&mut reading) {
-            self.paste_engine_answer(answer, cx);
+            paste(self, answer, cx);
             return;
         }
         let session = self.paste.begin();
@@ -2335,7 +2363,7 @@ impl TextInput {
                     }
                     let focused = input.focus.is_focused(window);
                     if focused && input.text == text_before && input.selection == selection_before {
-                        input.paste_engine_answer(answer, cx);
+                        paste(input, answer, cx);
                     }
                     input.release_held_returns(focused, cx);
                 })
@@ -4935,6 +4963,48 @@ mod tests {
         answer(&answers, "second");
         cx.run_until_parked();
         assert_eq!(text_of(&input, cx), "typedsecond");
+    }
+
+    #[gpui::test]
+    fn a_pasteboard_read_off_the_main_thread_lands_only_in_the_field_that_asked(
+        cx: &mut TestAppContext,
+    ) {
+        type Reads = std::sync::Arc<
+            std::sync::Mutex<Vec<futures::channel::oneshot::Sender<Option<String>>>>,
+        >;
+        let reads: Reads = Default::default();
+        let pending = reads.clone();
+        cx.update(|cx| {
+            cx.set_global(PasteboardLater(std::sync::Arc::new(move || {
+                let (send, receive) = futures::channel::oneshot::channel();
+                pending.lock().ok()?.push(send);
+                Some(futures::FutureExt::boxed(async move {
+                    receive.await.ok().flatten()
+                }))
+            })))
+        });
+        let answer = |text: &str| {
+            let send = reads.lock().unwrap().remove(0);
+            send.send(Some(text.to_owned())).ok();
+        };
+        let (input, cx) = field(cx, false);
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        cx.run_until_parked();
+        assert_eq!(
+            text_of(&input, cx),
+            "",
+            "the field does not wait on the read"
+        );
+        answer("from the phone");
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "from the phone");
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        cx.simulate_input(" typed");
+        answer("late");
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "from the phone typed");
     }
 
     #[gpui::test]

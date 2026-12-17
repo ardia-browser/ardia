@@ -43,6 +43,7 @@ struct ComponentTokenTests {
     #expect(Monogram.siteLabel(of: "xn--mnchen-3ya.de") == "münchen")
     #expect(Monogram.siteLabel(of: "xn--fsq.com") == "例")
     #expect(Monogram.siteLabel(of: "xn--!!.com") == "xn--!!")
+    #expect(Monogram.siteLabel(of: "xn--hz767205604493046e.com") == "xn--hz767205604493046e")
   }
 
   @Test(arguments: PressKind.allCases)

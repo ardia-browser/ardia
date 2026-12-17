@@ -45,7 +45,9 @@ nonisolated enum Punycode {
         k += base
       }
       bias = adapt(delta: i - oldI, count: output.count + 1, first: oldI == 0)
-      n += i / (output.count + 1)
+      let (next, nOverflow) = n.addingReportingOverflow(i / (output.count + 1))
+      guard !nOverflow else { return nil }
+      n = next
       i %= output.count + 1
       guard let scalar = UnicodeScalar(n) else { return nil }
       output.insert(scalar, at: i)

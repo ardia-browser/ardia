@@ -1084,7 +1084,10 @@ fn address(
             progress: tab.live.progress,
             width: width.max(0.0),
             height: row.field,
-            color: field_load_color_on(c, ink.fill.unwrap_or(c.p.card)),
+            colors: crate::content::load_color::field_load_colors_on(
+                c,
+                ink.fill.unwrap_or(c.p.card),
+            ),
             radius: row.field_radius,
         })
         .children(badges.elements(c, tab, *ink, row.field, LOCK_LEFT))
@@ -1547,28 +1550,6 @@ pub fn tabs_toggle_icon(state: &ardia_state::BrowserState, window: &str) -> Icon
     } else {
         Icon::SidebarLeft
     }
-}
-
-pub fn field_load_color(c: &Chrome) -> Hsla {
-    if c.look.theme.custom.is_some()
-        && let Some(color) = c.look.theme.power_up_color
-    {
-        return hsla(color);
-    }
-    if c.window.profile_id.is_incognito() {
-        return c.p.accent;
-    }
-    let preset = c
-        .state
-        .profile(c.window.profile_id.as_str())
-        .map_or(ardia_theme::ProfileColor::Plum, |profile| {
-            profile.color.preset()
-        });
-    hsla(preset.spec().swatch)
-}
-
-pub fn field_load_color_on(c: &Chrome, backdrop: Hsla) -> Hsla {
-    crate::content::load_color::legible_on(field_load_color(c), backdrop)
 }
 
 pub const DIM: f32 = 0.5;

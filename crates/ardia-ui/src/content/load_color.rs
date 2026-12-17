@@ -1,4 +1,6 @@
-use crate::content::load_fill::GLOW;
+use crate::content::load_fill::{GLOW, LoadColors};
+use crate::primitives::theme_bridge::hsla;
+use crate::window::chrome::Chrome;
 use gpui::Hsla;
 
 pub const GLOW_CONTRAST_ON_DARK: f32 = 7.0;
@@ -34,6 +36,47 @@ pub fn legible_on(color: Hsla, backdrop: Hsla) -> Hsla {
 
 pub fn legible_on_known(color: Hsla, backdrop: Option<Hsla>) -> Hsla {
     backdrop.map_or(color, |backdrop| legible_on(color, backdrop))
+}
+
+pub const LOAD_HUE_STEP: f32 = 0.08;
+
+pub fn neighbour_hue(color: Hsla) -> Hsla {
+    Hsla {
+        h: (color.h + LOAD_HUE_STEP).rem_euclid(1.0),
+        ..color
+    }
+}
+
+pub fn field_load_colors(c: &Chrome) -> LoadColors {
+    if c.look.theme.custom.is_some()
+        && let Some(color) = c.look.theme.power_up_color
+    {
+        let primary = hsla(color);
+        return LoadColors {
+            primary,
+            secondary: neighbour_hue(primary),
+        };
+    }
+    if c.window.profile_id.is_incognito() {
+        return LoadColors::single(c.p.accent);
+    }
+    let spec = c
+        .state
+        .profile(c.window.profile_id.as_str())
+        .map_or(ardia_theme::ProfileColor::Plum, |profile| {
+            profile.color.preset()
+        })
+        .spec();
+    let primary = hsla(spec.swatch);
+    spec.palette
+        .map_or(LoadColors::single(primary), |palette| LoadColors {
+            primary,
+            secondary: hsla(palette.power_up()[2]),
+        })
+}
+
+pub fn field_load_colors_on(c: &Chrome, backdrop: Hsla) -> LoadColors {
+    field_load_colors(c).map(|color| legible_on(color, backdrop))
 }
 
 #[cfg(test)]

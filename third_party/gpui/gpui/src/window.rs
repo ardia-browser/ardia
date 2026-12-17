@@ -4751,6 +4751,12 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn redraw_this_turn(&mut self) {
+        self.request_redraw();
+        self.platform_window.draw_with_next_commit();
+    }
+
+    #[allow(missing_docs)]
     pub fn native_view_placements_shown(&self) -> bool {
         self.platform_window.native_view_placements_shown()
     }
@@ -13597,6 +13603,39 @@ mod tests {
     /// Visibility transitions reach observers exactly once each, with the new
     /// state already stored on the window, and never wake the platform for a
     /// frame: the platform requests one itself when it resumes presenting.
+    #[gpui::test]
+    fn redraw_this_turn_draws_with_the_next_commit_and_keeps_retained_views(
+        cx: &mut TestAppContext,
+    ) {
+        let window = cx.add_window(|_, _| EmptyView);
+        let any: AnyWindowHandle = window.into();
+        cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.test_window(any).take_commit_draw_requests();
+
+        let (dirty, refreshing) = cx
+            .update_window(any, |_, window, _| {
+                window.redraw_this_turn();
+                (window.invalidator.is_dirty(), window.refreshing)
+            })
+            .unwrap();
+        assert!(dirty, "the window is marked for a draw");
+        assert!(!refreshing, "retained views stay drawable from last frame");
+        let test_window = cx.test_window(any);
+        assert_eq!(test_window.take_commit_draw_requests(), 1);
+        assert!(test_window.frame_scheduled());
+
+        cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        let refreshing = cx
+            .update_window(any, |_, window, _| {
+                window.draw_this_turn();
+                window.refreshing
+            })
+            .unwrap();
+        assert!(refreshing, "draw_this_turn still refreshes every view");
+    }
+
     #[gpui::test]
     fn test_window_visibility(cx: &mut TestAppContext) {
         use crate::WindowVisibility;

@@ -389,6 +389,7 @@ settings! {
     new_tab_position: "newTabPosition" => NewTabPosition = NewTabPosition::Bottom, any, true;
     new_tab_button_position: "newTabButtonPosition" => Placement = Placement::Bottom, any, true;
     tab_strip_mode: "tabStripMode" => TabStripMode = TabStripMode::Simple, any, true;
+    show_new_tab_toast: "showNewTabToast" => bool = true, any, true;
     show_tab_menu_button: "showTabMenuButton" => bool = true, any, true;
     app_links_first: "appLinksFirst" => bool = false, any, true;
     new_tab_opens: "newTabOpens" => NewTabOpens = NewTabOpens::Page, any, true;
@@ -884,7 +885,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 155);
+        assert_eq!(SETTINGS.len(), 156);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 

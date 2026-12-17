@@ -137,9 +137,10 @@ const settingsTargets = () => {
   const rows = read(`${ui}/settings/rows.rs`);
   const navigation = read(`${ui}/settings/navigation.rs`);
   const detail = read(`${ui}/settings/destination.rs`);
+  const aliases = read(`${ui}/settings/rows/section_aliases.rs`);
   return new Set([
     ...matches(block(rows, /(?:const fn meta|pub const fn title)[\s\S]*?match self \{([\s\S]*?)\n        \}/, "GPUI pane titles"), /=>\s*\(?\s*"([^"]+)"/g),
-    ...matches(block(rows, /const SECTION_ALIASES[^=]+=[^\[]*\[([\s\S]*?)\];/, "GPUI pane aliases"), /\("([^"]+)", Pane::/g),
+    ...matches(block(aliases, /const SECTION_ALIASES[^=]+=[^\[]*\[([\s\S]*?)\];/, "GPUI pane aliases"), /\("([^"]+)", Pane::/g),
     ...matches(block(navigation, /pub fn key\(self\)[^{]+\{\s*match self \{([\s\S]*?)\n        \}/, "Settings subpages"), /=> "([a-zA-Z]+)"/g),
     ...matches(block(detail, /pub fn from_section[\s\S]*?match lower\.as_str\(\) \{([\s\S]*?)\n            _ =>/, "GPUI Settings destinations"), /"([a-z]+)"(?=[ |])/g),
   ].map((name) => name.toLowerCase()));

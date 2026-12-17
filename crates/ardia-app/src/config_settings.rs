@@ -37,6 +37,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("newTabButtonPosition", "must be top or bottom"),
     ("tabStripMode", "must be classic, simple or genius"),
     ("containerIndicator", "must be tint, lines or glossy"),
+    ("showNewTabToast", "must be true or false"),
     ("showTabMenuButton", "must be true or false"),
     ("appLinksFirst", "must be true or false"),
     ("newTabOpens", "must be page or commandBar"),
@@ -254,8 +255,7 @@ pub fn checked(
             out.values.push((key.clone(), Value::Array(entries)));
             continue;
         }
-        let mut probe = settings.clone();
-        if probe.set(key, value).is_err() {
+        if settings.clone().set(key, value).is_err() {
             out.problems
                 .push(format!("{label}: {key} {}", described(key)));
             continue;

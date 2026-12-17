@@ -18,27 +18,9 @@ pub enum Pane {
     Advanced,
 }
 
-const SECTION_ALIASES: [(&str, Pane); 19] = [
-    ("people", Pane::Profiles),
-    ("manageprofile", Pane::Profiles),
-    ("syncsetup", Pane::General),
-    ("sync", Pane::General),
-    ("privacy", Pane::General),
-    ("addresses", Pane::Profiles),
-    ("payments", Pane::Profiles),
-    ("cards", Pane::Profiles),
-    ("autofill", Pane::Profiles),
-    ("passwords", Pane::Profiles),
-    ("extensions", Pane::Profiles),
-    ("sites", Pane::Profiles),
-    ("sitesettings", Pane::Profiles),
-    ("search", Pane::General),
-    ("searchengines", Pane::General),
-    ("airtraffic", Pane::Automations),
-    ("livefolders", Pane::Automations),
-    ("calendar", Pane::Automations),
-    ("engines", Pane::Advanced),
-];
+mod section_aliases;
+
+use section_aliases::SECTION_ALIASES;
 
 impl Pane {
     pub fn from_section(section: &str) -> Option<Pane> {
@@ -955,6 +937,9 @@ pub const ROWS: &[Row] = &[
     row("tabs.newTabPosition", Tabs, "New tabs", "Add new tabs", Control::Custom(C::NewTabPosition))
         .says("Where ⌘T puts the new tab.")
         .keys("new tab position next to current tab after current tab beside right of below adjacent end left top bottom order cmd t new tab button plus position"),
+    row("tabs.showNewTabToast", Tabs, "New tabs", "Show new tab toast", Toggle("showNewTabToast"))
+        .explains("Show a notice when a page opens a tab in the background.")
+        .keys("new tab created toast notification hide background link"),
     row("tabs.showTabMenuButton", Tabs, "New tabs", "Show tab menu button", Toggle("showTabMenuButton"))
         .says("Use the chevron next to New Tab to see open tabs and reopen closed ones.")
         .keys("overflow menu hide chevron new tab arrow"),

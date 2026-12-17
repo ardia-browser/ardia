@@ -930,6 +930,7 @@
   "showSelectionSearch": true,
   "showSidebarButton": true,
   "showTabHoverMenu": true,
+  "showNewTabToast": true,
   "showTabMenuButton": true,
   "showTopAppBadges": false,
   "showUnreadCounts": false,

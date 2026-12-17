@@ -147,6 +147,11 @@ path = "tests/webkit_native.rs"
 harness = false
 
 [[test]]
+name = "ladybird_native"
+path = "tests/ladybird_native.rs"
+harness = false
+
+[[test]]
 name = "webkit_tab_stores"
 path = "tests/webkit_tab_stores.rs"
 harness = false

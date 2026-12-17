@@ -402,6 +402,7 @@ impl AppCoordinator {
         self.take_quit_attempt(|open| !open.handed_to_engine);
         self.shutting_down.store(true, Ordering::Release);
         crate::webkit::page::flush_history();
+        crate::ladybird::page::shutdown_all();
     }
 
     pub(crate) fn engine_quit_unanswered(&self, attempt: Option<&str>) {

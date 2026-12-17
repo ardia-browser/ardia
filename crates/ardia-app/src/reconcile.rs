@@ -410,6 +410,7 @@ impl AppCoordinator {
         let state = self.store().snapshot();
         self.apply_default_page_zoom(state.settings.page_zoom());
         self.reconcile_webkit(&state);
+        self.reconcile_ladybird(&state);
         let state = self.store().snapshot();
         let mut primary_tabs = None;
         self.bridge.lock().lifecycle.begin_pass();
@@ -1350,12 +1351,15 @@ impl AppCoordinator {
                         .get(&window.id)
                         .is_some_and(|slots| slots.get(tab).is_some_and(SlotPlacement::is_visible))
             });
-        let tabs_shown =
-            if active.is_some() || window.active_tab().is_none_or(crate::webkit::page::has) {
-                WindowTabs::Started
-            } else {
-                WindowTabs::Waiting
-            };
+        let tabs_shown = if active.is_some()
+            || window
+                .active_tab()
+                .is_none_or(|tab| crate::webkit::page::has(tab) || crate::ladybird::page::has(tab))
+        {
+            WindowTabs::Started
+        } else {
+            WindowTabs::Waiting
+        };
         self.drop_stale_deferral(&window.id, window.active_tab());
         let mut profile_page_shown = false;
         if let Some(engine_tab) = active {
@@ -2283,7 +2287,7 @@ impl AppCoordinator {
         {
             return None;
         }
-        if self.materialize_webkit(state, tab) {
+        if self.materialize_ladybird(state, tab) || self.materialize_webkit(state, tab) {
             return None;
         }
         if let Some(known) = self.engine_tab(tab) {

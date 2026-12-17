@@ -945,6 +945,19 @@ fn customize(state: &BrowserState, tab: &Tab, housed: bool, unread: Vec<MenuEntr
                 ))))
                 .entry(),
         );
+        if ardia_state::engines::tab_engine(state, tab.id.as_str())
+            != ardia_state::model::PageEngine::Ladybird
+        {
+            others.push(
+                MenuItem::new("engineLadybird", "Open in Ladybird (Experimental)")
+                    .icon(Icon::Globe)
+                    .msg(Msg::Site(crate::site::SiteMsg::OpenIn(
+                        tab.id.clone(),
+                        Some(ardia_state::model::PageEngine::Ladybird),
+                    )))
+                    .entry(),
+            );
+        }
     }
     others.extend(unread);
     if !others.is_empty() {

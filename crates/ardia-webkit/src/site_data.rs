@@ -341,6 +341,7 @@ impl EngineTimes {
         match engine {
             PageEngine::Chromium => self.chromium,
             PageEngine::Webkit => self.webkit,
+            PageEngine::Ladybird => None,
         }
     }
 
@@ -348,6 +349,7 @@ impl EngineTimes {
         match engine {
             PageEngine::Chromium => self.chromium = Some(at),
             PageEngine::Webkit => self.webkit = Some(at),
+            PageEngine::Ladybird => {}
         }
     }
 }

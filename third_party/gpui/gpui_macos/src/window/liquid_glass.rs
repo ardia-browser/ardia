@@ -374,12 +374,12 @@ fn is_finite(region: &LiquidGlassRegion) -> bool {
         return false;
     }
     let visible = region.visible_bounds();
+    let shown = visible.size.width.0 > 0. && visible.size.height.0 > 0.;
     visible.origin.x.0.is_finite()
         && visible.origin.y.0.is_finite()
         && visible.size.width.0.is_finite()
         && visible.size.height.0.is_finite()
-        && visible.size.width.0 > 0.
-        && visible.size.height.0 > 0.
+        && (shown || region.group_id.is_some())
 }
 
 fn native_alpha(region: &LiquidGlassRegion) -> f32 {
@@ -2428,6 +2428,56 @@ mod tests {
         assert!(!calls.contains(&"group add"), "{calls:?}");
         assert!(!calls.contains(&"group show"), "{calls:?}");
         assert!(calls.contains(&"group frame"), "{calls:?}");
+        fixture.glass.remove();
+    }
+
+    #[test]
+    fn a_card_sweeping_over_grouped_tiles_column_by_column_never_lays_the_group_out() {
+        let mut fixture = GlassFixture::new();
+        if group_class().is_none() {
+            return;
+        }
+        let layout_at = |width: f32| {
+            let mask = Bounds {
+                origin: point(ScaledPixels(0.), ScaledPixels(10.)),
+                size: size(ScaledPixels(width), ScaledPixels(500.)),
+            };
+            let regions = [
+                masked(region(1, 1, 20., Some(9)), mask),
+                masked(region(2, 2, 140., Some(9)), mask),
+                masked(region(3, 3, 260., Some(9)), mask),
+            ];
+            GlassLayout::new(&regions, [], 2., [0., 0., 400., 300.], DARK)
+        };
+        let first = with_disabled_actions(|| {
+            fixture
+                .glass
+                .sync(&layout_at(380.), &fixture.host, &fixture.gpui_view)
+        });
+        assert_eq!(first.len(), 1);
+        let clip_view = first[0].1.clone();
+        let container = group_container(&clip_view);
+        let container_size = container.frame().size;
+        NATIVE_CALLS.take();
+        let layouts_before = GROUP_LAYOUTS.with(std::cell::Cell::get);
+        for width in [300., 250., 200., 150., 100., 50., 30.] {
+            let units = with_disabled_actions(|| {
+                fixture
+                    .glass
+                    .sync(&layout_at(width), &fixture.host, &fixture.gpui_view)
+            });
+            assert_eq!(units.len(), 1, "{width}");
+            assert_eq!(Retained::as_ptr(&units[0].1), Retained::as_ptr(&clip_view));
+            assert_eq!(container.frame().size, container_size, "{width}");
+            assert_eq!(group_slot(&clip_view).subviews().len(), 3, "{width}");
+        }
+        let calls = NATIVE_CALLS.take();
+        assert_eq!(
+            GROUP_LAYOUTS.with(std::cell::Cell::get),
+            layouts_before,
+            "{calls:?}"
+        );
+        assert!(!calls.contains(&"hide"), "{calls:?}");
         fixture.glass.remove();
     }
 

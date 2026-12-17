@@ -60,6 +60,7 @@ impl SyncKeys {
         }
     }
 
+    #[must_use]
     pub fn material(&self) -> Zeroizing<[u8; MATERIAL_BYTES]> {
         self.inner.material()
     }

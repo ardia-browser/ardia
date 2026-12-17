@@ -30,7 +30,7 @@ nonisolated public enum BrowserKeyCommand: Hashable, Sendable, Identifiable {
     [
       .newTab, .newIncognitoTab, .openLocation, .closeTab, .reopenClosedTab, .reload, .find, .back, .forward, .showAllTabs,
       .nextTab, .previousTab, .addBookmark, .reader(isShown: false), .zoomIn, .zoomOut, .actualSize, .settings, .stop,
-      .showLibrary(.history), .showLibrary(.bookmarks), .showLibrary(.downloads),
+      .showLibrary(.history), .showLibrary(.bookmarks), .showLibrary(.readingList), .showLibrary(.downloads),
     ] + tabNumbers.map(BrowserKeyCommand.showTab)
 
   public var id: String {
@@ -65,6 +65,7 @@ nonisolated public enum BrowserKeyCommand: Hashable, Sendable, Identifiable {
     case .stop: String(localized: "Stop")
     case .showLibrary(.history): String(localized: "Show History")
     case .showLibrary(.bookmarks): String(localized: "Show Bookmarks")
+    case .showLibrary(.readingList): String(localized: "Show Reading List")
     case .showLibrary(.downloads): String(localized: "Show Downloads")
     }
   }
@@ -93,6 +94,7 @@ nonisolated public enum BrowserKeyCommand: Hashable, Sendable, Identifiable {
     case .stop: "."
     case .showLibrary(.history): "y"
     case .showLibrary(.bookmarks): "b"
+    case .showLibrary(.readingList): "2"
     case .showLibrary(.downloads): "l"
     }
   }
@@ -101,6 +103,7 @@ nonisolated public enum BrowserKeyCommand: Hashable, Sendable, Identifiable {
     switch self {
     case .newIncognitoTab, .reopenClosedTab, .showAllTabs, .nextTab, .previousTab, .reader: [.command, .shift]
     case .showLibrary(.bookmarks), .showLibrary(.downloads): [.command, .option]
+    case .showLibrary(.readingList): [.command, .control]
     default: .command
     }
   }

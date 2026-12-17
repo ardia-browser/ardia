@@ -30,6 +30,7 @@ struct BrowserCommands: Commands {
     CommandMenu("Bookmarks") {
       button(.addBookmark)
       button(.showLibrary(.bookmarks))
+      button(.showLibrary(.readingList))
     }
     CommandMenu("History") {
       button(.back)

@@ -438,6 +438,8 @@ settings! {
     sidebar_width: "sidebarWidth" => f64 = f64::from(DEFAULT_SIDEBAR_WIDTH), positive, false;
     show_sidebar_button: "showSidebarButton" => bool = true, any, true;
     show_clear_button: "showClearButton" => bool = true, any, true;
+    show_new_tab_button: "showNewTabButton" => bool = true, any, true;
+    show_nav_buttons: "showNavButtons" => bool = true, any, true;
     tidy_tabs: "tidyTabs" => bool = false, any, true;
     balanced_top_apps: "balancedTopApps" => bool = false, any, true;
     selected_tab_glow: "selectedTabGlow" => SelectedTabGlowSetting = SelectedTabGlowSetting::Full, any, true;
@@ -842,7 +844,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 165);
+        assert_eq!(SETTINGS.len(), 167);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 

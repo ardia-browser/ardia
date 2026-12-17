@@ -594,6 +594,10 @@ pub fn nav_buttons_fitting(
     (nav_buttons_for_count(count), step)
 }
 
+fn nav_buttons_shown(c: &Chrome) -> bool {
+    c.state.settings.show_nav_buttons && !ardia_theme::theme_look::hides("navButtons")
+}
+
 fn shows_arc_toggle(c: &Chrome) -> bool {
     c.state.settings.show_sidebar_button
         && !minimal_parts_hidden(c)
@@ -761,10 +765,7 @@ fn header_tools(c: &Chrome, nav: ArcNav) -> Vec<AnyElement> {
                 .into_any_element(),
         );
     }
-    let Some(tab) = c
-        .active
-        .filter(|_| !minimal && !ardia_theme::theme_look::hides("navButtons"))
-    else {
+    let Some(tab) = c.active.filter(|_| !minimal && nav_buttons_shown(c)) else {
         return out;
     };
     let history = history_of(c.state, tab, c.host.as_ref());
@@ -850,7 +851,7 @@ pub fn header(c: &Chrome) -> AnyElement {
         let left = nav.indicator_left;
         let has_nav = c.active.is_some()
             && !minimal_parts_hidden(c)
-            && !ardia_theme::theme_look::hides("navButtons")
+            && nav_buttons_shown(c)
             && !nav.buttons.is_empty();
         let right_bound = if has_nav {
             nav_last_center(nav_width(c))

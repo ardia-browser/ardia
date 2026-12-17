@@ -426,15 +426,13 @@ impl Watcher {
 
     fn handle_uevent_revents(&mut self, revents: i16, deadline: Instant) -> bool {
         if revents & (libc::POLLHUP | libc::POLLNVAL) != 0 {
-            let power = if revents & libc::POLLNVAL == 0 {
-                self.uevents
-                    .as_ref()
-                    .is_some_and(|socket| drain_uevents(socket, false).0)
-            } else {
-                false
-            };
+            if revents & libc::POLLNVAL == 0
+                && let Some(socket) = self.uevents.as_ref()
+            {
+                let _ = drain_uevents(socket, false);
+            }
             self.uevents = None;
-            return power;
+            return true;
         }
         let Some(socket) = self.uevents.as_ref() else {
             return false;
@@ -447,6 +445,7 @@ impl Watcher {
         let (power, keep) = drain_uevents(socket, poll_err);
         if !keep {
             self.uevents = None;
+            return true;
         }
         power
     }
@@ -694,7 +693,7 @@ mod tests {
         assert!(w.wait_until(Instant::now() + ms(500)));
         assert!(w.uevents.is_some());
         assert_eq!(w.next_timeout_ms(), POLLED_WAIT_MS as u64);
-        assert!(!w.handle_uevent_revents(libc::POLLERR, Instant::now() + ms(500)));
+        assert!(w.handle_uevent_revents(libc::POLLERR, Instant::now() + ms(500)));
         assert!(w.uevents.is_none());
         assert_eq!(w.next_timeout_ms(), POWER_POLL_WAIT_MS);
         w.psi.push(PsiSource {

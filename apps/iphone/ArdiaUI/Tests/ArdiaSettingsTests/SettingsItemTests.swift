@@ -48,7 +48,7 @@ extension SettingsKey {
     }
   }
 
-  static let unreadSettings: Set<SettingsKey> = [.barMatchesPage, .barTint, .collapseBottomBar, .swipeNavigation, .tintNewTabMenu]
+  static let unreadSettings: Set<SettingsKey> = [.barMatchesPage, .barTint, .collapseBottomBar, .swipeNavigation]
 
   static let readByTheCore: [SettingsKey: String] = [.clearDataOnExit: "\\.beginLeaving\\("]
 
@@ -113,8 +113,6 @@ extension SettingsKey {
     services.setBool(.miniPlayer, false)
     #expect(routes("show in every space", in: services).isEmpty)
     #expect(routes("pop out video", in: services).isEmpty)
-    services.setChoice(.interfaceStyle, InterfaceStyle.classic)
-    #expect(routes("glass clarity", in: services).isEmpty)
     services.passwords.supported = false
     #expect(routes("fill passwords", in: services).isEmpty)
     services.offers = SettingsOffers(sync: false, pictureInPicture: false)

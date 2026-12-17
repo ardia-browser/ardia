@@ -16,6 +16,13 @@ import Testing
     #expect(storage.number(.mediaSkipSeconds) == 15)
   }
 
+  @Test func barTintOffersNoneAndWholeBarAndReadsTheNewTabButtonAsNone() {
+    #expect(BarTint.allCases == [.none, .bar])
+    #expect(InMemorySettingsStorage().choice(.barTint, as: BarTint.self) == BarTint.none)
+    #expect(InMemorySettingsStorage([.barTint: .text("plus")]).choice(.barTint, as: BarTint.self) == BarTint.none)
+    #expect(InMemorySettingsStorage([.barTint: .text("bar")]).choice(.barTint, as: BarTint.self) == .bar)
+  }
+
   @Test func unknownStoredChoiceFallsBackToTheDefault() {
     let storage = InMemorySettingsStorage([.barTint: .text("rainbow"), .swipeNavigation: .number(3)])
     #expect(storage.choice(.barTint, as: BarTint.self) == BarTint.none)
@@ -24,13 +31,13 @@ import Testing
 
   @Test func writesUseTheCoreKeyNames() {
     let storage = InMemorySettingsStorage()
-    storage.setChoice(.interfaceStyle, InterfaceStyle.classic)
+    storage.setChoice(.barTint, BarTint.bar)
     storage.setBool(.clearDataOnExit, true)
     storage.setBool(.switchToOpenTab, false)
-    #expect(storage.values[.interfaceStyle] == .text("classic"))
+    #expect(storage.values[.barTint] == .text("bar"))
     #expect(storage.values[.clearDataOnExit] == .bool(true))
     #expect(!storage.bool(.switchToOpenTab))
-    #expect(SettingsKey.interfaceStyle.rawValue == "settings.interfaceStyle")
+    #expect(SettingsKey.barTint.rawValue == "settings.barTint")
     #expect(SettingsKey.switchToOpenTab.rawValue == "browsing.switchToOpenTab")
     #expect(SettingsKey.autoArchiveInterval.rawValue == "tabs.autoArchiveInterval")
   }

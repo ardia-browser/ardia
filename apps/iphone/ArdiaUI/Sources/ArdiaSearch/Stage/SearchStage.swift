@@ -202,7 +202,8 @@ struct SearchStage: View {
         shown: backdropShown,
         incognito: incognito,
         reduceMotion: reduceMotion,
-        dimmed: usesSearchTint
+        dimmed: usesSearchTint,
+        blurs: !usesSearchTint || BackdropMaterial.forClarity(searchClarity) == .frosted
       )
       .opacity(backdropOpacity)
       Color.clear

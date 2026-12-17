@@ -69,10 +69,11 @@ struct SearchBackdrop: View {
   let incognito: Bool
   let reduceMotion: Bool
   let dimmed: Bool
+  var blurs = true
 
   var body: some View {
     blur
-      .opacity(dimmed ? 0.7 : 1)
+      .opacity(blurs ? (dimmed ? 0.7 : 1) : 0)
       .overlay {
         GlassTokens.searchBackdropShade
           .opacity(shown && dimmed ? 1 : 0)

@@ -117,8 +117,7 @@ fn overlays_slide_back_up_once_the_find_bar_closes(cx: &mut TestAppContext) {
     assert_eq!(browser.drawn(cx, "handoff-pill").top(), resting);
 }
 
-#[gpui::test]
-fn a_meeting_alert_in_the_page_corner_stacks_under_the_find_bar(cx: &mut TestAppContext) {
+fn window_with_alert(cx: &mut TestAppContext) -> (Browser, TabId) {
     use crate::live::{CalendarEvent, CalendarView};
     let browser = Browser::open_with(cx, |host| {
         host.stage(|data| {
@@ -134,6 +133,40 @@ fn a_meeting_alert_in_the_page_corner_stacks_under_the_find_bar(cx: &mut TestApp
     });
     browser.patch(cx, SettingsPatch::new().set("addressBar", "toolbar"));
     let tab = browser.new_tab(cx, "https://news.example/story");
+    (browser, tab)
+}
+
+#[gpui::test]
+fn a_measured_handoff_restacks_the_alert_with_motion_disabled(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (browser, tab) = window_with_alert(cx);
+    browser.host.set_page_overlay(
+        tab,
+        PageOverlay {
+            handoff: Some(HandoffCard {
+                id: "tall".into(),
+                site: "news.example".into(),
+                reason: "Complete the verification in this tab to continue. ".repeat(5),
+                hint: Some("Return to the article after verification.".into()),
+                collapsed: false,
+            }),
+            ..Default::default()
+        },
+    );
+    browser.redraw(cx);
+    let card = browser.drawn(cx, "handoff-card");
+    assert!(
+        crate::scale::points(card.size.height)
+            > crate::window::page_overlays::HANDOFF_CARD_ESTIMATE
+    );
+    browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
+    let alert = browser.drawn(cx, "meeting-alert");
+    assert!(alert.top() >= card.bottom(), "{alert:?} under {card:?}");
+}
+
+#[gpui::test]
+fn a_meeting_alert_in_the_page_corner_stacks_under_the_find_bar(cx: &mut TestAppContext) {
+    let (browser, tab) = window_with_alert(cx);
     open_find(&browser, cx, &tab);
     frames(&browser, cx, 600);
     let find = browser.drawn(cx, "find-bar");

@@ -200,7 +200,11 @@ pub fn zoom_rect(c: &Chrome, page: Rect, sidebar_toggle: bool) -> Rect {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+pub struct PopoverMotion {
+    pub exit: f32,
+    pub zoom_shift: f32,
+}
+
 pub fn popover_layer(
     c: &Chrome,
     ui: &SiteUi,
@@ -208,8 +212,7 @@ pub fn popover_layer(
     tab: &Tab,
     popover: &Popover,
     sidebar_toggle: bool,
-    exit: f32,
-    zoom_shift: f32,
+    PopoverMotion { exit, zoom_shift }: PopoverMotion,
 ) -> Option<AnyElement> {
     let place = popover_place(c, page, popover, sidebar_toggle);
     let shift = if *popover == Popover::Zoom {

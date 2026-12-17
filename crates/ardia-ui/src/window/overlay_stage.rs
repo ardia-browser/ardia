@@ -127,11 +127,12 @@ pub fn measured_height(window: &str, key: &StageKey) -> Option<f32> {
 pub fn measure(window: &str, key: StageKey) -> impl IntoElement + use<> {
     let slot = (window.to_owned(), key);
     canvas(
-        move |bounds, _, _| {
+        move |bounds, window, _| {
             let height = crate::scale::points(bounds.size.height);
-            HEIGHTS.with_borrow_mut(|heights| {
-                heights.insert(slot.clone(), height);
-            });
+            let previous = HEIGHTS.with_borrow_mut(|heights| heights.insert(slot, height));
+            if previous != Some(height) {
+                window.request_animation_frame();
+            }
         },
         |_, _, _, _| {},
     )

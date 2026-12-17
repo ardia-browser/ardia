@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 use crate::scale::px;
 use ardia_state::windows::{BrowserWindow, Toast, ToastKind};
 use ardia_state::{BrowserState, TabId};
-use ardia_theme::layout::panel;
 use gpui::{
     AnyElement, App, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, canvas, div,
     prelude::*,
@@ -1323,48 +1322,7 @@ impl ToastStack {
     }
 }
 
-fn widest(page: Rect, shown: &[&Toast]) -> f32 {
-    shown
-        .iter()
-        .map(|toast| crate::primitives::sheets::toast_width(Some(page.w), has_two_buttons(toast)))
-        .fold(0.0, f32::max)
-}
-
-pub fn stack_insets(
-    layout: &crate::window::layout::ChromeLayout,
-    page: Rect,
-    shown: &[&Toast],
-) -> (f32, f32) {
-    crate::window::overlay_stage::centring_insets(
-        layout,
-        page.x,
-        page.right(),
-        widest(page, shown) + 2.0 * crate::primitives::tokens::toast_layout::EDGE,
-    )
-}
-
-pub fn stack_top(
-    layout: &crate::window::layout::ChromeLayout,
-    page: Rect,
-    shown: &[&Toast],
-) -> f32 {
-    let widest = widest(page, shown);
-    let (lean_left, lean_right) = stack_insets(layout, page, shown);
-    let edge = crate::window::caption_buttons::page_top_clear_of_corner(
-        layout,
-        page.x + lean_left + (page.w - lean_left - lean_right - widest) / 2.0,
-        widest,
-        page.y,
-    );
-    let gap = if edge > page.y {
-        panel::POPOVER_MARGIN
-            .max(toast_motion::ARRIVE_DROP)
-            .max(toast_motion::LEAVE_RISE)
-    } else {
-        panel::POPOVER_MARGIN
-    };
-    edge + gap
-}
+pub(crate) mod placement;
 
 pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Stateful<gpui::Div>> {
     let shown: Vec<&Toast> = shown_toasts(c.state, c.window).collect();
@@ -1375,8 +1333,11 @@ pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Statef
     let still = motion_clock::still();
     let now = motion_clock::now();
     let now_ms = stack.frame_ms();
-    let top = stack_top(c.layout, page, &shown);
-    let (lean_left, lean_right) = stack_insets(c.layout, page, &shown);
+    let placement::Placement {
+        top,
+        lean_left,
+        lean_right,
+    } = placement::stack(c.layout, page, &shown);
     Some(
         div()
             .id("toasts")

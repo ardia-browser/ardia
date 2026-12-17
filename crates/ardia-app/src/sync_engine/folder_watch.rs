@@ -52,21 +52,29 @@ impl SyncFolderWatch {
     }
 
     fn sync_inner(inner: &Mutex<WatchState>, engine: &SyncEngine) {
+        Self::watch_target(inner, engine.watched_folder());
+    }
+
+    fn watch_target(inner: &Mutex<WatchState>, target: Option<String>) {
         let mut state = inner.lock();
         if state.closed {
             return;
         }
-        let target = engine.watched_folder();
-        let live = state
-            .watcher
-            .as_ref()
-            .is_some_and(|watcher| watcher.watching());
+        let Some(watcher) = state.watcher.clone() else {
+            state.watched = target;
+            return;
+        };
+        let live = watcher.watching();
         if state.watched == target && (target.is_none() || live) {
             return;
         }
-        state.watched = target.clone();
-        if let Some(watcher) = &state.watcher {
-            watcher.watch(target.into_iter().collect());
+        if state.watched != target {
+            watcher.stop();
+            state.watched = None;
+        }
+        watcher.watch(target.iter().cloned().collect());
+        if target.is_none() || watcher.watching() {
+            state.watched = target;
         }
     }
 
@@ -199,6 +207,42 @@ mod tests {
         SyncFolderWatch::sync_inner(&watch.inner, &engine_b);
         watch.start(&engine_b);
         assert!(watch.inner.lock().watched.is_none() && watch.inner.lock().watcher.is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn failed_switch_to_a_new_folder_drops_the_old_stream_and_retries() {
+        let old_dir = tempfile::tempdir().unwrap();
+        let new_dir = tempfile::tempdir().unwrap();
+        let old_folder = old_dir.path().to_string_lossy().into_owned();
+        let new_folder = new_dir.path().to_string_lossy().into_owned();
+        let watcher = Arc::new(FolderWatcher::with_changed_paths(
+            Duration::from_millis(25),
+            Box::new(|_| {}),
+        ));
+        let watch = SyncFolderWatch::default();
+        watch.inner.lock().watcher = Some(watcher.clone());
+
+        SyncFolderWatch::watch_target(&watch.inner, Some(old_folder.clone()));
+        assert_eq!(
+            watch.inner.lock().watched.as_deref(),
+            Some(old_folder.as_str())
+        );
+        assert!(watcher.watching());
+
+        watcher.refuse_streams(true);
+        SyncFolderWatch::watch_target(&watch.inner, Some(new_folder.clone()));
+        assert!(watch.inner.lock().watched.is_none());
+        assert!(!watcher.watching());
+
+        watcher.refuse_streams(false);
+        SyncFolderWatch::watch_target(&watch.inner, Some(new_folder.clone()));
+        assert_eq!(
+            watch.inner.lock().watched.as_deref(),
+            Some(new_folder.as_str())
+        );
+        assert!(watcher.watching());
+        watcher.stop();
     }
 
     #[test]

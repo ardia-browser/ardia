@@ -1475,3 +1475,72 @@ fn folder_change_merges_into_longer_deadlines_and_parallel_decrypt_keeps_sorted_
         ids.iter().map(String::as_str).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn timed_out_parallel_reads_stay_pending_and_keep_the_pull_unsettled() {
+    use ardia_state::sync_engine::Clock;
+    use ardia_state::sync_engine::scope::{ScopeOptions, ScopeState, pull, pull_settled};
+
+    let vault_dir = tmp();
+    let (_, vault) = vault_at(vault_dir.path(), 43);
+    vault.create_chain().unwrap();
+    let mut ids: Vec<String> = (0..12u64)
+        .map(|seq| {
+            let id = ardia_state::sync_engine::sync_core::new_file_id().unwrap();
+            let payload = serde_json::json!({
+                "v": 1,
+                "device": "TIMEOUT-PEER",
+                "at": 1_000 + seq,
+                "kind": "log",
+                "seq": seq + 1,
+                "ops": [],
+            })
+            .to_string();
+            vault
+                .write_with_id("personal", payload.as_bytes(), &id)
+                .unwrap();
+            id
+        })
+        .collect();
+    ids.sort();
+    let timed_out: Vec<String> = vec![ids[2].clone(), ids[9].clone()];
+    super::vault::TIMED_OUT_READS
+        .lock()
+        .extend(timed_out.iter().cloned());
+
+    let listing = vault.read_scope("personal", &HashSet::new()).unwrap();
+    for id in &timed_out {
+        assert!(listing.pending.contains(id), "{id} must stay pending");
+    }
+    let mut accounted: Vec<&str> = listing
+        .files
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .chain(listing.damaged.iter().map(|(id, _)| id.as_str()))
+        .chain(listing.pending.iter().map(String::as_str))
+        .collect();
+    accounted.sort_unstable();
+    assert_eq!(
+        accounted,
+        ids.iter().map(String::as_str).collect::<Vec<_>>(),
+        "every present id must be read, damaged, or pending"
+    );
+
+    let mut clock = Clock::new("TIMEOUT-SELF", None);
+    let options = ScopeOptions::default();
+    let mut state = ScopeState::default();
+    pull(&mut state, &vault, "personal", &mut clock, 5_000, &options).unwrap();
+    assert!(state.pending >= timed_out.len() as u64);
+    assert!(!pull_settled(&state));
+
+    {
+        let mut hook = super::vault::TIMED_OUT_READS.lock();
+        for id in &timed_out {
+            hook.remove(id);
+        }
+    }
+    pull(&mut state, &vault, "personal", &mut clock, 6_000, &options).unwrap();
+    assert_eq!(state.pending, 0);
+    assert!(pull_settled(&state));
+    assert_eq!(state.files.len(), ids.len());
+}

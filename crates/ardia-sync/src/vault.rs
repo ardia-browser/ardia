@@ -732,6 +732,10 @@ impl Vault {
         }
 
         let read_one = |id: &str, name: &str| -> FileReadOutcome {
+            #[cfg(test)]
+            if TIMED_OUT_READS.lock().contains(id) {
+                return FileReadOutcome::TimedOut;
+            }
             let path = directory.join(name);
             let modified = folder.regular_modified(name).ok().flatten();
             let data = if modified.is_none() {
@@ -773,13 +777,7 @@ impl Vault {
             |outcome| matches!(outcome, FileReadOutcome::TimedOut),
         );
 
-        for outcome in outcomes {
-            match outcome {
-                FileReadOutcome::Opened(id, payload) => listing.files.push((id, payload)),
-                FileReadOutcome::Damaged(id, age) => listing.damaged.push((id, age)),
-                FileReadOutcome::TimedOut => return self.chain_checked(listing),
-            }
-        }
+        settle_read_outcomes(&mut listing, &to_read, outcomes);
         self.chain_checked(listing)
     }
 
@@ -1000,6 +998,37 @@ enum FileReadOutcome {
     Opened(String, String),
     Damaged(String, i64),
     TimedOut,
+}
+
+#[cfg(test)]
+pub(crate) static TIMED_OUT_READS: parking_lot::Mutex<std::collections::BTreeSet<String>> =
+    parking_lot::Mutex::new(std::collections::BTreeSet::new());
+
+fn settle_read_outcomes(
+    listing: &mut Listing,
+    to_read: &[(String, String)],
+    outcomes: Vec<FileReadOutcome>,
+) {
+    let mut classified = HashSet::with_capacity(outcomes.len());
+    for outcome in outcomes {
+        match outcome {
+            FileReadOutcome::Opened(id, payload) => {
+                classified.insert(id.clone());
+                listing.files.push((id, payload));
+            }
+            FileReadOutcome::Damaged(id, age) => {
+                classified.insert(id.clone());
+                listing.damaged.push((id, age));
+            }
+            FileReadOutcome::TimedOut => {}
+        }
+    }
+    listing.pending.extend(
+        to_read
+            .iter()
+            .filter(|(id, _)| !classified.contains(id))
+            .map(|(id, _)| id.clone()),
+    );
 }
 
 pub use super::vault_parallel::{hide_legacy_passwords, restore_legacy_passwords};

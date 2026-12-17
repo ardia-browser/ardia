@@ -100,6 +100,8 @@ mod platform {
         closed: bool,
         #[cfg(test)]
         streams: Arc<std::sync::atomic::AtomicUsize>,
+        #[cfg(test)]
+        refuse_streams: bool,
     }
 
     pub struct FolderWatcher {
@@ -285,6 +287,10 @@ mod platform {
             stop_stream(state);
             return true;
         }
+        #[cfg(test)]
+        if state.refuse_streams {
+            return false;
+        }
         let paths = stream_paths(roots);
         let carried = if state.stream != 0 {
             let latest = unsafe { FSEventStreamGetLatestEventId(state.stream as Stream) };
@@ -380,6 +386,8 @@ mod platform {
                     closed: false,
                     #[cfg(test)]
                     streams: Arc::default(),
+                    #[cfg(test)]
+                    refuse_streams: false,
                 }),
             });
             FolderWatcher {
@@ -442,6 +450,13 @@ mod platform {
                     ids.as_ptr(),
                 );
                 then();
+            });
+        }
+
+        #[cfg(test)]
+        pub(crate) fn refuse_streams(&self, refuse: bool) {
+            self.post(true, move |info| {
+                info.inner().state.lock().refuse_streams = refuse;
             });
         }
 

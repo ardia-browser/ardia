@@ -1121,7 +1121,11 @@ fn deferred_control_open_with_pin_or_group_settles_on_allow_and_cancel() {
         })
         .expect("pin row");
     settle(1, json!({"cancel": true}));
-    assert!(!f.app.store().snapshot().tabs.contains_key(&pin_cancel));
+    let state = f.app.store().snapshot();
+    assert_eq!(state.tabs[&pin_cancel].pin, Some(TabPin::Row));
+    assert!(ardia_state::tabs::is_blank_address(
+        &state.tabs[&pin_cancel].url
+    ));
 
     let group_allow = open("https://ask.test/group-allow");
     f.app

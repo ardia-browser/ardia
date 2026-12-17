@@ -168,7 +168,7 @@ pub fn update_button(c: &Chrome, fit: Fit) -> Option<AnyElement> {
             progress: fill_progress(&update, button_width),
             width: button_width,
             height: HEIGHT,
-            colors: crate::content::toolbar::field_load_colors(c),
+            colors: crate::content::load_color::field_load_colors(c),
             radius,
         });
     Some(

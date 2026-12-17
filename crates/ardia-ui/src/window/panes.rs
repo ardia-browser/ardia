@@ -125,6 +125,10 @@ impl DragSource {
             && self.ui.same_beside_a_moving_card(c.ui)
             && self.look.same(c.look)
     }
+
+    fn matches_apart_from_window(&self, other: &DragSource) -> bool {
+        self.layout == other.layout && self.ui == other.ui && self.look.same(&other.look)
+    }
 }
 
 impl ChromeProps {
@@ -165,9 +169,22 @@ impl ChromeProps {
 
     pub(crate) fn same_for_parts(&self, other: &Self) -> bool {
         self.sections.structural_generation == other.sections.structural_generation
-            && self.source.matches(&other.chrome())
+            && (self.same_page_for_parts(other) || self.switched_tab_for_parts(other))
+    }
+
+    fn same_page_for_parts(&self, other: &Self) -> bool {
+        self.source.matches(&other.chrome())
             && self.active.as_ref().map(|tab| &tab.id) == other.active.as_ref().map(|tab| &tab.id)
             && page_details_only(&self.state, &other.state)
+    }
+
+    fn switched_tab_for_parts(&self, other: &Self) -> bool {
+        self.source.matches_apart_from_window(&other.source)
+            && crate::window::active_switch::active_tab_only(
+                &self.state,
+                &other.state,
+                &self.window.id,
+            )
     }
 
     pub fn chrome(&self) -> Chrome<'_> {

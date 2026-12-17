@@ -296,12 +296,19 @@ pub fn shared_sections_for(
             .rposition(|m| m.window.id == view.id && m.sections.profile.as_ref() == profile)
         {
             let mut previous = memo.remove(index);
-            if Arc::ptr_eq(&previous.window, view)
+            let same_rows = Arc::ptr_eq(&previous.window, view)
+                || crate::window::active_switch::sections_keep_across(
+                    &previous.window,
+                    view,
+                    state,
+                );
+            if same_rows
                 && Arc::ptr_eq(&previous.groups, &state.groups)
                 && Arc::ptr_eq(&previous.splits, &state.splits)
                 && previous.hides_empty_cards == state.new_tab_opens_bar()
                 && previous.refresh_tabs(state)
             {
+                previous.window = Arc::clone(view);
                 let sections = Rc::clone(&previous.sections);
                 memo.push(previous);
                 return sections;
@@ -599,6 +606,7 @@ pub fn entry_height(state: &BrowserState, window: &str, entry: &Entry) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardia_state::GroupPatch;
     use ardia_state::actions::{Action, NewTab};
     use ardia_state::ids::IdGen;
     use ardia_state::model::TabPin;
@@ -683,6 +691,46 @@ mod tests {
         let pinned = shared_sections(&world.state, first.as_str());
         assert_ne!(pinned.structural_generation, after.structural_generation);
         assert_eq!(pinned.tiles[0].id, id);
+    }
+
+    #[test]
+    fn tab_switches_keep_the_row_structure_unless_a_folded_group_changes_shape() {
+        let mut world = World::new();
+        let window = world.window("https://a.example");
+        let second = tab(&mut world, &window, "https://b.example");
+        let third = tab(&mut world, &window, "https://c.example");
+        let first = world.state.window(window.as_str()).unwrap().tab_ids[0].clone();
+        let before = shared_sections(&world.state, window.as_str());
+        world.act(Action::ActivateTab { tab: first });
+        let switched = shared_sections(&world.state, window.as_str());
+        assert_eq!(before.structural_generation, switched.structural_generation);
+        let entry_ids = |s: &Sections| s.ordered_tabs();
+        assert_eq!(entry_ids(&before), entry_ids(&switched));
+        world.act(Action::ActivateTab {
+            tab: second.clone(),
+        });
+        let again = shared_sections(&world.state, window.as_str());
+        assert_eq!(switched.structural_generation, again.structural_generation);
+        world.act(Action::CreateGroup {
+            tabs: vec![third.clone()],
+            name: "G".into(),
+        });
+        let group = world.state.group_of(third.as_str()).unwrap().id.clone();
+        world.act(Action::UpdateGroup {
+            group,
+            patch: GroupPatch {
+                collapsed: Some(true),
+                ..Default::default()
+            },
+        });
+        world.act(Action::ActivateTab { tab: second });
+        let grouped = shared_sections(&world.state, window.as_str());
+        world.act(Action::ActivateTab { tab: third });
+        let into_fold = shared_sections(&world.state, window.as_str());
+        assert_ne!(
+            grouped.structural_generation,
+            into_fold.structural_generation
+        );
     }
 
     #[test]

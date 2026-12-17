@@ -265,10 +265,12 @@ mod platform {
 mod platform {
     use image::RgbaImage;
 
-    const DECODED: [image::ImageFormat; 3] = [
+    const DECODED: [image::ImageFormat; 5] = [
         image::ImageFormat::Png,
         image::ImageFormat::Jpeg,
         image::ImageFormat::Gif,
+        image::ImageFormat::Ico,
+        image::ImageFormat::WebP,
     ];
 
     pub fn thumbnail(bytes: &[u8], max_side: u32) -> Option<RgbaImage> {
@@ -322,8 +324,11 @@ mod tests {
         }
         assert!(thumbnail(&garbled, 64).is_none_or(|shown| shown.width() <= 64));
         assert!(thumbnail(b"GIF89a", 64).is_none());
-        let huge = encoded(MAX_SOURCE_SIDE + 1, 1, image::ImageFormat::Png);
-        assert!(thumbnail(&huge, 64).is_none());
+        assert!(thumbnail(&[0, 0, 1, 0, 1, 0], 64).is_none());
+        for format in [image::ImageFormat::Png, image::ImageFormat::WebP] {
+            let huge = encoded(MAX_SOURCE_SIDE + 1, 1, format);
+            assert!(thumbnail(&huge, 64).is_none());
+        }
         assert!(thumbnail(b"not an image", 64).is_none());
         assert!(thumbnail(&[], 64).is_none());
     }

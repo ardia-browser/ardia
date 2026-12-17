@@ -113,7 +113,11 @@ impl HostPolicy for AppPolicy {
         if is_unmodified_escape(coordinator.backend(), event) {
             return coordinator.handle_unclaimed_escape(window);
         }
-        coordinator.take_linux_unhandled_page_key(window, event)
+        coordinator.run_page_key(
+            window,
+            event,
+            ardia_ui::keybindings::PageKeyReach::Unhandled,
+        )
     }
 
     fn window_should_close(&self, window: EngineWindowId) -> bool {
@@ -228,17 +232,19 @@ fn is_unmodified_escape(
     backend: ardia_engine::EngineBackend,
     event: &ardia_engine::KeyEvent,
 ) -> bool {
-    if event.kind != ardia_engine::KeyEventKind::Down || event.is_repeat {
+    if event.kind != ardia_engine::KeyEventKind::Down {
         return false;
     }
     let blocked = ardia_engine::Modifiers::COMMAND
         | ardia_engine::Modifiers::OPTION
         | ardia_engine::Modifiers::CONTROL
         | ardia_engine::Modifiers::SHIFT;
-    if (event.modifiers.0 & blocked.0) != 0 {
-        return false;
-    }
-    event.key_code == escape_key_code(backend) || event.characters_ignoring_modifiers == "\u{1b}"
+    crate::popup_host::plain_escape(
+        event.key_code == escape_key_code(backend)
+            || event.characters_ignoring_modifiers == "\u{1b}",
+        event.is_repeat,
+        || (event.modifiers.0 & blocked.0) != 0,
+    )
 }
 
 pub fn mac_safe_mode_chord() -> KeyChord {
@@ -344,39 +350,32 @@ impl AppCoordinator {
             }
             return false;
         }
-        self.run_linux_page_key(
+        self.run_page_key(
             engine_window,
             event,
-            crate::linux_page_keys::keystrokes(event),
             ardia_ui::keybindings::PageKeyReach::Reserved,
         )
     }
 
-    pub fn take_linux_unhandled_page_key(
+    fn run_page_key(
         &self,
         engine_window: EngineWindowId,
         event: &ardia_engine::KeyEvent,
-    ) -> bool {
-        if self.backend() != ardia_engine::EngineBackend::Linux
-            || event.kind != ardia_engine::KeyEventKind::Down
-        {
-            return false;
-        }
-        self.run_linux_page_key(
-            engine_window,
-            event,
-            crate::linux_page_keys::unhandled_keystrokes(event),
-            ardia_ui::keybindings::PageKeyReach::Unhandled,
-        )
-    }
-
-    fn run_linux_page_key(
-        &self,
-        engine_window: EngineWindowId,
-        event: &ardia_engine::KeyEvent,
-        keys: Vec<String>,
         reach: ardia_ui::keybindings::PageKeyReach,
     ) -> bool {
+        use ardia_engine::EngineBackend;
+        use ardia_state::shortcuts::Platform;
+        use ardia_ui::keybindings::PageKeyReach;
+
+        let platform = match self.backend() {
+            EngineBackend::Windows => Platform::Windows,
+            EngineBackend::Linux => Platform::Linux,
+            EngineBackend::Mac | EngineBackend::Mock => return false,
+        };
+        let keys = match reach {
+            PageKeyReach::Reserved => crate::linux_page_keys::keystrokes(event),
+            PageKeyReach::Unhandled => crate::linux_page_keys::unhandled_keystrokes(event),
+        };
         if keys.is_empty() {
             return false;
         }
@@ -399,28 +398,40 @@ impl AppCoordinator {
             return false;
         }
         let Some(command) = ardia_ui::keybindings::page_command_for_keys_on(
-            ardia_state::shortcuts::Platform::Linux,
+            platform,
             &state,
             &keys,
             little_ardia,
             reach,
-        )
-        .filter(|command| {
-            reach == ardia_ui::keybindings::PageKeyReach::Reserved
-                || !crate::linux_page_keys::chromium_keeps_unhandled(command)
-        }) else {
+        ) else {
             return false;
         };
+        if platform == Platform::Windows {
+            if ardia_ui::keybindings::is_reserved_on(platform, &command) {
+                return false;
+            }
+            ardia_telemetry::counts::count("windows_page_unhandled_shortcuts_taken");
+            self.effect(crate::coordinator::ShellEffect::RunCommand {
+                window,
+                window_number: None,
+                command,
+                mouse_flags: None,
+            });
+            return true;
+        }
+        if reach == PageKeyReach::Unhandled
+            && crate::linux_page_keys::chromium_keeps_unhandled(&command)
+        {
+            return false;
+        }
         let Some(mut bridge) = self.bridge.try_lock() else {
             return false;
         };
         let hold = bridge.linux_page_holds.take(event.modifiers);
         drop(bridge);
         ardia_telemetry::counts::count(match reach {
-            ardia_ui::keybindings::PageKeyReach::Reserved => "linux_page_shortcuts_taken",
-            ardia_ui::keybindings::PageKeyReach::Unhandled => {
-                "linux_page_unhandled_shortcuts_taken"
-            }
+            PageKeyReach::Reserved => "linux_page_shortcuts_taken",
+            PageKeyReach::Unhandled => "linux_page_unhandled_shortcuts_taken",
         });
         self.effect(crate::coordinator::ShellEffect::RunPageShortcut {
             window,
@@ -459,14 +470,21 @@ impl AppCoordinator {
     }
 
     pub fn handle_unclaimed_escape_in_window(&self, state_window: ardia_state::WindowId) -> bool {
-        let (has_popup, has_gpui, chrome_recoverable) = {
+        let (popup_tab, has_gpui, chrome_recoverable, generation) = {
             let Some(bridge) = self.bridge.try_lock() else {
                 return false;
             };
-            let has_popup = bridge.popups.contains_key(&state_window);
+            let popup_tab = bridge
+                .popups
+                .get(&state_window)
+                .map(|popup| popup.engine_tab);
             let has_gpui = bridge.gpui.contains_key(&state_window);
             let chrome_recoverable = bridge.chrome_recoverable.contains(&state_window);
-            (has_popup, has_gpui, chrome_recoverable)
+            let generation = bridge
+                .overlay_holds
+                .current(&state_window)
+                .filter(|_| has_gpui);
+            (popup_tab, has_gpui, chrome_recoverable, generation)
         };
         let state = self.store().snapshot();
         let Some(browser) = state.window(state_window.as_str()) else {
@@ -480,21 +498,10 @@ impl AppCoordinator {
                 mouse_flags: None,
             });
         }
-        if browser.chrome.command_bar.open {
-            return false;
-        }
-        if has_popup {
-            self.post(move |coordinator| coordinator.close_popup(&state_window));
-            return true;
-        }
-        if browser.chrome.popover.is_some() {
-            self.post(move |coordinator| {
-                coordinator.dispatch_quietly(ardia_state::Action::SetPopover {
-                    window: state_window,
-                    popover: None,
-                });
-            });
-            return true;
+        if let Some(consumed) =
+            self.dismiss_popup_on_escape(&state_window, popup_tab, &browser.chrome, generation)
+        {
+            return consumed;
         }
         if let Some(peek) = state.shown_peek(state_window.as_str()) {
             let peek_tab = peek.tab_id.clone();

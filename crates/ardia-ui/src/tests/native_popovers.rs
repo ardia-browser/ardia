@@ -141,24 +141,38 @@ fn the_built_in_panels_stay_when_the_host_has_no_native_popovers(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn the_native_site_controls_follow_the_interface_style(cx: &mut TestAppContext) {
+fn both_native_popovers_follow_the_interface_style(cx: &mut TestAppContext) {
     use ardia_state::settings::SettingsPatch;
 
     let available = crate::look::liquid_glass_available();
     for (style, glass) in [("glass", true), ("classic", false)] {
-        let browser = Browser::open(cx);
-        browser.new_tab(cx, "https://example.com/");
-        browser.host.set_native_popovers(true);
-        crate::look::note_liquid_glass_available(true);
-        apply_settings_and_redraw(
-            &browser,
-            cx,
-            SettingsPatch::new().set("interfaceStyle", style),
-        );
-        toggle_site_controls(&browser, cx);
-        let all = shown(&browser);
-        assert_eq!(all.len(), 1);
-        assert_eq!(all[0]["glass"], glass, "{style}");
+        for (panel, kind) in [
+            (Popover::SiteControls, "site"),
+            (Popover::Downloads, "downloads"),
+        ] {
+            let browser = Browser::open(cx);
+            browser.new_tab(cx, "https://example.com/");
+            browser.host.set_native_popovers(true);
+            crate::look::note_liquid_glass_available(true);
+            apply_settings_and_redraw(
+                &browser,
+                cx,
+                SettingsPatch::new().set("interfaceStyle", style),
+            );
+            browser.act(
+                cx,
+                ardia_state::Action::SetPopover {
+                    window: browser.window.clone(),
+                    popover: Some(panel),
+                },
+            );
+            cx.run_until_parked();
+            browser.redraw(cx);
+            let all = shown(&browser);
+            assert_eq!(all.len(), 1);
+            assert_eq!(all[0]["kind"], kind);
+            assert_eq!(all[0]["glass"], glass, "{style} {kind}");
+        }
     }
     crate::look::note_liquid_glass_available(available);
 }
@@ -232,4 +246,79 @@ fn the_native_popover_stays_open_while_its_window_holds_key(cx: &mut TestAppCont
     browser.redraw(cx);
     assert_eq!(popover(&browser), Some(Popover::SiteControls));
     assert_eq!(closes(&browser), 0);
+}
+
+fn popover_rows(json: &serde_json::Value) -> Vec<(String, bool)> {
+    json["body"]["items"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|row| {
+            (
+                row["id"].as_str().expect("id").to_owned(),
+                row["exists"].as_bool().expect("exists"),
+            )
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn the_native_downloads_popover_opens_without_waiting_for_the_disk_and_updates_when_it_answers(
+    cx: &mut TestAppContext,
+) {
+    let dir = std::env::temp_dir().join(format!("ardia-native-probe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("report.pdf");
+    std::fs::write(&path, b"x").expect("the file");
+    let browser = Browser::open(cx);
+    browser.host.set_native_popovers(true);
+    browser.upsert_download(
+        cx,
+        ardia_state::downloads::Download {
+            id: ardia_state::DownloadId::new("report"),
+            url: "https://files.example/report.pdf".into(),
+            filename: "report.pdf".into(),
+            path: path.to_string_lossy().into_owned(),
+            state: ardia_state::downloads::DownloadState::Finished,
+            paused: false,
+            dangerous: None,
+            received: 10.0,
+            total: 10.0,
+            speed: 0.0,
+            mime_type: String::new(),
+            profile: None,
+            off_the_record: None,
+            staging: None,
+            start_time: Some(1_000.0),
+            file: None,
+            extra: Default::default(),
+        },
+    );
+    browser.redraw(cx);
+    std::fs::remove_file(&path).expect("the file goes");
+    browser.set_popover(cx, Some(Popover::Downloads));
+    browser.redraw(cx);
+    let opened = shown(&browser);
+    assert_eq!(opened.len(), 1);
+    assert_eq!(
+        popover_rows(&opened[0]),
+        [("report".to_owned(), true)],
+        "the popover opens on what it already knew instead of probing the disk first"
+    );
+    let updated: Vec<serde_json::Value> = browser
+        .host
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            HostCall::UpdatePopover(json) => serde_json::from_str(&json).ok(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        updated.last().map(popover_rows),
+        Some(vec![("report".to_owned(), false)]),
+        "the open popover strikes the file through once the background probe answers"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -28,19 +28,22 @@ pub fn drag_bounds(home: usize, position: f32, pages: usize) -> (usize, usize) {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SwipeOutcome {
     pub target: Option<usize>,
-    pub detent: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pages {
     home: usize,
-    lo: usize,
-    hi: usize,
-    detent: usize,
 }
 
 fn profile_wheel() -> WheelBurst {
-    if cfg!(target_os = "linux") {
+    profile_wheel_on(ardia_state::platform::Platform::current())
+}
+
+fn profile_wheel_on(platform: ardia_state::platform::Platform) -> WheelBurst {
+    if ardia_state::platform::PlatformProfile::for_os(platform)
+        .input
+        .wheel_burst_quiet_hold
+    {
         WheelBurst::held_until_quiet(WHEEL_QUIET)
     } else {
         WheelBurst::default()
@@ -194,12 +197,7 @@ impl Pager {
                 let home = self.index.min(pages - 1);
                 let (lo, hi) = drag_bounds(home, position, pages);
                 self.swipe.begin(lo as f32, hi as f32, now, event_time);
-                self.pages = Some(Pages {
-                    home,
-                    lo,
-                    hi,
-                    detent: (position.round().max(lo as f32) as usize).min(hi),
-                });
+                self.pages = Some(Pages { home });
                 self.track(dx, dy, width, now, event_time)
             }
             Phase::Moved => self.track(dx, dy, width, now, event_time),
@@ -216,7 +214,6 @@ impl Pager {
                 self.swipe.land(target as f32, release, width, now);
                 SwipeOutcome {
                     target: Some(target),
-                    detent: false,
                 }
             }
         }
@@ -238,18 +235,7 @@ impl Pager {
                 self.swipe.abandon(self.index as f32, now);
                 none
             }
-            Track::Moved(position) => {
-                let Some(pages) = self.pages.as_mut() else {
-                    return none;
-                };
-                let nearest = (position.round().max(pages.lo as f32) as usize).min(pages.hi);
-                let detent = nearest != pages.detent;
-                pages.detent = nearest;
-                SwipeOutcome {
-                    target: None,
-                    detent,
-                }
-            }
+            Track::Moved(_) => none,
         }
     }
 
@@ -495,15 +481,14 @@ mod tests {
         let mut pager = Pager::default();
         pager.sync(&ProfileId::new("a"), Some(0), now);
         pager.swipe(Phase::Started, 0.0, 0.0, 200.0, 4, now);
-        let mut detents = 0;
         for _ in 0..20 {
-            if pager.swipe(Phase::Moved, -100.0, 0.0, 200.0, 4, now).detent {
-                detents += 1;
-            }
+            assert_eq!(
+                pager.swipe(Phase::Moved, -100.0, 0.0, 200.0, 4, now),
+                SwipeOutcome::default()
+            );
         }
         let position = pager.position(now);
         assert!(position > 1.0 && position < 2.0);
-        assert_eq!(detents, 1);
     }
 
     #[test]
@@ -850,12 +835,17 @@ mod tests {
 
     #[test]
     fn only_linux_holds_the_wheel_until_quiet() {
-        let expected = if cfg!(target_os = "linux") {
+        use ardia_state::platform::Platform;
+        assert_eq!(
+            profile_wheel_on(Platform::Linux),
             WheelBurst::held_until_quiet(WHEEL_QUIET)
-        } else {
-            WheelBurst::default()
-        };
-        assert_eq!(Pager::default().wheel, expected);
+        );
+        assert_eq!(profile_wheel_on(Platform::Mac), WheelBurst::default());
+        assert_eq!(profile_wheel_on(Platform::Windows), WheelBurst::default());
+        assert_eq!(
+            Pager::default().wheel,
+            profile_wheel_on(Platform::current())
+        );
     }
 
     #[test]

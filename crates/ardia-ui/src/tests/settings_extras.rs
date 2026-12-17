@@ -636,6 +636,50 @@ fn every_installed_plugin_row_carries_the_same_on_off_switch(cx: &mut TestAppCon
     assert!(shown(cx, handle.into(), "plugin-official-status"));
 }
 
+fn cli_shown(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<SettingsWindowView>,
+) -> crate::settings::extras::OfficialView {
+    handle.read_view(cx, |view, _| {
+        let plugin = crate::settings::extras::official_plugins(view)
+            .into_iter()
+            .find(|plugin| plugin.name == "cli")
+            .expect("Command Line is listed");
+        crate::settings::extras::official_shown(view, &plugin, None, None)
+    })
+}
+
+#[gpui::test]
+fn an_official_plugin_updating_on_its_own_reads_updating_then_its_new_version(
+    cx: &mut TestAppContext,
+) {
+    let (host, handle) = plugins_pane(cx);
+    host.stage(|staged| staged.official_installing.push("cli".into()));
+    let outdated = OfficialPlugin {
+        update: Some("0.11.0".into()),
+        ..installed_cli(None)
+    };
+    host.set_official_plugins(Some(vec![outdated]), None);
+    let updating = cli_shown(cx, handle);
+    assert_eq!(updating.status.as_deref(), Some("Updating…"));
+    assert!(updating.busy && updating.installed);
+    assert_eq!(updating.action, None, "no Update… while Ardia updates it");
+    send(cx, handle, "settings:extras:open:cli");
+    assert!(shown(cx, handle.into(), "plugin-official-status"));
+    host.stage(|staged| staged.official_installing.clear());
+    let updated = OfficialPlugin {
+        version: Some("0.11.0".into()),
+        ..installed_cli(None)
+    };
+    host.set_official_plugins(Some(vec![updated]), None);
+    let done = cli_shown(cx, handle);
+    assert_eq!((done.status, done.action, done.busy), (None, None, false));
+    assert!(
+        !shown(cx, handle.into(), "plugin-official-status"),
+        "the updating row and Update… are gone once it's on the new version"
+    );
+}
+
 #[gpui::test]
 fn why_control_stopped_shows_on_the_command_line_plugin(cx: &mut TestAppContext) {
     let host = MockUiHost::fresh();
@@ -985,7 +1029,12 @@ fn a_ctrl_tab_taken_in_shortcuts_says_so_and_can_be_given_back(cx: &mut TestAppC
     let handle = settings(cx, host.clone());
     let window: gpui::AnyWindowHandle = handle.into();
     let switching_tabs = |cx: &mut TestAppContext| {
-        handle.with_view(cx, |view, _, cx| view.reveal("appearance.ctrlTab", cx));
+        handle
+            .update(cx, |view, _, cx| {
+                view.go_to(Pane::Appearance, cx);
+                view.reveal("tabs.ctrlTab", cx);
+            })
+            .expect("open");
         cx.run_until_parked();
         assert_eq!(
             handle.read_with(cx, |view, _| view.pane()).expect("open"),
@@ -995,8 +1044,11 @@ fn a_ctrl_tab_taken_in_shortcuts_says_so_and_can_be_given_back(cx: &mut TestAppC
     switching_tabs(cx);
     assert!(shown(cx, window, "card:tabs.ctrlTab:recent"));
     assert!(!shown(cx, window, "ctrl-tab-custom-note"));
-    handle.with_view(cx, |view, _, cx| view.reveal("appearance.addressBar", cx));
-    assert!(shown(cx, window, "address-bar-menu-note"));
+    handle
+        .update(cx, |view, _, cx| view.reveal("appearance.addressBar", cx))
+        .expect("open");
+    assert!(shown(cx, window, "card:appearance.addressBar:toolbar"));
+    assert!(!shown(cx, window, "address-bar-menu-note"));
     let description = |cx: &mut TestAppContext| {
         handle.read_view(cx, |view, _| {
             let row = crate::settings::rows::find("shortcuts.ctrlTab").expect("row");

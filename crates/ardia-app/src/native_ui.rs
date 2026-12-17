@@ -1,11 +1,9 @@
-use ardia_ui::NativeMenuItem;
-
 pub mod shell;
 
 pub use shell::{Opening, move_to_trash, open_file_path, reveal_path};
 
 #[cfg(target_os = "macos")]
-mod mac {
+pub(crate) mod mac {
     use std::cell::{Cell, RefCell};
     use std::sync::{Arc, Weak};
     use std::time::Duration;
@@ -231,7 +229,11 @@ mod mac {
         }
     }
 
-    pub fn popup(items: &[NativeMenuItem], answer: Box<dyn FnOnce(Option<String>) + Send>) {
+    pub fn popup(
+        items: &[NativeMenuItem],
+        bounds: Option<gpui::Bounds<gpui::Pixels>>,
+        answer: Box<dyn FnOnce(Option<String>) + Send>,
+    ) {
         let Some(mtm) = MainThreadMarker::new() else {
             answer(None);
             return;
@@ -241,8 +243,11 @@ mod mac {
         let menu = build(items, &mut ids, &choice, mtm);
         CHOSEN.with(|chosen| chosen.set(-1));
         let token = crate::counted::token();
-        let location = NSEvent::mouseLocation();
-        menu.popUpMenuPositioningItem_atLocation_inView(None, location, None);
+        if let Some(bounds) = bounds {
+            gpui_macos::present_popup(&menu, bounds, items.iter().position(|item| item.checked));
+        } else {
+            menu.popUpMenuPositioningItem_atLocation_inView(None, NSEvent::mouseLocation(), None);
+        }
         let on_close = CHOSEN.with(Cell::get);
         super::after_menu_actions(
             move |read| crate::counted::main_queue::later_under(token, Duration::ZERO, read),
@@ -328,16 +333,7 @@ pub fn after_menu_actions(
     later(read);
 }
 
-#[cfg(target_os = "macos")]
-pub fn popup_menu(items: &[NativeMenuItem], answer: Box<dyn FnOnce(Option<String>) + Send>) {
-    mac::popup(items, answer)
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn popup_menu(items: &[NativeMenuItem], answer: Box<dyn FnOnce(Option<String>) + Send>) {
-    let _ = items;
-    answer(None);
-}
+pub use crate::popup_host::popup_menu;
 
 #[cfg(target_os = "macos")]
 pub fn file_icon_png(path: &str, points: f64) -> Option<Vec<u8>> {

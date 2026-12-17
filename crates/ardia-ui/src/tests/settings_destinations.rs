@@ -17,7 +17,7 @@ use crate::popovers::context_menu::{MenuEntry, MenuItem};
 use crate::popovers::extension_menus::{extension_entries, overflow_entries};
 use crate::popovers::toast::{ENGINE_VIDEO_SETTINGS_ACTION, open_settings_action};
 use crate::settings::data::SettingsQuery;
-use crate::settings::destination::{ADDRESS_BAR_ACTION_ROW, EXTENSIONS_ROW};
+use crate::settings::destination::{ADDRESS_BAR_ACTION_ROW, EXTENSIONS_ROW, UPDATES_ROW};
 use crate::settings::rows::Pane;
 use crate::settings::subpages::Detail;
 use crate::settings::{SettingsDestination, SettingsWindowView};
@@ -247,11 +247,61 @@ fn clicking_the_pencil_in_site_controls_reveals_the_address_bar_action_row(
         settings
             .read_with(cx, |v, _| v.detail().cloned())
             .expect("open"),
-        None
+        Some(Detail::Preferences(
+            crate::settings::subpages::Preferences::Toolbar
+        ))
     );
     assert_eq!(
         settings.read_with(cx, |v, _| v.flashed()).expect("open"),
         Some(ADDRESS_BAR_ACTION_ROW)
+    );
+}
+
+#[gpui::test]
+fn the_updates_destination_scrolls_to_the_updates_section(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.host.set_updater(Some(crate::host::UpdaterState {
+        configured: true,
+        automatic_checks: true,
+        automatic_downloads: true,
+        can_check: true,
+        session_in_progress: false,
+        last_check_ms: None,
+        version: "0.2.52-nightly.5".into(),
+        display_version: "0.2.52 Nightly 5".into(),
+        channel: crate::host::UpdateChannel::Nightly,
+        switch_check: None,
+    }));
+    let settings = open_settings_for(&browser.host, cx);
+    cx.update(|cx| crate::settings::request(SettingsDestination::updates(), cx));
+    cx.run_until_parked();
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.pane()).expect("open"),
+        Pane::General
+    );
+    assert_eq!(
+        settings
+            .read_with(cx, |v, _| v.detail().cloned())
+            .expect("open"),
+        None
+    );
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.flashed()).expect("open"),
+        Some(UPDATES_ROW)
+    );
+    let scrolls_to = settings
+        .read_with(cx, |v, _| {
+            crate::settings::panes::block_index(
+                &v.state.settings,
+                &v.system,
+                Pane::General,
+                UPDATES_ROW,
+            )
+        })
+        .expect("open");
+    assert!(
+        scrolls_to.is_some(),
+        "the Updates row is in General's list to scroll to"
     );
 }
 
@@ -265,6 +315,7 @@ fn extension_menus_open_the_extension_detail_and_profile_extensions_section(
         name: "Reader".into(),
         enabled: true,
         may_modify: true,
+        side_panel: true,
         ..ExtensionItem::default()
     }]);
     browser.redraw(cx);
@@ -274,7 +325,9 @@ fn extension_menus_open_the_extension_detail_and_profile_extensions_section(
         let window = state.window(browser.window.as_str()).expect("window");
         let layout = view.layout.as_ref().expect("layout");
         let sections = std::rc::Rc::new(crate::sidebar::model::Sections::default());
-        let c = Chrome {
+        let mut little = window.clone();
+        Arc::make_mut(&mut little).kind = WindowKind::LittleArdia;
+        let mut c = Chrome {
             drag_source: Default::default(),
             state: &state,
             window,
@@ -290,9 +343,17 @@ fn extension_menus_open_the_extension_detail_and_profile_extensions_section(
             toast_focus: None,
         };
         let ext_entries = extension_entries(&c, "ext-42");
+        let offers_side_panel = |entries: &[MenuEntry]| {
+            entries.iter().any(
+                |entry| matches!(entry, MenuEntry::Item(item) if item.key.as_ref() == "sidePanel"),
+            )
+        };
+        assert!(offers_side_panel(&ext_entries));
         let ext_item = find_menu_item(&ext_entries, "manage");
         let overflow = overflow_entries(&c);
         let overflow_item = find_menu_item(&overflow, "manage");
+        c.window = &little;
+        assert!(!offers_side_panel(&extension_entries(&c, "ext-42")));
         (ext_item.msgs.clone(), overflow_item.msgs.clone())
     });
     for msg in manage_ext_msgs {
@@ -403,7 +464,13 @@ fn autofill_and_settings_commands_open_their_target_subpages(cx: &mut TestAppCon
         ("autofill:creditCard", Pane::Profiles, Some(Detail::Cards)),
         ("keyboardShortcuts", Pane::Shortcuts, None),
         ("managePlugins", Pane::Plugins, None),
-        ("openSettings:engines", Pane::Advanced, None),
+        (
+            "openSettings:engines",
+            Pane::Advanced,
+            Some(Detail::Preferences(
+                crate::settings::subpages::Preferences::WebEngine,
+            )),
+        ),
     ] {
         send(&browser, cx, Msg::command(command));
         cx.run_until_parked();

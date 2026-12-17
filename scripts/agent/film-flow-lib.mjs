@@ -99,6 +99,57 @@ export const SCENARIOS = Object.freeze({
       { label: "hidden-again", atSec: 1.9 },
     ],
   },
+  "sidebar-outer-edge": {
+    name: "sidebar-outer-edge",
+    description: "Reveal the hidden sidebar, let the pointer leave past its outer window edge, come back, then leave and enter the page (both builds need the input method's leave action, so a before build predating it must be this branch with the sidebar change reverted)",
+    route: "ardia://newtab",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: false,
+      settings: { tabLayout: "sidebar", addressBar: "sidebar", interfaceStyle: "classic" },
+      profileTheme: {
+        stops: [
+          { color: { r: 0.55, g: 0.72, b: 1.0 }, x: 0.2, y: 0.2 },
+          { color: { r: 1.0, g: 0.72, b: 0.85 }, x: 0.8, y: 0.8 },
+        ],
+        intensity: 1,
+        translucency: 0,
+      },
+      env: {},
+    },
+    actions: [
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 600, y: 320 }] }, label: "rest-pointer" },
+      { type: "wait", ms: 400, label: "settle-hidden" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 1, y: 320 }] }, label: "reveal" },
+      { type: "wait", ms: 600, label: "settle-revealed" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 14, y: 320 }] }, label: "rest-on-sidebar" },
+      { type: "wait", ms: 300, label: "settle-on-sidebar" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "leave", x: -6, y: 320 }] }, label: "leave-past-edge" },
+      { type: "wait", ms: 900, label: "dwell" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 600, y: 320 }] }, label: "rest-again" },
+      { type: "wait", ms: 300, label: "settle-hidden-again" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 1, y: 320 }] }, label: "reveal-again" },
+      { type: "wait", ms: 600, label: "settle-revealed-again" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 14, y: 320 }] }, label: "rest-on-sidebar-again" },
+      { type: "wait", ms: 300, label: "settle-on-sidebar-again" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "leave", x: -6, y: 320 }] }, label: "leave-before-return" },
+      { type: "wait", ms: 150, label: "outside" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 14, y: 320 }] }, label: "return-to-sidebar" },
+      { type: "wait", ms: 1000, label: "settle-returned" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "leave", x: -6, y: 320 }] }, label: "leave-before-page" },
+      { type: "wait", ms: 100, label: "outside-again" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 600, y: 320 }] }, label: "enter-page" },
+      { type: "wait", ms: 1500, label: "settle-final" },
+    ],
+    keyframes: [
+      { label: "revealed", atSec: 1.2 },
+      { label: "just-left", atSec: 1.45 },
+      { label: "dwell-over", atSec: 1.9 },
+      { label: "returned", atSec: 4.2 },
+      { label: "entered-page", atSec: 4.75 },
+    ],
+  },
   "settings-updates": {
     name: "settings-updates",
     description: "Open Settings General pane and scroll to the Updates section",
@@ -198,6 +249,38 @@ export const SCENARIOS = Object.freeze({
       { label: "single", atSec: 0.2 },
       { label: "split", atSec: 0.75 },
       { label: "resized", atSec: 1.2 },
+    ],
+  },
+  "page-overlays": {
+    name: "page-overlays",
+    description: "Open Find (Cmd+F) and zoom in (Cmd+=) on a page with the sidebar open and the address in the toolbar, then open a background tab so its toast arrives",
+    route: "https://example.com/",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar", addressBar: "toolbar" },
+      env: {},
+    },
+    actions: [
+      { type: "wait", ms: 1500, label: "settle-page" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "cmd-f" }] }, label: "open-find" },
+      { type: "wait", ms: 300, label: "settle-find" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "text", text: "example" }] }, label: "type-query" },
+      { type: "wait", ms: 500, label: "settle-query", capture: "find" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "cmd-=" }] }, label: "zoom-in" },
+      { type: "wait", ms: 700, label: "settle-zoom", capture: "zoom" },
+      { type: "rpc", method: "new_tab", params: { url: "https://example.org/", background: true }, label: "open-background-tab" },
+      { type: "wait", ms: 900, label: "settle-toast", capture: "toast" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "escape" }] }, label: "close-find" },
+      { type: "wait", ms: 1200, label: "settle-final", capture: "find-closed" },
+    ],
+    keyframes: [
+      { label: "page", atSec: 0.2 },
+      { label: "find", atSec: 2.175 },
+      { label: "zoom", atSec: 2.825 },
+      { label: "toast", atSec: 3.675 },
+      { label: "find-closed", atSec: 4.8 },
     ],
   },
   "update-button": {
@@ -475,7 +558,14 @@ export function buildSessionSeed({ scenario, mode }) {
   return {
     version: 2,
     profiles: {
-      default: { id: "default", name: "Personal", color: "plum", icon: null, createdAt: now },
+      default: {
+        id: "default",
+        name: "Personal",
+        color: "plum",
+        icon: null,
+        createdAt: now,
+        ...(scenario.seed?.profileTheme ? { theme: scenario.seed.profileTheme } : {}),
+      },
     },
     profileOrder: ["default"],
     windows: [
@@ -1190,12 +1280,15 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
     if (!started) throw new Error(`Ardia did not report a started window on ${side.socketPath}`);
     launchedPids = deps.listPids(copy).filter((pid) => !beforePids.has(pid));
     const saved = {};
+    const captures = new Map();
     let anchorWallMs = deps.now();
     for (let index = 0; index < actions.length; index += 1) {
       const action = actions[index];
       if (index === syncAnchor.index) anchorWallMs = deps.now();
       if (action.type === "wait") {
+        const start = action.capture && deps.now() - anchorWallMs;
         await deps.waitMs(action.ms);
+        if (action.capture) captures.set(action.capture, { start, end: deps.now() - anchorWallMs });
       } else if (action.type === "rpc") {
         const params = resolveActionParams(action.params ?? {}, saved);
         const result = await client.request(seq++, action.method, params);
@@ -1209,7 +1302,7 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
     launchedPids = [];
     const videoPath = deps.pickTapVideo(side.frameTapDir, windowKind);
     const anchorSec = measureAnchorOffsetSec({ videoPath, launchMs, anchorWallMs, deps });
-    return { videoPath, anchorSec };
+    return { videoPath, anchorSec, captures };
   } finally {
     if (client) {
       try {
@@ -1303,7 +1396,16 @@ export async function executePlan(plan, customDeps = {}) {
       });
       const leadShiftSec = Math.max(0, syncAnchor.leadInSec - sync.anchorOutputSec);
       for (const kf of pass.keyframes) {
-        const atSec = Math.round(Math.max(0, kf.atSec - leadShiftSec) * 1000) / 1000;
+        const before = beforeRun.captures.get(kf.label);
+        const after = afterRun.captures.get(kf.label);
+        let time = kf.atSec - leadShiftSec;
+        if (before && after) {
+          const start = Math.max(before.start, after.start);
+          const end = Math.min(before.end, after.end);
+          if (end <= start) throw new Error(`No shared capture interval for ${kf.label}`);
+          time = sync.anchorOutputSec + (start + (end - start) * 0.75) / 1000;
+        }
+        const atSec = Math.round(Math.max(0, time) * 1000) / 1000;
         deps.runFfmpeg(buildKeyframeArgs({ videoPath: pass.sideBySide.outPath, atSec, outPath: kf.outPath }));
         outputs.keyframes.push({ mode: pass.mode, label: kf.label, atSec, path: kf.outPath });
       }

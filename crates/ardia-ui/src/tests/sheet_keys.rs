@@ -58,6 +58,15 @@ fn site_sheet_open(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowV
     visual.debug_bounds("kept-site-field").is_some()
 }
 
+fn site_field_has_ring(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.run_until_parked();
+    let field = visual.debug_bounds("kept-site-field").expect("site field");
+    visual
+        .debug_bounds("focus-ring")
+        .is_some_and(|ring| ring.contains(&field.center()) && ring.size.width >= field.size.width)
+}
+
 fn kept(host: &Arc<MockUiHost>) -> Vec<String> {
     host.store().snapshot().settings.keep_active_sites.clone()
 }
@@ -71,11 +80,12 @@ fn tab_reaches_a_settings_sheets_buttons_and_space_presses_the_focused_one(
     let window: AnyWindowHandle = handle.into();
     cx.simulate_input(window, "youtube.com");
     assert!(
-        ring(cx, window).is_none(),
-        "the field has the keyboard, no button ring yet"
+        site_field_has_ring(cx, window),
+        "the keyboard focus ring starts on the site field"
     );
     cx.simulate_keystrokes(window, "tab");
     let on_cancel = ring(cx, window).expect("Tab puts a focus ring on Cancel");
+    assert!(!site_field_has_ring(cx, window));
     cx.simulate_keystrokes(window, "tab");
     let on_add = ring(cx, window).expect("a second Tab moves the ring to Add");
     assert!(
@@ -107,7 +117,7 @@ fn tab_stays_inside_a_settings_sheet_and_return_presses_the_focused_button(
     let window: AnyWindowHandle = handle.into();
     cx.simulate_keystrokes(window, "tab tab");
     assert!(
-        ring(cx, window).is_none(),
+        site_field_has_ring(cx, window),
         "Add is off while the field is empty, so the second Tab wraps back to the field"
     );
     cx.simulate_input(window, "news.example");
@@ -311,7 +321,6 @@ fn closing_a_profile_sheet_gives_the_keyboard_back_to_the_window(cx: &mut TestAp
     assert!(back, "focus returns to the window that opened the sheet");
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn delete_profile_starts_on_cancel_and_escape_cancels_even_after_tab(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);
@@ -339,7 +348,6 @@ fn delete_profile_starts_on_cancel_and_escape_cancels_even_after_tab(cx: &mut Te
     }
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn cancelling_delete_profile_does_not_click_the_settings_behind_it(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);
@@ -365,7 +373,6 @@ fn cancelling_delete_profile_does_not_click_the_settings_behind_it(cx: &mut Test
     );
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_browser_delete_profile_prompt_preserves_the_cancel_index(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);
@@ -386,7 +393,6 @@ fn the_browser_delete_profile_prompt_preserves_the_cancel_index(cx: &mut TestApp
     assert_eq!(answer.try_recv(), Ok(Some(1)));
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn delete_profile_translates_the_question_around_the_profile_name(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);
@@ -394,7 +400,10 @@ fn delete_profile_translates_the_question_around_the_profile_name(cx: &mut TestA
 
     let handle = open_settings(cx, &MockUiHost::fresh());
     with_locale(Locale::SimplifiedChinese, || {
-        let question = crate::settings::delete_profile_question("Debug {name}");
+        let question = crate::settings::delete_profile_question_on(
+            ardia_state::platform::Platform::Linux,
+            "Debug {name}",
+        );
         assert_eq!(question.title, "要删除“Debug {name}”吗？");
         let mut answer = handle.with_view(cx, |_, window, cx| {
             crate::prompt_confirmation(window, cx, &question)
@@ -407,7 +416,6 @@ fn delete_profile_translates_the_question_around_the_profile_name(cx: &mut TestA
     });
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn linux_prompts_keep_the_callers_indices_and_actions_above_long_text(cx: &mut TestAppContext) {
     use gpui::{PromptButton, PromptLevel};
@@ -463,7 +471,6 @@ fn linux_prompts_keep_the_callers_indices_and_actions_above_long_text(cx: &mut T
     assert_eq!(answer.try_recv(), Ok(Some(0)));
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn enter_keeps_both_profiles_on_an_import_conflict(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);

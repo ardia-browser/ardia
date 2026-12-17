@@ -447,11 +447,10 @@ fn linux_header_menu_keeps_inside_the_sidebar_beside_profile_and_downloads(
 }
 
 #[gpui::test]
-#[cfg(not(target_os = "macos"))]
 fn linux_keyboard_opens_the_header_menu_under_its_button(cx: &mut TestAppContext) {
     use crate::msg::{MenuTarget, Msg};
     let _linux = DrawnAsLinux::on();
-    let browser = Browser::open(cx);
+    let browser = Browser::open_on(cx, Platform::Linux);
     set(&browser, cx, "addressBar", "toolbar");
     for side in ["right", "left"] {
         set(&browser, cx, "sidebarSide", side);
@@ -499,7 +498,7 @@ fn linux_hidden_sidebar_never_draws_a_floating_menu_button(cx: &mut TestAppConte
         set(&browser, cx, "addressBar", address_bar);
         browser.update(cx, |view, window, cx| {
             view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-            view.dock.snap(0.0);
+            view.snap_dock(0.0);
         });
         browser.redraw(cx);
 
@@ -578,7 +577,7 @@ fn linux_hidden_top_strip_puts_menu_in_peek_not_floating_corner(cx: &mut TestApp
     set(&browser, cx, "tabLayout", "top");
     browser.update(cx, |view, window, cx| {
         view.handle(Msg::command("toggleSidebar"), window, cx);
-        view.dock.snap(0.0);
+        view.snap_dock(0.0);
     });
     browser.redraw(cx);
 
@@ -925,7 +924,7 @@ fn linux_left_buttons_join_the_corner_while_the_sidebar_is_hidden(cx: &mut TestA
         set(&browser, cx, "windowButtons", "native");
         browser.update(cx, |view, window, cx| {
             view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-            view.dock.snap(0.0);
+            view.snap_dock(0.0);
         });
         let _desktop = DesktopLayout::of(&[B::Close], &[B::Minimize, B::Maximize]);
         browser.redraw(cx);
@@ -980,7 +979,7 @@ fn linux_profile_name_keeps_its_place_after_the_left_buttons_while_the_sidebar_s
         maximize.right() <= name.left(),
         "{maximize:?} ends before {name:?}"
     );
-    browser.update(cx, |view, _, _| view.dock.snap(0.05));
+    browser.update(cx, |view, _, _| view.snap_dock(0.05));
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "sidebar-header").is_some(),
@@ -991,6 +990,76 @@ fn linux_profile_name_keeps_its_place_after_the_left_buttons_while_the_sidebar_s
         (f32::from(sliding - docked)).abs() < 0.5,
         "the profile name holds its place mid-slide: {docked:?} then {sliding:?}"
     );
+}
+
+#[gpui::test]
+fn linux_profile_name_clears_the_window_buttons_over_a_peeking_right_sidebar(
+    cx: &mut TestAppContext,
+) {
+    use gpui::WindowButton as B;
+    let _linux = DrawnAsLinux::on();
+    let browser = two_profiles(cx, "Personal");
+    browser.new_tab(cx, "https://example.com/");
+    for (key, value) in [
+        ("addressBar", "toolbar"),
+        ("windowButtons", "native"),
+        ("sidebarSide", "right"),
+    ] {
+        set(&browser, cx, key, value);
+    }
+    super::support::float_the_sidebar(&browser, cx);
+    for downloads in [false, true] {
+        if downloads {
+            add_download(&browser, cx);
+        }
+        for (left, right) in [
+            (&[][..], &[B::Minimize, B::Maximize, B::Close][..]),
+            (&[B::Close][..], &[B::Minimize, B::Maximize][..]),
+        ] {
+            let _desktop = DesktopLayout::of(left, right);
+            for width in [160.0, 190.0, 240.0, 400.0] {
+                browser.patch(cx, SettingsPatch::new().set("sidebarWidth", width));
+                browser.redraw(cx);
+                let row = Row {
+                    browser: &browser,
+                    case: format!("{left:?}:{right:?}, {width} pt, downloads {downloads}"),
+                };
+                let sidebar = row.at(cx, "peek-sidebar");
+                assert_eq!(sidebar.size.width, crate::scale::px(width), "{}", row.case);
+                let corner = row.at(cx, "caption-corner");
+                for selector in [
+                    "profile-indicator",
+                    "profile-indicator-icon",
+                    "downloads-button",
+                ] {
+                    let Some(drawn) = browser.bounds(cx, selector) else {
+                        continue;
+                    };
+                    if drawn.center().y > sidebar.center().y {
+                        continue;
+                    }
+                    assert!(
+                        drawn.left() >= sidebar.left() && drawn.right() <= corner.left(),
+                        "{}: {selector} {drawn:?} between {sidebar:?} and {corner:?}",
+                        row.case
+                    );
+                    assert!(
+                        f32::from(drawn.center().y - corner.center().y).abs() < 0.5,
+                        "{}: {selector} {drawn:?} level with {corner:?}",
+                        row.case
+                    );
+                }
+                if downloads {
+                    row.at(cx, "downloads-button");
+                }
+                if width >= 400.0 || (width >= 240.0 && left.is_empty() && !downloads) {
+                    row.at(cx, "profile-indicator");
+                } else if width >= 240.0 || (width >= 190.0 && left.is_empty()) {
+                    row.at(cx, "profile-indicator-icon");
+                }
+            }
+        }
+    }
 }
 
 #[gpui::test]
@@ -1576,7 +1645,7 @@ fn linux_traffic_lights_and_hover_marks_center_across_layouts(cx: &mut TestAppCo
     set(&browser, cx, "tabLayout", "sidebar");
     browser.update(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-        view.dock.snap(0.0);
+        view.snap_dock(0.0);
         view.peek.snap(1.0);
     });
     browser.redraw(cx);

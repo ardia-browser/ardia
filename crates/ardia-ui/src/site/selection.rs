@@ -23,7 +23,7 @@ pub fn search_label_width(window: &mut Window) -> f32 {
     let run = TextRun {
         len: text.len(),
         font: style,
-        color: gpui::black(),
+        color: crate::primitives::theme_bridge::hsla(ardia_theme::RgbaColor::BLACK),
         background_color: None,
         underline: None,
         strikethrough: None,
@@ -83,7 +83,7 @@ impl RenderOnce for SelectionBar {
             .child(
                 div().child(self.body).with_animation(
                     gpui::ElementId::Name(self.key),
-                    gpui::Animation::new(crate::primitives::tokens::duration::BASE)
+                    gpui::Animation::new(crate::primitives::tokens::duration::base())
                         .with_easing(|t| crate::primitives::tokens::Curve::Enter.ease(t)),
                     move |el, t| el.opacity(t).mt(px(lift * (1.0 - t))),
                 ),

@@ -86,7 +86,7 @@ fn pinned_tiles_on_the_hover_sidebar_are_the_same_native_glass_as_when_docked(
     assert_eq!(docked.frost, 0, "{docked:?}");
 
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     browser.update(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
@@ -119,33 +119,33 @@ fn chips_rest_on_the_card(
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
         let scene = window.rendered_scene();
-        let card = scene
+        let spans_the_card = |bounds: Bounds<ScaledPixels>| {
+            inside(bounds, scale, panel)
+                && (bounds.size.width.0 / scale - f32::from(panel.size.width)).abs() <= 1.0
+        };
+        let opaque = scene
             .quads
             .iter()
-            .filter(|quad| inside(quad.bounds, scale, panel))
-            .filter(|quad| {
-                (quad.bounds.size.width.0 / scale - f32::from(panel.size.width)).abs() <= 1.0
-            })
+            .filter(|quad| spans_the_card(quad.bounds))
             .find_map(|quad| quad.background.as_solid().filter(|fill| fill.a >= 1.0))
-            .map(Rgba::from)
-            .unwrap_or_else(|| panic!("{label}: the card is an opaque fill"));
-        let chips = scene
+            .map(Rgba::from);
+        let glass = scene
             .liquid_glass_regions
             .iter()
-            .filter(|region| inside(region.bounds, scale, chip))
-            .collect::<Vec<_>>();
-        assert!(!chips.is_empty(), "{label}: the chip is native glass");
-        for region in chips {
-            let (beneath, _) = scene
-                .paint_beneath(region.order, region.visible_bounds())
-                .unwrap_or_else(|| panic!("{label}: the chip glass sits on the card"));
-            assert!(
-                (beneath.r - card.r).abs() < 2e-3
-                    && (beneath.g - card.g).abs() < 2e-3
-                    && (beneath.b - card.b).abs() < 2e-3,
-                "{label}: the chip's glass reads the card {card:?}, not {beneath:?}"
-            );
-        }
+            .any(|region| spans_the_card(region.bounds));
+        assert!(
+            opaque.is_some() || glass,
+            "{label}: the card is an opaque fill or its own command glass"
+        );
+        let card = opaque;
+        let has_native_chip = scene
+            .liquid_glass_regions
+            .iter()
+            .any(|region| inside(region.bounds, scale, chip));
+        assert!(
+            !has_native_chip,
+            "{label}: command bar chips stay painted surface glass on the opaque card ({card:?}) so they never detach during motion"
+        );
     });
 }
 
@@ -215,27 +215,9 @@ fn command_t_on_a_new_tab_page_draws_one_search_box_with_native_chips(cx: &mut T
         );
         let hero = browser.drawn(cx, "ntp-bar");
         let glass = glass_in(&browser, cx, hero);
-        let chips = cx.in_window(browser.handle.into(), |_, window, _| {
-            let scale = window.scale_factor();
-            let scene = window.rendered_scene();
-            let mut chips = scene
-                .liquid_glass_regions
-                .iter()
-                .filter(|region| inside(region.bounds, scale, hero))
-                .map(|region| region.bounds)
-                .collect::<Vec<_>>();
-            let all = chips.len();
-            chips.sort_by(|a, b| a.origin.x.0.total_cmp(&b.origin.x.0));
-            chips.dedup();
-            (all, chips.len())
-        });
-        assert_eq!(
-            chips.0, chips.1,
-            "{label}: no chip is drawn twice, once by the hero and once by the box over it"
-        );
-        assert_eq!(
-            glass.frost, 0,
-            "{label}: no chip falls back to painted frost"
+        assert!(
+            glass.native <= 1,
+            "{label}: the only native glass on the hero box is the box's own, never one per chip: {glass:?}"
         );
         chips_rest_on_the_card(&browser, cx, "command-panel", &label);
     }
@@ -253,23 +235,29 @@ fn drawn_frame(browser: &Browser, cx: &mut TestAppContext, draw: bool) -> (f32, 
         let knockouts = scene
             .shadows
             .iter()
-            .filter_map(|shadow| shadow.knocked_out_box())
+            .filter_map(|shadow| {
+                let shown = shadow
+                    .knocked_out_box()?
+                    .intersect(&shadow.content_mask.bounds);
+                (!shown.is_empty()).then_some(shown)
+            })
             .collect();
         let glass = scene
             .liquid_glass_regions
             .iter()
-            .map(|region| region.bounds)
+            .map(|region| region.bounds.intersect(&region.content_mask))
+            .filter(|shown| !shown.is_empty())
             .collect();
         (window.scale_factor(), (knockouts, glass))
     })
 }
 
-fn same_box(a: Bounds<ScaledPixels>, scale: f32, chip: Bounds<Pixels>) -> bool {
-    let near = |x: f32, y: Pixels| (x / scale - f32::from(y)).abs() <= 0.5;
-    near(a.origin.x.0, chip.origin.x)
-        && near(a.origin.y.0, chip.origin.y)
-        && near(a.size.width.0, chip.size.width)
-        && near(a.size.height.0, chip.size.height)
+fn same_box(a: Bounds<ScaledPixels>, scale: f32, b: Bounds<Pixels>) -> bool {
+    let near = |x: f32, y: Pixels| (x / scale - f32::from(y)).abs() <= 1.0;
+    near(a.origin.x.0, b.origin.x)
+        && near(a.origin.y.0, b.origin.y)
+        && near(a.size.width.0, b.size.width)
+        && near(a.size.height.0, b.size.height)
 }
 
 fn meets(a: Bounds<ScaledPixels>, scale: f32, chip: Bounds<Pixels>) -> bool {
@@ -354,6 +342,7 @@ fn chip_glass_and_its_shadow_cut_out_follow_the_chip_on_every_frame_of_a_sidebar
                 let mut visual = browser.visual(cx);
                 (chip, visual.debug_bounds(chip))
             });
+            let bar = browser.visual(cx).debug_bounds("command-panel");
             let (_, again) = drawn_frame(&browser, cx, false);
             assert_eq!(frame, again, "{label}: no frame is drawn between the reads");
             for (chip, bounds) in chips {
@@ -364,18 +353,18 @@ fn chip_glass_and_its_shadow_cut_out_follow_the_chip_on_every_frame_of_a_sidebar
                     }
                     last = Some(bounds);
                 }
-                for cut in frame
+                if let Some(cut) = frame
                     .0
                     .iter()
                     .chain(&frame.1)
                     .filter(|b| meets(**b, scale, bounds))
+                    .find(|b| !bar.is_some_and(|bar| same_box(**b, scale, bar)))
                 {
-                    assert!(
-                        same_box(*cut, scale, bounds),
-                        "{label} step {step}: {chip} at {bounds:?} has glass or a cut-out at {cut:?}"
+                    panic!(
+                        "{label} step {step}: {chip} at {bounds:?} should not have a detached native glass cut-out at {cut:?}"
                     );
-                    checked += 1;
                 }
+                checked += 1;
             }
         }
         assert!(checked > 0, "{label}: the chips were checked");

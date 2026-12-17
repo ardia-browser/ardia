@@ -29,6 +29,7 @@ final class PopoverHost: NSObject {
   private var context: UnsafeMutableRawPointer?
   private var event: ArdiaPopoverEvent?
   private var kind = ""
+  private var glass = false
   private weak var anchorWindow: NSWindow?
   private var downloads: DownloadsPanel?
   private var monitors: [Any] = []
@@ -49,6 +50,7 @@ final class PopoverHost: NSObject {
     self.context = context
     self.event = event
     kind = header.kind
+    glass = PopoverContent.usesGlass(header.glass)
     let popover = NSPopover()
     popover.behavior = .applicationDefined
     popover.animates = true
@@ -59,8 +61,12 @@ final class PopoverHost: NSObject {
     popover.show(
       relativeTo: Self.rect(header.anchor, in: view), of: view,
       preferredEdge: Self.edge(header.edge, in: view))
+    guard popover.isShown, let window = controller.view.window else {
+      finish()
+      return
+    }
     self.anchorWindow = anchorWindow
-    popover.contentViewController?.view.window?.makeKey()
+    window.makeKey()
     watchForDismissal()
   }
 
@@ -68,13 +74,22 @@ final class PopoverHost: NSObject {
     guard let popover, let data = json.data(using: .utf8),
       let header = try? JSONDecoder().decode(Header.self, from: data), header.kind == kind
     else { return }
+    guard popover.isShown, popover.contentViewController?.view.window != nil else {
+      finish()
+      return
+    }
     popover.appearance = NSAppearance(named: header.dark ? .darkAqua : .aqua)
-    if kind == "downloads", let next = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data),
+    if header.anchor.count == 4, let view = anchorWindow?.contentView {
+      let anchor = Self.rect(header.anchor, in: view)
+      if popover.positioningRect != anchor { popover.positioningRect = anchor }
+    }
+    if kind == "downloads", glass == PopoverContent.usesGlass(header.glass), let next = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data),
       downloads?.refresh(with: next.body) == true
     {
       return
     }
     if let controller = makeController(header, data: data) {
+      glass = PopoverContent.usesGlass(header.glass)
       popover.contentViewController = controller
       popover.contentSize = controller.preferredContentSize
     }
@@ -109,15 +124,15 @@ final class PopoverHost: NSObject {
       }
       downloads = nil
       return SitePanel(
-        body: envelope.body, glass: header.glass, press: press, secondary: secondary
-      ).makeController()
+        body: envelope.body, press: press, secondary: secondary
+      ).makeController(glass: header.glass)
     case "downloads":
       guard let envelope = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data) else {
         return nil
       }
       let panel = DownloadsPanel(body: envelope.body, press: press, secondary: secondary)
       downloads = panel
-      return panel.makeController()
+      return panel.makeController(glass: header.glass)
     default:
       return nil
     }
@@ -204,9 +219,17 @@ public func ardiaPopoverDownloadsSize(
     let envelope = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data)
   else { return }
   let size = DownloadsPanel(body: envelope.body, press: { _ in }, secondary: { _ in })
-    .makeController().preferredContentSize
+    .makeController(glass: false).preferredContentSize
   width?.pointee = Double(size.width)
   height?.pointee = Double(size.height)
+}
+
+@_cdecl("ardia_popover_downloads_open_work")
+public func ardiaPopoverDownloadsOpenWork(
+  _ iconsReadOnMain: UnsafeMutablePointer<Int>?, _ rowsBuilt: UnsafeMutablePointer<Int>?
+) {
+  iconsReadOnMain?.pointee = FileIcons.shared.readOnMain
+  rowsBuilt?.pointee = DownloadsPanel.rowsBuiltBeforeShowing
 }
 
 @_cdecl("ardia_popover_close")

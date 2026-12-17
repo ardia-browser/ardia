@@ -47,6 +47,8 @@ impl SidebarEdge {
         let activation = cx.observe_window_activation(window, |view, window, cx| {
             if window.is_window_active() {
                 view.sidebar_edge_focus_gained(window, cx);
+            } else {
+                view.sidebar_edge_focus_lost(window, cx);
             }
         });
         SidebarEdge {
@@ -63,7 +65,7 @@ impl SidebarEdge {
 }
 
 fn watches_edge(layout: &ChromeLayout) -> bool {
-    layout.sidebar.is_none() && layout.strip.is_none()
+    layout.sidebar.is_none() && layout.strip.is_none() && layout.float_morph <= 0.0
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -248,6 +250,19 @@ impl BrowserWindowView {
         self.apply_sidebar_edge(outcome, window, cx);
     }
 
+    pub(crate) fn sidebar_edge_left_outer_edge(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ui.edge = false;
+        let outcome = self
+            .sidebar_edge
+            .peek
+            .left_past_outer_edge(crate::sidebar::motion_clock::now());
+        self.apply_sidebar_edge(outcome, window, cx);
+    }
+
     pub(crate) fn sidebar_peek_hover(
         &mut self,
         hovered: bool,
@@ -326,6 +341,14 @@ impl BrowserWindowView {
         if self.sidebar_edge.peek.gate.focus_gained(enabled) {
             self.update_peek(window, cx);
         }
+    }
+
+    fn sidebar_edge_focus_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self
+            .sidebar_edge
+            .peek
+            .focus_lost(crate::sidebar::motion_clock::now());
+        self.schedule_sidebar_close(at, window, cx);
     }
 
     fn apply_sidebar_edge(
@@ -468,16 +491,21 @@ impl BrowserWindowView {
         {
             self.schedule_sidebar_close(Some(at), window, cx);
         }
-        let cover_page = crate::window::caption_buttons::platform()
-            == ardia_state::shortcuts::Platform::Linux
-            && layout.frame.inset < pointer.band
-            && self.sidebar_edge_enabled();
+        let over_page = if layout.frame.inset < pointer.band && self.sidebar_edge_enabled() {
+            ardia_state::platform::PlatformProfile::for_os(
+                crate::window::caption_buttons::platform(),
+            )
+            .input
+            .edge_strip_over_pages
+        } else {
+            ardia_state::platform::EdgeStripOverPages::LeftToPage
+        };
         Some(edge_watch(
             &self.emit,
             pointer,
             self.sidebar_edge.peek.strip_over,
-            !self.sidebar_edge.peek.arm.armed,
-            cover_page,
+            !self.sidebar_edge.peek.arm.armed || self.sidebar_edge.peek.dwelling(),
+            over_page,
         ))
     }
 

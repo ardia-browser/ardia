@@ -1,6 +1,4 @@
-#[cfg(target_os = "linux")]
 mod prompt;
-#[cfg(target_os = "linux")]
 pub use prompt::install_prompt_builder;
 mod text_prompt;
 pub use text_prompt::{TextPromptView, prompt_text};
@@ -25,7 +23,7 @@ pub const TITLE_GAP: f32 = space::S;
 pub const PARAGRAPH_GAP: f32 = space::M;
 pub const BUTTONS_TOP: f32 = space::XL;
 pub const BUTTON_GAP: f32 = space::M;
-pub const BUTTON_HEIGHT: f32 = 28.0;
+pub use crate::primitives::controls::PUSH_HEIGHT as BUTTON_HEIGHT;
 pub const FOCUS_RING: f32 = 2.0;
 pub const FIRST_HEIGHT: f32 = 360.0;
 pub const TOP_FRACTION: f32 = 0.18;
@@ -219,7 +217,7 @@ impl Render for AlertView {
                 div()
                     .w_full()
                     .p(px(FOCUS_RING))
-                    .rounded(px(radius::control() + FOCUS_RING))
+                    .rounded(px(radius::badge() + FOCUS_RING))
                     .border(px(FOCUS_RING))
                     .border_color(if ring {
                         p.form_accent
@@ -230,7 +228,6 @@ impl Render for AlertView {
                         div().w_full().flex().flex_col().child(
                             PushButton::new(("alert-button", index), button.label.clone(), &p)
                                 .kind(button.kind)
-                                .height(BUTTON_HEIGHT)
                                 .on_click(cx.listener(move |view, _, window, cx| {
                                     view.choose(index, window, cx)
                                 })),
@@ -405,8 +402,9 @@ pub fn open_alert_with(
     on_choice: impl FnMut(usize, &mut App) -> AfterChoice + 'static,
     on_closed: impl FnOnce(&mut App) + 'static,
 ) -> anyhow::Result<WindowHandle<AlertView>> {
-    #[cfg(target_os = "linux")]
-    anyhow::ensure!(!cx.displays().is_empty(), "an alert needs a display");
+    if crate::platform::profile(cx).chrome.alert_requires_display {
+        anyhow::ensure!(!cx.displays().is_empty(), "an alert needs a display");
+    }
     anyhow::ensure!(!spec.buttons.is_empty(), "an alert needs a button");
     anyhow::ensure!(
         spec.default < spec.buttons.len() && spec.cancel < spec.buttons.len(),

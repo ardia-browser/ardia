@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use ardia_state::groups::GroupColor;
+use ardia_state::model::TabPin;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, BookmarkId, GroupPatch};
 use gpui::TestAppContext;
@@ -608,7 +609,7 @@ fn a_narrow_split_window_without_a_sidebar_keeps_the_dialog_on_screen(cx: &mut T
     );
     browser.update(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-        view.dock.snap(0.0);
+        view.snap_dock(0.0);
     });
     let visual = browser.visual(cx);
     visual.simulate_resize(gpui::size(gpui::px(500.0), gpui::px(640.0)));
@@ -856,7 +857,7 @@ fn the_dialog_hangs_under_the_sidebar_field_docked_and_floating(cx: &mut TestApp
     assert!(browser.bounds(cx, "bookmark-dialog").is_none());
 
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.update(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
         view.peek.snap(1.0);
@@ -875,6 +876,9 @@ fn the_dialog_hangs_under_the_sidebar_field_docked_and_floating(cx: &mut TestApp
         motion_clock::advance(step);
         cx.executor().advance_clock(step);
         browser.redraw(cx);
+        if browser.bounds(cx, "peek-sidebar").is_none() {
+            continue;
+        }
         assert_eq!(
             browser.bounds(cx, "bookmark-dialog"),
             Some(opened),
@@ -927,6 +931,57 @@ fn add_to_sidebar_keeps_subfolders_as_nested_pinned_groups(cx: &mut TestAppConte
     assert_eq!(inner.name, "Hotels");
     assert!(inner.pinned);
     assert_eq!(inner.tab_ids.len(), 2);
+}
+
+#[gpui::test]
+fn a_folder_group_opens_every_screen_of_one_web_app_once(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let profile = profile(&browser);
+    let top_app = browser.new_tab(cx, "https://app.example/#/a");
+    browser.pin_tabs(cx, vec![top_app], Some(TabPin::TILE));
+    let store = browser.host.store();
+    let folder = edits::add_folder_to_bar(store, &profile, "Mail").unwrap();
+    for (title, url) in [
+        ("Inbox", "https://mail.example/mail/u/0/#inbox"),
+        ("Sent", "https://mail.example/mail/u/0/#sent"),
+        ("Inbox again", "https://mail.example/mail/u/0#inbox"),
+        ("Docs", "https://docs.example/x"),
+        ("Docs slash", "https://docs.example/x/"),
+        ("Docs empty", "https://docs.example/x#"),
+        ("App A", "https://app.example/#/a"),
+        ("App B", "https://app.example/#/b"),
+    ] {
+        edits::add_url(store, &profile, &folder, None, title, url).unwrap();
+    }
+    let host: Arc<dyn UiHost> = browser.host.clone();
+    let made = crate::bookmarks_bar::groups::add_folder_groups(
+        &host,
+        Some(&browser.window),
+        &profile,
+        std::slice::from_ref(&folder),
+        false,
+    );
+    cx.run_until_parked();
+    let state = browser.state();
+    assert_eq!(made.groups.len(), 1);
+    let urls: Vec<&str> = state
+        .groups
+        .get(&made.groups[0])
+        .unwrap()
+        .tab_ids
+        .iter()
+        .filter_map(|id| state.tabs.get(id))
+        .map(|tab| tab.url.as_str())
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            "https://mail.example/mail/u/0/#inbox",
+            "https://mail.example/mail/u/0/#sent",
+            "https://docs.example/x",
+            "https://app.example/#/b",
+        ]
+    );
 }
 
 #[gpui::test]

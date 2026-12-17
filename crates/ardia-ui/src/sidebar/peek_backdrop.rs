@@ -45,6 +45,13 @@ impl SidebarBackdrop {
         }
     }
 
+    fn sidebar_tint(mut self, glass: bool) -> Self {
+        if glass {
+            self.treatment.base_tint.a = crate::primitives::glass::GlassRole::Sidebar.opacity();
+        }
+        self
+    }
+
     pub fn keep_active(mut self, keep: bool) -> Self {
         self.keep_active = keep;
         self
@@ -77,20 +84,60 @@ impl RenderOnce for SidebarBackdrop {
 }
 
 pub fn panel_shadow(look: &Look) -> Vec<BoxShadow> {
+    raised_shadow(look, 1.0)
+}
+
+fn raised_shadow(look: &Look, elevation: f32) -> Vec<BoxShadow> {
+    let opacity = look.surface().theme.roles.panel_shadow_opacity * elevation.clamp(0.0, 1.0);
     vec![crate::primitives::controls::shadow(
-        gpui::black().opacity(look.surface().theme.roles.panel_shadow_opacity),
+        gpui::black().opacity(opacity),
         PANEL_SHADOW_Y,
         PANEL_SHADOW_RADIUS,
     )]
 }
 
 pub fn panel_rim(look: &Look, radius: f32) -> Div {
+    raised_rim(look, radius, 1.0)
+}
+
+fn raised_rim(look: &Look, radius: f32, elevation: f32) -> Div {
+    let mut colour = hsla(look.surface().theme.roles.panel_border);
+    colour.a *= elevation.clamp(0.0, 1.0);
     div()
         .absolute()
         .inset_0()
         .rounded(px(radius))
+        .continuous_corners()
         .border(px(PANEL_RIM))
-        .border_color(hsla(look.surface().theme.roles.panel_border))
+        .border_color(colour)
+}
+
+pub(crate) fn hover_card_surface(
+    panel: gpui::Stateful<gpui::Div>,
+    look: &crate::look::Look,
+    window: [f32; 2],
+    frame: crate::window::layout::Rect,
+    painted: Option<PanelFallback>,
+    body: impl IntoElement,
+) -> gpui::Stateful<gpui::Div> {
+    use crate::sidebar::hover_card::PANEL_RADIUS;
+    let panel = panel.relative().w(px(frame.w)).rounded(px(PANEL_RADIUS));
+    if look.glass {
+        return crate::primitives::glass::glass_surface_on(
+            panel,
+            crate::primitives::glass::GlassRole::Popover,
+            look.p.glass_panel_tint,
+        )
+        .child(body);
+    }
+    panel
+        .shadow(panel_shadow(look))
+        .child(
+            SidebarBackdrop::new("hover-card-backdrop", look, window, frame, PANEL_RADIUS)
+                .painted(painted),
+        )
+        .child(body)
+        .child(panel_rim(look, PANEL_RADIUS))
 }
 
 pub struct FloatingCard {
@@ -100,6 +147,7 @@ pub struct FloatingCard {
     pub radius: f32,
     pub keep_active: bool,
     pub painted: Option<PanelFallback>,
+    pub elevation: f32,
 }
 
 pub fn floating_card(
@@ -115,20 +163,23 @@ pub fn floating_card(
         radius,
         keep_active,
         painted,
+        elevation,
     } = card;
+    let radius = radius * elevation.clamp(0.0, 1.0);
     shell
         .place_at(rect)
         .rounded(px(radius))
         .occlude()
         .child(crate::content::web_slot::page_hole(radius))
-        .shadow(panel_shadow(look))
+        .shadow(raised_shadow(look, elevation))
         .child(
             SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
+                .sidebar_tint(look.glass)
                 .keep_active(keep_active)
                 .painted(painted),
         )
         .child(body)
-        .child(panel_rim(look, radius))
+        .child(raised_rim(look, radius, elevation))
 }
 
 pub const UNMEASURED_HEIGHT: f32 = 120.0;

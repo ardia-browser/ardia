@@ -1,18 +1,20 @@
+use crate::primitives::theme_bridge::hsla;
+use ardia_theme::tokens::{SHADE, SPECULAR};
 use std::sync::Arc;
 
 use ardia_state::TabId;
 use ardia_state::tabs::Tab;
-use ardia_theme::RgbaColor;
 use gpui::{
-    AnyElement, BoxShadow, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, RenderImage,
-    Rgba, SharedString, Styled, div, linear_color_stop, linear_gradient, prelude::*, rgba,
+    AnyElement, BoxShadow, FontWeight, IntoElement, ParentElement, RenderImage, Rgba, SharedString,
+    Styled, div, linear_color_stop, linear_gradient, prelude::*, rgba,
 };
 
-use crate::primitives::a11y::Accessible;
 use crate::primitives::glass::{self, GlassState};
 use crate::primitives::glass_glow::gradient_rim;
+use crate::primitives::tokens::{line_height, space, type_size};
 use crate::scale::px;
 use crate::sidebar::tab_switcher::motion::{self, FrameSample, focus_proximity, lerp};
+use crate::sidebar::tab_switcher::profiles;
 use crate::sidebar::tab_switcher::{
     self, LABEL_INSET, PAD, PANE_GAP, PANE_LABEL_GAP, PANE_RADIUS, RING_FOCUSED, RING_REST,
     SwitcherColors, WINDOW_MARGIN,
@@ -21,16 +23,16 @@ use crate::window::chrome::Chrome;
 
 pub const CARD_WIDTH: f32 = 224.0;
 pub const CARD_HEIGHT: f32 = 144.0;
-pub const CARD_INSET: f32 = 5.0;
-pub const CARD_RADIUS: f32 = 14.0;
-pub const CARD_PREVIEW_RADIUS: f32 = 9.0;
+pub const CARD_INSET: f32 = ardia_theme::tokens::space::S;
+pub const CARD_RADIUS: f32 = ardia_theme::tokens::radius::CARD;
+pub const CARD_PREVIEW_RADIUS: f32 = ardia_theme::tokens::concentric(CARD_RADIUS, CARD_INSET);
 pub const CARD_LABEL_HEIGHT: f32 = 22.0;
-pub const STAGE_TOP_PAD: f32 = 10.0;
-pub const STAGE_BOTTOM_PAD: f32 = 20.0;
+pub const STAGE_TOP_PAD: f32 = ardia_theme::tokens::space::ML;
+pub const STAGE_BOTTOM_PAD: f32 = ardia_theme::tokens::space::XXL;
 pub const STAGE_HEIGHT: f32 = STAGE_TOP_PAD + CARD_HEIGHT + STAGE_BOTTOM_PAD;
-pub const PILL_GAP: f32 = 6.0;
+pub const PILL_GAP: f32 = ardia_theme::tokens::space::S;
 pub const PILL_HEIGHT: f32 = 36.0;
-pub const PILL_RADIUS: f32 = 18.0;
+pub const PILL_RADIUS: f32 = ardia_theme::tokens::radius::capsule(PILL_HEIGHT);
 pub const PILL_WIDTH: f32 = CARD_WIDTH;
 pub const PILL_ICON: f32 = 14.0;
 pub const SHOULDER_BADGE_SIDE: f32 = 22.0;
@@ -83,6 +85,7 @@ pub struct DeckRenderArgs<'a> {
     pub active_id: Option<&'a TabId>,
     pub visible_ids: &'a [(usize, TabId)],
     pub index: usize,
+    pub names_profiles: bool,
     pub frame: FrameSample,
     pub panel_dark: bool,
     pub colors: &'a SwitcherColors,
@@ -230,15 +233,15 @@ fn active_shadows(dark: bool) -> Vec<BoxShadow> {
     let primary = if dark { 0.32 } else { 0.18 };
     let contact = if dark { 0.22 } else { 0.11 };
     vec![
-        crate::primitives::controls::shadow(gpui::black().opacity(primary), 10.0, 24.0),
-        crate::primitives::controls::shadow(gpui::black().opacity(contact), 3.0, 8.0),
+        crate::primitives::controls::shadow(hsla(SHADE).opacity(primary), 10.0, 24.0),
+        crate::primitives::controls::shadow(hsla(SHADE).opacity(contact), 3.0, 8.0),
     ]
 }
 
 fn receded_shadows(dark: bool, weight: f32) -> Vec<BoxShadow> {
     let alpha = (if dark { 0.24 } else { 0.11 }) * lerp(0.65, 1.0, weight);
     vec![crate::primitives::controls::shadow(
-        gpui::black().opacity(alpha),
+        hsla(SHADE).opacity(alpha),
         6.0,
         16.0,
     )]
@@ -302,7 +305,10 @@ fn render_deck_card(
             .when(d < 0.0, |this| this.left(px(SHOULDER_BADGE_INSET)))
             .when(d >= 0.0, |this| this.right(px(SHOULDER_BADGE_INSET)))
             .size(px(SHOULDER_BADGE_SIDE))
-            .rounded(px(6.0))
+            .rounded(px(ardia_theme::tokens::concentric(
+                CARD_RADIUS,
+                SHOULDER_BADGE_INSET + 1.0,
+            )))
             .bg(rgba(badge_bg))
             .border(px(1.0))
             .border_color(rgba(badge_border))
@@ -317,6 +323,11 @@ fn render_deck_card(
             ))
     });
 
+    let profile = profiles::profile_to_name(c, panes[0], args.names_profiles);
+    let profile_badge = profile
+        .filter(|_| !is_center)
+        .map(|profile| profiles::card_badge(c, entry, profile, dark, d < 0.0));
+
     let receded_fill = if dark { 0x1A1B20F2 } else { 0xF5F6FAF2 };
     let active_backing = if dark { 0x191A20F2 } else { 0xF7F8FCF2 };
     let receded_border = if c.p.glass {
@@ -327,64 +338,48 @@ fn render_deck_card(
         0x00000016
     };
     let veil_color = if dark {
-        gpui::black().opacity(0.20 * (1.0 - pose.focus_weight))
+        hsla(SHADE).opacity(0.20 * (1.0 - pose.focus_weight))
     } else {
-        Hsla::from(rgba(0xDCE3F0FF)).opacity(0.14 * (1.0 - pose.focus_weight))
+        hsla(ardia_theme::tokens::PREVIEW_HAZE_LIGHT).opacity(0.14 * (1.0 - pose.focus_weight))
     };
 
     let card_id = SharedString::from(format!("switcher-card:{entry}"));
     let debug_id = card_id.clone();
-    let entry_tab = panes
-        .iter()
-        .copied()
-        .find(|tab| tab.id == *entry)
-        .unwrap_or(panes[0]);
-    let card_label = SharedString::from(crate::window::chrome::display_title(entry_tab));
+    let card_label = tab_switcher::entry_label(tab_switcher::entry_tab(panes, entry), profile);
     let key = Arc::clone(args.window_key);
     let emit = c.emit.clone();
 
-    let mut card = div()
-        .id(card_id)
-        .debug_selector(move || debug_id.to_string())
-        .a11y_button(card_label)
-        .absolute()
-        .left(px(pose.x))
-        .top(px(pose.y))
-        .w(px(pose.width))
-        .h(px(pose.height))
-        .rounded(px(CARD_RADIUS))
-        .when(pose.opacity < 0.999, |this| {
-            this.opacity(pose.opacity).opacity_group()
-        })
-        .when((pose.scale - 1.0).abs() > 1e-4, |this| {
-            this.scale(pose.scale)
-        })
-        .occlude()
-        .when(args.overflows, |this| {
-            this.on_scroll(tab_switcher::wheel(
-                Arc::clone(&key),
-                false,
-                args.scroll_content,
-                args.scroll_viewport,
-            ))
-        })
-        .on_mouse_move(tab_switcher::highlight_on_move(
+    let mut card = crate::primitives::controls::PushButton::on_press(
+        card_id,
+        card_label,
+        tab_switcher::pick_on_press(Arc::clone(&key), entry.clone(), args.overflows, emit),
+    )
+    .debug_selector(move || debug_id.to_string())
+    .absolute()
+    .left(px(pose.x))
+    .top(px(pose.y))
+    .w(px(pose.width))
+    .h(px(pose.height))
+    .rounded(px(CARD_RADIUS))
+    .when(pose.opacity < 0.999, |this| {
+        this.opacity(pose.opacity).opacity_group()
+    })
+    .when((pose.scale - 1.0).abs() > 1e-4, |this| {
+        this.scale(pose.scale)
+    })
+    .occlude()
+    .when(args.overflows, |this| {
+        this.on_scroll(tab_switcher::wheel(
             Arc::clone(&key),
-            entry.clone(),
+            false,
+            args.scroll_content,
+            args.scroll_viewport,
         ))
-        .on_a11y_action(
-            gpui::accesskit::Action::Click,
-            tab_switcher::pick_on_press_handler(
-                Arc::clone(&key),
-                entry.clone(),
-                args.overflows,
-                emit.clone(),
-            ),
-        )
-        .on_mouse_down(
-            MouseButton::Left,
-            tab_switcher::pick_on_click(key, entry.clone(), args.overflows, emit),
-        );
+    })
+    .on_mouse_move(tab_switcher::highlight_on_move(
+        Arc::clone(&key),
+        entry.clone(),
+    ));
 
     if is_center {
         card = card
@@ -415,10 +410,10 @@ fn render_deck_card(
                     .bg(linear_gradient(
                         180.0,
                         linear_color_stop(
-                            gpui::white().opacity(if dark { 0.06 } else { 0.24 }),
+                            hsla(SPECULAR).opacity(if dark { 0.06 } else { 0.24 }),
                             0.0,
                         ),
-                        linear_color_stop(gpui::white().opacity(0.0), 0.45),
+                        linear_color_stop(hsla(SPECULAR).opacity(0.0), 0.45),
                     )),
             );
     }
@@ -449,8 +444,8 @@ fn render_deck_card(
                                 .rounded(px(CARD_PREVIEW_RADIUS))
                                 .bg(linear_gradient(
                                     135.0,
-                                    linear_color_stop(gpui::white().opacity(0.18 * glint), 0.0),
-                                    linear_color_stop(gpui::white().opacity(0.0), 0.56),
+                                    linear_color_stop(hsla(SPECULAR).opacity(0.18 * glint), 0.0),
+                                    linear_color_stop(hsla(SPECULAR).opacity(0.0), 0.56),
                                 )),
                         )
                     })
@@ -464,6 +459,7 @@ fn render_deck_card(
                         )
                     })
                     .children(shoulder_badge)
+                    .children(profile_badge)
                     .child(
                         div()
                             .absolute()
@@ -521,6 +517,7 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
     let active_tab = args.chrome.state.tab(active_id.as_str())?;
     let c = args.chrome;
     let dark = args.panel_dark;
+    let profile = profiles::profile_to_name(c, active_tab, args.names_profiles);
     let pill_w = pill_width(viewport_width);
     let safe_focus = if args.frame.focus_pos.is_finite() {
         args.frame.focus_pos.clamp(0.0, (count - 1) as f32)
@@ -575,9 +572,9 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
     });
 
     let pill_fill = if dark {
-        RgbaColor::new(1.0, 1.0, 1.0, 0.08 + 0.03 * glint)
+        SPECULAR.with_alpha(0.08 + 0.03 * glint)
     } else {
-        RgbaColor::new(1.0, 1.0, 1.0, 0.54 + 0.08 * glint)
+        SPECULAR.with_alpha(0.54 + 0.08 * glint)
     };
     let top_rim = if c.p.glass {
         if dark {
@@ -624,7 +621,7 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
                 r: tint.r,
                 g: tint.g,
                 b: tint.b,
-                a: tint.a.max(0.14),
+                a: glass::GlassRole::Control.opacity(),
             },
         ));
     } else {
@@ -638,18 +635,18 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
                 gpui::px(rim_stroke),
                 linear_gradient(
                     180.0,
-                    linear_color_stop(gpui::white().opacity(top_rim), 0.0),
-                    linear_color_stop(gpui::white().opacity(bottom_rim), 1.0),
+                    linear_color_stop(hsla(SPECULAR).opacity(top_rim), 0.0),
+                    linear_color_stop(hsla(SPECULAR).opacity(bottom_rim), 1.0),
                 ),
             ))
             .child(
                 div()
                     .relative()
                     .size_full()
-                    .px(px(10.0))
+                    .px(px(space::ML))
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(space::S))
                     .child(div().flex_none().child(tab_switcher::tab_glyph(
                         c,
                         active_tab,
@@ -660,19 +657,30 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(px(tab_switcher::title_size()))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgba(args.colors.title))
-                            .child(SharedString::from(crate::window::chrome::display_title(
-                                active_tab,
-                            ))),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(tab_switcher::title_size()))
+                                    .when(profile.is_some(), |this| {
+                                        this.line_height(px(line_height::small()))
+                                    })
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgba(args.colors.title))
+                                    .child(SharedString::from(
+                                        crate::window::chrome::display_title(active_tab),
+                                    )),
+                            )
+                            .children(
+                                profile.map(|profile| profiles::pill_profile(profile, args.colors)),
+                            ),
                     )
                     .children(dots)
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(crate::primitives::tokens::type_size::tiny()))
+                            .text_size(px(type_size::tiny()))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgba(args.colors.on_panel))
                             .child(counter_text),

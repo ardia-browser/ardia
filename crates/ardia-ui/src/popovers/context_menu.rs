@@ -461,7 +461,10 @@ pub fn menu_entries(c: &Chrome, target: &MenuTarget) -> Option<Vec<MenuEntry>> {
             menu_items::sidebar_menu_with(
                 state,
                 window,
-                cfg!(target_os = "macos") && !window.profile_id.is_incognito(),
+                ardia_state::platform::PlatformProfile::current()
+                    .capabilities
+                    .shared_folder_menus()
+                    && !window.profile_id.is_incognito(),
             ),
             menu_items::SIDEBAR_SYMBOLS,
         ),
@@ -1411,7 +1414,7 @@ fn note_hover(
     }
 }
 
-const MENU_MARGIN: f32 = 8.0;
+const MENU_MARGIN: f32 = ardia_theme::tokens::space::M;
 
 fn submenu_lefts(anchor_x: f32, viewport: f32, scale: f32, depths: usize) -> Vec<f32> {
     let width = MENU_WIDTH * scale;
@@ -1486,6 +1489,7 @@ struct MenuList {
     p: Palette,
     emit: Emit,
     takes_focus: bool,
+    browser_owned: bool,
     placement: Option<(ardia_state::WindowId, MenuTarget)>,
 }
 
@@ -1521,7 +1525,7 @@ impl RenderOnce for MenuList {
             keys.update(cx, |keys, _| sync_scrolls(&mut keys.scrolls, &path));
         }
         if self.takes_focus {
-            slots::focus_menu(&keys, &self.emit, window, cx);
+            slots::focus_menu(&keys, &self.emit, self.browser_owned, window, cx);
         }
         let composed = self.placement.is_some();
         let (focus, highlight) = {
@@ -2262,7 +2266,9 @@ fn shared_folder_menu(
     let Some(g) = state.group(group.as_str()) else {
         return menu_items::SharedFolderMenu::Unavailable;
     };
-    if !cfg!(target_os = "macos")
+    if !ardia_state::platform::PlatformProfile::current()
+        .capabilities
+        .shared_folder_menus()
         || !g.pinned
         || g.parent_id.is_some()
         || g.profile_id.is_incognito()

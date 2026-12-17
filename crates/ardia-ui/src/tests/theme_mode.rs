@@ -150,7 +150,6 @@ fn settings_follow_the_app_appearance_whatever_the_profile_theme(cx: &mut TestAp
     }
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn delete_profile_wraps_inside_the_settings_palette_and_keeps_both_actions_visible(
     cx: &mut TestAppContext,
@@ -159,12 +158,14 @@ fn delete_profile_wraps_inside_the_settings_palette_and_keeps_both_actions_visib
     for (appearance, profile) in [("dark", "light"), ("light", "dark")] {
         let handle = settings_window(cx, appearance, profile);
         let question = crate::settings::delete_profile_question(&"W".repeat(600));
-        let (panel, mut answer) = handle.with_view(cx, |view, window, cx| {
-            (
-                view.look.p.panel,
-                crate::prompt_confirmation(window, cx, &question),
-            )
-        });
+        let (panel, mut answer) = handle
+            .update(cx, |view, window, cx| {
+                (
+                    view.look.p.theme_panel,
+                    crate::prompt_confirmation(window, cx, &question),
+                )
+            })
+            .expect("settings open");
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.run_until_parked();
         let title = visual.debug_bounds("prompt-title").expect("title");
@@ -542,22 +543,27 @@ fn settings_and_people_inputs_restyle_when_appearance_changes(cx: &mut TestAppCo
     );
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 fn close_tabs_wraps_the_warning_in_the_browser_palette(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);
     for mode in ["dark", "light"] {
         let browser = Browser::open_with(cx, |host| seed(host, mode, mode));
-        let (panel, mut answer) = browser.update(cx, |view, window, cx| {
-            let prompt = crate::host::confirmation_prompt(
-                false,
-                "This window has 27 tabs open in your Private Browsing profile.",
-                "Close All Tabs",
-                "Cancel",
-            );
-            (view.look.p.panel, prompt.show(window, cx, "Close 27 tabs?"))
-        });
-        let mut visual = browser.visual(cx);
+        let (panel, mut answer) = browser
+            .handle
+            .update(cx, |view, window, cx| {
+                let prompt = crate::host::confirmation_prompt(
+                    false,
+                    "This window has 27 tabs open in your Private Browsing profile.",
+                    "Close All Tabs",
+                    "Cancel",
+                );
+                (
+                    view.look.p.theme_panel,
+                    prompt.show(window, cx, "Close 27 tabs?"),
+                )
+            })
+            .expect("browser open");
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
         visual.run_until_parked();
         let detail = visual.debug_bounds("prompt-detail").expect("warning");
         let cancel = visual.debug_bounds("prompt-action-1").expect("Cancel");

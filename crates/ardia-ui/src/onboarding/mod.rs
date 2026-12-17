@@ -1,3 +1,4 @@
+use crate::primitives::controls::flow_buttons;
 pub mod copy;
 mod entry;
 pub mod flow;
@@ -5,6 +6,7 @@ pub mod intro_window;
 pub mod mock;
 pub mod overlay_motion;
 pub mod parts;
+mod pins;
 pub mod plugins_step;
 pub mod preview;
 mod screens;
@@ -14,14 +16,14 @@ mod setup_screen;
 mod slots;
 pub mod source;
 pub mod tour;
+mod window_layout;
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use ardia_state::actions::{NewTab, ProfilePatch};
-use ardia_state::model::TabPin;
-use ardia_state::omnibox::url::host_of;
+use ardia_state::actions::ProfilePatch;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, BrowserState, Interest, ProfileId, Topics, WindowId};
 use ardia_theme::layout::lights;
@@ -102,10 +104,12 @@ pub struct OnboardingWindowView {
     pub(crate) look: Look,
     pub(crate) flow: Flow,
     pub(crate) target: Option<WindowId>,
+    layout_window: Option<WindowId>,
+    pub(crate) pin_error: Option<&'static str>,
+    pub(crate) pinned_keys: HashMap<(ProfileId, &'static str), pins::TrackedPinEntry>,
     pub(crate) system: OnboardingSystem,
     pub(crate) tiles: Vec<source::SourceTile>,
     pub(crate) source_motion: source::SourceMotion,
-    setup_thumb: Option<crate::primitives::tokens::Tween>,
     pub(crate) selected_preview: Option<mock::PreviewId>,
     pub(crate) mock: mock::MockWindow,
     pub(crate) director: mock::SceneDirector,
@@ -137,6 +141,9 @@ pub struct OnboardingWindowView {
     focus: FocusHandle,
     backdrop: BackdropDriver,
     _focus_lost: gpui::Subscription,
+    _appearance: gpui::Subscription,
+    _hot_reload: gpui::Subscription,
+    app_appearance: Option<ardia_state::settings::Appearance>,
     _store: StoreLink,
     _plugins: crate::host_data::HostLink,
 }
@@ -180,7 +187,7 @@ impl OnboardingWindowView {
             cx,
             Self::on_host_change,
         );
-        if !cfg!(target_os = "macos") {
+        if crate::platform::capabilities(cx).async_import_refresh() {
             host.import_command(crate::host::ImportCommand::RefreshBrowsers);
         }
         let target = state.main_window_for(None).cloned();
@@ -202,10 +209,12 @@ impl OnboardingWindowView {
             look,
             flow,
             target,
+            layout_window: None,
+            pin_error: None,
+            pinned_keys: HashMap::new(),
             system,
             tiles: Vec::new(),
             source_motion: source::SourceMotion::default(),
-            setup_thumb: None,
             selected_preview: None,
             mock: mock::MockWindow::new(),
             director: mock::SceneDirector::new(None),
@@ -246,9 +255,22 @@ impl OnboardingWindowView {
                     window.focus(&target, cx);
                 }
             }),
+            _appearance: cx.observe_window_appearance(window, |this, window, cx| {
+                this.sync(Topics::SETTINGS, window, cx)
+            }),
+            _hot_reload: cx.observe_global_in::<gpui::HotReloadGeneration>(
+                window,
+                |this, window, cx| {
+                    crate::look::clear_dev_caches();
+                    this.look.forget();
+                    this.sync(Topics::SETTINGS, window, cx)
+                },
+            ),
+            app_appearance: None,
             _store: store,
             _plugins: plugins_link,
         };
+        view.sync_app_appearance(cx);
         view.refresh_tiles();
         if view.flow.step != Step::Intro {
             let flow_cx = view.context();
@@ -266,6 +288,14 @@ impl OnboardingWindowView {
         view.backdrop.apply(window, now);
         window.focus(&view.focus, cx);
         view
+    }
+
+    fn sync_app_appearance(&mut self, cx: &mut App) {
+        let setting = self.state.settings.appearance;
+        if self.app_appearance != Some(setting) {
+            self.app_appearance = Some(setting);
+            cx.set_window_appearance(crate::look::app_appearance(setting));
+        }
     }
 
     pub fn step(&self) -> Step {
@@ -312,6 +342,7 @@ impl OnboardingWindowView {
         }
         self.refresh_state();
         crate::scale::sync(&self.state, cx);
+        self.sync_app_appearance(cx);
         if self.look.refresh(&self.state, "", window.appearance()) {
             self.backdrop.aim(
                 self.look.backdrop(crate::window::looks_active(window)),
@@ -322,8 +353,17 @@ impl OnboardingWindowView {
         cx.notify();
     }
 
-    fn refresh_state(&mut self) {
+    pub(crate) fn refresh_state(&mut self) {
         self.state = crate::store_link::utility_snapshot(self.host.store());
+        if self.target.as_ref().is_none_or(|id| {
+            !self
+                .state
+                .windows
+                .get(id)
+                .is_some_and(|w| w.kind == ardia_state::windows::WindowKind::Main)
+        }) {
+            self.target = self.state.main_window_for(None).cloned();
+        }
     }
 
     pub(crate) fn apply(&mut self, effects: Vec<Effect>) {
@@ -335,14 +375,7 @@ impl OnboardingWindowView {
                         from_sync,
                     })
                 }
-                Effect::WindowLayout(layout) => {
-                    if let Some(window) = self.target.clone() {
-                        self.host.dispatch(Action::SetTabLayout {
-                            window: Some(window),
-                            layout,
-                        });
-                    }
-                }
+                Effect::WindowLayout(layout) => self.apply_window_layout(layout),
             }
         }
         self.refresh_state();
@@ -414,6 +447,9 @@ impl OnboardingWindowView {
         self.moved_from(before, &flow_cx);
         if self.flow.step != Step::Source {
             self.setup_code = None;
+        }
+        if self.flow.step != Step::Pins {
+            self.pin_error = None;
         }
         self.save_progress();
         cx.notify();
@@ -577,7 +613,6 @@ impl OnboardingWindowView {
                 parts::panel(&ink)
                     .id("onboarding-theme-card")
                     .p(px(ardia_theme::tokens::space::XL)),
-                "onboarding-theme-card-face".into(),
                 parts::CardState::Editor,
                 &ink,
             )
@@ -798,7 +833,8 @@ impl OnboardingWindowView {
         if topics.contains(crate::host_data::HostTopics::PLUGINS) {
             self.official_plugins = self.host.official_plugins();
         }
-        if !cfg!(target_os = "macos") && topics.contains(crate::host_data::HostTopics::IMPORT) {
+        let refresh = crate::platform::capabilities(cx).async_import_refresh();
+        if refresh && topics.contains(crate::host_data::HostTopics::IMPORT) {
             self.refresh_tiles();
         }
         cx.notify();
@@ -857,29 +893,6 @@ impl OnboardingWindowView {
         }
     }
 
-    pub(crate) fn pin_sites(&mut self, ids: &[String]) {
-        let Some(window) = self.target.clone() else {
-            return;
-        };
-        let pinned = screens::pinned_hosts(&self.state, &window);
-        let profile = self.profile();
-        for site in copy::PINNABLE_SITES {
-            if ids.iter().any(|id| id == site.id) && !pinned.contains(&host_of(site.url)) {
-                self.host.dispatch(Action::NewTab {
-                    window: window.clone(),
-                    tab: NewTab {
-                        url: Some(site.url.to_owned()),
-                        profile: Some(profile.clone()),
-                        background: true,
-                        pin: Some(TabPin::TILE),
-                        ..NewTab::default()
-                    },
-                });
-            }
-        }
-        self.refresh_state();
-    }
-
     pub(crate) fn apply_system(&mut self) -> Vec<String> {
         let extras = &self.flow.extras;
         let set_default = extras.set_default.unwrap_or(true);
@@ -907,6 +920,19 @@ impl OnboardingWindowView {
         run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Click {
         Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| run(this, window, cx)))
+    }
+
+    pub(crate) fn choose(
+        &self,
+        cx: &mut Context<Self>,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> parts::Pick {
+        let view = cx.entity().downgrade();
+        let run = std::rc::Rc::new(run);
+        std::rc::Rc::new(move |window, cx| {
+            let run = run.clone();
+            let _ = view.update(cx, |this, cx| run(this, window, cx));
+        })
     }
 
     fn on_run_command(&mut self, action: &RunCommand, window: &mut Window, cx: &mut Context<Self>) {
@@ -1022,8 +1048,9 @@ impl OnboardingWindowView {
         if keystroke.modifiers.platform || keystroke.modifiers.control || keystroke.modifiers.alt {
             return;
         }
+        let native_desktop = crate::platform::capabilities(cx).native_onboarding_desktop();
         match keystroke.key.as_str() {
-            "tab" if self.current() == Some(QuestionId::Default) && cfg!(target_os = "macos") => {
+            "tab" if self.current() == Some(QuestionId::Default) && native_desktop => {
                 if keystroke.modifiers.shift {
                     window.focus_prev_in(&self.focus, cx);
                 } else {
@@ -1099,24 +1126,28 @@ impl OnboardingWindowView {
         } else {
             "Mute intro music"
         };
-        let mute_button =
-            parts::circle_button("onboarding-intro-mute", mute_label, &ink, Some(mute))
-                .tooltip(crate::primitives::controls::tooltip(
-                    mute_label.into(),
-                    &self.look.p,
-                ))
-                .child(crate::icon_picker::symbols::symbol(
-                    self.host.as_ref(),
-                    if muted {
-                        "speaker.slash.fill"
-                    } else {
-                        "speaker.wave.3.fill"
-                    },
-                    13.,
-                    20.,
-                    crate::icon_picker::symbols::SymbolWeight::Medium,
-                    ink.no_thanks_text,
-                ));
+        let mute_button = flow_buttons::circle_button(
+            "onboarding-intro-mute",
+            mute_label,
+            &ink.actions,
+            Some(mute),
+        )
+        .tooltip(crate::primitives::controls::tooltip(
+            mute_label.into(),
+            &self.look.p,
+        ))
+        .child(crate::icon_picker::symbols::symbol(
+            self.host.as_ref(),
+            if muted {
+                "speaker.slash.fill"
+            } else {
+                "speaker.wave.3.fill"
+            },
+            13.,
+            20.,
+            crate::icon_picker::symbols::SymbolWeight::Medium,
+            ink.actions.no_thanks_text,
+        ));
         let skip = self.listen(cx, |this, _, cx| this.skip_intro(cx));
         div()
             .id("onboarding-intro")
@@ -1124,9 +1155,9 @@ impl OnboardingWindowView {
             .absolute()
             .inset_0()
             .bg(if ink.dark {
-                gpui::black()
+                crate::onboarding::parts::shade(1.)
             } else {
-                gpui::white()
+                crate::onboarding::parts::highlight(1.)
             })
             .opacity(opacity)
             .flex()
@@ -1184,11 +1215,11 @@ impl OnboardingWindowView {
                     .absolute()
                     .right(px(intro::INSET))
                     .bottom(px(intro::INSET))
-                    .child(parts::secondary_button(
+                    .child(flow_buttons::secondary_button(
                         "onboarding-intro-skip",
                         "Skip",
                         false,
-                        &ink,
+                        &ink.actions,
                         skip,
                     )),
             )

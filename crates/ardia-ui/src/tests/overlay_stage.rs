@@ -6,6 +6,7 @@ use gpui::{Bounds, Pixels, TestAppContext};
 use super::a11y_scenes::frames;
 use super::support::Browser;
 use super::support::send_and_park as send;
+use crate::host::UiHost;
 use crate::msg::Msg;
 use crate::window::page_overlays::{ControlCaller, HandoffCard, PageOverlay, ProgramControl};
 

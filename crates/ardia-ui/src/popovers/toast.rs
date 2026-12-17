@@ -1335,7 +1335,12 @@ pub fn stack_insets(
     page: Rect,
     shown: &[&Toast],
 ) -> (f32, f32) {
-    crate::window::overlay_stage::centring_insets(layout, page.x, page.right(), widest(page, shown))
+    crate::window::overlay_stage::centring_insets(
+        layout,
+        page.x,
+        page.right(),
+        widest(page, shown) + 2.0 * crate::primitives::tokens::toast_layout::EDGE,
+    )
 }
 
 pub fn stack_top(

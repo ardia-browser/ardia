@@ -1,6 +1,4 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use ardia_state::TabId;
@@ -118,22 +116,52 @@ impl Shift {
     }
 }
 
+crate::window::forget::window_state! {
+    static HEIGHTS: HashMap<(String, StageKey), f32>;
+}
+
+pub fn measured_height(window: &str, key: &StageKey) -> Option<f32> {
+    HEIGHTS.with_borrow(|heights| heights.get(&(window.to_owned(), key.clone())).copied())
+}
+
+pub fn measure(window: &str, key: StageKey) -> impl IntoElement + use<> {
+    let slot = (window.to_owned(), key);
+    canvas(
+        move |bounds, _, _| {
+            let height = crate::scale::points(bounds.size.height);
+            HEIGHTS.with_borrow_mut(|heights| {
+                heights.insert(slot.clone(), height);
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
 #[derive(Default)]
 pub struct OverlayStage {
     shifts: HashMap<StageKey, Shift>,
-    heights: Rc<RefCell<HashMap<StageKey, f32>>>,
     now: Option<Instant>,
     still: bool,
 }
 
 impl OverlayStage {
-    pub fn arrange(&mut self, claims: &[StageClaim], now: Instant, still: bool) -> bool {
+    pub fn arrange(
+        &mut self,
+        window: &str,
+        claims: &[StageClaim],
+        now: Instant,
+        still: bool,
+    ) -> bool {
         let targets = stacked(claims);
         self.shifts
             .retain(|key, _| targets.iter().any(|(target, _)| target == key));
-        self.heights
-            .borrow_mut()
-            .retain(|key, _| targets.iter().any(|(target, _)| target == key));
+        HEIGHTS.with_borrow_mut(|heights| {
+            heights.retain(|(owner, key), _| {
+                owner != window || targets.iter().any(|(target, _)| target == key)
+            })
+        });
         for (key, to) in targets {
             match self.shifts.get_mut(&key) {
                 Some(shift) if shift.to != to => {
@@ -166,24 +194,6 @@ impl OverlayStage {
             (Some(shift), Some(now)) => shift.value(now, self.still),
             _ => 0.0,
         }
-    }
-
-    pub fn height(&self, key: &StageKey) -> Option<f32> {
-        self.heights.borrow().get(key).copied()
-    }
-
-    pub fn measure(&self, key: StageKey) -> impl IntoElement + use<> {
-        let heights = Rc::clone(&self.heights);
-        canvas(
-            move |bounds, _, _| {
-                heights
-                    .borrow_mut()
-                    .insert(key, crate::scale::points(bounds.size.height));
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .inset_0()
     }
 }
 
@@ -298,18 +308,18 @@ mod tests {
             key: StageKey::Zoom,
             rect: Rect::new(920.0, 16.0, 240.0, 50.0),
         };
-        assert!(!stage.arrange(std::slice::from_ref(&zoom), start, false));
+        assert!(!stage.arrange("w", std::slice::from_ref(&zoom), start, false));
         assert_eq!(stage.shift(&StageKey::Zoom), 0.0);
-        assert!(stage.arrange(&[zoom.clone(), find.clone()], start, false));
+        assert!(stage.arrange("w", &[zoom.clone(), find.clone()], start, false));
         assert_eq!(stage.shift(&StageKey::Zoom), 0.0);
         let half = start + RESTACK / 2;
-        stage.arrange(&[zoom.clone(), find.clone()], half, false);
+        stage.arrange("w", &[zoom.clone(), find.clone()], half, false);
         let midway = stage.shift(&StageKey::Zoom);
         assert!(midway > 0.0 && midway < 60.0 + STACK_GAP - 16.0);
-        assert!(!stage.arrange(&[zoom.clone(), find], start + RESTACK, false));
+        assert!(!stage.arrange("w", &[zoom.clone(), find], start + RESTACK, false));
         assert_eq!(stage.shift(&StageKey::Zoom), 60.0 + STACK_GAP - 16.0);
-        assert!(stage.arrange(std::slice::from_ref(&zoom), start + RESTACK, false));
-        assert!(!stage.arrange(&[zoom], start + RESTACK * 2, false));
+        assert!(stage.arrange("w", std::slice::from_ref(&zoom), start + RESTACK, false));
+        assert!(!stage.arrange("w", &[zoom], start + RESTACK * 2, false));
         assert_eq!(stage.shift(&StageKey::Zoom), 0.0);
     }
 
@@ -325,8 +335,8 @@ mod tests {
             key: StageKey::Find(tab("a")),
             rect: Rect::new(820.0, 20.0, 340.0, 40.0),
         };
-        stage.arrange(std::slice::from_ref(&zoom), now, true);
-        assert!(!stage.arrange(&[zoom, find], now, true));
+        stage.arrange("w", std::slice::from_ref(&zoom), now, true);
+        assert!(!stage.arrange("w", &[zoom, find], now, true));
         assert_eq!(stage.shift(&StageKey::Zoom), 60.0 + STACK_GAP - 16.0);
     }
 

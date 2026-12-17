@@ -398,7 +398,7 @@ pub fn find_bar_claim(page: Rect, corner_plate: Option<Rect>, replace: bool) -> 
     let rect = find_bar_rect(page, corner_plate);
     if replace {
         Rect {
-            h: rect.h + REPLACE_HEIGHT + POPOVER_BORDER,
+            h: rect.h + row_height(rect.w, REPLACE_HEIGHT) + POPOVER_BORDER,
             ..rect
         }
     } else {

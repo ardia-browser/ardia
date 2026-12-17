@@ -88,7 +88,7 @@ pub const CONTROL_PILL_MOTION: Duration = crate::window::overlay_stage::APPEAR;
 pub const CONTROL_PILL_HEIGHT: f32 = 32.0;
 pub const CONTROL_PILL_BOTTOM: f32 = 12.0;
 pub const CONTROL_DOT: f32 = 20.0;
-pub const CONTROL_PILL_ROOM: f32 = 200.0;
+pub const CONTROL_PILL_ROOM: f32 = 320.0;
 pub const HANDOFF_CARD_ESTIMATE: f32 = 150.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1454,8 +1454,10 @@ fn handoff_card(
                         .child(div().debug_selector(|| "handoff-done".into()).child(done)),
                 ),
         )
-        .children(stage.map(|stage| stage.measure(key)));
-    stage_appear(panel, format!("handoff-card-appear:{}", card.id), top)
+        .children(
+            stage.map(|_| crate::window::overlay_stage::measure(c.window.id.as_str(), key.clone())),
+        );
+    stage_appear(panel, format!("handoff-appear:{}", card.id), top)
 }
 
 fn handoff_pill(
@@ -1525,7 +1527,7 @@ fn handoff_pill(
                 .flex_none()
                 .child(done),
         );
-    stage_appear(pill, format!("handoff-pill-appear:{}", card.id), top)
+    stage_appear(pill, format!("handoff-appear:{}", card.id), top)
 }
 
 pub fn pane_marks(

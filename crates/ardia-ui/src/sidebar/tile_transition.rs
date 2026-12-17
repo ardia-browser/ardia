@@ -17,7 +17,7 @@ use ardia_state::TabId;
 
 pub use paint::{
     FEATHER, FILL_BODY_SHIFT, Frame, Phase, Settle, Sweep, TileEffect, TileSwatch, blend_glyphs,
-    directional, layers, mix, settled, sidebar_frame, stop_offsets, tile_layers,
+    directional, layers, mix, settled, sidebar_frame, stop_offsets, tile_layers, with_mark,
 };
 
 const SHORTEST_MS: f32 = 180.0;
@@ -25,9 +25,9 @@ const PER_CELL_MS: f32 = 20.0;
 const LONGEST_EXTRA_MS: f32 = 40.0;
 const DRAIN_SHARE: f32 = 0.55;
 const FILL_DELAY_SHARE: f32 = 0.12;
-const FADE_OUT_MS: u64 = 110;
-const FADE_IN_MS: u64 = 120;
-const MEMBER_SWAP_MS: u64 = 150;
+const FADE_OUT_MS: f32 = 110.0;
+const FADE_IN_MS: f32 = 120.0;
+const MEMBER_SWAP_MS: f32 = 150.0;
 const SHORTEST_RETARGET_DRAIN_MS: f32 = 35.0;
 const SHORTEST_REVERSE_FILL_MS: f32 = 40.0;
 const DEEPEST_RESUME: f32 = 0.92;
@@ -126,9 +126,10 @@ impl Track {
         }
         match (prev, next) {
             (Some(a), Some(b)) if a.key == b.key => {
-                if let (true, Some(from), Some(to)) = (a.tab != b.tab, a.swatch, b.swatch) {
+                if let (true, Some(settled), Some(to)) = (a.tab != b.tab, a.swatch, b.swatch) {
+                    let from = self.on_screen(&b.key, now).unwrap_or(settled);
                     self.forget(&b.key);
-                    self.push_flat(&b.key, Phase::Fill, from, to, MEMBER_SWAP_MS, now);
+                    self.push_flat(&b.key, Phase::Fill, from, to, millis(MEMBER_SWAP_MS), now);
                 }
             }
             (Some(a), Some(b)) => match spot(&a.key) {
@@ -136,15 +137,36 @@ impl Track {
                 None => self.fade_in(&b, now),
             },
             (Some(a), None) => {
-                if let (Some(_), Some(from)) = (spot(&a.key), self.shown(&a, now)) {
-                    self.forget(&a.key);
-                    self.push_flat(&a.key, Phase::Drain, from, from.cleared(), FADE_OUT_MS, now);
+                let visible = self.visible(&a, now);
+                self.forget(&a.key);
+                if spot(&a.key).is_some() {
+                    self.fade_out(&a.key, visible, now);
                 }
             }
             (None, Some(b)) => self.fade_in(&b, now),
             (None, None) => {}
         }
+        self.cap_drains();
         self.moving(now)
+    }
+
+    fn latest(&self, key: &str, now: Instant) -> Option<TileEffect> {
+        self.runs
+            .iter()
+            .rev()
+            .find(|run| run.key == key && !run.done(now))
+            .map(|run| run.effect(now))
+    }
+
+    fn on_screen(&self, key: &str, now: Instant) -> Option<TileSwatch> {
+        self.latest(key, now).map(|fx| fx.on_screen())
+    }
+
+    fn visible(&self, seen: &Seen, now: Instant) -> Option<(TileSwatch, f32)> {
+        match self.latest(&seen.key, now) {
+            Some(fx) => Some((fx.on_screen(), fx.presence())),
+            None => seen.swatch.map(|swatch| (swatch, 1.0)),
+        }
     }
 
     fn shown(&self, seen: &Seen, now: Instant) -> Option<TileSwatch> {
@@ -161,10 +183,18 @@ impl Track {
         )
     }
 
+    fn fade_out(&mut self, key: &str, visible: Option<(TileSwatch, f32)>, now: Instant) {
+        if let Some((from, presence)) = visible.filter(|(_, presence)| *presence > VISIBLE_FILL) {
+            let ms = (FADE_OUT_MS * presence).max(SHORTEST_RETARGET_DRAIN_MS);
+            self.push_flat(key, Phase::Drain, from, from.cleared(), millis(ms), now);
+        }
+    }
+
     fn fade_in(&mut self, b: &Seen, now: Instant) {
         if let Some(to) = b.swatch {
+            let from = self.on_screen(&b.key, now).unwrap_or(to.cleared());
             self.forget(&b.key);
-            self.push_flat(&b.key, Phase::Fill, to.cleared(), to, FADE_IN_MS, now);
+            self.push_flat(&b.key, Phase::Fill, from, to, millis(FADE_IN_MS), now);
         }
     }
 
@@ -186,7 +216,7 @@ impl Track {
         phase: Phase,
         from: TileSwatch,
         to: TileSwatch,
-        ms: u64,
+        span: Duration,
         now: Instant,
     ) {
         self.runs.push(Run {
@@ -197,9 +227,23 @@ impl Track {
             to,
             started: now,
             delay: Duration::ZERO,
-            span: Duration::from_millis(ms),
+            span,
             start: 0.0,
         });
+    }
+
+    fn cap_drains(&mut self) {
+        while self
+            .runs
+            .iter()
+            .filter(|run| run.phase == Phase::Drain)
+            .count()
+            > MAX_DRAINING
+        {
+            if let Some(at) = self.runs.iter().position(|run| run.phase == Phase::Drain) {
+                self.runs.remove(at);
+            }
+        }
     }
 
     fn retarget(&mut self, a: &Seen, at: [f32; 2], b: &Seen, pitch: [f32; 2], now: Instant) {
@@ -216,73 +260,73 @@ impl Track {
         let mut delay_ms = total * FILL_DELAY_SHARE;
         let fill_ms = total - delay_ms;
         let outgoing = self.shown(a, now);
+        let visible = self.visible(a, now);
         let filling = self.take(&a.key, Phase::Fill);
         self.forget(&a.key);
         let a_shown = filling.as_ref().map_or(1.0, |run| run.progress(now));
-        if let Some(from) = outgoing.filter(|_| a_shown > VISIBLE_FILL) {
-            let start = if filling.is_some() {
-                (1.0 - a_shown).clamp(0.0, DEEPEST_RESUME)
-            } else {
-                0.0
-            };
-            let ms = if filling.is_some() {
-                (drain_ms * a_shown).max(SHORTEST_RETARGET_DRAIN_MS)
-            } else {
-                drain_ms
-            };
-            self.runs.push(Run {
-                key: a.key.clone(),
-                phase: Phase::Drain,
-                u,
-                from,
-                to: b.swatch.unwrap_or(from),
-                started: now,
-                delay: Duration::ZERO,
-                span: millis(ms),
-                start,
-            });
+        match &filling {
+            Some(run) if run.u == [0.0, 0.0] => self.fade_out(&a.key, visible, now),
+            _ => {
+                if let Some(from) = outgoing.filter(|_| a_shown > VISIBLE_FILL) {
+                    let (drain_u, start, ms) = match &filling {
+                        Some(run) => (
+                            [-run.u[0], -run.u[1]],
+                            (1.0 - a_shown).clamp(0.0, DEEPEST_RESUME),
+                            (drain_ms * a_shown).max(SHORTEST_RETARGET_DRAIN_MS),
+                        ),
+                        None => (u, 0.0, drain_ms),
+                    };
+                    self.runs.push(Run {
+                        key: a.key.clone(),
+                        phase: Phase::Drain,
+                        u: drain_u,
+                        from,
+                        to: b.swatch.unwrap_or(from),
+                        started: now,
+                        delay: Duration::ZERO,
+                        span: millis(ms),
+                        start,
+                    });
+                }
+            }
         }
         if filling.is_some() {
             delay_ms *= a_shown;
         }
+        let resumed = self.on_screen(&b.key, now);
         let draining = self.take(&b.key, Phase::Drain);
         self.forget(&b.key);
-        if let Some(to) = b.swatch {
-            let from = outgoing.unwrap_or(to);
-            let (start, delay, span) = match draining {
-                Some(run) => {
-                    let drained = run.progress(now);
-                    (
-                        (1.0 - drained).clamp(0.0, DEEPEST_RESUME),
-                        Duration::ZERO,
-                        millis((fill_ms * drained).max(SHORTEST_REVERSE_FILL_MS)),
-                    )
-                }
-                None => (0.0, millis(delay_ms), millis(fill_ms)),
-            };
-            self.runs.push(Run {
-                key: b.key.clone(),
-                phase: Phase::Fill,
-                u,
-                from,
-                to,
-                started: now,
-                delay,
-                span,
-                start,
-            });
-        }
-        while self
-            .runs
-            .iter()
-            .filter(|run| run.phase == Phase::Drain)
-            .count()
-            > MAX_DRAINING
-        {
-            if let Some(at) = self.runs.iter().position(|run| run.phase == Phase::Drain) {
-                self.runs.remove(at);
+        let Some(to) = b.swatch else {
+            return;
+        };
+        let from = outgoing.unwrap_or(to);
+        let (start, delay, span) = match draining {
+            Some(run) if run.u == [0.0, 0.0] => {
+                let from = resumed.unwrap_or(to.cleared());
+                self.push_flat(&b.key, Phase::Fill, from, to, millis(fill_ms), now);
+                return;
             }
-        }
+            Some(run) => {
+                let drained = run.progress(now);
+                (
+                    (1.0 - drained).clamp(0.0, DEEPEST_RESUME),
+                    Duration::ZERO,
+                    millis((fill_ms * drained).max(SHORTEST_REVERSE_FILL_MS)),
+                )
+            }
+            None => (0.0, millis(delay_ms), millis(fill_ms)),
+        };
+        self.runs.push(Run {
+            key: b.key.clone(),
+            phase: Phase::Fill,
+            u,
+            from,
+            to,
+            started: now,
+            delay,
+            span,
+            start,
+        });
     }
 
     pub fn effect(&self, key: &str, now: Instant) -> Option<TileEffect> {
@@ -328,15 +372,15 @@ pub fn step(
     })
 }
 
-pub fn effect(window: &str, surface: Surface, key: &str) -> Option<TileEffect> {
-    let prefix = track_prefix(window, surface);
+pub fn effect(window: &str, surface: Surface, profile: &str, key: &str) -> Option<TileEffect> {
+    let owner = track_key(window, surface, profile);
     let now = motion_clock::now();
-    TRACKS.with_borrow(|tracks| {
-        tracks
-            .iter()
-            .filter(|(owner, _)| owner.starts_with(&prefix))
-            .find_map(|(_, track)| track.effect(key, now))
-    })
+    TRACKS.with_borrow(|tracks| tracks.get(&owner).and_then(|track| track.effect(key, now)))
+}
+
+pub fn forget_grid(window: &str, profile: &str) {
+    let owner = track_key(window, Surface::Sidebar, profile);
+    TRACKS.with_borrow_mut(|tracks| tracks.remove(&owner));
 }
 
 pub fn in_motion(window: &str) -> bool {
@@ -361,7 +405,14 @@ pub fn tile_effect(
         || tab.id.as_str().to_owned(),
         |folder| format!("folder:{}", folder.id),
     );
-    effect(c.window.id.as_str(), Surface::Sidebar, &key)
+    let (profile, _) =
+        crate::sidebar::drag::page_of(c.sections.profile.as_ref(), &c.window.profile_id);
+    effect(
+        c.window.id.as_str(),
+        Surface::Sidebar,
+        profile.as_str(),
+        &key,
+    )
 }
 
 pub fn cell_key(cell: &TileCell) -> String {
@@ -468,11 +519,18 @@ pub fn strip_step(c: &Chrome, ids: &[TabId], cells: &[Vec<TabId>], ring: f32) ->
         let index = cells
             .iter()
             .position(|members| members.contains(&active.id))?;
+        let id = ids.get(index)?;
+        let folded = c.state.tab(id.as_str()).is_some_and(|tab| {
+            matches!(
+                tab.pin,
+                Some(ardia_state::model::TabPin::Tile { folder: Some(_) })
+            )
+        });
         Some(Seen {
-            key: ids.get(index)?.as_str().to_owned(),
+            key: id.as_str().to_owned(),
             tab: active.id.as_str().to_owned(),
             center: center(index),
-            swatch: Some(strip_swatch(c, active, ring)),
+            swatch: (!folded).then(|| strip_swatch(c, active, ring)),
         })
     });
     let style = TileStyle {

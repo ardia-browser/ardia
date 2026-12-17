@@ -391,8 +391,9 @@ fn reduced_motion_swaps_instantly_and_closing_the_window_forgets_every_track() {
         true
     ));
     assert!(in_motion(win));
-    assert!(effect(win, Surface::Sidebar, "github").is_some());
-    assert!(effect(win, Surface::Strip, "github").is_none());
+    assert!(effect(win, Surface::Sidebar, "profile", "github").is_some());
+    assert!(effect(win, Surface::Sidebar, "other", "github").is_none());
+    assert!(effect(win, Surface::Strip, "profile", "github").is_none());
     crate::sidebar::motion_clock::note_still(true);
     assert!(!step(
         &owner,
@@ -478,4 +479,150 @@ fn swatches_follow_every_selected_top_app_mode() {
         let glass_outline = TileSwatch::of(template, &look, style(false, SelectedTopApp::Outline));
         assert_eq!(glass_outline.settle, Settle::Flat);
     }
+}
+
+fn leave(track: &mut Track, now: Instant) -> bool {
+    track.step(LOOK, None, &spots, PITCH, false, now)
+}
+
+#[test]
+fn an_exit_before_the_fill_shows_never_flashes_and_a_partial_fill_fades_from_what_shows() {
+    let t0 = crate::sidebar::motion_clock::now();
+    let mut track = Track::default();
+    switch(&mut track, "stripe", t0);
+    switch(&mut track, "github", t0);
+    leave(&mut track, t0 + Duration::from_millis(5));
+    assert!(
+        track
+            .effect("github", t0 + Duration::from_millis(5))
+            .is_none()
+    );
+    let mut track = Track::default();
+    switch(&mut track, "stripe", t0);
+    switch(&mut track, "github", t0);
+    let t1 = t0 + Duration::from_millis(45);
+    let shown = track.effect("github", t1).expect("github fills").presence();
+    assert!(shown > 0.05 && shown < 0.95);
+    leave(&mut track, t1);
+    let fading = track.effect("github", t1).expect("github fades");
+    assert_eq!(fading.phase, Phase::Drain);
+    assert!((fading.on_screen().wash.a - shown * colour(GITHUB).a).abs() < 0.02);
+}
+
+#[test]
+fn fade_outs_share_the_three_drain_cap() {
+    let t0 = crate::sidebar::motion_clock::now();
+    let at = |ms: u64| t0 + Duration::from_millis(ms);
+    let mut track = Track::default();
+    switch(&mut track, "gmail", t0);
+    leave(&mut track, at(1));
+    for (n, key) in ["x", "github", "stripe", "youtube"].iter().enumerate() {
+        let picked = 5 + 25 * n as u64;
+        switch(&mut track, key, at(picked));
+        leave(&mut track, at(picked + 20));
+    }
+    let drains = track
+        .runs
+        .iter()
+        .filter(|run| run.phase == Phase::Drain)
+        .count();
+    assert_eq!(drains, 3);
+    assert!(track.effect("gmail", at(100)).is_none());
+}
+
+#[test]
+fn reselecting_a_fading_pin_resumes_from_what_shows() {
+    let t0 = crate::sidebar::motion_clock::now();
+    let mut track = Track::default();
+    switch(&mut track, "stripe", t0);
+    leave(&mut track, t0);
+    let t1 = t0 + Duration::from_millis(30);
+    let before = track
+        .effect("stripe", t1)
+        .expect("stripe fades")
+        .on_screen()
+        .wash
+        .a;
+    assert!(before > 0.1 && before < 0.9);
+    switch(&mut track, "stripe", t1);
+    let after = track
+        .effect("stripe", t1)
+        .expect("stripe returns")
+        .on_screen()
+        .wash
+        .a;
+    assert!((after - before).abs() < 0.02, "{before} then {after}");
+}
+
+#[test]
+fn an_interrupted_folder_crossfade_resumes_from_the_colour_on_screen() {
+    let t0 = crate::sidebar::motion_clock::now();
+    let mut track = Track::default();
+    let member = |tab: &str, hex: u32| Seen {
+        key: "folder:work".into(),
+        tab: tab.into(),
+        center: cell(0),
+        swatch: Some(swatch(hex)),
+    };
+    track.step(LOOK, Some(member("mail", STRIPE)), &spots, PITCH, false, t0);
+    track.step(LOOK, Some(member("docs", GITHUB)), &spots, PITCH, false, t0);
+    let t1 = t0 + Duration::from_millis(40);
+    let before = track
+        .effect("folder:work", t1)
+        .expect("crossfades")
+        .on_screen()
+        .wash;
+    track.step(LOOK, Some(member("mail", STRIPE)), &spots, PITCH, false, t1);
+    let after = track
+        .effect("folder:work", t1)
+        .expect("crossfades back")
+        .on_screen()
+        .wash;
+    let (b, a) = (Rgba::from(before), Rgba::from(after));
+    assert!(
+        (b.r - a.r).abs() < 0.01 && (b.b - a.b).abs() < 0.01,
+        "{b:?} then {a:?}"
+    );
+}
+
+#[test]
+fn a_half_filled_tile_retargeted_onward_keeps_its_lit_edge() {
+    let t0 = crate::sidebar::motion_clock::now();
+    let mut track = Track::default();
+    switch(&mut track, "gmail", t0);
+    switch(&mut track, "x", t0);
+    let t1 = t0 + Duration::from_millis(50);
+    let before = track.effect("x", t1).expect("x fills");
+    assert!(before.presence() > 0.1 && before.presence() < 0.9);
+    switch(&mut track, "github", t1);
+    let after = track.effect("x", t1).expect("x drains");
+    assert_eq!(after.phase, Phase::Drain);
+    let size = [55.0, 41.0];
+    for point in samples(size) {
+        let (was, now) = (
+            coverage(&before, size, point),
+            coverage(&after, size, point),
+        );
+        assert!((was - now).abs() < 2e-3, "{point:?}: {was} then {now}");
+    }
+}
+
+#[test]
+fn forgetting_an_emptied_grid_stops_a_phantom_drain_when_the_pin_returns() {
+    let win = "tile-fx-empty";
+    let owner = track_key(win, Surface::Sidebar, "profile");
+    crate::sidebar::motion_clock::step_by_hand();
+    step(
+        &owner,
+        LOOK,
+        Some(seen("stripe", 3, STRIPE)),
+        &spots,
+        PITCH,
+        true,
+    );
+    forget_grid(win, "profile");
+    assert!(!step(&owner, LOOK, None, &spots, PITCH, true));
+    assert!(effect(win, Surface::Sidebar, "profile", "stripe").is_none());
+    crate::window::forget::forget_registered(win);
+    crate::sidebar::motion_clock::run_freely();
 }

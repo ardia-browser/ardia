@@ -45,6 +45,7 @@ pub(super) fn tile_grid(
         Some(profile.as_str()),
         || {
             if c.sections.tiles.is_empty() {
+                tile_transition::forget_grid(c.window.id.as_str(), profile.as_str());
                 div().into_any_element()
             } else {
                 pinned_grid::pinned_grid(c, profile, &c.sections.tiles, inner, place)

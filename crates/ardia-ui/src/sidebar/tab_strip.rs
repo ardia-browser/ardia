@@ -2595,7 +2595,12 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
                 ));
             }
             let active = c.is_active(id);
-            let fx = tile_transition::effect(c.window.id.as_str(), Surface::Strip, id.as_str());
+            let fx = tile_transition::effect(
+                c.window.id.as_str(),
+                Surface::Strip,
+                c.window.profile_id.as_str(),
+                id.as_str(),
+            );
             let capture = crate::media::tab_badges::capture_frame(c, tab);
             let face = div()
                 .id(row_id("strip-pin", id.as_str()))

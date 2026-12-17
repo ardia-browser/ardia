@@ -107,6 +107,21 @@ impl TileSwatch {
         }
     }
 
+    pub fn faded(self, amount: f32) -> Self {
+        let fade = |color: Hsla| color.opacity(amount);
+        TileSwatch {
+            look: TileLook {
+                fill: fade(self.look.fill),
+                ring: self.look.ring.map(|(color, width)| (fade(color), width)),
+                inner: self.look.inner.map(|(color, width)| (fade(color), width)),
+                white_glyph: self.look.white_glyph,
+            },
+            wash: fade(self.wash),
+            glow: self.glow.map(fade),
+            settle: self.settle,
+        }
+    }
+
     pub fn toward(self, other: Self, t: f32) -> Self {
         let pair = |a: Option<(Hsla, f32)>, b: Option<(Hsla, f32)>| match (a, b) {
             (Some((a, width)), Some((b, _))) => Some((mix(a, b, t), width)),
@@ -309,6 +324,18 @@ impl TileEffect {
         }
     }
 
+    pub fn on_screen(&self) -> TileSwatch {
+        let p = self.progress.clamp(0.0, 1.0);
+        if !self.directional() {
+            return self.from.toward(self.to, p);
+        }
+        let shift = match self.phase {
+            Phase::Drain => DRAIN_POOL_SHIFT * p,
+            Phase::Fill => FILL_BODY_SHIFT + (1.0 - FILL_BODY_SHIFT) * p,
+        };
+        self.from.toward(self.to, shift).faded(self.presence())
+    }
+
     pub fn presence(&self) -> f32 {
         match self.phase {
             Phase::Drain => 1.0 - self.progress,
@@ -433,6 +460,23 @@ pub fn layers(fx: &TileEffect, frame: Frame, extra: Option<AnyElement>) -> AnyEl
             )))
         })
         .children(over)
+        .into_any_element()
+}
+
+pub fn with_mark(glyph: AnyElement, mark: Option<AnyElement>, dim: Option<f32>) -> AnyElement {
+    let Some(mark) = mark else {
+        return glyph;
+    };
+    div()
+        .relative()
+        .child(glyph)
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .when_some(dim, |this, dim| this.opacity(dim))
+                .child(mark),
+        )
         .into_any_element()
 }
 

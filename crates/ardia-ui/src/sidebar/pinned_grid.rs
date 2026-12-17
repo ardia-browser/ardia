@@ -782,13 +782,19 @@ fn tile(
                     tab: primary.then(|| tab.id.clone()),
                 },
                 render_favicon(&favicon, side, c.p),
-                primary
+                (primary && fx.is_none())
                     .then(|| row_look::engine_mark(c, tab, side))
                     .flatten(),
             )
         };
         match fx {
-            Some(fx) => tile_transition::blend_glyphs(fx.white_mix(), glyph),
+            Some(fx) => tile_transition::with_mark(
+                tile_transition::blend_glyphs(fx.white_mix(), glyph),
+                row_look::engine_mark(c, tab, side),
+                marks
+                    .icon_dimmed()
+                    .then(|| row_look::favicon_lift(c.look, &favicon).faded_opacity),
+            ),
             None => glyph(false, true),
         }
     };
@@ -1574,7 +1580,9 @@ pub fn pinned_grid(
                 )
             }
         };
-        let swept = tile_transition::effect(window, Surface::Sidebar, &cell_key(cell)).is_some();
+        let swept =
+            tile_transition::effect(window, Surface::Sidebar, profile.as_str(), &cell_key(cell));
+        let swept = swept.is_some();
         let tile_live = tile_live || swept;
         let tile_deps = tabs_hash
             ^ u64::from(swept).rotate_left(53)

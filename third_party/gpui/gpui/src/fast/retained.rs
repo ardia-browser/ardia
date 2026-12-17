@@ -32,8 +32,11 @@ use std::{any::TypeId, cell::RefCell, mem, ops::Range, rc::Rc};
 /// Starts drawing a window's roots: its phase timing, and the views marked
 /// dirty for what they read. See [`Window::mark_changed_retained_views_dirty`].
 #[inline(always)]
-pub(crate) fn begin_frame(window: &mut Window, cx: &App) {
+pub(crate) fn begin_frame(window: &mut Window, cx: &mut App) {
+    let ambient = crate::fast::dependencies::AmbientWindowState::of(window, cx);
+    ambient.stamp_changes_since(window.retained_state.ambient_window.replace(ambient), cx);
     window.retained_state.updates_at_frame_start = cx.entities.access_log.update_generation();
+    window.retained_state.globals_at_frame_start = cx.global_generation();
     window.fast_layout.phase_times.begin();
     crate::fast::a11y::new_frame(window);
     let font_generation = window.text_system.layout_index().font_generation;
@@ -313,6 +316,8 @@ pub(crate) struct RetainedState {
     /// scroll layers cannot be reused from earlier frames.
     pub(crate) font_generation: Option<usize>,
     pub(crate) updates_at_frame_start: u64,
+    pub(crate) ambient_window: Option<crate::fast::dependencies::AmbientWindowState>,
+    pub(crate) globals_at_frame_start: u64,
 }
 
 impl RetainedState {
@@ -335,6 +340,8 @@ impl RetainedState {
             installed_input_focus: None,
             font_generation: None,
             updates_at_frame_start: 0,
+            ambient_window: None,
+            globals_at_frame_start: 0,
         }
     }
 
@@ -745,7 +752,6 @@ impl Window {
     fn reusable_record(&self, id: &GlobalElementId, cx: &App, cached: bool) -> Option<usize> {
         if self.refreshing
             || self.is_view_caching_disabled()
-            || cx.has_active_drag()
             || crate::fast::a11y::stale(&self.a11y)
             || self.fonts_stale()
             || self.is_inspector_picking(cx)

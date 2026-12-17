@@ -384,6 +384,16 @@ impl Scene {
         }
     }
 
+    pub(crate) fn trim_idle_memory(&mut self) {
+        self.trim_tracker = Default::default();
+        self.trim_buffers();
+        self.release_sort_scratch();
+    }
+
+    pub(crate) fn release_sort_scratch(&mut self) {
+        self.sort_scratch = Default::default();
+    }
+
     #[cold]
     #[inline(never)]
     fn trim_buffers(&mut self) {

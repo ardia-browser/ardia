@@ -403,11 +403,9 @@ pub fn live_item_menu(
             background,
         })
     };
-    let away = tab.and_then(|t| browser.tab(t.as_str())).is_some_and(|t| {
-        t.pinned_url.as_deref().is_some_and(|home| {
-            !home.is_empty() && !t.url.is_empty() && !ardia_state::tabs::same_page_key(&t.url, home)
-        })
-    });
+    let away = tab
+        .and_then(|t| browser.tab(t.as_str()))
+        .is_some_and(|t| ardia_state::actions::away_from_home(t));
     let mut first = vec![
         MenuItem::new("live-open", if tab.is_some() { "Show Tab" } else { "Open" })
             .icon(Icon::ArrowUpRight)

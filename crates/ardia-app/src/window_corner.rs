@@ -30,8 +30,12 @@ fn corner_of(sample: CornerSample, windowed: &mut HashMap<HostWindowHandle, f32>
         };
     }
     let radius = plausible(sample.radius).unwrap_or(DEFAULT_WINDOW_CORNER_RADIUS);
-    windowed.insert(sample.window, radius);
-    WindowCorner::same(radius)
+    let page = plausible(sample.windowed_radius).unwrap_or(radius);
+    windowed.insert(sample.window, page);
+    WindowCorner {
+        current: radius,
+        windowed: page,
+    }
 }
 
 pub fn corner(window: &gpui::Window) -> Option<WindowCorner> {
@@ -149,6 +153,44 @@ mod tests {
     }
 
     #[test]
+    fn the_outer_window_edge_and_the_nested_page_corner_keep_separate_radii() {
+        let mut windowed = HashMap::new();
+        let sample = CornerSample {
+            window: HostWindowHandle::from_raw(11),
+            square_now: false,
+            radius: Some(8.0),
+            windowed_radius: Some(16.0),
+        };
+        assert_eq!(
+            corner_of(sample, &mut windowed),
+            WindowCorner {
+                current: 8.0,
+                windowed: 16.0
+            }
+        );
+        assert_eq!(
+            corner_of(
+                CornerSample {
+                    square_now: true,
+                    ..sample
+                },
+                &mut windowed
+            ),
+            WindowCorner {
+                current: 0.0,
+                windowed: 16.0
+            }
+        );
+        assert_eq!(
+            corner_of(sample, &mut windowed),
+            WindowCorner {
+                current: 8.0,
+                windowed: 16.0
+            }
+        );
+    }
+
+    #[test]
     fn linux_windows_cache_distinct_corners_and_square_when_maximized_or_tiled() {
         let mut windowed = HashMap::new();
         let first = HostWindowHandle::from_raw(1001);
@@ -220,10 +262,19 @@ mod tests {
 
     #[cfg(target_os = "windows")]
     #[test]
-    fn windows_11_rounds_8_points_and_windows_10_stays_square() {
+    fn windows_11_rounds_8_points_and_nests_16_point_pages_while_windows_10_stays_square() {
         assert_eq!(crate::host_window::windows::windowed_radius(22000), 8.0);
         assert_eq!(crate::host_window::windows::windowed_radius(26100), 8.0);
+        assert_eq!(
+            crate::host_window::windows::page_radius(22000),
+            f64::from(DEFAULT_WINDOW_CORNER_RADIUS)
+        );
+        assert_eq!(
+            crate::host_window::windows::page_radius(26100),
+            f64::from(DEFAULT_WINDOW_CORNER_RADIUS)
+        );
         assert_eq!(crate::host_window::windows::windowed_radius(19045), 0.0);
+        assert_eq!(crate::host_window::windows::page_radius(19045), 0.0);
         assert!(crate::host_window::windows::build() > 0);
     }
 }

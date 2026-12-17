@@ -5,6 +5,7 @@ use ardia_platform::{
     WindowGeometry, WindowRole, WindowStateFlag, WindowStateFlags,
 };
 use ardia_state::WindowId;
+use ardia_theme::layout::DEFAULT_WINDOW_CORNER_RADIUS;
 use ardia_ui::host::UtilityWindowKind;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{HWND, RECT};
@@ -34,6 +35,14 @@ pub fn capabilities() -> HostCapabilities {
 pub(crate) fn windowed_radius(build: u32) -> f64 {
     if build >= FIRST_ROUNDED_BUILD {
         ROUNDED_RADIUS
+    } else {
+        0.0
+    }
+}
+
+pub(crate) fn page_radius(build: u32) -> f64 {
+    if build >= FIRST_ROUNDED_BUILD {
+        f64::from(DEFAULT_WINDOW_CORNER_RADIUS)
     } else {
         0.0
     }
@@ -236,7 +245,8 @@ pub(crate) fn page_surface(window: &gpui::Window) -> Option<HostWindowHandle> {
 pub fn corner_sample(window: &gpui::Window) -> Option<CornerSample> {
     let surface = page_surface(window);
     let hwnd = surface.map(HostWindowHandle::as_ptr);
-    let windowed = windowed_radius(build());
+    let build = build();
+    let windowed = windowed_radius(build);
     let square_now =
         window.is_fullscreen() || window.is_maximized() || hwnd.is_some_and(snapped_or_maximized);
     let key = surface.unwrap_or_else(|| gpui_window_handle(window));
@@ -244,7 +254,7 @@ pub fn corner_sample(window: &gpui::Window) -> Option<CornerSample> {
         window: key,
         square_now,
         radius: Some(windowed),
-        windowed_radius: Some(windowed),
+        windowed_radius: Some(page_radius(build)),
     })
 }
 

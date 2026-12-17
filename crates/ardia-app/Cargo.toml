@@ -81,6 +81,7 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 [features]
 test-build = []
 attached-harness = ["gpui_platform/x11"]
+hot-reload = ["gpui/hot-reload"]
 
 [dev-dependencies]
 ardia-telemetry = { workspace = true, features = ["test-hooks"] }

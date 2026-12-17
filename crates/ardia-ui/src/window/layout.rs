@@ -1056,7 +1056,27 @@ mod tests {
         let clip = sliding.sidebar_clip.expect("a sliding sidebar is clipped");
         assert_eq!(clip.x, 1322.0 + 95.0);
         assert!(clip.x >= sliding.card.right());
-        assert_eq!(sliding.controls, Some([clip.x + 25.0, 30.0]));
+        assert_eq!(sliding.controls, Some([clip.x + lead(), 30.0]));
+        trailing.dock = 0.97;
+        let touching = chrome_layout(trailing);
+        assert_eq!(touching.controls, Some([1322.0 + 25.0, 30.0]));
+    }
+
+    fn lead() -> f32 {
+        crate::sidebar::header::mac_lights_lead()
+    }
+
+    #[test]
+    fn a_covered_sidebar_tells_its_cache_apart_from_an_uncovered_one() {
+        let mut sliding = input(EffectiveLayout::Sidebar, 9.0);
+        let docked = chrome_layout(sliding);
+        assert!(docked.sidebar_uncovered());
+        sliding.dock = 0.9;
+        let covered = chrome_layout(sliding);
+        assert!(!covered.sidebar_uncovered());
+        assert!(!docked.same_beside_a_moving_card(&covered));
+        sliding.dock = 0.8;
+        assert!(covered.same_beside_a_moving_card(&chrome_layout(sliding)));
     }
 
     #[test]

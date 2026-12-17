@@ -42,10 +42,11 @@ pub(super) fn place(
         }
     });
     let light_spot = clip.map(|clip| {
-        let room = crate::sidebar::header::mac_lights_end() - lights_center[0];
         let x = if input.trailing {
-            lights_center[0] + clip.x
+            let lead = crate::sidebar::header::mac_lights_lead();
+            (docked.x + lights_center[0]).max(clip.x + lead)
         } else {
+            let room = crate::sidebar::header::mac_lights_end() - lights_center[0];
             lights_center[0].min(clip.right() - room)
         };
         [x, lights_center[1]]
@@ -83,6 +84,12 @@ pub(super) fn place(
 }
 
 impl ChromeLayout {
+    pub fn sidebar_uncovered(&self) -> bool {
+        self.sidebar
+            .zip(self.sidebar_clip)
+            .is_some_and(|(sidebar, clip)| clip.w >= sidebar.w - 0.5)
+    }
+
     pub fn same_beside_a_moving_card(&self, other: &Self) -> bool {
         let without_card = |layout: &Self| Self {
             card: Rect {
@@ -95,7 +102,7 @@ impl ChromeLayout {
             controls: None,
             caption_corner: None,
             resize: None,
-            sidebar_clip: None,
+            sidebar_clip: layout.sidebar_clip.filter(|_| layout.sidebar_uncovered()),
             ..*layout
         };
         without_card(self) == without_card(other)

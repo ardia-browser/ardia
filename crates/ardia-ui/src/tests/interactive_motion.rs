@@ -88,6 +88,17 @@ fn a_released_partial_sidebar_swipe_settles_on_interactive_frames(cx: &mut TestA
     );
 }
 
+fn assert_page_follows_the_card(page_x: f32, visible_x: f32) {
+    if crate::content::held_viewport::HELD_PAGES_FOLLOW_THE_CARD {
+        assert_eq!(page_x, visible_x, "the page isn't glued to the card edge");
+    } else {
+        assert!(
+            page_x <= visible_x,
+            "the page left the window: {page_x} {visible_x}"
+        );
+    }
+}
+
 #[gpui::test]
 fn dock_slide_holds_the_native_page_width_and_glues_it_to_the_card(cx: &mut TestAppContext) {
     use crate::sidebar::motion_clock;
@@ -134,7 +145,7 @@ fn dock_slide_holds_the_native_page_width_and_glues_it_to_the_card(cx: &mut Test
             let (width, visible, page_x, visible_x) = render(cx);
             assert_eq!(width, held, "the undocking page is resized mid-slide");
             assert!(visible >= last_visible, "the card shrank while undocking");
-            assert_eq!(page_x, visible_x, "the page isn't glued to the card edge");
+            assert_page_follows_the_card(page_x, visible_x);
             last_visible = visible;
         }
         assert!(last_visible > docked.1);
@@ -163,7 +174,7 @@ fn dock_slide_holds_the_native_page_width_and_glues_it_to_the_card(cx: &mut Test
             motion_clock::advance(Duration::from_millis(16));
             let (width, _, page_x, visible_x) = render(cx);
             assert_eq!(width, held, "the docking page is resized mid-slide");
-            assert_eq!(page_x, visible_x);
+            assert_page_follows_the_card(page_x, visible_x);
         }
         motion_clock::advance(Duration::from_millis(500));
         let settled = render(cx);
@@ -995,8 +1006,10 @@ fn check_devtools_docking(p: &mut PanelProbe<'_>, t: &TabId, bar: &str, cx: &mut
         set_dt(b, t, 2, 120.0, psize(cx));
         toggle(cx);
         let (f0, f1) = (p.step(40, cx)[0], p.step(110, cx)[0]);
+        let follows = crate::content::held_viewport::HELD_PAGES_FOLLOW_THE_CARD;
+        let landed = if follows { f1.5 == f0.5 } else { f1.5[3] > 0. };
         assert!(
-            f0.4 && f0.5[3] == 0. && f0.5[2] > 0. && f1.4 && f1.5 == f0.5,
+            f0.4 && f0.5[3] == 0. && f0.5[2] > 0. && f1.4 && landed,
             "{f0:?} {f1:?}"
         );
         p.hit_edge(cx, false, false, "left-dt");

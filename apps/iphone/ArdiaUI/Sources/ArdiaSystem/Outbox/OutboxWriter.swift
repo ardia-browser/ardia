@@ -11,7 +11,7 @@ public nonisolated protocol OutboxWriter: Sendable {
   func enqueueAll(_ requests: [OutboxRequest]) throws(OutboxFailure)
 }
 
-extension OutboxWriter {
+nonisolated extension OutboxWriter {
   public func enqueueAll(_ requests: [OutboxRequest]) throws(OutboxFailure) {
     for request in requests { try enqueue(request) }
   }

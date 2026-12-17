@@ -1,10 +1,11 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(windows)]
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,9 @@ const FUTURE_SLACK_MS: i64 = 24 * 3_600_000;
 const TEMP_PREFIX: &str = ".tmp-";
 const LOCK_NAME: &str = ".lock";
 const EXTENSION: &str = ".json";
+const LOCK_WAIT: Duration = Duration::from_secs(2);
+const LOCK_POLL: Duration = Duration::from_millis(5);
+const LOCK_STALE: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -195,19 +199,81 @@ fn sync_dir(dir: &Path) {
     }
 }
 
+struct OutboxLock {
+    path: PathBuf,
+    token: String,
+}
+
+impl OutboxLock {
+    // A marker file, not flock: iOS kills a suspended extension that holds a file lock in the App Group (0xdead10cc).
+    fn acquire(dir: &Path, wait: Duration) -> StoreResult<Self> {
+        let path = dir.join(LOCK_NAME);
+        let token = uuid::Uuid::new_v4().hyphenated().to_string();
+        let deadline = Instant::now() + wait;
+        loop {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => {
+                    let lock = Self { path, token };
+                    file.write_all(lock.token.as_bytes())?;
+                    return Ok(lock);
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    if is_stale_lock(&path) && clear_stale_lock(dir, &path) {
+                        continue;
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(StoreError::Busy);
+                    }
+                    std::thread::sleep(LOCK_POLL);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+}
+
+impl Drop for OutboxLock {
+    fn drop(&mut self) {
+        if fs::read(&self.path).is_ok_and(|held| held == self.token.as_bytes()) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn is_stale_lock(path: &Path) -> bool {
+    let Ok(modified) = fs::symlink_metadata(path).and_then(|metadata| metadata.modified()) else {
+        return false;
+    };
+    match SystemTime::now().duration_since(modified) {
+        Ok(age) => age > LOCK_STALE,
+        Err(ahead) => ahead.duration() > LOCK_STALE,
+    }
+}
+
+fn clear_stale_lock(dir: &Path, path: &Path) -> bool {
+    let aside = dir.join(format!(
+        "{LOCK_NAME}-stale-{}",
+        uuid::Uuid::new_v4().hyphenated()
+    ));
+    if fs::rename(path, &aside).is_err() {
+        return false;
+    }
+    if is_stale_lock(&aside) {
+        let _ = fs::remove_file(&aside);
+        return true;
+    }
+    let _ = fs::hard_link(&aside, path);
+    let _ = fs::remove_file(&aside);
+    false
+}
+
 pub fn enqueue(app_group_dir: &Path, action: OutboxAction, now_ms: i64) -> StoreResult<String> {
     let action = action
         .validated()
         .ok_or(StoreError::Invalid("outbox item"))?;
     let dir = outbox_dir(app_group_dir);
     fs::create_dir_all(&dir)?;
-    let lock = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(dir.join(LOCK_NAME))?;
-    lock.lock()?;
+    let _lock = OutboxLock::acquire(&dir, LOCK_WAIT)?;
     let mut waiting = 0_usize;
     for entry in fs::read_dir(&dir)?.filter_map(Result::ok) {
         let name = entry.file_name();
@@ -402,7 +468,7 @@ pub fn read_pending(app_group_dir: &Path, now_ms: i64) -> StoreResult<Drained> {
     names.sort();
     let mut drained = Drained::default();
     for name in names {
-        if name == LOCK_NAME {
+        if name.starts_with(LOCK_NAME) {
             continue;
         }
         let path = dir.join(&name);
@@ -686,15 +752,79 @@ mod tests {
     }
 
     #[test]
-    fn the_lock_file_is_neither_counted_nor_set_aside() {
+    fn a_held_lock_is_neither_counted_nor_set_aside_and_is_released_after_a_send() {
         let dir = tempfile::tempdir().unwrap();
         let group = dir.path();
         let id = enqueue(group, send("https://a.example/", None, "A"), NOW).unwrap();
+        let outbox = outbox_dir(group);
+        assert!(!outbox.join(LOCK_NAME).exists());
+        let held = OutboxLock::acquire(&outbox, Duration::ZERO).unwrap();
         let drained = read_pending(group, NOW).unwrap();
         assert_eq!(drained.set_aside, 0);
         assert_eq!(drained.items.len(), 1);
         assert_eq!(drained.items[0].id, id);
-        assert!(outbox_dir(group).join(LOCK_NAME).exists());
+        assert!(matches!(
+            OutboxLock::acquire(&outbox, Duration::from_millis(20)),
+            Err(StoreError::Busy)
+        ));
+        drop(held);
+        assert!(OutboxLock::acquire(&outbox, Duration::ZERO).is_ok());
+    }
+
+    fn marker_aged_by(outbox: &Path, age: Duration, ahead: bool) {
+        fs::create_dir_all(outbox).unwrap();
+        let marker = File::create(outbox.join(LOCK_NAME)).unwrap();
+        let now = SystemTime::now();
+        marker
+            .set_modified(if ahead { now + age } else { now - age })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_lock_left_by_a_killed_writer_is_taken_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let group = dir.path();
+        let outbox = outbox_dir(group);
+        marker_aged_by(&outbox, LOCK_STALE + Duration::from_secs(1), false);
+        enqueue(group, send("https://a.example/", None, "A"), NOW).unwrap();
+        assert_eq!(files_in(group), 1);
+        assert!(!outbox.join(LOCK_NAME).exists());
+    }
+
+    #[test]
+    fn a_lock_dated_far_in_the_future_is_taken_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let group = dir.path();
+        marker_aged_by(&outbox_dir(group), Duration::from_secs(3_600), true);
+        enqueue(group, send("https://a.example/", None, "A"), NOW).unwrap();
+        assert_eq!(files_in(group), 1);
+    }
+
+    #[test]
+    fn a_fresh_lock_survives_a_takeover_attempt_and_its_owner_still_releases_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let outbox = outbox_dir(dir.path());
+        fs::create_dir_all(&outbox).unwrap();
+        let held = OutboxLock::acquire(&outbox, Duration::ZERO).unwrap();
+        assert!(!clear_stale_lock(&outbox, &outbox.join(LOCK_NAME)));
+        assert_eq!(
+            fs::read(outbox.join(LOCK_NAME)).unwrap(),
+            held.token.as_bytes()
+        );
+        assert_eq!(fs::read_dir(&outbox).unwrap().count(), 1);
+        drop(held);
+        assert!(!outbox.join(LOCK_NAME).exists());
+    }
+
+    #[test]
+    fn a_writer_never_removes_a_lock_it_no_longer_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let outbox = outbox_dir(dir.path());
+        fs::create_dir_all(&outbox).unwrap();
+        let first = OutboxLock::acquire(&outbox, Duration::ZERO).unwrap();
+        fs::write(outbox.join(LOCK_NAME), b"another writer").unwrap();
+        drop(first);
+        assert!(outbox.join(LOCK_NAME).exists());
     }
 
     #[test]

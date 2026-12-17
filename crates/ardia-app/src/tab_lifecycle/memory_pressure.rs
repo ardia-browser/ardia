@@ -24,6 +24,7 @@ const MEMORY_TRIM_MIN_GAP: Duration = Duration::from_secs(30);
 pub(super) struct FootprintWatch {
     pub(super) pressure: MemoryPressure,
     pub(super) last_sample_at: Option<Instant>,
+    pub(super) bytes: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -176,6 +177,7 @@ impl AppCoordinator {
                     || bridge.lifecycle.footprint.last_sample_at.is_some();
                 bridge.lifecycle.footprint.pressure = MemoryPressure::Normal;
                 bridge.lifecycle.footprint.last_sample_at = None;
+                bridge.lifecycle.footprint.bytes = None;
                 (false, MemoryPressure::Normal, had)
             } else {
                 let due = bridge.lifecycle.footprint.last_sample_at.is_none_or(|at| {
@@ -187,13 +189,14 @@ impl AppCoordinator {
         if !should_sample {
             return (with_footprint_pressure(system, current), reset);
         }
-        let sampled = crate::child_cpu::process_tree_footprint_bytes()
-            .map(|bytes| footprint_memory_pressure(bytes, system.physical_memory, current));
+        let sampled = crate::child_cpu::process_tree_footprint_bytes();
         let next = {
             let mut bridge = self.bridge.lock();
             bridge.lifecycle.footprint.last_sample_at = Some(instant_now);
-            if let Some(pressure) = sampled {
-                bridge.lifecycle.footprint.pressure = pressure;
+            if let Some(bytes) = sampled {
+                bridge.lifecycle.footprint.pressure =
+                    footprint_memory_pressure(bytes, system.physical_memory, current);
+                bridge.lifecycle.footprint.bytes = Some(bytes);
             }
             bridge.lifecycle.footprint.pressure
         };

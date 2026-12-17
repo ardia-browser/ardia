@@ -1,3 +1,4 @@
+mod budget;
 mod memory_pressure;
 
 use std::collections::{HashMap, HashSet};
@@ -19,6 +20,7 @@ use serde_json::{Value, json};
 use crate::coordinator::AppCoordinator;
 use crate::system_state::{MemoryPressure, SystemState};
 
+use budget::{TabMemory, memory_budget, tab_memory, tabs_to_sleep_within};
 use memory_pressure::{
     FOOTPRINT_SAMPLE_EVERY, FootprintWatch, MemoryTrimState, with_footprint_pressure,
 };
@@ -51,6 +53,7 @@ const REOPENED_SOON_MS: Millis = 30 * MINUTE_MS;
 const REOPENED_SOON_KEEP_MS: Millis = 2 * 60 * MINUTE_MS;
 pub const MENU_SLEEP_SETTLES_MS: Millis = 10_000;
 pub const UNUSED_SWEEP_MS: Millis = 5 * MINUTE_MS;
+const TAB_MEMORY_WARMS_AFTER: Duration = Duration::from_millis(2200);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NewTabPrewarm {
@@ -986,6 +989,13 @@ impl LifecycleBook {
     }
 }
 
+fn over_memory_budget(book: &LifecycleBook, settings: &Settings, system: &SystemState) -> bool {
+    book.footprint
+        .bytes
+        .zip(memory_budget(settings, system))
+        .is_some_and(|(bytes, budget)| bytes > budget)
+}
+
 fn delay_then(
     me: Weak<AppCoordinator>,
     wait: Duration,
@@ -1473,13 +1483,31 @@ impl AppCoordinator {
         if let Some(rules) = sleep_rules(&state.settings, Some(&system))
             && (rules.pressure == MemoryPressure::Normal || book.pressure_armed(Instant::now()))
             && book.next_sweep_at(&rules).is_none_or(|at| now >= at)
+            && Self::sweep_wanted(bridge, state, &system, &rules)
         {
-            let awake = Self::awake_tab_count(bridge, state);
-            if awake > rules.tabs {
-                return true;
-            }
+            return true;
         }
         false
+    }
+
+    fn sweep_wanted(
+        bridge: &crate::coordinator::Bridge,
+        state: &BrowserState,
+        system: &SystemState,
+        rules: &SleepRules,
+    ) -> bool {
+        let awake = Self::awake_tab_count(bridge, state);
+        awake > rules.tabs || Self::over_memory_budget_with_room(bridge, state, system, awake)
+    }
+
+    fn over_memory_budget_with_room(
+        bridge: &crate::coordinator::Bridge,
+        state: &BrowserState,
+        system: &SystemState,
+        awake: usize,
+    ) -> bool {
+        awake > sleep_floor(state.settings.memory_saver_mode)
+            && over_memory_budget(&bridge.lifecycle, &state.settings, system)
     }
 
     fn next_lifecycle_wait(
@@ -1590,16 +1618,15 @@ impl AppCoordinator {
         } else if book.footprint.pressure != MemoryPressure::Normal {
             return Some(Duration::ZERO);
         }
-        if let Some(rules) = sleep_rules(&state.settings, Some(&system)) {
-            let awake = Self::awake_tab_count(bridge, state);
-            if awake > rules.tabs {
-                let sweep_wait = match book.next_sweep_at(&rules) {
-                    Some(at) => ms_until(at),
-                    None => Duration::ZERO,
-                };
-                let pressure_wait = if rules.pressure != MemoryPressure::Normal
-                    && !book.pressure_armed(instant_now)
-                {
+        if let Some(rules) = sleep_rules(&state.settings, Some(&system))
+            && Self::sweep_wanted(bridge, state, &system, &rules)
+        {
+            let sweep_wait = match book.next_sweep_at(&rules) {
+                Some(at) => ms_until(at),
+                None => Duration::ZERO,
+            };
+            let pressure_wait =
+                if rules.pressure != MemoryPressure::Normal && !book.pressure_armed(instant_now) {
                     book.booted_at.map_or(PRESSURE_ARMS_AFTER, |booted| {
                         PRESSURE_ARMS_AFTER
                             .saturating_sub(instant_now.saturating_duration_since(booted))
@@ -1607,8 +1634,7 @@ impl AppCoordinator {
                 } else {
                     Duration::ZERO
                 };
-                soonest(sweep_wait.max(pressure_wait));
-            }
+            soonest(sweep_wait.max(pressure_wait));
         }
         best
     }
@@ -1763,22 +1789,29 @@ impl AppCoordinator {
     }
 
     fn sweep_if_due(&self, state: &BrowserState, now: Millis, pressure_rose: bool) {
-        let rules = {
+        let (rules, over_budget) = {
             let bridge = self.bridge.lock();
             let book = &bridge.lifecycle;
-            let Some(rules) = sleep_rules(&state.settings, book.system.as_ref()) else {
+            let Some(system) = book.system else {
+                return;
+            };
+            let Some(rules) = sleep_rules(&state.settings, Some(&system)) else {
                 return;
             };
             if (rules.pressure != MemoryPressure::Normal && !book.pressure_armed(Instant::now()))
                 || (!pressure_rose && book.next_sweep_at(&rules).is_some_and(|at| now < at))
-                || Self::awake_tab_count(&bridge, state) <= rules.tabs
+                || !Self::sweep_wanted(&bridge, state, &system, &rules)
             {
                 return;
             }
-            rules
+            let awake = Self::awake_tab_count(&bridge, state);
+            (
+                rules,
+                Self::over_memory_budget_with_room(&bridge, state, &system, awake),
+            )
         };
         let awake = self.awake_engine_tabs(state);
-        if awake.len() <= rules.tabs {
+        if awake.len() <= rules.tabs && !over_budget {
             return;
         }
         {
@@ -1786,10 +1819,62 @@ impl AppCoordinator {
             bridge.lifecycle.last_sweep_at = Some(now);
             bridge.lifecycle.sweep_backlog = false;
         }
-        self.sweep(state, &awake, &rules, now);
+        if over_budget {
+            self.sweep_within_memory_budget(now, false);
+        } else {
+            self.sweep(state, &awake, &rules, now, None);
+        }
     }
 
-    fn sweep(&self, state: &BrowserState, awake: &[&Tab], rules: &SleepRules, now: Millis) {
+    fn sweep_within_memory_budget(&self, now: Millis, warm: bool) {
+        let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
+            return;
+        };
+        let reply = engine.call_service("ac_tasks_list", "", "{}");
+        let me = self.weak();
+        self.spawn(async move {
+            let tasks = reply.await;
+            let Some(me) = me.upgrade() else {
+                return;
+            };
+            let memory = match tasks {
+                Ok(tasks) => Some(tab_memory(&tasks, &me.session_tab_map())),
+                Err(problem) => {
+                    log::debug!("Memory Saver couldn't read tab memory: {problem}");
+                    None
+                }
+            };
+            if !warm
+                && memory
+                    .as_ref()
+                    .is_some_and(|m| m.values().all(|p| p.bytes == 0))
+            {
+                delay_then(me.weak(), TAB_MEMORY_WARMS_AFTER, move |me| {
+                    me.sweep_within_memory_budget(now, true)
+                });
+                return;
+            }
+            let state = me.store().snapshot();
+            let Some(system) = me.bridge.lock().lifecycle.system else {
+                return;
+            };
+            let Some(rules) = sleep_rules(&state.settings, Some(&system)) else {
+                return;
+            };
+            let within = memory.as_ref().zip(memory_budget(&state.settings, &system));
+            let awake = me.awake_engine_tabs(&state);
+            me.sweep(&state, &awake, &rules, now, within);
+        });
+    }
+
+    fn sweep(
+        &self,
+        state: &BrowserState,
+        awake: &[&Tab],
+        rules: &SleepRules,
+        now: Millis,
+        within: Option<(&TabMemory, u64)>,
+    ) {
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
             return;
         };
@@ -1806,7 +1891,17 @@ impl AppCoordinator {
             .iter()
             .map(|tab| self.sleep_facts(state, tab, &shown, now))
             .collect();
-        let plan = tabs_to_sleep(&facts, now, rules);
+        let plan = match within {
+            Some((memory, budget)) => tabs_to_sleep_within(
+                &facts,
+                memory,
+                budget,
+                sleep_floor(state.settings.memory_saver_mode),
+                now,
+                rules,
+            ),
+            None => tabs_to_sleep(&facts, now, rules),
+        };
         let consent = crate::counted::token();
         let asking: Vec<TabId> = {
             let mut bridge = self.bridge.lock();
@@ -3124,7 +3219,7 @@ pub(crate) mod tests {
             per_tick: 4,
             every_ms: MINUTE_MS,
         };
-        world.app.sweep(&state, &awake, &rules, now);
+        world.app.sweep(&state, &awake, &rules, now, None);
         assert!(world.hidden.iter().all(|tab| !world.asleep(tab)));
         world.unused_after("1h");
         let mut slept = world.app.sleep_unused_tabs(now + 5 * MINUTE_MS);
@@ -3153,7 +3248,7 @@ pub(crate) mod tests {
         let sweep = |at: Millis, rules: &SleepRules| {
             let state = world.app.store().snapshot();
             let awake = world.app.awake_engine_tabs(&state);
-            world.app.sweep(&state, &awake, rules, at);
+            world.app.sweep(&state, &awake, rules, at, None);
         };
         taken(consent.as_ref());
         sweep(now, &rules);
@@ -3206,7 +3301,7 @@ pub(crate) mod tests {
         };
         let state = world.app.store().snapshot();
         let awake = world.app.awake_engine_tabs(&state);
-        world.app.sweep(&state, &awake, &rules, now);
+        world.app.sweep(&state, &awake, &rules, now, None);
         assert!(world.asleep(tab), "slept while sharing is off");
         started
             .client
@@ -4120,6 +4215,58 @@ pub(crate) mod tests {
             (Some(next + BACKLOG_SWEEP_MS + SWEEP_EVERY_MS), 12)
         );
         assert!(!world.asleep(&world.hidden[4]));
+        assert!(!world.asleep(&world.front));
+    }
+
+    #[test]
+    fn the_memory_budget_reads_tab_memory_only_when_the_footprint_is_over_it_and_sleeps_the_heavy_tab()
+     {
+        let world = World::new(7);
+        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let mut rows = Vec::new();
+        for (index, tab) in world.hidden.iter().enumerate() {
+            world.seen(
+                tab,
+                now - (200 - 100 * Millis::from(index == 0)) * MINUTE_MS,
+            );
+            let chrome_tab = world
+                .engine
+                .tab_info(world.engine_tab(tab))
+                .expect("tab info")
+                .tab_id;
+            let mib: u64 = if index == 0 { 2500 } else { 100 };
+            rows.push(json!({ "pid": 100 + index, "memory": mib << 20, "tabIds": [chrome_tab] }));
+        }
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&reads);
+        world
+            .engine
+            .set_service_handler("ac_tasks_list", move |_, _| {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(json!({ "tasks": rows }))
+            });
+        let task_reads = || reads.swap(0, std::sync::atomic::Ordering::SeqCst);
+        {
+            let mut bridge = world.app.bridge.lock();
+            bridge.lifecycle.system = Some(system(16));
+            bridge.lifecycle.footprint.bytes = Some(1 << 30);
+        }
+        world
+            .app
+            .sweep_if_due(&world.app.store().snapshot(), now, false);
+        world.pump();
+        assert_eq!(task_reads(), 0);
+        {
+            let mut bridge = world.app.bridge.lock();
+            bridge.lifecycle.system = Some(system(16));
+            bridge.lifecycle.footprint.bytes = Some(4 << 30);
+        }
+        world
+            .app
+            .sweep_if_due(&world.app.store().snapshot(), now + SWEEP_EVERY_MS, false);
+        world.pump();
+        assert_eq!(task_reads(), 1);
+        assert!(world.asleep(&world.hidden[0]));
         assert!(!world.asleep(&world.front));
     }
 

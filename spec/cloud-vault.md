@@ -39,10 +39,9 @@ vault; the server's copy can be stale or hostile, so merges are by stamp, never 
 A manifest 1 plugin made only of `plugin.json` and a README: `"passwordManager": {"fill": "system", "fields":
 ["login","oneTimeCode"], "verificationCodeSetup": "system", "passkeys": "system"}`. Ardia drew the key in the
 field and opened macOS's Passwords panel, which authenticated and typed the login itself; no secret ever
-crossed the plugin. It was retired when Ardia was approved for Apple Passwords directly. The `passwordManager`
-contribution survives in the manifest 1/2 path (`crates/ardia-app/src/plugins/manifest.rs`,
-`PasswordManagerSpec`, `tests/fixtures/plugins/password-manager/plugin.json`); Cloud Vault does **not** use it,
-because it is legacy wiring with only `fill: "system"`.
+crossed the plugin. It was retired when Ardia was approved for Apple Passwords directly. The legacy manifest 1/2
+`passwordManager` path and its test fixture were removed (#7692, #8439); Cloud Vault does **not** use that wiring,
+because it only supported `fill: "system"`.
 
 ### Ardia's current vault code on `main`
 

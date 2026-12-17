@@ -22,6 +22,16 @@ const SETTLE: Duration = Duration::from_secs(5);
 const PERSONAL: &str = "";
 
 impl crate::coordinator::Bridge {
+    fn loaded_idle_candidates(&self, state: &BrowserState) -> HashSet<String> {
+        state
+            .profiles
+            .keys()
+            .filter(|profile| self.profiles.engine_of(profile).is_some())
+            .map(|profile| crate::reconcile::canonical_profile_folder(state, profile))
+            .filter(|folder| unloadable(folder))
+            .collect()
+    }
+
     pub(crate) fn forget_native_profile(&mut self, profile: &ProfileId) {
         self.profiles.forget(profile);
         self.profile_keys.remove(profile);
@@ -217,15 +227,6 @@ impl AppCoordinator {
             .collect()
     }
 
-    fn loaded_engine_profiles(&self, state: &BrowserState) -> HashSet<String> {
-        state
-            .profiles
-            .keys()
-            .filter(|profile| self.engine_profile(profile).is_some())
-            .map(|profile| crate::reconcile::canonical_profile_folder(state, profile))
-            .collect()
-    }
-
     pub(crate) fn note_tab_had_page(&self, tab: &TabId) {
         let state = self.store().snapshot();
         let Some(profile) = state
@@ -323,17 +324,13 @@ impl AppCoordinator {
         if engine_profile_count(state) < 2 {
             return;
         }
-        let loaded: HashSet<String> = self
-            .loaded_engine_profiles(state)
-            .into_iter()
-            .filter(|folder| unloadable(folder))
-            .collect();
         let shown = shown_engine_profiles(state);
         let held = cli_held_engine_profiles(state);
         let mut in_use = shown.clone();
         in_use.extend(held.iter().cloned());
         let due = {
             let mut bridge = self.bridge.lock();
+            let loaded = bridge.loaded_idle_candidates(state);
             let book = &mut bridge.lifecycle.profiles;
             book.kept_for_cli.retain(|folder| held.contains(folder));
             for folder in &held {
@@ -404,17 +401,20 @@ impl AppCoordinator {
             return UnloadOutcome::Busy("notDue".into());
         }
         {
-            let bridge = self.bridge.lock();
-            let idle = &bridge.lifecycle.profiles.idle;
-            if !idle.due(&folder, now, delay) {
+            let mut bridge = self.bridge.lock();
+            if !bridge.lifecycle.profiles.idle.due(&folder, now, delay) {
                 return UnloadOutcome::Busy("notDue".into());
             }
             if settled
                 && bridge.lifecycle.system.unwrap_or_default().memory_pressure
                     == MemoryPressure::Normal
-                && idle.kept_hot(&in_use).contains(&folder)
             {
-                return UnloadOutcome::Busy("keptHot".into());
+                let loaded = bridge.loaded_idle_candidates(&state);
+                let idle = &mut bridge.lifecycle.profiles.idle;
+                idle.left_at.retain(|profile, _| loaded.contains(profile));
+                if idle.kept_hot(&in_use).contains(&folder) {
+                    return UnloadOutcome::Busy("keptHot".into());
+                }
             }
         }
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
@@ -1315,30 +1315,43 @@ mod tests {
         let _scope = ControlScope::isolated();
         let h = Harness::new(0);
         let work = h.create_profile("Work");
+        let side = h.create_profile("Side");
         h.enable_unload();
         h.pump();
         let app = h.app();
         assert!(app.resolve_profile(&work).is_some());
+        assert!(app.resolve_profile(&side).is_some());
         let folder = h.canonical(&work);
+        let newer = h.canonical(&side);
         let in_use = profiles_in_use(&h.snap());
         {
             let mut bridge = app.bridge.lock();
-            bridge.lifecycle.system = Some(crate::system_state::SystemState::default());
+            bridge.lifecycle.system = Some(crate::system_state::SystemState {
+                memory_pressure: MemoryPressure::Warning,
+                ..Default::default()
+            });
             let idle = &mut bridge.lifecycle.profiles.idle;
             idle.note_shown(&HashSet::from([folder.clone()]), 0);
-            idle.note_shown(&in_use, 1);
+            idle.note_shown(&HashSet::from([newer.clone()]), 1);
+            idle.note_shown(&in_use, 2);
         }
         assert_eq!(
-            h.unload_idle(&folder, 1 + FIVE_MIN, true),
+            h.unload_idle(&newer, 2 + FIVE_MIN, true),
+            UnloadOutcome::Unloaded
+        );
+        assert!(h.ep(&side).is_none());
+        app.bridge.lock().lifecycle.system = Some(crate::system_state::SystemState::default());
+        assert_eq!(
+            h.unload_idle(&folder, 2 + FIVE_MIN, true),
             UnloadOutcome::Busy("keptHot".into())
         );
         assert!(h.ep(&work).is_some());
         app.bridge.lock().lifecycle.system = Some(crate::system_state::SystemState {
-            memory_pressure: MemoryPressure::Warning,
+            memory_pressure: MemoryPressure::Critical,
             ..Default::default()
         });
         assert_eq!(
-            h.unload_idle(&folder, 1 + FIVE_MIN, true),
+            h.unload_idle(&folder, 2 + FIVE_MIN, true),
             UnloadOutcome::Unloaded
         );
     }

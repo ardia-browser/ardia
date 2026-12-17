@@ -2324,9 +2324,9 @@ impl TextInput {
                 .try_global::<PasteboardLater>()
                 .and_then(|later| (later.0)());
             if let Some(reading) = later {
-                let reading = futures::FutureExt::boxed_local(reading);
                 self.paste_when_ready(reading, None, window, cx);
             } else if let Some(text) = clipboard_text(cx) {
+                self.paste.cancel();
                 self.insert_pasted(&text, cx);
             }
             return;
@@ -2348,9 +2348,11 @@ impl TextInput {
             }
         };
         if let Some(answer) = futures::FutureExt::now_or_never(&mut reading) {
+            self.paste.cancel();
             paste(self, answer, cx);
             return;
         }
+        let engine_paste = fallback.is_some();
         let session = self.paste.begin();
         let revision = self.text_revision;
         let selection = self.selection.clone();
@@ -2361,13 +2363,13 @@ impl TextInput {
                     if input.paste.generation != session {
                         return;
                     }
-                    let current = input.focus.is_focused(window)
-                        && input.text_revision == revision
-                        && input.selection == selection;
-                    if current {
+                    let focused = input.focus.is_focused(window);
+                    let current = input.text_revision == revision && input.selection == selection;
+                    if focused && current {
                         paste(input, answer, cx);
                     }
-                    input.release_held_returns(current && input.text_revision != revision, cx);
+                    let inserted = current && input.text_revision != revision;
+                    input.release_held_returns(focused && (engine_paste || inserted), cx);
                 })
                 .ok();
         })
@@ -2382,7 +2384,7 @@ impl TextInput {
                         if !held.is_empty() {
                             input.paste.generation += 1;
                         }
-                        let replay = fallback.is_some() && input.focus.is_focused(window);
+                        let replay = engine_paste && input.focus.is_focused(window);
                         input.release_held_returns(replay, cx);
                     }
                 })
@@ -5043,6 +5045,33 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_synchronous_paste_releases_return_from_an_older_remote_read(cx: &mut TestAppContext) {
+        let (input, cx) = field(cx, true);
+        cx.write_to_clipboard(ClipboardItem::new_string("local".to_owned()));
+        for text in ["local", "ready"] {
+            input.update(cx, |i, cx| i.reset_text("", cx));
+            let (send, read) = futures::channel::oneshot::channel();
+            let pending = Box::pin(async move { read.await.ok() });
+            input.update_in(cx, |i, window, cx| {
+                i.paste_when_ready(pending, None, window, cx)
+            });
+            if text == "ready" {
+                cx.update(|_, cx| {
+                    cx.set_global(PasteboardLater(std::sync::Arc::new(|| {
+                        Some(Box::pin(async { Some("ready".to_owned()) }))
+                    })))
+                });
+            }
+            input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+            input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+            assert_eq!(text_of(&input, cx), format!("{text}\n"));
+            send.send("stale".to_owned()).unwrap();
+            cx.run_until_parked();
+            assert_eq!(text_of(&input, cx), format!("{text}\n"));
+        }
+    }
+
+    #[gpui::test]
     fn enter_during_a_pending_paste_submits_the_pasted_text(cx: &mut TestAppContext) {
         let answers = engine_clipboard(cx);
         let (input, cx) = field(cx, false);
@@ -5088,6 +5117,22 @@ mod tests {
         answers.borrow_mut().remove(0).send(None).ok();
         cx.run_until_parked();
         assert_eq!(submitted.borrow().last().unwrap(), "from gpui");
+
+        input.update(cx, |i, cx| i.reset_text("", cx));
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        cx.simulate_input("x");
+        let before = submitted.borrow().len();
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        assert_eq!(submitted.borrow().len(), before);
+        answers
+            .borrow_mut()
+            .remove(0)
+            .send(Some("stale".to_owned()))
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(submitted.borrow().len(), before + 1);
+        assert_eq!(submitted.borrow().last().unwrap(), "x");
+        assert_eq!(text_of(&input, cx), "x");
 
         let before = submitted.borrow().len();
         input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));

@@ -387,7 +387,7 @@ fn is_visible(region: &LiquidGlassRegion) -> bool {
         && visible.origin.y.0.is_finite()
         && visible.size.width.0.is_finite()
         && visible.size.height.0.is_finite()
-        && (shown || region.group_id.is_some())
+        && shown
 }
 
 fn native_alpha(region: &LiquidGlassRegion) -> f32 {

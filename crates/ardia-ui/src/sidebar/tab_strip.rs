@@ -3406,6 +3406,9 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             _ => None,
         })
         .unwrap_or(0);
+    if dock == 0 {
+        tile_transition::forget_track(window_id, Surface::Strip, c.window.profile_id.as_str());
+    }
     let (scroll, revealed) = scroll_of(&c.window.id);
     let scrolled = -crate::scale::points(scroll.offset().x);
     let max_scroll = crate::sidebar::strip_modes::max_scroll(&scroll);

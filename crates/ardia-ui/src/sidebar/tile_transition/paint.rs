@@ -4,22 +4,19 @@ use ardia_state::settings::SelectedTopApp;
 use ardia_theme::IconTheme;
 use ardia_theme::layout::sidebar;
 use gpui::{
-    AnyElement, Background, ColorSpace, Hsla, IntoElement, ParentElement, RenderImage, Rgba,
-    Styled, div, linear_color_stop, linear_gradient, prelude::*,
+    AnyElement, Hsla, IntoElement, ParentElement, RenderImage, Rgba, Styled, canvas, div,
+    prelude::*,
 };
 
 use crate::look::Look;
 use crate::primitives::controls::shadow;
-use crate::primitives::glass_glow::{GlowHue, HUE_OPACITY_DARK, HUE_OPACITY_LIGHT, gradient_rim};
+use crate::primitives::glass_glow::{GlowHue, HUE_OPACITY_DARK, HUE_OPACITY_LIGHT};
 use crate::scale::px;
 use crate::sidebar::pinned_grid::{TileLook, TileStyle, glow_hue, selected_face, sized_glass_hue};
 use crate::sidebar::row_look::SidebarTokens;
 
-pub const FEATHER: f32 = 0.42;
-const DRAIN_TAIL_SHIFT: f32 = 0.15;
 const DRAIN_POOL_SHIFT: f32 = 0.65;
 pub const FILL_BODY_SHIFT: f32 = 0.45;
-const FILL_LEAD_SHIFT: f32 = 0.2;
 const GLYPH_TURN: [f32; 2] = [0.35, 0.65];
 const SETTLE_SPAN: f32 = 0.3;
 
@@ -256,41 +253,6 @@ fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-pub fn stop_offsets(u: [f32; 2], size: [f32; 2], stops: [f32; 2]) -> (f32, [f32; 2]) {
-    let [ux, uy] = u;
-    let [w, h] = size.map(|side| side.max(1.0));
-    let shown = if w > h {
-        [ux, uy * w / h]
-    } else {
-        [ux * h / w, uy]
-    };
-    let angle = (shown[1].atan2(shown[0]).to_degrees() + 90.0).rem_euclid(360.0);
-    let radians = ((angle % 360.0) - 90.0).to_radians();
-    let mut direction = [radians.cos(), radians.sin()];
-    if w > h {
-        direction[1] *= h / w;
-    } else {
-        direction[0] *= w / h;
-    }
-    let extent = if direction[0].abs() > direction[1].abs() {
-        w
-    } else {
-        h
-    };
-    let ratio = (w * ux.abs() + h * uy.abs()) / extent;
-    (angle, stops.map(|q| 0.5 + (q - 0.5) * ratio))
-}
-
-pub fn directional(u: [f32; 2], size: [f32; 2], stops: [f32; 2], colors: [Hsla; 2]) -> Background {
-    let (angle, [from, to]) = stop_offsets(u, size, stops);
-    linear_gradient(
-        angle,
-        linear_color_stop(colors[0], from),
-        linear_color_stop(colors[1], to),
-    )
-    .color_space(ColorSpace::Oklab)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Drain,
@@ -304,12 +266,6 @@ pub struct TileEffect {
     pub progress: f32,
     pub from: TileSwatch,
     pub to: TileSwatch,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Sweep {
-    Solid(Hsla),
-    Toward([f32; 2], [Hsla; 2]),
 }
 
 impl TileEffect {
@@ -358,42 +314,20 @@ impl TileEffect {
         1.0 - self.settle_alpha()
     }
 
-    pub fn sweep(&self, a: Hsla, b: Hsla) -> Sweep {
+    pub fn tint(&self, a: Hsla, b: Hsla) -> Hsla {
         let p = self.progress.clamp(0.0, 1.0);
-        if !self.directional() {
-            return Sweep::Solid(mix(a, b, p));
-        }
-        let lead = -FEATHER + p * (1.0 + FEATHER);
-        let trail = p * (1.0 + FEATHER);
-        match self.phase {
-            Phase::Drain => Sweep::Toward(
-                [lead, trail],
-                [
-                    mix(a, b, DRAIN_TAIL_SHIFT * p).alpha(0.0),
-                    mix(a, b, DRAIN_POOL_SHIFT * p),
-                ],
-            ),
-            Phase::Fill => {
-                let body = FILL_BODY_SHIFT + (1.0 - FILL_BODY_SHIFT) * p;
-                let crest = FILL_LEAD_SHIFT + (1.0 - FILL_LEAD_SHIFT) * p;
-                Sweep::Toward(
-                    [lead, trail],
-                    [mix(a, b, body), mix(a, b, crest).alpha(0.0)],
-                )
-            }
-        }
+        let shift = match (self.directional(), self.phase) {
+            (false, _) => p,
+            (true, Phase::Drain) => DRAIN_POOL_SHIFT * p,
+            (true, Phase::Fill) => FILL_BODY_SHIFT + (1.0 - FILL_BODY_SHIFT) * p,
+        };
+        mix(a, b, shift)
     }
 
-    pub fn paint(&self, a: Hsla, b: Hsla, size: [f32; 2], fade: f32) -> Background {
-        match self.sweep(a, b) {
-            Sweep::Solid(color) => color.opacity(fade).into(),
-            Sweep::Toward(stops, colors) => {
-                directional(self.u, size, stops, colors.map(|color| color.opacity(fade)))
-            }
-        }
-    }
-
-    fn edge(&self, pick: fn(&TileLook) -> Option<(Hsla, f32)>) -> Option<(Hsla, Hsla, f32)> {
+    pub(super) fn edge(
+        &self,
+        pick: fn(&TileLook) -> Option<(Hsla, f32)>,
+    ) -> Option<(Hsla, Hsla, f32)> {
         let (from, to) = (pick(&self.from.look), pick(&self.to.look));
         let width = pick(&self.settled().look)
             .or(from)
@@ -411,12 +345,9 @@ pub struct Frame {
 }
 
 pub fn layers(fx: &TileEffect, frame: Frame, extra: Option<AnyElement>) -> AnyElement {
-    let size = [frame.width, frame.height];
     let radius = frame.radius;
-    let settle = fx.settled().settle;
-    let glass = matches!(settle, Settle::Glass(_));
+    let glass = matches!(fx.settled().settle, Settle::Glass(_));
     let fade = if glass { fx.base_alpha() } else { 1.0 };
-    let wash = fx.paint(fx.from.wash, fx.to.wash, size, fade);
     let glow = fx
         .settled()
         .glow
@@ -430,35 +361,33 @@ pub fn layers(fx: &TileEffect, frame: Frame, extra: Option<AnyElement>) -> AnyEl
             .into_any_element()
     });
     let (under, over) = if glass { (extra, None) } else { (None, extra) };
+    let effect = *fx;
     div()
         .absolute()
         .inset_0()
         .rounded(px(radius))
         .continuous_corners()
         .children(under)
+        .when_some(glow, |this, glow| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(radius))
+                    .continuous_corners()
+                    .shadow(glow),
+            )
+        })
         .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(radius))
-                .continuous_corners()
-                .when_some(glow, |this, glow| this.shadow(glow))
-                .bg(wash),
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    super::perimeter::paint(&effect, bounds, radius, fade, window)
+                },
+            )
+            .absolute()
+            .inset_0(),
         )
-        .when_some(fx.edge(|look| look.ring), |this, (from, to, width)| {
-            this.child(gradient_rim(
-                px(radius),
-                px(width),
-                fx.paint(from, to, size, 1.0),
-            ))
-        })
-        .when_some(fx.edge(|look| look.inner), |this, (from, to, width)| {
-            this.child(div().absolute().inset(px(0.5)).child(gradient_rim(
-                px((radius - 0.5).max(0.0)),
-                px(width),
-                fx.paint(from, to, size, 1.0),
-            )))
-        })
         .children(over)
         .into_any_element()
 }

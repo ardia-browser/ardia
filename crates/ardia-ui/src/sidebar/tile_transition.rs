@@ -1,4 +1,5 @@
 mod paint;
+pub mod perimeter;
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -16,21 +17,21 @@ use crate::window::chrome::Chrome;
 use ardia_state::TabId;
 
 pub use paint::{
-    FEATHER, FILL_BODY_SHIFT, Frame, Phase, Settle, Sweep, TileEffect, TileSwatch, blend_glyphs,
-    directional, layers, mix, settled, sidebar_frame, stop_offsets, tile_layers, with_mark,
+    FILL_BODY_SHIFT, Frame, Phase, Settle, TileEffect, TileSwatch, blend_glyphs, layers, mix,
+    settled, sidebar_frame, tile_layers, with_mark,
 };
+pub use perimeter::{Outline, RING_FEATHER, arc_distance, lit};
 
-const SHORTEST_MS: f32 = 180.0;
-const PER_CELL_MS: f32 = 20.0;
-const LONGEST_EXTRA_MS: f32 = 40.0;
-const DRAIN_SHARE: f32 = 0.55;
+const SHORTEST_MS: f32 = 200.0;
+const PER_CELL_MS: f32 = 10.0;
+const LONGEST_EXTRA_MS: f32 = 20.0;
+const DRAIN_SHARE: f32 = 0.7;
 const FILL_DELAY_SHARE: f32 = 0.12;
 const FADE_OUT_MS: f32 = 110.0;
 const FADE_IN_MS: f32 = 120.0;
 const MEMBER_SWAP_MS: f32 = 150.0;
 const SHORTEST_RETARGET_DRAIN_MS: f32 = 35.0;
 const SHORTEST_REVERSE_FILL_MS: f32 = 40.0;
-const DEEPEST_RESUME: f32 = 0.92;
 const MAX_DRAINING: usize = 3;
 const VISIBLE_FILL: f32 = 0.02;
 
@@ -71,7 +72,7 @@ impl Run {
 
     fn progress(&self, now: Instant) -> f32 {
         let curve = match self.phase {
-            Phase::Drain => CubicBezier::EASE_OUT_CUBIC,
+            Phase::Drain => CubicBezier::EASE_IN_OUT,
             Phase::Fill => CubicBezier::EMIL_EASE_OUT,
         };
         self.start + (1.0 - self.start) * curve.ease(f64::from(self.raw(now))) as f32
@@ -271,7 +272,7 @@ impl Track {
                     let (drain_u, start, ms) = match &filling {
                         Some(run) => (
                             [-run.u[0], -run.u[1]],
-                            (1.0 - a_shown).clamp(0.0, DEEPEST_RESUME),
+                            (1.0 - a_shown).clamp(0.0, 1.0),
                             (drain_ms * a_shown).max(SHORTEST_RETARGET_DRAIN_MS),
                         ),
                         None => (u, 0.0, drain_ms),
@@ -300,7 +301,7 @@ impl Track {
             return;
         };
         let from = outgoing.unwrap_or(to);
-        let (start, delay, span) = match draining {
+        let (fill_u, start, delay, span) = match draining {
             Some(run) if run.u == [0.0, 0.0] => {
                 let from = resumed.unwrap_or(to.cleared());
                 self.push_flat(&b.key, Phase::Fill, from, to, millis(fill_ms), now);
@@ -309,17 +310,18 @@ impl Track {
             Some(run) => {
                 let drained = run.progress(now);
                 (
-                    (1.0 - drained).clamp(0.0, DEEPEST_RESUME),
+                    [-run.u[0], -run.u[1]],
+                    (1.0 - drained).clamp(0.0, 1.0),
                     Duration::ZERO,
                     millis((fill_ms * drained).max(SHORTEST_REVERSE_FILL_MS)),
                 )
             }
-            None => (0.0, millis(delay_ms), millis(fill_ms)),
+            None => (u, 0.0, millis(delay_ms), millis(fill_ms)),
         };
         self.runs.push(Run {
             key: b.key.clone(),
             phase: Phase::Fill,
-            u,
+            u: fill_u,
             from,
             to,
             started: now,
@@ -378,8 +380,12 @@ pub fn effect(window: &str, surface: Surface, profile: &str, key: &str) -> Optio
     TRACKS.with_borrow(|tracks| tracks.get(&owner).and_then(|track| track.effect(key, now)))
 }
 
-pub fn forget_grid(window: &str, profile: &str) {
-    let owner = track_key(window, Surface::Sidebar, profile);
+pub fn grid_emptied(c: &Chrome, profile: &str) {
+    forget_track(c.window.id.as_str(), Surface::Sidebar, profile);
+}
+
+pub fn forget_track(window: &str, surface: Surface, profile: &str) {
+    let owner = track_key(window, surface, profile);
     TRACKS.with_borrow_mut(|tracks| tracks.remove(&owner));
 }
 

@@ -5,7 +5,7 @@ use ardia_theme::{IconTheme, RgbaColor};
 use gpui::{Hsla, Rgba};
 
 use super::*;
-use crate::primitives::theme_bridge::{gradient_t, hsla};
+use crate::primitives::theme_bridge::hsla;
 use crate::sidebar::pinned_grid::{TileLook, TileStyle};
 use crate::sidebar::row_look;
 
@@ -74,34 +74,31 @@ fn switch(track: &mut Track, key: &str, now: Instant) -> bool {
     )
 }
 
-fn coverage(fx: &TileEffect, size: [f32; 2], at: [f32; 2]) -> f32 {
-    match fx.sweep(colour(STRIPE), colour(GITHUB)) {
-        Sweep::Solid(color) => color.a,
-        Sweep::Toward(stops, _) => {
-            let (angle, offsets) = stop_offsets(fx.u, size, stops);
-            let t = gradient_t(angle, offsets, size, at);
-            match fx.phase {
-                Phase::Drain => t,
-                Phase::Fill => 1.0 - t,
-            }
-        }
-    }
+const TILE: Outline = Outline {
+    width: 55.0,
+    height: 41.0,
+    radius: 10.0,
+};
+
+fn coverage(fx: &TileEffect, s: f32) -> f32 {
+    fx.ring_lit(&TILE, s)
 }
 
-fn along(u: [f32; 2], size: [f32; 2], at: [f32; 2]) -> f32 {
-    let reach = (size[0] * u[0].abs() + size[1] * u[1].abs()) * 0.5;
-    let dot = (at[0] - size[0] * 0.5) * u[0] + (at[1] - size[1] * 0.5) * u[1];
-    (dot + reach) / (2.0 * reach)
+fn perimeter() -> Vec<f32> {
+    (0..96).map(|i| i as f32 / 96.0).collect()
 }
 
-fn samples(size: [f32; 2]) -> Vec<[f32; 2]> {
-    let mut out = Vec::new();
-    for i in 0..=6 {
-        for j in 0..=6 {
-            out.push([size[0] * i as f32 / 6.0, size[1] * j as f32 / 6.0]);
-        }
-    }
-    out
+fn param_at(outline: &Outline, at: [f32; 2]) -> f32 {
+    (0..4096)
+        .map(|i| i as f32 / 4096.0)
+        .min_by(|a, b| {
+            let gap = |s: f32| {
+                let [x, y] = outline.point(s);
+                (x - at[0]).hypot(y - at[1])
+            };
+            gap(*a).total_cmp(&gap(*b))
+        })
+        .unwrap_or(0.0)
 }
 
 fn unit(v: [f32; 2]) -> [f32; 2] {
@@ -109,81 +106,99 @@ fn unit(v: [f32; 2]) -> [f32; 2] {
     [v[0] / length, v[1] / length]
 }
 
-#[test]
-fn directional_gradient_lands_its_stops_on_the_exact_corners_of_rectangular_tiles() {
-    let directions = [
-        [1.0, 0.0],
-        [-1.0, 0.0],
-        [0.0, 1.0],
-        [0.0, -1.0],
-        [1.0, 1.0],
-        [1.0, -1.0],
-        [-1.0, 1.0],
-        [-1.0, -1.0],
-        [122.0, -47.0],
-        [-61.0, 47.0],
-    ];
-    for size in [[55.0, 41.0], [120.0, 41.0], [55.0, 34.0], [30.0, 41.0]] {
-        for direction in directions {
-            let u = unit(direction);
-            let (angle, offsets) = stop_offsets(u, size, [0.0, 1.0]);
-            for at in samples(size) {
-                let expected = along(u, size, at);
-                let got = gradient_t(angle, offsets, size, at);
-                assert!(
-                    (got - expected.clamp(0.0, 1.0)).abs() < 1e-3,
-                    "size {size:?} u {u:?} at {at:?}: {got} vs {expected}"
-                );
-            }
-        }
+fn fill_toward(u: [f32; 2], progress: f32, phase: Phase) -> TileEffect {
+    TileEffect {
+        phase,
+        u: unit(u),
+        progress,
+        from: swatch(STRIPE),
+        to: swatch(GITHUB),
     }
 }
 
 #[test]
+fn the_outline_walks_its_perimeter_by_arc_length_and_finds_the_facing_point() {
+    for outline in [
+        TILE,
+        Outline::new(120.0, 41.0, 10.0),
+        Outline::new(55.0, 34.0, 9.0),
+        Outline::new(30.0, 30.0, 6.0),
+    ] {
+        let length = outline.length();
+        let step = 1.0 / 512.0;
+        for i in 0..512 {
+            let s = i as f32 * step;
+            let [ax, ay] = outline.point(s);
+            let [bx, by] = outline.point(s + step);
+            let chord = (bx - ax).hypot(by - ay);
+            assert!(
+                (chord - step * length).abs() < 0.05,
+                "{outline:?} at {s}: {chord}"
+            );
+        }
+        let (hw, hh) = (outline.width * 0.5, outline.height * 0.5);
+        let [x, y] = outline.point(outline.facing([0.0, -1.0]));
+        assert!(x.abs() < 1.0 && (y + hh).abs() < 1e-3, "top {x},{y}");
+        let [x, y] = outline.point(outline.facing([1.0, 0.0]));
+        assert!((x - hw).abs() < 1e-3 && y.abs() < 1.0, "right {x},{y}");
+        let [x, y] = outline.point(outline.facing(unit([122.0, -47.0])));
+        assert!(x > hw - outline.radius - 1.0 && y < 0.0, "diagonal {x},{y}");
+    }
+}
+
+#[test]
+fn top_to_bottom_fill_hugs_the_sides_before_the_far_edge() {
+    let (hw, hh) = (TILE.width * 0.5, TILE.height * 0.5);
+    let top = param_at(&TILE, [0.0, -hh]);
+    let bottom = param_at(&TILE, [0.0, hh]);
+    let left = param_at(&TILE, [-hw, -hh * 0.4]);
+    let right = param_at(&TILE, [hw, -hh * 0.4]);
+    let half = fill_toward([0.0, 1.0], 0.5, Phase::Fill);
+    assert_eq!(coverage(&half, top), 1.0);
+    assert_eq!(coverage(&half, left), 1.0);
+    assert_eq!(coverage(&half, right), 1.0);
+    assert_eq!(coverage(&half, bottom), 0.0);
+    for s in perimeter() {
+        let mirror = param_at(&TILE, {
+            let [x, y] = TILE.point(s);
+            [-x, y]
+        });
+        assert!((coverage(&half, s) - coverage(&half, mirror)).abs() < 0.05);
+    }
+    assert_eq!(
+        coverage(&fill_toward([0.0, 1.0], 0.9, Phase::Fill), bottom),
+        0.0
+    );
+    assert_eq!(
+        coverage(&fill_toward([0.0, 1.0], 1.0, Phase::Fill), bottom),
+        1.0
+    );
+    let drain = fill_toward([0.0, 1.0], 0.5, Phase::Drain);
+    assert_eq!(coverage(&drain, bottom), 1.0);
+    assert_eq!(coverage(&drain, top), 0.0);
+    assert!(half.core() < 0.05 && fill_toward([0.0, 1.0], 1.0, Phase::Fill).core() == 1.0);
+}
+
+#[test]
 fn drains_and_fills_start_and_settle_without_a_pop() {
-    let u = unit([122.0, -47.0]);
-    let size = [55.0, 41.0];
     for phase in [Phase::Drain, Phase::Fill] {
-        let at = |progress: f32| TileEffect {
-            phase,
-            u,
-            progress,
-            from: swatch(STRIPE),
-            to: swatch(GITHUB),
-        };
-        let shown = |progress: f32| match phase {
-            Phase::Drain => 1.0 - progress,
-            Phase::Fill => progress,
-        };
         for progress in [0.0, 1.0] {
-            for point in samples(size) {
-                let got = coverage(&at(progress), size, point);
-                assert!((got - shown(progress)).abs() < 1e-4, "{phase:?} {progress}");
+            let fx = fill_toward([122.0, -47.0], progress, phase);
+            for s in perimeter() {
+                assert!(
+                    (coverage(&fx, s) - fx.presence()).abs() < 1e-4,
+                    "{phase:?} {progress}"
+                );
             }
-        }
-        let half = at(0.5);
-        let entry = [0.0, size[1]];
-        let exit = [size[0], 0.0];
-        let (near, far) = (coverage(&half, size, entry), coverage(&half, size, exit));
-        match phase {
-            Phase::Drain => assert!(near < 0.01 && far > 0.99),
-            Phase::Fill => assert!(near > 0.99 && far < 0.01),
+            assert_eq!(fx.core(), fx.presence());
         }
     }
-    let settled = TileEffect {
-        phase: Phase::Fill,
-        u,
-        progress: 1.0,
-        from: swatch(STRIPE),
-        to: swatch(GITHUB),
-    };
-    match settled.sweep(colour(STRIPE), colour(GITHUB)) {
-        Sweep::Toward(_, [body, _]) => {
-            let (got, want) = (Rgba::from(body), Rgba::from(colour(GITHUB)));
-            assert!((got.r - want.r).abs() < 1e-3 && (got.b - want.b).abs() < 1e-3);
-        }
-        Sweep::Solid(_) => panic!("a move between tiles sweeps"),
-    }
+    let settled = fill_toward([122.0, -47.0], 1.0, Phase::Fill);
+    let (got, want) = (
+        Rgba::from(settled.tint(colour(STRIPE), colour(GITHUB))),
+        Rgba::from(colour(GITHUB)),
+    );
+    assert!((got.r - want.r).abs() < 1e-3 && (got.b - want.b).abs() < 1e-3);
 }
 
 #[test]
@@ -203,9 +218,9 @@ fn stripe_to_github_drains_into_the_top_right_and_fills_from_the_bottom_left() {
     assert!(fill.progress > 0.0 && fill.progress < 1.0);
     let early = track.effect("github", at(0.1)).expect("github waits");
     assert_eq!(early.progress, 0.0);
-    let size = [55.0, 41.0];
-    let mid = track.effect("stripe", at(0.3)).expect("stripe mid drain");
-    assert!(coverage(&mid, size, [size[0], 0.0]) > coverage(&mid, size, [0.0, size[1]]));
+    let mid = track.effect("stripe", at(0.45)).expect("stripe mid drain");
+    let corner = |x: f32, y: f32| param_at(&TILE, [x * TILE.width * 0.5, y * TILE.height * 0.5]);
+    assert!(coverage(&mid, corner(0.9, -1.0)) > coverage(&mid, corner(-0.9, 1.0)));
     assert!(track.moving(at(0.99)));
     assert!(!track.moving(at(1.01)));
     assert!(track.effect("github", at(1.01)).is_none());
@@ -253,20 +268,16 @@ fn a_reversal_refills_the_draining_tile_from_its_remaining_pool() {
     let mut track = Track::default();
     switch(&mut track, "youtube", t0);
     switch(&mut track, "x", t0);
-    let t1 = t0 + Duration::from_millis(15);
+    let t1 = t0 + Duration::from_millis(20);
     let draining = track.effect("youtube", t1).expect("youtube drains");
-    assert!(draining.progress > 0.1 && draining.progress < 0.9);
+    assert!(draining.progress > 0.02 && draining.progress < 0.9);
     switch(&mut track, "youtube", t1);
     let filling = track.effect("youtube", t1).expect("youtube refills");
     assert_eq!(filling.phase, Phase::Fill);
     assert!(filling.u[1] > 0.0 && draining.u[1] < 0.0);
-    let size = [55.0, 41.0];
-    for point in samples(size) {
-        let (was, now) = (
-            coverage(&draining, size, point),
-            coverage(&filling, size, point),
-        );
-        assert!((was - now).abs() < 2e-3, "{point:?}: {was} then {now}");
+    for s in perimeter() {
+        let (was, now) = (coverage(&draining, s), coverage(&filling, s));
+        assert!((was - now).abs() < 2e-3, "{s}: {was} then {now}");
     }
     let next = track
         .effect("youtube", t1 + Duration::from_millis(8))
@@ -319,10 +330,7 @@ fn leaving_or_entering_the_grid_fades_in_place_and_the_first_frame_never_animate
     assert!(switch(&mut track, "github", back));
     let into = track.effect("github", back).expect("fades in");
     assert!(!into.directional());
-    match into.sweep(into.from.wash, into.to.wash) {
-        Sweep::Solid(color) => assert_eq!(color.a, 0.0),
-        Sweep::Toward(..) => panic!("a fade has no direction"),
-    }
+    assert_eq!(into.tint(into.from.wash, into.to.wash).a, 0.0);
     let mut changed = track.clone();
     let mut dark_glass = LOOK;
     dark_glass.1 = true;
@@ -597,13 +605,9 @@ fn a_half_filled_tile_retargeted_onward_keeps_its_lit_edge() {
     switch(&mut track, "github", t1);
     let after = track.effect("x", t1).expect("x drains");
     assert_eq!(after.phase, Phase::Drain);
-    let size = [55.0, 41.0];
-    for point in samples(size) {
-        let (was, now) = (
-            coverage(&before, size, point),
-            coverage(&after, size, point),
-        );
-        assert!((was - now).abs() < 2e-3, "{point:?}: {was} then {now}");
+    for s in perimeter() {
+        let (was, now) = (coverage(&before, s), coverage(&after, s));
+        assert!((was - now).abs() < 2e-3, "{s}: {was} then {now}");
     }
 }
 
@@ -620,9 +624,52 @@ fn forgetting_an_emptied_grid_stops_a_phantom_drain_when_the_pin_returns() {
         PITCH,
         true,
     );
-    forget_grid(win, "profile");
+    forget_track(win, Surface::Sidebar, "profile");
     assert!(!step(&owner, LOOK, None, &spots, PITCH, true));
     assert!(effect(win, Surface::Sidebar, "profile", "stripe").is_none());
     crate::window::forget::forget_registered(win);
     crate::sidebar::motion_clock::run_freely();
+}
+
+#[test]
+fn resuming_a_draining_tile_from_a_third_tile_keeps_its_lit_arc() {
+    let t0 = crate::sidebar::motion_clock::now();
+    let mut track = Track::default();
+    switch(&mut track, "gmail", t0);
+    switch(&mut track, "x", t0);
+    let t1 = t0 + Duration::from_millis(40);
+    switch(&mut track, "youtube", t1);
+    let t2 = t1 + Duration::from_millis(30);
+    let draining = track.effect("gmail", t2).expect("gmail still drains");
+    assert_eq!(draining.phase, Phase::Drain);
+    assert!(draining.presence() > 0.05 && draining.presence() < 0.95);
+    switch(&mut track, "gmail", t2);
+    let filling = track.effect("gmail", t2).expect("gmail refills");
+    assert_eq!(filling.phase, Phase::Fill);
+    for s in perimeter() {
+        let (was, now) = (coverage(&draining, s), coverage(&filling, s));
+        assert!((was - now).abs() < 2e-3, "{s}: {was} then {now}");
+    }
+}
+
+#[test]
+fn nested_arc_layers_stack_to_the_feathered_coverage() {
+    for targets in [
+        vec![1.0, 0.92, 0.75, 0.5, 0.25, 0.08],
+        vec![0.3, 0.27, 0.2, 0.1, 0.02],
+        vec![0.6, 0.4, 0.2],
+    ] {
+        let alphas = perimeter::ramp(&targets);
+        for (at, target) in targets.iter().enumerate() {
+            let shown = 1.0
+                - alphas[at..]
+                    .iter()
+                    .map(|alpha| 1.0 - alpha)
+                    .product::<f32>();
+            assert!(
+                (shown - target).abs() < 1e-4,
+                "{targets:?} at {at}: {shown}"
+            );
+        }
+    }
 }

@@ -840,6 +840,68 @@ pub mod space {
     pub const XXL: f32 = 20.0;
     pub const XXXL: f32 = 24.0;
     pub const HUGE: f32 = 32.0;
+
+    use crate::dev_tokens::{TokenSlot, f32_or};
+
+    pub const SCALE: [(f32, TokenSlot); 10] = [
+        (XXS, TokenSlot::SpaceXxs),
+        (XS, TokenSlot::SpaceXs),
+        (S, TokenSlot::SpaceS),
+        (M, TokenSlot::SpaceM),
+        (ML, TokenSlot::SpaceMl),
+        (L, TokenSlot::SpaceL),
+        (XL, TokenSlot::SpaceXl),
+        (XXL, TokenSlot::SpaceXxl),
+        (XXXL, TokenSlot::SpaceXxxl),
+        (HUGE, TokenSlot::SpaceHuge),
+    ];
+
+    pub fn live(value: f32) -> f32 {
+        SCALE
+            .iter()
+            .find(|(step, _)| *step == value)
+            .map_or(value, |(step, slot)| f32_or(*slot, *step))
+    }
+
+    pub fn xxs() -> f32 {
+        f32_or(TokenSlot::SpaceXxs, XXS)
+    }
+
+    pub fn xs() -> f32 {
+        f32_or(TokenSlot::SpaceXs, XS)
+    }
+
+    pub fn s() -> f32 {
+        f32_or(TokenSlot::SpaceS, S)
+    }
+
+    pub fn m() -> f32 {
+        f32_or(TokenSlot::SpaceM, M)
+    }
+
+    pub fn ml() -> f32 {
+        f32_or(TokenSlot::SpaceMl, ML)
+    }
+
+    pub fn l() -> f32 {
+        f32_or(TokenSlot::SpaceL, L)
+    }
+
+    pub fn xl() -> f32 {
+        f32_or(TokenSlot::SpaceXl, XL)
+    }
+
+    pub fn xxl() -> f32 {
+        f32_or(TokenSlot::SpaceXxl, XXL)
+    }
+
+    pub fn xxxl() -> f32 {
+        f32_or(TokenSlot::SpaceXxxl, XXXL)
+    }
+
+    pub fn huge() -> f32 {
+        f32_or(TokenSlot::SpaceHuge, HUGE)
+    }
 }
 
 pub mod illustration;
@@ -861,13 +923,32 @@ pub enum TypeSize {
 }
 
 impl TypeSize {
+    pub const fn dev_slot(self) -> crate::dev_tokens::TokenSlot {
+        use crate::dev_tokens::TokenSlot;
+        match self {
+            TypeSize::Badge => TokenSlot::TypeBadge,
+            TypeSize::Tiny => TokenSlot::TypeTiny,
+            TypeSize::Caption => TokenSlot::TypeCaption,
+            TypeSize::Small => TokenSlot::TypeSmall,
+            TypeSize::Body => TokenSlot::TypeBody,
+            TypeSize::Title => TokenSlot::TypeTitle,
+            TypeSize::Large => TokenSlot::TypeLarge,
+        }
+    }
+
+    fn scaled_points(self) -> Option<f32> {
+        crate::dev_tokens::value(self.dev_slot())
+            .or_else(|| crate::theme_look::themed_points(self))
+            .filter(|points| (points - self.base_points()).abs() > f32::EPSILON)
+    }
+
     pub fn points(self) -> f32 {
-        crate::theme_look::themed_points(self).unwrap_or_else(|| self.base_points())
+        self.scaled_points().unwrap_or_else(|| self.base_points())
     }
 
     pub fn line_height(self) -> f32 {
         let base = self.base_line_height();
-        match crate::theme_look::themed_points(self) {
+        match self.scaled_points() {
             Some(points) => (base * points / self.base_points()).round(),
             None => base,
         }
@@ -899,6 +980,16 @@ impl TypeSize {
 }
 
 pub const DISPLAY_LINE_HEIGHT: f32 = 32.0;
+pub const DISPLAY_POINTS: f32 = 22.0;
+pub const HERO_POINTS: f32 = 26.0;
+
+pub fn display_points() -> f32 {
+    crate::dev_tokens::f32_or(crate::dev_tokens::TokenSlot::TypeDisplay, DISPLAY_POINTS)
+}
+
+pub fn hero_points() -> f32 {
+    crate::dev_tokens::f32_or(crate::dev_tokens::TokenSlot::TypeHero, HERO_POINTS)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FontWeight {

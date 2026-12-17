@@ -254,7 +254,7 @@ export const SCENARIOS = Object.freeze({
   "page-overlays": {
     name: "page-overlays",
     description: "Open Find (Cmd+F) and zoom in (Cmd+=) on a page with the sidebar open and the address in the toolbar, then open a background tab so its toast arrives",
-    route: "ardia://newtab",
+    route: "https://example.com/",
     fps: DEFAULT_FPS,
     window: "main",
     seed: {
@@ -263,8 +263,7 @@ export const SCENARIOS = Object.freeze({
       env: {},
     },
     actions: [
-      { type: "rpc", method: "open_url", params: { url: "https://example.com/" }, label: "open-page" },
-      { type: "wait", ms: 900, label: "settle-page" },
+      { type: "wait", ms: 1500, label: "settle-page" },
       { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "cmd-f" }] }, label: "open-find" },
       { type: "wait", ms: 300, label: "settle-find" },
       { type: "rpc", method: "input", params: { actions: [{ type: "text", text: "example" }] }, label: "type-query" },
@@ -277,11 +276,11 @@ export const SCENARIOS = Object.freeze({
       { type: "wait", ms: 1200, label: "settle-final" },
     ],
     keyframes: [
-      { label: "page", atSec: 0.8 },
-      { label: "find", atSec: 1.6 },
-      { label: "zoom", atSec: 2.3 },
-      { label: "toast", atSec: 3.2 },
-      { label: "find-closed", atSec: 4.3 },
+      { label: "page", atSec: 0.2 },
+      { label: "find", atSec: 0.9 },
+      { label: "zoom", atSec: 1.6 },
+      { label: "toast", atSec: 2.5 },
+      { label: "find-closed", atSec: 3.6 },
     ],
   },
   "update-button": {

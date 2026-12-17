@@ -107,7 +107,7 @@ test("--list and --list --json expose the declarative scenario catalog at 60fps"
   );
   for (const item of catalog) {
     assert.equal(item.fps, DEFAULT_FPS);
-    assert.ok(item.route.startsWith("ardia://"), `${item.name} route`);
+    assert.ok(/^(ardia:\/\/|https:\/\/example\.com\/)/.test(item.route), `${item.name} route`);
     assert.ok(item.steps.length > 0, `${item.name} steps`);
     assert.ok(item.keyframes.length >= 2, `${item.name} keyframes`);
   }

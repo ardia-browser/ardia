@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{AppCoordinator, QuitAttempt, ShellEffect};
+use crate::events_pump::SHUTDOWN_FLUSH;
 
 static QUIT_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 
@@ -550,8 +551,7 @@ impl AppCoordinator {
     }
 
     pub fn flush(&self) -> bool {
-        self.store
-            .flush_before_quit(crate::events_pump::SHUTDOWN_FLUSH)
+        self.store.flush_before_quit(SHUTDOWN_FLUSH)
     }
 }
 

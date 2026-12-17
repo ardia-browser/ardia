@@ -2,16 +2,15 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
-use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 
 use super::{
     BROWSER_EXECUTABLES, ControlPeer, PeerToken, start_time_in_stat, started_of, token_for,
 };
+use crate::control_scope::PerScope;
 
 const UNHASHED_PEERS: &str = "control_linux_peer_unhashed";
 const READ_CHUNK: usize = 64 * 1024;
@@ -124,13 +123,11 @@ const DIGEST_CACHE_LIMIT: usize = 256;
 const RUNNER_CACHE_LIMIT: usize = 256;
 const RUNNER_CACHE_TTL: Duration = Duration::from_secs(30);
 
-static DIGEST_CACHE: LazyLock<Mutex<HashMap<FileVersion, String>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static DIGEST_CACHE: PerScope<HashMap<FileVersion, String>> = PerScope::new();
 
 type RunnerCacheKey = (FileVersion, String, Option<OsString>);
 
-static RUNNER_VERDICT_CACHE: LazyLock<Mutex<HashMap<RunnerCacheKey, (bool, Instant)>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static RUNNER_VERDICT_CACHE: PerScope<HashMap<RunnerCacheKey, (bool, Instant)>> = PerScope::new();
 
 pub(super) fn executable_digest(file: &mut std::fs::File, limit: u64) -> Option<String> {
     let before = file.metadata().ok()?;
@@ -138,7 +135,7 @@ pub(super) fn executable_digest(file: &mut std::fs::File, limit: u64) -> Option<
         return None;
     }
     let version = FileVersion::of(&before);
-    if let Some(cached) = DIGEST_CACHE.lock().get(&version).cloned() {
+    if let Some(cached) = DIGEST_CACHE.with(|cache| cache.get(&version).cloned()) {
         return Some(cached);
     }
     let mut hasher = Sha256::new();
@@ -160,11 +157,12 @@ pub(super) fn executable_digest(file: &mut std::fs::File, limit: u64) -> Option<
     let after = file.metadata().ok()?;
     let digest = (read == before.len() && after.nlink() > 0 && FileVersion::of(&after) == version)
         .then(|| format!("{:x}", hasher.finalize()))?;
-    let mut cache = DIGEST_CACHE.lock();
-    if cache.len() >= DIGEST_CACHE_LIMIT {
-        cache.clear();
-    }
-    cache.insert(version, digest.clone());
+    DIGEST_CACHE.with(|cache| {
+        if cache.len() >= DIGEST_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(version, digest.clone());
+    });
     Some(digest)
 }
 
@@ -301,9 +299,12 @@ fn copies_a_runner_in_time(running: &std::fs::Metadata, digest: &str) -> Option<
         std::env::var_os("PATH"),
     );
     let now = Instant::now();
-    if let Some(&(verdict, checked_at)) = RUNNER_VERDICT_CACHE.lock().get(&key)
-        && now.saturating_duration_since(checked_at) < RUNNER_CACHE_TTL
-    {
+    if let Some(verdict) = RUNNER_VERDICT_CACHE.with(|cache| {
+        cache
+            .get(&key)
+            .filter(|(_, checked_at)| now.saturating_duration_since(*checked_at) < RUNNER_CACHE_TTL)
+            .map(|(verdict, _)| *verdict)
+    }) {
         return Some(verdict);
     }
     let running = running.clone();
@@ -314,11 +315,12 @@ fn copies_a_runner_in_time(running: &std::fs::Metadata, digest: &str) -> Option<
         RUNNER_SCAN_DEADLINE,
         move || copies_a_runner(&runner_folders(), &running, &digest),
     )?;
-    let mut cache = RUNNER_VERDICT_CACHE.lock();
-    if cache.len() >= RUNNER_CACHE_LIMIT {
-        cache.clear();
-    }
-    cache.insert(key, (found, Instant::now()));
+    RUNNER_VERDICT_CACHE.with(|cache| {
+        if cache.len() >= RUNNER_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(key, (found, Instant::now()));
+    });
     Some(found)
 }
 

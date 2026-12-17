@@ -2,15 +2,14 @@ mod own_code;
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::LazyLock;
 
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_foundation::{NSData, NSNumber, NSString, NSURL};
-use parking_lot::Mutex;
 
 use super::{ControlPeer, PeerToken, Signer, developer_name};
+use crate::control_scope::PerScope;
 pub use own_code::{resolve_self, signed_for_distribution};
 
 type OSStatus = i32;
@@ -142,23 +141,25 @@ pub fn alive(token: &PeerToken) -> bool {
 
 const PEER_CACHE_LIMIT: usize = 128;
 
-static PEER_CACHE: LazyLock<Mutex<HashMap<PeerToken, ControlPeer>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static PEER_CACHE: PerScope<HashMap<PeerToken, ControlPeer>> = PerScope::new();
 
 pub fn resolve(token: &PeerToken) -> ControlPeer {
     let Some(code) = guest(token) else {
-        PEER_CACHE.lock().remove(token);
+        PEER_CACHE.with(|cache| {
+            cache.remove(token);
+        });
         return ControlPeer::unknown(token.pid());
     };
-    if let Some(cached) = PEER_CACHE.lock().get(token).cloned() {
+    if let Some(cached) = PEER_CACHE.with(|cache| cache.get(token).cloned()) {
         return cached;
     }
     let resolved = resolve_code(&code, token.pid());
-    let mut cache = PEER_CACHE.lock();
-    if cache.len() >= PEER_CACHE_LIMIT {
-        cache.clear();
-    }
-    cache.insert(token.clone(), resolved.clone());
+    PEER_CACHE.with(|cache| {
+        if cache.len() >= PEER_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(*token, resolved.clone());
+    });
     resolved
 }
 

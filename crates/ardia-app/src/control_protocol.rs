@@ -530,21 +530,16 @@ pub const CATALOG: &[MethodSpec] = &[
     },
 ];
 
+fn spec_row(spec: &MethodSpec) -> Value {
+    json!({ "name": spec.name, "area": spec.area, "mutates": spec.mutates, "description": spec.description, "params": (spec.params)(), "result": spec.result })
+}
+
 pub fn catalog() -> Value {
     static CACHED: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
         Value::Array(
             CATALOG
                 .iter()
-                .map(|spec| {
-                    json!({
-                        "name": spec.name,
-                        "area": spec.area,
-                        "mutates": spec.mutates,
-                        "description": spec.description,
-                        "params": (spec.params)(),
-                        "result": spec.result,
-                    })
-                })
+                .map(spec_row)
                 .chain(crate::control_ops::table::listed().map(|m| m.catalog_row()))
                 .collect(),
         )

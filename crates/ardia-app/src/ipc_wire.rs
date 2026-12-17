@@ -78,6 +78,7 @@ pub(crate) fn answer_wire_line_with(
     crate::control_protocol::fitted_reply(&answer, mutating)
 }
 
+#[cfg(unix)]
 pub(crate) fn answer_wire_parsed_with(
     connection: u64,
     request: u64,

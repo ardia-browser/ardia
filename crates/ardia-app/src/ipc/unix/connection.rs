@@ -106,11 +106,17 @@ fn write_permit(
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AppliedTimeout {
+    Unset,
+    Set(Option<Duration>),
+}
+
 pub struct ExpiringWriter {
     stream: UnixStream,
     grant: SharedGrant,
     coordinator: Weak<AppCoordinator>,
-    last_timeout: Option<Option<Duration>>,
+    last_timeout: AppliedTimeout,
 }
 
 impl ExpiringWriter {
@@ -119,7 +125,7 @@ impl ExpiringWriter {
             stream,
             grant: Arc::new(parking_lot::Mutex::new(grant)),
             coordinator,
-            last_timeout: None,
+            last_timeout: AppliedTimeout::Unset,
         }
     }
 
@@ -137,9 +143,9 @@ impl Write for ExpiringWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         loop {
             let timeout = read_timeout(&self.grant.lock(), now_seconds());
-            if self.last_timeout != Some(timeout) {
+            if self.last_timeout != AppliedTimeout::Set(timeout) {
                 self.stream.set_write_timeout(timeout)?;
-                self.last_timeout = Some(timeout);
+                self.last_timeout = AppliedTimeout::Set(timeout);
             }
             match self.stream.write(bytes) {
                 Err(problem)

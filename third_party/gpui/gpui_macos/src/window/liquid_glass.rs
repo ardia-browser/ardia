@@ -1358,7 +1358,10 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
                     && size_changed)
         }) {
             note("clip");
-            mutated = true;
+            mutated |= size_changed
+                || previous.is_none_or(|previous| {
+                    previous.holes != placement.holes || previous.triangle != placement.triangle
+                });
             set_clip(view, placement);
         }
         if previous.is_none_or(|previous| previous.alpha != placement.alpha) {
@@ -3560,6 +3563,29 @@ mod tests {
         let view = fixture.glass.owned_views().next().unwrap().clone();
         assert_eq!(view.frame().origin.x, 30.);
         assert_eq!(view.frame().size.width, 50.);
+        fixture.glass.remove();
+    }
+
+    #[test]
+    fn moving_a_standalone_clip_updates_its_layer_without_relaying_out_glass() {
+        let mut fixture = GlassFixture::new();
+        let tile = region(5, 1, 20., None);
+        fixture.sync(&[tile]);
+        let layouts = fixture.glass.subtree_layouts;
+        let view = fixture.glass.owned_views().next().unwrap().clone();
+        let layer = layer_of(&view).unwrap();
+        for width in [90., 32., 120.] {
+            let clip = scaled_rect(0., 0., width, 600.);
+            assert_eq!(fixture.sync(&[masked(tile, clip)]), ["clip"]);
+            let mask: Option<Retained<AnyObject>> = unsafe { msg_send![&*layer, mask] };
+            if width < 120. {
+                let frame: NSRect = unsafe { msg_send![&*mask.unwrap(), frame] };
+                assert_eq!(frame.size.width, (f64::from(width) - 20.) / 2.);
+            } else {
+                assert!(mask.is_none());
+            }
+            assert_eq!(fixture.glass.subtree_layouts, layouts);
+        }
         fixture.glass.remove();
     }
 

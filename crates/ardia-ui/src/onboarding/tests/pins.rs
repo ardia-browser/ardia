@@ -1,15 +1,16 @@
 use std::sync::Arc;
 
-use ardia_state::model::TabPin;
+use ardia_state::model::{TabLayout, TabPin};
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, NewTab};
 use gpui::{
     InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
     VisualTestContext, WindowHandle, point, px, size,
 };
+use serde_json::json;
 
 use crate::mock::MockUiHost;
-use crate::onboarding::flow::{QuestionId, SetupMode, Source};
+use crate::onboarding::flow::{QuestionId, SetupMode, Source, patch};
 use crate::onboarding::setup_code::{SetupChoices, encode};
 use crate::onboarding::setup_screen::SetupCode;
 use crate::onboarding::{OnboardingRecord, OnboardingWindowView};
@@ -941,4 +942,61 @@ fn rewrite_to_earlier_selected_site_does_not_duplicate_tile(cx: &mut TestAppCont
     setup.click(cx, "onboarding-pin-outlook");
     setup.click(cx, "onboarding-next");
     setup.finish(cx, &[GMAIL, OUTLOOK], &[GMAIL]);
+}
+
+#[gpui::test]
+fn redo_cancel_leaves_the_replacement_window_layout_alone(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    host.save_onboarding(OnboardingRecord {
+        completed: true,
+        ..Default::default()
+    });
+    let first = host.open_window(WindowKind::Main, None).unwrap();
+    let second = host.open_window(WindowKind::Main, None).unwrap();
+    let setup = Setup::open(cx, host);
+    let previewed = setup
+        .handle
+        .read_with(cx, |v, _| v.target.clone())
+        .unwrap()
+        .unwrap();
+    let replacement = if previewed == first { second } else { first };
+    let store = setup.host.store().clone();
+    store
+        .dispatch(Action::SetTabLayout {
+            window: Some(replacement.clone()),
+            layout: TabLayout::Top,
+        })
+        .unwrap();
+    assert_ne!(
+        store.snapshot().tab_layout(previewed.as_str()),
+        TabLayout::Top
+    );
+    setup
+        .handle
+        .update(cx, |v, _, cx| {
+            assert!(v.flow.redo);
+            v.change(patch(&[("tabLayout", json!("top"))]), true, cx);
+        })
+        .unwrap();
+    assert_eq!(
+        store.snapshot().tab_layout(previewed.as_str()),
+        TabLayout::Top
+    );
+    store
+        .dispatch(Action::CloseWindow { window: previewed })
+        .unwrap();
+    cx.run_until_parked();
+    setup
+        .handle
+        .update(cx, |v, window, cx| {
+            v.refresh_state();
+            assert_eq!(v.target.as_ref(), Some(&replacement));
+            v.cancel(window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        store.snapshot().tab_layout(replacement.as_str()),
+        TabLayout::Top
+    );
 }

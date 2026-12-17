@@ -16,6 +16,7 @@ mod setup_screen;
 mod slots;
 pub mod source;
 pub mod tour;
+mod window_layout;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -103,6 +104,7 @@ pub struct OnboardingWindowView {
     pub(crate) look: Look,
     pub(crate) flow: Flow,
     pub(crate) target: Option<WindowId>,
+    layout_window: Option<WindowId>,
     pub(crate) pin_error: Option<&'static str>,
     pub(crate) pinned_keys: HashMap<(ProfileId, &'static str), pins::TrackedPinEntry>,
     pub(crate) system: OnboardingSystem,
@@ -207,6 +209,7 @@ impl OnboardingWindowView {
             look,
             flow,
             target,
+            layout_window: None,
             pin_error: None,
             pinned_keys: HashMap::new(),
             system,
@@ -372,14 +375,7 @@ impl OnboardingWindowView {
                         from_sync,
                     })
                 }
-                Effect::WindowLayout(layout) => {
-                    if let Some(window) = self.target.clone() {
-                        self.host.dispatch(Action::SetTabLayout {
-                            window: Some(window),
-                            layout,
-                        });
-                    }
-                }
+                Effect::WindowLayout(layout) => self.apply_window_layout(layout),
             }
         }
         self.refresh_state();

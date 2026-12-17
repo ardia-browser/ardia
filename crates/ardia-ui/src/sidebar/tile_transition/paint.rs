@@ -266,6 +266,7 @@ pub struct TileEffect {
     pub progress: f32,
     pub from: TileSwatch,
     pub to: TileSwatch,
+    pub blend: Option<f32>,
 }
 
 impl TileEffect {
@@ -280,16 +281,28 @@ impl TileEffect {
         }
     }
 
-    pub fn on_screen(&self) -> TileSwatch {
-        let p = self.progress.clamp(0.0, 1.0);
-        if !self.directional() {
-            return self.from.toward(self.to, p);
+    pub fn shift(&self) -> f32 {
+        if let Some(blend) = self.blend {
+            return blend.clamp(0.0, 1.0);
         }
-        let shift = match self.phase {
-            Phase::Drain => DRAIN_POOL_SHIFT * p,
-            Phase::Fill => FILL_BODY_SHIFT + (1.0 - FILL_BODY_SHIFT) * p,
-        };
-        self.from.toward(self.to, shift).faded(self.presence())
+        let p = self.progress.clamp(0.0, 1.0);
+        match (self.directional(), self.phase) {
+            (false, _) => p,
+            (true, Phase::Drain) => DRAIN_POOL_SHIFT * p,
+            (true, Phase::Fill) => FILL_BODY_SHIFT + (1.0 - FILL_BODY_SHIFT) * p,
+        }
+    }
+
+    pub fn tinted(&self) -> TileSwatch {
+        self.from.toward(self.to, self.shift())
+    }
+
+    pub fn on_screen(&self) -> TileSwatch {
+        if self.directional() {
+            self.tinted().faded(self.presence())
+        } else {
+            self.tinted()
+        }
     }
 
     pub fn presence(&self) -> f32 {
@@ -315,13 +328,7 @@ impl TileEffect {
     }
 
     pub fn tint(&self, a: Hsla, b: Hsla) -> Hsla {
-        let p = self.progress.clamp(0.0, 1.0);
-        let shift = match (self.directional(), self.phase) {
-            (false, _) => p,
-            (true, Phase::Drain) => DRAIN_POOL_SHIFT * p,
-            (true, Phase::Fill) => FILL_BODY_SHIFT + (1.0 - FILL_BODY_SHIFT) * p,
-        };
-        mix(a, b, shift)
+        mix(a, b, self.shift())
     }
 
     pub(super) fn edge(

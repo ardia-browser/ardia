@@ -62,6 +62,7 @@ struct Run {
     delay: Duration,
     span: Duration,
     start: f32,
+    seeded: bool,
 }
 
 impl Run {
@@ -70,12 +71,16 @@ impl Run {
         (ran.as_secs_f32() / self.span.as_secs_f32().max(f32::EPSILON)).clamp(0.0, 1.0)
     }
 
-    fn progress(&self, now: Instant) -> f32 {
+    fn eased(&self, now: Instant) -> f32 {
         let curve = match self.phase {
             Phase::Drain => CubicBezier::EASE_IN_OUT,
             Phase::Fill => CubicBezier::EMIL_EASE_OUT,
         };
-        self.start + (1.0 - self.start) * curve.ease(f64::from(self.raw(now))) as f32
+        curve.ease(f64::from(self.raw(now))) as f32
+    }
+
+    fn progress(&self, now: Instant) -> f32 {
+        self.start + (1.0 - self.start) * self.eased(now)
     }
 
     fn done(&self, now: Instant) -> bool {
@@ -89,6 +94,7 @@ impl Run {
             progress: self.progress(now),
             from: self.from,
             to: self.to,
+            blend: self.seeded.then(|| self.eased(now)),
         }
     }
 }
@@ -170,20 +176,6 @@ impl Track {
         }
     }
 
-    fn shown(&self, seen: &Seen, now: Instant) -> Option<TileSwatch> {
-        let swatch = seen.swatch?;
-        Some(
-            self.runs
-                .iter()
-                .find(|run| run.key == seen.key && run.phase == Phase::Fill)
-                .map_or(swatch, |run| {
-                    let p = run.progress(now);
-                    run.from
-                        .toward(run.to, FILL_BODY_SHIFT + (1.0 - FILL_BODY_SHIFT) * p)
-                }),
-        )
-    }
-
     fn fade_out(&mut self, key: &str, visible: Option<(TileSwatch, f32)>, now: Instant) {
         if let Some((from, presence)) = visible.filter(|(_, presence)| *presence > VISIBLE_FILL) {
             let ms = (FADE_OUT_MS * presence).max(SHORTEST_RETARGET_DRAIN_MS);
@@ -230,6 +222,7 @@ impl Track {
             delay: Duration::ZERO,
             span,
             start: 0.0,
+            seeded: false,
         });
     }
 
@@ -260,7 +253,8 @@ impl Track {
         let drain_ms = total * DRAIN_SHARE;
         let mut delay_ms = total * FILL_DELAY_SHARE;
         let fill_ms = total - delay_ms;
-        let outgoing = self.shown(a, now);
+        let showing = self.latest(&a.key, now);
+        let outgoing = showing.map(|fx| fx.tinted()).or(a.swatch);
         let visible = self.visible(a, now);
         let filling = self.take(&a.key, Phase::Fill);
         self.forget(&a.key);
@@ -287,6 +281,7 @@ impl Track {
                         delay: Duration::ZERO,
                         span: millis(ms),
                         start,
+                        seeded: filling.is_some(),
                     });
                 }
             }
@@ -294,13 +289,19 @@ impl Track {
         if filling.is_some() {
             delay_ms *= a_shown;
         }
-        let resumed = self.on_screen(&b.key, now);
+        let resuming = self.latest(&b.key, now);
+        let resumed = resuming.map(|fx| fx.on_screen());
         let draining = self.take(&b.key, Phase::Drain);
         self.forget(&b.key);
         let Some(to) = b.swatch else {
             return;
         };
         let from = outgoing.unwrap_or(to);
+        let seeded = draining.is_some();
+        let from = match (&draining, resuming) {
+            (Some(_), Some(fx)) => fx.tinted(),
+            _ => from,
+        };
         let (fill_u, start, delay, span) = match draining {
             Some(run) if run.u == [0.0, 0.0] => {
                 let from = resumed.unwrap_or(to.cleared());
@@ -328,6 +329,7 @@ impl Track {
             delay,
             span,
             start,
+            seeded,
         });
     }
 
@@ -378,6 +380,21 @@ pub fn effect(window: &str, surface: Surface, profile: &str, key: &str) -> Optio
     let owner = track_key(window, surface, profile);
     let now = motion_clock::now();
     TRACKS.with_borrow(|tracks| tracks.get(&owner).and_then(|track| track.effect(key, now)))
+}
+
+pub fn forget_surface(window: &str, surface: Surface) {
+    let prefix = track_prefix(window, surface);
+    TRACKS.with_borrow_mut(|tracks| tracks.retain(|owner, _| !owner.starts_with(&prefix)));
+}
+
+pub fn strip_composed(c: &Chrome, docked: bool) {
+    let window = c.window.id.as_str();
+    if c.layout.shown_sidebar().is_none() {
+        forget_surface(window, Surface::Sidebar);
+    }
+    if !docked {
+        forget_track(window, Surface::Strip, c.window.profile_id.as_str());
+    }
 }
 
 pub fn grid_emptied(c: &Chrome, profile: &str) {
@@ -435,6 +452,9 @@ pub fn grid_step(
     fit: GridFit,
     allow: bool,
 ) -> bool {
+    if c.layout.strip.is_none() {
+        forget_surface(c.window.id.as_str(), Surface::Strip);
+    }
     let columns = fit.columns.max(1);
     let pitch = [fit.width + fit.gap, fit.height + fit.gap];
     let center = |index: usize| {

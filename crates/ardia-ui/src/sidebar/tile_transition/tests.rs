@@ -63,10 +63,21 @@ fn index_of(key: &str) -> usize {
         .unwrap_or_default()
 }
 
+fn brand(key: &str) -> u32 {
+    match key {
+        "gmail" => 0xD9503F,
+        "x" => 0x0F1419,
+        "github" => GITHUB,
+        "youtube" => 0xFF0033,
+        "photos" => 0x4F9A5E,
+        _ => STRIPE,
+    }
+}
+
 fn switch(track: &mut Track, key: &str, now: Instant) -> bool {
     track.step(
         LOOK,
-        Some(seen(key, index_of(key), STRIPE)),
+        Some(seen(key, index_of(key), brand(key))),
         &spots,
         PITCH,
         false,
@@ -113,6 +124,7 @@ fn fill_toward(u: [f32; 2], progress: f32, phase: Phase) -> TileEffect {
         progress,
         from: swatch(STRIPE),
         to: swatch(GITHUB),
+        blend: None,
     }
 }
 
@@ -672,4 +684,128 @@ fn nested_arc_layers_stack_to_the_feathered_coverage() {
             );
         }
     }
+}
+
+#[test]
+fn an_adjacent_switch_takes_200_ms_and_the_farthest_220() {
+    assert_eq!(total_ms(1.0), 200.0);
+    assert_eq!(total_ms(1.5), 205.0);
+    assert_eq!(total_ms(9.0), 220.0);
+    let t0 = crate::sidebar::motion_clock::now();
+    let mut track = Track::default();
+    switch(&mut track, "stripe", t0);
+    switch(&mut track, "youtube", t0);
+    assert!(track.moving(t0 + Duration::from_millis(199)));
+    assert!(!track.moving(t0 + Duration::from_millis(201)));
+}
+
+fn shown_tint(fx: &TileEffect) -> Rgba {
+    Rgba::from(fx.tint(fx.from.wash, fx.to.wash))
+}
+
+fn same_tint(was: Rgba, now: Rgba) -> bool {
+    (was.r - now.r).abs() < 2e-3 && (was.g - now.g).abs() < 2e-3 && (was.b - now.b).abs() < 2e-3
+}
+
+#[test]
+fn a_sweep_that_changes_phase_keeps_the_tint_on_screen() {
+    let t0 = crate::sidebar::motion_clock::now();
+    let mut track = Track::default();
+    switch(&mut track, "stripe", t0);
+    switch(&mut track, "github", t0);
+    let t1 = t0 + Duration::from_millis(60);
+    let filling = track.effect("github", t1).expect("github fills");
+    switch(&mut track, "youtube", t1);
+    let draining = track.effect("github", t1).expect("github drains");
+    assert_eq!(draining.phase, Phase::Drain);
+    assert!(same_tint(shown_tint(&filling), shown_tint(&draining)));
+    let later = track
+        .effect("github", t1 + Duration::from_millis(30))
+        .expect("github keeps draining");
+    assert!(!same_tint(shown_tint(&draining), shown_tint(&later)));
+    let mut track = Track::default();
+    switch(&mut track, "gmail", t0);
+    switch(&mut track, "x", t0);
+    switch(&mut track, "youtube", t0 + Duration::from_millis(40));
+    let t2 = t0 + Duration::from_millis(70);
+    let leaving = track.effect("gmail", t2).expect("gmail drains");
+    switch(&mut track, "gmail", t2);
+    let returning = track.effect("gmail", t2).expect("gmail refills");
+    assert_eq!(returning.phase, Phase::Fill);
+    assert!(same_tint(shown_tint(&leaving), shown_tint(&returning)));
+}
+
+#[test]
+fn every_painted_trace_starts_from_its_own_facing_point() {
+    let half = fill_toward([0.0, 1.0], 0.5, Phase::Fill);
+    let plan = perimeter::plan(&half, TILE, 1.0, 1.0);
+    assert!(!plan.strokes.is_empty() && !plan.bands.is_empty());
+    for stroke in &plan.strokes {
+        let [x, _] = stroke
+            .outline
+            .point((stroke.span[0] + stroke.span[1]) * 0.5);
+        assert!(x.abs() < 0.5, "ring centred at {x} on {:?}", stroke.outline);
+    }
+    for band in &plan.bands {
+        let [x, _] = TILE.point((band.span[0] + band.span[1]) * 0.5);
+        assert!(x.abs() < 0.5, "band centred at {x}");
+    }
+}
+
+#[test]
+fn the_widest_band_stays_inside_the_rounded_tile() {
+    for (outline, presence) in [
+        (Outline::new(55.0, 34.0, 8.0), 0.95),
+        (Outline::new(55.0, 41.0, 10.0), 0.9),
+        (Outline::new(30.0, 28.0, 7.0), 0.95),
+    ] {
+        let fx = fill_toward([122.0, -47.0], presence, Phase::Fill);
+        let plan = perimeter::plan(&fx, outline, 1.0, 1.0);
+        let deepest = plan.bands.iter().map(|band| band.depth).fold(0.0, f32::max);
+        assert!(
+            deepest > outline.radius,
+            "{deepest} must exceed the corner radius"
+        );
+        for band in &plan.bands {
+            let (outer, inner) = perimeter::band_polygon(&outline, band);
+            for point in outer.iter().chain(&inner) {
+                assert!(
+                    outline.contains(*point, 0.01),
+                    "{point:?} leaves {outline:?}"
+                );
+            }
+            let floor = outline.inset(band.depth.min(outline.width.min(outline.height) * 0.5));
+            for point in &inner {
+                assert!(
+                    floor.contains(*point, 0.01),
+                    "{point:?} overshoots {floor:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn hiding_a_surface_forgets_its_tracks_so_returning_shows_no_stale_selection() {
+    let win = "tile-fx-layout";
+    crate::sidebar::motion_clock::step_by_hand();
+    let sidebar = track_key(win, Surface::Sidebar, "profile");
+    step(
+        &sidebar,
+        LOOK,
+        Some(seen("stripe", 3, STRIPE)),
+        &spots,
+        PITCH,
+        true,
+    );
+    forget_surface(win, Surface::Strip);
+    assert_eq!(
+        crate::window::forget::kept_named(win, "tile_transition::TRACKS"),
+        1
+    );
+    forget_surface(win, Surface::Sidebar);
+    assert!(!step(&sidebar, LOOK, None, &spots, PITCH, true));
+    assert!(effect(win, Surface::Sidebar, "profile", "stripe").is_none());
+    crate::window::forget::forget_registered(win);
+    crate::sidebar::motion_clock::run_freely();
 }

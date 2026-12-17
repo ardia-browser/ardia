@@ -2325,35 +2325,35 @@ impl TextInput {
                 .and_then(|later| (later.0)());
             if let Some(reading) = later {
                 let reading = futures::FutureExt::boxed_local(reading);
-                self.paste_when_ready(reading, Self::paste_answer, window, cx);
+                self.paste_when_ready(reading, None, window, cx);
             } else if let Some(text) = clipboard_text(cx) {
                 self.insert_pasted(&text, cx);
             }
             return;
         };
-        self.paste_when_ready((engine.0)(), Self::paste_engine_answer, window, cx);
-    }
-
-    fn paste_answer(&mut self, answer: Option<String>, cx: &mut Context<Self>) {
-        if let Some(text) = answer.filter(|text| !text.is_empty()) {
-            self.insert_pasted(&text, cx);
-        }
+        self.paste_when_ready((engine.0)(), Some(clipboard_text), window, cx);
     }
 
     fn paste_when_ready(
         &mut self,
         mut reading: futures::future::LocalBoxFuture<'static, Option<String>>,
-        paste: fn(&mut Self, Option<String>, &mut Context<Self>),
+        fallback: Option<fn(&mut App) -> Option<String>>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let paste = move |input: &mut Self, answer, cx: &mut Context<Self>| {
+            let text = engine_answer_or(answer, || fallback.and_then(|read| read(cx)));
+            if let Some(text) = text {
+                input.insert_pasted(&text, cx);
+            }
+        };
         if let Some(answer) = futures::FutureExt::now_or_never(&mut reading) {
             paste(self, answer, cx);
             return;
         }
         let session = self.paste.begin();
-        let text_before = self.text.clone();
-        let selection_before = self.selection.clone();
+        let revision = self.text_revision;
+        let selection = self.selection.clone();
         cx.spawn_in(window, async move |input, cx| {
             let answer = reading.await;
             input
@@ -2361,11 +2361,13 @@ impl TextInput {
                     if input.paste.generation != session {
                         return;
                     }
-                    let focused = input.focus.is_focused(window);
-                    if focused && input.text == text_before && input.selection == selection_before {
+                    let current = input.focus.is_focused(window)
+                        && input.text_revision == revision
+                        && input.selection == selection;
+                    if current {
                         paste(input, answer, cx);
                     }
-                    input.release_held_returns(focused, cx);
+                    input.release_held_returns(current && input.text_revision != revision, cx);
                 })
                 .ok();
         })
@@ -2380,8 +2382,8 @@ impl TextInput {
                         if !held.is_empty() {
                             input.paste.generation += 1;
                         }
-                        let focused = input.focus.is_focused(window);
-                        input.release_held_returns(focused, cx);
+                        let replay = fallback.is_some() && input.focus.is_focused(window);
+                        input.release_held_returns(replay, cx);
                     }
                 })
                 .ok();
@@ -2389,19 +2391,13 @@ impl TextInput {
         .detach();
     }
 
-    fn release_held_returns(&mut self, focused: bool, cx: &mut Context<Self>) {
+    fn release_held_returns(&mut self, replay: bool, cx: &mut Context<Self>) {
         if let Some(held) = self.paste.held_returns.take()
-            && focused
+            && replay
         {
             for kind in held {
                 self.press_return(kind, cx);
             }
-        }
-    }
-
-    fn paste_engine_answer(&mut self, answer: Option<String>, cx: &mut Context<Self>) {
-        if let Some(text) = engine_answer_or(answer, || clipboard_text(cx)) {
-            self.insert_pasted(&text, cx);
         }
     }
 
@@ -4990,6 +4986,13 @@ mod tests {
         let (input, cx) = field(cx, false);
 
         input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        cx.simulate_input("x");
+        assert!(input.update(cx, |i, cx| i.undo(cx)));
+        answer("stale after undo");
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "");
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
         cx.run_until_parked();
         assert_eq!(
             text_of(&input, cx),
@@ -5005,6 +5008,38 @@ mod tests {
         answer("late");
         cx.run_until_parked();
         assert_eq!(text_of(&input, cx), "from the phone typed");
+
+        let submissions = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = submissions.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&input, move |_, event: &InputEvent, _| {
+                if matches!(event, InputEvent::Submit(_)) {
+                    seen.set(seen.get() + 1);
+                }
+            })
+            .detach()
+        });
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        answer("");
+        cx.run_until_parked();
+        assert_eq!(submissions.get(), 0);
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        cx.executor().advance_clock(PASTE_HOLDS_RETURN_FOR);
+        cx.run_until_parked();
+        answer("too late");
+        cx.run_until_parked();
+        assert_eq!(submissions.get(), 0);
+        assert_eq!(text_of(&input, cx), "from the phone typed");
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        answer(" and pasted");
+        cx.run_until_parked();
+        assert_eq!(submissions.get(), 1);
+        assert_eq!(text_of(&input, cx), "from the phone typed and pasted");
     }
 
     #[gpui::test]

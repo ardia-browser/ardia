@@ -1473,7 +1473,7 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: linux-rpm-unsigned
+          name: linux
           path: ${{ runner.temp }}/linux
       - name: Sign the self-update manifest
         env:
@@ -1718,7 +1718,7 @@ jobs:
           [ "$HAS_LINUX" != true ] || fetch linux "dist/$VERSION/linux" 1
           [ "$HAS_LINUX_UPDATE" != true ] || fetch linux-update "dist/$VERSION/linux" 1
           [ "$HAS_LINUX_ARM64" != true ] || fetch linux-arm64-signed "dist/$VERSION/linux-arm64" 1
-          [ "$HAS_LINUX_ARM64_FLATPAK" != true ] || fetch linux-arm64-flatpak "$RUNNER_TEMP/linux-arm64-flatpak" 0
+          [ "$HAS_LINUX_ARM64_FLATPAK" != true ] || fetch linux-arm64-flatpak "$RUNNER_TEMP/linux-arm64-flatpak" 1
           [ "$HAS_LINUX_RPM" != true ] || fetch linux-rpm "$RUNNER_TEMP/linux-rpm" 0
           if [ "$HAS_WINDOWS" = true ]; then
             for w in windows-release-x64 windows-release-arm64 windows-release-source; do
@@ -1996,7 +1996,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: linux-rpm-unsigned
+          name: linux
           path: ${{ runner.temp }}/linux
           run-id: ${{ needs.preflight.outputs.source_run_id || github.run_id }}
           github-token: ${{ github.token }}

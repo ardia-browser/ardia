@@ -187,6 +187,7 @@ test("requested Linux and Windows packages must come from the source run, signed
   assert.equal(linux.values.source_has_linux_rpm, "true");
   assert.equal(linux.values.source_has_linux_arm64, "true");
   assert.equal(linux.values.source_has_linux_arm64_flatpak, "true");
+  refused({ linux: "true", artifacts: linuxArtifacts.filter((a) => a !== "linux-arm64-flatpak"), jobsPassed: [...passedJobs, "linux-sign", "linux-arm64-flatpak"] }, /lacks an unexpired linux-arm64-flatpak artifact/);
   assert.equal(promote({ artifacts: linuxArtifacts, jobsPassed: [...passedJobs, "linux-sign"] }).values.source_has_linux, "false");
   refused({ linux: "true", artifacts: [...macArtifacts, "linux"], jobsPassed: [...passedJobs, "linux-sign"] }, /lacks an unexpired linux-update artifact/);
   refused({ linux: "true", artifacts: linuxArtifacts, jobsFailed: ["linux-sign"] }, /linux-sign job didn't pass/);

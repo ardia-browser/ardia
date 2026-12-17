@@ -62,7 +62,12 @@ if [ "${LINUX_REQUESTED:-false}" = true ]; then
   source_has_linux_rpm=$(flag linux-rpm)
   source_has_linux_arm64=$(flag linux-arm64-signed)
   if [ "$source_has_linux_arm64" = true ]; then
-    source_has_linux_arm64_flatpak=$(flag linux-arm64-flatpak)
+    if job_passed linux-arm64-flatpak; then
+      has_artifact linux-arm64-flatpak || fail "source run $FROM_RUN's linux-arm64-flatpak job passed, but it lacks an unexpired linux-arm64-flatpak artifact"
+      source_has_linux_arm64_flatpak=true
+    else
+      source_has_linux_arm64_flatpak=$(flag linux-arm64-flatpak)
+    fi
   fi
 fi
 source_has_windows=false

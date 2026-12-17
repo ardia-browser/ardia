@@ -272,11 +272,11 @@ sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{ print $1 }'; else shasum -a 256 "$1" | awk '{ print $1 }'; fi
 }
 upload_parallel() {
-  local tag="$1" clobber="$2" pids=() failed=0 file rc flag=() ordered=() in_flight=0 max_jobs=10 use_wait_n=0
+  local tag="$1" clobber="$2" pids=() failed=0 file rc flag=() ordered=() max_jobs=10 use_wait_np=0 done_pid next_pids=() p
   shift 2
   [ "$clobber" = 1 ] && flag=(--clobber)
-  if [ "${BASH_VERSINFO[0]:-0}" -gt 4 ] || { [ "${BASH_VERSINFO[0]:-0}" -eq 4 ] && [ "${BASH_VERSINFO[1]:-0}" -ge 3 ]; }; then
-    use_wait_n=1
+  if [ "${BASH_VERSINFO[0]:-0}" -gt 5 ] || { [ "${BASH_VERSINFO[0]:-0}" -eq 5 ] && [ "${BASH_VERSINFO[1]:-0}" -ge 1 ]; }; then
+    use_wait_np=1
   fi
   if [ "$#" -gt 1 ]; then
     while IFS= read -r file; do
@@ -291,17 +291,19 @@ upload_parallel() {
   fi
   for file in "${ordered[@]}"; do
     gh release upload "$tag" -R "$REPO" ${flag[@]+"${flag[@]}"} "$file" &
-    if [ "$use_wait_n" = 1 ]; then
-      in_flight=$((in_flight + 1))
-      if [ "$in_flight" -ge "$max_jobs" ]; then
+    pids+=("$!")
+    if [ "${#pids[@]}" -ge "$max_jobs" ]; then
+      if [ "$use_wait_np" = 1 ]; then
         rc=0
-        wait -n || rc=$?
+        done_pid=""
+        wait -n -p done_pid "${pids[@]}" || rc=$?
         [ "$rc" = 0 ] || failed=1
-        in_flight=$((in_flight - 1))
-      fi
-    else
-      pids+=("$!")
-      if [ "${#pids[@]}" -ge "$max_jobs" ]; then
+        next_pids=()
+        for p in "${pids[@]}"; do
+          [ "$p" = "$done_pid" ] || next_pids+=("$p")
+        done
+        pids=("${next_pids[@]}")
+      else
         rc=0
         wait "${pids[0]}" || rc=$?
         [ "$rc" = 0 ] || failed=1
@@ -309,20 +311,11 @@ upload_parallel() {
       fi
     fi
   done
-  if [ "$use_wait_n" = 1 ]; then
-    while [ "$in_flight" -gt 0 ]; do
-      rc=0
-      wait -n || rc=$?
-      [ "$rc" = 0 ] || failed=1
-      in_flight=$((in_flight - 1))
-    done
-  else
-    for pid in "${pids[@]+"${pids[@]}"}"; do
-      rc=0
-      wait "$pid" || rc=$?
-      [ "$rc" = 0 ] || failed=1
-    done
-  fi
+  for p in "${pids[@]+"${pids[@]}"}"; do
+    rc=0
+    wait "$p" || rc=$?
+    [ "$rc" = 0 ] || failed=1
+  done
   [ "$failed" = 0 ]
 }
 upload_missing() {

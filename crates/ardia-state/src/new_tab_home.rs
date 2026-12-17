@@ -22,6 +22,12 @@ impl NewTabHome {
     }
 }
 
+impl crate::state::BrowserState {
+    pub(crate) fn can_mark_new_tab_home(&self, id: &TabId) -> bool {
+        !self.in_pinned_container(id.as_str()) && self.split_of(id.as_str()).is_none()
+    }
+}
+
 impl Tab {
     pub(crate) fn update_new_tab_home(&mut self, update: &PageUpdate) {
         let address = update.url.as_deref().unwrap_or(&self.url);

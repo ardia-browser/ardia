@@ -732,9 +732,7 @@ impl Tx<'_> {
         mut update: PageUpdate,
     ) -> Result<(), ActionError> {
         update.url = update.url.map(crate::tabs::app_new_tab_address);
-        if update.new_tab_home.flatten().is_some()
-            && (self.s.in_pinned_container(id.as_str()) || self.s.split_of(id.as_str()).is_some())
-        {
+        if update.new_tab_home.flatten().is_some() && !self.s.can_mark_new_tab_home(id) {
             update.new_tab_home = None;
         }
         let tab = self.require_tab(id)?;

@@ -183,7 +183,9 @@ build() {
   local profile_flags=()
   [[ "$profile" == debug ]] || profile_flags=(--profile "$profile")
   if [[ $cranelift -eq 1 ]]; then
-    if ! rustup component list --toolchain nightly --installed 2>/dev/null | grep -q '^rustc-codegen-cranelift'; then
+    local installed
+    installed="$(rustup component list --toolchain nightly --installed 2>/dev/null || true)"
+    if ! grep -q '^rustc-codegen-cranelift' <<<"$installed"; then
       fail "--cranelift needs: rustup toolchain install nightly && rustup component add rustc-codegen-cranelift-preview --toolchain nightly"
     fi
     local section="${profile/debug/dev}"

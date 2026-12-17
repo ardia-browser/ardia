@@ -35,7 +35,7 @@ struct DeckBottomBar: View {
         } else {
           DeckIncognitoSwitch(deck: deck, size: BarInsets.control, action: onIncognito)
         }
-        if deck.tabs.isEmpty && deck.query.isEmpty {
+        if deck.tabs.isEmpty && deck.groups.isEmpty && deck.query.isEmpty {
           Spacer(minLength: 0)
         } else {
           DeckSearchField(deck: deck)

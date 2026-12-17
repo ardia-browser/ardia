@@ -94,9 +94,16 @@ pub struct ChromeProfile {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EdgeStripOverPages {
+    LeftToPage,
+    InputRegion,
+    PageHole,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InputBehavior {
     pub wheel_burst_quiet_hold: bool,
-    pub edge_strip_covers_pages: bool,
+    pub edge_strip_over_pages: EdgeStripOverPages,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -128,7 +135,11 @@ impl InputBehavior {
     pub const fn for_os(platform: Platform) -> Self {
         Self {
             wheel_burst_quiet_hold: matches!(platform, Platform::Linux),
-            edge_strip_covers_pages: !platform.is_mac(),
+            edge_strip_over_pages: match platform {
+                Platform::Mac => EdgeStripOverPages::LeftToPage,
+                Platform::Linux => EdgeStripOverPages::InputRegion,
+                Platform::Windows => EdgeStripOverPages::PageHole,
+            },
         }
     }
 }
@@ -167,7 +178,10 @@ mod tests {
         assert!(!mac.chrome.inline_delete_profile_dialog);
         assert!(!mac.chrome.alert_requires_display);
         assert!(!mac.input.wheel_burst_quiet_hold);
-        assert!(!mac.input.edge_strip_covers_pages);
+        assert_eq!(
+            mac.input.edge_strip_over_pages,
+            EdgeStripOverPages::LeftToPage
+        );
 
         let windows = PlatformProfile::for_os(Platform::Windows);
         assert!(!windows.capabilities.tab_containers());
@@ -183,7 +197,10 @@ mod tests {
         assert!(!windows.chrome.inline_delete_profile_dialog);
         assert!(!windows.chrome.alert_requires_display);
         assert!(!windows.input.wheel_burst_quiet_hold);
-        assert!(windows.input.edge_strip_covers_pages);
+        assert_eq!(
+            windows.input.edge_strip_over_pages,
+            EdgeStripOverPages::PageHole
+        );
 
         let linux = PlatformProfile::for_os(Platform::Linux);
         assert!(linux.capabilities.tab_containers());
@@ -199,7 +216,10 @@ mod tests {
         assert!(linux.chrome.inline_delete_profile_dialog);
         assert!(linux.chrome.alert_requires_display);
         assert!(linux.input.wheel_burst_quiet_hold);
-        assert!(linux.input.edge_strip_covers_pages);
+        assert_eq!(
+            linux.input.edge_strip_over_pages,
+            EdgeStripOverPages::InputRegion
+        );
     }
 
     #[test]

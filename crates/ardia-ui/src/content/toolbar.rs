@@ -738,12 +738,13 @@ pub fn url_trail(url: &str, title: &str, hovered: bool, show_full_url: bool) -> 
             return format!(" {}", percent_decoded(path));
         }
         let host = page_host_label(url);
-        let full = if hovered {
-            ardia_state::omnibox::url::url_for_display(url)
+        let full = ardia_state::omnibox::url::url_for_display(url);
+        let trail = full.strip_prefix(host.as_str()).unwrap_or(&full);
+        return if hovered {
+            trail.to_owned()
         } else {
-            display_url(url)
+            strip_trailing_path_slash(trail).to_owned()
         };
-        return full.strip_prefix(host.as_str()).unwrap_or(&full).to_owned();
     }
     let shows_title = !is_web_url(url)
         && ardia_state::omnibox::url::app_url_origin(url).is_some()
@@ -2240,6 +2241,14 @@ mod tests {
             split_url("https://news.ycombinator.com/"),
             ("news.ycombinator.com".to_owned(), String::new())
         );
+    }
+
+    #[test]
+    fn full_url_does_not_repeat_an_unparseable_host_label() {
+        let url = "bad host/";
+        assert_eq!(page_host_label(url), url);
+        assert_eq!(url_trail(url, "", false, true), "");
+        assert_eq!(url_trail(url, "", true, true), "");
     }
 
     #[test]

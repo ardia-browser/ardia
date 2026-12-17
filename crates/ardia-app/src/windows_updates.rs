@@ -203,6 +203,15 @@ impl Failure {
             Failure::Launch(problem) => format!("the installer didn't start ({problem})"),
         }
     }
+
+    pub fn sentence(&self) -> String {
+        let mut problem = self.describe();
+        if let Some(first) = problem.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        problem.push('.');
+        problem
+    }
 }
 
 fn feed_unreachable(error: NetError) -> Failure {
@@ -731,6 +740,13 @@ fn reopen_after_exit() -> std::io::Result<()> {
 pub fn install_failure_notice() -> String {
     "Ardia couldn't start the update installer, so it didn't update. Choose Update to try again."
         .to_owned()
+}
+
+pub fn fetch_failure_notice(failure: &Failure) -> String {
+    format!(
+        "Ardia couldn't get the update. {} Choose Update to try again.",
+        failure.sentence()
+    )
 }
 
 #[cfg(windows)]
@@ -2000,5 +2016,31 @@ mod tests {
             serde_json::json!({"ACUpdateLastCheckMs": 49, "ACUpdateChannel": "nightly"}),
             "only the newest snapshot is written"
         );
+    }
+
+    #[test]
+    fn a_failed_fetch_reads_as_one_sentence_whichever_way_it_failed() {
+        let failures = [
+            (
+                Failure::Unreachable("no route".to_owned()),
+                "The feed is unreachable (no route).",
+            ),
+            (Failure::Status(503), "The server answered 503."),
+            (
+                Failure::Download("reset".to_owned()),
+                "The download failed (reset).",
+            ),
+            (
+                Failure::Checksum,
+                "The installer isn't a single plain file of the signed size and SHA-256.",
+            ),
+        ];
+        for (failure, sentence) in failures {
+            assert_eq!(failure.sentence(), sentence);
+            assert_eq!(
+                fetch_failure_notice(&failure),
+                format!("Ardia couldn't get the update. {sentence} Choose Update to try again.")
+            );
+        }
     }
 }

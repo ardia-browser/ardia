@@ -1670,6 +1670,7 @@ mod tests {
             ipc: true,
             force_release_notes: false,
             kept_engine_dir: None,
+            named_engine_dir: None,
             tab_freezing: true,
             safe_mode: false,
         };

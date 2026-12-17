@@ -646,6 +646,7 @@ pub fn hosted_coordinator(
             data_dir: Some(config.data_dir.clone()),
             scratch: config.scratch,
             data_dir_from_env: config.data_dir_from_env,
+            named_engine_dir: config.named_engine_dir.clone(),
             force_low_power: config.force_low_power,
             favicon_dir: Some(config.data_dir.join("Favicons")),
             delays_new_tab_pages: true,
@@ -728,6 +729,7 @@ fn run_standalone(
             data_dir: Some(config.data_dir.clone()),
             scratch: config.scratch,
             data_dir_from_env: config.data_dir_from_env,
+            named_engine_dir: config.named_engine_dir.clone(),
             force_low_power: config.force_low_power,
             favicon_dir: Some(config.data_dir.join("Favicons")),
             delays_new_tab_pages: true,
@@ -1168,6 +1170,7 @@ mod launch_session_counts {
             ipc: false,
             force_release_notes: false,
             kept_engine_dir: None,
+            named_engine_dir: None,
             tab_freezing: true,
             safe_mode: false,
         }

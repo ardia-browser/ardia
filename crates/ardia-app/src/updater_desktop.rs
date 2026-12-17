@@ -49,6 +49,8 @@ pub(crate) struct Attached {
     #[cfg(target_os = "linux")]
     pub(crate) named_data_dir: bool,
     #[cfg(target_os = "linux")]
+    pub(crate) named_engine_dir: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
     pub(crate) background: bool,
 }
 
@@ -79,6 +81,8 @@ pub fn attach(coordinator: &Arc<AppCoordinator>) {
             scratch: config.scratch,
             #[cfg(target_os = "linux")]
             named_data_dir: kind::names_data_dir(config),
+            #[cfg(target_os = "linux")]
+            named_engine_dir: config.named_engine_dir.clone(),
             #[cfg(target_os = "linux")]
             background: config.background,
         })
@@ -381,14 +385,28 @@ pub(crate) fn deliver(
             }
         }
         Session::Failed(failure) => {
-            super::clear_install_when_ready_for(Some(session_id));
+            let asked = super::take_install_when_ready_for(Some(session_id)) || install_after;
             note_desktop_failed(failure.downloading(), failure.describe(), session_id);
+            if asked {
+                tell_failed_click(&failure);
+            }
         }
     }
     settle_now();
     notify_updates();
     if let Some(ready) = ready_to_install {
         install_ready(backend, ready, channel);
+    }
+}
+
+fn tell_failed_click(failure: &crate::windows_updates::Failure) {
+    #[cfg(target_os = "linux")]
+    kind::show(kind::fetch_failed(failure));
+    #[cfg(windows)]
+    if let Some(coordinator) = attached_coordinator().upgrade()
+        && !coordinator.show_update_notice(updates::fetch_failure_notice(failure))
+    {
+        log::info!("[updater] no window to tell about the failed update");
     }
 }
 
@@ -647,8 +665,8 @@ mod tests {
 
     use super::*;
     use crate::linux_update_kind::{
-        FOUND, Found, InstallKind, PackageManager, RELAUNCH, RpmRepositories, UpdateNotice,
-        finish_install, installed_awaiting_relaunch, names_data_dir, present_with,
+        FOUND, Found, InstallKind, PackageManager, RELAUNCH, Relaunch, RpmRepositories,
+        UpdateNotice, finish_install, installed_awaiting_relaunch, names_data_dir, present_with,
         relaunch_command, shows_steps, take_relaunch,
     };
 
@@ -844,6 +862,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_relaunch_names_the_engine_folder_only_when_the_launch_did() {
+        let relaunch_args = |engine_dir: Option<&str>| {
+            let relaunch = Relaunch {
+                program: PathBuf::from("/opt/ardia/ardia-launch"),
+                data_dir: None,
+                engine_dir: engine_dir.map(PathBuf::from),
+                background: false,
+            };
+            let (lifeline, _keep) = std::io::pipe().unwrap();
+            relaunch_command(&relaunch, lifeline)
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        let plain = relaunch_args(None);
+        assert_eq!(
+            plain.last().map(String::as_str),
+            Some("/opt/ardia/ardia-launch")
+        );
+        let named = relaunch_args(Some("/srv/profiles/work"));
+        assert_eq!(named[..named.len() - 1], plain[..]);
+        assert_eq!(
+            named.last().map(String::as_str),
+            Some("--user-data-dir=/srv/profiles/work")
+        );
+    }
+
     fn pending_downloaded() -> Option<bool> {
         super::super::pending_update().map(|pending| pending.downloaded)
     }
@@ -864,6 +910,7 @@ mod tests {
                 data_dir: Some(data.path().to_path_buf()),
                 scratch: false,
                 named_data_dir: true,
+                named_engine_dir: Some(data.path().join("engine")),
                 background: true,
             })
         });
@@ -983,6 +1030,11 @@ mod tests {
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
         assert!(args.contains(&launcher.display().to_string()), "{args:?}");
+        assert_eq!(
+            args.last().map(String::as_str),
+            Some(format!("--user-data-dir={}", data.path().join("engine").display()).as_str()),
+            "the explicit engine folder rides along as the launcher's own switch: {args:?}"
+        );
 
         finish_install(
             &backend,
@@ -1208,6 +1260,148 @@ mod tests {
             *slot.borrow_mut() = None;
         });
         PREFS.with(|prefs| *prefs.borrow_mut() = None);
+        super::super::NOTED.with(|noted| noted.borrow_mut().clear());
+        super::super::clear_install_when_ready();
+        set_pending(None);
+    }
+
+    fn app_for_notices() -> Arc<AppCoordinator> {
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_state::BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(
+                    ardia_state::persistence::session::LoadOptions::default(),
+                ),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("failed-update"),
+        ));
+        let engine: Arc<dyn ardia_engine::BrowserEngine> =
+            Arc::new(ardia_engine::MockBrowserEngine::started());
+        let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        app.set_waker(|| {});
+        app.take_effects();
+        app
+    }
+
+    fn notices_shown(app: &AppCoordinator) -> Vec<UpdateNotice> {
+        app.take_effects()
+            .into_iter()
+            .filter_map(|effect| match effect {
+                crate::coordinator::ShellEffect::UpdateNotice(notice, _) => Some(notice),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn managed_install() -> Install {
+        Install {
+            kind: InstallKind::Managed,
+            manager: PackageManager::Package,
+            repositories: RpmRepositories::NONE,
+        }
+    }
+
+    #[test]
+    fn a_failed_update_click_is_told_in_an_alert_and_a_failed_background_run_is_not() {
+        use crate::windows_updates::Failure;
+        let _serial = RELAUNCH_TESTS.lock();
+        super::super::CHANNEL.with(|channel| channel.set(UpdateChannel::Stable));
+        let lib = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let backend = backend_in(lib.path(), downloads.path());
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let session = backend
+            .begin_with_progress(
+                UpdateChannel::Stable,
+                "0.2.51".to_owned(),
+                false,
+                |_, _, _| {},
+                move |session, _, _| {
+                    let _ = done_tx.send(session);
+                },
+            )
+            .expect("a session started");
+        assert_eq!(done_rx.recv().unwrap(), session);
+        let app = app_for_notices();
+        ATTACHED.with(|attached| {
+            *attached.borrow_mut() = Some(Attached {
+                coordinator: Arc::downgrade(&app),
+                data_dir: None,
+                scratch: false,
+                named_data_dir: false,
+                named_engine_dir: None,
+                background: false,
+            })
+        });
+        let fail = |failure: Failure, install_after: bool| {
+            deliver(
+                &backend,
+                current_channel(),
+                session,
+                managed_install(),
+                Session::Failed(failure),
+                install_after,
+            );
+            notices_shown(&app)
+        };
+
+        assert!(
+            fail(Failure::Download("reset".to_owned()), false).is_empty(),
+            "a download Ardia started by itself fails quietly"
+        );
+        assert!(
+            fail(Failure::Status(503), false).is_empty(),
+            "so does a check it ran by itself"
+        );
+
+        super::super::set_install_when_ready_for(Some(session + 1));
+        assert!(
+            fail(Failure::Download("reset".to_owned()), false).is_empty(),
+            "a click recorded for another session isn't this one's"
+        );
+        assert!(
+            super::super::install_when_ready_for(Some(session + 1)),
+            "and stays recorded for that session"
+        );
+
+        super::super::set_install_when_ready_for(Some(session));
+        let asked = fail(Failure::Download("reset".to_owned()), false);
+        assert!(
+            !super::super::install_when_ready(),
+            "the click is spent once its download failed"
+        );
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(asked[0].title, "Ardia couldn't get the update");
+        assert!(
+            asked[0].message.starts_with("The download failed (reset)."),
+            "{asked:?}"
+        );
+        assert_eq!(asked[0].action().url, kind::RELEASES_PAGE);
+
+        let started_by_the_click = fail(Failure::Status(503), true);
+        assert_eq!(started_by_the_click.len(), 1, "{started_by_the_click:?}");
+        assert!(
+            started_by_the_click[0]
+                .message
+                .starts_with("The server answered 503."),
+            "{started_by_the_click:?}"
+        );
+
+        super::super::set_install_when_ready_for(Some(session + 1));
+        deliver(
+            &backend,
+            current_channel(),
+            session + 1,
+            managed_install(),
+            Session::Failed(Failure::Status(503)),
+            true,
+        );
+        assert!(
+            notices_shown(&app).is_empty(),
+            "a session that's no longer current tells nothing"
+        );
+
+        ATTACHED.with(|attached| *attached.borrow_mut() = None);
         super::super::NOTED.with(|noted| noted.borrow_mut().clear());
         super::super::clear_install_when_ready();
         set_pending(None);

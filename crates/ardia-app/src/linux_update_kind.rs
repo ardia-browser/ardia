@@ -268,9 +268,22 @@ pub fn install_failed(version: &str, shown_version: &str, reason: &str) -> Updat
     }
 }
 
+pub fn fetch_failed(failure: &crate::windows_updates::Failure) -> UpdateNotice {
+    UpdateNotice {
+        title: "Ardia couldn't get the update".to_owned(),
+        message: format!(
+            "{} You can get it from its release page.",
+            failure.sentence()
+        ),
+        release_page: RELEASES_PAGE.to_owned(),
+        manager: None,
+    }
+}
+
 pub(crate) struct Relaunch {
     pub(crate) program: std::path::PathBuf,
     pub(crate) data_dir: Option<std::path::PathBuf>,
+    pub(crate) engine_dir: Option<std::path::PathBuf>,
     pub(crate) background: bool,
 }
 
@@ -439,6 +452,7 @@ pub(crate) fn finish_install(
                         .named_data_dir
                         .then(|| attached.data_dir.clone())
                         .flatten(),
+                    engine_dir: attached.named_engine_dir.clone(),
                     background: attached.background,
                 })
             });
@@ -494,7 +508,12 @@ pub(crate) fn relaunch_command(
     lifeline: std::io::PipeReader,
 ) -> std::process::Command {
     let program = relaunch.program.display().to_string();
-    let mut waiter = crate::gpu_access::waiter(lifeline, &program, &[]);
+    let engine_dir: Vec<String> = relaunch
+        .engine_dir
+        .iter()
+        .map(|dir| format!("--user-data-dir={}", dir.display()))
+        .collect();
+    let mut waiter = crate::gpu_access::waiter(lifeline, &program, &engine_dir);
     if let Some(dir) = &relaunch.data_dir {
         waiter.env(crate::cli::DATA_DIR_ENV, dir);
     }

@@ -58,6 +58,7 @@ pub struct LaunchConfig {
     pub ipc: bool,
     pub force_release_notes: bool,
     pub kept_engine_dir: Option<PathBuf>,
+    pub named_engine_dir: Option<PathBuf>,
     pub tab_freezing: bool,
     pub safe_mode: bool,
 }
@@ -642,6 +643,7 @@ pub fn parse(
         ipc,
         force_release_notes,
         kept_engine_dir,
+        named_engine_dir: named_engine,
         tab_freezing,
         safe_mode,
     }))
@@ -1438,12 +1440,15 @@ mod tests {
         let chosen_switch = format!("--user-data-dir={}", chosen.display());
         let named_elsewhere = config(&[chosen_switch.as_str()], &[("HOME", home_text.as_str())]);
         assert_eq!(named_elsewhere.kept_engine_dir, None);
+        assert_eq!(named_elsewhere.named_engine_dir, Some(chosen.clone()));
+        assert_eq!(installed.named_engine_dir, None);
         let single_dash_switch = format!("-user-data-dir={}", chosen.display());
         let single_dash = config(
             &[single_dash_switch.as_str(), "https://example.com/"],
             &[("HOME", home_text.as_str())],
         );
         assert_eq!(single_dash.kept_engine_dir, None);
+        assert_eq!(single_dash.named_engine_dir, Some(chosen));
         assert_eq!(single_dash.switches, vec![single_dash_switch]);
         assert_eq!(
             single_dash.open_urls,
@@ -1454,6 +1459,7 @@ mod tests {
             &[("HOME", home_text.as_str())],
         );
         assert_eq!(bare_single_dash.switches, vec!["-user-data-dir".to_owned()]);
+        assert_eq!(bare_single_dash.named_engine_dir, None);
         assert_eq!(
             bare_single_dash.open_urls,
             vec!["https://example.com/".to_owned()]
@@ -1467,6 +1473,7 @@ mod tests {
             &[relaunch_switch.as_str(), "--", "--user-data-dir=/elsewhere"],
             &[("HOME", home_text.as_str())],
         );
+        assert_eq!(relaunch.named_engine_dir, Some(earlier.clone()));
         if cfg!(target_os = "linux") {
             assert_eq!(relaunch.kept_engine_dir, Some(earlier.clone()));
             assert_eq!(installed.kept_engine_dir, Some(earlier.clone()));

@@ -399,16 +399,23 @@ impl AppCoordinator {
         let folder = crate::reconcile::chromium_profile_folder(folder);
         let state = self.store().snapshot();
         let delay = profile_unload_delay(&state.settings);
-        let in_use = profiles_in_use(&state).contains(&folder);
-        let due = self
-            .bridge
-            .lock()
-            .lifecycle
-            .profiles
-            .idle
-            .due(&folder, now, delay);
-        if !unloadable(&folder) || in_use || !due {
+        let in_use = profiles_in_use(&state);
+        if !unloadable(&folder) || in_use.contains(&folder) {
             return UnloadOutcome::Busy("notDue".into());
+        }
+        {
+            let bridge = self.bridge.lock();
+            let idle = &bridge.lifecycle.profiles.idle;
+            if !idle.due(&folder, now, delay) {
+                return UnloadOutcome::Busy("notDue".into());
+            }
+            if settled
+                && bridge.lifecycle.system.unwrap_or_default().memory_pressure
+                    == MemoryPressure::Normal
+                && idle.kept_hot(&in_use).contains(&folder)
+            {
+                return UnloadOutcome::Busy("keptHot".into());
+            }
         }
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
             return UnloadOutcome::Busy("profile".into());
@@ -1301,6 +1308,39 @@ mod tests {
 
         assert!(idle.ready(&loaded, &personal, 40 * 60_000, None).is_empty());
         assert!(idle.kept_hot(&personal).is_empty());
+    }
+
+    #[test]
+    fn a_settling_unload_rechecks_memory_pressure_before_releasing_a_hot_profile() {
+        let _scope = ControlScope::isolated();
+        let h = Harness::new(0);
+        let work = h.create_profile("Work");
+        h.enable_unload();
+        h.pump();
+        let app = h.app();
+        assert!(app.resolve_profile(&work).is_some());
+        let folder = h.canonical(&work);
+        let in_use = profiles_in_use(&h.snap());
+        {
+            let mut bridge = app.bridge.lock();
+            bridge.lifecycle.system = Some(crate::system_state::SystemState::default());
+            let idle = &mut bridge.lifecycle.profiles.idle;
+            idle.note_shown(&HashSet::from([folder.clone()]), 0);
+            idle.note_shown(&in_use, 1);
+        }
+        assert_eq!(
+            h.unload_idle(&folder, 1 + FIVE_MIN, true),
+            UnloadOutcome::Busy("keptHot".into())
+        );
+        assert!(h.ep(&work).is_some());
+        app.bridge.lock().lifecycle.system = Some(crate::system_state::SystemState {
+            memory_pressure: MemoryPressure::Warning,
+            ..Default::default()
+        });
+        assert_eq!(
+            h.unload_idle(&folder, 1 + FIVE_MIN, true),
+            UnloadOutcome::Unloaded
+        );
     }
 
     #[test]

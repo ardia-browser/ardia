@@ -90,6 +90,11 @@ pub enum LinkClick {
 }
 
 impl Note {
+    fn waiting_for_newer_tab(&self, tab: Instant, now: Instant) -> bool {
+        now.saturating_duration_since(self.at) < FRESH_NOTE
+            && self.at.saturating_duration_since(tab) > OLDER_TAB
+    }
+
     fn into_click(self) -> NotedClick {
         NotedClick {
             url: self.url,
@@ -156,6 +161,16 @@ impl BlankWindowPairing {
         self.notes.len()
     }
 
+    fn waiting_for_fresh_note(&self, tab: EngineTabId, now: Instant) -> bool {
+        self.tabs.iter().any(|t| {
+            t.id == tab
+                && t.url.is_none()
+                && self.notes.iter().any(|note| {
+                    note.waiting_for_newer_tab(t.at, now) && gap(note.at, t.at) <= PAIR_WITHIN
+                })
+        })
+    }
+
     fn expire(&mut self, now: Instant) {
         let notes = self.notes.clone();
         let near_note = |at: Instant| notes.iter().any(|n| gap(n.at, at) <= PAIR_WITHIN);
@@ -184,9 +199,7 @@ impl BlankWindowPairing {
                     if distance > closest || (best.is_some() && distance == closest) {
                         continue;
                     }
-                    let fresh = now.saturating_duration_since(note.at) < FRESH_NOTE;
-                    let after_tab = note.at > tab.at && note.at - tab.at > OLDER_TAB;
-                    if fresh && after_tab {
+                    if note.waiting_for_newer_tab(tab.at, now) {
                         continue;
                     }
                     best = Some((ti, ni, distance));
@@ -485,18 +498,23 @@ impl AppCoordinator {
             return;
         };
         let now = Instant::now();
-        let clicked = {
+        let (clicked, waiting_for_blank) = {
             let mut bridge = self.bridge.lock();
             let notes = bridge.link_notes.entry(opener).or_default();
-            notes
+            let clicked = notes
                 .take_click_for(&[first_url.as_str(), current.as_str()], now)
-                .or_else(|| hidden.then(|| notes.take_hidden_click(tab, now)).flatten())
+                .or_else(|| hidden.then(|| notes.take_hidden_click(tab, now)).flatten());
+            (
+                clicked,
+                hidden && notes.blank.waiting_for_fresh_note(tab, now),
+            )
         };
-        let holding = holds_for_note(
-            since_input(now),
-            crate::peek_links::peek_test_hooks(),
-            tries,
-        );
+        let holding = waiting_for_blank
+            || holds_for_note(
+                since_input(now),
+                crate::peek_links::peek_test_hooks(),
+                tries,
+            );
         let wait = match link_wait(clicked.is_some(), holding, tries) {
             Some(wait) => wait,
             None => {
@@ -676,13 +694,20 @@ mod tests {
     fn a_fresh_note_much_newer_than_the_tab_waits_before_pairing() {
         let then = Instant::now();
         let mut pairing = BlankWindowPairing::default();
-        pairing.opened_blank(tab(3), then);
-        let noted = then + Duration::from_millis(100);
+        pairing.opened_blank(tab(3), then + Duration::from_millis(110));
+        let noted = then + Duration::from_millis(210);
         pairing.noted("https://y.example/".into(), noted);
         assert_eq!(
             pairing.take(tab(3), noted + Duration::from_millis(10)),
             None
         );
+        let retry = noted + MATCH_STEP;
+        let holding = holds_for_note(Some(retry - then), false, LATE_NOTE_TRIES);
+        assert!(!holding);
+        let waiting = holding || pairing.waiting_for_fresh_note(tab(3), retry);
+        assert_eq!(link_wait(false, waiting, LATE_NOTE_TRIES), None);
+        assert!(!pairing.waiting_for_fresh_note(tab(4), retry));
+        assert!(!pairing.waiting_for_fresh_note(tab(3), noted + FRESH_NOTE));
         assert_eq!(
             pairing.take(tab(3), noted + FRESH_NOTE).as_deref(),
             Some("https://y.example/")

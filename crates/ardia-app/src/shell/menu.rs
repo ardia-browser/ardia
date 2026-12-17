@@ -63,11 +63,11 @@ impl Shell {
         state: &ardia_state::BrowserState,
         cx: &App,
     ) -> bool {
-        if !state
-            .window_order
-            .iter()
-            .any(|window| ardia_ui::sidebar::pager::paging(window.as_str()))
-        {
+        if !state.window_order.iter().any(|window| {
+            ardia_ui::sidebar::pager::paging(window.as_str())
+                && crate::host_window::geometry(&self.coordinator, window)
+                    .is_some_and(|frame| frame.is_visible_on_screen() && frame.is_shown_on_screen())
+        }) {
             return false;
         }
         if self

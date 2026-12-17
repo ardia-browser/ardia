@@ -42,6 +42,81 @@ fn seed(browser: &Browser) -> BookmarkId {
     folder
 }
 
+fn right_click(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) {
+    let at = browser.drawn(cx, selector).center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    visual.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+}
+
+#[gpui::test]
+fn the_bar_context_menu_edits_the_clicked_bookmark_and_folder(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    show_bar(&browser, cx);
+    for (item, action, name) in [
+        ("bookmarks-bar-item:Beta", "bookmark-menu:Edit…", "Second"),
+        (
+            "bookmarks-bar-item:Work",
+            "bookmark-menu:Rename…",
+            "Projects",
+        ),
+    ] {
+        right_click(&browser, cx, item);
+        browser.click(cx, action);
+        assert!(browser.bounds(cx, "bookmarks-bar-menu").is_none());
+        browser.keys(cx, "cmd-a");
+        browser.typed(cx, name);
+        browser.keys(cx, "enter");
+    }
+    assert_eq!(bar_titles(&browser), ["Alpha", "Second", "Projects"]);
+}
+
+#[gpui::test]
+fn the_bar_context_menu_dismisses_and_opens_inside_folders(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    show_bar(&browser, cx);
+    right_click(&browser, cx, "bookmarks-bar");
+    browser.drawn(cx, "bookmark-menu:New Folder…");
+    browser.keys(cx, "escape");
+    assert!(browser.bounds(cx, "bookmarks-bar-menu").is_none());
+
+    browser.click(cx, "bookmarks-bar-item:Work");
+    let _clock = super::support::SteppedClock::start();
+    right_click(&browser, cx, "bookmark-folder-row:Inside");
+    browser.click(cx, "bookmark-menu:Open in");
+    browser.drawn(cx, "bookmark-menu:Incognito Window");
+    browser.click(cx, "bookmark-menu:Edit…");
+    browser.drawn(cx, "bookmark-dialog-title:Edit Bookmark");
+}
+
+#[gpui::test]
+fn the_bar_context_menu_can_hide_the_import_button(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let store = browser.host.store();
+    let profile = profile(&browser);
+    let folder = edits::add_folder_to_bar(store, &profile, "Work").unwrap();
+    edits::remove_many(store, &profile, &[folder]).unwrap();
+    show_bar(&browser, cx);
+    right_click(&browser, cx, "bookmarks-bar-import");
+    browser.click(cx, "bookmark-menu:Hide Import Bookmarks Button");
+    assert!(browser.state().settings.bookmarks_import_dismissed);
+}
+
+#[gpui::test]
+fn the_bar_context_menu_uses_the_native_choice_when_available(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    show_bar(&browser, cx);
+    browser.host.set_menu_pick(Some(Some("edit".into())));
+    right_click(&browser, cx, "bookmarks-bar-item:Alpha");
+    assert!(browser.bounds(cx, "bookmarks-bar-menu").is_none());
+    browser.drawn(cx, "bookmark-dialog-title:Edit Bookmark");
+}
+
 #[gpui::test]
 fn the_bar_shows_items_and_other_bookmarks_under_the_toolbar(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);

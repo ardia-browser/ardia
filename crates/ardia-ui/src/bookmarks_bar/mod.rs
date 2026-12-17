@@ -67,7 +67,15 @@ pub struct MenuListCache {
     pub revision: u64,
 }
 
+struct BarMenu {
+    at: gpui::Point<Pixels>,
+    node: Option<BookmarkId>,
+    items: Vec<NativeMenuItem>,
+    open_in: bool,
+}
+
 pub struct BarUi {
+    context_menu: Option<BarMenu>,
     pub panels: Vec<Panel>,
     pub sprung: bool,
     pub last_closed: Option<(String, Instant)>,
@@ -135,6 +143,7 @@ impl SidebarEdge {
 impl BarUi {
     fn new() -> Self {
         BarUi {
+            context_menu: None,
             panels: Vec::new(),
             sprung: false,
             last_closed: None,
@@ -204,7 +213,7 @@ impl BarUi {
     }
 
     pub fn menu_open(&self) -> bool {
-        !self.panels.is_empty()
+        self.context_menu.is_some() || !self.panels.is_empty()
     }
 
     pub fn open_panel(&mut self, panel: Panel, sprung: bool) {
@@ -256,6 +265,7 @@ impl BarUi {
         if outside && let Some(root) = self.panels.iter().find(|p| p.level == 0) {
             self.last_closed = Some((root.key.clone(), motion_clock::now()));
         }
+        self.context_menu = None;
         self.retire(|_| false);
         self.sprung = false;
     }
@@ -301,7 +311,7 @@ pub fn escape(window: &WindowId, cx: &mut App) -> bool {
         return false;
     };
     ui.update(cx, |ui, cx| {
-        if ui.panels.is_empty() {
+        if !ui.menu_open() {
             return false;
         }
         ui.close_all(false);
@@ -629,6 +639,7 @@ pub fn bar_target(tree: &BookmarkTree, node: &BookmarkId) -> native::BarTarget {
 pub fn open_bar_menu(
     ctx: &BarCtx,
     node: Option<BookmarkId>,
+    at: gpui::Point<Pixels>,
     window_handle: AnyWindowHandle,
     cx: &mut App,
 ) {
@@ -643,17 +654,76 @@ pub fn open_bar_menu(
         .as_ref()
         .map_or(native::BarTarget::Bar, |id| bar_target(&tree, id));
     let items = native::bar_menu(&target, shown, ctx.split);
+    show_bar_menu(ctx, node, items, at, window_handle, cx);
+}
+
+fn show_bar_menu(
+    ctx: &BarCtx,
+    node: Option<BookmarkId>,
+    items: Vec<NativeMenuItem>,
+    at: gpui::Point<Pixels>,
+    window_handle: AnyWindowHandle,
+    cx: &mut App,
+) {
     let run_ctx = ctx.clone();
-    show_native(&ctx.host, items, cx, move |choice, cx| {
-        run_bar_choice(&run_ctx, node, &choice, window_handle, cx)
+    let target = node.clone();
+    if show_native(&ctx.host, items.clone(), cx, move |choice, cx| {
+        let _ = window_handle.update(cx, |_, window, cx| {
+            run_bar_choice(&run_ctx, target, &choice, window, cx)
+        });
+    }) {
+        return;
+    }
+    ctx.ui.update(cx, |ui, cx| {
+        ui.close_all(false);
+        ui.closing.clear();
+        ui.context_menu = Some(BarMenu {
+            at,
+            node,
+            items,
+            open_in: false,
+        });
+        cx.notify();
     });
+}
+
+fn context_menu(ctx: &BarCtx, window: &Window, cx: &App) -> Option<AnyElement> {
+    let menu = ctx.ui.read(cx).context_menu.as_ref()?;
+    let node = menu.node.clone();
+    let chooser = ctx.clone();
+    let closer = ctx.window.clone();
+    let toggler = ctx.ui.clone();
+    Some(popup::render(
+        "bookmarks-bar-menu",
+        &menu.items,
+        menu.at,
+        ctx.glass,
+        &ctx.p,
+        window.modifiers().alt,
+        menu.open_in,
+        Rc::new(move |choice, window, cx| {
+            escape(&chooser.window, cx);
+            run_bar_choice(&chooser, node.clone(), &choice, window, cx);
+        }),
+        Rc::new(move |cx| {
+            escape(&closer, cx);
+        }),
+        Rc::new(move |cx| {
+            toggler.update(cx, |ui, cx| {
+                if let Some(menu) = ui.context_menu.as_mut() {
+                    menu.open_in = !menu.open_in;
+                    cx.notify();
+                }
+            })
+        }),
+    ))
 }
 
 fn run_bar_choice(
     ctx: &BarCtx,
     node: Option<BookmarkId>,
     choice: &str,
-    window_handle: AnyWindowHandle,
+    window: &mut Window,
     cx: &mut App,
 ) {
     let Some(tree) = ctx.tree() else {
@@ -699,9 +769,7 @@ fn run_bar_choice(
     match choice {
         "edit" | "rename" => {
             if let Some(id) = node_id {
-                let _ = window_handle.update(cx, |_, window, cx| {
-                    dialog::open_editor(ctx, Some(id), false, None, None, window, cx)
-                });
+                dialog::open_editor(ctx, Some(id), false, None, None, window, cx);
             }
         }
         "delete" => {
@@ -709,11 +777,11 @@ fn run_bar_choice(
                 edits::remove_many(ctx.host.store(), &ctx.profile, std::slice::from_ref(&id));
             }
         }
-        "addPage" => {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                dialog::open_editor(ctx, None, false, Some(parent.clone()), index, window, cx)
-            });
-        }
+        "addPage" => dialog::open_editor(ctx, None, false, Some(parent), index, window, cx),
+        "hide" => ctx.host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("bookmarksImportDismissed", true),
+            from_sync: false,
+        }),
         "addFolder" => dialog::prompt_new_folder(ctx, parent, index, None, cx),
         "manage" => ctx.host.dispatch(Action::SetPopover {
             window: ctx.window.clone(),
@@ -1297,9 +1365,9 @@ impl RenderOnce for BarView {
             .items_center()
             .px(px(fit::PADDING))
             .child(measure(&ctx.ui, "bar".into()))
-            .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
                 cx.stop_propagation();
-                open_bar_menu(&menu_ctx, None, menu_handle, cx);
+                open_bar_menu(&menu_ctx, None, event.position, menu_handle, cx);
             })
             .on_drag_move::<BarDrag>(move |event, _, cx| {
                 let at = (
@@ -1482,11 +1550,11 @@ fn bar_item(
             if !*hovered || !folder {
                 return;
             }
-            let open = hover.ui.read(cx).menu_open() && hover.ui.read(cx).dragging.is_none();
-            if !open {
+            let ui = hover.ui.read(cx);
+            if ui.panels.is_empty() || ui.dragging.is_some() {
                 return;
             }
-            let Some(anchor) = hover.ui.read(cx).rect(&format!("bar:{hover_id}")) else {
+            let Some(anchor) = ui.rect(&format!("bar:{hover_id}")) else {
                 return;
             };
             let parent = hover_id.clone();
@@ -1514,9 +1582,15 @@ fn bar_item(
                 );
             }
         })
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+        .on_mouse_down(MouseButton::Right, move |event, _, cx| {
             cx.stop_propagation();
-            open_bar_menu(&menu, Some(menu_id.clone()), window_handle, cx);
+            open_bar_menu(
+                &menu,
+                Some(menu_id.clone()),
+                event.position,
+                window_handle,
+                cx,
+            );
         })
         .child(
             div().relative().left(px(offset)).child(
@@ -1570,25 +1644,18 @@ fn bar_item(
 
 fn import_button(ctx: &BarCtx, ink: ToolbarInk, window_handle: AnyWindowHandle) -> AnyElement {
     let host = Arc::clone(&ctx.host);
-    let menu_host = Arc::clone(&ctx.host);
-    let _ = window_handle;
+    let menu = ctx.clone();
     div()
         .debug_selector(|| "bookmarks-bar-import".into())
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+        .on_mouse_down(MouseButton::Right, move |event, _, cx| {
             cx.stop_propagation();
-            let host = Arc::clone(&menu_host);
-            show_native(
-                &menu_host,
+            show_bar_menu(
+                &menu,
+                None,
                 native::import_button_menu(),
+                event.position,
+                window_handle,
                 cx,
-                move |choice, _| {
-                    if choice == "hide" {
-                        host.dispatch(Action::UpdateSettings {
-                            patch: SettingsPatch::new().set("bookmarksImportDismissed", true),
-                            from_sync: false,
-                        });
-                    }
-                },
             );
         })
         .child(chip(
@@ -1978,6 +2045,7 @@ impl RenderOnce for LayerView {
         let prompt_view = dialog::render_prompt(&ctx, self.dialog_place, window, cx);
         div()
             .children(menus.into_iter().flatten())
+            .children(context_menu(&ctx, window, cx))
             .children(dialog_view)
             .children(prompt_view)
             .into_any_element()

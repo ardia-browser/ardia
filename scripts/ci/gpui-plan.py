@@ -484,12 +484,12 @@ def prefetch_promisor_blobs(query):
     if not remote:
         return
     checked = subprocess.run(
-        ["git", "cat-file", "--batch-check=%(objectname)"], input=query, cwd=ROOT,
-        env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}, capture_output=True,
+        ["git", "rev-list", "--missing=print", "--no-walk", "--stdin"],
+        input=query, cwd=ROOT, capture_output=True,
     )
     if checked.returncode:
         return
-    missing = [line.split()[0] for line in checked.stdout.splitlines() if line.endswith(b" missing")]
+    missing = [line[1:] for line in checked.stdout.splitlines() if line.startswith(b"?")]
     for start in range(0, len(missing), 10000):
         fetched = subprocess.run(
             ["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "--no-tags", "--no-write-fetch-head",

@@ -356,6 +356,12 @@ fn hash_scroll_blur(blur: crate::ScrollBlur, hasher: &mut FxHasher) {
     hash_f32(blur.top.0, hasher);
     hash_f32(blur.bottom.0, hasher);
     hash_f32(blur.radius.0, hasher);
+    if let Some(focus) = blur.focus {
+        hash_f32(focus.center.x.0, hasher);
+        hash_f32(focus.center.y.0, hasher);
+        hash_f32(focus.reach.width.0, hasher);
+        hash_f32(focus.reach.height.0, hasher);
+    }
 }
 
 fn hash_f32(value: f32, hasher: &mut FxHasher) {

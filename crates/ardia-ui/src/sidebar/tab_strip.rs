@@ -4311,7 +4311,10 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
                     .items_center()
                     .gap(px(CONTROLS_GAP))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(crate::sidebar::header::profile_indicator(c, PROFILE_ROOM))
+                    .child(crate::sidebar::profile_wheel::pill(
+                        c,
+                        crate::sidebar::header::profile_indicator(c, PROFILE_ROOM),
+                    ))
                     .children(update)
                     .when(downloads, |this| {
                         this.child(crate::sidebar::header::downloads_button(c))

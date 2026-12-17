@@ -107,6 +107,7 @@ mod press_scale_reduce_motion;
 mod profile_swipe;
 mod profile_switch_reports;
 mod profile_wheel;
+mod profile_wheel_states;
 mod reduced_motion;
 mod report_sheet;
 mod row_double_click_targets;

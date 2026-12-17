@@ -7,6 +7,7 @@ mod geometry;
 mod glass;
 mod motion;
 mod onboarding;
+mod profiles;
 mod radii;
 mod sidebar;
 mod site;
@@ -127,6 +128,7 @@ enum Section {
     Buttons,
     Icons,
     Sidebar,
+    ProfileSwitcher,
     Site,
     Forms,
     Menus,
@@ -164,6 +166,7 @@ const COMPONENTS: &[(Section, &str)] = &[
 
 const PATTERNS: &[(Section, &str)] = &[
     (Section::Sidebar, "Sidebar"),
+    (Section::ProfileSwitcher, "Profile Switcher"),
     (Section::Site, "Site Controls"),
     (Section::Toolbar, "Toolbar"),
     (Section::Settings, "Settings"),
@@ -220,6 +223,7 @@ struct Gallery {
     form: forms::FormState,
     surface: surfaces::SurfaceState,
     sidebar: sidebar::SidebarState,
+    profile_wheel: profiles::ProfileWheelState,
     onboarding: onboarding::Choices,
 }
 
@@ -310,6 +314,7 @@ impl Gallery {
             form: Default::default(),
             surface: Default::default(),
             sidebar: Default::default(),
+            profile_wheel: Default::default(),
             onboarding: Default::default(),
         }
     }
@@ -401,6 +406,7 @@ impl Render for Gallery {
                     | Section::Feedback
                     | Section::Playground
                     | Section::Sidebar
+                    | Section::ProfileSwitcher
                     | Section::Site
                     | Section::Menus
                     | Section::Materials
@@ -424,6 +430,7 @@ impl Render for Gallery {
             Section::Menus => self.menus(p, cx),
             Section::Surfaces => self.surfaces(p, cx),
             Section::Sidebar => self.sidebar(&look, window, cx),
+            Section::ProfileSwitcher => self.profile_switcher(&look, cx),
             Section::Onboarding => self.onboarding(&look, cx),
             Section::Glyphs => self.glyphs(&look),
             Section::Colors => self.colors(&look.theme, p, cx),
@@ -552,7 +559,7 @@ mod tests {
                 FOUNDATIONS.contains(&(section, name))
             );
         }
-        assert_eq!(CATEGORIES.map(|group| group.len()), [9, 9, 5]);
+        assert_eq!(CATEGORIES.map(|group| group.len()), [9, 9, 6]);
         for (alias, name) in [
             ("layout", "Spacing & Layout"),
             ("spacing", "Spacing & Layout"),

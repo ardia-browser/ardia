@@ -8084,6 +8084,41 @@ impl Window {
             top: top.scale(scale),
             bottom: bottom.scale(scale),
             radius: radius.scale(scale),
+            focus: None,
+        });
+        let result = paint(self);
+        self.next_frame.scene.pop_group();
+        result
+    }
+
+    #[allow(missing_docs)]
+    pub fn with_focus_blur<R>(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        center: Point<Pixels>,
+        reach: Size<Pixels>,
+        radius: Pixels,
+        paint: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        if radius <= Pixels::ZERO
+            || reach.width <= Pixels::ZERO
+            || reach.height <= Pixels::ZERO
+            || !self.platform_window.composites_opacity_groups()
+            || self.next_frame.scene.is_capturing()
+        {
+            return paint(self);
+        }
+        let scale = self.scale_factor();
+        self.next_frame.scene.push_scroll_blur(crate::ScrollBlur {
+            bounds: bounds.scale(scale),
+            top: ScaledPixels(0.),
+            bottom: ScaledPixels(0.),
+            radius: radius.scale(scale),
+            focus: Some(crate::BlurFocus {
+                center: center.scale(scale),
+                reach: reach.scale(scale),
+            }),
         });
         let result = paint(self);
         self.next_frame.scene.pop_group();

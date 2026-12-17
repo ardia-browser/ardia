@@ -29,6 +29,7 @@ pub mod paint_log;
 pub mod peek_backdrop;
 pub mod pinned_grid;
 pub mod pinned_split;
+pub mod profile_wheel;
 pub mod resize;
 pub mod row_look;
 pub mod scroll_edge;
@@ -59,8 +60,7 @@ use std::time::Instant;
 use crate::content::toolbar::{sidebar_field_accessories, sidebar_field_extensions_shown};
 use crate::scale::px;
 use crate::window::place_at::PlaceAt;
-use ardia_state::ProfileId;
-use ardia_state::windows::WindowKind;
+use ardia_state::{ProfileId, windows::WindowKind};
 use ardia_theme::layout::sidebar;
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
@@ -1337,7 +1337,7 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
                     .child(tab_row::new_tab_row(c, true)),
             )
         })
-        .into_any_element()
+        .map(|column| profile_wheel::veiled(c, column))
 }
 
 pub(crate) fn vertical_indicator_element(

@@ -2333,6 +2333,17 @@ impl MetalRenderer {
                         ]
                     }),
                     blur_radius: group.scroll_blur.map_or(0., |blur| blur.radius.0),
+                    focus: group
+                        .scroll_blur
+                        .and_then(|blur| blur.focus)
+                        .map_or([0.; 4], |focus| {
+                            [
+                                focus.center.x.0,
+                                focus.center.y.0,
+                                focus.reach.width.0,
+                                focus.reach.height.0,
+                            ]
+                        }),
                 },
                 mask,
             }));
@@ -3873,6 +3884,7 @@ pub struct GroupComposite {
     pub has_mask: u32,
     pub edges: [f32; 4],
     pub blur_radius: f32,
+    pub focus: [f32; 4],
 }
 
 #[derive(Clone)]
@@ -4661,6 +4673,7 @@ mod tests {
                 top: ScaledPixels(top),
                 bottom: ScaledPixels(bottom),
                 radius: ScaledPixels(4.),
+                focus: None,
             });
             for (x, color) in [(0., gpui::white()), (24., gpui::black())] {
                 let bounds = scaled_bounds(x, 24., 64.);

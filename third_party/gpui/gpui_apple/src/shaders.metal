@@ -1029,6 +1029,7 @@ struct GroupVertexOutput {
   float2 texture_origin [[flat]];
   float4 edges [[flat]];
   float blur_radius [[flat]];
+  float4 focus [[flat]];
 };
 
 vertex GroupVertexOutput group_vertex(
@@ -1042,7 +1043,8 @@ vertex GroupVertexOutput group_vertex(
       to_device_position_impl(origin + unit_vertex * extent, pass),
       group->alpha, group->has_mask, pass->pass_origin, origin,
       float4(group->edges[0], group->edges[1], group->edges[2], group->edges[3]),
-      group->blur_radius};
+      group->blur_radius,
+      float4(group->focus[0], group->focus[1], group->focus[2], group->focus[3])};
 }
 
 float4 group_texel(texture2d<float> source, float2 position) {
@@ -1057,6 +1059,22 @@ float4 group_color(texture2d<float> content, GroupVertexOutput input, float2 pos
   float2 uv = position - input.texture_origin;
   float4 center = group_texel(content, uv);
   if (input.blur_radius <= 0.) return center;
+  if (input.focus.z > 0. && input.focus.w > 0.) {
+    float2 reach = (position - input.focus.xy) / input.focus.zw;
+    float radius = input.blur_radius * (1. - smoothstep(0., 1., length(reach)));
+    if (radius < 0.25) return center;
+    constexpr sampler focus_sampler(coord::pixel, address::clamp_to_edge, filter::linear);
+    float4 color = center;
+    float total = 1.;
+    for (int i = 0; i < 32; ++i) {
+      float spread = sqrt((float(i) + 0.5) / 32.);
+      float turn = float(i) * 2.3999632;
+      float weight = exp(-2. * spread * spread);
+      color += content.sample(focus_sampler, uv + radius * spread * float2(cos(turn), sin(turn))) * weight;
+      total += weight;
+    }
+    return color / total;
+  }
   float4 edges = input.edges;
   float top = edges.z > 0. ? (edges.x + edges.z - position.y) / edges.z : 0.;
   float bottom = edges.w > 0. ? (position.y - edges.y + edges.w) / edges.w : 0.;

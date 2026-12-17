@@ -5,7 +5,7 @@ use super::{
     Bounds, ContentMask, DrawOrder, HitboxId, LiquidGlassRegion, NativeViewId, PaintNativeView,
     PaintOperation, Primitive, PrimitiveBatch, ScaledPixels, Scene, VisualEffectRegion,
 };
-use crate::{LiquidGlassStyle, Rgba};
+use crate::{LiquidGlassStyle, Point, Rgba, Size};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(missing_docs)]
@@ -14,6 +14,14 @@ pub struct ScrollBlur {
     pub top: ScaledPixels,
     pub bottom: ScaledPixels,
     pub radius: ScaledPixels,
+    pub focus: Option<BlurFocus>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(missing_docs)]
+pub struct BlurFocus {
+    pub center: Point<ScaledPixels>,
+    pub reach: Size<ScaledPixels>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -249,6 +257,14 @@ impl Scene {
             .chain(scene.painted_bounds())
             .filter(|bounds| !bounds.is_empty())
             .reduce(|joined, bounds| joined.join(&bounds));
+        let bounds = match (blur, bounds) {
+            (Some(blur), Some(painted)) if blur.focus.is_some() => Some(
+                painted
+                    .dilate(ScaledPixels(blur.radius.0 + 2.))
+                    .intersect(&blur.bounds),
+            ),
+            (_, painted) => painted,
+        };
         let bounds = match surface {
             Some(surface) if !surface.bounds.is_empty() => Some(surface.bounds),
             _ => bounds,
@@ -1272,6 +1288,29 @@ mod tests {
         scene.insert_primitive(opaque(5., 15.));
         scene.insert_primitive(opaque(10., 15.));
         scene.pop_group();
+    }
+
+    #[test]
+    fn a_focus_blur_spreads_past_its_content_up_to_its_area() {
+        let mut scene = Scene::default();
+        scene.push_scroll_blur(ScrollBlur {
+            bounds: square(0., 100.),
+            top: ScaledPixels(0.),
+            bottom: ScaledPixels(0.),
+            radius: ScaledPixels(8.),
+            focus: Some(BlurFocus {
+                center: point(ScaledPixels(50.), ScaledPixels(5.)),
+                reach: size(ScaledPixels(4096.), ScaledPixels(4096.)),
+            }),
+        });
+        scene.insert_primitive(opaque(40., 20.));
+        scene.pop_group();
+        scene.finish();
+        let group = &scene.groups[0];
+        assert_eq!(group.bounds.left(), ScaledPixels(30.));
+        assert_eq!(group.bounds.right(), ScaledPixels(70.));
+        assert_eq!(group.bounds.top(), ScaledPixels(0.));
+        assert_eq!(group.bounds.bottom(), ScaledPixels(10.));
     }
 
     #[test]

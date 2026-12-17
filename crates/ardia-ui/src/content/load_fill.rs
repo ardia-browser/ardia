@@ -33,7 +33,10 @@ pub const PULSE_STEP: f32 = 0.025;
 pub const PULSE_PERIOD: Duration = Duration::from_millis(1800);
 pub const PULSE_LOW: f32 = 0.87;
 pub const SHOW: Duration = Duration::from_millis(200);
-pub const PROGRESS: Duration = Duration::from_millis(250);
+pub const FOLLOW_RATE: f32 = 10.0;
+pub const FINISH_RATE: f32 = 30.0;
+pub const TRICKLE_CEILING: f32 = 0.9;
+pub const TRICKLE_RATE: f32 = 0.3;
 pub const FINISH: Duration = Duration::from_millis(300);
 pub const HOLD: Duration = Duration::from_millis(200);
 pub const HIDE: Duration = Duration::from_millis(250);
@@ -320,6 +323,71 @@ impl Glide {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Follow {
+    from: f32,
+    speed: f32,
+    to: f32,
+    rate: f32,
+    start: Instant,
+}
+
+impl Follow {
+    pub fn rest(value: f32, now: Instant) -> Self {
+        Follow {
+            from: value,
+            speed: 0.0,
+            to: value,
+            rate: 0.0,
+            start: now,
+        }
+    }
+
+    fn state(&self, now: Instant) -> (f32, f32) {
+        let gap = self.from - self.to;
+        if gap == 0.0 || self.rate <= 0.0 {
+            return (self.to, 0.0);
+        }
+        let t = now.saturating_duration_since(self.start).as_secs_f32();
+        let pull = self.speed + self.rate * gap;
+        let left = gap + pull * t;
+        if left * gap <= 0.0 {
+            return (self.to, 0.0);
+        }
+        let decay = (-self.rate * t).exp();
+        (self.to + left * decay, (pull - self.rate * left) * decay)
+    }
+
+    pub fn value(&self, now: Instant) -> f32 {
+        self.state(now).0
+    }
+
+    pub fn target(&self) -> f32 {
+        self.to
+    }
+
+    fn aim(&mut self, to: f32, rate: f32, now: Instant) {
+        let (at, speed) = self.state(now);
+        let toward = (to - at).signum();
+        *self = Follow {
+            from: at,
+            speed: if speed * toward > 0.0 { speed } else { 0.0 },
+            to,
+            rate,
+            start: now,
+        };
+    }
+
+    fn set(&mut self, value: f32, now: Instant) {
+        *self = Follow::rest(value, now);
+    }
+}
+
+pub fn trickled(reached: f32, elapsed: Duration) -> f32 {
+    let room = (TRICKLE_CEILING - reached).max(0.0);
+    reached + room * (1.0 - (-TRICKLE_RATE * elapsed.as_secs_f32()).exp())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Idle,
@@ -331,11 +399,13 @@ pub enum Phase {
 pub struct LoadFill {
     pub phase: Phase,
     loading_since: Option<Instant>,
-    filled: Glide,
+    filled: Follow,
     opacity: Glide,
     comet: Glide,
     anchor: f32,
-    progress: Option<f32>,
+    reported: Option<f32>,
+    reached: f32,
+    stepped: Instant,
     waiting_since: Option<Instant>,
     width: f32,
     shows: &'static str,
@@ -357,11 +427,13 @@ impl LoadFill {
         LoadFill {
             phase: Phase::Idle,
             loading_since: None,
-            filled: Glide::rest(0.0, now),
+            filled: Follow::rest(0.0, now),
             opacity: Glide::rest(0.0, now),
             comet: Glide::rest(0.0, now),
             anchor: 0.0,
-            progress: None,
+            reported: None,
+            reached: 0.0,
+            stepped: now,
             waiting_since: None,
             width: 0.0,
             shows,
@@ -376,43 +448,59 @@ impl LoadFill {
         self.opacity.go(1.0, SHOW, Duration::ZERO, false, now);
         self.anchor = progress;
         self.waiting_since = (!still).then_some(now);
-        self.progress = None;
-        self.refit(progress, now, still);
+        self.reported = Some(progress);
+        self.reached = progress.clamp(0.0, 1.0);
+        self.stepped = now;
+        self.refit(now, still);
     }
 
-    fn refit(&mut self, progress: f32, now: Instant, still: bool) {
+    fn advance(&mut self, progress: f32, now: Instant, still: bool) {
+        if self.reported != Some(progress) {
+            self.reported = Some(progress);
+            if progress - self.anchor >= PULSE_STEP {
+                self.anchor = progress;
+                self.waiting_since = (!still).then_some(now);
+            }
+        }
+        if !still {
+            self.reached = trickled(self.reached, now.saturating_duration_since(self.stepped));
+        }
+        self.stepped = now;
+        self.reached = self.reached.max(progress.clamp(0.0, 1.0));
+        self.refit(now, still);
+    }
+
+    fn refit(&mut self, now: Instant, still: bool) {
         if self.width <= 0.0 {
             return;
         }
-        let to = filled_at(progress, self.width);
-        if self.progress == Some(progress) && (self.filled.to - to).abs() < 1e-4 {
+        let to = filled_at(self.reached, self.width);
+        if (self.filled.target() - to).abs() < 1e-5 {
             return;
         }
-        self.progress = Some(progress);
         if still {
             self.filled.set(to, now);
         } else {
-            self.filled.go(to, PROGRESS, Duration::ZERO, false, now);
+            self.filled.aim(to, FOLLOW_RATE, now);
         }
     }
 
     fn finish(&mut self, now: Instant, still: bool) {
         self.phase = Phase::Finishing;
         self.waiting_since = None;
-        self.progress = None;
+        self.reported = None;
         if still {
             self.filled.set(1.0, now);
             self.comet.set(1.0, now);
             self.opacity.go(0.0, HIDE, HOLD, true, now);
         } else {
-            self.filled.go(1.0, FINISH, Duration::ZERO, false, now);
+            self.filled.aim(1.0, FINISH_RATE, now);
             self.comet.go(1.0, FINISH, Duration::ZERO, false, now);
             self.opacity.go(0.0, HIDE, FINISH + HOLD, true, now);
         }
     }
 
     pub fn sync(&mut self, loading: bool, progress: f32, width: f32, now: Instant, still: bool) {
-        let resized = (self.width - width).abs() > 0.25;
         self.width = width;
         if loading {
             let since = *self.loading_since.get_or_insert(now);
@@ -420,16 +508,7 @@ impl LoadFill {
             if lasting && self.phase != Phase::Loading {
                 self.show(progress, now, still);
             } else if self.phase == Phase::Loading {
-                if self.progress != Some(progress) {
-                    if progress < self.anchor || progress - self.anchor >= PULSE_STEP {
-                        self.anchor = progress;
-                        self.waiting_since = (!still).then_some(now);
-                    }
-                    self.refit(progress, now, still);
-                } else if resized {
-                    self.progress = None;
-                    self.refit(progress, now, still);
-                }
+                self.advance(progress, now, still);
                 if still {
                     self.waiting_since = None;
                 }
@@ -760,6 +839,34 @@ mod tests {
         assert_eq!(plates.cap.glow.last(), Some(&(1.0, 1.0)));
     }
 
+    const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 120);
+
+    fn play(
+        fill: &mut LoadFill,
+        from: Instant,
+        span: Duration,
+        frame: Duration,
+        progress_at: impl Fn(Duration) -> f32,
+    ) -> Vec<f32> {
+        let mut seen = Vec::new();
+        let mut at = Duration::ZERO;
+        while at <= span {
+            let now = from + at;
+            fill.sync(true, progress_at(at), 500.0, now, false);
+            seen.push(fill.frame(now).filled);
+            at += frame;
+        }
+        seen
+    }
+
+    fn shown_fill(t0: Instant, progress: f32) -> (LoadFill, Instant) {
+        let mut fill = LoadFill::new(t0);
+        fill.sync(true, progress, 500.0, t0, false);
+        let shown = t0 + LASTING_AFTER;
+        fill.sync(true, progress, 500.0, shown, false);
+        (fill, shown)
+    }
+
     #[test]
     fn short_loads_never_show_and_lasting_loads_fade_in_then_sweep_out() {
         let t0 = Instant::now();
@@ -770,26 +877,89 @@ mod tests {
         assert_eq!(fill.phase, Phase::Idle);
         assert!(!fill.shown(t0 + Duration::from_millis(100)));
 
-        let start = t0 + Duration::from_millis(200);
-        fill.sync(true, 0.3, 500.0, start, false);
-        fill.sync(true, 0.3, 500.0, start + LASTING_AFTER, false);
+        let (mut fill, shown) = shown_fill(t0, 0.3);
         assert_eq!(fill.phase, Phase::Loading);
-        let shown = start + LASTING_AFTER + SHOW;
-        let frame = fill.frame(shown + PROGRESS);
+        let settled = shown + Duration::from_millis(600);
+        let seen = play(&mut fill, shown, settled - shown, FRAME, |_| 0.3);
+        let frame = fill.frame(settled);
         assert!((frame.opacity - 1.0).abs() < 1e-4);
-        assert!((frame.filled - 0.3).abs() < 1e-4);
+        assert!(frame.filled >= 0.29 && frame.filled < filled_at(TRICKLE_CEILING, 500.0));
+        assert!(seen.windows(2).all(|w| w[1] >= w[0]));
         assert_eq!(frame.comet, 0.0);
 
-        let done = shown + Duration::from_millis(500);
+        let done = settled + FRAME;
         fill.sync(false, 1.0, 500.0, done, false);
         assert_eq!(fill.phase, Phase::Finishing);
         let swept = fill.frame(done + FINISH);
-        assert!((swept.filled - 1.0).abs() < 1e-4 && (swept.comet - 1.0).abs() < 1e-4);
+        assert!((swept.filled - 1.0).abs() < 1e-3 && (swept.comet - 1.0).abs() < 1e-4);
         assert!((swept.opacity - 1.0).abs() < 1e-4);
         let gone = done + FINISH + HOLD + HIDE;
         fill.sync(false, 1.0, 500.0, gone, false);
         assert_eq!(fill.phase, Phase::Idle);
         assert_eq!(fill.frame(gone).opacity, 0.0);
+    }
+
+    fn bursty(at: Duration) -> f32 {
+        match at.as_millis() {
+            0..120 => 0.1,
+            120..180 => 0.18,
+            180..700 => 0.22,
+            700..760 => 0.6,
+            760..900 => 0.42,
+            900..1000 => 0.65,
+            _ => 0.7,
+        }
+    }
+
+    #[test]
+    fn bursty_progress_moves_the_fill_forward_without_stop_start_jerks() {
+        let (mut fill, shown) = shown_fill(Instant::now(), 0.1);
+        let seen = play(&mut fill, shown, Duration::from_millis(1400), FRAME, bursty);
+        assert!(
+            seen.windows(2).all(|w| w[1] >= w[0]),
+            "the fill stepped backwards"
+        );
+        let speeds: Vec<f32> = seen.windows(2).map(|w| w[1] - w[0]).collect();
+        let peak = speeds.iter().copied().fold(0.0, f32::max);
+        let jerk = speeds
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max);
+        assert!(
+            jerk < peak * 0.3,
+            "speed jumped {jerk} in one frame against a peak of {peak}"
+        );
+        assert!(*seen.last().unwrap() < filled_at(1.0, 500.0));
+    }
+
+    #[test]
+    fn a_stalled_load_keeps_creeping_toward_the_ceiling() {
+        let (mut fill, shown) = shown_fill(Instant::now(), 0.1);
+        let seen = play(&mut fill, shown, Duration::from_secs(6), FRAME, |_| 0.1);
+        let every_half_second: Vec<f32> = seen.iter().step_by(60).copied().collect();
+        assert!(
+            every_half_second.windows(2).all(|w| w[1] > w[0]),
+            "the fill sat still: {every_half_second:?}"
+        );
+        assert!(*seen.last().unwrap() < filled_at(TRICKLE_CEILING, 500.0));
+        assert!(*seen.last().unwrap() > 0.5);
+    }
+
+    #[test]
+    fn the_fill_follows_the_same_path_at_60_and_120_hz() {
+        let t0 = Instant::now();
+        let (mut fast, shown) = shown_fill(t0, 0.1);
+        let (mut slow, _) = shown_fill(t0, 0.1);
+        let span = Duration::from_millis(1400);
+        let at_120 = play(&mut fast, shown, span, FRAME, bursty);
+        let at_60 = play(&mut slow, shown, span, FRAME * 2, bursty);
+        for (i, sixty) in at_60.iter().enumerate() {
+            let hundred_twenty = at_120[i * 2];
+            assert!(
+                (sixty - hundred_twenty).abs() < 0.02,
+                "frame {i}: {sixty} at 60 Hz against {hundred_twenty} at 120 Hz"
+            );
+        }
     }
 
     #[test]

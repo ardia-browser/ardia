@@ -1359,6 +1359,23 @@ fn pump_skips_reconcile_and_profile_info_on_scroll_and_progress_events() {
         Some(EngineError::UnknownProfile(engine_profile)),
     );
 
+    let settled_page = || {
+        mock.emit(EngineEvent::LoadingChanged {
+            tab: engine_tab,
+            loading: false,
+        });
+        mock.emit(EngineEvent::NavigationStateChanged {
+            tab: engine_tab,
+            can_go_back: true,
+            can_go_forward: false,
+        });
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_tab,
+            title: "Settled".into(),
+        });
+    };
+    settled_page();
+    app.pump();
     let reconciles_before = app.reconcile_runs.load(Ordering::Relaxed);
     let view = ViewToken::from_raw(1).expect("view token");
     for i in 0..100 {
@@ -1389,13 +1406,20 @@ fn pump_skips_reconcile_and_profile_info_on_scroll_and_progress_events() {
                 main_frame: true,
             },
         });
+        settled_page();
+        mock.emit(EngineEvent::Service(ardia_engine::ServiceEvent {
+            topic: "extensions.action".into(),
+            profile: None,
+            off_the_record: false,
+            payload: serde_json::json!({}),
+        }));
         let report = app.pump();
-        assert_eq!(report.events, 5);
+        assert_eq!(report.events, 9);
     }
     assert_eq!(
         app.reconcile_runs.load(Ordering::Relaxed),
         reconciles_before,
-        "pure scroll, overscroll, status, progress, and page messages must not trigger reconcile"
+        "scroll, status, progress, page messages, load, navigation, title, and extension action ticks must not trigger reconcile"
     );
     assert_eq!(
         app.engine_profile(&profile),

@@ -1870,6 +1870,71 @@ test("a focused text field that turns into a password field still gets the revea
   assert.equal(eye.host.style.display, "block");
 });
 
+test("a page stopping focusin during window capture still gets the reveal eye once typed into", () => {
+  const env = loadPageScript();
+  const eye = vm.runInContext(EYE_PAGE, env.context);
+  vm.runInContext('addEventListener("focusin", (e) => e.stopImmediatePropagation(), true);', env.context);
+  const input = vm.runInContext("new HTMLInputElement()", env.context);
+  input.type = "password";
+  env.document.activeElement = input;
+  env.dispatchAlong([env.sandbox, env.document, input], new env.sandbox.Event("focusin", { target: input }));
+  typeIntoFocused(env, input, "hunter2");
+  assert.ok(eye.host, "the eye was created despite window focusin suppression");
+  assert.equal(eye.host.style.display, "block");
+});
+
+test("a page stopping document capture input or window capture focusout cannot break or pin the lazy input listener", () => {
+  const env = loadPageScript();
+  const eye = vm.runInContext(EYE_PAGE, env.context);
+  vm.runInContext(
+    `
+      document.addEventListener("input", (e) => e.stopImmediatePropagation(), true);
+      addEventListener("focusout", (e) => e.stopImmediatePropagation(), true);
+    `,
+    env.context,
+  );
+  const text = vm.runInContext("new HTMLInputElement()", env.context);
+  env.document.activeElement = text;
+  env.dispatchAlong([env.sandbox, env.document, text], new env.sandbox.Event("focusin", { target: text }));
+  env.document.activeElement = null;
+  env.dispatchAlong([env.sandbox, env.document, text], new env.sandbox.Event("focusout", { target: text }));
+  let typeReads = 0;
+  const spy = vm.runInContext("new HTMLInputElement()", env.context);
+  Object.defineProperty(spy, "type", {
+    get() {
+      typeReads += 1;
+      return "text";
+    },
+  });
+  env.dispatchAlong([env.sandbox, env.document, spy], new env.sandbox.Event("input", { target: spy }));
+  assert.equal(typeReads, 0, "input listener detached despite window focusout suppression");
+
+  const pwd = vm.runInContext("new HTMLInputElement()", env.context);
+  pwd.type = "password";
+  env.document.activeElement = pwd;
+  env.dispatchAlong([env.sandbox, env.document, pwd], new env.sandbox.Event("focusin", { target: pwd }));
+  pwd.value = "hunter2";
+  env.dispatchAlong([env.sandbox, env.document, pwd], new env.sandbox.Event("input", { target: pwd }));
+  assert.ok(eye.host, "the eye was created despite document-capture input suppression");
+  assert.equal(eye.host.style.display, "block");
+  eye.button.handlers.click({ preventDefault() {}, stopPropagation() {} });
+  assert.equal(pwd.type, "text", "the eye revealed the password");
+  env.document.activeElement = null;
+  env.dispatchAlong([env.sandbox, env.document, pwd], new env.sandbox.Event("focusout", { target: pwd }));
+  env.flushTimers();
+  assert.equal(pwd.type, "password", "revealed password still conceals despite window focusout suppression");
+
+  env.document.activeElement = text;
+  env.dispatchAlong([env.sandbox, env.document, text], new env.sandbox.Event("focusin", { target: text }));
+  env.document.activeElement = null;
+  const checkbox = vm.runInContext("new HTMLInputElement()", env.context);
+  checkbox.type = "checkbox";
+  env.dispatchAlong([env.sandbox, env.document, checkbox], new env.sandbox.Event("input", { target: checkbox }));
+  typeReads = 0;
+  env.dispatchAlong([env.sandbox, env.document, spy], new env.sandbox.Event("input", { target: spy }));
+  assert.equal(typeReads, 0, "unfocused input after detached field without focusout detaches the lazy listener");
+});
+
 const PAGE_LISTENER_OVERRIDES = {
   "window's own methods": "addEventListener = function () {}; removeEventListener = function () {};",
   "Window.prototype": `

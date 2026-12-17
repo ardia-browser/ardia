@@ -19,6 +19,7 @@ PartitionAllocLargeEmptySlotSpanRing,PartitionAllocLargeThreadCacheSize,Partitio
 const ENABLED_FEATURES: &str = "WebContentsDiscard,BrowserInitiatedAutomaticPictureInPicture,MacOcclusionForceShutoff,HoldCompositorWhileOccluded:hold_for/120s,V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,\
 ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true,CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s,\
 LazyKeyedServiceInstantiation,DeferSpellcheckInitialization";
+pub const CANVAS_2D_DEFERRED_FLUSH: &str = "Canvas2dDeferredFlush";
 pub const UNFOCUSED_FULL_SCREEN_REFUSAL: &str = "SuppressFullscreenFromUnfocusedView";
 pub const NATIVE_SHARE_PICKER: &str = "UseSCContentSharingPicker";
 pub const MIDDLE_CLICK_AUTOSCROLL: &str = "HeliumMiddleClickAutoscroll";
@@ -107,6 +108,10 @@ impl LaunchOptions {
     }
 
     pub fn to_args(&self) -> Vec<String> {
+        self.to_args_for(cfg!(target_os = "macos"))
+    }
+
+    fn to_args_for(&self, macos: bool) -> Vec<String> {
         let mut args = vec![
             format!("--user-data-dir={}", self.user_data_dir.display()),
             "--enable-smooth-scrolling".into(),
@@ -119,9 +124,10 @@ impl LaunchOptions {
             ENERGY_SAVER_KEEPS_FULL_FRAME_RATE.into(),
             disk_cache_size_switch(),
         ];
-        if cfg!(target_os = "macos") {
+        if macos {
             args.push("--enable-features=AlignWakeUps,TimerSlackMac".into());
             args.push(format!("--disable-features={PWA_NAVIGATION_CAPTURING}"));
+            args.push(format!("--enable-features={CANVAS_2D_DEFERRED_FLUSH}"));
         }
         if self.native_share_picker {
             args.push(format!("--enable-features={NATIVE_SHARE_PICKER}"));
@@ -734,6 +740,29 @@ mod tests {
         for built_in in ENABLED_FEATURES.split(',') {
             assert!(well_formed_enable_entry(built_in), "{built_in}");
         }
+    }
+
+    #[test]
+    fn canvas_2d_deferred_flush_is_enabled_on_macos_only() {
+        let options = hidden_test_launch();
+        assert_eq!(
+            enabled_features(&options.to_args()).contains(&CANVAS_2D_DEFERRED_FLUSH.to_owned()),
+            cfg!(target_os = "macos")
+        );
+        assert!(
+            enabled_features(&options.to_args_for(true))
+                .contains(&CANVAS_2D_DEFERRED_FLUSH.to_owned())
+        );
+        assert!(
+            !enabled_features(&options.to_args_for(false))
+                .contains(&CANVAS_2D_DEFERRED_FLUSH.to_owned())
+        );
+        let mut disabled = hidden_test_launch();
+        disabled.passthrough =
+            strings(&[&format!("--disable-features={CANVAS_2D_DEFERRED_FLUSH}")]);
+        let args = disabled.to_args_for(true);
+        assert!(!enabled_features(&args).contains(&CANVAS_2D_DEFERRED_FLUSH.to_owned()));
+        assert!(disabled_features(&args).contains(&CANVAS_2D_DEFERRED_FLUSH.to_owned()));
     }
 
     #[test]

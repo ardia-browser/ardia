@@ -20,14 +20,35 @@ pub struct PumpReport {
 }
 
 fn event_needs_reconcile(event: &ardia_engine::EngineEvent) -> bool {
-    use ardia_engine::EngineEvent;
+    use ardia_engine::{EngineEvent, ServiceTopic};
     match event {
         EngineEvent::PageScroll { .. }
         | EngineEvent::PageOverscroll { .. }
         | EngineEvent::StatusText { .. }
         | EngineEvent::ProgressChanged { .. }
-        | EngineEvent::PageMessage { .. } => false,
-        EngineEvent::Service(service) => !service.is_tab_strip(),
+        | EngineEvent::PageMessage { .. }
+        | EngineEvent::LoadingChanged { .. }
+        | EngineEvent::NavigationStateChanged { .. }
+        | EngineEvent::TitleChanged { .. }
+        | EngineEvent::ShownTitleChanged { .. }
+        | EngineEvent::FaviconChanged { .. }
+        | EngineEvent::ThemeColorChanged { .. }
+        | EngineEvent::RequestsBlocked { .. }
+        | EngineEvent::SecurityChanged { .. }
+        | EngineEvent::FindMatches { .. } => false,
+        EngineEvent::Service(service) => {
+            !service.is_tab_strip()
+                && !matches!(
+                    service.topic_kind(),
+                    ServiceTopic::ExtensionsAction
+                        | ServiceTopic::ExtensionGrants
+                        | ServiceTopic::HistoryChanged
+                        | ServiceTopic::BookmarksChanged
+                        | ServiceTopic::EngineCounts
+                        | ServiceTopic::PagePressed
+                        | ServiceTopic::CliDevTools
+                )
+        }
         _ => true,
     }
 }

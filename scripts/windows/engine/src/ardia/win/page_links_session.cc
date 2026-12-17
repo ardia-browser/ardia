@@ -43,6 +43,7 @@ void PageLinks::FrameCommitted(content::RenderFrameHost* frame,
     for (const auto& entry : contexts_) {
       SendConfig(entry.first);
     }
+    pending_restore_frames_.clear();
     GetWebContents().ForEachRenderFrameHost(
         [this](content::RenderFrameHost* active) {
           if (active->IsActive()) {

@@ -1267,6 +1267,11 @@
     return !!active && (typeof HTMLInputElement === "function" ? active instanceof HTMLInputElement : active.localName === "input");
   };
   const syncEyeInput = () => {
+    if (revealedField && revealedField.isConnected === false) conceal();
+    if (eyeField && eyeField.isConnected === false) {
+      hideEye();
+      if (!revealedField) setEyeListeners(false);
+    }
     if (!activeIsInput() && !eyeField && !revealedField) setEyeInput(false);
   };
   const onEyeInputFocusOut = guard(syncEyeInput);

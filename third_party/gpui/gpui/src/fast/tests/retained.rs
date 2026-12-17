@@ -3512,3 +3512,78 @@ fn moving_focus_rebuilds_only_the_views_that_read_it() {
     draw(&mut cx);
     assert_eq!(builds(), (3, 1), "an unrelated frame reuses both");
 }
+
+struct KeysReader {
+    builds: Rc<Cell<usize>>,
+}
+
+impl Render for KeysReader {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.builds.set(self.builds.get() + 1);
+        let label = if window.modifiers().shift {
+            "shifted"
+        } else {
+            "plain"
+        };
+        div().size_full().child(label)
+    }
+}
+
+struct KeysHolder {
+    reader: Entity<KeysReader>,
+}
+
+impl Render for KeysHolder {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().child(
+            self.reader
+                .clone()
+                .cached(StyleRefinement::default().w(px(100.)).h(px(20.))),
+        )
+    }
+}
+
+#[test]
+fn activation_rebuilds_views_that_read_keys_released_while_inactive() {
+    let mut cx = TestAppContext::single();
+    let builds = Rc::new(Cell::new(0));
+    let window = cx.add_window({
+        let builds = builds.clone();
+        move |_, cx| KeysHolder {
+            reader: cx.new(|_| KeysReader { builds }),
+        }
+    });
+    let draw = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+    };
+    let mut platform_window = cx.test_window(window.into());
+
+    draw(&mut cx);
+    assert_eq!(builds.get(), 1);
+    platform_window.simulate_input(crate::PlatformInput::ModifiersChanged(
+        crate::ModifiersChangedEvent {
+            modifiers: crate::Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            capslock: Default::default(),
+        },
+    ));
+    draw(&mut cx);
+    assert_eq!(builds.get(), 2, "pressing shift rebuilds the reader");
+
+    platform_window.simulate_active_status_change(true);
+    draw(&mut cx);
+    assert!(
+        cx.update_window(window.into(), |_, window, _| !window.modifiers().shift)
+            .unwrap()
+    );
+    assert_eq!(
+        builds.get(),
+        3,
+        "shift released while inactive rebuilds the reader on activation"
+    );
+}

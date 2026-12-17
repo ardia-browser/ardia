@@ -62,6 +62,7 @@ pub struct HangMonitorPoll {
 enum Request {
     Flush { done: oneshot::Sender<()> },
     Wake,
+    Stop,
 }
 
 /// Polls a [`HangDetector`] on a dedicated OS thread.
@@ -78,6 +79,7 @@ pub(crate) struct HangMonitor {
 impl Drop for HangMonitor {
     fn drop(&mut self) {
         self.registration.unregister();
+        self.requests.send(Request::Stop).ok();
     }
 }
 
@@ -117,7 +119,7 @@ impl HangMonitor {
                         Ok(Request::Wake) | Err(RecvTimeoutError::Timeout) => {
                             (HangMonitorPollReason::Interval, None)
                         }
-                        Err(RecvTimeoutError::Disconnected) => break,
+                        Ok(Request::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                     };
                     thread_registration.unpark();
                     parked = false;
@@ -141,6 +143,7 @@ impl HangMonitor {
                         }
                     }
                 }
+                thread_registration.unregister();
             })?;
         Ok(Self {
             requests,

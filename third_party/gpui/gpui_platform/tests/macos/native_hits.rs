@@ -99,6 +99,7 @@ fn adopt(
     unsafe {
         let first: Retained<AnyObject> = msg_send![class!(NSObject), new];
         let second: Retained<AnyObject> = msg_send![class!(NSObject), new];
+        let third: Retained<AnyObject> = msg_send![class!(NSObject), new];
         let stage = |token: &AnyObject| -> Retained<AnyObject> {
             msg_send![class, gpui_v1_pendingContainerForPage: page, host: host, frame: frame, token: token]
         };
@@ -113,6 +114,10 @@ fn adopt(
         assert_eq!(cancel(&first_parent, &first), Bool::YES);
         assert!(parent().is_null());
         assert!(TRANSITIONS.get()[0] > 0);
+        let abandoned = stage(&third);
+        assert_eq!(pending(&abandoned), Bool::YES);
+        let _: () = msg_send![page, removeFromSuperview];
+        assert!(parent().is_null());
         let staged = stage(&second);
         assert_eq!(pending(&staged), Bool::YES);
         let pointer = Retained::as_ptr(&staged).cast_mut();
@@ -141,6 +146,8 @@ fn adopt(
         );
         assert_eq!(cancel(&staged, &second), Bool::NO);
         assert_eq!(cancel(&first_parent, &first), Bool::NO);
+        assert_eq!(cancel(&abandoned, &third), Bool::YES);
+        assert_eq!(pending(&abandoned), Bool::NO);
         assert_eq!(parent(), pointer);
         let page_window: *mut AnyObject = msg_send![page, window];
         assert_eq!(page_window, host_window);

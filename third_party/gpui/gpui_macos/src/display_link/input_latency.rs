@@ -72,6 +72,26 @@ pub struct FrameTimes {
     pub target: Option<f64>,
 }
 
+#[allow(missing_docs)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DeferredInput {
+    pub input: Option<PendingInput>,
+    pub frame: FrameTimes,
+}
+
+impl DeferredInput {
+    #[allow(missing_docs)]
+    pub fn merge(newer: Option<Self>, older: Option<Self>) -> Option<Self> {
+        match (newer, older) {
+            (Some(newer), Some(older)) => Some(DeferredInput {
+                input: older.input.or(newer.input),
+                frame: newer.frame,
+            }),
+            (newer, older) => newer.or(older),
+        }
+    }
+}
+
 /// Matches inputs to the frames that show them.
 ///
 /// The oldest input not yet shown waits for the next frame that draws. An
@@ -351,12 +371,15 @@ impl InputLatencyLog {
         Some(self.handler(input, frame, armed))
     }
 
-    pub fn defer(&self) -> Option<(PendingInput, FrameTimes)> {
+    pub fn defer(&self) -> Option<DeferredInput> {
         let frame = self.frame.take()?;
         if let Some(armed) = self.watching.take() {
             armed.store(false, Ordering::Relaxed);
         }
-        Some((self.tracker.borrow_mut().in_flight.take()?, frame))
+        Some(DeferredInput {
+            input: self.tracker.borrow_mut().in_flight.take(),
+            frame,
+        })
     }
 
     pub fn watch_input(
@@ -521,7 +544,7 @@ mod tests {
         failed(1.005);
         frames.begin_commit_frame();
         let held = log.arm(None).unwrap();
-        let (oldest, _) = log.defer().unwrap();
+        let oldest = log.defer().unwrap().input.unwrap();
         frames.end_commit_frame(true, false);
         held(1.010);
         assert!(sink.take().is_empty());
@@ -561,7 +584,13 @@ mod tests {
         log.end_frame(true, false);
         let times = frame(2.01, None);
         log.begin_frame(times);
-        assert_eq!(log.defer(), Some((second, times)));
+        assert_eq!(
+            log.defer(),
+            Some(DeferredInput {
+                input: Some(second),
+                frame: times
+            })
+        );
         log.end_frame(true, false);
         assert_eq!(log.tracker.borrow_mut().begin_frame(), None);
     }
@@ -731,5 +760,20 @@ mod tests {
         };
         report_presentation(valid, None, Some(&sink));
         assert_eq!(sink.take(), [valid]);
+    }
+
+    #[test]
+    fn a_superseding_frame_keeps_the_oldest_input_and_reports_its_own_frame_times() {
+        let log = InputLatencyLog::new(None, None);
+        let first = input(InputKind::Scroll, 1.0);
+        log.record_input(first);
+        log.begin_frame(frame(1.01, Some(1.03)));
+        let older = log.defer();
+        log.begin_frame(frame(1.02, Some(1.04)));
+        let newer = log.defer();
+        assert_eq!(newer.map(|deferred| deferred.input), Some(None));
+        let presented = DeferredInput::merge(newer, older).unwrap();
+        assert_eq!(presented.input, Some(first));
+        assert_eq!(presented.frame, frame(1.02, Some(1.04)));
     }
 }

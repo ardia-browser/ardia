@@ -3679,8 +3679,10 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active.set(active);
+                        let keys = crate::fast::dependencies::AmbientInput::of(window);
                         window.modifiers = window.platform_window.modifiers();
                         window.capslock = window.platform_window.capslock();
+                        keys.stamp_changes(window, cx);
                         window.hand_drag_to_platform_on_activation_change(active, cx);
                         window
                             .activation_observers
@@ -4793,7 +4795,7 @@ impl Window {
 
     #[allow(missing_docs)]
     pub fn reveal_native_view_immediately(&self, view: &NativeView) -> bool {
-        self.platform_window.reveal_native_view(view.id())
+        view.window_handle() == self.handle && self.platform_window.reveal_native_view(view.id())
     }
 
     /// Schedule a frame to be drawn on the next animation frame.

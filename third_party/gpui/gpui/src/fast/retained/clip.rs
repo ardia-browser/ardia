@@ -130,9 +130,10 @@ impl Stationary {
         drop(guard);
         let record = window.finish_retained_prepaint(recording, bounds, None, None, None, cx);
         for draw in &mut window.next_frame.deferred_draws[start.deferred_draws_index..] {
-            if let Some(mask) = &mut draw.content_mask {
-                *mask = mask.intersect(&self.clip);
-            }
+            draw.content_mask = Some(
+                draw.content_mask
+                    .map_or(self.clip, |mask| mask.intersect(&self.clip)),
+            );
         }
         let hits = &mut window.next_frame.hitboxes[start.hitboxes_index..];
         let masks = hits

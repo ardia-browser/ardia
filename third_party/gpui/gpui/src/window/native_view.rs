@@ -240,6 +240,10 @@ impl NativeView {
         self.0.id
     }
 
+    pub(crate) fn window_handle(&self) -> AnyWindowHandle {
+        self.0.window
+    }
+
     /// Sets the color shown where the view has not caught up with its element.
     ///
     /// The platform moves the view through its own compositor, so for a frame
@@ -3471,5 +3475,27 @@ mod tests {
             vec!["hello".to_owned()]
         );
         assert!(!still_dragging_inside(cx, window));
+    }
+
+    #[gpui::test]
+    fn a_window_reveals_only_its_own_native_views(cx: &mut TestAppContext) {
+        let first = open_window(cx);
+        let second = open_window(cx);
+        let platform_window = cx.test_window(second.into());
+        platform_window.set_reveals_native_views(true);
+        let foreign = first
+            .update(cx, |view, _, _| view.native_view.clone())
+            .unwrap();
+        let own = second
+            .update(cx, |view, _, _| view.native_view.clone())
+            .unwrap();
+        assert_eq!(foreign.id(), own.id());
+        second
+            .update(cx, |_, window, _| {
+                assert!(!window.reveal_native_view_immediately(&foreign));
+                assert!(window.reveal_native_view_immediately(&own));
+            })
+            .unwrap();
+        assert_eq!(platform_window.revealed_native_views(), vec![own.id()]);
     }
 }

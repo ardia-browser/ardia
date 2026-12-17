@@ -145,3 +145,77 @@ fn a_stationary_clip_reveals_original_geometry_and_retargets_input(cx: &mut Test
     });
     update(cx, 210.);
 }
+
+struct Popover {
+    clicks: Rc<Cell<usize>>,
+}
+
+impl Render for Popover {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let clicks = self.clicks.clone();
+        div().w(px(210.)).h(px(50.)).child(crate::deferred(
+            div()
+                .id("popover")
+                .absolute()
+                .w(px(300.))
+                .h(px(50.))
+                .bg(rgb(0x118844))
+                .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                    clicks.set(clicks.get() + 1)
+                }),
+        ))
+    }
+}
+
+struct PopoverReveal {
+    popover: Entity<Popover>,
+}
+
+impl Render for PopoverReveal {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let clip = Bounds::new(point(px(10.), px(10.)), size(px(37.), px(50.)));
+        div().size_full().child(
+            div()
+                .absolute()
+                .top(px(10.))
+                .left(px(10.))
+                .w(px(300.))
+                .h(px(50.))
+                .child(AnyView::from(self.popover.clone()).stationary_clip(clip, false)),
+        )
+    }
+}
+
+#[gpui::test]
+fn deferred_content_without_its_own_mask_stays_inside_the_stationary_clip(cx: &mut TestAppContext) {
+    let clicks = Rc::new(Cell::new(0));
+    let popover = cx.new(|_| Popover {
+        clicks: clicks.clone(),
+    });
+    let window = cx.open_window(size(px(420.), px(240.)), |_, _| PopoverReveal {
+        popover: popover.clone(),
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.draw(cx).clear(cx);
+        let clip = Bounds::new(point(px(10.), px(10.)), size(px(37.), px(50.)));
+        let color = crate::Background::from(rgb(0x118844));
+        let quad = window
+            .rendered_frame
+            .scene
+            .quads
+            .iter()
+            .find(|quad| quad.background == color)
+            .expect("the deferred popover is painted");
+        assert_eq!(quad.content_mask.bounds, window.cover_bounds(clip));
+    })
+    .unwrap();
+    let mut input = VisualTestContext::from_window(window.into(), cx);
+    input.simulate_click(point(px(180.), px(30.)), Default::default());
+    assert_eq!(
+        clicks.get(),
+        0,
+        "the popover outside the clip takes no input"
+    );
+    input.simulate_click(point(px(30.), px(30.)), Default::default());
+    assert_eq!(clicks.get(), 1);
+}

@@ -161,7 +161,7 @@ impl DeferredPresents<DeferredPresent, native_views::Layout> {
         self.carried
             .iter()
             .chain(self.pending.iter().map(|(_, layout)| layout))
-            .find_map(|layout| layout.deferred_input.map(|(input, _)| input))
+            .find_map(|layout| layout.deferred_input.and_then(|deferred| deferred.input))
     }
 }
 
@@ -221,7 +221,10 @@ fn present_ready(window_state: &Rc<Mutex<MacWindowState>>) {
     let Some((present, mut layout)) = lock.deferred_presents.take_ready() else {
         return;
     };
-    if let Some((input, frame)) = layout.deferred_input
+    if let Some(crate::DeferredInput {
+        input: Some(input),
+        frame,
+    }) = layout.deferred_input
         && let FrameSource::Metal(frames) = &lock.frame_source
         && let Some(log) = &*frames.latency_log()
     {

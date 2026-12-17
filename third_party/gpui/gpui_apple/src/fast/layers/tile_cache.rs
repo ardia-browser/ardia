@@ -151,6 +151,10 @@ impl TileCache {
         })
     }
 
+    pub(crate) fn begin_composition(&mut self) {
+        self.core.begin_composition();
+    }
+
     pub(crate) fn begin_frame(
         &mut self,
         layers: &SceneLayers,

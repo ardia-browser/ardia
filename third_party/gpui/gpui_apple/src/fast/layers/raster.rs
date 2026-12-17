@@ -55,6 +55,27 @@ pub(crate) fn rasterize_tiles(
     surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
     owned_textures: &mut SmallVec<[Retained<ProtocolObject<dyn MTLTexture>>; 4]>,
 ) -> Result<()> {
+    renderer.fast_layers.begin_composition();
+    rasterize_scene_tiles(
+        renderer,
+        scene,
+        format,
+        command_buffer,
+        writer,
+        surface_textures,
+        owned_textures,
+    )
+}
+
+fn rasterize_scene_tiles(
+    renderer: &mut MetalRenderer,
+    scene: &Scene,
+    format: MTLPixelFormat,
+    command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+    writer: &mut InstanceBufferWriter,
+    surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
+    owned_textures: &mut SmallVec<[Retained<ProtocolObject<dyn MTLTexture>>; 4]>,
+) -> Result<()> {
     if scene.layers.frames.is_empty()
         && renderer.fast_layers.is_empty()
         && !renderer.fast_layers.has_failure()
@@ -63,7 +84,7 @@ pub(crate) fn rasterize_tiles(
     }
     if !scene.polychrome_sprites.is_empty() && !scene.layers.frames.is_empty() {
         for child in crate::fast::rounded_clip::child_scenes(scene) {
-            rasterize_tiles(
+            rasterize_scene_tiles(
                 renderer,
                 child,
                 format,

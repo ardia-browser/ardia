@@ -698,7 +698,7 @@ fn prewarm_command_queue(
 pub fn prewarm() -> Result<()> {
     prewarm_primary()?;
     prewarm_secondary()?;
-    SharedMetal::get()?.prewarm_format(drawable_pixel_format(true))
+    prewarm_deep_color()
 }
 
 #[allow(missing_docs)]
@@ -724,6 +724,11 @@ pub fn prewarm_secondary() -> Result<()> {
         .pipelines(drawable_pixel_format(false))?
         .groups(shared)?;
     shared.prewarm_format(MTLPixelFormat::R8Unorm)
+}
+
+#[allow(missing_docs)]
+pub fn prewarm_deep_color() -> Result<()> {
+    SharedMetal::get()?.prewarm_format(drawable_pixel_format(true))
 }
 
 #[allow(missing_docs)]

@@ -933,7 +933,7 @@ pub(super) struct Layout {
     scale_factor: f64,
     gpui_frame: [f64; 4],
     pub(super) deferred_gesture: Option<crate::DeferredGesture>,
-    pub(super) deferred_input: Option<(crate::PendingInput, crate::FrameTimes)>,
+    pub(super) deferred_input: Option<crate::DeferredInput>,
     pub(super) traffic_light: Option<TrafficLightRequest>,
     idle: bool,
 }
@@ -1066,7 +1066,7 @@ impl super::deferred_presents::Supersedes for Layout {
         placements.append(&mut self.placements);
         Layout {
             placements,
-            deferred_input: older.deferred_input.or(self.deferred_input),
+            deferred_input: crate::DeferredInput::merge(self.deferred_input, older.deferred_input),
             traffic_light: TrafficLightRequest::newer(self.traffic_light, older.traffic_light),
             idle: self.idle && older.idle,
             ..self

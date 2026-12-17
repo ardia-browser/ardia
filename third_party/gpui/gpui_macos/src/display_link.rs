@@ -56,7 +56,9 @@ mod metal_frame_source;
 mod vsync_clock;
 
 pub use gesture_mode::{GesturePhase, GesturePresenter, GestureTransition};
-pub use input_latency::{FrameTimes, InputKind, InputLatencyLog, LatencySink, PendingInput};
+pub use input_latency::{
+    DeferredInput, FrameTimes, InputKind, InputLatencyLog, LatencySink, PendingInput,
+};
 pub use metal_frame_source::MetalFrameSource;
 
 use crate::main_thread_marker;

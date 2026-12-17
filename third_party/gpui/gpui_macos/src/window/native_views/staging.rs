@@ -123,46 +123,59 @@ impl Ticket {
         is_in_container(unsafe { gpui.cast::<NSView>().as_ref() }, host)
     }
 
-    fn cancel(self: &Rc<Self>, container: &NSView) -> bool {
-        if layout_writes::in_layout_or_display_callback() {
-            let ticket = self.clone();
-            self.foreground_executor
-                .spawn(async move {
-                    layout_writes::after_callbacks().await;
-                    if let Some(container) = ticket.container.load() {
-                        ticket.cancel(&container);
-                    }
-                })
-                .detach();
-            return true;
-        }
-        let Some(host) = self
+    fn removable(
+        &self,
+        container: &NSView,
+    ) -> Option<(Retained<NSView>, Option<Retained<NSView>>)> {
+        let host = self
             .host
             .load()
-            .filter(|host| self.same_host(container, host))
-        else {
-            return false;
-        };
+            .filter(|host| self.same_host(container, host))?;
         let page = self
             .page
             .load()
             .filter(|page| self.matches(container, page, &host));
-        if page.is_none() && !container.subviews().is_empty() {
-            return false;
-        }
-        if !self.retire(container) {
-            return false;
-        }
+        (page.is_some() || container.subviews().is_empty()).then_some((host, page))
+    }
+
+    fn tear_down(container: &NSView, host: &NSView, page: Option<Retained<NSView>>) {
         with_disabled_actions(|| {
             if let Some(page) = page
                 && is_in_container(&page, container)
             {
                 page.removeFromSuperview();
             }
-            if container.subviews().is_empty() && is_in_container(container, &host) {
+            if container.subviews().is_empty() && is_in_container(container, host) {
                 container.removeFromSuperview();
             }
         });
+    }
+
+    fn cancel(self: &Rc<Self>, container: &NSView) -> bool {
+        if layout_writes::in_layout_or_display_callback() {
+            if !self.retire(container) {
+                return false;
+            }
+            let ticket = self.clone();
+            self.foreground_executor
+                .spawn(async move {
+                    layout_writes::after_callbacks().await;
+                    if let Some(container) = ticket.container.load()
+                        && let Some((host, page)) = ticket.removable(&container)
+                    {
+                        Self::tear_down(&container, &host, page);
+                    }
+                })
+                .detach();
+            return true;
+        }
+        let Some((host, page)) = self.removable(container) else {
+            return false;
+        };
+        if !self.retire(container) {
+            return false;
+        }
+        Self::tear_down(container, &host, page);
         true
     }
 }
@@ -354,8 +367,9 @@ pub(in crate::window) fn try_adopt(
     let page = PENDING.with_borrow(|tickets| {
         tickets.iter().rev().find_map(|ticket| {
             let page = ticket.page.load()?;
+            let container = ticket.container.load()?;
             (Retained::as_ptr(&page).cast::<c_void>() == raw.as_ptr()
-                && ticket.container.load().is_some())
+                && unsafe { page.superview() }.is_some_and(|parent| ptr::eq(&*parent, &*container)))
             .then_some((ticket.clone(), page))
         })
     });

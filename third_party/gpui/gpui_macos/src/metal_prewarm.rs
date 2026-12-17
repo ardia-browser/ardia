@@ -28,14 +28,19 @@ fn queue(qos: DispatchQoS) -> DispatchRetained<DispatchQueue> {
     DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(qos))
 }
 
+const BACKGROUND_STAGES: [fn() -> anyhow::Result<()>; 2] =
+    [renderer::prewarm_secondary, renderer::prewarm_deep_color];
+
 fn warm_primary() {
     if warm(renderer::prewarm_primary) {
-        queue(DispatchQoS::Utility).exec_async(warm_secondary);
+        queue(DispatchQoS::Utility).exec_async(|| {
+            warm_background();
+        });
     }
 }
 
-fn warm_secondary() {
-    warm(renderer::prewarm_secondary);
+fn warm_background() -> bool {
+    BACKGROUND_STAGES.into_iter().all(warm)
 }
 
 fn warm(step: fn() -> anyhow::Result<()>) -> bool {
@@ -73,7 +78,7 @@ mod tests {
     fn first_masked_frame_after_prewarm_builds_no_pipelines() -> anyhow::Result<()> {
         use gpui::{Bounds, ContentMask, DevicePixels, ScaledPixels, Scene, point, size};
         assert!(
-            std::thread::spawn(|| warm(renderer::prewarm))
+            std::thread::spawn(|| warm(renderer::prewarm_primary) && warm_background())
                 .join()
                 .unwrap()
         );

@@ -95,13 +95,12 @@ fn nothing_changes_until_a_token_is_set() {
         Duration::from_millis(motion::HOVER_OUT_MS)
     );
     assert_eq!(live::hover_in(), Duration::from_millis(motion::HOVER_IN_MS));
-    assert_eq!(live::arc_dock(), Duration::from_millis(motion::ARC_DOCK_MS));
     assert_eq!(live::sidebar_show(), Spring::SIDEBAR_SHOW);
     assert_eq!(live::snappy(), Spring::SNAPPY);
     assert_eq!(tokens::display_points(), tokens::DISPLAY_POINTS);
     assert_eq!(tokens::hero_points(), tokens::HERO_POINTS);
     assert_eq!(f32_or(TokenSlot::GlassTintLift, 0.25), 0.25);
-    assert_eq!(duration_ms_or(TokenSlot::ArcDockMs, 100), 100);
+    assert_eq!(duration_ms_or(TokenSlot::PeekInMs, 150), 150);
     assert_eq!(snapshot_json(), "{}");
     assert_eq!(overlay_roles(tokens::DARK), tokens::DARK);
 }

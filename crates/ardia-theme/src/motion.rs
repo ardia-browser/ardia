@@ -54,10 +54,6 @@ pub mod live {
         ms(TokenSlot::PeekInMs, super::PEEK_IN_MS)
     }
 
-    pub fn arc_dock() -> Duration {
-        ms(TokenSlot::ArcDockMs, super::ARC_DOCK_MS)
-    }
-
     pub fn sidebar_show() -> Spring {
         spring_or(
             TokenSlot::SpringSidebarResponse,

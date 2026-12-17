@@ -74,11 +74,14 @@ fn send(app: &mut RunningArdia, private: bool, urls: &[String]) -> Result<(), St
         let reply = match app.ask(offset, OPEN_WINDOW, params) {
             Ok(Reply::Answered(value)) => value,
             Ok(Reply::Refused { message, .. }) => {
-                return Err(format!("{}. Request refused: {message}", progress()));
+                return Err(format!(
+                    "{}. Request refused: {message}. Outcome unknown.",
+                    progress()
+                ));
             }
             Ok(Reply::Later) => {
                 return Err(format!(
-                    "{}. The request timed out and may still take effect.",
+                    "{}. The request timed out. Outcome unknown.",
                     progress()
                 ));
             }
@@ -162,9 +165,12 @@ mod tests {
         config
     }
 
-    fn hand_off(config: &mut LaunchConfig, reply: Value) -> (i32, Vec<Value>) {
+    fn serve(
+        config: &LaunchConfig,
+        mut replies: impl Iterator<Item = Option<Value>> + Send + 'static,
+    ) -> std::thread::JoinHandle<Vec<Value>> {
         let listener = UnixListener::bind(config.socket_path()).unwrap();
-        let server = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(3)))
@@ -172,7 +178,10 @@ mod tests {
             let mut requests = Vec::new();
             for line in BufReader::new(stream.try_clone().unwrap()).lines() {
                 let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
-                let mut answer = reply.clone();
+                let Some(mut answer) = replies.next().unwrap() else {
+                    requests.push(request);
+                    break;
+                };
                 if answer.is_null() {
                     let links = request["params"]["urls"].as_array().unwrap().len();
                     let accepted: Vec<_> = (0..links).collect();
@@ -183,7 +192,11 @@ mod tests {
                 requests.push(request);
             }
             requests
-        });
+        })
+    }
+
+    fn hand_off(config: &mut LaunchConfig, reply: Value) -> (i32, Vec<Value>) {
+        let server = serve(config, std::iter::repeat(Some(reply)));
         let queue = config.data_dir.join("queue");
         let code = hand_off_with(config, None, Duration::ZERO, Some(&queue));
         assert!(!queue.exists());
@@ -228,31 +241,31 @@ mod tests {
     }
 
     #[test]
-    fn losing_the_second_answer_reports_confirmed_progress() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = launch(dir.path(), "--incognito");
-        let listener = UnixListener::bind(config.socket_path()).unwrap();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
-            let first: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
-            let accepted: Vec<_> = (0..64).collect();
-            let reply =
-                json!({"id":first["id"],"result":{"accepted":accepted,"continuation":"next"}});
-            writeln!(stream, "{reply}").unwrap();
-            let second: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
-            assert_eq!(second["params"]["continuation"], "next");
-        });
-        let mut app = super::RunningArdia::connect(&config.socket_path(), Duration::ZERO).unwrap();
-        let urls = vec!["https://private.test/".to_owned(); 65];
-        let error = super::send(&mut app, true, &urls).unwrap_err();
-        server.join().unwrap();
-        assert!(error.contains("64 of 65"));
-        assert!(error.contains("Outcome unknown"));
-        assert!(!error.contains("private.test"));
+    fn forwarded_window_reports_progress_after_a_failed_second_batch() {
+        for reply in [
+            Some(json!({"error":{"code":"refused","message":"refused"}})),
+            Some(json!({"error":{"message":crate::control_protocol::NO_ANSWER_IN_TIME}})),
+            Some(json!({"result":{"opened":true}})),
+            None,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut config = launch(dir.path(), "--new-window");
+            config.open_urls = (0..65).map(|i| format!("https://a.test/{i}")).collect();
+            let server = serve(&config, [Some(Value::Null), reply].into_iter());
+            let error = super::window(
+                &config,
+                super::LaunchWindow::New,
+                Duration::ZERO,
+                None,
+                "Ardia",
+            )
+            .unwrap_err();
+            assert_eq!(server.join().unwrap().len(), 2);
+            assert!(
+                error.contains("64 of 65") && error.contains("unknown"),
+                "{error}"
+            );
+        }
     }
 
     #[test]

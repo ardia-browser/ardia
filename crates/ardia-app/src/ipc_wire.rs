@@ -175,7 +175,7 @@ fn answer_parsed(
                 }
             }
         });
-    } else if method == crate::control_protocol::OPEN_WINDOW {
+    } else if method == crate::control_protocol::OPEN_WINDOW && params.get("more").is_some() {
         post_under(&coordinator, ticket, move |coordinator| {
             crate::launch_open::handoff::receive(
                 coordinator,
@@ -196,7 +196,10 @@ fn answer_parsed(
                 let _ = sender.send(answer);
             });
         });
-    } else if usage || method == "tabs.consoleDelta" {
+    } else if usage
+        || method == "tabs.consoleDelta"
+        || method == crate::control_protocol::OPEN_WINDOW
+    {
         post_under(&coordinator, ticket, move |coordinator| {
             if let Err(problem) = coordinator.control_admits(connection, &method) {
                 let _ = sender.send(Err(problem));
@@ -205,7 +208,9 @@ fn answer_parsed(
             let done = move |answer| {
                 let _ = sender.send(answer);
             };
-            if usage {
+            if method == crate::control_protocol::OPEN_WINDOW {
+                coordinator.open_launch_window_then(&params, done);
+            } else if usage {
                 coordinator.read_workspace_usage(params, done);
             } else {
                 coordinator.read_console_delta(params, done);

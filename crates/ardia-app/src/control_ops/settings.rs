@@ -245,7 +245,7 @@ fn rule(
     let one = |v: Value| Ok(vec![(key.to_owned(), v)]);
     match key {
         "pageEngine" => shaped(settings, key, value, || {
-            if value == "webkit" && !WEBKIT_HERE {
+            if value != "chromium" && !WEBKIT_HERE {
                 Err(format!("pageEngine: {NO_WEBKIT}"))
             } else {
                 one(value.clone())

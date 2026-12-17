@@ -45,9 +45,18 @@ struct PendingSync {
     closed: bool,
 }
 
+struct HubProcess(Child);
+
+impl Drop for HubProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 pub struct HubSession {
     send_port: Mutex<MachPort>,
-    child: Mutex<Option<Child>>,
+    child: Mutex<Option<HubProcess>>,
     listeners: Arc<Mutex<HashMap<u64, ViewListener>>>,
     sync_state: Arc<(Mutex<PendingSync>, Condvar)>,
     stop: Arc<AtomicBool>,
@@ -94,35 +103,28 @@ impl HubSession {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
 
-        let mut child = command.spawn()?;
-        let child_pid = child.id() as i32;
+        let mut child = HubProcess(command.spawn()?);
+        let child_pid = child.0.id() as i32;
 
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut bootstrapped = false;
         while Instant::now() < deadline {
-            if let Ok(Some(status)) = child.try_wait() {
+            if let Ok(Some(status)) = child.0.try_wait() {
                 return Err(io::Error::other(format!(
                     "ladybird-hub exited before Mach bootstrap ({status})"
                 )));
             }
-            if let Some(req) = mach_ipc::receive_bootstrap_request(&bootstrap_recv, 200)? {
-                if req.pid == child_pid {
-                    if let Some(reply_port) = req.reply_port {
-                        mach_ipc::send_transport_ports_to_child(
-                            reply_port,
-                            hub_recv,
-                            ui_send_for_hub,
-                        )?;
-                        bootstrapped = true;
-                        break;
-                    }
-                }
+            if let Some(req) = mach_ipc::receive_bootstrap_request(&bootstrap_recv, 200)?
+                && req.pid == child_pid
+                && let Some(reply_port) = req.reply_port
+            {
+                mach_ipc::send_transport_ports_to_child(reply_port, hub_recv, ui_send_for_hub)?;
+                bootstrapped = true;
+                break;
             }
         }
         drop(bootstrap_recv);
         if !bootstrapped {
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "timed out waiting for ladybird-hub Mach bootstrap",
@@ -364,10 +366,7 @@ impl HubSession {
 
     pub fn shutdown(&self) {
         self.stop.store(true, Ordering::Release);
-        if let Some(mut child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        drop(self.child.lock().unwrap_or_else(|e| e.into_inner()).take());
         if let Some(handle) = self.reader.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = handle.join();
         }
@@ -560,7 +559,7 @@ mod tests {
                         let body = if req.contains("GET /second") {
                             "<!doctype html><html><head><title>Ardia Ladybird Second</title></head><body style='background:#112233;color:#fff'><h1>Second Page</h1></body></html>"
                         } else {
-                            "<!doctype html><html><head><title>Ardia Ladybird First</title></head><body style='background:#224466;color:#fff'><h1>Hello LibWeb</h1><p>findme match</p></body></html>"
+                            "<!doctype html><html><head><title>Ardia Ladybird First</title></head><body style='background:#224466;color:#fff'><input style='position:fixed;inset:0;width:200px;height:60px' oninput='document.title=this.value'><h1>Hello LibWeb</h1><p>findme match</p></body></html>"
                         };
                         let resp = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -646,6 +645,54 @@ mod tests {
             "expected Ladybird compositor to present a frame in remote layer"
         );
 
+        hub.set_focus(view_id, true);
+        for kind in [0, 1] {
+            hub.send_mouse_event(
+                view_id,
+                MouseEventPayload {
+                    kind,
+                    x: 80,
+                    y: 40,
+                    screen_x: 80,
+                    screen_y: 40,
+                    button: 1,
+                    buttons: u8::from(kind == 0),
+                    modifiers: 0,
+                    wheel_delta_x: 0.0,
+                    wheel_delta_y: 0.0,
+                    wheel_tick_120ths_x: 0.0,
+                    wheel_tick_120ths_y: 0.0,
+                    wheel_precision: 0,
+                    scroll_phase: 0,
+                    click_count: 1,
+                },
+            );
+        }
+        for kind in [0, 1] {
+            hub.send_key_event(
+                view_id,
+                KeyEventPayload {
+                    kind,
+                    key: b'A',
+                    modifiers: 0,
+                    code_point: u32::from(b'a'),
+                    repeat: false,
+                    should_insert_text: kind == 0,
+                },
+            );
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !events.lock().unwrap().iter().any(|event| {
+            matches!(event, ViewNotification::Title(t) if t == "a")
+                || matches!(event, ViewNotification::State(s) if s.title == "a")
+        }) {
+            assert!(
+                Instant::now() < deadline,
+                "expected click and keyboard input in LibWeb"
+            );
+            std::thread::park_timeout(Duration::from_millis(20));
+        }
+
         let second_url = format!("http://127.0.0.1:{port}/second");
         hub.load(view_id, &second_url);
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -662,6 +709,7 @@ mod tests {
         }
         assert!(got_second, "expected navigation to second page");
 
+        events.lock().unwrap().clear();
         hub.traverse_history(view_id, -1);
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut went_back = false;

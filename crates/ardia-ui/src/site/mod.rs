@@ -34,6 +34,7 @@ pub enum SiteMsg {
     ZoomChanged(TabId),
     SelectionChanged,
     OpenIn(TabId, Option<ardia_state::model::PageEngine>),
+    OpenOnce(TabId, ardia_state::model::PageEngine),
     TogglePageEngine(TabId),
     ToggleAdaptiveDarkMode(TabId),
 }
@@ -237,6 +238,9 @@ impl SiteUi {
             }
             SiteMsg::OpenIn(tab, None) => {
                 host.page_engine_command(crate::host::PageEngineCommand::Reset(tab));
+            }
+            SiteMsg::OpenOnce(tab, engine) => {
+                host.page_engine_command(crate::host::PageEngineCommand::OpenOnce(tab, engine));
             }
             SiteMsg::TogglePageEngine(tab) => {
                 host.page_engine_command(crate::host::PageEngineCommand::Toggle(tab));

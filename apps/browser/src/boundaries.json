@@ -37,6 +37,18 @@
   },
   "rows": [
     {
+      "id": "ladybird:hub-events",
+      "detected": false,
+      "source": "page",
+      "guard": "The macOS hub reader checks message lengths and endpoint IDs. New tabs require a source view, a matching live page generation and an HTTP or HTTPS site. The coordinator takes the window and profile from the source tab and skips history for private tabs.",
+      "checks": [
+        "crates/ardia-app/src/ladybird/mach_ipc.rs#fn parse_received_message",
+        "crates/ardia-app/src/ladybird/protocol.rs#pub fn decode_hub_message",
+        "crates/ardia-app/src/ladybird/tabs.rs#fn on_ladybird_event",
+        "crates/ardia-app/src/ladybird/tabs.rs#fn note_ladybird_visit"
+      ]
+    },
+    {
       "id": "native-crash:layout-exception",
       "source": "native",
       "guard": "Mac browser crash reports and the saved layout note yield bounded integer counts and fixed writer, view and exception categories. The saved note requires a matching consent period, process ID and crash time within five seconds. Neither the note nor raw exception text is uploaded.",

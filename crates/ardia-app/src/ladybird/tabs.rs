@@ -20,6 +20,7 @@ pub struct LadybirdBook {
     finding: HashMap<TabId, String>,
     visited: HashMap<TabId, String>,
     notified_unavailable: bool,
+    failed: HashSet<TabId>,
 }
 
 fn ladybird_shown_tabs(state: &BrowserState) -> HashSet<TabId> {
@@ -36,6 +37,22 @@ fn ladybird_shown_tabs(state: &BrowserState) -> HashSet<TabId> {
 impl AppCoordinator {
     pub fn offers_ladybird(&self) -> bool {
         self.offers_webkit() && runtime::available()
+    }
+
+    pub(crate) fn check_ladybird(&self, state: &BrowserState) -> bool {
+        if self.offers_ladybird() {
+            return true;
+        }
+        if let Some(window) = self.command_window(state) {
+            let toast = ardia_ui::popovers::toast::toast(
+                runtime::unavailable_reason().to_string(),
+                ToastKind::Info,
+                None,
+                ardia_state::store::now_ms(),
+            );
+            self.dispatch_quietly(Action::PushToast { window, toast });
+        }
+        false
     }
 
     pub fn is_ladybird_page(&self, tab: &TabId) -> bool {
@@ -83,62 +100,56 @@ impl AppCoordinator {
         }
         let engine = tab_engine(state, tab.as_str());
         if engine != PageEngine::Ladybird {
+            self.bridge.lock().ladybird.failed.remove(tab);
             if page::has(tab) {
                 self.close_ladybird_page(tab);
             }
             return false;
         }
-        if crate::webkit::page::has(tab) {
-            self.close_webkit_page(tab);
-        }
-        if let (Some(engine_tab), Some(chromium)) = (self.engine_tab(tab), self.engine()) {
-            self.retire_engine_tab(tab, engine_tab, &chromium);
-        }
-        if !runtime::available() {
-            let warn = {
-                let mut bridge = self.bridge.lock();
-                if bridge.ladybird.notified_unavailable {
-                    false
-                } else {
-                    bridge.ladybird.notified_unavailable = true;
-                    true
-                }
-            };
+        if !page::has(tab) && !runtime::available() {
+            let warn =
+                !std::mem::replace(&mut self.bridge.lock().ladybird.notified_unavailable, true);
             if warn {
-                if let Some(window) = state.tab(tab.as_str()).map(|t| t.window_id.clone()) {
+                self.check_ladybird(state);
+            }
+            return true;
+        }
+        if !page::has(tab) {
+            if self.bridge.lock().ladybird.failed.contains(tab) {
+                return true;
+            }
+            let Some(spec) = self.ladybird_spec(state, tab) else {
+                return true;
+            };
+            let muted = spec.muted;
+            let store = (spec.profile.clone(), spec.private);
+            if page::open(spec).is_none() {
+                self.bridge.lock().ladybird.failed.insert(tab.clone());
+                if let Some(window) = self.command_window(state) {
                     let toast = ardia_ui::popovers::toast::toast(
-                        format!(
-                            "Ladybird engine unavailable\n{}",
-                            runtime::unavailable_reason()
-                        ),
+                        "Ladybird could not start. Check the runtime and switch engines to retry."
+                            .to_string(),
                         ToastKind::Info,
                         None,
                         ardia_state::store::now_ms(),
                     );
                     self.dispatch_quietly(Action::PushToast { window, toast });
                 }
-            }
-            return true;
-        }
-        if !page::has(tab) {
-            let Some(spec) = self.ladybird_spec(state, tab) else {
                 return true;
-            };
+            }
             {
                 let mut bridge = self.bridge.lock();
-                bridge
-                    .ladybird
-                    .applied_muted
-                    .insert(tab.clone(), spec.muted);
-                bridge
-                    .ladybird
-                    .stores
-                    .insert(tab.clone(), (spec.profile.clone(), spec.private));
+                bridge.ladybird.applied_muted.insert(tab.clone(), muted);
+                bridge.ladybird.stores.insert(tab.clone(), store);
             }
-            if page::open(spec).is_some() {
-                log::debug!("{tab} opens in Ladybird (LibWeb)");
-                self.mark_dirty();
-            }
+            log::debug!("{tab} opens in Ladybird (LibWeb)");
+            self.mark_dirty();
+        }
+        if crate::webkit::page::has(tab) {
+            self.close_webkit_page(tab);
+        }
+        if let (Some(engine_tab), Some(chromium)) = (self.engine_tab(tab), self.engine()) {
+            self.retire_engine_tab(tab, engine_tab, &chromium);
         }
         true
     }
@@ -165,25 +176,14 @@ impl AppCoordinator {
         if !self.offers_webkit() {
             return;
         }
-        let live: Vec<TabId> = state
-            .tabs
-            .keys()
-            .filter(|tab| page::has(tab))
-            .cloned()
-            .collect();
-        let gone: Vec<TabId> = {
-            let bridge = self.bridge.lock();
-            bridge
-                .ladybird
-                .stores
-                .keys()
-                .filter(|tab| state.tab(tab.as_str()).is_none())
-                .cloned()
-                .collect()
+        let live: Vec<TabId> = {
+            let mut bridge = self.bridge.lock();
+            bridge.ladybird.failed.retain(|tab| {
+                state.tabs.contains_key(tab)
+                    && tab_engine(state, tab.as_str()) == PageEngine::Ladybird
+            });
+            bridge.ladybird.stores.keys().cloned().collect()
         };
-        for tab in gone {
-            self.close_ladybird_page(&tab);
-        }
         let has_incognito = state
             .windows
             .values()
@@ -191,9 +191,13 @@ impl AppCoordinator {
         if !has_incognito {
             page::end_private_session();
         }
+        if live.is_empty() {
+            return;
+        }
         let shown = ladybird_shown_tabs(state);
         for tab in live {
             let Some(listed) = state.tab(tab.as_str()) else {
+                self.close_ladybird_page(&tab);
                 continue;
             };
             if tab_engine(state, tab.as_str()) != PageEngine::Ladybird {
@@ -376,6 +380,9 @@ impl AppCoordinator {
                 }
             }
             LadybirdEvent::OpenUrl { url, background } => {
+                if ardia_state::engines::site_of(&url).is_none() {
+                    return;
+                }
                 self.dispatch_quietly(Action::NewTab {
                     window: listed.window_id.clone(),
                     tab: NewTab {

@@ -1836,7 +1836,8 @@ impl AppCoordinator {
         let reachable =
             can_switch_engine(&url) || (engine == PageEngine::Chromium && web_store_page(&url));
         let forced = mode_engine_for(&state, listed, &url);
-        if !reachable
+        if (engine == PageEngine::Ladybird && !self.check_ladybird(&state))
+            || !reachable
             || forced.is_some_and(|forced| forced != engine)
             || routed.as_ref().is_some_and(|routed| !routed(self, &url))
         {
@@ -2104,6 +2105,10 @@ impl AppCoordinator {
     ) -> HashMap<(ProfileId, String, PageEngine), ModeCarry> {
         let mut groups = HashMap::new();
         for (id, to, url) in moving {
+            if *to == PageEngine::Ladybird || tab_engine(state, id.as_str()) == PageEngine::Ladybird
+            {
+                continue;
+            }
             let tab = &state.tabs[id];
             let Some(origin) = site_of(url).filter(|_| !tab.is_incognito()) else {
                 continue;
@@ -2162,6 +2167,9 @@ impl AppCoordinator {
 
     pub fn change_engine_mode(&self, mode: EngineMode) {
         let before = self.store().snapshot();
+        if mode == EngineMode::Ladybird && !self.check_ladybird(&before) {
+            return;
+        }
         if self.bridge.lock().webkit.mode_pending.is_some() || before.settings.engine_mode == mode {
             return;
         }

@@ -157,6 +157,7 @@ fn main() {
     );
     assert!(loaded_second, "expected navigation to Page 2");
 
+    events.lock().unwrap().clear();
     page::go_back(&tab);
     let went_back = pump_until(
         Duration::from_secs(10),
@@ -171,7 +172,27 @@ fn main() {
     );
     assert!(went_back, "expected go_back to return to /page1");
 
+    events.lock().unwrap().clear();
+    page::go_forward(&tab);
+    let observed = |matches: fn(&LadybirdEvent) -> bool| {
+        let events = Arc::clone(&events);
+        pump_until(
+            Duration::from_secs(10),
+            Box::new(move || events.lock().unwrap().iter().any(matches)),
+        )
+    };
+    assert!(
+        observed(
+            |event| matches!(event, LadybirdEvent::Navigation(nav) if nav.url.ends_with("/page2") && !nav.loading && nav.title == "Ladybird Native Page 2")
+        ),
+        "forward navigation failed"
+    );
+    events.lock().unwrap().clear();
     page::zoom_step(&tab, 1);
+    assert!(
+        observed(|event| matches!(event, LadybirdEvent::Zoom(level) if *level > 1.0)),
+        "zoom did not increase"
+    );
     page::set_muted(&tab, true);
     page::recolor_backdrop(
         &tab,
@@ -182,7 +203,18 @@ fn main() {
             a: 1.0,
         },
     );
+    events.lock().unwrap().clear();
     page::reload(&tab, false);
+    assert!(
+        observed(|event| matches!(event, LadybirdEvent::Navigation(nav) if nav.loading)),
+        "reload never started"
+    );
+    assert!(
+        observed(
+            |event| matches!(event, LadybirdEvent::Committed { url } if url.ends_with("/page2"))
+        ),
+        "reload never committed"
+    );
 
     page::close(&tab);
     assert!(!page::has(&tab));

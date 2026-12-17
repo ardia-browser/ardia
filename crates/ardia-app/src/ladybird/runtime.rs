@@ -20,12 +20,9 @@ pub fn hub_path() -> Option<PathBuf> {
             return Some(candidate);
         }
     }
-    for candidate in default_hub_candidates() {
-        if is_executable(&candidate) {
-            return Some(candidate);
-        }
-    }
-    None
+    default_hub_candidates()
+        .into_iter()
+        .find(|candidate| is_executable(candidate))
 }
 
 pub fn available() -> bool {

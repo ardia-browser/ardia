@@ -181,6 +181,9 @@ impl UiHost for AppCoordinator {
             PageEngineCommand::OpenIn { tab, engine } => {
                 self.open_page_in_engine(&tab, engine, Some(Some(engine)), true);
             }
+            PageEngineCommand::OpenOnce(tab, engine) => {
+                self.open_page_in_engine(&tab, engine, None, true)
+            }
             PageEngineCommand::Toggle(tab) => self.toggle_engine_of(&tab),
             PageEngineCommand::Reset(tab) => {
                 let state = self.store.snapshot();

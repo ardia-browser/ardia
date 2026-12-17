@@ -56,9 +56,8 @@ mod mac {
 
     thread_local! {
         static PAGES: RefCell<HashMap<TabId, LivePage>> = RefCell::new(HashMap::new());
+        static HUBS: RefCell<HashMap<String, Arc<HubSession>>> = RefCell::new(HashMap::new());
     }
-
-    static HUBS: Mutex<Option<HashMap<String, Arc<HubSession>>>> = Mutex::new(None);
 
     fn hub_key(data_dir: Option<&PathBuf>, profile: &str, private: bool) -> String {
         if private {
@@ -94,16 +93,18 @@ mod mac {
         private: bool,
         dark: bool,
     ) -> Option<Arc<HubSession>> {
-        let key = hub_key(data_dir, profile, private);
+        if !private
+            && !profile.is_empty()
+            && std::path::Path::new(profile).file_name() != Some(profile.as_ref())
         {
-            let guard = HUBS.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(existing) = guard
-                .as_ref()
-                .and_then(|map| map.get(&key))
-                .filter(|hub| hub.is_alive())
-            {
-                return Some(Arc::clone(existing));
-            }
+            log::warn!("invalid Ladybird profile directory");
+            return None;
+        }
+        let key = hub_key(data_dir, profile, private);
+        if let Some(existing) =
+            HUBS.with_borrow(|map| map.get(&key).filter(|hub| hub.is_alive()).cloned())
+        {
+            return Some(existing);
         }
         let profile_dir = hub_profile_dir(data_dir, profile, private);
         let hub = match HubSession::spawn(profile_dir, private, dark) {
@@ -113,10 +114,7 @@ mod mac {
                 return None;
             }
         };
-        let mut guard = HUBS.lock().unwrap_or_else(|e| e.into_inner());
-        guard
-            .get_or_insert_with(HashMap::new)
-            .insert(key, Arc::clone(&hub));
+        HUBS.with_borrow_mut(|map| map.insert(key, Arc::clone(&hub)));
         Some(hub)
     }
 
@@ -469,10 +467,7 @@ mod mac {
     }
 
     pub fn end_private_session() {
-        let mut guard = HUBS.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(map) = guard.as_mut()
-            && let Some(hub) = map.remove("private")
-        {
+        if let Some(hub) = HUBS.with_borrow_mut(|map| map.remove("private")) {
             hub.shutdown();
         }
     }
@@ -488,11 +483,8 @@ mod mac {
                 page.hub.destroy_view(page.view_id);
             }
         });
-        let mut guard = HUBS.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(map) = guard.as_mut() {
-            for (_, hub) in map.drain() {
-                hub.shutdown();
-            }
+        for hub in HUBS.take().into_values() {
+            hub.shutdown();
         }
     }
 }

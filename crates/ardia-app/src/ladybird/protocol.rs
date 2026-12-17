@@ -200,8 +200,11 @@ impl<'a> Decoder<'a> {
             let byte_len = len.checked_mul(2)?;
             let bytes = self.take(byte_len)?;
             let units: Vec<u16> = bytes
-                .chunks_exact(2)
-                .map(|c| u16::from_ne_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(u16::from_ne_bytes)
                 .collect();
             Some(String::from_utf16_lossy(&units))
         }

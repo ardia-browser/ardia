@@ -23,6 +23,7 @@ pub mod member_icon;
 pub mod model;
 pub mod motion_clock;
 pub mod mouse_buttons;
+mod near_pages;
 pub mod overflow_menu;
 pub mod pager;
 pub mod paint_log;
@@ -65,8 +66,8 @@ use ardia_state::windows::WindowKind;
 use ardia_theme::layout::sidebar;
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, MouseButton, ParentElement, Pixels, Point, ScrollDelta, SharedString, Styled,
-    TouchPhase, Window, div, prelude::*,
+    LayoutId, MouseButton, ParentElement, Pixels, Point, ScrollDelta, SharedString, Styled, Window,
+    div, prelude::*,
 };
 
 use crate::msg::{MenuTarget, Msg};
@@ -1973,7 +1974,8 @@ pub(crate) fn swipe_handler(
     let order = c.state.profile_order.clone();
     let current = c.window.profile_id.clone();
     let enabled = c.window.kind != WindowKind::Incognito && order.len() > 1;
-    let redraw = crate::window::panes::redraw_here();
+    let redraw = crate::window::panes::redraw_here_keeping_parts();
+    let state = std::sync::Arc::clone(c.state);
     move |event, window, cx| {
         if !enabled {
             return;
@@ -1999,24 +2001,10 @@ pub(crate) fn swipe_handler(
             });
             return;
         }
-        let gesture = match event.gesture_phase {
-            gpui::ScrollPhase::MayBegin => Some(Phase::Prepare),
-            gpui::ScrollPhase::Began => Some(Phase::Started),
-            gpui::ScrollPhase::Changed | gpui::ScrollPhase::Stationary => Some(Phase::Moved),
-            gpui::ScrollPhase::Ended => Some(Phase::Ended),
-            gpui::ScrollPhase::Cancelled => Some(Phase::Cancelled),
-            gpui::ScrollPhase::None => match (event.delta, event.touch_phase) {
-                (ScrollDelta::Pixels(_), TouchPhase::Started) => Some(Phase::Started),
-                (ScrollDelta::Pixels(_), TouchPhase::Ended) => Some(Phase::Ended),
-                (ScrollDelta::Pixels(_), TouchPhase::Cancelled) => Some(Phase::Cancelled),
-                (ScrollDelta::Pixels(_), TouchPhase::Moved)
-                    if with_pager(window_id.as_str(), |pager| pager.tracking()) =>
-                {
-                    Some(Phase::Moved)
-                }
-                _ => None,
-            },
-        };
+        let gesture = crate::sidebar::pager::gesture_phase(event, window_id.as_str());
+        if gesture == Some(Phase::Prepare) {
+            near_pages::warm_sections(&state, window_id.as_str(), &order, &current);
+        }
         let wheel = gesture.is_none();
         let lines = matches!(event.delta, ScrollDelta::Lines(_));
         let target = match gesture {
@@ -2083,7 +2071,7 @@ pub(crate) fn swipe_handler(
             window,
             cx,
         );
-        window.refresh();
+        window.request_redraw();
     }
 }
 

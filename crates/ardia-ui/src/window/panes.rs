@@ -536,6 +536,14 @@ pub fn redraw_here() -> Redraw {
     }
 }
 
+pub fn redraw_here_keeping_parts() -> Redraw {
+    Redraw {
+        pane: DRAWING_PANE.with(Cell::get),
+        part: None,
+        keeps_parts: true,
+    }
+}
+
 pub fn redraw_part() -> Redraw {
     Redraw {
         pane: DRAWING_PANE.with(Cell::get),

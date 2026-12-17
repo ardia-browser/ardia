@@ -123,3 +123,45 @@ fn a_new_window_draws_its_panes_once(cx: &mut TestAppContext) {
         "the report sheet waits until a report opens"
     );
 }
+
+#[gpui::test]
+fn a_profile_switch_keeps_both_pages_section_generations(cx: &mut TestAppContext) {
+    use crate::sidebar::model::shared_sections_for;
+
+    let browser = Browser::open(cx);
+    titled_tabs(&browser, cx, 3);
+    let home = browser.profile();
+    browser.create_profile(cx, "Work", None);
+    let work = browser
+        .state()
+        .profile_order
+        .iter()
+        .find(|p| **p != home)
+        .cloned()
+        .expect("the work profile");
+    browser.switch_profile(cx, &work);
+    browser.new_tab(cx, "https://work.test/");
+    browser.switch_profile(cx, &home);
+    browser.new_tab(cx, "https://home.test/");
+    let window = browser.window.as_str().to_owned();
+    let state = browser.state();
+    let shown = shared_sections_for(&state, &window, None).generation;
+    let beside = shared_sections_for(&state, &window, Some(&work)).generation;
+
+    browser.switch_profile(cx, &work);
+    let state = browser.state();
+    assert_eq!(
+        state.window(&window).map(|w| w.profile_id.clone()),
+        Some(work.clone())
+    );
+    assert_eq!(
+        shared_sections_for(&state, &window, None).generation,
+        beside,
+        "the incoming page keeps the sections it was swiped in with"
+    );
+    assert_eq!(
+        shared_sections_for(&state, &window, Some(&home)).generation,
+        shown,
+        "the outgoing page keeps the sections it was drawn with"
+    );
+}

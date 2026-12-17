@@ -476,7 +476,7 @@ impl BackdropDriver {
             self.shown = Some(spec);
         }
         let gradients = self.gradient_override.unwrap_or(gradients);
-        if layer_changed || self.gradients_shown != Some(gradients) {
+        if self.gradients_shown != Some(gradients) {
             window.set_backdrop_gradients(gradients);
             self.gradients_shown = Some(gradients);
         }

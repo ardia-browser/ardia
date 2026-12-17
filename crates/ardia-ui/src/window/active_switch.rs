@@ -84,8 +84,7 @@ pub(crate) fn sections_keep_across(
     after: &BrowserWindow,
     state: &BrowserState,
 ) -> bool {
-    before.profile_id == after.profile_id
-        && before.tab_ids == after.tab_ids
+    before.tab_ids == after.tab_ids
         && !moved_active(before, after)
             .chain(moved_active(after, before))
             .any(|tab| folded_away(state, tab))

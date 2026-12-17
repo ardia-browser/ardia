@@ -98,11 +98,11 @@ impl Dir {
         &self,
         budget: Option<&mut Budget>,
         stop_after: usize,
-    ) -> Option<Vec<String>> {
+    ) -> io::Result<Vec<String>> {
         let limit = budget.as_ref().map_or(stop_after, |b| {
             stop_after.min((MAX_ENTRIES + 1).saturating_sub(b.entries))
         });
-        let entries = atomic::read_dir_names_limited(&self.fd, limit).ok()?;
+        let entries = atomic::read_dir_names_limited(&self.fd, limit)?;
         let names: Vec<String> = entries
             .into_iter()
             .map(|entry| entry.to_string_lossy().into_owned())
@@ -110,7 +110,7 @@ impl Dir {
         if let Some(budget) = budget {
             budget.entries += names.len();
         }
-        Some(names)
+        Ok(names)
     }
 
     pub(super) fn bounded_read(&self, name: &str, limit: usize) -> Option<Vec<u8>> {
@@ -488,7 +488,7 @@ pub(super) fn remove_empty_directory(parent: &Dir, name: &str) -> Result<(), Str
     ];
     let names = dir
         .names(None, housekeeping.len() + 1)
-        .ok_or_else(|| errno_text(err_code(&io::Error::last_os_error())))?;
+        .map_err(|err| errno_text(err_code(&err)))?;
     if !names.iter().all(|n| housekeeping.contains(n)) {
         return Ok(());
     }

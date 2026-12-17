@@ -94,12 +94,6 @@ fn errno_text(code: i32) -> String {
         .to_owned()
 }
 
-fn listing_error() -> i32 {
-    std::io::Error::last_os_error()
-        .raw_os_error()
-        .unwrap_or_default()
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     File,
@@ -186,12 +180,12 @@ fn level(
     ubiquity: &dyn crate::sync_engine::vault::Ubiquity,
 ) -> Result<RemoteLevel, String> {
     let dir_name = last_component(&dir.path.to_string_lossy());
-    let Some(mut names) = dir.names(Some(budget), usize::MAX) else {
-        return Err(format!(
-            "Can’t read “{dir_name}”: {}",
-            errno_text(listing_error())
-        ));
-    };
+    let mut names = dir.names(Some(budget), usize::MAX).map_err(|err| {
+        let problem = err
+            .raw_os_error()
+            .map_or_else(|| err.to_string(), errno_text);
+        format!("Can’t read “{dir_name}”: {problem}")
+    })?;
     if budget.exceeded() {
         return Ok(exceeded_level());
     }

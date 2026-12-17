@@ -69,15 +69,19 @@ impl Dir {
             .unwrap_or_default() as usize
     }
 
-    pub(super) fn names(&self, budget: Option<&mut Budget>, stop: usize) -> Option<Vec<String>> {
+    pub(super) fn names(
+        &self,
+        budget: Option<&mut Budget>,
+        stop: usize,
+    ) -> io::Result<Vec<String>> {
         let limit = budget.as_ref().map_or(stop, |b| {
             stop.min((MAX_ENTRIES + 1).saturating_sub(b.entries))
         });
-        let names = self.folder.limited_names(limit).ok()?;
+        let names = self.folder.limited_names(limit)?;
         if let Some(budget) = budget {
             budget.entries += names.len();
         }
-        Some(names)
+        Ok(names)
     }
 
     pub(super) fn bounded_read(&self, name: &str, limit: usize) -> Option<Vec<u8>> {

@@ -18,7 +18,7 @@ use windows as platform;
 pub use platform::{claim_queued, discard_queued, enqueue, take_queued};
 #[cfg(unix)]
 pub use unix::SYSTEM_ALIASES;
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 pub(crate) use windows::forward_pipe_links;
 
 pub const LOCK_FILE: &str = "ardia.lock";

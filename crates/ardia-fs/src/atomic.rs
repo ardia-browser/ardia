@@ -137,6 +137,14 @@ pub fn is_symlink(info: &libc::stat) -> bool {
     info.st_mode & libc::S_IFMT == libc::S_IFLNK
 }
 
+struct DirectoryStream(std::ptr::NonNull<libc::DIR>);
+
+impl Drop for DirectoryStream {
+    fn drop(&mut self) {
+        unsafe { libc::closedir(self.0.as_ptr()) };
+    }
+}
+
 pub fn read_dir_names_matching(
     dir: impl AsFd,
     limit: usize,
@@ -147,18 +155,16 @@ pub fn read_dir_names_matching(
     }
     let copy = owned_fd(posix::listing_copy(dir.as_fd().as_raw_fd()))?;
     let stream = unsafe { libc::fdopendir(copy.as_raw_fd()) };
-    if stream.is_null() {
-        return Err(io::Error::last_os_error());
-    }
+    let stream =
+        DirectoryStream(std::ptr::NonNull::new(stream).ok_or_else(io::Error::last_os_error)?);
     let _ = copy.into_raw_fd();
     let mut names = Vec::new();
     while names.len() < limit {
         posix::clear_errno();
-        let entry = unsafe { libc::readdir(stream) };
+        let entry = unsafe { libc::readdir(stream.0.as_ptr()) };
         if entry.is_null() {
             let problem = io::Error::last_os_error();
             if problem.raw_os_error().is_some_and(|code| code != 0) {
-                unsafe { libc::closedir(stream) };
                 return Err(problem);
             }
             break;
@@ -171,7 +177,6 @@ pub fn read_dir_names_matching(
             }
         }
     }
-    unsafe { libc::closedir(stream) };
     Ok(names)
 }
 

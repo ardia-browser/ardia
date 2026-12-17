@@ -284,7 +284,11 @@ fn rapid_switching_keeps_at_most_three_tiles_draining() {
         .iter()
         .enumerate()
     {
-        switch(&mut track, key, t0 + Duration::from_millis(80 * step as u64 + 80));
+        switch(
+            &mut track,
+            key,
+            t0 + Duration::from_millis(80 * step as u64 + 80),
+        );
     }
     let now = t0 + Duration::from_millis(80 * 6);
     let drains = track
@@ -293,7 +297,10 @@ fn rapid_switching_keeps_at_most_three_tiles_draining() {
         .filter(|run| run.phase == Phase::Drain)
         .count();
     assert!(drains <= 3);
-    assert_eq!(track.runs.iter().filter(|r| r.phase == Phase::Fill).count(), 1);
+    assert_eq!(
+        track.runs.iter().filter(|r| r.phase == Phase::Fill).count(),
+        1
+    );
     assert!(track.moving(now));
 }
 
@@ -303,7 +310,9 @@ fn leaving_or_entering_the_grid_fades_in_place_and_the_first_frame_never_animate
     let mut track = Track::default();
     assert!(!switch(&mut track, "stripe", t0));
     assert!(track.step(LOOK, None, &spots, PITCH, false, t0));
-    let out = track.effect("stripe", t0 + Duration::from_millis(55)).expect("fades out");
+    let out = track
+        .effect("stripe", t0 + Duration::from_millis(55))
+        .expect("fades out");
     assert!(!out.directional());
     assert!(out.presence() > 0.0 && out.presence() < 1.0);
     let back = t0 + Duration::from_millis(500);
@@ -317,7 +326,14 @@ fn leaving_or_entering_the_grid_fades_in_place_and_the_first_frame_never_animate
     let mut changed = track.clone();
     let mut dark_glass = LOOK;
     dark_glass.1 = true;
-    assert!(!changed.step(dark_glass, Some(seen("x", 1, GITHUB)), &spots, PITCH, false, back));
+    assert!(!changed.step(
+        dark_glass,
+        Some(seen("x", 1, GITHUB)),
+        &spots,
+        PITCH,
+        false,
+        back
+    ));
     assert!(!changed.moving(back));
 }
 
@@ -358,24 +374,50 @@ fn reduced_motion_swaps_instantly_and_closing_the_window_forgets_every_track() {
     let win = "tile-fx-window";
     let owner = track_key(win, Surface::Sidebar, "profile");
     crate::sidebar::motion_clock::step_by_hand();
-    step(&owner, LOOK, Some(seen("stripe", 3, STRIPE)), &spots, PITCH, true);
-    assert!(step(&owner, LOOK, Some(seen("github", 2, GITHUB)), &spots, PITCH, true));
+    step(
+        &owner,
+        LOOK,
+        Some(seen("stripe", 3, STRIPE)),
+        &spots,
+        PITCH,
+        true,
+    );
+    assert!(step(
+        &owner,
+        LOOK,
+        Some(seen("github", 2, GITHUB)),
+        &spots,
+        PITCH,
+        true
+    ));
     assert!(in_motion(win));
     assert!(effect(win, Surface::Sidebar, "github").is_some());
     assert!(effect(win, Surface::Strip, "github").is_none());
     crate::sidebar::motion_clock::note_still(true);
-    assert!(!step(&owner, LOOK, Some(seen("x", 1, GITHUB)), &spots, PITCH, true));
+    assert!(!step(
+        &owner,
+        LOOK,
+        Some(seen("x", 1, GITHUB)),
+        &spots,
+        PITCH,
+        true
+    ));
     assert!(!in_motion(win));
     crate::sidebar::motion_clock::note_still(false);
-    assert_eq!(crate::window::forget::kept_named(win, "tile_transition::TRACKS"), 1);
+    assert_eq!(
+        crate::window::forget::kept_named(win, "tile_transition::TRACKS"),
+        1
+    );
     crate::window::forget::forget_registered(win);
-    assert_eq!(crate::window::forget::kept_named(win, "tile_transition::TRACKS"), 0);
+    assert_eq!(
+        crate::window::forget::kept_named(win, "tile_transition::TRACKS"),
+        0
+    );
     crate::sidebar::motion_clock::run_freely();
 }
 
 #[test]
-fn the_oklab_bridge_from_stripe_blue_to_github_charcoal_stays_cool_and_never_greys_through_black()
-{
+fn the_oklab_bridge_from_stripe_blue_to_github_charcoal_stays_cool_and_never_greys_through_black() {
     let bridge = Rgba::from(mix(colour(STRIPE), colour(GITHUB), 0.5));
     assert!(bridge.b > bridge.r && bridge.b > bridge.g);
     assert!(bridge.b > 0.3);
@@ -418,13 +460,20 @@ fn swatches_follow_every_selected_top_app_mode() {
         assert_eq!(outline.wash.a, 0.0);
         assert!(outline.look.ring.is_some());
         let quiet = TileSwatch::of(template, &look, style(true, SelectedTopApp::Ring));
-        assert_eq!(quiet.wash, row_look::sidebar_tokens(look.dark, false).quiet_tile_live);
+        assert_eq!(
+            quiet.wash,
+            row_look::sidebar_tokens(look.dark, false).quiet_tile_live
+        );
         look.glass = true;
         let glass = TileSwatch::of(template, &look, style(false, SelectedTopApp::Ring));
         assert_eq!(glass.settle, Settle::Glass(template));
         assert_eq!(glass.look.fill.a, 0.0);
         assert!(glass.wash.a > 0.0 && !glass.look.white_glyph);
-        let clear = TileSwatch::of(IconTheme::Default, &look, style(false, SelectedTopApp::Ring));
+        let clear = TileSwatch::of(
+            IconTheme::Default,
+            &look,
+            style(false, SelectedTopApp::Ring),
+        );
         assert!(clear.wash.a > 0.0);
         let glass_outline = TileSwatch::of(template, &look, style(false, SelectedTopApp::Outline));
         assert_eq!(glass_outline.settle, Settle::Flat);

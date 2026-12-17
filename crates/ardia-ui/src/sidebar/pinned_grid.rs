@@ -782,7 +782,9 @@ fn tile(
                     tab: primary.then(|| tab.id.clone()),
                 },
                 render_favicon(&favicon, side, c.p),
-                primary.then(|| row_look::engine_mark(c, tab, side)).flatten(),
+                primary
+                    .then(|| row_look::engine_mark(c, tab, side))
+                    .flatten(),
             )
         };
         match fx {

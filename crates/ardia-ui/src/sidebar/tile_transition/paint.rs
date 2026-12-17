@@ -9,9 +9,9 @@ use gpui::{
 };
 
 use crate::look::Look;
+use crate::primitives::controls::shadow;
 use crate::primitives::glass_glow::{GlowHue, HUE_OPACITY_DARK, HUE_OPACITY_LIGHT, gradient_rim};
 use crate::scale::px;
-use crate::primitives::controls::shadow;
 use crate::sidebar::pinned_grid::{TileLook, TileStyle, glow_hue, selected_face, sized_glass_hue};
 use crate::sidebar::row_look::SidebarTokens;
 
@@ -78,7 +78,8 @@ impl TileSwatch {
                 settle: Settle::Glass(theme),
             };
         }
-        let backdrop = style.mode == SelectedTopApp::Ring && matches!(theme, IconTheme::Blur { .. });
+        let backdrop =
+            style.mode == SelectedTopApp::Ring && matches!(theme, IconTheme::Blur { .. });
         TileSwatch {
             look: face,
             wash: face.fill,
@@ -348,7 +349,10 @@ impl TileEffect {
             Phase::Fill => {
                 let body = FILL_BODY_SHIFT + (1.0 - FILL_BODY_SHIFT) * p;
                 let crest = FILL_LEAD_SHIFT + (1.0 - FILL_LEAD_SHIFT) * p;
-                Sweep::Toward([lead, trail], [mix(a, b, body), mix(a, b, crest).alpha(0.0)])
+                Sweep::Toward(
+                    [lead, trail],
+                    [mix(a, b, body), mix(a, b, crest).alpha(0.0)],
+                )
             }
         }
     }
@@ -415,16 +419,18 @@ pub fn layers(fx: &TileEffect, frame: Frame, extra: Option<AnyElement>) -> AnyEl
                 .bg(wash),
         )
         .when_some(fx.edge(|look| look.ring), |this, (from, to, width)| {
-            this.child(gradient_rim(px(radius), px(width), fx.paint(from, to, size, 1.0)))
+            this.child(gradient_rim(
+                px(radius),
+                px(width),
+                fx.paint(from, to, size, 1.0),
+            ))
         })
         .when_some(fx.edge(|look| look.inner), |this, (from, to, width)| {
-            this.child(
-                div().absolute().inset(px(0.5)).child(gradient_rim(
-                    px((radius - 0.5).max(0.0)),
-                    px(width),
-                    fx.paint(from, to, size, 1.0),
-                )),
-            )
+            this.child(div().absolute().inset(px(0.5)).child(gradient_rim(
+                px((radius - 0.5).max(0.0)),
+                px(width),
+                fx.paint(from, to, size, 1.0),
+            )))
         })
         .children(over)
         .into_any_element()

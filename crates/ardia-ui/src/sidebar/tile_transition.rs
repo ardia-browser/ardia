@@ -12,8 +12,8 @@ use crate::sidebar::pinned_grid::{GridFit, TileLook, TileStyle, icon_theme};
 use crate::sidebar::strip_layout::{
     ITEM_HEIGHT, PINNED_CELL, PINNED_FACE_INSET, PINNED_SPACING, pinned_face_radius,
 };
-use ardia_state::TabId;
 use crate::window::chrome::Chrome;
+use ardia_state::TabId;
 
 pub use paint::{
     FEATHER, FILL_BODY_SHIFT, Frame, Phase, Settle, Sweep, TileEffect, TileSwatch, blend_glyphs,
@@ -342,9 +342,9 @@ pub fn effect(window: &str, surface: Surface, key: &str) -> Option<TileEffect> {
 pub fn in_motion(window: &str) -> bool {
     let now = motion_clock::now();
     TRACKS.with_borrow(|tracks| {
-        tracks.iter().any(|(owner, track)| {
-            crate::window::forget::owns(owner, window) && track.moving(now)
-        })
+        tracks
+            .iter()
+            .any(|(owner, track)| crate::window::forget::owns(owner, window) && track.moving(now))
     })
 }
 
@@ -399,7 +399,9 @@ pub fn grid_step(
         let cell = (*cell)?;
         let tab = match cell {
             TileCell::Tab(tab) => c.is_active(&tab.id).then(|| tab.clone()),
-            TileCell::Folder { members, .. } => crate::sidebar::folders::shown_folder_tab(c, members),
+            TileCell::Folder { members, .. } => {
+                crate::sidebar::folders::shown_folder_tab(c, members)
+            }
         }?;
         let joined = runs.iter().any(|run| run.contains(&index));
         Some(Seen {
@@ -463,7 +465,9 @@ pub fn strip_step(c: &Chrome, ids: &[TabId], cells: &[Vec<TabId>], ring: f32) ->
     let pitch = PINNED_CELL + PINNED_SPACING;
     let center = |index: usize| [index as f32 * pitch + PINNED_CELL * 0.5, 0.0];
     let next = c.active.and_then(|active| {
-        let index = cells.iter().position(|members| members.contains(&active.id))?;
+        let index = cells
+            .iter()
+            .position(|members| members.contains(&active.id))?;
         Some(Seen {
             key: ids.get(index)?.as_str().to_owned(),
             tab: active.id.as_str().to_owned(),
@@ -479,11 +483,7 @@ pub fn strip_step(c: &Chrome, ids: &[TabId], cells: &[Vec<TabId>], ring: f32) ->
         &track_key(window, Surface::Strip, c.window.profile_id.as_str()),
         look_key(c, style),
         next,
-        &|key| {
-            ids.iter()
-                .position(|id| id.as_str() == key)
-                .map(center)
-        },
+        &|key| ids.iter().position(|id| id.as_str() == key).map(center),
         [pitch, ITEM_HEIGHT],
         !crate::sidebar::dock_drag::active(window),
     );

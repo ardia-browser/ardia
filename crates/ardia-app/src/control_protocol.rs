@@ -531,22 +531,25 @@ pub const CATALOG: &[MethodSpec] = &[
 ];
 
 pub fn catalog() -> Value {
-    Value::Array(
-        CATALOG
-            .iter()
-            .map(|spec| {
-                json!({
-                    "name": spec.name,
-                    "area": spec.area,
-                    "mutates": spec.mutates,
-                    "description": spec.description,
-                    "params": (spec.params)(),
-                    "result": spec.result,
+    static CACHED: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+        Value::Array(
+            CATALOG
+                .iter()
+                .map(|spec| {
+                    json!({
+                        "name": spec.name,
+                        "area": spec.area,
+                        "mutates": spec.mutates,
+                        "description": spec.description,
+                        "params": (spec.params)(),
+                        "result": spec.result,
+                    })
                 })
-            })
-            .chain(crate::control_ops::table::listed().map(|m| m.catalog_row()))
-            .collect(),
-    )
+                .chain(crate::control_ops::table::listed().map(|m| m.catalog_row()))
+                .collect(),
+        )
+    });
+    CACHED.clone()
 }
 
 pub fn is_method(name: &str) -> bool {

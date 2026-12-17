@@ -1,8 +1,12 @@
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -95,7 +99,7 @@ fn named_path(link: &str) -> Option<String> {
         .filter(|path| path.starts_with('/') && !path.ends_with(" (deleted)"))
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
 struct FileVersion {
     device: u64,
     inode: u64,
@@ -116,10 +120,26 @@ impl FileVersion {
     }
 }
 
+const DIGEST_CACHE_LIMIT: usize = 256;
+const RUNNER_CACHE_LIMIT: usize = 256;
+const RUNNER_CACHE_TTL: Duration = Duration::from_secs(30);
+
+static DIGEST_CACHE: LazyLock<Mutex<HashMap<FileVersion, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+type RunnerCacheKey = (FileVersion, String, Option<OsString>);
+
+static RUNNER_VERDICT_CACHE: LazyLock<Mutex<HashMap<RunnerCacheKey, (bool, Instant)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
 pub(super) fn executable_digest(file: &mut std::fs::File, limit: u64) -> Option<String> {
     let before = file.metadata().ok()?;
     if !before.file_type().is_file() || before.nlink() == 0 || before.len() > limit {
         return None;
+    }
+    let version = FileVersion::of(&before);
+    if let Some(cached) = DIGEST_CACHE.lock().get(&version).cloned() {
+        return Some(cached);
     }
     let mut hasher = Sha256::new();
     let mut chunk = vec![0u8; READ_CHUNK];
@@ -138,10 +158,14 @@ pub(super) fn executable_digest(file: &mut std::fs::File, limit: u64) -> Option<
         hasher.update(&chunk[..got]);
     }
     let after = file.metadata().ok()?;
-    (read == before.len()
-        && after.nlink() > 0
-        && FileVersion::of(&after) == FileVersion::of(&before))
-    .then(|| format!("{:x}", hasher.finalize()))
+    let digest = (read == before.len() && after.nlink() > 0 && FileVersion::of(&after) == version)
+        .then(|| format!("{:x}", hasher.finalize()))?;
+    let mut cache = DIGEST_CACHE.lock();
+    if cache.len() >= DIGEST_CACHE_LIMIT {
+        cache.clear();
+    }
+    cache.insert(version, digest.clone());
+    Some(digest)
 }
 
 fn same_file(running: &std::fs::File, path: &str) -> bool {
@@ -271,14 +295,31 @@ pub(super) fn within<T: Send + 'static>(
 }
 
 fn copies_a_runner_in_time(running: &std::fs::Metadata, digest: &str) -> Option<bool> {
+    let key = (
+        FileVersion::of(running),
+        digest.to_owned(),
+        std::env::var_os("PATH"),
+    );
+    let now = Instant::now();
+    if let Some(&(verdict, checked_at)) = RUNNER_VERDICT_CACHE.lock().get(&key)
+        && now.saturating_duration_since(checked_at) < RUNNER_CACHE_TTL
+    {
+        return Some(verdict);
+    }
     let running = running.clone();
     let digest = digest.to_owned();
-    within(
+    let found = within(
         &RUNNER_SCANS,
         RUNNER_SCAN_LIMIT,
         RUNNER_SCAN_DEADLINE,
         move || copies_a_runner(&runner_folders(), &running, &digest),
-    )
+    )?;
+    let mut cache = RUNNER_VERDICT_CACHE.lock();
+    if cache.len() >= RUNNER_CACHE_LIMIT {
+        cache.clear();
+    }
+    cache.insert(key, (found, Instant::now()));
+    Some(found)
 }
 
 pub(super) type RunnerCheck = dyn Fn(&std::fs::Metadata, &str) -> Option<bool>;

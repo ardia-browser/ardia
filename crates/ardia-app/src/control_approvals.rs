@@ -1,6 +1,9 @@
+use std::collections::HashMap;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -48,17 +51,86 @@ pub struct Loaded {
     pub problem: Option<String>,
 }
 
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+    uid: u32,
+    mode: u32,
+}
+
+#[cfg(unix)]
+impl FileStamp {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            size: meta.size(),
+            modified: (meta.mtime(), meta.mtime_nsec()),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+            uid: meta.uid(),
+            mode: meta.mode(),
+        }
+    }
+}
+
+#[cfg(not(unix))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+#[cfg(not(unix))]
+impl FileStamp {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        Self {
+            size: meta.len(),
+            modified: meta.modified().ok(),
+        }
+    }
+}
+
+struct CachedApprovals {
+    stamp: FileStamp,
+    entries: Option<Vec<StoredApproval>>,
+}
+
+const APPROVALS_CACHE_LIMIT: usize = 32;
+
+static APPROVALS_CACHE: LazyLock<Mutex<HashMap<PathBuf, CachedApprovals>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn filter_live(entries: Vec<StoredApproval>, now_seconds: f64) -> Loaded {
+    let live: Vec<StoredApproval> = entries
+        .into_iter()
+        .filter(|entry| entry.live(now_seconds))
+        .collect();
+    let skip = live.len().saturating_sub(MAX_ENTRIES);
+    Loaded {
+        entries: live.into_iter().skip(skip).collect(),
+        problem: None,
+    }
+}
+
 pub fn load(dir: &Path, now_seconds: f64) -> Loaded {
     let path = dir.join(FILE_NAME);
     let (file, meta) = match crate::opened_file::open(&path, crate::opened_file::Links::Refuse) {
         crate::opened_file::Opened::File(file, meta) => (file, meta),
         crate::opened_file::Opened::Missing => {
+            APPROVALS_CACHE.lock().remove(&path);
             return Loaded {
                 entries: Vec::new(),
                 problem: None,
             };
         }
         crate::opened_file::Opened::Failed(error) if crate::opened_file::is_link_error(&error) => {
+            APPROVALS_CACHE.lock().remove(&path);
             return Loaded {
                 entries: Vec::new(),
                 problem: Some(format!(
@@ -67,6 +139,7 @@ pub fn load(dir: &Path, now_seconds: f64) -> Loaded {
             };
         }
         crate::opened_file::Opened::Failed(error) => {
+            APPROVALS_CACHE.lock().remove(&path);
             return Loaded {
                 entries: Vec::new(),
                 problem: Some(format!("Couldn't read {FILE_NAME} ({error}).")),
@@ -74,6 +147,7 @@ pub fn load(dir: &Path, now_seconds: f64) -> Loaded {
         }
     };
     if !private_file(&meta) || meta.len() > MAX_BYTES {
+        APPROVALS_CACHE.lock().remove(&path);
         return Loaded {
             entries: Vec::new(),
             problem: Some(format!(
@@ -81,20 +155,35 @@ pub fn load(dir: &Path, now_seconds: f64) -> Loaded {
             )),
         };
     }
+    let stamp = FileStamp::of(&meta);
+    if let Some(cached) = APPROVALS_CACHE.lock().get(&path)
+        && cached.stamp == stamp
+    {
+        return match &cached.entries {
+            Some(entries) => filter_live(entries.clone(), now_seconds),
+            None => Loaded {
+                entries: Vec::new(),
+                problem: Some(format!("{FILE_NAME} is damaged, so Ardia ignores it.")),
+            },
+        };
+    }
     let parsed = crate::opened_file::read_limited(file, MAX_BYTES)
         .and_then(|bytes| serde_json::from_slice::<Vec<StoredApproval>>(&bytes).ok());
-    match parsed {
-        Some(entries) => {
-            let live: Vec<StoredApproval> = entries
-                .into_iter()
-                .filter(|entry| entry.live(now_seconds))
-                .collect();
-            let skip = live.len().saturating_sub(MAX_ENTRIES);
-            Loaded {
-                entries: live.into_iter().skip(skip).collect(),
-                problem: None,
-            }
+    {
+        let mut cache = APPROVALS_CACHE.lock();
+        if cache.len() >= APPROVALS_CACHE_LIMIT {
+            cache.clear();
         }
+        cache.insert(
+            path,
+            CachedApprovals {
+                stamp,
+                entries: parsed.clone(),
+            },
+        );
+    }
+    match parsed {
+        Some(entries) => filter_live(entries, now_seconds),
         None => Loaded {
             entries: Vec::new(),
             problem: Some(format!("{FILE_NAME} is damaged, so Ardia ignores it.")),
@@ -179,6 +268,7 @@ fn save(dir: &Path, entries: &[StoredApproval]) -> Result<(), String> {
         let _ = std::fs::remove_file(&temporary);
         return Err(error.to_string());
     }
+    APPROVALS_CACHE.lock().remove(&dir.join(FILE_NAME));
     Ok(())
 }
 

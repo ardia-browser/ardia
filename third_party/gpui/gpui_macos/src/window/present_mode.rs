@@ -113,6 +113,10 @@ impl PresentMode {
         }
     }
 
+    pub(super) fn wake_commit_yield(&self, link_yield: Duration) -> Option<Duration> {
+        (!self.direct || self.wants_link()).then_some(link_yield)
+    }
+
     pub(super) fn note_link_frame(&mut self, now: Instant) {
         self.last_link_activity = Some(now);
     }
@@ -260,6 +264,22 @@ mod tests {
         assert_eq!(mode.presentation(), Presentation::IdleDetached);
         assert_eq!(mode.detach_due(true, start + ms(400)), Detach::Never);
         assert_eq!(mode.on_wake(start + ms(400)), FrameRoute::Direct);
+    }
+
+    #[test]
+    fn a_woken_view_commits_without_yielding_only_while_presenting_directly() {
+        let start = Instant::now();
+        let link_yield = ms(7);
+        let mut mode = PresentMode::new(true);
+        assert_eq!(mode.wake_commit_yield(link_yield), None);
+        mode.after_discrete_frame(true, start);
+        assert_eq!(mode.wake_commit_yield(link_yield), Some(link_yield));
+        mode.detached();
+        assert_eq!(mode.wake_commit_yield(link_yield), None);
+        assert_eq!(
+            PresentMode::new(false).wake_commit_yield(link_yield),
+            Some(link_yield)
+        );
     }
 
     #[test]

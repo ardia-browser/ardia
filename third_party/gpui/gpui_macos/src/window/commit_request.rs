@@ -132,6 +132,17 @@ mod tests {
     }
 
     #[test]
+    fn an_unparked_window_presents_its_required_frame_before_this_turn_waits() {
+        let mut commit = CommitRequest::default();
+        let now = Instant::now();
+        assert!(commit.request());
+        assert!(!commit.request());
+        assert_eq!(commit.before_waiting(false, now), BeforeWaiting::Commit);
+        assert!(commit.take());
+        assert_eq!(commit.before_waiting(false, now), BeforeWaiting::Idle);
+    }
+
+    #[test]
     fn display_notifications_coalesce_without_forcing_or_losing_a_requested_present() {
         let mut commit = CommitRequest::default();
         let now = Instant::now();

@@ -3030,6 +3030,19 @@ impl PlatformWindow for MacWindow {
             .spawn(async move {
                 if !closed.load(Ordering::Acquire) {
                     let window = unsafe { &*window.cast::<NSWindow>() };
+                    let app: *mut AnyObject =
+                        unsafe { msg_send![class!(NSApplication), sharedApplication] };
+                    let app_active: Bool = unsafe { msg_send![app, isActive] };
+                    let ordered_index: NSInteger = unsafe { msg_send![window, orderedIndex] };
+                    if activation_is_redundant(
+                        app_active.as_bool(),
+                        window.isKeyWindow(),
+                        window.isVisible(),
+                        window.isMiniaturized(),
+                        ordered_index,
+                    ) {
+                        return;
+                    }
                     if !window.isVisible() {
                         let view = unsafe { &*view.cast::<NSView>() };
                         view.setNeedsDisplay(true);
@@ -3497,10 +3510,11 @@ impl PlatformWindow for MacWindow {
     fn wake_native_view_behind(&self, id: gpui::NativeViewId, behind: gpui::NativeViewId) -> bool {
         let woken = native_views::wake_behind(&self.0, id, behind);
         if woken {
-            self.0
-                .lock()
-                .commit_request
-                .yield_until(std::time::Instant::now() + WAKE_COMMIT_YIELD);
+            let mut lock = self.0.lock();
+            if let Some(wait) = lock.present_mode.wake_commit_yield(WAKE_COMMIT_YIELD) {
+                lock.commit_request
+                    .yield_until(std::time::Instant::now() + wait);
+            }
         }
         woken
     }
@@ -5144,7 +5158,7 @@ extern "C" fn window_did_change_occlusion_state(this: &AnyObject, _: Sel, _: *mu
         drop(lock);
         schedule_traffic_light_layout(&window_state);
         if unparked {
-            present_unparked_frame(&window_state);
+            request_unparked_frame(&window_state);
         }
         window_state.lock().start_display_link(&window_state);
     } else {
@@ -5156,43 +5170,14 @@ extern "C" fn window_did_change_occlusion_state(this: &AnyObject, _: Sel, _: *mu
     report_visibility(&window_state);
 }
 
-/// Draws a frame at the restored drawable size and presents it with the
-/// current Core Animation transaction, so the frame and the size change reach
-/// the screen together instead of showing a stretched or empty layer.
-fn present_unparked_frame(window_state: &Rc<Mutex<MacWindowState>>) {
-    let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
-    let drawable = frame_drawable::immediate(window_state, |state| {
-        if layout_writes::in_layout_or_display_callback() {
-            return false;
-        }
-        state.stop_display_link();
-        true
-    });
-    let mut lock = window_state.lock();
-    lock.commit_request.take();
-    let Some(drawable) = drawable.filter(|drawable| lock.update_can_draw(drawable)) else {
-        lock.commit_request.require_next_frame();
-        lock.frame_demand.request();
-        return;
+fn request_unparked_frame(window_state: &Rc<Mutex<MacWindowState>>) {
+    let scheduled = {
+        let mut lock = window_state.lock();
+        !lock.closed.load(Ordering::Acquire) && lock.commit_request.request()
     };
-    let Some(mut callback) = lock.request_frame_callback.take() else {
-        return;
-    };
-    lock.frame_demand.take();
-    lock.renderer.set_presents_with_transaction(true);
-    lock.renderer.set_display_link_attached(true);
-    lock.renderer.set_frame_drawable(Some(drawable));
-    drop(lock);
-    callback(RequestFrameOptions {
-        require_presentation: true,
-        signal_at,
-        signal_source: FrameRequestSource::NativeCallback,
-        ..Default::default()
-    });
-    let mut lock = window_state.lock();
-    lock.request_frame_callback = Some(callback);
-    lock.renderer.set_display_link_attached(false);
-    lock.renderer.set_presents_with_transaction(false);
+    if scheduled {
+        schedule_commit_display(window_state);
+    }
 }
 
 const SHEET_DIMMING_VIEW_CLASS: &CStr = c"NSSheetEffectDimmingView";
@@ -6739,6 +6724,16 @@ fn counts_as_occlusion_visible(occlusion_visible: bool, films_while_hidden: bool
     occlusion_visible || films_while_hidden
 }
 
+fn activation_is_redundant(
+    app_active: bool,
+    key: bool,
+    visible: bool,
+    miniaturized: bool,
+    ordered_index: NSInteger,
+) -> bool {
+    app_active && key && visible && !miniaturized && ordered_index == 0
+}
+
 fn paces_with_metal_frames(metal_available: bool, films_while_hidden: bool) -> bool {
     metal_available && !films_while_hidden
 }
@@ -6942,6 +6937,17 @@ mod tests {
         assert!(!paces_with_metal_frames(true, true));
         assert!(!paces_with_metal_frames(false, false));
         assert!(!paces_with_metal_frames(false, true));
+    }
+
+    #[test]
+    fn activating_the_frontmost_key_window_of_the_active_app_reorders_nothing() {
+        assert!(activation_is_redundant(true, true, true, false, 0));
+        assert!(!activation_is_redundant(false, true, true, false, 0));
+        assert!(!activation_is_redundant(true, false, true, false, 0));
+        assert!(!activation_is_redundant(true, true, false, false, 0));
+        assert!(!activation_is_redundant(true, true, true, true, 0));
+        assert!(!activation_is_redundant(true, true, true, false, 1));
+        assert!(!activation_is_redundant(true, true, true, false, -1));
     }
 
     #[test]

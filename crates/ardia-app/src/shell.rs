@@ -5,12 +5,16 @@ use std::sync::Arc;
 
 use ardia_state::WindowId;
 use ardia_state::windows::WindowKind;
+use ardia_theme::tokens::{self, space};
+use ardia_ui::look::system_dark;
+use ardia_ui::primitives::theme_bridge::hsla;
+use ardia_ui::primitives::tokens::typography::TextRole;
 use ardia_ui::{OpenWindowTarget, UiHost, UtilityWindowKind};
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, ExternalWindowHandle, IntoElement,
     ParentElement, Render, SharedString, Styled, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, px, rgb, size,
+    WindowOptions, div, px, size,
 };
 
 use crate::coordinator::{AppCoordinator, HostedWindow, ShellEffect};
@@ -61,18 +65,21 @@ pub struct PlaceholderView {
 }
 
 impl Render for PlaceholderView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let state = self.coordinator.store().snapshot();
-        let mut column = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_4()
-            .bg(rgb(0x1a1a1f))
-            .text_color(rgb(0xe9e9ef))
-            .text_sm()
-            .child(div().text_lg().child(self.title.clone()));
+        let roles = tokens::roles(system_dark(window.appearance()));
+        let mut column = TextRole::Body
+            .apply(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::XS))
+                    .p(px(space::XL))
+                    .bg(hsla(roles.panel))
+                    .text_color(hsla(roles.text_primary)),
+            )
+            .child(TextRole::Heading.apply(div()).child(self.title.clone()));
         if let Some(window) = self
             .window
             .as_ref()
@@ -239,10 +246,13 @@ impl Shell {
             crate::hidden_frames::nudges_hidden_windows(self.coordinator.config().background);
         for window in report.refresh {
             if let Some(handle) = self.coordinator.gpui_window(&window) {
+                let repaint = report.repaint.contains(&window);
                 if let Some(browser) = handle.downcast::<ardia_ui::BrowserWindowView>() {
                     let _ = browser.update(cx, |view, window, cx| {
                         view.sync_store(window, cx);
-                        window.refresh();
+                        if repaint {
+                            window.refresh();
+                        }
                         if hidden {
                             crate::hidden_frames::request_frame(window);
                         }
@@ -418,10 +428,11 @@ pub fn install(
             app.data_icon_ready(uri, theme);
         }
     });
-    prewarm_ui_fonts(cx);
+    prewarm_ui_fonts(cx, &coordinator);
     if let Some(dir) = coordinator.config().data_dir.as_deref() {
         crate::symbols::warm_from_last_launch(dir);
     }
+    coordinator.after_first_windows(|_| crate::symbols::first_windows_shown());
     let executor = cx.foreground_executor().clone();
     coordinator.attach_spawner(move |task| executor.spawn(task).detach());
     crate::dev_hot_tokens::install(cx, coordinator.config().data_dir.as_deref());
@@ -471,6 +482,7 @@ pub fn install(
     }
     crate::plugins::v3::install_ui(cx, &coordinator);
     let mut shell = Shell::new(coordinator.clone(), mode);
+    bind_launch_shortcuts(&coordinator, cx);
     coordinator.show_windows_before_tabs();
     coordinator.start();
     let opened_first = shell.run_pump(cx);
@@ -478,32 +490,41 @@ pub fn install(
         .detach();
 }
 
-fn prewarm_ui_fonts(cx: &App) {
+fn bind_launch_shortcuts(coordinator: &AppCoordinator, cx: &mut App) {
+    let state = coordinator.store().snapshot();
+    let _settled = cx.new(|cx: &mut Context<()>| {
+        #[cfg(target_os = "macos")]
+        ardia_ui::keybindings::set_shift_layer(crate::global_hotkey::live_shift_layer(), cx);
+        ardia_ui::keybindings::sync(&state, cx);
+    });
+}
+
+fn ui_font_set(base: &gpui::Font) -> (Vec<gpui::Font>, Vec<gpui::Font>) {
+    use gpui::FontWeight as W;
+    let tabular = gpui::FontFeatures(Arc::new(vec![("tnum".into(), 1)]));
+    let with = |weight, features: &gpui::FontFeatures| gpui::Font {
+        weight,
+        features: features.clone(),
+        ..base.clone()
+    };
+    let first = [W::NORMAL, W::MEDIUM, W::SEMIBOLD].map(|weight| with(weight, &base.features));
+    let mut later = vec![with(W::BOLD, &base.features)];
+    later.extend([W::NORMAL, W::MEDIUM, W::SEMIBOLD, W::BOLD].map(|weight| with(weight, &tabular)));
+    (first.to_vec(), later)
+}
+
+fn prewarm_ui_fonts(cx: &App, coordinator: &AppCoordinator) {
+    let (first, later) = ui_font_set(&gpui::font(ardia_ui::look::ui_font()));
     let text = cx.text_system().clone();
-    cx.background_executor()
-        .spawn(async move {
-            let tabular = gpui::FontFeatures(Arc::new(vec![("tnum".into(), 1)]));
-            let weights = [
-                gpui::FontWeight::NORMAL,
-                gpui::FontWeight::MEDIUM,
-                gpui::FontWeight::SEMIBOLD,
-                gpui::FontWeight::BOLD,
-            ];
-            let plain = gpui::font(ardia_ui::look::ui_font());
-            let fonts: Vec<gpui::Font> = [tabular, plain.features.clone()]
-                .into_iter()
-                .flat_map(|features| {
-                    let plain = plain.clone();
-                    weights.into_iter().map(move |weight| gpui::Font {
-                        weight,
-                        features: features.clone(),
-                        ..plain.clone()
-                    })
-                })
-                .collect();
-            text.prewarm_fonts(&fonts);
-        })
-        .detach();
+    let executor = cx.background_executor().clone();
+    let warm = move |fonts: Vec<gpui::Font>| {
+        let text = text.clone();
+        executor
+            .spawn(async move { text.prewarm_fonts(&fonts) })
+            .detach();
+    };
+    warm(first);
+    coordinator.after_first_windows(move |_| warm(later));
 }
 
 fn follow_platform_focus(coordinator: &AppCoordinator, cx: &App) {

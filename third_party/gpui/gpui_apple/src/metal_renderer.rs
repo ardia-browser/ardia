@@ -365,6 +365,36 @@ impl Drop for GpuQueueStall {
 }
 
 const TRANSACTION_SCHEDULE_WAIT: Duration = Duration::from_millis(50);
+const DEFERRED_TRANSACTION_SCHEDULE_WAIT: Duration = Duration::from_millis(2);
+const TRANSACTION_SCHEDULE_WAIT_OVERRIDE: &str = "ARDIA_GPUI_TX_WAIT_MS";
+
+fn transaction_schedule_wait(deferred: bool) -> Duration {
+    static OVERRIDE: OnceLock<Option<Duration>> = OnceLock::new();
+    let wait_override = *OVERRIDE.get_or_init(|| {
+        parse_transaction_schedule_wait(
+            std::env::var(TRANSACTION_SCHEDULE_WAIT_OVERRIDE)
+                .ok()
+                .as_deref(),
+        )
+    });
+    choose_transaction_schedule_wait(deferred, wait_override)
+}
+
+fn parse_transaction_schedule_wait(value: Option<&str>) -> Option<Duration> {
+    let millis = value?.trim().parse::<u64>().ok()?;
+    Some(Duration::from_millis(millis.min(1000)))
+}
+
+fn choose_transaction_schedule_wait(deferred: bool, wait_override: Option<Duration>) -> Duration {
+    if let Some(wait) = wait_override {
+        return wait;
+    }
+    if deferred {
+        DEFERRED_TRANSACTION_SCHEDULE_WAIT
+    } else {
+        TRANSACTION_SCHEDULE_WAIT
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum HandoffState {
@@ -1570,7 +1600,8 @@ impl MetalRenderer {
             command_buffer.addScheduledHandler(RcBlock::as_ptr(&scheduled));
         }
         command_buffer.commit();
-        if handoff.wait_for_schedule(TRANSACTION_SCHEDULE_WAIT) {
+        let wait = transaction_schedule_wait(self.deferred_present_ready.is_some());
+        if handoff.wait_for_schedule(wait) {
             set_layer_opacity(&layer, layer_opaque);
             drawable.present();
             for drawable in &composited {
@@ -5723,6 +5754,36 @@ mod tests {
             "the frame presents once the GPU schedules it"
         );
         Ok(())
+    }
+
+    #[test]
+    fn transaction_waits_stay_short_when_an_owner_takes_late_presents() {
+        assert_eq!(
+            choose_transaction_schedule_wait(true, None),
+            Duration::from_millis(2)
+        );
+        assert_eq!(
+            choose_transaction_schedule_wait(false, None),
+            Duration::from_millis(50)
+        );
+        assert_eq!(
+            choose_transaction_schedule_wait(true, Some(Duration::from_millis(7))),
+            Duration::from_millis(7)
+        );
+        assert_eq!(
+            choose_transaction_schedule_wait(false, Some(Duration::ZERO)),
+            Duration::ZERO
+        );
+        assert_eq!(
+            parse_transaction_schedule_wait(Some(" 4 ")),
+            Some(Duration::from_millis(4))
+        );
+        assert_eq!(
+            parse_transaction_schedule_wait(Some("99999")),
+            Some(Duration::from_millis(1000))
+        );
+        assert_eq!(parse_transaction_schedule_wait(Some("fast")), None);
+        assert_eq!(parse_transaction_schedule_wait(None), None);
     }
 
     #[test]

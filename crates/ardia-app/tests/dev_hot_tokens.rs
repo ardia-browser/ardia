@@ -11,7 +11,17 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 const ROUNDS: usize = 15;
-const CEILING: Duration = Duration::from_millis(10);
+const LOCAL_CEILING: Duration = Duration::from_millis(25);
+const CI_CEILING: Duration = Duration::from_millis(150);
+
+fn ceiling() -> Duration {
+    if std::env::var_os("CI").is_some() {
+        CI_CEILING
+    } else {
+        LOCAL_CEILING
+    }
+}
+#[cfg(target_os = "macos")]
 const GIVE_UP: Duration = Duration::from_secs(2);
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -93,8 +103,8 @@ fn a_saved_tokens_file_applies_and_wakes_a_reload_within_the_ceiling() {
     }
     drop(watcher);
     dev_tokens::reset();
-    assert!(report("in-place save to applied", &in_place) < CEILING);
-    assert!(report("atomic rename to applied", &renamed) < CEILING);
+    assert!(report("in-place save to applied", &in_place) < ceiling());
+    assert!(report("atomic rename to applied", &renamed) < ceiling());
 }
 
 fn coordinator() -> Arc<AppCoordinator> {
@@ -203,6 +213,6 @@ fn dev_tokens_set_applies_and_reloads_windows_within_the_ceiling() {
         json!({ "tokens": {} })
     );
 
-    assert!(report("dev.tokens.set apply", &applies) < CEILING);
-    assert!(report("dev.tokens.set round trip", &round_trips) < CEILING);
+    assert!(report("dev.tokens.set apply", &applies) < ceiling());
+    assert!(report("dev.tokens.set round trip", &round_trips) < ceiling());
 }

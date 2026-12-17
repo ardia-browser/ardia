@@ -120,16 +120,20 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
-    println!("cargo:rustc-link-arg-bin=ardia=-Wl,-rpath,@executable_path/../Frameworks");
-    if env::var_os("CARGO_FEATURE_DEV_DYLIB").is_some() {
-        dev_dylib_rpaths();
-    }
     if let Ok(framework) = env::var("ARDIA_LINK_CHROMIUM_FRAMEWORK")
         && !framework.is_empty()
         && Path::new(&framework).is_file()
     {
         println!("cargo:rustc-link-arg-bin=ardia=-Wl,-weak_library,{framework}");
     }
+    link_swift_shims();
+    println!("cargo:rustc-link-arg-bin=ardia=-Wl,-rpath,@executable_path/../Frameworks");
+    if env::var_os("CARGO_FEATURE_DEV_DYLIB").is_some() {
+        dev_dylib_rpaths();
+    }
+}
+
+fn link_swift_shims() {
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("aarch64") => "arm64",
         Ok("x86_64") => "x86_64",

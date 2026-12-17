@@ -45,7 +45,13 @@ public final class DownloadCenter: NSObject {
     self.directory = directory
     self.privateRoot = privateRoot
     self.now = now
-    if let privateRoot { try? FileManager.default.removeItem(at: privateRoot) }
+    if let privateRoot { Self.discard(privateRoot) }
+  }
+
+  nonisolated static func discard(_ folder: URL) {
+    let doomed = folder.deletingLastPathComponent().appending(path: "Discarded-\(UUID().uuidString)", directoryHint: .isDirectory)
+    guard (try? FileManager.default.moveItem(at: folder, to: doomed)) != nil else { return }
+    Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: doomed) }
   }
 
   public nonisolated static func privateDirectory() -> URL? {
@@ -124,7 +130,7 @@ public final class DownloadCenter: NSObject {
     }
     downloads = downloads.filter { !$0.value.isPrivate }
     items.removeAll(where: \.isPrivate)
-    if let privateFolder { try? FileManager.default.removeItem(at: privateFolder) }
+    if let privateFolder { Self.discard(privateFolder) }
     privateSession = UUID()
   }
 
@@ -223,7 +229,8 @@ extension DownloadCenter: WKDownloadDelegate {
     }
     guard let item = items.first(where: { $0.id == id }), let directory = folder(isPrivate: item.isPrivate) else { return }
     let file = directory.appending(path: item.name)
-    try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path(percentEncoded: false))
+    let protection: FileProtectionType = item.isPrivate ? .complete : .completeUntilFirstUserAuthentication
+    try? FileManager.default.setAttributes([.protectionKey: protection], ofItemAtPath: file.path(percentEncoded: false))
     finish(id, phase: .finished(file))
   }
 

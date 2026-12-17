@@ -266,11 +266,10 @@ void DesktopTabObserver::SendPendingNavigation() {
 }
 
 void DesktopTabObserver::NoteLoadingChange() {
-  if (load_signals_.shows_loading_ui() !=
-      web_contents()->ShouldShowLoadingUI()) {
+  content::WebContents* contents = web_contents();
+  if (load_signals_.shows_loading_ui() != contents->ShouldShowLoadingUI() ||
+      (left_by_download_ && !contents->IsLoading())) {
     SendNavigation();
-  } else {
-    NoteNavigation();
   }
 }
 

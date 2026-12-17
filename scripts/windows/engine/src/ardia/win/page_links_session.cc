@@ -242,7 +242,9 @@ void PageLinks::ContextCreated(const base::DictValue& params) {
     return;
   }
   contexts_[*id] = Context{*frame_id};
-  SendConfig(*id);
+  if (registering_ || registered_config_ != ConfigGeneration()) {
+    SendConfig(*id);
+  }
 }
 
 void PageLinks::NoteReportForTest(const std::string& kind,
@@ -305,7 +307,9 @@ void PageLinks::DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
   const std::string_view text = base::as_string_view(message);
   if (text.starts_with("{\"method\":\"Runtime.console") ||
       text.starts_with("{\"method\":\"Runtime.exception") ||
-      text.starts_with("{\"method\":\"Page.")) {
+      text.starts_with("{\"method\":\"Page.") ||
+      (text.starts_with("{\"method\":\"Runtime.executionContextCreated\"") &&
+       text.find(kWorld) == std::string_view::npos)) {
     return;
   }
   std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(

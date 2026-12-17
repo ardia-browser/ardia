@@ -182,7 +182,7 @@ impl OnboardingWindowView {
             cx,
             Self::on_host_change,
         );
-        if !cfg!(target_os = "macos") {
+        if crate::platform::capabilities(cx).async_import_refresh() {
             host.import_command(crate::host::ImportCommand::RefreshBrowsers);
         }
         let target = state.main_window_for(None).cloned();
@@ -812,7 +812,9 @@ impl OnboardingWindowView {
         if topics.contains(crate::host_data::HostTopics::PLUGINS) {
             self.official_plugins = self.host.official_plugins();
         }
-        if !cfg!(target_os = "macos") && topics.contains(crate::host_data::HostTopics::IMPORT) {
+        if crate::platform::capabilities(cx).async_import_refresh()
+            && topics.contains(crate::host_data::HostTopics::IMPORT)
+        {
             self.refresh_tiles();
         }
         cx.notify();
@@ -1050,7 +1052,10 @@ impl OnboardingWindowView {
             return;
         }
         match keystroke.key.as_str() {
-            "tab" if self.current() == Some(QuestionId::Default) && cfg!(target_os = "macos") => {
+            "tab"
+                if self.current() == Some(QuestionId::Default)
+                    && crate::platform::capabilities(cx).native_onboarding_desktop() =>
+            {
                 if keystroke.modifiers.shift {
                     window.focus_prev_in(&self.focus, cx);
                 } else {

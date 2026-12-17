@@ -56,7 +56,7 @@ export function FreezesPanel() {
     <Panel
       source="app"
       title="Freezes"
-      description="app_freeze over the last 7 days, grouped by where Ardia's own code was stuck (the top three frames from Ardia's own files). Frames are named from each build's published symbols (scripts/symbolicate-frames.mjs); hover a place for its top frames and their raw offsets."
+      description="app_freeze over the last 7 days, grouped by where the main thread was stuck: the top three frames from Ardia's own files, or, when the stall is inside macOS code, the eight system frames nearest it. Frames are named from each build's published symbols (scripts/symbolicate-frames.mjs); system frames stay raw offsets. Hover a place for its frames and their raw offsets."
     >
       <Loaded query={freezes} skeleton={<TableSkeleton rows={6} columns={7} />}>
         {(data) => <Signatures data={data} />}

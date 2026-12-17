@@ -18,6 +18,9 @@ use crate::record::BUSY_SINCE_NS;
 #[cfg(any(target_os = "macos", test))]
 use crate::record::HANG_EVENT_FLOOR_US;
 
+mod signature;
+pub use signature::signature;
+
 pub const MAX_FRAMES: usize = 24;
 pub const MAX_SAMPLES: usize = 3;
 pub const RAW_FIELDS: [&str; 3] = ["freeze_frames", "freeze_images", "freeze_system_cache"];
@@ -35,7 +38,6 @@ const FALLBACK_REST_NS: u64 = GAP_NS;
 pub(crate) fn fallback_rest(delay_ns: u64) -> std::time::Duration {
     std::time::Duration::from_nanos(delay_ns.min(FALLBACK_REST_NS))
 }
-const SIGNATURE_FRAMES: usize = 3;
 const ACTIVE_UNKNOWN: u8 = 0;
 const ACTIVE_NO: u8 = 1;
 const ACTIVE_YES: u8 = 2;
@@ -884,28 +886,6 @@ fn build_of(images: &Images, image: Image) -> String {
         .unwrap_or_default()
 }
 
-pub fn signature(thread: &str, stack: &Stack, images: &Images) -> String {
-    let own: Vec<String> = stack
-        .frames()
-        .iter()
-        .filter(|frame| frame.image.is_own())
-        .take(SIGNATURE_FRAMES)
-        .map(|frame| {
-            format!(
-                "{}@{}+{:x}",
-                frame.image.name(),
-                build_of(images, frame.image),
-                frame.offset
-            )
-        })
-        .collect();
-    if own.is_empty() {
-        format!("none_{thread}")
-    } else {
-        format!("sig_{:08x}", fnv1a(&format!("{thread}|{}", own.join("|"))))
-    }
-}
-
 fn frames_json(stack: &Stack) -> Value {
     Value::Array(
         stack
@@ -999,6 +979,7 @@ pub(crate) fn armed_for_tests() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::signature::SIGNATURE_LEAF_FRAMES;
     use super::*;
     use crate::record::{self, now_ns};
     use crate::tests::GLOBALS;
@@ -1414,6 +1395,195 @@ mod tests {
         assert_ne!(
             signature("main", &short, &images),
             signature("js", &short, &images)
+        );
+    }
+
+    fn system_frame(offset: u64) -> Frame {
+        Frame {
+            image: Image::System,
+            offset,
+        }
+    }
+
+    fn loop_frames() -> [Frame; 3] {
+        [0x4720778, 0x2cc368, 0x3df25c4].map(|offset| Frame {
+            image: Image::Chromium,
+            offset,
+        })
+    }
+
+    fn under_the_app_loop(system_offsets: &[u64]) -> Stack {
+        let frames: Vec<Frame> = system_offsets
+            .iter()
+            .copied()
+            .map(system_frame)
+            .chain(loop_frames())
+            .collect();
+        Stack::from_frames(&frames)
+    }
+
+    const MACH_MSG_WAIT: [u64; 4] = [0x547c20, 0x55a8e0, 0x550a28, 0x547fac];
+    const PORT_HANDLER_STALL: [u64; 17] = [
+        0x269bf64, 0x27f5c70, 0x27630f0, 0xef02f04, 0xef00224, 0x477d140, 0x4751efc, 0x4751e24,
+        0x475071c, 0x482ac10, 0xef085e0, 0xef0b96c, 0xf091db8, 0xa73c8c0, 0xa3fb59c, 0xab925f8,
+        0xab920e8,
+    ];
+    const NESTED_LOOP_STALL: [u64; 17] = [
+        0x4751ac8, 0x4750310, 0x482ac10, 0x1273627c, 0xad7449c, 0xaf643a0, 0x475148c, 0x47513cc,
+        0x47507d8, 0x482ac10, 0xef085e0, 0xef0b96c, 0xf091db8, 0xa73c8c0, 0xa3fb59c, 0xab925f8,
+        0xab920e8,
+    ];
+
+    fn wait_then(caller: &[u64], deeper: usize) -> Stack {
+        let offsets: Vec<u64> = MACH_MSG_WAIT
+            .iter()
+            .chain(caller)
+            .copied()
+            .chain((0..deeper as u64).map(|extra| 0xab9_2000 + extra))
+            .collect();
+        under_the_app_loop(&offsets)
+    }
+
+    fn own_count(stack: &Stack) -> usize {
+        stack
+            .frames()
+            .iter()
+            .filter(|frame| frame.image.is_own())
+            .count()
+    }
+
+    #[test]
+    fn stalls_in_different_system_code_under_the_app_loop_get_different_signatures() {
+        let _guard = setup();
+        let images = images();
+        let port_handler = wait_then(&PORT_HANDLER_STALL, 0);
+        let nested_loop = wait_then(&NESTED_LOOP_STALL, 0);
+        assert_eq!(own_count(&port_handler), 3);
+        assert_eq!(own_count(&nested_loop), 3);
+        assert_ne!(
+            signature("main", &port_handler, &images),
+            signature("main", &nested_loop, &images)
+        );
+    }
+
+    #[test]
+    fn the_frame_cut_moving_the_app_loop_out_of_a_stack_does_not_change_its_signature() {
+        let _guard = setup();
+        let images = images();
+        let at_depth = |deeper| wait_then(&NESTED_LOOP_STALL, deeper);
+        let stacks = [0, 1, 2, 3, 5].map(at_depth);
+        assert!(
+            stacks
+                .iter()
+                .all(|stack| stack.frames().len() == MAX_FRAMES)
+        );
+        assert_eq!(stacks.each_ref().map(own_count), [3, 2, 1, 0, 0]);
+        let expected = signature("main", &stacks[0], &images);
+        assert!(expected.starts_with("sig_"), "{expected}");
+        for stack in &stacks {
+            assert_eq!(signature("main", stack, &images), expected);
+        }
+    }
+
+    #[test]
+    fn a_stack_with_no_own_frame_left_after_the_cut_still_gets_a_signature_from_the_leaf() {
+        let _guard = setup();
+        let images = images();
+        let none = wait_then(&NESTED_LOOP_STALL, 3);
+        assert_eq!(own_count(&none), 0);
+        let named = signature("main", &none, &images);
+        assert!(named.starts_with("sig_"), "{named}");
+        assert_ne!(
+            named,
+            signature("main", &wait_then(&PORT_HANDLER_STALL, 3), &images)
+        );
+    }
+
+    #[test]
+    fn the_leaf_window_is_hashed_with_the_shared_cache_build_so_a_macos_update_makes_a_new_signature()
+     {
+        let _guard = setup();
+        let stack = wait_then(&NESTED_LOOP_STALL, 0);
+        let window = MACH_MSG_WAIT
+            .iter()
+            .chain(&NESTED_LOOP_STALL)
+            .take(SIGNATURE_LEAF_FRAMES)
+            .map(|offset| format!("system@abababab-abab-abab-abab-abababababab+{offset:x}"))
+            .collect::<Vec<_>>()
+            .join("|");
+        assert_eq!(
+            signature("main", &stack, &images()),
+            format!("sig_{:08x}", fnv1a(&format!("main|{window}")))
+        );
+        let updated = Images {
+            system: Some(Range {
+                low: 0x100_0000,
+                high: 0x200_0000,
+                uuid: [0xcd; 16],
+            }),
+            ..images()
+        };
+        assert_ne!(
+            signature("main", &stack, &images()),
+            signature("main", &stack, &updated)
+        );
+    }
+
+    #[test]
+    fn a_stall_whose_own_frame_is_near_the_leaf_keeps_the_own_frames_signature() {
+        let _guard = setup();
+        let images = images();
+        let own = [
+            Frame {
+                image: Image::Ardia,
+                offset: 0x100,
+            },
+            Frame {
+                image: Image::Chromium,
+                offset: 0x200,
+            },
+        ];
+        let calling_wait = |wait: &[u64]| {
+            let frames: Vec<Frame> = wait
+                .iter()
+                .copied()
+                .map(system_frame)
+                .chain(own)
+                .chain((0..12).map(system_frame))
+                .collect();
+            Stack::from_frames(&frames)
+        };
+        let legacy = signature("main", &Stack::from_frames(&own), &images);
+        assert_ne!(legacy, "none_main");
+        assert_eq!(
+            signature("main", &calling_wait(&MACH_MSG_WAIT), &images),
+            legacy
+        );
+        assert_eq!(
+            signature("main", &calling_wait(&[1, 2, 3, 4, 5, 6, 7]), &images),
+            legacy
+        );
+        assert_ne!(
+            signature("main", &calling_wait(&[1, 2, 3, 4, 5, 6, 7, 8]), &images),
+            legacy
+        );
+    }
+
+    #[test]
+    fn a_stack_too_short_to_fill_the_leaf_window_or_with_no_system_frame_has_no_signature() {
+        let _guard = setup();
+        let images = images();
+        let short: Vec<Frame> = (0..SIGNATURE_LEAF_FRAMES as u64 - 1)
+            .map(system_frame)
+            .collect();
+        assert_eq!(
+            signature("main", &Stack::from_frames(&short), &images),
+            "none_main"
+        );
+        let unknown = vec![NO_FRAME; MAX_FRAMES];
+        assert_eq!(
+            signature("main", &Stack::from_frames(&unknown), &images),
+            "none_main"
         );
     }
 

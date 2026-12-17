@@ -1,7 +1,7 @@
 import { num, query, str } from "../clickhouse";
 import { frameNames } from "../frame-symbols";
 import { OTEL_APP_SOURCE, otelRecentDays, otelLogs } from "../sql";
-import { topOwnFrames } from "../../lib/freeze-frames";
+import { signatureFrames } from "../../lib/freeze-frames";
 import { frameLabel, frameName } from "../../lib/native-frames";
 import { newestVersion } from "../../lib/versions";
 
@@ -46,7 +46,7 @@ export async function freezesBySignature(signal?: AbortSignal) {
       signal,
     ),
   ]);
-  const tops = rows.map((r) => topOwnFrames(str(r[7]), str(r[8])));
+  const tops = rows.map((r) => signatureFrames(str(r[7]), str(r[8])));
   const names = await frameNames(tops.flat(), signal);
   const signatures: FreezeSignature[] = rows.map((r, i) => ({
     signature: str(r[0]),

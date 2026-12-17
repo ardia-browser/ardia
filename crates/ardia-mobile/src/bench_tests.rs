@@ -242,6 +242,45 @@ async fn hot_paths_emit_typed_deltas_and_never_block_on_index_builds() {
     again.close().await.unwrap();
 }
 
+fn finds_visit(result: &SuggestResult, url: &str) -> bool {
+    result
+        .items
+        .iter()
+        .any(|item| matches!(item, Suggestion::Page { url: found, tab_id: None, .. } if found == url))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_visit_is_never_missing_from_an_answer_given_after_it_was_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let omnibox = core.omnibox();
+    for round in 0..50 {
+        let url = format!("https://fresh{round}.example/");
+        let query = format!("fresh{round}");
+        omnibox
+            .suggest(query.clone(), options(2000), None)
+            .await
+            .unwrap();
+        core.history()
+            .record_visit(VisitInput {
+                url: url.clone(),
+                title: format!("Fresh {round}"),
+                transition: Transition::Typed,
+                space_id: None,
+                visited_ms: 1500,
+                is_private: false,
+            })
+            .await
+            .unwrap();
+        if let Some(warm) = omnibox.suggest_warm(query.clone(), options(2000)) {
+            assert!(finds_visit(&warm, &url), "round {round}: {warm:?}");
+        }
+        let answered = omnibox.suggest(query, options(2000), None).await.unwrap();
+        assert!(finds_visit(&answered, &url), "round {round}: {answered:?}");
+    }
+    core.close().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn suggest_warm_returns_none_when_cold_matches_suggest_when_warm_and_none_after_close() {
     let dir = tempfile::tempdir().unwrap();

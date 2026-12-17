@@ -189,6 +189,7 @@ pub(crate) struct OmniboxState {
     index: RwLock<Option<IncrementalIndex>>,
     build_lock: Mutex<()>,
     pending: Mutex<Pending>,
+    stale: AtomicBool,
     scheduled: AtomicBool,
     closed: AtomicBool,
     core: OnceLock<Weak<Inner>>,
@@ -210,6 +211,7 @@ impl OmniboxState {
             index: RwLock::new(None),
             build_lock: Mutex::new(()),
             pending: Mutex::new(Pending::Rebuild),
+            stale: AtomicBool::new(true),
             scheduled: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             core: OnceLock::new(),
@@ -240,17 +242,31 @@ impl OmniboxState {
                     *pending = Pending::Rebuild;
                 }
             }
+            self.stale.store(true, Ordering::Release);
         }
         self.schedule();
     }
 
     pub(crate) fn rebuild(&self) {
-        *self.pending.lock() = Pending::Rebuild;
+        self.mark(Pending::Rebuild);
         self.schedule();
     }
 
+    fn mark(&self, next: Pending) {
+        let mut pending = self.pending.lock();
+        *pending = next;
+        self.stale.store(true, Ordering::Release);
+    }
+
+    fn settle(&self) {
+        let pending = self.pending.lock();
+        if matches!(&*pending, Pending::Pages(urls) if urls.is_empty()) {
+            self.stale.store(false, Ordering::Release);
+        }
+    }
+
     pub(crate) fn release(&self) {
-        *self.pending.lock() = Pending::Rebuild;
+        self.mark(Pending::Rebuild);
         if let Some(mut slot) = self.index.try_write() {
             *slot = None;
         }
@@ -387,13 +403,14 @@ fn refreshed(inner: &Inner) -> CoreResult<RwLockReadGuard<'_, Option<Incremental
         Ok(slot) => slot,
         Err(error) => {
             *state.index.write() = None;
-            *state.pending.lock() = Pending::Rebuild;
+            state.mark(Pending::Rebuild);
             return Err(error);
         }
     };
     if state.closed.load(Ordering::Acquire) {
         return Err(CoreError::Closed);
     }
+    state.settle();
     Ok(RwLockWriteGuard::downgrade(slot))
 }
 
@@ -406,7 +423,7 @@ fn with_index<R>(inner: &Inner, read: impl FnOnce(&IncrementalIndex) -> R) -> Co
     if state.closed.load(Ordering::Acquire) {
         return Err(CoreError::Closed);
     }
-    {
+    if !state.stale.load(Ordering::Acquire) {
         let slot = state.index.read();
         if let Some(index) = slot.as_ref() {
             return Ok(read(index));
@@ -537,6 +554,10 @@ impl Omnibox {
     pub fn suggest_warm(&self, query: String, options: SuggestOptions) -> Option<SuggestResult> {
         let state = &self.inner.omnibox;
         if state.closed.load(Ordering::Acquire) || self.inner.worker.ensure_open().is_err() {
+            return None;
+        }
+        if state.stale.load(Ordering::Acquire) {
+            state.schedule();
             return None;
         }
         let slot = state.index.try_read()?;

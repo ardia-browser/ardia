@@ -11,7 +11,7 @@ public struct MacSpaceEntity: AppEntity {
   @Property(title: "Name")
   public var name: String
 
-  @Property(title: "Mac")
+  @Property(title: "Computer")
   public var macName: String
 
   public var symbol: String?

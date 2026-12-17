@@ -91,12 +91,12 @@ nonisolated struct ArdiaShortcuts: AppShortcutsProvider {
     AppShortcut(
       intent: SendToMacIntent(),
       phrases: [
-        "Send this to \(\.$space) on my Mac with \(.applicationName)",
-        "Send this page to my Mac with \(.applicationName)",
-        "Send this to my Mac with \(.applicationName)",
+        "Send this to \(\.$space) with \(.applicationName)",
+        "Send this page to my computer with \(.applicationName)",
+        "Send this to my computer with \(.applicationName)",
         "Send to \(\.$space) in \(.applicationName)",
       ],
-      shortTitle: "Send to Mac",
+      shortTitle: "Send to Space",
       systemImageName: "macbook.and.iphone"
     )
     AppShortcut(

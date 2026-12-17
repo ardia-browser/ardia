@@ -3,8 +3,8 @@ import ArdiaSystem
 import Foundation
 
 public struct SendToMacIntent: AppIntent {
-  public static let title: LocalizedStringResource = "Send to Mac"
-  public static let description = IntentDescription("Sends a page to a Space in Ardia on your Mac.")
+  public static let title: LocalizedStringResource = "Send to Space"
+  public static let description = IntentDescription("Sends a page to a Space in Ardia on your computer.")
   public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
   public static let supportedModes: IntentModes = .background
 

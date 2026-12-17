@@ -3,8 +3,8 @@ import ArdiaSystem
 import Foundation
 
 public struct SendTabsToMacIntent: AppIntent {
-  public static let title: LocalizedStringResource = "Send Tabs to Mac"
-  public static let description = IntentDescription("Sends open tabs to a Space in Ardia on your Mac.")
+  public static let title: LocalizedStringResource = "Send Tabs to Space"
+  public static let description = IntentDescription("Sends open tabs to a Space in Ardia on your computer.")
   public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
   public static let supportedModes: IntentModes = .background
 

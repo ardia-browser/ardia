@@ -861,6 +861,10 @@ extension WebTab: WKUIDelegate {
         return nil
       }
     }
+    if isPeek {
+      if let url { session.openInNewTab(url, from: self, background: false) }
+      return nil
+    }
     return session.openWindow(from: self, url: url, configuration: configuration)
   }
 

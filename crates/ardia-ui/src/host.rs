@@ -11,6 +11,9 @@ use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image, Window};
 
 pub use crate::onboarding::OnboardingRecord;
 use crate::pages::reader::ReaderStatus;
+pub use dispatched_new_tab::DispatchedNewTab;
+
+mod dispatched_new_tab;
 
 pub const SETTINGS_WINDOW_ID: &str = "settings";
 
@@ -264,24 +267,6 @@ pub enum HostCommand {
     RefreshSitePanel(TabId),
     SiteAnswer(TabId, crate::site::SiteAnswer),
     ToggleReader(TabId),
-}
-
-#[derive(Clone, Debug)]
-pub struct DispatchedNewTab {
-    pub tab: TabId,
-    pending: Option<Arc<std::sync::atomic::AtomicBool>>,
-}
-
-impl DispatchedNewTab {
-    pub fn new(tab: TabId, pending: Option<Arc<std::sync::atomic::AtomicBool>>) -> Self {
-        Self { tab, pending }
-    }
-
-    pub fn is_pending(&self) -> bool {
-        self.pending
-            .as_ref()
-            .is_some_and(|pending| pending.load(std::sync::atomic::Ordering::Acquire))
-    }
 }
 
 pub trait UiHost: Send + Sync + 'static {

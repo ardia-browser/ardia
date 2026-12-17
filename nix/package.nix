@@ -109,12 +109,13 @@ stdenvNoCC.mkDerivation (finalAttrs: {
 
   installPhase = ''
     runHook preInstall
-    mkdir -p "$out/bin" "$out/share" "$out/lib/ardia-cli/current"
+    mkdir -p "$out/bin" "$out/share" "$out/lib/ardia-cli/${finalAttrs.version}"
     cp -r share/{applications,icons} "$out/share/"
     cp -r lib/ardia "$out/lib/"
     cd "$out/lib/ardia"
     tar -xzf cli/ardia-cli-${finalAttrs.version}-linux-x64.tar.gz \
-      --strip-components=1 -C "$out/lib/ardia-cli/current"
+      --strip-components=1 -C "$out/lib/ardia-cli/${finalAttrs.version}"
+    ln -s ${finalAttrs.version} "$out/lib/ardia-cli/current"
     ln -s "$out/lib/ardia-cli/current/bin/ardia" "$out/bin/ardia-cli"
     rm -r cli chrome-sandbox libqt5_shim.so ardia-update-verify
     ln -sf ${writeShellScript "ardia-update" ''
@@ -123,6 +124,8 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     ''} ardia-update
     echo nix > package-manager
     ln -sfn ${lib.getLib vulkan-loader}/lib/libvulkan.so.1 libvulkan.so.1
+    substituteInPlace ardia-launch \
+      --replace-fail '$data_home/ardia/cli}' "$out/lib/ardia-cli}"
     substituteInPlace "$out"/share/applications/*.desktop \
       --replace-fail "Exec=ardia " "Exec=$out/bin/ardia "
     runHook postInstall
@@ -136,7 +139,6 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     autoPatchelf "$out/lib/ardia"
     makeQtWrapper "$out/lib/ardia/ardia-launch" "$out/bin/ardia" \
       "''${gappsWrapperArgs[@]}" \
-      --set-default ARDIA_CLI_HOME "$out/lib/ardia-cli" \
       --prefix PATH : "${
         lib.makeBinPath [
           coreutils

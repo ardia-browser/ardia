@@ -433,8 +433,8 @@ pub const CATALOG: &[MethodSpec] = &[
         area: "windows",
         mutates: true,
         description: "Open a new window for a launch, private when asked, with up to 64 links or search text in its tabs.",
-        params: || json!({ "type": "object", "properties": { "private": { "type": "boolean" }, "urls": { "type": "array", "items": { "type": "string" }, "maxItems": 64 } }, "additionalProperties": false }),
-        result: "{ opened }",
+        params: || json!({ "type": "object", "properties": { "private": { "type": "boolean" }, "more": {"type":"boolean"}, "continuation":{"type":"string","maxLength":64}, "urls": { "type": "array", "items": { "type": "string" }, "maxItems": 64 } }, "additionalProperties": false }),
+        result: "{ opened, links } or, for instance launches with more set, { accepted, continuation? }",
     },
     MethodSpec {
         name: OPEN_QUEUED,

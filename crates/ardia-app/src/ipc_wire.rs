@@ -175,6 +175,17 @@ fn answer_parsed(
                 }
             }
         });
+    } else if method == crate::control_protocol::OPEN_WINDOW {
+        post_under(&coordinator, ticket, move |coordinator| {
+            crate::launch_open::handoff::receive(
+                coordinator,
+                connection,
+                params,
+                Box::new(move |answer| {
+                    let _ = sender.send(answer);
+                }),
+            );
+        });
     } else if method == "windows" {
         post_under(&coordinator, ticket, move |coordinator| {
             if let Err(problem) = coordinator.control_admits(connection, &method) {
@@ -313,6 +324,7 @@ fn note_socket_call(field: &'static str, answer: &Result<Value, ControlError>) {
 pub(crate) static REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 pub(crate) fn connection_ended(connection: u64, coordinator: &Weak<AppCoordinator>, owner: String) {
+    crate::launch_open::handoff::forget(connection);
     crate::control_tabs::release_holds_of(connection);
     crate::control_ops::table::connection_closed(connection);
     if let Some(coordinator) = coordinator.upgrade() {

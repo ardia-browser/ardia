@@ -1,3 +1,6 @@
+use crate::control_protocol::OPEN_WINDOW;
+use crate::ipc::wire::MAX_LINE;
+use serde_json::{Value, json};
 use std::io;
 use std::time::Duration;
 
@@ -23,39 +26,102 @@ pub(in crate::instance) fn window(
             ));
         }
     };
-    let mut remaining = config.open_urls.as_slice();
-    let mut opened = 0;
+    send(&mut app, private, &config.open_urls)?;
+    Ok(0)
+}
+
+fn batch(id: usize, private: bool, urls: &[String], continuation: Option<&str>) -> (usize, Value) {
+    let mut params = json!({"private":private,"urls":[],"more":false});
+    if let Some(key) = continuation {
+        params["continuation"] = json!(key);
+    }
+    let frame = json!({"id":id,"method":OPEN_WINDOW,"params":params});
+    let mut bytes = frame.to_string().len() + 1;
+    let mut count = 0;
+    for url in urls.iter().take(LAUNCH_URLS) {
+        bytes += json!(url).to_string().len() + usize::from(count > 0);
+        if bytes > MAX_LINE {
+            break;
+        }
+        count += 1;
+    }
+    params["urls"] = json!(&urls[..count]);
+    params["more"] = json!(count < urls.len());
+    (count, params)
+}
+
+fn send(app: &mut RunningArdia, private: bool, urls: &[String]) -> Result<(), String> {
+    let mut offset = 0;
+    let mut accepted = 0;
+    let mut continuation: Option<String> = None;
+    let mut skipped = Vec::new();
     loop {
-        let (urls, rest) = remaining.split_at(remaining.len().min(LAUNCH_URLS));
-        let params = serde_json::json!({ "private": private, "urls": urls });
-        let result = match app.ask(opened, crate::control_protocol::OPEN_WINDOW, params) {
-            Ok(Reply::Answered(result)) => result,
+        let (count, params) = batch(offset, private, &urls[offset..], continuation.as_deref());
+        if count == 0 && offset < urls.len() {
+            skipped.push(offset + 1);
+            offset += 1;
+            if offset == urls.len() {
+                break;
+            }
+            continue;
+        }
+        let progress = || {
+            format!(
+                "Ardia confirmed {accepted} of {} links before this request",
+                urls.len()
+            )
+        };
+        let reply = match app.ask(offset, OPEN_WINDOW, params) {
+            Ok(Reply::Answered(value)) => value,
             Ok(Reply::Refused { message, .. }) => {
-                return Err(format!("Ardia refused the window: {message}"));
+                return Err(format!("{}. Request refused: {message}", progress()));
             }
             Ok(Reply::Later) => {
-                return Err("Ardia didn't confirm opening the window in time.".into());
+                return Err(format!(
+                    "{}. The request timed out and may still take effect.",
+                    progress()
+                ));
             }
-            Err(problem) => return Err(format!("Couldn't confirm the window opened: {problem}")),
+            Err(error) => return Err(format!("{}. Outcome unknown: {error}", progress())),
         };
-        let Some(links) = result["links"]
-            .as_u64()
-            .filter(|&n| result["opened"] == true && n <= urls.len() as u64)
-        else {
-            return Err("Ardia didn't confirm opening the window.".into());
-        };
-        opened += links as usize;
-        if links != urls.len() as u64 {
+        let indices = reply["accepted"]
+            .as_array()
+            .ok_or_else(|| format!("{}. Invalid response. Outcome unknown.", progress()))?;
+        let mut next = indices.iter().peekable();
+        for index in 0..count {
+            if next.next_if(|item| **item == index).is_none() {
+                skipped.push(offset + index + 1);
+            }
+        }
+        if next.next().is_some() {
             return Err(format!(
-                "Ardia opened {opened} of {} links.",
-                config.open_urls.len()
+                "{}. Invalid link positions. Outcome unknown.",
+                progress()
             ));
         }
-        if rest.is_empty() {
-            return Ok(0);
+        accepted += indices.len();
+        offset += count;
+        if offset == urls.len() {
+            break;
         }
-        remaining = rest;
+        let key = reply["continuation"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 64)
+            .ok_or_else(|| {
+                format!(
+                    "Ardia confirmed {accepted} of {} links but provided no valid continuation.",
+                    urls.len()
+                )
+            })?;
+        continuation = Some(key.to_owned());
     }
+    if !skipped.is_empty() {
+        return Err(format!(
+            "Ardia accepted {accepted} of {} links. Skipped positions: {skipped:?}",
+            urls.len()
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn confirmed(running: &mut RunningArdia, urls: &[String]) -> io::Result<usize> {
@@ -109,7 +175,8 @@ mod tests {
                 let mut answer = reply.clone();
                 if answer.is_null() {
                     let links = request["params"]["urls"].as_array().unwrap().len();
-                    answer = json!({"result":{"opened":true,"links":links}});
+                    let accepted: Vec<_> = (0..links).collect();
+                    answer = json!({"result":{"accepted":accepted,"continuation":"next"}});
                 }
                 answer["id"] = request["id"].clone();
                 writeln!(stream, "{answer}").unwrap();
@@ -136,17 +203,64 @@ mod tests {
                 for (i, request) in requests.iter().enumerate() {
                     let urls = &config.open_urls[i * 64..count.min((i + 1) * 64)];
                     assert_eq!(request["method"], "open_window");
-                    assert_eq!(request["params"], json!({"private":private,"urls":urls}));
+                    let mut expected = json!({"private":private,"urls":urls,"more":(i+1)*64<count});
+                    if i > 0 {
+                        expected["continuation"] = json!("next");
+                    }
+                    assert_eq!(request["params"], expected);
                 }
             }
         }
     }
 
     #[test]
+    fn a_partial_batch_does_not_discard_the_remaining_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = launch(dir.path(), "--new-window");
+        config.open_urls = (0..65).map(|i| format!("https://a.test/{i}")).collect();
+        let (code, requests) = hand_off(
+            &mut config,
+            json!({"result":{"accepted":[0],"continuation":"next"}}),
+        );
+        assert_eq!(code, 1);
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[1]["params"]["urls"], json!(["https://a.test/64"]));
+    }
+
+    #[test]
+    fn losing_the_second_answer_reports_confirmed_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = launch(dir.path(), "--incognito");
+        let listener = UnixListener::bind(config.socket_path()).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let first: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+            let accepted: Vec<_> = (0..64).collect();
+            let reply =
+                json!({"id":first["id"],"result":{"accepted":accepted,"continuation":"next"}});
+            writeln!(stream, "{reply}").unwrap();
+            let second: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+            assert_eq!(second["params"]["continuation"], "next");
+        });
+        let mut app = super::RunningArdia::connect(&config.socket_path(), Duration::ZERO).unwrap();
+        let urls = vec!["https://private.test/".to_owned(); 65];
+        let error = super::send(&mut app, true, &urls).unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("64 of 65"));
+        assert!(error.contains("Outcome unknown"));
+        assert!(!error.contains("private.test"));
+    }
+
+    #[test]
     fn mac_launch_does_not_retry_an_unconfirmed_window() {
         for switch in ["--incognito", "--new-window"] {
             for reply in [
-                json!({"result":{"opened":true,"links":1}}),
+                json!({"result":{"accepted":[1]}}),
+                json!({"result":{"accepted":[1,1]}}),
                 json!({"result":{"opened":true}}),
                 json!({"result":{"opened":false,"links":2}}),
                 json!({"error":{"code":"bad_request","message":"refused"}}),
@@ -178,4 +292,15 @@ mod tests {
         );
         assert_eq!(crate::instance::take_queued(&queue), regular.open_urls);
     }
+}
+
+#[test]
+fn escaped_urls_fit_the_wire_limit_including_the_newline() {
+    let url = format!("https://a.test/{}", "\"".repeat(MAX_LINE / 4));
+    let urls = vec![url.clone(), url];
+    let (count, params) = batch(64, true, &urls, Some("next"));
+    let line = json!({"id":64,"method":OPEN_WINDOW,"params":params}).to_string();
+    assert_eq!(count, 1);
+    assert!(line.len() < MAX_LINE);
+    assert_eq!(params["more"], true);
 }

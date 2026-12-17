@@ -1,3 +1,5 @@
+pub(crate) mod handoff;
+
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -173,44 +175,6 @@ impl AppCoordinator {
         Ok(json!({ "opened": true, "links": links }))
     }
 
-    fn open_window_holding(&self, private: bool, targets: Vec<String>) -> Result<(), ControlError> {
-        let mut targets = targets.into_iter();
-        let failed = |problem: ardia_state::actions::ActionError| {
-            ControlError::new("failed", problem.to_string())
-        };
-        let first = Action::OpenWindow {
-            kind: if private {
-                WindowKind::Incognito
-            } else {
-                WindowKind::Main
-            },
-            profile: None,
-            url: targets.next(),
-            frame: None,
-        };
-        let opened =
-            crate::control_decide::passing_gate(|| self.dispatch_action(first)).map_err(failed)?;
-        let window = opened
-            .window
-            .ok_or_else(|| ControlError::new("failed", "no window opened"))?;
-        let mut last = opened.tab;
-        for url in targets {
-            let added = self
-                .dispatch_action(Action::NewTab {
-                    window: window.clone(),
-                    tab: NewTab {
-                        url: Some(url),
-                        background: true,
-                        after: last.clone(),
-                        ..NewTab::default()
-                    },
-                })
-                .map_err(failed)?;
-            last = added.tab.or(last);
-        }
-        Ok(())
-    }
-
     pub(crate) fn take_launch(&self, switches: &[String], urls: Vec<String>) {
         match launch_window_switch(switches) {
             Some(LaunchWindow::Private) => {
@@ -316,7 +280,7 @@ impl AppCoordinator {
     ) -> Result<(), ControlError> {
         let (settings, targets): (Vec<String>, Vec<String>) =
             targets.into_iter().partition(|url| is_settings_link(url));
-        let result = self.open_window_holding(private, targets);
+        let result = handoff::open_window(self, private, targets);
         if result.is_ok() {
             ardia_telemetry::counts::count(counter);
         }
@@ -1114,5 +1078,159 @@ mod tests {
         assert_eq!(main.last().unwrap().1, ["https://a.test/"]);
         assert_eq!(switch_windows_counted(), 1);
         assert!(!app.links_wait_on_hooks());
+    }
+
+    #[test]
+    fn a_link_veto_precedes_a_regular_window_reply_and_leaves_private_links_alone() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_with_hooks(
+            dir.path(),
+            json!({"hooks":[
+                {"name":"Block","on":"link.opening","match":["*://b.test/*"],"drop":true}
+            ]}),
+        );
+        let before = windows(&app, WindowKind::Main).len();
+        let urls = ["https://b.test/", "https://a.test/", "https://b.test/"];
+        assert_eq!(
+            forwarded(&app, json!({"urls":[urls[0]]})).unwrap(),
+            json!({"opened":false,"links":0})
+        );
+        assert_eq!(windows(&app, WindowKind::Main).len(), before);
+        assert_eq!(
+            forwarded(&app, json!({"private":false,"more":false,"urls":urls})).unwrap(),
+            json!({"accepted":[1]})
+        );
+        assert_eq!(
+            windows(&app, WindowKind::Main).last().unwrap().1,
+            ["https://a.test/"]
+        );
+        assert_eq!(
+            forwarded(&app, json!({"private":true,"urls":urls})).unwrap(),
+            json!({"opened":true,"links":3})
+        );
+        assert_eq!(incognito_urls(&app), [launch(&urls)]);
+    }
+
+    fn forwarded(
+        app: &AppCoordinator,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, crate::ipc::ControlError> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        super::handoff::receive(
+            app,
+            0,
+            params,
+            Box::new(move |answer| tx.send(answer).unwrap()),
+        );
+        settle(app);
+        rx.try_recv().unwrap()
+    }
+
+    #[test]
+    fn continued_launch_keeps_one_window_and_cannot_switch_privacy_or_replay() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for (private, kind) in [(true, WindowKind::Incognito), (false, WindowKind::Main)] {
+            let app = app(links_first());
+            let before = windows(&app, kind).len();
+            let links: Vec<_> = (0..65).map(|i| format!("https://a.test/{i}")).collect();
+            let first = forwarded(
+                &app,
+                json!({"private":private,"more":true,"urls":&links[..64]}),
+            )
+            .unwrap();
+            assert_eq!(first["accepted"].as_array().unwrap().len(), 64);
+            let mut next = json!({"private":!private,"more":false,"continuation":first["continuation"],"urls":&links[64..]});
+            assert!(forwarded(&app, next.clone()).is_err());
+            next["private"] = json!(private);
+            assert_eq!(
+                forwarded(&app, next.clone()).unwrap(),
+                json!({"accepted":[0]})
+            );
+            assert!(forwarded(&app, next).is_err());
+            let all = windows(&app, kind);
+            assert_eq!(all.len(), before + 1);
+            assert_eq!(all.last().unwrap().1, links);
+        }
+    }
+
+    #[test]
+    fn forwarded_launch_respects_cancellation_settings_and_private_links() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_with_hooks(
+            dir.path(),
+            json!({"hooks":[{"name":"Block","on":"tab.opening","match":["*://b.test/*"],"cancel":true}]}),
+        );
+        let before = windows(&app, WindowKind::Main).len();
+        let first = forwarded(&app,json!({"private":false,"more":true,"urls":["https://b.test/","ardia://settings","data:text/html,x"]})).unwrap();
+        assert_eq!(first["accepted"], json!([1]));
+        assert_eq!(windows(&app, WindowKind::Main).len(), before);
+        assert!(
+            app.take_effects()
+                .iter()
+                .any(|e| matches!(e, crate::coordinator::ShellEffect::OpenSettings(_)))
+        );
+        let next = forwarded(&app,json!({"private":false,"more":false,"continuation":first["continuation"],"urls":["https://a.test/","https://b.test/","ardia://settings","https://c.test/"]})).unwrap();
+        assert_eq!(next["accepted"], json!([0, 2, 3]));
+        assert_eq!(
+            windows(&app, WindowKind::Main).last().unwrap().1,
+            ["https://a.test/", "https://c.test/"]
+        );
+        forwarded(
+            &app,
+            json!({"private":true,"more":false,"urls":["https://b.test/"]}),
+        )
+        .unwrap();
+        assert_eq!(incognito_urls(&app)[0], ["https://b.test/"]);
+    }
+
+    #[test]
+    fn forwarded_launch_waits_for_a_rewrite_before_opening() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = json!({"hooks":[{"name":"Ask","on":"tab.opening","run":["/bin/cat"]}]});
+        let app = app_with_hooks(dir.path(), hooks.clone());
+        let runner = Runner::serve(&app, &hooks, 9389002);
+        let before = windows(&app, WindowKind::Main).len();
+        let (tx, rx) = std::sync::mpsc::channel();
+        super::handoff::receive(
+            &app,
+            0,
+            json!({"private":false,"more":false,"urls":["https://a.test/"]}),
+            Box::new(move |result| tx.send(result).unwrap()),
+        );
+        settle(&app);
+        assert!(rx.try_recv().is_err());
+        assert_eq!(windows(&app, WindowKind::Main).len(), before);
+        runner.answer(
+            &app,
+            "https://a.test/",
+            json!({"url":"https://rewritten.test/"}),
+        );
+        assert_eq!(rx.try_recv().unwrap().unwrap(), json!({"accepted":[0]}));
+        assert_eq!(
+            windows(&app, WindowKind::Main).last().unwrap().1,
+            ["https://rewritten.test/"]
+        );
+    }
+
+    #[test]
+    fn closing_a_launch_window_does_not_redirect_the_continuation() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let app = app(links_first());
+        let first = forwarded(
+            &app,
+            json!({"private":true,"more":true,"urls":["https://a.test/"]}),
+        )
+        .unwrap();
+        let window = app.store().snapshot().window_order.last().unwrap().clone();
+        app.dispatch_action(ardia_state::actions::Action::CloseWindow { window })
+            .unwrap();
+        settle(&app);
+        let next = json!({"private":true,"more":false,"continuation":first["continuation"],"urls":["https://b.test/"]});
+        assert_eq!(forwarded(&app, next).unwrap_err().code, "no_window");
+        assert!(incognito_urls(&app).is_empty());
+        assert!(!main_urls(&app).contains(&"https://b.test/".to_owned()));
     }
 }

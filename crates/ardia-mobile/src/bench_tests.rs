@@ -243,10 +243,9 @@ async fn hot_paths_emit_typed_deltas_and_never_block_on_index_builds() {
 }
 
 fn finds_visit(result: &SuggestResult, url: &str) -> bool {
-    result
-        .items
-        .iter()
-        .any(|item| matches!(item, Suggestion::Page { url: found, tab_id: None, .. } if found == url))
+    result.items.iter().any(
+        |item| matches!(item, Suggestion::Page { url: found, tab_id: None, .. } if found == url),
+    )
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

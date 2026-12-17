@@ -114,6 +114,12 @@ public final class AppModel {
     return searchEpoch
   }
 
+  public func resumeSearch(_ epoch: Int) -> Bool {
+    guard isSearchClosing, epoch == searchEpoch else { return false }
+    isSearchClosing = false
+    return true
+  }
+
   public func finishSearchClose(_ epoch: Int) {
     guard isSearchClosing, epoch == searchEpoch else { return }
     send(.closeSearch)

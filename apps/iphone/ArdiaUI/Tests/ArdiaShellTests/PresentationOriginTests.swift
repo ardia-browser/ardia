@@ -54,6 +54,21 @@ struct PresentationOriginTests {
     #expect(!model.isSearchClosing)
   }
 
+  @Test func `a fold caught mid flight resumes the same stage and only its own epoch can`() {
+    let session = SearchSession(anchor: .startPlus, incognito: false)
+    model.send(.openSearch(session))
+    let epoch = model.beginSearchClose()
+    #expect(model.resumeSearch(epoch))
+    #expect(!model.isSearchClosing)
+    #expect(model.searchEpoch == epoch)
+    #expect(!model.resumeSearch(epoch))
+    model.finishSearchClose(epoch)
+    #expect(model.shell.search == session)
+    let again = model.beginSearchClose()
+    model.send(.dismissAll)
+    #expect(!model.resumeSearch(again))
+  }
+
   @Test func `a close cut short by another event cannot finish a later search`() {
     model.send(.openSearch(SearchSession(anchor: .startPlus, incognito: false)))
     let stale = model.beginSearchClose()

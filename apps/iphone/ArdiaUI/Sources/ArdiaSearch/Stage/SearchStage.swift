@@ -5,12 +5,6 @@ import SwiftUI
 import UIKit
 #endif
 
-enum MorphPhase: Equatable {
-  case anchored
-  case open
-  case closing
-}
-
 struct SearchStage: View {
   @Environment(\.searchGlassClarity) private var searchClarity
   let model: AppModel
@@ -20,16 +14,15 @@ struct SearchStage: View {
   @Environment(\.screenSpace) private var screenSpace
 
   @State private var query: SearchQuery
-  @State private var phase = MorphPhase.anchored
+  @State private var machine = MorphMachine()
   @State private var morph: CGFloat = 0
-  @State private var contentShown = false
-  @State private var companionShown = false
-  @State private var glyphShown = true
+  @State private var crossfade: Double = 0
+  @State private var closeEpoch: Int?
+  @State private var raisedKeyboard = RaisedKeyboard()
   @State private var backdropShown = false
   @State private var wantsFocus = true
   @State private var drag: CGFloat = 0
   @State private var pinned = false
-  @State private var fieldBacking = true
   @State private var departing = false
   @State private var selectAllToken = 0
   @State private var pendingDelete: String?
@@ -73,7 +66,7 @@ struct SearchStage: View {
         ?? SearchGeometry.fieldFrame(container: proxy.size, height: fieldHeight, safeTop: safeTop)
       let lead = SearchGeometry.leadFrame(anchor: anchorFrame, field: field)
       ZStack(alignment: .bottom) {
-        backdrop
+        backdrop(lead: lead, field: field)
         ZStack(alignment: .topLeading) {
           if let bar {
             commandPanel(bar, field: field, height: proxy.size.height)
@@ -81,13 +74,18 @@ struct SearchStage: View {
             phonePanel(container: proxy.size, field: field, safeTop: safeTop)
               .offset(y: reduceMotion ? 0 : (lead.minY - field.minY) * (1 - morph))
           }
-          fieldBar(height: proxy.size.height)
-            .modifier(MorphFrame(from: lead, to: field, progress: morph))
+          if reduceMotion, crossfade < 1 {
+            anchorGhost(lead: lead, field: field)
+              .opacity(1 - crossfade)
+              .allowsHitTesting(false)
+          }
+          travellingField(progress: reduceMotion ? 1 : morph, lead: lead, field: field, height: proxy.size.height)
+            .opacity(reduceMotion ? crossfade : 1)
         }
         .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
         .offset(y: departing && !reduceMotion ? -SearchGeometry.departLift : SearchDismiss.offset(for: drag))
         .opacity(departing ? 0 : 1)
-        .allowsHitTesting(!departing && phase != .closing)
+        .allowsHitTesting(machine.acceptsInput)
         .incognitoGlassScheme(incognito)
       }
     }
@@ -113,6 +111,12 @@ struct SearchStage: View {
       query.update(text)
       if query.context.currentPage != nil { selectAllToken += 1 }
     }
+    #if canImport(UIKit)
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+      if let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect { raisedKeyboard.top = end.minY }
+      Task { launchOpen() }
+    }
+    #endif
     .onChange(of: query.scope) { was, now in
       if was == nil, now != nil { model.haptics.play(.selection) }
     }
@@ -130,8 +134,10 @@ struct SearchStage: View {
   }
 
   private var hasPhonePanel: Bool {
-    !commandBar && (!query.rows.isEmpty || query.showsIncognitoCaption || (query.showsPins && phase != .anchored))
+    !commandBar && (!query.rows.isEmpty || query.showsIncognitoCaption || (query.showsPins && opened))
   }
+
+  private var opened: Bool { machine.phase != .opening || morph > 0 }
 
   private var panelGlass: Glass {
     guard usesSearchTint, fieldScheme == .dark else { return .regular }
@@ -141,8 +147,8 @@ struct SearchStage: View {
   private func companion(width: CGFloat) -> some View {
     SearchCompanion(
       query: query,
-      allowsPins: phase != .anchored,
-      menusLive: phase == .open && companionShown,
+      allowsPins: opened,
+      menusLive: machine.phase == .open,
       width: width,
       fontScale: fontScale,
       rowsBelowField: commandBar,
@@ -164,17 +170,19 @@ struct SearchStage: View {
       .clipShape(panel)
       .glassEffect(panelGlass, in: panel)
       .padding(.bottom, -BackdropTiming.overhang)
-      .opacity(companionShown ? companionOpacity(height: container.height) : 0)
+      .modifier(MorphOpacity(progress: reduceMotion ? 1 : morph, from: SearchMorph.companionStart, to: 1))
+      .opacity((reduceMotion ? crossfade : 1) * companionOpacity(height: container.height))
+      .allowsHitTesting(machine.isLive)
       .frame(height: max(container.height - top, 0), alignment: .bottom)
       .frame(width: container.width, height: container.height, alignment: .bottom)
   }
 
   private func commandPanel(_ bar: DuoMetrics.CommandBarPlacement, field: CGRect, height: CGFloat) -> some View {
-    let rise = DuoMetrics.commandBarRise(companionShown ? 1 : 0, reduceMotion: reduceMotion)
+    let rise = DuoMetrics.commandBarRise(machine.isLive ? 1 : 0, reduceMotion: reduceMotion)
     let panel = RoundedRectangle(cornerRadius: Radius.panel, style: .continuous)
     let below = max(bar.maxHeight - field.height - SearchGeometry.fieldGap, 0)
     return companion(width: bar.width)
-      .opacity(companionShown ? companionOpacity(height: height) : 0)
+      .opacity(machine.isLive ? companionOpacity(height: height) : 0)
       .frame(width: bar.width, height: below)
       .padding(.top, field.height + SearchGeometry.fieldGap)
       .background {
@@ -187,7 +195,7 @@ struct SearchStage: View {
       .position(x: bar.left + bar.width / 2, y: bar.top + bar.maxHeight / 2)
   }
 
-  private var backdrop: some View {
+  private func backdrop(lead: CGRect, field: CGRect) -> some View {
     ZStack {
       SearchBackdrop(
         shown: backdropShown,
@@ -198,7 +206,7 @@ struct SearchStage: View {
       .opacity(backdropOpacity)
       Color.clear
         .contentShape(.rect)
-        .onTapGesture { close(fromDrag: false) }
+        .onTapGesture(coordinateSpace: .global) { point in tapOutside(at: point, lead: lead, field: field) }
         .accessibilityElement()
         .accessibilityLabel("Close Search")
         .accessibilityAddTraits(.isButton)
@@ -222,13 +230,13 @@ struct SearchStage: View {
     session.anchor.flatMap { model.searchAnchors[$0]?.frame }
   }
 
-  private var fieldGlass: Glass {
-    if morph == 0 {
-      guard !incognito, let anchor = session.anchor, let tint = model.searchAnchors[anchor]?.tint else { return .regular }
-      return .regular.tint(tint.color)
+  private func fieldGlass(progress: Double) -> Glass {
+    let search = usesSearchTint ? GlassTokens.searchFieldTint.resolved(for: fieldScheme).color : nil
+    let fade = SearchMorph.anchorTint(progress)
+    guard !incognito, let anchor = session.anchor, let tint = model.searchAnchors[anchor]?.tint, fade > 0 else {
+      return search.map { Glass.regular.tint($0) } ?? .regular
     }
-    guard usesSearchTint else { return .regular }
-    return .regular.tint(GlassTokens.searchFieldTint.resolved(for: fieldScheme).color)
+    return .regular.tint(tint.color.mix(with: search ?? .clear, by: 1 - fade))
   }
 
   private var anchorGlyph: SearchAnchorGlyph? {
@@ -239,23 +247,56 @@ struct SearchStage: View {
   private var leadGlyph: some View {
     switch anchorGlyph {
     case .symbol(let name):
-      Image(systemName: name).font(.system(size: 18, weight: .medium)).foregroundStyle(.primary)
+      Image(systemName: name).font(.system(size: SearchGeometry.symbolGlyph, weight: .medium)).foregroundStyle(.primary)
     case .host(let host):
       Text(host).fixedFont(.barHost).foregroundStyle(.primary).lineLimit(1)
-        .padding(.horizontal, SearchGeometry.hostLeading)
     case .some(.none), nil:
       EmptyView()
     }
   }
 
-  private var glyphAlignment: Alignment {
-    if case .host = anchorGlyph { return .leading }
-    return .center
+  private var glyphWidth: CGFloat? {
+    if case .symbol = anchorGlyph { return SearchGeometry.symbolGlyph }
+    return nil
   }
 
-  private func fieldBar(height: CGFloat) -> some View {
-    let insidePanel = hasPhonePanel && companionShown
-    return SearchFieldContent(
+  private var glyphRest: CGFloat? {
+    if case .host = anchorGlyph { return SearchGeometry.hostLeading }
+    return nil
+  }
+
+  private func travellingField(progress: CGFloat, lead: CGRect, field: CGRect, height: CGFloat) -> some View {
+    MorphingField(
+      progress: progress,
+      lead: lead,
+      field: field,
+      glyphWidth: glyphWidth,
+      glyphRest: glyphRest,
+      insidePanel: hasPhonePanel && machine.isLive,
+      glass: fieldGlass,
+      content: fieldContent,
+      glyph: leadGlyph
+    )
+    .gesture(TapGesture().onEnded(reopen), including: machine.isFolding ? .all : .subviews)
+    .simultaneousGesture(dismissDrag(height: height))
+  }
+
+  private func anchorGhost(lead: CGRect, field: CGRect) -> some View {
+    MorphingField(
+      progress: 0,
+      lead: lead,
+      field: field,
+      glyphWidth: glyphWidth,
+      glyphRest: glyphRest,
+      insidePanel: false,
+      glass: fieldGlass,
+      content: Color.clear,
+      glyph: leadGlyph
+    )
+  }
+
+  private var fieldContent: some View {
+    SearchFieldContent(
       query: query,
       commandBar: commandBar,
       wantsFocus: wantsFocus,
@@ -266,29 +307,7 @@ struct SearchStage: View {
     )
     .padding(.leading, SearchGeometry.fieldLeading)
     .padding(.trailing, SearchGeometry.fieldTrailing)
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .opacity(contentShown ? 1 : 0)
-    .overlay(alignment: glyphAlignment) {
-      leadGlyph
-        .opacity(glyphShown && !reduceMotion ? 1 : 0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-    .clipShape(.capsule)
-    .contentShape(.capsule)
-    .glassEffect(insidePanel ? .identity : fieldGlass, in: .capsule)
-    .background {
-      if insidePanel {
-        Capsule().fill(.fill.secondary)
-      }
-    }
-    .background {
-      Capsule()
-        .fill(Material.searchBackdrop(clarity: searchClarity))
-        .opacity(fieldBacking && !backdropShown ? 1 : 0)
-        .animation(BackdropTiming.curve(reduceMotion: reduceMotion).animation, value: backdropShown)
-    }
-    .simultaneousGesture(dismissDrag(height: height))
+    .allowsHitTesting(machine.isLive)
   }
 
   private var fieldControls: SearchFieldControls {
@@ -348,6 +367,7 @@ struct SearchStage: View {
   private func dismissDrag(height containerHeight: CGFloat) -> some Gesture {
     DragGesture(minimumDistance: SearchDismiss.activation, coordinateSpace: .global)
       .onChanged { value in
+        guard machine.isLive else { return }
         guard abs(value.translation.width) < SearchDismiss.horizontalFailure || abs(value.translation.height) > abs(value.translation.width) else { return }
         if !pinned {
           pinned = true
@@ -357,6 +377,7 @@ struct SearchStage: View {
         if drag > SearchDismiss.keyboardRelease, wantsFocus { wantsFocus = false }
       }
       .onEnded { value in
+        guard machine.isLive, pinned || drag != 0 else { return }
         let height = value.translation.height
         if SearchDismiss.shouldDismiss(translation: height, velocity: value.velocity.height, height: containerHeight) {
           close(fromDrag: true, velocity: value.velocity.height)
@@ -369,78 +390,98 @@ struct SearchStage: View {
       }
   }
 
+  private func tapOutside(at point: CGPoint, lead: CGRect, field: CGRect) {
+    if machine.isFolding {
+      if SearchGeometry.foldPath(lead: lead, field: field, keyboardTop: raisedKeyboard.top).contains(point) { reopen() }
+      return
+    }
+    close(fromDrag: false)
+  }
+
   private func open() {
     if !session.query.isEmpty {
       query.update(session.query)
       if query.context.currentPage != nil { selectAllToken += 1 }
     }
     wantsFocus = true
-    backdropShown = true
     if reduceMotion {
-      phase = .open
+      backdropShown = true
       morph = 1
-      glyphShown = false
-      withAnimation(Motion.fade) {
-        contentShown = true
-        companionShown = true
-      }
+      withAnimation(Motion.fade) { crossfade = 1 } completion: { settle(machine.generation) }
       return
     }
-    withAnimation(Motion.snap.animation) {
-      phase = .open
-      morph = 1
+    crossfade = 1
+    let generation = machine.generation
+    Task {
+      try? await Task.sleep(for: SearchMorph.keyboardWait)
+      if generation == machine.generation { launchOpen() }
     }
-    withAnimation(SearchMorph.fadeOut) { glyphShown = false }
-    withAnimation(SearchMorph.fadeIn) { contentShown = true }
-    withAnimation(Motion.fade.delay(SearchMorph.companionDelay)) { companionShown = true }
+  }
+
+  private func launchOpen() {
+    guard machine.phase == .opening, morph == 0, !reduceMotion else { return }
+    travel()
+  }
+
+  private func travel(animation: Animation? = nil) {
+    let generation = machine.generation
+    let target = CGFloat(machine.target)
+    backdropShown = target == 1
+    withAnimation(animation ?? SearchMorph.travel.animation) {
+      morph = target
+      if target == 0 { drag = 0 }
+    } completion: {
+      settle(generation)
+    }
+  }
+
+  private func settle(_ generation: Int) {
+    guard machine.settled(generation) == .handBack, let closeEpoch else { return }
+    var transaction = Transaction()
+    transaction.disablesAnimations = true
+    withTransaction(transaction) { model.finishSearchClose(closeEpoch) }
   }
 
   private func close(fromDrag: Bool, velocity: CGFloat = 0) {
-    guard phase != .closing, !departing, model.shell.search == session else { return }
+    guard model.shell.search == session, machine.close() == .fold else { return }
     query.cancel()
     wantsFocus = false
     backdropShown = false
-    fieldBacking = false
-    let epoch = model.beginSearchClose()
+    closeEpoch = model.beginSearchClose()
     if fromDrag { model.haptics.play(.commit) }
     if reduceMotion {
       unpin(animation: Motion.fade)
+      let generation = machine.generation
       withAnimation(Motion.fade) {
-        phase = .closing
-        contentShown = false
-        companionShown = false
+        crossfade = 0
         drag = 0
       } completion: {
-        handBack(epoch)
+        settle(generation)
       }
       return
     }
-    withAnimation(SearchMorph.fadeOut) {
-      contentShown = false
-      companionShown = false
-    }
-    withAnimation(SearchMorph.fadeIn) { glyphShown = true }
-    let fold = fromDrag ? Motion.snap.animation(velocity: velocity, over: max(SearchDismiss.foldDistance - drag, 1)) : Motion.snap.animation
+    let fold = fromDrag ? Motion.snap.animation(velocity: velocity, over: max(SearchDismiss.foldDistance - drag, 1)) : SearchMorph.travel.animation
     unpin(animation: fold)
-    withAnimation(fold) {
-      phase = .closing
-      morph = 0
-      drag = 0
-    } completion: {
-      handBack(epoch)
+    travel(animation: fold)
+  }
+
+  private func reopen() {
+    guard let closeEpoch, model.resumeSearch(closeEpoch), machine.reopen() == .expand else { return }
+    self.closeEpoch = nil
+    wantsFocus = true
+    if reduceMotion {
+      backdropShown = true
+      let generation = machine.generation
+      withAnimation(Motion.fade) { crossfade = 1 } completion: { settle(generation) }
+      return
     }
+    travel()
   }
 
   private func unpin(animation: Animation) {
     guard pinned else { return }
     pinned = false
     rider.release(animation: animation)
-  }
-
-  private func handBack(_ epoch: Int) {
-    var transaction = Transaction()
-    transaction.disablesAnimations = true
-    withTransaction(transaction) { model.finishSearchClose(epoch) }
   }
 
   private func apply(_ outcome: SearchOutcome) {
@@ -477,9 +518,9 @@ struct SearchStage: View {
   }
 
   private func depart(then action: () -> Void) {
-    guard phase != .closing, !departing, model.shell.search == session else { return }
+    guard machine.isLive, model.shell.search == session else { return }
     action()
-    guard model.shell.search == nil else { return }
+    guard model.shell.search == nil, machine.depart() == .depart else { return }
     query.cancel()
     wantsFocus = false
     backdropShown = false
@@ -504,4 +545,9 @@ struct SearchStage: View {
   private func share(_ url: String) {
     model.send(.present(.share(url: url)))
   }
+}
+
+@MainActor
+private final class RaisedKeyboard {
+  var top: CGFloat?
 }

@@ -17,6 +17,8 @@ nonisolated enum SearchGeometry {
   static let hostLeading: CGFloat = 13
   static let noAnchorWidthShare: CGFloat = 0.6
   static let departLift: CGFloat = 120
+  static let glyphLanding: CGFloat = fieldLeading + 3
+  static let symbolGlyph: CGFloat = 18
 
   static func fieldHeight(fontScale: CGFloat) -> CGFloat {
     max(fieldBaseHeight * min(max(fontScale, 1), DynamicTypeCap.chrome), fieldMinimumHeight)
@@ -38,6 +40,16 @@ nonisolated enum SearchGeometry {
     }
     let width = field.width * noAnchorWidthShare
     return CGRect(x: field.midX - width / 2, y: field.minY + tuckDrop, width: width, height: field.height)
+  }
+
+  static func foldPath(lead: CGRect, field: CGRect, keyboardTop: CGFloat?) -> CGRect {
+    let raisedTop = keyboardTop.map { $0 - fieldGap - field.height } ?? field.minY
+    let top = min(lead.minY, field.minY, raisedTop)
+    let bottom = max(lead.maxY, field.maxY)
+    let left = min(lead.minX, field.minX)
+    let right = max(lead.maxX, field.maxX)
+    let slop = HitTarget.minimum / 2
+    return CGRect(x: left, y: top, width: right - left, height: bottom - top).insetBy(dx: -slop, dy: -slop)
   }
 
   static func morphFrame(from lead: CGRect, to field: CGRect, progress: CGFloat) -> CGRect {

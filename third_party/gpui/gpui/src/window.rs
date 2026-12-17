@@ -4338,7 +4338,7 @@ impl Window {
 
     fn trim_idle_memory_now(&mut self, cx: &mut App) {
         cx.sweep_unused_images(None);
-        self.sweep_unused_atlas_images();
+        self.sweep_atlas_images_outside_draw(false);
         self.trim_idle_memory();
     }
 
@@ -5297,6 +5297,18 @@ impl Window {
     pub fn set_backdrop_gradients(&self, gradients: crate::BackdropGradients) {
         self.platform_window
             .set_backdrop_gradients(gradients.sanitized());
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_backdrop_with_gradients(
+        &self,
+        spec: Option<BackdropLayerSpec>,
+        gradients: crate::BackdropGradients,
+    ) {
+        self.platform_window.set_backdrop_layer_and_gradients(
+            spec.map(BackdropLayerSpec::sanitized),
+            gradients.sanitized(),
+        );
     }
 
     /// Keeps the window's key appearance (active traffic lights and vibrancy)
@@ -9496,17 +9508,31 @@ impl Window {
         self.pending_atlas_sweep = false;
         self.atlas_sweep.skipped_draws = 0;
         self.atlas_sweep.layer_count = self.fast_layers.layers.len();
-        if self.uploaded_images.is_empty() {
-            self.has_deferred_atlas_drops = false;
+        self.has_deferred_atlas_drops = self.release_dead_atlas_uploads();
+    }
+
+    pub(crate) fn sweep_atlas_images_outside_draw(&mut self, only_if_pending: bool) {
+        if only_if_pending && !self.pending_atlas_sweep {
             return;
+        }
+        if self.release_dead_atlas_uploads() {
+            self.pending_atlas_sweep = true;
+        } else {
+            self.pending_atlas_sweep = false;
+            self.has_deferred_atlas_drops = false;
+        }
+    }
+
+    fn release_dead_atlas_uploads(&mut self) -> bool {
+        if self.uploaded_images.is_empty() {
+            return false;
         }
         let has_dead = self
             .uploaded_images
             .values()
             .any(|entry| entry.image.strong_count() == 0);
         if !has_dead {
-            self.has_deferred_atlas_drops = false;
-            return;
+            return false;
         }
         #[cfg(test)]
         {
@@ -9539,7 +9565,7 @@ impl Window {
             }
             false
         });
-        self.has_deferred_atlas_drops = deferred;
+        deferred
     }
 
     /// Removes an image from the sprite atlas.

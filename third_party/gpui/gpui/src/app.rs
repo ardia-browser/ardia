@@ -3895,7 +3895,7 @@ impl App {
         if !dropped.as_ref().is_some_and(|ids| ids.is_empty()) {
             for window in self.windows.values_mut().flatten() {
                 window.note_atlas_drops(dropped.as_deref());
-                window.sweep_pending_atlas_images();
+                window.sweep_atlas_images_outside_draw(true);
             }
         }
         if let Some(window) = current_window {

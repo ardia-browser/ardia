@@ -3488,6 +3488,19 @@ impl PlatformWindow for MacWindow {
         update_backdrop(&self.0);
     }
 
+    fn set_backdrop_layer_and_gradients(
+        &self,
+        spec: Option<BackdropLayerSpec>,
+        gradients: gpui::BackdropGradients,
+    ) {
+        {
+            let mut lock = self.0.lock();
+            lock.backdrop_spec = spec.map(BackdropLayerSpec::sanitized);
+            lock.backdrop_gradients = gradients.sanitized();
+        }
+        update_backdrop(&self.0);
+    }
+
     fn set_keeps_key_appearance(&self, keeps: bool) {
         let mut this = self.0.lock();
         let window = this.native_window();

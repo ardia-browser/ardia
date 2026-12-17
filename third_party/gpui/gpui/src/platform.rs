@@ -1504,6 +1504,15 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn set_backdrop_layer(&self, _spec: Option<BackdropLayerSpec>) {}
     /// Sets the gradients the backdrop layer draws, see [`BackdropGradients`].
     fn set_backdrop_gradients(&self, _gradients: BackdropGradients) {}
+    #[allow(missing_docs)]
+    fn set_backdrop_layer_and_gradients(
+        &self,
+        spec: Option<BackdropLayerSpec>,
+        gradients: BackdropGradients,
+    ) {
+        self.set_backdrop_layer(spec);
+        self.set_backdrop_gradients(gradients);
+    }
     /// Keeps the window's key appearance (active traffic lights and vibrancy)
     /// while the application is inactive, if it was the key or main window.
     fn set_keeps_key_appearance(&self, _keeps: bool) {}

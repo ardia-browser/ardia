@@ -6161,11 +6161,16 @@ fn schedule_idle_park(window_state: &Rc<Mutex<MacWindowState>>) {
     window_state.lock().idle_park_task = Some(task);
 }
 
+fn watches_metal_link(mode: &present_mode::PresentMode, source: &FrameSource) -> bool {
+    mode.is_direct()
+        && mode.wants_link()
+        && matches!(source, FrameSource::Metal(frames) if frames.is_attached())
+}
+
 fn schedule_link_detach(state: &mut MacWindowState, window_state: &Rc<Mutex<MacWindowState>>) {
     if state.link_detach_task.is_some()
         || state.closed.load(Ordering::Acquire)
-        || !state.present_mode.is_direct()
-        || !state.present_mode.wants_link()
+        || !watches_metal_link(&state.present_mode, &state.frame_source)
     {
         return;
     }
@@ -6188,7 +6193,9 @@ fn schedule_link_detach(state: &mut MacWindowState, window_state: &Rc<Mutex<MacW
                     &lock.frame_source,
                     FrameSource::Metal(frames) if frames.is_in_gesture_mode()
                 );
-            let due = if lock.closed.load(Ordering::Acquire) {
+            let due = if lock.closed.load(Ordering::Acquire)
+                || !watches_metal_link(&lock.present_mode, &lock.frame_source)
+            {
                 present_mode::Detach::Never
             } else {
                 lock.present_mode
@@ -7048,6 +7055,20 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
 mod tests {
     use super::*;
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+
+    #[test]
+    fn an_occluded_burst_keeps_frame_demand_without_polling_an_absent_link() {
+        let mut mode = present_mode::PresentMode::new(true);
+        let frames = Rc::new(MetalFrames::default());
+        let source = FrameSource::Metal(frames.clone());
+        let now = std::time::Instant::now();
+        mode.after_discrete_frame(false, now);
+        frames.wake();
+        assert_eq!(mode.on_wake(now), present_mode::FrameRoute::DisplayLink);
+        assert!(mode.wants_link());
+        assert!(!watches_metal_link(&mode, &source));
+        assert!(frames.demand.take());
+    }
 
     #[test]
     fn a_filmed_window_counts_as_visible_and_paces_with_the_display_link() {

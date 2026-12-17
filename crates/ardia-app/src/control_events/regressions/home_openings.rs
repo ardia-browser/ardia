@@ -205,6 +205,44 @@ fn the_new_window_command_opens_the_home_page_through_tab_opening() {
 }
 
 #[test]
+fn rejected_navigation_does_not_reopen_a_cancelled_window_home() {
+    let _scope = ControlScope::isolated();
+    let f = asking();
+    f.app.open_home_window_now(None);
+    f.wait_for(Duration::from_secs(3), |_| !f.decides().is_empty());
+    answer(&f, json!({"cancel": true}));
+    f.pump();
+    let state = f.app.store().snapshot();
+    let window = state.window_order.last().unwrap();
+    let tab = state.active_tab(window.as_str()).unwrap().id.clone();
+    let navigate = |input: &str| {
+        f.app.dispatch_action(Action::Navigate {
+            tab: tab.clone(),
+            input: input.into(),
+        })
+    };
+    for input in ["   ", "?"] {
+        assert!(matches!(
+            navigate(input),
+            Err(ardia_state::ActionError::Invalid(_))
+        ));
+    }
+    let engine = f.app.engine_tab(&tab).unwrap();
+    f.engine
+        .set_page(engine, "chrome://newtab/", false)
+        .unwrap();
+    f.engine
+        .emit(EngineEvent::DocumentCommitted { tab: engine });
+    f.pump();
+    assert_eq!(f.decides().len(), 1);
+    assert!(f.app.store().snapshot().tabs[&tab].url.is_empty());
+    assert!(f.app.bridge.lock().runtime(&tab).consumed_auto_home);
+
+    navigate("https://article.example/").unwrap();
+    assert!(!f.app.bridge.lock().runtime(&tab).consumed_auto_home);
+}
+
+#[test]
 fn cancelling_before_chromiums_first_new_tab_event_consumes_the_home_once() {
     for deferred in [false, true] {
         for first in ["url", "commit", "resync"] {

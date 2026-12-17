@@ -105,7 +105,7 @@ struct ShareOutboxTests {
     model.show(Fixtures.page, snapshot: Fixtures.snapshot)
     await model.send()
     #expect(model.saveNote == .tooManyWaiting)
-    #expect(String(localized: ShareNote.tooManyWaiting.detail) == "Too many pages are waiting. Open Ardia and try again.")
+    #expect(String(localized: ShareNote.tooManyWaiting.detail) == "Open Ardia to send the waiting pages first.")
   }
 
   @Test func otherFailuresKeepTheGenericNote() {

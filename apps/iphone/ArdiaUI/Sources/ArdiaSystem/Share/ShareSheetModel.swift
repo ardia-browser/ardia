@@ -19,6 +19,7 @@ public final class ShareSheetModel {
     case mac(String)
     case phone
     case open
+    case pair
   }
 
   public static let dismissDelay: Duration = .milliseconds(900)
@@ -188,7 +189,7 @@ public final class ShareSheetModel {
 
   public func pairMac() async {
     guard !isBusy, let url = SystemLink.macTabs.url() else { return }
-    pending = .mac("")
+    pending = .pair
     if await open(url) {
       finish()
     } else {

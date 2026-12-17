@@ -40,8 +40,8 @@ public nonisolated enum ShareNote: Hashable, Sendable {
     case .noNetwork: "Sends when you’re back online."
     case .refused: "Ardia shares web pages only."
     case .unsupported: "Share a web page or a link."
-    case .couldNotSave: "Couldn’t save the page. Open Ardia and try again."
-    case .tooManyWaiting: "Too many pages are waiting. Open Ardia and try again."
+    case .couldNotSave: "Open Ardia to save this page."
+    case .tooManyWaiting: "Open Ardia to send the waiting pages first."
     }
   }
 

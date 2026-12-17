@@ -53,7 +53,7 @@
       switch row {
       case .space, .mac: model.status == nil ? "Sending" : "Queued"
       case .phone: "Added"
-      case .open: "Opens in Ardia"
+      case .open, .pair: "Opens in Ardia"
       }
     }
 
@@ -63,7 +63,7 @@
       case .space, .mac:
         Image(systemName: "paperplane.fill")
           .transition(reduceMotion ? .opacity : .offset(x: -14, y: 14).combined(with: .opacity))
-      case .phone, .open:
+      case .phone, .open, .pair:
         Image(systemName: "checkmark")
           .fontWeight(.bold)
           .transition(.symbolEffect(.drawOn))

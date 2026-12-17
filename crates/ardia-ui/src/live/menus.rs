@@ -421,7 +421,7 @@ pub fn live_item_menu(
             MenuItem::new("live-back", "Back to Pinned URL")
                 .icon(Icon::Undo)
                 .enabled(away)
-                .msg(Msg::command("returnToPinnedUrl"))
+                .msg(Msg::Store(Action::ReturnToPinnedUrl { tab: tab.clone() }))
                 .msg(Msg::Store(Action::ActivateTab { tab: tab.clone() }))
                 .entry(),
         );
@@ -613,20 +613,30 @@ mod tests {
         let mut browser = BrowserState::default();
         std::sync::Arc::make_mut(&mut browser.tabs)
             .insert(tab_id.clone(), std::sync::Arc::new(tab.clone()));
-        let back_enabled = |state: &BrowserState| {
+        let back = |state: &BrowserState| {
             live_item_menu(&s, state, &window, &f, "a", Some(&tab_id))
                 .into_iter()
                 .find_map(|entry| match entry {
-                    MenuEntry::Item(item) if item.key.as_ref() == "live-back" => Some(item.enabled),
+                    MenuEntry::Item(item) if item.key.as_ref() == "live-back" => Some(item),
                     _ => None,
                 })
                 .expect("live-back entry")
         };
-        assert!(!back_enabled(&browser));
+        assert!(!back(&browser).enabled);
         tab.url = "chrome://settings/cookies".into();
         std::sync::Arc::make_mut(&mut browser.tabs)
+            .insert(tab_id.clone(), std::sync::Arc::new(tab.clone()));
+        assert!(back(&browser).enabled);
+        tab.url = "ardia://flags#/other".into();
+        std::sync::Arc::make_mut(&mut browser.tabs)
             .insert(tab_id.clone(), std::sync::Arc::new(tab));
-        assert!(back_enabled(&browser));
+        let item = back(&browser);
+        assert!(item.enabled);
+        assert!(item.msgs.iter().any(|m| matches!(
+            m,
+            Msg::Store(Action::ReturnToPinnedUrl { tab }) if *tab == tab_id
+        )));
+        assert!(!item.msgs.iter().any(|m| matches!(m, Msg::Command(_))));
     }
 
     #[test]

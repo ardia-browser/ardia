@@ -662,25 +662,22 @@ pub fn fixed_bindings_for(platform: Platform) -> Vec<KeyBinding> {
     let mut list = text_input::bindings_for(platform);
     let safe = safe_mode_keys_on(platform);
     let find = if platform.is_mac() { "cmd-f" } else { "ctrl-f" };
+    let key_id = SharedString::new_static(crate::sidebar::tab_switcher::KEY_ID);
     list.extend([
         KeyBinding::new(
             safe,
             RunReservedCommand::new(SAFE_MODE_COMMAND),
             Some(BROWSER_CONTEXT),
         ),
+        KeyBinding::new("escape", Dismiss, Some(BROWSER_CONTEXT)),
+        KeyBinding::new("escape", Dismiss, Some(LITTLE_CONTEXT)),
+        KeyBinding::new("escape", Dismiss, Some(APP_CONTEXT)),
         KeyBinding::new(find, RunCommand::new("findInPage"), Some(SETTINGS_CONTEXT)),
     ]);
-    for ctx in [BROWSER_CONTEXT, LITTLE_CONTEXT, APP_CONTEXT] {
-        list.push(KeyBinding::new("escape", Dismiss, Some(ctx)));
+    for k in SWITCHER_KEYS {
+        let act = RunReservedCommand { id: key_id.clone() };
+        list.push(KeyBinding::new(k, act, Some(SWITCHER_CONTEXT)));
     }
-    let key_id = SharedString::new_static(crate::sidebar::tab_switcher::KEY_ID);
-    list.extend(SWITCHER_KEYS.iter().map(|k| {
-        KeyBinding::new(
-            k,
-            RunReservedCommand { id: key_id.clone() },
-            Some(SWITCHER_CONTEXT),
-        )
-    }));
     list
 }
 
@@ -704,7 +701,7 @@ fn install_on(
     let mut bindings = fixed_bindings_for(platform);
     bindings.extend(command_bindings_on(platform, sources, map, cx));
     bindings.extend(profile_window_bindings_on(platform, sources, map, cx));
-    let kept: Vec<KeyBinding> = cx
+    let kept: Vec<_> = cx
         .key_bindings()
         .borrow()
         .bindings()

@@ -1238,6 +1238,7 @@ struct AcrossProfiles {
 }
 
 fn across_profiles(cx: &mut TestAppContext, view: &str) -> AcrossProfiles {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let browser = switching(cx, "recent", view);
     let clock = Clock::new();
     let home_profile = browser.profile();
@@ -1265,7 +1266,6 @@ fn across_profiles(cx: &mut TestAppContext, view: &str) -> AcrossProfiles {
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn deck_names_the_profile_of_each_card_once_tabs_come_from_every_profile(cx: &mut TestAppContext) {
     let sharing = sharing_on("switcher-across-profiles");
     let AcrossProfiles {
@@ -1324,7 +1324,6 @@ fn deck_names_the_profile_of_each_card_once_tabs_come_from_every_profile(cx: &mu
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn compact_list_rows_end_with_their_profile_in_one_lane(cx: &mut TestAppContext) {
     let AcrossProfiles {
         browser,

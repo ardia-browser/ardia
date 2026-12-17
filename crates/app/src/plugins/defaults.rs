@@ -73,6 +73,8 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "sidebarWidth",
     "showSidebarButton",
     "showClearButton",
+    "showNewTabButton",
+    "showNavButtons",
     "tidyTabs",
     "balancedTopApps",
     "selectedTabGlow",

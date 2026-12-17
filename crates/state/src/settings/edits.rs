@@ -1,6 +1,14 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppliedPatch {
+    pub keys: Vec<String>,
+    pub rejected: Vec<String>,
+    pub auto_hide_changed: bool,
+    pub tab_layout_changed: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SettingsEdits(Arc<BTreeMap<String, u64>>);
 

@@ -79,6 +79,8 @@
   "sidebarWidth": 190,
   "showSidebarButton": true,
   "showClearButton": true,
+  "showNewTabButton": true,
+  "showNavButtons": true,
   "tidyTabs": false,
   "balancedTopApps": false,
   "selectedTabGlow": "full",

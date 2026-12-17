@@ -10,9 +10,11 @@ use state::shortcuts::Shortcut;
 
 use crate::plugins::defaults::{CONFIG_FILE, CONFIG_SETTING_KEYS, same_value};
 use excluded::EXCLUDED;
+pub(crate) use launch_actions::launch_action_problem;
 use link_keys::keep_link_keys_apart;
 
 mod excluded;
+mod launch_actions;
 mod link_keys;
 
 const MAX_PROVIDERS: usize = 32;
@@ -105,6 +107,8 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("sidebarWidth", "must be a number above 0"),
     ("showSidebarButton", "must be true or false"),
     ("showClearButton", "must be true or false"),
+    ("showNewTabButton", "must be true or false"),
+    ("showNavButtons", "must be true or false"),
     ("tidyTabs", "must be true or false"),
     ("balancedTopApps", "must be true or false"),
     ("selectedTabGlow", "must be full, soft or off"),
@@ -323,31 +327,6 @@ pub fn changed(values: &[(String, Value)], settings: &Settings) -> Vec<(String, 
         .filter(|(key, value)| settings.get(key).is_none_or(|now| !same_value(value, &now)))
         .cloned()
         .collect()
-}
-
-pub(crate) fn launch_action_problem(entry: &str) -> Option<String> {
-    if let Some(problem) = state::commands::refusal_of(entry) {
-        return Some(problem);
-    }
-    let (command, arg) = match entry.split_once(':') {
-        Some((command, arg)) => (command, Some(arg)),
-        None => (entry, None),
-    };
-    let Some(found) = crate::control_methods::catalog_command(command) else {
-        return Some(format!("{command} isn't a command"));
-    };
-    if crate::control_methods::decision(found) != crate::control_methods::Decision::Run {
-        return Some(format!("{command} can't run from launchActions"));
-    }
-    let variants: Vec<&str> = found.spec().variants.iter().map(|v| v.arg).collect();
-    match arg {
-        Some(arg) if !variants.contains(&arg) => Some(if variants.is_empty() {
-            format!("{command} takes no argument")
-        } else {
-            format!("{command} takes one of: {}", variants.join(", "))
-        }),
-        _ => None,
-    }
 }
 
 fn modifier_glyph(word: &str) -> Option<&'static str> {

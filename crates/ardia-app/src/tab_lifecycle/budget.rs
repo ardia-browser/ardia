@@ -262,6 +262,7 @@ impl AppCoordinator {
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
             return;
         };
+        let started = Instant::now();
         let reply = engine.call_service("ac_tasks_list", "", "{}");
         let me = self.weak();
         self.spawn(async move {
@@ -269,6 +270,8 @@ impl AppCoordinator {
             let Some(me) = me.upgrade() else {
                 return;
             };
+            let elapsed = started.elapsed().as_millis().min(Millis::MAX as u128) as Millis;
+            let at = now.saturating_add(elapsed);
             let memory = match tasks {
                 Ok(tasks) => Some(tab_memory(&tasks, &me.session_tab_map())),
                 Err(problem) => {
@@ -281,20 +284,22 @@ impl AppCoordinator {
                 .is_some_and(|m| m.values().any(|p| p.bytes > 0));
             if !warm && memory.is_some() && !has_memory {
                 delay_then(me.weak(), TAB_MEMORY_WARMS_AFTER, move |me| {
+                    let elapsed = started.elapsed().as_millis().min(Millis::MAX as u128) as Millis;
+                    let retry_at = now.saturating_add(elapsed);
                     let state = me.store().snapshot();
                     if me
                         .memory_sweep_still_wanted(&state, read)
                         .is_some_and(|(_, excess)| excess > 0)
                     {
-                        me.read_tab_memory(now, read, true);
+                        me.read_tab_memory(retry_at, read, true);
                     } else {
-                        me.sweep_with_tab_memory(now, read, None);
+                        me.sweep_with_tab_memory(retry_at, read, None);
                     }
                 });
                 return;
             }
             let memory = memory.filter(|_| has_memory);
-            me.sweep_with_tab_memory(now, read, memory.as_ref());
+            me.sweep_with_tab_memory(at, read, memory.as_ref());
         });
     }
 
@@ -322,6 +327,7 @@ impl AppCoordinator {
         let awake = self.awake_engine_tabs(&state);
         let within = memory.filter(|_| excess > 0).map(|memory| (memory, excess));
         if within.is_some() || awake.len() > rules.tabs {
+            self.bridge.lock().lifecycle.last_sweep_at = Some(now);
             self.sweep(&state, &awake, &rules, now, within);
             self.wake_lifecycle();
         }

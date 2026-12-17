@@ -169,6 +169,10 @@ const REVIEWED: &[(&str, &str)] = &[
     ("system_state.rs start_notifications block", "per-event"),
     ("system_state.rs start_notifications block", "per-event"),
     ("system_state.rs start_notifications dispatch", "per-event"),
+    (
+        "system_state/linux.rs start_notifications thread",
+        "per-event",
+    ),
     ("tab_lifecycle.rs start_tab_lifecycle thread", "per-event"),
     ("telemetry.rs warm_off_main thread", "no-telemetry"),
     ("telemetry.rs warm_off_main thread", "no-telemetry"),

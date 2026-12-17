@@ -31,11 +31,12 @@ pub fn set_default_zoom(zoom: f64) -> bool {
     if !zoom.is_finite() || zoom <= 0.0 {
         return false;
     }
-    let changed =
-        DEFAULT_ZOOM.swap(zoom.to_bits(), std::sync::atomic::Ordering::Relaxed) != zoom.to_bits();
+    let was =
+        f64::from_bits(DEFAULT_ZOOM.swap(zoom.to_bits(), std::sync::atomic::Ordering::Relaxed));
+    let changed = was.to_bits() != zoom.to_bits();
     #[cfg(target_os = "macos")]
     if changed {
-        mac::follow_default_zoom(zoom);
+        mac::follow_default_zoom(was, zoom);
     }
     changed
 }
@@ -52,6 +53,10 @@ pub fn opening_zoom(stored: Option<f64>, carried: f64, default: f64) -> (f64, bo
 
 pub fn without_default_zooms<K>(zooms: &mut std::collections::HashMap<K, f64>, default: f64) {
     zooms.retain(|_, kept| (*kept - default).abs() >= 0.001);
+}
+
+pub fn follows_default_zoom(page: f64, was: f64, now: f64) -> bool {
+    (page - was).abs() < 0.001 && (page - now).abs() >= 0.001
 }
 
 #[derive(Clone)]
@@ -3531,17 +3536,11 @@ mod mac {
         store_zoom(profile, host, zoom);
     }
 
-    pub(super) fn follow_default_zoom(zoom: f64) {
+    pub(super) fn follow_default_zoom(was: f64, zoom: f64) {
         ZOOMS.with(|z| super::without_default_zooms(&mut z.borrow_mut(), zoom));
         PAGES.with(|pages| {
             for page in pages.borrow().values() {
-                let host = host_of(&current_url(&page.web));
-                let profile = page.delegate.ivars().profile.borrow().clone();
-                let overridden = ZOOMS.with(|z| z.borrow().contains_key(&(profile, host.clone())));
-                if host.is_empty() || overridden {
-                    continue;
-                }
-                if (unsafe { page.web.pageZoom() } - zoom).abs() > 0.001 {
+                if super::follows_default_zoom(unsafe { page.web.pageZoom() }, was, zoom) {
                     unsafe { page.web.setPageZoom(zoom) };
                     page.delegate.emit(WebKitEvent::Zoom(zoom));
                 }
@@ -3944,6 +3943,26 @@ mod tests {
         let mut kept: Vec<_> = zooms.into_iter().collect();
         kept.sort_by(|x, y| x.0.cmp(y.0));
         assert_eq!(kept, [("b", 1.5)]);
+    }
+
+    #[test]
+    fn follows_default_zoom_when_a_page_sits_at_the_old_default_on_any_host() {
+        assert!(super::follows_default_zoom(1.0, 1.0, 1.25));
+        assert!(super::follows_default_zoom(1.0004, 1.0, 1.25));
+        assert!(super::follows_default_zoom(1.25, 1.25, 1.5));
+    }
+
+    #[test]
+    fn follows_default_zoom_leaves_a_page_with_a_zoom_of_its_own() {
+        assert!(!super::follows_default_zoom(1.5, 1.0, 1.25));
+        assert!(!super::follows_default_zoom(0.9, 1.0, 1.25));
+        assert!(!super::follows_default_zoom(1.0, 1.25, 1.5));
+    }
+
+    #[test]
+    fn follows_default_zoom_leaves_a_page_already_at_the_new_default() {
+        assert!(!super::follows_default_zoom(1.25, 1.0, 1.25));
+        assert!(!super::follows_default_zoom(1.0, 1.0, 1.0004));
     }
 
     #[cfg(target_os = "macos")]

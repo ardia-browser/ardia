@@ -53,4 +53,12 @@ int main() {
   assert(Enabled("A", feature) == "A");
   assert(Enabled(feature + "<Study") == feature + "<Study");
   assert(Enabled(feature + ":p/1") == feature + ":p/1");
+
+  const std::string next = ",HoldCompositorForRecentTabs:tabs/2/hold_for/30s";
+  for (const auto& explicit_entry : {feature + ":p/1", feature + "<Study.Group"}) {
+    const auto bare_first = feature + "," + explicit_entry + next;
+    const auto bare_last = explicit_entry + "," + feature + next;
+    assert(Enabled(bare_first) == bare_first);
+    assert(Enabled(bare_last) == bare_last);
+  }
 }

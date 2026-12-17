@@ -27,8 +27,15 @@ bool SameFeature(std::string_view named, std::string_view feature) {
   return named == feature;
 }
 
-bool EnableListDecidesFeature(std::string_view value, std::string_view feature) {
+bool EnableListDecidesFeature(std::string_view value, std::string_view feature,
+                              size_t* bare_offset = nullptr) {
   for (std::string_view entry : base::FeatureList::SplitFeatureListString(value)) {
+    if (bare_offset && entry == feature) {
+      if (*bare_offset == std::string::npos) {
+        *bare_offset = entry.data() - value.data();
+      }
+      continue;
+    }
     std::string name;
     std::string study;
     std::string group;
@@ -71,17 +78,17 @@ void ConfigureLazyKeyedServices(base::CommandLine* command_line) {
     return;
   }
   std::string enabled = command_line->GetSwitchValueASCII(switches::kEnableFeatures);
-  for (std::string_view entry : base::FeatureList::SplitFeatureListString(enabled)) {
-    if (entry == feature) {
-      enabled.replace(entry.data() - enabled.data(), entry.size(), defaults);
-      command_line->RemoveSwitch(switches::kEnableFeatures);
-      command_line->AppendSwitchASCII(switches::kEnableFeatures, enabled);
-      return;
-    }
+  size_t bare_offset = std::string::npos;
+  if (EnableListDecidesFeature(enabled, feature, &bare_offset)) {
+    return;
   }
-  if (!EnableListDecidesFeature(enabled, feature)) {
+  if (bare_offset == std::string::npos) {
     MergeFeatures(command_line, switches::kEnableFeatures, defaults);
+    return;
   }
+  enabled.replace(bare_offset, feature.size(), defaults);
+  command_line->RemoveSwitch(switches::kEnableFeatures);
+  command_line->AppendSwitchASCII(switches::kEnableFeatures, enabled);
 }
 
 void SetExtensionMemoryDefaults(std::vector<std::string>& flags) {

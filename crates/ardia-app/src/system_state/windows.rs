@@ -21,7 +21,9 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_CALLBACK;
 
-use super::{MemoryPressure, SystemState, available_memory_pressure, windows_power_state};
+use super::{MemoryPressure, SystemState, windows_memory_pressure, windows_power_state};
+
+pub(super) const CAN_FORCE_LOW_POWER: bool = false;
 
 const NORMAL_MEMORY_RECHECK_SECS: i64 = 60;
 const ELEVATED_MEMORY_RECHECK_SECS: i64 = 30;
@@ -95,7 +97,7 @@ unsafe extern "system" fn power_callback(
     _setting: *const c_void,
 ) -> u32 {
     if let Some(hub) = super::WATCH_HUB.get() {
-        hub.refresh();
+        hub.refresh_with(read);
     }
     ERROR_SUCCESS
 }
@@ -107,8 +109,8 @@ unsafe extern "system" fn memory_wait_callback(
     _result: u32,
 ) {
     let pressure = if let Some(hub) = super::WATCH_HUB.get() {
-        hub.refresh();
-        hub.pressure()
+        hub.refresh_with(read);
+        hub.state.lock().memory_pressure
     } else {
         MemoryPressure::Normal
     };
@@ -145,7 +147,7 @@ pub fn read() -> SystemState {
         on_battery,
         battery_level,
         low_power_mode,
-        memory_pressure: available_memory_pressure(physical_memory, avail_memory, low_memory),
+        memory_pressure: windows_memory_pressure(physical_memory, avail_memory, low_memory),
         physical_memory,
     }
 }

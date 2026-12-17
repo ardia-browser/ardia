@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::system_state::linux::kib_bytes;
+use crate::system_state::kib_bytes;
 
 use super::collect_descendants;
 

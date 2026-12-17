@@ -171,10 +171,13 @@ pub(super) fn own_cgroup(proc_self_cgroup: &str) -> Option<&str> {
 
 pub(super) fn pressure_files(proc_self_cgroup: &str) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    if let Some(cgroup) = own_cgroup(proc_self_cgroup).filter(|path| *path != "/") {
-        files.push(PathBuf::from(format!(
-            "{CGROUP_MOUNT}{cgroup}/memory.pressure"
-        )));
+    if let Some(cgroup) = own_cgroup(proc_self_cgroup) {
+        let local = if cgroup == "/" {
+            format!("{CGROUP_MOUNT}/memory.pressure")
+        } else {
+            format!("{CGROUP_MOUNT}{cgroup}/memory.pressure")
+        };
+        files.push(PathBuf::from(local));
     }
     files.push(PathBuf::from(SYSTEM_MEMORY_PRESSURE));
     files
@@ -206,6 +209,7 @@ fn arm(mut file: &File) -> bool {
 }
 
 pub(super) struct PsiSource {
+    pub(super) path: PathBuf,
     pub(super) file: File,
     pub(super) armed: bool,
     pub(super) triggered: bool,
@@ -214,6 +218,7 @@ pub(super) struct PsiSource {
 
 pub(super) fn open_psi(path: &Path) -> Option<PsiSource> {
     let source = |file, armed| PsiSource {
+        path: path.to_path_buf(),
         file,
         armed,
         triggered: false,
@@ -251,6 +256,21 @@ pub(super) fn psi_pressure() -> Option<MemoryPressure> {
     match PSI_LEVEL.load(Ordering::Acquire) {
         NO_PSI => sampled_psi_pressure(),
         severity => Some(from_severity(severity)),
+    }
+}
+
+pub(super) fn sync_sources(
+    sources: &mut Vec<PsiSource>,
+    wanted: &[PathBuf],
+    mut open: impl FnMut(&Path) -> Option<PsiSource>,
+) {
+    sources.retain(|source| wanted.contains(&source.path));
+    for path in wanted {
+        if !sources.iter().any(|source| source.path == *path)
+            && let Some(source) = open(path)
+        {
+            sources.push(source);
+        }
     }
 }
 
@@ -349,17 +369,52 @@ mod tests {
                 PathBuf::from(SYSTEM_MEMORY_PRESSURE)
             ]
         );
-        for hostile in [
-            "0::/\n",
-            "0::/a/../b\n",
-            "0::relative\n",
-            "1:name=systemd:/x\n",
-            "",
-        ] {
+        assert_eq!(
+            pressure_files("0::/\n"),
+            vec![
+                PathBuf::from("/sys/fs/cgroup/memory.pressure"),
+                PathBuf::from(SYSTEM_MEMORY_PRESSURE)
+            ]
+        );
+        for hostile in ["0::/a/../b\n", "0::relative\n", "1:name=systemd:/x\n", ""] {
             assert_eq!(
                 pressure_files(hostile),
                 vec![PathBuf::from(SYSTEM_MEMORY_PRESSURE)]
             );
         }
+    }
+
+    #[test]
+    fn sync_sources_reopens_moved_cgroup_while_preserving_system_tracker() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let make = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
+                .expect("psi file");
+            path
+        };
+        let cgroup_a = make("cgroup_a");
+        let cgroup_b = make("cgroup_b");
+        let system = make("system");
+        let mut sources = vec![
+            open_psi(&cgroup_a).expect("a"),
+            open_psi(&system).expect("sys"),
+        ];
+        sources[1].tracker.observe(totals(0, 45.0, 0), 0, false);
+        assert_eq!(sources[1].tracker.level, MemoryPressure::Critical);
+        let wanted = vec![cgroup_b.clone(), system.clone()];
+        sync_sources(&mut sources, &wanted, open_psi);
+        assert_eq!(sources.len(), 2);
+        assert!(sources.iter().all(|source| source.path != cgroup_a));
+        let sys_source = sources
+            .iter()
+            .find(|source| source.path == system)
+            .expect("system retained");
+        assert_eq!(sys_source.tracker.level, MemoryPressure::Critical);
+        let b_source = sources
+            .iter()
+            .find(|source| source.path == cgroup_b)
+            .expect("cgroup b opened");
+        assert_eq!(b_source.tracker.level, MemoryPressure::Normal);
     }
 }

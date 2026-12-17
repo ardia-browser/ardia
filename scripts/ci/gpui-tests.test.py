@@ -295,6 +295,10 @@ class DiscoveryTest(unittest.TestCase):
         ))
         app_selectors = gpui.discover_selectors("ardia-app")
         self.assertTrue(gpui.is_selected(
+            app_selectors, "ardia_app",
+            "control_peer::macos::a_failed_lookup_with_a_null_pointer_is_an_unknown_peer_and_releases_nothing",
+        ))
+        self.assertTrue(gpui.is_selected(
             app_selectors, "integration", "macos_integration::private_pasteboard::concealed_type",
         ))
         self.assertTrue(gpui.is_selected(
@@ -1105,7 +1109,7 @@ class RunnerTest(unittest.TestCase):
         expected = {"gpui_windows/gpui_windows/w"}
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
             built = stack.enter_context(patch.object(
-                gpui, "build_all_tests", return_value=(self.executables([("gpui_platform", "attached_windows")]), []),
+                gpui, "build_focused_windows_tests", return_value=(self.executables([("gpui_platform", "attached_windows")]), []),
             ))
             stack.enter_context(patch.object(gpui, "windows_libtest_jobs", return_value=(jobs, expected, set())))
             stack.enter_context(patch.object(gpui, "run_libtest_jobs", return_value=expected))
@@ -1114,11 +1118,32 @@ class RunnerTest(unittest.TestCase):
             gpui.run_windows(["gpui_windows"], self.scratch / "windows.json", run_harnesses="focused")
         docs.assert_not_called()
         self.assertEqual(built.call_args.args[1], [("gpui_platform", "attached_windows")])
-        self.assertIn("gpui_platform", built.call_args.args[0])
+        self.assertEqual(built.call_args.args[0], ["gpui_windows"])
         self.assertEqual([call.args[0] for call in ran.call_args_list], [Path("attached_windows")])
         result = json.loads((self.scratch / "windows.json").read_text())
         self.assertEqual(result["harnesses"], ["gpui_platform/attached_windows"])
         self.assertEqual(result["passed"], ["gpui_windows/gpui_windows/w"])
+
+    def test_focused_windows_runs_and_verifies_a_harness_without_libtests(self):
+        report = self.scratch / "harness.json"
+        workspace = {
+            "portable": {"manifest_path": "portable/Cargo.toml", "targets": [{"name": "portable", "kind": ["lib"]}]},
+            "gpui_platform": {"manifest_path": "gpui_platform/Cargo.toml", "targets": [{"name": "attached_windows", "kind": ["test"]}]},
+        }
+        with patch.object(gpui, "workspace_packages", return_value=workspace), \
+                patch.object(gpui, "build_all_tests", return_value=(self.executables(gpui.WINDOWS_PLATFORM_HARNESSES), [])) as built, \
+                patch.object(gpui, "run_harness_binary", return_value="") as ran, \
+                patch.object(gpui, "run_doctests") as docs, contextlib.redirect_stdout(io.StringIO()):
+            gpui.run_windows(["portable"], report, run_harnesses="focused")
+            gpui.verify_shards("windows", [report])
+        built.assert_called_once()
+        self.assertEqual(built.call_args.args[0], ["-p", "gpui_platform"])
+        self.assertEqual(built.call_args.kwargs["target_flags"], ["--test", "attached_windows"])
+        ran.assert_called_once()
+        docs.assert_not_called()
+        self.assertEqual(json.loads(report.read_text())["listed"], [])
+        with self.assertRaisesRegex(ValueError, "zero tests listed"):
+            gpui.windows_libtest_jobs([], ["gpui_windows"], focused=True)
 
     def run_windows_shard(self, jobs, shard, ran):
         every_test = {job.identity(name) for job in jobs for name in job.names}
@@ -2104,8 +2129,8 @@ class ScopeTest(unittest.TestCase):
             files = {
                 "crates/ardia-app-host/build.rs": 'fn main() {\n    let target = std::env::var("CARGO_CFG_TARGET_OS");\n    if target.as_deref() == Ok("windows") {\n        println!("arg=1");\n    }\n}\n',
                 "crates/ardia-app/build.rs": 'fn main() {\n    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") { return; }\n    println!("swift=1");\n}\n',
-                "crates/ardia-app/src/adopt.rs": '#[test]\nfn portable_only() {}\n#[test]\nfn non_unix_branch() {\n    #[cfg(not(unix))]\n    let _ = 1;\n}\n#[test]\nfn cfg_macro_not_windows_fallback() {\n    if cfg!(not(windows)) {\n        assert_eq!(1, 1);\n    } else {\n        assert_eq!(2, 2);\n    }\n}\n#[cfg(not(windows))]\n#[test]\nfn unix_only_attr_test() {}\n#[cfg(not(target_os = "linux"))]\n#[test]\nfn not_linux_test() {}\n#[cfg(target_os = "macos")]\n#[crate::test]\nfn macos_crate_test() {}\n',
-                "crates/ardia-app/src/import_run.rs": 'fn msg() -> &\'static str {\n    if cfg!(target_os = "macos") {\n        "mac"\n    } else if cfg!(target_os = "linux") {\n        "linux"\n    } else {\n        "win1"\n    }\n}\n',
+                "crates/ardia-app/src/adopt/mod.rs": '#[test]\nfn portable_only() {}\n#[test]\nfn non_unix_branch() {\n    #[cfg(not(unix))]\n    let _ = 1;\n}\n#[test]\nfn cfg_macro_not_windows_fallback() {\n    if cfg!(not(windows)) {\n        assert_eq!(1, 1);\n    } else {\n        assert_eq!(2, 2);\n    }\n}\n#[cfg(not(windows))]\n#[test]\nfn unix_only_attr_test() {}\n#[cfg(not(target_os = "linux"))]\n#[test]\nfn not_linux_test() {}\n#[cfg(target_os = "macos")]\n#[crate::test]\nfn macos_crate_test() {}\n',
+                "crates/ardia-app/src/import_run/platform.rs": 'fn msg() -> &\'static str {\n    if cfg!(target_os = "macos") {\n        "mac"\n    } else if cfg!(target_os = "linux") {\n        "linux"\n    } else {\n        "win1"\n    }\n}\n',
             }
             for rel, content in files.items():
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -2114,13 +2139,13 @@ class ScopeTest(unittest.TestCase):
             git("commit", "-qm", "base")
             (root / "crates/ardia-app-host/build.rs").write_text(files["crates/ardia-app-host/build.rs"].replace("arg=1", "arg=2"))
             (root / "crates/ardia-app/build.rs").write_text(files["crates/ardia-app/build.rs"].replace("swift=1", "swift=2"))
-            (root / "crates/ardia-app/src/import_run.rs").write_text(files["crates/ardia-app/src/import_run.rs"].replace("win1", "win2"))
+            (root / "crates/ardia-app/src/import_run/platform.rs").write_text(files["crates/ardia-app/src/import_run/platform.rs"].replace("win1", "win2"))
             git("add", "-A")
             git("commit", "-qm", "edit")
-            changes = self.planner.code_changes("HEAD^", ["crates/ardia-app-host/build.rs", "crates/ardia-app/build.rs", "crates/ardia-app/src/import_run.rs"])
+            changes = self.planner.code_changes("HEAD^", ["crates/ardia-app-host/build.rs", "crates/ardia-app/build.rs", "crates/ardia-app/src/import_run/platform.rs"])
             self.assertEqual(changes["crates/ardia-app-host/build.rs"], {"windows"})
             self.assertEqual(changes["crates/ardia-app/build.rs"], {"macos"})
-            self.assertEqual(changes["crates/ardia-app/src/import_run.rs"], {"windows"})
+            self.assertEqual(changes["crates/ardia-app/src/import_run/platform.rs"], {"windows"})
             self.assertFalse(self.plan("scripts/lib/releases.sh")["run_macos_bundle"])
             self.assertTrue(self.planner.plan(self.packages, ["scripts/lib/releases.sh"], land=True)["run_macos_bundle"])
             self.assertFalse(self.plan("third_party/gpui/gpui/src/app.rs")["run_macos_bundle"])
@@ -2142,7 +2167,7 @@ class ScopeTest(unittest.TestCase):
             self.assertIn(("adopt", "not_linux_test"), direct)
             self.assertNotIn(("adopt", "unix_only_attr_test"), direct)
             self.assertNotIn(("adopt", "portable_only"), direct)
-            self.assertEqual(self.planner.plan(self.packages, ["crates/ardia-app/src/import_run.rs"], changes=changes)["windows_tests"], "focused")
+            self.assertEqual(self.planner.plan(self.packages, ["crates/ardia-app/src/import_run/platform.rs"], changes=changes)["windows_tests"], "focused")
             gpui_pr = self.plan("third_party/gpui/gpui/src/lib.rs")
             self.assertTrue(gpui_pr["run_windows_lint"])
             self.assertFalse(gpui_pr["run_windows_tests"])
@@ -2451,6 +2476,97 @@ class WindowsArchiveTest(unittest.TestCase):
     def message(self, reason, package_id, **fields):
         return json.dumps({"reason": reason, "package_id": package_id, **fields})
 
+    def test_focused_windows_cargo_builds_only_selected_targets_and_packs_the_shard_scope(self):
+        self.put("Cargo.toml", b'[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n')
+        packages = ["ardia-app", "ardia-app-host", "gpui_windows", "win-bin", "portable"]
+        extra = ["cache-lib", "unused"]
+        harnesses = gpui.windows_harnesses("focused", packages)
+        selected = b'#[cfg(windows)]\n#[test]\nfn native() {}\n'
+        unwanted = b'compile_error!("unselected target");\n'
+        for pkg in packages + extra + ["gpui_platform"]:
+            manifest = f'[package]\nname = "{pkg}"\nversion = "0.1.0"\nedition = "2021"\n'
+            for owner, name in harnesses:
+                if owner == pkg:
+                    manifest += f'[[test]]\nname = "{name}"\nharness = false\n'
+                    self.put(f"crates/{pkg}/tests/{name}.rs", b"fn main() {}\n")
+            if pkg == "ardia-app":
+                manifest += '[features]\nattached-harness = []\n[[test]]\nname = "foreign"\nharness = false\n'
+                self.put("crates/ardia-app/tests/foreign.rs", selected + unwanted)
+                self.put("crates/ardia-app/tests/integration.rs", selected)
+                self.put("crates/ardia-app/tests/portable.rs", unwanted)
+            if pkg == "win-bin":
+                manifest += '[[bin]]\nname = "win_bin"\npath = "src/main.rs"\n'
+                self.put("crates/win-bin/src/main.rs", selected + b"fn main() {}\n")
+            else:
+                self.put(f"crates/{pkg}/src/lib.rs", selected if pkg in ("ardia-app", "cache-lib") else b"")
+            self.put(f"crates/{pkg}/Cargo.toml", manifest.encode())
+        self.put("crates/gpui_windows/tests/backend.rs", b"#[test] fn backend() {}\n")
+        self.put("crates/cache-lib/tests/integration.rs", unwanted)
+        self.put("crates/unused/tests/only_unified.rs", selected + unwanted)
+        env = {**os.environ, "CARGO_TARGET_DIR": str(self.root / "target"), "CARGO_NET_OFFLINE": "true"}
+        commands = []
+
+        def cargo(command):
+            if command[1] == "test":
+                commands.append(command)
+            return subprocess.check_output(command, cwd=self.root, env=env, text=True)
+
+        cargo(["cargo", "generate-lockfile"])
+        out = self.root / "artifact"
+        with patch.object(gpui, "capture", side_effect=cargo), \
+                patch.object(gpui, "prune_stale_executables") as prune, \
+                patch.object(gpui, "pack_windows_tests", return_value="") as pack, \
+                patch.object(gpui, "unpack_windows_tests"), contextlib.redirect_stdout(io.StringIO()):
+            gpui.build_windows_tests(packages, out, run_harnesses="focused", root=self.root,
+                                     unify_packages=extra, prune_stale=True)
+            executables, standard, _ = gpui.load_windows_tests(
+                out, packages, harnesses, root=self.root, require_doctests=False,
+            )
+        self.assertEqual(len(commands), 2)
+        libs, named = commands
+        self.assertEqual(libs[-1], "--lib")
+        self.assertEqual({libs[i + 1] for i, flag in enumerate(libs) if flag == "-p"}, {"cache-lib", "ardia-app", "gpui_windows"})
+        self.assertIn("ardia-app/attached-harness", libs)
+        self.assertIn("ardia-app/attached-harness", named)
+        self.assertNotIn("cache-lib", named)
+        for command in commands:
+            self.assertNotIn("unused", command)
+            self.assertNotIn("portable", command)
+        self.assertEqual({entry[:3] for entry in standard}, {
+            ("gpui_windows", "gpui_windows", ("lib",)), ("gpui_windows", "backend", ("test",)),
+            ("ardia-app", "ardia_app", ("lib",)), ("ardia-app", "integration", ("test",)),
+            ("win-bin", "win_bin", ("bin",)),
+        })
+        self.assertTrue(gpui.gpui_windows_lib(standard)[0].is_file())
+        self.assertTrue(set(harnesses) <= executables.keys())
+        packed = {entry[3] for entry in standard} | {exe for exe, _ in executables.values()}
+        self.assertEqual(set(pack.call_args.args[0]), packed)
+        prune.assert_called_once()
+        self.assertEqual(len(prune.call_args.args[0] - packed), 1)
+        self.assertTrue(packed <= prune.call_args.args[0])
+
+    def test_focused_named_targets_with_colliding_names_stay_in_their_package(self):
+        workspace = {
+            "one": {"targets": [{"name": "integration", "kind": ["test"]}]},
+            "two": {"targets": [{"name": "integration", "kind": ["test"]}, {"name": "cli", "kind": ["bin"]}]},
+        }
+        named = {"one": {("--test", "integration")}, "two": {("--bin", "cli")}}
+        self.assertEqual(list(gpui.windows_named_batches(workspace, set(), named)), [
+            ({"one"}, named["one"]), ({"two"}, named["two"]),
+        ])
+
+    def test_nonfocused_windows_keeps_one_full_cargo_build_and_doctests(self):
+        for mode in ("all", "platform"):
+            with self.subTest(mode=mode), patch.object(gpui, "workspace_manifest_names", return_value={}), \
+                    patch.object(gpui, "capture", return_value="") as cargo, \
+                    patch.object(gpui, "pack_windows_tests", return_value=""), \
+                    patch.object(gpui, "run_doctests", return_value=(3, 0)) as docs, \
+                    patch.object(gpui, "windows_harnesses", return_value=[]), contextlib.redirect_stdout(io.StringIO()):
+                gpui.build_windows_tests(["ardia-theme"], self.root / mode, root=self.root, run_harnesses=mode)
+                cargo.assert_called_once()
+                self.assertEqual(cargo.call_args.args[0][-3:], ["--lib", "--bins", "--tests"])
+                docs.assert_called_once_with(gpui.package_flags(["ardia-theme"]))
+
     def test_the_test_build_collects_what_the_shards_run_and_nothing_built_only_for_compiling(self):
         local = f"path+file:///{self.root.as_posix()}/crates/ardia-app-host#0.3.0"
         registry = "registry+https://github.com/rust-lang/crates.io-index#serde_derive@1.0.0"
@@ -2637,7 +2753,7 @@ class WindowsArchiveTest(unittest.TestCase):
         linux_manifest = json.loads((self.root / "linux-out" / gpui.LINUX_TESTS_MANIFEST).read_text())
         self.assertEqual([entry[1] for entry in linux_manifest["standard"]], ["ardia_app"])
 
-        with patch.object(gpui, "build_all_tests", side_effect=fake_build), \
+        with patch.object(gpui, "build_focused_windows_tests", side_effect=fake_build), \
                 patch.object(gpui, "pack_windows_tests", side_effect=record_pack(win_packed)), \
                 patch.object(gpui, "run_doctests", return_value=(0, 0)), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -2689,7 +2805,7 @@ class WindowsArchiveTest(unittest.TestCase):
         focused_dir = self.root / "focused-artifact"
         focused_harnesses = list(gpui.WINDOWS_PLATFORM_HARNESSES)
         focused_build, _ = self.built(focused_harnesses)
-        with patch.object(gpui, "build_all_tests", side_effect=focused_build), \
+        with patch.object(gpui, "build_focused_windows_tests", side_effect=focused_build), \
                 patch.object(gpui, "run_doctests") as focused_doctests, \
                 contextlib.redirect_stdout(io.StringIO()):
             gpui.build_windows_tests(["gpui_windows"], focused_dir, run_harnesses="focused", root=self.root)
@@ -2922,16 +3038,16 @@ class WindowsArchiveTest(unittest.TestCase):
 
         with patch.object(gpui, "build_all_tests", side_effect=fake_win_build), \
                 patch.object(gpui, "pack_windows_tests", side_effect=fake_pack), \
-                patch.object(gpui, "run_doctests") as win_doctests, \
+                patch.object(gpui, "run_doctests", return_value=(2, 0)) as win_doctests, \
                 contextlib.redirect_stdout(io.StringIO()):
             gpui.build_windows_tests(
                 ["gpui_windows"],
                 win_dir,
-                run_harnesses="focused",
+                run_harnesses="platform",
                 root=self.root,
                 unify_packages=["gpui_windows", "ardia-state", "ardia-app", "ardia-app-host", "gpui_platform"],
             )
-        win_doctests.assert_not_called()
+        win_doctests.assert_called_once()
         self.assertIn(kept_exe, packed_files)
         self.assertIn(harness_exe, packed_files)
         self.assertNotIn(extra_exe, packed_files)
@@ -2940,7 +3056,7 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertEqual(manifest["harnesses"], ["gpui_platform/attached_windows"])
         self.assertEqual([entry[0] for entry in manifest["standard"]], ["gpui_windows"])
         with patch.object(gpui, "unpack_windows_tests"):
-            gpui.load_windows_tests(win_dir, ["gpui_windows"], list(gpui.WINDOWS_PLATFORM_HARNESSES), root=self.root, require_doctests=False)
+            gpui.load_windows_tests(win_dir, ["gpui_windows"], list(gpui.WINDOWS_PLATFORM_HARNESSES), root=self.root)
 
         sk_exe = self.root / "target" / "debug" / "deps" / "shadow_knockout-4444444444444444"
         sk_out = self.root / "linux-sk.json"

@@ -5,13 +5,23 @@ use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::{MemoryPressure, SystemState, available_memory_pressure};
+use super::{MemoryPressure, SystemState};
 
+#[path = "linux/psi.rs"]
 mod psi;
 use psi::{
     NO_PSI, POLLED_WAIT_MS, PsiSource, open_psi, own_pressure_files, psi_pressure, read_psi,
-    store_level, worse,
+    store_level, sync_sources, worse,
 };
+
+pub(super) const CAN_FORCE_LOW_POWER: bool = false;
+
+pub fn trim_process_memory() {
+    #[cfg(target_env = "gnu")]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
 
 const POWER_SUPPLY_ROOT: &str = "/sys/class/power_supply";
 const PLATFORM_PROFILE: &str = "/sys/firmware/acpi/platform_profile";
@@ -78,6 +88,7 @@ pub(super) fn power_state(root: &Path) -> (bool, Option<f64>) {
     let mut mains_online = false;
     let mut mains_known = false;
     let mut external_online = false;
+    let mut external_known = false;
     let mut batteries = 0usize;
     let mut discharging = false;
     let mut charges = Vec::new();
@@ -105,6 +116,7 @@ pub(super) fn power_state(root: &Path) -> (bool, Option<f64>) {
             Some(_) if scope.as_deref() == Some("System") => {
                 if let Some(online) = number(&dir, "online") {
                     external_online |= online != 0;
+                    external_known = true;
                 }
             }
             _ => {}
@@ -114,7 +126,7 @@ pub(super) fn power_state(root: &Path) -> (bool, Option<f64>) {
         return (false, None);
     }
     let plugged = mains_online || (external_online && !discharging);
-    let on_battery = !plugged && (discharging || mains_known);
+    let on_battery = !plugged && (discharging || mains_known || external_known);
     (on_battery, battery_level(&charges))
 }
 
@@ -138,15 +150,37 @@ pub(super) fn meminfo(text: &str) -> (u64, Option<u64>) {
     )
 }
 
+fn available_memory_pressure(total_phys: u64, avail_phys: u64) -> MemoryPressure {
+    if total_phys == 0 {
+        return MemoryPressure::Normal;
+    }
+    let total = u128::from(total_phys);
+    let avail = u128::from(avail_phys);
+    if avail.saturating_mul(20) < total {
+        MemoryPressure::Critical
+    } else if avail.saturating_mul(10) < total {
+        MemoryPressure::Warning
+    } else {
+        MemoryPressure::Normal
+    }
+}
+
+fn combined_memory_pressure(
+    psi: Option<MemoryPressure>,
+    physical_memory: u64,
+    available: Option<u64>,
+) -> MemoryPressure {
+    let avail = available.map_or(MemoryPressure::Normal, |available| {
+        available_memory_pressure(physical_memory, available)
+    });
+    psi.map_or(avail, |psi| worse(psi, avail))
+}
+
 pub fn read() -> SystemState {
     let (on_battery, battery_level) = power_state(Path::new(POWER_SUPPLY_ROOT));
     let (physical_memory, available) =
         crate::posix::read_lossy(MEMINFO).map_or((0, None), |text| meminfo(&text));
-    let memory_pressure = psi_pressure().unwrap_or_else(|| {
-        available.map_or(MemoryPressure::Normal, |available| {
-            available_memory_pressure(physical_memory, available, false)
-        })
-    });
+    let memory_pressure = combined_memory_pressure(psi_pressure(), physical_memory, available);
     SystemState {
         on_battery,
         battery_level,
@@ -272,7 +306,7 @@ impl Watcher {
         loop {
             self.sample_psi();
             if let Some(hub) = super::WATCH_HUB.get() {
-                hub.refresh();
+                hub.refresh_with(read);
             }
             let deadline = Instant::now() + Duration::from_millis(self.next_timeout_ms());
             self.wait_for_cycle(deadline);
@@ -294,6 +328,8 @@ impl Watcher {
     }
 
     fn sample_psi(&mut self) {
+        let wanted = own_pressure_files();
+        sync_sources(&mut self.psi, &wanted, open_psi);
         let now_us = u64::try_from(self.started.elapsed().as_micros()).unwrap_or(u64::MAX);
         let mut level = MemoryPressure::Normal;
         self.psi.retain_mut(|source| {
@@ -410,7 +446,7 @@ impl Watcher {
     }
 }
 
-pub fn start_notifications() -> bool {
+pub(super) fn start_notifications() -> bool {
     let Some(uevents) = uevent_socket() else {
         return false;
     };
@@ -559,6 +595,52 @@ mod tests {
         supply(r, u2, &[("online", "0")]);
         supply(r, "BAT0", &[("status", "Not charging")]);
         assert_eq!(power_state(r), (true, Some(0.42)));
+    }
+
+    #[test]
+    fn usbc_only_unplug_and_replug_work_with_unknown_battery_status() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let r = root.path();
+        supply(
+            r,
+            "BAT0",
+            &[
+                ("type", "Battery"),
+                ("status", "Unknown"),
+                ("capacity", "60"),
+            ],
+        );
+        supply(
+            r,
+            "ucsi-source-psy-USBC000:001",
+            &[("type", "USB"), ("scope", "System"), ("online", "1")],
+        );
+        assert_eq!(power_state(r), (false, Some(0.6)));
+        supply(r, "ucsi-source-psy-USBC000:001", &[("online", "0")]);
+        assert_eq!(power_state(r), (true, Some(0.6)));
+        supply(r, "ucsi-source-psy-USBC000:001", &[("online", "1")]);
+        assert_eq!(power_state(r), (false, Some(0.6)));
+    }
+
+    #[test]
+    fn available_memory_pressure_combines_with_psi() {
+        let total = 16u64 << 30;
+        assert_eq!(
+            combined_memory_pressure(Some(MemoryPressure::Normal), total, Some(total / 25)),
+            MemoryPressure::Critical
+        );
+        assert_eq!(
+            combined_memory_pressure(Some(MemoryPressure::Normal), total, Some(total / 12)),
+            MemoryPressure::Warning
+        );
+        assert_eq!(
+            combined_memory_pressure(Some(MemoryPressure::Warning), total, None),
+            MemoryPressure::Warning
+        );
+        assert_eq!(
+            combined_memory_pressure(Some(MemoryPressure::Critical), total, Some(total / 2)),
+            MemoryPressure::Critical
+        );
     }
 
     #[test]

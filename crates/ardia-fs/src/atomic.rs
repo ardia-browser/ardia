@@ -264,6 +264,10 @@ pub fn clone_file_at(
 
 #[cfg(target_os = "macos")]
 pub fn copy_fd(from: impl AsFd, to: impl AsFd, mode: CopyMode) -> io::Result<()> {
+    let from_fd = from.as_fd().as_raw_fd();
+    if unsafe { libc::lseek(from_fd, 0, libc::SEEK_SET) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
     let flags = match mode {
         CopyMode::DataOnly => libc::COPYFILE_DATA,
         CopyMode::PreserveMetadata => {
@@ -271,12 +275,7 @@ pub fn copy_fd(from: impl AsFd, to: impl AsFd, mode: CopyMode) -> io::Result<()>
         }
     };
     check_zero(unsafe {
-        libc::fcopyfile(
-            from.as_fd().as_raw_fd(),
-            to.as_fd().as_raw_fd(),
-            std::ptr::null_mut(),
-            flags,
-        )
+        libc::fcopyfile(from_fd, to.as_fd().as_raw_fd(), std::ptr::null_mut(), flags)
     })
 }
 
@@ -328,7 +327,7 @@ pub fn copy_fd(from: impl AsFd, to: impl AsFd, mode: CopyMode) -> io::Result<()>
     if mode == CopyMode::PreserveMetadata
         && let Ok(info) = fstat(from.as_fd())
     {
-        let _ = unsafe { libc::fchmod(to_fd, info.st_mode & 0o7777) };
+        let _ = unsafe { libc::fchmod(to_fd, info.st_mode & 0o777) };
     }
     Ok(())
 }

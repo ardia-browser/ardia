@@ -846,6 +846,7 @@ dependencies = [
  "ardia-profile",
  "ardia-state",
  "ardia-telemetry",
+ "ardia-webkit",
  "base64 0.22.1",
  "block2 0.6.2",
  "flate2",

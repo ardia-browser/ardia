@@ -40,7 +40,12 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 test-hooks = []
 
 [dev-dependencies]
+ardia-webkit = { path = ".", features = ["test-hooks"] }
 tempfile = "3"
+
+[[test]]
+name = "geolocation_native"
+harness = false
 
 [lints]
 workspace = true

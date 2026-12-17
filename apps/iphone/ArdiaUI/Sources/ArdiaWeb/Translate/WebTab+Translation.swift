@@ -27,6 +27,7 @@ extension WebTab {
     guard webView === self.webView, webView.url == url, let found = body as? [String: Any] else { return }
     let declared = String((found["lang"] as? String ?? "").prefix(16))
     let sample = String((found["sample"] as? String ?? "").prefix(PageTranslationLimits.sample))
+    if found["translated"] as? Bool == true, state.translation == .original { state.translation = .translated }
     let best = await PageLanguageReader.read(sample)
     guard webView.url == url,
       let language = PageTranslation.pageLanguage(declared: declared, detected: best?.code, confidence: best?.confidence ?? 0, sampleLength: sample.count)
@@ -63,7 +64,7 @@ extension WebTab {
     let requests = texts.indices.map { TranslationSession.Request(sourceText: texts[$0], clientIdentifier: String($0)) }
     do {
       for try await response in session.translate(batch: requests) {
-        guard webView === self.webView, webView.url == page, state.translation == .translating else { return }
+        guard webView === self.webView, webView.url == page, state.translation == .translating else { break }
         guard let index = response.clientIdentifier.flatMap(Int.init), texts.indices.contains(index) else { continue }
         pending.append([index, String(response.targetText.prefix(PageTranslationLimits.nodeLength * 2))])
         if pending.count >= PageTranslationLimits.batch {
@@ -72,7 +73,8 @@ extension WebTab {
         }
       }
       applied += await apply(pending, to: webView)
-      finishTranslation(translated: applied > 0)
+      guard state.translation == .translating else { return }
+      finishTranslation(translated: applied > 0, quietly: webView.url != page)
     } catch {
       if applied > 0 { await restoreOriginal() }
       let cancelled = error is CancellationError || (error as? CocoaError)?.code == .userCancelled

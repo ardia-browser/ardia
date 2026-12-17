@@ -38,12 +38,13 @@ nonisolated enum PageTranslationScripts {
     \(filter)
     let text = "";
     while (walker.nextNode() && text.length < limit) text += walker.currentNode.nodeValue.trim() + " ";
-    return { lang: String(document.documentElement.lang || "").slice(0, 16), sample: text.slice(0, limit) };
+    const translated = !!(window.__ardiaTranslate && window.__ardiaTranslate.originals.size);
+    return { lang: String(document.documentElement.lang || "").slice(0, 16), sample: text.slice(0, limit), translated };
     """
 
   static let collect = """
     \(filter)
-    const state = window.__ardiaTranslate || (window.__ardiaTranslate = { nodes: [], originals: new Map() });
+    const state = window.__ardiaTranslate || (window.__ardiaTranslate = { nodes: [], originals: new Map(), applied: new Map() });
     state.nodes = [];
     const out = [];
     let total = 0;
@@ -70,6 +71,7 @@ nonisolated enum PageTranslationScripts {
       if (!state.originals.has(node)) state.originals.set(node, node.nodeValue);
       const original = state.originals.get(node);
       node.nodeValue = original.match(/^\\s*/)[0] + pair[1] + original.match(/\\s*$/)[0];
+      state.applied.set(node, node.nodeValue);
       applied += 1;
     }
     return applied;
@@ -78,8 +80,11 @@ nonisolated enum PageTranslationScripts {
   static let restore = """
     const state = window.__ardiaTranslate;
     if (!state) return 0;
-    for (const [node, value] of state.originals) node.nodeValue = value;
+    for (const [node, value] of state.originals) {
+      if (node.nodeValue === state.applied.get(node)) node.nodeValue = value;
+    }
     state.originals = new Map();
+    state.applied = new Map();
     return 1;
     """
 }

@@ -2868,13 +2868,12 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn engine_bookmarks_changed(&self, event: &ardia_engine::ServiceEvent) {
+    pub(crate) fn reread_engine_bookmarks(&self, event: Option<&ardia_engine::ServiceEvent>) {
         if self.is_shutting_down() {
             return;
         }
-        let canonical = crate::reconcile::chromium_profile_folder(
-            crate::history_sync::event_profile_folder(event),
-        );
+        use crate::reconcile::chromium_profile_folder as canonical;
+        let folder = event.map(crate::history_sync::event_profile_folder);
         let engines: Vec<String> = {
             let mut bridge = self.bridge.lock();
             bridge
@@ -2882,8 +2881,8 @@ impl AppCoordinator {
                 .engines
                 .iter_mut()
                 .filter(|(key, entry)| {
-                    (entry.shadow.is_some() || entry.started || entry.busy)
-                        && crate::reconcile::chromium_profile_folder(key) == canonical
+                    let matches = folder.is_none_or(|f| canonical(key) == canonical(f));
+                    matches && (entry.shadow.is_some() || entry.started || entry.busy)
                 })
                 .map(|(key, entry)| {
                     entry.clear_failures();
@@ -4238,12 +4237,12 @@ mod tests {
     }
 
     fn chrome_changed(app: &AppCoordinator) {
-        app.engine_bookmarks_changed(&ardia_engine::ServiceEvent {
+        app.reread_engine_bookmarks(Some(&ardia_engine::ServiceEvent {
             topic: "bookmarks.changed".into(),
             profile: Some("/mock/Default".into()),
             off_the_record: false,
             payload: json!({ "profile": "/mock/Default" }),
-        });
+        }));
     }
 
     fn add_at(

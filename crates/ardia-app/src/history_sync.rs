@@ -83,17 +83,33 @@ pub fn engine_entries(answer: &Value) -> Vec<HistoryEntry> {
         .collect()
 }
 
-fn decode_history(raw: &str) -> EngineResult<Vec<HistoryEntry>> {
+fn decode_history_snapshot(raw: &str) -> EngineResult<(Vec<HistoryEntry>, bool)> {
     match serde_json::from_str::<WireHistoryReply>(raw) {
-        Ok(reply) => Ok(reply
-            .entries
-            .into_iter()
-            .take(MAX_ENTRIES)
-            .filter_map(WireHistoryRow::into_entry)
-            .collect()),
-        Err(_) => ardia_engine::services::parse_service_reply("ac_history_query", Some(raw))
-            .map(|answer| engine_entries(&answer)),
+        Ok(reply) => {
+            let complete = reply.entries.len() < MAX_ENTRIES;
+            let entries = reply
+                .entries
+                .into_iter()
+                .take(MAX_ENTRIES)
+                .filter_map(WireHistoryRow::into_entry)
+                .collect();
+            Ok((entries, complete))
+        }
+        Err(_) => ardia_engine::services::parse_service_reply("ac_history_query", Some(raw)).map(
+            |answer| {
+                let complete = answer
+                    .get("entries")
+                    .and_then(Value::as_array)
+                    .is_some_and(|rows| rows.len() < MAX_ENTRIES);
+                (engine_entries(&answer), complete)
+            },
+        ),
     }
+}
+
+#[cfg(test)]
+fn decode_history(raw: &str) -> EngineResult<Vec<HistoryEntry>> {
+    decode_history_snapshot(raw).map(|(entries, _)| entries)
 }
 
 fn merge_history_entry(existing: &mut HistoryEntry, incoming: HistoryEntry) {
@@ -180,6 +196,7 @@ fn owner_of(state: &BrowserState, event_folder: &str) -> Option<ProfileId> {
     owners_of(state, event_folder).into_iter().next()
 }
 
+#[cfg(test)]
 fn build_history(raw: Vec<u8>, expected: Option<&History>) -> EngineResult<Arc<History>> {
     let entries = decode_history(&String::from_utf8_lossy(&raw))?;
     drop(raw);
@@ -215,6 +232,17 @@ fn merge_delta(
                 }
             }
             merged
+        } else if let Some(base) = expected.and_then(|history| history.get(&entry.url)) {
+            let mut visit = entry.clone();
+            visit
+                .visit_times
+                .retain(|time| !base.visit_times.contains(time));
+            visit.visits = visit.visits.saturating_sub(base.visits);
+            if visit.visits == 0 && visit.visit_times.is_empty() {
+                continue;
+            }
+            visit.visits = visit.visits.max(visit.visit_times.len() as u32);
+            visit
         } else {
             entry.clone()
         };
@@ -358,6 +386,11 @@ impl HistoryLoad {
 }
 
 impl AppCoordinator {
+    pub(crate) fn reread_engine_history(&self) {
+        self.bridge.lock().history_loaded.clear();
+        self.load_engine_history();
+    }
+
     pub(crate) fn load_engine_history(&self) {
         let state = self.store.snapshot();
         for profile in state.profile_order.iter() {
@@ -374,6 +407,13 @@ impl AppCoordinator {
                 continue;
             };
             let expected = state.history_of(profile).cloned();
+            let known_engine_urls = self
+                .bridge
+                .lock()
+                .engine_history_urls
+                .get(&load.engine)
+                .cloned()
+                .unwrap_or_default();
             let watch = Services::new(engine.as_ref(), &profile_dir)
                 .history()
                 .watch();
@@ -390,13 +430,50 @@ impl AppCoordinator {
                 if !load.current(&me) {
                     return;
                 }
+                let observed_urls = Arc::new(parking_lot::Mutex::new(None));
+                let prepared_urls = Arc::clone(&observed_urls);
                 let result = match answer {
                     Ok(raw) => {
-                        load.apply(&me, move |base| build_history(raw, base), expected)
-                            .await
+                        load.apply(
+                            &me,
+                            move |base| {
+                                let raw = String::from_utf8_lossy(&raw);
+                                let (engine, complete) = decode_history_snapshot(&raw)?;
+                                let mut urls: std::collections::HashSet<_> = engine
+                                    .iter()
+                                    .map(|entry| {
+                                        ardia_state::omnibox::suggest::page_key(&entry.url)
+                                    })
+                                    .collect();
+                                let kept =
+                                    base.into_iter().flat_map(History::entries).filter(|entry| {
+                                        let key =
+                                            ardia_state::omnibox::suggest::page_key(&entry.url);
+                                        !complete
+                                            || !known_engine_urls.contains(&key)
+                                            || urls.contains(&key)
+                                    });
+                                let history = History::from_entries(merged_history(engine, kept));
+                                if !complete {
+                                    urls.extend(known_engine_urls);
+                                }
+                                *prepared_urls.lock() = Some(urls);
+                                Ok(Arc::new(history))
+                            },
+                            expected,
+                        )
+                        .await
                     }
                     Err(problem) => Err(problem),
                 };
+                if matches!(&result, Ok(ReplaceLibraryOutcome::Applied))
+                    && let Some(urls) = observed_urls.lock().take()
+                {
+                    let mut bridge = me.bridge.lock();
+                    if load.owns_ticket(&bridge) {
+                        bridge.engine_history_urls.insert(load.engine.clone(), urls);
+                    }
+                }
                 load.finish(&me, result);
             });
         }
@@ -605,6 +682,20 @@ mod tests {
         assert_eq!(delta.removed, ["https://old.example/"]);
         assert_eq!(delta.changed.len(), 1);
         assert!(merge_delta(built, Some(&base), &current).is_none());
+    }
+
+    #[test]
+    fn only_a_new_visit_survives_when_the_engine_row_disappears_during_load() {
+        let url = "https://removed.example/";
+        let mut base = History::default();
+        base.record_visit(url, "Old", None, 10);
+        let mut current = base.clone();
+        current.record_visit(url, "New", None, 20);
+
+        let refreshed = merge_delta(Arc::default(), Some(&base), &current).unwrap();
+        let entry = refreshed.get(url).unwrap();
+        assert_eq!(entry.visit_times, [20]);
+        assert_eq!(entry.visits, 1);
     }
 
     #[test]

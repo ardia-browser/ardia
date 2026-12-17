@@ -1114,6 +1114,7 @@ impl AppCoordinator {
                 }
                 self.invalidate_resize_acks_after_overflow(resync);
                 self.hidden_reconcile();
+                self.reread_engine_state();
                 self.post(|coordinator| {
                     crate::control_ops::devtools::reconcile(coordinator);
                     coordinator.reconcile_control_status();
@@ -1598,7 +1599,7 @@ impl AppCoordinator {
                 }
                 ardia_engine::ServiceTopic::HistoryChanged => self.engine_history_changed(&service),
                 ardia_engine::ServiceTopic::BookmarksChanged => {
-                    self.engine_bookmarks_changed(&service)
+                    self.reread_engine_bookmarks(Some(&service))
                 }
                 ardia_engine::ServiceTopic::CliControl => self.control_server_changed(&service),
                 ardia_engine::ServiceTopic::CliDevTools => {
@@ -3478,6 +3479,12 @@ impl AppCoordinator {
                 }
             }
         }
+    }
+
+    pub(crate) fn reread_engine_state(&self) {
+        self.reread_engine_history();
+        self.reread_engine_bookmarks(None);
+        self.extensions_changed(None);
     }
 
     pub(crate) fn resync(&self) {

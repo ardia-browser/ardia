@@ -19,7 +19,7 @@ struct BarActions {
   var newTab: (_ incognito: Bool) -> Void
   var goBack: () -> Void
   var goForward: () -> Void
-  var goToHistory: (_ offset: Int) -> Void
+  var goToHistory: (PageHistoryItem) -> Void
   var openDownloads: () -> Void
   var previousTab: () -> Void
   var nextTab: () -> Void
@@ -334,7 +334,7 @@ struct PageBar: View {
   @ViewBuilder
   private func historyMenu(_ items: [PageHistoryItem]) -> some View {
     ForEach(items) { item in
-      Button(item.title) { actions.goToHistory(item.offset) }
+      Button(item.title) { actions.goToHistory(item) }
     }
   }
 

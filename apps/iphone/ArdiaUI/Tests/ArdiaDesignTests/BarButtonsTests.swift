@@ -11,10 +11,12 @@ import Testing
   @Test func `the first stored value lands without animation, later ones animate`() {
     var presentation = BarButtonsPresentation(stored: nil)
     #expect(presentation.shown == .newTab)
+    #expect(presentation.shown(before: .backForward) == .backForward)
     #expect(presentation.receive(nil, covered: false) == .none)
     #expect(presentation.receive(.backForward, covered: false) == .instant)
     #expect(presentation.shown == .backForward)
     #expect(presentation.receive(.backForward, covered: false) == .none)
+    #expect(presentation.shown(before: .newTab) == .backForward)
     #expect(presentation.receive(.newTab, covered: false) == .animated)
     #expect(presentation.shown == .newTab)
   }

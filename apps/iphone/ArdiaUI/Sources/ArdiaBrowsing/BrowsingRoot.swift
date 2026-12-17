@@ -126,7 +126,7 @@ public struct BrowsingRoot: View {
         page: shown.state,
         presentation: presentation,
         pillShift: BarGeometry.pillShift(besideShowing: miniPlayerState(presentation: presentation) == .beside),
-        buttons: buttons.shown,
+        buttons: buttons.shown(before: storedButtons),
         tabCount: line.count,
         recentTabs: tabs.recentTabs(excluding: core.id, scope: model.spaceScope),
         tint: nil,
@@ -391,11 +391,14 @@ public struct BrowsingRoot: View {
       reload: { tab.reload() },
       selectTab: { id in model.selectTab(id: id) },
       closeTab: { model.closeTab(id: core.id) },
-      newTabSearch: { model.send(.openSearch(SearchSession(anchor: .barPlus, incognito: tab.isPrivate))) },
+      newTabSearch: {
+        model.haptics.play(.snap)
+        model.send(.openSearch(SearchSession(anchor: .barPlus, incognito: tab.isPrivate)))
+      },
       newTab: { incognito in model.send(.openSearch(SearchSession(anchor: .barPlus, incognito: incognito))) },
       goBack: { tab.goBack() },
       goForward: { tab.goForward() },
-      goToHistory: { offset in tab.goToHistory(offset: offset) },
+      goToHistory: { item in tab.goToHistory(item) },
       openDownloads: {
         session.downloads.markFailuresSeen()
         model.present(.library(.downloads), from: .downloads)

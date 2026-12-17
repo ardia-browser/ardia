@@ -157,8 +157,8 @@ public final class WebTab: NSObject {
     webView?.goForward()
   }
 
-  public func goToHistory(offset: Int) {
-    guard let webView, let item = webView.backForwardList.item(at: offset) else { return }
+  public func goToHistory(_ entry: PageHistoryItem) {
+    guard let webView, let item = webView.backForwardList.item(at: entry.offset), item.url == entry.url else { return }
     state.failure = nil
     webView.go(to: item)
   }

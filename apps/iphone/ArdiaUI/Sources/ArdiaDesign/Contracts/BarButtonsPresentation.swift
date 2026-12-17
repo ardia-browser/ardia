@@ -16,6 +16,10 @@ nonisolated public struct BarButtonsPresentation: Hashable, Sendable {
     hasStored = stored != nil
   }
 
+  public func shown(before stored: BarButtons?) -> BarButtons {
+    hasStored ? shown : stored ?? shown
+  }
+
   public mutating func receive(_ stored: BarButtons?, covered: Bool) -> Change {
     guard let stored else { return .none }
     defer { hasStored = true }

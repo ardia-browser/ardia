@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
+use dispatch2::{DispatchQoS, DispatchQueue, DispatchRetained, GlobalQueueIdentifier};
 use objc2::rc::autoreleasepool;
 
 use crate::renderer;
@@ -21,18 +21,31 @@ pub fn start() {
     if !allowed_by(std::env::var(KILL_SWITCH).ok().as_deref()) || !claim(&STARTED) {
         return;
     }
-    DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
-        DispatchQoS::UserInitiated,
-    ))
-    .exec_async(warm);
+    queue(DispatchQoS::UserInitiated).exec_async(warm_primary);
 }
 
-fn warm() {
-    autoreleasepool(|_| {
-        if let Err(problem) = renderer::prewarm() {
+fn queue(qos: DispatchQoS) -> DispatchRetained<DispatchQueue> {
+    DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(qos))
+}
+
+fn warm_primary() {
+    if warm(renderer::prewarm_primary) {
+        queue(DispatchQoS::Utility).exec_async(warm_secondary);
+    }
+}
+
+fn warm_secondary() {
+    warm(renderer::prewarm_secondary);
+}
+
+fn warm(step: fn() -> anyhow::Result<()>) -> bool {
+    autoreleasepool(|_| match step() {
+        Ok(()) => true,
+        Err(problem) => {
             log::warn!("Metal prewarm failed: {problem:#}");
+            false
         }
-    });
+    })
 }
 
 #[cfg(test)]
@@ -59,7 +72,11 @@ mod tests {
     #[test]
     fn first_masked_frame_after_prewarm_builds_no_pipelines() -> anyhow::Result<()> {
         use gpui::{Bounds, ContentMask, DevicePixels, ScaledPixels, Scene, point, size};
-        std::thread::spawn(warm).join().unwrap();
+        assert!(
+            std::thread::spawn(|| warm(renderer::prewarm))
+                .join()
+                .unwrap()
+        );
         let bounds = Bounds::new(
             point(ScaledPixels(0.), ScaledPixels(0.)),
             size(ScaledPixels(16.), ScaledPixels(16.)),

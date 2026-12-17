@@ -71,8 +71,8 @@ const INSTANCE_BUFFER_ALIGNMENT: usize = 256;
 const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;
 const GROUP_TEXTURE_STEP: usize = 64;
 const RING_SLOTS: usize = 256;
-const INITIAL_RING_SIZE: usize = 1024 * 1024;
-const PREWARM_COMMAND_BUFFERS: usize = 128;
+const INITIAL_RING_SIZE: usize = 256 * 1024;
+const PREWARM_COMMAND_BUFFERS: usize = 4;
 
 const _: () = {
     assert!(RING_SLOTS <= 256);
@@ -440,10 +440,18 @@ impl Drop for DrawableLease {
 
 fn initialize<T>(cell: &OnceLock<T>, build: impl FnOnce() -> Result<T>) -> Result<&T> {
     static INITIALIZING: Mutex<()> = Mutex::new(());
+    initialize_under(&INITIALIZING, cell, build)
+}
+
+fn initialize_under<'a, T>(
+    lock: &Mutex<()>,
+    cell: &'a OnceLock<T>,
+    build: impl FnOnce() -> Result<T>,
+) -> Result<&'a T> {
     if let Some(value) = cell.get() {
         return Ok(value);
     }
-    let _guard = INITIALIZING.lock();
+    let _guard = lock.lock();
     if let Some(value) = cell.get() {
         return Ok(value);
     }
@@ -498,15 +506,13 @@ impl SharedMetal {
         let fallback_texture = device
             .newTextureWithDescriptor(&descriptor)
             .context("creating empty sprite binding")?;
-        let bgra8_pipelines = Arc::new(Pipelines::new(MTLPixelFormat::BGRA8Unorm));
-        prewarm_command_queue(&device, &library, is_unified_memory, &bgra8_pipelines);
         Ok(Self {
             fallback_texture: EmptyTexture(fallback_texture),
             device,
             library,
             is_apple_gpu,
             is_unified_memory,
-            bgra8_pipelines: OnceLock::from(bgra8_pipelines),
+            bgra8_pipelines: OnceLock::new(),
             pipelines: Mutex::new(Vec::new()),
         })
     }
@@ -531,12 +537,16 @@ impl SharedMetal {
         let pipelines = self.pipelines(format)?;
         pipelines.groups(self)?;
         pipelines.lazy(self, &pipelines.native_views, "native_view", true, false)?;
-        let mask = self.pipelines(MTLPixelFormat::R8Unorm)?;
-        mask.uber_tier(self, UberTier::Solid, false)?;
-        mask.uber_tier(self, UberTier::Shape, false)?;
-        mask.uber_tier(self, UberTier::Full, false)?;
-        mask.groups(self)?;
-        mask.lazy(self, &mask.native_views, "native_view", true, false)?;
+        self.prewarm_format(MTLPixelFormat::R8Unorm)
+    }
+
+    fn prewarm_format(&self, format: MTLPixelFormat) -> Result<()> {
+        let pipelines = self.pipelines(format)?;
+        pipelines.uber_tier(self, UberTier::Solid, false)?;
+        pipelines.uber_tier(self, UberTier::Shape, false)?;
+        pipelines.uber_tier(self, UberTier::Full, false)?;
+        pipelines.groups(self)?;
+        pipelines.lazy(self, &pipelines.native_views, "native_view", true, false)?;
         Ok(())
     }
 }
@@ -627,17 +637,31 @@ fn prewarm_command_queue(
 
 #[allow(missing_docs)]
 pub fn prewarm() -> Result<()> {
+    prewarm_primary()?;
+    prewarm_secondary()
+}
+
+#[allow(missing_docs)]
+pub fn prewarm_primary() -> Result<()> {
     let shared = SharedMetal::get()?;
-    for deep_color in [false, true] {
-        let format = drawable_pixel_format(deep_color);
-        let pipelines = shared.pipelines(format)?;
-        pipelines.uber_tier(shared, UberTier::Solid, false)?;
-        pipelines.uber_tier(shared, UberTier::Shape, false)?;
-        pipelines.uber_tier(shared, UberTier::Full, false)?;
-        shared.prewarm_optional_pipelines(format)?;
-    }
+    let format = drawable_pixel_format(false);
+    let pipelines = shared.pipelines(format)?;
+    prewarm_command_queue(
+        &shared.device,
+        &shared.library,
+        shared.is_unified_memory,
+        &pipelines,
+    );
+    shared.prewarm_format(format)?;
     crate::fast::dynamic_textures::command_queue(&shared.device)?;
     Ok(())
+}
+
+#[allow(missing_docs)]
+pub fn prewarm_secondary() -> Result<()> {
+    let shared = SharedMetal::get()?;
+    shared.prewarm_format(drawable_pixel_format(true))?;
+    shared.prewarm_format(MTLPixelFormat::R8Unorm)
 }
 
 #[allow(missing_docs)]
@@ -1299,6 +1323,7 @@ impl MetalRenderer {
         }
         self.atlas_cache.clear();
         self.core_video_texture_cache = None;
+        self.release_idle_instance_ring();
         for texture in self
             .group_textures
             .iter()
@@ -1311,6 +1336,36 @@ impl MetalRenderer {
                 texture.setPurgeableState(MTLPurgeableState::Volatile);
             }
         }
+    }
+
+    fn release_idle_instance_ring(&mut self) {
+        if !self.instance_ring.can_release() {
+            return;
+        }
+        let fence = if self.instance_ring.has_untracked() {
+            let Some(fence) = self.command_queue.commandBuffer() else {
+                return;
+            };
+            Some(fence)
+        } else {
+            None
+        };
+        let Some(buffer) = self.instance_ring.release() else {
+            return;
+        };
+        let Some(fence) = fence else {
+            return;
+        };
+        let held = Cell::new(Some(buffer));
+        let release = RcBlock::new(
+            move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                held.take();
+            },
+        );
+        unsafe {
+            fence.addCompletedHandler(RcBlock::as_ptr(&release));
+        }
+        fence.commit();
     }
 
     fn restore_non_volatile(&mut self) {
@@ -2850,6 +2905,7 @@ pub(crate) enum UberTier {
 
 struct Pipelines {
     format: MTLPixelFormat,
+    building: Mutex<()>,
     path_tiles: [OnceLock<Pipeline>; 2],
     solid_uber: [OnceLock<Pipeline>; 2],
     shape_uber: [OnceLock<Pipeline>; 2],
@@ -2904,6 +2960,7 @@ impl Pipelines {
     fn new(format: MTLPixelFormat) -> Self {
         Self {
             format,
+            building: Mutex::new(()),
             path_tiles: Default::default(),
             solid_uber: Default::default(),
             shape_uber: Default::default(),
@@ -2948,7 +3005,7 @@ impl Pipelines {
         if let Some(pipeline) = slot.get() {
             return Ok(pipeline);
         }
-        initialize(slot, || {
+        initialize_under(&self.building, slot, || {
             let blend = if self.format == MTLPixelFormat::R8Unorm {
                 Blend::Erase
             } else {
@@ -2968,7 +3025,7 @@ impl Pipelines {
     }
 
     fn groups(&self, shared: &SharedMetal) -> Result<&GroupPipelines> {
-        initialize(&self.groups, || {
+        initialize_under(&self.building, &self.groups, || {
             GroupPipelines::new(
                 &shared.device,
                 &shared.library,
@@ -2986,7 +3043,7 @@ impl Pipelines {
         native: bool,
         clipped: bool,
     ) -> Result<&'a Pipeline> {
-        initialize(&slot[usize::from(clipped)], || {
+        initialize_under(&self.building, &slot[usize::from(clipped)], || {
             let mask = self.format == MTLPixelFormat::R8Unorm;
             let blend = if mask == native {
                 Blend::SourceOver
@@ -3203,20 +3260,9 @@ fn alloc_ring_buffer(
     } else {
         MTLResourceOptions::StorageModeManaged
     };
-    let buffer = device
+    device
         .newBufferWithLength_options(size, options)
-        .with_context(|| format!("allocating {size}-byte instance ring buffer"))?;
-    if unified_memory {
-        let base = buffer.contents().as_ptr().cast::<u8>();
-        let mut offset = 0;
-        while offset < size {
-            unsafe {
-                ptr::write_volatile(base.add(offset), 0);
-            }
-            offset += 16_384;
-        }
-    }
-    Ok(buffer)
+        .with_context(|| format!("allocating {size}-byte instance ring buffer"))
 }
 
 struct RingCompletion {
@@ -3314,6 +3360,22 @@ impl InstanceRing {
     #[inline(always)]
     fn has_untracked(&self) -> bool {
         self.untracked_start != self.tail
+    }
+
+    fn can_release(&self) -> bool {
+        self.buffer.is_some() && !self.completion.load_masks().1
+    }
+
+    fn release(&mut self) -> Option<Retained<ProtocolObject<dyn MTLBuffer>>> {
+        let buffer = self.buffer.take()?;
+        self.ptr = ptr::null_mut();
+        self.capacity = 0;
+        self.write_offset = 0;
+        self.head = self.tail;
+        self.untracked_start = self.tail;
+        self.untracked_bytes = 0;
+        self.has_classic_in_flight = false;
+        Some(buffer)
     }
 
     #[inline(always)]
@@ -4801,6 +4863,7 @@ mod tests {
         );
         renderer.set_drawable_size(size(DevicePixels(1), DevicePixels(1)), false);
         assert!(renderer.parked);
+        assert!(renderer.instance_ring.buffer.is_none());
         renderer.set_drawable_size(size(DevicePixels(48), DevicePixels(8)), false);
         assert!(!renderer.parked);
         assert_eq!(

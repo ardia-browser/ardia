@@ -746,6 +746,7 @@ pub(crate) struct MacWindowState {
     first_frame: first_frame::FirstFrame,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     in_frame_callback: bool,
+    in_commit_frame: bool,
     pending_material_motion: bool,
     frame_drawable_discarded: bool,
     last_present_deferred: bool,
@@ -1342,14 +1343,19 @@ impl MacWindowState {
             &mut self.renderer,
             &self.instance_buffer_pool,
         );
+        if self.drawable_parking.is_parked() {
+            self.composited_groups.park_drawables();
+        }
     }
 
     fn park_idle_drawables(&mut self) {
-        drawable_parking::park_layer_idle(
+        if drawable_parking::park_layer_idle(
             &mut self.drawable_parking,
             &mut self.renderer,
             &self.instance_buffer_pool,
-        );
+        ) {
+            self.composited_groups.park_drawables();
+        }
     }
 
     fn unpark_drawables(&mut self) -> bool {
@@ -1820,6 +1826,7 @@ impl MacWindow {
                 first_frame: first_frame::FirstFrame::from_env(),
                 request_frame_callback: None,
                 in_frame_callback: false,
+                in_commit_frame: false,
                 pending_material_motion: false,
                 frame_drawable_discarded: false,
                 last_present_deferred: false,
@@ -2143,6 +2150,13 @@ impl MacWindow {
         let material_changes = needs_full_layout
             || this.traffic_light_requests.pending().is_some()
             || native_view_layout.changes_shown_materials(&this);
+        if this.in_commit_frame
+            && !material_changes
+            && presentation == first_frame::Presentation::Normal
+            && this.renderer.presents_with_transaction()
+        {
+            this.renderer.set_presents_with_transaction(false);
+        }
         let metal_frames = match &this.frame_source {
             FrameSource::Metal(metal_frames) => Some(metal_frames.clone()),
             FrameSource::DisplayLink(_) => None,
@@ -5667,6 +5681,7 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         let pending = lock.drawable_acquisition.is_pending();
         let requested = lock.commit_request.take_for_layer(pending);
         crate::fast::composition::set_presents_with_transaction(&mut lock, true);
+        lock.in_commit_frame = true;
         lock.frame_demand.take();
         if pending {
             lock.frame_demand.request();
@@ -5681,6 +5696,7 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         });
 
         let mut lock = window_state.lock();
+        lock.in_commit_frame = false;
         if lock.closed.load(Ordering::Acquire) {
             return;
         }

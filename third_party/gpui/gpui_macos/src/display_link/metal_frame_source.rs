@@ -4,7 +4,7 @@ use objc2_quartz_core::{CAMetalDisplayLinkUpdate, CAMetalLayer};
 use std::{cell::Cell, sync::OnceLock};
 
 const FRAME_LATENCY_ENV: &str = "ARDIA_GPUI_FRAME_LATENCY";
-const DEFAULT_FRAME_LATENCY: f32 = 2.0;
+const DEFAULT_FRAME_LATENCY: f32 = 1.0;
 
 fn metal_display_link_enabled(value: Option<&str>) -> bool {
     value.map(str::trim) != Some("0")
@@ -12,7 +12,7 @@ fn metal_display_link_enabled(value: Option<&str>) -> bool {
 
 /// How many refreshes ahead each frame targets, read once per process.
 ///
-/// Two frames by default, as upstream; `ARDIA_GPUI_FRAME_LATENCY` overrides it within the
+/// One frame by default; `ARDIA_GPUI_FRAME_LATENCY` overrides it within the
 /// one to three frames `CAMetalDisplayLink` accepts.
 pub fn preferred_frame_latency() -> f32 {
     static LATENCY: OnceLock<f32> = OnceLock::new();
@@ -84,14 +84,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frame_latency_defaults_to_two_frames_and_clamps_overrides() {
-        assert_eq!(parse_frame_latency(None), 2.0);
-        assert_eq!(parse_frame_latency(Some("1")), 1.0);
+    fn frame_latency_defaults_to_one_frame_and_clamps_overrides() {
+        assert_eq!(parse_frame_latency(None), 1.0);
+        assert_eq!(parse_frame_latency(Some("2")), 2.0);
         assert_eq!(parse_frame_latency(Some(" 1.5 ")), 1.5);
         assert_eq!(parse_frame_latency(Some("0")), 1.0);
         assert_eq!(parse_frame_latency(Some("9")), 3.0);
-        assert_eq!(parse_frame_latency(Some("NaN")), 2.0);
-        assert_eq!(parse_frame_latency(Some("fast")), 2.0);
+        assert_eq!(parse_frame_latency(Some("NaN")), 1.0);
+        assert_eq!(parse_frame_latency(Some("fast")), 1.0);
     }
 
     #[test]

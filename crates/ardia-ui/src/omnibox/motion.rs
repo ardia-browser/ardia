@@ -406,7 +406,7 @@ pub fn panel_layer(
 pub(crate) fn panel_layer_with_owner(
     c: &Chrome,
     panel: &CommandPanel,
-    owner: Option<gpui::EntityId>,
+    owner: Option<gpui::WeakEntity<()>>,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
@@ -527,7 +527,9 @@ pub(crate) fn panel_layer_with_owner(
     });
     if moving {
         if let Some(owner) = owner.filter(|_| open && variant == Variant::Panel) {
-            window.on_next_frame(move |_, cx| cx.notify(owner));
+            window.on_next_frame(move |_, cx| {
+                let _ = owner.update(cx, |_, cx| cx.notify());
+            });
         } else {
             window.request_animation_frame();
         }

@@ -31,13 +31,14 @@ impl PartialEq for RestMark {
 impl Eq for RestMark {}
 
 impl RestMark {
-    pub(super) fn now(settings: &Arc<Settings>) -> Self {
+    pub(super) fn now(settings: &Arc<Settings>, favicons: u64) -> Self {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         crate::i18n::active().hash(&mut hasher);
         crate::chrome_slots::revision(SlotId::SidebarTabRow).hash(&mut hasher);
         crate::chrome_slots::revision(SlotId::SidebarGroupRow).hash(&mut hasher);
         sidebar::row_height().to_bits().hash(&mut hasher);
         sidebar::row_gap().to_bits().hash(&mut hasher);
+        favicons.hash(&mut hasher);
         Self {
             look: hasher.finish(),
             settings: Arc::downgrade(settings),
@@ -279,11 +280,12 @@ mod tests {
     }
 
     #[test]
-    fn a_rest_mark_changes_with_settings_and_holds_across_frames() {
+    fn a_rest_mark_changes_with_settings_or_favicons_and_holds_across_frames() {
         let settings = Arc::new(Settings::default());
-        let first = RestMark::now(&settings);
-        assert_eq!(first, RestMark::now(&settings));
+        let first = RestMark::now(&settings, 0);
+        assert_eq!(first, RestMark::now(&settings, 0));
         let replaced = Arc::new((*settings).clone());
-        assert_ne!(first, RestMark::now(&replaced));
+        assert_ne!(first, RestMark::now(&replaced, 0));
+        assert_ne!(first, RestMark::now(&settings, 1));
     }
 }

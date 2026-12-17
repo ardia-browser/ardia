@@ -5648,8 +5648,10 @@ impl BrowserWindowView {
             window.request_animation_frame();
         } else if dock_moving {
             window.hold_interactive_motion();
-            let root = self.root_draw.entity_id();
-            window.on_next_frame(move |_, cx| cx.notify(root));
+            let root = self.root_draw.downgrade();
+            window.on_next_frame(move |_, cx| {
+                let _ = root.update(cx, |_, cx| cx.notify());
+            });
         }
         self.drive_peek(&layout, peek_page_of(layout.page(), peek_lift), window, cx);
         let sidebar_edge = self.sync_sidebar_edge(&layout, window, cx);
@@ -5855,7 +5857,7 @@ impl BrowserWindowView {
             crate::omnibox::motion::panel_layer_with_owner,
             &chrome,
             &self.panel,
-            Some(self.root_draw.entity_id()),
+            Some(self.root_draw.downgrade()),
             window,
             cx
         );

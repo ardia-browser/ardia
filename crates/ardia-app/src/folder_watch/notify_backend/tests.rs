@@ -308,7 +308,8 @@ fn a_partial_watch_retries_no_sooner_than_the_rescan_gap() {
     std::os::unix::fs::symlink(dir.path().join("nowhere"), &broken).unwrap();
     let watcher = FolderWatcher::new(Box::new(|_| {}));
     let offset = held_clock(&watcher);
-    watcher.watch_paths(vec![first, broken]);
+    let paths = vec![first, broken];
+    watcher.watch_paths(paths.clone());
     assert!(!watcher.watching());
     let marker = PathBuf::from("restart-marker");
     let restarted = || {
@@ -322,6 +323,11 @@ fn a_partial_watch_retries_no_sooner_than_the_rescan_gap() {
         watcher.flush();
         restarted()
     };
+    let ordinary_retry = || {
+        watcher.watch_paths(paths.clone());
+        watcher.flush();
+        restarted()
+    };
     restarted();
     assert!(overflow());
     assert!(!overflow());
@@ -330,6 +336,44 @@ fn a_partial_watch_retries_no_sooner_than_the_rescan_gap() {
     assert!(!overflow());
     *offset.lock() = Duration::from_secs(1);
     assert!(overflow());
+    *offset.lock() = Duration::from_secs(3);
+    assert!(ordinary_retry());
+    *offset.lock() = Duration::from_millis(3001);
+    assert!(!ordinary_retry());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_overlapping_missing_root_keeps_recursive_coverage_under_its_parent() {
+    let (dir, _) = tmp_sub("a/b");
+    let parent = fs::canonicalize(dir.path()).unwrap().join("a");
+    let nested_dir = parent.join("b");
+    let missing = nested_dir.join("missing");
+    let (_watcher, rx) = changed_paths_channel(&[parent, missing]);
+    let created_dir = nested_dir.join("new");
+    mkdir(&created_dir);
+    let created_s = to_s(&created_dir);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(!left.is_zero(), "timed out waiting for created directory");
+        if rx
+            .recv_timeout(left)
+            .expect("channel closed")
+            .iter()
+            .any(|hit| hit == &created_s)
+        {
+            break;
+        }
+    }
+    let deep_dir = created_dir.join("deep");
+    mkdir(&deep_dir);
+    let file = deep_dir.join("plugin.json");
+    crate::folder_watch::write_until_seen(
+        |touch| fs::write(&file, touch.to_string()).unwrap(),
+        || rx.try_iter().flatten().any(|hit| hit == to_s(&file)),
+        "write in new nested folder under overlapping root",
+    );
 }
 
 #[test]

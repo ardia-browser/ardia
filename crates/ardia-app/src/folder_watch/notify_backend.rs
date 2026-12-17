@@ -319,8 +319,13 @@ impl FolderWatcher {
         let missing = same && state.root_streams < stream_paths(&next).len();
         *shared.roots.lock() = next.clone();
         let previous = std::mem::replace(&mut state.roots, next);
-        if reopen || !same || (missing && state.backoff.allows(shared.clock.now())) {
+        let now = shared.clock.now();
+        let retry_missing = !reopen && missing && state.backoff.allows(now);
+        if reopen || !same || retry_missing {
             Self::restart(shared, state);
+            if retry_missing {
+                state.backoff.rebuilt(now);
+            }
         }
         previous
     }

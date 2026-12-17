@@ -5,7 +5,10 @@ use notify::RecursiveMode;
 use super::paths::{Root, stream_paths};
 
 pub(super) fn stream_mode(roots: &[Root], stream: &Path) -> RecursiveMode {
-    if roots.iter().any(|root| root.real == stream) {
+    if roots
+        .iter()
+        .any(|root| root.real == root.stream && stream.starts_with(&root.real))
+    {
         RecursiveMode::Recursive
     } else {
         RecursiveMode::NonRecursive

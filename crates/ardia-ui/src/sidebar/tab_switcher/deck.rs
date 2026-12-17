@@ -3,7 +3,6 @@ use ardia_theme::tokens::{SHADE, SPECULAR};
 use std::sync::Arc;
 
 use ardia_state::TabId;
-use ardia_state::profiles::Profile;
 use ardia_state::tabs::Tab;
 use gpui::{
     AnyElement, BoxShadow, FontWeight, IntoElement, ParentElement, RenderImage, Rgba, SharedString,
@@ -15,6 +14,7 @@ use crate::primitives::glass_glow::gradient_rim;
 use crate::primitives::tokens::{line_height, space, type_size};
 use crate::scale::px;
 use crate::sidebar::tab_switcher::motion::{self, FrameSample, focus_proximity, lerp};
+use crate::sidebar::tab_switcher::profiles;
 use crate::sidebar::tab_switcher::{
     self, LABEL_INSET, PAD, PANE_GAP, PANE_LABEL_GAP, PANE_RADIUS, RING_FOCUSED, RING_REST,
     SwitcherColors, WINDOW_MARGIN,
@@ -38,9 +38,6 @@ pub const PILL_ICON: f32 = 14.0;
 pub const SHOULDER_BADGE_SIDE: f32 = 22.0;
 pub const SHOULDER_BADGE_INSET: f32 = 7.0;
 pub const SHOULDER_BADGE_ICON: f32 = 13.0;
-pub const PROFILE_BADGE_RING: f32 = 1.5;
-pub const PILL_PROFILE_DOT: f32 = 6.0;
-pub const PILL_PROFILE_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const MAX_VISIBLE_DIST: f32 = 3.6;
 pub const STAGE_WIDTH_SINGLE: f32 = 272.0;
 pub const STAGE_WIDTH_PAIR: f32 = 400.0;
@@ -326,28 +323,10 @@ fn render_deck_card(
             ))
     });
 
-    let profile = tab_switcher::profile_to_name(c, panes[0], args.names_profiles);
-    let profile_badge = profile.filter(|_| !is_center).map(|profile| {
-        let badge_id = entry.clone();
-        let ring = if dark { 0x1A1B20FF } else { 0xFFFFFFFF };
-        div()
-            .debug_selector(move || format!("switcher-profile-badge:{badge_id}"))
-            .absolute()
-            .bottom(px(SHOULDER_BADGE_INSET))
-            .when(d < 0.0, |this| this.left(px(SHOULDER_BADGE_INSET)))
-            .when(d >= 0.0, |this| this.right(px(SHOULDER_BADGE_INSET)))
-            .size(px(SHOULDER_BADGE_SIDE))
-            .rounded_full()
-            .bg(rgba(ring))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(crate::profiles::profile_badge(
-                c.host.as_ref(),
-                profile,
-                SHOULDER_BADGE_SIDE - 2.0 * PROFILE_BADGE_RING,
-            ))
-    });
+    let profile = profiles::profile_to_name(c, panes[0], args.names_profiles);
+    let profile_badge = profile
+        .filter(|_| !is_center)
+        .map(|profile| profiles::card_badge(c, entry, profile, dark, d < 0.0));
 
     let receded_fill = if dark { 0x1A1B20F2 } else { 0xF5F6FAF2 };
     let active_backing = if dark { 0x191A20F2 } else { 0xF7F8FCF2 };
@@ -528,31 +507,6 @@ fn render_deck_card(
     .into_any_element()
 }
 
-fn pill_profile(profile: &Profile, colors: &SwitcherColors) -> impl IntoElement {
-    div()
-        .debug_selector(|| "switcher-pill-profile".into())
-        .flex()
-        .items_center()
-        .gap(px(PILL_PROFILE_GAP))
-        .child(
-            div()
-                .flex_none()
-                .size(px(PILL_PROFILE_DOT))
-                .rounded_full()
-                .bg(hsla(ardia_theme::profile_accent(profile.look()))),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(px(type_size::tiny()))
-                .line_height(px(line_height::tiny()))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgba(colors.on_panel))
-                .child(SharedString::from(profile.name.clone())),
-        )
-}
-
 fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option<AnyElement> {
     let count = args.total_count;
     if count == 0 {
@@ -563,7 +517,7 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
     let active_tab = args.chrome.state.tab(active_id.as_str())?;
     let c = args.chrome;
     let dark = args.panel_dark;
-    let profile = tab_switcher::profile_to_name(c, active_tab, args.names_profiles);
+    let profile = profiles::profile_to_name(c, active_tab, args.names_profiles);
     let pill_w = pill_width(viewport_width);
     let safe_focus = if args.frame.focus_pos.is_finite() {
         args.frame.focus_pos.clamp(0.0, (count - 1) as f32)
@@ -718,7 +672,9 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
                                         crate::window::chrome::display_title(active_tab),
                                     )),
                             )
-                            .children(profile.map(|profile| pill_profile(profile, args.colors))),
+                            .children(
+                                profile.map(|profile| profiles::pill_profile(profile, args.colors)),
+                            ),
                     )
                     .children(dots)
                     .child(

@@ -8,12 +8,14 @@ use std::time::{Duration, Instant};
 pub mod deck;
 pub mod motion;
 mod pictures;
+mod profiles;
 pub use pictures::{settle_current, settle_target};
+use profiles::{in_scope, list_profile, names_profiles, profile_to_name, tabs_in_scope};
 
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use ardia_state::profiles::Profile;
-use ardia_state::settings::{TabSwitcherOrder, TabSwitcherProfiles, TabSwitcherView};
+use ardia_state::settings::{TabSwitcherOrder, TabSwitcherView};
 use ardia_state::shortcuts::Modifiers;
 use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
@@ -64,8 +66,6 @@ pub const LIST_ICON: f32 = 16.0;
 pub const LIST_GAP: f32 = ardia_theme::tokens::space::ML;
 pub const LIST_INSET: f32 = ardia_theme::tokens::space::ML;
 pub const LIST_LINE_GAP: f32 = 1.0;
-pub const LIST_PROFILE_GAP: f32 = ardia_theme::tokens::space::S;
-pub const LIST_PROFILE_NAME_WIDTH: f32 = 96.0;
 pub const STALE_AFTER_MS: Millis = 12 * 60 * 60 * 1000;
 pub const PICTURE_LOOK_AHEAD: usize = 2;
 pub const MAX_ASKED_CARDS: usize = MAX_CARDS + 1 + 2 * PICTURE_LOOK_AHEAD;
@@ -185,42 +185,6 @@ pub fn switcher_colors(dark: bool) -> SwitcherColors {
             title: 0x000000D9,
         }
     }
-}
-
-fn across_profiles(state: &BrowserState) -> bool {
-    state.settings.tab_switcher_order == TabSwitcherOrder::Recent
-        && state.settings.tab_switcher_profiles == TabSwitcherProfiles::All
-}
-
-fn in_scope(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
-    tab.window_id == window.id && (tab.profile_id == window.profile_id || across_profiles(state))
-}
-
-fn tabs_in_scope<'a>(
-    state: &'a BrowserState,
-    window: &'a BrowserWindow,
-) -> impl Iterator<Item = &'a Tab> {
-    window
-        .tab_ids
-        .iter()
-        .filter_map(|id| state.tab(id.as_str()))
-        .map(|tab| tab.as_ref())
-        .filter(move |tab| in_scope(state, window, tab))
-}
-
-fn names_profiles(state: &BrowserState, window: &BrowserWindow, ids: &[TabId]) -> bool {
-    across_profiles(state)
-        && ids
-            .iter()
-            .filter_map(|id| state.tab(id.as_str()))
-            .any(|tab| tab.profile_id != window.profile_id)
-}
-
-fn profile_to_name<'a>(c: &'a Chrome, tab: &Tab, names_profiles: bool) -> Option<&'a Profile> {
-    names_profiles
-        .then(|| c.state.profiles.get(&tab.profile_id))
-        .flatten()
-        .map(|profile| profile.as_ref())
 }
 
 fn entry_tab<'a>(panes: &[&'a Tab], entry: &TabId) -> &'a Tab {
@@ -1646,35 +1610,6 @@ fn list_pane(
                     )
                 }),
         )
-        .into_any_element()
-}
-
-fn list_profile(
-    c: &Chrome,
-    entry: &TabId,
-    profile: &Profile,
-    colors: &SwitcherColors,
-) -> AnyElement {
-    let debug_id = entry.clone();
-    div()
-        .debug_selector(move || format!("switcher-row-profile:{debug_id}"))
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(LIST_PROFILE_GAP))
-        .child(
-            div()
-                .max_w(px(LIST_PROFILE_NAME_WIDTH))
-                .truncate()
-                .text_size(px(crate::primitives::tokens::type_size::caption()))
-                .text_color(rgba(colors.on_panel))
-                .child(SharedString::from(profile.name.clone())),
-        )
-        .child(crate::profiles::profile_badge(
-            c.host.as_ref(),
-            profile,
-            LIST_ICON,
-        ))
         .into_any_element()
 }
 

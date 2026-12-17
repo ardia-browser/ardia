@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::system_state::kib_bytes;
 
-use super::collect_descendants;
+use crate::child_cpu::collect_descendants;
 
 const MAX_CHILDREN: usize = 1024;
 const MAX_DEPTH: u8 = 4;

@@ -96,6 +96,19 @@ test("denied memory stays unavailable instead of scoring a partial browser total
   assert.deepEqual(usageDelta([blocked], [blocked]).total, { cpu: null, wakeups: null });
 });
 
+test("a denied process in either snapshot suppresses partial idle totals but keeps matched diagnostics", () => {
+  const browser = sandboxed(1, []);
+  const later = { ...browser, at: 2000, cpuNs: browser.cpuNs + 1e8, idleWakeups: browser.idleWakeups + 7 };
+  for (const deniedAt of [1000, 2000]) {
+    const renderer = (at) => sandboxed(2, at === deniedAt ? ["stat"] : [], at);
+    const delta = usageDelta([browser, renderer(1000)], [later, renderer(2000)]);
+    assert.deepEqual(delta.total, { cpu: null, wakeups: null });
+    assert.deepEqual(delta.kinds, { browser: { cpu: 10, wakeups: 7, count: 1 } });
+    assert.equal(delta.matched, 1);
+    assert.equal(delta.processes, 2);
+  }
+});
+
 test("macOS idle deltas match the process start identity even when the same PID reappears", () => {
   const rows = [{ pid: 1, command: "browser" }, { pid: 2, command: "--type=renderer" }];
   const sample = (at, rendererStart) => macUsage(rows, rows.map(({ pid }) => JSON.stringify({

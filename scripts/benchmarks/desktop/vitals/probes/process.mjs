@@ -149,7 +149,7 @@ export function usageDelta(a, b) {
     total.wakeups += wakeups;
     power += (u.energyNj - p.energyNj) / 1e6 / secs;
   }
-  if (!matched && [...a, ...b].some((u) => u.memorySource === "unavailable" && u.started == null)) {
+  if ([...a, ...b].some((u) => u.memorySource === "unavailable" && u.started == null)) {
     return { total: { cpu: null, wakeups: null }, kinds, processes: b.length, matched };
   }
   if (!matched) throw new Error("no matching process samples");

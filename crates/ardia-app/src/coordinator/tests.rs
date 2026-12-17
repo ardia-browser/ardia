@@ -1450,6 +1450,48 @@ fn pump_skips_reconcile_and_profile_info_on_scroll_and_progress_events() {
 }
 
 #[test]
+fn a_tab_switch_reconciles_once_however_it_is_asked() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, _mock) = plain_app();
+    let first = app.active_tab().expect("active tab");
+    let second = app
+        .dispatch_action(Action::NewTab {
+            window: app.store().snapshot().window_order[0].clone(),
+            tab: Default::default(),
+        })
+        .unwrap()
+        .tab
+        .expect("second tab");
+    let settle = || while app.pump().rounds > 0 {};
+    let runs = || app.reconcile_runs.load(Ordering::Relaxed);
+    settle();
+
+    let before = runs();
+    app.dispatch_action(Action::ActivateTab { tab: first })
+        .unwrap();
+    settle();
+    assert_eq!(runs(), before + 1, "a switch asked on the main thread");
+
+    app.post(move |app| {
+        app.dispatch_action(Action::ActivateTab { tab: second })
+            .unwrap();
+    });
+    settle();
+    assert_eq!(runs(), before + 2, "a switch asked from a queued job");
+
+    app.post(|_| {});
+    settle();
+    assert_eq!(runs(), before + 3, "a job that ran no pass is owed one");
+
+    app.post(|app| {
+        app.reconcile();
+        app.mark_dirty();
+    });
+    settle();
+    assert_eq!(runs(), before + 5, "work marked after a pass began");
+}
+
+#[test]
 fn a_peek_that_learns_its_first_url_still_closes_on_back_once_expanded() {
     use ardia_engine::EngineEvent;
 

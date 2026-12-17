@@ -1,5 +1,5 @@
 use ardia_engine::EngineTabId;
-use ardia_state::{BrowserState, TabId};
+use ardia_state::{BrowserState, TabId, Topics};
 use serde_json::json;
 
 use crate::control_methods::{eligible_tab, last_focused_eligible};
@@ -23,6 +23,11 @@ impl Default for SentActive {
     }
 }
 
+pub(crate) struct PendingActiveTab {
+    tab: Option<TabId>,
+    carried: crate::counted::Carried,
+}
+
 pub fn shown_tab(state: &BrowserState) -> Option<TabId> {
     let window = last_focused_eligible(state)?;
     let tab = state.active_tab(window.as_str())?;
@@ -30,18 +35,52 @@ pub fn shown_tab(state: &BrowserState) -> Option<TabId> {
 }
 
 impl AppCoordinator {
+    pub(crate) fn note_cli_active_tab_update(&self, topics: Topics, state: &BrowserState) {
+        if topics.intersects(
+            Topics::WINDOWS
+                | Topics::TABS
+                | Topics::SPLITS
+                | Topics::FOCUS
+                | Topics::LIVE
+                | Topics::SETTINGS,
+        ) {
+            let tab = shown_tab(state);
+            let carried = crate::counted::carried();
+            let mut owed = self.cli_active_tab_owed.lock();
+            let carried = match owed.as_ref() {
+                Some(prev) if prev.carried != carried => {
+                    ardia_telemetry::counts::counting_under(None, crate::counted::carried)
+                }
+                _ => carried,
+            };
+            *owed = Some(PendingActiveTab { tab, carried });
+        }
+    }
+
+    pub(crate) fn report_cli_active_tab_owed(&self) {
+        let owed = self.cli_active_tab_owed.lock().take();
+        if let Some(pending) = owed {
+            let _counting = pending.carried.enter();
+            self.report_cli_active_tab_for(pending.tab);
+        }
+    }
+
     pub(crate) fn report_cli_active_tab(&self) {
         if !self.on_main_thread() {
             self.post(|coordinator| coordinator.report_cli_active_tab());
             return;
         }
+        self.report_cli_active_tab_for(shown_tab(&self.store().snapshot()));
+    }
+
+    fn report_cli_active_tab_for(&self, tab: Option<TabId>) {
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
             return;
         };
         if !self.program_control_on() {
             return;
         }
-        let engine_tab = shown_tab(&self.store().snapshot()).and_then(|tab| self.engine_tab(&tab));
+        let engine_tab = tab.and_then(|tab| self.engine_tab(&tab));
         let sent = self.bridge.lock().cli_active_tab;
         if engine_tab.is_some() && sent.tab == engine_tab {
             return;
@@ -219,6 +258,94 @@ mod tests {
         );
         control(&world, true);
         assert_eq!(reported(&world), [json!(chrome_tab(&world, &hidden))]);
+    }
+
+    fn counted(consent: &Option<ardia_telemetry::Consent>) -> u64 {
+        ardia_telemetry::counts::take(consent.as_ref())
+            .get("cli_active_tab_reports")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_report_is_counted_under_the_consent_of_the_update_that_asked_for_it() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let started = crate::telemetry::test_client::start_isolated(false);
+        let world = World::new(2);
+        let [first, second] = [world.hidden[0].clone(), world.hidden[1].clone()];
+        let activate = |tab: &TabId| {
+            world
+                .app
+                .dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
+        };
+        let named = |tab: &TabId| json!(chrome_tab(&world, tab));
+        reported(&world);
+
+        activate(&first);
+        started
+            .client
+            .set_sharing(true, ardia_telemetry::SharingSource::Settings, None);
+        let on = ardia_telemetry::consent_now();
+        assert!(on.is_some());
+        world.pump();
+        assert_eq!(reported(&world), [named(&first)]);
+        assert_eq!(counted(&on), 0, "asked for while sharing was off");
+
+        activate(&second);
+        world.pump();
+        assert_eq!(reported(&world), [named(&second)]);
+        assert_eq!(counted(&on), 1, "asked for while sharing is on");
+
+        {
+            let _unshared = ardia_telemetry::counts::counting_nothing();
+            activate(&world.front);
+        }
+        activate(&first);
+        world.pump();
+        assert_eq!(
+            reported(&world),
+            [named(&first)],
+            "two updates in one turn report once"
+        );
+        assert_eq!(counted(&on), 0, "the turn began with an unshared update");
+
+        world.app.dispatch_quietly(Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("showCliPill", false),
+            from_sync: false,
+        });
+        let target = world.front.clone();
+        world.app.post_under(None, move |coordinator| {
+            coordinator.dispatch_quietly(Action::ActivateTab { tab: target });
+        });
+        world.pump();
+        assert_eq!(
+            reported(&world),
+            [named(&world.front)],
+            "an unshared switch after an opted-in settings update still sends"
+        );
+        assert_eq!(
+            counted(&on),
+            0,
+            "an earlier opted-in settings update must not authorize a later unshared switch"
+        );
+
+        let (store, next, seen) = (world.app.store().clone(), first.clone(), named(&second));
+        world
+            .engine
+            .set_service_handler(STATUS_CALL, move |_, args| {
+                if args.get("active") == Some(&seen) {
+                    let _ = store.dispatch(Action::ActivateTab { tab: next.clone() });
+                }
+                Ok(Value::Null)
+            });
+        activate(&second);
+        world.pump();
+        assert_eq!(
+            reported(&world),
+            [named(&second), named(&first)],
+            "an update that lands while a report is sent gets its own"
+        );
+        assert_eq!(counted(&on), 2);
     }
 
     #[test]

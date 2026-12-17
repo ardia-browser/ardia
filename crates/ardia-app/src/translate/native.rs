@@ -160,9 +160,16 @@ mod swift {
     fn candidates() -> Vec<CString> {
         #[cfg(debug_assertions)]
         if let Ok(built) = CString::new(env!("ARDIA_TRANSLATE_DYLIB")) {
-            return vec![BUNDLED.to_owned(), built];
+            return vec![built, BUNDLED.to_owned()];
         }
         vec![BUNDLED.to_owned()]
+    }
+
+    #[cfg(all(test, target_os = "macos", debug_assertions))]
+    #[test]
+    fn debug_translation_prefers_the_rebuilt_library_before_the_bundle() {
+        let rebuilt = CString::new(env!("ARDIA_TRANSLATE_DYLIB")).unwrap();
+        assert_eq!(candidates(), [rebuilt, BUNDLED.to_owned()]);
     }
 
     unsafe fn resolve<F: Copy>(handle: *mut c_void, name: &CStr) -> Option<F> {

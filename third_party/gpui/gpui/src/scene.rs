@@ -1503,6 +1503,11 @@ impl Scene {
                     }
                     if let Some(surface) = &mut style.surface {
                         surface.bounds = transform.bounds(surface.bounds);
+                        surface.content_mask = transform
+                            .content_mask(ContentMask {
+                                bounds: surface.content_mask,
+                            })
+                            .bounds;
                         surface.corner_radius = transform.length(surface.corner_radius);
                     }
                     self.push_styled_group(style);

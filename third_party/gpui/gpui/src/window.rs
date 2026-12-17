@@ -5594,7 +5594,7 @@ impl Window {
 
     /// Floors the near edge and ceils the far edge, producing a strict superset of the raw region.
     #[inline]
-    fn cover_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
+    pub(crate) fn cover_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
         let scale_factor = self.scale_factor();
         let left = floor_to_device_pixel(bounds.left().0, scale_factor);
         let top = floor_to_device_pixel(bounds.top().0, scale_factor);
@@ -7470,6 +7470,17 @@ impl Window {
     }
 
     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
+        let operations = range.start.scene_index..range.end.scene_index;
+        self.reuse_paint_metadata(range);
+        self.scene_replay_drift.clear();
+        self.next_frame.scene.replay_tracking_drift(
+            operations,
+            &self.rendered_frame.scene,
+            &mut self.scene_replay_drift,
+        );
+    }
+
+    pub(crate) fn reuse_paint_metadata(&mut self, range: Range<PaintIndex>) {
         crate::fast::retained::reuse_paint_records(self, &range);
         crate::fast::composition::reuse_starts(self, &range);
         // Cached elements still exist in the frame even when their paint methods don't run.
@@ -7511,12 +7522,6 @@ impl Window {
 
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
-        self.scene_replay_drift.clear();
-        self.next_frame.scene.replay_tracking_drift(
-            range.start.scene_index..range.end.scene_index,
-            &self.rendered_frame.scene,
-            &mut self.scene_replay_drift,
-        );
     }
 
     /// Push a text style onto the stack, and call a function with that style active.

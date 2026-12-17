@@ -16,6 +16,8 @@
 //! shifted to where the copy landed, so that any of them can be drawn again
 //! on its own later, when what is around it has to be built.
 
+mod clip;
+
 use crate::fast::dependencies::{DependencyRecording, RecordedDependencies, RenderDependencies};
 use crate::fast::splice::{Prebuilt, Rebuild, Splice, SplicedPrepaint};
 use crate::window::{PaintIndex, PrepaintStateIndex};
@@ -88,6 +90,7 @@ pub(crate) fn enclosing_retained(window: &Window) -> EnclosingRetained {
 
 #[derive(Default)]
 pub(crate) struct RetainedSubtrees {
+    stationary: Option<(usize, Rc<clip::ClipSeed>)>,
     empty_dependencies: RenderDependencies,
     empty_hovers: Rc<[(HitboxId, bool)]>,
     empty_layout_keys: Rc<[u64]>,
@@ -480,6 +483,7 @@ impl PaintIndex {
 
 impl RetainedSubtrees {
     pub(crate) fn clear(&mut self) {
+        self.stationary = None;
         for record in self.records.drain(..) {
             let RetainedSubtree {
                 mut context,
@@ -1065,6 +1069,14 @@ impl Window {
     /// Draws the subtree whose prepaint [`Window::reuse_retained_prepaint`]
     /// drew again as far as its paint goes.
     pub(crate) fn reuse_retained_paint(&mut self, index: usize) {
+        self.replay_retained_paint(index, None);
+    }
+
+    fn replay_retained_paint(
+        &mut self,
+        index: usize,
+        clip: Option<(&crate::SceneSnapshot, Bounds<crate::ScaledPixels>)>,
+    ) {
         let record = &self.next_frame.retained.records[index];
         let PaintStatus::Pending { .. } = record.paint else {
             return;
@@ -1081,10 +1093,19 @@ impl Window {
         crate::geometry::restore_rems_read(record.rem_dependent);
 
         let start = self.paint_index();
-        self.reuse_paint(source.clone());
+        if let Some((scene, bounds)) = clip {
+            self.reuse_paint_metadata(source.clone());
+            self.next_frame.scene.replay_snapshot_translated(
+                scene,
+                crate::Point::default(),
+                bounds,
+            );
+        } else {
+            self.reuse_paint(source.clone());
+        }
         let end = self.paint_index();
         let expected = source.end.shifted(&source.start, &start);
-        let drifted = !self.scene_replay_drift.is_empty();
+        let drifted = clip.is_some() || !self.scene_replay_drift.is_empty();
         let copied_whole = end == expected && !drifted;
         #[cfg(debug_assertions)]
         {

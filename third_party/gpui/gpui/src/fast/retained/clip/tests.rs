@@ -1,0 +1,117 @@
+use crate::{
+    AnyView, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Pixels, Render, Styled as _, TestAppContext,
+    VisualTestContext, Window, div, point, px, rgb, size,
+};
+use std::{cell::Cell, rc::Rc};
+
+struct Tile {
+    draws: Rc<Cell<usize>>,
+    clicks: Rc<Cell<usize>>,
+    color: u32,
+}
+
+impl Render for Tile {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.draws.set(self.draws.get() + 1);
+        let clicks = self.clicks.clone();
+        div().w(px(210.)).h(px(50.)).overflow_hidden().child(
+            div()
+                .id("tile")
+                .absolute()
+                .w(px(300.))
+                .h(px(50.))
+                .bg(rgb(self.color))
+                .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                    clicks.set(clicks.get() + 1)
+                }),
+        )
+    }
+}
+
+struct Reveal {
+    width: Pixels,
+    tile: Entity<Tile>,
+}
+
+impl Render for Reveal {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let clip = Bounds::new(point(px(10.), px(10.)), size(self.width, px(50.)));
+        div().size_full().child(
+            div()
+                .absolute()
+                .top(px(10.))
+                .left(px(10.))
+                .w(px(300.))
+                .h(px(50.))
+                .child(AnyView::from(self.tile.clone()).stationary_clip(clip, false)),
+        )
+    }
+}
+
+#[gpui::test]
+fn a_stationary_clip_reveals_original_geometry_and_retargets_input(cx: &mut TestAppContext) {
+    let draws = Rc::new(Cell::new(0));
+    let clicks = Rc::new(Cell::new(0));
+    let tile = cx.new(|_| Tile {
+        draws: draws.clone(),
+        clicks: clicks.clone(),
+        color: 0x3377aa,
+    });
+    let window = cx.open_window(size(px(420.), px(240.)), |_, _| Reveal {
+        width: px(37.),
+        tile: tile.clone(),
+    });
+    let update = |cx: &mut TestAppContext, width: f32| {
+        cx.update_window(window.into(), |root, window, cx| {
+            root.downcast::<Reveal>().unwrap().update(cx, |view, cx| {
+                view.width = px(width);
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            let frame = &window.rendered_frame;
+            let color = crate::Background::from(rgb(tile.read(cx).color));
+            let quad = frame
+                .scene
+                .quads
+                .iter()
+                .find(|quad| quad.background == color);
+            if width == 0. {
+                assert!(quad.is_none_or(|quad| quad.content_mask.bounds.is_empty()));
+            } else {
+                let expected =
+                    Bounds::new(point(px(10.), px(10.)), size(px(width.min(210.)), px(50.)));
+                assert_eq!(
+                    quad.unwrap().content_mask.bounds,
+                    window.cover_bounds(expected)
+                );
+            }
+        })
+        .unwrap();
+    };
+    update(cx, 37.);
+    let first = draws.get();
+    for width in [300., 37., 1., 0., 210., 37.25, 300.] {
+        update(cx, width);
+    }
+    assert_eq!(first, draws.get());
+    let mut input = VisualTestContext::from_window(window.into(), cx);
+    let click = |input: &mut VisualTestContext, x| {
+        input.simulate_click(point(px(x), px(30.)), Default::default());
+    };
+    click(&mut input, 240.);
+    assert_eq!(clicks.get(), 0);
+    click(&mut input, 180.);
+    assert_eq!(clicks.get(), 1);
+    update(cx, 37.);
+    click(&mut input, 180.);
+    assert_eq!(clicks.get(), 1);
+    update(cx, 300.);
+    click(&mut input, 180.);
+    assert_eq!(clicks.get(), 2);
+    tile.update(cx, |tile, cx| {
+        tile.color = 0x553377;
+        cx.notify();
+    });
+    update(cx, 210.);
+}

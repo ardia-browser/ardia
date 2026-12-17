@@ -28,7 +28,6 @@ image-formats = [
     "image/bmp",
     "image/jpeg",
     "image/tiff",
-    "image/pnm",
 ]
 test-support = [
     "svg",

@@ -1934,7 +1934,12 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(scope["windows_tests"], "focused")
         scope = self.plan("crates/ardia-state/src/lib.rs", "crates/ardia-app/src/probe_windows.rs")
         self.assertEqual(scope["windows_test_crates_csv"], "ardia-app")
+        self.assertEqual(scope["windows_tests"], "focused")
         self.assertFalse(scope["run_macos_bundle"])
+        self.packages["crates/ardia-fs"] = {"name": "ardia-fs", "dependencies": []}
+        mixed_uncovered = self.plan("crates/ardia-app/src/lib.rs", "crates/ardia-fs/src/beneath_windows.rs")
+        self.assertTrue(mixed_uncovered["run_linux_portable"])
+        self.assertEqual(mixed_uncovered["windows_tests"], "all")
 
     def test_mobile_only_crates_are_excluded_from_desktop_gpui_plans(self):
         self.packages["crates/ardia-mobile"] = {"name": "ardia-mobile", "dependencies": []}

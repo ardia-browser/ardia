@@ -283,6 +283,57 @@ fn reveal_from_tiled_page(cx: &mut TestAppContext, side: &str, frame: u32) {
     crate::window::caption_buttons::draw_as(None);
 }
 
+fn reveal_from_windows_page(cx: &mut TestAppContext, side: &str, frame: u32) {
+    crate::window::caption_buttons::draw_as(Some(ardia_state::shortcuts::Platform::Windows));
+    let browser = compact_over_a_page(cx, side, frame, "toolbar");
+    let (width, _) = window_size(&browser, cx);
+    let page = browser.drawn(cx, "page");
+    let from_edge = |distance| {
+        let x = if side == "right" {
+            width - distance
+        } else {
+            distance
+        };
+        point(px(x), page.center().y)
+    };
+    let child_window_at =
+        |cx: &mut TestAppContext, at| cx.hit_test_native_view(browser.handle.into(), at);
+    assert!(
+        child_window_at(cx, page.center()).is_some(),
+        "{side} page keeps its middle"
+    );
+    assert!(
+        child_window_at(cx, from_edge(3.5)).is_some(),
+        "{side} page keeps the pointer past the reveal strip"
+    );
+    let edge = from_edge(2.5);
+    assert!(
+        child_window_at(cx, edge).is_none(),
+        "{side} reveal strip over a {frame} point frame routes Win32 moves to the window, not the page"
+    );
+    let toolbar = point(page.center().x, px(20.0));
+    assert!(
+        child_window_at(cx, toolbar).is_none(),
+        "{side} toolbar belongs to the window"
+    );
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(toolbar, None, Modifiers::none());
+    visual.simulate_mouse_move(edge, None, Modifiers::none());
+    visual.run_until_parked();
+    assert!(peeking(&browser), "{side} sidebar opens from the page");
+    crate::window::caption_buttons::draw_as(None);
+}
+
+#[gpui::test]
+fn windows_left_edge_reveals_over_a_frameless_page(cx: &mut TestAppContext) {
+    reveal_from_windows_page(cx, "left", 0);
+}
+
+#[gpui::test]
+fn windows_right_edge_reveals_over_a_one_point_frame(cx: &mut TestAppContext) {
+    reveal_from_windows_page(cx, "right", 1);
+}
+
 #[gpui::test]
 fn the_left_edge_reveals_over_a_frameless_page(cx: &mut TestAppContext) {
     reveal_from_tiled_page(cx, "left", 0);

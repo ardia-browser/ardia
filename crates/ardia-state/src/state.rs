@@ -86,6 +86,7 @@ pub struct BrowserState {
     pub private_site_mutes: Arc<IndexMap<WindowId, IndexMap<String, bool>>>,
     pub persisted: Arc<Persisted>,
     pub deselected: Arc<crate::auto_clean_up::Deselected>,
+    pub last_tab_keeps_window: bool,
     pub(crate) lookups: FastLookups,
 }
 
@@ -251,6 +252,7 @@ impl BrowserState {
             deselected,
             lookups: _,
             frozen_count: _,
+            last_tab_keeps_window,
         } = self;
         Arc::ptr_eq(profiles, &other.profiles)
             && Arc::ptr_eq(profile_order, &other.profile_order)
@@ -269,6 +271,7 @@ impl BrowserState {
             && Arc::ptr_eq(private_site_mutes, &other.private_site_mutes)
             && Arc::ptr_eq(persisted, &other.persisted)
             && Arc::ptr_eq(deselected, &other.deselected)
+            && *last_tab_keeps_window == other.last_tab_keeps_window
     }
 
     pub fn from_session(data: SessionData, now: Millis) -> BrowserState {
@@ -520,6 +523,10 @@ impl BrowserState {
 
     pub fn hidden_empty_card(&self, tab: &Tab) -> bool {
         self.new_tab_opens_bar() && self.is_empty_card_tab(tab)
+    }
+
+    pub(crate) fn is_untouched_new_tab(&self, tab: &Tab) -> bool {
+        tab.live.new_tab_home.is_some() || self.is_empty_card_tab(tab)
     }
 
     pub fn view_tabs(&self, window: &str, profile: Option<&ProfileId>) -> Vec<&Arc<Tab>> {
@@ -816,14 +823,12 @@ impl BrowserState {
         if w.kind == WindowKind::LittleArdia {
             return false;
         }
-        let empty_card = self.is_empty_card_tab(listed);
-        if !empty_card && self.pinned_items_remain_without(tab) {
+        if self.last_tab_keeps_window {
             return self.closing_closes_window(tab);
         }
-        if !self.new_tab_opens_bar() || empty_card {
-            return false;
-        }
-        self.closing_closes_window(tab)
+        !self.is_untouched_new_tab(listed)
+            && (self.new_tab_opens_bar() || self.pinned_items_remain_without(tab))
+            && self.closing_closes_window(tab)
     }
 
     pub fn tab_layout(&self, window: &str) -> TabLayout {
@@ -1074,12 +1079,12 @@ impl BrowserState {
     }
 
     pub fn suggestion_history(&self, profile: &ProfileId) -> Option<&Arc<History>> {
-        self.history_of(profile)
+        self.history_of(&profile.suggestion_source())
             .filter(|_| self.settings.command_bar_history)
     }
 
     pub fn suggestion_bookmarks(&self, profile: &ProfileId) -> Option<&Arc<BookmarkTree>> {
-        self.bookmarks_of(profile)
+        self.bookmarks_of(&profile.suggestion_source())
             .filter(|_| self.settings.show_bookmarks)
     }
 

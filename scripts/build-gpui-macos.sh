@@ -19,7 +19,25 @@ The Chromium Framework is cloned (copy-on-write) into the bundle, never changed 
 place, and the bundle is signed ad hoc so macOS launches it.
 
 Options:
-  --release            Build with the release profile (default: debug)
+  --release            Build with the release profile (default: debug). An Apple Silicon build also takes
+                       synchronous unwind tables (-C force-unwind-tables=no, as Apple's clang builds) and lets
+                       LLVM give functions with Rust's personality compact unwind entries
+                       (--emit-compact-unwind-non-canonical), so the executable keeps ~60 KB of DWARF
+                       __eh_frame instead of ~9 MB: that much less for macOS to scan on the first launch
+                       after an install or update (#8235)
+  --profile <dev-hot|dev-fast>
+                       Build with that Cargo profile (target/<profile>). dev-hot: opt-level 0 and 256 codegen
+                       units for the workspace, opt-level 2 for dependencies, so ardia-hotpatch recompiles one
+                       crate and relinks a few object files per edit (scripts/dev-hot). Not with --release
+  --hot-reload         Turn on GPUI's hot reload (the ardia-app hot-reload feature, else gpui/hot-reload) and link
+                       for patching: -C link-arg=-Wl,-export_dynamic -C link-arg=-Wl,-no_deduplicate
+                       -C symbol-mangling-version=v0, and with RUSTC_BOOTSTRAP=1 -Z default-visibility=interposable
+                       -Z direct-access-external-data=no, so the base exports its statics and patches reach
+                       them through the GOT. Apple Silicon only; a dev build only, never --release
+  --dev-fast           Link fast for a dev build: -C link-arg=-Wl,-no_deduplicate (ld-prime's dedup pass is half
+                       of a dev link), the dev-fast profile when Cargo.toml has one, and no pre-main library
+                       check (a dev-dylib build loads its own library). Release builds keep deduplication;
+                       never with --release
   --brand <dev|release>
                        dev (the default) names the app "Ardia Dev" and gives it the old app's
                        Debug icon (crates/ardia-app/resources/AppIcon-Dev.icon), so a local
@@ -108,6 +126,9 @@ fail() {
 }
 
 release=0
+cargo_profile=""
+hot_reload=0
+dev_fast=0
 arch="${ARDIA_ARCH:-}"
 brand=dev
 test_build=0
@@ -126,6 +147,14 @@ strict_engine=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --release) release=1 ;;
+    --profile)
+      [[ $# -ge 2 && ( "$2" == dev-hot || "$2" == dev-fast ) ]] || fail "--profile needs dev-hot or dev-fast"
+      cargo_profile="$2"
+      shift
+      ;;
+    --profile=dev-hot | --profile=dev-fast) cargo_profile="${1#--profile=}" ;;
+    --hot-reload) hot_reload=1 ;;
+    --dev-fast) dev_fast=1 ;;
     --brand)
       [[ $# -ge 2 && ( "$2" == dev || "$2" == release ) ]] || fail "--brand needs dev or release"
       brand="$2"
@@ -199,12 +228,66 @@ if [[ -n "$rust_target" ]]; then
   profile_dir="$target_dir/$rust_target"
 fi
 cargo_flags+=(${target_flags[@]+"${target_flags[@]}"})
+release_rustflags=()
+empty_rustflags_unset=()
 if [[ $release -eq 1 ]]; then
   profile="release"
   cargo_flags+=(--release)
+  compact_unwind="-C force-unwind-tables=no -C llvm-args=--emit-compact-unwind-non-canonical=true"
+  release_rustflags=("CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS=${CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS:+$CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS }$compact_unwind")
+  for rustflags_var in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS; do
+    if [[ -n "${!rustflags_var:-}" ]]; then
+      printf 'build-gpui-macos: warning: %s overrides the release build'\''s compact unwind flags (%s), so the Apple Silicon executable keeps ~9 MB of DWARF __eh_frame for macOS to scan on a first launch\n' "$rustflags_var" "$compact_unwind" >&2
+    elif [[ -n "${!rustflags_var+set}" ]]; then
+      empty_rustflags_unset+=(-u "$rustflags_var")
+    fi
+  done
 fi
 if [[ $test_build -eq 1 ]]; then
   cargo_flags+=(--features test-build)
+fi
+if [[ -n "$cargo_profile" || $hot_reload -eq 1 || $dev_fast -eq 1 ]]; then
+  [[ $release -eq 0 && "$brand" != release ]] || fail "--profile, --hot-reload and --dev-fast are dev builds; drop --release and --brand release"
+fi
+if [[ "$cargo_profile" == dev-fast ]] || [[ $dev_fast -eq 1 && -z "$cargo_profile" ]]; then
+  if grep -q '^\[profile\.dev-fast\]' "$repo/Cargo.toml"; then
+    cargo_profile=dev-fast
+  elif [[ "$cargo_profile" == dev-fast ]]; then
+    fail "Cargo.toml has no [profile.dev-fast]"
+  fi
+fi
+if [[ -n "$cargo_profile" ]]; then
+  profile="$cargo_profile"
+  cargo_flags+=(--profile "$cargo_profile")
+fi
+dev_link=""
+if [[ $hot_reload -eq 1 ]]; then
+  [[ "$(mac_arch "${arch:-${ARDIA_HOST_ARCH:-$(uname -m)}}")" == arm64 ]] || fail "--hot-reload patches arm64 code; build it for arm64"
+  if grep -q '^hot-reload *=' "$crate/Cargo.toml"; then
+    cargo_flags+=(--features hot-reload)
+  else
+    cargo_flags+=(--features gpui/hot-reload)
+  fi
+  dev_link="-C link-arg=-Wl,-export_dynamic -C link-arg=-Wl,-no_deduplicate -C symbol-mangling-version=v0 -Z default-visibility=interposable -Z direct-access-external-data=no"
+  release_rustflags+=(RUSTC_BOOTSTRAP=1)
+elif [[ $dev_fast -eq 1 ]]; then
+  dev_link="-C link-arg=-Wl,-no_deduplicate"
+fi
+if [[ -n "$dev_link" ]]; then
+  case "$(mac_arch "${arch:-${ARDIA_HOST_ARCH:-$(uname -m)}}")" in
+    x86_64) dev_rustflags_var=CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS ;;
+    *) dev_rustflags_var=CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS ;;
+  esac
+  release_rustflags+=("$dev_rustflags_var=${!dev_rustflags_var:+${!dev_rustflags_var} }$dev_link")
+  for rustflags_var in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS; do
+    if [[ -n "${!rustflags_var:-}" && $hot_reload -eq 1 ]]; then
+      fail "$rustflags_var replaces the hot reload flags ($dev_link), so the app couldn't be patched; unset it or put its flags in $dev_rustflags_var"
+    elif [[ -n "${!rustflags_var:-}" ]]; then
+      printf 'build-gpui-macos: warning: %s overrides the dev link flags (%s), so the build links slower\n' "$rustflags_var" "$dev_link" >&2
+    elif [[ -n "${!rustflags_var+set}" ]]; then
+      empty_rustflags_unset+=(-u "$rustflags_var")
+    fi
+  done
 fi
 binary="$profile_dir/$profile/ardia"
 out="${out:-$repo/target/gpui-app}"
@@ -475,7 +558,7 @@ if [[ $skip_build -eq 0 ]]; then
   fi
   deployment_target="${MACOSX_DEPLOYMENT_TARGET:-$(app_version_setting ARDIA_MIN_MACOS)}"
   [[ -n "$deployment_target" ]] || fail "version.env has no ARDIA_MIN_MACOS for the binaries to link for"
-  run ${slot[@]+"${slot[@]}"} env CARGO_TARGET_DIR="$target_dir" ARDIA_LINK_CHROMIUM_FRAMEWORK="$link_fw" MACOSX_DEPLOYMENT_TARGET="$deployment_target" cargo "${cargo_flags[@]}" --manifest-path "$repo/Cargo.toml"
+  run ${slot[@]+"${slot[@]}"} env ${empty_rustflags_unset[@]+"${empty_rustflags_unset[@]}"} CARGO_TARGET_DIR="$target_dir" ${release_rustflags[@]+"${release_rustflags[@]}"} ARDIA_LINK_CHROMIUM_FRAMEWORK="$link_fw" MACOSX_DEPLOYMENT_TARGET="$deployment_target" cargo "${cargo_flags[@]}" --manifest-path "$repo/Cargo.toml"
 fi
 if [[ $dry -eq 0 && ! -x "$binary" ]]; then
   fail "$binary isn't built; drop --skip-build"
@@ -489,7 +572,7 @@ if [[ $dry -eq 0 && -n "$arch" ]]; then
     has_arch_slice "$framework/Chromium Framework" "$arch" || fail "$framework has no $arch slice: pass the $engine_cpu engine"
   fi
 fi
-if [[ $dry -eq 0 ]]; then
+if [[ $dry -eq 0 && $dev_fast -eq 0 ]]; then
   if command -v node >/dev/null; then
     premain_status=0
     node "$repo/scripts/release/gpui-premain-dylibs.mjs" "$binary" || premain_status=$?
@@ -586,8 +669,10 @@ if [[ "$brand" == dev ]]; then
   styled_icon=AppIcon-Dev
   run plutil -replace CFBundleName -string "Ardia Dev" "$contents/Info.plist"
   run plutil -replace CFBundleDisplayName -string "Ardia Dev" "$contents/Info.plist"
+  app_name="Ardia Dev"
 else
   styled_icon=AppIcon
+  app_name=Ardia
 fi
 run cp "$crate/resources/Ardia.sdef" "$contents/Resources/Ardia.sdef"
 if [[ $dry -eq 0 ]]; then
@@ -643,6 +728,13 @@ if [[ $bundle_framework -eq 1 ]]; then
     elif ! cp -cR "$framework" "$contents/Frameworks/$framework_name" 2>/dev/null; then
       rm -rf "$contents/Frameworks/$framework_name"
       cp -R "$framework" "$contents/Frameworks/$framework_name"
+    fi
+    if [[ $dry -eq 0 ]]; then
+      for helper in "$contents/Frameworks/$framework_name"/Versions/Current/Helpers/*"Alerts).app"; do
+        [[ -f "$helper/Contents/Info.plist" ]] || continue
+        plutil -replace CFBundleName -string "$app_name" "$helper/Contents/Info.plist"
+        plutil -replace CFBundleDisplayName -string "$app_name" "$helper/Contents/Info.plist"
+      done
     fi
   fi
 fi

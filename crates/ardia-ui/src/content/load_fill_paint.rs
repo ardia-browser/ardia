@@ -36,6 +36,13 @@ impl LoadColors {
         }
     }
 
+    pub fn map(self, f: impl Fn(Hsla) -> Hsla) -> Self {
+        LoadColors {
+            primary: f(self.primary),
+            secondary: f(self.secondary),
+        }
+    }
+
     pub fn blends(&self) -> bool {
         let (a, b) = (
             gpui::Rgba::from(self.primary),

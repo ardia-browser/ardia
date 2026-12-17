@@ -10,11 +10,13 @@ use gpui::{
 
 use crate::look::Palette;
 use crate::msg::{MenuTarget, Msg};
-use crate::primitives::a11y::Accessible;
-use crate::primitives::controls::{keyboard_focus, presses_focused_button};
+use crate::primitives::controls::{IconButton, keyboard_focus, presses_focused_button};
 use crate::primitives::icons::{Icon, icon};
+use crate::primitives::{a11y::Accessible, theme_bridge::hsla};
 use crate::scale::px;
+use crate::sidebar::header::window_menu;
 use crate::window::chrome::Chrome;
+use crate::window::place_at::PlaceAt;
 
 pub const BUTTON: f32 = 16.0;
 pub const PITCH: f32 = 18.0;
@@ -715,7 +717,7 @@ pub fn traffic_light(
                 .data(mark.as_bytes())
                 .flex_none()
                 .size(px(LIGHT_MARK))
-                .text_color(gpui::hsla(0.0, 0.0, 0.0, 0.65))
+                .text_color(hsla(ardia_theme::RgbaColor::BLACK).opacity(0.65))
                 .opacity(0.0)
                 .group_hover(selector, |style| style.opacity(1.0)),
         )
@@ -736,25 +738,24 @@ pub fn inked_caption_button(
     } else {
         (ink.hover, ink.pressed)
     };
-    let group = selector;
     let glyph = |color: Hsla| icon(control.glyph(), m.glyph, color);
     let pressed_with = std::rc::Rc::clone(&close_with);
-    let button = placed_sized(selector, center, m.button, m.height)
-        .id(selector)
-        .group(group)
-        .a11y_button(control.label())
-        .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
-            press_caption(control, &pressed_with, window, cx)
-        })
-        .w(px(m.button))
-        .h(px(m.height))
-        .rounded(px(m.radius))
-        .flex()
-        .items_center()
-        .justify_center()
-        .occlude()
-        .hover(move |style| style.bg(hover))
-        .active(move |style| style.bg(pressed));
+    let button = IconButton::toolbar_surface_on(
+        placed_sized(selector, center, m.button, m.height),
+        selector,
+        control.label(),
+        m.button,
+        m.radius,
+        false,
+        (hover, pressed),
+    )
+    .absolute()
+    .h(px(m.height))
+    .group(selector)
+    .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
+        press_caption(control, &pressed_with, window, cx)
+    })
+    .occlude();
     let button = match control.area() {
         Some(area) => button.window_control_area(area),
         None => button,
@@ -765,22 +766,18 @@ pub fn inked_caption_button(
             .child(
                 div()
                     .id("caption-close-glyph")
-                    .group_hover(group, |style| style.opacity(0.0))
-                    .group_active(group, |style| style.opacity(0.0))
+                    .group_hover(selector, |style| style.opacity(0.0))
+                    .group_active(selector, |style| style.opacity(0.0))
                     .child(glyph(ink.icon)),
             )
             .child(
                 div()
                     .id("caption-close-glyph-lit")
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .centred_overlay()
                     .opacity(0.0)
-                    .group_hover(group, |style| style.opacity(1.0))
-                    .group_active(group, |style| style.opacity(1.0))
-                    .child(glyph(gpui::white())),
+                    .group_hover(selector, |style| style.opacity(1.0))
+                    .group_active(selector, |style| style.opacity(1.0))
+                    .child(glyph(hsla(ardia_theme::RgbaColor::WHITE))),
             )
             .into_any_element()
     } else {
@@ -827,8 +824,8 @@ fn closes_the_browser_window(c: &Chrome) -> CloseWith {
     })
 }
 
-pub const CORNER_INSET: f32 = 8.0;
-pub const CORNER_GAP: f32 = 4.0;
+pub const CORNER_INSET: f32 = ardia_theme::tokens::space::M;
+pub const CORNER_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const CORNER_PLATE_PAD: f32 = 3.0;
 
 pub fn corner_first(corner: [f32; 2], count: usize) -> [f32; 2] {
@@ -1114,11 +1111,7 @@ pub fn corner_captions(
         let radius = rect.h / 2.0;
         div()
             .debug_selector(|| "caption-corner-plate".into())
-            .absolute()
-            .left(px(rect.x))
-            .top(px(rect.y))
-            .w(px(rect.w))
-            .h(px(rect.h))
+            .place_at(rect)
             .rounded(px(radius))
             .bg(c.p.card)
             .occlude()
@@ -1156,6 +1149,7 @@ pub fn corner_captions(
             let center = [m.button / 2.0 + index as f32 * m.pitch, m.height / 2.0];
             if control == Control::Menu {
                 menu_element(c.emit, c.p, menu_look, center, [left, top], window, cx)
+                    .into_any_element()
             } else {
                 inked_caption_button(control, center, ink, m, closes_the_browser_window(c))
             }
@@ -1209,7 +1203,10 @@ fn menu_control(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let titlebar = c.layout.sidebar.is_some() && c.layout.peek.is_none();
     menu_element(c.emit, c.p, MenuLook::of(m), center, origin, window, cx)
+        .when(titlebar, window_menu::guard)
+        .into_any_element()
 }
 
 fn menu_element(
@@ -1220,7 +1217,7 @@ fn menu_element(
     origin: [f32; 2],
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> gpui::Stateful<gpui::Div> {
     let id: gpui::ElementId = "app-menu-key".into();
     let focus = keyboard_focus(&id, true, window, cx);
     let opens = emit.clone();
@@ -1236,9 +1233,7 @@ fn menu_element(
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
             if presses_focused_button(&event.keystroke) {
                 cx.stop_propagation();
-                let anchor = drawn.get().map_or(laid_out, |bounds| {
-                    gpui::point(bounds.left(), bounds.bottom())
-                });
+                let anchor = drawn.get().map_or(laid_out, |b| b.bottom_left());
                 opens.send(Msg::Menu(Some((MenuTarget::App, anchor))), window, cx);
             }
         })
@@ -1261,11 +1256,11 @@ fn menu_element(
             look.radius,
             look.glyph,
         ))
-        .into_any_element()
 }
 
 #[derive(IntoElement)]
 pub struct HeaderMenu {
+    pub docked: bool,
     pub emit: crate::msg::Emit,
     pub p: Palette,
     pub look: MenuLook,
@@ -1284,6 +1279,7 @@ impl RenderOnce for HeaderMenu {
             window,
             cx,
         )
+        .when(self.docked, window_menu::guard)
     }
 }
 
@@ -1423,14 +1419,8 @@ fn draw_controls(
         .map(|(index, control)| {
             let center = control_center(first, index, frame);
             if control == Control::Menu {
-                menu_control(
-                    c,
-                    caption_metrics_of(platform()),
-                    center,
-                    origin,
-                    window,
-                    cx,
-                )
+                let m = caption_metrics_of(platform());
+                menu_control(c, m, center, origin, window, cx)
             } else {
                 caption_button(control, center, c.p, closes_the_browser_window(c))
             }
@@ -1652,21 +1642,15 @@ mod tests {
         draws(&[B::Maximize], &[], true, &[Restore], &[]);
     }
 
-    struct Expected {
-        spot: &'static [Control],
-        row_end: &'static [Control],
-        corner: &'static [Control],
-    }
-
     fn placed(spot: Spot) -> Placement {
         placement(Platform::Linux, spot, false, WindowFrame::OWN)
     }
 
-    fn assert_placed(case: &str, spot: Spot, expected: Expected) {
+    fn assert_placed(case: &str, spot: Spot, [lead, row_end, corner]: [&[Control]; 3]) {
         let got = placed(spot);
-        assert_eq!(got.spot, expected.spot, "{case} {spot:?}: leading spot");
-        assert_eq!(got.row_end, expected.row_end, "{case} {spot:?}: row end");
-        assert_eq!(got.corner, expected.corner, "{case} {spot:?}: corner");
+        assert_eq!(got.spot, lead, "{case} {spot:?}: leading spot");
+        assert_eq!(got.row_end, row_end, "{case} {spot:?}: row end");
+        assert_eq!(got.corner, corner, "{case} {spot:?}: corner");
     }
 
     #[test]
@@ -1677,45 +1661,17 @@ mod tests {
         set_style(WindowButtons::Native);
         set_desktop_layout(desktop(&[B::Close, B::Minimize], &[]));
         let case = "close,minimize:";
-        assert_placed(
-            case,
-            Spot::ArcSidebar,
-            Expected {
-                spot: &[Close, Minimize],
-                row_end: &[Menu],
-                corner: &[],
-            },
-        );
+        assert_placed(case, Spot::ArcSidebar, [&[Close, Minimize], &[Menu], &[]]);
         assert!(placed(Spot::ArcSidebar).caption_row);
         for spot in [Spot::DiaSidebar, Spot::Strip] {
-            assert_placed(
-                case,
-                spot,
-                Expected {
-                    spot: &[Close, Minimize],
-                    row_end: &[],
-                    corner: &[Menu],
-                },
-            );
+            assert_placed(case, spot, [&[Close, Minimize], &[], &[Menu]]);
         }
         assert_placed(
             case,
             Spot::BareToolbar,
-            Expected {
-                spot: &[],
-                row_end: &[],
-                corner: &[Close, Minimize, Menu],
-            },
+            [&[], &[], &[Close, Minimize, Menu]],
         );
-        assert_placed(
-            case,
-            Spot::Bare,
-            Expected {
-                spot: &[],
-                row_end: &[],
-                corner: &[Close, Minimize],
-            },
-        );
+        assert_placed(case, Spot::Bare, [&[], &[], &[Close, Minimize]]);
         for spot in EVERY_SPOT {
             assert!(!placed(spot).header_menu, "{spot:?}: the … is drawn");
         }
@@ -1741,32 +1697,12 @@ mod tests {
         assert_placed(
             case,
             Spot::ArcSidebar,
-            Expected {
-                spot: &[Menu, Close, Maximize, Minimize],
-                row_end: &[],
-                corner: &[],
-            },
+            [&[Menu, Close, Maximize, Minimize], &[], &[]],
         );
         for spot in [Spot::DiaSidebar, Spot::Strip, Spot::BareToolbar] {
-            assert_placed(
-                case,
-                spot,
-                Expected {
-                    spot: &[],
-                    row_end: &[],
-                    corner: &[Menu, Close, Maximize, Minimize],
-                },
-            );
+            assert_placed(case, spot, [&[], &[], &[Menu, Close, Maximize, Minimize]]);
         }
-        assert_placed(
-            case,
-            Spot::Bare,
-            Expected {
-                spot: &[],
-                row_end: &[],
-                corner: &[Close, Maximize, Minimize],
-            },
-        );
+        assert_placed(case, Spot::Bare, [&[], &[], &[Close, Maximize, Minimize]]);
         assert_eq!(
             placement(Platform::Linux, Spot::Bare, true, WindowFrame::OWN).corner,
             vec![Close, Restore, Minimize]
@@ -1784,41 +1720,17 @@ mod tests {
         assert_placed(
             case,
             Spot::ArcSidebar,
-            Expected {
-                spot: &[Close],
-                row_end: &[Menu, Minimize, Maximize],
-                corner: &[],
-            },
+            [&[Close], &[Menu, Minimize, Maximize], &[]],
         );
         for spot in [Spot::DiaSidebar, Spot::Strip] {
-            assert_placed(
-                case,
-                spot,
-                Expected {
-                    spot: &[Close],
-                    row_end: &[],
-                    corner: &[Menu, Minimize, Maximize],
-                },
-            );
+            assert_placed(case, spot, [&[Close], &[], &[Menu, Minimize, Maximize]]);
         }
         assert_placed(
             case,
             Spot::BareToolbar,
-            Expected {
-                spot: &[],
-                row_end: &[],
-                corner: &[Close, Menu, Minimize, Maximize],
-            },
+            [&[], &[], &[Close, Menu, Minimize, Maximize]],
         );
-        assert_placed(
-            case,
-            Spot::Bare,
-            Expected {
-                spot: &[],
-                row_end: &[],
-                corner: &[Close, Minimize, Maximize],
-            },
-        );
+        assert_placed(case, Spot::Bare, [&[], &[], &[Close, Minimize, Maximize]]);
         for spot in EVERY_SPOT {
             assert_eq!(
                 placement(Platform::Linux, spot, false, WindowFrame::own(true)),
@@ -2409,24 +2321,7 @@ mod tests {
     }
 
     fn input_of(kind: ardia_state::model::EffectiveLayout) -> crate::window::layout::LayoutInput {
-        crate::window::layout::LayoutInput {
-            width: 1200.0,
-            height: 800.0,
-            layout: kind,
-            inset: 9.0,
-            sidebar_width: 236.0,
-            trailing: false,
-            dock: 0.0,
-            peek: 0.0,
-            compact: false,
-            full_screen: false,
-            titled_by_desktop: false,
-            page_full_screen: false,
-            has_sidebar: true,
-            field_hidden: false,
-            window_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
-            window_edge_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
-        }
+        crate::window::layout::LayoutInput::for_tests(kind)
     }
 
     #[test]
@@ -2655,6 +2550,44 @@ mod tests {
                 assert!(plate.right() <= layout.card.right(), "{kind:?}: {plate:?}");
             }
         }
+    }
+
+    #[test]
+    fn only_linux_corner_buttons_over_a_peeking_right_sidebar_take_header_room() {
+        use crate::sidebar::header_room::corner_over_peek;
+        use crate::window::layout::{LayoutInput, chrome_layout};
+        let layout = |peek| {
+            chrome_layout(LayoutInput {
+                trailing: true,
+                dock: 0.0,
+                peek,
+                ..input_of(ardia_state::model::EffectiveLayout::Sidebar)
+            })
+        };
+        let _pinned = Pinned::on(Platform::Windows);
+        for peek in [0.1, 0.5, 1.0] {
+            assert_eq!(corner_over_peek(&layout(peek)), None, "Windows, {peek}");
+        }
+        draw_as(Some(Platform::Linux));
+        set_style(WindowButtons::Native);
+        lay_out_as(Some(Some(WindowButtonLayout {
+            left: [Some(WindowButton::Close), None, None],
+            right: [
+                Some(WindowButton::Minimize),
+                Some(WindowButton::Maximize),
+                None,
+            ],
+        })));
+        assert_eq!(corner_over_peek(&layout(0.0)), None, "no peek");
+        let settled = corner_over_peek(&layout(1.0));
+        assert!(settled.is_some());
+        assert_eq!(corner_over_peek(&layout(0.1)), settled, "mid-slide");
+        let downloads = crate::popovers::downloads::button_rect_in(&layout(1.0), false, false)
+            .expect("the header button");
+        assert!(downloads.right() <= corner_left(&layout(1.0), Platform::Linux).expect("a corner"));
+        let mut beside_panel = layout(1.0);
+        beside_panel.reserve_side_panel_room(369.0);
+        assert_eq!(corner_over_peek(&beside_panel), None, "side panel open");
     }
 
     #[test]
@@ -2892,83 +2825,90 @@ mod tests {
 
     #[test]
     fn a_hovered_or_pressed_close_button_shows_a_white_glyph_at_readable_contrast() {
-        assert!(contrast(gpui::white(), close_hover_fill()) >= 4.5);
-        assert!(contrast(gpui::white(), close_pressed_fill()) >= 4.5);
+        assert!(contrast(hsla(ardia_theme::RgbaColor::WHITE), close_hover_fill()) >= 4.5);
+        assert!(contrast(hsla(ardia_theme::RgbaColor::WHITE), close_pressed_fill()) >= 4.5);
     }
 
     #[gpui::test]
-    #[cfg(not(target_os = "macos"))]
     fn the_menu_button_opens_the_app_menu_on_windows_and_linux(cx: &mut gpui::TestAppContext) {
-        let browser = crate::tests::support::Browser::open(cx);
-        let button = browser
-            .bounds(cx, "app-menu")
-            .expect("the menu button is drawn");
-        let header = browser
-            .bounds(cx, "sidebar-header")
-            .expect("the sidebar header is drawn");
-        let in_corner = browser
-            .bounds(cx, "caption-corner")
-            .is_some_and(|corner| corner.contains(&button.center()));
-        assert!(
-            header.contains(&button.center()) || in_corner,
-            "{button:?} in {header:?} or the corner"
-        );
-        browser.click(cx, "app-menu");
-        let menu = browser.view(cx, |view| view.ui.menu.clone());
-        assert!(
-            matches!(menu, Some((crate::msg::MenuTarget::App, _))),
-            "the app menu opens: {menu:?}"
-        );
-    }
-
-    #[gpui::test]
-    #[cfg(not(target_os = "macos"))]
-    fn tab_from_the_window_reaches_the_menu_button_on_windows_and_linux(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use crate::msg::{MenuTarget, Msg};
-        let browser = crate::tests::support::Browser::open(cx);
-        browser.redraw(cx);
-        for keys in ["tab", "shift-tab"] {
-            browser
-                .handle
-                .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-                .expect("the window is open");
-            cx.run_until_parked();
-            let mut reached = false;
-            for _ in 0..32 {
-                browser.keys(cx, keys);
-                browser.keys(cx, "enter");
-                let menu = browser.view(cx, |view| view.ui.menu.clone());
-                if matches!(menu, Some((MenuTarget::App, _))) {
-                    reached = true;
-                    break;
-                }
-                if menu.is_some() {
-                    browser
-                        .handle
-                        .update(cx, |view, window, cx| {
-                            view.handle(Msg::Menu(None), window, cx)
-                        })
-                        .expect("the window is open");
-                    browser.redraw(cx);
-                }
-            }
-            assert!(reached, "{keys} then Enter reaches the menu button");
-            browser
-                .handle
-                .update(cx, |view, window, cx| {
-                    view.handle(Msg::Menu(None), window, cx)
-                })
-                .expect("the window is open");
-            browser.redraw(cx);
+        for platform in [Platform::Windows, Platform::Linux] {
+            let _pin = Pinned::on(platform);
+            let browser = crate::tests::support::Browser::open_on(cx, platform);
+            let button = browser
+                .bounds(cx, "app-menu")
+                .expect("the menu button is drawn");
+            let header = browser
+                .bounds(cx, "sidebar-header")
+                .expect("the sidebar header is drawn");
+            let in_corner = browser
+                .bounds(cx, "caption-corner")
+                .is_some_and(|corner| corner.contains(&button.center()));
+            assert!(
+                header.contains(&button.center()) || in_corner,
+                "{platform:?}: {button:?} in {header:?} or the corner"
+            );
+            browser.click(cx, "app-menu");
+            let menu = browser.view(cx, |view| view.ui.menu.clone());
+            assert!(
+                matches!(menu, Some((crate::msg::MenuTarget::App, _))),
+                "{platform:?}: the app menu opens: {menu:?}"
+            );
         }
     }
 
     #[gpui::test]
-    #[cfg(not(target_os = "macos"))]
+    fn tab_from_the_window_reaches_the_menu_button_on_windows_and_linux(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::msg::{MenuTarget, Msg};
+        for platform in [Platform::Windows, Platform::Linux] {
+            let _pin = Pinned::on(platform);
+            let browser = crate::tests::support::Browser::open_on(cx, platform);
+            browser.redraw(cx);
+            for keys in ["tab", "shift-tab"] {
+                browser
+                    .handle
+                    .update(cx, |view, window, cx| window.focus(&view.focus, cx))
+                    .expect("the window is open");
+                cx.run_until_parked();
+                let mut reached = false;
+                for _ in 0..32 {
+                    browser.keys(cx, keys);
+                    browser.keys(cx, "enter");
+                    let menu = browser.view(cx, |view| view.ui.menu.clone());
+                    if matches!(menu, Some((MenuTarget::App, _))) {
+                        reached = true;
+                        break;
+                    }
+                    if menu.is_some() {
+                        browser
+                            .handle
+                            .update(cx, |view, window, cx| {
+                                view.handle(Msg::Menu(None), window, cx)
+                            })
+                            .expect("the window is open");
+                        browser.redraw(cx);
+                    }
+                }
+                assert!(
+                    reached,
+                    "{platform:?}: {keys} then Enter reaches the menu button"
+                );
+                browser
+                    .handle
+                    .update(cx, |view, window, cx| {
+                        view.handle(Msg::Menu(None), window, cx)
+                    })
+                    .expect("the window is open");
+                browser.redraw(cx);
+            }
+        }
+    }
+
+    #[gpui::test]
     fn escape_from_the_menu_button_returns_focus_to_the_page(cx: &mut gpui::TestAppContext) {
-        let browser = crate::tests::support::Browser::open(cx);
+        let _pin = Pinned::on(Platform::Linux);
+        let browser = crate::tests::support::Browser::open_on(cx, Platform::Linux);
         browser.redraw(cx);
         browser
             .handle
@@ -2992,10 +2932,10 @@ mod tests {
     }
 
     #[gpui::test]
-    #[cfg(target_os = "windows")]
     fn pressing_a_caption_button_never_starts_a_window_drag(cx: &mut gpui::TestAppContext) {
+        let _pin = Pinned::on(Platform::Windows);
         let sharing = crate::tests::sharing::on("caption-buttons-no-drag");
-        let browser = crate::tests::support::Browser::open(cx);
+        let browser = crate::tests::support::Browser::open_on(cx, Platform::Windows);
         browser.redraw(cx);
         let _ = sharing.taken("window_drags_native");
         for selector in [

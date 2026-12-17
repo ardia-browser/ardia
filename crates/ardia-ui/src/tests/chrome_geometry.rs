@@ -5,7 +5,7 @@ use crate::window::layout::{
     ChromeLayout, LayoutInput, PEEK_OVERRUN, Rect, STRIP_PEEK_HEIGHT, WINDOW_CORNER_RADIUS,
     chrome_layout, strip_peek_rect,
 };
-use crate::window::motion::{Curve, DOCK_SLIDE_MS, dock_move, peek_move};
+use crate::window::motion::{Curve, DOCK_SLIDE_MS, PEEK_MOVE, dock_move};
 
 const LAYOUTS: [EffectiveLayout; 3] = [
     EffectiveLayout::ArcSidebar,
@@ -248,14 +248,17 @@ fn every_layout_docks_through_strictly_monotonic_rects_never_a_jump() {
         }
         let widths: Vec<f32> = cards.iter().map(|card| card.w).collect();
         assert!(strictly_falling(&widths), "{case}: card widths {widths:?}");
+        let shown_sidebar = steps.last().and_then(|laid| laid.sidebar);
         let edges: Vec<f32> = steps[1..]
             .iter()
             .map(|laid| {
                 let sidebar = laid.sidebar.expect("a sliding sidebar");
+                assert_eq!(Some(sidebar), shown_sidebar, "{case}: the sidebar moved");
+                let clip = laid.sidebar_clip.expect("a sliding sidebar is clipped");
                 if input.trailing {
-                    -sidebar.x
+                    -clip.x
                 } else {
-                    sidebar.x
+                    clip.right()
                 }
             })
             .collect();
@@ -296,25 +299,22 @@ fn every_floating_card_reveals_through_strictly_monotonic_rects_never_a_jump() {
 fn the_strip_and_sidebar_share_one_reveal_and_dock_motion() {
     assert_eq!(
         crate::sidebar::tab_strip::PEEK_IN,
-        peek_move(true, false).0,
+        PEEK_MOVE.0,
         "the strip reveals on the sidebar's clock"
     );
     assert_eq!(
         crate::sidebar::tab_strip::PEEK_OUT,
-        peek_move(false, false).0,
+        PEEK_MOVE.0,
         "the strip dismisses on the sidebar's clock"
     );
-    for wanted in [true, false] {
-        let (_, curve) = peek_move(wanted, false);
-        let samples: Vec<f32> = STEPS.iter().map(|&t| curve.apply(t)).collect();
-        assert!(strictly_rising(&samples), "{curve:?}: {samples:?}");
-        assert_eq!((samples[0], samples[4]), (0.0, 1.0));
-    }
+    let samples: Vec<f32> = STEPS.iter().map(|&t| PEEK_MOVE.1.apply(t)).collect();
+    assert!(strictly_rising(&samples), "{:?}: {samples:?}", PEEK_MOVE.1);
+    assert_eq!((samples[0], samples[4]), (0.0, 1.0));
     let dock: Vec<f32> = STEPS.iter().map(|&t| Curve::DockSlide.apply(t)).collect();
     assert!(strictly_rising(&dock), "{dock:?}");
     for open in [true, false] {
         assert_eq!(
-            dock_move(open, true, false, false),
+            dock_move(open, true, true, false),
             crate::window::motion::DockMove::Slide,
             "the classic strip docks with the sidebar's {DOCK_SLIDE_MS}ms slide"
         );

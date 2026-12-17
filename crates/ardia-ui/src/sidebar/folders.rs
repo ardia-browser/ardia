@@ -1,3 +1,4 @@
+use crate::primitives::controls::TabControl;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -13,18 +14,18 @@ use gpui::{
 };
 
 use crate::msg::Msg;
-use crate::primitives::a11y::Accessible;
 use crate::primitives::fade_label::fade_label;
-use crate::primitives::favicon::render_favicon;
 use crate::primitives::icons::{Icon, icon};
+use crate::primitives::tokens::{radius, space, type_size};
 use crate::scale::{points, px};
 use crate::sidebar::drag_motion::{ROOM_OMEGA, Slide};
 use crate::sidebar::motion_clock;
 use crate::sidebar::tab_row::row_id;
+use crate::sidebar::{member_icon, row_look};
 use crate::window::chrome::Chrome;
 
-pub const PANEL_GAP: f32 = 6.0;
-pub const PANEL_PAD: f32 = 6.0;
+pub const PANEL_GAP: f32 = ardia_theme::tokens::space::S;
+pub const PANEL_PAD: f32 = ardia_theme::tokens::space::S;
 pub const MOSAIC_CELL: f32 = 14.0;
 pub const MOSAIC_MAX: usize = 4;
 pub const BADGE_INSET: (f32, f32) = (5.0, 4.0);
@@ -156,11 +157,25 @@ pub fn shown_folder_tab(c: &Chrome, members: &[Arc<Tab>]) -> Option<Arc<Tab>> {
 
 pub fn folder_mosaic(c: &Chrome, members: &[Arc<Tab>], width: f32) -> AnyElement {
     mosaic(members, width, |tab| {
-        render_favicon(&c.tile_favicon(tab), MOSAIC_CELL, c.p)
+        div()
+            .debug_selector({
+                let id = tab.id.clone();
+                move || format!("folder-mosaic-icon:{}", id.as_str())
+            })
+            .child(member_icon::member_icon(
+                c,
+                tab,
+                row_look::row_marks(c.state, tab),
+                MOSAIC_CELL,
+            ))
     })
 }
 
-pub(crate) fn mosaic<T>(members: &[T], width: f32, glyph: impl Fn(&T) -> AnyElement) -> AnyElement {
+pub(crate) fn mosaic<T, G: IntoElement>(
+    members: &[T],
+    width: f32,
+    glyph: impl Fn(&T) -> G,
+) -> AnyElement {
     div()
         .w(px(width))
         .h(px(sidebar::pinned_tile_height()))
@@ -187,6 +202,7 @@ pub(crate) fn mosaic<T>(members: &[T], width: f32, glyph: impl Fn(&T) -> AnyElem
 
 pub fn folder_badge(color: gpui::Hsla) -> AnyElement {
     div()
+        .debug_selector(|| "folder-badge".into())
         .absolute()
         .right(px(BADGE_INSET.0))
         .bottom(px(BADGE_INSET.1))
@@ -362,30 +378,34 @@ pub fn folder_hover_key(folder: &str) -> String {
 fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
     let p = *c.p;
     let active = c.is_active(&tab.id);
+    let hover_key = c.window.id.as_str().to_owned();
+    let hover_item = format!("folder-member:{}", tab.id.as_str());
+    let hovered = row_look::is_hovered(&hover_key, &hover_item);
+    let marks = row_look::shown_marks(c.state, tab, active, hovered);
+    let redraw = crate::window::panes::redraw_here();
     let emit = c.emit.clone();
     let menu_emit = c.emit.clone();
     let id = tab.id.clone();
     let menu_id = tab.id.clone();
-    div()
-        .id(row_id("folder-member", tab.id.as_str()))
-        .a11y_button(crate::sidebar::tab_row::shown_title(c, tab))
+    let member = TabControl::action(
+        row_id("folder-member", tab.id.as_str()),
+        crate::sidebar::tab_row::shown_title(c, tab),
+        sidebar::row_height(),
+        member_radius(),
+    );
+    member
         .aria_selected(active)
         .debug_selector({
             let id = tab.id.clone();
             move || format!("folder-member:{}", id.as_str())
         })
         .flex_none()
-        .h(px(sidebar::row_height()))
-        .pl(px(sidebar::ROW_CONTENT_LEFT))
-        .pr(px(sidebar::ROW_CONTENT_LEFT))
-        .rounded(px(8.))
-        .flex()
-        .items_center()
+        .px(px(sidebar::ROW_CONTENT_LEFT))
         .gap(px(sidebar::DIA_ROW_TITLE_GAP))
         .when(active, |this| this.bg(p.pinned_selected_fill))
-        .when(!active, |this| {
-            this.hover(move |style| style.bg(p.tab_hover))
-                .active(move |style| style.bg(p.tab_pressed))
+        .when(!active, |this| TabControl::interactive(this, &p))
+        .on_hover(move |hovered, window, cx| {
+            row_look::set_hovered(&hover_key, &hover_item, *hovered, redraw, window, cx)
         })
         .on_click(move |_, window, cx| {
             close_folder_panel();
@@ -410,17 +430,29 @@ fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
                 cx,
             );
         })
-        .child(render_favicon(
-            &c.tile_favicon(tab),
-            c.look.icon_points(sidebar::ROW_FAVICON),
-            c.p,
-        ))
+        .child(
+            div()
+                .debug_selector({
+                    let id = tab.id.clone();
+                    move || format!("folder-member-icon:{}", id.as_str())
+                })
+                .child(member_icon::member_icon(
+                    c,
+                    tab,
+                    marks,
+                    c.look.icon_points(sidebar::ROW_FAVICON),
+                )),
+        )
         .child(fade_label(
             crate::window::chrome::tab_title(tab),
-            if active { p.text } else { p.text_tab },
-            c.points(13.),
+            marks.title_ink(if active { p.text } else { p.text_tab }),
+            c.points(type_size::body()),
         ))
         .into_any_element()
+}
+
+fn member_radius() -> f32 {
+    row_look::chrome_radius().max(ardia_theme::tokens::concentric(radius::card(), PANEL_PAD))
 }
 
 fn panel_body(
@@ -436,7 +468,7 @@ fn panel_body(
     crate::primitives::controls::glass_panel(
         SharedString::from(format!("folder-panel-body:{}", folder.id)),
         p.glass,
-        12.,
+        radius::card(),
         &p,
     )
     .w(px(width))
@@ -458,10 +490,10 @@ fn panel_body(
                     cx,
                 );
             })
-            .px(px(6.))
-            .pt(px(2.))
-            .pb(px(6.))
-            .text_size(px(c.points(11.)))
+            .px(px(space::S))
+            .pt(px(space::XXS))
+            .pb(px(space::S))
+            .text_size(px(c.points(type_size::caption())))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(p.text_secondary)
             .truncate()

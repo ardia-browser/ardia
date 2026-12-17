@@ -21,9 +21,10 @@ mod macos {
     use ardia_state::persistence::session::{LoadOptions, SessionData};
     use ardia_state::windows::WindowKind;
     use ardia_state::{BrowserState, BrowserStore, WindowId};
+    use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
     use crate::common::native::{Run, pump};
 
@@ -338,6 +339,24 @@ mod macos {
         builder.register()
     }
 
+    extern "C-unwind" fn always_ardia(_: *mut AnyObject, _: objc2::runtime::Sel) -> *mut AnyObject {
+        Retained::autorelease_ptr(NSString::from_str("Ardia")).cast()
+    }
+
+    fn chromium_titled_class() -> &'static objc2::runtime::AnyClass {
+        let mut builder =
+            objc2::runtime::ClassBuilder::new(c"ArdiaTestChromiumTitledWindow", class!(NSWindow))
+                .expect("a fresh class name");
+        unsafe {
+            builder.add_method(
+                objc2::sel!(accessibilityTitle),
+                always_ardia
+                    as extern "C-unwind" fn(*mut AnyObject, objc2::runtime::Sel) -> *mut AnyObject,
+            );
+        }
+        builder.register()
+    }
+
     fn inheriting_class() -> &'static objc2::runtime::AnyClass {
         objc2::runtime::ClassBuilder::new(c"ArdiaTestInheritingWindow", class!(NSWindow))
             .expect("a fresh class name")
@@ -399,6 +418,68 @@ mod macos {
         window
     }
 
+    fn window_switcher_titles(run: &mut Run) {
+        use ardia_app::window_roles::{
+            accessibility_title_of, describe_browser_window, subrole_of,
+        };
+        let name = |window: *mut AnyObject, title: &str| unsafe {
+            let _: () = msg_send![window, setTitle: &*NSString::from_str(title)];
+        };
+        let reads = |window: *mut AnyObject, title: &str| {
+            accessibility_title_of(handle(window)).as_deref() == Some(title)
+        };
+        let class = chromium_titled_class();
+        let first = shown(window_of(class));
+        let second = shown(window_of(class));
+        let little = shown(window_of(class));
+        let other = shown(window_of(class));
+        name(first, "First page");
+        name(second, "Second page");
+        name(little, "Little page");
+        name(other, "DevTools");
+        run.check(
+            "a Chromium window answers Ardia to window switchers whatever its title",
+            reads(first, "Ardia") && reads(second, "Ardia"),
+        );
+        describe_browser_window(handle(first), WindowKind::Main);
+        describe_browser_window(handle(second), WindowKind::Incognito);
+        describe_browser_window(handle(little), WindowKind::LittleArdia);
+        run.check(
+            "window switchers read each browser window's own title",
+            reads(first, "First page") && reads(second, "Second page"),
+        );
+        run.check(
+            "Little Ardia answers both its title and its floating subrole",
+            reads(little, "Little page")
+                && subrole_of(handle(little)).as_deref() == Some("AXFloatingWindow"),
+        );
+        name(first, "Moved on");
+        run.check(
+            "the title window switchers read follows the page",
+            reads(first, "Moved on") && reads(second, "Second page"),
+        );
+        name(first, "");
+        run.check(
+            "a browser window with no title keeps Chromium's answer",
+            reads(first, "Ardia"),
+        );
+        run.check(
+            "a Chromium window Ardia didn't open keeps its own answer",
+            reads(other, "Ardia"),
+        );
+        let plain = shown(window(0.0, 0.0, 700.0, 500.0, TITLED));
+        name(plain, "Plain page");
+        describe_browser_window(handle(plain), WindowKind::Main);
+        run.check(
+            "a plain AppKit browser window reads its title too",
+            reads(plain, "Plain page"),
+        );
+        for made in [first, second, little, other, plain] {
+            close(made);
+        }
+        pump(Duration::from_millis(20));
+    }
+
     fn window_manager_roles(run: &mut Run) {
         use ardia_app::window_roles::{
             STANDARD_SUBROLE, WindowRole, browser_role, float_for_window_managers, subrole_of,
@@ -428,8 +509,8 @@ mod macos {
             browser_role(WindowKind::LittleArdia).unwrap_or(WindowRole::Floating),
         );
         run.check(
-            "Little Ardia answers AXSystemFloatingWindow even when its window class answers the subrole itself",
-            subrole_of(handle(little)).as_deref() == Some("AXSystemFloatingWindow"),
+            "Little Ardia answers AXFloatingWindow even when its window class answers the subrole itself",
+            subrole_of(handle(little)).as_deref() == Some("AXFloatingWindow"),
         );
         run.check(
             "an unmarked window of that class keeps its own answer",
@@ -453,7 +534,7 @@ mod macos {
         float_for_window_managers(handle(super_marked), WindowRole::Floating);
         run.check(
             "a super-calling subclass answers its marked subrole",
-            subrole_of(handle(super_marked)).as_deref() == Some("AXSystemFloatingWindow"),
+            subrole_of(handle(super_marked)).as_deref() == Some("AXFloatingWindow"),
         );
         run.check(
             "an unmarked super-calling subclass calls through to NSWindow without recursing",
@@ -480,13 +561,15 @@ mod macos {
         let settings = window(0.0, 0.0, 820.0, 641.0, UTILITY);
         let hidden_until_placed = !visible(settings);
         let shown = place_utility(handle(settings), UtilityWindowKind::Settings, false);
+        let [width, height] = ardia_ui::settings::SETTINGS_SIZE.map(f64::from);
+        let [min_width, min_height] = ardia_ui::settings::SETTINGS_MIN_SIZE.map(f64::from);
         run.check(
-            "Settings opens at 820 by 640 with its 720 by 480 minimum and shows once placed",
+            "Settings opens at its default size with its minimum enforced and shows once placed",
             hidden_until_placed
                 && shown
                 && visible(settings)
-                && sized(content(settings), 820.0, 640.0)
-                && sized(min_size(settings), 720.0, 480.0),
+                && sized(content(settings), width, height)
+                && sized(min_size(settings), min_width, min_height),
         );
         let placed = frame(settings);
         let moved = NSRect::new(
@@ -1039,6 +1122,7 @@ mod macos {
         utility_windows(&mut run);
         restore_minimized_destination(&mut run);
         window_manager_roles(&mut run);
+        window_switcher_titles(&mut run);
         window_frames_released_on_close(&mut run);
         intro_cover(&mut run);
         hidden_page_shelves(&mut run);

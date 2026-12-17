@@ -81,6 +81,22 @@ struct TabsPage: View {
         }
         .pickerStyle(.menu)
         .tint(.secondary)
+        Button {
+          actions.open(.archive)
+        } label: {
+          HStack {
+            Text("Archived Tabs")
+              .foregroundStyle(.primary)
+            Spacer()
+            Image(systemName: "chevron.forward")
+              .font(.footnote.weight(.semibold))
+              .foregroundStyle(.tertiary)
+              .accessibilityHidden(true)
+          }
+          .contentShape(.rect)
+        }
+        .tint(.primary)
+        .accessibilityHint(Text("Opens your archived tabs"))
       }
       Section {
         Button(String(localized: "Export Open Tabs")) { actions.run(.exportTabs) }
@@ -129,9 +145,7 @@ struct SearchPage: View {
         Toggle(String(localized: "Search Engine Suggestions"), isOn: services.binding(.searchSuggestions))
       }
       Section {
-        NavigationLink {
-          CustomSiteSearchesPage(core: model.core)
-        } label: {
+        NavigationLink(value: SettingsPage.siteSearches) {
           LabeledContent(SiteSearchCopy.title, value: SiteSearchCopy.summary(siteSearchCount))
         }
       } footer: {

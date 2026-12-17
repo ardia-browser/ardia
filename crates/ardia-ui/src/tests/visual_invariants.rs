@@ -16,16 +16,16 @@ use gpui::{
 };
 
 use super::a11y_scenes_onboarding as onboarding_scenes;
-use super::support::{Browser, FRAME, tab_row_selector};
+use super::support::settings_window;
+use super::support::{Browser, FRAME, InWindow, OpenWindow, dot_selector, tab_row_selector};
 use crate::host::{AppIconChoice, LoginItemState, UpdateChannel, UpdaterState};
 use crate::host_data::{SyncStatus, SyncedProfile};
 use crate::look::Look;
 use crate::mock::MockUiHost;
 use crate::onboarding::flow::QuestionId;
 use crate::settings::SettingsWindowView;
-use crate::settings::panes as settings_panes;
 use crate::settings::rows::Pane;
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
+use crate::{UiHost, bind_global_keybindings};
 
 const NORMAL_TEXT_CONTRAST: f32 = 4.5;
 const LARGE_UI_CONTRAST: f32 = 3.0;
@@ -336,33 +336,26 @@ fn open_settings_at(
         .expect("main window");
     stage_rich_settings_host(&host, appearance, theme);
     let shared: Arc<dyn UiHost> = host.clone();
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings window")
-        .downcast::<SettingsWindowView>()
-        .expect("settings view");
+    let handle = settings_window(cx, shared);
     let visual = VisualTestContext::from_window(handle.into(), cx);
     visual.simulate_resize(size(px(width), px(height)));
     visual.run_until_parked();
-    handle
-        .update(cx, |_, window, cx| {
-            window.activate_a11y_for_tests();
-            window.refresh();
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |_, window, cx| {
+        window.activate_a11y_for_tests();
+        window.refresh();
+        cx.notify();
+    });
     cx.run_until_parked();
     (host, handle)
 }
 
 fn draw_and_measure_primitives(cx: &mut TestAppContext, window: AnyWindowHandle) -> usize {
-    cx.update_window(window, |_, window, cx| {
+    cx.in_window(window, |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scene = window.rendered_scene().flatten_groups();
         scene.quads.len() + scene.monochrome_sprites.len() + scene.polychrome_sprites.len()
     })
-    .expect("open")
 }
 
 fn interactive_role(role: Role) -> bool {
@@ -486,10 +479,19 @@ fn settings_panes_fit_without_clipping_or_overflow_across_widths_and_themes(
         let (_host, handle) = open_settings_at(cx, width, height, appearance, theme);
         let viewport = size(px(width), px(height));
 
-        for pane in Pane::ALL {
+        use crate::settings::subpages::{Detail, Preferences};
+        let roots = Pane::ALL.into_iter().map(|pane| (pane, None));
+        let nested = Preferences::ALL
+            .into_iter()
+            .map(|page| (page.pane(), Some(page)));
+        for (pane, page) in roots.chain(nested) {
+            let case_name = format!("{case_name}/{}", page.map_or("root", Preferences::key));
             handle
                 .update(cx, |view, window, cx| {
                     view.select(pane, cx);
+                    if let Some(page) = page {
+                        view.visit_detail(Some(Detail::Preferences(page)), cx);
+                    }
                     window.refresh();
                     cx.notify();
                 })
@@ -531,11 +533,9 @@ fn settings_panes_fit_without_clipping_or_overflow_across_widths_and_themes(
                 violations.push(err);
             }
 
-            let (tree, scale) = handle
-                .update(cx, |_, window, _| {
-                    (window.a11y_tree_for_tests(), window.scale_factor())
-                })
-                .expect("open");
+            let (tree, scale) = handle.with_view(cx, |_, window, _| {
+                (window.a11y_tree_for_tests(), window.scale_factor())
+            });
             if let Some(update) = tree {
                 for (_, node) in &update.nodes {
                     if !(interactive_role(node.role()) || node.supports_action(A11yAction::Click)) {
@@ -576,11 +576,9 @@ fn settings_panes_fit_without_clipping_or_overflow_across_widths_and_themes(
                 }
             }
 
-            let (quads, scale) = handle
-                .update(cx, |_, window, _| {
-                    (window.painted_quads(), window.scale_factor())
-                })
-                .expect("open");
+            let (quads, scale) = handle.with_view(cx, |_, window, _| {
+                (window.painted_quads(), window.scale_factor())
+            });
             let card_right = f32::from(card.right());
             for quad in &quads {
                 let q = quad.bounds;
@@ -604,9 +602,7 @@ fn settings_panes_fit_without_clipping_or_overflow_across_widths_and_themes(
             }
         }
 
-        handle
-            .update(cx, |_, window, _| window.remove_window())
-            .expect("open");
+        handle.with_view(cx, |_, window, _| window.remove_window());
         cx.run_until_parked();
     }
 
@@ -614,6 +610,66 @@ fn settings_panes_fit_without_clipping_or_overflow_across_widths_and_themes(
         violations.is_empty(),
         "Settings bounds/overflow violations:\n{}",
         violations.join("\n")
+    );
+}
+
+fn add_switcher_icons(host: &MockUiHost, names: &[&str]) {
+    let first_profile = host.store().snapshot().profile_order[0].clone();
+    host.dispatch(Action::UpdateProfile {
+        profile: first_profile,
+        patch: ProfilePatch {
+            icon: Some(Some("⭐".into())),
+            ..ProfilePatch::default()
+        },
+    });
+    for &name in names {
+        host.dispatch(Action::CreateProfile {
+            name: name.into(),
+            color: Some(ProfileColor::Blue),
+            icon: Some("🏠".into()),
+        });
+    }
+}
+
+#[gpui::test]
+fn profile_icons_stay_put_when_only_one_profile_has_downloads(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |host| {
+        seed_downloads_for_all_profiles(host);
+        add_switcher_icons(host, &["Work", "Home", "Gym", "Music", "Travel"]);
+    });
+    browser.patch(
+        cx,
+        SettingsPatch::new()
+            .set("sidebarWidth", 230.0)
+            .set("addressBar", "sidebar"),
+    );
+    let order = browser.state().profile_order.clone();
+    let cells = |cx: &mut TestAppContext| {
+        order
+            .iter()
+            .map(|id| browser.drawn(cx, dot_selector(id)))
+            .collect::<Vec<_>>()
+    };
+    let downloads = browser.drawn(cx, "downloads-button");
+    let original = cells(cx);
+    assert!(original[0].left() >= downloads.right());
+    for cell in &original {
+        assert_eq!(
+            cell.size.width,
+            px(crate::sidebar::footer::SWITCHER_ICON_CELL)
+        );
+    }
+    browser.click(cx, dot_selector(&order[1]));
+    assert_eq!(browser.profile(), order[1]);
+    assert!(browser.bounds(cx, "downloads-button").is_none());
+    assert_eq!(cells(cx), original);
+
+    browser.act(cx, Action::ClearDownloads { window: None });
+    let centered = cells(cx);
+    assert!(centered[0].left() < original[0].left());
+    assert_eq!(
+        centered[0].left() + centered[5].right(),
+        browser.drawn(cx, "sidebar").center().x * 2.0
     );
 }
 
@@ -634,24 +690,13 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                         .set("interfaceStyle", "classic"),
                     from_sync: false,
                 });
-                let first_profile = host.store().snapshot().profile_order[0].clone();
-                host.dispatch(Action::UpdateProfile {
-                    profile: first_profile,
-                    patch: ProfilePatch {
-                        icon: Some(Some("⭐".into())),
-                        ..ProfilePatch::default()
-                    },
-                });
-                for name in ["Work", "Home", "Gym", "Music", "Travel", "Games", "Study"] {
-                    host.dispatch(Action::CreateProfile {
-                        name: name.into(),
-                        color: Some(ProfileColor::Blue),
-                        icon: Some("🏠".into()),
-                    });
-                }
+                add_switcher_icons(
+                    host,
+                    &["Work", "Home", "Gym", "Music", "Travel", "Games", "Study"],
+                );
                 seed_downloads_for_all_profiles(host);
             });
-            let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            let visual = browser.visual(cx);
             visual.simulate_resize(size(px(1024.0), px(700.0)));
             visual.run_until_parked();
 
@@ -660,13 +705,7 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
 
             for &active_idx in &[0usize, order.len() / 2, order.len() - 1] {
                 let active = order[active_idx].clone();
-                browser.act(
-                    cx,
-                    Action::SwitchProfile {
-                        window: browser.window.clone(),
-                        profile: active.clone(),
-                    },
-                );
+                browser.switch_profile(cx, &active);
                 browser.new_tab(cx, "https://example.com/");
                 browser.redraw(cx);
                 let sidebar = browser
@@ -712,12 +751,11 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                 }
 
                 let downloads_in_footer = placement == "sidebar";
-                let side_room = if downloads_in_footer {
-                    crate::sidebar::footer::side_room_beside_downloads()
+                let room = if downloads_in_footer {
+                    sidebar_w - crate::sidebar::footer::side_room_beside_downloads()
                 } else {
-                    ardia_theme::layout::sidebar::INSET
+                    sidebar_w - 2.0 * ardia_theme::layout::sidebar::INSET
                 };
-                let room = sidebar_w - 2.0 * side_room;
                 if let Err(err) = check_active_switcher_icon(
                     f32::from(active_bounds.size.width),
                     &inactive_widths,
@@ -850,10 +888,7 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                 }
             }
 
-            browser
-                .handle
-                .update(cx, |_, window, _| window.remove_window())
-                .expect("open");
+            browser.update(cx, |_, window, _| window.remove_window());
             cx.run_until_parked();
         }
     }
@@ -867,24 +902,18 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
     for i in 0..8 {
         strip_browser.new_tab(cx, &format!("https://tab{i}.example/"));
     }
-    let visual = VisualTestContext::from_window(strip_browser.handle.into(), cx);
+    let visual = strip_browser.visual(cx);
     visual.simulate_resize(size(px(900.0), px(640.0)));
     visual.run_until_parked();
-    strip_browser
-        .handle
-        .update(cx, |_, window, cx| {
-            window.activate_a11y_for_tests();
-            window.refresh();
-            cx.notify();
-        })
-        .expect("open");
+    strip_browser.update(cx, |_, window, cx| {
+        window.activate_a11y_for_tests();
+        window.refresh();
+        cx.notify();
+    });
     cx.run_until_parked();
-    let (strip_tree, strip_scale) = strip_browser
-        .handle
-        .update(cx, |_, window, _| {
-            (window.a11y_tree_for_tests(), window.scale_factor())
-        })
-        .expect("open");
+    let (strip_tree, strip_scale) = strip_browser.update(cx, |_, window, _| {
+        (window.a11y_tree_for_tests(), window.scale_factor())
+    });
     if let Some(update) = strip_tree {
         let viewport = size(px(900.0), px(640.0));
         for (_, node) in &update.nodes {
@@ -1019,7 +1048,7 @@ fn wcag_contrast_holds_across_light_dark_and_saturated_themes(cx: &mut TestAppCo
         });
         let state = host.store().snapshot();
         let look = Look::new(&state, "", window_app);
-        let bg = hsla_to_rgba(settings_panes::window_fill(look.p.dark));
+        let bg = hsla_to_rgba(look.p.canvas());
         for (name, fg, min) in [
             (
                 "settings.text",
@@ -1111,15 +1140,12 @@ fn wcag_contrast_holds_across_light_dark_and_saturated_themes(cx: &mut TestAppCo
                 (quads, scale, tint)
             })
             .expect("open");
-        let (backdrop, viewport) = browser
-            .handle
-            .update(cx, |view, window, _| {
-                (
-                    view.backdrop().fallback_backdrop(window),
-                    window.viewport_size(),
-                )
-            })
-            .expect("open");
+        let (backdrop, viewport) = browser.update(cx, |view, window, _| {
+            (
+                view.backdrop().fallback_backdrop(window),
+                window.viewport_size(),
+            )
+        });
         let backdrop = backdrop.expect("a test window paints its own backdrop");
         let viewport = [f32::from(viewport.width), f32::from(viewport.height)];
         let labels = crate::primitives::fade_label::take_painted_labels();
@@ -1152,10 +1178,7 @@ fn wcag_contrast_holds_across_light_dark_and_saturated_themes(cx: &mut TestAppCo
             }
         }
 
-        browser
-            .handle
-            .update(cx, |_, window, _| window.remove_window())
-            .expect("open");
+        browser.update(cx, |_, window, _| window.remove_window());
         cx.run_until_parked();
     }
 
@@ -1170,13 +1193,11 @@ fn wcag_contrast_holds_across_light_dark_and_saturated_themes(cx: &mut TestAppCo
 fn the_app_icon_picker_says_so_when_the_desktop_keeps_its_own_window_icon(cx: &mut TestAppContext) {
     let (host, handle) = open_settings_at(cx, 820.0, 640.0, "light", None);
     let note_shown = |cx: &mut TestAppContext| {
-        handle
-            .update(cx, |view, window, cx| {
-                view.select(Pane::Appearance, cx);
-                window.refresh();
-                cx.notify();
-            })
-            .expect("open");
+        handle.with_view(cx, |view, window, cx| {
+            view.select(Pane::Appearance, cx);
+            window.refresh();
+            cx.notify();
+        });
         cx.run_until_parked();
         let _ = draw_and_measure_primitives(cx, handle.into());
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
@@ -1185,8 +1206,7 @@ fn the_app_icon_picker_says_so_when_the_desktop_keeps_its_own_window_icon(cx: &m
             visual.debug_bounds("app-icon-note").is_some(),
         );
         let tree = handle
-            .update(cx, |_, window, _| window.a11y_tree_for_tests())
-            .expect("open")
+            .with_view(cx, |_, window, _| window.a11y_tree_for_tests())
             .expect("a11y tree");
         let read_out = tree.nodes.iter().any(|(_, node)| {
             node.role() == Role::Label
@@ -1256,13 +1276,11 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
     cx: &mut TestAppContext,
 ) {
     let (_host, handle) = open_settings_at(cx, 820.0, 640.0, "light", None);
-    handle
-        .update(cx, |view, window, cx| {
-            view.select(Pane::Appearance, cx);
-            window.refresh();
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.select(Pane::Appearance, cx);
+        window.refresh();
+        cx.notify();
+    });
     cx.run_until_parked();
 
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
@@ -1293,9 +1311,7 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
         targets.push(bounds.center());
     }
 
-    let loads_before = handle
-        .update(cx, |_, window, _| window.pending_asset_loads())
-        .expect("open");
+    let loads_before = handle.with_view(cx, |_, window, _| window.pending_asset_loads());
     let mut peak = baseline;
     let mut first_pass_peak = 0usize;
     let mut last_pass_peak = 0usize;
@@ -1316,9 +1332,7 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
         last_pass_peak = pass_peak;
     }
 
-    let loads_after = handle
-        .update(cx, |_, window, _| window.pending_asset_loads())
-        .expect("open");
+    let loads_after = handle.with_view(cx, |_, window, _| window.pending_asset_loads());
     check_hover_decode_budget(
         "settings-app-icon-picker",
         loads_before,
@@ -1332,9 +1346,7 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
         "settings hover sweep primitives drifted from {first_pass_peak} to {last_pass_peak}"
     );
 
-    handle
-        .update(cx, |_, window, _| window.remove_window())
-        .expect("open");
+    handle.with_view(cx, |_, window, _| window.remove_window());
     cx.run_until_parked();
 
     let browser = Browser::open(cx);
@@ -1351,25 +1363,17 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
             )),
         );
         let tab = browser.new_tab(cx, &format!("https://site{i}.example/"));
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: tab.clone(),
-                update: ardia_state::PageUpdate {
-                    favicon: Some(Some(favicon_url)),
-                    title: Some(format!("Tab {i}")),
-                    ..Default::default()
-                },
+            &tab,
+            ardia_state::PageUpdate {
+                favicon: Some(Some(favicon_url)),
+                title: Some(format!("Tab {i}")),
+                ..Default::default()
             },
         );
         if i == 0 {
-            browser.act(
-                cx,
-                Action::SetPin {
-                    tab: tab.clone(),
-                    pin: Some(TabPin::TILE),
-                },
-            );
+            browser.set_pin(cx, &tab, Some(TabPin::TILE));
         }
         tabs.push(tab);
     }
@@ -1390,24 +1394,18 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
         row_centers.len()
     );
 
-    let sidebar_loads_before = browser
-        .handle
-        .update(cx, |_, window, _| window.pending_asset_loads())
-        .expect("open");
+    let sidebar_loads_before = browser.update(cx, |_, window, _| window.pending_asset_loads());
     let mut sidebar_peak = sidebar_baseline;
     for _ in 0..3 {
         for &pos in &row_centers {
-            let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            let mut visual = browser.visual(cx);
             visual.simulate_mouse_move(pos, None, Modifiers::none());
             visual.run_until_parked();
             let count = draw_and_measure_primitives(cx, browser.handle.into());
             sidebar_peak = sidebar_peak.max(count);
         }
     }
-    let sidebar_loads_after = browser
-        .handle
-        .update(cx, |_, window, _| window.pending_asset_loads())
-        .expect("open");
+    let sidebar_loads_after = browser.update(cx, |_, window, _| window.pending_asset_loads());
     check_hover_decode_budget(
         "sidebar-rows",
         sidebar_loads_before,
@@ -1417,9 +1415,6 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
     )
     .expect("sidebar hover budget");
 
-    browser
-        .handle
-        .update(cx, |_, window, _| window.remove_window())
-        .expect("open");
+    browser.update(cx, |_, window, _| window.remove_window());
     cx.run_until_parked();
 }

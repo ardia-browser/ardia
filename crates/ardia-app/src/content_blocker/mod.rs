@@ -1,4 +1,5 @@
 mod grammar;
+mod launch;
 pub mod menu_pick;
 pub mod migration;
 pub mod pick;
@@ -27,6 +28,7 @@ use futures::channel::oneshot;
 use serde_json::{Value, json};
 
 pub use grammar::{MAX_HIDING_FILTER, hidden_list, hiding_filter, savable_picked_selector};
+pub use launch::{LAUNCH_READ_FOR, LAUNCH_READ_LONGEST_WAIT, LAUNCH_RECOVERY_FOR, slow_start_wait};
 pub use migration::migrate_legacy_storage;
 pub use scripts::{is_blocked_page, opens_behind};
 
@@ -39,8 +41,6 @@ pub const RETRY_AFTER: Duration = Duration::from_millis(250);
 pub const PAGE_IDLE: Duration = Duration::from_secs(10);
 pub const SETTLE_AFTER_LAUNCH: Duration = Duration::from_millis(1500);
 pub const INHERIT_FOR: Duration = Duration::from_secs(180);
-pub const LAUNCH_READ_FOR: Duration = Duration::from_secs(16);
-pub const LAUNCH_READ_LONGEST_WAIT: Duration = Duration::from_secs(8);
 pub const PAGE_LOAD_LIMIT: Duration = Duration::from_secs(10);
 
 type ProfileLock = Arc<futures::lock::Mutex<()>>;
@@ -86,10 +86,6 @@ pub struct BlockerBook {
 impl BlockerBook {
     fn lock_for(&mut self, profile: EngineProfileId) -> ProfileLock {
         Arc::clone(self.locks.entry(profile).or_default())
-    }
-
-    pub fn view(&self) -> Option<&ContentBlockerView> {
-        self.view.as_ref()
     }
 
     fn keys(&mut self) -> Arc<PickerKeys> {
@@ -234,26 +230,12 @@ pub fn delay(duration: Duration) -> oneshot::Receiver<()> {
     crate::counted::sleep_under("ardia-blocker-timer", duration)
 }
 
-pub fn slow_start_wait(retry: u32) -> Duration {
-    Duration::from_secs(1 << retry.min(3)).min(LAUNCH_READ_LONGEST_WAIT)
-}
-
 struct Inheriting(Weak<AppCoordinator>, EngineProfileId);
 
 impl Drop for Inheriting {
     fn drop(&mut self) {
         if let Some(me) = self.0.upgrade() {
             me.bridge.lock().blocker.inheriting.remove(&self.1);
-        }
-    }
-}
-
-struct LaunchReading(Weak<AppCoordinator>);
-
-impl Drop for LaunchReading {
-    fn drop(&mut self) {
-        if let Some(me) = self.0.upgrade() {
-            me.bridge.lock().blocker.launch_reading = false;
         }
     }
 }
@@ -595,7 +577,7 @@ impl AppCoordinator {
             .and_then(|_| crate::request_ticket::current());
         async move {
             let _turn = lock.lock().await;
-            let deadline = launch_deadline.unwrap_or(upgrade(&me)?.clock_now() + OP_SECONDS);
+            let deadline = launch::call_deadline(upgrade(&me)?.clock_now(), launch_deadline);
             let mut attempts = ATTEMPTS;
             let mut held: Option<crate::hidden_windows::HiddenReservation> = None;
             let outcome = loop {
@@ -671,7 +653,8 @@ impl AppCoordinator {
                     }
                 };
                 drop(coordinator);
-                let attempt = match page_loaded(&me, tab, &origin, launch_deadline).await {
+                let page_deadline = launch_deadline.map(|_| deadline);
+                let attempt = match page_loaded(&me, tab, &origin, page_deadline).await {
                     Ok(()) => {
                         let coordinator = upgrade(&me)?;
                         if let Err(problem) = crate::request_ticket::check_write(ticket.as_ref()) {
@@ -1016,70 +999,6 @@ impl AppCoordinator {
         }
     }
 
-    fn read_content_blocker_at_launch(&self) {
-        let me = self.weak();
-        let clock = self.clock();
-        let deadline = {
-            let mut bridge = self.bridge.lock();
-            bridge.blocker.launch_reading = true;
-            bridge
-                .blocker
-                .launch_deadline
-                .take()
-                .unwrap_or_else(|| clock.now() + LAUNCH_READ_FOR)
-        };
-        let reading = LaunchReading(me.clone());
-        self.spawn(async move {
-            let _reading = reading;
-            for attempt in 0.. {
-                if attempt > 0 {
-                    let due = clock.now() + slow_start_wait(attempt - 1);
-                    if due >= deadline {
-                        break;
-                    }
-                    if let Some(me) = me.upgrade() {
-                        me.bridge.lock().blocker.launch_read_due = Some(due);
-                    }
-                    if clock
-                        .sleep_until("ardia-blocker-launch-read", due)
-                        .await
-                        .is_err()
-                    {
-                        return;
-                    }
-                }
-                let Some(coordinator) = me.upgrade() else {
-                    return;
-                };
-                coordinator.bridge.lock().blocker.launch_read_due = None;
-                if coordinator.is_shutting_down() {
-                    return;
-                }
-                if attempt > 0 {
-                    if coordinator.blocker_extension().is_none()
-                        || coordinator
-                            .content_blocker_view()
-                            .is_some_and(|view| view.stats.error.is_none())
-                    {
-                        return;
-                    }
-                    ardia_telemetry::counts::count("content_blocker_launch_read_retried");
-                }
-                if clock.now() >= deadline {
-                    break;
-                }
-                let Some(read) = coordinator.read_content_blocker(Some(deadline)) else {
-                    return;
-                };
-                drop(coordinator);
-                if read.await {
-                    return;
-                }
-            }
-            ardia_telemetry::counts::count("content_blocker_launch_read_gave_up");
-        });
-    }
-
     fn read_content_blocker(
         &self,
         deadline: Option<Instant>,
@@ -1112,9 +1031,19 @@ impl AppCoordinator {
                 },
                 Err(error) => unavailable(version, error),
             };
-            let answered = view.stats.error.is_none();
+            let mut answered = view.stats.error.is_none();
             let user_filters = if let Some(me) = me.upgrade() {
-                let changed = me.bridge.lock().blocker.view.replace(view.clone()) != Some(view);
+                let changed = {
+                    let mut bridge = me.bridge.lock();
+                    let current = &mut bridge.blocker.view;
+                    let superseded = deadline.is_some()
+                        && !answered
+                        && current
+                            .as_ref()
+                            .is_some_and(|view| view.stats.error.is_none());
+                    answered |= superseded;
+                    !superseded && current.replace(view.clone()) != Some(view)
+                };
                 if changed {
                     me.signal.emit(HostTopics::SITE);
                 }

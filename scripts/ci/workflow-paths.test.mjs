@@ -125,14 +125,14 @@ function assertRepoJobStartsOnNamedPaths(repo, files, root = REPO) {
 test("Checks starts on the paths its jobs read, the same on pull requests and on main", () => {
   const text = workflow("checks.yml");
   const filters = changeFilters(text);
-  assert.deepEqual(Object.keys(filters).sort(), ["code", "docs", "phone", "pin", "repo"]);
+  assert.deepEqual(Object.keys(filters).sort(), ["code", "docs", "phone", "pin", "repo", "translate", "vault"]);
   assertTriggersMatchFilters(triggerPaths(text, "pull_request"), filters, ".github/workflows/checks.yml");
   assert.match(text, /^  push:\n    branches: \[main\]\n    paths: \*inputs$/m);
 });
 
 test("every Checks job runs when its filter matches, when the filter can't tell and when the changes job fails", () => {
   const text = workflow("checks.yml");
-  for (const name of ["code", "docs", "repo", "phone", "pin"]) {
+  for (const name of ["code", "docs", "repo", "phone", "pin", "vault", "translate"]) {
     const fallback = `      ${name}: \${{ steps.filter.outcome != 'success' || steps.filter.outputs.${name} == 'true' }}`;
     assert.ok(text.includes(fallback), `${name} falls back to running`);
   }
@@ -141,17 +141,17 @@ test("every Checks job runs when its filter matches, when the filter can't tell 
   const changes = jobs.find((job) => job.startsWith("changes:\n"));
   assert.match(changes, new RegExp(`\\n    needs: gate\\n    if: \\$\\{\\{ !cancelled\\(\\) && ${letThrough} \\}\\}\\n`), "the changes job waits for the fork vouch gate");
   const downstream = jobs.filter((job) => /\n    needs: \[gate, changes\]\n/.test(job));
-  assert.equal(downstream.length, 3, "three jobs wait on the vouch gate and the changes job");
+  assert.equal(downstream.length, 5, "five jobs wait on the vouch gate and the changes job");
   for (const job of downstream) {
     const name = job.match(/^[a-z0-9-]+/)[0];
     assert.match(
       job,
-      new RegExp(`\\n    if: \\$\\{\\{ !cancelled\\(\\) && ${letThrough} && \\(needs\\.changes\\.result != 'success' \\|\\| needs\\.changes\\.outputs\\.(code|repo|phone) == 'true'\\) \\}\\}\\n`),
+      new RegExp(`\\n    if: \\$\\{\\{ !cancelled\\(\\) && ${letThrough} && \\(needs\\.changes\\.result != 'success' \\|\\| needs\\.changes\\.outputs\\.(code|repo|phone|vault|translate) == 'true'\\) \\}\\}\\n`),
       `${name} runs when the changes job failed or timed out, but never past a vouch gate that held it back`,
     );
     assert.match(
       job,
-      /\n    concurrency:\n      group: checks-(?:code|phone|repo-\$\{\{ matrix\.shard \}\})-\$\{\{ github\.ref \}\}\n      cancel-in-progress: true\n/,
+      /\n    concurrency:\n      group: checks-(?:code|phone|vault|translate|repo-\$\{\{ matrix\.shard \}\})-\$\{\{ github\.ref \}\}\n      cancel-in-progress: true\n/,
       `${name} cancels only superseded runs of the same job on main`,
     );
   }
@@ -271,7 +271,7 @@ test("gpui.yml uploads a dmg of the selected macOS bundle and GPUI crates requir
   const text = workflow("gpui.yml");
   const bundle = text.match(/^  bundle:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.ok(bundle, "gpui.yml has a bundle job");
-  assert.match(bundle, /hdiutil create -quiet -volname "\$volume" -srcfolder "\$RUNNER_TEMP\/gpui-app\/Ardia\.app" -srcfolder "\$readme" -ov -format UDZO "\$DMG"/);
+  assert.match(bundle, /hdiutil create -quiet -volname "\$volume" -srcfolder "\$RUNNER_TEMP\/gpui-app\/Ardia\.app" -srcfolder "\$readme" -ov -format UDZO -imagekey zlib-level=1 "\$DMG"/);
   assert.match(bundle, /^          volume="Ardia-PR-\$PR"$/m);
   assert.match(bundle, /^          built=\$\(git rev-parse HEAD\)\n/m, "the README names the merge commit the checkout built, not only the head");
   assert.match(bundle, /^          Ardia Dev for pull request \$PR: built from \$built, its head$/m);
@@ -284,23 +284,26 @@ test("gpui.yml uploads a dmg of the selected macOS bundle and GPUI crates requir
   assert.equal(bundle.match(/^      - (?:name: Package the app as a dmg\n {8})?if: github\.event_name == 'pull_request'$/gm)?.length, 2, "only a pull request packages and uploads the dmg");
 });
 
-test("gpui.yml builds GPUI Linux once on a 16-vCPU Blacksmith runner with mold, saves its cache and gates GPUI crates", () => {
+test("gpui.yml builds GPUI Linux once on an 8-vCPU Blacksmith runner with mold and a sticky disk, runs free shards and gates GPUI crates", () => {
   const text = workflow("gpui.yml");
   const linux = text.match(/^  linux:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.ok(linux, "gpui.yml has a linux job");
-  assert.match(linux, /^    name: GPUI Linux \(x64\)$/m);
-  assert.match(linux, /^    runs-on: blacksmith-16vcpu-ubuntu-2404$/m);
+  assert.match(linux, /^    name: GPUI Linux \(x64\) build$/m);
+  assert.match(linux, /^    runs-on: blacksmith-8vcpu-ubuntu-2404$/m);
   assert.doesNotMatch(linux, /matrix/, "one job builds the test binaries once instead of every shard building them");
   assert.match(linux, /^          use_mold: "true"$/m);
   assert.match(linux, /run_linux_os == 'true' && '--harnesses'/);
-  assert.match(linux, /^          save: \$\{\{ steps\.env\.outputs\.save \}\}$/m);
-  assert.match(linux, /^          name: gpui-report-linux-1$/m);
+  assert.match(linux, /^          name: gpui-linux-tests$/m);
+  const linuxTest = text.match(/^  linux-test:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
+  assert.ok(linuxTest, "gpui.yml has a linux-test shard job");
+  assert.match(linuxTest, /^    runs-on: ubuntu-24\.04$/m);
+  assert.match(linuxTest, /^          name: gpui-report-linux-\$\{\{ matrix\.shard \}\}$/m);
   const lint = text.match(/^  lint:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
-  assert.match(lint, /^    runs-on: blacksmith-8vcpu-ubuntu-2404$/m);
+  assert.match(lint, /^    runs-on: blacksmith-4vcpu-ubuntu-2404$/m);
   assert.match(lint, /^          use_mold: "true"$/m);
-  assert.match(text, /^    name: GPUI Linux shards\n    needs: \[plan, linux\]$/m);
+  assert.match(text, /^    name: GPUI Linux shards\n    needs: \[plan, linux, linux-test\]$/m);
   assert.match(text, /verify-linux "\$RUNNER_TEMP"\/gpui-linux-reports\/linux-\*\.json/);
-  assert.match(text, /^    name: GPUI crates\n    needs: \[plan, lint, linux, linux-shards, macos, bundle, windows-lint, windows-shards\]$/m);
+  assert.match(text, /^    name: GPUI crates\n    needs: \[plan, planner-tests, lint, linux, linux-shards, macos, bundle, windows-lint, windows-shards\]$/m);
   assert.match(text, /args\+=\(--linux "\$RUNNER_TEMP"\/gpui-reports\/linux-\*\.json\)/);
   assert.match(repoFile(".github/actions/rust-env/action.yml"), /linker=mold/);
   assert.match(repoFile("scripts/ci/gpui-linux-dev-packages.sh"), / mold /, "the dev packages install mold");
@@ -342,7 +345,7 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
     [
       ["window_icon::", "()", 7],
       ["foreign_window_shade::", '("--test-threads=1",)', 11],
-      ["window_frame::", '("--test-threads=1",)', 7],
+      ["window_frame::", '("--test-threads=1",)', 8],
       ["taskbar_icon::", '("--test-threads=1",)', 7],
       ["dialog::tests::", '("--include-ignored", "--test-threads=1")', 13],
       ["fast::layers::tests::a_knocked_out_shadow", "()", 1],
@@ -358,26 +361,123 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
   assert.ok(plan.indexOf("      - id: draft\n") < plan.indexOf("      - id: scope\n"), "the label step runs before the plan reads it");
   assert.match(plan, /case "\$labels" in \*'"full-ci"'\*\) full_ci=true ;; esac/);
   assert.match(plan, /^          FULL_CI: \$\{\{ steps\.draft\.outputs\.full_ci \}\}$/m);
-  assert.match(plan, /if \[ "\$GITHUB_EVENT_NAME" = pull_request \] && \[ "\$FULL_CI" != true \]; then\n +git rev-parse [^\n]+\n +python3 -I scripts\/ci\/gpui-plan.py --base HEAD\^1\n +else\n +python3 -I scripts\/ci\/gpui-plan.py --full/);
+  assert.match(plan, /if \[ "\$GITHUB_EVENT_NAME" = pull_request \] && \[ "\$FULL_CI" != true \]; then\n +extra=\(\)\n +\[ "\$LAND" = true \] && extra\+=\(--land\)\n +python3 -I scripts\/ci\/gpui-plan\.py --base HEAD\^1 \$\{extra\[@\]\+"\$\{extra\[@\]\}"\}\n +else\n +python3 -I scripts\/ci\/gpui-plan\.py --full/);
   assert.match(text, /^      windows_tests: \$\{\{ steps\.draft\.outputs\.macos == 'true' && steps\.scope\.outputs\.windows_tests \|\| 'none' \}\}$/m);
   for (const output of ["windows_test_crates_csv", "windows_shards"]) {
     assert.match(text, new RegExp(`^      ${output}: \\$\\{\\{ steps\\.scope\\.outputs\\.${output} \\}\\}$`, "m"));
   }
 });
 
-test("GPUI scope requires both the harness tests and the pinned toolchain before planning", () => {
-  const scope = workflow("gpui.yml").split("\n      - id: scope\n")[1].match(/        run: \|\n((?: {10}[^\n]*\n)+)/)[1];
+test("GPUI runs planner tests alongside builds on pushes and relevant pull requests", (t) => {
+  const { jobs } = YAML.parse(workflow("gpui.yml"));
+  const { plan, "planner-tests": tests, coverage } = jobs;
+  const scope = plan.steps.find((step) => step.id === "scope").run;
+  for (const step of plan.steps) assert.doesNotMatch(step.run ?? "", /rustup\.sh|gpui-tests\.test\.py/);
+  for (const [name, job] of Object.entries(jobs)) {
+    if (name !== "coverage") assert.ok(![job.needs].flat().includes("planner-tests"), `${name} must not wait for planner tests`);
+  }
+  assert.equal(plan.outputs.run_planner_tests, "${{ steps.scope.outputs.run_planner_tests }}");
+  assert.equal(tests.needs, "plan");
+  assert.equal(tests.if, "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_planner_tests == 'true' }}");
+  assert.equal(tests["runs-on"], "ubuntu-24.04");
+  assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/gpui-tests.test.py"));
+  assert.equal(coverage.steps[0].env.PLANNER_TESTS_RESULT, "${{ needs.planner-tests.result }}");
+  assert.equal(coverage.steps[0].env.NEED_PLANNER_TESTS, "${{ needs.plan.outputs.run_planner_tests }}");
+  const dir = mkdtempSync(join(tmpdir(), "gpui-scope-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const commands = [
-    'function scripts/ci/rustup.sh { return "$INSTALL_STATUS"; }',
-    'python3() { if [ "$2" = scripts/ci/gpui-tests.test.py ]; then return "$TEST_STATUS"; fi; echo "$*"; }',
+    'git() { case "$*" in "rev-parse --verify HEAD^2") ;; "diff --name-only HEAD^1 HEAD") echo "$CHANGED" ;; *) return 1 ;; esac; }',
+    'python3() { echo "$*"; }',
     scope,
   ].join("\n");
-  for (const [install, tests] of [[0, 0], [0, 2], [3, 0], [3, 2]]) {
+  for (const [event, changed, run] of [
+    ["push", "", true],
+    ["pull_request", "Cargo.lock\ncrates/ardia-ui/src/lib.rs", true],
+    ["pull_request", "scripts/ci/gpui-plan.py", true],
+    ["pull_request", ".github/workflows/gpui.yml", true],
+    ["pull_request", "Cargo.lock\nthird_party/gpui/src/lib.rs", false],
+  ]) {
+    const output = join(dir, "output");
+    writeFileSync(output, "");
     const result = spawnSync("bash", ["-eo", "pipefail", "-c", commands], {
-      encoding: "utf8", env: { GITHUB_EVENT_NAME: "push", INSTALL_STATUS: String(install), TEST_STATUS: String(tests) },
+      encoding: "utf8", env: { GITHUB_EVENT_NAME: event, CHANGED: changed, GITHUB_OUTPUT: output },
     });
-    assert.equal(result.status === 0, !install && !tests, result.stderr);
-    assert.equal(result.stdout.trim(), install || tests ? "" : "-I scripts/ci/gpui-plan.py --full");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), `-I scripts/ci/gpui-plan.py ${event === "push" ? "--full" : "--base HEAD^1"}`);
+    assert.equal(readFileSync(output, "utf8").trim(), `run_planner_tests=${run}`, changed);
+  }
+});
+
+test("GPUI lint (Linux) runs fmt, pattern lint and clippy in parallel and fails when any one fails", () => {
+  const step = workflow("gpui.yml").split("\n      - name: Rustfmt, pattern lint, and Clippy\n")[1].match(/        run: \|\n((?: {10}[^\n]*\n)+)/)[1];
+  const harness = [
+    'npm() { return 0; }',
+    'cargo() { echo "cargo $*"; return "$CHECK_RC"; }',
+    'function scripts/gpui-checks.sh {',
+    '  case "$*" in',
+    '    fmt) echo "fmt-out"; return "$FMT_RC" ;;',
+    '    lint) echo "lint-out"; return "$LINT_RC" ;;',
+    '    *clippy*) echo "clippy-out"; return "$CLIPPY_RC" ;;',
+    '    check) echo "check-out"; return "$CHECK_RC" ;;',
+    '  esac',
+    '}',
+    step,
+  ].join("\n");
+  for (const [fmt, lint, check, clippy] of [[0, 0, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) {
+    const tmp = mkdtempSync(join(tmpdir(), "gpui-lint-test-"));
+    try {
+      const result = spawnSync("bash", ["-eo", "pipefail", "-c", harness], {
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          RUNNER_TEMP: tmp,
+          FULL: "true",
+          RUN_CLIPPY: "true",
+          GPUI_CRATES: "ardia-state,ardia-ui",
+          FMT_RC: String(fmt),
+          LINT_RC: String(lint),
+          CHECK_RC: String(check),
+          CLIPPY_RC: String(clippy),
+        },
+      });
+      const ok = !fmt && !lint && !check && !clippy;
+      assert.equal(result.status === 0, ok, result.stdout + result.stderr);
+      assert.match(result.stdout, /fmt-out/);
+      assert.match(result.stdout, /lint-out/);
+      assert.match(result.stdout, /cargo check --locked --workspace --all-targets --exclude ardia-state --exclude ardia-ui/);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+  for (const [full, runClippy, expectCheck, expectClippy] of [
+    ["false", "true", false, true],
+    ["false", "false", false, false],
+    ["true", "false", true, false],
+  ]) {
+    const tmp = mkdtempSync(join(tmpdir(), "gpui-lint-mode-"));
+    try {
+      const result = spawnSync("bash", ["-eo", "pipefail", "-c", harness], {
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          RUNNER_TEMP: tmp,
+          FULL: full,
+          RUN_CLIPPY: runClippy,
+          GPUI_CRATES: runClippy === "true" ? "ardia-state" : "none",
+          FMT_RC: "0",
+          LINT_RC: "0",
+          CHECK_RC: "0",
+          CLIPPY_RC: "0",
+        },
+      });
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.match(result.stdout, /fmt-out/);
+      assert.match(result.stdout, /lint-out/);
+      assert.equal(/check-out|cargo check/.test(result.stdout), expectCheck, result.stdout);
+      assert.equal(/clippy-out/.test(result.stdout), expectClippy, result.stdout);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   }
 });
 
@@ -396,21 +496,50 @@ test("GPUI aggregators allow planned skips and reject missing jobs and failed re
     check(job, { NEED_LINUX: "true", WINDOWS_TESTS: "focused", LINUX_RESULT: "skipped", WINDOWS_RESULT: "failure" }, false);
   }
   const env = {
+    NEED_PLANNER_TESTS: "true", PLANNER_TESTS_RESULT: "success",
     NEED_LINUX: "true", LINT_RESULT: "success", LINUX_RESULT: "success", LINUX_SHARDS_RESULT: "success",
     NEED_MACOS: "false", MACOS_RESULT: "skipped", NEED_BUNDLE: "false", BUNDLE_RESULT: "skipped",
     NEED_WINDOWS_LINT: "false", WINDOWS_LINT_RESULT: "skipped", WINDOWS_SHARDS_RESULT: "success",
   };
   assert.match(check("coverage", env, true), /::notice::/);
+  check("coverage", { ...env, NEED_PLANNER_TESTS: "false", PLANNER_TESTS_RESULT: "skipped" }, true);
+  for (const result of ["skipped", "failure", "cancelled"]) check("coverage", { ...env, PLANNER_TESTS_RESULT: result }, false);
   check("coverage", { ...env, NEED_MACOS: "true", MACOS_RESULT: "success" }, true);
   check("coverage", { ...env, NEED_BUNDLE: "true", BUNDLE_RESULT: "success" }, true);
   for (const name of ["NEED_MACOS", "NEED_BUNDLE", "NEED_WINDOWS_LINT"]) check("coverage", { ...env, [name]: "true" }, false);
   for (const name of ["LINUX_SHARDS_RESULT", "WINDOWS_SHARDS_RESULT", "LINT_RESULT", "LINUX_RESULT"]) check("coverage", { ...env, [name]: "failure" }, false);
 });
 
+test("Linux GPUI consumers wait only for their own architecture's build", () => {
+  const { jobs } = YAML.parse(workflow("linux.yml"));
+  for (const id of ["gpui-x64", "gpui-arm64"]) {
+    assert.deepEqual(jobs[id]?.needs, ["gate", "identity"], id);
+  }
+  assert.match(jobs["gpui-x64"].if, /inputs\.cpu != 'arm64'/);
+  assert.ok(jobs["gpui-arm64"].if.includes("(inputs.cpu == 'arm64' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true'))"));
+  assert.equal(jobs["gpui-verify"]["runs-on"], "ubuntu-24.04");
+  assert.equal(jobs["gpui-verify-arm64"]["runs-on"], "ubuntu-24.04-arm");
+  for (const [id, build, prerequisites] of [
+    ["gpui-verify", "gpui-x64", ["gate", "identity"]],
+    ["gpui-install", "gpui-x64", ["gate", "identity"]],
+    ["gpui-verify-arm64", "gpui-arm64", ["gate", "identity"]],
+    ["release-flatpak-arm64", "gpui-arm64", ["identity"]],
+  ]) {
+    assert.deepEqual(jobs[id].needs, [...prerequisites, build], id);
+    assert.ok(jobs[id].if.includes(`needs.${build}.result == 'success'`), id);
+  }
+  for (const [x64, arm64] of [["gpui-x64", "gpui-arm64"], ["gpui-verify", "gpui-verify-arm64"]]) {
+    assert.equal(jobs[x64].steps, jobs[arm64].steps, `${x64} and ${arm64} share steps`);
+    assert.equal(jobs[x64].env.CPU, "x64");
+    assert.equal(jobs[arm64].env.CPU, "arm64");
+    assert.doesNotMatch(JSON.stringify([jobs[x64], jobs[arm64]]), /matrix\.cpu/);
+  }
+});
+
 test("linux.yml and windows.yml skip the package build of a regular pull request on a free runner and keep the job green", () => {
   for (const [name, jobs] of [
-    ["linux.yml", [["gpui-x64", "package_build", "blacksmith-16vcpu-ubuntu-2404"]]],
-    ["windows.yml", [["gpui-x64", "package_build", "blacksmith-8vcpu-windows-2025"], ["gpui-arm64-build", "arm64_build", "blacksmith-8vcpu-windows-2025"], ["gpui-arm64", "arm64_build", "windows-11-arm"]]],
+    ["linux.yml", [["gpui-x64", "package_build", "blacksmith-8vcpu-ubuntu-2404"], ["gpui-arm64", "package_build", "blacksmith-16vcpu-ubuntu-2404-arm"]]],
+    ["windows.yml", [["gpui-x64-build", "package_build", "blacksmith-8vcpu-windows-2025"], ["gpui-x64", "package_build", "windows-latest"], ["gpui-arm64-build", "arm64_build", "blacksmith-8vcpu-windows-2025"], ["gpui-arm64", "arm64_build", "windows-11-arm"]]],
   ]) {
     const text = workflow(name);
     assert.match(text, /^      package_build: \$\{\{ steps\.depth\.outputs\.package_build \}\}$/m);
@@ -422,20 +551,27 @@ test("linux.yml and windows.yml skip the package build of a regular pull request
     for (const [id, output, builder] of jobs) {
       const job = text.match(new RegExp(`^  ${id}:\\n((?: {4}[^\\n]*\\n|\\n)+)`, "m"))?.[1];
       assert.ok(job, `${name} has a ${id} job`);
-      const arm = name === "linux.yml" ? "matrix.cpu == 'arm64' && needs.identity.outputs.package_build == 'true' && 'blacksmith-16vcpu-ubuntu-2404-arm' || " : "";
-      assert.ok(job.includes(arm));
-      const runner = job.replace(arm, "").match(new RegExp(`^    runs-on: \\$\\{\\{ needs\\.identity\\.outputs\\.${output} == 'true' && '([^']+)' \\|\\| 'ubuntu-24\\.04' \\}\\}$`, "m"));
+      const prefix = name === "linux.yml" && id === "gpui-x64"
+        ? "needs.identity.outputs.package_build == 'true' && needs.identity.outputs.full == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || needs.identity.outputs.package_build == 'true' && inputs.version != '' && 'blacksmith-16vcpu-ubuntu-2404' || "
+        : "";
+      assert.ok(job.includes(prefix));
+      const runner = job.replace(prefix, "").match(new RegExp(`^    runs-on: \\$\\{\\{ needs\\.identity\\.outputs\\.${output} == 'true' && '([^']+)' \\|\\| 'ubuntu-24\\.04' \\}\\}$`, "m"));
       assert.ok(runner, `${name} ${id} picks a free runner when it builds nothing`);
       assert.equal(runner[1], builder);
       assert.match(job, new RegExp(`^      PACKAGE_BUILD: \\$\\{\\{ needs\\.identity\\.outputs\\.${output} \\}\\}$`, "m"));
     }
-    const steps = text.slice(text.indexOf("\n  gpui-x64:\n"));
+    const buildJob = name === "windows.yml" ? "\n  gpui-x64-build:\n" : "\n  gpui-x64:\n";
+    const steps = text.slice(text.indexOf(buildJob));
     const build = steps.indexOf("        id: build\n");
     const throughBuild = steps.slice(steps.indexOf("\n    steps:"), steps.indexOf("\n      - ", build));
     const unguarded = throughBuild.split(/\n      - /).slice(1).filter((step) => !/^(?:[^\n]*\n {8})*?if: [^\n]*env\.PACKAGE_BUILD [!=]= 'true'/.test(step));
     assert.deepEqual(unguarded.map((step) => step.split("\n")[0]), [], `${name}: every step through the build waits for PACKAGE_BUILD`);
     assert.match(steps.slice(build), /^        id: build\n        if: env\.PACKAGE_BUILD == 'true'\n/);
-    assert.match(steps, /^      - uses: \.\/\.github\/actions\/rust-cache-save\n        if: env\.PACKAGE_BUILD == 'true'\n/m, `${name}: the local cache action needs the checkout the skip leaves out`);
+    if (name === "windows.yml") {
+      assert.match(steps, /^      - uses: \.\/\.github\/actions\/rust-cache-save\n        if: env\.PACKAGE_BUILD == 'true'\n/m, `${name}: the local cache action needs the checkout the skip leaves out`);
+    } else {
+      assert.match(steps, /^        if: env\.PACKAGE_BUILD == 'true' && /m, `${name}: sticky disk mount waits for PACKAGE_BUILD`);
+    }
   }
 });
 
@@ -495,7 +631,7 @@ test("the repository job starts on the parity doc, the promises lock and every t
 test("the conventions check runs on every pull request and push to main, with no paths filter and no install", () => {
   const text = workflow("conventions.yml");
   assert.match(text, /^on:\n  pull_request:\n  push:\n    branches: \[main\]\n\n/m, "no paths filter, so a file in a new folder is checked too");
-  assert.match(text, /\n        run: node apps\/browser\/src\/conventions\.test\.mjs\n/);
+  assert.match(text, /apps\/browser\/src\/conventions\.test\.mjs/);
   assert.doesNotMatch(text, /pnpm install|npm ci|paths:/);
 });
 

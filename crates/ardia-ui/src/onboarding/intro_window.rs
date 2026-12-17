@@ -488,9 +488,9 @@ impl Render for IntroWindowView {
         }
         let aspect = f32::from(size.width) / f32::from(size.height).max(1.0);
         let background = if self.night {
-            gpui::black()
+            crate::onboarding::parts::shade(1.)
         } else {
-            gpui::white()
+            crate::onboarding::parts::highlight(1.)
         };
         let poster = (!self.night && (progress <= 0.0 || self.ready_at.is_none())).then(|| {
             let index = nearest_poster(aspect);
@@ -624,7 +624,7 @@ mod tests {
         let target = cx.update(|cx| browser_frame(host.as_ref(), cx)).unwrap();
         assert_eq!(target.bounds, expected);
         let onboarding = cx
-            .update(|cx| crate::open_onboarding_picker(host, cx))
+            .update(|cx| crate::open_onboarding_picker(host, true, cx))
             .unwrap()
             .downcast::<crate::onboarding::OnboardingWindowView>()
             .unwrap();

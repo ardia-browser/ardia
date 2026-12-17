@@ -29,10 +29,10 @@ keeps. `scripts/windows/engine/inputs` contains the icon and `EngineApi.h` used 
 
 ## Data from the 0.2.47 app (GPUI)
 
-The GPUI app opens the folder the 0.2.47 app used, `%LOCALAPPDATA%\Ardia` (`cli.rs` `default_data_dir`), with the engine
+The GPUI app opens the folder the 0.2.47 app used, `%LOCALAPPDATA%\Ardia` (`cli/windows.rs` `default_data_dir`), with the engine
 profile in `User Data`, so profiles, tabs and `sync.json` carry over in place. The sync key does not move by itself:
 0.2.47 sealed it with DPAPI as `Sync\sync-key-<device>.dpapi` (a name of 1 to 64 letters, digits, `-` or `_`), and the
-GPUI key store (`sync_engine/keys.rs` `SealedKeyStore`) names the same sealed key `Sync\sync-key-x<hex of device>.dpapi`
+GPUI key store (`sync_engine/keys/windows.rs` `SealedKeyStore`) names the same sealed key `Sync\sync-key-x<hex of device>.dpapi`
 (`os_secrets/sealed_folder.rs`). Both seal with the entropy `ardia-sync-key/v1/<device>` (plus `/test-instance` for a
 scratch folder). When the new name is missing, the key store opens the 0.2.47 name, copies the key to the new name and
 reads it back, and leaves the 0.2.47 file where it is. When the copy or the read-back fails, sync still gets the 0.2.47
@@ -44,7 +44,7 @@ mistaken for another device's file.
 ## Updates (GPUI)
 
 An installed GPUI build (`unins000.exe` beside `Ardia.exe`, and an `Ardia.build.json` naming this CPU's `gpui` shell)
-updates itself (`crates/ardia-app/src/windows_updates.rs`, wired into `updater.rs` as the Windows platform); a folder
+updates itself (`crates/ardia-app/src/windows_updates.rs`, wired into `updater/mod.rs` as the Windows platform); a folder
 build or a scratch data folder shows "Updates aren't set up for this build". It checks on the GPUI app's own cadence
 (`update_cadence.rs`) and on Check Now, Update or a channel switch: it reads one signed envelope,
 `windows-update-stable.feed` or `windows-update-nightly.feed`, from `releases/latest/download/`, following redirects only
@@ -89,7 +89,19 @@ The bullets below that name the React Native app describe what it did, for an up
   feeds Chrome's own guided tours, which Ardia never shows, and its chrome://settings handlers CHECK for a tracked
   browser view in the tab's window, which a hidden page window doesn't have. The Mac turns it off too (#2289). The
   `engine settings:` self-checks change a search engine, a site permission, the theme and browsing data through
-  chrome://settings in shown, private, pop-up and hidden pages and ask the engine for the page after each.
+  chrome://settings in shown, private, pop-up and hidden pages and ask the engine for the page after each. Both
+  `AddLaunchSwitches` and `BeforeWebUIChromeMain` also disable `MemoryMeasurementInFreezingPolicy` (`launch_features.h`
+  `kFrozenTabMemoryPoll`, #9871) by default via `AddDefaultDisabledFeatures` to stop Chromium 159's 60 s idle
+  MemoryInfra global dump (matching macOS #9863 and Linux `ac_launch_switches_linux.cc`), while preserving an explicit
+  `--enable-features=MemoryMeasurementInFreezingPolicy` override.
+- Features the engine turns on at launch, in both the GPUI host's `AddLaunchSwitches` and the WebUI shell's
+  `BeforeWebUIChromeMain`: `WebContentsDiscard` (GPUI host only) and V8's concurrent Sparkplug with high-priority
+  Sparkplug, Maglev and marking threads (`launch_features.h` `kV8HighPriorityThreads`, #9679), the same four the Mac
+  (`crates/ardia-engine/src/launch.rs`, #9356) and Linux (`ac_launch_switches_linux.cc`, #9680) turn on for
+  Speedometer 3.1. Each is merged into the launcher's `--enable-features` by name (a `<Trial` or `:param` form the
+  launcher passed stays, and a relaunch never repeats one); a launcher's `--disable-features` still wins.
+  `tests/launch_features.test.mjs` keeps the three platforms' lists in step. Windows compiles no page script, so the
+  stale `page_script.js` Linux carried until #9680 has no Windows twin.
 - A browser-theme change (chrome://settings › Appearance › Reset to default, a theme installed or removed) leaves a
   hosted page window's frame alone (`chromium-win-hosted-theme-change.patch`, engine `windows-engine-20261117-9`,
   #2332). Chromium regenerates the frame on Windows for every theme change, which asks the window for a DWM frame

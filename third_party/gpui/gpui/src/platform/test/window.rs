@@ -29,6 +29,7 @@ pub(crate) struct TestWindowState {
     pub(crate) title: Option<String>,
     icon: Option<Arc<RgbaImage>>,
     pub(crate) edited: bool,
+    pub(crate) kept_on_top: bool,
     pub(crate) document_path: Option<std::path::PathBuf>,
     platform: Weak<TestPlatform>,
     // TODO: Replace with `Rc`
@@ -41,7 +42,7 @@ pub(crate) struct TestWindowState {
     focused_native_view: Option<NativeViewId>,
     woken_native_views: Vec<(NativeViewId, NativeViewId)>,
     refuses_native_view_wakes: bool,
-    native_view_placements_shown: bool,
+    native_view_placements_shown: Option<bool>,
     shades_foreign_windows: bool,
     hit_test_native_view_callback: Option<Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>>,
     native_view_focused_callback: Option<Box<dyn FnMut(NativeViewId)>>,
@@ -59,6 +60,8 @@ pub(crate) struct TestWindowState {
     virtual_keyboard_requests: usize,
     titlebar_double_clicks: usize,
     minimizes: usize,
+    window_menu: Option<Point<Pixels>>,
+    window_controls: crate::WindowControls,
     resize_edges: Vec<ResizeEdge>,
     maximized: bool,
     virtual_keyboard_dismissals: usize,
@@ -82,10 +85,12 @@ pub(crate) struct TestWindowState {
     external_drag_files: Vec<(PathBuf, bool)>,
     external_drag_texts: Vec<String>,
     start_external_drag_result: bool,
+    primary_mouse_button_held: bool,
     skips_draws: bool,
     awaits_skipped_frames: bool,
     skipped_awaited_frame: bool,
     films_while_hidden: bool,
+    films_while_hidden_queries: usize,
     background_appearance: WindowBackgroundAppearance,
     composites_liquid_glass: bool,
     liquid_glass: Vec<LiquidGlassRegion>,
@@ -146,6 +151,7 @@ impl TestWindow {
             title: Default::default(),
             icon: params.icon.clone(),
             edited: false,
+            kept_on_top: false,
             document_path: None,
             should_close_handler: None,
             close_callback: None,
@@ -163,6 +169,8 @@ impl TestWindow {
             virtual_keyboard_requests: 0,
             titlebar_double_clicks: 0,
             minimizes: 0,
+            window_menu: None,
+            window_controls: crate::WindowControls::default(),
             resize_edges: Vec::new(),
             maximized: false,
             virtual_keyboard_dismissals: 0,
@@ -173,7 +181,7 @@ impl TestWindow {
             focused_native_view: None,
             woken_native_views: Vec::new(),
             refuses_native_view_wakes: false,
-            native_view_placements_shown: true,
+            native_view_placements_shown: None,
             shades_foreign_windows: true,
             hit_test_native_view_callback: None,
             native_view_focused_callback: None,
@@ -198,10 +206,12 @@ impl TestWindow {
             external_drag_files: Vec::new(),
             external_drag_texts: Vec::new(),
             start_external_drag_result: false,
+            primary_mouse_button_held: true,
             skips_draws: false,
             awaits_skipped_frames: false,
             skipped_awaited_frame: false,
             films_while_hidden: false,
+            films_while_hidden_queries: 0,
             background_appearance: WindowBackgroundAppearance::Opaque,
             composites_liquid_glass: false,
             liquid_glass: Vec::new(),
@@ -260,7 +270,7 @@ impl TestWindow {
 
     #[allow(missing_docs)]
     pub fn set_native_view_placements_shown(&self, shown: bool) {
-        self.0.lock().native_view_placements_shown = shown;
+        self.0.lock().native_view_placements_shown = Some(shown);
     }
 
     pub fn set_shades_foreign_windows(&self, shades: bool) {
@@ -341,6 +351,14 @@ impl TestWindow {
 
     pub fn minimizes(&self) -> usize {
         self.0.lock().minimizes
+    }
+
+    pub fn take_window_menu(&self) -> Option<Point<Pixels>> {
+        self.0.lock().window_menu.take()
+    }
+
+    pub fn set_window_controls(&self, controls: crate::WindowControls) {
+        self.0.lock().window_controls = controls;
     }
 
     pub fn take_resize_edges(&self) -> Vec<ResizeEdge> {
@@ -515,6 +533,10 @@ impl TestWindow {
         self.0.lock().start_external_drag_result = result;
     }
 
+    pub fn set_primary_mouse_button_held(&self, held: bool) {
+        self.0.lock().primary_mouse_button_held = held;
+    }
+
     /// Makes the window's draws skip their frame, as a platform does when it
     /// has no drawable to draw into.
     pub fn set_skips_draws(&self, skips: bool) {
@@ -527,6 +549,11 @@ impl TestWindow {
 
     pub fn set_films_while_hidden(&self, films: bool) {
         self.0.lock().films_while_hidden = films;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn films_while_hidden_queries(&self) -> usize {
+        self.0.lock().films_while_hidden_queries
     }
 
     pub fn set_composites_liquid_glass(&self, composites: bool) {
@@ -745,8 +772,12 @@ impl PlatformWindow for TestWindow {
         self.0.lock().native_view_corner_radii.push((id, radii));
     }
 
-    fn native_view_placements_shown(&self) -> bool {
+    fn native_view_frame_shown(&self, _id: NativeViewId) -> Option<bool> {
         self.0.lock().native_view_placements_shown
+    }
+
+    fn native_view_placements_shown(&self) -> bool {
+        self.0.lock().native_view_placements_shown.unwrap_or(true)
     }
 
     fn shades_foreign_windows(&self) -> bool {
@@ -764,6 +795,15 @@ impl PlatformWindow for TestWindow {
 
     fn set_edited(&mut self, edited: bool) {
         self.0.lock().edited = edited;
+    }
+
+    fn set_keep_on_top(&self, on: bool) -> bool {
+        self.0.lock().kept_on_top = on;
+        true
+    }
+
+    fn is_kept_on_top(&self) -> bool {
+        self.0.lock().kept_on_top
     }
 
     fn set_document_path(&self, path: Option<&std::path::Path>) {
@@ -966,7 +1006,9 @@ impl PlatformWindow for TestWindow {
     }
 
     fn films_while_hidden(&self) -> bool {
-        self.0.lock().films_while_hidden
+        let mut state = self.0.lock();
+        state.films_while_hidden_queries += 1;
+        state.films_while_hidden
     }
 
     fn sprite_atlas(&self) -> sync::Arc<dyn crate::PlatformAtlas> {
@@ -1035,8 +1077,12 @@ impl PlatformWindow for TestWindow {
         unimplemented!()
     }
 
-    fn show_window_menu(&self, _position: Point<Pixels>) {
-        unimplemented!()
+    fn show_window_menu(&self, position: Point<Pixels>) {
+        self.0.lock().window_menu = Some(position);
+    }
+
+    fn window_controls(&self) -> crate::WindowControls {
+        self.0.lock().window_controls
     }
 
     fn start_window_move(&self) {}
@@ -1060,6 +1106,10 @@ impl PlatformWindow for TestWindow {
             }
         }
         state.start_external_drag_result
+    }
+
+    fn primary_mouse_button_held(&self) -> bool {
+        self.0.lock().primary_mouse_button_held
     }
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}

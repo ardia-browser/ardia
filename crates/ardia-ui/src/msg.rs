@@ -81,6 +81,7 @@ pub enum Msg {
         tab: TabId,
         step: i32,
     },
+    DevToolsTool(TabId, crate::host::DevToolsTool),
     DevTools(TabId, Option<crate::host::DevToolsPanel>),
     Pip(TabId),
     ExitPip(TabId),
@@ -192,6 +193,7 @@ pub enum Msg {
     PickSuggestion(usize),
     Panel(crate::omnibox::PanelMsg),
     NewTabInGroup(GroupId),
+    NewGroupWithTabs(Vec<TabId>),
     ConfirmClose(bool),
     ToastAction {
         id: u64,
@@ -219,6 +221,7 @@ pub enum Msg {
     TileLetters(Option<TabId>),
     HoverTab(Option<TabId>),
     EdgeHover(bool),
+    EdgeLeftOuterEdge,
     PaneHover(Option<TabId>),
     PeekHover(bool),
     SidebarWidth(f32),
@@ -305,6 +308,7 @@ impl Msg {
             Msg::Stop(tab) => host.send(HostCommand::StopLoading(tab)),
             Msg::Mute { tab, muted } => host.send(HostCommand::SetMuted(tab, muted)),
             Msg::Zoom { tab, step } => host.send(HostCommand::ZoomStep(tab, step.signum())),
+            Msg::DevToolsTool(tab, tool) => host.send(HostCommand::DevToolsTool(tab, tool)),
             Msg::DevTools(tab, None) => host.send(HostCommand::ToggleDevTools(tab)),
             Msg::DevTools(tab, Some(panel)) => {
                 host.send(HostCommand::ShowDevToolsPanel(tab, panel))

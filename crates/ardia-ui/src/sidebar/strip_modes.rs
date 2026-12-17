@@ -10,8 +10,7 @@ use gpui::{
 };
 
 use crate::msg::Msg;
-use crate::primitives::a11y::Accessible;
-use crate::primitives::controls::{IconButton, tooltip};
+use crate::primitives::controls::{IconButton, TabControl, tooltip};
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
@@ -22,9 +21,9 @@ use crate::window::chrome::{Chrome, tab_title};
 pub const EVEN_CHIP_MAX: f32 = 200.0;
 pub const EVEN_CHIP_MIN: f32 = 120.0;
 pub const STRIP_COUNT_BOX: f32 = 36.0;
-pub const EDGE_PLAYING_BOX: f32 = 22.0;
+pub const EDGE_PLAYING_BOX: f32 = ardia_theme::tokens::icon_button::S.box_size;
 pub const COUNT_HEIGHT: f32 = 22.0;
-pub const COUNT_PAD: f32 = 4.0;
+pub const COUNT_PAD: f32 = ardia_theme::tokens::space::XS;
 pub const SNAP_QUIET: Duration = Duration::from_millis(260);
 pub const STRIP_LIST_COMMAND: &str = "ardia.stripListFromCount";
 
@@ -604,16 +603,12 @@ pub fn strip_count(c: &Chrome, left: usize, right: usize) -> AnyElement {
     );
     let emit = c.emit.clone();
     let radius = concentric(tab_radius(), (ITEM_HEIGHT - COUNT_HEIGHT) / 2.0);
-    div()
-        .id("strip-tab-count")
-        .a11y_button(format!("{hidden} tabs out of view"))
+    let label = format!("{hidden} tabs out of view");
+    TabControl::action("strip-tab-count", label, ITEM_HEIGHT, 0.)
         .debug_selector(|| "strip-tab-count".into())
         .flex_none()
         .ml(px(GAP))
         .w(px(STRIP_COUNT_BOX))
-        .h(px(ITEM_HEIGHT))
-        .flex()
-        .items_center()
         .justify_center()
         .opacity(if hidden > 0 { 1.0 } else { 0.0 })
         .group("strip-tab-count")
@@ -754,6 +749,15 @@ mod tests {
         TabId::new(s)
     }
 
+    fn measures(needs: &dyn Fn(&TabId) -> bool) -> Measures<'_> {
+        Measures {
+            group_chip: &none,
+            folder_chip: &none,
+            needs_title: needs,
+            new_tab_room: NEW_TAB_ROOM,
+        }
+    }
+
     fn none(_: &GroupId) -> f32 {
         0.0
     }
@@ -763,12 +767,7 @@ mod tests {
     fn even(entries: &[Entry], active: &str, page: f32, folded: &[TabId]) -> StripLayout {
         let folded: HashSet<TabId> = folded.iter().cloned().collect();
         let needs = |t: &TabId| !folded.contains(t);
-        let m = Measures {
-            group_chip: &none,
-            folder_chip: &none,
-            needs_title: &needs,
-            new_tab_room: NEW_TAB_ROOM,
-        };
+        let m = measures(&needs);
         layout_strip(entries, &id(active), page, &m, EVEN_FIT, None)
     }
 
@@ -828,12 +827,7 @@ mod tests {
         let sleepers = vec![id("t7"), id("t3"), id("t5")];
         let page = 10.0 * (EVEN_CHIP_MIN + GAP) + NEW_TAB_ROOM - 40.0;
         let needs = all_titled();
-        let m = Measures {
-            group_chip: &none,
-            folder_chip: &none,
-            needs_title: &needs,
-            new_tab_room: NEW_TAB_ROOM,
-        };
+        let m = measures(&needs);
         let folded = folded_sleepers(&entries, &id("t0"), page, &m, &sleepers);
         assert_eq!(folded, vec![id("t7")]);
         let strip = even(&entries, "t0", page, &folded);
@@ -850,12 +844,7 @@ mod tests {
     #[test]
     fn the_active_tab_never_folds() {
         let needs = all_titled();
-        let m = Measures {
-            group_chip: &none,
-            folder_chip: &none,
-            needs_title: &needs,
-            new_tab_room: NEW_TAB_ROOM,
-        };
+        let m = measures(&needs);
         let folded = folded_sleepers(&tabs(30), &id("t7"), 1440.0, &m, &[id("t7"), id("t3")]);
         assert!(!folded.contains(&id("t7")));
         assert!(folded.contains(&id("t3")));
@@ -908,12 +897,7 @@ mod tests {
                 .collect();
             let folded: HashSet<TabId> = folded.iter().cloned().collect();
             let needs = |t: &TabId| !folded.contains(t);
-            let m = Measures {
-                group_chip: &none,
-                folder_chip: &none,
-                needs_title: &needs,
-                new_tab_room: NEW_TAB_ROOM,
-            };
+            let m = measures(&needs);
             layout_strip(&entries, &id("a"), 1000.0, &m, EVEN_FIT, Some(held))
         };
         let run = layout(&["a", "c", "d"], &after);
@@ -1130,12 +1114,7 @@ mod tests {
         let entries = tabs(20);
         let sleepers = vec![id("t5"), id("t9")];
         let needs = all_titled();
-        let m = Measures {
-            group_chip: &none,
-            folder_chip: &none,
-            needs_title: &needs,
-            new_tab_room: NEW_TAB_ROOM,
-        };
+        let m = measures(&needs);
         for page in 2540..=2600 {
             let page = page as f32;
             if 20.0 * EVEN_CHIP_MIN + 19.0 * GAP > strip_room(page, NEW_TAB_ROOM) {

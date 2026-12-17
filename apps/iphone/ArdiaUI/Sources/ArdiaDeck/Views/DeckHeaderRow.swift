@@ -7,8 +7,6 @@ struct DeckHeaderRow: View {
   let deck: DeckModel
   let onIncognito: () -> Void
 
-  @Environment(AppModel.self) private var app
-
   private var incognito: Bool { deck.side.isIncognito }
 
   var body: some View {
@@ -19,7 +17,7 @@ struct DeckHeaderRow: View {
         if deck.snapshot.syncOn {
           DeckIncognitoSwitch(deck: deck, size: HitTarget.minimum, action: onIncognito)
         }
-        DeckMoreMenu(deck: deck, syncOn: deck.snapshot.syncOn, incognito: incognito)
+        DeckMoreMenu(incognito: incognito)
       }
     }
     .incognitoGlassScheme(incognito)
@@ -104,23 +102,12 @@ struct DeckSpaceGlyph: View {
 }
 
 struct DeckMoreMenu: View {
-  let deck: DeckModel
-  let syncOn: Bool
   let incognito: Bool
 
   @Environment(AppModel.self) private var app
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     Menu {
-      Picker("View", selection: layoutBinding) {
-        Label("Stack", systemImage: "square.stack").tag(DeckLayoutMode.stack)
-        Label("Grid", systemImage: "square.grid.2x2").tag(DeckLayoutMode.grid)
-      }
-      .pickerStyle(.inline)
-      if syncOn {
-        Button("Spaces", systemImage: "laptopcomputer.and.iphone") { app.send(.present(.spaces)) }
-      }
       Button("History", systemImage: "clock.arrow.circlepath") { app.send(.present(.library(.history))) }
       Button("Bookmarks", systemImage: "star") { app.send(.present(.library(.bookmarks))) }
       Button("Downloads", systemImage: "arrow.down.circle") { app.send(.present(.library(.downloads))) }
@@ -132,19 +119,12 @@ struct DeckMoreMenu: View {
           .foregroundStyle(.primary)
       }
     }
+    .buttonStyle(.ardiaGlyphOnGlass)
+    .menuIndicator(.hidden)
     .menuOrder(.fixed)
     .tint(.primary)
     .roundMenuPreview()
     .accessibilityLabel("More")
-  }
-
-  private var layoutBinding: Binding<DeckLayoutMode> {
-    Binding(
-      get: { deck.layout },
-      set: { mode in
-        withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deck.layout = mode }
-      }
-    )
   }
 }
 
@@ -157,7 +137,7 @@ struct DeckIncognitoSwitch: View {
   var body: some View {
     let on = deck.side.isIncognito
     Button(action: action) {
-      IncognitoEyes(isOpen: true, size: 20)
+      IncognitoEyes(isOpen: !on, size: 20)
         .foregroundStyle(.primary)
         .frame(width: size, height: size)
         .contentShape(.circle)

@@ -56,6 +56,7 @@ mod tidy_ops;
 mod tile_folders;
 mod top_app_mirror;
 mod window_ops;
+mod window_placement;
 
 use crate::omnibox::url::same_page;
 pub use action::{Action, GroupPatch, GroupPlace, NewTab, PageUpdate, ProfileLane, ProfilePatch};
@@ -528,6 +529,11 @@ impl<'a> Tx<'a> {
                 })
                 .map(|_| ())
             }
+            Action::SetLastTabKeepsWindow { keeps } => {
+                self.s.last_tab_keeps_window = keeps;
+                self.out.changes.note(Topics::LIVE, true);
+                Ok(())
+            }
             Action::SetSidebarPeeking { window, peeking } => self
                 .edit_window(&window, Topics::CHROME, |w| {
                     w.chrome.sidebar_peeking = peeking
@@ -872,7 +878,12 @@ impl<'a> Tx<'a> {
                 .edit_tab(&tab, Topics::LIVE, true, |t| t.live.find = find)
                 .map(|_| ()),
             Action::SetPopover { window, popover } => self
-                .edit_window(&window, Topics::CHROME, |w| w.chrome.popover = popover)
+                .edit_window(&window, Topics::CHROME, |w| {
+                    if popover.is_some() && w.chrome.popover != popover {
+                        w.chrome.popover_generation = w.chrome.popover_generation.wrapping_add(1);
+                    }
+                    w.chrome.popover = popover;
+                })
                 .map(|_| ()),
             Action::SetCommandBar { window, state } => self
                 .edit_window(&window, Topics::CHROME, |w| w.chrome.command_bar = state)

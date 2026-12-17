@@ -1,7 +1,7 @@
 use ardia_theme::tokens::{hairline, radius};
 use gpui::{
-    AnyElement, App, Div, Hsla, IntoElement, ParentElement, RenderOnce, Styled, Window, div,
-    prelude::*, relative,
+    AnyElement, App, Div, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
+    Window, div, prelude::*, relative,
 };
 
 use crate::look::Palette;
@@ -103,16 +103,8 @@ pub struct ProgressTrack {
     value: f32,
     height: f32,
     color: Hsla,
-    track: Option<Hsla>,
-}
-
-pub fn progress_track(value: f32, p: &Palette) -> ProgressTrack {
-    ProgressTrack {
-        value,
-        height: PROGRESS_TRACK_HEIGHT,
-        color: p.accent,
-        track: Some(p.progress_track),
-    }
+    track: Hsla,
+    fill_selector: Option<SharedString>,
 }
 
 pub fn progress_fraction(value: f32) -> f32 {
@@ -124,6 +116,21 @@ pub fn progress_fraction(value: f32) -> f32 {
 }
 
 impl ProgressTrack {
+    pub(crate) fn new(value: f32, track: Hsla, color: Hsla) -> Self {
+        Self {
+            value,
+            height: PROGRESS_TRACK_HEIGHT,
+            track,
+            color,
+            fill_selector: None,
+        }
+    }
+
+    pub fn fill_selector(mut self, name: impl Into<SharedString>) -> Self {
+        self.fill_selector = Some(name.into());
+        self
+    }
+
     pub fn height(mut self, height: f32) -> Self {
         self.height = height;
         self
@@ -144,9 +151,12 @@ impl RenderOnce for ProgressTrack {
             .h(px(self.height))
             .rounded(ends)
             .overflow_hidden()
-            .when_some(self.track, |this, track| this.bg(track))
+            .bg(self.track)
             .child(
                 div()
+                    .when_some(self.fill_selector, |fill, name| {
+                        fill.debug_selector(move || name.to_string())
+                    })
                     .h(px(self.height))
                     .w(relative(progress_fraction(self.value)))
                     .rounded(ends)
@@ -157,7 +167,6 @@ impl RenderOnce for ProgressTrack {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconTileSize {
-    S,
     M,
     L,
 }
@@ -165,7 +174,6 @@ pub enum IconTileSize {
 impl IconTileSize {
     pub const fn metrics(self) -> (f32, f32) {
         match self {
-            IconTileSize::S => (26.0, 13.0),
             IconTileSize::M => (28.0, 13.0),
             IconTileSize::L => (36.0, 18.0),
         }
@@ -222,7 +230,7 @@ impl RenderOnce for IconTile {
         div()
             .flex_none()
             .size(px(side))
-            .rounded(px(radius::tile()))
+            .rounded(px(radius::control()))
             .bg(self.fill)
             .flex()
             .items_center()
@@ -236,19 +244,12 @@ impl RenderOnce for IconTile {
 
 pub const HOVER_SLOT_WIDTH: f32 = ardia_theme::tokens::icon_button::S.box_size;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum SlotWidth {
-    Fixed(f32),
-    Content,
-}
-
 #[derive(IntoElement)]
 pub struct HoverSlot {
     hovered: bool,
     hover: Option<AnyElement>,
     rest: Option<AnyElement>,
-    width: SlotWidth,
-    reserve_always: bool,
+    width: f32,
     align_start: bool,
 }
 
@@ -258,8 +259,7 @@ impl HoverSlot {
             hovered,
             hover: None,
             rest: None,
-            width: SlotWidth::Fixed(HOVER_SLOT_WIDTH),
-            reserve_always: true,
+            width: HOVER_SLOT_WIDTH,
             align_start: false,
         }
     }
@@ -275,12 +275,7 @@ impl HoverSlot {
     }
 
     pub fn width(mut self, width: f32) -> Self {
-        self.width = SlotWidth::Fixed(width);
-        self
-    }
-
-    pub fn content_width(mut self) -> Self {
-        self.width = SlotWidth::Content;
+        self.width = width;
         self
     }
 
@@ -288,26 +283,12 @@ impl HoverSlot {
         self.align_start = true;
         self
     }
-
-    pub fn shows_hover(&self) -> bool {
-        self.hovered && self.hover.is_some()
-    }
-
-    pub fn reserved_width(&self) -> Option<f32> {
-        match self.width {
-            SlotWidth::Fixed(width) if self.reserve_always || self.shows_hover() => Some(width),
-            SlotWidth::Fixed(_) => Some(0.0),
-            SlotWidth::Content => None,
-        }
-    }
 }
 
 impl RenderOnce for HoverSlot {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let showing = self.shows_hover();
-        let reserved = self.reserved_width();
-        let content = self.width == SlotWidth::Content;
-        let measures_hover = content && (self.reserve_always || showing);
+        let showing = self.hovered && self.hover.is_some();
+        let width = self.width;
         let align_start = self.align_start;
         let layer = move |child: Div| {
             let child = child
@@ -338,7 +319,7 @@ impl RenderOnce for HoverSlot {
             .self_stretch()
             .grid()
             .grid_cols_max_content(1)
-            .when_some(reserved, |this, width| this.min_w(px(width)))
+            .min_w(px(width))
             .map(|this| {
                 if align_start {
                     this.justify_start()
@@ -347,6 +328,6 @@ impl RenderOnce for HoverSlot {
                 }
             })
             .children(rest)
-            .when(showing || measures_hover, |this| this.children(hover))
+            .when(showing, |this| this.children(hover))
     }
 }

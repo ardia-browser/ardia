@@ -16,6 +16,7 @@ use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::IconButton;
 use crate::primitives::icons::{Icon, icon};
 use crate::scale::px;
+use crate::sidebar::header::window_menu;
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ChromeLayout, Rect};
 
@@ -216,6 +217,7 @@ pub(super) fn pane_buttons(
     let square = row.button.min(available);
     div()
         .id("toolbar-pane-buttons")
+        .on_mouse_down(MouseButton::Right, window_menu::control_press)
         .absolute()
         .right(px(right.min(available - square)))
         .top(px(row.center - square / 2.0))
@@ -281,6 +283,7 @@ pub(super) fn navigation_button(
         .absolute()
         .left(px(left))
         .top(px(row.center - row.button / 2.0))
+        .on_mouse_down(MouseButton::Right, window_menu::control_press)
         .child(
             IconButton::new("toolbar-navigation", Icon::Ellipsis, bar.c.p)
                 .selector("toolbar-navigation")
@@ -346,24 +349,22 @@ pub fn pane_controls(
     let split_selector = tab.id.clone();
     let close_selector = tab.id.clone();
     let (hover, pressed) = (ink.hover, ink.pressed);
-    let split = div()
-        .when(stale, |button| {
+    let button = crate::primitives::controls::IconButton::toolbar_surface_on(
+        div().when(stale, |button| {
             let emit = c.emit.clone();
             button.on_children_prepainted(move |_, window, cx| {
                 emit.defer(Msg::Menu(None), window, cx);
             })
-        })
-        .id(split_id)
+        }),
+        split_id,
+        title.clone(),
+        look.square,
+        look.radius,
+        false,
+        (hover, pressed),
+    );
+    let split = button
         .debug_selector(move || format!("{split_id}:{split_selector}"))
-        .a11y_button(title.clone())
-        .flex_none()
-        .size(px(look.square))
-        .rounded(px(look.radius))
-        .flex()
-        .items_center()
-        .justify_center()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
         .tooltip(crate::primitives::controls::tooltip(title, c.p))
         .on_mouse_down(MouseButton::Left, {
             let drag_look = crate::content::pane_drag::PaneButtonLook {

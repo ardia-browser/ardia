@@ -25,7 +25,9 @@ Verifies a packaged Linux GPUI Ardia build end to end under Xvfb, or natively on
      - the page painted: at least 40000 pixels of its rgb(255,0,255) background on the X screen (without --wayland)
        (scripts/linux/screen_color.py reads the root window Ardia runs on)
      - on X11, a right-click on the sidebar opens its context menu over the page and a click on the page closes it
-       again (x11-menu.png, x11-menu-page-click.png; scripts/linux/x11_click.py clicks through XTEST)
+       again (x11-menu.png, x11-menu-page-click.png; scripts/linux/x11_click.py clicks through XTEST), then with
+       New Tab set to the command bar Ctrl+T over the page shows the bar over it and a click on the page closes it
+       (x11-command-bar.png, x11-command-bar-page-click.png; x11_click.py --keys types the chord)
      - with --wayland, the page on screen: grim finds the smoke page's colour pattern filling its viewport
        (wayland-page.png beside smoke-gpui.md), swaymsg clicks its field through the seat's cursor and the
        page counts exactly one click, wtype types into it through a virtual keyboard and the page sees the
@@ -75,7 +77,7 @@ Options:
                          compositing desktop as on GNOME, KDE and XWayland and hosted pages take the frame-hint path;
                          the launch fails if no compositor comes up or the one it started goes away
   --no-features          skip the packaged feature checks (scripts/verify-packaged-features.mjs)
-  --no-menu              skip the X11 sidebar menu check
+  --no-menu              skip the X11 sidebar menu and command bar checks
   --features-known ID    report feature check ID as a known gap on top of its KNOWN_GAPS (repeatable)
   -h, --help             show this help`;
 
@@ -1074,22 +1076,84 @@ export function checkWaylandMappings({ pids, procRoot = "/proc", chrome, library
   return { browser, mapping: rows.filter((row) => row.mapped.length) };
 }
 
-async function waitUntil(test, timeoutMs, what, exited) {
-  const deadline = Date.now() + timeoutMs;
+async function waitUntil(test, timeoutMs, what, exited, now = Date.now) {
+  const deadline = now() + timeoutMs;
   for (;;) {
     const found = test();
     if (found) return found;
     const exit = exited();
     if (exit) throw new Error(`Ardia exited early (code=${exit.code}, signal=${exit.signal}) while waiting for ${what}`);
-    if (Date.now() >= deadline) throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}`);
+    if (now() >= deadline) throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}`);
     await waitTick(100);
   }
 }
 
 export const NEW_TAB_KEYS = ["-s", "1000", "-M", "ctrl", "-k", "t", "-m", "ctrl"];
 
+export const PAGE_TYPING_KEYS = ["-s", "1000", "-k", "Shift_L", "-s", "200", "-d", "30", TYPED_TEXT, "-"];
+
+const SWAY_VIEW_TYPES = new Set(["con", "floating_con"]);
+
+export function focusedSwayView(tree) {
+  const pending = tree && typeof tree === "object" ? [tree] : [];
+  while (pending.length) {
+    const node = pending.pop();
+    if (node.focused === true && SWAY_VIEW_TYPES.has(node.type) && Number.isInteger(node.pid) && node.pid > 0) {
+      return { pid: node.pid, appId: node.app_id ?? node.window_properties?.class ?? null, name: node.name ?? null };
+    }
+    for (const child of [...(node.nodes ?? []), ...(node.floating_nodes ?? [])]) if (child && typeof child === "object") pending.push(child);
+  }
+  return null;
+}
+
+function describeSwayFocus(tree) {
+  const pending = tree && typeof tree === "object" ? [tree] : [];
+  while (pending.length) {
+    const node = pending.pop();
+    if (node.focused === true) return `focus is on the ${node.type ?? "unknown"} '${node.name ?? ""}', not on a window`;
+    for (const child of [...(node.nodes ?? []), ...(node.floating_nodes ?? [])]) if (child && typeof child === "object") pending.push(child);
+  }
+  return "nothing is focused";
+}
+
+export async function waitForSwayFocusedView({ sway, exited, timeoutMs, swaymsg = "swaymsg" }) {
+  const env = clientEnv(sway);
+  const deadline = Date.now() + timeoutMs;
+  let last = "swaymsg listed no tree yet";
+  for (;;) {
+    const exit = exited();
+    if (exit) throw new Error(`Ardia exited early (code=${exit.code}, signal=${exit.signal}) while waiting for sway to focus its window`);
+    try {
+      const listed = await runTool(swaymsg, ["-s", sway.ipc, "-t", "get_tree", "-r"], env, "swaymsg", 5_000);
+      let tree = null;
+      try {
+        tree = JSON.parse(listed);
+      } catch {
+        last = `swaymsg listed a tree that is not JSON: ${listed.trim().slice(0, 200)}`;
+      }
+      if (tree) {
+        const view = focusedSwayView(tree);
+        if (view) return view;
+        last = describeSwayFocus(tree);
+      }
+    } catch (error) {
+      last = error.message.slice(0, 300);
+    }
+    if (Date.now() >= deadline) return { missing: `sway focused no Ardia window within ${timeoutMs} ms (${last})` };
+    await waitTick(150);
+  }
+}
+
 export async function verifyWaylandChromeInput({ sway, listTabs, exited, results, allowGap = false, tools = {} }) {
   const env = clientEnv(sway);
+  const view = await waitForSwayFocusedView({ sway, exited, timeoutMs: tools.stageTimeoutMs ?? 30_000, swaymsg: tools.swaymsg ?? "swaymsg" });
+  if (view.missing) {
+    const gap = `chrome input: ${view.missing}, so wtype has no window to type Ctrl+T into`;
+    if (!allowGap) throw new Error(gap);
+    results.push(`WARN  ${gap} (allowed by --allow-chrome-input-gap)`);
+    return;
+  }
+  results.push(`PASS  chrome input: sway focused Ardia's window (pid ${view.pid}${view.appId ? `, app_id ${view.appId}` : ""}) before any key was typed`);
   const before = (await listTabs()).length;
   await runTool(tools.wtype ?? "wtype", NEW_TAB_KEYS, env, "wtype", 30_000);
   let count = before;
@@ -1159,10 +1223,10 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
     results.push(`PASS  pointer: swaymsg clicked the page's field at (${x},${y}) through the seat's cursor and the page counted exactly 1 click`);
 
     const typed = () => server.events("input").at(-1)?.value;
-    const received = (finished) => waitUntil(() => finished() || typed() === TYPED_TEXT || (typed() ?? "").length > TYPED_TEXT.length, tools.stageTimeoutMs ?? 15_000, `the page to see '${TYPED_TEXT}' typed`, exited).catch((error) => {
+    const received = (finished) => waitUntil(() => finished() || typed() === TYPED_TEXT || (typed() ?? "").length > TYPED_TEXT.length, tools.stageTimeoutMs ?? 15_000, `the page to see '${TYPED_TEXT}' typed`, exited, tools.keyboardClock).catch((error) => {
       throw new Error(`keyboard: ${error.message} (it holds '${typed() ?? ""}')`);
     });
-    await runTool(tools.wtype ?? "wtype", ["-s", "1000", "-d", "30", TYPED_TEXT, "-"], env, "wtype", 60_000, received);
+    await runTool(tools.wtype ?? "wtype", PAGE_TYPING_KEYS, env, "wtype", 60_000, received);
     await waitTick(500);
     const inputs = server.events("input");
     if (typed() !== TYPED_TEXT) throw new Error(`keyboard: wtype typed '${TYPED_TEXT}' once, but the field holds '${typed()}'`);
@@ -1274,7 +1338,7 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
 
     const grainBox = sidebarGrainBox(page, viewport.scale);
     const settle = async (name, done) => {
-      const deadline = Date.now() + (tools.stageTimeoutMs ?? 5_000);
+      const deadline = Date.now() + (tools.grainTimeoutMs ?? tools.stageTimeoutMs ?? 5_000);
       for (;;) {
         const measured = texture(await capture(name), grainBox);
         if (done(measured) || Date.now() >= deadline) return measured;
@@ -1853,6 +1917,10 @@ export function pagePressAway(page) {
   return { x: page.x + Math.floor((page.width * 3) / 4), y: page.y + Math.floor((page.height * 3) / 4) };
 }
 
+export function keysX11(display, chord) {
+  runX11Helper(X11_CLICK, ["--keys", chord], display);
+}
+
 export const X11_MENU_SHOTS = { page: "x11-menu-page.png", open: "x11-menu.png", pageClick: "x11-menu-page-click.png" };
 
 export async function verifyX11Menu({ display, server, outRoot, exited, results, tools = {} }) {
@@ -1907,6 +1975,59 @@ export async function verifyX11Menu({ display, server, outRoot, exited, results,
     const reached = server.events("click").length - clicksBefore;
     if (reached !== 0) throw new Error(`menu: a click on the page at (${press.x},${press.y}) closed the sidebar's menu, but the page took it too (${reached} more page clicks), so it would press whatever lay under the menu (${X11_MENU_SHOTS.pageClick})`);
     results.push(`PASS  menu: a click on the page at (${press.x},${press.y}) closed it and the page shows through the whole box again, without the page taking that click (${X11_MENU_SHOTS.pageClick})`);
+    return { page, scale: viewport.scale };
+  } finally {
+    rmSync(framePath, { force: true });
+  }
+}
+
+export const X11_COMMAND_BAR_SHOTS = { open: "x11-command-bar.png", pageClick: "x11-command-bar-page-click.png" };
+
+export async function verifyX11CommandBar({ display, server, outRoot, page, scale, results, setSettings, tools = {} }) {
+  const shoot = tools.capture ?? ((path) => captureX11Frame(display, path));
+  const click = tools.click ?? ((point, button) => clickX11(display, point, button));
+  const keys = tools.keys ?? ((chord) => keysX11(display, chord));
+  const stageMs = tools.stageTimeoutMs ?? 15_000;
+  const framePath = join(outRoot, "x11-frame.ppm");
+  const covered = async (name) => {
+    const shot = await shoot(framePath);
+    writeFileSync(join(outRoot, name), encodePng(shot));
+    return coveredPagePixels(shot, page);
+  };
+  try {
+    await setSettings({ newTabOpens: "commandBar" });
+    const inputsBefore = server.events("input").length;
+    await keys("ctrl+t");
+    const barMinimum = Math.round(COMMAND_BAR_MIN_POINTS * scale * scale);
+    let barPixels = 0;
+    const openDeadline = Date.now() + stageMs;
+    while (Date.now() < openDeadline) {
+      barPixels = await covered(X11_COMMAND_BAR_SHOTS.open);
+      if (barPixels >= barMinimum) break;
+      await waitTick(200);
+    }
+    if (barPixels < barMinimum) throw new Error(`command bar: Ctrl+T over the page with New Tab set to the command bar left only ${barPixels} of the page's pixels covered on X11, under the ${barMinimum} the bar draws (${X11_COMMAND_BAR_SHOTS.open})`);
+    results.push(`PASS  command bar: Ctrl+T over the page opened the command bar over it on X11, covering ${barPixels} of the page's pixels (${X11_COMMAND_BAR_SHOTS.open})`);
+    const clicksBefore = server.events("click").length;
+    const press = pagePressAway(page);
+    await click(press, 1);
+    const whole = page.width * page.height * 0.02;
+    let left = barPixels;
+    const closeDeadline = Date.now() + stageMs;
+    while (Date.now() < closeDeadline) {
+      left = await covered(X11_COMMAND_BAR_SHOTS.pageClick);
+      if (left <= whole) break;
+      await waitTick(200);
+    }
+    if (left > whole) throw new Error(`command bar: a click on the page at (${press.x},${press.y}) left the command bar open: ${left} of the page's pixels are still covered (${X11_COMMAND_BAR_SHOTS.pageClick}, #8942)`);
+    const reachedPage = () => server.events("click").length - clicksBefore;
+    const receiptDeadline = Date.now() + stageMs;
+    while (reachedPage() < 1 && Date.now() < receiptDeadline) await waitTick(100);
+    await waitTick(300);
+    const reached = reachedPage();
+    if (reached !== 1) throw new Error(`command bar: a click on the page at (${press.x},${press.y}) closed the command bar but reached the page ${reached} times, not once`);
+    if (server.events("input").length !== inputsBefore) throw new Error(`command bar: Ctrl+T and the click reached the page's field`);
+    results.push(`PASS  command bar: a click on the page at (${press.x},${press.y}) closed it and the page shows whole again, and the page took that click once (${X11_COMMAND_BAR_SHOTS.pageClick})`);
   } finally {
     rmSync(framePath, { force: true });
   }
@@ -2222,7 +2343,7 @@ export async function runSmoke(options) {
         const listed = await client.request(chromeId, "list_tabs", {});
         return Array.isArray(listed) ? listed : [];
       };
-      await verifyWaylandChromeInput({ sway, listTabs, exited: () => exitInfo, results, allowGap: options.allowChromeInputGap, tools: { wtype: options.wtype, stageTimeoutMs: options.stageTimeoutMs } });
+      await verifyWaylandChromeInput({ sway, listTabs, exited: () => exitInfo, results, allowGap: options.allowChromeInputGap, tools: { swaymsg: options.swaymsg, wtype: options.wtype, stageTimeoutMs: options.stageTimeoutMs } });
     }
 
     let reqId = Math.max(startupId, 3);
@@ -2251,7 +2372,7 @@ export async function runSmoke(options) {
     results.push(`PASS  new_tab + list_tabs -> loaded ${loadedTab.id} (${loadedTab.url}, title='${loadedTab.title}', hits=${server.hits()}, total tabs=${tabs.length})`);
 
     if (sway) {
-      const tools = { swaymsg: options.swaymsg, grim: options.grim, wtype: options.wtype, procRoot: options.procRoot, frameTimeoutMs: options.frameTimeoutMs, stageTimeoutMs: options.stageTimeoutMs };
+      const tools = { swaymsg: options.swaymsg, grim: options.grim, wtype: options.wtype, procRoot: options.procRoot, frameTimeoutMs: options.frameTimeoutMs, stageTimeoutMs: options.stageTimeoutMs, grainTimeoutMs: options.grainTimeoutMs, keyboardClock: options.keyboardClock };
       const setSettings = async (values) => {
         const set = await client.request(reqId, "settings.set", { values });
         reqId += 1;
@@ -2269,7 +2390,16 @@ export async function runSmoke(options) {
       if (exitInfo) throw new Error(`Ardia exited early (code=${exitInfo.code}, signal=${exitInfo.signal}) while the smoke checked its page painted`);
       results.push(paintVerdict(paint, options.allowUnpainted));
       if (options.menu && !paint.painted) results.push("SKIP  menu: the page never reached the screen, so there is no page to open the sidebar's menu over");
-      else if (options.menu) await verifyX11Menu({ display, server, outRoot, exited: () => exitInfo, results, tools: { capture: options.captureX11, click: options.clickX11, stageTimeoutMs: options.stageTimeoutMs, frameTimeoutMs: options.frameTimeoutMs } });
+      else if (options.menu) {
+        const tools = { capture: options.captureX11, click: options.clickX11, keys: options.keysX11, stageTimeoutMs: options.stageTimeoutMs, frameTimeoutMs: options.frameTimeoutMs };
+        const shown = await verifyX11Menu({ display, server, outRoot, exited: () => exitInfo, results, tools });
+        const setSettings = async (values) => {
+          const set = await client.request(reqId, "settings.set", { values });
+          reqId += 1;
+          return set;
+        };
+        await verifyX11CommandBar({ display, server, outRoot, page: shown.page, scale: shown.scale, results, setSettings, tools });
+      }
     }
 
     if (options.features) {

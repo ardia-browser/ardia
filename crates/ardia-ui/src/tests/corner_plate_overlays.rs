@@ -86,13 +86,7 @@ impl Panes {
 }
 
 fn set(browser: &Browser, cx: &mut TestAppContext, key: &str, value: &str) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(key, value),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set(key, value));
     browser.redraw(cx);
 }
 
@@ -130,28 +124,23 @@ impl Scene {
             vec![first]
         } else {
             let second = browser.new_tab(cx, "https://second.example/");
-            browser.act(
+            browser.split_tabs(
                 cx,
-                Action::SplitTabs {
-                    tabs: vec![first.clone(), second.clone()],
-                    orientation: if panes == Panes::SideBySide {
-                        Orientation::Horizontal
-                    } else {
-                        Orientation::Vertical
-                    },
+                vec![first.clone(), second.clone()],
+                if panes == Panes::SideBySide {
+                    Orientation::Horizontal
+                } else {
+                    Orientation::Vertical
                 },
             );
-            browser.act(cx, Action::ActivateTab { tab: first.clone() });
+            browser.activate_tab(cx, &first);
             vec![first, second]
         };
         if sidebar_hidden {
-            browser
-                .handle
-                .update(cx, |view, window, cx| {
-                    view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-                    view.dock.snap(0.0);
-                })
-                .expect("the window is open");
+            browser.update(cx, |view, window, cx| {
+                view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
+                view.snap_dock(0.0);
+            });
         }
         for tab in &tabs {
             browser.act(
@@ -332,13 +321,10 @@ fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_pla
         cx.update(|cx| cx.set_reduce_motion(true));
         set(&browser, cx, "windowButtons", "native");
         set(&browser, cx, "addressBar", "sidebar");
-        browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-                view.dock.snap(0.0);
-            })
-            .expect("the window is open");
+        browser.update(cx, |view, window, cx| {
+            view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
+            view.snap_dock(0.0);
+        });
         let tab = browser.active();
         browser.host.set_cast_panel(
             tab.clone(),
@@ -356,12 +342,9 @@ fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_pla
                 screen: false,
             }),
         );
-        browser.act(
+        browser.set_popover(
             cx,
-            Action::SetPopover {
-                window: browser.window.clone(),
-                popover: Some(ardia_state::windows::Popover::Cast(tab.clone(), 7)),
-            },
+            Some(ardia_state::windows::Popover::Cast(tab.clone(), 7)),
         );
         browser.host.set_page_overlay(
             tab,
@@ -527,7 +510,7 @@ fn toast_with(action: Option<&str>) -> ardia_state::windows::Toast {
 
 #[test]
 fn a_two_button_toast_and_its_entrance_stay_clear_of_the_corner_plate() {
-    use crate::popovers::toast::{PASSWORD_APP_COPY, has_two_buttons, stack_top};
+    use crate::popovers::toast::{PASSWORD_APP_COPY, has_two_buttons, placement};
     use crate::primitives::sheets::toast_width;
     use crate::window::caption_buttons::page_corner_plate;
     use crate::window::layout::Rect;
@@ -544,7 +527,7 @@ fn a_two_button_toast_and_its_entrance_stay_clear_of_the_corner_plate() {
         crate::popovers::toast_motion::ARRIVE_DROP.max(crate::popovers::toast_motion::LEAVE_RISE);
     for (name, toast) in [("two buttons", &paired), ("one line", &plain)] {
         let width = toast_width(Some(page.w), has_two_buttons(toast));
-        let top = stack_top(&layout, page, &[toast]);
+        let top = placement::stack(&layout, page, &[toast]).top;
         let card = Rect::new(page.x + (page.w - width) / 2.0, top, width, 32.0);
         let highest = Rect {
             y: top - travel,

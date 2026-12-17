@@ -77,7 +77,7 @@ impl Tx<'_> {
         let groups = &self.s.groups;
         let index = crate::groups::group_index_arc(groups);
         let mut ancestors = HashMap::new();
-        let mut at = Some(index.innermost.get(closed)?);
+        let mut at = Some(&self.s.sidebar_group_of(closed.as_str())?.id);
         while let Some(id) = at {
             let rank = ancestors.len();
             if ancestors.contains_key(id) {
@@ -783,15 +783,21 @@ impl Tx<'_> {
                                 .is_some_and(|t| self.s.ignored_on_close(t)))
                 })
             {
-                let closing_blank = view
-                    .iter()
-                    .filter(|t| gone.contains(*t))
-                    .all(|t| self.is_empty_card(t));
-                let closes = last_closes_window || w.kind == WindowKind::LittleArdia;
+                let closing_new_tabs = view.iter().filter(|t| gone.contains(*t)).all(|id| {
+                    self.s
+                        .tabs
+                        .get(*id)
+                        .is_some_and(|t| self.s.is_untouched_new_tab(t))
+                });
+                let closes = (last_closes_window && !self.s.last_tab_keeps_window)
+                    || w.kind == WindowKind::LittleArdia;
                 let shows_next = closes
                     .then(|| {
-                        self.s
-                            .profile_shown_after_closing(w, |t| gone.contains(t), closing_blank)
+                        self.s.profile_shown_after_closing(
+                            w,
+                            |t| gone.contains(t),
+                            closing_new_tabs,
+                        )
                     })
                     .flatten();
                 emptied.push((w.id.clone(), closes, shows_next));
@@ -913,13 +919,6 @@ impl Tx<'_> {
         self.s.in_pinned_container(id.as_str()) && self.with_top_app(id)
     }
 
-    fn is_empty_card(&self, id: &TabId) -> bool {
-        self.s
-            .tabs
-            .get(id)
-            .is_some_and(|t| self.s.is_empty_card_tab(t))
-    }
-
     pub(super) fn most_recent<'t>(&self, ids: impl Iterator<Item = &'t TabId>) -> Option<TabId> {
         let mut best: Option<&TabId> = None;
         for id in ids {
@@ -1002,27 +1001,19 @@ impl Tx<'_> {
     }
 
     fn hidden_in_collapsed_group(&self, tab: &TabId) -> bool {
-        let mut at = groups::innermost_group_of(&self.s.groups, tab.as_str());
-        let mut hops = 0;
-        while let Some(id) = at {
-            let Some(group) = self.s.groups.get(&id) else {
-                break;
-            };
-            if group.collapsed
-                && !group
-                    .shown_tab_ids
-                    .as_ref()
-                    .is_some_and(|ids| ids.contains(tab))
-            {
-                return true;
-            }
-            hops += 1;
-            if hops > self.s.groups.len() {
-                break;
-            }
-            at = group.parent_id.clone();
+        let Some(group) = self
+            .s
+            .sidebar_group_of(tab.as_str())
+            .filter(|g| g.collapsed)
+        else {
+            return false;
+        };
+        let shown = group.shown_tab_ids.as_deref().unwrap_or_default();
+        if shown.contains(tab) {
+            return false;
         }
-        false
+        let panes = crate::tidy::split_row_panes(self.s, tab);
+        !panes.contains(tab) || !panes.iter().any(|pane| shown.contains(pane))
     }
 
     fn beside_live_pinned_tab(

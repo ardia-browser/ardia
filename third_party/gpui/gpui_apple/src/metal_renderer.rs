@@ -825,6 +825,8 @@ pub struct MetalRenderer {
     headless_render_target: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
     #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
     headless_target_info: Option<(usize, usize, MTLPixelFormat)>,
+    #[cfg(any(test, feature = "test-support"))]
+    last_command_buffer: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     frame_tap: Option<frame_tap::FrameTap>,
 }
 
@@ -1192,6 +1194,8 @@ impl MetalRenderer {
             headless_render_target: None,
             #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
             headless_target_info: None,
+            #[cfg(any(test, feature = "test-support"))]
+            last_command_buffer: None,
             frame_tap,
         })
     }
@@ -1370,7 +1374,7 @@ impl MetalRenderer {
                 drawable
             }
             DisplayLinkMode::Detached => {
-                let Some(drawable) = layer.nextDrawable() else {
+                let Some(drawable) = crate::drawable::next_drawable(&layer) else {
                     log::error!(
                         "failed to retrieve next drawable, drawable size: {:?}",
                         layer.drawableSize()
@@ -1438,6 +1442,10 @@ impl MetalRenderer {
                 command_buffer.presentDrawable(ProtocolObject::from_ref(&**drawable));
             }
             command_buffer.commit();
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.last_command_buffer = Some(command_buffer.clone());
         }
         Some(command_buffer)
     }
@@ -1966,6 +1974,14 @@ impl MetalRenderer {
         Ok(GpuQueueStall(event))
     }
 
+    #[allow(missing_docs)]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take_last_command_buffer(
+        &mut self,
+    ) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+        self.last_command_buffer.take()
+    }
+
     #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
     fn render_offscreen_texture(
         &mut self,
@@ -2308,6 +2324,15 @@ impl MetalRenderer {
                     bounds,
                     alpha: group.alpha.min(1.),
                     has_mask: u32::from(mask.is_some()),
+                    edges: group.scroll_blur.map_or([0.; 4], |blur| {
+                        [
+                            blur.bounds.top().0,
+                            blur.bounds.bottom().0,
+                            blur.top.0,
+                            blur.bottom.0,
+                        ]
+                    }),
+                    blur_radius: group.scroll_blur.map_or(0., |blur| blur.radius.0),
                 },
                 mask,
             }));
@@ -3846,6 +3871,8 @@ pub struct GroupComposite {
     pub bounds: Bounds<ScaledPixels>,
     pub alpha: f32,
     pub has_mask: u32,
+    pub edges: [f32; 4],
+    pub blur_radius: f32,
 }
 
 #[derive(Clone)]
@@ -4618,6 +4645,41 @@ mod tests {
                     ),
                     _ => assert_eq!(alpha, 0., "{at}: a clear gradient gained coverage"),
                 }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn scroll_blur_softens_only_the_active_edges() -> Result<()> {
+        let mut renderer =
+            MetalRenderer::new_headless(Arc::new(Mutex::new(InstanceBufferPool::default())))?;
+        for (top, bottom) in [(16., 16.), (0., 16.), (16., 0.)] {
+            let mut scene = Scene::default();
+            scene.push_scroll_blur(gpui::ScrollBlur {
+                bounds: scaled_bounds(0., 48., 64.),
+                top: ScaledPixels(top),
+                bottom: ScaledPixels(bottom),
+                radius: ScaledPixels(4.),
+            });
+            for (x, color) in [(0., gpui::white()), (24., gpui::black())] {
+                let bounds = scaled_bounds(x, 24., 64.);
+                scene.insert_primitive(gpui::Quad {
+                    bounds,
+                    content_mask: ContentMask { bounds },
+                    background: color.into(),
+                    ..Default::default()
+                });
+            }
+            scene.pop_group();
+            scene.finish();
+            let image =
+                renderer.render_scene_to_image(&scene, size(DevicePixels(48), DevicePixels(64)))?;
+            for (y, blurred) in [(3, top > 0.), (32, false), (60, bottom > 0.)] {
+                let left = image.get_pixel(23, y)[0];
+                let right = image.get_pixel(24, y)[0];
+                assert!(left > right);
+                assert_eq!(left < 253 && right > 2, blurred, "y={y}: {left}, {right}");
             }
         }
         Ok(())

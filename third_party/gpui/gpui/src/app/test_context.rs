@@ -1151,6 +1151,18 @@ impl VisualTestContext {
     }
 
     #[allow(missing_docs)]
+    pub fn take_window_menu(&self) -> Option<crate::Point<crate::Pixels>> {
+        self.cx.test_window(self.window).take_window_menu()
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_window_controls(&self, controls: crate::WindowControls) {
+        self.cx
+            .test_window(self.window)
+            .set_window_controls(controls)
+    }
+
+    #[allow(missing_docs)]
     pub fn take_window_resize_edges(&self) -> Vec<crate::ResizeEdge> {
         self.cx.test_window(self.window).take_resize_edges()
     }
@@ -1207,6 +1219,17 @@ impl VisualTestContext {
         self.test_window(self.window)
             .simulate_input(event.to_platform_input());
         self.background_executor.run_until_parked();
+    }
+
+    #[allow(missing_docs)]
+    pub fn accept_external_drags(&self) {
+        self.test_window(self.window)
+            .set_start_external_drag_result(true);
+    }
+
+    #[allow(missing_docs)]
+    pub fn external_drag_files(&self) -> Vec<(PathBuf, bool)> {
+        self.test_window(self.window).external_drag_files()
     }
 
     /// Simulates the user blurring the window.

@@ -11,6 +11,9 @@ use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image, Window};
 
 pub use crate::onboarding::OnboardingRecord;
 use crate::pages::reader::ReaderStatus;
+pub use dispatched_new_tab::DispatchedNewTab;
+
+mod dispatched_new_tab;
 
 pub const SETTINGS_WINDOW_ID: &str = "settings";
 
@@ -225,6 +228,7 @@ pub enum HostCommand {
     },
     StopFinding(TabId),
     ToggleDevTools(TabId),
+    DevToolsTool(TabId, DevToolsTool),
     ShowDevToolsPanel(TabId, DevToolsPanel),
     EnterPip(TabId),
     ToggleMediaPip(TabId),
@@ -268,9 +272,20 @@ pub enum HostCommand {
 pub trait UiHost: Send + Sync + 'static {
     fn store(&self) -> &Arc<BrowserStore>;
     fn dispatch(&self, action: Action);
+    fn dispatch_new_tab(
+        &self,
+        window: WindowId,
+        tab: ardia_state::NewTab,
+    ) -> Option<DispatchedNewTab> {
+        self.dispatch(Action::NewTab { window, tab });
+        None
+    }
     fn pop_out_top_app(&self, source: Arc<ardia_state::tabs::Tab>);
     fn send(&self, cmd: HostCommand);
     fn note_typed_navigation(&self, _tab_id: &TabId, _url: &str) {}
+    fn opens_as_child_popup(&self, _window: &WindowId) -> bool {
+        false
+    }
     fn note_bar_load(&self, _tab_id: &TabId) {}
     fn is_launch_card(&self, _tab_id: &TabId) -> bool {
         false
@@ -569,6 +584,10 @@ pub trait UiHost: Send + Sync + 'static {
         let _ = (window_id, command);
     }
 
+    fn open_in_little_ardia(&self, url: String) {
+        let _ = url;
+    }
+
     fn back_to_new_tab(&self, tab_id: &TabId) -> bool {
         let _ = tab_id;
         false
@@ -729,6 +748,14 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn show_popup_menu(
+        &self,
+        items: Vec<NativeMenuItem>,
+        _bounds: gpui::Bounds<gpui::Pixels>,
+    ) -> Option<futures::channel::oneshot::Receiver<Option<String>>> {
+        self.show_menu(items)
+    }
+
     fn native_menus(&self) -> bool {
         false
     }
@@ -754,10 +781,12 @@ pub trait UiHost: Send + Sync + 'static {
 
     fn prompt_in_window(
         &self,
-        window: WindowId,
+        window_id: WindowId,
         prompt: TextPrompt,
+        window: &mut Window,
+        cx: &mut App,
     ) -> Option<futures::channel::oneshot::Receiver<Option<String>>> {
-        let _ = (window, prompt);
+        let _ = (window_id, prompt, window, cx);
         None
     }
 
@@ -1484,7 +1513,7 @@ pub struct OnboardingSystem {
 pub struct OnboardingSystemChoice {
     pub set_default: bool,
     pub trial: bool,
-    pub login: bool,
+    pub login: Option<bool>,
     pub dock: bool,
 }
 
@@ -1696,6 +1725,13 @@ pub struct OfficialPlugin {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DevToolsTool {
+    Console,
+    Network,
+    Inspect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DevToolsPanel {
     Console,
     Inspect,
@@ -1794,37 +1830,9 @@ pub struct PinnedBackdrop {
     pub scale: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UpdateChannel {
-    Stable,
-    Nightly,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SwitchPhase {
-    Waiting,
-    Checking,
-    Found,
-    UpToDate,
-    NewerThanLatest,
-    Failed,
-    Downloading,
-    Installing,
-    Ready,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UpdaterReport {
-    pub phase: SwitchPhase,
-    pub channel: UpdateChannel,
-    pub version: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PendingUpdate {
-    pub version: String,
-    pub downloaded: bool,
-}
+pub use crate::updater_types::{
+    PendingUpdate, SwitchPhase, UpdateChannel, UpdateStage, UpdaterReport,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpdaterState {

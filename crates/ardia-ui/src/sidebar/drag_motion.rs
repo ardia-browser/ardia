@@ -18,8 +18,8 @@ pub const REST_PROGRESS: f32 = 0.998;
 pub const LIFT_SLOP: f32 = 10.0;
 pub const AWAY_SLOP: f32 = 40.0;
 pub const SETTLE_LIMIT_MS: u64 = 600;
-pub const PANE_INSET: f32 = 4.0;
-pub const PANE_GAP: f32 = 4.0;
+pub const PANE_INSET: f32 = ardia_theme::tokens::space::XS;
+pub const PANE_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const SCROLL_EDGE: f32 = 28.0;
 pub const PINNED_END_HOLD: f32 = 4.0;
 pub const LEVEL_HOLD: f32 = 2.0;
@@ -164,6 +164,7 @@ pub struct Lane {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowFrame {
+    pub hidden_folder: Option<TabId>,
     pub tab: TabId,
     pub top: f32,
     pub left: f32,
@@ -912,6 +913,7 @@ mod tests {
     fn frame(id: &str, top: f32, pinned: bool) -> RowFrame {
         RowFrame {
             tab: TabId::from(id),
+            hidden_folder: None,
             top,
             left: 9.0,
             width: 200.0,

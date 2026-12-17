@@ -21,18 +21,19 @@ use crate::primitives::favicon::render_favicon;
 use crate::primitives::field_keys::HeldEscape;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::InputStyle;
+use crate::primitives::tokens::space;
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
 pub const EMPTY_STATE_WIDTH: f32 = 420.0;
 pub const SPLIT_ROW_HEIGHT: f32 = 36.0;
-pub const SPLIT_ROW_RADIUS: f32 = 10.0;
-pub const EMPTY_STATE_RADIUS: f32 = 16.0;
-pub const PANE_PADDING: f32 = 16.0;
+pub const SPLIT_ROW_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
+pub const EMPTY_STATE_RADIUS: f32 = ardia_theme::tokens::radius::CARD;
+pub const PANE_PADDING: f32 = ardia_theme::tokens::space::XL;
 pub const PANEL_PADDING_Y: f32 = 10.0;
 pub const HEADER_HEIGHT: f32 = 4.0 + 16.0 + 10.0 + SPLIT_ROW_HEIGHT;
-pub const LIST_GAP: f32 = 6.0;
+pub const LIST_GAP: f32 = ardia_theme::tokens::space::S;
 pub const SUGGESTED_TABS: usize = 5;
 pub const TITLE: &str = "Add a tab to this Split View";
 pub const SEARCH_PLACEHOLDER: &str = "Search or Ask a Question";
@@ -107,7 +108,7 @@ pub fn empty_state_fill(dark: bool) -> Hsla {
         }
         .into()
     } else {
-        gpui::white().opacity(0.92)
+        crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SPECULAR).opacity(0.92)
     }
 }
 
@@ -138,13 +139,14 @@ pub fn split_suggestions(state: &BrowserState, tab: &TabId) -> Vec<TabId> {
         .collect()
 }
 
-fn trimmed(url: &str) -> &str {
-    url.strip_suffix('/').unwrap_or(url)
+fn pane_url_key(url: &str) -> (&str, &str) {
+    let (path, suffix) = url.split_at(url.find(['?', '#']).unwrap_or(url.len()));
+    (path.strip_suffix('/').unwrap_or(path), suffix)
 }
 
 pub fn ranked(items: &[Suggestion], pane_ids: &[TabId], typed: &str) -> Vec<Suggestion> {
-    let typed_url =
-        ardia_state::omnibox::url::fixup_url(typed.trim()).map(|u| trimmed(&u).to_owned());
+    let typed_url = ardia_state::omnibox::url::fixup_url(typed.trim());
+    let typed_key = typed_url.as_deref().map(pane_url_key);
     let mut seen = HashSet::new();
     items
         .iter()
@@ -155,7 +157,7 @@ pub fn ranked(items: &[Suggestion], pane_ids: &[TabId], typed: &str) -> Vec<Sugg
                     tab_id: Some(id),
                     ..
                 } if pane_ids.contains(id) => {
-                    if typed_url.as_deref() == Some(trimmed(url)) {
+                    if typed_key == Some(pane_url_key(url)) {
                         let mut copy = s.clone();
                         if let Suggestion::Page { tab_id, .. } = &mut copy {
                             *tab_id = None;
@@ -575,16 +577,17 @@ fn row(c: &Chrome, spec: RowSpec) -> AnyElement {
     let p = c.p;
     let (hover_fill, pressed_fill) = (p.row_hover, p.row_selected);
     let hover_emit = c.emit.clone();
-    div()
-        .id(id.clone())
-        .debug_selector(move || id.to_string())
+    let row = crate::primitives::list::ListRow::surface(
+        id.clone(),
+        label.clone(),
+        SPLIT_ROW_RADIUS,
+        c.emit.click(press),
+    );
+    row.debug_selector(move || id.to_string())
         .h(px(SPLIT_ROW_HEIGHT))
-        .mx(px(6.))
-        .px(px(10.))
-        .rounded(px(SPLIT_ROW_RADIUS))
-        .flex()
-        .items_center()
-        .gap(px(8.))
+        .mx(px(space::S))
+        .px(px(space::ML))
+        .gap(px(space::M))
         .when(highlighted, |this| this.bg(hover_fill))
         .when(hover.is_none(), |this| {
             this.hover(move |s| s.bg(hover_fill))
@@ -598,7 +601,6 @@ fn row(c: &Chrome, spec: RowSpec) -> AnyElement {
             })
         })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(c.emit.click(press))
         .child(leading)
         .child(
             div()
@@ -679,13 +681,13 @@ pub fn split_empty_state(
             .id("split-empty-field")
             .debug_selector(|| "split-empty-field".into())
             .h(px(SPLIT_ROW_HEIGHT))
-            .mx(px(6.))
-            .px(px(10.))
+            .mx(px(space::S))
+            .px(px(space::ML))
             .rounded(px(SPLIT_ROW_RADIUS))
             .bg(p.row_hover)
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(space::M))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(|event, _, cx| {
                 note_key_down(&event.keystroke.key, cx.background_executor().now())
@@ -778,9 +780,9 @@ pub fn split_empty_state(
                 .flex_col()
                 .child(
                     div()
-                        .px(px(16.))
-                        .pt(px(4.))
-                        .pb(px(10.))
+                        .px(px(space::XL))
+                        .pt(px(space::XS))
+                        .pb(px(space::ML))
                         .text_size(px(crate::primitives::tokens::type_size::body()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(TITLE),
@@ -803,16 +805,41 @@ mod tests {
         assert_eq!(tall, ((600.0 - 52.0 - HEADER_HEIGHT - 6.0) / 36.0) as usize);
     }
 
-    #[test]
-    fn panes_already_split_drop_out_unless_typed_exactly() {
-        let page = |url: &str, tab: Option<&str>| Suggestion::Page {
+    fn page(url: &str, tab: Option<&str>) -> Suggestion {
+        Suggestion::Page {
             url: url.into(),
             title: String::new(),
             favicon: None,
             tab_id: tab.map(TabId::new),
             bookmarked: false,
             visited: false,
-        };
+        }
+    }
+
+    #[test]
+    fn exact_pane_match_preserves_query_and_fragment_slashes() {
+        let panes = [TabId::new("a")];
+        for typed in ["https://a.example/x?q=", "https://a.example/x#section"] {
+            let url = format!("{typed}/");
+            let items = [page(&url, Some("a"))];
+            assert!(ranked(&items, &panes, typed).is_empty(), "{typed}");
+            assert_eq!(ranked(&items, &panes, &url), [page(&url, None)]);
+        }
+    }
+
+    #[test]
+    fn exact_pane_match_ignores_a_trailing_path_slash() {
+        let panes = [TabId::new("a")];
+        for suffix in ["", "?q=/", "#section"] {
+            let url = format!("https://a.example/x/{suffix}");
+            let typed = format!("https://a.example/x{suffix}");
+            let items = [page(&url, Some("a"))];
+            assert_eq!(ranked(&items, &panes, &typed), [page(&url, None)]);
+        }
+    }
+
+    #[test]
+    fn panes_already_split_drop_out_unless_typed_exactly() {
         let items = vec![
             page("https://a.test/", Some("a")),
             page("https://b.test/", Some("b")),

@@ -65,6 +65,32 @@ fn after_dispatch(window_state: &Rc<Mutex<MacWindowState>>, phase: GesturePhase)
     present_if_due(window_state, &metal_frames);
 }
 
+pub(super) fn present_resize(
+    window_state: &Rc<Mutex<MacWindowState>>,
+    mut lock: MutexGuard<'_, MacWindowState>,
+) {
+    if lock.request_frame_callback.is_none()
+        || lock.closed.load(Ordering::Acquire)
+        || lock.keeps_drawables_parked()
+    {
+        return;
+    }
+    lock.commit_request.require_next_frame();
+    let Some(frames) = metal_frames(&lock).filter(|frames| frames.supports_gesture_present())
+    else {
+        drop(lock);
+        super::present_commit_frame(window_state);
+        return;
+    };
+    let interval = refresh_interval(&lock);
+    lock.pending_material_motion = false;
+    frames.enter_material_motion_mode(&mut lock.renderer, interval);
+    frames.mark_gesture_wanted();
+    drop(lock);
+    draw(window_state, &frames);
+    schedule_tick(window_state, &frames);
+}
+
 pub(super) fn present_if_due(
     window_state: &Rc<Mutex<MacWindowState>>,
     metal_frames: &Rc<MetalFrames>,
@@ -119,6 +145,9 @@ fn draw(window_state: &Rc<Mutex<MacWindowState>>, metal_frames: &MetalFrames) {
     let mut lock = window_state.lock();
     if lock.closed.load(Ordering::Acquire) || lock.keeps_drawables_parked() {
         lock.exit_gesture_mode();
+        return;
+    }
+    if !lock.can_draw_acquired(&drawable) {
         return;
     }
     let Some(mut callback) = lock.request_frame_callback.take() else {

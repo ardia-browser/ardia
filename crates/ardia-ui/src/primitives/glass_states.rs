@@ -1,3 +1,4 @@
+use crate::primitives::glass_glow::specular;
 use std::hash::{Hash, Hasher};
 
 use gpui::{
@@ -10,10 +11,11 @@ use gpui::{
 
 use crate::look::Look;
 use crate::primitives::glass::{
-    CONTROL_GLASS_STRENGTH, DARK_GLASS_LIFT, DARK_GLASS_LIFT_TINT, GlassLook, GlassState,
-    SURFACE_GLASS_RIM, SURFACE_GLASS_RIM_DARK, SURFACE_GLASS_RIM_LIGHT, SURFACE_GLASS_SHEEN_DARK,
+    DARK_GLASS_LIFT, DARK_GLASS_LIFT_TINT, GlassLook, GlassState, SURFACE_GLASS_RIM,
+    SURFACE_GLASS_RIM_DARK, SURFACE_GLASS_RIM_LIGHT, SURFACE_GLASS_SHEEN_DARK,
     SURFACE_GLASS_SHEEN_END, SURFACE_GLASS_SHEEN_LIGHT, control_glass, control_glass_on_surface,
-    control_glass_shadow, control_glass_tint, painted_control_glass_fill, surface_edge_glow,
+    control_glass_shadow, control_glass_strength, control_glass_tint, painted_control_glass_fill,
+    surface_edge_glow,
 };
 use crate::primitives::theme_bridge::rgba;
 use crate::scale::px;
@@ -25,6 +27,7 @@ const PRESSED_MARKER: f32 = 2.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlassBacking {
     Native,
+    Grouped(u64),
     Surface,
 }
 
@@ -36,11 +39,7 @@ pub struct GlassStates {
 }
 
 impl GlassStates {
-    pub const TILE: GlassStates = GlassStates {
-        rest: Some(GlassState::Rest),
-        lit: GlassState::Lit,
-        pressed: Some(GlassState::Pressed),
-    };
+    pub const TILE: GlassStates = GlassStates::tile_from(GlassState::Rest);
     pub const ROW: GlassStates = GlassStates {
         rest: None,
         lit: GlassState::Lit,
@@ -51,11 +50,17 @@ impl GlassStates {
         lit: GlassState::Lit,
         pressed: None,
     };
-    pub const LIT_ROW: GlassStates = GlassStates {
-        rest: None,
-        lit: GlassState::Lit,
-        pressed: None,
-    };
+
+    const fn tile_from(rest: GlassState) -> GlassStates {
+        GlassStates {
+            rest: Some(rest),
+            lit: match rest {
+                GlassState::Active => GlassState::Active,
+                _ => GlassState::Lit,
+            },
+            pressed: Some(GlassState::Pressed),
+        }
+    }
 
     pub const fn held(state: GlassState) -> GlassStates {
         GlassStates {
@@ -69,12 +74,24 @@ impl GlassStates {
 pub fn glass_layer(look: &Look, radius: f32, state: GlassState, backing: GlassBacking) -> Div {
     match backing {
         GlassBacking::Native => control_glass(look, radius, state),
+        GlassBacking::Grouped(group) => {
+            crate::primitives::glass::grouped_control_glass(look, radius, state, group)
+        }
         GlassBacking::Surface => control_glass_on_surface(look, radius, state),
     }
 }
 
 fn layer_id(name: &'static str) -> ElementId {
     ElementId::Name(SharedString::new_static(name))
+}
+
+pub(crate) fn grouped_tile_glass(look: &Look, radius: f32, rest: GlassState, group: u64) -> Div {
+    stateful_glass(
+        look,
+        radius,
+        GlassStates::tile_from(rest),
+        GlassBacking::Grouped(group),
+    )
 }
 
 pub fn stateful_glass(look: &Look, radius: f32, states: GlassStates, backing: GlassBacking) -> Div {
@@ -90,7 +107,9 @@ pub fn stateful_glass(look: &Look, radius: f32, states: GlassStates, backing: Gl
 fn state_color(look: &Look, state: GlassState, backing: GlassBacking) -> Rgba {
     let tint = GlassLook::of_look(look).tint;
     match backing {
-        GlassBacking::Native => rgba(control_glass_tint(&look.theme, state, tint)),
+        GlassBacking::Native | GlassBacking::Grouped(_) => {
+            rgba(control_glass_tint(&look.theme, state, tint))
+        }
         GlassBacking::Surface => rgba(painted_control_glass_fill(&look.theme, state, tint)),
     }
 }
@@ -178,14 +197,14 @@ pub(crate) fn paint_surface_glass(
     } else {
         (SURFACE_GLASS_RIM_LIGHT, SURFACE_GLASS_SHEEN_LIGHT)
     };
-    let sheen_top = gpui::white().opacity(sheen);
+    let sheen_top = specular(sheen);
     window.paint_quad(quad(
         bounds,
         corner_radii,
         linear_gradient(
             180.,
             linear_color_stop(sheen_top, 0.),
-            linear_color_stop(gpui::white().opacity(0.), SURFACE_GLASS_SHEEN_END),
+            linear_color_stop(specular(0.), SURFACE_GLASS_SHEEN_END),
         ),
         Edges::default(),
         sheen_top.opacity(0.),
@@ -199,8 +218,8 @@ pub(crate) fn paint_surface_glass(
             stroke,
             linear_gradient(
                 180.,
-                linear_color_stop(gpui::white().opacity(from.0), from.1),
-                linear_color_stop(gpui::white().opacity(to.0), to.1),
+                linear_color_stop(specular(from.0), from.1),
+                linear_color_stop(specular(to.0), to.1),
             ),
             window,
         );
@@ -224,7 +243,7 @@ fn paint_glass(
 ) {
     let corner_radii = Corners::all(radius).clamp_radii_for_quad_size(bounds.size);
     match backing {
-        GlassBacking::Native => {
+        GlassBacking::Native | GlassBacking::Grouped(_) => {
             window.paint_drop_shadows_outside(bounds, corner_radii, &control_glass_shadow(dark));
             if window.composites_liquid_glass() {
                 window.paint_liquid_glass(PaintLiquidGlass {
@@ -232,9 +251,12 @@ fn paint_glass(
                     bounds,
                     corner_radius: corner_radii.top_left,
                     tint: Some(color),
-                    style: LiquidGlassStyle::Clear,
-                    group_id: None,
-                    alpha: CONTROL_GLASS_STRENGTH,
+                    style: LiquidGlassStyle::InteractiveClear,
+                    group_id: match backing {
+                        GlassBacking::Grouped(group) => Some(group),
+                        _ => None,
+                    },
+                    alpha: control_glass_strength(),
                     triangle: None,
                 });
             } else {
@@ -242,7 +264,7 @@ fn paint_glass(
                     bounds,
                     radius,
                     Rgba {
-                        a: color.a * CONTROL_GLASS_STRENGTH,
+                        a: color.a * control_glass_strength(),
                         ..color
                     },
                     dark,
@@ -425,7 +447,6 @@ mod tests {
     #[test]
     fn a_row_has_no_glass_until_it_is_lit() {
         assert_eq!(GlassStates::ROW.rest, None);
-        assert_eq!(GlassStates::LIT_ROW.pressed, None);
     }
 
     #[test]
@@ -478,6 +499,21 @@ mod tests {
 
     #[gpui::test]
     fn stateful_glass_paints_only_the_active_native_state(cx: &mut gpui::TestAppContext) {
+        check_native_states(cx, GlassBacking::Native, None);
+    }
+
+    #[gpui::test]
+    fn grouped_tiles_keep_their_container_through_hover_press_and_release(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        check_native_states(cx, GlassBacking::Grouped(77), Some(77));
+    }
+
+    fn check_native_states(
+        cx: &mut gpui::TestAppContext,
+        backing: GlassBacking,
+        expected_group: Option<u64>,
+    ) {
         use crate::tests::support::MacGlass;
         let look = test_look();
         let rest_tint = state_color(&look, GlassState::Rest, GlassBacking::Native);
@@ -487,7 +523,7 @@ mod tests {
         let handle = cx.add_window(|_, _| StatefulGlassFixture {
             look,
             states: GlassStates::TILE,
-            backing: GlassBacking::Native,
+            backing,
             clicks: std::rc::Rc::clone(&clicks),
         });
         let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
@@ -501,7 +537,12 @@ mod tests {
                 let scene = window.rendered_scene();
                 (
                     scene.liquid_glass_regions.len(),
-                    scene.liquid_glass_regions.first().and_then(|r| r.tint),
+                    scene.liquid_glass_regions.first().and_then(|r| {
+                        assert_eq!(r.style, LiquidGlassStyle::InteractiveClear);
+                        assert_eq!(r.alpha, 0.5);
+                        assert_eq!(r.group_id, expected_group);
+                        r.tint
+                    }),
                     scene.shadows.len(),
                 )
             })

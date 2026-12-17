@@ -12,6 +12,7 @@ pub mod event_journal;
 pub mod extension_access;
 pub mod extensions;
 pub mod extensions_round;
+mod grant_set;
 pub mod grants;
 pub mod host;
 pub mod hot_reload;
@@ -54,6 +55,8 @@ mod fake_engine;
 mod official_guard_tests;
 #[cfg(all(test, unix))]
 mod official_repair_tests;
+#[cfg(all(test, unix))]
+mod official_update_tests;
 #[cfg(test)]
 mod ownership_tests;
 #[cfg(test)]
@@ -74,6 +77,8 @@ mod safe_mode_tests;
 mod staging_tests;
 #[cfg(test)]
 mod suspension_tests;
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -164,8 +169,7 @@ pub fn ring_on_theme_changes(store: &BrowserStore, bell: &Arc<ThemeBell>) -> Sub
 }
 
 pub fn create(coordinator: &Arc<AppCoordinator>, data_dir: &Path, scratch: bool) -> Arc<Manager> {
-    let home = super::folders::home_dir();
-    let config_dir = super::folders::config_dir_for(data_dir, scratch, home.as_deref());
+    let config_dir = super::folders::config_dir_for(data_dir, scratch);
     Manager::new(
         ManagerConfig {
             data_dir: data_dir.to_path_buf(),
@@ -232,6 +236,7 @@ pub fn deliver_official_in_background(
     let cancel = manager.begin_official_install(name);
     let cancel_for_thread = Arc::clone(&cancel);
     let worker = Arc::clone(manager);
+    let transport = manager.official_download();
     let plugin = name.to_owned();
     let spawned = crate::counted::thread_under(
         "ardia-plugins-v3-official",
@@ -240,7 +245,7 @@ pub fn deliver_official_in_background(
             let delivered = worker
                 .deliver_official_with_cancel(
                     &plugin,
-                    &crate::plugins::official::HttpDownload,
+                    transport.as_ref(),
                     Arc::clone(&cancel_for_thread),
                 )
                 .map(|_| turn_on && worker.turn_on_installed_official(&plugin, None));

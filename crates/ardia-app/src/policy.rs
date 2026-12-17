@@ -228,17 +228,19 @@ fn is_unmodified_escape(
     backend: ardia_engine::EngineBackend,
     event: &ardia_engine::KeyEvent,
 ) -> bool {
-    if event.kind != ardia_engine::KeyEventKind::Down || event.is_repeat {
+    if event.kind != ardia_engine::KeyEventKind::Down {
         return false;
     }
     let blocked = ardia_engine::Modifiers::COMMAND
         | ardia_engine::Modifiers::OPTION
         | ardia_engine::Modifiers::CONTROL
         | ardia_engine::Modifiers::SHIFT;
-    if (event.modifiers.0 & blocked.0) != 0 {
-        return false;
-    }
-    event.key_code == escape_key_code(backend) || event.characters_ignoring_modifiers == "\u{1b}"
+    crate::popup_host::plain_escape(
+        event.key_code == escape_key_code(backend)
+            || event.characters_ignoring_modifiers == "\u{1b}",
+        event.is_repeat,
+        || (event.modifiers.0 & blocked.0) != 0,
+    )
 }
 
 pub fn mac_safe_mode_chord() -> KeyChord {
@@ -260,32 +262,21 @@ pub fn popups_open_as_tabs_in(enabled: bool, front: Option<WindowKind>) -> bool 
     enabled && front != Some(WindowKind::LittleArdia)
 }
 
+#[cfg(test)]
+use crate::mac_switcher_keys::mac_key_event_shortcut;
+pub use crate::mac_switcher_keys::window_cycle_claimed;
+
 impl AppCoordinator {
     fn take_mac_tab_switcher_key(
         &self,
         engine_window: EngineWindowId,
         event: &ardia_engine::KeyEvent,
     ) -> bool {
-        use ardia_engine::{EngineBackend, KeyEventKind, Modifiers};
-        use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
-        use ardia_state::shortcuts::{Key, Platform, Shortcut};
+        use ardia_engine::{EngineBackend, KeyEventKind};
 
         if self.backend() != EngineBackend::Mac || event.kind != KeyEventKind::Down {
             return false;
         }
-        let chord = event.chord();
-        let shift = chord.modifiers == Modifiers::CONTROL | Modifiers::SHIFT;
-        if chord.key != "\t" || !(shift || chord.modifiers == Modifiers::CONTROL) {
-            return false;
-        }
-        let pressed = Shortcut::new(
-            Key::Tab,
-            ardia_state::shortcuts::Modifiers {
-                control: true,
-                shift,
-                ..ardia_state::shortcuts::Modifiers::NONE
-            },
-        );
         let Some(window) = self
             .bridge
             .try_lock()
@@ -301,9 +292,7 @@ impl AppCoordinator {
         {
             return false;
         }
-        let map = state.shortcut_map(Platform::Mac);
-        let Some(command @ (SWITCHER_FORWARD | SWITCHER_BACKWARD)) = map.command_for(&pressed)
-        else {
+        let Some(command) = crate::mac_switcher_keys::mac_switcher_command(&state, event) else {
             return false;
         };
         ardia_telemetry::counts::count("mac_page_tab_switcher_taken");
@@ -472,14 +461,21 @@ impl AppCoordinator {
     }
 
     pub fn handle_unclaimed_escape_in_window(&self, state_window: ardia_state::WindowId) -> bool {
-        let (has_popup, has_gpui, chrome_recoverable) = {
+        let (popup_tab, has_gpui, chrome_recoverable, generation) = {
             let Some(bridge) = self.bridge.try_lock() else {
                 return false;
             };
-            let has_popup = bridge.popups.contains_key(&state_window);
+            let popup_tab = bridge
+                .popups
+                .get(&state_window)
+                .map(|popup| popup.engine_tab);
             let has_gpui = bridge.gpui.contains_key(&state_window);
             let chrome_recoverable = bridge.chrome_recoverable.contains(&state_window);
-            (has_popup, has_gpui, chrome_recoverable)
+            let generation = bridge
+                .overlay_holds
+                .current(&state_window)
+                .filter(|_| has_gpui);
+            (popup_tab, has_gpui, chrome_recoverable, generation)
         };
         let state = self.store().snapshot();
         let Some(browser) = state.window(state_window.as_str()) else {
@@ -493,21 +489,10 @@ impl AppCoordinator {
                 mouse_flags: None,
             });
         }
-        if browser.chrome.command_bar.open {
-            return false;
-        }
-        if has_popup {
-            self.post(move |coordinator| coordinator.close_popup(&state_window));
-            return true;
-        }
-        if browser.chrome.popover.is_some() {
-            self.post(move |coordinator| {
-                coordinator.dispatch_quietly(ardia_state::Action::SetPopover {
-                    window: state_window,
-                    popover: None,
-                });
-            });
-            return true;
+        if let Some(consumed) =
+            self.dismiss_popup_on_escape(&state_window, popup_tab, &browser.chrome, generation)
+        {
+            return consumed;
         }
         if let Some(peek) = state.shown_peek(state_window.as_str()) {
             let peek_tab = peek.tab_id.clone();
@@ -901,13 +886,7 @@ mod tests {
     }
 
     fn started_app(launch: &str) -> (std::sync::Arc<AppCoordinator>, WindowId) {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch(launch),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -975,13 +954,7 @@ mod tests {
 
     #[test]
     fn return_to_pinned_url_menu_command_uses_alias_aware_same_page() {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("pin-menu"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -1044,13 +1017,7 @@ mod tests {
     #[test]
     fn install_page_as_app_policy_matches_installable_pages() {
         let _scope = crate::control_scope::ControlScope::isolated();
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("install-policy"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -1136,6 +1103,101 @@ mod tests {
             app.run_page_command(&incognito_tab, ardia_ui::PageCommand::OpenInApp)
                 .is_err(),
             "an incognito page never reaches the engine's reparent command"
+        );
+    }
+
+    #[test]
+    fn window_cycle_claimed_tracks_rebound_backtick_and_layout_keys() {
+        use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
+        use ardia_state::shortcuts::{
+            Key, Modifiers, Platform, Shortcut, ShortcutMap, default_sources, set_override,
+        };
+
+        let sources = default_sources(Platform::Mac, &[]);
+        let defaults = ShortcutMap::resolve(&sources, &Default::default());
+        assert_eq!(window_cycle_claimed(&defaults, Some('`')), (false, false));
+
+        let mut overrides = Default::default();
+        set_override(
+            &mut overrides,
+            SWITCHER_FORWARD,
+            Some(&Shortcut::new(Key::Char('`'), Modifiers::COMMAND)),
+        );
+        let forward_only = ShortcutMap::resolve(&sources, &overrides);
+        assert_eq!(
+            window_cycle_claimed(&forward_only, Some('`')),
+            (true, false)
+        );
+
+        set_override(
+            &mut overrides,
+            SWITCHER_BACKWARD,
+            Some(&Shortcut::new(
+                Key::Char('`'),
+                Modifiers {
+                    command: true,
+                    shift: true,
+                    ..Modifiers::NONE
+                },
+            )),
+        );
+        let both = ShortcutMap::resolve(&sources, &overrides);
+        assert_eq!(window_cycle_claimed(&both, Some('`')), (true, true));
+
+        let mut iso_overrides = Default::default();
+        set_override(
+            &mut iso_overrides,
+            SWITCHER_FORWARD,
+            Some(&Shortcut::new(Key::Char('§'), Modifiers::COMMAND)),
+        );
+        let iso = ShortcutMap::resolve(&sources, &iso_overrides);
+        assert_eq!(window_cycle_claimed(&iso, Some('`')), (false, false));
+        assert_eq!(window_cycle_claimed(&iso, Some('§')), (true, false));
+    }
+
+    #[test]
+    fn mac_key_event_shortcut_normalizes_backtab_shifted_symbols_and_function_keys() {
+        use ardia_engine::{KeyEvent, KeyEventKind, Modifiers as EngineModifiers};
+        use ardia_state::shortcuts::{Key, Modifiers, Shortcut};
+
+        let key = |characters: &str, modifiers| KeyEvent {
+            kind: KeyEventKind::Down,
+            characters_ignoring_modifiers: characters.to_owned(),
+            modifiers,
+            ..KeyEvent::default()
+        };
+        assert_eq!(
+            mac_key_event_shortcut(&key("\u{19}", EngineModifiers::CONTROL)),
+            Some(Shortcut::new(
+                Key::Tab,
+                Modifiers {
+                    control: true,
+                    shift: true,
+                    ..Modifiers::NONE
+                },
+            ))
+        );
+        assert_eq!(
+            mac_key_event_shortcut(&key(
+                "\u{F703}",
+                EngineModifiers::COMMAND | EngineModifiers::OPTION | EngineModifiers::FUNCTION
+            )),
+            Some(Shortcut::new(
+                Key::Right,
+                Modifiers {
+                    command: true,
+                    option: true,
+                    ..Modifiers::NONE
+                },
+            ))
+        );
+        assert_eq!(
+            mac_key_event_shortcut(&key("\u{F709}", EngineModifiers::FUNCTION)),
+            Some(Shortcut::new(Key::Function(6), Modifiers::NONE))
+        );
+        assert_eq!(
+            mac_key_event_shortcut(&key("", EngineModifiers::COMMAND)),
+            None
         );
     }
 }

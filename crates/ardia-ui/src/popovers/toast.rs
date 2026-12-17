@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 use crate::scale::px;
 use ardia_state::windows::{BrowserWindow, Toast, ToastKind};
 use ardia_state::{BrowserState, TabId};
-use ardia_theme::layout::panel;
 use gpui::{
     AnyElement, App, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, canvas, div,
     prelude::*,
@@ -113,11 +112,7 @@ fn action_title(toast: &Toast, action: &str) -> &'static str {
         return "Save";
     }
     if reveal_target(action).is_some() {
-        if cfg!(target_os = "macos") {
-            "Show in Finder"
-        } else {
-            "Show in File Explorer"
-        }
+        crate::platform_copy::SHOW_IN_FILE_MANAGER
     } else if action == OPEN_SETTINGS_ACTION
         || action == ENGINE_VIDEO_SETTINGS_ACTION
         || action.starts_with("openSettings:")
@@ -1327,30 +1322,7 @@ impl ToastStack {
     }
 }
 
-pub fn stack_top(
-    layout: &crate::window::layout::ChromeLayout,
-    page: Rect,
-    shown: &[&Toast],
-) -> f32 {
-    let widest = shown
-        .iter()
-        .map(|toast| crate::primitives::sheets::toast_width(Some(page.w), has_two_buttons(toast)))
-        .fold(0.0, f32::max);
-    let edge = crate::window::caption_buttons::page_top_clear_of_corner(
-        layout,
-        page.x + (page.w - widest) / 2.0,
-        widest,
-        page.y,
-    );
-    let gap = if edge > page.y {
-        panel::POPOVER_MARGIN
-            .max(toast_motion::ARRIVE_DROP)
-            .max(toast_motion::LEAVE_RISE)
-    } else {
-        panel::POPOVER_MARGIN
-    };
-    edge + gap
-}
+pub(crate) mod placement;
 
 pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Stateful<gpui::Div>> {
     let shown: Vec<&Toast> = shown_toasts(c.state, c.window).collect();
@@ -1361,7 +1333,11 @@ pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Statef
     let still = motion_clock::still();
     let now = motion_clock::now();
     let now_ms = stack.frame_ms();
-    let top = stack_top(c.layout, page, &shown);
+    let placement::Placement {
+        top,
+        lean_left,
+        lean_right,
+    } = placement::stack(c.layout, page, &shown);
     Some(
         div()
             .id("toasts")
@@ -1369,6 +1345,8 @@ pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Statef
             .absolute()
             .left(px(page.x))
             .w(px(page.w))
+            .pl(px(lean_left))
+            .pr(px(lean_right))
             .top(px(top))
             .flex()
             .flex_col()

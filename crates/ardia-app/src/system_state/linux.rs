@@ -425,9 +425,12 @@ fn uevent_socket() -> Option<OwnedFd> {
     bound.then_some(socket)
 }
 
-fn drain_uevents(socket: &OwnedFd) -> bool {
+fn drain_uevents(socket: &OwnedFd, poll_err: bool) -> (bool, bool) {
     let mut buffer = [0u8; 8192];
     let mut power = false;
+    let mut saw_enobufs = false;
+    let mut received_any = false;
+    let mut fatal_err = false;
     for _ in 0..UEVENT_DRAIN_MAX {
         let length = unsafe {
             libc::recv(
@@ -438,16 +441,26 @@ fn drain_uevents(socket: &OwnedFd) -> bool {
             )
         };
         if let Ok(length) = usize::try_from(length) {
+            received_any = true;
             power |= is_power_supply_uevent(&buffer[..length]);
             continue;
         }
-        match std::io::Error::last_os_error().raw_os_error() {
+        let error = std::io::Error::last_os_error();
+        match error.raw_os_error() {
             Some(libc::EINTR) => {}
-            Some(libc::ENOBUFS) => power = true,
-            _ => break,
+            Some(libc::ENOBUFS) => {
+                power = true;
+                saw_enobufs = true;
+            }
+            _ if error.kind() == std::io::ErrorKind::WouldBlock => break,
+            _ => {
+                fatal_err = true;
+                break;
+            }
         }
     }
-    power
+    let keep = !fatal_err && (!poll_err || saw_enobufs || received_any);
+    (power, keep)
 }
 
 fn open_profile() -> Option<File> {
@@ -598,18 +611,38 @@ impl Watcher {
         if let Some(at) = uevent_at
             && fds[at].revents != 0
         {
-            if fds[at].revents & broken != 0 {
-                self.uevents = None;
-            } else if let Some(socket) = self.uevents.as_ref() {
-                let coalesce =
-                    UEVENT_COALESCE.min(deadline.saturating_duration_since(Instant::now()));
-                if !coalesce.is_zero() {
-                    std::thread::sleep(coalesce);
-                }
-                changed |= drain_uevents(socket);
-            }
+            changed |= self.handle_uevent_revents(fds[at].revents, deadline);
         }
         changed || Instant::now() >= deadline
+    }
+
+    fn handle_uevent_revents(&mut self, revents: i16, deadline: Instant) -> bool {
+        if revents & (libc::POLLHUP | libc::POLLNVAL) != 0 {
+            let power = if revents & libc::POLLNVAL == 0 {
+                self.uevents
+                    .as_ref()
+                    .is_some_and(|socket| drain_uevents(socket, false).0)
+            } else {
+                false
+            };
+            self.uevents = None;
+            return power;
+        }
+        let Some(socket) = self.uevents.as_ref() else {
+            return false;
+        };
+        let poll_err = revents & libc::POLLERR != 0;
+        if !poll_err {
+            let coalesce = UEVENT_COALESCE.min(deadline.saturating_duration_since(Instant::now()));
+            if !coalesce.is_zero() {
+                std::thread::sleep(coalesce);
+            }
+        }
+        let (power, keep) = drain_uevents(socket, poll_err);
+        if !keep {
+            self.uevents = None;
+        }
+        power
     }
 }
 
@@ -788,15 +821,25 @@ mod tests {
             psi: Vec::new(),
             started: start,
         };
-        let end = Instant::now() + ms(220);
-        let msg = b"change@/devices/pci\0SUBSYSTEM=usb\0";
-        assert_eq!(
-            unsafe { libc::send(wfd.as_raw_fd(), msg.as_ptr().cast(), msg.len(), 0) },
-            msg.len() as isize
-        );
+        let end = Instant::now() + ms(60);
+        let send = |data: &[u8]| unsafe {
+            libc::send(wfd.as_raw_fd(), data.as_ptr().cast(), data.len(), 0)
+        };
+        let usb = b"change@/devices/pci\0SUBSYSTEM=usb\0";
+        assert_eq!(send(usb), usb.len() as isize);
         w.wait_for_cycle(end);
         let done = Instant::now();
-        assert!(done + ms(5) >= end && done < end + ms(180));
+        assert!(done + ms(5) >= end && done < end + ms(120));
+
+        assert_eq!(send(usb), usb.len() as isize);
+        assert!(!w.handle_uevent_revents(libc::POLLERR | libc::POLLIN, Instant::now() + ms(500)));
+        assert!(w.uevents.is_some());
+        let pwr = b"change@/devices/AC0\0SUBSYSTEM=power_supply\0";
+        assert_eq!(send(pwr), pwr.len() as isize);
+        assert!(w.wait_until(Instant::now() + ms(500)));
+        assert!(w.uevents.is_some());
+        assert!(!w.handle_uevent_revents(libc::POLLERR, Instant::now() + ms(500)));
+        assert!(w.uevents.is_none());
     }
 
     #[test]

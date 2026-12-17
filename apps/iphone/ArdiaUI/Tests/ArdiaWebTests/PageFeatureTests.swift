@@ -166,6 +166,18 @@ import Testing
     #expect(PastHistorySwipeRules.landing(closing: "a", in: ["a"]) == nil)
     #expect(PastHistorySwipeRules.landing(closing: "x", in: line) == nil)
   }
+
+  @Test func `an edge swipe close lands on a tab in the Space it was closed from`() {
+    func tab(_ id: String, _ space: String?, active: Int64 = 0, isPrivate: Bool = false) -> CoreTab {
+      CoreTab(id: id, url: "https://\(id).test/", title: id, isPrivate: isPrivate, spaceId: space, lastActiveMs: active)
+    }
+    let tabs = [tab("a", "work"), tab("b", "home", active: 9), tab("c", "work", active: 2), tab("p", nil, isPrivate: true)]
+    let work = SpaceScope(current: "work", defaultId: "home", known: ["home", "work"])
+    #expect(PastHistorySwipeRules.landing(closing: "a", isPrivate: false, in: tabs, scope: work) == "c")
+    #expect(PastHistorySwipeRules.landing(closing: "c", isPrivate: false, in: tabs, scope: work) == "a")
+    #expect(PastHistorySwipeRules.landing(closing: "p", isPrivate: true, in: tabs, scope: work) == "c")
+    #expect(PastHistorySwipeRules.landing(closing: "a", isPrivate: false, in: tabs, scope: .unsplit) == "b")
+  }
 }
 
 @Suite struct DownloadActivityPacingTests {

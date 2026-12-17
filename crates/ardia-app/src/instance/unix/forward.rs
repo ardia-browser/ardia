@@ -28,21 +28,26 @@ pub(in crate::instance) fn window(
     loop {
         let (urls, rest) = remaining.split_at(remaining.len().min(LAUNCH_URLS));
         let params = serde_json::json!({ "private": private, "urls": urls });
+        let unconfirmed = |reason: &str| {
+            format!(
+                "Ardia confirmed {opened} of {} links. The outcome of the current request is unknown. {reason}",
+                config.open_urls.len()
+            )
+        };
         let result = match app.ask(opened, crate::control_protocol::OPEN_WINDOW, params) {
             Ok(Reply::Answered(result)) => result,
             Ok(Reply::Refused { message, .. }) => {
-                return Err(format!("Ardia refused the window: {message}"));
+                return Err(unconfirmed(&format!("Ardia refused the window: {message}")));
             }
-            Ok(Reply::Later) => {
-                return Err("Ardia didn't confirm opening the window in time.".into());
-            }
-            Err(problem) => return Err(format!("Couldn't confirm the window opened: {problem}")),
+            Ok(Reply::Later) => return Err(unconfirmed("Ardia didn't answer in time.")),
+            Err(problem) => return Err(unconfirmed(&problem.to_string())),
         };
-        let Some(links) = result["links"]
-            .as_u64()
-            .filter(|&n| result["opened"] == true && n <= urls.len() as u64)
-        else {
-            return Err("Ardia didn't confirm opening the window.".into());
+        let Some(links) = result["links"].as_u64().filter(|&n| {
+            n <= urls.len() as u64
+                && (result["opened"] == true
+                    || (result["opened"] == false && n == 0 && !urls.is_empty()))
+        }) else {
+            return Err(unconfirmed("Ardia returned an invalid window reply."));
         };
         opened += links as usize;
         if links != urls.len() as u64 {
@@ -96,9 +101,12 @@ mod tests {
         config
     }
 
-    fn hand_off(config: &mut LaunchConfig, reply: Value) -> (i32, Vec<Value>) {
+    fn serve(
+        config: &LaunchConfig,
+        mut replies: impl Iterator<Item = Option<Value>> + Send + 'static,
+    ) -> std::thread::JoinHandle<Vec<Value>> {
         let listener = UnixListener::bind(config.socket_path()).unwrap();
-        let server = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(3)))
@@ -106,7 +114,10 @@ mod tests {
             let mut requests = Vec::new();
             for line in BufReader::new(stream.try_clone().unwrap()).lines() {
                 let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
-                let mut answer = reply.clone();
+                let Some(mut answer) = replies.next().unwrap() else {
+                    requests.push(request);
+                    break;
+                };
                 if answer.is_null() {
                     let links = request["params"]["urls"].as_array().unwrap().len();
                     answer = json!({"result":{"opened":true,"links":links}});
@@ -116,7 +127,11 @@ mod tests {
                 requests.push(request);
             }
             requests
-        });
+        })
+    }
+
+    fn hand_off(config: &mut LaunchConfig, reply: Value) -> (i32, Vec<Value>) {
+        let server = serve(config, std::iter::repeat(Some(reply)));
         let queue = config.data_dir.join("queue");
         let code = hand_off_with(config, None, Duration::ZERO, Some(&queue));
         assert!(!queue.exists());
@@ -149,6 +164,7 @@ mod tests {
                 json!({"result":{"opened":true,"links":1}}),
                 json!({"result":{"opened":true}}),
                 json!({"result":{"opened":false,"links":2}}),
+                json!({"result":{"opened":false,"links":0}}),
                 json!({"error":{"code":"bad_request","message":"refused"}}),
                 json!({"error":{"message":crate::control_protocol::NO_ANSWER_IN_TIME}}),
             ] {
@@ -158,6 +174,34 @@ mod tests {
                 assert_eq!(code, 1);
                 assert_eq!(requests.len(), 1);
             }
+        }
+    }
+
+    #[test]
+    fn forwarded_window_reports_progress_after_a_failed_second_batch() {
+        for reply in [
+            Some(json!({"error":{"code":"refused","message":"refused"}})),
+            Some(json!({"error":{"message":crate::control_protocol::NO_ANSWER_IN_TIME}})),
+            Some(json!({"result":{"opened":true}})),
+            None,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut config = launch(dir.path(), "--new-window");
+            config.open_urls = (0..65).map(|i| format!("https://a.test/{i}")).collect();
+            let server = serve(&config, [Some(Value::Null), reply].into_iter());
+            let error = super::window(
+                &config,
+                super::LaunchWindow::New,
+                Duration::ZERO,
+                None,
+                "Ardia",
+            )
+            .unwrap_err();
+            assert_eq!(server.join().unwrap().len(), 2);
+            assert!(
+                error.contains("64 of 65") && error.contains("unknown"),
+                "{error}"
+            );
         }
     }
 

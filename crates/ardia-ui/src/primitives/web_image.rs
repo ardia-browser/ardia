@@ -265,10 +265,12 @@ mod platform {
 mod platform {
     use image::RgbaImage;
 
-    const DECODED: [image::ImageFormat; 3] = [
+    const DECODED: [image::ImageFormat; 5] = [
         image::ImageFormat::Png,
         image::ImageFormat::Jpeg,
         image::ImageFormat::Gif,
+        image::ImageFormat::Ico,
+        image::ImageFormat::WebP,
     ];
 
     pub fn thumbnail(bytes: &[u8], max_side: u32) -> Option<RgbaImage> {

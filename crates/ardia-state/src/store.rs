@@ -339,6 +339,11 @@ impl BrowserStore {
         f(&self.snapshot())
     }
 
+    pub fn while_cli_control_enabled<T>(&self, publish: impl FnOnce() -> T) -> Option<T> {
+        let state = self.shared.state.read();
+        state.settings.cli_control.then(publish)
+    }
+
     pub fn revision(&self) -> u64 {
         self.shared.revision.load(Ordering::Acquire)
     }

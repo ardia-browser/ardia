@@ -35,6 +35,7 @@ mod safe;
 mod catalog;
 #[path = "manager_delivery.rs"]
 mod delivery;
+pub(crate) use delivery::Installer;
 #[path = "manager_entry.rs"]
 mod entry;
 #[path = "manager_updates.rs"]
@@ -112,7 +113,7 @@ pub struct Manager {
     reload_times: Mutex<BTreeMap<String, f64>>,
     hot: Mutex<Option<Arc<super::hot_reload::HotReloader>>>,
     programs: Arc<super::programs::Linker>,
-    official_installs: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
+    official_installs: Mutex<BTreeMap<String, delivery::InstallJob>>,
     official_transport: Mutex<Option<Arc<dyn crate::plugins::official::Download>>>,
     intact_cache: Mutex<BTreeMap<String, IntactCacheEntry>>,
     #[cfg(test)]

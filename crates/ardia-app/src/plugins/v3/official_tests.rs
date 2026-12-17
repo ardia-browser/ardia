@@ -1094,3 +1094,236 @@ fn a_start_refused_by_safe_mode_leaves_no_lasting_start_failure() {
     );
     app.retire_plugins_v3();
 }
+
+fn socket_install(
+    app: &Arc<crate::coordinator::AppCoordinator>,
+    connection: u64,
+    params: serde_json::Value,
+) -> serde_json::Value {
+    use serde_json::json;
+    let request = json!({"id": 1, "method": "plugins.installOfficial", "params": params});
+    let weak = app.weak();
+    let call = std::thread::spawn(move || {
+        crate::ipc::wire::answer_line_from(connection, request.to_string().as_bytes(), &weak)
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !call.is_finished() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "waiting for installer"
+        );
+        app.pump();
+        app.poll_parked();
+        std::thread::yield_now();
+    }
+    call.join().unwrap()
+}
+
+#[test]
+fn socket_installs_only_a_pinned_plugin_without_enabling_it() {
+    use serde_json::json;
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let mut bench = bench();
+    let app = migration_app(&mut bench);
+    let manager = &bench.manager;
+    app.set_control_by_app(false);
+    let ask = |params| socket_install(&app, 0, params);
+    let good = archive("1.0.0", "");
+    let params = json!({"name": "cli"});
+    let mut unsupported = entry(&good, None);
+    unsupported.url = None;
+    manager.set_official_catalog(vec![unsupported]);
+    assert_eq!(ask(params.clone())["error"]["code"], "refused");
+    manager.set_official_catalog(vec![entry(&good, None)]);
+    manager.set_official_transport(Some(Arc::new(Served(archive("2.0.0", "")))));
+    for invalid in [
+        json!({}),
+        json!({"name": "../cli"}),
+        json!({"name": "unknown"}),
+        json!({"name": "cli", "url": "https://example.org"}),
+        json!({"name": "cli", "enable": true}),
+    ] {
+        assert_eq!(ask(invalid)["error"]["code"], "bad_request");
+    }
+    let in_flight = manager
+        .try_begin_official_install("cli", super::super::Installer::Control)
+        .unwrap();
+    let mut settings = ardia_ui::UiHost::install_official_plugin(&*app, "cli".into()).unwrap();
+    assert!(matches!(settings.try_recv(), Ok(Some(Err(_)))));
+    ardia_ui::UiHost::cancel_official_install(&*app, "cli".into());
+    assert_eq!(ask(params.clone())["error"]["code"], "refused");
+    assert!(!in_flight.load(Ordering::Acquire));
+    assert!(manager.installing_official("cli"));
+    manager.end_official_install("cli", &in_flight);
+    assert_eq!(ask(params.clone())["error"]["code"], "failed");
+    assert!(!manager.owns_official("cli"));
+    manager.set_official_transport(Some(Arc::new(Served(good))));
+    for _ in 0..2 {
+        assert_eq!(ask(params.clone()), json!({"id": 1, "result": params}));
+        assert!(manager.owns_official("cli"));
+        assert!(!manager.is_running("cli"));
+        assert!(!app.program_control_on());
+        let grants = super::super::grants::GrantBook::load(&bench.data);
+        assert!(!grants.get("cli").is_some_and(|grant| grant.is_enabled()));
+    }
+    manager.enter_safe_mode(super::super::safe_mode::SafeModeReason::Inspector);
+    assert_eq!(ask(params.clone())["error"]["code"], "refused");
+    app.retire_plugins_v3();
+    assert_eq!(ask(params)["error"]["code"], "refused");
+}
+
+#[test]
+fn socket_refuses_retained_enabled_grant_without_a_folder() {
+    use super::super::grants::GrantBook;
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let mut bench = bench();
+    let local =
+        manifest::parse(r#"{"manifest":3,"id":"cli","name":"Local","main":"main.js"}"#).unwrap();
+    GrantBook::load(&bench.data)
+        .turn_on_with_access(&local)
+        .unwrap();
+    let app = migration_app(&mut bench);
+    let good = archive("1.0.0", "");
+    bench.manager.set_official_catalog(vec![entry(&good, None)]);
+    bench
+        .manager
+        .set_official_transport(Some(Arc::new(Served(good))));
+    let reply = socket_install(&app, 0, serde_json::json!({"name":"cli"}));
+    assert_eq!(reply["error"]["code"], "failed");
+    assert!(!bench.manager.owns_official("cli"));
+    assert!(!bench.manager.official_root().join("cli").exists());
+    assert!(
+        GrantBook::load(&bench.data)
+            .get("cli")
+            .unwrap()
+            .is_enabled()
+    );
+    app.retire_plugins_v3();
+}
+
+#[test]
+fn socket_retired_during_download_cannot_publish_the_plugin() {
+    struct Retire(std::sync::Weak<crate::coordinator::AppCoordinator>, Vec<u8>);
+
+    impl Download for Retire {
+        fn download(
+            &self,
+            _: &str,
+            to: &Path,
+            _: &Arc<AtomicBool>,
+            _: &mut dyn FnMut(u64, u64),
+            _: &Limits,
+        ) -> Result<(), FetchFailure> {
+            std::fs::write(to, &self.1).unwrap();
+            self.0.upgrade().unwrap().control_closed(42);
+            Ok(())
+        }
+    }
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let mut bench = bench();
+    let app = migration_app(&mut bench);
+    let manager = &bench.manager;
+    app.set_control_by_app(true);
+    app.set_control_policy(crate::control_peer::Policy {
+        same_user_is_enough: true,
+        ..Default::default()
+    });
+    let (stream, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    app.admit_control_peer(42, &stream, &AtomicBool::new(false))
+        .unwrap();
+    let good = archive("1.0.0", "");
+    manager.set_official_catalog(vec![entry(&good, None)]);
+    manager.set_official_transport(Some(Arc::new(Retire(app.weak(), good))));
+    let result = socket_install(&app, 42, serde_json::json!({"name":"cli"}));
+    assert!(!app.control_connection_live(42));
+    assert!(result.get("error").is_some());
+    assert!(!manager.official_root().join("cli").exists());
+    assert!(!manager.owns_official("cli"));
+    app.retire_plugins_v3();
+}
+
+#[test]
+fn socket_cannot_supply_a_receipt_for_legacy_migration_on_restart() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (mut bench, app) = migration_bench(true);
+    let reply = socket_install(&app, 0, serde_json::json!({"name":"cli"}));
+    app.retire_plugins_v3();
+    drop(app);
+    let app = migration_app(&mut bench);
+    bench.manager.set_official_transport(None);
+    bench.manager.start();
+    assert!(!bench.manager.is_running("cli"));
+    assert!(!app.program_control_on());
+    assert!(!bench.manager.owns_official("cli"));
+    assert!(!bench.manager.official_root().join("cli").exists());
+    assert_eq!(reply["error"]["code"], "failed", "{reply}");
+    app.retire_plugins_v3();
+}
+
+#[test]
+fn control_reports_the_receipt_before_discovery_and_leaves_local_edits_alone() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let mut bench = bench();
+    let app = migration_app(&mut bench);
+    let manager = &bench.manager;
+    let good = archive("1.0.0", "");
+    manager.set_official_catalog(vec![entry(&good, None)]);
+    let request = crate::request_ticket::ControlRequest::capture(&app, 0);
+    let install = || {
+        manager.install_from_control(
+            "cli",
+            &Served(good.clone()),
+            Arc::new(AtomicBool::new(false)),
+            &request,
+        )
+    };
+    assert!(install().unwrap().is_some());
+    assert!(manager.owns_official("cli"));
+    assert!(!manager.ids().iter().any(|id| id == "cli"));
+    assert!(
+        manager
+            .deliver_official("cli", &Served(Vec::new()))
+            .unwrap()
+            .is_none()
+    );
+    assert!(manager.is_verified_official("cli"));
+    let edited = manager.official_root().join("cli/plugin.json");
+    std::fs::write(&edited, "mine").unwrap();
+    assert_eq!(install().unwrap_err(), TAMPERED_OFFICIAL);
+    assert_eq!(std::fs::read_to_string(edited).unwrap(), "mine");
+    app.retire_plugins_v3();
+}
+
+#[test]
+fn socket_leaves_an_older_running_copy_and_its_receipt_in_place() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let mut bench = bench();
+    let app = migration_app(&mut bench);
+    let manager = &bench.manager;
+    let first = archive("1.0.0", "");
+    manager.set_official_catalog(vec![entry(&first, None)]);
+    manager
+        .install_official_archive("cli", &saved(&bench, &first))
+        .unwrap();
+    super::super::programs_tests::enable(manager, "cli");
+    let running = manager.running("cli").unwrap();
+    let receipt = read_receipts(&bench.data);
+    let newer = archive("1.1.0", "");
+    let mut next = entry(&newer, None);
+    next.version = "1.1.0".into();
+    manager.set_official_catalog(vec![next]);
+    manager.set_official_transport(Some(Arc::new(Served(newer))));
+    let reply = socket_install(&app, 0, serde_json::json!({"name":"cli"}));
+    assert_eq!(reply["error"]["code"], "failed", "{reply}");
+    assert!(Arc::ptr_eq(&running, &manager.running("cli").unwrap()));
+    assert_eq!(read_receipts(&bench.data), receipt);
+    assert!(intact_receipt(
+        &receipt["cli"],
+        "cli",
+        &manager.official_root().join("cli")
+    ));
+    app.retire_plugins_v3();
+}

@@ -51,6 +51,9 @@ pub const PAGE_METHODS: &[&str] = &[
 ];
 
 pub fn call_refusal(method: &str) -> Option<String> {
+    if method.starts_with("plugins.") {
+        return Some("A plugin can't install other plugins.".into());
+    }
     if !CONTROL_METHODS.contains(&method) && crate::control_ops::table::find(method).is_none() {
         return Some(format!("{method} isn't a known control method"));
     }
@@ -925,6 +928,7 @@ pub fn browser_module(ctx: &Arc<PluginCtx>) -> HostModule {
                 methods_ctx.audit.record("browser", "methods");
                 Ok(Value::Array(
                     crate::control_ops::table::listed()
+                        .filter(|method| !method.name.starts_with("plugins."))
                         .map(|method| {
                             json!({
                                 "name": method.name,
@@ -999,6 +1003,7 @@ mod tests {
             )
             .is_err()
         );
+        assert!(call_refusal("plugins.installOfficial").is_some());
         assert!(
             call_refusal("eval_command").is_some_and(|why| why.contains("known control method"))
         );

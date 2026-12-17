@@ -1536,17 +1536,28 @@ impl UiHost for AppCoordinator {
         &self,
         name: String,
     ) -> Option<futures::channel::oneshot::Receiver<Result<(), String>>> {
+        use crate::plugins::v3::{Installer, OfficialInstall, install_in_background};
+
         let manager = self
             .plugins_v3()
             .filter(|manager| manager.serves_official(&name))?;
+        let (answer, reply) = futures::channel::oneshot::channel();
+        let Some(cancel) = manager.try_begin_official_install(&name, Installer::Settings) else {
+            let _ = answer.send(Err("This plugin is already being installed.".into()));
+            return Some(reply);
+        };
         let fresh = !manager.owns_official(&name) && !manager.awaiting_v3_upgrade(&name);
         let control_request = if fresh && name == crate::plugins::v3::CONTROL_PLUGIN {
             self.control_install_request()
         } else {
             None
         };
-        let delivered = crate::plugins::v3::deliver_official_in_background(&manager, &name, fresh);
-        let (answer, reply) = futures::channel::oneshot::channel();
+        let delivered = install_in_background(
+            &manager,
+            &name,
+            OfficialInstall::Settings { turn_on: fresh },
+            cancel,
+        );
         let weak = self.weak();
         self.spawn(async move {
             let outcome = delivered
@@ -1572,7 +1583,7 @@ impl UiHost for AppCoordinator {
 
     fn cancel_official_install(&self, name: String) {
         if let Some(manager) = self.plugins_v3() {
-            manager.cancel_official_install(&name);
+            manager.cancel_settings_install(&name);
         }
     }
 

@@ -12,6 +12,17 @@ use super::updates::CHANGED_WHILE_UPDATING;
 use crate::plugins::folders::PinEntry;
 use crate::plugins::official::{CANCELLED, Download, Limits};
 
+pub(crate) enum Installer {
+    Control,
+    Settings,
+    Maintenance,
+}
+
+pub(super) struct InstallJob {
+    installer: Installer,
+    cancel: Arc<AtomicBool>,
+}
+
 impl Manager {
     fn package<'a>(
         &'a self,
@@ -20,6 +31,7 @@ impl Manager {
         cancel: Arc<AtomicBool>,
     ) -> Package<'a> {
         Package {
+            control: None,
             data_dir: &self.config.data_dir,
             root,
             entry,
@@ -28,14 +40,35 @@ impl Manager {
         }
     }
 
+    pub(crate) fn try_begin_official_install(
+        &self,
+        name: &str,
+        installer: Installer,
+    ) -> Option<Arc<AtomicBool>> {
+        use std::collections::btree_map::Entry;
+        match self.official_installs.lock().entry(name.to_owned()) {
+            Entry::Occupied(_) => None,
+            Entry::Vacant(slot) => {
+                let job = slot.insert(InstallJob {
+                    installer,
+                    cancel: Arc::default(),
+                });
+                Some(Arc::clone(&job.cancel))
+            }
+        }
+    }
+
     pub(in super::super) fn begin_official_install(&self, name: &str) -> Arc<AtomicBool> {
         let cancel = Arc::new(AtomicBool::new(false));
-        let earlier = self
-            .official_installs
-            .lock()
-            .insert(name.to_owned(), Arc::clone(&cancel));
+        let earlier = self.official_installs.lock().insert(
+            name.to_owned(),
+            InstallJob {
+                installer: Installer::Maintenance,
+                cancel: Arc::clone(&cancel),
+            },
+        );
         if let Some(earlier) = earlier {
-            earlier.store(true, Ordering::Release);
+            earlier.cancel.store(true, Ordering::Release);
         }
         cancel
     }
@@ -44,23 +77,74 @@ impl Manager {
         let mut installs = self.official_installs.lock();
         if installs
             .get(name)
-            .is_some_and(|held| Arc::ptr_eq(held, cancel))
+            .is_some_and(|held| Arc::ptr_eq(&held.cancel, cancel))
         {
             installs.remove(name);
         }
     }
 
+    pub(crate) fn cancel_settings_install(&self, name: &str) {
+        if let Some(job) = self.official_installs.lock().get(name)
+            && matches!(job.installer, Installer::Settings)
+        {
+            job.cancel.store(true, Ordering::Release);
+        }
+    }
+
     pub fn cancel_official_install(&self, name: &str) -> bool {
         let installs = self.official_installs.lock();
-        let Some(cancel) = installs.get(name) else {
+        let Some(job) = installs.get(name) else {
             return false;
         };
-        cancel.store(true, Ordering::Release);
+        job.cancel.store(true, Ordering::Release);
         true
     }
 
     pub fn installing_official(&self, name: &str) -> bool {
         self.official_installs.lock().contains_key(name)
+    }
+
+    pub(in super::super) fn install_from_control(
+        &self,
+        name: &str,
+        transport: &dyn Download,
+        cancel: Arc<AtomicBool>,
+        request: &crate::request_ticket::ControlRequest,
+    ) -> Result<Option<Installed>, String> {
+        let catalog = self.official_catalog();
+        let entry = official::entry(&catalog, name).ok_or(NOT_IN_CATALOG)?;
+        let root = self.official_root();
+        let mut package = self.package(entry, &root, cancel);
+        package.control = Some(request);
+        if let Some(receipt) = self.official_receipt(name) {
+            if receipt.sha256 != entry.sha256 {
+                return Err(official::ALREADY_INSTALLED.into());
+            }
+            if !self.intact_verified(name, &receipt) {
+                return Err(official::TAMPERED_OFFICIAL.into());
+            }
+            return Ok(None);
+        }
+        if migrate::legacy_installed(&self.config.data_dir, name) {
+            return Err(official::ALREADY_INSTALLED.into());
+        }
+        let downloaded = official::download(&package, transport)?;
+        let _serial = self.lifecycle.lock();
+        let local = self.roots()[0].0.join(name);
+        if self.is_running(name) || std::fs::symlink_metadata(local).is_ok() {
+            return Err(official::FOLDER_TAKEN.into());
+        }
+        if self
+            .book
+            .lock()
+            .get(name)
+            .is_some_and(|grant| grant.is_enabled())
+        {
+            return Err(format!(
+                "{name} still has an enabled grant. Review it in Settings › Plugins before installing."
+            ));
+        }
+        official::install_archive(&package, &downloaded.archive).map(Some)
     }
 
     pub fn install_official_archive(
@@ -220,6 +304,9 @@ impl Manager {
         if cancel.load(Ordering::Acquire) {
             ardia_telemetry::counts::count("plugin_v3_official_cancelled");
             return Err(CANCELLED.to_owned());
+        }
+        if delivered.is_none() && self.manifest(name).is_none() {
+            self.discover();
         }
         match self.migrate_official_v2(name)? {
             Migration::NeedsReview(reason) => {

@@ -59,7 +59,10 @@ switch. Its page's **What it gets** lists everything it declares, grouped by bla
 (Subprocesses, Filesystem, Network, CDP DevTools, Engine & Browser State, Browser & Tabs, Chrome &
 Window Overrides, Extensions & Page Scripts, WebView Origins, Secrets & Clipboard, plus Private
 Windows and, for Command Line, Ardia control), and is never empty: a plugin that declares nothing
-says it has no special access. Installing an official plugin turns it on.
+says it has no special access. Installing an official plugin in Settings turns it on. A fresh install through
+`plugins.installOfficial` stays off until the user enables it in Settings. Repeating the command for an intact copy at the current pin succeeds without changes. The socket refuses a fresh install if a previous copy still has an enabled grant. It leaves the grant in place.
+Settings and the socket reserve the plugin name before checking for a previous install. Neither can take over the other's download.
+Settings and the updater handle upgrades from manifest 2 so that a socket request cannot prepare an approval migration at startup.
 
 Official plugins follow Ardia's pinned catalog (`apps/browser/official-plugins.json`). When Ardia
 launches with a newer pin for an official plugin you installed, it updates it in the background:
@@ -77,7 +80,7 @@ download keeps the working copy and **Update…**, and the next launch tries aga
   parsed for manifest compatibility and **What it gets** disclosure. **Enabled** can always be
   turned off while a plugin runs.
 - The official Command Line plugin's switch is also the control switch: turning it on (or installing
-  it) lets the `ardia` command and the programs you let in reach the control socket, and turning it
+  it in Settings) lets the `ardia` command and the programs you let in reach the control socket, and turning it
   off or removing it shuts the socket. Its switch shows whether control is on, so control left on
   while the plugin itself is off (turned off in the Plugin Inspector, or waiting on new access)
   still has a switch that turns it off. Settings › Advanced › Let programs control Ardia is available

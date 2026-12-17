@@ -100,6 +100,7 @@ use futures::task::AtomicWaker;
 use gpui::WindowAppearance;
 
 pub use ardia_ui::settings::extras::CONTROL_PLUGIN;
+pub(crate) use manager::Installer;
 pub use manager::{Manager, ManagerConfig};
 
 use crate::coordinator::AppCoordinator;
@@ -227,13 +228,18 @@ pub fn start_in_background(manager: &Arc<Manager>, safe_mode: Option<safe_mode::
     }
 }
 
-pub fn deliver_official_in_background(
+pub(crate) enum OfficialInstall {
+    Settings { turn_on: bool },
+    Control(crate::request_ticket::ControlRequest),
+}
+
+pub(crate) fn install_in_background(
     manager: &Arc<Manager>,
     name: &str,
-    turn_on: bool,
+    install: OfficialInstall,
+    cancel: Arc<AtomicBool>,
 ) -> futures::channel::oneshot::Receiver<Result<bool, String>> {
     let (answer, reply) = futures::channel::oneshot::channel();
-    let cancel = manager.begin_official_install(name);
     let cancel_for_thread = Arc::clone(&cancel);
     let worker = Arc::clone(manager);
     let transport = manager.official_download();
@@ -242,16 +248,25 @@ pub fn deliver_official_in_background(
         "ardia-plugins-v3-official",
         crate::counted::token(),
         move || {
-            let delivered = worker
-                .deliver_official_with_cancel(
-                    &plugin,
-                    transport.as_ref(),
-                    Arc::clone(&cancel_for_thread),
-                )
-                .map(|_| turn_on && worker.turn_on_installed_official(&plugin, None));
+            let token = Arc::clone(&cancel_for_thread);
+            let mut discover = false;
+            let delivered = match install {
+                OfficialInstall::Settings { turn_on } => worker
+                    .deliver_official_with_cancel(&plugin, transport.as_ref(), token)
+                    .map(|_| turn_on && worker.turn_on_installed_official(&plugin, None)),
+                OfficialInstall::Control(request) => worker
+                    .install_from_control(&plugin, transport.as_ref(), token, &request)
+                    .map(|installed| {
+                        discover = installed.is_some();
+                        false
+                    }),
+            };
             worker.end_official_install(&plugin, &cancel_for_thread);
-            worker.notify_changed();
             let _ = answer.send(delivered);
+            if discover {
+                worker.discover();
+            }
+            worker.notify_changed();
         },
     );
     if spawned.is_err() {

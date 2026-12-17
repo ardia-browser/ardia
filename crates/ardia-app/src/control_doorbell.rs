@@ -618,7 +618,7 @@ pub struct ControlGate {
     recheck_armed: AtomicBool,
     served_programs: AtomicBool,
     approvals_seen_ms: AtomicU64,
-    approvals_changing: Mutex<()>,
+    pub(crate) approvals_changing: Mutex<()>,
 }
 
 impl Default for ControlGate {
@@ -1189,18 +1189,19 @@ impl AppCoordinator {
         });
     }
 
+    pub(crate) fn while_connected<T>(&self, id: u64, run: impl FnOnce() -> T) -> Option<T> {
+        self.with_live_connection(id, |live| {
+            if live.peer.hung_up() {
+                ardia_telemetry::counts::count("cli_socket_left_while_served");
+                live.retire();
+                return None;
+            }
+            Some(run())
+        })
+    }
+
     pub(crate) fn control_connection_live(&self, connection: u64) -> bool {
-        connection == 0
-            || self
-                .with_live_connection(connection, |live| {
-                    if live.peer.hung_up() {
-                        ardia_telemetry::counts::count("cli_socket_left_while_served");
-                        live.retire();
-                        return None;
-                    }
-                    Some(())
-                })
-                .is_some()
+        connection == 0 || self.while_connected(connection, || ()).is_some()
     }
 
     #[cfg(target_os = "linux")]
@@ -2415,7 +2416,16 @@ mod tests {
             TokenScope::Server
         };
         assert_eq!(app.claim_control_token_scope(43), Some(instance));
+        let request = crate::request_ticket::ControlRequest::capture(&app, 41);
+        let gate = app.control_gate();
+        assert_eq!(
+            request
+                .while_admitted(|| gate.state.try_lock().is_none()
+                    && gate.approvals_changing.try_lock().is_none()),
+            Some(true)
+        );
         app.control_closed(41);
+        assert_eq!(request.while_admitted(|| ()), None);
         assert_eq!(app.claim_control_token_scope(41), None);
         app.stop_program_control_now();
         app.retire_control_programs();

@@ -19,6 +19,8 @@ pub const RECEIPTS_FILE: &str = "official.json";
 pub const MAX_RECEIPTS_BYTES: u64 = 64 * 1024;
 pub const NOT_IN_CATALOG: &str = "Ardia's catalog has no official plugin by that name";
 pub const NOT_FOR_PLATFORM: &str = "Ardia's catalog has no download of it for this computer";
+pub const ALREADY_INSTALLED: &str =
+    "an official copy is already installed. Use Settings › Plugins to update or repair it";
 pub const FOLDER_TAKEN: &str = "a plugin folder by that name is already there and isn't Ardia's official copy, so it was left alone";
 pub const TAMPERED_OFFICIAL: &str = "its official copy changed after Ardia installed it, so it won't run; reinstall it from Settings › Plugins";
 pub const NOT_OURS: &str = "isn't an official plugin Ardia installed";
@@ -233,6 +235,7 @@ fn swap_back(target: &Path, parked: Option<PathBuf>) {
 }
 
 pub struct Package<'a> {
+    pub(super) control: Option<&'a crate::request_ticket::ControlRequest>,
     pub data_dir: &'a Path,
     pub root: &'a Path,
     pub entry: &'a PinEntry,
@@ -242,7 +245,11 @@ pub struct Package<'a> {
 
 impl Package<'_> {
     fn go_on(&self) -> Result<(), String> {
-        if self.cancel.load(Ordering::Acquire) {
+        if self.cancel.load(Ordering::Acquire)
+            || self
+                .control
+                .is_some_and(|request| request.while_admitted(|| ()).is_none())
+        {
             return Err(CANCELLED.to_owned());
         }
         Ok(())
@@ -279,6 +286,9 @@ fn install_with_scratch(
         .map(|receipt| receipt.version.clone());
     let target = package.root.join(&entry.name);
     let present = std::fs::symlink_metadata(&target).is_ok();
+    if package.control.is_some() && previous.is_some() {
+        return Err(ALREADY_INSTALLED.into());
+    }
     if present && previous.is_none() {
         return Err(FOLDER_TAKEN.into());
     }
@@ -306,7 +316,12 @@ fn install_with_scratch(
             Ok((parsed, found.pinned))
         });
     let placed = staged.and_then(|(parsed, pinned)| {
-        let parked = if present {
+        let parked = if let Some(request) = package.control {
+            request
+                .while_admitted(|| place_first(&stage, &target))
+                .ok_or(CANCELLED)??;
+            None
+        } else if present {
             swap_in(&stage, &target)?
         } else {
             place_first(&stage, &target)?;

@@ -24,6 +24,7 @@ pub mod page_window_drag;
 pub mod peek;
 pub mod perf;
 pub mod pins;
+pub mod plugins;
 pub mod presets;
 pub mod profiles;
 pub mod prompts;

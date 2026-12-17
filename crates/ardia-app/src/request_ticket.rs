@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::clock::Clock;
+use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
 pub const ANSWER_MARGIN: Duration = Duration::from_millis(250);
@@ -35,6 +36,35 @@ impl Ticket {
 
     pub fn left(&self) -> Duration {
         self.deadline.saturating_duration_since(self.clock.now())
+    }
+}
+
+pub(crate) struct ControlRequest {
+    app: std::sync::Weak<AppCoordinator>,
+    connection: u64,
+    ticket: Option<Ticket>,
+}
+
+impl ControlRequest {
+    pub(crate) fn capture(app: &AppCoordinator, connection: u64) -> Self {
+        Self {
+            app: app.weak(),
+            connection,
+            ticket: current(),
+        }
+    }
+
+    pub(crate) fn while_admitted<T>(&self, publish: impl FnOnce() -> T) -> Option<T> {
+        let app = self.app.upgrade()?;
+        let commit = || check_write(self.ticket.as_ref()).ok().map(|_| publish());
+        if self.connection == 0 {
+            return commit();
+        }
+        let gate = app.control_gate();
+        let _changing = gate.approvals_changing.lock();
+        app.while_connected(self.connection, || {
+            app.store().while_cli_control_enabled(commit)
+        })??
     }
 }
 

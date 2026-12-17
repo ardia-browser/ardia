@@ -1875,7 +1875,11 @@ impl AppCoordinator {
                     log::debug!("{tab} slept: more tabs were awake than Memory Saver keeps");
                 }
                 answer => {
-                    if let Some(&(pid, _)) = freed.get(&tab) {
+                    let refused_pid = within
+                        .and_then(|(memory, _)| memory.get(&tab))
+                        .map(|process| process.pid)
+                        .or_else(|| freed.get(&tab).map(|&(pid, _)| pid));
+                    if let Some(pid) = refused_pid {
                         kept_pids.insert(pid);
                         book.footprint.clear_pid_credits(pid);
                     }

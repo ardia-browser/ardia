@@ -135,7 +135,7 @@ build_app() {
   done
   say "building the dev-hot Ardia.app"
   RUSTC_WRAPPER="$hotpatch" ARDIA_HOTPATCH_CAPTURE="$cache" CARGO_TARGET_DIR="$target_dir" \
-    bash "$repo/scripts/build-gpui-macos.sh" --profile dev-hot --hot-reload --out "$out"
+    bash "$repo/scripts/dev-run.sh" --hot-reload --no-dylib --out "$out" --no-launch
 }
 
 launch_app() {

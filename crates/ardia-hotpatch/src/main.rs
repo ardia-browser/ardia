@@ -11,6 +11,8 @@ mod macho;
 #[cfg(target_os = "macos")]
 mod patcher;
 #[cfg(target_os = "macos")]
+mod socket;
+#[cfg(target_os = "macos")]
 mod stubs;
 #[cfg(target_os = "macos")]
 mod tty;

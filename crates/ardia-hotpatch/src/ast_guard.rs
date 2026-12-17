@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens;
-use syn::{Attribute, ImplItem, Item, TraitItem, Visibility};
+use syn::{Attribute, ImplItem, Item, TraitItem, UseTree, Visibility};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Change {
@@ -38,7 +38,9 @@ impl FileShape {
     pub(crate) fn diff(&self, new: &Self) -> Change {
         for (key, before) in &self.items {
             match new.items.get(key) {
-                None if key.starts_with("fn ") => {}
+                None if key.starts_with("fn ")
+                    || key.starts_with("use ")
+                    || key.starts_with("const ") => {}
                 None => return Change::Structural(format!("{} was removed", describe(key))),
                 Some(after) if after == before => {}
                 Some(after) => return Change::Structural(reason(key, before, after)),
@@ -80,7 +82,7 @@ pub(crate) fn snapshot(roots: &[PathBuf]) -> HashMap<PathBuf, FileShape> {
     })
 }
 
-fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -101,7 +103,7 @@ fn tokens<T: ToTokens>(node: &T) -> String {
 fn repr_and_generics(attrs: &[Attribute], generics: &syn::Generics) -> String {
     let mut header: String = attrs
         .iter()
-        .filter(|attr| attr.path().is_ident("repr"))
+        .filter(|attr| attr.path().is_ident("repr") || attr.path().is_ident("cfg_attr"))
         .map(tokens)
         .collect();
     header.push_str(&tokens(generics));
@@ -118,7 +120,7 @@ fn repr_and_generics(attrs: &[Attribute], generics: &syn::Generics) -> String {
 fn cfgs(attrs: &[Attribute]) -> String {
     attrs
         .iter()
-        .filter(|attr| attr.path().is_ident("cfg"))
+        .filter(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
         .map(tokens)
         .collect()
 }
@@ -135,6 +137,40 @@ fn fields_of<'a>(fields: impl IntoIterator<Item = &'a syn::Field>) -> Vec<(Strin
             (name, format!("{}{}", cfgs(&field.attrs), tokens(&field.ty)))
         })
         .collect()
+}
+
+fn conditions(attrs: &[Attribute]) -> String {
+    attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("cfg"))
+        .map(tokens)
+        .collect()
+}
+
+fn named(kind: &str, prefix: &str, name: &impl ToString, attrs: &[Attribute]) -> String {
+    let conditions = conditions(attrs);
+    let name = name.to_string();
+    if conditions.is_empty() {
+        format!("{kind} {prefix}{name}")
+    } else {
+        format!("{kind} {prefix}{name} {conditions}")
+    }
+}
+
+const LAYOUT_INTEGERS: [&str; 12] = [
+    "usize", "isize", "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "i128",
+];
+
+fn imports(tree: &UseTree, path: &str, out: &mut Vec<(String, String)>) {
+    match tree {
+        UseTree::Path(node) => imports(&node.tree, &format!("{path}{}::", node.ident), out),
+        UseTree::Name(node) => out.push((node.ident.to_string(), format!("{path}{}", node.ident))),
+        UseTree::Rename(node) => {
+            out.push((node.rename.to_string(), format!("{path}{}", node.ident)))
+        }
+        UseTree::Group(node) => node.items.iter().for_each(|tree| imports(tree, path, out)),
+        UseTree::Glob(_) => {}
+    }
 }
 
 fn is_public(vis: &Visibility) -> bool {
@@ -158,12 +194,12 @@ fn collect(items: &[Item], prefix: &str, out: &mut BTreeMap<String, Shape>) {
                     repr_and_generics(&node.attrs, &node.generics),
                     fields_of(&node.fields),
                 );
-                out.insert(format!("struct {prefix}{}", node.ident), shape);
+                out.insert(named("struct", prefix, &node.ident, &node.attrs), shape);
             }
             Item::Union(node) => {
                 let fields = fields_of(&node.fields.named);
                 out.insert(
-                    format!("union {prefix}{}", node.ident),
+                    named("union", prefix, &node.ident, &node.attrs),
                     layout(
                         "field",
                         repr_and_generics(&node.attrs, &node.generics),
@@ -190,7 +226,7 @@ fn collect(items: &[Item], prefix: &str, out: &mut BTreeMap<String, Shape>) {
                     })
                     .collect();
                 out.insert(
-                    format!("enum {prefix}{}", node.ident),
+                    named("enum", prefix, &node.ident, &node.attrs),
                     layout(
                         "variant",
                         repr_and_generics(&node.attrs, &node.generics),
@@ -200,25 +236,25 @@ fn collect(items: &[Item], prefix: &str, out: &mut BTreeMap<String, Shape>) {
             }
             Item::Static(node) => {
                 out.insert(
-                    format!("static {prefix}{}", node.ident),
+                    named("static", prefix, &node.ident, &node.attrs),
                     Shape::Signature(format!("{} {}", tokens(&node.mutability), tokens(&node.ty))),
                 );
             }
-            Item::Type(node) if is_public(&node.vis) => {
+            Item::Type(node) => {
                 out.insert(
-                    format!("type {prefix}{}", node.ident),
+                    named("type", prefix, &node.ident, &node.attrs),
                     Shape::Signature(format!("{}{}", tokens(&node.generics), tokens(&node.ty))),
                 );
             }
             Item::Trait(node) => {
                 out.insert(
-                    format!("trait {prefix}{}", node.ident),
+                    named("trait", prefix, &node.ident, &node.attrs),
                     Shape::Signature(trait_signature(node)),
                 );
             }
             Item::Fn(node) if is_public(&node.vis) => {
                 out.insert(
-                    format!("fn {prefix}{}", node.sig.ident),
+                    named("fn", prefix, &node.sig.ident, &node.attrs),
                     Shape::Signature(tokens(&node.sig)),
                 );
             }
@@ -231,10 +267,31 @@ fn collect(items: &[Item], prefix: &str, out: &mut BTreeMap<String, Shape>) {
                         let signature =
                             format!("{}{}", tokens(&node.generics), tokens(&method.sig));
                         out.insert(
-                            format!("fn {prefix}<{owner}>::{}", method.sig.ident),
+                            named(
+                                "fn",
+                                &format!("{prefix}<{owner}>::"),
+                                &method.sig.ident,
+                                &method.attrs,
+                            ),
                             Shape::Signature(signature),
                         );
                     }
+                }
+            }
+            Item::Const(node) if LAYOUT_INTEGERS.contains(&tokens(&node.ty).as_str()) => {
+                out.insert(
+                    named("const", prefix, &node.ident, &node.attrs),
+                    Shape::Signature(format!("{} = {}", tokens(&node.ty), tokens(&node.expr))),
+                );
+            }
+            Item::Use(node) => {
+                let mut found = Vec::new();
+                imports(&node.tree, "", &mut found);
+                for (name, path) in found {
+                    out.insert(
+                        named("use", prefix, &name, &node.attrs),
+                        Shape::Signature(path),
+                    );
                 }
             }
             Item::Mod(node) => {
@@ -478,6 +535,72 @@ mod tests {
         assert_eq!(
             classify(&BASE.replace("pub enum Mode { Docked, Floating(u8) }", "")),
             Change::Structural("enum `Mode` was removed".into())
+        );
+    }
+
+    #[test]
+    fn conditional_layout_attributes_and_cfg_exclusive_twins_are_tracked() {
+        let base = FileShape::parse(
+            "#[cfg_attr(target_os = \"macos\", repr(C))] pub struct Header { a: u8, b: u32 }\n\
+             #[cfg(target_os = \"macos\")] struct View { width: f32 }\n\
+             #[cfg(not(target_os = \"macos\"))] struct View { width: f64 }",
+        )
+        .expect("parses");
+        let packed = FileShape::parse(
+            "#[cfg_attr(target_os = \"macos\", repr(packed))] pub struct Header { a: u8, b: u32 }\n\
+             #[cfg(target_os = \"macos\")] struct View { width: f32 }\n\
+             #[cfg(not(target_os = \"macos\"))] struct View { width: f64 }",
+        )
+        .expect("parses");
+        assert_eq!(
+            base.diff(&packed),
+            Change::Structural("the generics or #[repr] of struct `Header` changed".into())
+        );
+        let mac_field = FileShape::parse(
+            "#[cfg_attr(target_os = \"macos\", repr(C))] pub struct Header { a: u8, b: u32 }\n\
+             #[cfg(target_os = \"macos\")] struct View { width: f32, height: f32 }\n\
+             #[cfg(not(target_os = \"macos\"))] struct View { width: f64 }",
+        )
+        .expect("parses");
+        assert!(
+            matches!(base.diff(&mac_field), Change::Structural(reason) if reason.contains("height"))
+        );
+    }
+
+    #[test]
+    fn aliases_layout_constants_and_imports_that_feed_fields_are_tracked() {
+        let base = FileShape::parse(
+            "use crate::units::Width;\ntype Inner = u32;\nconst N: usize = 4;\nconst SCALE: f32 = 1.0;\n\
+             struct View { a: Inner, b: [u8; N], c: Width }",
+        )
+        .expect("parses");
+        let edit = |from: &str, to: &str| {
+            let source = "use crate::units::Width;\ntype Inner = u32;\nconst N: usize = 4;\nconst SCALE: f32 = 1.0;\n\
+                          struct View { a: Inner, b: [u8; N], c: Width }";
+            base.diff(&FileShape::parse(&source.replace(from, to)).expect("parses"))
+        };
+        assert!(matches!(
+            edit("type Inner = u32", "type Inner = u64"),
+            Change::Structural(_)
+        ));
+        assert!(matches!(
+            edit("const N: usize = 4", "const N: usize = 8"),
+            Change::Structural(_)
+        ));
+        assert!(matches!(
+            edit("crate::units::Width", "crate::wide::Width"),
+            Change::Structural(_)
+        ));
+        assert_eq!(
+            edit("const SCALE: f32 = 1.0", "const SCALE: f32 = 2.0"),
+            Change::BodyOnly
+        );
+        assert_eq!(
+            edit(
+                "use crate::units::Width;",
+                "use crate::units::Width;\nuse std::fmt;"
+            ),
+            Change::BodyOnly
         );
     }
 

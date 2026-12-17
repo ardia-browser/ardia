@@ -111,6 +111,6 @@ pub fn overlay_roles(roles: ColorRoles) -> ColorRoles {
     roles
 }
 
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 #[path = "dev_tokens_tests.rs"]
 mod tests;

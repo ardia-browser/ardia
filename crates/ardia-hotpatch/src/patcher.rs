@@ -127,7 +127,15 @@ impl Patcher {
 
     pub(crate) fn use_work_dir(&mut self, dir: PathBuf) -> Result<()> {
         if self.work_dir.as_ref() != Some(&dir) {
-            fs::create_dir_all(&dir).with_context(|| format!("couldn't make {}", dir.display()))?;
+            if let Some(root) = dir.parent() {
+                crate::socket::private_dir(root)?;
+            }
+            fs::create_dir(&dir).with_context(|| {
+                format!(
+                    "couldn't make {}; an existing folder is never reused or deleted",
+                    dir.display()
+                )
+            })?;
             self.made_dirs.push(dir.clone());
             self.work_dir = Some(dir);
         }

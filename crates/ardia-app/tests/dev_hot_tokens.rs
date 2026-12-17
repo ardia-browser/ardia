@@ -1,3 +1,5 @@
+#![cfg(debug_assertions)]
+
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};

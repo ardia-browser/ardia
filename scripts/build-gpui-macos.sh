@@ -280,8 +280,10 @@ if [[ -n "$dev_link" ]]; then
   esac
   release_rustflags+=("$dev_rustflags_var=${!dev_rustflags_var:+${!dev_rustflags_var} }$dev_link")
   for rustflags_var in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS; do
-    if [[ -n "${!rustflags_var:-}" ]]; then
-      printf 'build-gpui-macos: warning: %s overrides the dev link flags (%s), so the build links slower and ardia-hotpatch cannot patch it\n' "$rustflags_var" "$dev_link" >&2
+    if [[ -n "${!rustflags_var:-}" && $hot_reload -eq 1 ]]; then
+      fail "$rustflags_var replaces the hot reload flags ($dev_link), so the app couldn't be patched; unset it or put its flags in $dev_rustflags_var"
+    elif [[ -n "${!rustflags_var:-}" ]]; then
+      printf 'build-gpui-macos: warning: %s overrides the dev link flags (%s), so the build links slower\n' "$rustflags_var" "$dev_link" >&2
     elif [[ -n "${!rustflags_var+set}" ]]; then
       empty_rustflags_unset+=(-u "$rustflags_var")
     fi

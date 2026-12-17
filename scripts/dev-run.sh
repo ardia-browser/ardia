@@ -198,7 +198,9 @@ build() {
   done <"$repo/version.env"
   [[ -n "$deployment" ]] || fail "version.env has no ARDIA_MIN_MACOS"
   for flags_var in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS; do
-    if [[ -n "${!flags_var:-}" ]]; then
+    if [[ -n "${!flags_var:-}" && $hot_reload -eq 1 ]]; then
+      fail "$flags_var replaces the hot reload flags ($link), so the app couldn't be patched; unset it or put its flags in CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS"
+    elif [[ -n "${!flags_var:-}" ]]; then
       say "warning: $flags_var overrides the dev link flags ($link)"
     elif [[ -n "${!flags_var+set}" ]]; then
       unset_flags+=(-u "$flags_var")

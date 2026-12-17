@@ -184,6 +184,11 @@ mod apple_build {
         if stamp_matches && metallib_output_path.is_file() {
             return;
         }
+        match std::fs::remove_file(&stamp_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("couldn't clear {}: {error}", stamp_path.display()),
+        }
 
         let output = Command::new("xcrun")
             .current_dir(&out_dir)

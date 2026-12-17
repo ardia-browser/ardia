@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use object::{Object, ObjectSection, ObjectSymbol, RelocationTarget};
+use object::{Object, ObjectSection, ObjectSymbol, RelocationTarget, SymbolIndex};
 
 use crate::cgu_graph::{Cgu, is_dispatcher, is_hot_target};
 use crate::macho::{BaseSym, SymKind};
@@ -21,7 +21,45 @@ pub(crate) struct Closure {
     pub(crate) reached_boundary: bool,
 }
 
+fn data_atoms(file: &object::File<'_>) -> HashMap<SymbolIndex, [u8; 32]> {
+    let mut atoms = HashMap::new();
+    for section in file.sections() {
+        let segment = section.segment_name().ok().flatten();
+        if segment == Some("__TEXT") && section.name().ok() == Some("__text") {
+            continue;
+        }
+        let data = section.data().unwrap_or(&[]);
+        let start = section.address();
+        let index = section.index();
+        let mut starts: Vec<(u64, SymbolIndex)> = file
+            .symbols()
+            .filter(|symbol| !symbol.is_undefined() && symbol.section_index() == Some(index))
+            .map(|symbol| (symbol.address().wrapping_sub(start), symbol.index()))
+            .collect();
+        starts.sort_by_key(|(offset, _)| *offset);
+        for (position, (offset, symbol)) in starts.iter().enumerate() {
+            let end = starts
+                .get(position + 1)
+                .map_or(section.size(), |(next, _)| *next);
+            let bytes = data.get(*offset as usize..end as usize).unwrap_or(&[]);
+            let mut hasher = blake3::Hasher::new();
+            hasher.update(&end.wrapping_sub(*offset).to_le_bytes());
+            hasher.update(bytes);
+            atoms.insert(*symbol, *hasher.finalize().as_bytes());
+        }
+    }
+    atoms
+}
+
+struct Reference {
+    offset: u64,
+    detail: String,
+    target: Option<String>,
+    data: Option<[u8; 32]>,
+}
+
 pub(crate) fn functions(file: &object::File<'_>) -> Vec<Func> {
+    let atoms = data_atoms(file);
     let mut funcs = Vec::new();
     for section in file.sections() {
         let segment = section.segment_name().ok().flatten();
@@ -48,36 +86,56 @@ pub(crate) fn functions(file: &object::File<'_>) -> Vec<Func> {
             })
             .collect();
         starts.sort();
-        let mut relocations: Vec<(u64, String)> = section
+        let mut references: Vec<Reference> = section
             .relocations()
-            .filter_map(|(offset, relocation)| match relocation.target() {
-                RelocationTarget::Symbol(target) => file
-                    .symbol_by_index(target)
-                    .ok()?
-                    .name()
-                    .ok()
-                    .map(|name| (offset, name.to_owned())),
-                _ => None,
+            .map(|(offset, relocation)| {
+                let detail = format!(
+                    "{:?} {:?} {:?} {} {}",
+                    relocation.flags(),
+                    relocation.kind(),
+                    relocation.encoding(),
+                    relocation.size(),
+                    relocation.addend()
+                );
+                let (target, data) = match relocation.target() {
+                    RelocationTarget::Symbol(symbol) => (
+                        file.symbol_by_index(symbol)
+                            .ok()
+                            .and_then(|symbol| symbol.name().ok().map(str::to_owned)),
+                        atoms.get(&symbol).copied(),
+                    ),
+                    RelocationTarget::Section(section) => {
+                        (Some(format!("section {}", section.0)), None)
+                    }
+                    _ => (None, None),
+                };
+                Reference {
+                    offset,
+                    detail,
+                    target,
+                    data,
+                }
             })
             .collect();
-        relocations.sort();
+        references.sort_by_key(|reference| reference.offset);
         for (position, (offset, name, global)) in starts.iter().enumerate() {
             let end = starts
                 .get(position + 1)
                 .map_or(data.len() as u64, |(next, _, _)| *next);
             let bytes = data.get(*offset as usize..end as usize).unwrap_or(&[]);
-            let low = relocations.partition_point(|(at, _)| at < offset);
-            let high = relocations.partition_point(|(at, _)| *at < end);
-            let mut calls: Vec<String> = relocations[low..high]
+            let low = references.partition_point(|reference| reference.offset < *offset);
+            let high = references.partition_point(|reference| reference.offset < end);
+            let mine = &references[low..high];
+            let mut calls: Vec<String> = mine
                 .iter()
-                .map(|(_, target)| target.clone())
-                .filter(|target| target != name)
+                .filter_map(|reference| reference.target.clone())
+                .filter(|target| target != name && !target.starts_with("section "))
                 .collect();
             calls.sort();
             calls.dedup();
             funcs.push(Func {
                 name: name.clone(),
-                hash: content_hash(bytes, &calls),
+                hash: content_hash(bytes, *offset, mine),
                 calls,
                 global: *global,
             });
@@ -86,12 +144,18 @@ pub(crate) fn functions(file: &object::File<'_>) -> Vec<Func> {
     funcs
 }
 
-fn content_hash(bytes: &[u8], calls: &[String]) -> u64 {
+fn content_hash(bytes: &[u8], start: u64, references: &[Reference]) -> u64 {
     let mut hasher = blake3::Hasher::new();
     hasher.update(bytes);
-    for call in calls {
-        hasher.update(call.as_bytes());
+    for reference in references {
+        hasher.update(&reference.offset.wrapping_sub(start).to_le_bytes());
+        hasher.update(reference.detail.as_bytes());
         hasher.update(&[0]);
+        hasher.update(reference.target.as_deref().unwrap_or("").as_bytes());
+        hasher.update(&[0]);
+        if let Some(data) = &reference.data {
+            hasher.update(data);
+        }
     }
     let digest = hasher.finalize();
     let mut head = [0u8; 8];
@@ -375,6 +439,119 @@ mod tests {
         let orphan = climb(&units, &["_user_0"], &[4], 4).expect("small");
         assert_eq!(orphan.cgus, [4]);
         assert!(!orphan.reached_boundary);
+    }
+
+    fn object_with(calls: &[(u64, &str)], data: &[(&str, &[u8])]) -> Vec<u8> {
+        use object::write::{Object as Writer, Relocation, StandardSection, Symbol, SymbolSection};
+        use object::{
+            Architecture, BinaryFormat, Endianness, RelocationEncoding, RelocationFlags,
+            RelocationKind, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
+        };
+        let mut out = Writer::new(
+            BinaryFormat::MachO,
+            Architecture::Aarch64,
+            Endianness::Little,
+        );
+        out.set_mangling(object::write::Mangling::None);
+        let text = out.section_id(StandardSection::Text);
+        out.append_section_data(
+            text,
+            &[0, 0, 0, 0x94, 0, 0, 0, 0x94, 0xc0, 0x03, 0x5f, 0xd6],
+            4,
+        );
+        let constants = out.add_section(
+            b"__TEXT".to_vec(),
+            b"__const".to_vec(),
+            SectionKind::ReadOnlyData,
+        );
+        let symbol = |out: &mut Writer, name: &str, section, value, scope, kind| {
+            out.add_symbol(Symbol {
+                name: name.as_bytes().to_vec(),
+                value,
+                size: 0,
+                kind,
+                scope,
+                weak: false,
+                section,
+                flags: SymbolFlags::None,
+            })
+        };
+        symbol(
+            &mut out,
+            "_row",
+            SymbolSection::Section(text),
+            0,
+            SymbolScope::Linkage,
+            SymbolKind::Text,
+        );
+        let mut targets = HashMap::new();
+        for (name, bytes) in data {
+            let at = out.append_section_data(constants, bytes, 1);
+            let id = symbol(
+                &mut out,
+                name,
+                SymbolSection::Section(constants),
+                at,
+                SymbolScope::Compilation,
+                SymbolKind::Data,
+            );
+            targets.insert(*name, id);
+        }
+        for (offset, name) in calls {
+            let target = match targets.get(name) {
+                Some(id) => *id,
+                None => symbol(
+                    &mut out,
+                    name,
+                    SymbolSection::Undefined,
+                    0,
+                    SymbolScope::Dynamic,
+                    SymbolKind::Text,
+                ),
+            };
+            out.add_relocation(
+                text,
+                Relocation {
+                    offset: *offset,
+                    symbol: target,
+                    addend: 0,
+                    flags: RelocationFlags::Generic {
+                        kind: RelocationKind::Relative,
+                        encoding: RelocationEncoding::AArch64Call,
+                        size: 26,
+                    },
+                },
+            )
+            .expect("relocation");
+        }
+        out.write().expect("object")
+    }
+
+    fn row_hash(data: &[u8]) -> u64 {
+        let funcs = functions(&object::File::parse(data).expect("parses"));
+        funcs
+            .iter()
+            .find(|func| func.name == "_row")
+            .expect("row")
+            .hash
+    }
+
+    #[test]
+    fn reordered_calls_with_identical_bytes_change_the_hash() {
+        let forward = row_hash(&object_with(&[(0, "_first"), (4, "_second")], &[]));
+        let swapped = row_hash(&object_with(&[(0, "_second"), (4, "_first")], &[]));
+        assert_ne!(forward, swapped);
+        assert_eq!(
+            forward,
+            row_hash(&object_with(&[(0, "_first"), (4, "_second")], &[]))
+        );
+    }
+
+    #[test]
+    fn an_equal_length_edit_to_a_referenced_constant_changes_the_hash() {
+        let alpha = row_hash(&object_with(&[(0, "l_label")], &[("l_label", b"alpha")]));
+        let bravo = row_hash(&object_with(&[(0, "l_label")], &[("l_label", b"bravo")]));
+        assert_ne!(alpha, bravo);
     }
 
     #[test]

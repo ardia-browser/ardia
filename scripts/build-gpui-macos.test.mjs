@@ -282,6 +282,24 @@ test("--dev-fast links without ld-prime's dedup pass, and only dev builds get it
   }
 });
 
+test("--hot-reload refuses RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS that would replace its patch flags, while --dev-fast only warns", onMac, (t) => {
+  for (const name of ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"]) {
+    const work = mkdtempSync(join(tmpdir(), "gpui-bundle-hot-flags-"));
+    t.after(() => rmSync(work, { recursive: true, force: true }));
+    const run = (...extra) => spawnSync("bash", [bundler, "--dry-run", "--no-framework", "--skip-build", "--arch", "arm64", "--out", join(work, "out"), ...extra], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, CARGO_TARGET_DIR: join(work, "target"), [name]: "-C debuginfo=1" },
+    });
+    const hot = run("--profile", "dev-hot", "--hot-reload");
+    assert.notEqual(hot.status, 0, name);
+    assert.match(hot.stderr, new RegExp(`${name} replaces the hot reload flags`), name);
+    const fast = run("--dev-fast");
+    assert.equal(fast.status, 0, fast.stderr);
+    assert.match(fast.stderr, new RegExp(`warning: ${name} overrides the dev link flags`), name);
+  }
+});
+
 test("--release, --brand release and Intel builds refuse the dev-only profiles and link flags", onMac, (t) => {
   for (const extra of [
     ["--release", "--hot-reload"],

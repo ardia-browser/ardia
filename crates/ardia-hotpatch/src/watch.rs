@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -12,6 +12,7 @@ use notify::{EventKind, RecursiveMode, Watcher};
 
 use crate::ast_guard::{self, Change, FileShape};
 use crate::patcher::{self, BuiltPatch, PatchError, Patcher};
+use crate::socket;
 use crate::tty::{self, RawTty};
 use crate::wire::{self, AppMessage};
 
@@ -59,11 +60,12 @@ struct Session<'a> {
     held: BTreeSet<&'static str>,
     connection: Option<Connection>,
     deferred: VecDeque<Event>,
+    app_pid: Option<u32>,
+    blocked: Option<String>,
 }
 
 pub(crate) fn run(options: &WatchOptions) -> ExitCode {
     let outcome = serve(options);
-    let _ = fs::remove_file(&options.socket);
     match outcome {
         Ok(Exit::Quit) => ExitCode::SUCCESS,
         Ok(Exit::Restart) => ExitCode::from(RESTART_EXIT),
@@ -77,7 +79,7 @@ pub(crate) fn run(options: &WatchOptions) -> ExitCode {
 fn serve(options: &WatchOptions) -> Result<Exit> {
     tty::raise_open_file_limit();
     let (sender, events) = mpsc::channel();
-    listen(&options.socket, sender.clone())?;
+    let _bound = listen(&options.socket, sender.clone())?;
     let mut watcher = watch_files(options, sender.clone())?;
     let mut session = Session::start(options)?;
     let _raw = RawTty::enable();
@@ -134,12 +136,14 @@ fn say(line: &str) {
     let _ = out.flush();
 }
 
-fn listen(socket: &Path, sender: Sender<Event>) -> Result<()> {
-    let _ = fs::remove_file(socket);
-    let listener = UnixListener::bind(socket)
-        .with_context(|| format!("couldn't listen on {}", socket.display()))?;
+fn listen(socket: &Path, sender: Sender<Event>) -> Result<socket::Bound> {
+    let (listener, bound) = socket::bind(socket)?;
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            if !socket::peer_is_this_user(&stream) {
+                say("[hot] refused a connection from another account");
+                continue;
+            }
             let Ok(reader) = stream.try_clone() else {
                 continue;
             };
@@ -165,7 +169,7 @@ fn listen(socket: &Path, sender: Sender<Event>) -> Result<()> {
             });
         }
     });
-    Ok(())
+    Ok(bound)
 }
 
 fn rewatch(watcher: &mut notify::RecommendedWatcher, paths: &BTreeSet<PathBuf>) {
@@ -215,6 +219,19 @@ fn watch_files(
     Ok(watcher)
 }
 
+fn newer_than(roots: &[PathBuf], binary: &Path) -> Option<PathBuf> {
+    let built = fs::metadata(binary).and_then(|meta| meta.modified()).ok()?;
+    let mut files = Vec::new();
+    for root in roots {
+        ast_guard::rust_files(root, &mut files);
+    }
+    files.into_iter().find(|file| {
+        fs::metadata(file)
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|modified| modified > built)
+    })
+}
+
 fn hot_roots(repo: &Path) -> Vec<PathBuf> {
     HOT_CRATES
         .iter()
@@ -244,6 +261,8 @@ impl<'a> Session<'a> {
             held: BTreeSet::new(),
             connection: None,
             deferred: VecDeque::new(),
+            app_pid: None,
+            blocked: None,
         };
         say(&format!("[hot] listening on {}", options.socket.display()));
         if options.tokens_only {
@@ -253,6 +272,13 @@ impl<'a> Session<'a> {
         let started = Instant::now();
         session.shapes = ast_guard::snapshot(&hot_roots(&options.repo));
         let snapshot_ms = ms(started);
+        session.blocked = newer_than(&hot_roots(&options.repo), &options.binary).map(|path| {
+            format!(
+                "{} changed after {} was built, so the running code may not match the source",
+                session.relative(&path),
+                options.binary.display()
+            )
+        });
         let started = Instant::now();
         let (patcher, baseline) = Patcher::new(
             &options.binary,
@@ -277,6 +303,12 @@ impl<'a> Session<'a> {
                 if let Some(connection) = &mut self.connection {
                     connection.pid = Some(pid);
                 }
+                if self.app_pid.is_some_and(|first| first != pid) {
+                    self.blocked = Some(format!(
+                        "Ardia reconnected as pid {pid}, so the patches already applied are gone"
+                    ));
+                }
+                self.app_pid.get_or_insert(pid);
                 let note = match &self.patcher {
                     Some(patcher) => {
                         let slide = anchor_addr.wrapping_sub(patcher.base_anchor());
@@ -351,17 +383,6 @@ impl<'a> Session<'a> {
             }
         }
         for (crate_name, files) in crates {
-            if let Some((path, reason)) = self
-                .structural
-                .iter()
-                .find(|(path, _)| patcher::crate_of(&self.options.repo, path) == Some(crate_name))
-            {
-                say(&format!(
-                    "[tier2] {crate_name} still has a structural change in {} ({reason}); press r to rebuild",
-                    self.relative(path)
-                ));
-                continue;
-            }
             if self.patch(crate_name, started, events) {
                 self.shapes.extend(files);
             }
@@ -374,6 +395,23 @@ impl<'a> Session<'a> {
         started: Instant,
         events: &Receiver<Event>,
     ) -> bool {
+        if let Some(reason) = &self.blocked {
+            say(&format!(
+                "[tier2] {crate_name} not patched: {reason}; press r to rebuild"
+            ));
+            return false;
+        }
+        if let Some((path, reason)) = self
+            .structural
+            .iter()
+            .find(|(path, _)| patcher::crate_of(&self.options.repo, path) == Some(crate_name))
+        {
+            say(&format!(
+                "[tier2] {crate_name} still has a structural change in {} ({reason}); press r to rebuild",
+                self.relative(path)
+            ));
+            return false;
+        }
         let Some(pid) = self
             .connection
             .as_ref()
@@ -459,12 +497,17 @@ impl<'a> Session<'a> {
                 }
                 Ok(Event::Disconnected) => {
                     self.connection = None;
+                    self.blocked = Some("Ardia disconnected while applying a patch".into());
                     return Err("Ardia disconnected while applying the patch (it may have crashed); press r".into());
                 }
                 Ok(other) => self.deferred.push_back(other),
                 Err(_) => {
+                    self.blocked = Some(format!(
+                        "Ardia didn't confirm a patch within {}s, so the running code is unknown",
+                        ACK_TIMEOUT.as_secs()
+                    ));
                     return Err(format!(
-                        "no ack from Ardia within {}s",
+                        "no ack from Ardia within {}s; Rust patches stop until r restarts it",
                         ACK_TIMEOUT.as_secs()
                     ));
                 }
@@ -587,9 +630,16 @@ mod tests {
 
     #[test]
     fn the_app_handshake_and_ack_arrive_as_events() {
-        let socket = std::env::temp_dir().join(format!("hr-wave5-{}.sock", std::process::id()));
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = std::env::temp_dir().join(format!("hr-wave5-listen-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .expect("made");
+        let socket = dir.join("hot.sock");
         let (sender, events) = mpsc::channel();
-        listen(&socket, sender).expect("listens");
+        let bound = listen(&socket, sender).expect("listens");
         let mut app = UnixStream::connect(&socket).expect("connects");
         app.write_all(b"{\"kind\":\"hello\",\"pid\":9,\"anchor_addr\":16384}\n{\"kind\":\"ack\",\"ok\":true,\"apply_ms\":1.2,\"generation\":1}\n")
             .expect("writes");
@@ -612,6 +662,33 @@ mod tests {
         ));
         drop(app);
         assert!(matches!(events.recv_timeout(wait), Ok(Event::Disconnected)));
-        let _ = fs::remove_file(&socket);
+        drop(bound);
+        assert!(!socket.exists());
+        fs::remove_dir_all(&dir).expect("cleaned");
+    }
+
+    #[test]
+    fn sources_edited_after_the_build_are_found() {
+        let dir = std::env::temp_dir().join(format!("hr-wave5-stale-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).expect("made");
+        let binary = dir.join("ardia");
+        let source = dir.join("src/row.rs");
+        fs::write(&source, "fn a() {}").expect("written");
+        fs::write(&binary, "binary").expect("written");
+        let stamp = |path: &Path, seconds: u64| {
+            let at = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .and_then(|file| file.set_modified(at))
+                .expect("stamped");
+        };
+        stamp(&source, 1_000);
+        stamp(&binary, 2_000);
+        assert_eq!(newer_than(&[dir.join("src")], &binary), None);
+        stamp(&source, 3_000);
+        assert_eq!(newer_than(&[dir.join("src")], &binary), Some(source));
+        fs::remove_dir_all(&dir).expect("cleaned");
     }
 }

@@ -86,8 +86,9 @@ binary="$app/Contents/MacOS/ardia"
 hotpatch="$target_dir/debug/ardia-hotpatch"
 cache="$target_dir/.hot-cache/rustc-invocations.json"
 tokens="$data_dir/dev-tokens.json"
-socket="/tmp/ardia-hot-$$.sock"
-work_root="/tmp/ardia-hot"
+session=""
+socket=""
+work_root=""
 app_pid=""
 watcher=""
 
@@ -101,7 +102,7 @@ running_pid() {
 }
 
 quit_app() {
-  local pid="${app_pid:-$(running_pid)}" waited=0
+  local pid="$app_pid" waited=0
   [[ -n "$pid" ]] || return 0
   kill -TERM "$pid" 2>/dev/null || true
   while kill -0 "$pid" 2>/dev/null && ((waited < 100)); do
@@ -109,14 +110,20 @@ quit_app() {
     waited=$((waited + 1))
   done
   kill -KILL "$pid" 2>/dev/null || true
-  rm -rf "${work_root:?}/$pid"
   app_pid=""
 }
 
+stop_watcher() {
+  [[ -n "$watcher" ]] || return 0
+  kill -TERM "$watcher" 2>/dev/null || true
+  wait "$watcher" 2>/dev/null || true
+  watcher=""
+}
+
 cleanup() {
-  [[ -z "$watcher" ]] || kill -TERM "$watcher" 2>/dev/null || true
+  stop_watcher
   quit_app
-  rm -f "$socket"
+  [[ -z "$session" ]] || rm -rf "$session"
   [[ -t 0 ]] && stty sane 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -143,22 +150,39 @@ build_app() {
 }
 
 launch_app() {
-  local waited=0 flags=(-n)
+  local flags=(-n) waited=0
   [[ $background -eq 1 ]] && flags=(-g -n --env ARDIA_BACKGROUND=1)
-  flags+=(--env "ARDIA_DATA_DIR=$data_dir" --env ARDIA_HOT_RELOAD=1)
-  flags+=(--env "ARDIA_HOT_TOKENS_FILE=$tokens" --env "ARDIA_HOT_RELOAD_SOCKET=$socket")
+  flags+=(--env "ARDIA_DATA_DIR=$data_dir" --env ARDIA_HOT_RELOAD=1 --env "ARDIA_HOT_TOKENS_FILE=$tokens")
+  [[ $tokens_only -eq 1 ]] || flags+=(--env "ARDIA_HOT_RELOAD_SOCKET=$socket")
   [[ -z "${ARDIA_FRAME_TAP:-}" ]] || flags+=(--env "ARDIA_FRAME_TAP=$ARDIA_FRAME_TAP")
-  while [[ ! -S "$socket" ]] && ((waited < 200)); do
+  open "${flags[@]}" "$app" || return 1
+  while [[ -z "$app_pid" ]] && ((waited < 200)); do
+    app_pid="$(running_pid)"
+    [[ -n "$app_pid" ]] || sleep 0.05
+    waited=$((waited + 1))
+  done
+  [[ -n "$app_pid" ]]
+}
+
+wait_for_watcher() {
+  local waited=0
+  until [[ -S "$socket" ]]; do
+    kill -0 "$watcher" 2>/dev/null || return 1
+    ((waited < 600)) || return 1
     sleep 0.05
     waited=$((waited + 1))
   done
-  open "${flags[@]}" "$app"
 }
 
 if [[ $build -eq 1 ]]; then
   build_hotpatch
 fi
 [[ -x "$hotpatch" ]] || fail "$hotpatch isn't built; drop --no-build"
+session="$(mktemp -d "${TMPDIR:-/tmp}/ardia-hot.XXXXXX")" || fail "couldn't make a private session folder"
+chmod 700 "$session"
+socket="$session/hot.sock"
+work_root="$session/patches"
+mkdir -m 700 "$work_root"
 
 while true; do
   existing="$(running_pid)"
@@ -170,8 +194,6 @@ while true; do
   [[ $tokens_only -eq 1 || -f "$cache" ]] || fail "no captured rustc invocations in $cache; drop --no-build"
   watch_flags=()
   [[ $tokens_only -eq 1 ]] && watch_flags=(--tokens-only)
-  launch_app &
-  launcher=$!
   status=0
   "$hotpatch" watch \
     --repo "$repo" \
@@ -183,10 +205,16 @@ while true; do
     --work-root "$work_root" \
     ${watch_flags[@]+"${watch_flags[@]}"} <&0 &
   watcher=$!
+  if ! wait_for_watcher; then
+    stop_watcher
+    fail "ardia-hotpatch stopped before it listened on $socket, so Ardia wasn't launched"
+  fi
+  if ! launch_app; then
+    stop_watcher
+    fail "couldn't launch $app"
+  fi
   wait "$watcher" || status=$?
   watcher=""
-  wait "$launcher" 2>/dev/null || true
-  app_pid="$(running_pid)"
   quit_app
   [[ $status -eq 75 ]] || exit "$status"
   say "rebuilding and restarting"

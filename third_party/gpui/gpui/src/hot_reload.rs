@@ -24,6 +24,9 @@ type MergedTable = HashMap<u64, u64>;
 
 static MERGED: LazyLock<Mutex<MergedTable>> = LazyLock::new(Default::default);
 
+#[cfg(unix)]
+static SESSION: Mutex<Option<PathBuf>> = Mutex::new(None);
+
 struct HotReload {
     _tasks: Vec<Task<()>>,
 }
@@ -261,10 +264,122 @@ fn apply_patch(payload: &PatchPayload) -> Result<(), String> {
     ))
 }
 
+#[cfg(unix)]
+fn effective_uid() -> u32 {
+    unsafe { libc::geteuid() }
+}
+
+#[cfg(unix)]
+pub(crate) fn private_session(socket: &std::path::Path) -> Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt as _;
+    let folder = socket
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .with_context(|| format!("{} has no folder", socket.display()))?;
+    let metadata = std::fs::symlink_metadata(folder)
+        .with_context(|| format!("reading {}", folder.display()))?;
+    if !metadata.is_dir() || metadata.uid() != effective_uid() || metadata.mode() & 0o077 != 0 {
+        anyhow::bail!(
+            "{} must be a folder only this user can open (mode 0700), so no other account can \
+             claim the hot reload socket or stage a patch; launch through scripts/dev-hot",
+            folder.display()
+        );
+    }
+    folder
+        .canonicalize()
+        .with_context(|| format!("resolving {}", folder.display()))
+}
+
+#[cfg(all(unix, any(target_os = "macos", test)))]
+pub(crate) fn staged_in_session(lib: &std::path::Path, session: &std::path::Path) -> Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+    let metadata =
+        std::fs::symlink_metadata(lib).with_context(|| format!("reading {}", lib.display()))?;
+    if !metadata.is_file() || metadata.uid() != effective_uid() {
+        anyhow::bail!(
+            "{} is not a regular file this user owns, so it was not loaded",
+            lib.display()
+        );
+    }
+    let real = lib
+        .canonicalize()
+        .with_context(|| format!("resolving {}", lib.display()))?;
+    if !real.starts_with(session) {
+        anyhow::bail!(
+            "{} is outside the private hot reload folder {}, so it was not loaded",
+            lib.display(),
+            session.display()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn session_patch_check(lib: &std::path::Path) -> Result<()> {
+    let session = SESSION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+        .context("no private hot reload session is connected")?;
+    staged_in_session(lib, &session)
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn peer_uid(fd: std::os::fd::RawFd) -> Option<u32> {
+    let mut uid = 0;
+    let mut gid = 0;
+    (unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } == 0).then_some(uid)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn peer_uid(fd: std::os::fd::RawFd) -> Option<u32> {
+    let mut credentials = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let found = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut credentials as *mut libc::ucred).cast(),
+            &mut length,
+        )
+    } == 0;
+    found.then_some(credentials.uid)
+}
+
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "linux",
+        target_os = "android"
+    ))
+))]
+fn peer_uid(_: std::os::fd::RawFd) -> Option<u32> {
+    None
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn refresh_slots(slots: &[(u64, u64)], merged: &MergedTable) -> Vec<(u64, u64)> {
+    slots
+        .iter()
+        .map(|(slot, target)| (*slot, resolve(merged, *target)))
+        .collect()
+}
+
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::{MERGED, MergedTable, PatchPayload, host_anchor, merge_patch, resolve};
+    use super::{
+        MERGED, MergedTable, PatchPayload, host_anchor, merge_patch, refresh_slots,
+        session_patch_check,
+    };
     use anyhow::{Context as _, Result, anyhow, bail};
+    use std::sync::{LazyLock, Mutex};
     use std::{
         ffi::{CStr, CString, c_char, c_int, c_void},
         os::unix::ffi::OsStrExt as _,
@@ -315,7 +430,10 @@ mod macos {
         Ok(address as usize as u64)
     }
 
+    static SLOTS: LazyLock<Mutex<Vec<(u64, u64)>>> = LazyLock::new(Default::default);
+
     pub(super) fn apply(payload: &PatchPayload) -> Result<()> {
+        session_patch_check(&payload.lib)?;
         let handle = open(&payload.lib)?;
         let patch_anchor = symbol(handle, c"ardia_hot_anchor").with_context(|| {
             format!("{} does not export ardia_hot_anchor", payload.lib.display())
@@ -326,19 +444,36 @@ mod macos {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let candidate = merge_patch(&merged, &payload.map, host_slide, patch_slide);
-        for (slot, target) in &payload.got_fixups {
-            let slot = slot.wrapping_add(patch_slide) as usize as *mut u64;
-            let target = resolve(&candidate, target.wrapping_add(host_slide));
-            unsafe { slot.write_volatile(target) };
-        }
+        let fresh: Vec<(u64, u64)> = payload
+            .got_fixups
+            .iter()
+            .map(|(slot, target)| {
+                (
+                    slot.wrapping_add(patch_slide),
+                    target.wrapping_add(host_slide),
+                )
+            })
+            .collect();
+        write_slots(&refresh_slots(&fresh, &candidate));
         for (patch_tlv, base_tlv) in &payload.tlv_syncs {
             let source = base_tlv.wrapping_add(host_slide) as usize as *const u8;
             let destination = patch_tlv.wrapping_add(patch_slide) as usize as *mut u8;
             unsafe { std::ptr::copy_nonoverlapping(source, destination, TLV_DESCRIPTOR_BYTES) };
         }
         commit(&candidate)?;
+        let mut slots = SLOTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        write_slots(&refresh_slots(&slots, &candidate));
+        slots.extend(fresh);
         *merged = candidate;
         Ok(())
+    }
+
+    fn write_slots(values: &[(u64, u64)]) {
+        for (slot, value) in values {
+            unsafe { (*slot as usize as *mut u64).write_volatile(*value) };
+        }
     }
 
     pub(super) fn commit(merged: &MergedTable) -> Result<()> {
@@ -427,9 +562,23 @@ pub(crate) async fn serve_socket(
             .context("flushing the hot reload socket")
     }
 
+    let session = private_session(&path)?;
     let stream = smol::net::unix::UnixStream::connect(&path)
         .await
         .with_context(|| format!("connecting to {}", path.display()))?;
+    {
+        use std::os::fd::AsRawFd as _;
+        let peer = peer_uid(stream.as_raw_fd());
+        if peer != Some(effective_uid()) {
+            anyhow::bail!(
+                "{} is served by another account ({peer:?}), so hot reload stays off",
+                path.display()
+            );
+        }
+    }
+    *SESSION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(session);
     let mut writer = stream.clone();
     write_line(&mut writer, &hello).await?;
     log::info!("GPUI hot reload connected to {}", path.display());
@@ -581,6 +730,48 @@ mod tests {
     mod socket {
         use super::*;
 
+        #[test]
+        fn only_a_private_folder_hosts_the_socket_and_patches_stay_inside_it() {
+            use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+            let root = std::env::temp_dir().join(format!("hr-private-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&root)
+                .unwrap();
+            let session = private_session(&root.join("s.sock")).unwrap();
+            let shared = root.join("shared");
+            std::fs::DirBuilder::new()
+                .mode(0o755)
+                .create(&shared)
+                .unwrap();
+            std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(private_session(&shared.join("s.sock")).is_err());
+            let linked = root.join("linked");
+            std::os::unix::fs::symlink(&root, &linked).unwrap();
+            assert!(private_session(&linked.join("x").join("s.sock")).is_err());
+            let inside = root.join("patch.bundle");
+            std::fs::write(&inside, b"patch").unwrap();
+            assert!(staged_in_session(&inside, &session).is_ok());
+            let link = root.join("link.bundle");
+            std::os::unix::fs::symlink(&inside, &link).unwrap();
+            assert!(staged_in_session(&link, &session).is_err());
+            let outside = std::env::temp_dir().join(format!("hr-outside-{}", std::process::id()));
+            std::fs::write(&outside, b"patch").unwrap();
+            assert!(staged_in_session(&outside, &session).is_err());
+            std::fs::remove_file(&outside).unwrap();
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+
+        #[test]
+        fn every_earlier_got_slot_resolves_through_the_latest_merged_table() {
+            let merged = MergedTable::from([(0x1000, 0x9000), (0x2000, 0x9100)]);
+            assert_eq!(
+                refresh_slots(&[(0x10, 0x1000), (0x18, 0x3000)], &merged),
+                [(0x10, 0x9000), (0x18, 0x3000)]
+            );
+        }
+
         #[inline(never)]
         fn original_a(value: u32) -> u32 {
             std::hint::black_box(value) + 1
@@ -589,6 +780,11 @@ mod tests {
         #[inline(never)]
         fn patched_a(value: u32) -> u32 {
             std::hint::black_box(value) + 100
+        }
+
+        #[inline(never)]
+        fn patched_a_again(value: u32) -> u32 {
+            std::hint::black_box(value) + 300
         }
 
         #[inline(never)]
@@ -623,8 +819,11 @@ mod tests {
             f as usize as u64
         }
 
-        fn patch_line(map: &[(fn(u32) -> u32, fn(u32) -> u32)], with_fixups: bool) -> String {
-            let executable = std::env::current_exe().unwrap();
+        fn patch_line(
+            lib: &std::path::Path,
+            map: &[(fn(u32) -> u32, fn(u32) -> u32)],
+            with_fixups: bool,
+        ) -> String {
             let map: Vec<(u64, u64)> = map
                 .iter()
                 .map(|(base, patch)| {
@@ -652,7 +851,7 @@ mod tests {
             };
             serde_json::json!({
                 "kind": "patch",
-                "lib": executable,
+                "lib": lib,
                 "aslr_reference": PRETEND_BASE,
                 "new_base_address": PRETEND_BASE,
                 "map": map,
@@ -672,10 +871,16 @@ mod tests {
 
         #[crate::test]
         fn the_socket_says_hello_then_acks_reloads_and_patches(cx: &mut TestAppContext) {
+            use std::os::unix::fs::DirBuilderExt as _;
             let directory = std::env::temp_dir().join(format!("hr-{}", std::process::id()));
-            std::fs::create_dir_all(&directory).unwrap();
+            let _ = std::fs::remove_dir_all(&directory);
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&directory)
+                .unwrap();
             let path = directory.join("s.sock");
-            let _ = std::fs::remove_file(&path);
+            let staged = directory.join("patch.bundle");
+            std::fs::hard_link(std::env::current_exe().unwrap(), &staged).unwrap();
             let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
 
             let window = cx.add_window(|_, _| Probe);
@@ -707,9 +912,13 @@ mod tests {
                     r#"{"kind":"patch","lib":"/nonexistent/ardia-hot.bundle","aslr_reference":1,"new_base_address":1}"#,
                 );
                 let missing = read();
-                send(&patch_line(&[(original_a, patched_a)], true));
+                send(&patch_line(&staged, &[(original_a, patched_a)], true));
                 let first = read();
-                send(&patch_line(&[(original_b, patched_b)], false));
+                send(&patch_line(
+                    &staged,
+                    &[(original_a, patched_a_again), (original_b, patched_b)],
+                    false,
+                ));
                 let second = read();
                 (hello, reload, invalid, missing, first, second)
             });
@@ -775,11 +984,12 @@ mod tests {
                 assert_eq!(second["ok"], true, "{second}");
                 assert_eq!(second["generation"], 3);
                 assert_eq!(notified.get(), 3);
-                assert_eq!(crate::call_hot_fn1(original_a, 1), 101);
+                assert_eq!(crate::call_hot_fn1(original_a, 1), 301);
                 assert_eq!(crate::call_hot_fn1(original_b, 1), 201);
                 assert_eq!(
                     GOT_SLOT.load(std::sync::atomic::Ordering::SeqCst),
-                    function_address(patched_a)
+                    function_address(patched_a_again),
+                    "the first patch's GOT slot follows the later patch of its target"
                 );
                 let copied: Vec<usize> = PATCH_TLV
                     .iter()

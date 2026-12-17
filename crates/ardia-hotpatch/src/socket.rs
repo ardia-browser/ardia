@@ -32,6 +32,25 @@ pub(crate) fn private_dir(dir: &Path) -> Result<()> {
 
 pub(crate) fn patch_root(root: &Path, socket: &Path) -> Result<()> {
     use std::os::unix::fs::DirBuilderExt;
+    let session = socket
+        .parent()
+        .with_context(|| format!("{} has no folder", socket.display()))?
+        .canonicalize()?;
+    if !root.exists() {
+        let parent = root
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .with_context(|| format!("{} has no folder", root.display()))?
+            .canonicalize()
+            .with_context(|| format!("{}'s folder doesn't exist", root.display()))?;
+        if !parent.starts_with(&session) {
+            bail!(
+                "{} must be inside {}, the socket's private folder, or Ardia refuses the patches staged there",
+                root.display(),
+                session.display()
+            );
+        }
+    }
     match fs::DirBuilder::new().mode(0o700).create(root) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -40,10 +59,6 @@ pub(crate) fn patch_root(root: &Path, socket: &Path) -> Result<()> {
         }
     }
     private_dir(root)?;
-    let session = socket
-        .parent()
-        .with_context(|| format!("{} has no folder", socket.display()))?
-        .canonicalize()?;
     if !root.canonicalize()?.starts_with(&session) {
         bail!(
             "{} must be inside {}, the socket's private folder, or Ardia refuses the patches staged there",
@@ -127,6 +142,9 @@ mod tests {
         patch_root(&root, &socket).expect("reused");
         let elsewhere = private("elsewhere");
         assert!(patch_root(&elsewhere, &socket).is_err());
+        let sibling = elsewhere.join("patches");
+        assert!(patch_root(&sibling, &socket).is_err());
+        assert!(!sibling.exists(), "a rejected root is never created");
         fs::remove_dir_all(&elsewhere).expect("cleaned");
         fs::remove_dir_all(&dir).expect("cleaned");
     }

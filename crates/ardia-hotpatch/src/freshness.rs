@@ -1,7 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use crate::ast_guard::{self, Change, FileShape};
 
@@ -33,28 +32,30 @@ pub(crate) fn newer_than(roots: &[PathBuf], binary: &Path) -> Option<PathBuf> {
     })
 }
 
-pub(crate) fn landed_since(
+pub(crate) fn drifted(
     source: &Path,
     shapes: &HashMap<PathBuf, FileShape>,
-    since: SystemTime,
 ) -> Option<(PathBuf, String)> {
     let mut files = Vec::new();
     ast_guard::rust_files(source, &mut files);
+    files.sort();
+    let present: HashSet<&PathBuf> = files.iter().collect();
+    let mut baseline: Vec<&PathBuf> = shapes
+        .keys()
+        .filter(|path| path.starts_with(source) && !present.contains(path))
+        .collect();
+    baseline.sort();
+    if let Some(gone) = baseline.first() {
+        return Some(((*gone).clone(), "it was deleted".to_owned()));
+    }
+    let parsed = ast_guard::snapshot(&[source.to_path_buf()]);
     files.into_iter().find_map(|path| {
-        let modified = fs::metadata(&path).and_then(|meta| meta.modified()).ok()?;
-        if modified < since {
-            return None;
-        }
-        let baseline = shapes.get(&path).cloned().unwrap_or_default();
-        let reason = match fs::read_to_string(&path)
-            .map_err(|error| error.to_string())
-            .and_then(|text| FileShape::parse(&text))
-        {
-            Ok(shape) => match baseline.diff(&shape) {
+        let reason = match parsed.get(&path) {
+            None => "it no longer parses".to_owned(),
+            Some(shape) => match shapes.get(&path).cloned().unwrap_or_default().diff(shape) {
                 Change::BodyOnly => return None,
                 Change::Structural(reason) => reason,
             },
-            Err(error) => format!("it no longer parses: {error}"),
         };
         Some((path, reason))
     })
@@ -62,6 +63,8 @@ pub(crate) fn landed_since(
 
 #[cfg(test)]
 mod tests {
+    use std::time::SystemTime;
+
     use super::*;
 
     #[test]
@@ -107,31 +110,48 @@ mod tests {
     }
 
     #[test]
-    fn a_structural_save_during_the_build_is_caught_and_a_body_edit_is_not() {
-        let dir = std::env::temp_dir().join(format!("hr-wave5-landed-{}", std::process::id()));
+    fn every_file_of_the_crate_is_checked_against_the_running_build() {
+        let dir = std::env::temp_dir().join(format!("hr-wave5-drift-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("made");
-        let file = dir.join("row.rs");
-        fs::write(&file, "pub struct Row { a: u8 }\nfn f() { 1; }").expect("written");
-        let shapes = HashMap::from([(
-            file.clone(),
-            FileShape::parse("pub struct Row { a: u8 }\nfn f() { 1; }").expect("parses"),
-        )]);
-        let since = SystemTime::UNIX_EPOCH;
-        assert_eq!(landed_since(&dir, &shapes, since), None);
-        fs::write(&file, "pub struct Row { a: u8 }\nfn f() { 2; }").expect("written");
-        assert_eq!(landed_since(&dir, &shapes, since), None);
-        fs::write(&file, "pub struct Row { a: u8, b: u8 }\nfn f() { 2; }").expect("written");
-        let (path, reason) = landed_since(&dir, &shapes, since).expect("caught");
-        assert_eq!(path, file);
-        assert!(reason.contains("`b`"), "{reason}");
-        assert_eq!(
-            landed_since(
-                &dir,
-                &shapes,
-                SystemTime::now() + std::time::Duration::from_secs(60)
+        let row = dir.join("row.rs");
+        let other = dir.join("other.rs");
+        fs::write(&row, "pub struct Row { a: u8 }\nfn f() { 1; }").expect("written");
+        fs::write(&other, "pub struct Other { a: u8 }").expect("written");
+        let shapes = HashMap::from([
+            (
+                row.clone(),
+                FileShape::parse("pub struct Row { a: u8 }\nfn f() { 1; }").expect("parses"),
             ),
-            None
+            (
+                other.clone(),
+                FileShape::parse("pub struct Other { a: u8 }").expect("parses"),
+            ),
+        ]);
+        let old = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        assert_eq!(drifted(&dir, &shapes), None);
+        fs::write(&row, "pub struct Row { a: u8 }\nfn f() { 2; }").expect("written");
+        assert_eq!(drifted(&dir, &shapes), None);
+        fs::write(&other, "pub struct Other { a: u8, b: u8 }").expect("written");
+        fs::File::options()
+            .write(true)
+            .open(&other)
+            .and_then(|file| file.set_modified(old))
+            .expect("stamped");
+        let (path, reason) =
+            drifted(&dir, &shapes).expect("an old-mtime structural edit is caught");
+        assert_eq!(path, other);
+        assert!(reason.contains("`b`"), "{reason}");
+        fs::write(&other, "pub struct Other { a: u8 }").expect("written");
+        fs::write(&row, "pub struct Row { a: u8").expect("written");
+        assert_eq!(
+            drifted(&dir, &shapes).map(|(path, _)| path),
+            Some(row.clone())
+        );
+        fs::remove_file(&row).expect("removed");
+        assert_eq!(
+            drifted(&dir, &shapes),
+            Some((row, "it was deleted".to_owned()))
         );
         fs::remove_dir_all(&dir).expect("cleaned");
     }

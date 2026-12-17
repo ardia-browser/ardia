@@ -429,7 +429,6 @@ impl<'a> Session<'a> {
             self.held.insert(crate_name);
             return false;
         };
-        let checked_at = std::time::SystemTime::now();
         let Some(patcher) = self.patcher.as_mut() else {
             return false;
         };
@@ -454,12 +453,12 @@ impl<'a> Session<'a> {
             .join("crates")
             .join(crate_name.replace('_', "-"))
             .join("src");
-        if let Some((path, reason)) = freshness::landed_since(&source, &self.shapes, checked_at) {
+        if let Some((path, reason)) = freshness::drifted(&source, &self.shapes) {
             if let Some(patcher) = self.patcher.as_mut() {
                 patcher.discard();
             }
             say(&format!(
-                "[tier2] {crate_name} patch discarded: {} changed while rustc ran ({reason}); press r to rebuild",
+                "[tier2] {crate_name} patch discarded: {} no longer matches the running build ({reason}); press r to rebuild",
                 self.relative(&path)
             ));
             self.structural.insert(path, reason);

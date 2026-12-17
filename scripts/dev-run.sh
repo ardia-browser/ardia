@@ -98,6 +98,11 @@ while [[ $# -gt 0 ]]; do
 done
 
 script="${BASH_SOURCE[0]}"
+while [[ -L "$script" ]]; do
+  link="$(readlink "$script")"
+  [[ "$link" == /* ]] || link="$(cd -P "$(dirname "$script")" && pwd)/$link"
+  script="$link"
+done
 [[ "$script" == /* ]] || script="$PWD/$script"
 scripts_dir="${script%/*}"
 repo="${scripts_dir%/scripts}"
@@ -153,6 +158,7 @@ framework=""
 
 bundle_current() {
   [[ $rebundle -eq 0 && -f "$stamp" && -x "$dst" && -n "$framework" && -x "$framework/Chromium Framework" ]] || return 1
+  [[ -x "$app/Contents/Frameworks/Chromium Framework.framework/Chromium Framework" ]] || return 1
   local input
   for input in "$resources/Info.plist" "$entitlements_file" "$repo/scripts/build-gpui-macos.sh" \
     "$repo/packages/ardiacore/prebuilt-engines.tsv" "$repo/engine/patches/series"; do
@@ -233,12 +239,15 @@ assemble() {
 
 swap_binary() {
   [[ -x "$bin" ]] || fail "$bin isn't built; drop --skip-build"
+  local tmp="$app/Contents/MacOS/.ardia.swap.$$" signed="$out/.dev-bundle-signed" wanted="" recorded=""
   if [[ $entitlements -eq 0 ]]; then
     [[ ! "$bin" -ef "$dst" ]] || return 0
-  elif [[ ! "$bin" -ef "$dst" && "$dst" -nt "$bin" ]]; then
-    return 0
+  else
+    wanted="$bin $(stat -f '%d %i %m %z' "$bin") $(sha256 "$entitlements_file")"
+    [[ -f "$signed" ]] && IFS= read -r recorded <"$signed"
+    [[ ! -x "$dst" || "$recorded" != "$wanted" ]] || return 0
   fi
-  local tmp="$app/Contents/MacOS/.ardia.swap.$$"
+  rm -f "$signed"
   if [[ $entitlements -eq 1 ]]; then
     cp -c -f "$bin" "$tmp" 2>/dev/null || cp -f "$bin" "$tmp"
     codesign --force --sign - --entitlements "$entitlements_file" "$tmp" 2>/dev/null || fail "couldn't sign $tmp with $entitlements_file"
@@ -246,6 +255,7 @@ swap_binary() {
     cp -c -f "$bin" "$tmp" 2>/dev/null || cp -f "$bin" "$tmp"
   fi
   mv -f "$tmp" "$dst"
+  [[ -z "$wanted" ]] || printf '%s\n' "$wanted" >"$signed"
 }
 
 link_dylib() {
@@ -266,13 +276,25 @@ swap_binary
 link_dylib
 
 [[ $launch -eq 1 ]] || exit 0
-mkdir -p "$data_dir"
-data_dir="$(cd "$data_dir" && pwd -P)"
-case "$data_dir" in
-  "$HOME/Library/Application Support"* | "$HOME/Downloads"* | "$HOME/Documents"* | "$HOME/Desktop"*)
-    fail "$data_dir looks like live user data; pick a scratch folder such as ~/ardia-scratch/dev-run"
-    ;;
-esac
+safe_profile_dir() {
+  local path="$1" existing rest="" resolved
+  [[ "$path" == /* ]] || path="$PWD/$path"
+  existing="$path"
+  while [[ ! -d "$existing" ]]; do
+    rest="/${existing##*/}$rest"
+    existing="${existing%/*}"
+    [[ -n "$existing" ]] || existing=/
+  done
+  resolved="$(cd -P "$existing" && pwd)$rest"
+  case "$resolved/" in
+    "$HOME/Library/Application Support/"* | "$HOME/Downloads/"* | "$HOME/Documents/"* | "$HOME/Desktop/"*)
+      fail "$resolved looks like live user data; pick a scratch folder such as ~/ardia-scratch/dev-run"
+      ;;
+  esac
+  mkdir -p "$resolved"
+  printf '%s' "$resolved"
+}
+data_dir="$(safe_profile_dir "$data_dir")" || exit 1
 running="$(ps -axo pid=,command= 2>/dev/null |
   EXE="$dst" awk '{ line = $0; sub(/^ *[0-9]+ /, "", line); if (line == ENVIRON["EXE"] || index(line, ENVIRON["EXE"] " ") == 1) found = $1 } END { if (found != "") print found }')"
 if [[ -n "$running" ]]; then
@@ -283,6 +305,7 @@ if [[ -n "$running" ]]; then
     sleep 0.1
     waited=$((waited + 1))
   done
+  ! kill -0 "$running" 2>/dev/null || fail "the running dev Ardia ($running) didn't quit within 10 s, so a second copy wasn't opened; quit it, then run again"
 fi
 open_flags=(-n --env "ARDIA_DATA_DIR=$data_dir")
 [[ $background -eq 0 ]] || open_flags=(-g -n --env ARDIA_BACKGROUND=1 --env "ARDIA_DATA_DIR=$data_dir")

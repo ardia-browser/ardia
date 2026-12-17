@@ -3,6 +3,7 @@ use ardia_theme::tokens::{SHADE, SPECULAR};
 use std::sync::Arc;
 
 use ardia_state::TabId;
+use ardia_state::profiles::Profile;
 use ardia_state::tabs::Tab;
 use gpui::{
     AnyElement, BoxShadow, FontWeight, IntoElement, ParentElement, RenderImage, Rgba, SharedString,
@@ -11,7 +12,7 @@ use gpui::{
 
 use crate::primitives::glass::{self, GlassState};
 use crate::primitives::glass_glow::gradient_rim;
-use crate::primitives::tokens::space;
+use crate::primitives::tokens::{line_height, space, type_size};
 use crate::scale::px;
 use crate::sidebar::tab_switcher::motion::{self, FrameSample, focus_proximity, lerp};
 use crate::sidebar::tab_switcher::{
@@ -37,6 +38,9 @@ pub const PILL_ICON: f32 = 14.0;
 pub const SHOULDER_BADGE_SIDE: f32 = 22.0;
 pub const SHOULDER_BADGE_INSET: f32 = 7.0;
 pub const SHOULDER_BADGE_ICON: f32 = 13.0;
+pub const PROFILE_BADGE_RING: f32 = 1.5;
+pub const PILL_PROFILE_DOT: f32 = 6.0;
+pub const PILL_PROFILE_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const MAX_VISIBLE_DIST: f32 = 3.6;
 pub const STAGE_WIDTH_SINGLE: f32 = 272.0;
 pub const STAGE_WIDTH_PAIR: f32 = 400.0;
@@ -84,6 +88,7 @@ pub struct DeckRenderArgs<'a> {
     pub active_id: Option<&'a TabId>,
     pub visible_ids: &'a [(usize, TabId)],
     pub index: usize,
+    pub names_profiles: bool,
     pub frame: FrameSample,
     pub panel_dark: bool,
     pub colors: &'a SwitcherColors,
@@ -321,6 +326,29 @@ fn render_deck_card(
             ))
     });
 
+    let profile = tab_switcher::profile_to_name(c, panes[0], args.names_profiles);
+    let profile_badge = profile.filter(|_| !is_center).map(|profile| {
+        let badge_id = entry.clone();
+        let ring = if dark { 0x1A1B20FF } else { 0xFFFFFFFF };
+        div()
+            .debug_selector(move || format!("switcher-profile-badge:{badge_id}"))
+            .absolute()
+            .bottom(px(SHOULDER_BADGE_INSET))
+            .when(d < 0.0, |this| this.left(px(SHOULDER_BADGE_INSET)))
+            .when(d >= 0.0, |this| this.right(px(SHOULDER_BADGE_INSET)))
+            .size(px(SHOULDER_BADGE_SIDE))
+            .rounded_full()
+            .bg(rgba(ring))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(crate::profiles::profile_badge(
+                c.host.as_ref(),
+                profile,
+                SHOULDER_BADGE_SIDE - 2.0 * PROFILE_BADGE_RING,
+            ))
+    });
+
     let receded_fill = if dark { 0x1A1B20F2 } else { 0xF5F6FAF2 };
     let active_backing = if dark { 0x191A20F2 } else { 0xF7F8FCF2 };
     let receded_border = if c.p.glass {
@@ -338,12 +366,7 @@ fn render_deck_card(
 
     let card_id = SharedString::from(format!("switcher-card:{entry}"));
     let debug_id = card_id.clone();
-    let entry_tab = panes
-        .iter()
-        .copied()
-        .find(|tab| tab.id == *entry)
-        .unwrap_or(panes[0]);
-    let card_label = SharedString::from(crate::window::chrome::display_title(entry_tab));
+    let card_label = tab_switcher::entry_label(tab_switcher::entry_tab(panes, entry), profile);
     let key = Arc::clone(args.window_key);
     let emit = c.emit.clone();
 
@@ -457,6 +480,7 @@ fn render_deck_card(
                         )
                     })
                     .children(shoulder_badge)
+                    .children(profile_badge)
                     .child(
                         div()
                             .absolute()
@@ -504,6 +528,31 @@ fn render_deck_card(
     .into_any_element()
 }
 
+fn pill_profile(profile: &Profile, colors: &SwitcherColors) -> impl IntoElement {
+    div()
+        .debug_selector(|| "switcher-pill-profile".into())
+        .flex()
+        .items_center()
+        .gap(px(PILL_PROFILE_GAP))
+        .child(
+            div()
+                .flex_none()
+                .size(px(PILL_PROFILE_DOT))
+                .rounded_full()
+                .bg(hsla(ardia_theme::profile_accent(profile.look()))),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(type_size::tiny()))
+                .line_height(px(line_height::tiny()))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgba(colors.on_panel))
+                .child(SharedString::from(profile.name.clone())),
+        )
+}
+
 fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option<AnyElement> {
     let count = args.total_count;
     if count == 0 {
@@ -514,6 +563,7 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
     let active_tab = args.chrome.state.tab(active_id.as_str())?;
     let c = args.chrome;
     let dark = args.panel_dark;
+    let profile = tab_switcher::profile_to_name(c, active_tab, args.names_profiles);
     let pill_w = pill_width(viewport_width);
     let safe_focus = if args.frame.focus_pos.is_finite() {
         args.frame.focus_pos.clamp(0.0, (count - 1) as f32)
@@ -653,19 +703,28 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(px(tab_switcher::title_size()))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgba(args.colors.title))
-                            .child(SharedString::from(crate::window::chrome::display_title(
-                                active_tab,
-                            ))),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(tab_switcher::title_size()))
+                                    .when(profile.is_some(), |this| {
+                                        this.line_height(px(line_height::small()))
+                                    })
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgba(args.colors.title))
+                                    .child(SharedString::from(
+                                        crate::window::chrome::display_title(active_tab),
+                                    )),
+                            )
+                            .children(profile.map(|profile| pill_profile(profile, args.colors))),
                     )
                     .children(dots)
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(crate::primitives::tokens::type_size::tiny()))
+                            .text_size(px(type_size::tiny()))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgba(args.colors.on_panel))
                             .child(counter_text),

@@ -118,24 +118,6 @@ impl TileSwatch {
             settle: self.settle,
         }
     }
-
-    pub fn toward(self, other: Self, t: f32) -> Self {
-        let pair = |a: Option<(Hsla, f32)>, b: Option<(Hsla, f32)>| match (a, b) {
-            (Some((a, width)), Some((b, _))) => Some((mix(a, b, t), width)),
-            (a, _) => a,
-        };
-        TileSwatch {
-            look: TileLook {
-                fill: mix(self.look.fill, other.look.fill, t),
-                ring: pair(self.look.ring, other.look.ring),
-                inner: pair(self.look.inner, other.look.inner),
-                white_glyph: self.look.white_glyph,
-            },
-            wash: mix(self.wash, other.wash, t),
-            glow: self.glow,
-            settle: self.settle,
-        }
-    }
 }
 
 pub fn tile_glow(tokens: &SidebarTokens, dark: bool) -> Hsla {
@@ -294,7 +276,22 @@ impl TileEffect {
     }
 
     pub fn tinted(&self) -> TileSwatch {
-        self.from.toward(self.to, self.shift())
+        let settled = self.settled();
+        let edge = |pick: fn(&TileLook) -> Option<(Hsla, f32)>| {
+            self.edge(pick)
+                .map(|(from, to, width)| (self.tint(from, to), width))
+        };
+        TileSwatch {
+            look: TileLook {
+                fill: self.tint(self.from.look.fill, self.to.look.fill),
+                ring: edge(|look| look.ring),
+                inner: edge(|look| look.inner),
+                white_glyph: settled.look.white_glyph,
+            },
+            wash: self.tint(self.from.wash, self.to.wash),
+            glow: settled.glow,
+            settle: settled.settle,
+        }
     }
 
     pub fn on_screen(&self) -> TileSwatch {

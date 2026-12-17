@@ -809,3 +809,55 @@ fn hiding_a_surface_forgets_its_tracks_so_returning_shows_no_stale_selection() {
     crate::window::forget::forget_registered(win);
     crate::sidebar::motion_clock::run_freely();
 }
+
+fn ringless(hex: u32) -> TileSwatch {
+    TileSwatch::flat(TileLook {
+        fill: colour(hex),
+        ring: None,
+        inner: None,
+        white_glyph: false,
+    })
+}
+
+#[test]
+fn a_retargeted_fill_keeps_the_white_glyph_it_was_showing() {
+    let t0 = crate::sidebar::motion_clock::now();
+    let mut track = Track::default();
+    let plain = Seen {
+        swatch: Some(ringless(0x8A8F98)),
+        ..seen("stripe", 3, STRIPE)
+    };
+    track.step(LOOK, Some(plain), &spots, PITCH, false, t0);
+    switch(&mut track, "github", t0);
+    let t1 = t0 + Duration::from_millis(50);
+    let filling = track.effect("github", t1).expect("github fills");
+    assert!(filling.white_mix() > 0.0 && filling.white_mix() < 1.0);
+    assert!(filling.tinted().look.white_glyph);
+    switch(&mut track, "youtube", t1);
+    let draining = track.effect("github", t1).expect("github drains");
+    assert!((draining.white_mix() - filling.white_mix()).abs() < 1e-4);
+    assert!(draining.on_screen().look.white_glyph);
+}
+
+#[test]
+fn a_sampled_swatch_carries_the_painted_ring() {
+    let fx = TileEffect {
+        phase: Phase::Fill,
+        u: [0.0, 1.0],
+        progress: 0.5,
+        from: ringless(STRIPE),
+        to: swatch(GITHUB),
+        blend: None,
+    };
+    let (painted_from, painted_to, width) = fx.edge(|look| look.ring).expect("a ring is painted");
+    let (ring, sampled_width) = fx.tinted().look.ring.expect("the sample keeps the ring");
+    assert_eq!(sampled_width, width);
+    assert_eq!(width, 3.0);
+    assert_eq!(ring, fx.tint(painted_from, painted_to));
+    assert!(ring.a > 0.0 && ring.a < 0.3);
+    let even = TileEffect {
+        from: swatch(STRIPE),
+        ..fx
+    };
+    assert_eq!(even.tinted().look.ring.map(|(_, width)| width), Some(3.0));
+}

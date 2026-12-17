@@ -18,6 +18,7 @@ struct SearchStage: View {
   @State private var morph: CGFloat = 0
   @State private var crossfade: Double = 0
   @State private var closeEpoch: Int?
+  @State private var restingAnchor: CGRect?
   @State private var raisedKeyboard = RaisedKeyboard()
   @State private var backdropShown = false
   @State private var wantsFocus = true
@@ -227,6 +228,10 @@ struct SearchStage: View {
   }
 
   private var anchorFrame: CGRect? {
+    restingAnchor ?? liveAnchor
+  }
+
+  private var liveAnchor: CGRect? {
     session.anchor.flatMap { model.searchAnchors[$0]?.frame }
   }
 
@@ -399,6 +404,7 @@ struct SearchStage: View {
   }
 
   private func open() {
+    restingAnchor = liveAnchor
     if !session.query.isEmpty {
       query.update(session.query)
       if query.context.currentPage != nil { selectAllToken += 1 }

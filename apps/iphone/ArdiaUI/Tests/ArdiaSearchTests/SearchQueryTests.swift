@@ -591,6 +591,40 @@ struct SearchGeometryTests {
     #expect(frame.height >= 0)
   }
 
+  @Test func `a tap on the field while it folds lands on the fold path`() {
+    let plus = CGRect(x: 120, y: 800, width: 160, height: 48)
+    let lowered = CGRect(x: 16, y: 770, width: 370, height: 52)
+    let path = SearchGeometry.foldPath(lead: plus, field: lowered, keyboardTop: 538)
+    #expect(path.contains(CGPoint(x: 201, y: 505)))
+    #expect(path.contains(CGPoint(x: 201, y: 650)))
+    #expect(path.contains(CGPoint(x: 201, y: 828)))
+    #expect(!path.contains(CGPoint(x: 201, y: 120)))
+    #expect(!SearchGeometry.foldPath(lead: plus, field: lowered, keyboardTop: nil).contains(CGPoint(x: 201, y: 505)))
+  }
+
+  @Test func `the plus never shows over the field text or the sheet`() {
+    for step in 0...100 {
+      let progress = Double(step) / 100
+      let glyph = SearchMorph.glyphOpacity(progress)
+      let content = SearchMorph.contentOpacity(progress)
+      #expect(glyph + content <= 1, "progress \(progress): glyph \(glyph), content \(content)")
+      #expect(SearchMorph.companionOpacity(progress) == 0 || glyph == 0, "the sheet shows while the plus is still visible at \(progress)")
+    }
+    #expect(SearchMorph.glyphOpacity(0) == 1)
+    #expect(SearchMorph.contentOpacity(0) == 0)
+    #expect(SearchMorph.glyphOpacity(1) == 0)
+    #expect(SearchMorph.contentOpacity(1) == 1)
+  }
+
+  @Test func `the plus starts centered in its capsule and lands where the text begins`() {
+    let start = SearchMorph.glyphLeading(0, capsuleWidth: 44, glyphWidth: 18, rest: nil, landing: SearchGeometry.glyphLanding)
+    let end = SearchMorph.glyphLeading(1, capsuleWidth: 370, glyphWidth: 18, rest: nil, landing: SearchGeometry.glyphLanding)
+    #expect(start == 13)
+    #expect(end == SearchGeometry.glyphLanding)
+    let host = SearchMorph.glyphLeading(0, capsuleWidth: 270, glyphWidth: nil, rest: SearchGeometry.hostLeading, landing: SearchGeometry.glyphLanding)
+    #expect(host == SearchGeometry.hostLeading)
+  }
+
   @Test func `pins fit four columns on a 402 point screen`() {
     #expect(PinMetrics.columns(width: 402) == 4)
     #expect(PinMetrics.columns(width: 320) == 3)

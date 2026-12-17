@@ -15,6 +15,7 @@ use psi::{
 };
 
 pub(super) const CAN_FORCE_LOW_POWER: bool = false;
+const POWER_POLL_WAIT_MS: u64 = 5_000;
 
 pub fn trim_process_memory() {
     #[cfg(target_env = "gnu")]
@@ -324,7 +325,12 @@ impl Watcher {
             .map(|source| source.tracker.wait_ms(source.armed))
             .min()
             .unwrap_or(POLLED_WAIT_MS);
-        u64::try_from(timeout_ms).unwrap_or(POLLED_WAIT_MS as u64)
+        let timeout_ms = u64::try_from(timeout_ms).unwrap_or(POLLED_WAIT_MS as u64);
+        if self.uevents.is_none() {
+            timeout_ms.min(POWER_POLL_WAIT_MS)
+        } else {
+            timeout_ms
+        }
     }
 
     fn sample_psi(&mut self) {
@@ -687,8 +693,18 @@ mod tests {
         assert_eq!(send(pwr), pwr.len() as isize);
         assert!(w.wait_until(Instant::now() + ms(500)));
         assert!(w.uevents.is_some());
+        assert_eq!(w.next_timeout_ms(), POLLED_WAIT_MS as u64);
         assert!(!w.handle_uevent_revents(libc::POLLERR, Instant::now() + ms(500)));
         assert!(w.uevents.is_none());
+        assert_eq!(w.next_timeout_ms(), POWER_POLL_WAIT_MS);
+        w.psi.push(PsiSource {
+            path: std::path::PathBuf::from("/proc/pressure/memory"),
+            file: File::open("/dev/null").unwrap(),
+            armed: true,
+            triggered: false,
+            tracker: Default::default(),
+        });
+        assert_eq!(w.next_timeout_ms(), POWER_POLL_WAIT_MS);
     }
 
     #[test]

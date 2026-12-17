@@ -911,6 +911,10 @@ impl UiHost for AppCoordinator {
         crate::popup_host::native_popovers(self.config.background)
     }
 
+    fn prepare_native_popovers(&self) -> bool {
+        !self.config.background && crate::popup_host::with_bridge(|host| host.prepare_popovers())
+    }
+
     fn show_popover(
         &self,
         json: String,

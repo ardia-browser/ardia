@@ -7,7 +7,7 @@ use ardia_app::{AppCoordinator, CoordinatorConfig};
 use ardia_engine::{BrowserEngine, EngineEvent, MockBrowserEngine, PipState};
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::ids::IdGen;
-use ardia_state::model::Orientation;
+use ardia_state::model::{Orientation, TabPin};
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserStore, TabId, WindowId};
 use serde_json::json;
@@ -64,20 +64,38 @@ impl Harness {
     }
 
     fn open(&self, window: &WindowId, url: &str) -> TabId {
+        self.open_with(
+            window,
+            NewTab {
+                url: Some(url.into()),
+                ..NewTab::default()
+            },
+        )
+    }
+
+    fn open_with(&self, window: &WindowId, tab: NewTab) -> TabId {
         let tab = self
             .app
             .dispatch_action(Action::NewTab {
                 window: window.clone(),
-                tab: NewTab {
-                    url: Some(url.into()),
-                    ..NewTab::default()
-                },
+                tab,
             })
             .unwrap()
             .tab
             .unwrap();
         self.pump();
         tab
+    }
+
+    fn pin(&self, window: &WindowId, url: &str) -> TabId {
+        self.open_with(
+            window,
+            NewTab {
+                url: Some(url.into()),
+                pin: Some(TabPin::TILE),
+                ..NewTab::default()
+            },
+        )
     }
 
     fn select(&self, tab: &TabId) {
@@ -332,4 +350,112 @@ fn chromium_selecting_the_tab_just_left_is_counted_as_a_bounce() {
     assert_eq!(field("strip_bounces_elsewhere"), 0);
     ardia_telemetry::client::stop();
     drop(scope);
+}
+
+#[test]
+fn closing_a_window_on_a_blank_new_tab_ignores_engine_tab_activation_and_reopens_on_it() {
+    let h = Harness::new();
+    let window = h.window();
+    let pinned = h.pin(&window, "https://pin.example/");
+    let _other = h.open(&window, "https://other.example/");
+    let blank = h.open_with(&window, NewTab::default());
+    h.pump();
+    assert_eq!(h.active(&window), blank);
+    let engine_window = h.app.engine_window(&window).unwrap();
+    let pinned_engine = h.app.engine_tab(&pinned).unwrap();
+    h.engine.hold_window_closes(engine_window, true);
+    h.app
+        .dispatch_action(Action::CloseWindow { window })
+        .unwrap();
+    h.engine.emit(EngineEvent::TabActivated {
+        window: engine_window,
+        tab: pinned_engine,
+    });
+    h.engine.emit(EngineEvent::WindowClosed {
+        window: engine_window,
+    });
+    h.pump();
+    let state = h.app.store().snapshot();
+    let saved = state.closed.windows.last().expect("the closed window");
+    assert!(saved.last_window);
+    assert_eq!(
+        saved.active_pin, None,
+        "the pinned tab Chromium picked while closing isn't kept as active"
+    );
+    let active: Vec<&str> = saved
+        .tabs
+        .iter()
+        .filter(|t| t.active)
+        .map(|t| t.snapshot.url.as_str())
+        .collect();
+    assert_eq!(
+        active,
+        vec![""],
+        "the blank new tab is saved as the active tab"
+    );
+    h.app.dispatch_action(Action::OpenLastWindowOrNew).unwrap();
+    h.pump();
+    let reopened = h.window();
+    let state = h.app.store().snapshot();
+    let tab = state.active_tab(reopened.as_str()).expect("an active tab");
+    assert!(
+        tab.url.is_empty() && !tab.is_pinned(),
+        "the window reopens on the blank new tab, not {:?}",
+        tab.url
+    );
+}
+
+#[test]
+fn shutting_down_ignores_engine_tab_activation_on_blank_new_tab() {
+    let h = Harness::new();
+    let window = h.window();
+    let pinned = h.pin(&window, "https://pin.example/");
+    let blank = h.open_with(&window, NewTab::default());
+    h.pump();
+    assert_eq!(h.active(&window), blank);
+    let engine_window = h.app.engine_window(&window).unwrap();
+    let pinned_engine = h.app.engine_tab(&pinned).unwrap();
+    h.engine.emit(EngineEvent::WillShutDown);
+    h.engine.emit(EngineEvent::TabActivated {
+        window: engine_window,
+        tab: pinned_engine,
+    });
+    h.pump();
+    assert_eq!(
+        h.active(&window),
+        blank,
+        "Chromium's picks while shutting down don't change the saved active tab"
+    );
+}
+
+#[test]
+fn cancelling_a_window_close_resyncs_active_tab_after_ignored_activation() {
+    let h = Harness::new();
+    let window = h.window();
+    let kept = h.open(&window, "https://keep.example/");
+    let blank = h.open_with(&window, NewTab::default());
+    h.pump();
+    assert_eq!(h.active(&window), blank);
+    let engine_window = h.app.engine_window(&window).unwrap();
+    let kept_engine = h.app.engine_tab(&kept).unwrap();
+    let blank_engine = h.app.engine_tab(&blank).unwrap();
+    h.engine.hold_window_closes(engine_window, true);
+    h.app
+        .dispatch_action(Action::CloseWindow {
+            window: window.clone(),
+        })
+        .unwrap();
+    h.engine.activate_tab(engine_window, kept_engine).unwrap();
+    h.pump();
+    assert_eq!(h.active(&window), blank);
+    h.engine.emit(EngineEvent::WindowCloseCancelled {
+        window: engine_window,
+    });
+    h.pump();
+    assert_eq!(h.active(&window), blank);
+    assert_eq!(
+        h.engine.active_tab(engine_window),
+        Some(blank_engine),
+        "Chromium shows the tab Ardia kept once the close is cancelled"
+    );
 }

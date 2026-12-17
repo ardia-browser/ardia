@@ -924,6 +924,30 @@ mod tests {
     }
 
     #[test]
+    fn hang_monitor_keeps_empty_intervals_after_quiescence() {
+        let (journal, _guard) = install_test_foreground_journal(64, 4);
+        let (sender, receiver) = std::sync::mpsc::sync_channel(0);
+        let monitor = super::HangMonitor::spawn(
+            HangDetector::new(journal, HANG_THRESHOLD, FRAME_BUDGET),
+            Duration::ZERO,
+            move |poll| {
+                sender.send(poll).ok();
+            },
+        )
+        .expect("spawn monitor thread");
+
+        for _ in 0..2 {
+            let poll = receiver
+                .recv_timeout(Duration::from_secs(10))
+                .expect("empty interval");
+            assert_eq!(poll.reason, super::HangMonitorPollReason::Interval);
+            assert!(poll.incidents.is_empty());
+            assert_eq!(poll.active_time, Duration::ZERO);
+        }
+        drop(monitor);
+    }
+
+    #[test]
     fn hang_monitor_polls_on_its_interval_and_on_flush() {
         use super::{HangMonitor, HangMonitorPollReason};
 

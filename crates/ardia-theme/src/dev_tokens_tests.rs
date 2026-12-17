@@ -94,6 +94,8 @@ fn nothing_changes_until_a_token_is_set() {
         live::hover_out(),
         Duration::from_millis(motion::HOVER_OUT_MS)
     );
+    assert_eq!(live::hover_in(), Duration::from_millis(motion::HOVER_IN_MS));
+    assert_eq!(live::arc_dock(), Duration::from_millis(motion::ARC_DOCK_MS));
     assert_eq!(live::sidebar_show(), Spring::SIDEBAR_SHOW);
     assert_eq!(live::snappy(), Spring::SNAPPY);
     assert_eq!(tokens::display_points(), tokens::DISPLAY_POINTS);

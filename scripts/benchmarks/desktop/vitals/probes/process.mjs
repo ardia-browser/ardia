@@ -15,7 +15,7 @@ export function memoryGroups(memory) {
   const result = Object.fromEntries(groups.map((name) => [name, 0]));
   for (const [kind, mb] of Object.entries(memory.kinds)) {
     const group = groupOf(kind);
-    result[group] = (result[group] ?? 0) + mb;
+    result[group] = mb == null || result[group] === null ? null : (result[group] ?? 0) + mb;
   }
   return { ...result, N: memory.processes };
 }
@@ -35,21 +35,40 @@ export function parseStat(line) {
 const read = (file) => readFileSync(file, "utf8");
 const field = (text, name) => Number(text.match(new RegExp(`^${name}\\s*:\\s*(\\d+)`, "m"))?.[1]);
 
-export function linuxUsage(root, pid, hz, at = Date.now()) {
-  const file = (name) => read(join(root, String(pid), name));
+const denied = (e) => e.code === "EACCES" || e.code === "EPERM";
+const gone = (e) => e.code === "ENOENT" || e.code === "ESRCH";
+
+export function linuxUsage(root, pid, hz, at = Date.now(), readFile = read) {
+  const file = (name) => readFile(join(root, String(pid), name));
+  const optional = (name) => {
+    try {
+      return file(name);
+    } catch (e) {
+      if (denied(e) || gone(e)) return "";
+      throw e;
+    }
+  };
+  const bytes = (text, name) => {
+    const kb = field(text, name);
+    return Number.isFinite(kb) ? kb * 1024 : null;
+  };
+  let kind = "unknown";
   try {
     const { ticks, started } = parseStat(file("stat"));
-    const kind = kindOf(file("cmdline").replaceAll("\0", " "));
-    const rollup = file("smaps_rollup");
-    const footprint = field(rollup, "Pss") * 1024;
+    kind = kindOf(file("cmdline").replaceAll("\0", " "));
+    const rollup = optional("smaps_rollup"), status = optional("status");
+    const pss = bytes(rollup, "Pss"), vmRSS = bytes(status, "VmRSS");
     const switches = field(file("sched"), "nr_switches");
-    const privateDirty = field(rollup, "Private_Dirty") * 1024;
-    const rssAnon = field(file("status"), "RssAnon") * 1024;
-    if (parseStat(file("stat")).started !== started || !Number.isFinite(footprint)) return null;
+    if (parseStat(file("stat")).started !== started) return null;
     if (![started, ticks, switches].every(Number.isFinite) || !(hz > 0)) throw new Error(`missing Linux CPU or scheduler counters for ${pid}`);
-    return { pid, started, kind, at, footprint, privateDirty, rssAnon, cpuNs: ticks * 1e9 / hz, idleWakeups: switches, interruptWakeups: 0 };
+    return {
+      pid, started, kind, at, cpuNs: ticks * 1e9 / hz, idleWakeups: switches, interruptWakeups: 0,
+      footprint: pss ?? vmRSS, memorySource: pss != null ? "Pss" : vmRSS != null ? "VmRSS" : "unavailable",
+      vmRSS, privateDirty: bytes(rollup, "Private_Dirty"), rssAnon: bytes(status, "RssAnon"),
+    };
   } catch (e) {
-    if (["ENOENT", "ESRCH"].includes(e.code)) return null;
+    if (gone(e)) return null;
+    if (denied(e)) return { pid, kind, at, footprint: null, memorySource: "unavailable" };
     throw e;
   }
 }
@@ -80,7 +99,7 @@ export function processProbe({ acperf, root = "/proc", hz, platform = process.pl
         try {
           rows.push({ pid: +name, ...parseStat(read(join(root, name, "stat"))) });
         } catch (e) {
-          if (!["ENOENT", "ESRCH", "EACCES"].includes(e.code)) throw e;
+          if (!gone(e) && !denied(e)) throw e;
         }
       }
       usage = [pid, ...descendants(pid, rows).map((p) => p.pid)].map((p) => linuxUsage(root, p, hz)).filter(Boolean);
@@ -90,10 +109,24 @@ export function processProbe({ acperf, root = "/proc", hz, platform = process.pl
   };
 }
 
-export function footprint(usage) {
+function sumMemory(usage, key) {
   const kinds = {};
-  for (const u of usage) kinds[u.kind] = (kinds[u.kind] ?? 0) + u.footprint / 2 ** 20;
-  return { totalMB: Object.values(kinds).reduce((a, b) => a + b, 0), kinds, processes: usage.length };
+  for (const u of usage) {
+    if (!Number.isFinite(u[key])) kinds[u.kind] = null;
+    else if (kinds[u.kind] !== null) kinds[u.kind] = (kinds[u.kind] ?? 0) + u[key] / 2 ** 20;
+  }
+  const values = Object.values(kinds);
+  const totalMB = values.includes(null) ? null : values.reduce((a, b) => a + b, 0);
+  return { totalMB, kinds, processes: usage.length };
+}
+
+export function footprint(usage) {
+  const primary = sumMemory(usage, "footprint");
+  if (!usage.some((u) => u.memorySource)) return primary;
+  if (primary.totalMB == null) return { ...primary, memorySource: "unavailable" };
+  const rss = sumMemory(usage, "vmRSS");
+  if (usage.some((u) => u.memorySource === "VmRSS")) return { ...rss, memorySource: "VmRSS" };
+  return { ...primary, memorySource: "Pss", rss };
 }
 
 export function usageDelta(a, b) {
@@ -103,7 +136,7 @@ export function usageDelta(a, b) {
   let power = 0, matched = 0;
   for (const u of b) {
     const p = before.get(u.pid);
-    if (!p || u.started !== p.started || u.at <= p.at) continue;
+    if (p?.started == null || u.started !== p.started || u.at <= p.at) continue;
     matched++;
     const secs = (u.at - p.at) / 1000;
     const cpu = ((u.cpuNs - p.cpuNs) / 1e9 / secs) * 100;
@@ -115,6 +148,9 @@ export function usageDelta(a, b) {
     total.cpu += cpu;
     total.wakeups += wakeups;
     power += (u.energyNj - p.energyNj) / 1e6 / secs;
+  }
+  if (!matched && [...a, ...b].some((u) => u.memorySource === "unavailable" && u.started == null)) {
+    return { total: { cpu: null, wakeups: null }, kinds, processes: b.length, matched };
   }
   if (!matched) throw new Error("no matching process samples");
   if (Number.isFinite(power)) total.milliwatts = power;

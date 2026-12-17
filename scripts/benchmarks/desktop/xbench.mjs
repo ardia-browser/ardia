@@ -82,7 +82,7 @@ import { buildWarnings, closeSample, countWindows } from "./vitals/invariants.mj
 import { identityLine, macIdentity } from "./vitals/identity.mjs";
 import { describeComparison } from "./vitals/stats.mjs";
 import { usageDelta } from "./vitals/probes/process.mjs";
-import { scoreRow, mergeRivals, rivalWarnings, RivalsRefused } from "./xbench-rivals.mjs";
+import { failureWarning, scoreRow, mergeRivals, rivalWarnings, RivalsRefused } from "./xbench-rivals.mjs";
 import { appIdentity, copyCachedTemplate, fileSha256, keyProblems, lookupTemplate, storeTemplate, TEMPLATE_MAX_AGE_HOURS, templateKey } from "./template-cache.mjs";
 import { templateSizes } from "./template-state.mjs";
 import { median } from "./median.mjs";
@@ -1150,7 +1150,7 @@ function report(names) {
     if (n !== baseOf(n)) browsers[n].variant = n.endsWith("-bg") ? "background-only copy (LSBackgroundOnly, ad hoc signed)" : n.slice(baseOf(n).length + 1);
   }
   const rows = ROWS.map((row) => scoreRow(row, names, browsers, samples)).filter((row) => Object.values(row.browsers).some((b) => b.n || b.warning));
-  const warnings = [...failures.map((f) => `INVALID ${f.key} · ${f.failed ?? f.aborted}`), ...buildWarnings(browsers), ...names.filter((n) => browsers[n].inferred).map((n) => `${n} historical binary unverified. No build identity was captured with these samples`)];
+  const warnings = [...failures.map(failureWarning), ...buildWarnings(browsers), ...names.filter((n) => browsers[n].inferred).map((n) => `${n} historical binary unverified. No build identity was captured with these samples`)];
   const result = {
     valid: samples.length > 0 && !failures.length && !rows.some((r) => Object.values(r.browsers).some((b) => b.invalid?.length)),
     failures,
@@ -1330,6 +1330,7 @@ if (command === "report") {
   const md = `${table(result, names)}\n${breakdown(names)}\n`;
   const json = { ...result, rows: result.rows.filter((r) => !r.context) };
   const keyOf = (n) => (n !== baseOf(n) && names.filter((m) => baseOf(m) === baseOf(n)).length === 1 ? baseOf(n) : n);
+  json.failures = json.failures.map((f) => ({ ...f, browser: keyOf(f.browser) }));
   json.browsers = Object.fromEntries(Object.entries(json.browsers).map(([n, b]) => [keyOf(n), b]));
   for (const row of json.rows) {
     row.browsers = Object.fromEntries(Object.entries(row.browsers).map(([n, b]) => [keyOf(n), b]));

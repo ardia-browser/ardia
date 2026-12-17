@@ -22,3 +22,24 @@ test("reports preserve failed samples and never pair missing or leaked readings"
   assert.match(markdown(result), /95% CI/);
   assert.equal(JSON.parse(JSON.stringify(result)).samples[0].memory.afterClose.totalMB, 437);
 });
+
+test("Linux RSS fallback compares the same memory source across browsers and keeps missing samples out", () => {
+  const browsers = { full: {}, sandbox: {}, denied: {} };
+  const samples = Object.keys(browsers).map((name) => {
+    const rss = { totalMB: 30, kinds: { renderer: 30 }, processes: 1 };
+    const oneTab = {
+      full: { totalMB: 12, kinds: { renderer: 12 }, processes: 1, memorySource: "Pss", rss },
+      sandbox: { ...rss, memorySource: "VmRSS" },
+      denied: { ...rss, memorySource: "unavailable", totalMB: null, kinds: { renderer: null } },
+    }[name];
+    return { name, round: 0, metrics: { linkClickFcp: 210 }, warnings: [], memory: { oneTab } };
+  });
+  const result = report(browsers, samples, { rounds: 1 });
+  const row = result.rows.find((r) => r.id === "oneTab");
+  assert.equal(row.memorySource, "VmRSS");
+  assert.equal(row.browsers.full.groups.renderers, 30);
+  assert.equal(row.comparisons.sandbox.delta, 0);
+  assert.equal(row.browsers.denied.n, 0);
+  assert.equal(result.rows.find((r) => r.id === "linkClickFcp").browsers.denied.n, 1);
+  assert.match(markdown(result), /denied round 1 · oneTab memory unavailable \(renderer\)/);
+});

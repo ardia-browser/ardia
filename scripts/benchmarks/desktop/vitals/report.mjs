@@ -22,6 +22,11 @@ export function report(browsers, samples, options) {
     if ((id === "powerMw" && !options.power) || (id === "speedometer31" && !options.web)) continue;
     const memory = pillar === "Memory";
     const row = { pillar, id, unit: memory ? "MiB" : units[id] ?? "ms", lowerIsBetter: id !== "speedometer31", browsers: {} };
+    const useRSS = memory && samples.some((s) => s.memory?.[id]?.memorySource === "VmRSS" && s.memory[id].valid !== false);
+    if (useRSS) {
+      row.memorySource = "VmRSS";
+      warnings.push(`${id} uses VmRSS for all browsers because PSS was unavailable. Shared pages may be counted more than once.`);
+    }
     const series = {};
     for (const name of names) {
       const byRound = new Map(samples.filter((s) => s.name === name).map((s) => [s.round, s]));
@@ -29,9 +34,18 @@ export function report(browsers, samples, options) {
       const footprints = [];
       for (let i = 0; i < options.rounds; i++) {
         const s = byRound.get(i);
-        const m = s?.memory?.[id];
-        if (m && m.valid !== false) footprints.push(m);
-        values.set(i, memory ? m?.valid === false ? null : m?.totalMB : s?.metrics[id]);
+        if (!memory) {
+          values.set(i, s?.metrics[id]);
+          continue;
+        }
+        const raw = s?.memory?.[id];
+        const m = useRSS && raw?.memorySource === "Pss" ? raw.rss : raw;
+        if (raw && !Number.isFinite(m?.totalMB)) {
+          const missing = Object.keys(m?.kinds ?? {}).filter((k) => m.kinds[k] == null);
+          warnings.push(`${name} round ${i + 1} · ${id} memory unavailable (${missing.join(", ") || "missing counters"})`);
+        }
+        if (m && raw.valid !== false) footprints.push(m);
+        values.set(i, raw?.valid === false ? null : m?.totalMB);
       }
       series[name] = values;
       const stats = summarize([...values.values()]);
@@ -51,7 +65,7 @@ export function markdown(r) {
   const lines = [`# Core Browser Vitals · ${r.options.mode}${r.valid ? "" : " · INVALID"}`, "",
     ...r.warnings.map((w) => `**WARNING · ${w}**\n`),
     ...names.map((n) => `${r.platform === "darwin" ? identityLine(n, r.browsers[n]) : n + " · " + r.browsers[n].version}\n`),
-    r.platform === "linux" ? "Linux PSS and scheduler switches/s (wakeups proxy)." : "macOS physical footprint, idle plus interrupt wakeups and optional billed energy.",
+    r.platform === "linux" ? "Linux PSS unless flagged as VmRSS, and scheduler switches/s (wakeups proxy)." : "macOS physical footprint, idle plus interrupt wakeups and optional billed energy.",
     "Median [min–max] with sample count. Paired changes use matching rounds against the first browser.",
     "Frame gaps use visible page animation callbacks during scroll. Main p99 uses browser main-thread tasks. Command bar readiness uses focus transfer plus two page frames.",
     "", `| Pillar | Metric | ${names.join(" | ")} |`, `|---|---|${"---|".repeat(names.length)}`];

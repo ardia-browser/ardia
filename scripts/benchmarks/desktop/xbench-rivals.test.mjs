@@ -158,3 +158,31 @@ test("repeated launches are paired by complete round before bootstrapping", () =
   assert.equal(partial.comparisons.b.n, 2);
   assert.equal(partial.comparisons.b.outcome, "NOISE");
 });
+
+test("a stored failed session follows the retained measurements until that browser and phase are replaced", () => {
+  const failure = { browser: "dia", kind: "session", key: "r2/session/dia", failed: "lost DevTools" };
+  const prior = { ...stored(), valid: false, failures: [failure] };
+  const first = mergeRivals(fresh(), prior);
+  assert.equal(first.valid, false);
+  assert.deepEqual(first.failures, [failure]);
+  assert.ok(first.warnings.includes("INVALID r2/session/dia · lost DevTools"));
+  const dia = { dia: prior.browsers.dia };
+  const restore = { ...prior.rows[1], browsers: { dia: entry("Dia", "1.53.0", 400) } };
+  const launchOnly = mergeRivals(fresh({ browsers: dia, rows: [restore] }), first);
+  assert.equal(launchOnly.valid, false);
+  assert.deepEqual(launchOnly.failures, [failure]);
+  const newtab = { ...prior.rows[0], browsers: { dia: entry("Dia", "1.53.0", 81) } };
+  const rerun = mergeRivals(fresh({ browsers: dia, rows: [newtab] }), launchOnly);
+  assert.equal(rerun.valid, true);
+  assert.deepEqual(rerun.failures, []);
+  assert.doesNotMatch(rerun.warnings.join(), /lost DevTools/);
+});
+
+test("fresh and retained rival failures both survive without duplicate warnings", () => {
+  const earlier = { browser: "dia", key: "r2/session/dia", aborted: "input" };
+  const current = { browser: "ardia", key: "r0/session/ardia", failed: "timeout" };
+  const m = mergeRivals(fresh({ failures: [current], warnings: ["INVALID r0/session/ardia · timeout"] }), { ...stored(), failures: [earlier] });
+  assert.equal(m.valid, false);
+  assert.deepEqual(m.failures, [current, earlier]);
+  assert.deepEqual(m.warnings.filter((w) => w.startsWith("INVALID")), ["INVALID r0/session/ardia · timeout", "INVALID r2/session/dia · input"]);
+});

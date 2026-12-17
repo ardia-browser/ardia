@@ -32,6 +32,16 @@ function bestOf(row) {
   return ranked[0]?.[0] ?? null;
 }
 
+export const failureWarning = (f) => `INVALID ${f.key} · ${f.failed ?? f.aborted}`;
+
+function rowKind(row) {
+  if (row.kind) return row.kind;
+  if (row.id === "launch-link") return "link";
+  if (row.id === "launch-window" || row.id === "launch-restore") return "restore";
+  if (/^(memory-|idle-|newtab$|switch$|newwindow$)/.test(row.id)) return "session";
+  return row.id;
+}
+
 export function mergeRivals(fresh, stored, { force = false } = {}) {
   const refused = refusals(fresh, stored);
   if (refused.length && !force) throw new RivalsRefused(`won't merge with the stored rivals: ${refused.join("; ")}. Run every browser again, or pass --force`);
@@ -46,6 +56,14 @@ export function mergeRivals(fresh, stored, { force = false } = {}) {
   };
 
   const freshRows = new Map(fresh.rows.map((r) => [r.id, r]));
+  const retained = (stored.failures ?? []).filter((failure) => {
+    const { browser, key } = failure;
+    if (!own.has(browser)) return true;
+    const kind = failure.kind ?? key?.split("/").at(-2)?.replace(/\d+$/, "");
+    const replaced = fresh.rows.some((row) => rowKind(row) === kind && row.browsers[browser]?.n > 0);
+    return !replaced || stored.rows.some((row) => rowKind(row) === kind && row.browsers[browser] && !freshRows.get(row.id)?.browsers[browser]);
+  });
+  const failures = [...(fresh.failures ?? []), ...retained];
   const storedIds = new Set(stored.rows.map((r) => r.id));
   const merged = stored.rows.map((row) => {
     const now = freshRows.get(row.id);
@@ -73,11 +91,12 @@ export function mergeRivals(fresh, stored, { force = false } = {}) {
   return {
     ...fresh,
     date: fresh.date,
-    valid: fresh.valid !== false && !invalid.length,
+    valid: fresh.valid !== false && !invalid.length && !failures.length,
+    failures,
     browsers,
     rows: merged,
     notes: stored.notes ?? fresh.notes,
-    warnings: [...new Set([...(fresh.warnings ?? []), ...invalid, ...buildWarnings(browsers)])],
+    warnings: [...new Set([...(fresh.warnings ?? []), ...failures.map(failureWarning), ...invalid, ...buildWarnings(browsers)])],
     ...(refused.length ? { forced: refused } : {}),
   };
 }
@@ -124,7 +143,7 @@ export function scoreRow(row, names, browsers, samples) {
     if (invalid.length) Object.assign(entries[n], { invalid, warning: [...new Set(invalid.map((m) => m.warning))].join(", ") });
   }
   const comparisons = compareRounds(series, row.lowerIsBetter);
-  return { id: row.id, label: row.label, unit: row.unit, lowerIsBetter: row.lowerIsBetter, ...(row.context ? { context: true } : {}), browsers: entries, comparisons };
+  return { id: row.id, kind: row.kind, label: row.label, unit: row.unit, lowerIsBetter: row.lowerIsBetter, ...(row.context ? { context: true } : {}), browsers: entries, comparisons };
 }
 
 const round = (x) => Number.isFinite(x) ? (Math.abs(x) >= 100 ? Math.round(x) : Math.round(x * 100) / 100) : null;

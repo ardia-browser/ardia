@@ -10,7 +10,7 @@ import { isArdia, positiveInteger, rotation, serve, wholeSeconds } from "./speed
 import { selectBrowsers } from "./vitals/browsers.mjs";
 import { startFixture } from "./vitals/fixture.mjs";
 import { macIdentity } from "./vitals/identity.mjs";
-import { launchBreakdown, seedArdia, withInstance } from "./vitals/instance.mjs";
+import { launchBreakdown, removeProfiles, seedArdia, withInstance } from "./vitals/instance.mjs";
 import { processProbe } from "./vitals/probes/process.mjs";
 import { markdown, report } from "./vitals/report.mjs";
 import { measureSession, paint, speedometer } from "./vitals/session.mjs";
@@ -97,17 +97,17 @@ async function run(fixture, selected, options, scratch, apps, web) {
     const sample = { name, round, metrics: {}, warnings: [] };
     samples.push(sample);
     const launch = async (kind, fn) => {
-      const home = join(scratch, kind);
+      const home = join(scratch, name, kind);
       try {
         if (kind !== "web") cloneTree(app.home, home);
-        await withInstance({ ...app, home, link: kind === "link" ? fixture.url(21) : undefined }, async (i) => {
+        await withInstance(app, async (i) => {
           browser.chromiumVersion ??= i.version.Browser?.split("/").at(-1);
           browser.version ??= i.version.Browser;
           await fn(i);
-        });
+        }, { home, link: kind === "link" ? fixture.url(21) : undefined });
         if (kind === "restore" && isArdia(name)) Object.assign(sample.metrics, launchBreakdown(home));
       } finally {
-        rmSync(home, { recursive: true, force: true });
+        removeProfiles(home, [app]);
       }
     };
     try {
@@ -121,6 +121,7 @@ async function run(fixture, selected, options, scratch, apps, web) {
         sample.metrics.speedometer31 = sample.web.score;
       });
     } catch (error) {
+      if (app.activeHome) browser.error = error.message;
       sample.error = error.message;
       console.error(error.message);
     }
@@ -162,7 +163,7 @@ async function main() {
     web?.close();
     await fixture.close();
     if (mac && Object.keys(apps).length) forgetApps(Object.values(apps).map((a) => a.app));
-    if (scratch) rmSync(scratch, { recursive: true, force: true });
+    if (scratch) removeProfiles(scratch, Object.values(apps));
   }
 }
 

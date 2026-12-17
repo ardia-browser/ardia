@@ -18,6 +18,7 @@ func rusage(_ pid: pid_t) -> [String: Any]? {
   guard rc == 0 else { return nil }
   return [
     "pid": pid,
+    "started": String(info.ri_proc_start_abstime),
     "cpuNs": nanos(info.ri_user_time) + nanos(info.ri_system_time),
     "idleWakeups": info.ri_pkg_idle_wkups,
     "interruptWakeups": info.ri_interrupt_wkups,

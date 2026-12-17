@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -66,7 +66,35 @@ async function firstWindow(pid, acperfBin) {
   return until(() => xWindows(pid) > 0 && Date.now(), "X11 window");
 }
 
-export async function withInstance({ name, app, home, acperfBin, link }, run) {
+const exited = (pid, ms) => until(() => !isAlive(pid), "browser exit", ms, 50).catch(() => false);
+
+export async function stopInstance(instance, { pid, root, signal, waitForExit = exited }) {
+  let stopped = false;
+  if (root) {
+    await root.send("Browser.close", {}, 3000).catch(() => {});
+    root.close();
+    stopped = await waitForExit(pid, 8000);
+  }
+  for (const sig of ["SIGTERM", "SIGKILL"]) {
+    if (stopped) break;
+    try {
+      signal(sig);
+    } catch (error) {
+      if (error.code !== "ESRCH") console.error(`${sig} to ${pid} failed · ${error.message}`);
+    }
+    stopped = await waitForExit(pid, 3000);
+  }
+  if (!stopped) throw new Error(`Cannot confirm exit of ${instance.name} pid ${pid}, profile retained at ${instance.activeHome}`);
+  delete instance.activeHome;
+}
+
+export function removeProfiles(dir, instances) {
+  if (!instances.some((i) => i.activeHome)) rmSync(dir, { recursive: true, force: true });
+}
+
+export async function withInstance(instance, run, { home = instance.home, link } = {}) {
+  const { name, app, acperfBin } = instance;
+  if (instance.activeHome) throw new Error(`${name} is unavailable, profile retained at ${instance.activeHome}`);
   const port = await freePort();
   mkdirSync(home, { recursive: true });
   const { env, args } = launchOptions(name, home, port, { link });
@@ -75,26 +103,29 @@ export async function withInstance({ name, app, home, acperfBin, link }, run) {
   const environment = mac && isArdia(name) ? appEnv(app, env) : env;
   const argv = ["-g", "-n", ...Object.entries(environment).flatMap(([k, v]) => ["--env", `${k}=${v}`]), "-a", app, ...(link ? [link] : []), "--args", ...args];
   const t0 = Date.now();
-  let pid, child, root, ctl;
-  const kill = () => {
-    if (child) child.kill("SIGTERM");
-    else if (pid && mainPid(executable).includes(pid)) process.kill(pid, "SIGTERM");
+  let pid, child, root, ctl, stopping;
+  const signal = (sig) => {
+    if (child) child.kill(sig);
+    else if (mainPid(executable).includes(pid)) process.kill(pid, sig);
   };
-  const interrupt = () => {
-    kill();
+  const stop = () => stopping ??= stopInstance(instance, { pid, root, signal });
+  const interrupt = async () => {
+    await stop().catch((error) => console.error(error.message));
     if (mac) forgetApps([app]);
     process.exit(130);
   };
   try {
     if (mac) {
+      instance.activeHome = home;
       execFileSync("open", argv, { timeout: 15000 });
       pid = await until(() => mainPid(executable)[0], name, 15000, 5);
     } else {
       child = spawn(app, args, { env: { ...process.env, ...env }, stdio: "ignore" });
       await once(child, "spawn");
       pid = child.pid;
+      instance.activeHome = home;
     }
-    for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, interrupt);
+    for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, interrupt);
     const windowAt = firstWindow(pid, acperfBin).catch(() => null);
     const version = await until(() => {
       if (!isAlive(pid)) throw new Error(`${name} exited before DevTools opened`);
@@ -118,16 +149,12 @@ export async function withInstance({ name, app, home, acperfBin, link }, run) {
     const control = async () => ctl ??= await GpuiControl.open(join(home, "data"), { timeoutMs: 4000 });
     return await run({ name, pid, app, acperfBin, root, pages, windowId, windowCount, control, t0, version, windowAt });
   } finally {
-    for (const signal of ["SIGINT", "SIGTERM"]) process.removeListener(signal, interrupt);
-    ctl?.close();
-    if (root) {
-      await root.send("Browser.close", {}, 3000).catch(() => {});
-      root.close();
-    }
-    if (pid) {
-      if (!root) kill();
-      await until(() => !isAlive(pid), "browser exit", 8000, 50).catch(kill);
-      await until(() => !isAlive(pid), "terminated browser", 3000, 50);
+    try {
+      if (pid) await stop();
+    } finally {
+      for (const sig of ["SIGINT", "SIGTERM"]) process.removeListener(sig, interrupt);
+      if (instance.activeHome) child?.unref();
+      ctl?.close();
     }
   }
 }

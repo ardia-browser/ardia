@@ -317,6 +317,10 @@ pub(super) fn remove_empty_directory(parent: &Dir, name: &str) -> Result<(), Str
     Ok(())
 }
 
+pub(super) fn binary_plist_as_xml(_data: &[u8]) -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

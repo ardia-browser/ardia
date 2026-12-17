@@ -1852,6 +1852,7 @@ impl AppCoordinator {
             asking
         };
         let hidden_seconds = rules.hidden_ms as f64 / 1000.0;
+        let mut kept_pids = HashSet::new();
         for tab in asking {
             let Some(engine_tab) = self.engine_tab(&tab) else {
                 continue;
@@ -1865,21 +1866,29 @@ impl AppCoordinator {
             match answer {
                 Ok(kept_by) if kept_by.is_empty() => {
                     book.sweep_backlog = plan.sleep.len() > rules.per_tick;
-                    if let Some(&(pid, bytes)) = freed.get(&tab) {
+                    if let Some(&(pid, bytes)) = freed.get(&tab)
+                        && !kept_pids.contains(&pid)
+                    {
                         book.footprint.record_credit(tab.clone(), pid, bytes);
                     }
                     book.note_slept_over_budget(&tab, now, rules.pressure, consent.as_ref());
                     log::debug!("{tab} slept: more tabs were awake than Memory Saver keeps");
                 }
-                Ok(kept_by) if engine_veto(&kept_by) == Some(SleepVeto::RecentlySeen) => {
-                    book.seen_at.insert(tab, now);
-                }
                 answer => {
-                    if let Some(veto) = answer.ok().as_deref().and_then(engine_veto) {
-                        book.note_veto(&tab, veto, consent.as_ref());
+                    if let Some(&(pid, _)) = freed.get(&tab) {
+                        kept_pids.insert(pid);
+                        book.footprint.clear_pid_credits(pid);
                     }
-                    book.ask_again_at.insert(tab.clone(), now + ASK_AGAIN_MS);
-                    book.kept_at.insert(tab, now);
+                    if matches!(&answer, Ok(kept_by) if engine_veto(kept_by) == Some(SleepVeto::RecentlySeen))
+                    {
+                        book.seen_at.insert(tab, now);
+                    } else {
+                        if let Some(veto) = answer.ok().as_deref().and_then(engine_veto) {
+                            book.note_veto(&tab, veto, consent.as_ref());
+                        }
+                        book.ask_again_at.insert(tab.clone(), now + ASK_AGAIN_MS);
+                        book.kept_at.insert(tab, now);
+                    }
                 }
             }
         }

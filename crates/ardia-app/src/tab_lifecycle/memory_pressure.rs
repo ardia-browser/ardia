@@ -36,6 +36,11 @@ impl FootprintWatch {
         self.credited.insert(tab, (pid, bytes, self.sample_seq));
     }
 
+    pub(super) fn clear_pid_credits(&mut self, pid: i64) {
+        self.credited
+            .retain(|_, (credited_pid, _, _)| *credited_pid != pid);
+    }
+
     pub(super) fn publish_sample(
         &mut self,
         sample_seq: u64,

@@ -447,16 +447,19 @@ impl Watcher {
 }
 
 pub(super) fn start_notifications() -> bool {
-    let Some(uevents) = uevent_socket() else {
+    let uevents = uevent_socket();
+    let profile = open_profile();
+    let psi: Vec<PsiSource> = own_pressure_files()
+        .iter()
+        .filter_map(|path| open_psi(path))
+        .collect();
+    if uevents.is_none() && profile.is_none() && psi.is_empty() {
         return false;
-    };
+    }
     let watcher = Watcher {
-        uevents: Some(uevents),
-        profile: open_profile(),
-        psi: own_pressure_files()
-            .iter()
-            .filter_map(|path| open_psi(path))
-            .collect(),
+        uevents,
+        profile,
+        psi,
         started: Instant::now(),
     };
     std::thread::Builder::new()

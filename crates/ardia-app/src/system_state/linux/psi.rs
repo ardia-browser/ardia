@@ -116,6 +116,21 @@ impl PsiTracker {
         triggered: bool,
     ) -> MemoryPressure {
         if triggered {
+            if let Some((base, base_us)) = self.baseline {
+                let full_went_back =
+                    matches!((totals.full, base.full), (Some(now), Some(then)) if now < then);
+                if totals.some >= base.some && !full_went_back && now_us >= base_us {
+                    let window = now_us - base_us;
+                    if window >= SHORTEST_WINDOW_US {
+                        let stall = |now: u64, then: u64| (now - then) as f64 / window as f64;
+                        let full = match (totals.full, base.full) {
+                            (Some(now), Some(then)) => stall(now, then),
+                            _ => 0.0,
+                        };
+                        self.level = classify(stall(totals.some, base.some), full, self.level);
+                    }
+                }
+            }
             self.level = worse(self.level, MemoryPressure::Warning);
             self.baseline = Some((totals, now_us));
             self.measuring = true;

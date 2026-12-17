@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use ardia_state::{TabId, Topics};
+use ardia_state::windows::CommandBarPlacementState;
+use ardia_state::{BrowserState, TabId, Topics};
 use gpui::{App, AppContext as _, Context, Entity, Window};
 
 use super::BrowserWindowView;
@@ -10,6 +11,7 @@ use crate::report::sheet::ReportSheetView;
 pub(super) enum StoreDraw {
     Full,
     Quiet,
+    CommandOverlay,
     AlreadyDrawn,
 }
 
@@ -39,6 +41,83 @@ impl StoreDiff {
 }
 
 impl BrowserWindowView {
+    pub(super) fn command_draw(
+        &mut self,
+        keep_sidebar: bool,
+        revision: u64,
+        next: &Arc<BrowserState>,
+        cx: &mut Context<Self>,
+    ) -> StoreDraw {
+        use crate::omnibox::frame::Variant;
+        let id = self.window_id.as_str();
+        let leaves_sidebar = match self.panel.variant {
+            Variant::Floating => true,
+            Variant::Panel => {
+                self.state.effective_layout(id) == ardia_state::model::EffectiveLayout::Sidebar
+            }
+            Variant::Hero | Variant::Dropdown => false,
+        };
+        let request = self.last_bar.as_ref();
+        if !keep_sidebar
+            || !leaves_sidebar
+            || revision != self.applied_revision + 1
+            || next.window(id).is_none_or(|w| {
+                !w.chrome.command_bar.open || Some(&w.chrome.command_bar) != request
+            })
+        {
+            cx.notify();
+            return StoreDraw::Full;
+        }
+        if self.panel.variant != Variant::Floating
+            || request.is_none_or(|bar| {
+                bar.new_tab.is_some() || bar.placement != CommandBarPlacementState::Centred
+            })
+            || self.ui.rename.is_some()
+            || self.menu_or_prompt_holds_keys()
+            || self.overlay_state.occludes_page
+            || self.report_sheet.is_some()
+            || self.switch_hold.is_some()
+            || self.state.shown_peek(id).is_some()
+            || self.state.active_tab(id).is_none()
+            || !self.only_command_changed(next)
+        {
+            return StoreDraw::Quiet;
+        }
+        self.card_pane.keep_for_command(&self.state, next);
+        self.strip_pane.keep_for_command(&self.state, next);
+        StoreDraw::CommandOverlay
+    }
+
+    fn only_command_changed(&self, next: &BrowserState) -> bool {
+        let before = &self.state;
+        let id = self.window_id.as_str();
+        let (Some(old), Some(new)) = (before.window(id), next.window(id)) else {
+            return false;
+        };
+        if old.chrome.command_bar.open
+            || before.windows.len() != next.windows.len()
+            || !before.windows.iter().all(|(key, window)| {
+                key == &self.window_id
+                    || next
+                        .windows
+                        .get(key)
+                        .is_some_and(|other| Arc::ptr_eq(window, other))
+            })
+        {
+            return false;
+        }
+        let mut window = (**new).clone();
+        window.chrome.command_bar = old.chrome.command_bar.clone();
+        let mut probe = next.clone();
+        probe.windows = Arc::clone(&before.windows);
+        window == **old
+            && before.same_apart_from_library(&probe)
+            && Arc::ptr_eq(&before.history, &next.history)
+            && Arc::ptr_eq(&before.downloads, &next.downloads)
+            && Arc::ptr_eq(&before.typed_redirects, &next.typed_redirects)
+            && Arc::ptr_eq(&before.air_traffic, &next.air_traffic)
+    }
+
     pub(super) fn first_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = Arc::clone(&self.state);
         let revision = self.applied_revision;
@@ -70,6 +149,7 @@ impl BrowserWindowView {
     ) {
         match (draw, diff) {
             (StoreDraw::AlreadyDrawn, _) => {}
+            (StoreDraw::CommandOverlay, _) => self.root_draw.update(cx, |_, cx| cx.notify()),
             (StoreDraw::Quiet, _) => {
                 if redraw_card {
                     self.card_pane.invalidate(cx);

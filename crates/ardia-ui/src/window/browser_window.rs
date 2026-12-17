@@ -222,6 +222,7 @@ pub struct BrowserWindowView {
     cover_task: Option<Task<()>>,
     cover_turns: crate::window::page_full_screen::CoverTurns,
     uncover_tick: Option<Task<()>>,
+    root_draw: Entity<()>,
     sidebar_pane: PaneSlot<SidebarSpec>,
     strip_pane: PaneSlot<TabStripSpec>,
     card_pane: PaneSlot<CardSpec>,
@@ -627,6 +628,7 @@ impl BrowserWindowView {
             cover_task: None,
             cover_turns: Default::default(),
             uncover_tick: None,
+            root_draw: cx.new(|_| ()),
             sidebar_pane: PaneSlot::new(crate::window::panes::draw_sidebar, cx),
             strip_pane: PaneSlot::new(crate::window::panes::draw_tab_strip, cx),
             card_pane: PaneSlot::new(crate::window::panes::draw_card, cx),
@@ -2263,29 +2265,8 @@ impl BrowserWindowView {
         self.prepare_panel(initial, target, placement, window, cx);
         self.peek_focus = self.shown_peek_focus();
         let (revision, next) = self.host.store().current();
-        let quiet = keep_sidebar
-            && self.bar_leaves_sidebar_alone()
-            && revision == self.applied_revision + 1
-            && next
-                .window(self.window_id.as_str())
-                .is_some_and(|w| w.chrome.command_bar.open);
-        if !quiet {
-            cx.notify();
-        }
-        let draw = StoreDraw::quiet(quiet);
+        let draw = self.command_draw(keep_sidebar, revision, &next, cx);
         self.apply_store(next, revision, Topics::CHROME, draw, window, cx);
-    }
-
-    fn bar_leaves_sidebar_alone(&self) -> bool {
-        use crate::omnibox::frame::Variant;
-        match self.panel.variant {
-            Variant::Floating => true,
-            Variant::Panel => {
-                self.state.effective_layout(self.window_id.as_str())
-                    == ardia_state::model::EffectiveLayout::Sidebar
-            }
-            Variant::Hero | Variant::Dropdown => false,
-        }
     }
 
     fn prepare_panel(
@@ -5390,6 +5371,7 @@ pub use super::preview_hooks::{PreviewAlert, PreviewPill};
 
 impl Render for BrowserWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.root_draw.read(cx);
         self.thumbnail_visible.set(false);
         crate::sidebar::drag::note_frame();
         let glows = crate::ntp::GlowPass::begin();
@@ -5646,8 +5628,8 @@ impl BrowserWindowView {
         let capture_scene = self.sync_capture(layout.page(), window, cx);
         let toolbar_gliding = toolbar_moving
             && crate::content::auto_hide::with_motion(&self.window_id, |m| m.gliding(now));
+        let dock_moving = self.dock_moving(now);
         if toolbar_gliding
-            || self.dock_moving(now)
             || self.peek.running(now)
             || crate::sidebar::pager::settling(self.window_id.as_str())
         {
@@ -5660,7 +5642,14 @@ impl BrowserWindowView {
             || share_moving
             || toolbar_moving
         {
+            if dock_moving {
+                window.hold_interactive_motion();
+            }
             window.request_animation_frame();
+        } else if dock_moving {
+            window.hold_interactive_motion();
+            let root = self.root_draw.entity_id();
+            window.on_next_frame(move |_, cx| cx.notify(root));
         }
         self.drive_peek(&layout, peek_page_of(layout.page(), peek_lift), window, cx);
         let sidebar_edge = self.sync_sidebar_edge(&layout, window, cx);
@@ -5863,9 +5852,10 @@ impl BrowserWindowView {
             2
         };
         let panel_layer = gpui::hot_call!(
-            crate::omnibox::motion::panel_layer,
+            crate::omnibox::motion::panel_layer_with_owner,
             &chrome,
             &self.panel,
+            Some(self.root_draw.entity_id()),
             window,
             cx
         );
@@ -6046,16 +6036,22 @@ impl BrowserWindowView {
             sections: &drawn_sections,
             ..chrome
         };
-        let sidebar_moving = self.dock_moving(now);
+        let sidebar_moving = dock_moving;
         let sweeping = crate::sidebar::tile_transition::in_motion(self.window_id.as_str());
+        let stationary = sidebar_moving
+            && !root_replaced
+            && !sweeping
+            && !ui.a11y_active
+            && !cx.has_active_drag()
+            && !overlay_occludes
+            && ui.rename.is_none()
+            && layout.sidebar_clip.is_some()
+            && !layout.sidebar_uncovered()
+            && !window.is_inspector_picking(cx);
         let mut place_sidebar = |rect: Rect| {
             self.sidebar_pane.set_live(!sidebar_moving && sweeping);
-            self.sidebar_pane.place_sidebar(
-                &sidebar_chrome,
-                &SidebarSpec { rect },
-                sidebar_moving,
-                cx,
-            )
+            self.sidebar_pane
+                .place_sidebar(&sidebar_chrome, &SidebarSpec { rect }, stationary, cx)
         };
         let sidebar_view = layout.sidebar.map(|rect| {
             let clip = layout.sidebar_clip.unwrap_or(rect);
@@ -6064,7 +6060,7 @@ impl BrowserWindowView {
                 .id("sidebar-clip")
                 .debug_selector(|| "sidebar-clip".into())
                 .place_at(clip)
-                .overflow_hidden()
+                .when(!stationary, |this| this.overflow_hidden())
                 .child(
                     div()
                         .absolute()

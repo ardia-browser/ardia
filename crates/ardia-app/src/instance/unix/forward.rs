@@ -73,6 +73,16 @@ fn send(app: &mut RunningArdia, private: bool, urls: &[String]) -> Result<(), St
         };
         let reply = match app.ask(offset, OPEN_WINDOW, params) {
             Ok(Reply::Answered(value)) => value,
+            Ok(Reply::Refused { code, message })
+                if code == "unknown_method"
+                    || (code == "bad_request"
+                        && message.starts_with("open_window: This method takes no more ")) =>
+            {
+                return Err(format!(
+                    "{}. The running version of Ardia does not support launch handoff. Restart Ardia with the updated build.",
+                    progress()
+                ));
+            }
             Ok(Reply::Refused { message, .. }) => {
                 return Err(format!(
                     "{}. Request refused: {message}. Outcome unknown.",
@@ -266,6 +276,38 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn launch_handoff_older_instance_explains_how_to_restart_without_retrying() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = launch(dir.path(), "--incognito");
+        let message = crate::control_methods::params_problem(
+            "open_window",
+            &json!({"more":false}),
+            &["private", "urls"],
+        )
+        .unwrap()
+        .message;
+        let server = serve(
+            &config,
+            std::iter::once(Some(
+                json!({"error":{"code":"bad_request","message":message}}),
+            )),
+        );
+        let error = super::window(
+            &config,
+            super::LaunchWindow::Private,
+            Duration::ZERO,
+            None,
+            "Ardia",
+        )
+        .unwrap_err();
+        assert_eq!(server.join().unwrap().len(), 1);
+        assert!(
+            error.contains("Restart") && error.contains("updated") && !error.contains("unknown"),
+            "{error}"
+        );
     }
 
     #[test]

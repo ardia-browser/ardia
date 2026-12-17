@@ -117,7 +117,7 @@ impl Destination {
         if urls.is_empty() {
             if self.private {
                 self.progress
-                    .open_decided(app, true, None, WINDOWS_OPENED)?;
+                    .open_decided(app, true, None, None, WINDOWS_OPENED)?;
             } else {
                 app.open_home_window_now(None);
                 ardia_telemetry::counts::count(WINDOWS_OPENED);
@@ -139,6 +139,7 @@ impl Destination {
         if more {
             let key = uuid::Uuid::new_v4().to_string();
             reply["continuation"] = json!(key);
+            let _write = crate::request_ticket::admit_write()?;
             CONTINUATIONS.with(|entries| entries.insert(connection, (key, self)));
             if !app.control_connection_live(connection) {
                 forget(connection);

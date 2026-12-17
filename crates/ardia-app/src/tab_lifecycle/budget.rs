@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use ardia_state::TabId;
 use ardia_state::model::Millis;
@@ -8,11 +8,9 @@ use serde_json::Value;
 
 use crate::system_state::{MemoryPressure, SystemState};
 
-use super::{MINUTE_MS, SleepPlan, SleepRules, TabSleepFacts, sleep_veto, tabs_to_sleep};
+use super::{SleepPlan, SleepRules, TabSleepFacts, sleep_veto, tabs_to_sleep};
 
 const GIB: u64 = 1 << 30;
-const MIB: u64 = 1 << 20;
-const IDLE_WEIGHT_MINUTES: u128 = 24 * 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TabProcess {
@@ -79,12 +77,16 @@ struct SharedProcess {
 }
 
 impl SharedProcess {
-    fn share(&self) -> u64 {
-        self.bytes_left / self.tabs_left.max(1)
+    fn reclaimable(&self) -> u64 {
+        if self.kept {
+            0
+        } else {
+            self.bytes_left / self.tabs_left.max(1)
+        }
     }
 
     fn release_one(&mut self) -> u64 {
-        let freed = if self.kept { 0 } else { self.share() };
+        let freed = self.reclaimable();
         self.bytes_left -= freed;
         self.tabs_left = self.tabs_left.saturating_sub(1);
         freed
@@ -94,80 +96,81 @@ impl SharedProcess {
 pub fn tabs_to_sleep_within(
     awake: &[TabSleepFacts],
     memory: &TabMemory,
-    budget: u64,
+    excess: u64,
     floor: usize,
     now: Millis,
     rules: &SleepRules,
-) -> SleepPlan {
-    let mut plan = tabs_to_sleep(awake, now, rules);
+) -> (SleepPlan, HashMap<TabId, u64>) {
+    let count = tabs_to_sleep(awake, now, rules).sleep.len();
     let mut processes: HashMap<i64, SharedProcess> = HashMap::new();
+    let mut plan = SleepPlan::default();
+    let mut eligible = Vec::new();
     for tab in awake {
+        let veto = sleep_veto(tab, now, rules);
         if let Some(process) = memory.get(&tab.id) {
             let shared = processes.entry(process.pid).or_default();
             shared.bytes_left = shared.bytes_left.max(process.bytes);
             shared.tabs_left += 1;
-            shared.kept |= sleep_veto(tab, now, rules).is_some();
+            shared.kept |= veto.is_some();
+        }
+        match veto {
+            Some(veto) => plan.vetoed.push((tab.id.clone(), veto)),
+            None => eligible.push(tab),
         }
     }
-    let mut live: u64 = processes.values().map(|process| process.bytes_left).sum();
-    let release = |tab: &TabId, processes: &mut HashMap<i64, SharedProcess>| {
-        memory
-            .get(tab)
-            .and_then(|process| processes.get_mut(&process.pid))
-            .map_or(0, SharedProcess::release_one)
-    };
-    for tab in &plan.sleep {
-        live -= release(tab, &mut processes);
-    }
-    let counted: HashSet<&TabId> = plan.sleep.iter().collect();
-    let room = awake.len().saturating_sub(floor + counted.len());
-    let mut ranked: Vec<(bool, u128, &TabSleepFacts)> = awake
-        .iter()
-        .filter(|tab| !counted.contains(&tab.id) && sleep_veto(tab, now, rules).is_none())
-        .filter_map(|tab| {
-            let shared = processes.get(&memory.get(&tab.id)?.pid)?;
-            let share = shared.share();
-            let idle_minutes = ((now - tab.last_seen_at).max(0) / MINUTE_MS) as u128;
-            let weight = u128::from(share / MIB) * (60 + idle_minutes.min(IDLE_WEIGHT_MINUTES))
-                / (1 + u128::from(tab.switches));
-            (share > 0).then_some((shared.kept, weight, tab))
+    let mut ranked: Vec<(u64, &TabSleepFacts)> = eligible
+        .into_iter()
+        .map(|tab| {
+            let reclaimable = memory
+                .get(&tab.id)
+                .and_then(|process| processes.get(&process.pid))
+                .map_or(0, SharedProcess::reclaimable);
+            (reclaimable, tab)
         })
         .collect();
-    ranked.sort_by(|(a_kept, a_weight, a), (b_kept, b_weight, b)| {
+    ranked.sort_by(|(a_bytes, a), (b_bytes, b)| {
         (
-            a_kept,
-            Reverse(a_weight),
-            a.reopened_soon,
+            Reverse(a_bytes),
             a.last_seen_at,
+            a.switches,
+            a.reopened_soon,
             a.id.as_str(),
         )
             .cmp(&(
-                b_kept,
-                Reverse(b_weight),
-                b.reopened_soon,
+                Reverse(b_bytes),
                 b.last_seen_at,
+                b.switches,
+                b.reopened_soon,
                 b.id.as_str(),
             ))
     });
-    let mut victims = Vec::new();
-    for (_, _, tab) in ranked {
-        if live <= budget || victims.len() >= room {
+    let room = awake.len().saturating_sub(floor);
+    let mut left = excess;
+    let mut freed = HashMap::new();
+    for (reclaimable, tab) in ranked {
+        let wanted = plan.sleep.len() < count || (left > 0 && reclaimable > 0);
+        if !wanted || plan.sleep.len() >= room {
             break;
         }
-        live -= release(&tab.id, &mut processes);
-        victims.push(tab.id.clone());
+        let bytes = memory
+            .get(&tab.id)
+            .and_then(|process| processes.get_mut(&process.pid))
+            .map_or(0, SharedProcess::release_one);
+        left = left.saturating_sub(bytes);
+        freed.insert(tab.id.clone(), bytes);
+        plan.sleep.push(tab.id.clone());
     }
-    drop(counted);
-    victims.append(&mut plan.sleep);
-    plan.sleep = victims;
-    plan
+    (plan, freed)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::tab_lifecycle::FREQUENT_SWITCHES;
+    use std::collections::HashSet;
 
+    use super::*;
+    use crate::tab_lifecycle::{FREQUENT_SWITCHES, MINUTE_MS, SleepVeto};
+
+    const MIB: u64 = 1 << 20;
     const NOW: Millis = 10_000 * MINUTE_MS;
 
     type Keep = fn(&mut TabSleepFacts);
@@ -214,12 +217,22 @@ mod tests {
             .collect()
     }
 
+    fn plan(
+        awake: &[TabSleepFacts],
+        memory: &TabMemory,
+        excess_mib: u64,
+        floor: usize,
+        tabs: usize,
+    ) -> (SleepPlan, HashMap<TabId, u64>) {
+        tabs_to_sleep_within(awake, memory, excess_mib * MIB, floor, NOW, &rules(tabs))
+    }
+
     fn ids(plan: &SleepPlan) -> Vec<&str> {
         plan.sleep.iter().map(TabId::as_str).collect()
     }
 
     #[test]
-    fn a_heavy_idle_tab_sleeps_before_light_ones_and_the_sweep_stops_once_back_within_budget() {
+    fn the_biggest_renderer_sleeps_first_and_the_sweep_stops_once_the_excess_is_freed() {
         let mut awake = vec![idle("heavy", 60)];
         let mut rows = vec![("heavy", 1, 900)];
         let names: Vec<String> = (0..10).map(|i| format!("light-{i}")).collect();
@@ -227,23 +240,23 @@ mod tests {
             awake.push(idle(name, 600));
             rows.push((name.as_str(), 10 + index as i64, 20));
         }
-        let plan = tabs_to_sleep_within(&awake, &memory(&rows), 800 * MIB, 4, NOW, &rules(20));
-        assert_eq!(ids(&plan), ["heavy"]);
+        let (slept, freed) = plan(&awake, &memory(&rows), 300, 4, 20);
+        assert_eq!(ids(&slept), ["heavy"]);
+        assert_eq!(freed[&TabId::new("heavy")], 900 * MIB);
         let even: Vec<_> = (0..5).map(|i| idle(&format!("tab-{i}"), 100 + i)).collect();
         let rows: Vec<_> = (0..5)
             .map(|i| (even[i].id.as_str(), i as i64 + 1, 500))
             .collect();
-        let plan = tabs_to_sleep_within(&even, &memory(&rows), 1200 * MIB, 0, NOW, &rules(20));
-        assert_eq!(ids(&plan), ["tab-4", "tab-3", "tab-2"]);
-        assert!(
-            tabs_to_sleep_within(&even, &memory(&rows), 2500 * MIB, 0, NOW, &rules(20))
-                .sleep
-                .is_empty()
-        );
+        let (slept, _) = plan(&even, &memory(&rows), 1300, 0, 20);
+        assert_eq!(ids(&slept), ["tab-4", "tab-3", "tab-2"]);
+        assert!(plan(&even, &memory(&rows), 0, 0, 20).0.sleep.is_empty());
+        let awake = [idle("big", 30), idle("small", 24 * 60)];
+        let rows = memory(&[("big", 1, 1000), ("small", 2, 100)]);
+        assert_eq!(ids(&plan(&awake, &rows, 59, 0, 20).0), ["big"]);
     }
 
     #[test]
-    fn tabs_sharing_a_process_count_it_once_and_a_kept_sibling_ranks_below_a_sole_renderer() {
+    fn tabs_sharing_a_process_count_it_once_and_a_kept_sibling_frees_nothing() {
         let shared: Vec<_> = ["a", "b", "c", "d", "sole"]
             .iter()
             .map(|id| idle(id, 100))
@@ -255,11 +268,8 @@ mod tests {
             ("d", 7, 400),
             ("sole", 8, 300),
         ]);
-        assert!(
-            tabs_to_sleep_within(&shared, &rows, 700 * MIB, 0, NOW, &rules(20))
-                .sleep
-                .is_empty()
-        );
+        assert_eq!(ids(&plan(&shared, &rows, 150, 0, 20).0), ["sole"]);
+        assert_eq!(ids(&plan(&shared, &rows, 350, 0, 20).0), ["sole", "a"]);
         for keep in [
             |t: &mut TabSleepFacts| t.shown = true,
             |t: &mut TabSleepFacts| t.audible = true,
@@ -268,10 +278,9 @@ mod tests {
             keep(&mut kept);
             let awake = vec![kept, idle("sibling", 500), idle("sole", 100)];
             let rows = memory(&[("kept", 9, 800), ("sibling", 9, 800), ("sole", 8, 300)]);
-            let plan = tabs_to_sleep_within(&awake, &rows, 900 * MIB, 0, NOW, &rules(20));
-            assert_eq!(ids(&plan), ["sole"]);
-            let plan = tabs_to_sleep_within(&awake, &rows, 700 * MIB, 0, NOW, &rules(20));
-            assert_eq!(ids(&plan), ["sole", "sibling"]);
+            assert_eq!(ids(&plan(&awake, &rows, 200, 0, 20).0), ["sole"]);
+            assert_eq!(ids(&plan(&awake, &rows, 500, 0, 20).0), ["sole"]);
+            assert_eq!(ids(&plan(&awake, &rows, 500, 0, 1).0), ["sole", "sibling"]);
         }
     }
 
@@ -316,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn every_veto_keeps_a_heavy_tab_awake() {
+    fn every_veto_keeps_a_heavy_tab_awake_and_is_reported() {
         let kept: [(&str, Keep); 11] = [
             ("not-sleepable", |t| t.sleepable = false),
             ("shown", |t| t.shown = true),
@@ -346,18 +355,45 @@ mod tests {
         loading.loading = true;
         awake.push(loading);
         rows.push(("loading", 99, 2048));
-        let plan = tabs_to_sleep_within(&awake, &memory(&rows), MIB, 0, NOW, &rules(20));
-        assert_eq!(ids(&plan), ["plain"]);
+        let (slept, _) = plan(&awake, &memory(&rows), 1 << 20, 0, 20);
+        assert_eq!(ids(&slept), ["plain"]);
+        assert_eq!(slept.vetoed.len(), awake.len() - 1);
+        assert!(
+            slept
+                .vetoed
+                .contains(&(TabId::new("loading"), SleepVeto::Loading))
+        );
     }
 
     #[test]
-    fn budget_victims_join_the_count_plan_once_and_leave_the_floor_awake() {
+    fn over_budget_the_count_victims_come_from_the_heaviest_tabs_first_and_the_floor_stays_awake() {
+        let mut awake: Vec<_> = (0..7).map(|i| idle(&format!("recent-{i}"), 5)).collect();
+        awake.push(idle("heavy", 100));
+        awake.extend((0..4).map(|i| idle(&format!("small-{i}"), 600 + i)));
+        let mut rows: Vec<_> = (0..7)
+            .map(|i| (awake[i].id.as_str(), i as i64 + 1, 200))
+            .collect();
+        rows.push(("heavy", 20, 1000));
+        rows.extend((8..12).map(|i| (awake[i].id.as_str(), i as i64 + 30, 80)));
+        let (slept, _) = plan(&awake, &memory(&rows), 569, 6, 8);
+        assert_eq!(ids(&slept), ["heavy", "small-3", "small-2", "small-1"]);
         let awake: Vec<_> = (0..8).map(|i| idle(&format!("tab-{i}"), 100 + i)).collect();
+        let rows: Vec<_> = (0..8)
+            .map(|i| {
+                (
+                    awake[i].id.as_str(),
+                    i as i64 + 1,
+                    if i == 4 { 900 } else { 100 },
+                )
+            })
+            .collect();
+        let (slept, _) = plan(&awake, &memory(&rows), 1, 3, 3);
+        assert_eq!(ids(&slept), ["tab-4", "tab-7", "tab-6", "tab-5", "tab-3"]);
         let rows: Vec<_> = (0..8)
             .map(|i| (awake[i].id.as_str(), i as i64 + 1, 100 + 100 * i as u64))
             .collect();
-        let plan = tabs_to_sleep_within(&awake, &memory(&rows), MIB, 3, NOW, &rules(6));
-        assert_eq!(ids(&plan), ["tab-5", "tab-4", "tab-3", "tab-7", "tab-6"]);
+        let (slept, _) = plan(&awake, &memory(&rows), 1 << 20, 3, 6);
+        assert_eq!(ids(&slept), ["tab-7", "tab-6", "tab-5", "tab-4", "tab-3"]);
     }
 
     #[test]
@@ -382,14 +418,14 @@ mod tests {
             .map(|(id, pid, mib)| (id.as_str(), *pid, *mib))
             .collect();
         let memory = memory(&rows);
-        let plan = tabs_to_sleep_within(&awake, &memory, 16 * GIB, 12, NOW, &rules(400));
+        let (slept, _) = plan(&awake, &memory, 16 << 10, 12, 400);
         awake.reverse();
         assert_eq!(
-            tabs_to_sleep_within(&awake, &memory, 16 * GIB, 12, NOW, &rules(400)).sleep,
-            plan.sleep
+            plan(&awake, &memory, 16 << 10, 12, 400).0.sleep,
+            slept.sleep
         );
-        let unique: HashSet<_> = plan.sleep.iter().collect();
-        assert_eq!(unique.len(), plan.sleep.len());
-        assert!(!plan.sleep.is_empty() && plan.sleep.len() <= 400 - 12);
+        let unique: HashSet<_> = slept.sleep.iter().collect();
+        assert_eq!(unique.len(), slept.sleep.len());
+        assert!(!slept.sleep.is_empty() && slept.sleep.len() <= 400 - 12);
     }
 }

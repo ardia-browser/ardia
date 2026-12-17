@@ -25,6 +25,8 @@ pub(super) struct FootprintWatch {
     pub(super) pressure: MemoryPressure,
     pub(super) last_sample_at: Option<Instant>,
     pub(super) bytes: Option<u64>,
+    pub(super) credited: u64,
+    pub(super) os_pressure: MemoryPressure,
 }
 
 #[derive(Debug, Default)]
@@ -172,12 +174,14 @@ impl AppCoordinator {
     ) -> (SystemState, bool) {
         let (should_sample, current, reset) = {
             let mut bridge = self.bridge.lock();
+            bridge.lifecycle.footprint.os_pressure = system.memory_pressure;
             if !Self::footprint_watch_active(&bridge, state) {
                 let had = bridge.lifecycle.footprint.pressure != MemoryPressure::Normal
                     || bridge.lifecycle.footprint.last_sample_at.is_some();
                 bridge.lifecycle.footprint.pressure = MemoryPressure::Normal;
                 bridge.lifecycle.footprint.last_sample_at = None;
                 bridge.lifecycle.footprint.bytes = None;
+                bridge.lifecycle.footprint.credited = 0;
                 (false, MemoryPressure::Normal, had)
             } else {
                 let due = bridge.lifecycle.footprint.last_sample_at.is_none_or(|at| {
@@ -197,6 +201,7 @@ impl AppCoordinator {
                 bridge.lifecycle.footprint.pressure =
                     footprint_memory_pressure(bytes, system.physical_memory, current);
                 bridge.lifecycle.footprint.bytes = Some(bytes);
+                bridge.lifecycle.footprint.credited = 0;
             }
             bridge.lifecycle.footprint.pressure
         };

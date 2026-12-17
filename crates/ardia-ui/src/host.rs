@@ -554,6 +554,10 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn favicon_revision(&self) -> u64 {
+        0
+    }
+
     fn pinned_backdrop(
         &self,
         icon: &crate::primitives::favicon::Favicon,
@@ -762,6 +766,10 @@ pub trait UiHost: Send + Sync + 'static {
 
     fn native_popovers(&self) -> bool {
         false
+    }
+
+    fn prepare_native_popovers(&self) -> bool {
+        self.native_popovers()
     }
 
     fn show_popover(
@@ -1078,6 +1086,8 @@ pub trait UiHost: Send + Sync + 'static {
         let _ = tab_id;
         false
     }
+
+    fn take_keyboard_from_page(&self, _window: AnyWindowHandle) {}
 
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
         let _ = tab_id;

@@ -139,7 +139,10 @@ fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
         0.0
     };
     let page_height = (c.layout.height - c.layout.header - field - footer_height(c)).max(0.0);
-    let frames = Frames::for_motion(pager_moving, footer_moving(&window_key, now));
+    let frames = Frames::for_motion(
+        pager_moving || tile_transition::in_motion(&window_key),
+        footer_moving(&window_key, now),
+    );
     let swipe: SwipeHandler = std::rc::Rc::new(swipe_handler(c, c.layout.sidebar_width));
     let surface = c;
     let ink = c.ink();

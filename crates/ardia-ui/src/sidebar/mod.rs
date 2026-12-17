@@ -50,6 +50,7 @@ pub mod tab_strip;
 pub mod tab_switcher;
 pub mod tidy_tabs;
 pub mod tile_letters;
+pub mod tile_transition;
 pub mod update_button;
 
 use std::cell::RefCell;
@@ -1463,6 +1464,7 @@ fn motion_busy(window_key: &str) -> bool {
         || crate::sidebar::drag_motion::busy(window_key)
         || crate::sidebar::dock_drag::active(window_key)
         || crate::sidebar::dock_drag::moving(window_key, crate::sidebar::motion_clock::now())
+        || tile_transition::in_motion(window_key)
 }
 
 const SLIDE_CAPTURE_MARGIN: f32 = 16_384.0;

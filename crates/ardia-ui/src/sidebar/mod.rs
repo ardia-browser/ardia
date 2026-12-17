@@ -1177,10 +1177,7 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
     let top_gap = sidebar_top_gap(c);
     let was_docked = docked_for(&key);
     let player_height = crate::media::sidebar_player::player_height(c, profile, was_docked);
-    let has_tiles = pinned_shown() && (!sections.tiles.is_empty() || slots::has_pinned(c, profile));
-    if sections.tiles.is_empty() {
-        tile_transition::grid_emptied(c, profile.as_str());
-    }
+    let has_tiles = pinned_shown() && slots::tiles_shown(c, profile, sections.tiles.is_empty());
     let cells = folders::cell_count(&sections.tiles);
     let fixed = has_tiles && top_apps_fit(c, cells, page_height - player_height);
     let lift = if has_tiles && fixed {
@@ -1467,7 +1464,6 @@ fn motion_busy(window_key: &str) -> bool {
         || crate::sidebar::drag_motion::busy(window_key)
         || crate::sidebar::dock_drag::active(window_key)
         || crate::sidebar::dock_drag::moving(window_key, crate::sidebar::motion_clock::now())
-        || tile_transition::in_motion(window_key)
 }
 
 const SLIDE_CAPTURE_MARGIN: f32 = 16_384.0;

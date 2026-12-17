@@ -14,15 +14,23 @@ pub(super) fn header(c: &Chrome) -> AnyElement {
 }
 
 pub(super) fn page_requires_live_render(window: &str) -> bool {
-    [
-        SlotId::SidebarTabRow,
-        SlotId::SidebarGroupRow,
-        SlotId::SidebarTabs,
-        SlotId::SidebarPinned,
-        SlotId::ComponentButton,
-    ]
-    .into_iter()
-    .any(|slot| crate::chrome_slots::inspection::inspecting(slot) || shown_in(slot, window))
+    tile_transition::in_motion(window)
+        || [
+            SlotId::SidebarTabRow,
+            SlotId::SidebarGroupRow,
+            SlotId::SidebarTabs,
+            SlotId::SidebarPinned,
+            SlotId::ComponentButton,
+        ]
+        .into_iter()
+        .any(|slot| crate::chrome_slots::inspection::inspecting(slot) || shown_in(slot, window))
+}
+
+pub(super) fn tiles_shown(c: &Chrome, profile: &ProfileId, empty: bool) -> bool {
+    if empty {
+        tile_transition::grid_emptied(c, profile.as_str());
+    }
+    !empty || has_pinned(c, profile)
 }
 
 pub(super) fn has_pinned(c: &Chrome, profile: &ProfileId) -> bool {

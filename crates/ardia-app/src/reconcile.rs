@@ -603,6 +603,8 @@ impl AppCoordinator {
                         .or_default() += 1;
                     if failures + 1 >= WINDOW_ATTEMPTS {
                         self.request_gpui_window(&window.id, window.kind, None);
+                    } else {
+                        self.mark_dirty();
                     }
                 }
             }

@@ -9,6 +9,7 @@ use ardia_state::splits::SplitSide;
 use ardia_state::state::BrowserState;
 use ardia_state::store::load_state;
 use serde_json::json;
+use std::collections::HashSet;
 
 fn keep_unloaded(world: &mut World) {
     world.set_setting("restoreSession", true);
@@ -206,6 +207,62 @@ fn every_window_opens_to_its_own_empty_tab() {
         assert_eq!(launched.active(window), cards[0]);
     }
     assert!(unloaded(&launched, &other));
+}
+
+#[test]
+fn sixteen_windows_and_eighty_two_tabs_survive_keep_unloaded_save_and_reload() {
+    let mut world = World::new();
+    let mut originals = Vec::new();
+    for window_index in 0..16 {
+        let window = world.open();
+        let opened_with = empty_cards(&world, &window);
+        let tab_count = if window_index < 2 { 6 } else { 5 };
+        let tabs: Vec<_> = (0..tab_count)
+            .map(|tab_index| {
+                world.open_tab(
+                    &window,
+                    &format!("https://window-{window_index}-tab-{tab_index}.test/"),
+                )
+            })
+            .collect();
+        for card in &opened_with {
+            world.close(&[card]);
+        }
+        originals.push((window, tabs));
+    }
+    assert_eq!(
+        originals.iter().map(|(_, tabs)| tabs.len()).sum::<usize>(),
+        82
+    );
+    keep_unloaded(&mut world);
+
+    let launched = restart(&world);
+    let saved_and_reloaded = restart(&launched);
+    for restored in [&launched, &saved_and_reloaded] {
+        assert_eq!(
+            restored.state.settings.on_launch(),
+            OnLaunch::KeepTabsUnloaded
+        );
+        assert_eq!(restored.state.window_order.len(), 16);
+        assert_eq!(restored.state.tabs.len(), 98);
+        for (window, tabs) in &originals {
+            let listed = &restored.state.windows[window];
+            let cards = empty_cards(restored, window);
+            assert_eq!(cards.len(), 1, "one fresh tab in {window}");
+            assert_eq!(restored.active(window), cards[0]);
+            assert!(
+                restored
+                    .state
+                    .is_empty_card_tab(&restored.state.tabs[&cards[0]])
+            );
+            let expected: HashSet<_> = tabs.iter().chain(cards.iter()).collect();
+            assert_eq!(listed.tab_ids.iter().collect::<HashSet<_>>(), expected);
+            for tab in tabs {
+                assert_eq!(restored.state.tabs[tab].window_id, *window);
+                assert!(unloaded(restored, tab), "{tab} remains unloaded");
+            }
+        }
+    }
 }
 
 #[test]

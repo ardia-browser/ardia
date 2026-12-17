@@ -5805,6 +5805,104 @@ mod tests {
     }
 
     #[test]
+    fn keep_tabs_unloaded_restores_every_saved_window_and_keeps_tabs_with_their_window() {
+        let (app, mock) = unstarted_app_with(
+            "keep-tabs-unloaded-windows",
+            CoordinatorConfig {
+                hosts_native_windows: true,
+                ..CoordinatorConfig::default()
+            },
+        );
+        let first = open_window(
+            &app,
+            WindowKind::Main,
+            None,
+            Some("https://first-active.example/"),
+        );
+        let second = open_window(
+            &app,
+            WindowKind::Main,
+            None,
+            Some("https://second-active.example/"),
+        );
+        let first_saved = vec![
+            app.store()
+                .snapshot()
+                .window(first.as_str())
+                .unwrap()
+                .active_tab()
+                .unwrap()
+                .clone(),
+            background_tab(&app, &first, "https://first-background.example/"),
+        ];
+        let second_saved = vec![
+            app.store()
+                .snapshot()
+                .window(second.as_str())
+                .unwrap()
+                .active_tab()
+                .unwrap()
+                .clone(),
+            background_tab(&app, &second, "https://second-background.example/"),
+        ];
+        let fresh_tab = |window: &WindowId| {
+            app.dispatch_action(Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::NewTab::default(),
+            })
+            .expect("fresh tab")
+            .tab
+            .expect("fresh tab id")
+        };
+        let first_fresh = fresh_tab(&first);
+        let second_fresh = fresh_tab(&second);
+        let mut state = (*app.store().snapshot()).clone();
+        let settings = Arc::make_mut(&mut state.settings);
+        settings.restore_session = true;
+        settings.restore_tabs_unloaded = true;
+        for id in first_saved.iter().chain(&second_saved) {
+            Arc::make_mut(Arc::make_mut(&mut state.tabs).get_mut(id).unwrap()).page =
+                ardia_state::model::TabPage::IDLE;
+        }
+        app.store().replace(state);
+
+        app.show_windows_before_tabs();
+        app.start();
+        let mut requested = opened_windows(&app);
+        for _ in 0..8 {
+            if requested.len() == 2 {
+                break;
+            }
+            app.pump();
+            requested.extend(opened_windows(&app));
+        }
+
+        assert_eq!(
+            requested.iter().collect::<HashSet<_>>(),
+            HashSet::from([&first, &second])
+        );
+        let state = app.store().snapshot();
+        for (window, saved, fresh) in [
+            (&first, &first_saved, &first_fresh),
+            (&second, &second_saved, &second_fresh),
+        ] {
+            let listed = state.window(window.as_str()).expect("saved window");
+            let expected: HashSet<_> = saved.iter().chain(std::iter::once(fresh)).collect();
+            assert_eq!(listed.tab_ids.iter().collect::<HashSet<_>>(), expected);
+            assert_eq!(listed.active_tab(), Some(fresh));
+            assert!(state.tab(fresh.as_str()).unwrap().url.is_empty());
+            assert!(state.is_empty_card_tab(state.tab(fresh.as_str()).unwrap()));
+            for id in saved {
+                let tab = state.tab(id.as_str()).expect("saved tab");
+                assert_eq!(tab.window_id, *window);
+                assert_eq!(tab.page.kind, ardia_state::model::PageKind::Idle);
+                assert!(app.engine_tab(id).is_none());
+            }
+        }
+        assert!(mock.live_tabs().is_empty());
+    }
+
+    #[test]
     fn switching_to_a_tab_in_another_window_and_closing_after_asking() {
         let (app, _) = plain_app();
         let here = open_window(&app, WindowKind::Main, None, Some("https://here.example/"));

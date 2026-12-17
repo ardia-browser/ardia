@@ -334,12 +334,12 @@ fn copies_a_runner_with(
                     return verdict;
                 }
                 let found = copies_a_runner(&folders, &running, &digest);
-                if let Some(key) = cache_key {
+                if found && let Some(key) = cache_key {
                     RUNNER_VERDICT_CACHE.with(|cache| {
                         if cache.len() >= RUNNER_CACHE_LIMIT {
                             cache.clear();
                         }
-                        cache.insert(key, found);
+                        cache.insert(key, true);
                     });
                 }
                 found

@@ -100,6 +100,14 @@ fn in_pinned_container(state: &BrowserState, groups: &Groups, tab: &TabId) -> bo
         .is_some_and(|t| t.pin.is_some() || crate::groups::in_pinned_group(groups, tab.as_str()))
 }
 
+fn same_membership(next: &Groups, prev: &Groups) -> bool {
+    next.len() == prev.len()
+        && next.values().zip(prev.values()).all(|(a, b)| {
+            Arc::ptr_eq(a, b)
+                || (a.id == b.id && a.parent_id == b.parent_id && a.tab_ids == b.tab_ids)
+        })
+}
+
 fn newly_shown(next: &BrowserState, prev: &BrowserState) -> Vec<TabId> {
     let mut out: Vec<TabId> = Vec::new();
     if !Arc::ptr_eq(&next.windows, &prev.windows) {
@@ -112,16 +120,22 @@ fn newly_shown(next: &BrowserState, prev: &BrowserState) -> Vec<TabId> {
             }
         }
     }
-    if !Arc::ptr_eq(&next.groups, &prev.groups) {
+    if !Arc::ptr_eq(&next.groups, &prev.groups)
+        && !next.groups.is_empty()
+        && !prev.groups.is_empty()
+        && !same_membership(&next.groups, &prev.groups)
+    {
+        let current = groups::group_index_arc(&next.groups);
+        let previous = groups::group_index_arc(&prev.groups);
         for group in next
             .groups
             .values()
             .filter(|g| prev.groups.contains_key(&g.id))
         {
             for tab in &group.tab_ids {
-                let now = groups::innermost_group_of(&next.groups, tab.as_str());
-                if now.as_ref() == Some(&group.id)
-                    && groups::innermost_group_of(&prev.groups, tab.as_str()) != now
+                let now = current.innermost.get(tab);
+                if now == Some(&group.id)
+                    && previous.innermost.get(tab) != now
                     && !out.contains(tab)
                 {
                     out.push(tab.clone());
@@ -233,6 +247,29 @@ mod tests {
     use crate::ids::IdGen;
     use crate::persistence::session::{LoadOptions, SessionData};
     use crate::windows::WindowKind;
+
+    #[test]
+    fn reparenting_can_change_the_innermost_group_without_moving_tab_ids() {
+        let tab = TabId::new("tab");
+        let mut prev = BrowserState::default();
+        for (name, parent) in [("outer", None), ("inner", Some("outer"))] {
+            let id = GroupId::new(name);
+            let mut group = TabGroup::new(
+                id.clone(),
+                crate::WindowId::new("window"),
+                crate::ProfileId::default_profile(),
+                vec![tab.clone()],
+                0,
+            );
+            group.parent_id = parent.map(GroupId::new);
+            Arc::make_mut(&mut prev.groups).insert(id, Arc::new(group));
+        }
+        let mut next = prev.clone();
+        let groups = Arc::make_mut(&mut next.groups);
+        Arc::make_mut(&mut groups["inner"]).parent_id = None;
+        Arc::make_mut(&mut groups["outer"]).parent_id = Some(GroupId::new("inner"));
+        assert_eq!(newly_shown(&next, &prev), [tab]);
+    }
 
     #[test]
     fn collapsing_keeps_the_active_tab_shown_until_the_group_opens() {

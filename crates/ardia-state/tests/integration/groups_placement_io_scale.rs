@@ -893,3 +893,73 @@ fn unpin_and_adopt_parked_pins_preserve_section_order() {
             .any(|g| g.window_id == reopened && g.pinned && g.tab_ids.len() == 2)
     );
 }
+
+#[test]
+fn pinned_container_scan() {
+    use ardia_state::state::BrowserState;
+    use ardia_state::tabs::Tab;
+
+    for (count, group_count) in [(40, 0), (40, 5), (400, 50), (1600, 200), (4000, 500)] {
+        let (groups, ids, window) = seeded_groups_and_tabs(count, group_count.max(1));
+        let mut state = BrowserState::default();
+        if group_count > 0 {
+            state.groups = Arc::new(groups);
+        }
+        let tabs = Arc::make_mut(&mut state.tabs);
+        for id in &ids {
+            let tab = Tab::new(
+                id.clone(),
+                window.clone(),
+                ProfileId::default_profile(),
+                "",
+                T0,
+            );
+            tabs.insert(id.clone(), Arc::new(tab));
+        }
+        let scan = || {
+            ids.iter()
+                .filter(|id| state.in_pinned_container(id.as_str()))
+                .count()
+        };
+        assert_eq!(scan(), if group_count == 0 { 0 } else { count / 5 });
+        let repeats = 4000 / count;
+        let mut samples = Vec::new();
+        for _ in 0..21 {
+            let start = Instant::now();
+            for _ in 0..repeats {
+                std::hint::black_box(scan());
+            }
+            samples.push(start.elapsed() / repeats as u32);
+        }
+        eprintln!(
+            "tabs={count} groups={group_count} median_us={:.3}",
+            median_us(samples)
+        );
+    }
+}
+
+#[test]
+fn settle_after_group_rename() {
+    use ardia_state::shown_tabs::settle_shown_tabs;
+    use ardia_state::state::BrowserState;
+
+    for (count, group_count) in [(40, 5), (400, 50), (1600, 200), (4000, 500)] {
+        let (groups, _, _) = seeded_groups_and_tabs(count, group_count);
+        let mut prev = BrowserState::default();
+        prev.groups = Arc::new(groups);
+        let mut samples = Vec::new();
+        for i in 0..21 {
+            let mut next = prev.clone();
+            Arc::make_mut(&mut Arc::make_mut(&mut next.groups)[0]).name = format!("Folder {i}");
+            let start = Instant::now();
+            let changed = settle_shown_tabs(&next, &prev);
+            samples.push(start.elapsed());
+            assert!(changed.is_none());
+            prev = next;
+        }
+        eprintln!(
+            "rename tabs={count} groups={group_count} median_us={:.3}",
+            median_us(samples)
+        );
+    }
+}

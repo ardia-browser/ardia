@@ -346,8 +346,8 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
 
   private func syncTabs(to revision: UInt64, change: TabsChange?) {
     state.withLock { state in
-      guard let cached = state.cachedTabs, cached.revision < revision else { return }
-      state.cachedTabs = change.flatMap { Self.applyDelta($0, to: cached) }
+      guard let change, let cached = state.cachedTabs, cached.revision < revision else { return }
+      state.cachedTabs = Self.applyDelta(change, to: cached)
       state.cacheGeneration &+= 1
     }
   }

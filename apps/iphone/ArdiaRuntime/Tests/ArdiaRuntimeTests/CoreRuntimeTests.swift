@@ -221,6 +221,25 @@ struct CoreRuntimeTests {
     await runtime.close()
   }
 
+  @Test("A tab action still patches the cache when its own event arrives before the action returns")
+  func eventBeforeApplyKeepsCache() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    let opened = try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
+    let cached = try #require(runtime.cachedTabsSnapshot)
+    #expect(cached.revision == opened.revision)
+
+    runtime.receive(.tabsChanged(revision: cached.revision + 1, change: nil))
+    #expect(runtime.cachedTabsSnapshot == cached)
+
+    _ = try runtime.apply(.open(url: "https://b.example/", isPrivate: false, fromAnotherApp: false), nowMs: 2)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+    #expect(runtime.cachedTabsSnapshot?.revision == cached.revision + 1)
+    await runtime.close()
+  }
+
   @Test("Incognito tabs keep the snapshot cache and every private change refreshes it")
   func incognitoSnapshotCache() async throws {
     let scratch = try Scratch()

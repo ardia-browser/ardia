@@ -367,9 +367,7 @@ public final class WebSession {
   func swipeLanding(for tab: WebTab) -> SwipeLanding {
     guard let model else { return .page(nil) }
     let tabs = model.tabs.tabs
-    let line = tabs.filter { $0.isPrivate == tab.isPrivate }.map(\.id)
-    let id = PastHistorySwipeRules.landing(closing: tab.id, in: line)
-      ?? (tab.isPrivate ? tabs.filter { !$0.isPrivate }.max { $0.lastActiveMs < $1.lastActiveMs }?.id : nil)
+    let id = PastHistorySwipeRules.landing(closing: tab.id, isPrivate: tab.isPrivate, in: tabs, scope: model.spaceScope)
     guard let id, let landing = tabs.first(where: { $0.id == id }) else {
       return .start(look: model.spaceLook, incognito: tab.isPrivate)
     }

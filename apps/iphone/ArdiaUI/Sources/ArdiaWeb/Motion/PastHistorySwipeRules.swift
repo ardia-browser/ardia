@@ -1,3 +1,4 @@
+import ArdiaShell
 import Foundation
 
 nonisolated public struct PastHistorySwipeRules: Hashable, Sendable {
@@ -37,6 +38,13 @@ nonisolated public struct PastHistorySwipeRules: Hashable, Sendable {
     guard let index = line.firstIndex(of: id) else { return nil }
     if line.indices.contains(index + 1) { return line[index + 1] }
     return index > 0 ? line[index - 1] : nil
+  }
+
+  public static func landing(closing id: String, isPrivate: Bool, in tabs: [CoreTab], scope: SpaceScope) -> String? {
+    let shown = tabs.filter { $0.id == id || scope.contains($0) }
+    let line = shown.filter { $0.isPrivate == isPrivate }.map(\.id)
+    return landing(closing: id, in: line)
+      ?? (isPrivate ? shown.filter { !$0.isPrivate }.max { $0.lastActiveMs < $1.lastActiveMs }?.id : nil)
   }
 
   public static func landingOffset(distance: Double, width: Double) -> Double {

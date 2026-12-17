@@ -396,6 +396,7 @@
     "usage_counts.meeting_alerts_dismissed_in_call": "Upcoming-meeting alerts Ardia dismissed, with their system notifications, because a loaded tab that is not private and not a Peek already had that meeting's call open, one per meeting",
     "usage_counts.meeting_tab_groups_created": "Meeting tab groups Ardia created around a call tab and the tabs that belong to the same meeting",
     "usage_counts.memory_saver_kept_tab_rearms": "Memory Saver timers rearmed because Ardia kept an inactive tab loaded.",
+    "usage_counts.menu_syncs_held_for_sidebar_slides": "Times the menu bar rebuild waited for a sidebar slide or a floating sidebar docking to finish, so the rebuild never stalls the slide's frames",
     "usage_counts.menu_bar_bookmark_folder_adds": "Add to Sidebar as Group or Restore Arc Folders as Groups chosen on a bookmark folder in the Bookmarks menu",
     "usage_counts.menu_bar_bookmark_opens": "Bookmarks opened from the Bookmarks menu in the menu bar (Recent Bookmarks, Bookmarks Bar, Other Bookmarks)",
     "usage_counts.menu_bar_closed_group_restores": "Closed tab groups reopened from History \u203a Recently Closed Groups in the menu bar",

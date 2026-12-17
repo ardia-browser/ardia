@@ -5957,7 +5957,7 @@ impl BrowserWindowView {
         let p = self.look.p;
         let card = layout.card;
         let page = layout.page();
-        if !self.dock.running(now)
+        if !self.dock_moving(now)
             && let Some(slide) = self.slide_frames.take()
         {
             slide.finish();

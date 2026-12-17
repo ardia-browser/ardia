@@ -209,7 +209,7 @@ const LOGIN_ITEM_FRESH_FOR: Duration = Duration::from_secs(2);
 static LOGIN_ITEM: ProbeCache<LoginItem> = ProbeCache::new(LOGIN_ITEM_FRESH_FOR);
 static SCRATCH_INSTANCE: AtomicBool = AtomicBool::new(false);
 
-pub const SETTINGS_CAN_CHANGE_SYSTEM: bool = cfg!(target_os = "macos");
+pub const SETTINGS_CAN_CHANGE_SYSTEM: bool = cfg!(any(target_os = "macos", windows));
 
 pub fn login_item_supported() -> bool {
     #[cfg(target_os = "linux")]
@@ -426,12 +426,42 @@ pub fn app_version() -> Option<String> {
     None
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub fn is_default_browser() -> bool {
+    use crate::system_setup::{PlatformSystem, SystemCalls};
+    PlatformSystem.is_default_browser()
+}
+
+#[cfg(windows)]
+pub fn make_default_browser(done: impl FnOnce() + Send + 'static) {
+    use crate::system_setup::{PlatformSystem, background, desktop};
+
+    static WAITING: AtomicBool = AtomicBool::new(false);
+    let started = crate::counted::thread_under(
+        "ardia-default-browser",
+        crate::counted::token(),
+        move || {
+            if desktop::open_default_apps() {
+                if WAITING.swap(true, Ordering::AcqRel) {
+                    return;
+                }
+                background::confirmed_default(&PlatformSystem);
+                WAITING.store(false, Ordering::Release);
+            }
+            done();
+        },
+    );
+    if let Err(problem) = started {
+        log::warn!("[system] couldn't start the default browser request: {problem}");
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn is_default_browser() -> bool {
     false
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn make_default_browser(done: impl FnOnce() + Send + 'static) {
     done();
 }
@@ -456,16 +486,25 @@ mod tests {
 
     #[cfg(not(target_os = "macos"))]
     #[test]
-    fn settings_is_offered_login_item_on_linux_and_windows_but_not_default_browser() {
-        DEFAULT_BROWSER.reprobe(is_default_browser);
+    fn settings_offers_the_login_item_where_supported() {
         let probed = reprobe_login_item();
-        assert!(DEFAULT_BROWSER.known.lock().is_some());
         assert!(LOGIN_ITEM.known.lock().is_some());
-        assert_eq!(cached_default_browser(|| {}), None);
         if login_item_supported() {
             assert_eq!(cached_login_item(|| {}), Some(probed));
         } else {
             assert_eq!(cached_login_item(|| {}), None);
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn settings_tracks_default_browser_changes_on_windows_only() {
+        for is_default in [false, true, false] {
+            DEFAULT_BROWSER.store(is_default);
+            assert_eq!(
+                cached_default_browser(|| {}),
+                cfg!(windows).then_some(is_default)
+            );
         }
     }
 

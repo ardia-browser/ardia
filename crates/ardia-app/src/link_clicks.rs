@@ -12,6 +12,8 @@ pub const HIDDEN_NOTE_LIFETIME: Duration = Duration::from_secs(1);
 pub const MATCH_TRIES: u32 = 8;
 pub const MATCH_STEP: Duration = Duration::from_millis(25);
 pub const ACTIVATION_LIFESPAN: Duration = Duration::from_secs(5);
+pub const NOTE_IN_FLIGHT: Duration = Duration::from_millis(200);
+pub const LATE_NOTE_TRIES: u32 = 2;
 pub const BLOCKED_REDIRECT_WINDOW: Duration = Duration::from_secs(10);
 const MAX_URL: usize = 8192;
 
@@ -29,10 +31,20 @@ pub fn note_input(at: Instant) {
     LAST_INPUT.with(|last| *last = Some(at));
 }
 
-pub fn may_hold_activation(now: Instant) -> bool {
+pub fn since_input(now: Instant) -> Option<Duration> {
     LAST_INPUT
         .with(|last| *last)
-        .is_some_and(|at| now.saturating_duration_since(at) <= ACTIVATION_LIFESPAN)
+        .map(|at| now.saturating_duration_since(at))
+}
+
+pub fn may_hold_activation(now: Instant) -> bool {
+    since_input(now).is_some_and(|since| since <= ACTIVATION_LIFESPAN)
+}
+
+pub fn holds_for_note(since_input: Option<Duration>, test_input: bool, tries: u32) -> bool {
+    let note_in_flight = since_input.is_some_and(|since| since <= NOTE_IN_FLIGHT);
+    let activated = test_input || since_input.is_some_and(|since| since <= ACTIVATION_LIFESPAN);
+    note_in_flight || (activated && tries < LATE_NOTE_TRIES)
 }
 
 pub fn is_web_address(url: &str) -> bool {
@@ -285,12 +297,12 @@ impl LinkWait {
     }
 }
 
-pub fn link_wait(clicked: bool, activated: bool, tries: u32) -> Option<LinkWait> {
+pub fn link_wait(clicked: bool, holding: bool, tries: u32) -> Option<LinkWait> {
     if clicked {
         Some(LinkWait::Matched)
-    } else if tries >= MATCH_TRIES {
+    } else if tries >= MATCH_TRIES || (!holding && tries > 0) {
         Some(LinkWait::TimedOut)
-    } else if activated {
+    } else if holding {
         None
     } else {
         Some(LinkWait::Skipped)
@@ -480,9 +492,12 @@ impl AppCoordinator {
                 .take_click_for(&[first_url.as_str(), current.as_str()], now)
                 .or_else(|| hidden.then(|| notes.take_hidden_click(tab, now)).flatten())
         };
-        let activated =
-            tries > 0 || may_hold_activation(now) || crate::peek_links::peek_test_hooks();
-        let wait = match link_wait(clicked.is_some(), activated, tries) {
+        let holding = holds_for_note(
+            since_input(now),
+            crate::peek_links::peek_test_hooks(),
+            tries,
+        );
+        let wait = match link_wait(clicked.is_some(), holding, tries) {
             Some(wait) => wait,
             None => {
                 let slot = std::sync::Arc::new(parking_lot::Mutex::new(Some(then)));
@@ -688,8 +703,48 @@ mod tests {
             Some(LinkWait::TimedOut)
         );
         assert_eq!(link_wait(true, true, MATCH_TRIES), Some(LinkWait::Matched));
+        assert_eq!(
+            link_wait(false, false, LATE_NOTE_TRIES),
+            Some(LinkWait::TimedOut),
+            "a wait that stops holding after trying counts as timed out, not skipped"
+        );
         assert!(waits_for_click("foreground_tab"));
         assert!(!waits_for_click("background_tab"));
         assert!(!waits_for_click("window"));
+    }
+
+    #[test]
+    fn only_a_fresh_input_holds_a_new_tab_for_the_full_note_wait() {
+        let fresh = Some(Duration::from_millis(10));
+        for tries in 0..MATCH_TRIES {
+            assert!(
+                holds_for_note(fresh, false, tries),
+                "a click's note may still be in flight at try {tries}"
+            );
+        }
+        assert!(!holds_for_note(
+            Some(NOTE_IN_FLIGHT + Duration::from_millis(1)),
+            false,
+            LATE_NOTE_TRIES
+        ));
+        let stale = Some(Duration::from_secs(3));
+        assert!(holds_for_note(stale, false, 0));
+        assert!(holds_for_note(stale, false, LATE_NOTE_TRIES - 1));
+        assert!(
+            !holds_for_note(stale, false, LATE_NOTE_TRIES),
+            "input seconds old gives a scripted tab a short grace, not the whole wait"
+        );
+        assert!(holds_for_note(None, true, 0));
+        assert!(!holds_for_note(None, true, LATE_NOTE_TRIES));
+        assert!(!holds_for_note(None, false, 0));
+        assert!(!holds_for_note(
+            Some(ACTIVATION_LIFESPAN + Duration::from_millis(1)),
+            false,
+            0
+        ));
+        let full_wait = MATCH_STEP * MATCH_TRIES;
+        let stale_wait = MATCH_STEP * LATE_NOTE_TRIES;
+        assert!(NOTE_IN_FLIGHT <= full_wait);
+        assert!(stale_wait <= Duration::from_millis(50));
     }
 }

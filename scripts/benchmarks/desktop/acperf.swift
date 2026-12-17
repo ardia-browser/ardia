@@ -58,7 +58,9 @@ case "windows":
   printJSON(windows(pid_t(args[2]) ?? 0))
 case "display":
   let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-  printJSON(["asleep": CGDisplayIsAsleep(CGMainDisplayID()) != 0, "locked": (session?["CGSSessionScreenIsLocked"] as? Bool) ?? false])
+  let refresh = CGDisplayCopyDisplayMode(CGMainDisplayID())?.refreshRate ?? 0
+  let hz = refresh > 0 ? Int(refresh.rounded()) : NSScreen.screens.first?.maximumFramesPerSecond ?? 0
+  printJSON(["displayHz": hz, "asleep": CGDisplayIsAsleep(CGMainDisplayID()) != 0, "locked": (session?["CGSSessionScreenIsLocked"] as? Bool) ?? false])
 case "quit":
   exit(NSRunningApplication(processIdentifier: pid_t(args[2]) ?? 0)?.terminate() == true ? 0 : 1)
 case "waitwindow":
@@ -120,6 +122,8 @@ case "input":
     if let at, at != last, overOwnWindow(at) { over += 1 }
   }
   printJSON(["inputSecs": Double(input) * tick, "overWindowSecs": Double(over) * tick])
+case "canpost":
+  printJSON(["allowed": CGPreflightPostEventAccess()])
 case "postkeys":
   guard args.count >= 5, let pid = pid_t(args[2]), pid > 1, let gap = Double(args[3]) else {
     FileHandle.standardError.write("usage: acperf postkeys <pid> <gap ms> <spec>...\n".data(using: .utf8)!)

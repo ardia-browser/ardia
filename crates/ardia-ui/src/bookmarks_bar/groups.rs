@@ -23,8 +23,9 @@ fn opens(url: &str) -> bool {
 
 fn page_key(url: &str) -> (String, String) {
     let (document, fragment) = url.split_once('#').unwrap_or((url, ""));
+    let (path, query) = document.split_at(document.find('?').unwrap_or(document.len()));
     (
-        document.strip_suffix('/').unwrap_or(document).to_owned(),
+        format!("{}{query}", path.strip_suffix('/').unwrap_or(path)),
         fragment.strip_suffix('/').unwrap_or(fragment).to_owned(),
     )
 }
@@ -426,8 +427,18 @@ mod tests {
             page_key("https://a.example/x"),
             page_key("https://a.example/x#top")
         );
+        assert_ne!(
+            page_key("https://a.example/x?q=/"),
+            page_key("https://a.example/x?q=")
+        );
+        assert_ne!(
+            page_key("https://a.example/x?q=/#top"),
+            page_key("https://a.example/x?q=#top")
+        );
         for (a, b) in [
             ("https://a.example/x", "https://a.example/x/"),
+            ("https://a.example/x?q=1", "https://a.example/x/?q=1"),
+            ("https://a.example/x?q=/", "https://a.example/x/?q=/#"),
             ("https://a.example/x", "https://a.example/x#"),
             ("https://a.example/#/inbox/", "https://a.example#/inbox"),
             (

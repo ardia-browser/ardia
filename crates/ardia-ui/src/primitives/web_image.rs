@@ -283,7 +283,7 @@ mod platform {
         let entries = bytes.get(6..)?.get(..usize::from(count) * 16)?;
         let mut largest = None;
         let mut area = 0;
-        for entry in entries.chunks_exact(16) {
+        for entry in entries.as_chunks::<16>().0 {
             let offset = u32::from_le_bytes(entry[12..16].try_into().ok()?) as usize;
             let frame = bytes.get(offset..)?;
             if !frame.starts_with(b"\x89PNG\r\n\x1a\n") {

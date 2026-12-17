@@ -35,25 +35,7 @@ struct DeckGridTile: View {
       Button {
         actions.open(tab, faceFrame)
       } label: {
-        DeckCardFace(tab: tab, thumbnails: thumbnails, pixelWidth: Int(layout.columnWidth * displayScale))
-          .frame(width: layout.columnWidth, height: layout.faceHeight)
-          .clipShape(shape)
-          .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-          .overlay { selectionRing }
-          .overlay(alignment: .bottomLeading) {
-            if let name = tab.groupName {
-              DeckGroupBadge(name: name)
-            }
-          }
-          .background {
-            DeckCardShadow(corner: layout.corner, opacity: 0.12, radius: 14, offset: CGSize(width: 0, height: 4))
-              .allowsHitTesting(false)
-              .accessibilityHidden(true)
-          }
-          .modifier(DeckMorph(id: tab.id, namespace: morph))
-          .contentShape(.dragPreview, shape)
-          .contentShape(.contextMenuPreview, shape)
-          .contentShape(.interaction, shape)
+        face(in: shape)
       }
       .buttonStyle(.ardiaFilled)
       .overlay(alignment: .topTrailing) { closeButton }
@@ -85,6 +67,29 @@ struct DeckGridTile: View {
     .accessibilityAction { actions.open(tab, faceFrame) }
     .accessibilityAction(named: "Close Tab") { actions.close(tab) }
     .modifier(DeckPinAction(tab: tab, snapshot: snapshot, actions: actions))
+  }
+
+
+  private func face(in shape: RoundedRectangle) -> some View {
+    DeckCardFace(tab: tab, thumbnails: thumbnails, pixelWidth: Int(layout.columnWidth * displayScale))
+      .frame(width: layout.columnWidth, height: layout.faceHeight)
+      .clipShape(shape)
+      .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+      .overlay { selectionRing }
+      .overlay(alignment: .bottomLeading) {
+        if let name = tab.groupName {
+          DeckGroupBadge(name: name)
+        }
+      }
+      .background {
+        DeckCardShadow(corner: layout.corner, opacity: 0.12, radius: 14, offset: CGSize(width: 0, height: 4))
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
+      .modifier(DeckMorph(id: tab.id, namespace: morph))
+      .contentShape(.dragPreview, shape)
+      .contentShape(.contextMenuPreview, shape)
+      .contentShape(.interaction, shape)
   }
 
   @ViewBuilder

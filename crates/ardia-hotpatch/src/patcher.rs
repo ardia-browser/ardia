@@ -8,12 +8,14 @@ use std::time::Instant;
 use anyhow::{Context, Result, anyhow};
 
 use crate::cgu_graph::{self, CguGraph, Hash};
+use crate::func_graph;
 use crate::macho::{self, BaseIndex};
 use crate::stubs::{self, GOT_SYMBOL};
 use crate::wire::PatchMessage;
 use crate::wrapper::{self, Invocations};
 
 const CLOSURE_LIMIT: usize = 48;
+const LINK_LIMIT: usize = 160;
 const BLOCKED_SHOWN: usize = 3;
 
 pub(crate) struct Patcher {
@@ -24,8 +26,23 @@ pub(crate) struct Patcher {
     work_dir: Option<PathBuf>,
     made_dirs: Vec<PathBuf>,
     next: u32,
-    committed: HashMap<String, HashMap<String, Hash>>,
-    pending: Option<(String, HashMap<String, Hash>)>,
+    committed: HashMap<String, CrateState>,
+    pending: Option<(String, CrateState)>,
+}
+
+#[derive(Default)]
+struct CrateState {
+    units: HashMap<String, Hash>,
+    funcs: HashMap<String, u64>,
+}
+
+impl CrateState {
+    fn of(graph: &CguGraph) -> Self {
+        Self {
+            units: cgu_graph::hashes(&graph.cgus),
+            funcs: func_graph::hashes(&graph.cgus),
+        }
+    }
 }
 
 pub(crate) struct BuiltPatch {
@@ -34,6 +51,7 @@ pub(crate) struct BuiltPatch {
     pub(crate) bytes: u64,
     pub(crate) rustc_ms: f64,
     pub(crate) link_ms: f64,
+    pub(crate) changed: usize,
     pub(crate) reached_boundary: bool,
 }
 
@@ -91,7 +109,7 @@ impl Patcher {
             let graph = CguGraph::build(cgu_graph::scan(&session)?);
             baseline.cgus += graph.cgus.len();
             baseline.boundaries += graph.boundary_count();
-            committed.insert(crate_name.clone(), cgu_graph::hashes(&graph.cgus));
+            committed.insert(crate_name.clone(), CrateState::of(&graph));
         }
         let patcher = Self {
             binary: binary.to_path_buf(),
@@ -138,22 +156,51 @@ impl Patcher {
             )
         })?;
         let graph = CguGraph::build(cgu_graph::scan(&session)?);
-        let hashes = cgu_graph::hashes(&graph.cgus);
-        let dirty = cgu_graph::dirty(
-            self.committed.get(crate_name).unwrap_or(&HashMap::new()),
-            &graph.cgus,
-        );
-        if dirty.is_empty() {
-            self.committed.insert(crate_name.to_owned(), hashes);
+        let state = CrateState::of(&graph);
+        let empty = CrateState::default();
+        let previous = self.committed.get(crate_name).unwrap_or(&empty);
+        let dirty = cgu_graph::dirty(&previous.units, &graph.cgus);
+        let changed = func_graph::changed(&previous.funcs, &graph.cgus, &dirty);
+        if dirty.is_empty() || changed.is_empty() {
+            self.committed.insert(crate_name.to_owned(), state);
             return Err(PatchError::NoChange);
         }
-        let closure = graph.closure(&dirty, CLOSURE_LIMIT).map_err(|count| {
-            PatchError::Fallback(format!(
-                "the edit reaches {count} codegen units before a hot boundary"
-            ))
-        })?;
-        let (defined, undefined) = graph.symbols(&closure.cgus);
-        let plan = stubs::plan(&defined, &undefined, &self.base.syms);
+        let closure =
+            func_graph::climb(&graph.cgus, &changed, &dirty, CLOSURE_LIMIT).map_err(|count| {
+                PatchError::Fallback(format!(
+                    "the {} changed functions reach {count} codegen units before a hot boundary",
+                    changed.len()
+                ))
+            })?;
+        let selection = graph
+            .complete(
+                &closure.cgus,
+                |name| self.base.syms.contains_key(name),
+                LINK_LIMIT,
+            )
+            .map_err(|count| {
+                PatchError::Fallback(format!(
+                    "the patch needs {count} codegen units for code the base binary dropped"
+                ))
+            })?;
+        let (defined, undefined) = graph.symbols(&selection);
+        let keep = func_graph::global_roots(&graph.cgus, &selection, &closure.roots);
+        let mut plan = stubs::plan(&defined, &undefined, &self.base.syms, &keep);
+        let live = func_graph::live(&graph.cgus, &selection, &closure.roots, &self.base.syms);
+        plan.blocked
+            .retain(|name| live.refs.contains(name.as_str()));
+        if !live.shared_statics.is_empty() {
+            let shown: Vec<String> = live
+                .shared_statics
+                .iter()
+                .take(BLOCKED_SHOWN)
+                .map(|name| demangled(name))
+                .collect();
+            return Err(PatchError::Fallback(format!(
+                "the patched code would run on its own copy of mutable statics ({})",
+                shown.join(", ")
+            )));
+        }
         if !plan.blocked.is_empty() {
             let shown: Vec<String> = plan
                 .blocked
@@ -162,7 +209,7 @@ impl Patcher {
                 .map(|name| demangled(name))
                 .collect();
             return Err(PatchError::Fallback(format!(
-                "the patch reads crate-private statics ({})",
+                "the patch reads statics the base binary doesn't export ({}); build it with scripts/dev-hot",
                 shown.join(", ")
             )));
         }
@@ -177,16 +224,11 @@ impl Patcher {
         let bundle = stem.with_extension("bundle");
         fs::write(&asm, &plan.asm).with_context(|| format!("couldn't write {}", asm.display()))?;
         assemble(&asm, invocation.deployment_target(), &stubs_object)?;
-        let objects: Vec<&Path> = closure
-            .cgus
+        let objects: Vec<&Path> = selection
             .iter()
             .map(|index| graph.cgus[*index].path.as_path())
             .collect();
-        let bytes = closure
-            .cgus
-            .iter()
-            .map(|index| graph.cgus[*index].size)
-            .sum();
+        let bytes = selection.iter().map(|index| graph.cgus[*index].size).sum();
         link_bundle(
             &self.binary,
             invocation.deployment_target(),
@@ -202,21 +244,23 @@ impl Patcher {
             &self.base,
             &bundle_syms,
             &plan,
+            &live.funcs,
         )?;
-        self.pending = Some((crate_name.to_owned(), hashes));
+        self.pending = Some((crate_name.to_owned(), state));
         Ok(BuiltPatch {
             message,
-            cgus: closure.cgus.len(),
+            cgus: selection.len(),
             bytes,
             rustc_ms: replay.ms,
             link_ms: link_started.elapsed().as_secs_f64() * 1000.0,
+            changed: closure.changed,
             reached_boundary: closure.reached_boundary,
         })
     }
 
     pub(crate) fn commit(&mut self) {
-        if let Some((crate_name, hashes)) = self.pending.take() {
-            self.committed.insert(crate_name, hashes);
+        if let Some((crate_name, state)) = self.pending.take() {
+            self.committed.insert(crate_name, state);
         }
     }
 
@@ -270,6 +314,9 @@ pub(crate) fn link_bundle(
     ])
     .arg(loader)
     .args([
+        "-dead_strip",
+        "-exported_symbol",
+        stubs::KEEP_SYMBOL,
         "-undefined",
         "dynamic_lookup",
         "-exported_symbol",
@@ -367,7 +414,7 @@ int tab_row(int x) { counter += 1; return tab_icon(x) * 2; }
         let base = BaseIndex::load(&host).expect("host indexes");
         let graph = CguGraph::build(vec![Cgu::read(&patch).expect("patch object indexes")]);
         let (defined, undefined) = graph.symbols(&[0]);
-        let plan = stubs::plan(&defined, &undefined, &base.syms);
+        let plan = stubs::plan(&defined, &undefined, &base.syms, &["_tab_row".to_owned()]);
         assert_eq!(plan.trampolines.iter().collect::<Vec<_>>(), ["_tab_icon"]);
         assert_eq!(plan.tlv_stubs.iter().collect::<Vec<_>>(), ["_counter"]);
         assert!(plan.blocked.is_empty());
@@ -385,6 +432,7 @@ int tab_row(int x) { counter += 1; return tab_icon(x) * 2; }
             &base,
             &bundle_syms,
             &plan,
+            &std::collections::HashSet::from(["_tab_row"]),
         )
         .expect("payload");
         assert_eq!(message.aslr_reference, base.anchor_addr);

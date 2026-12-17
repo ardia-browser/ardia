@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -6,17 +6,19 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use object::{Object, ObjectSymbol};
 
+use crate::func_graph::Func;
+
 pub(crate) type Hash = [u8; 32];
 
-const BOUNDARY_PATTERNS: [&str; 7] = [
+const TARGET_PATTERNS: [&str; 5] = [
     "Render>::render",
     "RenderOnce>::render",
     "Pane>::render",
     "Part>::build",
     "Part::build",
-    "call_hot_fn",
-    "HotFn",
 ];
+
+const DISPATCHER_PATTERNS: [&str; 2] = ["call_hot_fn", "HotFn"];
 
 #[derive(Clone, Debug)]
 pub(crate) struct Cgu {
@@ -26,6 +28,7 @@ pub(crate) struct Cgu {
     pub(crate) size: u64,
     pub(crate) defined: Vec<String>,
     pub(crate) undefined: Vec<String>,
+    pub(crate) funcs: Vec<Func>,
 }
 
 impl Cgu {
@@ -63,6 +66,7 @@ impl Cgu {
             size: data.len() as u64,
             defined,
             undefined,
+            funcs: crate::func_graph::functions(&file),
         })
     }
 }
@@ -144,95 +148,76 @@ pub(crate) fn dirty(previous: &HashMap<String, Hash>, cgus: &[Cgu]) -> Vec<usize
         .collect()
 }
 
-pub(crate) fn is_hot_boundary(symbol: &str) -> bool {
-    let demangled = format!(
+fn demangled(symbol: &str) -> String {
+    format!(
         "{:#}",
         rustc_demangle::demangle(symbol.strip_prefix('_').unwrap_or(symbol))
-    );
-    BOUNDARY_PATTERNS
-        .iter()
-        .any(|pattern| demangled.contains(pattern))
+    )
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Closure {
-    pub(crate) cgus: Vec<usize>,
-    pub(crate) reached_boundary: bool,
+pub(crate) fn is_hot_target(symbol: &str) -> bool {
+    let name = demangled(symbol);
+    TARGET_PATTERNS.iter().any(|pattern| name.contains(pattern))
+}
+
+pub(crate) fn is_dispatcher(symbol: &str) -> bool {
+    let name = demangled(symbol);
+    DISPATCHER_PATTERNS
+        .iter()
+        .any(|pattern| name.contains(pattern))
+}
+
+pub(crate) fn is_hot_boundary(symbol: &str) -> bool {
+    is_hot_target(symbol) || is_dispatcher(symbol)
 }
 
 pub(crate) struct CguGraph {
     pub(crate) cgus: Vec<Cgu>,
-    reverse_callers: Vec<Vec<usize>>,
     boundary: Vec<bool>,
 }
 
 impl CguGraph {
     pub(crate) fn build(cgus: Vec<Cgu>) -> Self {
-        let mut definer: HashMap<&str, usize> = HashMap::new();
-        for (index, cgu) in cgus.iter().enumerate() {
-            for symbol in &cgu.defined {
-                definer.entry(symbol.as_str()).or_insert(index);
-            }
-        }
-        let mut reverse_callers = vec![Vec::new(); cgus.len()];
-        for (caller, cgu) in cgus.iter().enumerate() {
-            for symbol in &cgu.undefined {
-                if let Some(&callee) = definer.get(symbol.as_str())
-                    && callee != caller
-                {
-                    reverse_callers[callee].push(caller);
-                }
-            }
-        }
-        for callers in &mut reverse_callers {
-            callers.sort_unstable();
-            callers.dedup();
-        }
         let boundary = cgus
             .iter()
             .map(|cgu| cgu.defined.iter().any(|symbol| is_hot_boundary(symbol)))
             .collect();
-        Self {
-            cgus,
-            reverse_callers,
-            boundary,
-        }
+        Self { cgus, boundary }
     }
 
     pub(crate) fn boundary_count(&self) -> usize {
         self.boundary.iter().filter(|flag| **flag).count()
     }
 
-    pub(crate) fn closure(&self, dirty: &[usize], limit: usize) -> Result<Closure, usize> {
-        let mut seen = vec![false; self.cgus.len()];
-        let mut queue: VecDeque<usize> = VecDeque::new();
-        let mut reached_boundary = false;
-        for &index in dirty {
-            if index < seen.len() && !seen[index] {
-                seen[index] = true;
-                queue.push_back(index);
+    pub(crate) fn complete(
+        &self,
+        selection: &[usize],
+        known: impl Fn(&str) -> bool,
+        limit: usize,
+    ) -> Result<Vec<usize>, usize> {
+        let mut definer: HashMap<&str, usize> = HashMap::new();
+        for (index, cgu) in self.cgus.iter().enumerate() {
+            for symbol in &cgu.defined {
+                definer.entry(symbol.as_str()).or_insert(index);
             }
         }
-        while let Some(index) = queue.pop_front() {
-            if self.boundary[index] {
-                reached_boundary = true;
-                continue;
+        let mut chosen: BTreeSet<usize> = selection.iter().copied().collect();
+        loop {
+            let picked: Vec<usize> = chosen.iter().copied().collect();
+            let (_, undefined) = self.symbols(&picked);
+            let missing: BTreeSet<usize> = undefined
+                .iter()
+                .filter(|name| !known(name))
+                .filter_map(|name| definer.get(*name).copied())
+                .filter(|index| !chosen.contains(index))
+                .collect();
+            if missing.is_empty() {
+                return Ok(picked);
             }
-            for &caller in &self.reverse_callers[index] {
-                if !seen[caller] {
-                    seen[caller] = true;
-                    queue.push_back(caller);
-                }
+            chosen.extend(missing);
+            if chosen.len() > limit {
+                return Err(chosen.len());
             }
-        }
-        let cgus: Vec<usize> = (0..seen.len()).filter(|index| seen[*index]).collect();
-        if cgus.len() > limit {
-            Err(cgus.len())
-        } else {
-            Ok(Closure {
-                cgus,
-                reached_boundary,
-            })
         }
     }
 
@@ -268,6 +253,7 @@ mod tests {
                 .iter()
                 .map(|symbol| (*symbol).to_owned())
                 .collect(),
+            funcs: Vec::new(),
         }
     }
 
@@ -289,54 +275,12 @@ mod tests {
     #[test]
     fn mangled_render_impls_and_hot_fn_shims_are_boundaries() {
         assert!(is_hot_boundary(RENDER));
-        assert!(is_hot_boundary("_ardia_gpui_call_hot_fn4_settings"));
+        assert!(is_hot_target(RENDER) && !is_dispatcher(RENDER));
+        assert!(is_dispatcher("_ardia_gpui_call_hot_fn4_settings"));
+        assert_eq!(sidebar().boundary_count(), 2);
         assert!(!is_hot_boundary(
             "__ZN8ardia_ui7sidebar7tab_row17h0123456789abcdefE"
         ));
-    }
-
-    #[test]
-    fn reverse_callers_follow_undefined_symbols_to_their_definers() {
-        let graph = sidebar();
-        assert_eq!(graph.reverse_callers[3], [2, 4]);
-        assert_eq!(graph.reverse_callers[2], [1]);
-        assert_eq!(graph.reverse_callers[0], Vec::<usize>::new());
-        assert_eq!(graph.boundary_count(), 2);
-    }
-
-    #[test]
-    fn the_closure_climbs_callers_and_stops_at_each_hot_boundary() {
-        let graph = sidebar();
-        assert_eq!(
-            graph.closure(&[2], 16),
-            Ok(Closure {
-                cgus: vec![0, 1, 2],
-                reached_boundary: true
-            })
-        );
-        assert_eq!(
-            graph.closure(&[3], 16),
-            Ok(Closure {
-                cgus: vec![0, 1, 2, 3, 4, 5],
-                reached_boundary: true
-            })
-        );
-        assert_eq!(
-            graph.closure(&[0], 16),
-            Ok(Closure {
-                cgus: vec![0],
-                reached_boundary: true
-            })
-        );
-        assert_eq!(graph.closure(&[3], 3), Err(6));
-        let orphan = CguGraph::build(vec![cgu("a", &["_leaf"], &[])]);
-        assert_eq!(
-            orphan.closure(&[0], 4),
-            Ok(Closure {
-                cgus: vec![0],
-                reached_boundary: false
-            })
-        );
     }
 
     #[test]
@@ -348,6 +292,20 @@ mod tests {
             undefined.into_iter().collect::<Vec<_>>(),
             ["_malloc", "_tab_icon"]
         );
+    }
+
+    #[test]
+    fn symbols_the_base_dropped_pull_in_their_defining_units_until_nothing_is_missing() {
+        let graph = CguGraph::build(vec![
+            cgu("patched", &["_row"], &["_closure", "_malloc", "_in_base"]),
+            cgu("closures", &["_closure"], &["_inner"]),
+            cgu("inner", &["_inner"], &[]),
+            cgu("unrelated", &["_other"], &[]),
+            cgu("in_base", &["_in_base"], &[]),
+        ]);
+        let known = |name: &str| name == "_malloc" || name == "_in_base";
+        assert_eq!(graph.complete(&[0], known, 8), Ok(vec![0, 1, 2]));
+        assert_eq!(graph.complete(&[0], known, 2), Err(3));
     }
 
     #[test]

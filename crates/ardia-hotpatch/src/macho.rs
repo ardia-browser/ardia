@@ -14,6 +14,7 @@ pub(crate) const ANCHOR: &str = "_ardia_hot_anchor";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SymKind {
     Text,
+    Const,
     Data,
     Tlv,
 }
@@ -79,6 +80,8 @@ pub(crate) fn section_kind(segment: &str, section: &str) -> Option<SymKind> {
         "__thread_vars" => Some(SymKind::Tlv),
         "__thread_data" | "__thread_bss" => None,
         "__text" if segment == "__TEXT" => Some(SymKind::Text),
+        "__const" => Some(SymKind::Const),
+        _ if segment == "__TEXT" || segment == "__DATA_CONST" => Some(SymKind::Const),
         _ => Some(SymKind::Data),
     }
 }
@@ -255,7 +258,11 @@ mod tests {
     #[test]
     fn sections_classify_like_the_dyld_layout() {
         assert_eq!(section_kind("__TEXT", "__text"), Some(SymKind::Text));
-        assert_eq!(section_kind("__TEXT", "__const"), Some(SymKind::Data));
+        assert_eq!(section_kind("__TEXT", "__const"), Some(SymKind::Const));
+        assert_eq!(section_kind("__TEXT", "__cstring"), Some(SymKind::Const));
+        assert_eq!(section_kind("__DATA_CONST", "__got"), Some(SymKind::Const));
+        assert_eq!(section_kind("__DATA", "__const"), Some(SymKind::Const));
+        assert_eq!(section_kind("__DATA", "__bss"), Some(SymKind::Data));
         assert_eq!(section_kind("__DATA", "__thread_vars"), Some(SymKind::Tlv));
         assert_eq!(section_kind("__DATA", "__thread_bss"), None);
         assert_eq!(section_kind("__DATA", "__data"), Some(SymKind::Data));

@@ -7,6 +7,7 @@ use crate::macho::{ANCHOR, BaseIndex, BaseSym, SymKind};
 use crate::wire::PatchMessage;
 
 pub(crate) const GOT_SYMBOL: &str = "___ardia_got";
+pub(crate) const KEEP_SYMBOL: &str = "___ardia_keep";
 const GOT_SLOT_BYTES: u64 = 8;
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -16,14 +17,23 @@ pub(crate) struct StubPlan {
     pub(crate) got_targets: Vec<u64>,
     pub(crate) tlv_stubs: BTreeSet<String>,
     pub(crate) blocked: Vec<String>,
+    pub(crate) keep: Vec<String>,
 }
 
 pub(crate) fn plan(
     defined: &HashSet<&str>,
     undefined: &BTreeSet<&str>,
     base: &HashMap<String, BaseSym>,
+    keep: &[String],
 ) -> StubPlan {
-    let mut plan = StubPlan::default();
+    let mut plan = StubPlan {
+        keep: keep
+            .iter()
+            .filter(|name| defined.contains(name.as_str()))
+            .cloned()
+            .collect(),
+        ..StubPlan::default()
+    };
     for &name in undefined {
         if name == ANCHOR || defined.contains(name) {
             continue;
@@ -39,8 +49,8 @@ pub(crate) fn plan(
             SymKind::Tlv => {
                 plan.tlv_stubs.insert(name.to_owned());
             }
-            SymKind::Data if sym.exported => {}
-            SymKind::Data => plan.blocked.push(name.to_owned()),
+            SymKind::Data | SymKind::Const if sym.exported => {}
+            SymKind::Data | SymKind::Const => plan.blocked.push(name.to_owned()),
         }
     }
     plan.asm = assembly(&plan);
@@ -79,6 +89,16 @@ fn assembly(plan: &StubPlan) -> String {
     }
     let _ = writeln!(
         out,
+        ".section __DATA,__ardia_keep\n.globl {KEEP_SYMBOL}\n.p2align 3\n{KEEP_SYMBOL}:"
+    );
+    for name in &plan.keep {
+        let _ = writeln!(out, "\t.quad \"{name}\"");
+    }
+    if plan.keep.is_empty() {
+        out.push_str("\t.quad 0\n");
+    }
+    let _ = writeln!(
+        out,
         ".section __DATA,__ardia_got\n.globl {GOT_SYMBOL}\n.p2align 3\n{GOT_SYMBOL}:"
     );
     for slot in 0..plan.got_targets.len().max(1) {
@@ -92,6 +112,7 @@ pub(crate) fn payload(
     base: &BaseIndex,
     bundle: &HashMap<String, BaseSym>,
     plan: &StubPlan,
+    live: &HashSet<&str>,
 ) -> Result<PatchMessage> {
     let new_base_address = bundle
         .get(ANCHOR)
@@ -111,7 +132,9 @@ pub(crate) fn payload(
             continue;
         };
         match (sym.kind, host.kind) {
-            (SymKind::Text, SymKind::Text) => map.push((host.unslid_addr, sym.unslid_addr)),
+            (SymKind::Text, SymKind::Text) if live.contains(name.as_str()) => {
+                map.push((host.unslid_addr, sym.unslid_addr))
+            }
             (SymKind::Tlv, SymKind::Tlv) => tlv_syncs.push((sym.unslid_addr, host.unslid_addr)),
             _ => {}
         }
@@ -175,7 +198,7 @@ mod tests {
     fn stubs_route_host_functions_through_the_got_and_share_host_thread_locals() {
         let defined = HashSet::from([ROW]);
         let undefined = BTreeSet::from([ICON, STATIC, BUILDING, "_malloc", "_objc_msgSend"]);
-        let plan = plan(&defined, &undefined, &base().syms);
+        let plan = plan(&defined, &undefined, &base().syms, &[ROW.to_owned()]);
         assert_eq!(plan.trampolines.iter().collect::<Vec<_>>(), [ICON]);
         assert_eq!(plan.got_targets, [0x1_0000_8000]);
         assert_eq!(plan.tlv_stubs.iter().collect::<Vec<_>>(), [BUILDING]);
@@ -202,6 +225,7 @@ mod tests {
             &HashSet::new(),
             &BTreeSet::from([PRIVATE, ROW]),
             &base().syms,
+            &[],
         );
         assert_eq!(plan.blocked, [PRIVATE]);
         assert_eq!(plan.got_targets, [0x1_0000_4000]);
@@ -209,7 +233,7 @@ mod tests {
 
     #[test]
     fn an_empty_plan_still_defines_the_anchor_and_got() {
-        let plan = plan(&HashSet::new(), &BTreeSet::new(), &base().syms);
+        let plan = plan(&HashSet::new(), &BTreeSet::new(), &base().syms, &[]);
         assert!(
             plan.asm
                 .contains(&format!("{GOT_SYMBOL}:\nLardia_got_0:\n\t.quad 0\n"))
@@ -221,7 +245,7 @@ mod tests {
     fn the_linked_bundle_yields_the_jump_map_got_fixups_and_tlv_syncs() {
         let defined = HashSet::from([ROW, PANE]);
         let undefined = BTreeSet::from([ICON, STATIC, BUILDING, ANCHOR]);
-        let plan = plan(&defined, &undefined, &base().syms);
+        let plan = plan(&defined, &undefined, &base().syms, &[ROW.to_owned()]);
         let bundle = defined_symbols(&macho(&[
             (ANCHOR, Place::Text, 0, SymbolScope::Dynamic),
             (ROW, Place::Text, 16, SymbolScope::Linkage),
@@ -248,6 +272,7 @@ mod tests {
             &base(),
             &bundle,
             &plan,
+            &HashSet::from([ROW]),
         )
         .expect("payload");
         let at = |name: &str| bundle[name].unslid_addr;
@@ -264,14 +289,15 @@ mod tests {
     #[test]
     fn got_slots_are_consecutive_quads() {
         let undefined = BTreeSet::from([ROW, ICON]);
-        let plan = plan(&HashSet::new(), &undefined, &base().syms);
+        let plan = plan(&HashSet::new(), &undefined, &base().syms, &[]);
         let bundle = HashMap::from([
             (ANCHOR.to_owned(), sym(0x10, SymKind::Text, true)),
             (GOT_SYMBOL.to_owned(), sym(0x8000, SymKind::Data, true)),
             (ROW.to_owned(), sym(0x20, SymKind::Text, false)),
             (ICON.to_owned(), sym(0x30, SymKind::Text, false)),
         ]);
-        let message = payload("p".into(), &base(), &bundle, &plan).expect("payload");
+        let message =
+            payload("p".into(), &base(), &bundle, &plan, &HashSet::from([ROW])).expect("payload");
         assert_eq!(
             message.got_fixups,
             [(0x8000, 0x1_0000_4000), (0x8008, 0x1_0000_8000)]

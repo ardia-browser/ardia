@@ -116,9 +116,10 @@ fn index(args: Vec<OsString>) -> ExitCode {
     match BaseIndex::load(&PathBuf::from(binary)) {
         Ok(index) => {
             println!(
-                "{} symbols: {} text, {} data, {} thread-local descriptors; anchor {:#x}",
+                "{} symbols: {} text, {} read-only, {} writable data, {} thread-local descriptors; anchor {:#x}",
                 index.syms.len(),
                 index.count(SymKind::Text),
+                index.count(SymKind::Const),
                 index.count(SymKind::Data),
                 index.count(SymKind::Tlv),
                 index.anchor_addr

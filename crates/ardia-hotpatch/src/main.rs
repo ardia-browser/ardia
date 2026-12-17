@@ -5,6 +5,8 @@ mod cgu_graph;
 #[cfg(target_os = "macos")]
 mod cli;
 #[cfg(target_os = "macos")]
+mod func_graph;
+#[cfg(target_os = "macos")]
 mod macho;
 #[cfg(target_os = "macos")]
 mod patcher;

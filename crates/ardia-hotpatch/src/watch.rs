@@ -78,7 +78,7 @@ fn serve(options: &WatchOptions) -> Result<Exit> {
     tty::raise_open_file_limit();
     let (sender, events) = mpsc::channel();
     listen(&options.socket, sender.clone())?;
-    let _watcher = watch_files(options, sender.clone())?;
+    let mut watcher = watch_files(options, sender.clone())?;
     let mut session = Session::start(options)?;
     let _raw = RawTty::enable();
     tty::forward_keys(sender, Event::Key, Event::InputClosed);
@@ -103,7 +103,9 @@ fn serve(options: &WatchOptions) -> Result<Exit> {
         match event {
             None => {
                 deadline = None;
-                session.changed(std::mem::take(&mut pending), &events);
+                let changed = std::mem::take(&mut pending);
+                rewatch(&mut watcher, &changed);
+                session.changed(changed, &events);
             }
             Some(Event::Files(paths)) => {
                 pending.extend(paths);
@@ -166,6 +168,13 @@ fn listen(socket: &Path, sender: Sender<Event>) -> Result<()> {
     Ok(())
 }
 
+fn rewatch(watcher: &mut notify::RecommendedWatcher, paths: &BTreeSet<PathBuf>) {
+    for path in paths.iter().filter(|path| path.is_file()) {
+        let _ = watcher.unwatch(path);
+        let _ = watcher.watch(path, RecursiveMode::NonRecursive);
+    }
+}
+
 fn watch_files(
     options: &WatchOptions,
     sender: Sender<Event>,
@@ -177,7 +186,7 @@ fn watch_files(
         };
         if !matches!(
             event.kind,
-            EventKind::Create(_) | EventKind::Modify(_) | EventKind::Any
+            EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_) | EventKind::Any
         ) {
             return;
         }
@@ -403,7 +412,8 @@ impl<'a> Session<'a> {
             Ok(apply_ms) => {
                 patcher.commit();
                 say(&format!(
-                    "[tier2] {crate_name} ({} CGUs, {}KB) rustc {:.0}ms + ld {:.0}ms + apply {apply_ms:.1}ms = {:.0}ms{}",
+                    "[tier2] {crate_name} ({} changed fns, {} CGUs, {}KB) rustc {:.0}ms + ld {:.0}ms + apply {apply_ms:.1}ms = {:.0}ms{}",
+                    built.changed,
                     built.cgus,
                     built.bytes / 1024,
                     built.rustc_ms,
@@ -519,6 +529,54 @@ impl<'a> Session<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atomic_editor_saves_keep_reporting_after_the_file_is_replaced() {
+        let repo = std::env::temp_dir().join(format!("hr-wave5-watch-{}", std::process::id()));
+        let src = repo.join("crates/ardia-ui/src");
+        let tokens = repo.join("profile/dev-tokens.json");
+        for dir in HOT_CRATES.map(|name| repo.join("crates").join(name).join("src")) {
+            fs::create_dir_all(dir).expect("made");
+        }
+        fs::create_dir_all(tokens.parent().expect("parent")).expect("made");
+        let file = src.join("row.rs");
+        fs::write(&file, "fn a() {}").expect("written");
+        let options = WatchOptions {
+            repo: repo.clone(),
+            binary: PathBuf::new(),
+            socket: PathBuf::new(),
+            tokens,
+            invocations: PathBuf::new(),
+            incremental: PathBuf::new(),
+            work_root: PathBuf::new(),
+            tokens_only: false,
+        };
+        let (sender, events) = mpsc::channel();
+        let mut watcher = watch_files(&options, sender).expect("watching");
+        let saw_row = |events: &Receiver<Event>| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while let Ok(event) =
+                events.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
+                if let Event::Files(paths) = event
+                    && paths.iter().any(|path| path.ends_with("row.rs"))
+                {
+                    return true;
+                }
+            }
+            false
+        };
+        for body in ["fn a() { 1; }", "fn a() { 2; }"] {
+            let staged = src.join(".row.rs.swap");
+            fs::write(&staged, body).expect("staged");
+            fs::rename(&staged, &file).expect("renamed");
+            assert!(saw_row(&events), "no event after saving {body}");
+            while events.try_recv().is_ok() {}
+            rewatch(&mut watcher, &BTreeSet::from([file.clone()]));
+        }
+        drop(watcher);
+        fs::remove_dir_all(&repo).expect("cleaned");
+    }
 
     #[test]
     fn token_overrides_count_every_leaf() {

@@ -31,7 +31,9 @@ Options:
                        crate and relinks a few object files per edit (scripts/dev-hot). Not with --release
   --hot-reload         Turn on GPUI's hot reload (the ardia-app hot-reload feature, else gpui/hot-reload) and link
                        for patching: -C link-arg=-Wl,-export_dynamic -C link-arg=-Wl,-no_deduplicate
-                       -C symbol-mangling-version=v0 on Apple Silicon only. A dev build only, never --release
+                       -C symbol-mangling-version=v0, and with RUSTC_BOOTSTRAP=1 -Z default-visibility=interposable
+                       -Z direct-access-external-data=no, so the base exports its statics and patches reach
+                       them through the GOT. Apple Silicon only; a dev build only, never --release
   --dev-fast           Link fast for a dev build: -C link-arg=-Wl,-no_deduplicate (ld-prime's dedup pass is half
                        of a dev link), the dev-fast profile when Cargo.toml has one, and no pre-main library
                        check (a dev-dylib build loads its own library). Release builds keep deduplication;
@@ -266,7 +268,8 @@ if [[ $hot_reload -eq 1 ]]; then
   else
     cargo_flags+=(--features gpui/hot-reload)
   fi
-  dev_link="-C link-arg=-Wl,-export_dynamic -C link-arg=-Wl,-no_deduplicate -C symbol-mangling-version=v0"
+  dev_link="-C link-arg=-Wl,-export_dynamic -C link-arg=-Wl,-no_deduplicate -C symbol-mangling-version=v0 -Z default-visibility=interposable -Z direct-access-external-data=no"
+  release_rustflags+=(RUSTC_BOOTSTRAP=1)
 elif [[ $dev_fast -eq 1 ]]; then
   dev_link="-C link-arg=-Wl,-no_deduplicate"
 fi
@@ -275,7 +278,7 @@ if [[ -n "$dev_link" ]]; then
     x86_64) dev_rustflags_var=CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS ;;
     *) dev_rustflags_var=CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS ;;
   esac
-  release_rustflags=("$dev_rustflags_var=${!dev_rustflags_var:+${!dev_rustflags_var} }$dev_link")
+  release_rustflags+=("$dev_rustflags_var=${!dev_rustflags_var:+${!dev_rustflags_var} }$dev_link")
   for rustflags_var in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS; do
     if [[ -n "${!rustflags_var:-}" ]]; then
       printf 'build-gpui-macos: warning: %s overrides the dev link flags (%s), so the build links slower and ardia-hotpatch cannot patch it\n' "$rustflags_var" "$dev_link" >&2

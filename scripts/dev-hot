@@ -25,6 +25,8 @@ Options:
 Environment:
   CARGO_TARGET_DIR     Where cargo builds (default: target); the app lands in <target>/gpui-app-hot,
                        the captured rustc invocations in <target>/.hot-cache/rustc-invocations.json
+  ARDIA_FRAME_TAP      Passed to the app, so a --background instance keeps drawing and films each
+                       window into <dir>/window-<id>-<segment>.mp4
 EOF
 }
 
@@ -87,6 +89,7 @@ tokens="$data_dir/dev-tokens.json"
 socket="/tmp/ardia-hot-$$.sock"
 work_root="/tmp/ardia-hot"
 app_pid=""
+watcher=""
 
 [[ -f "$tokens" ]] || printf '{}\n' >"$tokens"
 
@@ -111,6 +114,7 @@ quit_app() {
 }
 
 cleanup() {
+  [[ -z "$watcher" ]] || kill -TERM "$watcher" 2>/dev/null || true
   quit_app
   rm -f "$socket"
   [[ -t 0 ]] && stty sane 2>/dev/null || true
@@ -143,6 +147,7 @@ launch_app() {
   [[ $background -eq 1 ]] && flags=(-g -n --env ARDIA_BACKGROUND=1)
   flags+=(--env "ARDIA_DATA_DIR=$data_dir" --env ARDIA_HOT_RELOAD=1)
   flags+=(--env "ARDIA_HOT_TOKENS_FILE=$tokens" --env "ARDIA_HOT_RELOAD_SOCKET=$socket")
+  [[ -z "${ARDIA_FRAME_TAP:-}" ]] || flags+=(--env "ARDIA_FRAME_TAP=$ARDIA_FRAME_TAP")
   while [[ ! -S "$socket" ]] && ((waited < 200)); do
     sleep 0.05
     waited=$((waited + 1))
@@ -176,7 +181,10 @@ while true; do
     --invocations "$cache" \
     --incremental "$target_dir/dev-hot/incremental" \
     --work-root "$work_root" \
-    ${watch_flags[@]+"${watch_flags[@]}"} || status=$?
+    ${watch_flags[@]+"${watch_flags[@]}"} <&0 &
+  watcher=$!
+  wait "$watcher" || status=$?
+  watcher=""
   wait "$launcher" 2>/dev/null || true
   app_pid="$(running_pid)"
   quit_app

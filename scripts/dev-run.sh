@@ -171,10 +171,11 @@ sha256() {
 
 build() {
   [[ "$(uname -m)" == arm64 ]] || fail "dev-run links for Apple Silicon; use scripts/build-gpui-macos.sh on an Intel Mac"
-  local features=() cargo_cmd=(cargo) codegen=() unset_flags=() link deployment="" line
+  local features=() cargo_cmd=(cargo) codegen=() unset_flags=() bootstrap=() link deployment="" line
   if [[ $hot_reload -eq 1 ]]; then
     features+=(--features "$hot_feature")
-    link="-C link-arg=-Wl,-export_dynamic -C link-arg=-Wl,-no_deduplicate -C symbol-mangling-version=v0"
+    link="-C link-arg=-Wl,-export_dynamic -C link-arg=-Wl,-no_deduplicate -C symbol-mangling-version=v0 -Z default-visibility=interposable -Z direct-access-external-data=no"
+    bootstrap=(RUSTC_BOOTSTRAP=1)
   else
     link="-C link-arg=-Wl,-no_deduplicate"
   fi
@@ -208,7 +209,7 @@ build() {
   [[ $cranelift -eq 0 ]] || described="$described, cranelift"
   say "building ardia-app ($described)"
   ${slot[@]+"${slot[@]}"} env ${unset_flags[@]+"${unset_flags[@]}"} \
-    CARGO_TARGET_DIR="$build_target" \
+    CARGO_TARGET_DIR="$build_target" ${bootstrap[@]+"${bootstrap[@]}"} \
     CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="${CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS:+$CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS }$link" \
     ARDIA_LINK_CHROMIUM_FRAMEWORK="$framework/Chromium Framework" \
     MACOSX_DEPLOYMENT_TARGET="$deployment" \

@@ -209,10 +209,38 @@ pub trait PaneSpec: PartialEq + Clone + 'static {}
 
 impl<T: PartialEq + Clone + 'static> PaneSpec for T {}
 
-#[derive(Default)]
-struct Panes(std::collections::HashMap<EntityId, Rc<PaneParts>>);
+struct Panes {
+    parts: std::collections::HashMap<EntityId, Rc<PaneParts>>,
+    _hot_reload: gpui::Subscription,
+}
 
 impl gpui::Global for Panes {}
+
+fn panes(cx: &mut App) -> &mut Panes {
+    if !cx.has_global::<Panes>() {
+        let _hot_reload = cx.observe_global::<gpui::HotReloadGeneration>(invalidate_every_pane);
+        cx.set_global(Panes {
+            parts: Default::default(),
+            _hot_reload,
+        });
+    }
+    cx.global_mut::<Panes>()
+}
+
+fn invalidate_every_pane(cx: &mut App) {
+    let Some(panes) = cx.try_global::<Panes>() else {
+        return;
+    };
+    let every: Vec<_> = panes
+        .parts
+        .iter()
+        .map(|(pane, parts)| (*pane, Rc::clone(parts)))
+        .collect();
+    for (pane, parts) in every {
+        parts.invalidate(cx);
+        cx.notify(pane);
+    }
+}
 
 pub struct Pane<S: PaneSpec> {
     parts: Rc<PaneParts>,
@@ -228,12 +256,10 @@ impl<S: PaneSpec> Pane<S> {
         cx: &mut Context<Self>,
     ) -> Self {
         let pane = cx.entity_id();
-        cx.default_global::<Panes>()
-            .0
-            .insert(pane, Rc::clone(&parts));
+        panes(cx).parts.insert(pane, Rc::clone(&parts));
         cx.on_release(move |_, cx| {
             if cx.has_global::<Panes>() {
-                cx.global_mut::<Panes>().0.remove(&pane);
+                cx.global_mut::<Panes>().parts.remove(&pane);
             }
             take_holed(pane);
         })
@@ -281,7 +307,8 @@ impl<S: PaneSpec> Render for Pane<S> {
             self.props.as_ref().map(|(props, spec)| {
                 crate::window::parts::building_in(&self.parts, props, stamp, || {
                     props.with_window(window, |chrome, window| {
-                        (self.draw)(chrome, spec, window, cx)
+                        let app: &mut App = cx;
+                        gpui::call_hot_fn4(self.draw, chrome, spec, window, app)
                     })
                 })
             })
@@ -502,7 +529,7 @@ impl Redraw {
     pub fn run(self, window: &mut Window, cx: &mut App) {
         let parts = self
             .pane
-            .and_then(|pane| cx.try_global::<Panes>()?.0.get(&pane).cloned());
+            .and_then(|pane| cx.try_global::<Panes>()?.parts.get(&pane).cloned());
         if let Some(parts) = &parts {
             parts.note_activity();
         }
@@ -558,9 +585,9 @@ pub fn draw_sidebar(
 ) -> AnyElement {
     crate::sidebar::group_list::motion::with_folds(window, cx, |window| {
         if c.layout.sidebar.is_some() {
-            crate::sidebar::docked_sidebar(c, window, spec.rect)
+            gpui::hot_call!(crate::sidebar::docked_sidebar, c, window, spec.rect)
         } else {
-            crate::sidebar::sidebar_body(c, window)
+            gpui::hot_call!(crate::sidebar::sidebar_body, c, window)
         }
     })
 }
@@ -571,7 +598,7 @@ pub struct TabStripSpec {
 }
 
 pub fn draw_tab_strip(c: &Chrome, spec: &TabStripSpec, _: &mut Window, _: &mut App) -> AnyElement {
-    crate::sidebar::tab_strip::tab_strip(&c.ink(), spec.rect)
+    gpui::hot_call!(crate::sidebar::tab_strip::tab_strip, &c.ink(), spec.rect)
 }
 
 #[derive(Clone, PartialEq)]
@@ -610,9 +637,9 @@ pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App)
         .when(toolbar_row > 0.0 && !spec.collapsed_toolbar, |this| {
             this.child(match c.active {
                 Some(tab) if spec.developer_bar => {
-                    crate::content::developer_bar::developer_bar(c, tab, card.w)
+                    gpui::hot_call!(crate::content::developer_bar::developer_bar, c, tab, card.w)
                 }
-                _ => crate::content::toolbar::toolbar(c, card, None),
+                _ => gpui::hot_call!(crate::content::toolbar::toolbar, c, card, None),
             })
         })
         .when(bookmarks_bar > 0.0, |this| {
@@ -627,7 +654,15 @@ pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App)
                         crate::chrome_slots::SlotId::BookmarksBar,
                         c.window.id.as_str(),
                         None,
-                        || crate::bookmarks_bar::bookmarks_bar(c, card.w, window, cx),
+                        || {
+                            gpui::hot_call!(
+                                crate::bookmarks_bar::bookmarks_bar,
+                                c,
+                                card.w,
+                                window,
+                                cx
+                            )
+                        },
                     )),
             )
         })
@@ -641,9 +676,9 @@ pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App)
                     .h(px(share_bar))
                     .overflow_hidden()
                     .children(
-                        spec.share_tab
-                            .as_ref()
-                            .and_then(|tab| crate::media::share::share_bar(c, tab)),
+                        spec.share_tab.as_ref().and_then(|tab| {
+                            gpui::hot_call!(crate::media::share::share_bar, c, tab)
+                        }),
                     ),
             )
         })

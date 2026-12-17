@@ -117,7 +117,7 @@ class PageLinks : public content::WebContentsUserData<PageLinks>,
   std::set<std::string> pending_restore_frames_;
   std::optional<std::string> script_id_;
   std::optional<std::string> replacing_;
-  int registered_config_ = 0;
+  int registered_config_ = -1;
   bool enabling_ = false;
   bool registering_ = false;
   int session_ = 0;

@@ -1268,11 +1268,11 @@
   };
   const syncEyeInput = () => {
     if (revealedField && revealedField.isConnected === false) conceal();
-    if (eyeField && eyeField.isConnected === false) {
-      hideEye();
-      if (!revealedField) setEyeListeners(false);
-    }
-    if (!activeIsInput() && !eyeField && !revealedField) setEyeInput(false);
+    if (eyeField && eyeField.isConnected === false) hideEye();
+    const active = document.activeElement;
+    const onInput = !!active && (typeof HTMLInputElement === "function" ? active instanceof HTMLInputElement : active.localName === "input");
+    if (!eyeField && !revealedField && !(onInput && isPassword(active))) setEyeListeners(false);
+    if (!onInput && !eyeField && !revealedField) setEyeInput(false);
   };
   const onEyeInputFocusOut = guard(syncEyeInput);
   const setEyeInput = (on) => {
@@ -1295,6 +1295,8 @@
         updateEye();
       } else if (eyeListening) {
         updateEye();
+      } else if (eyeInputListening) {
+        syncEyeInput();
       }
     }),
     true,

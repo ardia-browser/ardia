@@ -82,6 +82,7 @@ void PageLinks::ResetSession() {
   pending_restore_frames_.clear();
   script_id_.reset();
   replacing_.reset();
+  registered_config_ = -1;
   enabling_ = false;
   registering_ = false;
   std::map<int, Answer> pending = std::move(pending_);
@@ -209,6 +210,7 @@ void PageLinks::ScriptAdded(std::optional<base::DictValue> added) {
   replacing_.reset();
   if (!id) {
     script_id_ = std::move(replaced);
+    registered_config_ = -1;
     Recover();
     return;
   }

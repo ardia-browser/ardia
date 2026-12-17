@@ -2069,24 +2069,41 @@
       };
       const progressed = (m) => m.readyState >= 2 && m.currentTime > 0;
       const SHADOW_DEPTH = 8;
-      const shadowMediaIn = (root, depth, found) => {
-        if (depth > SHADOW_DEPTH) return found;
+      const shadowTreeIn = (root, depth, out) => {
+        if (depth > SHADOW_DEPTH) return out;
         for (const el of root.querySelectorAll("*")) {
           const inner = el.shadowRoot;
           if (!inner) continue;
-          for (const m of inner.querySelectorAll("video, audio")) found.push(m);
-          shadowMediaIn(inner, depth + 1, found);
+          out.roots.push(inner);
+          for (const m of inner.querySelectorAll("video, audio")) out.media.push(m);
+          shadowTreeIn(inner, depth + 1, out);
         }
-        return found;
+        return out;
       };
-      const shadowMedia = () => shadowMediaIn(document, 0, []);
+      const shadowTree = () => shadowTreeIn(document, 0, { media: [], roots: [] });
+      const shadowMedia = () => shadowTree().media;
       const anyProgressed = () => [...attempted, ...document.querySelectorAll("video, audio"), ...shadowMedia()].some(progressed);
       const after = (ms, fn) => setTimeout(guard(fn), ms);
       let pendingOffer = 0;
       let pendingOfferAddress = "";
+      const shadowObservers = [];
+      const observedShadowRoots = new Set();
+      const stopShadowObservers = () => {
+        for (const observer of shadowObservers) observer.disconnect();
+        shadowObservers.length = 0;
+        observedShadowRoots.clear();
+      };
+      const observeShadowTarget = (target) => {
+        if (!nativeMutationObserver || !target || observedShadowRoots.has(target)) return;
+        observedShadowRoots.add(target);
+        const observer = new nativeMutationObserver(watchShadowMediaPlaying);
+        observer.observe(target, { childList: true, subtree: true });
+        shadowObservers.push(observer);
+      };
       const cancelOffer = () => {
         if (pendingOffer) clearTimeout(pendingOffer);
         pendingOffer = 0;
+        stopShadowObservers();
       };
       const forgetRefusalElsewhere = () => {
         if (refused && refusedAddress !== location.href) {
@@ -2101,12 +2118,14 @@
       const armOffer = (keySystem, stage) => {
         onAddressChange();
         if (pendingOffer) return;
-        watchShadowMediaPlaying();
         pendingOfferAddress = location.href;
         pendingOffer = after(GRACE_MS, () => {
           pendingOffer = 0;
+          stopShadowObservers();
           if (location.href === pendingOfferAddress && !anyProgressed()) needsProtectedPlayback(refused || keySystem, refusedStage || stage);
         });
+        observeShadowTarget(document);
+        watchShadowMediaPlaying();
       };
       const watchedShadowMedia = new WeakSet();
       const watchShadowPlaying = (m) => {
@@ -2115,13 +2134,28 @@
         m.addEventListener("playing", guard(cancelOffer));
       };
       const watchShadowMediaPlaying = guard(() => {
-        for (const m of shadowMedia()) watchShadowPlaying(m);
+        if (!pendingOffer) return;
+        const tree = shadowTree();
+        for (const root of tree.roots) observeShadowTarget(root);
+        for (const m of tree.media) watchShadowPlaying(m);
       });
+      const styleVisible = (el) => {
+        const style = getComputedStyle(el);
+        return style.display !== "none" && style.visibility !== "hidden" && style.visibility !== "collapse" && !(parseFloat(style.opacity) <= 0);
+      };
+      const parentOrHost = (node) => {
+        if (node.parentElement) return node.parentElement;
+        if (node.parentNode && node.parentNode.host) return node.parentNode.host;
+        const root = typeof node.getRootNode === "function" ? node.getRootNode() : null;
+        return root && root.host ? root.host : null;
+      };
       const shownVideo = (el) => {
         const r = el.getBoundingClientRect();
         if (!(r.width > 1 && r.height > 1)) return false;
-        const style = getComputedStyle(el);
-        return style.display !== "none" && style.visibility !== "hidden" && style.visibility !== "collapse" && !(parseFloat(style.opacity) <= 0);
+        for (let node = el, depth = 0; node && depth < 32; node = parentOrHost(node), depth++) {
+          if (!styleVisible(node)) return false;
+        }
+        return true;
       };
       const isVideo = (m) => m.localName === "video";
       const showsPlayer = guard(() => {

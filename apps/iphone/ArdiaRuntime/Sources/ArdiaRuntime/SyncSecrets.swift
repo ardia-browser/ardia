@@ -50,7 +50,9 @@ nonisolated public struct SyncSecrets: Sendable {
       try await seal(entropy, deviceId: deviceId)
     } catch {
       switch error {
-      case .kept: try items.write(entropy, to: .syncEntropy(deviceId: deviceId))
+      case .kept(.passcodeRequired): try items.write(entropy, to: .syncEntropy(deviceId: deviceId))
+      case .kept(.unavailable): throw .unavailable
+      case .kept: throw .failed(errSecInternalComponent)
       case .unsaved(let problem): throw problem
       }
     }

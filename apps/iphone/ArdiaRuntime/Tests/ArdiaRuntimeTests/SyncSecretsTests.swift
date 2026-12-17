@@ -48,9 +48,11 @@ struct SyncSecretsTests {
     var key = SymmetricKey(size: .bits256)
     var passcodeSet = true
     var answer: VaultKeyProblem?
+    var sealProblem: VaultKeyProblem?
 
     func set(passcodeSet: Bool) { self.passcodeSet = passcodeSet }
     func set(answer: VaultKeyProblem?) { self.answer = answer }
+    func set(sealProblem: VaultKeyProblem?) { self.sealProblem = sealProblem }
     func replaceKey() { key = SymmetricKey(size: .bits256) }
 
     func prepare() throws(VaultKeyProblem) {
@@ -59,6 +61,7 @@ struct SyncSecretsTests {
 
     func seal(_ secret: Data) throws(VaultKeyProblem) -> Data {
       try prepare()
+      if let sealProblem { throw sealProblem }
       guard let sealed = try? ChaChaPoly.seal(secret, using: key).combined else { throw .failed }
       return sealed
     }
@@ -147,7 +150,49 @@ struct SyncSecretsTests {
     #expect(try secrets.startSecret(deviceId: device) == (try derived(entropy)))
   }
 
-  @Test("A phrase sealed to a different key reads as lost, and nothing is deleted")
+  @Test("A new pairing that can't reach the Face ID key fails instead of writing the readable phrase", arguments: [VaultKeyProblem.failed, .unavailable])
+  func pairingSealFails(problem: VaultKeyProblem) async throws {
+    await keys.set(sealProblem: problem)
+    await #expect(throws: KeychainProblem.self) { try await secrets.save(entropy: entropy, deviceId: device) }
+    #expect(items[legacy] == nil)
+    #expect(items[sealed] == nil)
+    #expect(items[material] == nil)
+  }
+
+  @Test("Face ID that can't be checked right now refuses the fill and keeps every copy")
+  func faceIDUnavailable() async throws {
+    try await secrets.save(entropy: entropy, deviceId: device)
+    await keys.set(answer: .unavailable)
+    await #expect(throws: VaultKeyProblem.unavailable) { try await secrets.entropy(deviceId: device, reason: "Fill") }
+    #expect(items[sealed] != nil)
+    #expect(items[material] != nil)
+    await keys.set(answer: nil)
+    #expect(try await secrets.entropy(deviceId: device, reason: "Fill") == entropy)
+  }
+
+  @Test("Removing the passcode loses the Face ID copy but sync keeps running from the material")
+  func passcodeRemoved() async throws {
+    try await secrets.save(entropy: entropy, deviceId: device)
+    items.delete(sealed)
+    await keys.replaceKey()
+    await keys.set(passcodeSet: false)
+    await #expect(throws: VaultKeyProblem.keyLost) { try await secrets.entropy(deviceId: device, reason: "Fill") }
+    #expect(try secrets.startSecret(deviceId: device) == (try derived(entropy)))
+    #expect(await secrets.migrate(deviceId: device) == .nothing)
+    #expect(items[legacy] == nil)
+  }
+
+  @Test("A phone restored from a backup has no copy of the phrase and asks to connect again")
+  func restoredFromBackup() async throws {
+    try await secrets.save(entropy: entropy, deviceId: device)
+    for item in [sealed, material, legacy] { items.delete(item) }
+    await keys.replaceKey()
+    #expect(throws: KeychainProblem.missing) { try secrets.startSecret(deviceId: device) }
+    await #expect(throws: VaultKeyProblem.keyLost) { try await secrets.entropy(deviceId: device, reason: "Fill") }
+    #expect(await secrets.migrate(deviceId: device) == .nothing)
+  }
+
+  @Test("A phrase sealed to an invalidated or replaced key reads as lost, and nothing is deleted")
   func wrongKey() async throws {
     try await secrets.save(entropy: entropy, deviceId: device)
     await keys.replaceKey()

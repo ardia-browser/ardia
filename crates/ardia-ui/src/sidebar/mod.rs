@@ -1815,7 +1815,11 @@ fn pages(
                 recording_log: paint_log::recording(),
                 text_bits,
                 accent_bits,
-                rest: page_snapshots::RestMark::now(&c.state.settings, c.host.favicon_revision()),
+                rest: page_snapshots::RestMark::now(
+                    &c.state.settings,
+                    c.host.favicon_revision(),
+                    &c.window.chrome.selection,
+                ),
             };
             let cached = page_snapshots::cached(&slot_key, |entry| {
                 let valid = entry.key == snap_key

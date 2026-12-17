@@ -4,8 +4,8 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
-use ardia_state::ProfileId;
 use ardia_state::settings::Settings;
+use ardia_state::{ProfileId, TabId};
 use ardia_theme::layout::sidebar;
 use gpui::{Bounds, Pixels, Point};
 
@@ -31,7 +31,7 @@ impl PartialEq for RestMark {
 impl Eq for RestMark {}
 
 impl RestMark {
-    pub(super) fn now(settings: &Arc<Settings>, favicons: u64) -> Self {
+    pub(super) fn now(settings: &Arc<Settings>, favicons: u64, selection: &[TabId]) -> Self {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         crate::i18n::active().hash(&mut hasher);
         crate::chrome_slots::revision(SlotId::SidebarTabRow).hash(&mut hasher);
@@ -39,6 +39,7 @@ impl RestMark {
         sidebar::row_height().to_bits().hash(&mut hasher);
         sidebar::row_gap().to_bits().hash(&mut hasher);
         favicons.hash(&mut hasher);
+        selection.hash(&mut hasher);
         Self {
             look: hasher.finish(),
             settings: Arc::downgrade(settings),
@@ -282,10 +283,25 @@ mod tests {
     #[test]
     fn a_rest_mark_changes_with_settings_or_favicons_and_holds_across_frames() {
         let settings = Arc::new(Settings::default());
-        let first = RestMark::now(&settings, 0);
-        assert_eq!(first, RestMark::now(&settings, 0));
+        let first = RestMark::now(&settings, 0, &[]);
+        assert_eq!(first, RestMark::now(&settings, 0, &[]));
         let replaced = Arc::new((*settings).clone());
-        assert_ne!(first, RestMark::now(&replaced, 0));
-        assert_ne!(first, RestMark::now(&settings, 1));
+        assert_ne!(first, RestMark::now(&replaced, 0, &[]));
+        assert_ne!(first, RestMark::now(&settings, 1, &[]));
+    }
+
+    #[test]
+    fn a_rest_mark_changes_when_the_tab_selection_does() {
+        let settings = Arc::new(Settings::default());
+        let one = [TabId::new("tab-1")];
+        let both = [TabId::new("tab-1"), TabId::new("tab-2")];
+        let selected = RestMark::now(&settings, 0, &one);
+        assert_eq!(selected, RestMark::now(&settings, 0, &one));
+        assert_ne!(selected, RestMark::now(&settings, 0, &[]));
+        assert_ne!(selected, RestMark::now(&settings, 0, &both));
+        assert_ne!(
+            selected,
+            RestMark::now(&settings, 0, &[TabId::new("tab-2")])
+        );
     }
 }

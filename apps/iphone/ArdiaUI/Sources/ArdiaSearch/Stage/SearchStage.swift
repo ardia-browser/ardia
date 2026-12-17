@@ -410,14 +410,14 @@ struct SearchStage: View {
       if query.context.currentPage != nil { selectAllToken += 1 }
     }
     wantsFocus = true
+    let generation = machine.generation
     if reduceMotion {
       backdropShown = true
       morph = 1
-      withAnimation(Motion.fade) { crossfade = 1 } completion: { settle(machine.generation) }
+      withAnimation(Motion.fade) { crossfade = 1 } completion: { settle(generation) }
       return
     }
     crossfade = 1
-    let generation = machine.generation
     Task {
       try? await Task.sleep(for: SearchMorph.keyboardWait)
       if generation == machine.generation { launchOpen() }

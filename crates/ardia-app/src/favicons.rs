@@ -271,9 +271,14 @@ pub struct IconCache {
     queued_fetches: VecDeque<crate::counted::Counted<(String, String)>>,
     inked: HashMap<(String, [u8; 4]), (Arc<RenderImage>, u64)>,
     inked_uses: u64,
+    revision: u64,
 }
 
 impl IconCache {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn get(&self, url: &str) -> Option<&IconEntry> {
         self.ready.get(url)
     }
@@ -355,6 +360,7 @@ impl IconCache {
         self.waiting.remove(url);
         match entry {
             Some(entry) => {
+                self.revision = self.revision.wrapping_add(1);
                 self.failed.remove(url);
                 self.inked.retain(|(inked, _), _| inked != url);
                 if self.ready.insert(url.to_owned(), entry).is_none() {
@@ -842,15 +848,14 @@ pub(crate) mod tests {
     #[test]
     fn other_containers_decode_too() {
         let image = RgbaImage::from_fn(16, 16, |_, _| Rgba([10, 120, 240, 255]));
-        let mut ico = Cursor::new(Vec::new());
-        image.write_to(&mut ico, ImageFormat::Ico).unwrap();
-        #[cfg(target_os = "macos")]
-        assert!(matches!(
-            theme_for_bytes(ico.get_ref()),
-            IconTheme::Template { .. }
-        ));
-        #[cfg(not(target_os = "macos"))]
-        assert_eq!(theme_for_bytes(ico.get_ref()), IconTheme::Default);
+        for format in [ImageFormat::WebP, ImageFormat::Ico] {
+            let mut bytes = Cursor::new(Vec::new());
+            image.write_to(&mut bytes, format).unwrap();
+            assert!(
+                matches!(theme_for_bytes(bytes.get_ref()), IconTheme::Template { .. }),
+                "{format:?} should supply the icon theme"
+            );
+        }
         let mut bmp = Cursor::new(Vec::new());
         image.write_to(&mut bmp, ImageFormat::Bmp).unwrap();
         assert_eq!(
@@ -987,6 +992,19 @@ pub(crate) mod tests {
             cache.get("https://a/i.png").is_none(),
             "the oldest icon goes first"
         );
+    }
+
+    #[test]
+    fn only_a_settled_icon_moves_the_revision() {
+        let now = Instant::now();
+        let mut cache = IconCache::default();
+        let start = cache.revision();
+        cache.begin("https://a/i.png", now);
+        cache.settle("https://a/i.png", None, now);
+        assert_eq!(cache.revision(), start);
+        let entry = prepare(&png(4, 4, |_, _| [0, 0, 200, 255])).unwrap();
+        cache.settle("https://a/i.png", Some(entry), now);
+        assert_ne!(cache.revision(), start);
     }
 
     #[test]

@@ -490,6 +490,13 @@ impl BrowserWindowView {
             ),
         );
         subscriptions.push(plugin_key_interceptor(window, window_id.clone(), cx));
+        for input in [&find_input, &replace_input] {
+            subscriptions.push(cx.on_blur(
+                &input.focus_handle(cx),
+                window,
+                Self::release_viewport_focus,
+            ));
+        }
         for handle in &toast_focus {
             subscriptions.push(cx.on_focus_in(handle, window, |this, window, cx| {
                 this.toast_focus_changed(window, cx)
@@ -697,7 +704,9 @@ impl BrowserWindowView {
     }
 
     pub(crate) fn find_target(&self) -> Option<Arc<Tab>> {
-        self.page_focus_target()
+        self.shown_peek_tab()
+            .or_else(|| self.focused_viewport_tab())
+            .or_else(|| self.active_tab())
     }
 
     pub(crate) fn reduce_motion(&self, cx: &App) -> bool {
@@ -1363,7 +1372,13 @@ impl BrowserWindowView {
     }
 
     fn find_panes(&self) -> Vec<Arc<Tab>> {
-        self.visible_tabs()
+        let mut panes = self.visible_tabs();
+        if let Some(viewport) = self.focused_viewport_tab()
+            && !panes.iter().any(|tab| tab.id == viewport.id)
+        {
+            panes.push(viewport);
+        }
+        panes
             .into_iter()
             .filter(|tab| tab.live.find.open && !tab.url.is_empty() && !is_new_tab_page(Some(tab)))
             .collect()
@@ -2620,7 +2635,7 @@ impl BrowserWindowView {
                 self.host.send(HostCommand::StopFinding(tab.clone()));
                 self.dispatch(
                     Action::SetFind {
-                        tab,
+                        tab: tab.clone(),
                         find: FindState {
                             open: false,
                             count: None,
@@ -2631,7 +2646,13 @@ impl BrowserWindowView {
                     window,
                     cx,
                 );
-                self.refocus_page(window, cx);
+                if self.focused_viewport().as_ref() == Some(&tab)
+                    && self.natives.focus(&tab, window, cx)
+                {
+                    self.focus_engine_page(tab, FocusRestore::None, window, cx);
+                } else {
+                    self.refocus_page(window, cx);
+                }
             }
             FindMsg::Replace { all } => {
                 if !state.query.is_empty() {
@@ -3153,7 +3174,7 @@ impl BrowserWindowView {
             );
             return;
         }
-        if self.active_tab().is_some_and(|t| t.live.find.open) {
+        if self.find_target().is_some_and(|t| t.live.find.open) {
             self.find(FindMsg::Close, window, cx);
             return;
         }
@@ -3293,14 +3314,14 @@ impl BrowserWindowView {
                 active.as_ref(),
                 crate::chrome_slots::replaced(crate::chrome_slots::SlotId::WindowRoot),
             );
-            self.focused_viewport = Some(clicked.focused);
+            self.set_viewport_focus(Some(clicked.focused), cx);
             ardia_telemetry::counts::count("tab_viewports_focused");
             if let Some(tab) = clicked.activate {
                 self.dispatch(Action::ActivateTab { tab }, window, cx);
             }
             return;
         }
-        self.focused_viewport = None;
+        self.set_viewport_focus(None, cx);
         if self.active_tab().is_some_and(|active| active.id == tab) {
             return;
         }
@@ -3338,7 +3359,6 @@ impl BrowserWindowView {
         }
         let focus = view.focus_handle(cx);
         let focused = tab.clone();
-        let blurred = tab.clone();
         self.focus_watch.insert(
             tab.clone(),
             (
@@ -3347,9 +3367,7 @@ impl BrowserWindowView {
                     cx.on_focus(&focus, window, move |view, window, cx| {
                         view.pane_focused(focused.clone(), window, cx)
                     }),
-                    cx.on_blur(&focus, window, move |view, _, _| {
-                        view.viewport_blurred(&blurred)
-                    }),
+                    cx.on_blur(&focus, window, Self::release_viewport_focus),
                 ),
             ),
         );
@@ -3360,13 +3378,31 @@ impl BrowserWindowView {
         self.focus_watch.retain(|tab, _| attached.contains(&tab));
     }
 
-    fn viewport_blurred(&mut self, tab: &TabId) {
-        if self
-            .focused_viewport
-            .as_ref()
-            .is_some_and(|(focused, _)| focused == tab)
+    fn release_viewport_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((tab, _)) = &self.focused_viewport else {
+            return;
+        };
+        if self.find_input.focus_handle(cx).is_focused(window)
+            || self.replace_input.focus_handle(cx).is_focused(window)
+            || self
+                .natives
+                .focus_handle(tab, cx)
+                .is_some_and(|focus| focus.is_focused(window))
         {
-            self.focused_viewport = None;
+            return;
+        }
+        self.set_viewport_focus(None, cx);
+    }
+
+    fn set_viewport_focus(
+        &mut self,
+        target: Option<(TabId, Option<TabId>)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.focused_viewport != target {
+            self.focused_viewport = target;
+            self.sync_find(cx);
+            cx.notify();
         }
     }
 
@@ -4709,15 +4745,16 @@ impl BrowserWindowView {
         }
         self.forget_page_watches_without_a_view();
         let mounted: Vec<TabId> = frame.mounted.iter().map(|(tab, _)| tab.clone()).collect();
+        let awake = crate::window::viewports::awake(me, &mounted, window.viewport_size());
         if self
             .focused_viewport
             .as_ref()
-            .is_some_and(|(tab, _)| !mounted.contains(tab))
+            .is_some_and(|(tab, _)| !awake.contains(tab))
         {
-            self.focused_viewport = None;
+            self.set_viewport_focus(None, cx);
+            self.settle_focus(window, cx);
         }
         self.forget_viewport_focus_if_active_changed();
-        let awake = crate::window::viewports::awake(me, &mounted, window.viewport_size());
         if awake != self.mounted_viewports {
             self.host
                 .set_mounted_viewports(self.window_id.clone(), awake.clone());

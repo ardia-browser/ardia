@@ -461,6 +461,10 @@ impl UiHost for AppCoordinator {
         AppCoordinator::favicon_image(self, profile, url)
     }
 
+    fn favicon_revision(&self) -> u64 {
+        AppCoordinator::favicon_revision(self)
+    }
+
     fn pinned_backdrop(
         &self,
         icon: &ardia_ui::primitives::favicon::Favicon,
@@ -657,19 +661,12 @@ impl UiHost for AppCoordinator {
     }
 
     fn app_icon_count(&self) -> usize {
+        crate::app_icon_choice::warm_previews();
         crate::app_icon_choice::VARIANTS.len()
     }
 
     fn app_icons(&self) -> Vec<ardia_ui::AppIconChoice> {
-        crate::app_icon_choice::VARIANTS
-            .iter()
-            .map(|variant| ardia_ui::AppIconChoice {
-                id: variant.id.to_owned(),
-                name: variant.name.to_owned(),
-                flat: variant.flat,
-                preview: crate::app_icon_choice::preview(variant.id),
-            })
-            .collect()
+        crate::app_icon_choice::choices()
     }
 
     fn current_app_icon(&self) -> Option<String> {
@@ -916,6 +913,10 @@ impl UiHost for AppCoordinator {
 
     fn native_popovers(&self) -> bool {
         crate::popup_host::native_popovers(self.config.background)
+    }
+
+    fn prepare_native_popovers(&self) -> bool {
+        !self.config.background && crate::popup_host::with_bridge(|host| host.prepare_popovers())
     }
 
     fn show_popover(
@@ -1406,6 +1407,11 @@ impl UiHost for AppCoordinator {
 
     fn agent_holds(&self, tab_id: &TabId) -> bool {
         self.agent_marks(tab_id)
+    }
+
+    #[cfg(windows)]
+    fn take_keyboard_from_page(&self, window: AnyWindowHandle) {
+        crate::page_keys::take_keyboard_from_page(window);
     }
 
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {

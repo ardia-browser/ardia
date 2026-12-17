@@ -611,7 +611,9 @@ pub fn run_on_main_thread(task: impl FnOnce() + Send + 'static) {
         fn dispatch_async(queue: *const c_void, block: *const c_void);
     }
     let cell = std::sync::Mutex::new(Some(task));
+    let carried = crate::counted::carried();
     let block = RcBlock::new(move || {
+        let _counting = carried.enter();
         if let Some(run) = cell.lock().unwrap_or_else(|e| e.into_inner()).take() {
             run();
         }

@@ -143,13 +143,15 @@ impl HubSession {
         ));
         let stop = Arc::new(AtomicBool::new(false));
 
+        let reader_listeners = Arc::clone(&listeners);
+        let reader_sync = Arc::clone(&sync_state);
+        let reader_stop = Arc::clone(&stop);
+        let carried = crate::counted::carried();
         let reader = std::thread::Builder::new()
             .name(format!("ladybird-hub-ipc-{serial}"))
-            .spawn({
-                let listeners = Arc::clone(&listeners);
-                let sync_state = Arc::clone(&sync_state);
-                let stop = Arc::clone(&stop);
-                move || reader_loop(ui_recv, listeners, sync_state, stop)
+            .spawn(move || {
+                let _counting = carried.enter();
+                reader_loop(ui_recv, reader_listeners, reader_sync, reader_stop)
             })?;
 
         let session = Arc::new(Self {

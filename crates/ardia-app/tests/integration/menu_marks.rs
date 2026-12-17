@@ -654,3 +654,27 @@ fn menu_reopens_a_window_beyond_the_recent_history_limit() {
             .any(|tab| tab.url == "https://closed-window.example/")
     );
 }
+
+#[test]
+fn merge_all_windows_keeps_the_front_tab() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new("menu-marks");
+    let source = h.window();
+    let sleeping = h.open(&source, "https://sleep.example/");
+    h.open(&source, "https://awake.example/");
+    h.app
+        .dispatch_action(Action::SleepTabs {
+            tabs: vec![sleeping.clone()],
+        })
+        .unwrap();
+    h.app.run_command("newWindow", None).unwrap();
+    h.pump();
+    let target = h.app.command_window(&h.state()).unwrap();
+    assert_ne!(target, source);
+    let active = h.active(&target);
+    h.app.run_command("mergeAllWindows", None).unwrap();
+    h.pump();
+    assert_eq!(h.active(&target), active);
+    assert_eq!(h.state().tabs[&sleeping].window_id, target);
+    assert!(h.state().tabs[&sleeping].page.is_asleep());
+}

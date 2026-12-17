@@ -667,6 +667,9 @@ impl Tx<'_> {
         let mut copies: Vec<Arc<Tab>> = Vec::new();
         let mut asleep: Vec<Arc<Tab>> = Vec::new();
         for (profile, ids) in by_profile {
+            if ids.len() < 2 {
+                continue;
+            }
             for id in ids {
                 let Some(w) = self.s.windows.get(id).cloned() else {
                     continue;
@@ -675,9 +678,6 @@ impl Tx<'_> {
                     let tab = item.tab;
                     if tab.page.is_asleep() {
                         asleep.push(Arc::clone(&tab));
-                    }
-                    if ids.len() < 2 {
-                        continue;
                     }
                     if tab.page.has_page() {
                         let key = family_key(&tab);

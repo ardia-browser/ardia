@@ -424,25 +424,9 @@ impl AppCoordinator {
                 }
                 ran
             }
-            BridgeCommand::App(Command::MergeAllWindows) => {
-                let target = need_window()?;
-                let moving: Vec<TabId> = state
-                    .window_order
-                    .iter()
-                    .filter(|w| **w != target)
-                    .filter_map(|w| state.window(w.as_str()))
-                    .filter(|w| w.kind == WindowKind::Main)
-                    .flat_map(|w| w.tab_ids.clone())
-                    .collect();
-                for tab in moving {
-                    self.dispatch_quietly(Action::MoveTab {
-                        tab,
-                        window: target.clone(),
-                        index: usize::MAX,
-                    });
-                }
-                ran
-            }
+            BridgeCommand::App(Command::MergeAllWindows) => act(Action::MergeAllWindows {
+                window: need_window()?,
+            }),
             BridgeCommand::App(Command::SwitchProfile) => act(Action::SwitchProfile {
                 window: need_window()?,
                 profile: ProfileId::new(arg.ok_or("which profile?")?),

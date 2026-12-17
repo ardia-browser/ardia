@@ -2,9 +2,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use ardia_engine::{BrowserEngine, EngineTabId};
-use ardia_state::TabId;
-use ardia_state::actions::Action;
+use ardia_state::actions::{Action, ActionError};
 use ardia_state::windows::WindowKind;
+use ardia_state::{TabId, WindowId};
 
 use super::{AppCoordinator, LeaveState, action_name};
 
@@ -27,6 +27,35 @@ pub(super) fn same_tabs(left: &[TabId], right: &[TabId]) -> bool {
 }
 
 impl AppCoordinator {
+    pub(super) fn prepare_close_request(&self, action: &Action) -> Result<(), ActionError> {
+        if let Action::MergeAllWindows { window } = action
+            && !self.can_receive_merged_tabs(window)
+        {
+            return Err(ActionError::Invalid(
+                "the destination window isn't ready to receive tabs",
+            ));
+        }
+        self.note_close_request(action);
+        Ok(())
+    }
+
+    fn can_receive_merged_tabs(&self, window: &WindowId) -> bool {
+        if !self.is_started() || self.engine_window(window).is_some() {
+            return true;
+        }
+        let state = self.store.snapshot();
+        let bridge = self.bridge.lock();
+        !state.windows.values().any(|source| {
+            source.id != *window
+                && source.kind == WindowKind::Main
+                && !source.profile_id.is_incognito()
+                && source
+                    .tab_ids
+                    .iter()
+                    .any(|id| bridge.tabs.by_left(id).is_some())
+        })
+    }
+
     pub(crate) fn pages_closed_by(&self, action: &Action) -> ClosingPages {
         if let Action::ShareProfileData { profile, with } = action {
             let state = self.store.snapshot();

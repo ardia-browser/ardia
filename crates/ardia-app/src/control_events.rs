@@ -1242,9 +1242,11 @@ pub fn diff(
             send("window.opened", window_data(next, id.as_str()));
         }
     }
-    for id in next.tabs.keys() {
-        if eligible_tab(next, id.as_str()) && !eligible_tab(prev, id.as_str()) {
-            send("tab.opened", tab_data(next, id.as_str()));
+    if wanted("tab.opened") {
+        for id in next.tabs.keys() {
+            if eligible_tab(next, id.as_str()) && !eligible_tab(prev, id.as_str()) {
+                send("tab.opened", tab_data(next, id.as_str()));
+            }
         }
     }
     for id in next.windows.keys() {
@@ -1265,50 +1267,62 @@ pub fn diff(
     {
         send("window.focused", window_data(next, focused.as_str()));
     }
-    for (id, t) in next.tabs.iter() {
-        let Some(before) = prev.tabs.get(id) else {
-            continue;
-        };
-        if !eligible_tab(next, id.as_str()) || !eligible_tab(prev, id.as_str()) {
-            continue;
-        }
-        if before.window_id != t.window_id {
-            send(
-                "tab.moved",
-                merged(
+    let moves = wanted("tab.moved");
+    let tab_changes = moves
+        || ["pin.added", "pin.removed", "media.started", "media.stopped"]
+            .into_iter()
+            .any(wanted);
+    if tab_changes {
+        for (id, t) in next.tabs.iter() {
+            let Some(before) = prev.tabs.get(id) else {
+                continue;
+            };
+            if Arc::ptr_eq(before, t) {
+                continue;
+            }
+            if !eligible_tab(next, id.as_str()) || !eligible_tab(prev, id.as_str()) {
+                continue;
+            }
+            if moves && before.window_id != t.window_id {
+                send(
+                    "tab.moved",
+                    merged(
+                        tab_data(next, id.as_str()),
+                        json!({ "fromWindowId": before.window_id.as_str() }),
+                    ),
+                );
+            }
+            if before.pin.is_none()
+                && let Some(pin) = &t.pin
+            {
+                send(
+                    "pin.added",
+                    merged(
+                        tab_data(next, id.as_str()),
+                        json!({ "as": if pin.is_row() { "row" } else { "tile" } }),
+                    ),
+                );
+            }
+            if before.pin.is_some() && t.pin.is_none() {
+                send("pin.removed", tab_data(next, id.as_str()));
+            }
+            if before.live.audible != t.live.audible {
+                send(
+                    if t.live.audible {
+                        "media.started"
+                    } else {
+                        "media.stopped"
+                    },
                     tab_data(next, id.as_str()),
-                    json!({ "fromWindowId": before.window_id.as_str() }),
-                ),
-            );
-        }
-        if before.pin.is_none()
-            && let Some(pin) = &t.pin
-        {
-            send(
-                "pin.added",
-                merged(
-                    tab_data(next, id.as_str()),
-                    json!({ "as": if pin.is_row() { "row" } else { "tile" } }),
-                ),
-            );
-        }
-        if before.pin.is_some() && t.pin.is_none() {
-            send("pin.removed", tab_data(next, id.as_str()));
-        }
-        if before.live.audible != t.live.audible {
-            send(
-                if t.live.audible {
-                    "media.started"
-                } else {
-                    "media.stopped"
-                },
-                tab_data(next, id.as_str()),
-            );
+                );
+            }
         }
     }
-    for id in prev.tabs.keys() {
-        if eligible_tab(prev, id.as_str()) && !eligible_tab(next, id.as_str()) {
-            send("tab.closed", tab_data(prev, id.as_str()));
+    if wanted("tab.closed") {
+        for id in prev.tabs.keys() {
+            if eligible_tab(prev, id.as_str()) && !eligible_tab(next, id.as_str()) {
+                send("tab.closed", tab_data(prev, id.as_str()));
+            }
         }
     }
     for id in prev.windows.keys() {
@@ -3076,5 +3090,79 @@ mod tests {
         let prev = BrowserState::default();
         let next = BrowserState::default();
         assert!(diff(&prev, &next, &|_| true).is_empty());
+    }
+
+    #[test]
+    fn a_merge_names_the_same_events_whichever_ones_are_wanted() {
+        use ardia_state::actions::{Action, NewTab};
+        use ardia_state::ids::IdGen;
+        use ardia_state::persistence::session::{LoadOptions, SessionData};
+        use ardia_state::windows::WindowKind;
+        let ids = IdGen::with_launch("diff");
+        let mut state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 1);
+        let act = |state: &mut BrowserState, action| {
+            let (next, out) = state.reduce(action, 2, &ids).unwrap();
+            *state = next;
+            out
+        };
+        let window = || Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: None,
+            url: None,
+            frame: None,
+        };
+        let target = act(&mut state, window()).window.unwrap();
+        let source = act(&mut state, window()).window.unwrap();
+        for (window, url) in [
+            (&target, "https://here.example/"),
+            (&source, "https://there.example/a"),
+            (&source, "https://there.example/b"),
+        ] {
+            act(
+                &mut state,
+                Action::NewTab {
+                    window: window.clone(),
+                    tab: NewTab {
+                        url: Some(url.into()),
+                        background: true,
+                        ..NewTab::default()
+                    },
+                },
+            );
+        }
+        let prev = state.clone();
+        act(&mut state, Action::MergeAllWindows { window: target });
+        let all = diff(&prev, &state, &|_| true);
+        let moved = prev
+            .tabs
+            .values()
+            .filter(|t| state.tabs[&t.id].window_id != t.window_id)
+            .count();
+        assert!(moved >= prev.windows[&source].tab_ids.len());
+        assert_eq!(
+            all.iter().filter(|(name, _)| *name == "tab.moved").count(),
+            moved
+        );
+        assert!(all.iter().any(|(name, data)| *name == "window.closed"
+            && data["windowId"] == source.as_str()));
+        for wanted in [
+            &["window.closed"][..],
+            &["tab.moved"],
+            &["tab.activated", "tab.navigated", "window.closed"],
+            &["tab.opened", "tab.closed", "pin.added"],
+            &["media.started", "window.closed"],
+            &[],
+        ] {
+            let expected: Vec<_> = all
+                .iter()
+                .filter(|(name, _)| wanted.contains(name))
+                .cloned()
+                .collect();
+            assert_eq!(
+                diff(&prev, &state, &|name| wanted.contains(&name)),
+                expected
+            );
+        }
+        assert!(diff(&state, &state.clone(), &|_| true).is_empty());
     }
 }

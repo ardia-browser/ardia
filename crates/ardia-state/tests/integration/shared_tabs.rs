@@ -377,3 +377,134 @@ fn an_outer_folder_ungrouped_in_another_window_lets_go_of_the_nested_folder_s_ne
     assert_eq!(w.state.groups[&f.inner].parent_id, None);
     assert!(w.state.groups[&f.inner].tab_ids.contains(&f.blank));
 }
+
+#[test]
+fn merge_keeps_live_owners_and_the_destination_selection() {
+    let mut w = World::new();
+    let target = w.open();
+    let source = w.open();
+    w.set_setting("shareTabsAcrossWindows", true);
+    let active = w.open_tab(&target, "https://here.example/");
+    let page = w.open_tab(&source, "https://there.example/");
+    let copy = copy_of(&w, &target, &w.state.tabs[&page].url).expect("shared copy in destination");
+    w.act(Action::SelectTabs {
+        window: target.clone(),
+        tabs: vec![copy.clone(), active.clone()],
+    });
+    let before = w.state.tabs[&page].clone();
+    w.act(Action::MergeAllWindows {
+        window: target.clone(),
+    });
+    assert_eq!(w.active(&target), active);
+    assert_eq!(
+        w.state.windows[&target].chrome.selection_anchor.as_ref(),
+        Some(&page)
+    );
+    assert!(!w.state.tabs.contains_key(&copy));
+    assert_eq!(w.state.tabs[&page].window_id, target);
+    assert_eq!(w.state.tabs[&page].page, before.page);
+    assert_eq!(w.state.tabs[&page].last_active_at, before.last_active_at);
+    check_invariants(&w.state);
+}
+
+#[test]
+fn merge_preserves_background_tabs_across_profiles_and_leaves_private_windows_alone() {
+    let mut w = World::new();
+    let target = w.open();
+    let active = w.open_tab(&target, "https://here.example/");
+    let a = w.open();
+    let sleeping = w.open_tab(&a, "https://sleep.example/");
+    let other = w.open_tab(&a, "https://other.example/");
+    let group = w
+        .act(Action::CreateGroup {
+            tabs: vec![sleeping.clone(), other],
+            name: "Reading".into(),
+        })
+        .group
+        .unwrap();
+    w.act(Action::SleepTabs {
+        tabs: vec![sleeping.clone()],
+    });
+    let profile = w.create_profile("Work");
+    let b = w
+        .act(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: Some(profile),
+            url: None,
+            frame: None,
+        })
+        .window
+        .unwrap();
+    let left = w.open_tab(&b, "https://left.example/");
+    let right = w.open_tab(&b, "https://right.example/");
+    w.act(Action::SplitTabs {
+        tabs: vec![left.clone(), right],
+        orientation: ardia_state::model::Orientation::Horizontal,
+    });
+    let private = w
+        .act(Action::OpenWindow {
+            kind: WindowKind::Incognito,
+            profile: None,
+            url: None,
+            frame: None,
+        })
+        .window
+        .unwrap();
+    let before = w.state.clone();
+    assert!(before.tabs[&sleeping].page.is_asleep());
+    let out = w.act(Action::MergeAllWindows {
+        window: target.clone(),
+    });
+    assert_eq!(out.closed_windows.len(), 2);
+    assert_eq!(w.active(&target), active);
+    assert_eq!(
+        w.state.windows[&target].profile_id,
+        before.windows[&target].profile_id
+    );
+    assert_eq!(w.order(&private), before.windows[&private].tab_ids);
+    assert_eq!(w.state.closed.tabs.len(), before.closed.tabs.len());
+    assert_eq!(w.state.closed.windows.len(), before.closed.windows.len());
+    assert_eq!(w.state.groups[&group].window_id, target);
+    assert_eq!(w.state.split_of(left.as_str()).unwrap().window_id, target);
+    let tab = &w.state.tabs[&sleeping];
+    assert_eq!(tab.page, before.tabs[&sleeping].page);
+    assert!(tab.live.discarded);
+    assert_eq!(tab.last_active_at, before.tabs[&sleeping].last_active_at);
+    check_invariants(&w.state);
+    w.act(Action::ActivateTab {
+        tab: sleeping.clone(),
+    });
+    assert!(!w.state.tabs[&sleeping].page.is_asleep());
+    assert_eq!(w.active(&target), sleeping);
+}
+
+#[test]
+fn merge_keeps_the_live_pin_and_a_single_move_still_activates() {
+    let mut w = World::new();
+    let source = w.open();
+    let pin = w.open_tab(&source, "https://mail.example/");
+    w.set_pin(&pin, Some(ardia_state::model::TabPin::Row));
+    let target = w.open();
+    let active = w.open_tab(&target, "https://here.example/");
+    w.act(Action::MergeAllWindows {
+        window: target.clone(),
+    });
+    assert_eq!(w.active(&target), active);
+    assert_eq!(w.state.tabs[&pin].window_id, target);
+    assert_eq!(
+        w.order(&target)
+            .iter()
+            .filter(|id| w.state.tabs[*id].is_pinned())
+            .count(),
+        1
+    );
+    let next = w.open();
+    let tab = w.open_tab(&next, "https://moving.example/");
+    w.act(Action::MoveTab {
+        tab: tab.clone(),
+        window: target.clone(),
+        index: usize::MAX,
+    });
+    assert_eq!(w.active(&target), tab);
+    check_invariants(&w.state);
+}

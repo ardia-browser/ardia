@@ -1484,29 +1484,7 @@ impl BrowserWindowView {
                 }
             }
             Command::MergeAllWindows => {
-                let others: Vec<_> = self
-                    .state
-                    .window_order
-                    .iter()
-                    .filter(|id| **id != window_id)
-                    .filter_map(|id| self.state.window(id.as_str()).cloned())
-                    .filter(|w| w.kind == WindowKind::Main)
-                    .collect();
-                let mut index = self
-                    .state
-                    .window(window_id.as_str())
-                    .map_or(0, |w| w.tab_ids.len());
-                for other in others {
-                    for moving in other.tab_ids.iter() {
-                        self.host.dispatch(Action::MoveTab {
-                            tab: moving.clone(),
-                            window: window_id.clone(),
-                            index,
-                        });
-                        index += 1;
-                    }
-                }
-                self.on_store(ardia_state::Topics::ALL, window, cx);
+                self.dispatch(Action::MergeAllWindows { window: window_id }, window, cx)
             }
             Command::CloseWindow => self.request_close(window, cx),
             Command::ToggleFullScreen => {

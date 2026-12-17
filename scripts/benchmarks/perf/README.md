@@ -27,6 +27,7 @@ Current desktop benchmarks live in `scripts/benchmarks/desktop/`. The table also
 
 | File | Bench | What it is |
 |---|---|---|
+| [`merge-windows.mjs`](../desktop/merge-windows.mjs) | native | Merge latency, CPU, physical memory, tab activations and page requests across two macOS builds. |
 | `native-bench.mjs` | native | Launch, idle CPU and wakeups, memory, tab and window latency, throttling, on a Release app in hidden instances. Its header maps every section and output row to the function that measures it. |
 | `byte-ledger.mjs` | native | IP bytes sent and received by a fresh hidden GPUI instance during desktop startup or startup with one HTTPS page. See [Desktop network bytes](#desktop-network-bytes). |
 | `native-summary.mjs`, `gate-verdict.mjs`, `stable-gate.sh` | native | The rows native-bench prints, the release gate's pooled verdict over its rounds, and the script that runs the whole GPUI stable gate under one perflab lock (below; the React Native era's `gate.sh` is on `release/legacy-desktop`). |
@@ -75,6 +76,25 @@ Each bench drives the app through files in the instance's `ARDIA_DATA_DIR`:
 | `telemetry.json`, `bench-offline` | native-bench `newtabkey`, `navigate` | the phase: diagnostics sharing on (the app times journeys only then) and the file that makes `bench-offline.js` guard `fetch` |
 | `dev-eval.js` → `dev-eval-result.json` | js-bench, render-bench | the dev harness (`src/components/dev/devHarness.ts`) |
 | `perf-probe` | js-bench, render-bench | the seed. Its contents turn on the probe's options: `selectors`, `renders`, `listeners` |
+
+## Merge All Windows
+
+Run on a quiet Mac with two optimized Ardia bundles that use the same Chromium engine. The script starts hidden instances with fresh profiles and serves the same pages over loopback. Pass `--visible` to benchmark normal foreground windows in a separate run. Leave these windows untouched during each pair. Use a fresh output directory for each run.
+
+```sh
+node scripts/benchmarks/desktop/merge-windows.mjs \
+  --base /tmp/base/Ardia.app --fix /tmp/fix/Ardia.app --out /tmp/merge-results
+```
+
+By default, each size gets ten pairs with alternating launch order. One workload starts with 90% of source tabs asleep and the other keeps every source tab awake. Choose `--workload mixed` or `--workload awake` to run a single workload. After the pages load, the script waits 3.25 seconds and checks for less than 10% of one core and less than 8 MB of footprint change over a 750 ms interval. It records the last interval in `baseline` and marks it unstable if ten checks fail. Each sample records the system load averages before and after the measurement. Use `--tabs 10,50 --pairs 1` for a smoke test.
+
+By default, elapsed time covers the `windows.merge` request and reply. For workloads that exceed the five-second server timeout, pass `--until-close` to time both builds until the source window closes and every tab appears in the destination. Report these results separately. The benchmark records timeouts, checks the destination tab IDs and rejects samples without a close event or completed adoption in this mode.
+
+CPU and physical footprint use `acperf.swift` for the browser and its descendants through two seconds after the selected endpoint. CPU is the difference between two process tree totals. Each total includes every live process’s own CPU and the CPU of children it has reaped. This includes short-lived helpers and subtracts their pre-merge work. Process enumeration and sampling happen separately, so a child exiting during a snapshot, still awaiting reaping or reparented outside the tree can skew the result. The `exited` count tracks processes present only in the first snapshot.
+
+Each row records `tab.activated` and `tab.navigated` events, along with requests seen by the local server. Ardia has no page wake event. The benchmark counts a wake when a tab that started asleep has left that state after the merge. After measurement it selects a preserved sleeper and checks for a request and a loaded, active tab.
+
+The script prints elapsed and CPU medians and median absolute deviations in milliseconds. Speedup divides the baseline median by the candidate median. Check the paired samples before interpreting small differences.
 
 ## Desktop network bytes
 

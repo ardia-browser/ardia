@@ -345,6 +345,7 @@ fn windows_methods_answer_like_the_old_socket() {
     assert_eq!(error(&replies[7]).0, "refused", "{}", replies[7]);
     let merged = &replies[8]["result"];
     assert_eq!(merged["id"], json!(first.as_str()));
+    assert_eq!(merged["activeTab"], json!(tab.as_str()));
     let state = r.app.store().snapshot();
     assert_eq!(
         state

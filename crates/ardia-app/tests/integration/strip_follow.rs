@@ -333,3 +333,33 @@ fn chromium_selecting_the_tab_just_left_is_counted_as_a_bounce() {
     ardia_telemetry::client::stop();
     drop(scope);
 }
+
+#[test]
+fn chromium_can_select_a_background_tab_immediately_after_merging() {
+    let h = Harness::new();
+    let target = h.window();
+    let selected = h.open(&target, "https://here.example/");
+    let source = h
+        .app
+        .dispatch_action(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: None,
+            url: None,
+            frame: None,
+        })
+        .unwrap()
+        .window
+        .unwrap();
+    let moved = h.open(&source, "https://there.example/");
+    let page = h.app.engine_tab(&moved).unwrap();
+    h.app
+        .dispatch_action(Action::MergeAllWindows {
+            window: target.clone(),
+        })
+        .unwrap();
+    h.pump();
+    assert_eq!(h.active(&target), selected);
+    assert_eq!(h.app.engine_tab(&moved), Some(page));
+    h.chromium_selects(&target, &moved);
+    assert_eq!(h.active(&target), moved);
+}

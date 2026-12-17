@@ -36,6 +36,7 @@ mod group_moves;
 mod group_ops;
 mod layout_restore;
 mod library;
+mod merge_windows;
 mod move_tabs;
 mod peek;
 mod pin_homes;
@@ -598,6 +599,7 @@ impl<'a> Tx<'a> {
                 self.clear_recently_closed(window.as_ref());
                 Ok(())
             }
+            Action::MergeAllWindows { window } => self.merge_windows(&window),
             Action::MoveTab { tab, window, index } => self.move_tab(&tab, &window, index),
             Action::MoveTabs {
                 tabs,

@@ -56,7 +56,7 @@ impl AppCoordinator {
     }
 
     pub fn dispatch_action(&self, action: Action) -> Result<Outcome, ActionError> {
-        self.note_close_request(&action);
+        self.prepare_close_request(&action)?;
         if let Action::ActivateTab { tab } = &action
             && self.hands_off_pin(tab)
         {

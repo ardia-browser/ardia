@@ -187,6 +187,13 @@ pub struct Profile {
         deserialize_with = "json::true_flag"
     )]
     pub switcher_dot: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "json::is_false",
+        serialize_with = "json::serialize_true",
+        deserialize_with = "json::true_flag"
+    )]
+    pub hidden: bool,
     #[serde(deserialize_with = "json::millis", default)]
     pub created_at: Millis,
     #[serde(
@@ -274,6 +281,7 @@ impl Profile {
             color: ColorChoice::Preset(color),
             icon: None,
             switcher_dot: false,
+            hidden: false,
             created_at,
             data_id: None,
             theme: None,

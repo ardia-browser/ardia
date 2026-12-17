@@ -34,6 +34,7 @@ pub struct ProfilePatch {
     pub pinned_collapsed: Option<bool>,
     pub share_top_apps: Option<bool>,
     pub sync_tabs: Option<bool>,
+    pub hidden: Option<bool>,
     pub password_manager: Option<Option<String>>,
 }
 

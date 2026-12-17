@@ -83,6 +83,7 @@ void PageLinks::ResetSession() {
   script_id_.reset();
   replacing_.reset();
   registered_config_ = -1;
+  registered_key_.clear();
   enabling_ = false;
   registering_ = false;
   std::map<int, Answer> pending = std::move(pending_);
@@ -195,6 +196,7 @@ void PageLinks::AddScript(bool run_now) {
   params.Set("worldName", kWorld);
   params.Set("runImmediately", run_now);
   registered_config_ = ConfigGeneration();
+  registered_key_ = PageKey();
   Call("Page.addScriptToEvaluateOnNewDocument", std::move(params),
        base::BindOnce(&PageLinks::ScriptAdded, weak_factory_.GetWeakPtr()));
 }
@@ -211,6 +213,7 @@ void PageLinks::ScriptAdded(std::optional<base::DictValue> added) {
   if (!id) {
     script_id_ = std::move(replaced);
     registered_config_ = -1;
+    registered_key_.clear();
     Recover();
     return;
   }
@@ -222,7 +225,7 @@ void PageLinks::ScriptAdded(std::optional<base::DictValue> added) {
     Call("Page.removeScriptToEvaluateOnNewDocument", std::move(old),
          base::DoNothing());
   }
-  if (registered_config_ != ConfigGeneration()) {
+  if (!ConfigCurrent()) {
     PushConfig();
   }
 }
@@ -261,8 +264,9 @@ void PageLinks::ContextCreated(const base::DictValue& params) {
   }
   contexts_[*id] = Context{*frame_id};
   const bool restored_frame = pending_restore_frames_.erase(*frame_id) > 0;
-  if (restored_frame || registering_ ||
-      registered_config_ != ConfigGeneration()) {
+  if (script_id_ && !registering_ && !ConfigCurrent()) {
+    PushConfig();
+  } else if (restored_frame || registering_ || !ConfigCurrent()) {
     SendConfig(*id);
   }
 }
@@ -406,12 +410,16 @@ void PageLinks::SendConfig(int context) {
                         ConfigJson() + ");");
 }
 
+bool PageLinks::ConfigCurrent() {
+  return registered_config_ == ConfigGeneration() &&
+         registered_key_ == PageKey();
+}
+
 void PageLinks::PushConfig() {
   for (const auto& entry : contexts_) {
     SendConfig(entry.first);
   }
-  if (!script_id_ || registering_ ||
-      registered_config_ == ConfigGeneration()) {
+  if (!script_id_ || registering_ || ConfigCurrent()) {
     return;
   }
   replacing_ = std::move(script_id_);

@@ -94,6 +94,7 @@ class PageLinks : public content::WebContentsUserData<PageLinks>,
   void Call(const std::string& method, base::DictValue params, Answer answer);
   void Evaluate(int context, const std::string& expression);
   void PushConfig();
+  bool ConfigCurrent();
   std::string ConfigJson();
   std::string PageKey();
   bool PeeksOtherSites();
@@ -118,6 +119,7 @@ class PageLinks : public content::WebContentsUserData<PageLinks>,
   std::optional<std::string> script_id_;
   std::optional<std::string> replacing_;
   int registered_config_ = -1;
+  std::string registered_key_;
   bool enabling_ = false;
   bool registering_ = false;
   int session_ = 0;

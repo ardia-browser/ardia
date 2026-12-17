@@ -3161,10 +3161,12 @@ class LoadSignals {
     bool progress_before_loading = false;
     bool loading_changed = false;
   };
-  bool shows_loading_ui() const { return false; }
-  void NoteLoadingUi(bool) {}
+  bool shows_loading_ui() const { return shows_loading_ui_; }
+  void NoteLoadingUi(bool shows) { shows_loading_ui_ = shows; }
   bool NoteHistory(bool, bool) { return false; }
   ProgressStep NoteProgressTick(double, bool) { return {}; }
+ private:
+  bool shows_loading_ui_ = false;
 };
 }
 #endif
@@ -3904,6 +3906,7 @@ void TestMainFrameStartWhileLoadingUpdatesVisibleUrl() {
   second.url_ = GURL("https://second.ardia.test/");
   wc->main_frame_.url_ = second.url_;
   observer->DidStartNavigation(&second);
+  assert(sent.empty());
   base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
   assert(sent.size() == 1);
   assert(sent[0].topic == "tab");

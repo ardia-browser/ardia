@@ -248,7 +248,7 @@ test("the Land workflow never checks out or runs pull request code", () => {
 
 test("the gate runs on workflow requests, external check starts and restarts, and completions", () => {
   const land = fs.readFileSync(path.join(WORKFLOWS, "land.yml"), "utf8");
-  assert.match(land, /workflow_run:\n {4}types: \[requested, completed\]/);
+  assert.match(land, /workflow_run:\n {4}types: \[in_progress, completed\]/);
   assert.match(land, /check_run:\n {4}types: \[created, rerequested, completed\]/);
 });
 

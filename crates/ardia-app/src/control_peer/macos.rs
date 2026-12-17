@@ -174,7 +174,7 @@ pub fn resolve(token: &PeerToken) -> ControlPeer {
             cache.remove(token);
         });
     }
-    let (resolved, complete) = resolve_code(&code, token.pid());
+    let (resolved, complete) = resolve_code_checked(&code, token.pid());
     if complete {
         PEER_CACHE.with(|cache| {
             if cache.len() >= PEER_CACHE_LIMIT {
@@ -229,7 +229,11 @@ fn static_path(code: &Owned) -> Option<String> {
     url.path().map(|p| p.to_string())
 }
 
-fn resolve_code(code: &Owned, pid: i32) -> (ControlPeer, bool) {
+fn resolve_code(code: &Owned, pid: i32) -> ControlPeer {
+    resolve_code_checked(code, pid).0
+}
+
+fn resolve_code_checked(code: &Owned, pid: i32) -> (ControlPeer, bool) {
     let mut fixed: CFTypeRef = std::ptr::null();
     let status = unsafe { SecCodeCopyStaticCode(code.0, 0, &mut fixed) };
     let Some(fixed) = Owned::take(status, fixed) else {

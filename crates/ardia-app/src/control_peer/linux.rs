@@ -301,6 +301,7 @@ fn folder_versions(folders: &[std::path::PathBuf]) -> Option<FolderVersions> {
         .collect()
 }
 
+#[cfg(test)]
 pub(super) fn copies_a_runner_in_folders(
     folders: Vec<std::path::PathBuf>,
     running: &std::fs::Metadata,

@@ -1,5 +1,6 @@
 use ardia_app::CoordinatorConfig;
 use ardia_app::close_warnings::leaves_empty_window;
+use ardia_app::control_scope::ControlScope;
 use ardia_engine::{Adoption, BrowserEngine, EngineEvent, EngineTabId, MockBrowserEngine};
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::settings::SettingsPatch;
@@ -138,6 +139,7 @@ fn private_page_sheltered_unadopted(h: &Harness) -> (WindowId, EngineTabId) {
 
 #[test]
 fn a_private_page_closing_before_adoption_closes_its_temporary_window_under_never() {
+    let _scope = ControlScope::isolated();
     let h = harness(Some(false));
     let (shelter, stray) = private_page_sheltered_unadopted(&h);
     assert_eq!(h.state().window(shelter.as_str()).unwrap().tab_ids.len(), 1);
@@ -154,6 +156,7 @@ fn a_private_page_closing_before_adoption_closes_its_temporary_window_under_neve
 
 #[test]
 fn a_private_page_closing_before_adoption_keeps_other_tabs_in_its_temporary_window() {
+    let _scope = ControlScope::isolated();
     let h = harness(Some(false));
     let (shelter, stray) = private_page_sheltered_unadopted(&h);
     let placeholder = h.state().window(shelter.as_str()).unwrap().tab_ids[0].clone();
@@ -170,6 +173,7 @@ fn a_private_page_closing_before_adoption_keeps_other_tabs_in_its_temporary_wind
 
 #[test]
 fn a_private_page_closing_before_adoption_closes_a_temporary_window_left_with_a_hidden_new_tab() {
+    let _scope = ControlScope::isolated();
     let h = harness(Some(false));
     h.settings(SettingsPatch::new().set("newTabOpens", "commandBar"));
     let (shelter, stray) = private_page_sheltered_unadopted(&h);

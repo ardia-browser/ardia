@@ -11,7 +11,7 @@ use crate::wrapper::{self, CAPTURE_ENV};
 const USAGE: &str = "Usage:
   ardia-hotpatch watch --repo <dir> --binary <Ardia.app/Contents/MacOS/ardia> --socket <path>
                        --tokens <dev-tokens.json> --invocations <rustc-invocations.json>
-                       --incremental <target/dev-hot/incremental> [--work-root <dir>] [--tokens-only]
+                       --incremental <target/dev-hot/incremental> [--work-root <dir inside the socket's folder>] [--tokens-only]
       Serve hot patches to a running dev Ardia: Tier 1 token edits and Tier 2 Rust edits in
       crates/ardia-ui, crates/ardia-theme and crates/ardia-app. Keys: r rebuild and restart
       (exits 75), t show tokens, x reset tokens, q or Ctrl-C quit.
@@ -93,14 +93,22 @@ fn watch_options(args: Vec<OsString>) -> Result<WatchOptions, String> {
             .remove(name)
             .ok_or_else(|| format!("watch needs --{name}"))
     };
+    let repo = take("repo")?;
+    let binary = take("binary")?;
+    let socket = take("socket")?;
+    let work_root = take("work-root").unwrap_or_else(|_| {
+        socket
+            .parent()
+            .map_or_else(|| PathBuf::from("patches"), |dir| dir.join("patches"))
+    });
     let options = WatchOptions {
-        repo: take("repo")?,
-        binary: take("binary")?,
-        socket: take("socket")?,
+        repo,
+        binary,
+        socket,
         tokens: take("tokens")?,
         invocations: take("invocations")?,
         incremental: take("incremental")?,
-        work_root: take("work-root").unwrap_or_else(|_| PathBuf::from("/tmp/ardia-hot")),
+        work_root,
         tokens_only,
     };
     match values.keys().next() {
@@ -188,7 +196,7 @@ mod tests {
             options.binary,
             PathBuf::from("/r/Ardia.app/Contents/MacOS/ardia")
         );
-        assert_eq!(options.work_root, PathBuf::from("/tmp/ardia-hot"));
+        assert_eq!(options.work_root, PathBuf::from("/tmp/patches"));
         assert!(options.tokens_only);
         assert_eq!(
             watch_options(args(&["--repo", "/r"])).err(),

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use proc_macro2::{TokenStream, TokenTree};
+use proc_macro2::TokenStream;
 use quote::ToTokens;
 use syn::{Attribute, ImplItem, Item, TraitItem, UseTree, Visibility};
 
@@ -38,9 +38,16 @@ impl FileShape {
     pub(crate) fn diff(&self, new: &Self) -> Change {
         for (key, before) in &self.items {
             match new.items.get(key) {
-                None if key.starts_with("fn ")
-                    || key.starts_with("use ")
-                    || key.starts_with("const ") => {}
+                None if key.starts_with("fn ") => {
+                    let base = base_key(key);
+                    if let Some((moved, after)) =
+                        new.items.iter().find(|(other, _)| base_key(other) == base)
+                        && after != before
+                    {
+                        return Change::Structural(reason(moved, before, after));
+                    }
+                }
+                None if key.starts_with("use ") || key.starts_with("const ") => {}
                 None => return Change::Structural(format!("{} was removed", describe(key))),
                 Some(after) if after == before => {}
                 Some(after) => return Change::Structural(reason(key, before, after)),
@@ -332,29 +339,31 @@ fn trait_signature(node: &syn::ItemTrait) -> String {
 }
 
 fn thread_locals(stream: TokenStream) -> Vec<(String, String)> {
-    let trees: Vec<TokenTree> = stream.into_iter().collect();
-    let mut found = Vec::new();
-    let mut index = 0;
-    while index < trees.len() {
-        if matches!(&trees[index], TokenTree::Ident(ident) if ident == "static")
-            && let Some(TokenTree::Ident(name)) = trees.get(index + 1)
-        {
-            let mut ty = String::new();
-            let mut cursor = index + 3;
-            while let Some(tree) = trees.get(cursor) {
-                if matches!(tree, TokenTree::Punct(punct) if punct.as_char() == '=') {
-                    break;
-                }
-                ty.push_str(&tree.to_string());
-                ty.push(' ');
-                cursor += 1;
+    let declarations = |input: syn::parse::ParseStream| {
+        let mut found = Vec::new();
+        while !input.is_empty() {
+            input.call(Attribute::parse_outer)?;
+            input.parse::<Visibility>()?;
+            input.parse::<syn::Token![static]>()?;
+            let name: syn::Ident = input.parse()?;
+            input.parse::<syn::Token![:]>()?;
+            let ty: syn::Type = input.parse()?;
+            input.parse::<syn::Token![=]>()?;
+            input.parse::<syn::Expr>()?;
+            if input.peek(syn::Token![;]) {
+                input.parse::<syn::Token![;]>()?;
             }
-            found.push((name.to_string(), ty));
-            index = cursor;
+            found.push((name.to_string(), tokens(&ty)));
         }
-        index += 1;
-    }
-    found
+        Ok(found)
+    };
+    let fallback = stream.to_string();
+    syn::parse::Parser::parse2(declarations, stream)
+        .unwrap_or_else(|_| vec![("*".to_owned(), fallback)])
+}
+
+fn base_key(key: &str) -> &str {
+    key.split(" #").next().unwrap_or(key)
 }
 
 fn describe(key: &str) -> String {
@@ -602,6 +611,37 @@ mod tests {
             ),
             Change::BodyOnly
         );
+    }
+
+    #[test]
+    fn a_new_cfg_cannot_hide_a_public_signature_change() {
+        let base = FileShape::parse("pub fn width() -> u32 { 1 }").expect("parses");
+        let gated = FileShape::parse("#[cfg(target_os = \"macos\")] pub fn width() -> u64 { 1 }")
+            .expect("parses");
+        assert!(
+            matches!(base.diff(&gated), Change::Structural(reason) if reason.contains("width"))
+        );
+        let same = FileShape::parse("#[cfg(target_os = \"macos\")] pub fn width() -> u32 { 2 }")
+            .expect("parses");
+        assert_eq!(base.diff(&same), Change::BodyOnly);
+    }
+
+    #[test]
+    fn thread_local_types_with_associated_type_bindings_are_read_whole() {
+        let base = FileShape::parse(
+            "thread_local! { static CELL: Box<dyn std::ops::Deref<Target = u32>> = Box::new(Holder(1)); }",
+        )
+        .expect("parses");
+        let wider = FileShape::parse(
+            "thread_local! { static CELL: Box<dyn std::ops::Deref<Target = u64>> = Box::new(Holder(1)); }",
+        )
+        .expect("parses");
+        assert!(matches!(base.diff(&wider), Change::Structural(reason) if reason.contains("CELL")));
+        let body = FileShape::parse(
+            "thread_local! { static CELL: Box<dyn std::ops::Deref<Target = u32>> = Box::new(Holder(2)); }",
+        )
+        .expect("parses");
+        assert_eq!(base.diff(&body), Change::BodyOnly);
     }
 
     #[test]

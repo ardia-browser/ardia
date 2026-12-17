@@ -146,6 +146,10 @@ impl Patcher {
         self.base.anchor_addr
     }
 
+    pub(crate) fn base_uuid(&self) -> Option<&str> {
+        self.base.uuid.as_deref()
+    }
+
     pub(crate) fn build(&mut self, crate_name: &str) -> Result<BuiltPatch, PatchError> {
         let invocation = self.invocations.crates.get(crate_name).ok_or_else(|| {
             PatchError::Fallback(format!("no captured rustc invocation for {crate_name}"))

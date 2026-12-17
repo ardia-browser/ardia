@@ -191,6 +191,7 @@ mod tests {
         BaseIndex {
             syms,
             anchor_addr: 0x1_0000_0000,
+            uuid: None,
         }
     }
 

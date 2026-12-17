@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use notify::{EventKind, RecursiveMode, Watcher};
 
 use crate::ast_guard::{self, Change, FileShape};
+use crate::freshness;
 use crate::patcher::{self, BuiltPatch, PatchError, Patcher};
 use crate::socket;
 use crate::tty::{self, RawTty};
@@ -80,6 +81,9 @@ fn serve(options: &WatchOptions) -> Result<Exit> {
     tty::raise_open_file_limit();
     let (sender, events) = mpsc::channel();
     let _bound = listen(&options.socket, sender.clone())?;
+    if !options.tokens_only {
+        socket::patch_root(&options.work_root, &options.socket)?;
+    }
     let mut watcher = watch_files(options, sender.clone())?;
     let mut session = Session::start(options)?;
     let _raw = RawTty::enable();
@@ -219,19 +223,6 @@ fn watch_files(
     Ok(watcher)
 }
 
-fn newer_than(roots: &[PathBuf], binary: &Path) -> Option<PathBuf> {
-    let built = fs::metadata(binary).and_then(|meta| meta.modified()).ok()?;
-    let mut files = Vec::new();
-    for root in roots {
-        ast_guard::rust_files(root, &mut files);
-    }
-    files.into_iter().find(|file| {
-        fs::metadata(file)
-            .and_then(|meta| meta.modified())
-            .is_ok_and(|modified| modified > built)
-    })
-}
-
 fn hot_roots(repo: &Path) -> Vec<PathBuf> {
     HOT_CRATES
         .iter()
@@ -272,13 +263,14 @@ impl<'a> Session<'a> {
         let started = Instant::now();
         session.shapes = ast_guard::snapshot(&hot_roots(&options.repo));
         let snapshot_ms = ms(started);
-        session.blocked = newer_than(&hot_roots(&options.repo), &options.binary).map(|path| {
-            format!(
-                "{} changed after {} was built, so the running code may not match the source",
-                session.relative(&path),
-                options.binary.display()
-            )
-        });
+        session.blocked =
+            freshness::newer_than(&hot_roots(&options.repo), &options.binary).map(|path| {
+                format!(
+                    "{} changed after {} was built, so the running code may not match the source",
+                    session.relative(&path),
+                    options.binary.display()
+                )
+            });
         let started = Instant::now();
         let (patcher, baseline) = Patcher::new(
             &options.binary,
@@ -299,7 +291,11 @@ impl<'a> Session<'a> {
 
     fn on_app(&mut self, message: AppMessage, events: &Receiver<Event>) {
         match message {
-            AppMessage::Hello { pid, anchor_addr } => {
+            AppMessage::Hello {
+                pid,
+                anchor_addr,
+                image_uuid,
+            } => {
                 if let Some(connection) = &mut self.connection {
                     connection.pid = Some(pid);
                 }
@@ -309,6 +305,15 @@ impl<'a> Session<'a> {
                     ));
                 }
                 self.app_pid.get_or_insert(pid);
+                if let Some(reason) = self.patcher.as_ref().and_then(|patcher| {
+                    freshness::identity_mismatch(
+                        patcher.base_uuid(),
+                        image_uuid.as_deref(),
+                        &self.options.binary,
+                    )
+                }) {
+                    self.blocked = Some(reason);
+                }
                 let note = match &self.patcher {
                     Some(patcher) => {
                         let slide = anchor_addr.wrapping_sub(patcher.base_anchor());
@@ -424,6 +429,7 @@ impl<'a> Session<'a> {
             self.held.insert(crate_name);
             return false;
         };
+        let checked_at = std::time::SystemTime::now();
         let Some(patcher) = self.patcher.as_mut() else {
             return false;
         };
@@ -442,6 +448,23 @@ impl<'a> Session<'a> {
                 return false;
             }
         };
+        let source = self
+            .options
+            .repo
+            .join("crates")
+            .join(crate_name.replace('_', "-"))
+            .join("src");
+        if let Some((path, reason)) = freshness::landed_since(&source, &self.shapes, checked_at) {
+            if let Some(patcher) = self.patcher.as_mut() {
+                patcher.discard();
+            }
+            say(&format!(
+                "[tier2] {crate_name} patch discarded: {} changed while rustc ran ({reason}); press r to rebuild",
+                self.relative(&path)
+            ));
+            self.structural.insert(path, reason);
+            return false;
+        }
         let applied = self.send(&built, events);
         let Some(patcher) = self.patcher.as_mut() else {
             return false;
@@ -483,7 +506,13 @@ impl<'a> Session<'a> {
             .map_err(|error| format!("couldn't send the patch: {error}"))?;
         let deadline = Instant::now() + ACK_TIMEOUT;
         loop {
-            match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let received = if remaining.is_zero() {
+                Err(RecvTimeoutError::Timeout)
+            } else {
+                events.recv_timeout(remaining)
+            };
+            match received {
                 Ok(Event::App(AppMessage::Ack {
                     ok: true, apply_ms, ..
                 })) => return Ok(apply_ms),
@@ -649,7 +678,8 @@ mod tests {
             events.recv_timeout(wait),
             Ok(Event::App(AppMessage::Hello {
                 pid: 9,
-                anchor_addr: 16384
+                anchor_addr: 16384,
+                ..
             }))
         ));
         assert!(matches!(
@@ -664,31 +694,6 @@ mod tests {
         assert!(matches!(events.recv_timeout(wait), Ok(Event::Disconnected)));
         drop(bound);
         assert!(!socket.exists());
-        fs::remove_dir_all(&dir).expect("cleaned");
-    }
-
-    #[test]
-    fn sources_edited_after_the_build_are_found() {
-        let dir = std::env::temp_dir().join(format!("hr-wave5-stale-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("src")).expect("made");
-        let binary = dir.join("ardia");
-        let source = dir.join("src/row.rs");
-        fs::write(&source, "fn a() {}").expect("written");
-        fs::write(&binary, "binary").expect("written");
-        let stamp = |path: &Path, seconds: u64| {
-            let at = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
-            fs::File::options()
-                .write(true)
-                .open(path)
-                .and_then(|file| file.set_modified(at))
-                .expect("stamped");
-        };
-        stamp(&source, 1_000);
-        stamp(&binary, 2_000);
-        assert_eq!(newer_than(&[dir.join("src")], &binary), None);
-        stamp(&source, 3_000);
-        assert_eq!(newer_than(&[dir.join("src")], &binary), Some(source));
         fs::remove_dir_all(&dir).expect("cleaned");
     }
 }

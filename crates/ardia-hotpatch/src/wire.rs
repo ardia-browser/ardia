@@ -6,6 +6,8 @@ pub(crate) enum AppMessage {
     Hello {
         pid: u32,
         anchor_addr: u64,
+        #[serde(default)]
+        image_uuid: Option<String>,
     },
     Ack {
         ok: bool,
@@ -50,7 +52,16 @@ mod tests {
             parse_line(r#"{"kind":"hello","pid":42,"anchor_addr":4295000064}"#),
             Ok(AppMessage::Hello {
                 pid: 42,
-                anchor_addr: 4_295_000_064
+                anchor_addr: 4_295_000_064,
+                image_uuid: None
+            })
+        );
+        assert_eq!(
+            parse_line(r#"{"kind":"hello","pid":42,"anchor_addr":1,"image_uuid":"00ff"}"#),
+            Ok(AppMessage::Hello {
+                pid: 42,
+                anchor_addr: 1,
+                image_uuid: Some("00ff".into())
             })
         );
         assert_eq!(

@@ -105,6 +105,8 @@ fn absorb_committed_table() {
     if earlier_only && let Err(error) = macos::commit(&merged) {
         log::error!("GPUI hot reload could not keep earlier patches live: {error:#}");
     }
+    #[cfg(target_os = "macos")]
+    macos::refresh_registered(&merged);
 }
 
 async fn receive_patches(
@@ -188,6 +190,8 @@ pub(crate) enum Outgoing {
     Hello {
         pid: u32,
         anchor_addr: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image_uuid: Option<String>,
     },
     Ack {
         ok: bool,
@@ -262,6 +266,36 @@ fn apply_patch(payload: &PatchPayload) -> Result<(), String> {
         "hot patch {} was not applied: patches over {SOCKET_ENV} are only supported on macOS",
         payload.lib.display()
     ))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn image_uuid() -> Option<String> {
+    const LC_UUID: u32 = 0x1b;
+    let header = unsafe { libc::_dyld_get_image_header(0) };
+    if header.is_null() {
+        return None;
+    }
+    let header = header.cast::<u8>();
+    let read = |offset: usize| unsafe { header.add(offset).cast::<u32>().read_unaligned() };
+    let commands = read(16) as usize;
+    let mut offset = 32;
+    for _ in 0..commands {
+        let (command, size) = (read(offset), read(offset + 4) as usize);
+        if command == LC_UUID {
+            let bytes = unsafe { std::slice::from_raw_parts(header.add(offset + 8), 16) };
+            return Some(bytes.iter().map(|byte| format!("{byte:02x}")).collect());
+        }
+        if size == 0 {
+            return None;
+        }
+        offset += size;
+    }
+    None
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) fn image_uuid() -> Option<String> {
+    None
 }
 
 #[cfg(unix)]
@@ -461,13 +495,20 @@ mod macos {
             unsafe { std::ptr::copy_nonoverlapping(source, destination, TLV_DESCRIPTOR_BYTES) };
         }
         commit(&candidate)?;
-        let mut slots = SLOTS
+        SLOTS
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        write_slots(&refresh_slots(&slots, &candidate));
-        slots.extend(fresh);
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .extend(fresh);
+        refresh_registered(&candidate);
         *merged = candidate;
         Ok(())
+    }
+
+    pub(super) fn refresh_registered(merged: &MergedTable) {
+        let slots = SLOTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        write_slots(&refresh_slots(&slots, merged));
     }
 
     fn write_slots(values: &[(u64, u64)]) {
@@ -508,6 +549,7 @@ fn connect_socket(cx: &mut App, path: PathBuf) -> Vec<Task<()>> {
     let hello = Outgoing::Hello {
         pid: std::process::id(),
         anchor_addr: host_anchor(),
+        image_uuid: image_uuid(),
     };
     let connection = cx.background_spawn(async move {
         match serve_socket(path.clone(), hello, sender).await {
@@ -709,10 +751,20 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&Outgoing::Hello {
                 pid: 7,
-                anchor_addr: 9
+                anchor_addr: 9,
+                image_uuid: None
             })
             .unwrap(),
             r#"{"kind":"hello","pid":7,"anchor_addr":9}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Outgoing::Hello {
+                pid: 7,
+                anchor_addr: 9,
+                image_uuid: Some("00ff".into())
+            })
+            .unwrap(),
+            r#"{"kind":"hello","pid":7,"anchor_addr":9,"image_uuid":"00ff"}"#
         );
         assert_eq!(
             serde_json::to_string(&Outgoing::Ack {
@@ -872,15 +924,27 @@ mod tests {
         #[crate::test]
         fn the_socket_says_hello_then_acks_reloads_and_patches(cx: &mut TestAppContext) {
             use std::os::unix::fs::DirBuilderExt as _;
-            let directory = std::env::temp_dir().join(format!("hr-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&directory);
-            std::fs::DirBuilder::new()
-                .mode(0o700)
-                .create(&directory)
-                .unwrap();
+            let executable = std::env::current_exe().unwrap();
+            let stage = |root: std::path::PathBuf| {
+                let directory = root.join(format!("hr-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&directory);
+                std::fs::DirBuilder::new()
+                    .mode(0o700)
+                    .create(&directory)
+                    .unwrap();
+                let staged = directory.join("patch.bundle");
+                match std::fs::hard_link(&executable, &staged) {
+                    Ok(()) => Some((directory, staged)),
+                    Err(_) => {
+                        std::fs::remove_dir_all(&directory).ok();
+                        None
+                    }
+                }
+            };
+            let (directory, staged) = stage(std::env::temp_dir())
+                .or_else(|| stage(executable.parent().unwrap().to_path_buf()))
+                .expect("a private folder on the test executable's filesystem");
             let path = directory.join("s.sock");
-            let staged = directory.join("patch.bundle");
-            std::fs::hard_link(std::env::current_exe().unwrap(), &staged).unwrap();
             let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
 
             let window = cx.add_window(|_, _| Probe);
@@ -927,6 +991,7 @@ mod tests {
             let hello = Outgoing::Hello {
                 pid: std::process::id(),
                 anchor_addr: host_anchor(),
+                image_uuid: image_uuid(),
             };
             let client_path = path.clone();
             let client = std::thread::spawn(move || {
@@ -955,6 +1020,9 @@ mod tests {
             std::fs::remove_dir_all(&directory).ok();
 
             assert_eq!(hello["kind"], "hello");
+            if cfg!(target_os = "macos") {
+                assert_eq!(hello["image_uuid"].as_str().map(str::len), Some(32));
+            }
             assert_eq!(hello["pid"], std::process::id());
             assert_eq!(hello["anchor_addr"], host_anchor());
             assert_eq!(layers_after_reload, Some(0));

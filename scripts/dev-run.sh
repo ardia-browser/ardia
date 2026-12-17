@@ -273,7 +273,8 @@ case "$data_dir" in
     fail "$data_dir looks like live user data; pick a scratch folder such as ~/ardia-scratch/dev-run"
     ;;
 esac
-running="$(pgrep -n -f "^$dst( |\$)" 2>/dev/null || true)"
+running="$(ps -axo pid=,command= 2>/dev/null |
+  EXE="$dst" awk '{ line = $0; sub(/^ *[0-9]+ /, "", line); if (line == ENVIRON["EXE"] || index(line, ENVIRON["EXE"] " ") == 1) found = $1 } END { if (found != "") print found }')"
 if [[ -n "$running" ]]; then
   say "quitting the running dev Ardia ($running)"
   kill -TERM "$running" 2>/dev/null || true

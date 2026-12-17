@@ -289,7 +289,7 @@ test("--hot-reload refuses RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS that would repla
     const run = (...extra) => spawnSync("bash", [bundler, "--dry-run", "--no-framework", "--skip-build", "--arch", "arm64", "--out", join(work, "out"), ...extra], {
       cwd: root,
       encoding: "utf8",
-      env: { ...process.env, CARGO_TARGET_DIR: join(work, "target"), [name]: "-C debuginfo=1" },
+      env: { ...process.env, RUSTFLAGS: undefined, CARGO_ENCODED_RUSTFLAGS: undefined, CARGO_TARGET_DIR: join(work, "target"), [name]: "-C debuginfo=1" },
     });
     const hot = run("--profile", "dev-hot", "--hot-reload");
     assert.notEqual(hot.status, 0, name);

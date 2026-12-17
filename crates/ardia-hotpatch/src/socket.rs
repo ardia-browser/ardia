@@ -30,6 +30,30 @@ pub(crate) fn private_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn patch_root(root: &Path, socket: &Path) -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    match fs::DirBuilder::new().mode(0o700).create(root) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => {
+            return Err(error).with_context(|| format!("couldn't make {}", root.display()));
+        }
+    }
+    private_dir(root)?;
+    let session = socket
+        .parent()
+        .with_context(|| format!("{} has no folder", socket.display()))?
+        .canonicalize()?;
+    if !root.canonicalize()?.starts_with(&session) {
+        bail!(
+            "{} must be inside {}, the socket's private folder, or Ardia refuses the patches staged there",
+            root.display(),
+            session.display()
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn bind(socket: &Path) -> Result<(UnixListener, Bound)> {
     let dir = socket
         .parent()
@@ -90,6 +114,20 @@ mod tests {
         let linked = dir.join("linked");
         std::os::unix::fs::symlink(&dir, &linked).expect("linked");
         assert!(private_dir(&linked).is_err());
+        fs::remove_dir_all(&dir).expect("cleaned");
+    }
+
+    #[test]
+    fn the_default_patch_root_is_made_private_inside_the_socket_folder() {
+        let dir = private("root");
+        let socket = dir.join("hot.sock");
+        let root = dir.join("patches");
+        patch_root(&root, &socket).expect("made on a clean machine");
+        assert_eq!(fs::metadata(&root).expect("exists").mode() & 0o777, 0o700);
+        patch_root(&root, &socket).expect("reused");
+        let elsewhere = private("elsewhere");
+        assert!(patch_root(&elsewhere, &socket).is_err());
+        fs::remove_dir_all(&elsewhere).expect("cleaned");
         fs::remove_dir_all(&dir).expect("cleaned");
     }
 }

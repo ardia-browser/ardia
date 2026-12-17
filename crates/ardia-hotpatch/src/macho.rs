@@ -29,6 +29,7 @@ pub(crate) struct BaseSym {
 pub(crate) struct BaseIndex {
     pub(crate) syms: HashMap<String, BaseSym>,
     pub(crate) anchor_addr: u64,
+    pub(crate) uuid: Option<String>,
 }
 
 impl BaseIndex {
@@ -38,13 +39,23 @@ impl BaseIndex {
     }
 
     pub(crate) fn parse(data: &[u8]) -> Result<Self> {
-        let syms = defined_symbols(arm64_slice(data)?)?;
+        let slice = arm64_slice(data)?;
+        let syms = defined_symbols(slice)?;
+        let uuid = object::File::parse(slice)?
+            .mach_uuid()
+            .ok()
+            .flatten()
+            .map(|bytes| bytes.iter().map(|byte| format!("{byte:02x}")).collect());
         let anchor_addr = syms
             .get(ANCHOR)
             .filter(|sym| sym.kind == SymKind::Text)
             .map(|sym| sym.unslid_addr)
             .ok_or_else(|| anyhow!("the binary has no {ANCHOR}; build it with scripts/dev-hot so GPUI's hot reload is linked in"))?;
-        Ok(Self { syms, anchor_addr })
+        Ok(Self {
+            syms,
+            anchor_addr,
+            uuid,
+        })
     }
 
     pub(crate) fn count(&self, kind: SymKind) -> usize {

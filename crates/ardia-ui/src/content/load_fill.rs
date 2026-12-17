@@ -497,6 +497,34 @@ mod tests {
     use gpui::{IntoElement, ParentElement, Styled, Window, div};
 
     #[test]
+    fn the_sheen_lift_matches_mixing_toward_white() {
+        let white = gpui::hsla(0.0, 0.0, 1.0, 1.0);
+        let swatches = ardia_theme::ProfileColor::ALL
+            .iter()
+            .map(|color| crate::primitives::theme_bridge::hsla(color.spec().swatch));
+        let sweep = (0..=10).map(|step| gpui::hsla(0.8, 0.6, step as f32 / 10.0, 1.0));
+        for color in swatches.chain(sweep) {
+            for t in [0.0, SHEEN_LIFT, 1.0] {
+                let (want, got) = (
+                    gpui::Rgba::from(mix(color, white, t)),
+                    gpui::Rgba::from(toward_white(color, t)),
+                );
+                for (a, b) in [
+                    (want.r, got.r),
+                    (want.g, got.g),
+                    (want.b, got.b),
+                    (want.a, got.a),
+                ] {
+                    assert!(
+                        (a - b).abs() < 1e-3,
+                        "{color:?} at {t}: {want:?} vs {got:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_front_shrinks_with_narrow_fields() {
         assert_eq!(
             front_of(1000.0),

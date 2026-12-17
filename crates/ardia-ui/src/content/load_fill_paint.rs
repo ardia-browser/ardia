@@ -281,8 +281,24 @@ pub fn sheen_alpha(frame: LoadFrame) -> f32 {
     SHEEN_STRENGTH * frame.glint.clamp(0.0, 1.0) * frame.opacity.clamp(0.0, 1.0)
 }
 
+pub fn toward_white(color: Hsla, t: f32) -> Hsla {
+    let l = color.l + (1.0 - color.l) * t;
+    let chroma = color.s * (1.0 - (2.0 * color.l - 1.0).abs()) * (1.0 - t);
+    let room = 1.0 - (2.0 * l - 1.0).abs();
+    Hsla {
+        h: color.h,
+        s: if room > 0.0 {
+            (chroma / room).min(1.0)
+        } else {
+            0.0
+        },
+        l,
+        a: color.a + (1.0 - color.a) * t,
+    }
+}
+
 pub fn sheen_color(colors: LoadColors) -> Hsla {
-    mix(colors.secondary, gpui::hsla(0.0, 0.0, 1.0, 1.0), SHEEN_LIFT)
+    toward_white(colors.secondary, SHEEN_LIFT)
 }
 
 fn wash(color: Hsla, rows: &[Stop], across: &[Stop], width: f32, corner: f32) -> gpui::Div {

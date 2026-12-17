@@ -101,6 +101,7 @@ impl<C: Crypto> SyncKeysWith<C> {
         }
     }
 
+    #[must_use]
     pub fn from_material(material: &[u8; MATERIAL_BYTES]) -> Self {
         let mut file_key = [0u8; KEY_BYTES];
         let mut name_key = [0u8; KEY_BYTES];
@@ -116,6 +117,7 @@ impl<C: Crypto> SyncKeysWith<C> {
         }
     }
 
+    #[must_use]
     pub fn material(&self) -> Zeroizing<[u8; MATERIAL_BYTES]> {
         let mut material = Zeroizing::new([0u8; MATERIAL_BYTES]);
         material[..KEY_BYTES].copy_from_slice(&self.file_key);
@@ -123,6 +125,7 @@ impl<C: Crypto> SyncKeysWith<C> {
         material
     }
 
+    #[must_use]
     pub fn opens_passwords(&self) -> bool {
         self.passwords.is_some()
     }

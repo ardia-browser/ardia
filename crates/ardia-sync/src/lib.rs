@@ -13,6 +13,7 @@ pub mod owner_check;
 #[cfg(windows)]
 mod owner_check_windows;
 pub mod pin_choices;
+pub mod policy;
 pub mod profile_sync;
 pub mod remote_tab;
 pub mod session_marks;
@@ -78,50 +79,7 @@ pub const APP_SCOPE: &str = "app";
 pub const SETTING_EDITS_REFUSED: &str = "sync_setting_edits_refused";
 pub const SYNC_FOLDERS_UNSUPPORTED: &str = "Sync folders need Ardia on macOS or Linux for now.";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SyncPlatformPolicy {
-    pub platform: ardia_state::platform_copy::Platform,
-    pub icloud_supported: bool,
-    pub folder_sync_supported: bool,
-}
-
-impl SyncPlatformPolicy {
-    pub const fn current() -> Self {
-        Self::for_platform(ardia_state::platform_copy::PLATFORM)
-    }
-
-    pub const fn for_platform(platform: ardia_state::platform_copy::Platform) -> Self {
-        match platform {
-            ardia_state::platform_copy::Platform::Mac => Self::mac(),
-            ardia_state::platform_copy::Platform::Linux => Self::linux(),
-            ardia_state::platform_copy::Platform::Windows => Self::windows(),
-        }
-    }
-
-    pub const fn mac() -> Self {
-        Self {
-            platform: ardia_state::platform_copy::Platform::Mac,
-            icloud_supported: true,
-            folder_sync_supported: true,
-        }
-    }
-
-    pub const fn linux() -> Self {
-        Self {
-            platform: ardia_state::platform_copy::Platform::Linux,
-            icloud_supported: false,
-            folder_sync_supported: true,
-        }
-    }
-
-    pub const fn windows() -> Self {
-        Self {
-            platform: ardia_state::platform_copy::Platform::Windows,
-            icloud_supported: false,
-            folder_sync_supported: true,
-        }
-    }
-}
+pub use policy::SyncPlatformPolicy;
 
 pub fn profile_scope(sync_id: &str) -> String {
     format!("p:{sync_id}")

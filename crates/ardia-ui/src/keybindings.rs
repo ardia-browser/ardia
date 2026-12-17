@@ -393,7 +393,7 @@ pub fn platform_shift_layer(cx: &App) -> ShiftLayer {
 pub fn shift_layer(cx: &App) -> ShiftLayer {
     cx.try_global::<ActiveShiftLayer>().map_or_else(
         || {
-            if Platform::current().is_mac() {
+            if crate::platform::current(cx).is_mac() {
                 default_shift_layer(Platform::Mac)
             } else {
                 platform_shift_layer(cx)
@@ -720,7 +720,7 @@ pub fn bind_defaults(cx: &mut App) {
 
 pub fn bind_for(platform: Platform, cx: &mut App) {
     let sources = default_sources(platform, &[]);
-    let map = resolve_bindings(&sources, std::iter::empty());
+    let map = resolve_bindings_on(&sources, std::iter::empty(), &default_shift_layer(platform));
     install_on(platform, &sources, &map, 0, cx);
 }
 

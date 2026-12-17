@@ -2196,7 +2196,8 @@ impl MacWindow {
             native_views::plan_layout(&this, scene, needs_full_layout, &groups);
         let material_changes = needs_full_layout
             || this.traffic_light_requests.pending().is_some()
-            || native_view_layout.changes_shown_materials(&this);
+            || native_view_layout.changes_shown_materials(&this)
+            || this.native_window().inLiveResize();
         if this.in_commit_frame
             && !material_changes
             && presentation == first_frame::Presentation::Normal

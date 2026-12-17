@@ -420,6 +420,21 @@ fn gesture_present_enabled(value: Option<&str>) -> bool {
     value.is_none_or(|value| value.trim() != "0")
 }
 
+fn gesture_frames_for(value: Option<&str>) -> Option<GestureFrames> {
+    if !gesture_present_enabled(value) {
+        return None;
+    }
+    let presenter = if value.is_some_and(|value| value.trim() == "eager") {
+        GesturePresenter::default()
+    } else {
+        GesturePresenter::deferring_to_material_motion()
+    };
+    Some(GestureFrames {
+        presenter: RefCell::new(presenter),
+        ..GestureFrames::default()
+    })
+}
+
 impl MetalFrames {
     /// Frames for a new window, logging input latency when the environment
     /// names a log.
@@ -427,8 +442,7 @@ impl MetalFrames {
         let gesture_present = std::env::var(GESTURE_PRESENT_ENV).ok();
         Self {
             latency_log: RefCell::new(InputLatencyLog::from_env()),
-            gesture: gesture_present_enabled(gesture_present.as_deref())
-                .then(GestureFrames::default),
+            gesture: gesture_frames_for(gesture_present.as_deref()),
             ..Self::default()
         }
     }
@@ -1240,6 +1254,24 @@ mod tests {
             GestureTransition::Stay,
             "frames without gesture present never enter"
         );
+    }
+
+    #[test]
+    fn production_gesture_frames_wait_for_material_motion_unless_eager() {
+        let dirty_scroll = |value: Option<&str>| {
+            let frames = MetalFrames {
+                gesture: gesture_frames_for(value),
+                ..MetalFrames::default()
+            };
+            frames.begin_dispatch();
+            frames.end_dispatch(true);
+            frames.gesture_after_event(GesturePhase::Moving)
+        };
+        assert_eq!(dirty_scroll(None), GestureTransition::Stay);
+        assert_eq!(dirty_scroll(Some("1")), GestureTransition::Stay);
+        assert_eq!(dirty_scroll(Some(" eager ")), GestureTransition::Enter);
+        assert_eq!(dirty_scroll(Some("0")), GestureTransition::Stay);
+        assert!(gesture_frames_for(Some("0")).is_none());
     }
 
     #[test]

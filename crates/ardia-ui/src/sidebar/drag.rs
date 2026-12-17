@@ -2053,12 +2053,13 @@ pub fn note_window_bounds(c: &Chrome) -> AnyElement {
     gpui::canvas(
         move |_, w, _| {
             let b = w.bounds();
+            let origin = crate::window::screen_origin::global_origin(w);
             crate::sidebar::strip_drag::note_window_order(order.clone());
             crate::sidebar::strip_drag::note_bounds(
                 &window,
                 crate::sidebar::strip_drag::ScreenRect {
-                    x: crate::scale::points(b.origin.x),
-                    y: crate::scale::points(b.origin.y),
+                    x: crate::scale::points(origin.x),
+                    y: crate::scale::points(origin.y),
                     w: crate::scale::points(b.size.width),
                     h: crate::scale::points(b.size.height),
                 },
@@ -2080,13 +2081,12 @@ pub fn note_cross_move(
     if split_row_id(&event.drag(cx).tab).is_some() {
         return;
     }
-    let b = win.bounds();
+    let origin = crate::window::screen_origin::global_origin(win);
     let at = (
-        crate::scale::points(b.origin.x + event.event.position.x),
-        crate::scale::points(b.origin.y + event.event.position.y),
+        crate::scale::points(origin.x + event.event.position.x),
+        crate::scale::points(origin.y + event.event.position.y),
     );
-    let tab = event.drag(cx).tab.clone();
-    if crate::sidebar::strip_drag::moved(window, &tab, at) {
+    if crate::sidebar::strip_drag::moved(window, &event.drag(cx).tab.clone(), at) {
         cx.refresh_windows();
     }
 }

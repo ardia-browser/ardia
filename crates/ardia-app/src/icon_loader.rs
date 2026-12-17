@@ -240,7 +240,7 @@ impl AppCoordinator {
                 .collect()
         };
         for tab in &tabs {
-            self.recheck_missing_page_icon(tab);
+            self.recheck_missing_page_icon(tab, None);
         }
         let state = settled.is_none().then(|| self.store.snapshot());
         for tab in &tabs {

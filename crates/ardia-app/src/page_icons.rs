@@ -191,13 +191,16 @@ fn forget_unanswered<S: std::hash::BuildHasher>(
     asked: &mut HashMap<String, Option<PageIcon>, S>,
     profile: &ProfileId,
     pages: &[String],
-) {
+) -> bool {
+    let mut forgot = false;
     for page in pages {
         let key = page_icon_key(profile, page);
         if matches!(asked.get(&key), Some(None)) {
             asked.remove(&key);
+            forgot = true;
         }
     }
+    forgot
 }
 
 impl Bridge {
@@ -279,11 +282,15 @@ impl AppCoordinator {
         ))
     }
 
-    fn forget_unanswered_page_icons(&self, profile: &ProfileId, pages: &[String]) {
-        forget_unanswered(&mut self.bridge.lock().page_icons, profile, pages);
+    fn forget_unanswered_page_icons(&self, profile: &ProfileId, pages: &[String]) -> bool {
+        forget_unanswered(&mut self.bridge.lock().page_icons, profile, pages)
     }
 
-    pub(crate) fn recheck_missing_page_icon(&self, tab: &ardia_state::TabId) {
+    pub(crate) fn recheck_missing_page_icon(
+        &self,
+        tab: &ardia_state::TabId,
+        waiting_page: Option<&str>,
+    ) {
         let snapshot = self.store.snapshot();
         let Some(listed) = snapshot.tab(tab.as_str()) else {
             return;
@@ -292,11 +299,15 @@ impl AppCoordinator {
             return;
         }
         let pages: Vec<String> = std::iter::once(listed.url.as_str())
+            .chain(waiting_page)
             .chain(listed.pinned_url.as_deref())
             .filter(|page| !page.is_empty())
             .map(str::to_owned)
             .collect();
-        self.forget_unanswered_page_icons(&listed.profile_id, &pages);
+        if self.forget_unanswered_page_icons(&listed.profile_id, &pages) {
+            self.touch(listed.window_id.clone());
+            self.wake();
+        }
     }
 
     pub(crate) fn page_icons_profile_opened(&self) {
@@ -756,7 +767,7 @@ mod tests {
             bridge.remember_page_icon(page_icon_key(&profile, current), Some(found));
         }
 
-        coordinator.recheck_missing_page_icon(&tab);
+        coordinator.recheck_missing_page_icon(&tab, None);
 
         let bridge = coordinator.bridge.lock();
         assert!(

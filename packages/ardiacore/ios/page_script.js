@@ -1165,6 +1165,7 @@
     revealedField = null;
     if (el.type === "text") el.type = "password";
     if (eyeButton) eyeButton.innerHTML = EYE;
+    syncEyeInput();
   };
   const ensureEye = () => {
     if (eyeHost && eyeHost.isConnected) return;
@@ -1205,9 +1206,14 @@
     if (!show) {
       hideEye();
       if (!(el instanceof HTMLInputElement && isPassword(el)) && !revealedField) setEyeListeners(false);
+      syncEyeInput();
       return;
     }
-    if (eyeField !== el && hasOwnToggle(el)) return hideEye();
+    if (eyeField !== el && hasOwnToggle(el)) {
+      hideEye();
+      syncEyeInput();
+      return;
+    }
     setEyeListeners(true);
     ensureEye();
     eyeField = el;
@@ -1217,7 +1223,10 @@
   let eyeListening = false;
   const onEyeInput = guard((e) => {
     const el = e.target;
-    if (!(el instanceof HTMLInputElement) || !isPassword(el)) return;
+    if (!(el instanceof HTMLInputElement) || !isPassword(el)) {
+      if (!(el instanceof HTMLInputElement)) syncEyeInput();
+      return;
+    }
     setEyeListeners(true);
     if (!el.value) typedByUser.delete(el);
     else if (e.isTrusted) typedByUser.add(el);
@@ -1253,9 +1262,14 @@
     apply(method, window, ["resize", onEyeResize]);
   };
   let eyeInputListening = false;
-  const onEyeInputFocusOut = () => {
-    if (!(document.activeElement instanceof HTMLInputElement) && !eyeField && !revealedField) setEyeInput(false);
+  const activeIsInput = () => {
+    const active = document.activeElement;
+    return !!active && (typeof HTMLInputElement === "function" ? active instanceof HTMLInputElement : active.localName === "input");
   };
+  const syncEyeInput = () => {
+    if (!activeIsInput() && !eyeField && !revealedField) setEyeInput(false);
+  };
+  const onEyeInputFocusOut = guard(syncEyeInput);
   const setEyeInput = (on) => {
     if (on === eyeInputListening) return;
     eyeInputListening = on;
@@ -1263,7 +1277,7 @@
     apply(method, document, ["input", onEyeInput, true]);
     apply(method, document, ["focusout", onEyeInputFocusOut, true]);
   };
-  setEyeInput(!!document.activeElement && document.activeElement.localName === "input");
+  setEyeInput(activeIsInput());
   addEventListener("submit", conceal, true);
   addEventListener("pagehide", conceal, true);
   document.addEventListener(

@@ -196,6 +196,8 @@ class DesktopTabObserver {
   content::WebContents* web_contents() const { return contents_; }
   void SendNavigation() {
     navigation_pending_ = false;
+    const bool no_page = left_by_download_ && !contents_->IsLoading();
+    last_visible_url_ = no_page ? std::string() : contents_->GetVisibleURL().spec();
     const bool shows_loading_ui = contents_->ShouldShowLoadingUI();
     auto& controller = contents_->GetController();
     load_signals_.NoteLoadingUi(shows_loading_ui);
@@ -217,6 +219,7 @@ class DesktopTabObserver {
   Log* log_;
   bool navigation_pending_ = false;
   bool left_by_download_ = false;
+  std::string last_visible_url_;
   ardia::LoadSignals load_signals_;
   base::WeakPtrFactory<DesktopTabObserver> weak_factory_{this};
 };
@@ -391,6 +394,18 @@ void AppHostReportsIframeHistory() {
   ExpectLog(w.log, {"nav:L0B1"}, "the app host reports an iframe's history change once");
 }
 
+void AppHostReportsVisibleUrlChangeWhileLoading() {
+  AppWorld w;
+  w.contents.shows_loading_ui = true;
+  w.contents.visible = GURL{"https://first.test/"};
+  w.observer.NoteLoadingChange();
+  ExpectLog(w.log, {"nav:L1B0"}, "initial navigation sends immediately when loading flips on");
+  w.contents.visible = GURL{"https://second.test/"};
+  w.observer.NoteLoadingChange();
+  Expect(DrainPostedTasks() == 1, "a visible URL change while still loading queues a navigation");
+  ExpectLog(w.log, {"nav:L1B0", "nav:L1B0"}, "the queued navigation reports the updated visible URL");
+}
+
 int main() {
   SubframeStormStaysQuiet();
   TopFrameFinishesWhileAnIframeKeepsLoading();
@@ -402,6 +417,7 @@ int main() {
   AppHostPromotesAnIframeLoad();
   AppHostQueuedUpdatesCollapse();
   AppHostReportsIframeHistory();
+  AppHostReportsVisibleUrlChangeWhileLoading();
   if (failures) return 1;
   std::printf("tab loading scenarios passed\n");
   return 0;

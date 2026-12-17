@@ -1538,8 +1538,8 @@ class WebContents {
   bool IsFullscreen() const { return false; }
   bool HasPictureInPictureVideo() const { return pip_video_; }
   bool HasPictureInPictureDocument() const { return pip_document_; }
-  bool IsLoading() const { return false; }
-  bool ShouldShowLoadingUI() const { return false; }
+  bool IsLoading() const { return shows_loading_ui_; }
+  bool ShouldShowLoadingUI() const { return shows_loading_ui_; }
   GURL GetVisibleURL() const { return main_frame_.url_; }
   GURL GetLastCommittedURL() const { return main_frame_.url_; }
   std::u16string GetTitle() const { return title_; }
@@ -1569,6 +1569,7 @@ class WebContents {
   bool discarded_ = false;
   bool pip_video_ = false;
   bool pip_document_ = false;
+  bool shows_loading_ui_ = false;
   std::u16string title_;
   std::string container_;
   bool allow_clone_ = true;
@@ -3637,6 +3638,7 @@ OBSERVER_TEST_MAIN = r'''
 #include "base/time/time.h"
 #include "base/task/single_thread_task_runner.h"
 #include "content/public/browser/media_session.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
 
 namespace content {
@@ -3873,9 +3875,50 @@ void TestSubframeLoadsSendNoNavigation() {
   base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
 }
 
+void TestMainFrameStartWhileLoadingUpdatesVisibleUrl() {
+  std::vector<SentEvent> sent;
+  DesktopTabObserverDelegate delegate;
+  delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+    sent.push_back({std::string(topic), std::move(payload)});
+  });
+  auto wc = std::make_unique<content::WebContents>(nullptr, 3);
+  content::WebContentsObserver* observer =
+      DesktopTabObserver::Attach(wc.get(), "t-nav", std::move(delegate));
+  assert(observer != nullptr);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+  sent.clear();
+
+  content::NavigationHandle first;
+  first.url_ = GURL("https://first.ardia.test/");
+  wc->main_frame_.url_ = first.url_;
+  wc->shows_loading_ui_ = true;
+  observer->DidStartNavigation(&first);
+  assert(sent.size() == 1);
+  assert(sent[0].topic == "tab");
+  assert(*sent[0].payload.FindString("name") == "navigation");
+  assert(*sent[0].payload.FindDict("data")->FindString("url") == "https://first.ardia.test/");
+  assert(sent[0].payload.FindDict("data")->FindBool("isLoading") == true);
+
+  sent.clear();
+  content::NavigationHandle second;
+  second.url_ = GURL("https://second.ardia.test/");
+  wc->main_frame_.url_ = second.url_;
+  observer->DidStartNavigation(&second);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+  assert(sent.size() == 1);
+  assert(sent[0].topic == "tab");
+  assert(*sent[0].payload.FindString("name") == "navigation");
+  assert(*sent[0].payload.FindDict("data")->FindString("url") == "https://second.ardia.test/");
+  assert(sent[0].payload.FindDict("data")->FindBool("isLoading") == true);
+
+  wc.reset();
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+}
+
 int main() {
   TestDesktopTabObserverMediaSession();
   TestSubframeLoadsSendNoNavigation();
+  TestMainFrameStartWhileLoadingUpdatesVisibleUrl();
   return 0;
 }
 '''

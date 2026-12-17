@@ -43,6 +43,19 @@ void PageLinks::FrameCommitted(content::RenderFrameHost* frame,
     for (const auto& entry : contexts_) {
       SendConfig(entry.first);
     }
+    GetWebContents().ForEachRenderFrameHost(
+        [this](content::RenderFrameHost* active) {
+          if (active->IsActive()) {
+            pending_restore_frames_.insert(
+                active->GetDevToolsFrameToken().ToString());
+          }
+        });
+  } else if (frame) {
+    if (frame->IsInPrimaryMainFrame()) {
+      pending_restore_frames_.clear();
+    } else {
+      pending_restore_frames_.erase(frame->GetDevToolsFrameToken().ToString());
+    }
   }
 }
 
@@ -65,6 +78,7 @@ void PageLinks::Note(std::string_view what, bool failed) {
 void PageLinks::ResetSession() {
   host_ = nullptr;
   contexts_.clear();
+  pending_restore_frames_.clear();
   script_id_.reset();
   replacing_.reset();
   enabling_ = false;
@@ -134,6 +148,7 @@ bool PageLinks::Attach() {
   ++session_;
   UnmarkEngineDevTools(&GetWebContents());
   contexts_.clear();
+  pending_restore_frames_.clear();
   Register();
   Note("links attached");
   return true;
@@ -242,7 +257,9 @@ void PageLinks::ContextCreated(const base::DictValue& params) {
     return;
   }
   contexts_[*id] = Context{*frame_id};
-  if (registering_ || registered_config_ != ConfigGeneration()) {
+  const bool restored_frame = pending_restore_frames_.erase(*frame_id) > 0;
+  if (restored_frame || registering_ ||
+      registered_config_ != ConfigGeneration()) {
     SendConfig(*id);
   }
 }

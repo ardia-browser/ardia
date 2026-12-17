@@ -4,6 +4,7 @@ use crate::metal_atlas::{AtlasReclaimer, MetalAtlas};
 use fast_frame::EncoderState;
 
 mod frame_tap;
+mod pipeline_archive;
 mod uber;
 
 #[cfg(test)]
@@ -38,10 +39,10 @@ use objc2_metal::MTLCopyAllDevices;
 use objc2_metal::{
     MTLBlendFactor, MTLBlendOperation, MTLBuffer, MTLClearColor, MTLCommandBuffer,
     MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable,
-    MTLGPUFamily, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLPurgeableState,
+    MTLGPUFamily, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType,
     MTLRenderCommandEncoder, MTLRenderPassColorAttachmentDescriptor, MTLRenderPassDescriptor,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResource, MTLResourceOptions,
-    MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
+    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLStorageMode,
+    MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
 };
 #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
 use objc2_metal::{MTLBlitCommandEncoder, MTLCommandBufferStatus, MTLOrigin, MTLRegion, MTLSize};
@@ -67,6 +68,17 @@ use std::{
 const SHADERS_METALLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders.metallib"));
 #[cfg(feature = "runtime_shaders")]
 const SHADERS_SOURCE_FILE: &str = include_str!(concat!(env!("OUT_DIR"), "/stitched_shaders.metal"));
+
+#[cfg(not(feature = "runtime_shaders"))]
+fn shader_source() -> &'static [u8] {
+    SHADERS_METALLIB
+}
+
+#[cfg(feature = "runtime_shaders")]
+fn shader_source() -> &'static [u8] {
+    SHADERS_SOURCE_FILE.as_bytes()
+}
+
 const INSTANCE_BUFFER_ALIGNMENT: usize = 256;
 const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;
 const GROUP_TEXTURE_STEP: usize = 64;
@@ -541,11 +553,16 @@ impl SharedMetal {
     }
 
     fn prewarm_format(&self, format: MTLPixelFormat) -> Result<()> {
+        self.prewarm_first_frame(format)?;
+        self.pipelines(format)?.groups(self)?;
+        Ok(())
+    }
+
+    fn prewarm_first_frame(&self, format: MTLPixelFormat) -> Result<()> {
         let pipelines = self.pipelines(format)?;
         pipelines.uber_tier(self, UberTier::Solid, false)?;
         pipelines.uber_tier(self, UberTier::Shape, false)?;
         pipelines.uber_tier(self, UberTier::Full, false)?;
-        pipelines.groups(self)?;
         pipelines.lazy(self, &pipelines.native_views, "native_view", true, false)?;
         Ok(())
     }
@@ -638,7 +655,8 @@ fn prewarm_command_queue(
 #[allow(missing_docs)]
 pub fn prewarm() -> Result<()> {
     prewarm_primary()?;
-    prewarm_secondary()
+    prewarm_secondary()?;
+    SharedMetal::get()?.prewarm_format(drawable_pixel_format(true))
 }
 
 #[allow(missing_docs)]
@@ -652,7 +670,7 @@ pub fn prewarm_primary() -> Result<()> {
         shared.is_unified_memory,
         &pipelines,
     );
-    shared.prewarm_format(format)?;
+    shared.prewarm_first_frame(format)?;
     crate::fast::dynamic_textures::command_queue(&shared.device)?;
     Ok(())
 }
@@ -660,7 +678,9 @@ pub fn prewarm_primary() -> Result<()> {
 #[allow(missing_docs)]
 pub fn prewarm_secondary() -> Result<()> {
     let shared = SharedMetal::get()?;
-    shared.prewarm_format(drawable_pixel_format(true))?;
+    shared
+        .pipelines(drawable_pixel_format(false))?
+        .groups(shared)?;
     shared.prewarm_format(MTLPixelFormat::R8Unorm)
 }
 
@@ -1323,19 +1343,46 @@ impl MetalRenderer {
         }
         self.atlas_cache.clear();
         self.core_video_texture_cache = None;
+        let untracked = self.has_untracked_work();
         self.release_idle_instance_ring();
-        for texture in self
-            .group_textures
-            .iter()
-            .chain(self.group_masks.iter().flatten())
+        self.release_transient_targets(untracked);
+    }
+
+    fn release_transient_targets(&mut self, untracked: bool) {
+        self.fast_clip_groups.clear();
+        self.visible_tiles.clear();
+        if self.group_textures.is_empty()
+            && self.group_masks.is_empty()
+            && self.fast_layers.is_empty()
         {
-            texture.setPurgeableState(MTLPurgeableState::Volatile);
+            return;
         }
-        for &(layer, tile) in &self.visible_tiles {
-            if let Some(texture) = self.fast_layers.texture(layer, tile) {
-                texture.setPurgeableState(MTLPurgeableState::Volatile);
-            }
+        let fence = if untracked {
+            let Some(fence) = self.command_queue.commandBuffer() else {
+                return;
+            };
+            Some(fence)
+        } else {
+            None
+        };
+        let released = (
+            mem::take(&mut self.group_textures),
+            mem::take(&mut self.group_masks),
+            self.fast_layers.release_textures(),
+        );
+        let Some(fence) = fence else {
+            return;
+        };
+        let held = Cell::new(Some(released));
+        let release = RcBlock::new(
+            move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                held.take();
+            },
+        );
+        unsafe {
+            fence.addCompletedHandler(RcBlock::as_ptr(&release));
         }
+        fence.commit();
     }
 
     fn release_idle_instance_ring(&mut self) {
@@ -1369,26 +1416,7 @@ impl MetalRenderer {
     }
 
     fn restore_non_volatile(&mut self) {
-        if !mem::take(&mut self.parked) {
-            return;
-        }
-        for texture in self
-            .group_textures
-            .iter()
-            .chain(self.group_masks.iter().flatten())
-        {
-            texture.setPurgeableState(MTLPurgeableState::NonVolatile);
-        }
-        let mut lost = false;
-        for &(layer, tile) in &self.visible_tiles {
-            if let Some(texture) = self.fast_layers.texture(layer, tile) {
-                lost |= texture.setPurgeableState(MTLPurgeableState::NonVolatile)
-                    == MTLPurgeableState::Empty;
-            }
-        }
-        if lost {
-            self.fast_layers.clear();
-        }
+        self.parked = false;
     }
 
     pub fn update_transparency(&mut self, transparent: bool) {
@@ -3144,8 +3172,7 @@ fn build_pipeline_state(
     color_attachment.setDestinationAlphaBlendFactor(destination);
     crate::fast::rounded_clip::configure_native_hole_blend(label, &color_attachment);
 
-    let pipeline = device
-        .newRenderPipelineStateWithDescriptor_error(&descriptor)
+    let pipeline = pipeline_archive::build(device, &descriptor, shader_source())
         .with_context(|| format!("creating {label} render pipeline"))?;
     THREAD_PIPELINE_BUILDS.set(THREAD_PIPELINE_BUILDS.get() + 1);
     Ok(pipeline)
@@ -4864,6 +4891,8 @@ mod tests {
         renderer.set_drawable_size(size(DevicePixels(1), DevicePixels(1)), false);
         assert!(renderer.parked);
         assert!(renderer.instance_ring.buffer.is_none());
+        assert!(renderer.group_textures.is_empty());
+        assert!(renderer.group_masks.is_empty());
         renderer.set_drawable_size(size(DevicePixels(48), DevicePixels(8)), false);
         assert!(!renderer.parked);
         assert_eq!(

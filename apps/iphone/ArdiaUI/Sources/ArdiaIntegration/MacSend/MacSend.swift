@@ -13,6 +13,8 @@ public nonisolated enum MacSendFailure: Error, Hashable, CustomLocalizedStringRe
   case noPage
   case notQueued
   case outboxFull
+  case noTabs
+  case tooManyTabs
 
   public var localizedStringResource: LocalizedStringResource {
     switch self {
@@ -21,6 +23,8 @@ public nonisolated enum MacSendFailure: Error, Hashable, CustomLocalizedStringRe
     case .noPage: "Choose a page to send."
     case .notQueued: "Ardia couldn’t send this page. Try again."
     case .outboxFull: "Too many pages are waiting. Open Ardia, then try again."
+    case .noTabs: "Choose tabs to send."
+    case .tooManyTabs: "Choose up to \(MacSend.mostTabs) tabs."
     }
   }
 }
@@ -28,6 +32,7 @@ public nonisolated enum MacSendFailure: Error, Hashable, CustomLocalizedStringRe
 public nonisolated struct MacSendReceipt: Hashable, Sendable {
   public let target: MacSendTarget
   public let isWaiting: Bool
+  public var count = 1
 }
 
 public nonisolated struct MacSendPage: Hashable, Sendable {
@@ -52,6 +57,7 @@ public final class MacSend {
   let unlocked: @MainActor () -> Bool
   let validate: @MainActor (String) -> String?
   let currentPage: @MainActor () -> MacSendPage?
+  let openTabs: @MainActor () -> [IntentTab]
   let signal: () -> Void
   let nowMs: () -> Int64
   let donations: any UserDefaultsBox
@@ -64,6 +70,7 @@ public final class MacSend {
     unlocked: @escaping @MainActor () -> Bool = MacSend.isProtectedDataAvailable,
     validate: @escaping @MainActor (String) -> String? = MacSend.validateInApp,
     currentPage: @escaping @MainActor () -> MacSendPage? = MacSend.visiblePage,
+    openTabs: @escaping @MainActor () -> [IntentTab] = { SystemLinkCenter.shared.openTabs() },
     signal: @escaping () -> Void = OutboxSignal.post,
     nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
     donations: any UserDefaultsBox = StandardDefaultsBox()
@@ -74,6 +81,7 @@ public final class MacSend {
     self.unlocked = unlocked
     self.validate = validate
     self.currentPage = currentPage
+    self.openTabs = openTabs
     self.signal = signal
     self.nowMs = nowMs
     self.donations = donations
@@ -97,13 +105,53 @@ public final class MacSend {
     return MacSendPage(url: checked, title: WebLink.host(of: checked) ?? checked)
   }
 
-  func send(_ page: MacSendPage, spaceID: String?) async throws(MacSendFailure) -> MacSendReceipt {
+  nonisolated static let mostTabs = 50
+
+  func pages(for tabIDs: [String]) throws(MacSendFailure) -> [MacSendPage] {
+    guard tabIDs.count <= Self.mostTabs else { throw .tooManyTabs }
+    let open = Dictionary(openTabs().map { ($0.id.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+    var seen = Set<String>()
+    let pages = tabIDs.compactMap { id -> MacSendPage? in
+      guard let clean = IntentInput.tabID(id), let tab = open[clean], let url = WebLink.clean(tab.url).flatMap(validate),
+        seen.insert(url).inserted
+      else { return nil }
+      return MacSendPage(url: url, title: tab.displayTitle)
+    }
+    guard !pages.isEmpty else { throw .noTabs }
+    return pages
+  }
+
+  func sendAll(_ pages: [MacSendPage], spaceID: String?) async throws(MacSendFailure) -> MacSendReceipt {
     guard let outbox else { throw .notQueued }
+    let (target, current) = try await target(spaceID: spaceID)
+    let requests = pages.map {
+      OutboxRequest.sendToMac(url: $0.url, title: LinkRules.title($0.title), deviceId: target.mac.id, spaceId: target.space?.id)
+    }
+    let at = nowMs()
+    let key = ShareRecents.key(url: pages.map(\.url).joined(separator: " "), macId: target.mac.id, spaceId: target.space?.id)
+    if !current.isRepeat(key, nowMs: at) {
+      switch await Self.enqueueAll(requests, in: outbox) {
+      case .full?: throw .outboxFull
+      case .some: throw .notQueued
+      case nil: signal()
+      }
+    }
+    recents.save(current.noting(spaceId: target.space?.id, macId: target.mac.id, key: key, atMs: at))
+    return MacSendReceipt(target: target, isWaiting: ShareTargets.isOffline(target.mac, nowMs: at), count: pages.count)
+  }
+
+  private func target(spaceID: String?) async throws(MacSendFailure) -> (MacSendTarget, ShareRecents) {
     let stored = await snapshot()
     let current = recents.load()
     guard let target = MacSpaceChoice.target(spaceID: spaceID, in: stored, recents: current) else {
       throw spaceID == nil || ShareTargets.macs(in: stored).isEmpty ? .notPaired : .spaceGone
     }
+    return (target, current)
+  }
+
+  func send(_ page: MacSendPage, spaceID: String?) async throws(MacSendFailure) -> MacSendReceipt {
+    guard let outbox else { throw .notQueued }
+    let (target, current) = try await target(spaceID: spaceID)
     let request = OutboxRequest.sendToMac(url: page.url, title: LinkRules.title(page.title), deviceId: target.mac.id, spaceId: target.space?.id)
     let at = nowMs()
     let key = ShareRecents.key(url: page.url, macId: target.mac.id, spaceId: target.space?.id)
@@ -123,6 +171,16 @@ public final class MacSend {
   static func enqueue(_ request: OutboxRequest, in outbox: any OutboxWriter) async -> OutboxFailure? {
     do {
       try outbox.enqueue(request)
+      return nil
+    } catch {
+      return error
+    }
+  }
+
+  @concurrent
+  static func enqueueAll(_ requests: [OutboxRequest], in outbox: any OutboxWriter) async -> OutboxFailure? {
+    do {
+      try outbox.enqueueAll(requests)
       return nil
     } catch {
       return error

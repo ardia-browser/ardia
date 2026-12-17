@@ -31,7 +31,8 @@ private enum Macs {
     visible: MacSendPage? = nil,
     nowMs: Int64 = 1_000_000,
     signals: Counter? = nil,
-    donations: MemoryDefaults = MemoryDefaults()
+    donations: MemoryDefaults = MemoryDefaults(),
+    tabs: [IntentTab] = []
   ) -> MacSend {
     MacSend(
       outbox: outbox,
@@ -40,6 +41,7 @@ private enum Macs {
       unlocked: { unlocked },
       validate: { WebLink.clean($0) },
       currentPage: { visible },
+      openTabs: { tabs },
       signal: { signals?.bump() },
       nowMs: { nowMs },
       donations: donations
@@ -160,6 +162,48 @@ struct SendToMacTests {
 
   @Test func sendingNeedsAnUnlockedPhone() {
     #expect(SendToMacIntent.authenticationPolicy == .requiresLocalDeviceAuthentication)
+  }
+}
+
+struct SendTabsToMacTests {
+  private let open = [
+    IntentTab(id: "a1", title: "Story", url: "https://example.com/story#top", lastActiveMs: 1),
+    IntentTab(id: "b2", title: "", url: "https://docs.example/guide", lastActiveMs: 2),
+    IntentTab(id: "c3", title: "Same Story", url: "https://example.com/story", lastActiveMs: 3),
+    IntentTab(id: "d4", title: "Script", url: "javascript:alert(1)", lastActiveMs: 4),
+  ]
+
+  @Test func openTabsGoOutInOneBatchInTheOrderChosenWithoutRepeatsOrClosedTabs() async throws {
+    let outbox = RecordingOutbox()
+    let signals = Counter()
+    let send = Macs.send(snapshot: Fixtures.snapshot, outbox: outbox, signals: signals, tabs: open)
+    let pages = try send.pages(for: ["B2", "a1", "closed", "c3", "d4"])
+    let receipt = try await send.sendAll(pages, spaceID: "work")
+    #expect(outbox.requests == [
+      .sendToMac(url: "https://docs.example/guide", title: "docs.example", deviceId: "mac-1", spaceId: "work"),
+      .sendToMac(url: "https://example.com/story", title: "Story", deviceId: "mac-1", spaceId: "work"),
+    ])
+    #expect(signals.count == 1)
+    #expect(String(localized: SendTabsToMacIntent.message(for: receipt)) == "Sending 2 tabs to Work on MacBook Pro.")
+    _ = try await send.sendAll(pages, spaceID: "work")
+    #expect(outbox.requests.count == 2)
+  }
+
+  @Test func nothingSendableOrTooManyTabsSaySo() async {
+    let send = Macs.send(tabs: open)
+    #expect(throws: MacSendFailure.noTabs) { try send.pages(for: ["d4", "closed"]) }
+    #expect(throws: MacSendFailure.tooManyTabs) { try send.pages(for: (0...MacSend.mostTabs).map { "t\($0)" }) }
+    let pages = [MacSendPage(url: "https://example.com/a", title: "A")]
+    await #expect(throws: MacSendFailure.outboxFull) {
+      try await Macs.send(outbox: RecordingOutbox(fails: true, failure: .full)).sendAll(pages, spaceID: nil)
+    }
+  }
+
+  @Test func oneTabReadsLikeSendingAPageAndSendingNeedsAnUnlockedPhone() async throws {
+    let send = Macs.send(snapshot: Fixtures.snapshot, tabs: open)
+    let receipt = try await send.sendAll(try send.pages(for: ["a1"]), spaceID: nil)
+    #expect(String(localized: SendTabsToMacIntent.message(for: receipt)) == "Sending to Home on MacBook Pro.")
+    #expect(SendTabsToMacIntent.authenticationPolicy == .requiresLocalDeviceAuthentication)
   }
 }
 

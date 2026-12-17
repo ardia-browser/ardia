@@ -20,6 +20,17 @@ public nonisolated struct AppOutboxWriter: OutboxWriter {
     }
   }
 
+  public func enqueueAll(_ requests: [OutboxRequest]) throws(OutboxFailure) {
+    guard let directory else { throw .unavailable }
+    do {
+      _ = try outboxEnqueueAll(appGroupDir: directory.path(percentEncoded: false), actions: requests.map(Self.action), nowMs: Date().unixMilliseconds)
+    } catch CoreError.OutboxFull {
+      throw .full
+    } catch {
+      throw .refused
+    }
+  }
+
   static func action(_ request: OutboxRequest) -> OutboxAction {
     switch request {
     case .open(let url): .open(url: url)

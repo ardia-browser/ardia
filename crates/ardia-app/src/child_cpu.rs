@@ -1,7 +1,9 @@
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(windows)]
 mod windows;
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::busy_tabs::CpuReading;
@@ -20,7 +22,7 @@ pub(crate) fn bytes_from_memory_counters(
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub(crate) fn collect_descendants(
     root: u32,
     edges: &[(u32, u32)],
@@ -405,7 +407,11 @@ pub fn process_tree_footprint_bytes() -> Option<u64> {
     {
         windows::process_tree_footprint_bytes()
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::process_tree_footprint_bytes()
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         None
     }
@@ -534,9 +540,61 @@ mod tests {
         assert_eq!(bytes_from_memory_counters(80, 112, 0, 8192), 8192);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
-    fn windows_process_tree_footprint_includes_this_process() {
+    fn process_tree_footprint_includes_this_process() {
         assert!(process_tree_footprint_bytes().is_some_and(|bytes| bytes > 0));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_stat_and_memory_files_parse_awkward_names() {
+        let stat = |comm: &str| {
+            format!("4242 ({comm}) S 77 4242 4242 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 1 0 98765 1 2")
+        };
+        for comm in ["Web Content", "foo) (bar", "a)b)", ")"] {
+            assert_eq!(
+                linux::parent_and_start(&stat(comm)),
+                Some((77, 98765)),
+                "{comm}"
+            );
+        }
+        assert_eq!(linux::parent_and_start("4242 (cut) S 77"), None);
+        assert_eq!(linux::parent_and_start("no parens 1 2 3"), None);
+        let rollup =
+            "Rss: 900 kB\nPss_Anon: 300 kB\nPrivate_Clean:  12 kB\nPrivate_Dirty:  500 kB\n";
+        assert_eq!(
+            linux::private_bytes_in_smaps_rollup(rollup),
+            Some(512 * 1024)
+        );
+        assert_eq!(
+            linux::private_bytes_in_smaps_rollup("Private_Clean: 1 kB\n"),
+            None
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_tree_footprint_skips_reused_and_moved_pids() {
+        let stats = HashMap::from([
+            (10, (1, 100)),
+            (11, (10, 150)),
+            (12, (10, 50)),
+            (13, (12, 200)),
+            (14, (10, 160)),
+            (15, (10, 170)),
+            (16, (11, 180)),
+            (99, (1, 10)),
+        ]);
+        let bytes = |pid: u32| (pid != 15).then_some(u64::from(pid) * 1000);
+        let stat_now = |pid: u32| match pid {
+            14 => Some((1, 160)),
+            pid => stats.get(&pid).copied(),
+        };
+        assert_eq!(
+            linux::tree_footprint(10, 5, &stats, bytes, stat_now),
+            5 + 11_000 + 16_000
+        );
+        assert_eq!(linux::tree_footprint(7, 5, &stats, bytes, stat_now), 5);
     }
 }

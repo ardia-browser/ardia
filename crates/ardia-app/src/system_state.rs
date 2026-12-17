@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
 #[cfg(windows)]
 mod windows;
 
@@ -67,8 +69,8 @@ pub fn low_power_forced(scratch: bool, test: Option<&str>) -> bool {
         .is_some_and(|value| crate::control_peer::truthy(&value))
 }
 
-#[cfg(any(windows, test))]
-pub(crate) fn windows_memory_pressure(
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) fn available_memory_pressure(
     total_phys: u64,
     avail_phys: u64,
     low_memory_signaled: bool,
@@ -109,6 +111,10 @@ pub(crate) fn windows_power_state(
 pub fn trim_process_memory() {
     #[cfg(windows)]
     windows::trim_process_memory();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
 }
 
 pub fn read() -> SystemState {
@@ -129,7 +135,11 @@ pub fn read() -> SystemState {
     {
         windows::read()
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::read()
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         SystemState::default()
     }
@@ -166,7 +176,9 @@ impl WatchHub {
         hub.start_with(mac::start_notifications, read);
         #[cfg(windows)]
         hub.start_with(windows::start_notifications, read);
-        #[cfg(not(any(target_os = "macos", windows)))]
+        #[cfg(target_os = "linux")]
+        hub.start_with(linux::start_notifications, read);
+        #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
         hub.start_with(|| false, read);
         hub
     }
@@ -180,7 +192,7 @@ impl WatchHub {
         });
     }
 
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     fn refresh(&self) {
         self.refresh_with(read);
     }
@@ -736,48 +748,54 @@ mod tests {
     fn windows_pressure_thresholds_and_low_memory_signal_classify_correctly() {
         let ram = 20u64 << 30;
         assert_eq!(
-            windows_memory_pressure(ram, ram / 5, false),
+            available_memory_pressure(ram, ram / 5, false),
             MemoryPressure::Normal
         );
         assert_eq!(
-            windows_memory_pressure(ram, ram / 5, true),
+            available_memory_pressure(ram, ram / 5, true),
             MemoryPressure::Warning
         );
         assert_eq!(
-            windows_memory_pressure(ram, ram / 10, false),
+            available_memory_pressure(ram, ram / 10, false),
             MemoryPressure::Normal
         );
         assert_eq!(
-            windows_memory_pressure(ram, ram / 10 - 1, false),
+            available_memory_pressure(ram, ram / 10 - 1, false),
             MemoryPressure::Warning
         );
         assert_eq!(
-            windows_memory_pressure(ram, ram / 20, false),
+            available_memory_pressure(ram, ram / 20, false),
             MemoryPressure::Warning
         );
         assert_eq!(
-            windows_memory_pressure(ram, ram / 20 - 1, false),
+            available_memory_pressure(ram, ram / 20 - 1, false),
             MemoryPressure::Critical
         );
         let ram_16g = 16u64 << 30;
         assert_eq!(
-            windows_memory_pressure(ram_16g, ram_16g.div_ceil(10), false),
+            available_memory_pressure(ram_16g, ram_16g.div_ceil(10), false),
             MemoryPressure::Normal
         );
         assert_eq!(
-            windows_memory_pressure(ram_16g, ram_16g / 10, false),
+            available_memory_pressure(ram_16g, ram_16g / 10, false),
             MemoryPressure::Warning
         );
         assert_eq!(
-            windows_memory_pressure(ram_16g, ram_16g.div_ceil(20), false),
+            available_memory_pressure(ram_16g, ram_16g.div_ceil(20), false),
             MemoryPressure::Warning
         );
         assert_eq!(
-            windows_memory_pressure(ram_16g, ram_16g / 20, false),
+            available_memory_pressure(ram_16g, ram_16g / 20, false),
             MemoryPressure::Critical
         );
-        assert_eq!(windows_memory_pressure(0, 0, false), MemoryPressure::Normal);
-        assert_eq!(windows_memory_pressure(0, 0, true), MemoryPressure::Warning);
+        assert_eq!(
+            available_memory_pressure(0, 0, false),
+            MemoryPressure::Normal
+        );
+        assert_eq!(
+            available_memory_pressure(0, 0, true),
+            MemoryPressure::Warning
+        );
     }
 
     #[test]
@@ -789,9 +807,9 @@ mod tests {
         assert_eq!(windows_power_state(0, 1, 101, 0), (true, None, false));
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
-    fn this_windows_pc_reports_its_memory() {
+    fn this_pc_reports_its_memory() {
         let state = read();
         assert!(state.physical_memory > 1 << 30);
         assert!(

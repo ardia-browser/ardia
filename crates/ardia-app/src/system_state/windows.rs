@@ -21,7 +21,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_CALLBACK;
 
-use super::{MemoryPressure, SystemState, windows_memory_pressure, windows_power_state};
+use super::{MemoryPressure, SystemState, available_memory_pressure, windows_power_state};
 
 const NORMAL_MEMORY_RECHECK_SECS: i64 = 60;
 const ELEVATED_MEMORY_RECHECK_SECS: i64 = 30;
@@ -145,7 +145,7 @@ pub fn read() -> SystemState {
         on_battery,
         battery_level,
         low_power_mode,
-        memory_pressure: windows_memory_pressure(physical_memory, avail_memory, low_memory),
+        memory_pressure: available_memory_pressure(physical_memory, avail_memory, low_memory),
         physical_memory,
     }
 }

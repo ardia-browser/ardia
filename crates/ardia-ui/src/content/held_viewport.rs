@@ -62,11 +62,7 @@ pub fn place_held_pane(px: f32, vis: Rect, hx: f32, vp: Rect, r: Raster) -> Plac
     let (vp_left, vp_right) = r.snap_pane(hx, vp.x, vp.w);
     let vp_width = vp_right - vp_left;
     let clipped = vp_width > vis_right - vis_left;
-    let placed_left = if clipped {
-        vp_left.clamp(vis_right - vp_width, vis_left)
-    } else {
-        vis_left
-    };
+    let placed_left = vis_left;
     PlacedSpan {
         vis_left,
         vis_right,

@@ -1072,7 +1072,7 @@ fn run_reveal(config: &Config, cx: &mut Cx) -> Findings {
         if config.sidebar == Sidebar::Hidden {
             b.keys(cx, "cmd-s");
         }
-        with_view(b, cx, |v, _, _| v.dock.snap(0.0));
+        with_view(b, cx, |v, _, _| v.snap_dock(0.0));
         b.redraw(cx);
     }
     let name = leak(format!("reveal {}", config.label()));

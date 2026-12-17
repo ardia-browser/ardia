@@ -158,6 +158,7 @@ impl Clock {
         }
     }
 
+    #[must_use]
     pub fn held_until(&self, h: &str) -> Option<Millis> {
         let retry = hlc_wall(h) - MOST_CLOCK_LEAD;
         (retry > (self.now)().max(0)).then_some(retry)
@@ -280,7 +281,7 @@ mod tests {
         assert_eq!(held_until(fixed() + MOST_CLOCK_LEAD + 1), Some(fixed() + 1));
         assert_eq!(
             clock.held_until("zzzzzzzzz.zzzz.p"),
-            Some(WALL_MAX as Millis - MOST_CLOCK_LEAD)
+            Some(WALL_MAX.cast_signed() - MOST_CLOCK_LEAD)
         );
     }
 

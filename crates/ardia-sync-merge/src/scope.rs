@@ -1103,8 +1103,8 @@ fn merged_before(h: &str, held: Option<Millis>) -> bool {
     held.is_some_and(|retry| is_hlc(h) && hlc_wall(h) - MOST_CLOCK_LEAD < retry)
 }
 
-fn sooner(held: Option<Millis>, retry: Millis) -> Option<Millis> {
-    Some(held.map_or(retry, |first| first.min(retry)))
+fn sooner(held: Option<Millis>, retry: Millis) -> Millis {
+    held.map_or(retry, |first| first.min(retry))
 }
 
 fn ingest_log(
@@ -1137,7 +1137,7 @@ fn ingest_log(
             Merged::Refused => refused = true,
             Merged::Ahead(retry) => {
                 refused = true;
-                held = sooner(held, retry);
+                held = Some(sooner(held, retry));
             }
         }
     }
@@ -1172,7 +1172,7 @@ pub fn ingest_snapshot(
             Merged::Unchanged => {}
             Merged::Refused | Merged::Ahead(_) => {
                 if let Merged::Ahead(retry) = merged {
-                    held = sooner(held, retry);
+                    held = Some(sooner(held, retry));
                 }
                 let below = record.o.1.saturating_sub(1);
                 let cap = held_below.entry(record.o.0.clone()).or_insert(below);

@@ -18,7 +18,7 @@ use crate::updater::{self, Updater};
 use crate::updater_progress::DesktopLabels;
 use crate::windows_updates::{self as updates, Backend, Install, Offer, Ready, Session};
 
-pub const INSTALL_FAILED_KEY: &str = "ACUpdateInstallFailedBuild";
+pub(crate) const INSTALL_FAILED_KEY: &str = "ACUpdateInstallFailedBuild";
 const INSTALL_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 const LABELS: DesktopLabels = DesktopLabels {
@@ -75,7 +75,7 @@ impl From<Session> for SessionOutcome<Offer, Ready> {
     }
 }
 
-pub fn held_for_quit(
+pub(crate) fn held_for_quit(
     backend: &Backend,
     channel: UpdateChannel,
     build: u64,
@@ -121,13 +121,13 @@ pub fn held_for_quit(
 }
 
 #[cfg(test)]
-pub fn attach_for_test(data_dir: Option<PathBuf>, install: Option<Install>) {
+pub(crate) fn attach_for_test(data_dir: Option<PathBuf>, install: Option<Install>) {
     super::set_attached_for_test(data_dir);
     INSTALL.with(|slot| *slot.borrow_mut() = Some(install));
 }
 
 #[cfg(test)]
-pub fn deliver(
+pub(crate) fn deliver(
     backend: &Backend,
     channel: UpdateChannel,
     session_id: u64,
@@ -144,7 +144,7 @@ pub fn deliver(
     );
 }
 
-pub(super) struct WindowsDriver;
+pub(crate) struct WindowsDriver;
 
 impl DesktopUpdateDriver for WindowsDriver {
     type Backend = Backend;

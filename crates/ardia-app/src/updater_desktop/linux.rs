@@ -30,7 +30,7 @@ impl From<Session> for SessionOutcome<Offer, Ready> {
     }
 }
 
-pub(super) struct LinuxDriver;
+pub(crate) struct LinuxDriver;
 
 impl DesktopUpdateDriver for LinuxDriver {
     type Backend = Backend;

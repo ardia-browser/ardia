@@ -394,7 +394,7 @@ fn finish_check<D: DesktopUpdateDriver>(
     });
 }
 
-pub struct DesktopSparkle<D: DesktopUpdateDriver> {
+pub(crate) struct DesktopSparkle<D: DesktopUpdateDriver> {
     backend: D::Backend,
     _driver: PhantomData<D>,
 }
@@ -545,12 +545,10 @@ mod active {
     use super::linux::LinuxDriver as ActiveDriver;
     #[cfg(windows)]
     use super::windows::WindowsDriver as ActiveDriver;
-    #[cfg(windows)]
-    pub use super::windows::*;
 
     use crate::coordinator::AppCoordinator;
 
-    pub type Sparkle = super::DesktopSparkle<ActiveDriver>;
+    pub(crate) type Sparkle = super::DesktopSparkle<ActiveDriver>;
 
     pub fn attach(coordinator: &Arc<AppCoordinator>) {
         super::attach_with::<ActiveDriver>(coordinator);
@@ -582,7 +580,10 @@ mod active {
 }
 
 #[cfg(any(target_os = "linux", windows))]
-pub use active::*;
+pub(crate) use active::*;
+
+#[cfg(all(test, windows))]
+pub(crate) use windows::{INSTALL_FAILED_KEY, attach_for_test, deliver, held_for_quit};
 
 #[cfg(test)]
 mod tests {

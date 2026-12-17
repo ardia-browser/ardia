@@ -107,6 +107,7 @@
   "appearance.sidebarTextSize": ["bigger text", "larger text", "large text", "text size", "small text", "readability", "readable", "low vision", "accessibility", "a11y", "tab titles", "arc"],
   "appearance.sidebarTextContrast": ["contrast", "high contrast", "increase contrast", "grey text", "gray text", "light text", "faint", "readability", "readable", "low vision", "accessibility", "a11y", "wcag", "bold"],
   "appearance.addressBar": ["url bar", "location bar", "toolbar", "address bar", "address field", "omnibox", "url field", "address bar in sidebar", "arc", "dia"],
+  "appearance.toolbarLook": ["arc", "dia", "arc toolbar", "arc style", "arc layout", "centered", "centred", "center", "middle", "address centered", "url centered", "copy url", "copy link", "site controls", "split view", "top bar", "toolbar layout", "url bar", "location bar"],
   "appearance.compactToolbar": ["toolbar height", "smaller toolbar", "thin toolbar", "slim", "dense", "helium", "video", "16:9", "black bars", "url bar"],
   "appearance.commandBarPlacement": ["cmd l", "command l", "ctrl l", "command bar", "command palette", "centred", "centered", "middle", "floating", "arc", "url bar", "location bar", "click", "click address", "click url"],
   "appearance.commandBarOnClick": ["click address", "click url", "centred on click", "command bar on click"],

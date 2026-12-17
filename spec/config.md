@@ -123,6 +123,11 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   to Copy Link on pages with no site origin, and `share` also off the Mac, which has the only share sheet.
   Copy Link, Share and Find on Page act on an open Peek, as their commands do. Both layouts (toolbar and
   sidebar address bar) follow it.
+- `toolbarLook` (`"dia"` by default, or `"arc"`) is Settings › Appearance › Toolbar › Toolbar look. `"arc"` centres
+  the host with a Copy URL button beside it in the toolbar's address field and keeps the field's buttons showing at
+  rest; a field under 240 pt, or one too crowded by buttons for the centred group, keeps the Dia layout. The trailing
+  quick action is left out while it is Copy Link, since Copy URL already sits beside the host. The sidebar's address
+  field is unchanged.
 - `copyUrlHintsShown` counts how many times the Copy URL shortcut hint has shown after copying the address from the bar. The
   hint shows 3 times, then copying only says "Copied URL". This Mac only, not synced; set it to 3 or more to turn the hint
   off, or 0 to see it again.

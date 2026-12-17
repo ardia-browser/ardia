@@ -42,13 +42,16 @@ impl PaneBadges {
         width >= toolbar::COMPACT.button + self.width()
     }
 
-    pub(super) fn field_min(self, row: &toolbar::ToolbarRow) -> f32 {
-        let leading = if self.incognito || self.warning {
+    pub(super) fn lead(self) -> f32 {
+        if self.incognito || self.warning {
             LOCK_LEFT + self.width() + LOCK_GAP
         } else {
             FIELD_TEXT_LEFT
-        };
-        leading + row.field_button + FIELD_TRAILING_INSET
+        }
+    }
+
+    pub(super) fn field_min(self, row: &toolbar::ToolbarRow) -> f32 {
+        self.lead() + row.field_button + FIELD_TRAILING_INSET
     }
 
     pub fn bar_height(self, state: &BrowserState, layout: &ChromeLayout, rect: Rect) -> f32 {

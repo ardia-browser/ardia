@@ -79,6 +79,11 @@ pub fn note_settings_picks(patch: &SettingsPatch) {
                 "field" => "command_bar_picks_field",
                 _ => "command_bar_picks_centred",
             },
+            "toolbarLook" => match text(key)? {
+                "dia" => "toolbar_look_picks_dia",
+                "arc" => "toolbar_look_picks_arc",
+                _ => return None,
+            },
             "containerIndicator" => match text(key)? {
                 "tint" => "container_indicator_picks_tint",
                 "lines" => "container_indicator_picks_lines",
@@ -1358,6 +1363,7 @@ fn card_picture(
         "tabs.tabSwitcherView" => mw::switcher_view(p, value),
         "tabs.afterClosingTab" => mw::after_closing(p, value, top, right),
         "appearance.addressBar" => mw::address_bar(p, value),
+        "appearance.toolbarLook" => mw::toolbar_look(p, value),
         "appearance.commandBarPlacement" => {
             let address = if top {
                 "toolbar".to_owned()

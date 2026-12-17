@@ -140,6 +140,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
         "addressBarAction",
         "must be copyLink, bookmark, share or findOnPage",
     ),
+    ("toolbarLook", "must be dia or arc"),
     ("borderlessMode", "must be true or false"),
     ("tabCornerRadius", "must be a number from 0 to 20 or null"),
     ("minimalismMode", "must be true or false"),

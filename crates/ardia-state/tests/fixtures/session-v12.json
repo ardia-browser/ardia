@@ -952,6 +952,7 @@
   "tabSwitcherProfiles": "current",
   "tabSwitcherView": "thumbnails",
   "tidyTabs": false,
+  "toolbarLook": "dia",
   "topAppFolders": true,
   "undoReopensClosedTab": false,
   "unloadProfilesAfter": "15m",

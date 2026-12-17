@@ -6,7 +6,7 @@ use crate::scale::px;
 use crate::sidebar::header::window_menu;
 use crate::sidebar::motion_clock;
 use ardia_state::omnibox::url::{breadcrumb_host, display_url, strip_trailing_path_slash};
-use ardia_state::settings::AddressBarButtons;
+use ardia_state::settings::{AddressBarButtons, ToolbarLook};
 use ardia_state::tabs::{SecurityState, Tab};
 use ardia_state::windows::Popover;
 use ardia_state::{ProfileId, TabId};
@@ -25,6 +25,7 @@ use crate::primitives::theme_bridge::hsla;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
+mod arc;
 mod little_extensions;
 mod pane;
 mod trailing;
@@ -32,6 +33,7 @@ mod trailing;
 use crate::chrome_slots::{self, SlotId};
 use trailing::{leading_width, slot_needed, trailing, trailing_row};
 
+pub use arc::{ARC_FIELD_MIN_WIDTH, ARC_GROUP_MIN_WIDTH, arc_field, arc_side};
 pub(crate) use little_extensions::LittleExtensions;
 use pane::pane_buttons;
 pub use pane::{
@@ -669,13 +671,25 @@ pub fn page_action(c: &Chrome, tab: &Tab) -> PageAction {
             "Find on Page",
             "findInPage",
         ),
-        _ => action("url-copy", "field-copy", Icon::Link, "Copy URL", "copyUrl"),
+        _ => copy_url_action(c),
     }
 }
 
-fn page_button(bar: &Bar, tab: &Tab) -> AnyElement {
+pub fn copy_url_action(c: &Chrome) -> PageAction {
+    PageAction {
+        toolbar_id: "url-copy",
+        field_id: "field-copy",
+        glyph: Icon::Link,
+        tip: crate::content::find_bar::with_shortcut(
+            "Copy URL",
+            crate::keybindings::hint(c.state, "copyUrl"),
+        ),
+        command: "copyUrl",
+    }
+}
+
+fn page_button(bar: &Bar, tab: &Tab, action: PageAction) -> AnyElement {
     let c = bar.c;
-    let action = page_action(c, tab);
     let activate = (!c.is_active(&tab.id)).then(|| {
         Msg::Store(ardia_state::Action::ActivateTab {
             tab: tab.id.clone(),
@@ -756,7 +770,7 @@ pub fn url_trail(url: &str, title: &str, hovered: bool, show_full_url: bool) -> 
     }
 }
 
-fn field_text(c: &Chrome, ink: &ToolbarInk, tab: &Tab, hovered: bool) -> AnyElement {
+fn field_text(c: &Chrome, ink: &ToolbarInk, tab: &Tab, hovered: bool, centred: bool) -> AnyElement {
     let lead = page_host_label(&tab.url);
     let title = if is_web_url(&tab.url) {
         ""
@@ -765,7 +779,7 @@ fn field_text(c: &Chrome, ink: &ToolbarInk, tab: &Tab, hovered: bool) -> AnyElem
     };
     let trail = url_trail(&tab.url, title, hovered, c.state.settings.show_full_url);
     div()
-        .flex_1()
+        .when(!centred, |this| this.flex_1())
         .min_w_0()
         .flex()
         .items_center()
@@ -945,22 +959,33 @@ fn address(
     let badges = PaneBadges::new(tab, show_incognito);
     let mut tools = developer;
     let mut show_capture = capture.any();
-    let on_hover = in_split && inputs.mode != AddressBarButtons::Always;
+    let mut overflow = PaneOverflow::default();
+    let pinned = plan.items.actions > 0 || plan.items.overflow;
+    let at_rest = buttons_for(&inputs, true);
+    let extra = usize::from(show_capture) + 3 * usize::from(tools);
+    if pinned {
+        plan.reserve_field(row, badges.field_min(row), at_rest.count() + extra);
+    }
+    let width = plan.field_width;
+    let look = c.state.settings.toolbar_look;
+    let copies = look == ToolbarLook::Arc && page_action(c, tab).command == "copyUrl";
+    let side = arc_side(
+        badges.lead(),
+        at_rest.count().saturating_sub(usize::from(copies)) + extra,
+        row.field_button,
+    );
+    let arc = !blank && arc_field(look, width, side);
+    if arc {
+        shown = FieldButtons {
+            page: !copies,
+            ..at_rest
+        };
+    }
+    let requested = if pinned && !arc { at_rest } else { shown };
+    let on_hover = in_split && inputs.mode != AddressBarButtons::Always && !arc;
     let hover_reader = on_hover && !inputs.reader_active;
     let hover_translate = on_hover && !inputs.translated;
     let hover_zoom = on_hover && !inputs.zoom_open;
-    let mut overflow = PaneOverflow::default();
-    let pinned = plan.items.actions > 0 || plan.items.overflow;
-    let requested = if pinned {
-        buttons_for(&inputs, true)
-    } else {
-        shown
-    };
-    if pinned {
-        let extra = usize::from(show_capture) + 3 * usize::from(tools);
-        plan.reserve_field(row, badges.field_min(row), requested.count() + extra);
-    }
-    let width = plan.field_width;
     if in_split || pinned {
         let mut room = width - badges.field_min(row);
         let mut reserve = |visible: bool, count: usize| {
@@ -1025,7 +1050,7 @@ fn address(
         empty_field_text(c)
     } else if developer {
         div()
-            .flex_1()
+            .when(!arc, |this| this.flex_1())
             .min_w_0()
             .overflow_hidden()
             .whitespace_nowrap()
@@ -1037,7 +1062,7 @@ fn address(
             )))
             .into_any_element()
     } else {
-        field_text(c, ink, tab, hovered)
+        field_text(c, ink, tab, hovered && !arc, arc)
     };
     let key = Some(tab.id.as_str());
     let custom = slot_needed(SlotId::ToolbarOmnibox, window.as_str(), key);
@@ -1060,7 +1085,7 @@ fn address(
         })
         .when(custom, |el| el.flex_1().min_w_0().w_full())
         .h(px(row.field))
-        .pr(px(FIELD_TRAILING_INSET))
+        .when(!arc, |this| this.pr(px(FIELD_TRAILING_INSET)))
         .rounded(px(row.field_radius))
         .flex()
         .items_center()
@@ -1087,20 +1112,38 @@ fn address(
             color: field_load_color_on(c, ink.fill.unwrap_or(c.p.card)),
             radius: row.field_radius,
         })
-        .children(badges.elements(c, tab, *ink, row.field, LOCK_LEFT))
+        .map(|this| {
+            let badges = badges.elements(c, tab, *ink, row.field, LOCK_LEFT);
+            if arc {
+                this.child(arc::lead_column(side, badges))
+            } else {
+                this.children(badges)
+            }
+        })
         .child(
             div()
-                .flex_1()
+                .when(!arc, |this| this.flex_1())
                 .min_w_0()
                 .h_full()
                 .flex()
                 .items_center()
-                .pl(px(if show_incognito || shown.lock {
+                .pl(px(if arc {
+                    0.0
+                } else if show_incognito || shown.lock {
                     LOCK_GAP
                 } else {
                     FIELD_TEXT_LEFT
                 }))
-                .child(text),
+                .child(text)
+                .when(arc, |this| {
+                    this.overflow_hidden().child(
+                        div()
+                            .flex_none()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                            .child(page_button(bar, tab, copy_url_action(c))),
+                    )
+                }),
         )
         .child(
             div()
@@ -1110,7 +1153,9 @@ fn address(
                 .items_center()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .when(shown.page, |this| this.child(page_button(bar, tab)))
+                .when(shown.page, |this| {
+                    this.child(page_button(bar, tab, page_action(c, tab)))
+                })
                 .when(shown.split, |this| {
                     this.child(bar.field(
                         "url-split",
@@ -1221,6 +1266,13 @@ fn address(
                             .label(title)
                             .on_click(send_all(c.emit, msgs)),
                     )
+                })
+                .map(|buttons| {
+                    if arc {
+                        arc::trailing_column(side, buttons)
+                    } else {
+                        buttons.into_any_element()
+                    }
                 }),
         )
         .into_any_element();
@@ -2559,6 +2611,43 @@ mod tests {
             }),
             "Show Original (French)"
         );
+    }
+
+    #[test]
+    fn the_arc_look_shows_its_buttons_at_rest_only_where_the_centred_group_fits() {
+        let base = FieldInputs {
+            mode: AddressBarButtons::Hover,
+            hovered: false,
+            in_split: false,
+            reader_active: false,
+            reader_available: true,
+            translate_offered: false,
+            translated: false,
+            zoomed: false,
+            zoom_open: false,
+            popups: 0,
+            installed_app: None,
+            insecure: false,
+        };
+        let rest = field_buttons(&base);
+        let button = toolbar::row(false).field_button;
+        let side = arc_side(FIELD_TEXT_LEFT, 3, button);
+        let at_rest = |look: ToolbarLook, width: f32| {
+            field_buttons(&FieldInputs {
+                hovered: arc_field(look, width, side),
+                ..base.clone()
+            })
+        };
+        let wide = at_rest(ToolbarLook::Arc, 400.0);
+        assert!(wide.split && wide.site_controls && wide.reader);
+        assert_eq!(at_rest(ToolbarLook::Arc, ARC_FIELD_MIN_WIDTH - 1.0), rest);
+        assert_eq!(at_rest(ToolbarLook::Dia, 900.0), rest);
+        let crowded = arc_side(FIELD_TEXT_LEFT, 8, button);
+        let tight = 2.0 * crowded + ARC_GROUP_MIN_WIDTH;
+        assert!(tight - 1.0 > ARC_FIELD_MIN_WIDTH);
+        assert!(!arc_field(ToolbarLook::Arc, tight - 1.0, crowded));
+        assert!(arc_field(ToolbarLook::Arc, tight, crowded));
+        assert!(arc_side(LOCK_LEFT + LOCK_WIDTH + LOCK_GAP, 0, button) > FIELD_TEXT_LEFT);
     }
 
     #[test]

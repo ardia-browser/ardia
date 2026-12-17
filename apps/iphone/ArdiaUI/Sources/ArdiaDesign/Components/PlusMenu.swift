@@ -232,8 +232,17 @@ private struct HoldRecognizer: UIGestureRecognizerRepresentable {
   let isEnabled: Bool
   let handle: (HoldSignal) -> Void
 
+  final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+      true
+    }
+  }
+
+  func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
   func makeUIGestureRecognizer(context: Context) -> TouchDownLongPress {
     let recognizer = TouchDownLongPress()
+    recognizer.delegate = context.coordinator
     recognizer.minimumPressDuration = HoldTiming.duration / .seconds(1)
     recognizer.allowableMovement = HoldTiming.drift
     return recognizer

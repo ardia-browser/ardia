@@ -68,8 +68,8 @@ struct VoiceField: View {
         EmptyView()
       }
     }
-    .font(.system(size: 17, weight: .semibold))
-    .buttonStyle(.plain)
+    .font(.headline)
+    .buttonStyle(.ardiaGlyphOnGlass)
     .foregroundStyle(.tint)
     .padding(.horizontal, 12)
     .frame(minWidth: HitTarget.minimum, minHeight: HitTarget.minimum)

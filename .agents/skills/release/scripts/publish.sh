@@ -272,24 +272,57 @@ sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{ print $1 }'; else shasum -a 256 "$1" | awk '{ print $1 }'; fi
 }
 upload_parallel() {
-  local tag="$1" clobber="$2" pids=() failed=0 file rc flag=()
+  local tag="$1" clobber="$2" pids=() failed=0 file rc flag=() ordered=() in_flight=0 max_jobs=10 use_wait_n=0
   shift 2
   [ "$clobber" = 1 ] && flag=(--clobber)
-  for file in "$@"; do
+  if [ "${BASH_VERSINFO[0]:-0}" -gt 4 ] || { [ "${BASH_VERSINFO[0]:-0}" -eq 4 ] && [ "${BASH_VERSINFO[1]:-0}" -ge 3 ]; }; then
+    use_wait_n=1
+  fi
+  if [ "$#" -gt 1 ]; then
+    while IFS= read -r file; do
+      [ -n "$file" ] && ordered+=("$file")
+    done < <(
+      for file in "$@"; do
+        printf '%s\t%s\n' "$(wc -c < "$file" | tr -d ' ')" "$file"
+      done | sort -rn -k1,1 | cut -f2-
+    )
+  else
+    ordered=("$@")
+  fi
+  for file in "${ordered[@]}"; do
     gh release upload "$tag" -R "$REPO" ${flag[@]+"${flag[@]}"} "$file" &
-    pids+=("$!")
-    if [ "${#pids[@]}" -ge 6 ]; then
-      rc=0
-      wait "${pids[0]}" || rc=$?
-      [ "$rc" = 0 ] || failed=1
-      pids=("${pids[@]:1}")
+    if [ "$use_wait_n" = 1 ]; then
+      in_flight=$((in_flight + 1))
+      if [ "$in_flight" -ge "$max_jobs" ]; then
+        rc=0
+        wait -n || rc=$?
+        [ "$rc" = 0 ] || failed=1
+        in_flight=$((in_flight - 1))
+      fi
+    else
+      pids+=("$!")
+      if [ "${#pids[@]}" -ge "$max_jobs" ]; then
+        rc=0
+        wait "${pids[0]}" || rc=$?
+        [ "$rc" = 0 ] || failed=1
+        pids=("${pids[@]:1}")
+      fi
     fi
   done
-  for pid in "${pids[@]+"${pids[@]}"}"; do
-    rc=0
-    wait "$pid" || rc=$?
-    [ "$rc" = 0 ] || failed=1
-  done
+  if [ "$use_wait_n" = 1 ]; then
+    while [ "$in_flight" -gt 0 ]; do
+      rc=0
+      wait -n || rc=$?
+      [ "$rc" = 0 ] || failed=1
+      in_flight=$((in_flight - 1))
+    done
+  else
+    for pid in "${pids[@]+"${pids[@]}"}"; do
+      rc=0
+      wait "$pid" || rc=$?
+      [ "$rc" = 0 ] || failed=1
+    done
+  fi
   [ "$failed" = 0 ]
 }
 upload_missing() {

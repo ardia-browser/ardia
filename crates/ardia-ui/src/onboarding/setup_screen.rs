@@ -145,6 +145,7 @@ impl OnboardingWindowView {
             self.flow.draft.remove(key);
             self.flow.baseline.remove(key);
         }
+        self.release_settled_layout_owner();
         if choices.color.is_some() {
             self.flow.color_baseline = None;
             self.look_baseline = None;

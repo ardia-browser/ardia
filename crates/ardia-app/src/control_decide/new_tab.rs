@@ -92,6 +92,7 @@ impl AppCoordinator {
                         && t.tile_letters.is_none()
                         && (original_pin.is_none() || state.group_of(target_id.as_str()).is_none())
                         && state.split_of(target_id.as_str()).is_none()
+                        && !super::typed_opening_waits(&target_id)
                 })
                 .map(|t| t.pin.clone())
             else {

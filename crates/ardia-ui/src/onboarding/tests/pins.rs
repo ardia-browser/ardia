@@ -1000,3 +1000,92 @@ fn redo_cancel_leaves_the_replacement_window_layout_alone(cx: &mut TestAppContex
         TabLayout::Top
     );
 }
+
+#[gpui::test]
+fn redo_cancel_restores_a_window_that_appeared_after_the_first_preview(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    host.save_onboarding(OnboardingRecord {
+        completed: true,
+        ..Default::default()
+    });
+    let setup = Setup::open(cx, host);
+    let store = setup.host.store().clone();
+    let preview_sidebar = |setup: &Setup, cx: &mut TestAppContext| {
+        setup
+            .handle
+            .update(cx, |v, _, cx| {
+                v.refresh_state();
+                v.change(patch(&[("tabLayout", json!("sidebar"))]), true, cx);
+            })
+            .unwrap();
+    };
+    preview_sidebar(&setup, cx);
+    let window = setup.host.open_window(WindowKind::Main, None).unwrap();
+    store
+        .dispatch(Action::SetTabLayout {
+            window: Some(window.clone()),
+            layout: TabLayout::Top,
+        })
+        .unwrap();
+    cx.run_until_parked();
+    preview_sidebar(&setup, cx);
+    assert_eq!(
+        store.snapshot().tab_layout(window.as_str()),
+        TabLayout::Sidebar
+    );
+    setup
+        .handle
+        .update(cx, |v, window, cx| v.cancel(window, cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(store.snapshot().tab_layout(window.as_str()), TabLayout::Top);
+}
+
+#[gpui::test]
+fn a_setup_code_layout_releases_the_previewed_window(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    host.save_onboarding(OnboardingRecord {
+        completed: true,
+        ..Default::default()
+    });
+    let first = host.open_window(WindowKind::Main, None).unwrap();
+    let setup = Setup::open(cx, host);
+    let store = setup.host.store().clone();
+    setup
+        .handle
+        .update(cx, |v, _, cx| {
+            v.change(patch(&[("tabLayout", json!("top"))]), true, cx)
+        })
+        .unwrap();
+    assert_eq!(store.snapshot().tab_layout(first.as_str()), TabLayout::Top);
+    let code = encode(&SetupChoices {
+        settings: patch(&[("tabLayout", json!("top"))]),
+        ..Default::default()
+    });
+    setup.click(cx, "onboarding-setup-code-link");
+    cx.simulate_input(setup.handle.into(), &code);
+    cx.run_until_parked();
+    setup.click(cx, "onboarding-setup-apply");
+    assert!(
+        setup
+            .handle
+            .read_with(cx, |v, _| v.layout_window.is_none())
+            .unwrap()
+    );
+    let second = setup.host.open_window(WindowKind::Main, None).unwrap();
+    store
+        .dispatch(Action::CloseWindow { window: first })
+        .unwrap();
+    cx.run_until_parked();
+    setup
+        .handle
+        .update(cx, |v, _, cx| {
+            v.refresh_state();
+            v.change(patch(&[("tabLayout", json!("sidebar"))]), true, cx);
+        })
+        .unwrap();
+    assert_eq!(
+        store.snapshot().tab_layout(second.as_str()),
+        TabLayout::Sidebar
+    );
+}

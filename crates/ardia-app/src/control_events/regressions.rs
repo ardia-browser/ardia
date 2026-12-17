@@ -1055,6 +1055,48 @@ fn deferred_pinned_new_tab_cancel_removes_placeholder_and_preserves_edited() {
 }
 
 #[test]
+fn an_older_pin_cancel_keeps_a_placeholder_with_a_newer_typed_opening() {
+    use ardia_state::NewTab;
+    use ardia_state::model::TabPin;
+    use ardia_ui::UiHost;
+
+    let _scope = ControlScope::isolated();
+    let f = Fixture::new("pinned-typed-wait");
+    f.hold_clock();
+    f.subscribe(json!([]));
+    let window = f.app.store().snapshot().window_order[0].clone();
+    let opened = f
+        .app
+        .dispatch_new_tab(
+            window,
+            NewTab {
+                url: Some("https://ask.test/mail".into()),
+                pin: Some(TabPin::TILE),
+                background: true,
+                ..Default::default()
+            },
+        )
+        .expect("placeholder");
+    f.wait_for(Duration::from_secs(3), |_| f.decides().len() == 1);
+    f.app
+        .dispatch_action(Action::Navigate {
+            tab: opened.tab.clone(),
+            input: "https://ask.test/typed".into(),
+        })
+        .expect("typed");
+    f.wait_for(Duration::from_secs(3), |_| f.decides().len() == 2);
+    assert_eq!(f.decides()[1]["data"]["via"], "typed");
+    assert!(crate::control_decide::typed_opening_waits(&opened.tab));
+    crate::control_decide::answer(
+        f.connection,
+        &json!({"decide": f.decides()[0]["decide"], "answer": {"cancel": true}}),
+    )
+    .expect("cancel");
+    f.pump();
+    assert!(f.app.store().snapshot().tabs.contains_key(&opened.tab));
+}
+
+#[test]
 fn deferred_control_open_with_pin_or_group_settles_on_allow_and_cancel() {
     use ardia_state::model::TabPin;
 

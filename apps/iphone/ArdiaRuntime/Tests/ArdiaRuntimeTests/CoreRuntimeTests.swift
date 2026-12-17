@@ -232,7 +232,7 @@ struct CoreRuntimeTests {
     #expect(cached.revision == opened.revision)
 
     runtime.receive(.tabsChanged(revision: cached.revision + 1, change: nil))
-    #expect(runtime.cachedTabsSnapshot == cached)
+    #expect(runtime.cachedTabsSnapshot == nil)
 
     _ = try runtime.apply(.open(url: "https://b.example/", isPrivate: false, fromAnotherApp: false), nowMs: 2)
     #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())

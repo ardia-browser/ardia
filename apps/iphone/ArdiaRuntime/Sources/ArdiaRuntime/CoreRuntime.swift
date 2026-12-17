@@ -38,6 +38,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     var legacySettled = false
     var legacyShares: (system: URL, ledger: URL)?
     var cachedTabs: TabsSnapshot?
+    var droppedTabs: (revision: UInt64, cached: TabsSnapshot)?
     var cacheGeneration: UInt64 = 0
   }
 
@@ -346,8 +347,9 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
 
   private func syncTabs(to revision: UInt64, change: TabsChange?) {
     state.withLock { state in
-      guard let change, let cached = state.cachedTabs, cached.revision < revision else { return }
-      state.cachedTabs = Self.applyDelta(change, to: cached)
+      guard let cached = state.cachedTabs, cached.revision < revision else { return }
+      state.cachedTabs = change.flatMap { Self.applyDelta($0, to: cached) }
+      state.droppedTabs = state.cachedTabs == nil ? (revision, cached) : nil
       state.cacheGeneration &+= 1
     }
   }
@@ -360,7 +362,8 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     }
     let fresh = client.tabs.snapshot()
     state.withLock { state in
-      guard state.client === client, state.cacheGeneration == generation else { return }
+      let droppedBehind = state.cachedTabs == nil && (state.droppedTabs.map { $0.revision <= fresh.revision } ?? false)
+      guard state.client === client, state.cacheGeneration == generation || droppedBehind else { return }
       state.cachedTabs = fresh
     }
     return fresh
@@ -403,6 +406,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
       guard state.client === client else { return }
       state.cacheGeneration &+= 1
       state.cachedTabs = nil
+      state.droppedTabs = nil
     }
     return result
   }
@@ -419,7 +423,9 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     let patched = state.withLock { state -> TabsSnapshot? in
       guard state.client === client else { return nil }
       state.cacheGeneration &+= 1
-      guard let cached = state.cachedTabs, let next = Self.applyDelta(change, for: action, to: cached) else {
+      let ownDrop = state.droppedTabs.flatMap { $0.revision == change.revision ? $0.cached : nil }
+      state.droppedTabs = nil
+      guard let cached = state.cachedTabs ?? ownDrop, let next = Self.applyDelta(change, for: action, to: cached) else {
         state.cachedTabs = nil
         return nil
       }
@@ -544,6 +550,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   public func trimMemory() {
     state.withLock { state in
       state.cachedTabs = nil
+      state.droppedTabs = nil
       state.cacheGeneration &+= 1
     }
     client?.core.trimMemory()
@@ -560,6 +567,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
         state.waiters.removeAll()
         state.rules = nil
         state.cachedTabs = nil
+        state.droppedTabs = nil
         state.cacheGeneration &+= 1
       }
       return (state.client, state.pump, Array(state.listeners.values), Array(state.mobileListeners.values), state.waiters)

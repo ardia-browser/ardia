@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { uboBlobDir, uboLogBytes, uboStoreDir, storeBytes } from "./ubo-cache.mjs";
+import { snapshotSaved, uboBlobDir, uboLogBytes, uboStoreDir, storeBytes } from "./ubo-cache.mjs";
 
 export const STARTUP_COMPONENTS = {
   hfnkpimlhhgieaddgfemjhofmfblmnib: "CertificateRevocation",
@@ -13,7 +13,11 @@ const TEMPLATE_LIMITS = {
   uboBlobsMB: [15, 40],
   uboLogMB: 1,
   sidesUboStoreRatio: 1.6,
+  sidesUboBlobsRatio: 1.6,
+  snapshot: { uboStoreMB: [1, 15], uboBlobsMB: [15, 40] },
 };
+
+const pointerOnly = (record) => snapshotSaved(record.uboSelfies ?? undefined);
 
 const MB = 1048576;
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -67,9 +71,10 @@ export function templateSizes(dataDir) {
 export function templateProblems(record, limits = TEMPLATE_LIMITS) {
   const problems = [];
   const { sizes, components } = record;
+  const ranges = pointerOnly(record) ? limits.snapshot : limits;
   const outside = (v, [lo, hi]) => !(v >= lo && v <= hi);
-  if (outside(sizes.uboStoreMB, limits.uboStoreMB)) problems.push(`uBO's store is ${sizes.uboStoreMB.toFixed(1)} MB, outside ${limits.uboStoreMB.join("–")} MB`);
-  if (outside(sizes.uboBlobsMB, limits.uboBlobsMB)) problems.push(`uBO's IndexedDB blobs are ${sizes.uboBlobsMB.toFixed(1)} MB, outside ${limits.uboBlobsMB.join("–")} MB`);
+  if (outside(sizes.uboStoreMB, ranges.uboStoreMB)) problems.push(`uBO's store is ${sizes.uboStoreMB.toFixed(1)} MB, outside ${ranges.uboStoreMB.join("–")} MB`);
+  if (outside(sizes.uboBlobsMB, ranges.uboBlobsMB)) problems.push(`uBO's IndexedDB blobs are ${sizes.uboBlobsMB.toFixed(1)} MB, outside ${ranges.uboBlobsMB.join("–")} MB`);
   if (sizes.uboLogMB > limits.uboLogMB) problems.push(`uBO's store has ${sizes.uboLogMB.toFixed(1)} MB still in its LevelDB log (a write wasn't flushed)`);
   for (const [name, c] of Object.entries(components ?? {})) if (!c.version) problems.push(`component ${name} isn't installed`);
   return problems;
@@ -77,9 +82,16 @@ export function templateProblems(record, limits = TEMPLATE_LIMITS) {
 
 export function sidesProblems(records, limits = TEMPLATE_LIMITS) {
   if (records.length < 2) return [];
-  const stores = records.map((r) => r.sizes.uboStoreMB);
-  const ratio = Math.max(...stores) / Math.min(...stores);
-  return ratio > limits.sidesUboStoreRatio ? [`the templates' uBO stores differ ${ratio.toFixed(2)}× (${stores.map((s) => s.toFixed(1)).join(" vs ")} MB)`] : [];
+  const snapshots = records.map(pointerOnly);
+  const compared = [
+    new Set(snapshots).size === 1 && ["uboStoreMB", "uBO stores", limits.sidesUboStoreRatio],
+    snapshots.includes(true) && ["uboBlobsMB", "uBO IndexedDB blobs", limits.sidesUboBlobsRatio],
+  ].filter(Boolean);
+  return compared.flatMap(([size, what, limit]) => {
+    const sizes = records.map((r) => r.sizes[size]);
+    const ratio = Math.max(...sizes) / Math.min(...sizes);
+    return ratio > limit ? [`the templates' ${what} differ ${ratio.toFixed(2)}× (${sizes.map((s) => s.toFixed(1)).join(" vs ")} MB)`] : [];
+  });
 }
 
 export const jointProblems = (records) => [...sidesProblems(records), ...componentsMismatch(records)];

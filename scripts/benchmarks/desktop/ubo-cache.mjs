@@ -5,8 +5,11 @@ export const UBO_ID = "blockjmkbacgjkknlgpkjjiijinjdanf";
 export const LEGACY_UBO_ID = "fajbdaomknpkicfjcpipdmcpoamdmilh";
 export const UBO_IDS = [UBO_ID, LEGACY_UBO_ID];
 export const UBO_ORIGINS = new Set(UBO_IDS.map((id) => `chrome-extension://${id}`));
-export const UBO_ENGINE_KEY_SETS = ["", "Ardia2"].map((infix) => ["Main", "NetFilteringEngine", "ExtFilteringEngine"].map((engine) => `cache/selfie/static${infix}${engine}`));
+const engineKeys = (infix) => ["Main", "NetFilteringEngine", "ExtFilteringEngine"].map((engine) => `cache/selfie/static${infix}${engine}`);
+export const UBO_ENGINE_KEY_SETS = ["", "Ardia2"].map(engineKeys);
 export const UBO_ENGINE_KEYS = UBO_ENGINE_KEY_SETS[0];
+export const UBO_SNAPSHOT_KEYS = engineKeys("Ardia3");
+const UBO_POINTER_MAX_BYTES = 1024;
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -47,8 +50,13 @@ export const uboSettled = (dataDir) => uboLogBytes(dataDir) < UBO_LOG_FLUSHED_BY
 
 const UBO_IDB_NAME = "uBlock0CacheStorage";
 
-export const engineSaved = ({ local = [], indexedDB = [] } = {}) =>
-  UBO_ENGINE_KEY_SETS.some((keys) => keys.every((key) => local.includes(key) && indexedDB.includes(key)));
+export const snapshotSaved = ({ indexedDB = [], pointers = {} } = {}) =>
+  UBO_SNAPSHOT_KEYS.every((key) => typeof pointers[key] === "string" && pointers[key].startsWith(`${key}#`) && indexedDB.includes(pointers[key]));
+
+export const engineSaved = (stored = {}) => {
+  const { local = [], indexedDB = [] } = stored;
+  return snapshotSaved(stored) || UBO_ENGINE_KEY_SETS.some((keys) => keys.every((key) => local.includes(key) && indexedDB.includes(key)));
+};
 
 export const STORED_KEYS = `(async () => {
   const wanted = ${JSON.stringify(UBO_ENGINE_KEY_SETS.flat())};
@@ -56,14 +64,22 @@ export const STORED_KEYS = `(async () => {
   const local = typeof area.getKeys === "function"
     ? (await area.getKeys()).filter((key) => wanted.includes(key))
     : Object.keys(await area.get(wanted));
+  const pointers = {};
+  for (const key of ${JSON.stringify(UBO_SNAPSHOT_KEYS)}) {
+    const bytes = await area.getBytesInUse(key);
+    if (bytes > 0) local.push(key);
+    if (bytes === 0 || bytes > ${UBO_POINTER_MAX_BYTES}) continue;
+    const value = (await area.get(key))[key];
+    if (typeof value === "string") pointers[key] = value;
+  }
   const names = (await indexedDB.databases()).map((d) => d.name);
-  if (!names.includes(${JSON.stringify(UBO_IDB_NAME)})) return { local, indexedDB: [] };
+  if (!names.includes(${JSON.stringify(UBO_IDB_NAME)})) return { local, indexedDB: [], pointers };
   const db = await new Promise((ok, fail) => { const r = indexedDB.open(${JSON.stringify(UBO_IDB_NAME)}); r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error); });
   try {
-    if (!db.objectStoreNames.contains(${JSON.stringify(UBO_IDB_NAME)})) return { local, indexedDB: [] };
+    if (!db.objectStoreNames.contains(${JSON.stringify(UBO_IDB_NAME)})) return { local, indexedDB: [], pointers };
     const store = db.transaction(${JSON.stringify(UBO_IDB_NAME)}, "readonly").objectStore(${JSON.stringify(UBO_IDB_NAME)});
-    const found = await Promise.all(wanted.map((key) => new Promise((ok) => { const q = store.getKey(key); q.onsuccess = () => ok(q.result === undefined ? null : key); q.onerror = () => ok(null); })));
-    return { local, indexedDB: found.filter(Boolean) };
+    const found = await Promise.all([...wanted, ...Object.values(pointers)].map((key) => new Promise((ok) => { const q = store.getKey(key); q.onsuccess = () => ok(q.result === undefined ? null : key); q.onerror = () => ok(null); })));
+    return { local, indexedDB: found.filter(Boolean), pointers };
   } finally {
     db.close();
   }

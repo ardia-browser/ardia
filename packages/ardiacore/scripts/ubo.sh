@@ -7,7 +7,7 @@ UBO_REPO="imputnet/uBlock"
 UBO_VERSION="1.77.4-5"
 UBO_SHA256="68c7014112b227071e2c754e3fe840d6f6c224b487584227abd6e2a4aba749da"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="45"
+UBO_PATCH="46"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 installed() { [ -f "$ubo/.version" ] && [ "$(cat "$ubo/.version")" = "$stamp" ]; }
@@ -156,6 +156,123 @@ patch("js/cachestorage.js",
                 if ( !cursor ) { return; }
                 if ( !regex || regex.test(cursor.key) ) { keys.push(cursor.key); }
                 cursor.continue();""")
+patch("js/cachestorage.js",
+      """            transaction.oncomplete =
+            transaction.onerror =
+            transaction.onabort = ( ) => {
+                resolve();
+            };
+            const table = transaction.objectStore(STORAGE_NAME);
+            for ( const entry of entries ) {""",
+      """            transaction.oncomplete = ( ) => {
+                resolve(true);
+            };
+            transaction.onerror =
+            transaction.onabort = ( ) => {
+                resolve(false);
+            };
+            const table = transaction.objectStore(STORAGE_NAME);
+            for ( const entry of entries ) {""")
+patch("js/cachestorage.js",
+      """    if ( extensionStorage.getBytesInUse instanceof Function ) {
+""",
+      """    const { get, set, remove, clear } = api;
+    const isSnapshot = key => key.startsWith('cache/selfie/staticArdia3');
+    let snapshotTail = Promise.resolve();
+
+    const snapshotTurn = task => {
+        snapshotTail = snapshotTail.then(task).catch(reason => {
+            ubolog(reason);
+        });
+        return snapshotTail;
+    };
+
+    const dropSnapshotRecords = async (key, kept) => {
+        const stored = await cacheAPIs.indexedDB.keys() || [];
+        const dropped = stored.filter(record =>
+            record.startsWith(`${key}#`) && record !== kept
+        );
+        if ( dropped.length === 0 ) { return; }
+        return cacheAPIs.indexedDB.remove(dropped);
+    };
+
+    const readSnapshot = async key => {
+        const bin = await extensionStorage.get(key) || {};
+        const record = bin[key];
+        if ( typeof record !== 'string' || record.startsWith(`${key}#`) === false ) {
+            await decompress(bin, key);
+            return bin[key];
+        }
+        const found = await cacheAPIs.indexedDB.get([ record ]) || {};
+        return found[record];
+    };
+
+    const writeSnapshot = async (key, data) => {
+        if ( fastCache === 'indexedDB' ) {
+            const record = `${key}#${crypto.randomUUID()}`;
+            if ( await cacheAPIs.indexedDB.set({ [record]: data }) === true ) {
+                return extensionStorage.set({ [key]: record })
+                    .finally(( ) => dropSnapshotRecords(key, record));
+            }
+        }
+        const bin = {};
+        await compress(bin, key, data);
+        return extensionStorage.set(bin).finally(( ) => dropSnapshotRecords(key));
+    };
+
+    const removeSnapshot = async key => {
+        return extensionStorage.remove(key).finally(( ) => dropSnapshotRecords(key));
+    };
+
+    api.get = argbin => {
+        const wanted = keysFromGetArg(argbin) || [];
+        if ( wanted.some(isSnapshot) === false ) { return get(argbin); }
+        return snapshotTurn(async ( ) => {
+            const outbin = {};
+            for ( const key of wanted ) {
+                const found = isSnapshot(key)
+                    ? await readSnapshot(key)
+                    : (await get(key) || {})[key];
+                if ( found !== undefined ) {
+                    outbin[key] = found;
+                } else if ( argbin instanceof Object && Array.isArray(argbin) === false ) {
+                    outbin[key] = argbin[key];
+                }
+            }
+            return outbin;
+        });
+    };
+
+    api.set = rawbin => {
+        const keys = Object.keys(rawbin);
+        if ( keys.some(isSnapshot) === false ) { return set(rawbin); }
+        const others = {};
+        const writes = [];
+        for ( const key of keys ) {
+            if ( isSnapshot(key) ) {
+                writes.push(snapshotTurn(( ) => writeSnapshot(key, rawbin[key])));
+            } else {
+                others[key] = rawbin[key];
+            }
+        }
+        return Promise.all([ set(others), ...writes ]);
+    };
+
+    api.remove = arg => {
+        const keys = keysFromGetArg(arg) || [];
+        if ( keys.some(isSnapshot) === false ) { return remove(arg); }
+        const others = keys.filter(key => isSnapshot(key) === false);
+        const snapshots = new Set(keys.filter(isSnapshot).map(key => key.split('#')[0]));
+        return Promise.all([
+            others.length !== 0 && remove(others),
+            ...Array.from(snapshots, key => snapshotTurn(( ) => removeSnapshot(key))),
+        ]);
+    };
+
+    api.clear = ( ) => snapshotTurn(( ) => clear());
+
+    if ( extensionStorage.getBytesInUse instanceof Function ) {
+""")
 patch("js/static-net-filtering.js",
       """    const newLen = roundToFilterDataPageSize(len);""",
       """    const extra = Math.min(filterData.length >>> 1, FILTER_DATA_PAGE_SIZE * 16);
@@ -344,10 +461,10 @@ patch("js/storage.js",
       "            if ( langs.size !== 0 ) {\n"
       "                re = new RegExp('\\\\b(?:' + Array.from(langs).join('|') + ')\\\\b');")
 patch("js/background.js", "        compiledMagic: 72,", "        compiledMagic: 174,")
-patch("js/background.js", "        selfieMagic: 72,", "        selfieMagic: 174,")
+patch("js/background.js", "        selfieMagic: 72,", "        selfieMagic: 175,")
 for engine in ("Main", "ExtFilteringEngine", "NetFilteringEngine"):
     for call in ("toCache", "fromCache"):
-        patch("js/storage.js", f"io.{call}('selfie/static{engine}'", f"io.{call}('selfie/staticArdia2{engine}'")
+        patch("js/storage.js", f"io.{call}('selfie/static{engine}'", f"io.{call}('selfie/staticArdia3{engine}'")
 patch("js/storage.js",
       "            r = await Promise.all([\n"
       "                loadMain(),\n",

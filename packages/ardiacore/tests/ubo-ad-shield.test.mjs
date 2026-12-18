@@ -13,7 +13,7 @@ const SCRIPTS = {
   ardiacore: new URL("../scripts/ubo.sh", import.meta.url),
   gpui: new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url),
 };
-const UBO_PATCHES = { ardiacore: "45", gpui: "45" };
+const UBO_PATCHES = { ardiacore: "46", gpui: "46" };
 const BAIT_CLASSES = ["advert-sidebar", "adrectangle"];
 const BAIT_STYLE = "display:block;position:absolute;left:-9999px;top:-9999px;width:300px;height:250px;visibility:visible";
 
@@ -94,7 +94,7 @@ test("both ubo.sh copies ship the same list fixes and run them on every compile"
   for (const [name, script] of Object.entries(scripts)) {
     assert.match(script, /"µb\.compileFilters = function\(rawText, details = \{\}\) \{\\n"\n\s+"    rawText = µb\.ardiaWithListFixes\(rawText, details\.assetKey\);\\n"\)/, name);
     assert.match(script, /compiledMagic: 174,/, `${name}: cached lists recompile with the fixes`);
-    assert.match(script, /selfieMagic: 174,/, `${name}: the engine selfie is rebuilt with the fixes`);
+    assert.match(script, /selfieMagic: 175,/, `${name}: the engine selfie is rebuilt with the fixes`);
     assert.match(script, new RegExp(`^UBO_PATCH="${UBO_PATCHES[name]}"$`, "m"), `${name}: vendored copies get re-patched`);
   }
 });
@@ -191,6 +191,149 @@ test("both ubo.sh copies wait out the launch delay before the first update and r
   }
 });
 
+function snapshotCache(source) {
+  const local = new Map();
+  const records = new Map();
+  const faults = { indexedDB: false, local: false };
+  const table = (tx) => ({
+    get(key) {
+      const request = {};
+      queueMicrotask(() => (tx.failed ? request.onerror?.() : request.onsuccess?.({ target: { result: records.get(key) } })));
+      return request;
+    },
+    put: (entry) => tx.staged.push(() => records.set(entry.key, entry)),
+    delete: (key) => tx.staged.push(() => records.delete(key)),
+    openKeyCursor() {
+      const request = {};
+      const keys = tx.failed ? [] : [...records.keys()];
+      const step = () => queueMicrotask(() => request.onsuccess?.({ target: { result: keys.length ? { key: keys.shift(), continue: step } : null } }));
+      step();
+      return request;
+    },
+  });
+  const db = {
+    close() {},
+    transaction() {
+      const tx = { failed: faults.indexedDB, staged: [], objectStore: () => table(tx) };
+      setImmediate(() => {
+        if (tx.failed) return tx.onabort();
+        for (const apply of tx.staged) apply();
+        tx.oncomplete();
+      });
+      return tx;
+    },
+  };
+  const indexedDB = {
+    deleteDatabase: () => records.clear(),
+    open() {
+      const request = {};
+      queueMicrotask(() => request.onsuccess({ target: { result: db } }));
+      return request;
+    },
+  };
+  const area = {
+    async get(arg) {
+      const keys = arg === null ? [...local.keys()] : typeof arg === "string" ? [arg] : Array.isArray(arg) ? arg : Object.keys(arg);
+      return Object.fromEntries(keys.filter((key) => local.has(key)).map((key) => [key, local.get(key)]));
+    },
+    async set(bin) {
+      if (faults.local) throw new Error("storage.local is down");
+      for (const [key, value] of Object.entries(bin)) local.set(key, value);
+    },
+    async remove(arg) {
+      if (faults.local) throw new Error("storage.local is down");
+      for (const key of [arg].flat()) local.delete(key);
+    },
+    async clear() {
+      local.clear();
+    },
+  };
+  const s14e = {
+    isSerialized: (text) => typeof text === "string" && text.startsWith("packed:"),
+    serializeAsync: async (data) => `packed:${JSON.stringify(data)}`,
+    deserializeAsync: async (text) => JSON.parse(text.slice("packed:".length)),
+  };
+  const body = source.replace(/^import .*$/gm, "").replace("export default cacheStorage;", "return cacheStorage;");
+  const cache = vm.runInThisContext(`(function (s14e, ubolog, webext, µb, indexedDB, vAPI) {${body}\n})`)(
+    s14e, () => {}, { storage: { local: area } }, { hiddenSettings: {} }, indexedDB, { defer: { once: () => new Promise(() => {}) } },
+  );
+  return { cache, local, records, faults };
+}
+
+async function assertSnapshotCache(source, name) {
+  const KEY = "cache/selfie/staticArdia3Main";
+  const LIST = "cache/compiled/easylist";
+  const { cache, local, records, faults } = snapshotCache(source);
+  const held = () => [...records.keys()].filter((key) => key.startsWith(KEY));
+  const read = async () => (await cache.get(KEY))[KEY];
+
+  await cache.set({ [KEY]: { rev: 1 }, [LIST]: "compiled" });
+  assert.match(local.get(KEY), /^cache\/selfie\/staticArdia3Main#[\w-]+$/, `${name}: storage.local holds only a pointer`);
+  assert.deepEqual(held(), [local.get(KEY)], `${name}: IndexedDB holds the one record the pointer names`);
+  assert.deepEqual([...local.keys()].sort(), [LIST, KEY], `${name}: nothing is written under another key`);
+  assert.deepEqual(await read(), { rev: 1 }, name);
+  assert.equal(local.get(LIST), 'packed:"compiled"', `${name}: other entries keep their storage.local copy`);
+  assert.equal(records.get(LIST).value, "compiled", `${name}: other entries keep their IndexedDB copy`);
+
+  const first = local.get(KEY);
+  await cache.set({ [KEY]: { rev: 2 } });
+  assert.notEqual(local.get(KEY), first, `${name}: every save gets its own record`);
+  assert.deepEqual(held(), [local.get(KEY)], `${name}: the replaced record is dropped`);
+  assert.deepEqual(await read(), { rev: 2 }, name);
+
+  faults.indexedDB = true;
+  await cache.set({ [KEY]: { rev: 3 } });
+  faults.indexedDB = false;
+  assert.equal(local.get(KEY), 'packed:{"rev":3}', `${name}: a failed IndexedDB save falls back to the full storage.local copy`);
+  assert.equal(held().length, 1, `${name}: the older record outlived the outage`);
+  assert.deepEqual(await read(), { rev: 3 }, `${name}: a recovered IndexedDB never serves its older record`);
+
+  await cache.set({ [KEY]: { rev: 4 } });
+  faults.indexedDB = true;
+  await cache.remove(KEY);
+  faults.indexedDB = false;
+  assert.equal(held().length, 1, `${name}: the removed record outlived the outage`);
+  assert.deepEqual(await cache.get(KEY), {}, `${name}: a removed snapshot stays removed once IndexedDB recovers`);
+  assert.deepEqual(await cache.get({ [KEY]: "none" }), { [KEY]: "none" }, `${name}: a missing snapshot yields the caller's default`);
+
+  const queued = await Promise.all([
+    cache.set({ [KEY]: { rev: 5 } }), cache.get(KEY), cache.remove([KEY]), cache.get(KEY),
+    cache.set({ [KEY]: { rev: 6 } }), cache.clear(), cache.get(KEY),
+  ]);
+  assert.deepEqual([queued[1], queued[3], queued[6]], [{ [KEY]: { rev: 5 } }, {}, {}], `${name}: reads see every save, removal and clear issued before them`);
+
+  faults.local = true;
+  await cache.set({ [KEY]: { rev: 7 } });
+  faults.local = false;
+  assert.equal(held().length, 1, `${name}: the record was saved before its pointer failed`);
+  assert.deepEqual(await cache.get(KEY), {}, `${name}: a record without its pointer is never served`);
+  await cache.set({ [KEY]: { rev: 8 } });
+  assert.deepEqual(held(), [local.get(KEY)], `${name}: the next save drops the orphaned record`);
+  records.delete(local.get(KEY));
+  assert.deepEqual(await cache.get(KEY), {}, `${name}: a pointer without its record is a miss`);
+
+  await cache.set({ [KEY]: { rev: 9 } });
+  faults.local = true;
+  await cache.remove(KEY);
+  faults.local = false;
+  assert.ok(local.has(KEY), name);
+  assert.deepEqual(await cache.get(KEY), {}, `${name}: failed pointer removal still invalidates the old engine`);
+
+  await cache.set({ [KEY]: { rev: 10 } });
+  const prior = local.get(KEY);
+  faults.local = true;
+  await cache.set({ [KEY]: { rev: 11 } });
+  faults.local = false;
+  assert.equal(local.get(KEY), prior, name);
+  assert.deepEqual(await cache.get(KEY), {}, `${name}: a failed replacement cannot revive the prior engine`);
+
+  await cache.set({ [KEY]: { rev: 12 } });
+  const purged = [...(await cache.keys(/^cache\/selfie\/static/))];
+  assert.deepEqual(purged.sort(), [KEY, local.get(KEY)].sort(), `${name}: the invalidation purge sees the pointer and its record`);
+  await cache.remove(purged);
+  assert.deepEqual([local.has(KEY), held()], [false, []], `${name}: the purge empties both stores`);
+}
+
 test("both ubo.sh copies patch the pinned uBlock Origin into valid scripts", { timeout: 240_000 }, async (t) => {
   let zip;
   try {
@@ -210,11 +353,13 @@ test("both ubo.sh copies patch the pinned uBlock Origin into valid scripts", { t
       copyFileSync(url, script);
       execFileSync("bash", [script], { env: { ...process.env, PYTHONUTF8: "1", UBO_LOCKED: "1", UBO_VENDOR_DIR: vendor }, stdio: ["ignore", "ignore", "pipe"] });
       const js = join(vendor, "ubo/ext/js");
-      for (const file of ["start.js", "storage.js"]) execFileSync(process.execPath, ["--check", join(js, file)]);
+      for (const file of ["start.js", "storage.js", "cachestorage.js"]) execFileSync(process.execPath, ["--check", join(js, file)]);
       const start = readFileSync(join(js, "start.js"), "utf8");
       assert.ok(!start.includes("needEmergencyUpdate") && !start.includes("updateDelay: 2000") && !start.includes("fetchDelay"), `${name}: no 2s update at launch`);
       assert.equal(start.split("updateDelay: µb.hiddenSettings.autoUpdateDelayAfterLaunch * 1000").length, 3, name);
       assert.match(readFileSync(join(js, "storage.js"), "utf8"), /io\.get\('ublock-badlists', \{ favorLocal: true \}\)/, name);
+      assert.deepEqual([...new Set(readFileSync(join(js, "storage.js"), "utf8").match(/selfie\/static\w+/g))].sort(), ["selfie/staticArdia3ExtFilteringEngine", "selfie/staticArdia3Main", "selfie/staticArdia3NetFilteringEngine"], name);
+      await assertSnapshotCache(readFileSync(join(js, "cachestorage.js"), "utf8"), name);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

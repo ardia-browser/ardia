@@ -101,14 +101,17 @@ test("the packaged uBlock Origin saves its engine soon after a launch and waits 
 
 test("the packaged uBlock Origin carries a seed that its start sequence loads", () => {
   const start = "µb.isReadyPromise = (async function start() {\n    try {\n        await ardiaSeedFromPackage();\n";
-  const keys = ["Main", "NetFilteringEngine", "ExtFilteringEngine"].map((component) => `cache/selfie/staticArdia2${component}`);
+  const keys = ["Main", "NetFilteringEngine", "ExtFilteringEngine"].map((component) => `cache/selfie/staticArdia3${component}`);
   const storageSource = keys.map((key) => `io.toCache('${key.slice("cache/".length)}', {});`).join("\n");
   const base = { version: "1.76.4.29", selectedFilterLists: ["user-filters", "easylist"] };
-  const seed = JSON.stringify({ storage: { ...base, ...Object.fromEntries(keys.map((key) => [key, "saved"])) } });
+  const seed = JSON.stringify({ storage: { ...base, ...Object.fromEntries(keys.map((key) => [key, "UOSC/lz4_1 saved"])) } });
   assert.deepEqual(uboSeedProblems(seed, start, storageSource), []);
   assert.deepEqual(uboSeedProblems(null, start, storageSource), ["no readable ardia-seed/storage.json"]);
   assert.deepEqual(uboSeedProblems(seed, "µb.isReadyPromise = (async function start() {", storageSource), ["js/start.js doesn't load the seed"]);
   assert.deepEqual(uboSeedProblems(JSON.stringify({ storage: base }), start, storageSource), keys.map((key) => `the seed has no ${key}`));
+  const pointers = JSON.stringify({ storage: { ...base, [keys[0]]: `${keys[0]}#7f0c`, [keys[1]]: `${keys[0]}#7f0c`, [keys[2]]: "saved" } });
+  assert.deepEqual(uboSeedProblems(pointers, start, storageSource), [`the seed has a pointer without its record in ${keys[0]}`, `the seed has another snapshot's pointer in ${keys[1]}`, `the seed has no serialized snapshot in ${keys[2]}`]);
+  assert.deepEqual(uboSeedProblems(seed.replaceAll("Ardia3", "Ardia2"), start, storageSource.replaceAll("Ardia3", "Ardia2")), []);
 });
 
 test("the gate takes a tarball, a .deb, an .rpm or an AppImage and refuses anything else", () => {

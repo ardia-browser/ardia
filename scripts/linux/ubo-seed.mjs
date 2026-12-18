@@ -34,6 +34,23 @@ export function selfieKeys(storageSource) {
   });
 }
 
+const SERIALIZED = /^UOSC(?:\/lz4)?_\d+ ./s;
+const POINTER = /^cache\/selfie\/[^#]+#/;
+
+export function snapshotProblem(key, value) {
+  if (typeof value !== "string" || !value) return `no ${key}`;
+  if (SERIALIZED.test(value)) return null;
+  if (value.startsWith(`${key}#`)) return `a pointer without its record in ${key}`;
+  if (POINTER.test(value)) return `another snapshot's pointer in ${key}`;
+  return `no serialized snapshot in ${key}`;
+}
+
+export function captureProblems({ local, snapshots, settled }, keys) {
+  const problems = settled ? [] : ["uBlock Origin rewrote a snapshot during the capture"];
+  for (const key of keys) if (typeof snapshots[key] !== "string") problems.push(snapshotProblem(key, local[key]) ?? `an unreadable ${key}`);
+  return problems;
+}
+
 const START_ANCHOR = "µb.isReadyPromise = (async function start() {\n    try {\n";
 const SEED_LOADER = `const ardiaSeedFromPackage = async ( ) => {
     try {
@@ -73,7 +90,7 @@ export function defaultLists(assets) {
 export function seedProblems(storage, assets, keys) {
   const problems = [];
   if (typeof storage.version !== "string" || !storage.version) problems.push("no version");
-  for (const key of keys) if (typeof storage[key] !== "string" || !storage[key]) problems.push(`no ${key}`);
+  problems.push(...keys.map((key) => snapshotProblem(key, storage[key])).filter(Boolean));
   const selected = storage.selectedFilterLists;
   if (!Array.isArray(selected)) problems.push("no selectedFilterLists");
   else {
@@ -98,8 +115,18 @@ export function seedStorage(storage, assets) {
   return kept;
 }
 
-const summaryFor = (keys) => `chrome.storage.local.get(null).then((all) => JSON.stringify({ keys: Object.keys(all).length, version: all.version ?? null, selfie: ${JSON.stringify(keys)}.map((key) => typeof all[key] === "string" ? all[key].length : 0) }))`;
-const EVERYTHING = "chrome.storage.local.get(null).then((all) => JSON.stringify(all))";
+const summaryFor = (keys) => `chrome.storage.local.get(null).then((all) => JSON.stringify({ keys: Object.keys(all).length, version: all.version ?? null, selfie: ${JSON.stringify(keys)}.map((key) => typeof all[key] === "string" ? [all[key].length, all[key].slice(0, 128)] : [0]) }))`;
+const captureFor = (keys) => `(async () => {
+  const keys = ${JSON.stringify(keys)};
+  const [{ default: cacheStorage }, s14e, { default: { hiddenSettings } }] = await Promise.all(["cachestorage", "s14e-serializer", "background"].map((name) => import("/js/" + name + ".js")));
+  const local = await chrome.storage.local.get(null);
+  const found = (await cacheStorage.get(keys)) ?? {};
+  const options = { compress: hiddenSettings.cacheStorageCompression, compressThreshold: hiddenSettings.cacheStorageCompressionThreshold, multithreaded: hiddenSettings.cacheStorageMultithread };
+  const snapshots = {};
+  for (const key of keys) if (found[key] instanceof Object) snapshots[key] = await s14e.serializeAsync(found[key], options);
+  const after = await chrome.storage.local.get(keys);
+  return JSON.stringify({ local, snapshots, settled: keys.every((key) => after[key] === local[key]) });
+})()`;
 
 async function blockerStorage(app, expression) {
   const target = (await app.targets()).find((t) => t.url.startsWith("chrome-extension://") && t.url.endsWith("/background.html"));
@@ -107,13 +134,13 @@ async function blockerStorage(app, expression) {
   const session = await connectCdp(target.webSocketDebuggerUrl, { commandTimeout: 120000 }).catch(() => null);
   if (!session) return null;
   try {
-    return await evaluate(session, expression, { timeout: 120000, userGesture: false }).then((text) => JSON.parse(text)).catch(() => null);
+    return await evaluate(session, expression, { timeout: 120000, userGesture: false }).then((text) => JSON.parse(text));
   } finally {
     await session.close().catch(() => {});
   }
 }
 
-const saved = (summary) => !!summary && summary.selfie.every((length) => length > 0);
+const saved = (summary) => !!summary && summary.selfie.every(([length]) => length > 0);
 const sameSummary = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export async function seed({ chrome, ui, blocker, timeoutMs = 240000, log = console.error }) {
@@ -140,14 +167,15 @@ export async function seed({ chrome, ui, blocker, timeoutMs = 240000, log = cons
     let last = null;
     let stable = 0;
     await until(async () => {
-      const now = await blockerStorage(app, summary);
+      const now = await blockerStorage(app, summary).catch(() => null);
       stable = saved(now) && sameSummary(now, last) ? stable + 1 : 0;
       last = now;
       return stable >= 2;
     }, { timeout: timeoutMs, interval: 1000, label: "uBlock Origin to save its engine", abort: () => app.exitReason() });
-    const storage = await blockerStorage(app, EVERYTHING);
-    if (!storage) throw new Error("could not read uBlock Origin's storage");
-    const problems = seedProblems(storage, assets, keys);
+    const captured = await blockerStorage(app, captureFor(keys));
+    if (!captured) throw new Error("could not read uBlock Origin's storage");
+    const storage = { ...captured.local, ...captured.snapshots };
+    const problems = [...new Set([...captureProblems(captured, keys), ...seedProblems(storage, assets, keys)])];
     if (problems.length) throw new Error(`the seed is not the default list selection: ${problems.join("; ")}`);
     const kept = seedStorage(storage, assets);
     await mkdir(join(blocker, "ardia-seed"), { recursive: true });

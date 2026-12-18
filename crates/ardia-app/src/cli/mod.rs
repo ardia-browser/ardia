@@ -179,7 +179,7 @@ pub fn team_signed() -> bool {
     *TEAM_SIGNED.get_or_init(|| {
         matches!(
             crate::control_peer::resolve_self().signer,
-            crate::control_peer::Signer::Team(_)
+            crate::control_peer::Signer::Team(_) | crate::control_peer::Signer::Publisher(_)
         )
     })
 }

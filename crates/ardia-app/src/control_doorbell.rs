@@ -15,7 +15,7 @@ mod coordinator;
 mod prompt;
 mod queue;
 mod transport;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod unix;
 
 pub use prompt::{dismiss, present};

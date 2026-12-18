@@ -235,6 +235,7 @@ impl Shell {
     pub fn run_pump(&mut self, cx: &mut App) -> bool {
         follow_platform_focus(&self.coordinator, cx);
         self.follow_key_utility(cx);
+        crate::window_looks::follow_window_looks(&self.coordinator, cx);
         self.follow_interface_scale(cx);
         if self.apply_effects(cx) {
             return true;

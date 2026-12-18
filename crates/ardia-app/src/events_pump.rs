@@ -1024,10 +1024,7 @@ impl AppCoordinator {
                 tab,
                 opener,
                 disposition,
-            } => {
-                self.finish_adopting_offer(tab, true);
-                self.on_tab_inserted(window, tab, opener, &disposition)
-            }
+            } => self.on_engine_tab_inserted(window, tab, opener, &disposition),
             EngineEvent::TabRemoved { window, tab } => {
                 self.finish_adopting_offer(tab, false);
                 self.hidden_tab_removed(window, tab);
@@ -1442,6 +1439,9 @@ impl AppCoordinator {
                 log::info!("{tab} stopped responding");
             }
             EngineEvent::TabOffered { offer } => self.take_tab_offer(offer),
+            EngineEvent::ExtensionWindowRequest(request) => {
+                self.on_extension_window_request(request)
+            }
             EngineEvent::PageMessage { tab, message } => {
                 if self.peek_page_message(tab, &message) {
                 } else if message.kind == "newTabLink" {
@@ -2045,7 +2045,7 @@ impl AppCoordinator {
         self.mark_dirty();
     }
 
-    fn on_tab_inserted(
+    pub(crate) fn on_tab_inserted(
         &self,
         window: EngineWindowId,
         tab: EngineTabId,

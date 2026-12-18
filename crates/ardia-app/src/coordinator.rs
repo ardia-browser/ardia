@@ -181,7 +181,7 @@ pub struct AppCoordinator {
     link_batches: Mutex<crate::links::LinkBatches>,
     next_link_batch: std::sync::atomic::AtomicU64,
     platform_focus: Mutex<Option<WindowId>>,
-    key_utility: Mutex<Option<UtilityWindowKind>>,
+    pub(crate) key_utility: Mutex<Option<UtilityWindowKind>>,
     store_subscription: Mutex<Option<ardia_state::Subscription>>,
     pub(crate) signal: HostSignal,
     pub(crate) icon_disk: Option<crate::favicons::DiskCache>,

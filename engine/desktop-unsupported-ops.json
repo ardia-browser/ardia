@@ -628,6 +628,18 @@
       "issue": 6646,
       "reason": "Window Chrome command op is not wired in Windows Host::DispatchWindowOp"
     },
+    "window.extensionRequestFailed": {
+      "status": "linux-only",
+      "reason": "Linux extension windows registry (chrome.windows per Ardia window); the app sends it only to a host listing ArdiaShell.extensionWindows, which the Mac and Windows hosts don't"
+    },
+    "window.extensionWindow": {
+      "status": "linux-only",
+      "reason": "Linux extension windows registry (chrome.windows per Ardia window); the app sends it only to a host listing ArdiaShell.extensionWindows, which the Mac and Windows hosts don't"
+    },
+    "window.extensionWindowClosing": {
+      "status": "linux-only",
+      "reason": "Linux extension windows registry (chrome.windows per Ardia window); the app sends it only to a host listing ArdiaShell.extensionWindows, which the Mac and Windows hosts don't"
+    },
     "window.restoreTab": {
       "status": "tracked",
       "issue": 6646,

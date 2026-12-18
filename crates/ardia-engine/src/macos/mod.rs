@@ -937,6 +937,10 @@ impl crate::wire_engine::WireTransport for MacEngine {
 impl BrowserEngine for MacEngine {
     crate::wire_engine::delegate_wire_engine_methods!();
 
+    fn presents_extension_windows(&self) -> bool {
+        false
+    }
+
     fn window_info(&self, window: EngineWindowId) -> EngineResult<WindowInfo> {
         typed(self.window_call(window, &json!({ "op": "info" }))?)
     }
@@ -1269,6 +1273,9 @@ impl BrowserEngine for MacEngine {
             | WindowCommand::PrepareProfile { profile } => self
                 .window_profile_call(window, *profile, &command)
                 .map(|_| ()),
+            WindowCommand::ExtensionWindow { .. }
+            | WindowCommand::ExtensionWindowClosing
+            | WindowCommand::ExtensionRequestFailed { .. } => Ok(()),
             _ => self.window_call(window, &command).map(|_| ()),
         }
     }

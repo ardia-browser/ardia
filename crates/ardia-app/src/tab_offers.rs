@@ -51,9 +51,24 @@ enum OfferPrivacy {
 }
 
 impl AppCoordinator {
+    pub(crate) fn on_engine_tab_inserted(
+        &self,
+        window: ardia_engine::EngineWindowId,
+        tab: ardia_engine::EngineTabId,
+        opener: Option<ardia_engine::EngineTabId>,
+        disposition: &str,
+    ) {
+        self.finish_adopting_offer(tab, true);
+        self.on_tab_inserted(window, tab, opener, disposition);
+        self.place_adopted_extension_tab(tab);
+    }
+
     pub(crate) fn finish_adopting_offer(&self, tab: ardia_engine::EngineTabId, inserted: bool) {
         let (adopted, new_tab_page) = {
             let mut bridge = self.bridge.lock();
+            if !inserted {
+                bridge.extension_windows.placements.remove(&tab);
+            }
             let adopted = bridge.adopting_offers.remove(&tab);
             let new_tab_page = if inserted {
                 bridge.new_tab_offers.contains(&tab)
@@ -111,6 +126,9 @@ impl AppCoordinator {
                     bridge.new_tab_offers.insert(tab);
                 }
                 drop(bridge);
+                if offer.target_window == Some(engine_window) {
+                    self.note_extension_tab_placement(tab, offer.before);
+                }
                 if new_tab_page {
                     log::info!(
                         "{tab}, Chromium's New Tab page, is joining {window} as Ardia's New Tab"
@@ -169,8 +187,9 @@ impl AppCoordinator {
         let takes_tabs =
             |engine_window: EngineWindowId| self.attached_window_of_kind(engine_window, fits);
         offer
-            .window
+            .target_window
             .and_then(takes_tabs)
+            .or_else(|| offer.window.and_then(takes_tabs))
             .or_else(|| {
                 self.window_for_new_tabs(offer.profile_id)
                     .and_then(takes_tabs)

@@ -33,7 +33,8 @@ use zeroize::Zeroizing;
 
 pub use capture::{CaptureArea, CaptureFrame, CapturedImage};
 pub use commands::{
-    EngineQuery, GlobalCommand, ProfileCommand, TabAction, TabCommand, WindowCommand,
+    EngineQuery, ExtensionWindowRequest, ExtensionWindowState, GlobalCommand, ProfileCommand,
+    TabAction, TabCommand, WindowCommand,
 };
 pub use error::{EngineError, EngineResult};
 pub use events::{
@@ -155,6 +156,7 @@ pub trait BrowserEngine {
     fn detach_app_window(&self, window: EngineWindowId) {
         let _ = window;
     }
+    fn presents_extension_windows(&self) -> bool;
     fn set_tab_slot(
         &self,
         _window: EngineWindowId,

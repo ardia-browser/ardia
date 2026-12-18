@@ -11,7 +11,10 @@ use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
 use smallvec::SmallVec;
 
+#[path = "event_weight.rs"]
+mod event_weight;
 use crate::types::*;
+use event_weight::{serialized_weight, value_weight};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum EngineEvent {
@@ -289,6 +292,7 @@ pub enum EngineEvent {
     TabOffered {
         offer: TabOffer,
     },
+    ExtensionWindowRequest(crate::commands::ExtensionWindowRequest),
     PageScroll {
         view: ViewToken,
         ack: PageScrollAck,
@@ -489,6 +493,7 @@ impl EngineEvent {
             PermissionRequested { request, .. } => serialized_weight(request),
             ExtensionInstallPrompt { prompt, .. } => serialized_weight(prompt),
             TabOffered { offer } => offer.id.len() + offer.url.len() + offer.profile.len(),
+            ExtensionWindowRequest(request) => request.weight(),
             DeviceChooser { chooser, .. } => serialized_weight(chooser),
             PasswordPrompt { prompt, .. } => serialized_weight(prompt),
             AutofillPrompt { prompt, .. } => serialized_weight(prompt),
@@ -559,24 +564,6 @@ impl EngineEvent {
                 last_url,
             },
             (_, newer) => newer,
-        }
-    }
-}
-
-fn serialized_weight(value: &impl serde::Serialize) -> usize {
-    serde_json::to_value(value).map_or(0, |value| value_weight(&value))
-}
-
-fn value_weight(value: &Value) -> usize {
-    match value {
-        Value::Null | Value::Bool(_) | Value::Number(_) => 8,
-        Value::String(text) => text.len(),
-        Value::Array(items) => 8 + items.iter().map(value_weight).sum::<usize>(),
-        Value::Object(fields) => {
-            8 + fields
-                .iter()
-                .map(|(key, value)| key.len() + value_weight(value))
-                .sum::<usize>()
         }
     }
 }
@@ -1590,6 +1577,27 @@ mod tests {
             (ins.tab(), ins.window(), E::Started.tab()),
             (Some(t(3)), Some(w(2)), None)
         );
+    }
+
+    #[test]
+    fn extension_window_requests_count_against_the_byte_budget() {
+        let (bus, ev) = sub(EventBus::with_limits(10, 1024));
+        bus.publish(E::ExtensionWindowRequest(
+            crate::ExtensionWindowRequest::CreateWindow {
+                request: "c1".into(),
+                tabs: Vec::new(),
+                urls: vec![format!("https://a.test/{}", "x".repeat(16 * 1024))],
+                focused: true,
+                state: crate::ExtensionWindowState::Normal,
+                popup: false,
+                profile: None,
+                incognito: false,
+            },
+        ));
+        assert!(matches!(
+            ev.drain().as_slice(),
+            [E::EventsDropped { count: 1, .. }]
+        ));
     }
 
     #[test]

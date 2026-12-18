@@ -363,8 +363,7 @@ impl Row {
     fn turned_on_by(&self, settings: &Settings, system: &System) -> bool {
         use ardia_state::model::TabLayout;
         use ardia_state::settings::{
-            AddressBar, CommandBarPlacement, EngineMode, InterfaceStyle, NewTabOpens,
-            TabSwitcherOrder,
+            AddressBar, CommandBarPlacement, EngineMode, NewTabOpens, TabSwitcherOrder,
         };
         let top = system
             .top_tabs
@@ -388,7 +387,7 @@ impl Row {
             | When::Haptics => true,
             When::Sidebar => !top,
             When::TopTabs => top,
-            When::Glass => settings.interface_style == InterfaceStyle::Glass,
+            When::Glass => settings.liquid_glass_enabled(),
             When::Outlines => settings.element_outlines,
             When::SidebarAddress => !top && !settings.minimalism_mode,
             When::StandardLayout => !settings.minimalism_mode,
@@ -572,7 +571,11 @@ const MODES: Cards = &[
     ("light", "Light", ""),
     ("dark", "Dark", ""),
 ];
-const STYLES: Cards = &[("glass", "Glass", ""), ("classic", "Classic", "")];
+const STYLES: Cards = &[
+    ("glass", "Glass", ""),
+    ("mixed", "Mixed", ""),
+    ("classic", "Classic", ""),
+];
 const GLOWS: Options = &[("full", "Full"), ("soft", "Soft"), ("off", "Off")];
 const WINDOW_BUTTONS: Options = &[
     ("native", "Native"),
@@ -1023,8 +1026,8 @@ pub const ROWS: &[Row] = &[
         .explains("Darkens light sites when Ardia is dark. Sites with their own color preferences stay unchanged.")
         .keys("adaptive dark mode dark websites dark pages force dark dark reader night mode invert darken web content safari color scheme"),
     row("appearance.interfaceStyle", Appearance, "Look", "Interface style", CardChoice("interfaceStyle", STYLES))
-        .says("Glass uses Liquid Glass. Classic is flat, like Dia.")
-        .keys("liquid glass glass classic flat translucent transparency glow frosted")
+        .says("Glass uses Liquid Glass. Mixed keeps the glass but gives the address bar the classic look. Classic is flat, like Dia.")
+        .keys("liquid glass glass mixed dynamic classic flat translucent transparency glow frosted address bar url bar")
         .when(When::GlassAvailable, ""),
     row("appearance.glassTint", Appearance, "Look", "Glass tint", Control::Custom(C::GlassTint))
         .says("How much the profile color tints the glass.")

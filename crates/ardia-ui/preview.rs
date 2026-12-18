@@ -213,9 +213,41 @@ fn stage_live(host: &MockUiHost, profile: ardia_state::ProfileId, alert: bool) {
     host.set_live(live);
 }
 
-fn open(preview: Preview, cx: &mut gpui::App) -> Result<()> {
+fn settings_overrides(
+    args: &[String],
+) -> Result<(Vec<String>, ardia_state::settings::SettingsPatch)> {
+    let mut rest = Vec::new();
+    let mut patch = ardia_state::settings::SettingsPatch::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg != "--set" {
+            rest.push(arg.clone());
+            continue;
+        }
+        let pair = args.next().context("--set needs key=value")?;
+        let (key, value) = pair
+            .split_once('=')
+            .with_context(|| format!("--set {pair}: expected key=value"))?;
+        let value = serde_json::from_str::<serde_json::Value>(value)
+            .unwrap_or_else(|_| serde_json::Value::String(value.to_owned()));
+        patch = patch.set(key, value);
+    }
+    Ok((rest, patch))
+}
+
+fn open(
+    preview: Preview,
+    overrides: ardia_state::settings::SettingsPatch,
+    cx: &mut gpui::App,
+) -> Result<()> {
     ardia_ui::bind_global_keybindings(cx);
     let host = MockUiHost::fresh();
+    if overrides.keys().next().is_some() {
+        host.dispatch(ardia_state::Action::UpdateSettings {
+            patch: overrides,
+            from_sync: false,
+        });
+    }
     #[cfg(target_os = "macos")]
     if preview == Preview::Settings {
         host.enable_preview_popups();
@@ -549,13 +581,14 @@ fn open(preview: Preview, cx: &mut gpui::App) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    let preview = preview(&std::env::args().skip(1).collect::<Vec<_>>())?;
+    let (args, overrides) = settings_overrides(&std::env::args().skip(1).collect::<Vec<_>>())?;
+    let preview = preview(&args)?;
     #[cfg(target_os = "macos")]
     ardia_engine::macos::platform::install_background_guard_if_requested()?;
     gpui_platform::application()
         .with_quit_mode(gpui::QuitMode::LastWindowClosed)
         .run(move |cx| {
-            if let Err(error) = open(preview, cx) {
+            if let Err(error) = open(preview, overrides, cx) {
                 eprintln!("ui-preview: {error:#}");
                 std::process::exit(1);
             }
@@ -567,6 +600,31 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_flags_become_a_settings_patch_and_leave_the_scene() {
+        let args = [
+            "--set",
+            "interfaceStyle=mixed",
+            "browser",
+            "--set",
+            "tidyTabs=true",
+        ]
+        .map(str::to_owned);
+        let (rest, patch) = settings_overrides(&args).unwrap();
+        assert_eq!(rest, ["browser"]);
+        assert_eq!(preview(&rest).unwrap(), Preview::Browser);
+        let mut settings = ardia_state::settings::Settings::default();
+        let mut meta = ardia_state::settings::SettingsMeta::default();
+        settings.apply(&mut meta, &patch, false, false);
+        assert_eq!(
+            settings.interface_style,
+            ardia_state::settings::InterfaceStyle::Mixed
+        );
+        assert!(settings.tidy_tabs);
+        assert!(settings_overrides(&["--set".to_owned()]).is_err());
+        assert!(settings_overrides(&["--set".to_owned(), "nokey".to_owned()]).is_err());
+    }
 
     #[test]
     fn surface_modes_and_gallery_offsets() {

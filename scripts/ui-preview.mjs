@@ -123,11 +123,12 @@ function launch(executable, args) {
 
 async function main(args) {
   if (args.includes("--help")) {
-    console.log(`Usage: scripts/ui-preview.mjs [--watch] [browser [hover-card | sidebar | tabs] | components [SECTION] [--scroll PIXELS] | switcher | report [sheet] | live [alert] | dialog | menu | history | find | glass | settings | bookmarks | popovers | ntp [ask | check-in | postcard | personalize] | STEP [SOURCE]]
+    console.log(`Usage: scripts/ui-preview.mjs [--watch] [--set KEY=VALUE]... [browser [hover-card | sidebar | tabs] | components [SECTION] [--scroll PIXELS] | switcher | report [sheet] | live [alert] | dialog | menu | history | find | glass | settings | bookmarks | popovers | ntp [ask | check-in | postcard | personalize] | STEP [SOURCE]]
 Steps: intro, source (default), layout, tabs, look, searchPrivacy, pins, home, outro
 Examples: scripts/ui-preview.mjs --watch layout fresh
           scripts/ui-preview.mjs components buttons --scroll 1200
-          scripts/ui-preview.mjs live alert`);
+          scripts/ui-preview.mjs live alert
+          scripts/ui-preview.mjs --watch --set interfaceStyle=mixed browser`);
     return;
   }
   const controller = new AbortController();
@@ -135,7 +136,8 @@ Examples: scripts/ui-preview.mjs --watch layout fresh
   const stop = () => controller.abort();
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  const native = args[args[0] === "--watch" ? 1 : 0] === "popovers";
+  const scene = args.filter((arg, index) => arg !== "--watch" && arg !== "--set" && args[index - 1] !== "--set");
+  const native = scene[0] === "popovers";
   const compile = native ? buildPopovers : build;
   if (args[0] !== "--watch") {
     const executable = await compile(signal);

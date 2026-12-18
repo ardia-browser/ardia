@@ -393,7 +393,7 @@ fn address_field(c: &Chrome) -> AnyElement {
             c.window.id.as_str().to_owned(),
         ))
         .map(|this| {
-            if c.look.glass {
+            if c.look.glass_address {
                 let states = if field_hovered {
                     crate::primitives::glass_states::GlassStates::held(
                         crate::primitives::glass::GlassState::Lit,
@@ -629,7 +629,11 @@ fn field_actions_container(
 }
 
 fn field_load(c: &Chrome, tab: &ardia_state::tabs::Tab) -> AnyElement {
-    let border = if c.look.glass { 0.0 } else { FIELD_BORDER };
+    let border = if c.look.glass_address {
+        0.0
+    } else {
+        FIELD_BORDER
+    };
     let width = field_load_width(c.layout.sidebar_width);
     div()
         .debug_selector(|| "sidebar-field-load".into())

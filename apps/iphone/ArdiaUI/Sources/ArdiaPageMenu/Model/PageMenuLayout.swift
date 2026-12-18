@@ -90,9 +90,7 @@ nonisolated public enum PageMenuLayout {
 
   public static func runsAfterDismissal(_ action: PageMenuAction) -> Bool {
     switch action {
-    case .reader, .find, .share, .print, .summarize, .fillPassword, .editAddress, .allSiteSettings, .addToHomeScreen,
-      .hideDistractingItems:
-      true
+    case .find, .print, .editAddress, .hideDistractingItems: true
     default: false
     }
   }

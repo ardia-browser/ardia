@@ -26,8 +26,8 @@ fn stock_owns(stock_shown: bool, attached: &[TabId], mounted: &[TabId], tab: &Ta
     stock_shown && (attached.contains(tab) || !mounted.contains(tab))
 }
 
-fn fits_find(pane: &Rect) -> bool {
-    find_bar_rect(*pane, None).bottom() <= pane.bottom()
+fn fits_find(pane: &Rect, corner_plate: Option<Rect>) -> bool {
+    find_bar_rect(*pane, corner_plate).bottom() <= pane.bottom()
 }
 
 impl BrowserWindowView {
@@ -36,6 +36,7 @@ impl BrowserWindowView {
         page: Rect,
         stock_shown: bool,
         find_target: Option<&TabId>,
+        find_plate: Option<Rect>,
     ) -> Vec<(Arc<Tab>, Rect, bool)> {
         let mut finds: Vec<(Arc<Tab>, Rect, bool)> = self
             .find_panes()
@@ -50,7 +51,7 @@ impl BrowserWindowView {
                     self.active_pane(page, &tab.id)
                 } else {
                     crate::window::viewports::shown_rect(self.gpui_window, &tab.id)
-                        .filter(fits_find)?
+                        .filter(|pane| fits_find(pane, find_plate))?
                 };
                 let live = find_target == Some(&tab.id);
                 Some((tab, rect, live))
@@ -188,8 +189,16 @@ mod tests {
 
     #[test]
     fn find_skips_a_viewport_strip_too_short_for_the_bar() {
-        assert!(fits_find(&Rect::new(0., 40., 400., 300.)));
-        assert!(!fits_find(&Rect::new(0., 40., 400., 10.)));
-        assert!(!fits_find(&Rect::new(0., 40., 400., 0.)));
+        assert!(fits_find(&Rect::new(0., 40., 400., 300.), None));
+        assert!(!fits_find(&Rect::new(0., 40., 400., 10.), None));
+        assert!(!fits_find(&Rect::new(0., 40., 400., 0.), None));
+    }
+
+    #[test]
+    fn find_skips_a_viewport_strip_whose_bar_the_corner_plate_pushes_out() {
+        let strip = Rect::new(0., 40., 400., 80.);
+        let plate = Rect::new(200., 0., 200., 100.);
+        assert!(fits_find(&strip, None));
+        assert!(!fits_find(&strip, Some(plate)));
     }
 }

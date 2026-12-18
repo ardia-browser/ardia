@@ -69,11 +69,33 @@ pub fn pin_home_of(tab: &Tab, housed: bool) -> Option<String> {
 }
 
 impl Tx<'_> {
-    pub(super) fn update_sleeping_tile_icons(&mut self, id: &TabId) {
+    pub(super) fn update_shared_tile_icons(&mut self, id: &TabId) {
         if self.s.windows.len() < 2 && self.s.persisted.top_apps_merged.is_empty() {
             return;
         }
         let holder = &self.s.tabs[id];
+        if !crate::pin_share::shares(self.s, Some(holder)) {
+            return;
+        }
+        let parked: Vec<_> = self
+            .s
+            .persisted
+            .parked_pins
+            .iter()
+            .filter(|(profile, _)| {
+                crate::pin_share::top_apps_shared(self.s, &holder.profile_id, profile)
+            })
+            .filter_map(|(profile, pins)| {
+                let index = pins.tabs.iter().position(|p| {
+                    p.id == holder.pin_key()
+                        && super::top_app_mirror::is_parked_tile(p)
+                        && p.snapshot.container_id == holder.container_id
+                        && p.snapshot.pinned_url == holder.pinned_url
+                        && p.snapshot.pinned_favicon != holder.pinned_favicon
+                })?;
+                Some((profile.clone(), index))
+            })
+            .collect();
         let copies: Vec<_> = self
             .s
             .tabs
@@ -89,6 +111,13 @@ impl Tx<'_> {
             .map(|copy| copy.id.clone())
             .collect();
         let icon = holder.pinned_favicon.clone();
+        if !parked.is_empty() {
+            let pins = &mut Arc::make_mut(&mut self.s.persisted).parked_pins;
+            for (profile, index) in parked {
+                pins[&profile].tabs[index].snapshot.pinned_favicon = icon.clone();
+            }
+            self.out.changes.note(Topics::PINS, false);
+        }
         for copy in copies {
             if let Some(tab) = self.tab_mut_as(&copy, Topics::TABS, true) {
                 tab.pinned_favicon = icon.clone();

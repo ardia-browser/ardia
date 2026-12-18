@@ -585,6 +585,12 @@ mod tests {
         assert_eq!(TabFace::tile(&stale).favicon, TabFace::of(&away).favicon);
         let loading = props("tile-9023", notion, None);
         assert_eq!(TabFace::tile(&loading).favicon, remembered);
+        let returning = props("tile-9023", notion, Some(google_icon));
+        assert_eq!(TabFace::tile(&returning).favicon, remembered);
+        assert_eq!(
+            TabFace::of(&returning).favicon,
+            favicon_of(notion, Some(google_icon), None, "")
+        );
         let unseen = props("tile-unseen", google, Some(google_icon));
         assert_eq!(TabFace::tile(&unseen).tile_letter(), "N");
         assert_eq!(TabFace::tile(&unseen).favicon, TabFace::of(&unseen).favicon);

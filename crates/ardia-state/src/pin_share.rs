@@ -528,11 +528,6 @@ fn one_owner_per_pin(
             continue;
         }
         let newcomer = gained.contains(&c.id) && prev.split_of(c.id.as_str()).is_none();
-        let mut all: Vec<Arc<Tab>> = Vec::new();
-        if !newcomer {
-            all.push(c.clone());
-        }
-        all.extend(family.iter().cloned());
         let rank = |t: &Tab| {
             if joined.contains(&c.id) && shown_in(&view, t) {
                 i64::MAX
@@ -540,12 +535,10 @@ fn one_owner_per_pin(
                 t.last_active_at
             }
         };
-        let Some(keeper) = all
-            .iter()
-            .fold(None::<&Arc<Tab>>, |best, y| match best {
-                Some(x) if rank(y) <= rank(x) => Some(x),
-                _ => Some(y),
-            })
+        let Some(mut keeper) = std::iter::once(&c)
+            .filter(|_| !newcomer)
+            .chain(&family)
+            .min_by_key(|t| std::cmp::Reverse(rank(t)))
             .cloned()
         else {
             continue;
@@ -554,13 +547,15 @@ fn one_owner_per_pin(
             .chain(family)
             .filter(|t| t.id != keeper.id)
             .collect();
+        let tabs = Arc::make_mut(&mut view.tabs);
+        if let Some(icon) = keeper.fallback_pinned_favicon(&losers) {
+            Arc::make_mut(&mut keeper).pinned_favicon = Some(icon);
+            tabs.insert(keeper.id.clone(), keeper.clone());
+        }
         for loser in losers {
-            let tabs = Arc::make_mut(&mut view.tabs);
-            let current = tabs.get(&loser.id).cloned().unwrap_or(loser.clone());
-            let mut frozen = (*current).clone();
-            take_shown_fields(&mut frozen, &keeper);
-            view.frozen_count += usize::from(!is_frozen(&current));
-            frozen.page = frozen_on(&current, &keeper.id);
+            let mut frozen = (*loser).clone();
+            freeze_onto(&mut frozen, &keeper);
+            view.frozen_count += usize::from(!is_frozen(&loser));
             tabs.insert(loser.id.clone(), Arc::new(frozen));
             let leaning: Vec<Arc<Tab>> = tabs
                 .values()
@@ -880,6 +875,52 @@ pub(crate) mod tests {
                 .map(TabId::as_str),
             Some("b")
         );
+    }
+
+    #[test]
+    fn leaving_a_split_preserves_the_matching_home_icon_on_both_copies() {
+        use crate::ids::SplitId;
+        use crate::splits::{SplitSide, SplitView};
+
+        let (a, b) = (TabId::new("a"), TabId::new("b"));
+        let mut prev = two_windows();
+        let tabs = Arc::make_mut(&mut prev.tabs);
+        let keeper = Arc::make_mut(tabs.get_mut(&a).unwrap());
+        keeper.pinned_url = Some(keeper.url.clone());
+        keeper.url = "https://signin.example.com/".into();
+        keeper.favicon = Some("https://signin.example.com/login.ico".into());
+        let leaver = Arc::make_mut(tabs.get_mut(&b).unwrap());
+        leaver.page = TabPage::LOADED;
+        leaver.pinned_url = Some(leaver.url.clone());
+        leaver.favicon = Some("https://cdn.example.com/mail.ico".into());
+        leaver.remember_pinned_favicon();
+        let home = leaver.pinned_favicon.clone().unwrap();
+        let split = SplitView::paired(
+            SplitId::new("split"),
+            WindowId::new("w2"),
+            &b,
+            &TabId::new("c"),
+            SplitSide::Right,
+        );
+        Arc::make_mut(&mut prev.splits).insert(split.id.clone(), Arc::new(split));
+        let mut next = prev.clone();
+        Arc::make_mut(&mut next.splits).clear();
+
+        let settled = settle_shared_pins(&next, &prev).unwrap();
+        assert_eq!(holder_of_page(Some(&settled.tabs[&b])), Some(&a));
+        for id in [&a, &b] {
+            let tab = &settled.tabs[id];
+            assert_eq!(tab.url, prev.tabs[&a].url);
+            assert_eq!(tab.favicon, prev.tabs[&a].favicon);
+            assert_eq!(tab.pinned_favicon.as_ref(), Some(&home));
+        }
+        assert!(settle_shared_pins(&settled, &next).is_none());
+
+        let keeper = Arc::make_mut(Arc::make_mut(&mut next.tabs).get_mut(&a).unwrap());
+        keeper.pinned_url = Some("https://other.example.com/".into());
+        let changed = settle_shared_pins(&next, &prev).unwrap();
+        assert!(changed.tabs[&a].pinned_favicon.is_none());
+        assert!(changed.tabs[&b].pinned_favicon.is_none());
     }
 
     #[test]

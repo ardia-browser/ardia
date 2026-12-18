@@ -820,7 +820,7 @@ impl Tx<'_> {
             }
         })?;
         if tile_icon && tab.pinned_favicon != self.s.tabs[id].pinned_favicon {
-            self.update_sleeping_tile_icons(id);
+            self.update_shared_tile_icons(id);
         }
         if filled_blank_little {
             self.edit_window(&window_id, Topics::CHROME, |w| {

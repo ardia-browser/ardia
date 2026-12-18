@@ -96,13 +96,13 @@ pub(crate) fn pinned_site_mark(
         return None;
     }
     let shown = shown.map(str::trim).filter(|icon| !icon.is_empty());
-    if shown.is_some() && ardia_state::omnibox::url::host_of(url) == home {
-        return None;
-    }
     PINNED_SITE_ICONS.with(|memo| {
         let memo = memo.borrow();
         let known = &memo.entries.get(tab)?.value.pinned;
-        if known.host != home {
+        if known.host != home
+            || (shown == Some(known.icon.as_str())
+                && ardia_state::omnibox::url::host_of(url) == home)
+        {
             return None;
         }
         Some(favicon_of(pinned, Some(&known.icon), custom_icon, ""))

@@ -58,7 +58,7 @@ fn top_app_sig(x: &Section) -> String {
     tiles_sig(&top_app_items(x))
 }
 
-fn is_parked_tile(p: &ParkedTab) -> bool {
+pub(super) fn is_parked_tile(p: &ParkedTab) -> bool {
     p.group_id.is_none() && p.snapshot.pin != Some(TabPin::Row)
 }
 

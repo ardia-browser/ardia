@@ -21,6 +21,21 @@ impl Tab {
             .unwrap_or(&self.url)
     }
 
+    pub(crate) fn fallback_pinned_favicon(
+        &self,
+        copies: &[Arc<Tab>],
+    ) -> Option<Arc<PinnedFavicon>> {
+        if self.pinned_favicon.is_some() || !crate::pin_share::is_top_app(self) {
+            return None;
+        }
+        let host = host_of(self.pinned_url.as_deref()?);
+        copies
+            .iter()
+            .filter_map(|copy| copy.pinned_favicon.as_ref())
+            .find(|icon| icon.host == host)
+            .cloned()
+    }
+
     pub(crate) fn remember_pinned_favicon(&mut self) {
         if !crate::pin_share::is_top_app(self) {
             return;

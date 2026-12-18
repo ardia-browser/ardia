@@ -681,13 +681,39 @@ test("Linux release assembly preserves package checksums and replaces deferred F
   assert.match(uploads.get("linux-manifest${{ env.SUFFIX }}"), /\*\.sha256[\s\S]*provenance.txt/);
   const dir = mkdtempSync(join(tmpdir(), "linux-release-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const finalize = steps.find((step) => step.name === "Finalize Flatpak provenance").run;
+  const baseProvenance = [
+    "engine key k123 (exact, this commit's k123), from /tmp/eng",
+    "engine source commit c456",
+    "chromium 136.0.0.1",
+    "package def  tarball",
+    "flatpak deferred: repo",
+    "cli ghi  cli",
+    "",
+  ].join("\n");
+  const matchingEngine = "engine_key=k123\nengine_commit=c456\nchromium=136.0.0.1\n";
   for (const line of ["flatpak abc  Ardia-1.0.0-linux-x64.flatpak", "flatpak dropped: build failed"]) {
-    writeFileSync(join(dir, "provenance.txt"), "package def  tarball\nflatpak deferred: repo\ncli ghi  cli\n");
+    writeFileSync(join(dir, "provenance.txt"), baseProvenance);
     writeFileSync(join(dir, "flatpak-provenance.txt"), line + "\n");
-    const result = spawnSync("bash", ["-c", steps.find((step) => step.name === "Finalize Flatpak provenance").run], { cwd: dir });
+    writeFileSync(join(dir, "flatpak-engine.txt"), matchingEngine);
+    const result = spawnSync("bash", ["-c", finalize], { cwd: dir });
     assert.equal(result.status, 0, result.stderr.toString());
-    assert.equal(readFileSync(join(dir, "provenance.txt"), "utf8"), `package def  tarball\ncli ghi  cli\n${line}\n`);
+    assert.equal(readFileSync(join(dir, "provenance.txt"), "utf8"), baseProvenance.replace("flatpak deferred: repo\n", "") + `${line}\n`);
   }
+  writeFileSync(join(dir, "provenance.txt"), baseProvenance);
+  writeFileSync(join(dir, "flatpak-provenance.txt"), "flatpak abc  Ardia-1.0.0-linux-x64.flatpak\n");
+  writeFileSync(join(dir, "flatpak-engine.txt"), "engine_key=other\nengine_commit=c456\nchromium=136.0.0.1\n");
+  writeFileSync(join(dir, "Ardia-1.0.0-linux-x64.flatpak"), "bundle");
+  writeFileSync(join(dir, "Ardia-1.0.0-linux-x64.flatpak.sha256"), "abc  Ardia-1.0.0-linux-x64.flatpak\n");
+  const mismatch = spawnSync("bash", ["-c", finalize], { cwd: dir, env: { ...process.env, GITHUB_RUN_ID: "42" } });
+  assert.equal(mismatch.status, 0, mismatch.stderr.toString());
+  assert.equal(existsSync(join(dir, "Ardia-1.0.0-linux-x64.flatpak")), false);
+  assert.match(readFileSync(join(dir, "provenance.txt"), "utf8"), /flatpak dropped: engine identity did not match the native release in run 42/);
+  rmSync(join(dir, "flatpak-provenance.txt"), { force: true });
+  writeFileSync(join(dir, "provenance.txt"), baseProvenance);
+  const missing = spawnSync("bash", ["-c", finalize], { cwd: dir, env: { ...process.env, GITHUB_RUN_ID: "43" } });
+  assert.equal(missing.status, 0, missing.stderr.toString());
+  assert.match(readFileSync(join(dir, "provenance.txt"), "utf8"), /flatpak dropped: Flatpak build failed in run 43/);
 });
 
 test("Linux verification joins both displays and reports failures in X11 then Wayland order", (t) => {

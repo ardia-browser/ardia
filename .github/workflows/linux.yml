@@ -1540,6 +1540,7 @@ jobs:
             >"$RUNNER_TEMP/flatpak-build.log" 2>&1; then
             rm -rf "$repo"
           fi
+          python3 -I -c 'import json, pathlib, sys; m = pathlib.Path(sys.argv[1]) / "manifest.json"; d = json.loads(m.read_text()) if m.is_file() else {}; print(f"engine_key={d.get(\"engine_key\") or \"unknown\"}\nengine_commit={d.get(\"source_commit\") or \"unknown\"}\nchromium={d.get(\"chromium_version\") or \"unknown\"}")' "$ENGINE_DIR" >"$RUNNER_TEMP/flatpak-engine.txt"
           cat "$RUNNER_TEMP/flatpak-build.log"
           if [ "$CPU" = arm64 ] && [ -d "$repo" ]; then
             tar -cf "$RUNNER_TEMP/flatpak-repo.tar" -C "$repo" .
@@ -1551,13 +1552,18 @@ jobs:
           overwrite: true
           path: |
             ${{ runner.temp }}/flatpak-build.log
+            ${{ runner.temp }}/flatpak-engine.txt
             ${{ runner.temp }}/flatpak-repo.tar
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
       - name: Bundle and install-test x64 Flatpak
         if: env.CPU == 'x64'
-        run: &bundle_flatpak scripts/linux/bundle-release.sh "$RUNNER_TEMP/linux-flatpak-repo" "$RUNNER_TEMP/flatpak"
+        run: &bundle_flatpak |
+          scripts/linux/bundle-release.sh "$RUNNER_TEMP/linux-flatpak-repo" "$RUNNER_TEMP/flatpak"
+          if [ -f "$RUNNER_TEMP/flatpak-engine.txt" ]; then
+            cp "$RUNNER_TEMP/flatpak-engine.txt" "$RUNNER_TEMP/flatpak/flatpak-engine.txt"
+          fi
       - if: env.CPU == 'x64'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with: &flatpak_result
@@ -1605,8 +1611,13 @@ jobs:
       - name: Restore the arm64 repository on x64
         run: |
           if [ -f "$RUNNER_TEMP/export/flatpak-repo.tar" ] && scripts/linux/apt-install.sh flatpak; then
-            mkdir "$RUNNER_TEMP/linux-flatpak-repo"
-            tar -xf "$RUNNER_TEMP/export/flatpak-repo.tar" -C "$RUNNER_TEMP/linux-flatpak-repo"
+            mkdir -p "$RUNNER_TEMP/linux-flatpak-repo"
+            if ! tar -xf "$RUNNER_TEMP/export/flatpak-repo.tar" -C "$RUNNER_TEMP/linux-flatpak-repo"; then
+              rm -rf "$RUNNER_TEMP/linux-flatpak-repo"
+            fi
+          fi
+          if [ -f "$RUNNER_TEMP/export/flatpak-engine.txt" ]; then
+            cp "$RUNNER_TEMP/export/flatpak-engine.txt" "$RUNNER_TEMP/flatpak-engine.txt"
           fi
       - run: *bundle_flatpak
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -1615,16 +1626,21 @@ jobs:
   release-assemble-x64:
     name: Linux GPUI release artifacts (x64)
     needs: [identity, release-packages-x64, release-flatpak-x64]
-    if: ${{ !cancelled() && inputs.version != '' && needs.identity.result == 'success' && needs.release-packages-x64.result == 'success' && needs.release-flatpak-x64.result == 'success' }}
+    if: ${{ always() && !cancelled() && inputs.version != '' && needs.identity.result == 'success' && needs.release-packages-x64.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env: *release_x64
+    env:
+      CPU: x64
+      SUFFIX: ""
+      VERSION: ${{ needs.identity.outputs.version }}
+      FLATPAK_EXPORT_OK: "false"
+      FLATPAK_RESULT_OK: ${{ needs.release-flatpak-x64.result == 'success' }}
     steps: &release_assemble_steps
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: linux-release-${{ env.CPU }}
           path: ${{ runner.temp }}/linux
-      - if: env.CPU == 'arm64'
+      - if: env.CPU == 'arm64' && env.FLATPAK_EXPORT_OK == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: linux-flatpak-export-arm64
@@ -1641,7 +1657,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
-      - if: env.CPU == 'x64' || !inputs.defer_flatpak
+      - if: (env.CPU == 'x64' || !inputs.defer_flatpak) && env.FLATPAK_RESULT_OK == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: linux-flatpak-result-${{ env.CPU }}
@@ -1651,6 +1667,19 @@ jobs:
         working-directory: ${{ runner.temp }}/linux
         run: |
           set -euo pipefail
+          if [ ! -f flatpak-provenance.txt ]; then
+            echo "flatpak dropped: Flatpak build failed in run ${GITHUB_RUN_ID:-unknown}" >flatpak-provenance.txt
+          fi
+          if grep -q '^flatpak ' flatpak-provenance.txt && ! grep -q '^flatpak dropped:' flatpak-provenance.txt; then
+            native_engine=$(printf 'engine_key=%s\nengine_commit=%s\nchromium=%s\n' \
+              "$(awk '/^engine key / { print $3; exit }' provenance.txt)" \
+              "$(awk '/^engine source commit / { print $4; exit }' provenance.txt)" \
+              "$(awk '/^chromium / { print $2; exit }' provenance.txt)")
+            if [ ! -f flatpak-engine.txt ] || [ "$(cat flatpak-engine.txt)" != "$native_engine" ]; then
+              rm -f Ardia-*-linux-*.flatpak Ardia-*-linux-*.flatpak.sha256
+              echo "flatpak dropped: engine identity did not match the native release in run ${GITHUB_RUN_ID:-unknown}" >flatpak-provenance.txt
+            fi
+          fi
           grep -v '^flatpak deferred:' provenance.txt >provenance.tmp
           cat flatpak-provenance.txt >>provenance.tmp
           mv provenance.tmp provenance.txt
@@ -1717,8 +1746,13 @@ jobs:
   release-assemble-arm64:
     name: Linux GPUI release artifacts (arm64)
     needs: [identity, release-packages-arm64, release-flatpak-arm64, release-bundle-arm64]
-    if: ${{ !cancelled() && inputs.version != '' && (inputs.defer_flatpak || needs.release-bundle-arm64.result == 'success') && needs.identity.result == 'success' && needs.release-packages-arm64.result == 'success' && needs.release-flatpak-arm64.result == 'success' }}
+    if: ${{ always() && !cancelled() && inputs.version != '' && needs.identity.result == 'success' && needs.release-packages-arm64.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env: *release_arm64
+    env:
+      CPU: arm64
+      SUFFIX: -arm64
+      VERSION: ${{ needs.identity.outputs.version }}
+      FLATPAK_EXPORT_OK: ${{ needs.release-flatpak-arm64.result == 'success' }}
+      FLATPAK_RESULT_OK: ${{ needs.release-bundle-arm64.result == 'success' }}
     steps: *release_assemble_steps

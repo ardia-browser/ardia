@@ -3421,19 +3421,25 @@ function moduleParentPaths(filePath) {
   return [`${dir}.rs`, `${dir}/mod.rs`];
 }
 
-function topLevelFnBodies(code) {
-  return fnBodies(code).filter((fn) => {
-    let depth = 0;
-    for (let i = 0; i < fn.at; i++) {
-      if (code[i] === "{") depth++;
-      else if (code[i] === "}") depth--;
+function fnBodiesWithImpl(code) {
+  const implRanges = [];
+  for (const match of code.matchAll(/\bimpl(?:\s*<[^>]*>)?\s+(?:[^{};]*?\bfor\s+)?(\w+)[^{};]*\{/g)) {
+    const start = match.index + match[0].length - 1;
+    let at = start;
+    for (let depth = 0; at < code.length; at++) {
+      if (code[at] === "{") depth++;
+      else if (code[at] === "}" && --depth === 0) break;
     }
-    return depth === 0;
-  });
+    implRanges.push({ type: match[1], start, end: at + 1 });
+  }
+  return fnBodies(code).map((fn) => ({
+    ...fn,
+    implType: implRanges.find((range) => range.start < fn.at && fn.at < range.end)?.type ?? null,
+  }));
 }
 
 function collectModuleBodies(entryPath, entryUncommented, entryCode, files) {
-  const fns = fnBodies(entryCode);
+  const fns = fnBodiesWithImpl(entryCode);
   if (!files) return fns;
   const startPath = entryPath.replaceAll("\\", "/");
   const visited = new Set([startPath]);
@@ -3445,7 +3451,7 @@ function collectModuleBodies(entryPath, entryUncommented, entryCode, files) {
       visited.add(candidate);
       const subUncommented = withoutComments(files.get(candidate));
       const subCode = maskLiterals(subUncommented);
-      fns.push(...fnBodies(subCode));
+      fns.push(...fnBodiesWithImpl(subCode));
       queue.push([candidate, subUncommented, subCode]);
     }
     if (/\bsuper::/.test(currentCode)) {
@@ -3455,7 +3461,7 @@ function collectModuleBodies(entryPath, entryUncommented, entryCode, files) {
         if (!declaredSubmodulePaths(parentPath, parentUncommented).has(currentPath)) continue;
         visited.add(parentPath);
         const parentCode = maskLiterals(parentUncommented);
-        fns.push(...topLevelFnBodies(parentCode));
+        fns.push(...fnBodiesWithImpl(parentCode));
       }
     }
   }
@@ -3465,7 +3471,7 @@ function collectModuleBodies(entryPath, entryUncommented, entryCode, files) {
 function launchServicesOnActivation(path, source, files = null) {
   const uncommented = withoutComments(source);
   const code = maskLiterals(uncommented);
-  const entryFns = fnBodies(code);
+  const entryFns = fnBodiesWithImpl(code);
   const allFns = collectModuleBodies(path, uncommented, code, files);
   const byName = Map.groupBy(allFns, (fn) => fn.name);
   const found = [];
@@ -3477,8 +3483,10 @@ function launchServicesOnActivation(path, source, files = null) {
     while (queue.length) {
       const fn = queue.shift();
       if (launchServicesQueries.test(fn.body)) found.push(`${path}: ${start.name} reaches ${fn.name}`);
-      for (const [name] of fn.body.matchAll(/\b\w+\b/g)) {
-        for (const callee of byName.get(name) ?? []) {
+      for (const token of fn.body.matchAll(/\b\w+\b/g)) {
+        const qual = fn.body.slice(0, token.index).match(/(\w+)\s*::\s*$/)?.[1] ?? null;
+        for (const callee of byName.get(token[0]) ?? []) {
+          if (callee.implType && qual && qual !== "Self" && qual !== callee.implType) continue;
           if (!seen.has(callee)) {
             seen.add(callee);
             queue.push(callee);
@@ -3533,6 +3541,11 @@ test("the activation LaunchServices rule follows observers into helpers and igno
     ["pip_activation/macos.rs", "use super::browser_to_focus;\n" + own("NSApplicationDidBecomeActiveNotification", "became_active") + "fn became_active() {\n    browser_to_focus();\n}\n"],
   ]);
   assert.deepEqual(launchServicesOnActivation("pip_activation/macos.rs", parentFacadeClean.get("pip_activation/macos.rs"), parentFacadeClean), []);
+  const parentMethod = new Map([
+    ["pip_activation.rs", "#[cfg_attr(target_os = \"macos\", path = \"pip_activation/macos.rs\")]\nmod platform;\nimpl Leaving {\n    fn hand_back(&mut self) {\n        unsafe { msg_send![defaults, initWithSuiteName: name] };\n    }\n    fn unrelated_method(&self) {\n        unsafe { msg_send![workspace, frontmostApplication] };\n    }\n}\n"],
+    ["pip_activation/macos.rs", "use super::Leaving;\n" + own("NSApplicationDidBecomeActiveNotification", "became_active") + "fn became_active(leaving: &mut Leaving) {\n    leaving.hand_back();\n}\n"],
+  ]);
+  assert.deepEqual(launchServicesOnActivation("pip_activation/macos.rs", parentMethod.get("pip_activation/macos.rs"), parentMethod), ["pip_activation/macos.rs: became_active reaches hand_back"]);
 });
 
 function rawViewportDockCalls(source) {

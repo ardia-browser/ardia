@@ -140,7 +140,10 @@ bool Web(const GURL& url) {
 }
 
 bool ScriptableDocument(content::RenderFrameHost* frame) {
-  if (!frame || !frame->IsActive() || !frame->IsRenderFrameLive()) return false;
+  if (!frame || !frame->IsActive() || !frame->IsRenderFrameLive() ||
+      frame->IsErrorDocument()) {
+    return false;
+  }
   const GURL& url = frame->GetLastCommittedURL();
   return url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile();
 }
@@ -169,11 +172,13 @@ PageLinks::~PageLinks() {
 
 void PageLinks::Watch(content::WebContents* contents) {
   PageLinks::CreateForWebContents(contents);
-  PageLinks::FromWebContents(contents)->SyncAllFrames();
+  PageLinks::FromWebContents(contents)->SyncAllFrames(true);
 }
 
 void PageLinks::RendererReady() {
-  SyncAllFrames();
+  if (ScriptFrames() == 0) {
+    SyncAllFrames(true);
+  }
 }
 
 void PageLinks::Configure(const base::DictValue& args) {

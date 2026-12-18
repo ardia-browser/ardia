@@ -341,8 +341,12 @@ test("the Windows renderer installs links in web frames and samples only the out
   assert.match(pageAgent, /IsPrerendering\(\)[\s\S]*?AddPostPrerenderingActivationStep/);
   assert.match(pageAgent, /void SendFromJS\(gin::Arguments\* args\) \{\n\s+if \(Prerendering\(\)\) return;/);
   assert.match(pageAgent, /if \(had_context && !resend_fn_\.IsEmpty\(\) && !Prerendering\(\)\) \{\n\s+Call\(resend_fn_, nullptr\);/);
-  assert.match(linkSession, /void PageLinks::ReattachForTest\(\) \{[\s\S]*?receivers_ = std::make_unique[\s\S]*?awaiting_reattach_ = true;[\s\S]*?SyncAllFrames\(true\);/);
+  assert.match(pageAgent, /void Sync\(const std::string& json, bool rebind\) override \{\n\s+auto alive = weak_factory_\.GetWeakPtr\(\);\n\s+if \(rebind\) host_\.reset\(\);/);
+  assert.match(pageAgent, /mojom::PageLinksHost\* GetHost\(\) \{\n\s+if \(!host_\.is_bound\(\)\) \{/);
+  assert.match(linkSession, /void PageLinks::ReattachForTest\(\) \{[\s\S]*?receivers_\.reset\(\);[\s\S]*?receivers_ = std::make_unique[\s\S]*?awaiting_reattach_ = true;[\s\S]*?SyncAllFrames\(true\);/);
   assert.doesNotMatch(linkSession, /void PageLinks::ReattachForTest\(\) \{[\s\S]*?Note\("links attached"\)/);
+  assert.match(linkHeard, /frame->IsErrorDocument\(\)/);
+  assert.match(linkHeard, /PageLinks::FromWebContents\(contents\)->SyncAllFrames\(true\);/);
 });
 
 test("the link host caps messages before parsing and hands main-frame samples to the tab", () => {

@@ -100,20 +100,20 @@ class WinPageAgent : public content::RenderFrameObserver,
   }
 
   void RunAtDocumentStart() {
-    if (Scriptable()) Install(true);
+    if (!IsInstalledForCurrentContext() && Scriptable()) Install(true);
   }
 
   void Configure(const std::string& json) override { Call(config_fn_, &json); }
 
   void Sync(const std::string& json, bool rebind) override {
     auto alive = weak_factory_.GetWeakPtr();
+    if (rebind) host_.reset();
     const bool had_context = IsInstalledForCurrentContext();
     if (!had_context) {
       if (!Scriptable()) return;
       Install(false);
       if (!alive || context_.IsEmpty()) return;
     }
-    if (rebind) host_.reset();
     Configure(json);
     if (!alive || context_.IsEmpty()) return;
     NotifyReady(false);
@@ -137,8 +137,7 @@ class WinPageAgent : public content::RenderFrameObserver,
   }
 
   mojom::PageLinksHost* GetHost() {
-    if (!host_.is_bound() || !host_.is_connected()) {
-      host_.reset();
+    if (!host_.is_bound()) {
       render_frame()->GetRemoteAssociatedInterfaces()->GetInterface(&host_);
     }
     return host_.get();
@@ -163,7 +162,9 @@ class WinPageAgent : public content::RenderFrameObserver,
   }
 
   bool Scriptable() {
-    const GURL url = render_frame()->GetWebFrame()->GetDocument().Url();
+    blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+    if (!frame) return false;
+    const GURL url = frame->GetDocument().Url();
     return url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile();
   }
 
@@ -179,6 +180,10 @@ class WinPageAgent : public content::RenderFrameObserver,
   bool IsInstalledForCurrentContext() {
     if (context_.IsEmpty()) return false;
     blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+    if (!frame) {
+      Forget();
+      return false;
+    }
     v8::Isolate* isolate = frame->GetAgentGroupScheduler()->Isolate();
     v8::HandleScope handle_scope(isolate);
     if (frame->GetScriptContextFromWorldId(isolate, ISOLATED_WORLD_ID_ARDIA_PAGE) !=
@@ -193,6 +198,7 @@ class WinPageAgent : public content::RenderFrameObserver,
     Forget();
     ConfigureArdiaPageWorld();
     blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+    if (!frame) return;
     v8::Isolate* isolate = frame->GetAgentGroupScheduler()->Isolate();
     v8::HandleScope handle_scope(isolate);
     v8::TryCatch try_catch(isolate);
@@ -248,6 +254,7 @@ class WinPageAgent : public content::RenderFrameObserver,
       return;
     }
     blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+    if (!frame) return;
     v8::Isolate* isolate = frame->GetAgentGroupScheduler()->Isolate();
     v8::HandleScope handle_scope(isolate);
     v8::Local<v8::Context> context = context_.Get(isolate);

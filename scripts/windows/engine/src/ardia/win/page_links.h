@@ -51,12 +51,14 @@ class PageLinks : public content::WebContentsObserver,
   void RendererReady();
   void ResampleTheme();
   bool TakeNewTabLink(const std::vector<GURL>& urls);
-  int ScriptFrames() const { return static_cast<int>(frames_.size()); }
+  int ScriptFrames() const;
   base::ListValue ReportsForTest() const;
 
   void Ready(bool need_config) override;
   void Send(const std::string& payload) override;
   void RenderFrameDeleted(content::RenderFrameHost* frame) override;
+  void PrimaryMainFrameRenderProcessGone(
+      base::TerminationStatus status) override;
   void RenderFrameHostStateChanged(
       content::RenderFrameHost* frame,
       content::RenderFrameHost::LifecycleState old_state,

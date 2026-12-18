@@ -58,7 +58,7 @@ void PageLinks::Ready(bool need_config) {
   if (!ConfigCurrent()) {
     PushConfig();
   } else if (need_config) {
-    AgentFor(frame)->Configure(ConfigJson());
+    if (auto agent = AgentFor(frame)) agent->Configure(ConfigJson());
   }
 }
 
@@ -92,7 +92,7 @@ void PageLinks::SyncAllFrames(bool rebind) {
 
 void PageLinks::FrameCommitted(content::RenderFrameHost* frame, bool restored) {
   if (restored) {
-    SyncAllFrames();
+    SyncAllFrames(true);
   } else if (frame && !ScriptableDocument(frame)) {
     frames_.erase(frame->GetGlobalId());
   } else if (frame && !ConfigCurrent()) {
@@ -102,6 +102,21 @@ void PageLinks::FrameCommitted(content::RenderFrameHost* frame, bool restored) {
 
 void PageLinks::RenderFrameDeleted(content::RenderFrameHost* frame) {
   frames_.erase(frame->GetGlobalId());
+}
+
+void PageLinks::PrimaryMainFrameRenderProcessGone(
+    base::TerminationStatus status) {
+  frames_.clear();
+}
+
+int PageLinks::ScriptFrames() const {
+  int count = 0;
+  for (const content::GlobalRenderFrameHostId& id : frames_) {
+    if (ScriptableDocument(content::RenderFrameHost::FromID(id))) {
+      ++count;
+    }
+  }
+  return count;
 }
 
 void PageLinks::RenderFrameHostStateChanged(
@@ -133,6 +148,7 @@ void PageLinks::ResampleThemeNow() {
 void PageLinks::ReattachForTest() {
   Note("links session closed");
   frames_.clear();
+  receivers_.reset();
   receivers_ = std::make_unique<
       content::RenderFrameHostReceiverSet<mojom::PageLinksHost>>(
       &GetWebContents(), this);

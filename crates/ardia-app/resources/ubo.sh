@@ -181,10 +181,11 @@ patch("js/cachestorage.js",
     let snapshotTail = Promise.resolve();
 
     const snapshotTurn = task => {
-        snapshotTail = snapshotTail.then(task).catch(reason => {
+        const result = snapshotTail.then(task).catch(reason => {
             ubolog(reason);
         });
-        return snapshotTail;
+        snapshotTail = result.then(( ) => undefined);
+        return result;
     };
 
     const dropSnapshotRecords = async (key, kept) => {

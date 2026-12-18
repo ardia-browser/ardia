@@ -253,7 +253,10 @@ function snapshotCache(source) {
     serializeAsync: async (data) => `packed:${JSON.stringify(data)}`,
     deserializeAsync: async (text) => JSON.parse(text.slice("packed:".length)),
   };
-  const body = source.replace(/^import .*$/gm, "").replace("export default cacheStorage;", "return cacheStorage;");
+  const body = source
+    .replace(/^import .*$/gm, "")
+    .replace("return api;", "return { ...api, settled: () => snapshotTail };")
+    .replace("export default cacheStorage;", "return cacheStorage;");
   const cache = vm.runInThisContext(`(function (s14e, ubolog, webext, µb, indexedDB, vAPI) {${body}\n})`)(
     s14e, () => {}, { storage: { local: area } }, { hiddenSettings: {} }, indexedDB, { defer: { once: () => new Promise(() => {}) } },
   );
@@ -272,6 +275,7 @@ async function assertSnapshotCache(source, name) {
   assert.deepEqual(held(), [local.get(KEY)], `${name}: IndexedDB holds the one record the pointer names`);
   assert.deepEqual([...local.keys()].sort(), [LIST, KEY], `${name}: nothing is written under another key`);
   assert.deepEqual(await read(), { rev: 1 }, name);
+  assert.equal(await cache.settled(), undefined, `${name}: the idle queue releases the last filter snapshot`);
   assert.equal(local.get(LIST), 'packed:"compiled"', `${name}: other entries keep their storage.local copy`);
   assert.equal(records.get(LIST).value, "compiled", `${name}: other entries keep their IndexedDB copy`);
 

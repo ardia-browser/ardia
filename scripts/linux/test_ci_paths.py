@@ -45,25 +45,25 @@ def in_tree_crates(names):
 
 
 class LinuxWorkflowPathTests(unittest.TestCase):
-    def test_release_apt_installs_once_then_falls_back_only_for_optional_tools(self):
+    def test_release_apt_installs_required_tools_before_optional_tools(self):
         workflow = (REPO / '.github/workflows/linux.yml').read_text()
 
         def step(name):
-            body = workflow.split(f'name: {name}\n', 1)[1].split('        run: |\n', 1)[1]
+            body = workflow.split(f'name: {name}\n', 1)[1].split('|\n', 1)[1]
             return textwrap.dedent(body.split('\n      - ', 1)[0])
 
         packages = step('Runtime and packaging tools (release)')
         flatpak = step('Start Flatpak release tools')
         wait = step('Wait for release tools')
-        for start, cpu, missing, expected, count in (
-            (packages, 'x64', '', 0, 1),
-            (packages, 'arm64', '', 0, 1),
-            (packages, 'x64', 'createrepo-c', 0, 4),
-            (packages, 'arm64', 'gnupg', 0, 3),
-            (packages, 'x64', 'flatpak', 0, 4),
-            (packages, 'x64', 'xvfb', 42, 2),
-            (flatpak, 'x64', '', 0, 1),
-            (flatpak, 'arm64', 'flatpak', 0, 1),
+        for start, cpu, missing, expected in (
+            (packages, 'x64', '', 0),
+            (packages, 'arm64', '', 0),
+            (packages, 'x64', 'createrepo-c', 0),
+            (packages, 'arm64', 'gnupg', 0),
+            (packages, 'x64', 'flatpak', 0),
+            (packages, 'x64', 'xvfb', 42),
+            (flatpak, 'x64', '', 0),
+            (flatpak, 'arm64', 'flatpak', 0),
         ):
             with self.subTest(cpu=cpu, missing=missing, tools=start == flatpak), tempfile.TemporaryDirectory() as scratch:
                 root = pathlib.Path(scratch)
@@ -83,18 +83,17 @@ case " $* " in *" $MISSING "*) exit 42 ;; esac
                 joined = subprocess.run(['bash', '-ec', wait], cwd=root, env=env, capture_output=True, text=True, timeout=10)
                 self.assertEqual(joined.returncode, expected, joined.stdout + joined.stderr)
                 self.assertEqual((root / 'env').read_text(), 'LD_PRELOAD=\n')
-                self.assertEqual((root / 'output').exists(), not expected and not (start == flatpak and missing))
+                outputs = (root / 'output').read_text().splitlines() if (root / 'output').exists() else []
+                self.assertEqual('installed=true' in outputs, not expected and not (start == flatpak and missing))
                 calls = (root / 'calls').read_text().splitlines()
-                self.assertEqual(len(calls), count)
                 if start == packages:
                     self.assertIn('xvfb', calls[0].split())
-                    self.assertIn('createrepo-c gnupg', calls[0])
-                    self.assertEqual('flatpak' in calls[0].split(), cpu == 'x64')
-                    if missing:
-                        self.assertEqual(calls[1], calls[0].split(' createrepo-c')[0])
-                        optional = ['createrepo-c gnupg', 'flatpak'] if cpu == 'x64' else ['createrepo-c gnupg']
-                        self.assertEqual(calls[2:], [] if expected else optional)
+                    self.assertFalse({'createrepo-c', 'gnupg', 'flatpak'}.intersection(calls[0].split()))
+                    optional = ['createrepo-c gnupg', 'flatpak'] if cpu == 'x64' else ['createrepo-c gnupg']
+                    self.assertEqual(calls[1:], [] if expected else optional)
                 else:
+                    self.assertIn('finished=true', outputs)
+                    self.assertEqual(len(calls), 1)
                     self.assertIn('flatpak flatpak-builder ostree', calls[0])
 
     @unittest.skipUnless(shutil.which('cargo') or os.environ.get('CI'), 'needs cargo')

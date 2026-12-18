@@ -478,15 +478,11 @@ jobs:
             libgtk-3-0t64 libsecret-1-0 binutils dpkg fakeroot xz-utils zstd curl openssl dbus-x11
             desktop-file-utils rpm cpio gdb xcompmgr ffmpeg sway grim wtype wf-recorder
           )
-          optional=(createrepo-c gnupg)
-          if [ "$CPU" = x64 ]; then optional+=(flatpak); fi
           rc=0
-          if ! scripts/linux/apt-install.sh "${required[@]}" "${optional[@]}"; then
-            scripts/linux/apt-install.sh "${required[@]}" || rc=$?
-            if [ "$rc" = 0 ]; then
-              scripts/linux/apt-install.sh createrepo-c gnupg || true
-              if [ "$CPU" = x64 ]; then scripts/linux/apt-install.sh flatpak || true; fi
-            fi
+          scripts/linux/apt-install.sh "${required[@]}" || rc=$?
+          if [ "$rc" = 0 ]; then
+            scripts/linux/apt-install.sh createrepo-c gnupg || true
+            if [ "$CPU" = x64 ]; then scripts/linux/apt-install.sh flatpak || true; fi
           fi
           echo "$rc" >"$RUNNER_TEMP/apt-release.status.part"
           mv "$RUNNER_TEMP/apt-release.status.part" "$RUNNER_TEMP/apt-release.status"
@@ -537,15 +533,18 @@ jobs:
           path: ~/.cache/ardia-appimage
           key: linux-appimage-v1-${{ env.CPU }}-${{ hashFiles('scripts/linux/linux_formats.py') }}
           restore-keys: linux-appimage-v1-${{ env.CPU }}-
-      - &release_apt_wait
-        name: Wait for release tools
+      - name: Wait for release tools
         id: apt-wait
-        run: |
+        run: &release_apt_wait |
           status="$RUNNER_TEMP/apt-release.status"
           deadline=$((SECONDS + 600))
           until [ -f "$status" ] || (( SECONDS >= deadline )); do sleep 0.5; done
-          cat "$RUNNER_TEMP/apt-release.log"
+          if [ -f "$RUNNER_TEMP/apt-release.log" ]; then cat "$RUNNER_TEMP/apt-release.log"; fi
           if [ ! -f "$status" ]; then
+            if [ "${FLATPAK_ONLY:-}" = true ]; then
+              echo "::warning::Flatpak tools did not finish in 10 minutes, skipping export" | tee "$RUNNER_TEMP/flatpak-build.log"
+              exit 0
+            fi
             echo "::error::Release tools did not finish in 10 minutes"
             exit 1
           fi
@@ -557,6 +556,7 @@ jobs:
           else
             echo "installed=true" >> "$GITHUB_OUTPUT"
           fi
+          echo "finished=true" >> "$GITHUB_OUTPUT"
           if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
@@ -1622,8 +1622,13 @@ jobs:
             linux-tools-v2${{ env.SUFFIX }}-main-
             linux-tools-v1${{ env.SUFFIX }}-main-full-
             linux-tools-v1${{ env.SUFFIX }}-main-
-      - *release_apt_wait
+      - name: Wait for Flatpak tools
+        id: apt-wait
+        env:
+          FLATPAK_ONLY: "true"
+        run: *release_apt_wait
       - name: Export the native Flatpak repository
+        if: steps.apt-wait.outputs.finished == 'true'
         run: |
           set -euo pipefail
           repo="$RUNNER_TEMP/linux-flatpak-repo"

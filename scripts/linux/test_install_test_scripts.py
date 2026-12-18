@@ -203,6 +203,8 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
                 self.assertLess(install.index('apt-get satisfy'), install.index('snapshot >/tmp/before'))
                 self.assertIn('diff -u /tmp/before /tmp/after', install)
 
+    @unittest.skipIf([name for name in ('sha256sum', 'timeout') if shutil.which(name) is None] and not TOOLS_REQUIRED,
+                     'needs sha256sum and timeout')
     def test_release_runs_both_install_checks_alongside_bundling_and_requires_all_three(self):
         for failure in ('none', 'ubuntu', 'fedora', 'bundle', 'empty'):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as scratch:

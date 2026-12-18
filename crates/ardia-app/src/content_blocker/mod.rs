@@ -768,7 +768,7 @@ impl AppCoordinator {
                 .launch_deadline
                 .get_or_insert(deadline);
         }
-        let hold = !is_default && !launching;
+        let hold = (is_default || !launching) && self.hold_blocker_navigations(id);
         match self.blocker_load(id) {
             BlockerLoad::Done(loaded) => {
                 self.content_blocker_extension_loaded(profile, id, is_default, hold, loaded);
@@ -795,24 +795,15 @@ impl AppCoordinator {
         hold: bool,
         loaded: Result<String, String>,
     ) {
-        let engine = self.engine();
-        let extension = match loaded {
-            Ok(extension) => extension,
-            Err(error) => {
-                if is_default {
-                    self.blocker_default_settled();
-                }
-                log::info!("[blocker] the content blocker didn't load into {profile}: {error}");
-                return;
+        if let Err(error) = loaded {
+            if hold {
+                self.release_blocker_hold(id, Some(format!("the content blocker didn't load: {error}")));
             }
-        };
-        if hold && let Some(engine) = engine.as_ref() {
-            let _ = engine.profile_command(
-                id,
-                ProfileCommand::HoldNavigationsUntilRulesetsOf {
-                    extension_id: extension,
-                },
-            );
+            if is_default {
+                self.blocker_default_settled();
+            }
+            log::info!("[blocker] the content blocker didn't load into {profile}: {error}");
+            return;
         }
         if !is_default {
             let settled = {
@@ -830,13 +821,42 @@ impl AppCoordinator {
         let me = self.weak();
         let deadline = self.bridge.lock().blocker.launch_deadline;
         let warm = self.blocker_call_with_submission(id, "null".into(), true, None, deadline);
+        let settle = delay(SETTLE_AFTER_LAUNCH);
         self.spawn(async move {
-            let _ = delay(SETTLE_AFTER_LAUNCH).await;
-            let _ = warm.await;
+            let warmed = warm.await;
+            if hold && let Some(me) = me.upgrade() {
+                me.release_blocker_hold(id, warmed.err().map(|error| format!("uBlock Origin didn't start: {error}")));
+            }
+            let _ = settle.await;
             if let Some(me) = me.upgrade() {
                 me.blocker_default_settled();
             }
         });
+    }
+
+    fn hold_blocker_navigations(&self, profile: EngineProfileId) -> bool {
+        self.blocker_extension().is_some()
+            && self.engine().is_some_and(|engine| {
+                engine
+                    .profile_command(
+                        profile,
+                        ProfileCommand::HoldNavigationsUntilRulesetsOf {
+                            extension_id: scripts::EXTENSION_ID.into(),
+                        },
+                    )
+                    .is_ok()
+            })
+    }
+
+    fn release_blocker_hold(&self, profile: EngineProfileId, problem: Option<String>) {
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        let command = match problem {
+            None => ProfileCommand::ReleaseNavigationHoldReady,
+            Some(reason) => ProfileCommand::ReleaseNavigationHold { reason },
+        };
+        let _ = engine.profile_command(profile, command);
     }
 
     fn blocker_default_settled(&self) {
@@ -868,17 +888,13 @@ impl AppCoordinator {
                 let Some(coordinator) = me.upgrade() else {
                     return;
                 };
-                if held
-                    && retry == 0
-                    && let Some(engine) = coordinator.engine()
-                {
-                    let command = match &error {
-                        None => ProfileCommand::ReleaseNavigationHoldReady,
-                        Some(error) => ProfileCommand::ReleaseNavigationHold {
-                            reason: format!("the default profile's settings didn't apply: {error}"),
-                        },
-                    };
-                    let _ = engine.profile_command(profile, command);
+                if held && retry == 0 {
+                    coordinator.release_blocker_hold(
+                        profile,
+                        error
+                            .as_ref()
+                            .map(|error| format!("the default profile's settings didn't apply: {error}")),
+                    );
                 }
                 let Some(error) = error else {
                     return;
@@ -1780,6 +1796,59 @@ mod tests {
             assert!(
                 std::time::Instant::now() < deadline,
                 "no blocker navigation hold was released"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn the_default_profile_holds_navigations_from_launch_until_its_blocker_is_ready() {
+        use ardia_engine::mock::MockCall;
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::{BrowserState, BrowserStore, ids::IdGen};
+
+        let engine = Arc::new(MockBrowserEngine::started());
+        engine.set_evaluator(|_, _| Ok(Some(json!({"value": null}))));
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::default(),
+            IdGen::new(1),
+        ));
+        let app = AppCoordinator::new(store, engine.clone(), crate::CoordinatorConfig::default());
+        app.set_content_blocker_extension(Some("blocker-fixture".into()));
+        app.start();
+        app.pump();
+        let profile = engine.default_profile().unwrap();
+        app.content_blocker_profile_loaded(&ProfileId::from("personal"), profile);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            app.pump();
+            app.poll_parked();
+            let holds: Vec<ProfileCommand> = engine
+                .calls()
+                .into_iter()
+                .filter_map(|call| match call {
+                    MockCall::Profile(
+                        id,
+                        command @ (ProfileCommand::HoldNavigationsUntilRulesetsOf { .. }
+                        | ProfileCommand::ReleaseNavigationHoldReady
+                        | ProfileCommand::ReleaseNavigationHold { .. }),
+                    ) if id == profile => Some(command),
+                    _ => None,
+                })
+                .collect();
+            if holds.len() >= 2 {
+                assert!(matches!(
+                    holds[0],
+                    ProfileCommand::HoldNavigationsUntilRulesetsOf { .. }
+                ));
+                assert_eq!(holds[1], ProfileCommand::ReleaseNavigationHoldReady);
+                assert!(!app.bridge.lock().blocker.default_settled);
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the default profile's navigations were not held until its blocker was ready: {holds:?}"
             );
             std::thread::sleep(Duration::from_millis(2));
         }

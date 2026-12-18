@@ -4,25 +4,27 @@ whenever the selection bounds change WebFrameWidgetImpl::GetSelectionBoundsInWin
 selection's text direction. With no selection, FrameSelection::ComputeAbsoluteBounds returns before layout, but
 WebLocalFrameImpl::SelectionTextDirection ran Document::UpdateStyleAndLayout first and only then found an empty
 range, so the first frame after every cleared selection laid out early. It now returns false before layout when the
-frame's selection is none, as ComputeAbsoluteBounds does, and leaves both direction outputs untouched, which is what
-it returned and left before. Carets, ranges, bidi text, plugins, detached documents and the selection bounds IPC are
+frame has no selection and no pending selection restore. Both direction outputs stay untouched, as before.
+Carets, ranges, bidi text, plugins, detached documents and the selection bounds IPC are
 unchanged. WebViewTest.SelectionOnReadOnlyInput checks that a live selection still updates style to report
 right-to-left text and that a cleared selection leaves style and layout pending.
 
 --- a/third_party/blink/renderer/core/frame/web_local_frame_impl.cc
 +++ b/third_party/blink/renderer/core/frame/web_local_frame_impl.cc
-@@ -1460,7 +1460,7 @@
+@@ -1460,7 +1460,9 @@
      base::i18n::TextDirection& start,
      base::i18n::TextDirection& end) const {
    FrameSelection& selection = frame_->Selection();
 -  if (!selection.IsAvailable()) {
-+  if (!selection.IsAvailable() || selection.GetSelectionInDomTree().IsNone()) {
++  if (!selection.IsAvailable() ||
++      (selection.GetSelectionInDomTree().IsNone() &&
++       !frame_->GetDocument()->ShouldUpdateSelectionAfterLayout())) {
      // plugins/mouse-capture-inside-shadow.html reaches here
      return false;
    }
 --- a/third_party/blink/renderer/core/exported/web_view_test.cc
 +++ b/third_party/blink/renderer/core/exported/web_view_test.cc
-@@ -5344,6 +5344,23 @@
+@@ -5344,6 +5344,28 @@
    EXPECT_FALSE(range.IsNull());
    EXPECT_EQ(0, range.StartOffset());
    EXPECT_EQ(static_cast<int>(test_word.length()), range.length());
@@ -43,6 +45,11 @@ right-to-left text and that a cleared selection leaves style and layout pending.
 +  EXPECT_EQ(base::i18n::RIGHT_TO_LEFT, start);
 +  EXPECT_EQ(base::i18n::RIGHT_TO_LEFT, end);
 +  EXPECT_TRUE(document.NeedsLayoutTreeUpdate());
++
++  document.SetShouldUpdateSelectionAfterLayout(true);
++  frame->SelectionTextDirection(start, end);
++  EXPECT_FALSE(document.ShouldUpdateSelectionAfterLayout());
++  EXPECT_FALSE(document.NeedsLayoutTreeUpdate());
  }
  
  TEST_F(WebViewTest, KeyDownScrollsHandled) {

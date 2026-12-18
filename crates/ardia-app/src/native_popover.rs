@@ -23,7 +23,7 @@ pub fn prepare() -> bool {
     }
 }
 
-#[cfg(popover_shim)]
+#[cfg(all(target_os = "macos", popover_shim))]
 mod swift {
     use std::ffi::{CStr, CString, c_char, c_void};
     use std::sync::OnceLock;
@@ -54,7 +54,7 @@ mod swift {
         vec![BUNDLED.to_owned()]
     }
 
-    #[cfg(all(test, target_os = "macos", debug_assertions))]
+    #[cfg(debug_assertions)]
     #[test]
     fn debug_popovers_prefer_the_rebuilt_library_before_the_bundle() {
         let rebuilt = CString::new(env!("ARDIA_POPOVERS_DYLIB")).unwrap();

@@ -126,12 +126,12 @@ test("failed Intel dry runs report validation without claiming publication", (t)
 
 const repositoryShards = [1, 2, 3, 4].map((n) => `repository, vouch and stale tests (${n}/4)`);
 
-test("macOS release checks only reuse main coverage with all four repository shards", (t) => {
+test("macOS release checks only reuse main coverage with all four repository shards and covered sync", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "macos-coverage-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const output = join(dir, "output");
   const script = runStep("preflight", "Check main push coverage for checks-macos").run;
-  const ghStub = 'gh() { if [[ "$*" == *"/jobs?"* ]]; then echo "$JOBS"; else echo 123; fi; }';
+  const ghStub = 'gh() { if [[ "$*" == *"/jobs?"* ]]; then echo "$JOBS"; elif [[ "$*" == *"/compare/"* ]]; then echo "${SYNC_COMPARE:-ahead}"; else echo 123; fi; }';
   for (const omit of [...repositoryShards, ""]) {
     const jobs = repositoryShards.filter((name) => name !== omit).join("\n");
     writeFileSync(output, "");
@@ -142,6 +142,13 @@ test("macOS release checks only reuse main coverage with all four repository sha
     assert.equal(result.status, 0, result.stderr);
     assert.equal(readFileSync(output, "utf8").trim(), `run=${Boolean(omit)}`, omit);
   }
+  writeFileSync(output, "");
+  const uncoveredSync = spawnSync("bash", ["-c", `${ghStub}\n${script}`], {
+    encoding: "utf8",
+    env: { ...process.env, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "test/test", GITHUB_SHA: "test", JOBS: repositoryShards.join("\n"), SYNC_COMPARE: "behind" },
+  });
+  assert.equal(uncoveredSync.status, 0, uncoveredSync.stderr);
+  assert.equal(readFileSync(output, "utf8").trim(), "run=true", "uncovered packages/sync commit forces checks-macos");
 });
 
 test("reusing main checks requires all repository shards and accepts skipped typecheck when prior main run passed", (t) => {

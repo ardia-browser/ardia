@@ -120,6 +120,21 @@ jobs:
           if [ -n "$checks_run" ] && [ "$sync_sha" != "$GITHUB_SHA" ] && [ "$core_sha" != "$GITHUB_SHA" ]; then
             gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$checks_run/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success") | .name' >"$tmp/jobs" 2>/dev/null &
             pj=$!
+            if [ -n "$sync_sha" ]; then
+              (
+                rel_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null || true)
+                if [ -n "$rel_sha" ]; then
+                  cmp=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sync_sha...$rel_sha" --jq '.status // empty' 2>/dev/null || true)
+                  if [ "$cmp" = ahead ] || [ "$cmp" = identical ]; then
+                    echo ok
+                  fi
+                fi
+              ) >"$tmp/sync_ok" &
+              ps=$!
+            else
+              echo ok >"$tmp/sync_ok"
+              ps=""
+            fi
             if [ -n "$core_sha" ]; then
               gh api "repos/$GITHUB_REPOSITORY/actions/workflows/rust.yml/runs?head_sha=$core_sha&event=push&status=success&per_page=1" --jq '.workflow_runs[0].id // empty' >"$tmp/core_ok" 2>/dev/null &
               pc=$!
@@ -128,12 +143,13 @@ jobs:
               pc=""
             fi
             wait "$pj" || true
+            [ -z "$ps" ] || wait "$ps" || true
             [ -z "$pc" ] || wait "$pc" || true
             all_shards=true
             for name in "repository, vouch and stale tests ("{1..4}"/4)"; do
               grep -Fxq "$name" "$tmp/jobs" 2>/dev/null || { all_shards=false; break; }
             done
-            if [ "$all_shards" = true ] && [ -s "$tmp/core_ok" ]; then
+            if [ "$all_shards" = true ] && [ -s "$tmp/sync_ok" ] && [ -s "$tmp/core_ok" ]; then
               run_macos=false
             fi
           fi

@@ -129,9 +129,7 @@ class OpenRequest : public content::WebContentsObserver,
   static void Note(content::WebContents* opened);
 
   bool started() const { return started_; }
-  bool clicked() const {
-    return started_ && gesture_ && !form_ && initiator_frame_.has_value();
-  }
+  bool clicked() const { return started_ && gesture_ && !form_; }
   const GURL& url() const { return url_; }
   const std::optional<content::GlobalRenderFrameHostToken>& initiator_frame()
       const {

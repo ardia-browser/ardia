@@ -42,7 +42,12 @@ void PageLinks::BindWinPageHost(
     content::RenderFrameHost* frame,
     mojo::PendingAssociatedReceiver<mojom::PageLinksHost> receiver) {
   content::WebContents* contents = content::WebContents::FromRenderFrameHost(frame);
-  if (PageLinks* links = contents ? FromWebContents(contents) : nullptr) {
+  content::RenderFrameHost* main =
+      contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!main || frame->GetProcess() != main->GetProcess()) {
+    return;
+  }
+  if (PageLinks* links = FromWebContents(contents)) {
     links->receivers_->Bind(frame, std::move(receiver));
   }
 }

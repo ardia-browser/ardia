@@ -386,10 +386,11 @@ The bullets below that name the React Native app describe what it did, for an up
   `find_opens` and `find_steps` in the hourly `usage_counts` count it on every platform. The engine's `find` call still
   ignores `findNext` (#1425), so reopening the bar on the same words moves one match on.
 - Peek opens as on the Mac. At document start, `WinPageAgent` installs the link script in an isolated world in every
-  HTTP, HTTPS and file frame, including cross-process iframes. Only the outermost main frame runs the theme sampler.
-  The page can't see the script or its binding. Each frame talks to the watched tab's `PageLinks` over associated
-  Mojo interfaces without opening DevTools. The host sends the current settings when the script is ready and syncs
-  live frames on tab adoption, renderer startup, prerender activation and back/forward cache restore.
+  HTTP, HTTPS and file frame. Only the outermost main frame runs the theme sampler. The page can't see the script or
+  its binding. Frames sharing the primary main frame's process talk to the watched tab's `PageLinks` over associated
+  Mojo interfaces without opening DevTools; cross-process iframes are not bound to `PageLinksHost` yet, preserving the
+  prior DevTools session's trust boundary. The host sends the current settings when the script is ready and syncs live
+  same-process frames on tab adoption, renderer startup, prerender activation and back/forward cache restore.
   A click on a link with the Peek key (`webView.setPeekModifier`), the Split key
   (`setSplitLinkModifier`), or a plain click to another site on a tab that peeks those (`setPeekOtherSiteTabs`), is
   cancelled and reported; the host checks it against the last real left mouse-up over that page and sends the Mac's

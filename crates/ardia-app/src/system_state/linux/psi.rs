@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::os::fd::AsRawFd;
@@ -14,6 +15,8 @@ const SYSTEM_MEMORY_PRESSURE: &str = "/proc/pressure/memory";
 const PROC_MAGIC: i64 = 0x9fa0;
 const CGROUP2_MAGIC: i64 = 0x6367_7270;
 const PSI_TRIGGER: &[u8] = b"some 150000 2000000\0";
+const TRIGGER_STALL_US: u64 = 150_000;
+const TRIGGER_WINDOW_US: u64 = 2_000_000;
 const SHORTEST_WINDOW_US: u64 = 500_000;
 const MEASURE_WAIT_MS: i32 = 1_000;
 const ELEVATED_WAIT_MS: i32 = 30_000;
@@ -104,7 +107,7 @@ fn classify_averages(totals: PsiTotals, current: MemoryPressure) -> MemoryPressu
 #[derive(Debug, Default)]
 pub(super) struct PsiTracker {
     level: MemoryPressure,
-    baseline: Option<(PsiTotals, u64)>,
+    samples: VecDeque<(PsiTotals, u64)>,
     measuring: bool,
 }
 
@@ -115,51 +118,40 @@ impl PsiTracker {
         now_us: u64,
         triggered: bool,
     ) -> MemoryPressure {
-        if triggered {
-            if let Some((base, base_us)) = self.baseline {
-                let full_went_back =
-                    matches!((totals.full, base.full), (Some(now), Some(then)) if now < then);
-                if totals.some >= base.some && !full_went_back && now_us >= base_us {
-                    let window = now_us - base_us;
-                    if window >= SHORTEST_WINDOW_US {
-                        let stall = |now: u64, then: u64| (now - then) as f64 / window as f64;
-                        let full = match (totals.full, base.full) {
-                            (Some(now), Some(then)) => stall(now, then),
-                            _ => 0.0,
-                        };
-                        self.level = classify(stall(totals.some, base.some), full, self.level);
-                    }
-                }
-            }
-            self.level = worse(self.level, MemoryPressure::Warning);
-            self.baseline = Some((totals, now_us));
-            self.measuring = true;
-            return self.level;
-        }
-        let Some((base, base_us)) = self.baseline else {
+        let Some(&(base, base_us)) = self.samples.back() else {
             self.level = classify_averages(totals, self.level);
-            self.baseline = Some((totals, now_us));
+            self.samples.push_back((totals, now_us));
+            self.measuring = triggered;
             return self.level;
         };
         let full_went_back =
             matches!((totals.full, base.full), (Some(now), Some(then)) if now < then);
         if totals.some < base.some || full_went_back || now_us < base_us {
-            self.baseline = Some((totals, now_us));
-            self.measuring = false;
+            self.samples.clear();
+            self.samples.push_back((totals, now_us));
+            self.measuring = triggered;
             return self.level;
         }
         let window = now_us - base_us;
-        if window < SHORTEST_WINDOW_US {
+        if window >= SHORTEST_WINDOW_US {
+            let stall = |now: u64, then: u64| (now - then) as f64 / window as f64;
+            let full = match (totals.full, base.full) {
+                (Some(now), Some(then)) => stall(now, then),
+                _ => 0.0,
+            };
+            self.level = classify(stall(totals.some, base.some), full, self.level);
+        } else if !triggered {
             return self.level;
         }
-        let stall = |now: u64, then: u64| (now - then) as f64 / window as f64;
-        let full = match (totals.full, base.full) {
-            (Some(now), Some(then)) => stall(now, then),
-            _ => 0.0,
-        };
-        self.level = classify(stall(totals.some, base.some), full, self.level);
-        self.baseline = Some((totals, now_us));
-        self.measuring = false;
+        let horizon = now_us.saturating_sub(2 * TRIGGER_WINDOW_US);
+        while self.samples.get(1).is_some_and(|&(_, at)| at <= horizon) {
+            self.samples.pop_front();
+        }
+        if triggered && totals.some - self.samples[0].0.some >= TRIGGER_STALL_US {
+            self.level = worse(self.level, MemoryPressure::Warning);
+        }
+        self.samples.push_back((totals, now_us));
+        self.measuring = triggered;
         self.level
     }
 
@@ -344,24 +336,24 @@ mod tests {
         assert_eq!(tracker.wait_ms(true), ARMED_WAIT_MS);
         assert_eq!(tracker.wait_ms(false), POLLED_WAIT_MS);
         assert_eq!(
-            tracker.observe(totals(0, 0.0, 0), 1_000, true),
+            tracker.observe(totals(150_000, 0.0, 0), 2_000_000, true),
             MemoryPressure::Warning
         );
         assert_eq!(tracker.wait_ms(true), MEASURE_WAIT_MS);
         assert_eq!(
-            tracker.observe(totals(10, 0.0, 0), 100_000, false),
+            tracker.observe(totals(150_010, 0.0, 0), 2_100_000, false),
             MemoryPressure::Warning
         );
         let steps = [
-            (450_000, 0, MemoryPressure::Critical),
-            (700_000, 0, MemoryPressure::Critical),
-            (850_000, 0, MemoryPressure::Warning),
-            (910_000, 0, MemoryPressure::Warning),
-            (950_000, 0, MemoryPressure::Normal),
-            (1_050_000, 100_000, MemoryPressure::Critical),
+            (600_000, 0, MemoryPressure::Critical),
+            (850_000, 0, MemoryPressure::Critical),
+            (1_000_000, 0, MemoryPressure::Warning),
+            (1_060_000, 0, MemoryPressure::Warning),
+            (1_100_000, 0, MemoryPressure::Normal),
+            (1_200_000, 100_000, MemoryPressure::Critical),
         ];
-        for (second, (some, full, expected)) in (1u64..).zip(steps) {
-            let now_us = second * 1_000_000 + 1_000;
+        for (second, (some, full, expected)) in (3u64..).zip(steps) {
+            let now_us = second * 1_000_000;
             assert_eq!(
                 tracker.observe(totals(some, 0.0, full), now_us, false),
                 expected,
@@ -370,9 +362,43 @@ mod tests {
         }
         assert_eq!(tracker.wait_ms(true), ELEVATED_WAIT_MS);
         assert_eq!(
-            tracker.observe(totals(5, 0.0, 0), 7_001_000, false),
+            tracker.observe(totals(5, 0.0, 0), 9_000_000, false),
             MemoryPressure::Critical
         );
+    }
+
+    #[test]
+    fn psi_trigger_warns_only_on_recent_stall() {
+        assert_eq!(
+            PSI_TRIGGER,
+            format!("some {TRIGGER_STALL_US} {TRIGGER_WINDOW_US}\0").as_bytes()
+        );
+        let (normal, warning) = (MemoryPressure::Normal, MemoryPressure::Warning);
+        let steps = [
+            (1_000_000, 0, false, normal, ARMED_WAIT_MS),
+            (1_000_034, 711_000, true, normal, MEASURE_WAIT_MS),
+            (1_000_034, 1_477_000, true, normal, MEASURE_WAIT_MS),
+            (1_000_130, 2_477_000, false, normal, ARMED_WAIT_MS),
+            (1_200_130, 32_477_000, false, normal, ARMED_WAIT_MS),
+            (1_200_164, 40_000_000, true, normal, MEASURE_WAIT_MS),
+            (1_200_164, 41_000_000, false, normal, ARMED_WAIT_MS),
+            (1_290_164, 42_000_000, false, normal, ARMED_WAIT_MS),
+            (1_350_164, 42_300_000, true, warning, MEASURE_WAIT_MS),
+            (1_425_164, 43_300_000, false, warning, ELEVATED_WAIT_MS),
+            (1_500_164, 44_300_000, true, warning, MEASURE_WAIT_MS),
+            (1_500_164, 45_300_000, false, normal, ARMED_WAIT_MS),
+            (7, 46_000_000, true, normal, MEASURE_WAIT_MS),
+            (7, 47_000_000, false, normal, ARMED_WAIT_MS),
+        ];
+        let mut tracker = PsiTracker::default();
+        for (step, (some, now_us, triggered, level, wait)) in steps.into_iter().enumerate() {
+            assert_eq!(
+                tracker.observe(totals(some, 0.0, 0), now_us, triggered),
+                level,
+                "{step}"
+            );
+            assert_eq!(tracker.wait_ms(true), wait, "{step}");
+        }
     }
 
     #[test]

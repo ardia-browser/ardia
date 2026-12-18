@@ -544,14 +544,6 @@ pub struct Loaded<T> {
     pub files: SessionFiles,
 }
 
-fn original_text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes)
-        .trim()
-        .trim_start_matches('\u{feff}')
-        .trim()
-        .to_owned()
-}
-
 pub fn load<T>(
     dir: &DataDir,
     options: LoadOptions,
@@ -615,7 +607,7 @@ pub fn load<T>(
         report.windows_realigned_to_auto_hide_tabs = realigned;
         files.keep_aside |= lost > 0;
         if from < WRITTEN_SESSION_VERSION {
-            files.premigration = Some(original_text(&bytes)).filter(|t| !t.is_empty());
+            files.premigration = Some(guard::trimmed_text(&bytes)).filter(|t| !t.is_empty());
         }
         return Loaded {
             value,
@@ -753,7 +745,7 @@ impl SessionFiles {
         at: Millis,
         session: &str,
     ) -> Result<String, PersistError> {
-        let body = format!("{{\"backupAt\":{at},\"session\":{session}}}");
+        let body = guard::backup_document(at, session).map_err(PersistError::Json)?;
         let mut tried = HashSet::new();
         for _ in 0..5 {
             let seq = self.next_seq(prefix, &tried);
@@ -818,6 +810,7 @@ impl SessionFiles {
         F: Fn(&DataDir, &str, Millis) -> Result<Option<String>, PersistError>,
         W: FnOnce(&DataDir, &str, &[u8]) -> Result<(), PersistError>,
     {
+        guard::check_bytes(json.as_bytes(), Limits::SESSION).map_err(PersistError::Json)?;
         if self.keep_aside {
             match keep_aside(&self.dir, &self.target, now) {
                 Ok(_) => {
@@ -840,9 +833,14 @@ impl SessionFiles {
             }
         }
         if let Some(original) = &self.premigration {
-            let name = self.create_backup(MIGRATION_BACKUP, now, original)?;
-            self.premigration = None;
-            self.prune(MIGRATION_BACKUP, MIGRATION_BACKUPS_KEPT, &name, now);
+            match self.create_backup(MIGRATION_BACKUP, now, original) {
+                Ok(name) => {
+                    self.premigration = None;
+                    self.prune(MIGRATION_BACKUP, MIGRATION_BACKUPS_KEPT, &name, now);
+                }
+                Err(PersistError::Json(JsonProblem::TooLarge)) => self.premigration = None,
+                Err(e) => return Err(e),
+            }
         }
         write_primary(&self.dir, &self.target, json.as_bytes())?;
         if self.target == SESSION && self.recovery_present {
@@ -958,6 +956,128 @@ mod tests {
                 "f4": "not a row"
             }
         })
+    }
+
+    #[test]
+    fn session_budget_keeps_tabs_when_pinned_icons_would_break_restore() {
+        use std::sync::Arc;
+        let mut doc = whole(&["https://login.example/", "https://new.example/"]);
+        let tab = &mut doc["tabs"][0];
+        tab["pin"] = json!({"as":"tile"});
+        tab["pinnedUrl"] = json!("https://mail.example/");
+        tab["reopenAtPinnedUrl"] = json!(false);
+        tab["favicon"] = json!("https://login.example/icon");
+        tab["pinnedFavicon"] = json!({"host":"mail.example","icon":"https://cdn.example/mail.ico"});
+        doc["padding"] = json!("");
+        let (data, _) = session_from_doc(doc.as_object().unwrap().clone(), LoadOptions::default());
+        let mut state = crate::BrowserState::from_session(data, NOW);
+        let limit = Limits::SESSION.max_bytes;
+        let padding = limit + 32 - state.session_json().len();
+        Arc::make_mut(&mut state.persisted)
+            .extra
+            .insert("padding".into(), json!("x".repeat(padding)));
+        let saved = state.session_json();
+        let dir = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(dir.path());
+        SessionFiles::new(dir.clone(), SESSION.into())
+            .save(&saved, NOW)
+            .unwrap();
+        let (loaded, report, _) = load_plain(&dir);
+        assert_eq!(report.source, SessionSource::Primary, "{report:?}");
+        assert!(loaded.tabs.contains_key("t2"));
+        assert!(loaded.tabs["t1"].pinned_favicon.is_none());
+        assert!(state.tabs["t1"].pinned_favicon.is_some());
+        assert_eq!(
+            loaded.tabs["t1"].favicon.as_deref(),
+            Some("https://login.example/icon")
+        );
+    }
+
+    #[test]
+    fn session_budget_refuses_an_unreadable_replacement() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(temp.path());
+        let mut files = SessionFiles::new(dir.clone(), SESSION.into());
+        let original = whole(&["https://latest.example/"]).to_string();
+        files.write_session(&original, NOW).unwrap();
+        let oversized = " ".repeat(Limits::SESSION.max_bytes + 1);
+        assert!(matches!(
+            files.write_session(&oversized, NOW),
+            Err(PersistError::Json(JsonProblem::TooLarge))
+        ));
+        assert_eq!(
+            dir.read(SESSION, Limits::SESSION.max_bytes)
+                .unwrap()
+                .unwrap(),
+            original.as_bytes()
+        );
+        let wrapper_overflow = " ".repeat(Limits::SESSION.max_bytes);
+        assert!(matches!(
+            files.write_daily_backup(&wrapper_overflow, NOW),
+            Err(PersistError::Json(JsonProblem::TooLarge))
+        ));
+        assert!(dir.list(DAILY_BACKUP).is_empty());
+    }
+
+    #[test]
+    fn session_budget_keeps_daily_backup_readable_at_envelope_edge() {
+        use std::sync::Arc;
+        let mut doc = whole(&["https://login.example/", "https://new.example/"]);
+        let tab = &mut doc["tabs"][0];
+        tab["pin"] = json!({"as":"tile"});
+        tab["pinnedUrl"] = json!("https://mail.example/");
+        tab["favicon"] = json!("https://login.example/icon");
+        tab["pinnedFavicon"] = json!({"host":"mail.example","icon":"https://cdn.example/mail.ico"});
+        doc["padding"] = json!("");
+        let (data, _) = session_from_doc(doc.as_object().unwrap().clone(), LoadOptions::default());
+        let mut state = crate::BrowserState::from_session(data, NOW);
+        let padding = Limits::SESSION.max_bytes - 10 - state.session_json().len();
+        Arc::make_mut(&mut state.persisted)
+            .extra
+            .insert("padding".into(), json!("x".repeat(padding)));
+        let saved = state.session_json();
+        let dir = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(dir.path());
+        SessionFiles::new(dir.clone(), SESSION.into())
+            .save(&saved, NOW)
+            .unwrap();
+        let backups = dir.list(DAILY_BACKUP);
+        assert_eq!(backups.len(), 1);
+        assert!(backup_session(&dir, &backups[0]).is_some());
+    }
+
+    #[test]
+    fn pinned_favicon_caps_oversized_icons_while_keeping_explicit_clears() {
+        use crate::tabs::{MAX_PINNED_FAVICON_BYTES, PinnedFavicon};
+        let mut doc = whole(&["https://mail.example/"]);
+        let huge = format!(
+            "data:image/png;base64,{}",
+            "A".repeat(MAX_PINNED_FAVICON_BYTES)
+        );
+        doc["tabs"][0]["pin"] = json!({"as":"tile"});
+        doc["tabs"][0]["pinnedUrl"] = json!("https://mail.example/");
+        doc["tabs"][0]["pinnedFavicon"] = json!({"host":"mail.example","icon":huge});
+        let (data, _) = session_from_doc(doc.as_object().unwrap().clone(), LoadOptions::default());
+        assert!(data.tabs["t1"].pinned_favicon.is_none());
+
+        let mut tab = data.tabs["t1"].clone();
+        tab.favicon = Some("https://mail.example/old.ico".into());
+        tab.remember_pinned_favicon();
+        assert!(tab.pinned_favicon.is_some());
+        tab.favicon = Some(huge);
+        tab.remember_pinned_favicon();
+        assert!(tab.pinned_favicon.is_none());
+
+        doc["tabs"][0]["pinnedFavicon"] = json!({"host":"mail.example","icon":null});
+        let (cleared, _) =
+            session_from_doc(doc.as_object().unwrap().clone(), LoadOptions::default());
+        assert_eq!(
+            cleared.tabs["t1"].pinned_favicon.as_deref(),
+            Some(&PinnedFavicon {
+                host: "mail.example".into(),
+                icon: None,
+            })
+        );
     }
 
     #[test]

@@ -37,6 +37,12 @@ fn keep_pinned_site_icon(tab: &ardia_state::TabId, known: PinnedSiteIcon) {
     });
 }
 
+fn forget_pinned_site_icon(tab: &ardia_state::TabId) {
+    PINNED_SITE_ICONS.with_borrow_mut(|memo| {
+        memo.remove(tab);
+    });
+}
+
 pub fn pinned_tile_face(tab: &ardia_state::tabs::Tab) -> Option<PinnedFace> {
     if !ardia_state::pin_share::is_top_app(tab) {
         return None;
@@ -56,8 +62,13 @@ pub fn pinned_tile_face(tab: &ardia_state::tabs::Tab) -> Option<PinnedFace> {
         .as_ref()
         .filter(|known| known.host == home)
     else {
-        PINNED_SITE_ICONS.with_borrow_mut(|memo| memo.remove(&tab.id));
+        forget_pinned_site_icon(&tab.id);
         return None;
+    };
+    let face = |icon: Option<String>| PinnedFace {
+        favicon: favicon_of(pinned, icon.as_deref(), tab.custom_icon.as_deref(), ""),
+        page: pinned.to_owned(),
+        icon,
     };
     let away = ardia_state::omnibox::url::host_of(&tab.url) != home;
     let left_on = shown.filter(|_| away);
@@ -77,16 +88,10 @@ pub fn pinned_tile_face(tab: &ardia_state::tabs::Tab) -> Option<PinnedFace> {
             },
         );
     }
-    (away || shown.is_none() || shown != known.icon.as_deref()).then(|| PinnedFace {
-        favicon: favicon_of(
-            pinned,
-            known.icon.as_deref(),
-            tab.custom_icon.as_deref(),
-            "",
-        ),
-        page: pinned.to_owned(),
-        icon: known.icon.clone(),
-    })
+    if away {
+        return Some(face(known.icon.clone()));
+    }
+    (shown.is_none() || shown != known.icon.as_deref()).then(|| face(known.icon.clone()))
 }
 
 pub(crate) fn pinned_site_mark(

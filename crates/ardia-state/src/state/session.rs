@@ -79,7 +79,14 @@ impl Serialize for Session<'_> {
 
 impl BrowserState {
     pub fn session_json(&self) -> String {
-        serde_json::to_string(&Session(self)).unwrap_or_else(|_| "{}".to_owned())
+        let json = serde_json::to_string(&Session(self)).unwrap_or_else(|_| "{}".to_owned());
+        if json.len() <= crate::persistence::guard::SESSION_BUDGET_BYTES {
+            return json;
+        }
+        drop(json);
+        crate::tabs::pins::without_pinned_favicons(|| {
+            serde_json::to_string(&Session(self)).unwrap_or_else(|_| "{}".to_owned())
+        })
     }
 }
 

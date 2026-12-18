@@ -21,6 +21,32 @@ impl Limits {
     };
 }
 
+pub const MAX_BACKUP_ENVELOPE_BYTES: usize =
+    r#"{"backupAt":-9223372036854775808,"session":}"#.len();
+pub const SESSION_BUDGET_BYTES: usize = Limits::SESSION.max_bytes - MAX_BACKUP_ENVELOPE_BYTES;
+
+pub fn check_bytes(bytes: &[u8], limits: Limits) -> Result<(), JsonProblem> {
+    if bytes.len() > limits.max_bytes {
+        return Err(JsonProblem::TooLarge);
+    }
+    Ok(())
+}
+
+pub fn backup_document(at: i64, session: &str) -> Result<String, JsonProblem> {
+    check_bytes(session.as_bytes(), Limits::SESSION)?;
+    let body = format!("{{\"backupAt\":{at},\"session\":{session}}}");
+    check_bytes(body.as_bytes(), Limits::SESSION)?;
+    Ok(body)
+}
+
+pub fn trimmed_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .trim()
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .to_owned()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum JsonProblem {
     Empty,

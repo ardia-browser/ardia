@@ -92,8 +92,8 @@ pub struct TabLive {
     pub opened_by_page: bool,
 }
 
-mod pins;
-pub use pins::PinnedFavicon;
+pub(crate) mod pins;
+pub use pins::{MAX_PINNED_FAVICON_BYTES, MAX_PINNED_FAVICON_HOST_BYTES, PinnedFavicon};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -133,8 +133,8 @@ pub struct Tab {
     pub pinned_url: Option<String>,
     #[serde(
         default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
+        skip_serializing_if = "pins::skip_pinned_favicon",
+        deserialize_with = "pins::pinned_favicon_from_disk"
     )]
     pub pinned_favicon: Option<Arc<PinnedFavicon>>,
     #[serde(
@@ -428,23 +428,6 @@ impl Tab {
         self.extra = snapshot.extra;
     }
 
-    pub fn is_pinned(&self) -> bool {
-        self.pin.is_some()
-    }
-
-    pub fn favicon_reported(&self) -> bool {
-        self.live.favicon_navigation.is_some()
-            && self.live.favicon_navigation == self.page.navigation_seq()
-    }
-
-    pub fn has_live_favicon(&self) -> bool {
-        self.live.engine_tab_id.is_some() || self.favicon_reported()
-    }
-
-    pub fn favicon_cleared(&self) -> bool {
-        self.favicon.is_none() && self.favicon_reported()
-    }
-
     pub fn is_unloaded(&self) -> bool {
         self.page.is_asleep() && !self.live.discarded
     }
@@ -593,8 +576,8 @@ pub struct TabSnapshot {
     pub pinned_url: Option<String>,
     #[serde(
         default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
+        skip_serializing_if = "pins::skip_pinned_favicon",
+        deserialize_with = "pins::pinned_favicon_from_disk"
     )]
     pub pinned_favicon: Option<Arc<PinnedFavicon>>,
     #[serde(

@@ -209,6 +209,12 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       this._parentElement = parentElement;
       this._connected = true;
     }
+    get textContent() {
+      return this._textContent ?? "";
+    }
+    set textContent(value) {
+      this._textContent = value;
+    }
     get nodeType() {
       return this._nodeType;
     }
@@ -230,6 +236,33 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       this._namespaceURI = namespaceURI;
       this._attrs = new Map(Object.entries(attrs));
       this._nsAttrs = new Map(Object.entries(nsAttrs));
+    }
+    get childElementCount() {
+      return this.children?.length ?? 0;
+    }
+    get scrollTop() {
+      return this._scrollTop ?? 0;
+    }
+    set scrollTop(value) {
+      this._scrollTop = value;
+    }
+    get scrollHeight() {
+      return this._scrollHeight ?? 0;
+    }
+    set scrollHeight(value) {
+      this._scrollHeight = value;
+    }
+    get clientHeight() {
+      return this._clientHeight ?? 0;
+    }
+    set clientHeight(value) {
+      this._clientHeight = value;
+    }
+    get clientWidth() {
+      return this._clientWidth ?? 0;
+    }
+    set clientWidth(value) {
+      this._clientWidth = value;
     }
     get localName() {
       return this._localName;
@@ -313,7 +346,22 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     }
   }
 
+  class Range {
+    getBoundingClientRect() {
+      return { left: 0, top: 0, width: 0, height: 0 };
+    }
+  }
+
   class Selection {
+    get rangeCount() {
+      return 0;
+    }
+    toString() {
+      return "";
+    }
+    getRangeAt() {
+      return new Range();
+    }
     get isCollapsed() {
       return true;
     }
@@ -327,6 +375,12 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       this.body = new HTMLElement({ localName: "body" });
       this.head = new HTMLElement({ localName: "head" });
       this._activeElement = null;
+    }
+    get body() {
+      return this._body;
+    }
+    set body(value) {
+      this._body = value;
     }
     get activeElement() {
       return this._activeElement;
@@ -472,6 +526,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     HTMLAreaElement,
     HTMLMediaElement,
     Selection,
+    Range,
     Document,
     UserActivation,
     UIEvent,
@@ -1452,8 +1507,11 @@ function scrollingPage(scriptPath) {
       return { backgroundColor: "rgb(255, 255, 255)", position: "static", colorScheme: "normal", scrollSnapType: "none", writingMode: "horizontal-tb" };
     },
   } });
-  const scroller = { scrollHeight: 20000, clientHeight: 800, clientWidth: 1280 };
-  Object.defineProperty(scroller, "scrollTop", { get: () => y });
+  const scroller = env.document.documentElement;
+  scroller.scrollHeight = 20000;
+  scroller.clientHeight = 800;
+  scroller.clientWidth = 1280;
+  Object.defineProperty(scroller, "_scrollTop", { get: () => y });
   env.document.scrollingElement = scroller;
   env.document.elementsFromPoint = (x) => {
     reads.hits++;

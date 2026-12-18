@@ -5,6 +5,10 @@ importers:
 
   .:
     configDependencies: {}
+    devDependencies:
+      playwright:
+        specifier: 1.64.0
+        version: 1.64.0
     packageManagerDependencies:
       pnpm:
         specifier: 12.21.0
@@ -99,6 +103,16 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
+  playwright-core@1.64.0:
+    resolution: {integrity: sha512-T9r+MZkTECl2+oUcZ26YgZzTrYidTsIhYYkJix+6iDOymOb1FB2RLLSOxRGnZGv5DStt+aduIVbt+E8WygXYpg==}
+    engines: {node: '>=20'}
+    hasBin: true
+
+  playwright@1.64.0:
+    resolution: {integrity: sha512-kVzTnYFYEyQ9RGzBjNCd2+yEqWmVbxl3AHPynv3qQ6JTjv4a+kwRcnqQwIpuP3NnrnIrE/Q6wWAIAvMfIE2/Yg==}
+    engines: {node: '>=20'}
+    hasBin: true
+
 snapshots:
 
   '@pnpm/exe.android-arm64@12.21.0':
@@ -163,6 +177,12 @@ snapshots:
       '@pnpm/exe.netbsd-x64': 12.21.0
       '@pnpm/exe.win32-arm64': 12.21.0
       '@pnpm/exe.win32-x64': 12.21.0
+
+  playwright-core@1.64.0: {}
+
+  playwright@1.64.0:
+    dependencies:
+      playwright-core: 1.64.0
 
 ---
 lockfileVersion: '9.0'

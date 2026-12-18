@@ -462,6 +462,7 @@ public final class WebTab: NSObject {
       state.isRetrying = false
       endRefreshIfDue()
     }
+    securityChanged()
   }
 
   private func urlChanged(_ url: URL?) {
@@ -481,7 +482,13 @@ public final class WebTab: NSObject {
   private func securityChanged() {
     guard let webView else { return }
     let exception = session?.certificateExceptions.covers(webView.url, isPrivate: isPrivate) ?? false
-    let security = PageSecurity.of(url: webView.url, hasOnlySecureContent: webView.hasOnlySecureContent, hasCertificateException: exception)
+    let pendingCommit = isProvisional || (webView.isLoading && webView.url != lastCommittedURL)
+    let security = PageSecurity.of(
+      url: webView.url,
+      hasOnlySecureContent: webView.hasOnlySecureContent,
+      hasCertificateException: exception,
+      isProvisional: pendingCommit
+    )
     if state.security != security { state.security = security }
   }
 
@@ -677,6 +684,7 @@ extension WebTab: WKNavigationDelegate {
     state.failure = nil
     refusedSite = nil
     snapshotTask?.cancel()
+    securityChanged()
   }
 
   public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -722,6 +730,7 @@ extension WebTab: WKNavigationDelegate {
     guard webView === self.webView else { return }
     let error = error as NSError
     isProvisional = false
+    securityChanged()
     recovery.loadFailed()
     state.isRetrying = false
     endRefresh()

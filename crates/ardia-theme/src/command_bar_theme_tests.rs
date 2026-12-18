@@ -184,6 +184,59 @@ fn the_command_bar_keeps_the_stock_panel_and_visible_profile_tints() {
 }
 
 #[test]
+fn the_command_bar_selects_with_the_profile_colour_and_readable_ink() {
+    let _here = base_theme_here(None);
+    for (kind, theme) in every_theme_kind() {
+        let stock = tokens::roles(theme.roles.dark);
+        assert_eq!(theme.roles.ntp_bar_solid, stock.ntp_bar_solid, "{kind}");
+        let panel = [stock.ntp_bar_solid];
+        let (fill, ink) = theme.command_bar_selection();
+        assert!(
+            selection_lightness_delta(fill, &panel) >= MIN_SELECTION_LIGHTNESS,
+            "{kind}"
+        );
+        if theme.roles.command_bar_selected == stock.command_bar_selected {
+            assert!(fill.is_opaque(), "{kind}");
+            assert!(
+                ink_contrast(ink, fill) >= tokens::COMMAND_BAR_SELECTED_TEXT_CONTRAST,
+                "{kind}: {} on {}",
+                ink.to_hex(),
+                fill.to_hex()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_light_profile_colour_takes_dark_ink_and_a_mid_one_deepens_for_white() {
+    let _here = base_theme_here(None);
+    let mut theme = Theme::preset(ThemeFamily::Preset(ProfileColor::Plum), false);
+    let rows = [
+        (
+            RgbaColor::hex(0xF5D547),
+            tokens::COMMAND_BAR_SELECTED_DARK_INK,
+            true,
+        ),
+        (RgbaColor::hex(0x4691C3), RgbaColor::WHITE, false),
+        (RgbaColor::hex(0xB5556B), RgbaColor::WHITE, true),
+        (RgbaColor::hex(0x202A6B), RgbaColor::WHITE, true),
+    ];
+    for (accent, want_ink, kept) in rows {
+        theme.power_up_color = Some(accent);
+        let (fill, ink) = theme.command_bar_selection();
+        assert_eq!(ink, want_ink, "{}", accent.to_hex());
+        assert_eq!(
+            fill == accent,
+            kept,
+            "{} became {}",
+            accent.to_hex(),
+            fill.to_hex()
+        );
+        assert!(ink_contrast(ink, fill) >= tokens::COMMAND_BAR_SELECTED_TEXT_CONTRAST);
+    }
+}
+
+#[test]
 fn a_profile_tint_that_matches_the_command_panel_still_shows_the_selected_row() {
     let _here = base_theme_here(None);
     for dark in [true, false] {

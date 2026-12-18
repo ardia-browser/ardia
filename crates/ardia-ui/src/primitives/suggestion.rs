@@ -28,6 +28,7 @@ fn style(look: &Look) -> CommandOptionLook {
         hover: look.p.command_hover,
         inset: ROW_PAD_X,
         gap: ROW_GAP,
+        ..CommandOptionLook::of(&look.p)
     }
 }
 
@@ -177,7 +178,7 @@ pub fn leading(
     }
 }
 
-pub fn hint(p: &Palette, label: String, has_tab: bool) -> Div {
+pub fn hint(ink: Hsla, label: String, has_tab: bool) -> Div {
     div()
         .flex()
         .items_center()
@@ -186,11 +187,8 @@ pub fn hint(p: &Palette, label: String, has_tab: bool) -> Div {
         .min_w_0()
         .max_w(px(180.))
         .text_size(px(type_size::small()))
-        .text_color(p.text_tertiary)
-        .child(
-            crate::primitives::fade_label::fade_label(label, p.text_tertiary, type_size::small())
-                .hug(),
-        )
+        .text_color(ink)
+        .child(crate::primitives::fade_label::fade_label(label, ink, type_size::small()).hug())
         .when(has_tab, |this| {
             this.child(
                 div()

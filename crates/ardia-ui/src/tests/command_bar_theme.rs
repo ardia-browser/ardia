@@ -211,7 +211,7 @@ fn without_a_theme_file_the_command_bar_keeps_its_stock_panel(cx: &mut TestAppCo
             stock.ntp_bar_solid.to_hex()
         );
         let row = fill_of(&browser, cx, "suggestion-0");
-        let tint = browser.view(cx, |view| view.look().theme.command_bar_selected());
+        let tint = browser.view(cx, |view| view.look().theme.command_bar_selection().0);
         assert!(
             same(row, hsla(tint)),
             "{case:?}: the selected row keeps the profile tint: {row:?}"
@@ -265,7 +265,7 @@ fn selection_highlight_follows_the_keyboard_without_moving_results_or_rendering_
     show_results(&browser, "example.com", cx);
     let first = browser.bounds(cx, "suggestion-0").unwrap();
     let next = browser.bounds(cx, "suggestion-1").unwrap();
-    let expected = hsla(browser.view(cx, |view| view.look().theme.command_bar_selected()));
+    let expected = hsla(browser.view(cx, |view| view.look().theme.command_bar_selection().0));
     assert!(browser.bounds(cx, "suggestion-selection").is_none());
     assert!(same(fill_of(&browser, cx, "suggestion-0"), expected));
     assert!(maybe_fill_of(&browser, cx, "suggestion-1").is_none());

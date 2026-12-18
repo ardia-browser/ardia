@@ -36,11 +36,8 @@ pub fn frozen_on(tab: &Tab, holder: &TabId) -> TabPage {
 
 pub fn asleep_from(tab: &Tab) -> TabPage {
     TabPage {
-        kind: PageKind::Asleep,
         wake: tab.page.wake.clone(),
-        nav: None,
-        nav_seq: 0,
-        made_by: None,
+        ..TabPage::ASLEEP
     }
 }
 
@@ -319,6 +316,7 @@ fn take_shown_fields(into: &mut Tab, from: &Tab) {
     into.url = from.url.clone();
     into.title = from.title.clone();
     into.favicon = from.favicon.clone();
+    into.pinned_favicon = from.pinned_favicon.clone();
     into.muted = from.muted;
     into.live.security = from.live.security;
 }
@@ -332,6 +330,7 @@ fn shown_fields_differ(a: &Tab, b: &Tab) -> bool {
     a.url != b.url
         || a.title != b.title
         || a.favicon != b.favicon
+        || a.pinned_favicon != b.pinned_favicon
         || a.muted != b.muted
         || a.live.security != b.live.security
 }

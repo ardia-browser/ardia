@@ -558,6 +558,13 @@ mod tests {
         drawn.pin = Some(ardia_state::model::TabPin::TILE);
         drawn.pinned_url = Some(notion.to_owned());
         drawn.favicon = Some(notion_icon.to_owned());
+        drawn.pinned_favicon = Some(
+            ardia_state::tabs::PinnedFavicon {
+                host: ardia_state::omnibox::url::host_of(notion),
+                icon: notion_icon.to_owned(),
+            }
+            .into(),
+        );
         assert_eq!(pinned_tile_face(&drawn), None);
         let remembered = favicon_of(notion, Some(notion_icon), None, "");
 

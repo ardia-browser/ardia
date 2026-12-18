@@ -1,11 +1,12 @@
 use std::cell::RefCell;
+use std::sync::Arc;
+
+use ardia_state::tabs::PinnedFavicon;
 
 use super::{BoundedLru, Favicon, MAX_TAB_FAVICONS, MAX_TAB_FAVICONS_BYTES, favicon_of};
 
-#[derive(Clone)]
 struct PinnedSiteIcon {
-    host: String,
-    icon: Option<String>,
+    pinned: Arc<PinnedFavicon>,
     left_on: Option<String>,
 }
 
@@ -24,23 +25,12 @@ pub struct PinnedFace {
     pub icon: String,
 }
 
-fn known_pinned_site_icon(tab: &ardia_state::TabId, host: &str) -> Option<PinnedSiteIcon> {
-    PINNED_SITE_ICONS.with(|memo| {
-        let mut memo = memo.borrow_mut();
-        let known = memo.get(tab).cloned()?;
-        if known.host == host {
-            return Some(known);
-        }
-        memo.remove(tab);
-        None
-    })
-}
-
 fn keep_pinned_site_icon(tab: &ardia_state::TabId, known: PinnedSiteIcon) {
     let bytes = std::mem::size_of::<PinnedSiteIcon>()
         + tab.as_str().len()
-        + known.host.len()
-        + known.icon.as_ref().map_or(0, String::len)
+        + std::mem::size_of::<PinnedFavicon>()
+        + known.pinned.host.len()
+        + known.pinned.icon.len()
         + known.left_on.as_ref().map_or(0, String::len);
     PINNED_SITE_ICONS.with(|memo| {
         memo.borrow_mut().insert_sized(tab.clone(), known, bytes);
@@ -48,11 +38,7 @@ fn keep_pinned_site_icon(tab: &ardia_state::TabId, known: PinnedSiteIcon) {
 }
 
 pub fn pinned_tile_face(tab: &ardia_state::tabs::Tab) -> Option<PinnedFace> {
-    if !tab
-        .pin
-        .as_ref()
-        .is_some_and(ardia_state::model::TabPin::is_tile)
-    {
+    if !ardia_state::pin_share::is_top_app(tab) {
         return None;
     }
     let pinned = tab.pinned_url.as_deref().filter(|url| !url.is_empty())?;
@@ -65,42 +51,37 @@ pub fn pinned_tile_face(tab: &ardia_state::tabs::Tab) -> Option<PinnedFace> {
         .as_deref()
         .map(str::trim)
         .filter(|icon| !icon.is_empty());
-    let known = known_pinned_site_icon(&tab.id, &home);
-    let face = |icon: String| PinnedFace {
-        favicon: favicon_of(pinned, Some(&icon), tab.custom_icon.as_deref(), ""),
-        page: pinned.to_owned(),
-        icon,
+    let Some(known) = tab
+        .pinned_favicon
+        .as_ref()
+        .filter(|known| known.host == home)
+    else {
+        PINNED_SITE_ICONS.with_borrow_mut(|memo| memo.remove(&tab.id));
+        return None;
     };
-    if ardia_state::omnibox::url::host_of(&tab.url) != home {
-        let fresh = known.is_none();
-        let mut known = known.unwrap_or(PinnedSiteIcon {
-            host: home,
-            icon: None,
-            left_on: None,
-        });
-        if fresh || known.left_on.as_deref() != shown {
-            known.left_on = shown.map(str::to_owned);
-            keep_pinned_site_icon(&tab.id, known.clone());
-            if known.icon.is_some() && shown.is_some() && known.icon.as_deref() != shown {
-                ardia_telemetry::counts::count("top_app_pinned_icons_kept");
-            }
+    let away = ardia_state::omnibox::url::host_of(&tab.url) != home;
+    let left_on = shown.filter(|_| away);
+    let changed = PINNED_SITE_ICONS.with_borrow_mut(|memo| {
+        memo.get(&tab.id)
+            .is_none_or(|last| last.pinned != *known || last.left_on.as_deref() != left_on)
+    });
+    if changed {
+        if left_on.is_some_and(|icon| icon != known.icon) {
+            ardia_telemetry::counts::count("top_app_pinned_icons_kept");
         }
-        return known.icon.map(face);
-    }
-    let Some(icon) = shown else {
-        return known?.icon.map(face);
-    };
-    if known.is_none_or(|known| known.icon.as_deref() != Some(icon) || known.left_on.is_some()) {
         keep_pinned_site_icon(
             &tab.id,
             PinnedSiteIcon {
-                host: home,
-                icon: Some(icon.to_owned()),
-                left_on: None,
+                pinned: Arc::clone(known),
+                left_on: left_on.map(str::to_owned),
             },
         );
     }
-    None
+    (away || shown != Some(known.icon.as_str())).then(|| PinnedFace {
+        favicon: favicon_of(pinned, Some(&known.icon), tab.custom_icon.as_deref(), ""),
+        page: pinned.to_owned(),
+        icon: known.icon.clone(),
+    })
 }
 
 pub(crate) fn pinned_site_mark(
@@ -120,15 +101,10 @@ pub(crate) fn pinned_site_mark(
     }
     PINNED_SITE_ICONS.with(|memo| {
         let memo = memo.borrow();
-        let known = &memo.entries.get(tab)?.value;
+        let known = &memo.entries.get(tab)?.value.pinned;
         if known.host != home {
             return None;
         }
-        Some(favicon_of(
-            pinned,
-            Some(known.icon.as_deref()?),
-            custom_icon,
-            "",
-        ))
+        Some(favicon_of(pinned, Some(&known.icon), custom_icon, ""))
     })
 }

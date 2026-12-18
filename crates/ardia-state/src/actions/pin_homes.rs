@@ -69,6 +69,33 @@ pub fn pin_home_of(tab: &Tab, housed: bool) -> Option<String> {
 }
 
 impl Tx<'_> {
+    pub(super) fn update_sleeping_tile_icons(&mut self, id: &TabId) {
+        if self.s.windows.len() < 2 && self.s.persisted.top_apps_merged.is_empty() {
+            return;
+        }
+        let holder = &self.s.tabs[id];
+        let copies: Vec<_> = self
+            .s
+            .tabs
+            .values()
+            .filter(|copy| {
+                copy.page.is_asleep()
+                    && crate::pin_share::is_top_app(copy)
+                    && copy.pin_key() == holder.pin_key()
+            })
+            .filter(|copy| {
+                crate::pin_share::holder_of(self.s, &copy.id).is_some_and(|h| h.id == *id)
+            })
+            .map(|copy| copy.id.clone())
+            .collect();
+        let icon = holder.pinned_favicon.clone();
+        for copy in copies {
+            if let Some(tab) = self.tab_mut_as(&copy, Topics::TABS, true) {
+                tab.pinned_favicon = icon.clone();
+            }
+        }
+    }
+
     pub(super) fn pop_out_top_app(&mut self, id: &TabId) -> Result<(), ActionError> {
         let source = self.require_listed_tab(id)?;
         let home = source.pin_home();
@@ -167,8 +194,16 @@ impl Tx<'_> {
                 return None;
             }
             let home = pin_home_of(t, housed);
-            (home != t.pinned_url || (housed && t.live.new_tab_home.is_some()))
-                .then(|| (t.id.clone(), home, housed))
+            let tile = crate::pin_share::is_top_app(t);
+            let changed_pin = if tile {
+                prev.tabs
+                    .get(&t.id)
+                    .is_some_and(|old| !crate::pin_share::is_top_app(old) || old.pinned_url != home)
+            } else {
+                t.pinned_favicon.is_some()
+            };
+            (home != t.pinned_url || (housed && t.live.new_tab_home.is_some()) || changed_pin)
+                .then(|| (t.id.clone(), home, housed, changed_pin))
         };
         let homed: Vec<_> = if groups_changed {
             self.s.tabs.values().filter_map(rehome).collect()
@@ -179,9 +214,18 @@ impl Tx<'_> {
                 .filter_map(rehome)
                 .collect()
         };
-        for (id, home, housed) in homed {
+        for (id, home, housed, changed_pin) in homed {
             if let Some(t) = self.tab_mut(&id) {
                 t.pinned_url = home;
+                if changed_pin {
+                    t.pinned_favicon = t.pinned_favicon.take().filter(|known| {
+                        crate::pin_share::is_top_app(t)
+                            && known.host == crate::omnibox::url::host_of(t.pin_home())
+                    });
+                    if t.pinned_favicon.is_none() {
+                        t.remember_pinned_favicon();
+                    }
+                }
                 if housed {
                     t.live.new_tab_home = None;
                 }

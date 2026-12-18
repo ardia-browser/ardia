@@ -6,6 +6,7 @@ use crate::omnibox::url::{app_url_origin, display_host, strip_trailing_path_slas
 use ardia_theme::{IconTheme, RgbaColor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+use std::sync::Arc;
 
 fn zoom<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
     let value = Value::deserialize(deserializer)?;
@@ -90,6 +91,9 @@ pub struct TabLive {
     pub opened_by_page: bool,
 }
 
+mod pins;
+pub use pins::PinnedFavicon;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tab {
@@ -126,6 +130,12 @@ pub struct Tab {
     pub tile_letters: Option<String>,
     #[serde(default, deserialize_with = "pinned_url_from_disk")]
     pub pinned_url: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::lenient"
+    )]
+    pub pinned_favicon: Option<Arc<PinnedFavicon>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -277,6 +287,7 @@ impl Tab {
             url,
             title: _,
             favicon: _,
+            pinned_favicon: _,
             pin,
             muted: _,
             zoom,
@@ -356,6 +367,7 @@ impl Tab {
             custom_icon: None,
             tile_letters: None,
             pinned_url: None,
+            pinned_favicon: None,
             reopen_at_pinned_url: None,
             page,
             opener_id: None,
@@ -402,6 +414,7 @@ impl Tab {
         self.custom_title = snapshot.custom_title;
         self.custom_icon = snapshot.custom_icon;
         self.pinned_url = snapshot.pinned_url;
+        self.pinned_favicon = snapshot.pinned_favicon;
         self.engine = snapshot.engine;
         self.tile_letters = snapshot.tile_letters;
         self.reopen_at_pinned_url = snapshot.reopen_at_pinned_url;
@@ -428,17 +441,6 @@ impl Tab {
 
     pub fn is_incognito(&self) -> bool {
         self.profile_id.is_incognito()
-    }
-
-    pub fn pin_key(&self) -> &str {
-        self.pin_key.as_deref().unwrap_or(self.id.as_str())
-    }
-
-    pub fn pin_home(&self) -> &str {
-        self.pinned_url
-            .as_deref()
-            .filter(|u| !u.is_empty())
-            .unwrap_or(&self.url)
     }
 
     pub fn own_title(&self) -> String {
@@ -528,6 +530,7 @@ impl Tab {
             custom_title: self.custom_title.clone(),
             custom_icon: self.custom_icon.clone(),
             pinned_url: self.pinned_url.clone(),
+            pinned_favicon: self.pinned_favicon.clone(),
             engine: self.engine,
             tile_letters: self.tile_letters.clone(),
             reopen_at_pinned_url: self.reopen_at_pinned_url,
@@ -574,6 +577,12 @@ pub struct TabSnapshot {
     pub custom_icon: Option<String>,
     #[serde(default, deserialize_with = "pinned_url_from_disk")]
     pub pinned_url: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::lenient"
+    )]
+    pub pinned_favicon: Option<Arc<PinnedFavicon>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

@@ -1,6 +1,7 @@
 package com.ardia.android.ui
 
 import android.app.Activity
+import android.view.ViewTreeObserver
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
@@ -29,6 +29,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -68,16 +69,33 @@ import com.ardia.android.theme.ThemeChoice
 import com.ardia.android.theme.appearanceOf
 import com.ardia.android.theme.materialYouOn
 import com.ardia.browser.PageRequest
-import com.ardia.design.ArdiaLogoMark
 import com.ardia.design.LocalReduceMotion
 import com.ardia.design.Radius
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
 import com.ardia.mobile.Tab
+import kotlinx.coroutines.delay
 
 @Composable
 fun AppRoot(app: ArdiaRustApp, chooseFiles: (PageRequest) -> Unit) {
     val launch by app.launch.collectAsState()
+    var starting by remember { mutableStateOf(true) }
+    if (starting) {
+        val view = LocalView.current
+        DisposableEffect(view) {
+            val hold = ViewTreeObserver.OnPreDrawListener { false }
+            view.viewTreeObserver.addOnPreDrawListener(hold)
+            onDispose {
+                view.viewTreeObserver.removeOnPreDrawListener(hold)
+                view.invalidate()
+            }
+        }
+        LaunchedEffect(Unit) {
+            delay(MAX_SPLASH_MILLIS)
+            starting = false
+        }
+        if (launch != Launch.Opening) SideEffect { starting = false }
+    }
     when (val state = launch) {
         Launch.Opening -> ArdiaRustTheme(ThemeChoice(null, null, "system")) { Opening() }
         is Launch.Failed -> ArdiaRustTheme(ThemeChoice(null, null, "system")) { OpenFailed(state.reason, app::open) }
@@ -85,10 +103,13 @@ fun AppRoot(app: ArdiaRustApp, chooseFiles: (PageRequest) -> Unit) {
     }
 }
 
+private const val MAX_SPLASH_MILLIS = 3_000L
+private const val RESTORE_PREVIEW_MILLIS = 3_000L
+
 @Composable
 private fun Opening() {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
-        ArdiaLogoMark(Modifier.size(96.dp))
+        CircularProgressIndicator()
     }
 }
 
@@ -125,6 +146,8 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     val incognito by browser.incognito.collectAsState()
     val snapshot by browser.snapshot.collectAsState()
     val selected = snapshot.selected()
+    val restoredId = remember(browser) { selected?.id.takeIf { surface == Surface.Browsing } }
+    var restoring by remember(browser) { mutableStateOf(restoredId != null) }
     var previousSurface by remember(browser) { mutableStateOf(surface) }
     val deckTransition = rememberDeckTransitionController()
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
@@ -151,6 +174,14 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     val request = page?.request?.collectAsState()?.value
     val pageState = page?.state?.collectAsState()?.value
     val pageTone = pageState?.let { it.themeColor ?: it.backgroundColor } ?: parseTone(selected?.themeColor)
+    val showPreview = restoring && surface == Surface.Browsing && selected?.id == restoredId &&
+        request == null && pageState?.failure == null && (pageState?.visibleCommits ?: 0L) == 0L
+    if (restoring) {
+        LaunchedEffect(showPreview) {
+            if (showPreview) delay(RESTORE_PREVIEW_MILLIS)
+            restoring = false
+        }
+    }
     val fullscreen = page?.fullscreen?.collectAsState()?.value
     val privateContext = when (surface) {
         Surface.Browsing -> selected?.isPrivate == true
@@ -271,7 +302,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
             }
             Box(Modifier.fillMaxSize().then(if (browsing && peek != null) Modifier.clearAndSetSemantics {} else Modifier)) {
                 if (surface == Surface.Browsing) {
-                    BrowsingSurface(browser, page, miniPlayer, deckTransition, trayColor)
+                    BrowsingSurface(browser, page, miniPlayer, deckTransition, trayColor, showPreview)
                 }
                 if (surface == Surface.Deck || deckTransition.keepDeckVisible) {
                     TabDeck(

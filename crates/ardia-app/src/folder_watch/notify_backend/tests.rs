@@ -492,8 +492,11 @@ fn a_partial_watch_retries_no_sooner_than_the_rescan_gap() {
     let watcher = FolderWatcher::new(Box::new(|_| {}));
     let offset = held_clock(&watcher);
     let paths = vec![first, broken];
+    let start = watcher.shared.clock.now();
+    let repair = || watcher.shared.state.lock().backoff.repair;
     watcher.watch_paths(paths.clone());
     assert!(!watcher.watching());
+    assert_eq!(repair(), Some(start + Duration::from_secs(1)));
     let marker = PathBuf::from("restart-marker");
     let restarted = || {
         let mut state = watcher.shared.state.lock();
@@ -521,8 +524,16 @@ fn a_partial_watch_retries_no_sooner_than_the_rescan_gap() {
     assert!(overflow());
     *offset.lock() = Duration::from_secs(3);
     assert!(ordinary_retry());
+    assert_eq!(repair(), Some(start + Duration::from_secs(7)));
     *offset.lock() = Duration::from_millis(3001);
     assert!(!ordinary_retry());
+    *offset.lock() = Duration::from_secs(7);
+    watcher.flush();
+    watcher.flush();
+    assert!(restarted());
+    assert_eq!(repair(), Some(start + Duration::from_secs(15)));
+    watcher.stop();
+    assert_eq!(repair(), None);
 }
 
 #[cfg(target_os = "linux")]

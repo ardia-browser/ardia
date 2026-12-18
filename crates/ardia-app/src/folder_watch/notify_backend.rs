@@ -39,6 +39,7 @@ enum Delivery {
         reopen: bool,
         rescan: bool,
     },
+    DeadlineChanged,
     Flush(mpsc::SyncSender<()>),
 }
 
@@ -186,6 +187,7 @@ fn deliver_each(
                     });
                 }
             }
+            Delivery::DeadlineChanged => {}
             Delivery::Flush(done) => {
                 let _ = done.send(());
             }
@@ -264,10 +266,10 @@ impl FolderWatcher {
             .iter()
             .map(|root| Root::new(root.watched.clone()))
             .collect();
-        let previous = Self::set_roots(shared, &mut state, next, reopen || rebuild);
         if rebuild {
             state.backoff.rebuilt(now);
         }
+        let previous = Self::set_roots(shared, &mut state, next, reopen || rebuild);
         previous
             .into_iter()
             .filter(|root| {
@@ -309,7 +311,9 @@ impl FolderWatcher {
                 noticed(&shared, event);
             }
         };
-        let made = notify::recommended_watcher(noticing.clone());
+        #[cfg(not(windows))]
+        let relay_notice = noticing.clone();
+        let made = notify::recommended_watcher(noticing);
         let mut watcher = match made {
             Ok(watcher) => watcher,
             Err(problem) => {
@@ -320,7 +324,7 @@ impl FolderWatcher {
         #[cfg(not(windows))]
         let plan = {
             let planned = plan.len();
-            let (relay, plan) = super::linux::Ancestors::watch(plan, noticing);
+            let (relay, plan) = super::linux::Ancestors::watch(plan, relay_notice);
             state.gaps -= planned - plan.len();
             state.ancestors = relay;
             plan
@@ -370,12 +374,22 @@ impl FolderWatcher {
         *shared.roots.lock() = next.clone();
         let previous = std::mem::replace(&mut state.roots, next);
         let now = shared.clock.now();
+        let scheduled = state.backoff.repair;
         let retry_missing = !reopen && missing && state.backoff.allows(now);
         if reopen || !same || retry_missing {
             Self::restart(shared, state);
             if retry_missing {
                 state.backoff.rebuilt(now);
             }
+            if !state.covered() {
+                state.backoff.schedule_repair(now);
+            }
+        }
+        if state.backoff.repair.is_some() && scheduled != state.backoff.repair {
+            deliver(
+                shared,
+                crate::counted::Counted::new(Delivery::DeadlineChanged),
+            );
         }
         previous
     }
@@ -392,9 +406,6 @@ impl FolderWatcher {
         let next = paths.into_iter().map(Root::new).collect();
         let mut state = self.shared.state.lock();
         Self::set_roots(&self.shared, &mut state, next, false);
-        if state.backoff.repair.is_some() {
-            deliver(&self.shared, recheck());
-        }
     }
 
     pub fn stop(&self) {

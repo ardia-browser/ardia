@@ -569,6 +569,9 @@ pub fn render_panels(
             .retain(|(_, since)| now.saturating_duration_since(*since) < close_ms)
     });
     let ui = ctx.ui.read(cx);
+    if ui.context_menu.is_some() {
+        return Vec::new();
+    }
     let panels = ui.panels.clone();
     let appear = ui.appear.clone();
     let closing = ui.closing.clone();

@@ -94,6 +94,49 @@ fn the_bar_context_menu_dismisses_and_opens_inside_folders(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn a_closing_subfolder_cannot_block_a_quick_click_on_edit(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let store = browser.host.store();
+    let profile = profile(&browser);
+    let mut folder = edits::add_folder_to_bar(store, &profile, "Work").unwrap();
+    for title in ["Team", "Projects", "Links"] {
+        folder = edits::add_folder(store, &profile, &folder, None, title).unwrap();
+    }
+    for i in 0..8 {
+        edits::add_url(
+            store,
+            &profile,
+            &folder,
+            None,
+            &format!("Link {i}"),
+            &format!("https://example.com/{i}"),
+        )
+        .unwrap();
+    }
+    show_bar(&browser, cx);
+    let _clock = super::support::SteppedClock::start();
+    for item in [
+        "bookmarks-bar-item:Work",
+        "bookmark-folder-row:Team",
+        "bookmark-folder-row:Projects",
+        "bookmark-folder-row:Links",
+    ] {
+        browser.click(cx, item);
+        crate::sidebar::motion_clock::advance(crate::primitives::tokens::duration::base());
+        browser.redraw(cx);
+    }
+    let panel = browser.drawn(cx, "bookmark-folder-menu:3");
+    right_click(&browser, cx, "bookmark-folder-row:Link 0");
+    let edit = browser.drawn(cx, "bookmark-menu:Edit…").center();
+    assert!(
+        panel.contains(&edit),
+        "Edit at {edit:?} must overlap {panel:?}"
+    );
+    browser.click_at(cx, edit);
+    browser.drawn(cx, "bookmark-dialog-title:Edit Bookmark");
+}
+
+#[gpui::test]
 fn the_bar_context_menu_can_hide_the_import_button(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let store = browser.host.store();

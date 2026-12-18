@@ -1480,13 +1480,14 @@ impl AppCoordinator {
                 return Some(Duration::ZERO);
             }
             if let Some(earliest) = Self::earliest_unused_eligible_at(bridge, state, after_ms) {
-                if book.unused_sweep_needs_main(after_ms, now) && now >= earliest {
+                let slot_is_new = book.unused_sweep_needs_main(after_ms, now);
+                if slot_is_new && now >= earliest {
                     return Some(Duration::ZERO);
                 }
                 let every = unused_sweep_ms(after_ms);
                 let next_slot_at = (now.div_euclid(every) + 1) * every;
-                let target = if now >= earliest {
-                    next_slot_at
+                let target = if slot_is_new {
+                    earliest
                 } else {
                     earliest.max(next_slot_at)
                 };
@@ -5773,9 +5774,12 @@ pub(crate) mod tests {
     #[test]
     fn a_five_minute_choice_wakes_and_sleeps_the_tab_five_minutes_after_it_was_last_seen() {
         let world = World::new(1);
+        world
+            .engine
+            .set_service_handler("ac_memory_saver", |_, _| Ok(json!({})));
         let tab = &world.hidden[0];
-        let t0: Millis =
-            (ardia_state::store::now_ms() / UNUSED_SWEEP_MS + 1) * UNUSED_SWEEP_MS + 10_000;
+        let t0: Millis = 100_000_000 * UNUSED_SWEEP_MS + 10_000;
+        assert!(t0 > world.app.store().snapshot().tabs[tab].last_active_at);
         world.seen(tab, t0);
         world.unused_after("5m");
         let steady = SystemState {
@@ -5792,16 +5796,20 @@ pub(crate) mod tests {
         {
             let state = world.app.store().snapshot();
             let bridge = world.app.bridge.lock();
-            let wait = AppCoordinator::next_lifecycle_wait_locked(
-                &bridge,
-                &state,
-                steady,
-                t0 + 1_000,
-                Instant::now(),
-                false,
-                true,
-            );
+            let wait_at = |at| {
+                AppCoordinator::next_lifecycle_wait_locked(
+                    &bridge,
+                    &state,
+                    steady,
+                    at,
+                    Instant::now(),
+                    false,
+                    true,
+                )
+            };
+            let wait = wait_at(t0 + 1_000);
             assert_eq!(wait, Some(Duration::from_millis((due - t0 - 1_000) as u64)));
+            assert_eq!(wait_at(due - 5_000), Some(Duration::from_secs(5)));
             let needs_main =
                 |at| AppCoordinator::lifecycle_needs_main_locked(&bridge, &state, steady, at);
             assert!(!needs_main(due - 1));

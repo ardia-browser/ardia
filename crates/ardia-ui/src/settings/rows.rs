@@ -1189,7 +1189,7 @@ pub const ROWS: &[Row] = &[
         .keys("sleep sleeping tabs tab sleeping discard hibernate memory ram inactive tabs unload suspend performance moderate balanced maximum memory savings profiles launch extensions lazy defer load profiles when opened idle inactive timeout unload inactive profiles"),
     row("advanced.sleepUnusedTabsAfter", Advanced, "Performance", "Sleep tabs unused for", Popup("sleepUnusedTabsAfter", SLEEP_UNUSED))
         .explains("Includes pinned tabs. A sleeping tab sends no notifications until you open it.")
-        .keys("sleep unload unused tabs inactive tabs pinned tabs idle tabs discard free memory ram timeout after hours suspend hibernate memory saver")
+        .keys("sleep unload unused tabs inactive tabs pinned tabs idle tabs discard free memory ram timeout after minutes hours suspend hibernate memory saver")
         .when(When::MemorySaver, "Turn on Memory Saver to use this"),
     row("advanced.keepActiveSites", Advanced, "Performance", "Keep these sites awake", Control::Custom(C::KeptSites))
         .says("These sites stay awake and don’t trigger busy tab warnings.")

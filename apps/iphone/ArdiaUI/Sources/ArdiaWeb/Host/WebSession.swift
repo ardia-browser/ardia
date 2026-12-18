@@ -35,6 +35,7 @@ public final class WebSession {
   @ObservationIgnored public var summarizer: (any PageSummarizing)?
   @ObservationIgnored public var sites: SiteStore?
   @ObservationIgnored public var opensAppLinks: () -> Bool = { false }
+  @ObservationIgnored public var summariesEnabled: () -> Bool = { false }
   @ObservationIgnored public internal(set) var neverSave = NeverSaveList()
   @ObservationIgnored private var pendingSaves: [UUID: PendingSave] = [:]
   @ObservationIgnored public var background: any BackgroundWork = ImmediateBackgroundWork()
@@ -96,7 +97,7 @@ public final class WebSession {
     }
     model.pageCommands = self
     #if canImport(FoundationModels)
-    if summarizer == nil { summarizer = OnDeviceSummarizer() }
+    if summarizer == nil { summarizer = OnDeviceSummarizer(isEnabled: { [weak self] in self?.summariesEnabled() ?? false }) }
     #endif
     if blocker.source is NoContentRules {
       let bundled = Bundle.main.url(forResource: "ContentRules", withExtension: nil)

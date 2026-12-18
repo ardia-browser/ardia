@@ -86,6 +86,39 @@ struct AdapterTests {
     await runtime.close()
   }
 
+  @Test("Every app setting starts at the default the core gives it")
+  func defaultsMatchTheCore() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime(importsLegacy: false)
+    let client = try #require(runtime.client)
+    let core = Dictionary(uniqueKeysWithValues: client.settings.all().map { ($0.name, $0.value) })
+    for key in SettingsKey.allCases {
+      let value = try #require(core[key.rawValue], "\(key.rawValue) is missing from the core")
+      #expect(SettingsBridge.appValue(value, for: key) == key.defaultValue, "\(key.rawValue)")
+    }
+    await runtime.close()
+  }
+
+  @Test("A Pinch to Summarize choice made under Expo carries over once and never overrides a later one")
+  func expoSummarySwitch() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let defaults = try #require(UserDefaults(suiteName: "expo-summaries-\(UUID().uuidString)"))
+    let (runtime, _) = await scratch.openRuntime(importsLegacy: false)
+    let settings = try #require(runtime.client).settings
+    let summaries = { SettingsBridge.appValue(settings.get(key: .pageSummaries), for: .pageSummaries) }
+    ExpoSummarySwitch.carry(into: settings, from: defaults)
+    #expect(summaries() == .bool(false))
+    defaults.set(true, forKey: ExpoSummarySwitch.key)
+    ExpoSummarySwitch.carry(into: settings, from: defaults)
+    #expect(summaries() == .bool(true))
+    try settings.set(key: .pageSummaries, value: .bool(false))
+    ExpoSummarySwitch.carry(into: settings, from: defaults)
+    #expect(summaries() == .bool(false))
+    await runtime.close()
+  }
+
   @Test("A sync folder and local store keep data inside their roots")
   func syncStorage() throws {
     let scratch = try Scratch()

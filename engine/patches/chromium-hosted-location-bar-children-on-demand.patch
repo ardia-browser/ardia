@@ -1,27 +1,14 @@
 --- a/chrome/browser/ui/views/location_bar/location_bar_view.h
 +++ b/chrome/browser/ui/views/location_bar/location_bar_view.h
-@@ -159,9 +159,7 @@
-   // Returns the delegate.
-   Delegate* delegate() const { return delegate_; }
+@@ -374,6 +374,8 @@
+   // changed.
+   bool RefreshContentSettingViews();
  
--  page_actions::PageActionContainerView* page_action_container() {
--    return page_action_container_;
--  }
-+  page_actions::PageActionContainerView* page_action_container();
- 
-   // Returns the screen coordinates of the omnibox (where the URL text appears,
-   // not where the icons are shown).
-@@ -387,6 +385,10 @@
-   void RefreshPageActionContainerViewAndIconsVisibility(
-       bool should_hide_page_actions);
- 
-+  bool BuildsTrailingViewsOnDemand() const;
 +  void BuildContentSettingViews();
-+  void BuildPageActionContainer();
 +
-   // Updates the color of the icon for the "clear all" button.
-   void RefreshClearAllButtonIcon();
- 
+   // Updates the visibility state of the PageActionIconViews to reflect what
+   // actions are available on the current page.
+   void RefreshPageActionIconViews();
 @@ -601,6 +603,9 @@
    // Our delegate.
    raw_ptr<Delegate> delegate_;
@@ -34,24 +21,15 @@
    raw_ptr<PermissionDashboardView> permission_dashboard_view_;
 --- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
 +++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
-@@ -93,6 +93,7 @@
- #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_view.h"
- #include "chrome/browser/ui/views/toolbar/pinned_toolbar_actions_container.h"
- #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
-+#include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
- #include "chrome/browser/ui/views/user_education/browser_help_bubble.h"
+@@ -97,6 +97,7 @@
  #include "chrome/browser/ui/web_applications/app_browser_controller.h"
  #include "chrome/browser/ui/webui/cr_components/composebox/composebox_handler.h"
-@@ -367,8 +368,6 @@
- 
-   const gfx::FontList& omnibox_chip_font_list = typography_provider.GetFont(
-       CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);
--  const gfx::FontList& page_action_font_list = typography_provider.GetFont(
--      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);
- 
-   auto location_icon_view =
-       std::make_unique<LocationIconView>(omnibox_chip_font_list, this, this);
-@@ -528,16 +527,73 @@
+ #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_ui.h"
++#include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
+ #include "chrome/browser/web_applications/link_capturing_features.h"
+ #include "chrome/common/chrome_features.h"
+ #include "chrome/grit/generated_resources.h"
+@@ -528,14 +529,14 @@
    selected_keyword_view_ = AddChildView(std::make_unique<SelectedKeywordView>(
        this, profile_, omnibox_controller_.get(), font_list));
  
@@ -59,166 +37,43 @@
 +  unbuilt_content_setting_models_ =
        ContentSettingImageModel::GenerateContentSettingImageModels();
 -  for (auto& model : models) {
-+  if (!BuildsTrailingViewsOnDemand()) {
+-    auto image_view = std::make_unique<ContentSettingImageView>(
+-        std::move(model), this, this, browser_, page_action_font_list);
+-    image_view->SetIconColor(kColorOmniboxActionIcon);
+-    image_view->SetVisible(false);
+-    content_setting_views_.push_back(AddChildView(std::move(image_view)));
++  if (!browser_ ||
++      browser_->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
++      WindowFeatureController::From(browser_.get())
++          ->CanSupportWindowFeature(
++              WindowFeatureController::WindowFeature::kFeatureLocationBar)) {
 +    BuildContentSettingViews();
-+    BuildPageActionContainer();
-+  }
-+
-+  auto clear_all_button = views::CreateVectorImageButton(base::BindRepeating(
-+      static_cast<void (OmniboxView::*)(const std::u16string&)>(
-+          &OmniboxView::SetUserText),
-+      base::Unretained(omnibox_view_), std::u16string()));
-+  clear_all_button->SetTooltipText(
-+      l10n_util::GetStringUTF16(IDS_OMNIBOX_CLEAR_ALL));
-+  clear_all_button_ = AddChildView(std::move(clear_all_button));
-+  RefreshClearAllButtonIcon();
-+
-+  auto ai_mode_hint_label = std::make_unique<views::Label>(
-+      std::u16string(), CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);
-+  ai_mode_hint_label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-+  ai_mode_hint_label->SetVisible(false);
-+  ai_mode_hint_label_ = AddChildView(std::move(ai_mode_hint_label));
-+
-+  if (browser_) {
-+    extension_debugger_warning_view_ = AddChildView(
-+        std::make_unique<extensions::ExtensionDebuggerWarningView>(
-+            *profile_, this, omnibox_chip_font_list));
-+  }
-+
-+  loading_progress_view_ = AddChildView(
-+      std::make_unique<LocationBarProgressView>(profile_->GetPrefs()));
-+  loading_progress_view_->SetLocationBarFocused(IsFocusWithin());
-+
-+  // Initialize the location entry. We do this to avoid a black flash which is
-+  // visible when the location entry has just been initialized.
-+  Update(nullptr);
-+
-+  hover_animation_.SetSlideDuration(base::Milliseconds(200));
-+
-+  is_initialized_ = true;
-+}
-+
-+bool LocationBarView::BuildsTrailingViewsOnDemand() const {
-+  return browser_ &&
-+         browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
-+         !WindowFeatureController::From(browser_.get())
-+              ->CanSupportWindowFeature(
-+                  WindowFeatureController::WindowFeature::kFeatureLocationBar);
-+}
-+
+   }
+ 
+   std::vector<actions::ActionItem*> page_action_items = {};
+@@ -607,6 +608,21 @@
+   is_initialized_ = true;
+ }
+ 
 +void LocationBarView::BuildContentSettingViews() {
 +  const gfx::FontList& font_list = views::TypographyProvider::Get().GetFont(
 +      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);
 +  size_t index = GetIndexOf(selected_keyword_view_.get()).value() + 1;
 +  for (auto& model : unbuilt_content_setting_models_) {
-     auto image_view = std::make_unique<ContentSettingImageView>(
--        std::move(model), this, this, browser_, page_action_font_list);
++    auto image_view = std::make_unique<ContentSettingImageView>(
 +        std::move(model), this, this, browser_, font_list);
-     image_view->SetIconColor(kColorOmniboxActionIcon);
-     image_view->SetVisible(false);
--    content_setting_views_.push_back(AddChildView(std::move(image_view)));
++    image_view->SetIconColor(kColorOmniboxActionIcon);
++    image_view->SetVisible(false);
 +    content_setting_views_.push_back(
 +        AddChildViewAt(std::move(image_view), index++));
-   }
++  }
 +  unbuilt_content_setting_models_.clear();
 +}
- 
-+void LocationBarView::BuildPageActionContainer() {
-+  const gfx::FontList& font_list = views::TypographyProvider::Get().GetFont(
-+      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);
-   std::vector<actions::ActionItem*> page_action_items = {};
-   if (browser_) {
-     page_action_items = page_actions::GetActivePageActionItems(*browser_);
-@@ -556,55 +612,33 @@
-       .icon_insets = GetLayoutInsets(LOCATION_BAR_PAGE_ACTION_ICON_PADDING),
-       .between_icon_spacing = kBetweenIconSpacing,
-       .icon_label_bubble_delegate = this,
--      .font_list = &page_action_font_list,
-+      .font_list = &font_list,
-       .should_bridge_containers = false,
-       .hide_icon_on_space_constraint = false};
--  page_action_container_ =
--      AddChildView(std::make_unique<page_actions::PageActionContainerView>(
-+  page_action_container_ = AddChildViewAt(
-+      std::make_unique<page_actions::PageActionContainerView>(
-           page_action_items, page_actions::PageActionPropertiesProvider(),
--          page_action_params));
-+          page_action_params),
-+      clear_all_button_ ? GetIndexOf(clear_all_button_.get()).value()
-+                        : children().size());
-   page_action_container_->SetVisible(
-       !base::FeatureList::IsEnabled(features::kHeliumHidePageActions));
-   if (base::FeatureList::IsEnabled(
-           omnibox::kComposeboxPersistentAimButtonOmnibox)) {
-     if (auto* ai_mode_page_action_view =
-             page_action_container_->GetPageActionView(kActionAiMode)) {
--      ai_mode_page_action_view->SetFontList(omnibox_chip_font_list);
-+      ai_mode_page_action_view->SetFontList(font_list);
-     }
-   }
-+}
- 
--  auto clear_all_button = views::CreateVectorImageButton(base::BindRepeating(
--      static_cast<void (OmniboxView::*)(const std::u16string&)>(
--          &OmniboxView::SetUserText),
--      base::Unretained(omnibox_view_), std::u16string()));
--  clear_all_button->SetTooltipText(
--      l10n_util::GetStringUTF16(IDS_OMNIBOX_CLEAR_ALL));
--  clear_all_button_ = AddChildView(std::move(clear_all_button));
--  RefreshClearAllButtonIcon();
--
--  auto ai_mode_hint_label = std::make_unique<views::Label>(
--      std::u16string(), CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);
--  ai_mode_hint_label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
--  ai_mode_hint_label->SetVisible(false);
--  ai_mode_hint_label_ = AddChildView(std::move(ai_mode_hint_label));
--
--  if (browser_) {
--    extension_debugger_warning_view_ = AddChildView(
--        std::make_unique<extensions::ExtensionDebuggerWarningView>(
--            *profile_, this, omnibox_chip_font_list));
-+page_actions::PageActionContainerView*
-+LocationBarView::page_action_container() {
-+  if (!page_action_container_ && is_initialized_) {
-+    BuildPageActionContainer();
-+    page_action_container_->SetController(GetPageActionController());
-   }
--
--  loading_progress_view_ = AddChildView(
--      std::make_unique<LocationBarProgressView>(profile_->GetPrefs()));
--  loading_progress_view_->SetLocationBarFocused(IsFocusWithin());
--
--  // Initialize the location entry. We do this to avoid a black flash which is
--  // visible when the location entry has just been initialized.
--  Update(nullptr);
--
--  hover_animation_.SetSlideDuration(base::Milliseconds(200));
--
--  is_initialized_ = true;
-+  return page_action_container_;
- }
- 
++
  bool LocationBarView::IsInitialized() const {
-@@ -980,7 +1014,7 @@
- 
-   auto add_trailing_decoration = [&](View* view, int intra_item_padding,
-                                      int edge_padding) {
--    if (view->GetVisible()) {
-+    if (view && view->GetVisible()) {
-       trailing_decorations.AddDecoration(
-           vertical_padding, location_height, /*auto_collapse=*/false,
-           /*max_fraction=*/0, intra_item_padding, edge_padding, view);
-@@ -1499,6 +1533,9 @@
-   PageActionInfo info;
- 
-   bool aim_page_action_is_visible = false;
-+  if (!page_action_container_) {
-+    return info;
-+  }
-   for (views::View* view : page_action_container_->children()) {
-     if (view->GetVisible()) {
-       info.num_page_actions_shown++;
-@@ -1654,6 +1691,32 @@
+   return is_initialized_;
+ }
+@@ -1654,6 +1670,35 @@
    bool visibility_changed = false;
    bool dashboard_updated = false;
  
@@ -226,39 +81,56 @@
 +    content::WebContents* contents = ShouldHideContentSettingImage()
 +                                         ? nullptr
 +                                         : GetContentSettingWebContents();
++    bool any_visible = false;
 +    for (auto& model : unbuilt_content_setting_models_) {
-+      if (ContentSettingImageModel::IsLeftHandSideIndicatorEnabled(
++      if (!ContentSettingImageModel::IsLeftHandSideIndicatorEnabled(
 +              model->image_type())) {
-+        continue;
-+      }
-+      model->Update(contents);
-+      if (model->is_visible()) {
-+        BuildContentSettingViews();
-+        break;
++        model->Update(contents);
++        any_visible |= model->is_visible();
++      } else if (!dashboard_updated) {
++        visibility_changed |=
++            GetPermissionDashboardController()->Update(model.get());
++        dashboard_updated = model->is_visible();
 +      }
 +    }
-+  }
-+  for (auto& model : unbuilt_content_setting_models_) {
-+    if (!dashboard_updated &&
-+        ContentSettingImageModel::IsLeftHandSideIndicatorEnabled(
-+            model->image_type())) {
-+      visibility_changed |=
-+          GetPermissionDashboardController()->Update(model.get());
-+      dashboard_updated = model->is_visible();
++    if (any_visible) {
++      BuildContentSettingViews();
++      for (ContentSettingImageView* v : content_setting_views_) {
++        if (!ContentSettingImageModel::IsLeftHandSideIndicatorEnabled(
++                v->GetType())) {
++          v->UpdateFromModel();
++          visibility_changed |= v->GetVisible();
++        }
++      }
 +    }
++    return visibility_changed;
 +  }
 +
    for (ContentSettingImageView* v : content_setting_views_) {
      const bool was_visible = v->GetVisible();
  
-@@ -1727,7 +1790,9 @@
-       "should_hide_page_actions", should_hide_page_actions);
-   page_actions::PageActionController* page_action_controller =
-       GetPageActionController();
--  page_action_container_->SetController(page_action_controller);
-+  if (page_action_container_) {
-+    page_action_container_->SetController(page_action_controller);
-+  }
+--- a/chrome/browser/ui/views/location_bar/content_setting_image_view.h
++++ b/chrome/browser/ui/views/location_bar/content_setting_image_view.h
+@@ -56,6 +56,7 @@
  
-   if (page_action_controller) {
-     page_action_controller->SetShouldHidePageActions(should_hide_page_actions);
+   // Updates the decoration from the shown WebContents.
+   void Update();
++  void UpdateFromModel();
+ 
+   // Set the color of the button icon. Based on the text color by default.
+   void SetIconColor(std::optional<ui::ColorVariant> color);
+--- a/chrome/browser/ui/views/location_bar/content_setting_image_view.cc
++++ b/chrome/browser/ui/views/location_bar/content_setting_image_view.cc
+@@ -141,6 +141,12 @@
+ 
+   bool force_hide = delegate_->ShouldHideContentSettingImage();
+   content_setting_image_model_->Update(force_hide ? nullptr : web_contents);
++  UpdateFromModel();
++}
++
++void ContentSettingImageView::UpdateFromModel() {
++  content::WebContents* web_contents =
++      delegate_->GetContentSettingWebContents();
+   SetTooltipText(content_setting_image_model_->get_tooltip());
+ 
+   if (!content_setting_image_model_->is_visible()) {

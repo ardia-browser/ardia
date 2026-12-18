@@ -483,6 +483,56 @@ def extract_added_block(patch_text, file_path, start_line, end_line):
     return '\n'.join(added[start:end + 1])
 
 
+def patched_hunks(patch_text, file_path):
+    hunks = []
+    in_file = False
+    for line in patch_text.splitlines():
+        if line.startswith('diff --git '):
+            in_file = line.endswith(' b/' + file_path)
+            continue
+        if not in_file or line.startswith(('---', '+++', 'index ')):
+            continue
+        if line.startswith('@@'):
+            hunks.append({'header': line, 'lines': []})
+        elif hunks and not line.startswith('-'):
+            hunks[-1]['lines'].append(line[1:])
+    return hunks
+
+
+class IsolatedWorldDispatchExitTests(unittest.TestCase):
+    def assert_cleanup_at_dispatch_exit(self, file_path, function, before, cleanup, after):
+        hunks = [hunk for hunk in patched_hunks(ISOLATED_WORLD_PATCH.read_text(), file_path) if cleanup[0] in '\n'.join(hunk['lines'])]
+        self.assertEqual(len(hunks), 1, f'{file_path} clears the allowed click once')
+        self.assertIn(function, hunks[0]['header'])
+        lines = [line.strip() for line in hunks[0]['lines']]
+        start = lines.index(cleanup[0])
+        self.assertEqual(lines[start - 1], before)
+        self.assertEqual(lines[start:start + len(cleanup)], cleanup)
+        self.assertEqual(next(line for line in lines[start + len(cleanup):] if line), after)
+
+    def test_node_dispatch_clears_the_allowed_click_after_listeners_run(self):
+        self.assert_cleanup_at_dispatch_exit(
+            'third_party/blink/renderer/core/dom/events/event_dispatcher.cc',
+            'EventDispatcher::DispatchEventPostProcess(',
+            'event_->SetEventPhase(Event::PhaseType::kNone);',
+            ['if (!event_->isTrusted() && event_->type() == event_type_names::kClick) {',
+             'DOMWrapperWorld::ClearAllowedUntrustedClick(event_);',
+             '}'],
+            '// 8. Set event\'s currentTarget attribute to null.',
+        )
+
+    def test_target_dispatch_clears_the_allowed_click_before_returning(self):
+        self.assert_cleanup_at_dispatch_exit(
+            'third_party/blink/renderer/core/dom/events/event_target.cc',
+            'EventTarget::DispatchEventInternal(Event& event)',
+            'event.SetEventPhase(Event::PhaseType::kNone);',
+            ['if (!event.isTrusted() && event.type() == event_type_names::kClick) {',
+             'DOMWrapperWorld::ClearAllowedUntrustedClick(&event);',
+             '}'],
+            'return dispatch_result;',
+        )
+
+
 @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'a C++ compiler is required')
 class IsolatedWorldTrustedEventsTests(unittest.TestCase):
     def test_blink_isolated_world_filter_and_per_event_site_cancel_handoff(self):

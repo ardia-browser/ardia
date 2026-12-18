@@ -2832,18 +2832,32 @@ test("the Linux password eye keeps the document input listener off on plain text
   assert.equal(broken.listenerTypes(broken.document).filter((t) => t === "input").length, 1, "observer failure falls back to the input listener");
 });
 
-test("a scripted click cancels a pending Linux site peek at window capture ahead of page stopImmediatePropagation", () => {
+const linuxSitePeekClick = ({ scripted }) => {
   const env = loadPageScript({ scriptPath: linuxScriptPath, top: true });
   env.receive("peekConfig", JSON.stringify({ otherSites: true }));
   vm.runInContext(`addEventListener("click", (e) => { if (!e.isTrusted) e.stopImmediatePropagation(); }, true);`, env.context);
   const away = env.createHtmlLink({ href: "https://other.example/story" });
   const path = [away, env.document, env.sandbox];
+  const along = [env.sandbox, env.document, away];
   env.sandbox.dispatchEvent(new env.sandbox.MouseEvent("mousedown", { path, target: away, timeStamp: 10 }));
   env.sandbox.dispatchEvent(new env.sandbox.MouseEvent("mouseup", { path, target: away, timeStamp: 12 }));
-  env.dispatchAlong([env.sandbox, env.document, away], new env.sandbox.MouseEvent("click", { path, target: away, isTrusted: false, timeStamp: 12 }));
+  if (scripted) env.dispatchAlong(along, new env.sandbox.MouseEvent("click", { path, target: away, isTrusted: false, timeStamp: 12 }));
   const click = new env.sandbox.MouseEvent("click", { path, target: away, isTrusted: true, timeStamp: 12 });
-  env.sandbox.dispatchEvent(click);
+  click.bubbles = true;
+  env.dispatchAlong(along, click);
   env.flushTimers();
+  return { click, peeks: env.messages.filter((m) => m.kind === "peek") };
+};
+
+test("a trusted Linux site link click through capture and bubbling peeks the other site", () => {
+  const { click, peeks } = linuxSitePeekClick({ scripted: false });
+  assert.equal(click.defaultPrevented, true);
+  assert.equal(peeks.length, 1);
+  assert.equal(peeks[0].data.url, "https://other.example/story");
+});
+
+test("a scripted click cancels a pending Linux site peek at window capture ahead of page stopImmediatePropagation", () => {
+  const { click, peeks } = linuxSitePeekClick({ scripted: true });
   assert.equal(click.defaultPrevented, false);
-  assert.deepEqual(env.messages.filter((m) => m.kind === "peek"), []);
+  assert.deepEqual(peeks, []);
 });

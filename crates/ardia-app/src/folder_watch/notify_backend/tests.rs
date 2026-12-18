@@ -396,7 +396,7 @@ fn an_ancestor_relay_stops_at_startup_and_while_events_keep_coming() {
             Ancestors::watch(vec![missing.clone(), quiet(top.clone())], move |_| {
                 let _ = &running;
             });
-        assert_eq!(unwatched, [missing.clone()]);
+        assert_eq!(unwatched, std::slice::from_ref(&missing));
         drop(relay.unwrap());
         assert_eq!(end.recv_timeout(wait), ended);
     }

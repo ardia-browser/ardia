@@ -3,9 +3,8 @@ import re
 import tempfile
 import unittest
 
-from support import VALUES, compile_and_run, method as extract
+from support import VALUES, compile_and_run, method as extract, ROOT
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
 APP_HOST = (ROOT / 'src/ardia/linux/ac_linux_app_host.cc').read_text()
 SHUTDOWN_PATHS = ('  void StopLibrary() {', '  void FailStart(const std::string& reason) {', '  void CommitQuit(bool restart) {')
 
@@ -80,6 +79,8 @@ class BrowserWindowInterface;
 bool (*g_ardia_linux_defer_quit)() = nullptr;
 void (*g_ardia_linux_before_shutdown)() = nullptr;
 bool (*g_ardia_linux_automation_window)(const BrowserWindowInterface*) = nullptr;
+namespace content { class WebContents; }
+int (*g_ardia_linux_tab_shown)(content::WebContents*) = nullptr;
 
 struct Stoppable { void Stop() {} void StopAll() {} void Clear() {} };
 template <class T> struct WeakFactory {

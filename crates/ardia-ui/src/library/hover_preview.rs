@@ -53,11 +53,11 @@ pub fn row_pad() -> f32 {
 }
 
 pub fn card_radius() -> f32 {
-    radius::panel()
+    radius::card()
 }
 
 pub fn row_radius() -> f32 {
-    radius::tile()
+    radius::control()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

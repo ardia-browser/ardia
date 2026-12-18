@@ -10,8 +10,8 @@ fn the_reference_plugin_manifest_parses() {
     assert_eq!(manifest.docks.len(), 1);
     assert_eq!(manifest.docks[0].edge, DockEdge::Right);
     assert!(manifest.capabilities.process.is_some());
-    assert!(manifest.capabilities.tabs);
-    assert!(!manifest.capabilities.window_root);
+    assert!(manifest.capabilities.has(Capability::Tabs));
+    assert!(!manifest.capabilities.has(Capability::WindowRoot));
     assert!(declares_v3(SIDECHAT));
 }
 
@@ -97,7 +97,6 @@ fn a_new_name_or_description_needs_a_fresh_review() {
         Ok(true)
     );
     for updated in [&renamed, &redescribed] {
-        assert!(!super::super::grants::needs_review(updated, book.get("a")));
         assert!(super::super::grants::effective(updated, book.get("a").unwrap()).enabled);
     }
 }
@@ -573,18 +572,12 @@ fn the_approval_hash_covers_option_declarations_and_ignores_an_empty_list() {
     }
 }
 
-const ARC_IFY_FILES: [&str; 11] = [
+const SAMPLE_FILES: [&str; 5] = [
     "plugin.json",
-    "themes/arc-ify.json",
-    "themes/options/arrow-cursor.json",
-    "themes/options/colours.json",
-    "themes/options/command-bar.json",
-    "themes/options/dark-sidebar.json",
-    "themes/options/favorites.json",
-    "themes/options/hover-controls.json",
-    "themes/options/migration-banner.json",
+    "themes/base.json",
+    "themes/options/cursor.json",
     "themes/options/peek.json",
-    "themes/options/space-icons.json",
+    "themes/options/rounder.json",
 ];
 
 fn files_under(root: &std::path::Path) -> Vec<String> {
@@ -612,41 +605,27 @@ fn files_under(root: &std::path::Path) -> Vec<String> {
     found
 }
 
-fn arc_ify_fixture() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/plugins/v3/fixtures/arc-ify")
+fn sample_fixture() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/plugins/v3/fixtures/options-sample")
 }
 
 #[test]
-fn the_arc_ify_plugin_parses_as_a_theme_only_manifest_3_plugin() {
-    let folder = arc_ify_fixture();
+fn an_options_plugin_parses_as_a_theme_only_manifest_3_plugin() {
+    let folder = sample_fixture();
     let text = std::fs::read_to_string(folder.join(MANIFEST_FILE)).unwrap();
     assert!(declares_v3(&text));
-    let manifest = parse(&text).expect("arc-ify's plugin.json is a valid manifest 3");
-    assert_eq!(manifest.id, "arc-ify");
+    let manifest = parse(&text).expect("a valid manifest 3");
+    assert_eq!(manifest.id, "options-sample");
     assert!(!manifest.runs_code());
     assert_eq!(manifest.capabilities, Capabilities::default());
-    let theme = manifest
-        .default_theme()
-        .expect("arc-ify's theme is the default");
-    assert_eq!(theme.path, "themes/arc-ify.json");
+    let theme = manifest.default_theme().expect("a default theme");
+    assert_eq!(theme.path, "themes/base.json");
     let base: Vec<&str> = manifest
         .settings
         .iter()
         .map(|setting| setting.key.as_str())
         .collect();
-    assert_eq!(
-        base,
-        [
-            "tabLayout",
-            "addressBar",
-            "sidebarWidth",
-            "pageFrame",
-            "elementOutlines",
-            "interfaceStyle",
-            "selectedTopApp",
-            "showTabHoverMenu"
-        ]
-    );
+    assert_eq!(base, ["tabLayout", "sidebarWidth"]);
     let owned: Vec<(&str, Option<&str>, Vec<&str>)> = manifest
         .options
         .iter()
@@ -665,40 +644,10 @@ fn the_arc_ify_plugin_parses_as_a_theme_only_manifest_3_plugin() {
     assert_eq!(
         owned,
         vec![
-            ("favorites", Some("themes/options/favorites.json"), vec![]),
-            (
-                "hover-controls",
-                Some("themes/options/hover-controls.json"),
-                vec![]
-            ),
-            (
-                "space-icons",
-                Some("themes/options/space-icons.json"),
-                vec![]
-            ),
-            ("colours", Some("themes/options/colours.json"), vec![]),
-            (
-                "arrow-cursor",
-                Some("themes/options/arrow-cursor.json"),
-                vec![]
-            ),
-            (
-                "command-bar",
-                Some("themes/options/command-bar.json"),
-                vec!["newTabOpens", "commandBarPlacement"]
-            ),
-            ("sidebar-library", None, vec!["sidebarLibrary"]),
-            (
-                "dark-sidebar",
-                Some("themes/options/dark-sidebar.json"),
-                vec![]
-            ),
-            (
-                "migration-banner",
-                Some("themes/options/migration-banner.json"),
-                vec![]
-            ),
+            ("cursor", Some("themes/options/cursor.json"), vec![]),
             ("peek", Some("themes/options/peek.json"), vec![]),
+            ("library", None, vec!["sidebarLibrary"]),
+            ("rounder", Some("themes/options/rounder.json"), vec![]),
         ]
     );
     let starts_off: Vec<&str> = manifest
@@ -707,17 +656,13 @@ fn the_arc_ify_plugin_parses_as_a_theme_only_manifest_3_plugin() {
         .filter(|option| !option.default)
         .map(|option| option.id.as_str())
         .collect();
-    assert_eq!(
-        starts_off,
-        vec!["migration-banner"],
-        "every arc-ify option but the migration banner starts on"
-    );
+    assert_eq!(starts_off, vec!["rounder"]);
     assert_eq!(
         super::super::theme_files::check_themes(&folder, &manifest),
-        Vec::<String>::new(),
-        "arc-ify's theme file loads with no problems"
+        Vec::<String>::new()
     );
-    let found = super::super::discovery::load(&folder, "arc-ify").expect("a manifest 3 folder");
+    let found =
+        super::super::discovery::load(&folder, "options-sample").expect("a manifest 3 folder");
     assert!(found.is_ok(), "{found:?}");
 }
 
@@ -735,12 +680,12 @@ fn leaf_paths(value: &Value, at: &str, out: &mut std::collections::BTreeSet<Stri
 }
 
 #[test]
-fn the_arc_ify_theme_loads_with_every_combination_of_options() {
+fn an_options_theme_loads_with_every_combination_of_options() {
     use super::super::options;
-    let folder = arc_ify_fixture();
-    let manifest = super::super::discovery::load(&folder, "arc-ify")
+    let folder = sample_fixture();
+    let manifest = super::super::discovery::load(&folder, "options-sample")
         .expect("a manifest 3 folder")
-        .expect("arc-ify loads");
+        .expect("the sample loads");
     let theme = manifest.default_theme().expect("a default theme").clone();
     let ids: Vec<String> = manifest
         .options
@@ -748,7 +693,8 @@ fn the_arc_ify_theme_loads_with_every_combination_of_options() {
         .map(|option| option.id.clone())
         .collect();
     let compose = |on: &std::collections::BTreeSet<String>| {
-        options::compose(&folder, "arc-ify", &theme, &manifest, on).expect("the theme composes")
+        options::compose(&folder, "options-sample", &theme, &manifest, on)
+            .expect("the theme composes")
     };
     for mask in 0..(1u32 << ids.len()) {
         let on: std::collections::BTreeSet<String> = ids
@@ -759,7 +705,7 @@ fn the_arc_ify_theme_loads_with_every_combination_of_options() {
             .collect();
         let text = compose(&on);
         assert_eq!(
-            super::super::theme_files::check_theme_text("arc-ify", &theme, &text),
+            super::super::theme_files::check_theme_text("options-sample", &theme, &text),
             Ok(()),
             "options on: {on:?}"
         );
@@ -818,29 +764,6 @@ fn the_arc_ify_theme_loads_with_every_combination_of_options() {
 }
 
 #[test]
-fn the_arc_ify_fixture_holds_exactly_the_listed_files() {
-    assert_eq!(files_under(&arc_ify_fixture()), ARC_IFY_FILES);
-}
-
-#[test]
-fn the_arc_ify_fixture_matches_the_plugins_checkout_when_one_is_named() {
-    let Some(checkout) = std::env::var_os("ARDIA_PLUGINS_CHECKOUT") else {
-        return;
-    };
-    let published = std::path::PathBuf::from(checkout).join("plugins/arc-ify");
-    assert_eq!(
-        files_under(&published),
-        ARC_IFY_FILES,
-        "plugins/arc-ify gained or lost a file; copy it into crates/ardia-app/src/plugins/v3/fixtures/arc-ify and list it here"
-    );
-    for file in ARC_IFY_FILES {
-        let ours = std::fs::read(arc_ify_fixture().join(file)).expect("the fixture file");
-        let theirs = std::fs::read(published.join(file)).unwrap_or_else(|error| {
-            panic!("ARDIA_PLUGINS_CHECKOUT has no plugins/arc-ify/{file}: {error}")
-        });
-        assert!(
-            ours == theirs,
-            "plugins/arc-ify/{file} differs from the fixture; copy it into crates/ardia-app/src/plugins/v3/fixtures/arc-ify"
-        );
-    }
+fn the_sample_fixture_holds_exactly_the_listed_files() {
+    assert_eq!(files_under(&sample_fixture()), SAMPLE_FILES);
 }

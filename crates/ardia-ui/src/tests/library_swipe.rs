@@ -518,26 +518,26 @@ fn swipe_path(browser: &Browser, cx: &mut TestAppContext, steps: &[f32], hold_ms
 }
 
 #[gpui::test]
-fn a_space_swipe_taps_the_alignment_haptic_through_the_host(cx: &mut TestAppContext) {
+fn a_space_swipe_ticks_once_when_the_space_lands(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let home = with_second_profile(&browser, cx);
-    let before = browser.host.haptic_alignments();
+    let before = crate::primitives::haptics::space_switch_ticks();
     swipe(&browser, cx, -40.0);
     rest(&browser, cx);
     assert_ne!(profile_of(&browser), home);
-    assert_eq!(browser.host.haptic_alignments() - before, 1);
+    assert_eq!(crate::primitives::haptics::space_switch_ticks() - before, 1);
 }
 
 #[gpui::test]
-fn swiping_into_the_library_taps_the_alignment_haptic_once(cx: &mut TestAppContext) {
+fn swiping_into_the_library_ticks_once_when_it_lands(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     with_second_profile(&browser, cx);
     library_on(&browser, cx, true);
-    let before = browser.host.haptic_alignments();
+    let before = crate::primitives::haptics::space_switch_ticks();
     swipe(&browser, cx, 40.0);
     rest(&browser, cx);
     assert!(open(&browser));
-    assert_eq!(browser.host.haptic_alignments() - before, 1);
+    assert_eq!(crate::primitives::haptics::space_switch_ticks() - before, 1);
 }
 
 #[gpui::test]
@@ -545,7 +545,7 @@ fn a_swipe_reversed_before_lifting_leaves_the_library_shut(cx: &mut TestAppConte
     let browser = Browser::open(cx);
     let home = with_second_profile(&browser, cx);
     library_on(&browser, cx, true);
-    let before = browser.host.haptic_alignments();
+    let before = crate::primitives::haptics::space_switch_ticks();
     let mut there_and_back = vec![30.0; 12];
     there_and_back.extend([-30.0; 12]);
     swipe_path(&browser, cx, &there_and_back, 300);
@@ -554,9 +554,9 @@ fn a_swipe_reversed_before_lifting_leaves_the_library_shut(cx: &mut TestAppConte
     assert_eq!(lead(&browser), 0.0);
     assert_eq!(profile_of(&browser), home);
     assert_eq!(
-        browser.host.haptic_alignments() - before,
-        2,
-        "out to the library and back home again"
+        crate::primitives::haptics::space_switch_ticks() - before,
+        0,
+        "a swipe that never lands ticks nothing"
     );
 }
 

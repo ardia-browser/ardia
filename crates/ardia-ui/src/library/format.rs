@@ -94,7 +94,7 @@ pub fn download_line(download: &Download, exists: bool) -> DownloadLine {
     }
     match download.state {
         DownloadState::Failed => DownloadLine::loud("Failed"),
-        DownloadState::Cancelled => DownloadLine::quiet("Cancelled"),
+        DownloadState::Cancelled => DownloadLine::quiet("Canceled"),
         DownloadState::Finished if exists => {
             DownloadLine::quiet(byte_size(if download.total > 0.0 {
                 download.total
@@ -793,7 +793,7 @@ mod tests {
         let failed = download(|d| d.state = DownloadState::Failed);
         assert_eq!(download_line(&failed, true), DownloadLine::loud("Failed"));
         let cancelled = download(|d| d.state = DownloadState::Cancelled);
-        assert_eq!(download_line(&cancelled, true).text, "Cancelled");
+        assert_eq!(download_line(&cancelled, true).text, "Canceled");
         let unknown_size = download(|d| {
             d.state = DownloadState::Downloading;
             d.total = 0.0;

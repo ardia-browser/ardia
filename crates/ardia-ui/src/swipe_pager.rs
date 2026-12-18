@@ -308,6 +308,12 @@ impl SwipePager {
         self.gesture = None;
     }
 
+    pub fn reset(&mut self, at: f32) {
+        self.gesture = None;
+        self.holding = false;
+        self.place(at);
+    }
+
     pub fn shift(&mut self, by: f32) {
         self.position += by;
         if let Some(settle) = self.settle.as_mut() {
@@ -322,6 +328,7 @@ impl SwipePager {
     }
 
     pub fn settle_to(&mut self, to: f32, velocity: f32, now: Instant) {
+        self.holding = false;
         if self.still {
             self.place(to);
             return;
@@ -343,7 +350,6 @@ impl SwipePager {
     pub fn abandon(&mut self, rest: f32, now: Instant) {
         self.gesture = None;
         if self.holding || (self.position - rest).abs() > REST {
-            self.holding = false;
             self.settle_to(rest, 0.0, now);
         }
     }
@@ -446,7 +452,6 @@ impl SwipePager {
 
     pub fn land(&mut self, target: f32, release: Release, unit: f32, now: Instant) {
         let toward = (target - self.position) * release.velocity > 0.0;
-        self.holding = false;
         self.swallowing = true;
         self.settle_to(
             target,

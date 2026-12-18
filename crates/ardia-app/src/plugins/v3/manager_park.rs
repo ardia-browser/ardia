@@ -3,6 +3,7 @@ use std::sync::Arc;
 use ardia_telemetry::plugins_v3::{self as telemetry, Event};
 
 use super::super::discovery::{self, Found};
+use super::super::hot_reload::{apply::apply_locked, plan::Plan};
 use super::super::manifest::valid_id;
 use super::super::pillars;
 use super::{Entry, Manager};
@@ -19,7 +20,7 @@ impl Manager {
                 .book
                 .lock()
                 .get(id)
-                .is_some_and(|grants| grants.enabled)
+                .is_some_and(super::super::grants::Grants::is_enabled)
     }
 
     pub(super) fn recover_parked(&self) {
@@ -31,7 +32,9 @@ impl Manager {
             let book = self.book.lock();
             let mut plugins = self.plugins.lock();
             for id in owners {
-                let approved = book.get(&id).is_some_and(|grants| grants.enabled);
+                let approved = book
+                    .get(&id)
+                    .is_some_and(super::super::grants::Grants::is_enabled);
                 if !approved || !valid_id(&id) || plugins.contains_key(&id) {
                     continue;
                 }
@@ -152,8 +155,22 @@ impl Manager {
         }
     }
 
+    pub(in super::super) fn apply_hot_reload_if(
+        self: &Arc<Self>,
+        id: &str,
+        plan: &Plan,
+        current: impl FnOnce() -> bool,
+    ) -> Option<Result<(), String>> {
+        let _serial = self.lifecycle.lock();
+        current().then(|| apply_locked(self, id, plan))
+    }
+
     pub fn reload(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let _serial = self.lifecycle.lock();
+        self.reload_locked(id)
+    }
+
+    pub(in super::super) fn reload_locked(self: &Arc<Self>, id: &str) -> Result<(), String> {
         if self.refuses_in_safe_mode() {
             return Err(super::super::safe_mode::SAFE_MODE_ON.into());
         }
@@ -164,6 +181,7 @@ impl Manager {
         if !self.is_running(id) && !self.parks(id) {
             self.retire_declared(id);
         }
+        self.env.changed();
         started
     }
 }

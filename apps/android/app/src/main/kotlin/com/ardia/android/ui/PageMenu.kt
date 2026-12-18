@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.ElementZapController
 import com.ardia.android.browse.LinkMenu
+import com.ardia.android.browse.LinkPeek
 import com.ardia.android.reading.readingMenuRows
 import com.ardia.android.reading.rememberReadingMenuState
 import com.ardia.android.theme.MaterialType
@@ -72,7 +74,7 @@ import com.ardia.browser.PageZoom
 import com.ardia.browser.PressTarget
 import com.ardia.design.ArdiaSymbols
 import com.ardia.design.Corners
-import com.ardia.design.Motion
+import com.ardia.design.LocalReduceMotion
 import com.ardia.mobile.Tab
 import kotlinx.coroutines.launch
 
@@ -96,6 +98,7 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val reduceMotion = LocalReduceMotion.current
     val scope = rememberCoroutineScope()
     val state = page?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)
     val url = state.url ?: tab.url
@@ -119,11 +122,12 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
     ModalBottomSheet(
         onDismissRequest = browser::closePageMenu,
         sheetState = sheet,
+        modifier = Modifier.statusBarsPadding(),
         containerColor = scheme.surfaceContainerLow,
         dragHandle = null,
     ) {
         BackHandler(enabled = pane == PageMenuPane.Site) { pane = PageMenuPane.Main }
-        AnimatedContent(targetState = pane, transitionSpec = { paneTransition(targetState == PageMenuPane.Site) }, label = "page-menu-pane") { shown ->
+        AnimatedContent(targetState = pane, transitionSpec = { paneTransition(targetState == PageMenuPane.Site, reduceMotion) }, label = "page-menu-pane") { shown ->
             if (shown == PageMenuPane.Site) {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
                     PageSiteSettingsPane(browser, tab, page, state, back = { pane = PageMenuPane.Main }, dismiss = dismiss, note = feedback) { feedback = it }
@@ -271,10 +275,13 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
     }
 }
 
-private fun paneTransition(forward: Boolean): ContentTransform {
+private fun paneTransition(forward: Boolean, reduceMotion: Boolean): ContentTransform {
+    val enter = fadeIn(BrowserMotion.fade.spec())
+    val exit = fadeOut(BrowserMotion.fade.spec())
+    if (reduceMotion) return enter togetherWith exit
     val direction = if (forward) 1 else -1
-    return (slideInHorizontally(Motion.snappy.spec()) { it * direction } + fadeIn(Motion.snappy.spec())) togetherWith
-        (slideOutHorizontally(Motion.snappy.spec()) { -it * direction / 3 } + fadeOut(Motion.snappy.spec()))
+    return (slideInHorizontally(BrowserMotion.snap.spec()) { it * direction } + enter) togetherWith
+        (slideOutHorizontally(BrowserMotion.snap.spec()) { -it * direction / 3 } + exit)
 }
 
 @Composable
@@ -376,7 +383,8 @@ fun LinkMenuSheet(browser: Browser, menu: LinkMenu) {
         is PressTarget.Link -> target.url
         is PressTarget.Image -> target.linkUrl
     }
-    val privately = browser.tab(menu.tabId)?.isPrivate == true
+    val privately = menu.isPrivate
+    val peekable = LinkPeek.peekableLink(target, menu.inPeek)
     ModalBottomSheet(onDismissRequest = browser::dismissLinkMenu, containerColor = scheme.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(
@@ -388,6 +396,7 @@ fun LinkMenuSheet(browser: Browser, menu: LinkMenu) {
                 overflow = TextOverflow.Ellipsis,
             )
             MenuGroup {
+                if (peekable != null) item { MenuRow(ArdiaSymbols.squareOnSquare, PeekWords.PEEK) { browser.peekLink(menu, peekable) } }
                 if (link != null) {
                     item { MenuRow(ArdiaSymbols.plus, if (privately) "Open in New Incognito Tab" else "Open in New Tab") { browser.openLink(link, privately, background = true) } }
                     if (!privately) item { MenuRow(ArdiaSymbols.eyes, "Open in Incognito Tab") { browser.openLink(link, true, background = false) } }

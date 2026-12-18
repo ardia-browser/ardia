@@ -6,6 +6,7 @@ string_enum!(Command {
     NewIncognitoWindow = "newIncognitoWindow",
     NewLittleArdia = "newLittleArdia",
     ToggleOpenLinksInLittleArdia = "toggleOpenLinksInLittleArdia",
+    SearchWithLittleArdia = "searchWithLittleArdia",
     ReopenClosedTab = "reopenClosedTab",
     ReopenClosedWindow = "reopenClosedWindow",
     RestoreClosed = "restoreClosed",
@@ -409,6 +410,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         Command::ToggleOpenLinksInLittleArdia,
         "Open Links from Other Apps in Main Window",
     ),
+    spec(Command::SearchWithLittleArdia, "Search with Little Ardia"),
     spec(Command::ReopenClosedTab, "Reopen Closed Tab")
         .symbol("arrow.uturn.backward")
         .keys(&["⇧⌘T"])
@@ -809,6 +811,12 @@ pub const DESKTOP_KEYS: &[(&str, &[&str])] = &[
     ("forceReload", &["⇧⌘R", "⇧F5"]),
     ("devTools", &["⇧⌘I", "⌥⌘I"]),
     ("emailPageLocation", &[]),
+    ("showHistory", &["⌘H"]),
+    ("viewSource", &["⌘U"]),
+    ("clearBrowsingData", &["⇧⌘⌦"]),
+    ("manageBookmarks", &["⇧⌘O"]),
+    ("findNext", &["⌘G", "F3"]),
+    ("findPrevious", &["⇧⌘G", "⇧F3"]),
     ("jumpToSelection", &[]),
     ("downloads", &["⌘J", "⌥⌘L"]),
     ("javaScriptConsole", &["⇧⌘J", "⌥⌘J"]),
@@ -823,6 +831,8 @@ pub const DESKTOP_KEYS: &[(&str, &[&str])] = &[
     ("moveSplitPaneRight", &["⌥⇧→"]),
     ("moveSplitPaneUp", &["⌥⇧↑"]),
     ("moveSplitPaneDown", &["⌥⇧↓"]),
+    ("moveTabDown", &["⇧⌘⇟"]),
+    ("moveTabUp", &["⇧⌘⇞"]),
     ("tabSwitcher:forward", &["⌘⇥"]),
     ("tabSwitcher:backward", &["⇧⌘⇥"]),
     ("std:quit:", &["⇧⌘Q"]),

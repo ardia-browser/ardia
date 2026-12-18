@@ -55,11 +55,12 @@ impl Drop for FinishColdStart {
 #[derive(Default)]
 pub struct SyncInit {
     building: bool,
-    closed: bool,
+    pub(super) closed: bool,
     waiters: Vec<Waiter>,
     choices: Vec<HeldChoice>,
     cold_start: Option<Arc<ColdStart>>,
     drain_save: Arc<parking_lot::Mutex<()>>,
+    pub(super) folder_watch: super::folder_watch::SyncFolderWatch,
 }
 
 impl SyncInit {
@@ -98,10 +99,6 @@ pub fn when_ready(
         Some((engine, then)) => then(engine),
         None => warm(coordinator),
     }
-}
-
-pub fn choose(coordinator: &AppCoordinator, choice: SyncChoice) {
-    choose_then(coordinator, choice, None);
 }
 
 pub fn choose_then(coordinator: &AppCoordinator, choice: SyncChoice, ack: Option<ChoiceAck>) {
@@ -355,8 +352,9 @@ fn install(
         return;
     }
     let me = coordinator.weak();
-    engine.set_sink(Arc::new(move |_| {
+    engine.set_sink(Arc::new(move |engine| {
         if let Some(coordinator) = me.upgrade() {
+            super::folder_watch::SyncFolderWatch::sync_coordinator(&coordinator, engine);
             coordinator.signal.emit(HostTopics::SYNC);
         }
     }));
@@ -364,8 +362,10 @@ fn install(
         let mut bridge = coordinator.bridge.lock();
         bridge.sync_engine = Some(engine.clone());
         bridge.shared_folders = Some(shared.clone());
+        bridge.sync_init.folder_watch.start(&engine);
         std::mem::take(&mut bridge.sync_init.choices)
     };
+    super::folder_watch::SyncFolderWatch::sync_coordinator(coordinator, &engine);
     for choice in held {
         apply_choice(&engine, choice);
     }
@@ -379,14 +379,6 @@ fn install(
 
 pub fn running(coordinator: &AppCoordinator) -> Option<Arc<SyncEngine>> {
     coordinator.bridge.lock().sync_engine.clone()
-}
-
-pub fn shutdown(coordinator: &AppCoordinator) -> bool {
-    shutdown_within(coordinator, crate::sync_engine::QUIT_WAIT)
-}
-
-pub fn shutdown_within(coordinator: &AppCoordinator, wait: std::time::Duration) -> bool {
-    shutdown_by(coordinator, std::time::Instant::now() + wait).succeeded
 }
 
 pub fn shutdown_by(
@@ -406,14 +398,16 @@ pub fn shutdown_saving_choices_by(
     deadline: std::time::Instant,
 ) -> ardia_state::settled::Settled {
     use ardia_state::settled::Settled;
-    let (cold_start, drain_save) = {
+    let (cold_start, drain_save, folder_watcher) = {
         let mut bridge = coordinator.bridge.lock();
         bridge.sync_init.closed = true;
         (
             bridge.sync_init.cold_start.clone(),
             bridge.sync_init.drain_save.clone(),
+            bridge.sync_init.folder_watch.stop_handle(),
         )
     };
+    super::folder_watch::SyncFolderWatch::stop(folder_watcher);
     if let Some(engine) = running(coordinator) {
         engine.host().stop_waiting_for_main();
     }
@@ -735,13 +729,9 @@ mod deferred_choice_tests {
 
         let _scope = crate::control_scope::ControlScope::isolated();
         let data = tempfile::tempdir().unwrap();
-        let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("history"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "history",
+        )));
         let engine = SyncEngine::with_parts(
             data.path(),
             true,

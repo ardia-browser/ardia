@@ -1,17 +1,36 @@
 import assert from "node:assert/strict";
+import land from "../.github/land/gate.cjs";
+import design from "../tools/lint-rules/design-system.cjs";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import baseline from "./gpui-invariants-baseline.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const read = (path) => readFileSync(join(root, path), "utf8");
+const readCache = new Map();
+const read = (path) => {
+  let text = readCache.get(path);
+  if (text === undefined) {
+    text = readFileSync(join(root, path), "utf8");
+    readCache.set(path, text);
+  }
+  return text;
+};
 const matches = (text, pattern) => [...text.matchAll(pattern)].map((match) => match[1]);
 const quoted = (text) => matches(text, /"([^"\n]+)"/g);
-const withoutComments = (text) => text.replace(/\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
-  (token) => token.startsWith("/") ? token.replace(/[^\n]/g, " ") : token);
+const withoutCommentsCache = new Map();
+const withoutComments = (text) => {
+  let clean = withoutCommentsCache.get(text);
+  if (clean === undefined) {
+    clean = text.replace(/\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+      (token) => token.startsWith("/") ? token.replace(/[^\n]/g, " ") : token);
+    withoutCommentsCache.set(text, clean);
+  }
+  return clean;
+};
 
 function files(dir, filter) {
   return readdirSync(join(root, dir), { withFileTypes: true }).flatMap((entry) => {
@@ -34,7 +53,15 @@ function requireParity(wanted, actual, exceptions = {}) {
   assert.deepEqual(Object.keys(exceptions).filter((key) => !missing.has(key)), [], "remove unused parity exemptions");
 }
 
-const rust = (dir) => files(dir, (path) => /\.rs$/.test(path) && !/(?:^|\/)[^/]*tests?\.rs$/.test(path));
+const rustCache = new Map();
+const rust = (dir) => {
+  let list = rustCache.get(dir);
+  if (list === undefined) {
+    list = files(dir, (path) => /\.rs$/.test(path) && !/(?:^|\/)[^/]*tests?\.rs$/.test(path));
+    rustCache.set(dir, list);
+  }
+  return list;
+};
 const sync = "crates/ardia-sync/src";
 const app = "crates/ardia-app/src";
 const webkit = "crates/ardia-webkit/src";
@@ -42,7 +69,10 @@ const counted = "crates/ardia-telemetry/src/counted.rs";
 const ui = "crates/ardia-ui/src";
 const state = "crates/ardia-state/src";
 const testModule = /^[ \t]*#\[cfg\((?:test|all\([^)]*\btest\b[^)]*\))\)\]\s*\n[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod \w+\s*\{/gm;
+const productionCache = new Map();
 const production = (text) => {
+  const cached = productionCache.get(text);
+  if (cached !== undefined) return cached;
   const code = withoutComments(text);
   const literal = /\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'/g;
   const blank = code.replace(literal, (token) => token.replace(/[^\n]/g, " "));
@@ -58,7 +88,9 @@ const production = (text) => {
     kept += code.slice(from, match.index) + code.slice(match.index, at + 1).replace(/[^\n]/g, "");
     from = at + 1;
   }
-  return kept + code.slice(from);
+  const result = kept + code.slice(from);
+  productionCache.set(text, result);
+  return result;
 };
 
 test("macOS frames leave the display cycle to AppKit and use guarded subtree layout", () => {
@@ -75,12 +107,91 @@ test("macOS frames leave the display cycle to AppKit and use guarded subtree lay
   }
 });
 
+test("dialogs, empty states and page rows draw through their shared primitives", () => {
+  const source = (path) => maskLiterals(production(read(`${ui}/${path}.rs`)));
+  const requireCalls = (path, name, ...calls) => {
+    const fn = rustFns(source(path)).find((item) => item.name === name);
+    assert.ok(fn, `${path} ${name}`);
+    for (const call of calls) assert.ok(fn.body.includes(call), `${path} ${name} must use ${call}`);
+  };
+  requireCalls("pages/history", "clear_dialog", "Dialog::sheet(", "PushButton::new");
+  requireCalls("profiles/layer", "sheet_frame", "Dialog::sheet(");
+  requireCalls("bookmarks_bar/dialog", "render_prompt", "Dialog::sheet(", "PushButton::new");
+  requireCalls("bookmarks_bar/dialog", "render", "Dialog::sheet(", "dialog_actions(");
+  for (const path of ["report/sheet", "shell_widgets"]) {
+    assert.match(source(path), /Dialog::sheet\(/, `${path} draws its modal with Dialog::sheet`);
+  }
+  for (const path of ["pages/history", "report/sheet", "profiles/layer", "bookmarks_bar/dialog", "shell_widgets"]) {
+    assert.doesNotMatch(source(path), /Dialog::layer\(/, `${path} builds its own scrim instead of using Dialog`);
+  }
+  requireCalls("pages/downloads", "download_card", "ListRow::new", "group_frame(");
+  requireCalls("settings/mod", "results", "list::empty_state(");
+  requireCalls("settings/panes", "shortcut_list", "list::empty_state(");
+  requireCalls("settings/subpages", "passwords_page", "list::empty_state(");
+  requireCalls("settings/automations/calendar", "blocks", "list::empty_state_with(");
+  for (const path of [...rust(`${ui}/pages`), ...rust(`${ui}/report`)]) {
+    assert.doesNotMatch(maskLiterals(production(read(path))), /\bp\.group_(?:box|stroke)\b/, `${path} paints a page card with the sidebar tab-group colors; use group_fill and group_border`);
+  }
+});
+
+test("Settings uses shared Design System controls and themed values", () => {
+  const source = (path) => maskLiterals(production(read(`${ui}/${path}.rs`)));
+  const requireCalls = (path, name, ...calls) => {
+    const fn = rustFns(source(path)).find((item) => item.name === name);
+    assert.ok(fn, name);
+    for (const call of calls) assert.ok(fn.body.includes(call), `${path} ${name} must use ${call}`);
+  };
+  requireCalls("settings/mod", "pane_list", "ListRow::new");
+  requireCalls("primitives/controls/forms/fields", "search_field_box", "search_box(");
+  requireCalls("settings/search_field", "search_field", "search_field_box(", "KeyCap::hint(");
+  requireCalls("settings/panes", "row_shell", "FormRow::new", "row_description(");
+  requireCalls("settings/panes/shortcut_fields", "shortcut_row", "FormRow::new");
+  requireCalls("settings/panes", "section_header", "list::group_header(");
+  for (const file of ["subpages", "sync_sheets"]) requireCalls(`settings/${file}`, "header", "list::group_header(");
+  requireCalls("settings/memo", "group_piece", "list::group_frame(");
+  requireCalls("settings/panes", "inline_row", "PushButton::new");
+  requireCalls("settings/panes", "checklist", "Select::new", ".multiple(");
+  requireCalls("settings/automations/parts", "render", "Row::new");
+  requireCalls("pages/components/surfaces", "settings", "list::group_header(", "Row::new", "PushButton::new", "KeyCap::new");
+  for (const path of rust(`${ui}/settings`)) {
+    const code = maskLiterals(production(read(path)));
+    assert.doesNotMatch(code, /\b0x[\da-f_]{6,8}\b|\b(?:rgb|rgba|hsla)\(\s*[\d.]/i, path);
+    assert.doesNotMatch(code, /\.(?:rounded(?:_\w+)?|text_size|line_height)\(\s*px\(\s*\d|\.square\([^,()]+,\s*\d/, path);
+  }
+});
+
+function rawSettingsMenu(path, text) {
+  let code = maskLiterals(production(text));
+  if (path === `${ui}/settings/fitted_menu.rs`) {
+    const show = rustFns(code).find((fn) => fn.name === "show")?.body ?? "";
+    const guarded = /host\.native_menus\(\)\s*&&\s*let Some\(reply\) = host\.show_menu\(/;
+    if (show.includes("popup.update(")) code = code.replace(show, show.replace(guarded, ""));
+  }
+  if (path === `${ui}/settings/sync_sheets.rs`) {
+    const sync = rustFns(code).find((fn) => fn.name === "show_menu")?.body ?? "";
+    code = code.replace(sync, sync.replace(/view\.host\.show_menu\(items\)/, ""));
+  }
+  return /\.\s*show_menu\s*\(/.test(code);
+}
+
+test("Settings and theme editors route native menus through the fitted fallback", () => {
+  const editors = ["theme_editor", "ntp/personalize", "onboarding/mod"].map((name) => `${ui}/${name}.rs`);
+  const paths = [...rust(`${ui}/settings`), ...rust(`${ui}/theme_editor`), ...editors];
+  const raw = "fn open() { view.host\n    .show_menu(items); }";
+  assert.ok(rawSettingsMenu(`${ui}/settings/fitted_menu.rs`, raw));
+  assert.ok(rawSettingsMenu(`${ui}/settings/sync_sheets.rs`, raw));
+  assert.deepEqual(paths.filter((path) => rawSettingsMenu(path, read(path))), [],
+    "Use Popup::show so hosts without native menus still get a choice");
+});
+
 const settingsTargets = () => {
   const rows = read(`${ui}/settings/rows.rs`);
+  const navigation = read(`${ui}/settings/navigation.rs`);
   const detail = read(`${ui}/settings/destination.rs`);
   return new Set([
     ...matches(block(rows, /(?:const fn meta|pub const fn title)[\s\S]*?match self \{([\s\S]*?)\n        \}/, "GPUI pane titles"), /=>\s*\(?\s*"([^"]+)"/g),
     ...matches(block(rows, /const SECTION_ALIASES[^=]+=[^\[]*\[([\s\S]*?)\];/, "GPUI pane aliases"), /\("([^"]+)", Pane::/g),
+    ...matches(block(navigation, /pub fn key\(self\)[^{]+\{\s*match self \{([\s\S]*?)\n        \}/, "Settings subpages"), /=> "([a-zA-Z]+)"/g),
     ...matches(block(detail, /pub fn from_section[\s\S]*?match lower\.as_str\(\) \{([\s\S]*?)\n            _ =>/, "GPUI Settings destinations"), /"([a-z]+)"(?=[ |])/g),
   ].map((name) => name.toLowerCase()));
 };
@@ -91,11 +202,127 @@ const isDestination = (route, native, sections) => {
   return native.has(host) && (host !== "settings" || !section || sections.has(section));
 };
 
+test("Design System lint blocks new violations even when an old one disappears", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "ardia-design-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
+  git("init", "--quiet");
+  mkdirSync(join(cwd, ui), { recursive: true });
+  const file = ui + "/panel.rs";
+  writeFileSync(join(cwd, file), "old\nstable\nother\nremoved\n");
+  git("add", "--", file);
+  const base = git("write-tree");
+  writeFileSync(join(cwd, file), "old\nstable\nother\nnew\n");
+  writeFileSync(join(cwd, ui, "new.rs"), "new\n");
+  const changes = design.changedLines(cwd, base, env);
+  const match = (line, ruleId, path = file) => design.regression({
+    ruleId, file: path, range: { start: { line }, end: { line } },
+  }, changes);
+  for (const rule of ["no-raw-color-literal", "no-raw-rounded-literal", "no-raw-typography", "no-raw-text-size", "no-restyle-primitive", "no-local-control", "no-restyle-shell", "restyled-primitive", "hand-text-style", "hand-text-pair", "hand-built-card-or-pill"]) {
+    assert.equal(match(0, rule), false, rule);
+    assert.equal(match(3, rule), true, rule);
+    assert.equal(match(0, rule, ui + "/new.rs"), true, rule);
+  }
+  assert.equal(match(3, "unrelated-warning"), false);
+});
+
+test("all production desktop surfaces require before and after proof at the Land gate", () => {
+  for (const file of [...rust(ui), ...rust("crates/ardia-theme/src")]) {
+    const facts = land.visualFacts({ bodyHTML: "<p>Verified manually</p>", files: { nodes: [{ path: file }], totalCount: 1 } });
+    assert.equal(facts.state, "none", file);
+  }
+});
+
+const controlFunctions = (source) => matches(maskLiterals(production(source)),
+  /^pub(?:\(crate\))?\s+fn\s+(\w+)\b[^{}]*?\)\s*->\s*(?:impl\s+)?(?:\w+::)*(?:Div|AnyElement|IntoElement|PagePanel|Stateful<[^>]*Div>|ProgressTrack|Badge)(?=\s*[{+])/gm);
+
+test("shared control functions require a rendered gallery example", () => {
+  const code = (dir) => rust(ui + "/" + dir).map((path) => read(path)).join("\n");
+  const gallery = maskLiterals(production(code("pages/components")));
+  const names = new Set(controlFunctions(code("primitives/controls")));
+  assert.ok(names.has("primary_button") && names.has("progress_bar") && names.has("radio"));
+  const via = new Map([
+    ["circle_button", "back_button("], ["secondary_button_face", "secondary_button("],
+    ["color_swatch", "profile_swatch("], ["mark", "Checkbox::new("],
+    ["search_box", "search_field_box("],
+    ["pill_surface", "pill_face("],
+    ["multiline_field_box", "multiline_text_field("], ["keyboard_only", "Segmented::new("],
+    ["keycap", "KeyCap::new("], ["badge", "Badge::new("],
+    ["surface", "popover_panel("], ["hover_card", "hover_card_surface("],
+    ["popover", "pointed_popover("],
+  ]);
+  for (const [name, parent] of via) {
+    assert.ok(names.has(name), "remove stale gallery mapping for " + name);
+    assert.ok(gallery.includes(parent), "missing " + name + " example via " + parent);
+  }
+  for (const name of names) {
+    if (!via.has(name)) assert.match(gallery, new RegExp("\\b" + name + "\\s*\\("), "missing Design System example for " + name);
+  }
+  assert.equal(matches(gallery, /\b(progress_bar)\s*\(/g).length, 1, "show one horizontal progress example");
+});
+
+test("the Dev gallery references each shared control variant and color role", () => {
+  const gallery = rust(`${ui}/pages/components`).map((path) => maskLiterals(production(read(path)))).join("\n");
+  const primitives = rust(`${ui}/primitives`).map((path) => maskLiterals(production(read(path)))).join("\n");
+  const exported = new Set(matches(primitives, /pub(?:\(crate\))? struct (\w+)/g));
+  const renderers = matches(primitives, /impl(?:<[^{}]*?>)?\s+(?:gpui::)?RenderOnce\s+for\s+(\w+)/g).filter((name) => exported.has(name));
+  assert.ok(renderers.includes("PushButton") && renderers.includes("Segmented"));
+  const examples = new Map([
+    ["Dialog", ["panel_surface", "dialog_title", "dialog_actions"]],
+    ["ProgressTrack", ["progress_bar"]],
+    ["SectionLabel", ["section_label"]],
+  ]);
+  for (const name of renderers) {
+    if (name === "SheetFocus") continue;
+    if (examples.has(name)) {
+      for (const part of examples.get(name)) assert.ok(gallery.includes(`${part}(`), `missing ${name} example using ${part}`);
+    } else {
+      assert.match(gallery, new RegExp(`\\b${name}(?:::|\\s*\\{)`), `missing ${name} example`);
+    }
+  }
+  for (const part of [
+    "selected_pill::pill_face", "hover_card::action_face", "controls::site_controls_panel",
+    "flow_buttons::back_button", "flow_buttons::primary_button", "flow_buttons::secondary_button",
+    "parts::option_radio", "parts::option_check", "parts::check_tile", "parts::select_tile", "parts::option_row",
+    "Divider::horizontal", "Divider::vertical", "progress_ring", "progress_bar", "text_field_box",
+    "multiline_text_field", "radio", "tooltip_above_plate_raw", "toast_card", "toast_capsule",
+  ]) {
+    assert.ok(gallery.includes(`${part}(`), `missing ${part} example`);
+  }
+  const variants = [
+    ["controls/buttons", ["ButtonKind", "BadgeTone", "BadgeSize"]],
+    ["controls/forms", ["ToggleLook", "RadioLook"]],
+    ["shapes", ["IconTileSize"]],
+    ["tokens", ["SheetSize"]],
+  ];
+  const missing = [];
+  for (const [file, names] of variants) {
+    const source = read(`${ui}/primitives/${file}.rs`);
+    for (const name of names) {
+      const body = block(source, new RegExp(`pub enum ${name} [{]([\\s\\S]+?)^}`, "m"), name);
+      const cases = matches(body, /^    ([A-Z]\w*)\b/gm);
+      assert.ok(cases.length, `no variants parsed for ${name}`);
+      for (const variant of cases) {
+        if (!new RegExp(`\\b${name}::${variant}\\b`).test(gallery)) missing.push(`${name}::${variant}`);
+      }
+    }
+  }
+  const tokens = read("crates/ardia-theme/src/tokens.rs");
+  const colors = block(tokens, /pub struct ColorRoles \{([^}]+)\}/, "ColorRoles");
+  const roles = matches(colors, /pub (\w+): (?:\[)?RgbaColor/g);
+  assert.ok(roles.length, "no named color roles parsed");
+  for (const role of roles) {
+    if (!new RegExp(`\\.${role}\\b`).test(gallery)) missing.push(`ColorRoles.${role}`);
+  }
+  assert.deepEqual(missing, [], "add examples to the native component gallery");
+});
+
 test("desktop internal URLs are routed and native routes render through the GPUI page dispatcher", () => {
   const core = read("packages/core/src/appUrls.ts");
   const appPages = quoted(block(core, /APP_PAGE_HOSTS\s*=\s*\[([^\]]+)\]/, "desktop app URL hosts"));
-  const router = read("crates/ardia-omnibox/src/url.rs");
-  const appHosts = quoted(block(router, /const APP_PAGES[^=]+=[^\[]*\[([^\]]+)\]/, "GPUI app URL hosts"));
+  const router = read("crates/ardia-omnibox/src/url/app_route.rs");
+  const appHosts = quoted(block(router, /const APP_PAGES[^=]+=[^\[]*\[([\s\S]+?)\];/, "GPUI app URL hosts"));
   const renderHosts = matches(block(read(`${ui}/pages/mod.rs`), /pub fn of\([\s\S]*?match [^\n]+\.as_str\(\) \{([\s\S]*?)\n        \}\)?/, "GPUI page dispatcher"), /"([a-z-]+)"\s*=>/g);
   const destinations = settingsTargets();
   const native = new Set([...appHosts.filter((host) => renderHosts.includes(host)), ...renderHosts.filter((host) => host === "newtab"), "settings"]);
@@ -123,7 +350,13 @@ test("desktop settings panes, sections and deep-link targets have a native count
   const sections = new Set(matches(rows, /\brow\(\s*"([a-z]+)\.[^"]+"\s*,\s*\w+\s*,\s*"[^"]+"/g));
   requireParity(baseline.settingsPanes, sections);
   const nativeSections = new Set([...rows.matchAll(/\brow\(\s*"([a-z]+)\.[^"]+"\s*,\s*\w+\s*,\s*"([^"]+)"/g)].map(([, pane, title]) => `${pane}/${title}`));
-  requireParity(baseline.settingsSections, nativeSections, {
+  const movedSections = new Map([
+    ["appearance/Switching tabs", "tabs/Switching tabs"],
+    ["profiles/Search", "general/Search"],
+    ["general/Crash reports", "general/Privacy"],
+    ["plugins/Plugins", "plugins/Your plugins"],
+  ]);
+  requireParity(baseline.settingsSections.map(section => movedSections.get(section) ?? section), nativeSections, {
     "profiles/For all profiles": "GPUI places the shared profile controls in their feature sections",
   });
   for (const section of baseline.settingsLinks) assert.ok(settingsTargets().has(section.toLowerCase()), `Settings destination ${section}`);
@@ -265,8 +498,8 @@ test("app and UI timers and loops never add a dedicated worker thread", () => {
     "control_signals.rs#watch_user_idle": 1,
     "crates/ardia-telemetry/src/counted.rs#start": 1,
     "intro_music.rs#play": 1,
-    "native_messaging.rs#resync_after_activation": 1,
-    "plugins/official.rs#download": 1,
+    "native_messaging/macos.rs#resync_after_activation": 1,
+    "plugins/official/fetch.rs#download": 1,
     "report.rs#save_draft": 1,
     "report.rs#send": 1,
     "scripting.rs#ticks": 1,
@@ -317,17 +550,16 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
     "context_menu_share.rs": 1,
     "control_events.rs": 2,
     "control_holds.rs": 1,
-    "import_readers/dia_tabs.rs": 2,
+    "import_readers/dia_tabs/macos.rs": 1,
     "intro_music.rs": 2,
-    "ipc.rs": 1,
-    "native_messaging.rs": 1,
-    "plugins/official.rs": 1,
+    "ipc/unix/mod.rs": 1,
+    "native_messaging/macos.rs": 1,
+    "plugins/official/fetch.rs": 1,
     "program_control_recovery.rs": 1,
     "report.rs": 1,
     "scripting.rs": 1,
     "shutdown_watchdog.rs": 1,
     "symbols.rs": 1,
-    "crates/ardia-sync/src/drive/oauth.rs": 1,
     "crates/ardia-sync/src/lib.rs": 2,
     "crates/ardia-webkit/src/page_safety.rs": 1,
   }, "use counted::schedule_under or counted::sleep_under instead of a sleeping thread");
@@ -342,8 +574,106 @@ test("the wall-clock pattern catches sleeps, elapsed reads and Instant::now", ()
   assert.doesNotMatch("let a = motion_clock::now(); motion_clock::since(a);", wallClock);
 });
 
-test("the tour, onboarding and top-strip motion tests step the motion clock instead of the wall clock", () => {
-  const paths = [`${ui}/onboarding/tour.rs`, `${ui}/tests/tool_tour.rs`, `${ui}/tests/onboarding_swipe.rs`, `${ui}/tests/pinned_folder_minus.rs`, `${ui}/tests/split_pane_replace.rs`, `${ui}/tests/strip_modes.rs`];
+const engine = "crates/ardia-engine/src";
+const telemetry = "crates/ardia-telemetry/src";
+const SUBSECOND_POLL_MS = 1000;
+const timerDuration = String.raw`(?:std::time::)?Duration::from_(millis|secs|micros)\(\s*([\d_]+)\s*\)`;
+const durationConst = new RegExp(String.raw`\bconst\s+(\w+)\s*:\s*(?:std::time::)?Duration\s*=\s*${timerDuration}`, "g");
+const executorTimer = new RegExp(String.raw`(?:\.timer|\bTimer::after|\btokio::time::(?:sleep|interval))\(\s*(?:${timerDuration}|(?:\w+::)*([A-Z][A-Z0-9_]+))\s*\)`, "g");
+const durationMs = (unit, count) => ({ micros: 0.001, millis: 1, secs: 1000 })[unit] * Number(count.replace(/_/g, ""));
+
+function durationConsts(code) {
+  return new Map([...code.matchAll(durationConst)].map((m) => [m[1], durationMs(m[2], m[3])]));
+}
+
+function sharedDurationConsts(codes) {
+  const shared = new Map();
+  for (const code of codes) {
+    for (const [name, ms] of durationConsts(code)) shared.set(name, shared.has(name) && shared.get(name) !== ms ? null : ms);
+  }
+  return shared;
+}
+
+function braceBlockEnd(code, open) {
+  for (let at = open, depth = 0; at < code.length; at++) {
+    if (code[at] === "{") depth++;
+    else if (code[at] === "}" && --depth === 0) return at;
+  }
+  return code.length;
+}
+
+function subsecondPollingLoops(code, shared = new Map()) {
+  const local = durationConsts(code);
+  const seen = new Set();
+  const found = [];
+  for (const loop of code.matchAll(/\b(?:loop\s*\{|while\b[^{;]*\{)/g)) {
+    const open = loop.index + loop[0].length - 1;
+    const body = code.slice(open, braceBlockEnd(code, open));
+    for (const timer of body.matchAll(executorTimer)) {
+      const at = open + timer.index;
+      if (seen.has(at)) continue;
+      seen.add(at);
+      const ms = timer[3] ? (local.get(timer[3]) ?? shared.get(timer[3])) : durationMs(timer[1], timer[2]);
+      if (ms == null || ms >= SUBSECOND_POLL_MS) continue;
+      const before = code.slice(0, at);
+      const owner = matches(before, /\bfn\s+(\w+)\s*(?=[(<])/g).at(-1) ?? "<module>";
+      found.push({ owner, line: before.split("\n").length });
+    }
+  }
+  return found;
+}
+
+test("idle app, UI, engine and sync code never polls an executor timer faster than once a second", () => {
+  const approved = {
+    "crates/ardia-app/src/shell/pump.rs#keep_pumping": 1,
+    "crates/ardia-ui/src/plugins/inspector/view.rs#new": 1,
+    "crates/ardia-ui/src/primitives/text_input.rs#drag_select_to": 1,
+    "crates/ardia-ui/src/sidebar/drag.rs#auto_scroll": 1,
+    "crates/ardia-ui/src/sidebar/drag.rs#retarget_after_relift": 1,
+    "crates/ardia-ui/src/window/browser_window.rs#cover_then_toggle": 1,
+    "crates/ardia-ui/src/window/browser_window.rs#wait_for_page_focus": 1,
+  };
+  const paths = [app, ui, engine, sync, webkit, telemetry].flatMap(rust);
+  const codes = new Map(paths.map((path) => [path, production(read(path))]));
+  const shared = sharedDurationConsts(codes.values());
+  const found = new Map();
+  for (const [path, code] of codes) {
+    for (const { owner, line } of subsecondPollingLoops(code, shared)) {
+      const key = `${path}#${owner}`;
+      found.set(key, [...(found.get(key) ?? []), line]);
+    }
+  }
+  const extra = [...found].filter(([key, lines]) => (approved[key] ?? 0) !== lines.length);
+  assert.deepEqual(extra.map(([key, lines]) => `${key} at line(s) ${lines.join(", ")}`), [],
+    "wake on the event itself (a channel, a notify, a platform callback), or poll no faster than once a second with the slowest pace the feature allows");
+  assert.deepEqual(Object.keys(approved).filter((key) => !found.has(key)), [], "remove unused polling exemptions");
+});
+
+test("the polling rule rejects short executor timers in loops and allows slow or one-shot ones", () => {
+  const polling = "const POLL: Duration = Duration::from_millis(250);\nfn watch(cx: &mut App) {\n    loop {\n        cx.background_executor().timer(POLL).await;\n    }\n}\n";
+  assert.deepEqual(subsecondPollingLoops(polling), [{ owner: "watch", line: 4 }]);
+  const literal = "fn watch() {\n    while alive() {\n        executor.timer(Duration::from_millis(16)).await;\n    }\n}\n";
+  assert.deepEqual(subsecondPollingLoops(literal), [{ owner: "watch", line: 3 }]);
+  const shared = "fn watch() {\n    loop {\n        smol::Timer::after(super::TICK).await;\n    }\n}\n";
+  assert.deepEqual(subsecondPollingLoops(shared, new Map([["TICK", 100]])), [{ owner: "watch", line: 3 }]);
+  assert.deepEqual(subsecondPollingLoops(polling.replace("from_millis(250)", "from_secs(5)")), []);
+  assert.deepEqual(subsecondPollingLoops("fn once() {\n    executor.timer(Duration::from_millis(16)).await;\n}\n"), []);
+});
+
+test("the tour, onboarding, toolbar and tab motion tests step the motion clock instead of the wall clock", () => {
+  const paths = [
+    "onboarding/tour.rs",
+    "tests/tool_tour.rs",
+    "tests/onboarding_swipe.rs",
+    "tests/pinned_folder_minus.rs",
+    "tests/split_pane_replace.rs",
+    "tests/strip_modes.rs",
+    "tests/toolbar_motion.rs",
+    "tests/toolbar_peek.rs",
+    "tests/sidebar_scroll_clip.rs",
+    "tests/stationary_dock.rs",
+    "tests/stationary_strip.rs",
+  ].map((path) => `${ui}/${path}`);
   const offenders = paths.filter((path) => wallClock.test(withoutComments(read(path))));
   assert.deepEqual(offenders, [], "use motion_clock::step_by_hand and motion_clock::advance so a loaded machine cannot move the card between a click's aim and its press");
 });
@@ -411,10 +741,13 @@ function attributesBefore(text) {
   return attributes;
 }
 
+const rustFnQualifiers = String.raw`(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+(?:"[^"]*"\s+)?)?`;
+const rustFnDeclaration = new RegExp(String.raw`^\s*${rustFnQualifiers}fn\s+(\w+)`);
+
 function rustFns(code) {
   const lines = code.split("\n");
   const starts = lines.flatMap((line, at) => {
-    const named = /^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+(\w+)/.exec(line);
+    const named = rustFnDeclaration.exec(line);
     return named ? [{ name: named[1], at }] : [];
   });
   return starts.map(({ name, at }, index) => {
@@ -651,13 +984,21 @@ test("sidebar and toolbar rows reserve width or clip horizontal overflow", () =>
   assert.deepEqual(violations, []);
 });
 
-const opaqueWhite = new RegExp(String.raw`^(?:(?:::)?gpui::)?(?:(?:Hsla::)?white\(\)|rgb\(\s*0x[fF]{6}\s*\)|rgba\(\s*0x[fF]{8}\s*\))(?:\.into\(\))?$`);
+const opaqueWhite = new RegExp(String.raw`^(?:(?:(?:::)?gpui::)?(?:(?:Hsla::)?white\(\)|rgb\(\s*0x[fF]{6}\s*\)|rgba\(\s*0x[fF]{8}\s*\))|(?:(?:crate::primitives::theme_bridge::)?hsla\(\s*)?(?:(?:ardia_theme::)?RgbaColor::WHITE)(?:\s*,?\s*\))?)(?:\.into\(\))?$`);
 const surfaceCalls = /\.(?:bg|attach|set_background)\s*\(/g;
 const rustLiterals = /\bb?r(#*)"[\s\S]*?"\1|b?"(?:\\.|[^"\\])*"|b?'(?:\\.|[^'\\\n])'/g;
 const letHeads = /\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;]*)?=(?![=>])/g;
 const assignments = /(?<![\w.:])(\w+)\s*=(?![=>])/g;
 
-const maskLiterals = (code) => code.replace(rustLiterals, (token) => token.replace(/[^\n]/g, " "));
+const maskLiteralsCache = new Map();
+const maskLiterals = (code) => {
+  let masked = maskLiteralsCache.get(code);
+  if (masked === undefined) {
+    masked = code.replace(rustLiterals, (token) => token.replace(/[^\n]/g, " "));
+    maskLiteralsCache.set(code, masked);
+  }
+  return masked;
+};
 
 function topLevelArgs(call) {
   const args = [];
@@ -768,8 +1109,6 @@ const paperSurfaces = {
   [`${ui}/ntp/extras.rs::postage_stamp`]: { hits: 1, why: "a stamp printed on the release notes page, which is light paper in both appearances" },
   [`${ui}/settings/sync_sheets.rs::recovery_kit_sheet`]: { hits: 1, why: "the recovery kit preview is a picture of a printed white page" },
   [`${ui}/settings/sync_sheets.rs::connect_sheet`]: { hits: 1, why: "a QR code needs a light quiet zone to scan in either appearance" },
-  [`${ui}/import/mod.rs::radio`]: { hits: 1, why: "the dot of a selected radio button sits on the accent fill, as in AppKit" },
-  [`${ui}/theme_editor.rs::track`]: { hits: 1, why: "a slider thumb with no colour sample is a white knob, as in AppKit" },
 };
 
 test("UI surfaces paint the theme, never a hard-coded white", () => {
@@ -794,6 +1133,7 @@ test("hard-coded white surfaces are caught however they reach the paint call", (
   assert.deepEqual(unthemedSurfaces("let fill: Hsla = white();\nview.set_background(fill, cx);"), [2]);
   assert.deepEqual(unthemedSurfaces("div().bg(Hsla::white())\ndiv().bg(gpui::Hsla::white().into())\nview.set_background(rgb(0xffffff).into(), cx);"), [1, 2, 3]);
   assert.deepEqual(unthemedSurfaces("div().bg(Hsla::white().opacity(0.15))"), []);
+  assert.deepEqual(unthemedSurfaces("div().bg(hsla(RgbaColor::WHITE))\ndiv().bg(crate::primitives::theme_bridge::hsla(\n    ardia_theme::RgbaColor::WHITE,\n))"), [1, 2]);
   assert.deepEqual(unthemedSurfaces("div().bg(rgba(0xFFFFFF))\ndiv().bg(rgb(0xffffff))\ndiv().bg(rgba(0xFFFFFFFF))"), [2, 3]);
   assert.deepEqual(unthemedSurfaces("let bg = gpui::white();\n{\n    let bg = p.card;\n    view.set_background(bg, cx);\n}\nview.set_background(bg, cx);"), [6]);
   assert.deepEqual(unthemedSurfaces("let sample = r#\"div().bg(gpui::white())\"#;\nlet note = \"natives.attach(&s, false, h, gpui::white(), w, cx)\";\ndiv().bg(p.card)"), []);
@@ -879,7 +1219,7 @@ function functionBody(code, name) {
   return null;
 }
 
-const floatingCards = { [`${ui}/sidebar/mod.rs`]: "floating_sidebar", [`${ui}/sidebar/tab_strip.rs`]: "strip_peek" };
+const floatingCards = { [`${ui}/sidebar/mod.rs`]: "floating_sidebar" };
 
 function driftingFloatingCard(source, name) {
   const body = functionBody(blankLiterals(withoutComments(source)), name);
@@ -995,8 +1335,16 @@ const editableTextFields = [
 const singleLineSetting = /\b(?:setUsesSingleLineMode\s*[:(]|usesSingleLineMode\s*=[^=])/;
 const scrollingSetting = /\b(?:setScrollable\s*[:(]|(?:isS|s)crollable\s*=[^=])/;
 const readOnlySetting = /\b(?:setEditable\s*[:(]\s*(?:false|NO|Bool::NO)\b|(?:isE|e)ditable\s*=\s*(?:false|NO)\b)/;
-const blankLiterals = (code) => code.replace(/\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'/g,
-  (token) => token.replace(/[^\n]/g, " "));
+const blankLiteralsCache = new Map();
+const blankLiterals = (code) => {
+  let blanked = blankLiteralsCache.get(code);
+  if (blanked === undefined) {
+    blanked = code.replace(/\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'/g,
+      (token) => token.replace(/[^\n]/g, " "));
+    blankLiteralsCache.set(code, blanked);
+  }
+  return blanked;
+};
 
 function enclosingBlock(blank, at) {
   let start = -1;
@@ -1048,6 +1396,7 @@ function dynamicTextFields(code, blank) {
 }
 
 function wrappingTextFields(source) {
+  if (!source.includes("NSTextField")) return [];
   const code = withoutComments(source);
   const blank = blankLiterals(code);
   const constructions = [...editableTextFields.flatMap((pattern) => [...blank.matchAll(pattern)]), ...dynamicTextFields(code, blank)];
@@ -1302,17 +1651,122 @@ test("unknown thresholds and disabled or missing Clippy lints fail the wiring ch
   assert.deepEqual(unwiredClippyKeys(keys.map((key) => `${key} = 1`).join("\n"), manifest), keys);
 });
 
+const ratchetedClippyLints = ["too_many_arguments", "missing_safety_doc"];
+
+function clippySuppressionCounts(source, lints = ratchetedClippyLints) {
+  const code = maskLiterals(production(source));
+  const counts = Object.fromEntries(lints.map((lint) => [lint, 0]));
+  for (const match of code.matchAll(/#!?\[/g)) {
+    let depth = 0;
+    let at = match.index + match[0].length - 1;
+    for (; at < code.length; at++) {
+      if (code[at] === "[") depth++;
+      else if (code[at] === "]" && --depth === 0) break;
+    }
+    const body = code.slice(match.index + match[0].length, at);
+    for (const call of body.matchAll(/\b(?:allow|expect)\s*\(/g)) {
+      const list = expressionAt(body, call.index + call[0].length - 1);
+      for (const lint of lints) {
+        counts[lint] += list.match(new RegExp(String.raw`\bclippy\s*::\s*${lint}\b`, "g"))?.length ?? 0;
+      }
+    }
+  }
+  return counts;
+}
+
+function checkClippySuppressions(paths, ceilings, source = read) {
+  const testRoots = [];
+  const candidates = [];
+  for (const path of paths) {
+    if (/^crates\/ardia-mobile(?:[-/]|$)/.test(path)) continue;
+    if (/\/(?:tests|race_lab|fixtures)\/|[/_]tests?\.rs$/.test(path)) continue;
+    const text = source(path);
+    if (/^\s*#!\[cfg\(test\)\]/.test(text)) continue;
+    const uncommented = withoutComments(text);
+    testRoots.push(...outOfLineTestRoots(path, uncommented, maskLiterals(uncommented)));
+    candidates.push({ path, text });
+  }
+  const violations = [];
+  for (const { path, text } of candidates) {
+    if (testRoots.some((root) => path === `${root}.rs` || path.startsWith(`${root}/`))) continue;
+    const counts = clippySuppressionCounts(text);
+    for (const lint of ratchetedClippyLints) {
+      const allowed = ceilings[lint]?.[path] ?? 0;
+      if (counts[lint] > allowed) {
+        violations.push(`${path} clippy::${lint} ${counts[lint]} exceeds ${allowed}`);
+      }
+    }
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    "refactor long parameter lists into typed structs instead of adding clippy::too_many_arguments or clippy::missing_safety_doc suppressions",
+  );
+}
+
+test("desktop crates never add clippy::too_many_arguments or clippy::missing_safety_doc suppressions", () => {
+  const paths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates/*.rs"], { cwd: root, encoding: "utf8" })
+    .split("\0").filter(Boolean).sort();
+  checkClippySuppressions(paths, baseline.clippySuppressions);
+});
+
+test("the Clippy suppression ratchet rejects new allows, expects and cfg_attr suppressions while ignoring tests and literals", () => {
+  const path = "crates/demo/src/lib.rs";
+  const empty = { too_many_arguments: {}, missing_safety_doc: {} };
+  const check = (text, ceilings = empty) => checkClippySuppressions([path], ceilings, () => text);
+  check("fn clean(a: i32) {}\n");
+  check('const S: &str = "#[allow(clippy::too_many_arguments)]";\n#[cfg(test)]\nmod tests {\n    #[allow(clippy::too_many_arguments)]\n    fn t() {}\n}\n');
+  checkClippySuppressions(
+    [path, "crates/demo/src/suite.rs"],
+    empty,
+    (file) => file === path ? "#[cfg(test)]\nmod suite;\n" : "#[allow(clippy::too_many_arguments)]\nfn t() {}\n",
+  );
+  checkClippySuppressions(
+    ["crates/ardia-mobile/src/lib.rs"],
+    empty,
+    () => "#[allow(clippy::too_many_arguments)]\nfn m() {}\n",
+  );
+  assert.throws(() => check("#[allow(clippy::too_many_arguments)]\nfn f() {}\n"), /clippy::too_many_arguments 1 exceeds 0/);
+  assert.throws(() => check("#[expect(clippy::too_many_arguments)]\nfn f() {}\n"), /clippy::too_many_arguments 1 exceeds 0/);
+  assert.throws(
+    () => check('#[cfg_attr(target_os = "macos", allow(dead_code, clippy::too_many_arguments))]\nfn f() {}\n'),
+    /clippy::too_many_arguments 1 exceeds 0/,
+  );
+  assert.throws(() => check("#![allow(non_snake_case, clippy::missing_safety_doc)]\n"), /clippy::missing_safety_doc 1 exceeds 0/);
+  const capped = { too_many_arguments: { [path]: 1 }, missing_safety_doc: {} };
+  check("#[allow(clippy::too_many_arguments)]\nfn f() {}\n", capped);
+  check("fn f() {}\n", capped);
+  assert.throws(
+    () => check("#[allow(clippy::too_many_arguments)]\nfn a() {}\n#[allow(clippy::too_many_arguments)]\nfn b() {}\n", capped),
+    /clippy::too_many_arguments 2 exceeds 1/,
+  );
+});
+
 const tracked = (...paths) => execFileSync("git", ["ls-files", "-z", "--", ...paths], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 }).split("\0").filter(Boolean);
 const wholesaleDeadCode = (text) => /#!\[\s*(?:allow|expect|cfg_attr\s*\([^\]]*?\b(?:allow|expect))\s*\([^)\]]*\bdead_code\b/.test(withoutComments(text));
 const publicItem = /^[ \t]*pub(?:\((?:crate|super)\))?\s+(?:(?:const|async|unsafe)\s+)*(?:fn|struct|enum|const|static|type|trait)\s+([A-Za-z_]\w*)/gm;
 
 function unnamedPublicItems(sources, corpus) {
-  const uses = new Map();
-  for (const text of corpus) for (const [word] of text.matchAll(/[A-Za-z_]\w*/g)) uses.set(word, (uses.get(word) ?? 0) + 1);
   const defined = sources.flatMap(([path, text]) => [...production(text).matchAll(publicItem)].map((match) => [path, match[1]]));
-  const definitions = new Map();
-  for (const [, name] of defined) definitions.set(name, (definitions.get(name) ?? 0) + 1);
-  return defined.filter(([, name]) => (uses.get(name) ?? 0) <= definitions.get(name)).map(([path, name]) => `${path} ${name}`);
+  const remaining = new Map();
+  for (const [, name] of defined) remaining.set(name, (remaining.get(name) ?? 1) + 1);
+  for (const text of corpus) {
+    if (!remaining.size) break;
+    const pattern = /[A-Za-z_]\w*/g;
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      const word = match[0];
+      const need = remaining.get(word);
+      if (need === undefined) continue;
+      if (need <= 1) {
+        remaining.delete(word);
+        if (!remaining.size) break;
+      } else {
+        remaining.set(word, need - 1);
+      }
+    }
+  }
+  return defined.filter(([, name]) => remaining.has(name)).map(([path, name]) => `${path} ${name}`);
 }
 
 test("crate roots never allow dead code wholesale", () => {
@@ -1323,9 +1777,11 @@ test("crate roots never allow dead code wholesale", () => {
 
 test("every pub item in crates is named somewhere besides its own definition", () => {
   const sources = tracked("crates/*/src/*.rs", "crates/*/src/**/*.rs").map((path) => [path, read(path)]);
-  const corpus = tracked("crates", "engine", "packages", "apps", "scripts", "third_party/gpui")
-    .filter((path) => /\.(?:rs|mm|m|h|hh|c|cc|cpp|swift|kt|java|toml|json|ya?ml|js|cjs|mjs|ts|tsx|py|sh)$/.test(path) && existsSync(join(root, path)))
-    .map(read);
+  const corpusPaths = tracked("crates", "engine", "packages", "apps", "scripts", "third_party/gpui")
+    .filter((path) => /\.(?:rs|mm|m|h|hh|c|cc|cpp|swift|kt|java|toml|json|ya?ml|js|cjs|mjs|ts|tsx|py|sh)$/.test(path) && existsSync(join(root, path)));
+  const corpus = (function* () {
+    for (const path of corpusPaths) yield readCache.get(path) ?? readFileSync(join(root, path), "utf8");
+  })();
   assert.deepEqual(unnamedPublicItems(sources, corpus), [], "delete each unused item, or use it");
 });
 
@@ -1796,7 +2252,7 @@ test("the window app id rule rejects a hardcoded, missing or bundle app id", () 
 
 function occludingHoverCardBodies(source) {
   const code = maskLiterals(production(source));
-  return [...code.matchAll(/\b(?:glass_panel|popover)\s*\(|\.\s*occlude\s*\(/g)].map((m) => m[0].replace(/\s+/g, ""));
+  return [...code.matchAll(/\b(?:glass_panel|popover|(?:popover|command|control|sheet|solid)_panel)\s*\(|\.\s*occlude\s*\(/g)].map((m) => m[0].replace(/\s+/g, ""));
 }
 
 test("hover card bodies never occlude the hover_card shell that dismisses them on leave", () => {
@@ -1804,12 +2260,12 @@ test("hover card bodies never occlude the hover_card shell that dismisses them o
   assert.deepEqual(
     occludingHoverCardBodies(groupPanel),
     [],
-    "GroupPanel renders inside hover_card::card_shell, so an inner .occlude() or glass_panel() blocks card_hover and leaves the collapsed folder preview stuck on screen (#9302); use hover_glass_panel",
+    "GroupPanel renders inside hover_card::card_shell, so an inner .occlude() or glass_panel() blocks card_hover and leaves the collapsed folder preview stuck on screen (#9302); use Palette::hover_panel",
   );
   assert.match(
     production(groupPanel),
-    /\bhover_glass_panel\s*\(/,
-    "GroupPanel renders its glass/fallback shell through hover_glass_panel",
+    /\.hover_panel\s*\(/,
+    "GroupPanel renders its glass/fallback shell through Palette::hover_panel",
   );
   const bodies = [
     { path: `${ui}/media/mini_player.rs`, fn: "hover_player" },
@@ -1818,6 +2274,7 @@ test("hover card bodies never occlude the hover_card shell that dismisses them o
   for (const { path, fn } of bodies) {
     const body = fnBodies(maskLiterals(production(read(path)))).find(({ name }) => name === fn)?.body;
     assert.ok(body, `expected ${fn} in ${path}`);
+    assert.match(body, /\.hover_panel\s*\(/, `${path}#${fn} shares the tab hover card's Palette::hover_panel material and fallback`);
     assert.deepEqual(
       occludingHoverCardBodies(body),
       [],
@@ -1830,5 +2287,617 @@ test("the hover card occlusion rule rejects glass_panel, popover and .occlude in
   assert.deepEqual(occludingHoverCardBodies('glass_panel("group-panel", p.glass, r, &p)'), ["glass_panel("]);
   assert.deepEqual(occludingHoverCardBodies('popover("p", p.glass, w, &p)'), ["popover("]);
   assert.deepEqual(occludingHoverCardBodies('div().occlude()'), [".occlude("]);
-  assert.deepEqual(occludingHoverCardBodies('hover_glass_panel("group-panel", p.glass, r, &p)'), []);
+  assert.deepEqual(occludingHoverCardBodies('p.popover_panel("p", r)'), ["popover_panel("]);
+  assert.deepEqual(occludingHoverCardBodies('p.hover_panel("group-panel", r)'), []);
+});
+
+const designBaselinePath = "scripts/gpui-design-baseline.json";
+const designNumber = String.raw`-?\d[\d_]*(?:\.\d*)?(?:_?f(?:32|64))?`;
+const designLength = String.raw`(?:gpui::)?(?:px|rems)\(\s*${designNumber}\s*\)`;
+const rawRadius = new RegExp(String.raw`\.rounded(?:_(?:t|b|l|r|tl|tr|bl|br))?\(\s*${designLength}\s*\)|\.rounded_(?:xs|sm|md|lg|xl|[2-9]xl)\(\)`, "g");
+const spacingCall = String.raw`\.(?:gap(?:_x|_y)?|p[xytblr]?|m[xytblr]?)`;
+const rawSpacing = new RegExp(String.raw`${spacingCall}\(\s*(?:gpui::)?(?:px|rems)\(\s*(${designNumber})\s*\)\s*\)|${spacingCall}_(?!0\(\))\d+(?:p5)?\(\)`, "g");
+const badgeCorner = /\.rounded(?:_\w+)?\(\s*(?:gpui::)?px\(\s*(?:(?:crate|ardia_theme|tokens|primitives|::)\s*::\s*)*(?:\w+\s*::\s*)*radius\s*::\s*badge\(\)\s*\)\s*\)/g;
+const stateFillCall = /\.(?:hover|active|group_hover|group_active)\s*\(/g;
+const washCall = /\.(?:opacity|with_alpha)\s*\(|(?<![.\w])(?:white|black)\s*\(/g;
+const washNumber = String.raw`-?\d[\d_]*(?:\.\d*)?(?:_?f(?:32|64))?`;
+const washLiteral = new RegExp(String.raw`^(?:(${washNumber})|if\s[^{}]+\{\s*(${washNumber})\s*\}\s*else\s*\{\s*(${washNumber})\s*\})$`);
+function activates({ name, args }) {
+  return /^(?:on_click|on_mouse_down|on_mouse_up|cursor_pointer|a11y_button)$/.test(name) ||
+    (/^a11y(?:_raw)?$/.test(name) && /^\s*Role::(?:Button|MenuItem|Tab|Link|Checkbox|Switch)\b/.test(args));
+}
+
+const designRules = {
+  "raw-radius": "a raw corner radius; use a role radius from crate::primitives::tokens (radius::control(), radius::field(), radius::card(), radius::sheet(), capsule(h), concentric(outer, inset)) or the control primitive that owns the corner",
+  "badge-radius-on-control": "a clickable element with radius::badge(); a pressable control gets its corner from PushButton, IconButton, PillButton, ListRow or radius::control(), radius::badge() is for static badges",
+  "hand-state-fill": "a hand-written hover or press fill (.hover/.active/.group_hover with .bg); use ListRow, IconButton (.fills), PushButton, PillButton, or hover_fill_layer(p.row_hover, ..) so the fill, motion and press state stay shared",
+  "raw-spacing": "a raw padding, margin or gap; use px(spacing(space::XXS..HUGE)) from crate::primitives::tokens or the primitive's own padding",
+  "literal-wash": "a literal alpha (.opacity(0.4), .with_alpha(0.3), white(0.1)); use DISABLED_OPACITY or the opacity scale in crate::primitives::tokens, or a semantic wash role on Palette, so washes stay shared across light, dark and High Contrast",
+  "restyled-primitive": "a shared primitive restyled through a variable, a helper, a builder closure, or a conditional state style; pick a variant or size, or add the look to the primitive as a variant, so one fix reaches every caller",
+  "hand-text-style": "a text_size chain whose size and weight (or size and line height) equal a TextRole; use TextRole::<Role>.apply(el) from crate::primitives::tokens::typography",
+  "hand-text-pair": "a text_size and font_weight pair built by hand; use a TextRole, or add the role to TextRole when no role fits",
+  "hand-built-card-or-pill": "a hand-built group card, pill or empty line (warning-level heuristic); use list::group_box (or group_well) for a bordered group card, Badge for a text pill, list::empty_line for a quiet empty message",
+};
+
+function washSpans(code) {
+  const spans = [];
+  for (const match of code.matchAll(/\.(?:with_animation|when)\s*\(/g)) {
+    const open = match.index + match[0].length - 1;
+    const close = closingParen(code, open);
+    const args = code.slice(open + 1, close);
+    if (match[0].includes("when") && !/^[^,]*\bhidden\b/.test(args)) continue;
+    spans.push([open, close]);
+  }
+  return spans;
+}
+
+function literalWash(code, open) {
+  const literal = washLiteral.exec(code.slice(open + 1, closingParen(code, open)).trim());
+  if (!literal) return false;
+  return literal.slice(1).some((value) => value !== undefined && ![0, 1].includes(Number(value.replace(/_?f(?:32|64)$|_/g, ""))));
+}
+
+function chainAround(code, start, end) {
+  const [from, to] = chainBounds(code, start, end);
+  return code.slice(from, to);
+}
+
+function chainBounds(code, start, end) {
+  let from = start - 1;
+  for (let depth = 0; from >= 0; from--) {
+    const c = code[from];
+    if (")]}".includes(c)) depth++;
+    else if ("([{".includes(c)) {
+      if (depth === 0) break;
+      depth--;
+    } else if (depth === 0 && (c === ";" || c === "," || (c === "=" && !"=!<>".includes(code[from - 1]) && code[from + 1] !== "="))) {
+      if (code[from + 1] === ">") from++;
+      break;
+    }
+  }
+  let to = end;
+  for (let depth = 0; to < code.length; to++) {
+    const c = code[to];
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) {
+      if (depth === 0) break;
+      depth--;
+    } else if (depth === 0 && (c === ";" || c === ",")) break;
+  }
+  return [from + 1, to];
+}
+
+function closingParen(code, open) {
+  for (let depth = 0, at = open; at < code.length; at++) {
+    if (code[at] === "(") depth++;
+    else if (code[at] === ")" && --depth === 0) return at;
+  }
+  return code.length;
+}
+
+const primitiveType = String.raw`(?:PushButton|IconButton|CloseButton|PillButton|MenuRow|ListRow|Select|PopUp|Toggle|Segmented|Checkbox|Slider|StepperButton|TabControl|ActionTile)`;
+const primitiveCtor = String.raw`(?:\w+::)*${primitiveType}::(?!layer\b)[a-z]\w*`;
+const restyleMethod = /^(?:bg|rounded\w*|text_color|text_size|font_weight|line_height|border\w*|shadow\w*|hover|active|p|px|py|pt|pb|pl|pr)$/;
+const branchMethod = /^(?:when|when_some|when_none|when_else|map)$/;
+const chainLead = /^(?:(?:move\s+)?\|[^|]*\|\s*)?(?:return\s+|break\s+)?$/;
+const primitiveHelper = new RegExp(String.raw`->\s*(?:\w+::)*${primitiveType}\s*$`);
+
+function chainCalls(chain) {
+  const calls = [];
+  for (let at = 0, depth = 0; at < chain.length; at++) {
+    const c = chain[at];
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) depth--;
+    else if (depth === 0 && c === ".") {
+      const call = /^\.\s*(\w+)\s*(?:::\s*<[^()]*>\s*)?\(/.exec(chain.slice(at));
+      if (!call) continue;
+      const open = at + call[0].length - 1;
+      const close = closingParen(chain, open);
+      calls.push({ name: call[1], at, argsAt: open + 1, args: chain.slice(open + 1, close) });
+      at = close;
+    }
+  }
+  return calls;
+}
+
+function closureCalls(calls, base = 0) {
+  const hits = [];
+  for (const call of calls) {
+    if (!branchMethod.test(call.name)) continue;
+    let end = 0;
+    for (const head of call.args.matchAll(/\|\s*(?:mut\s+)?(\w+)\s*(?::[^|,]*)?(?:,[^|]*)?\|\s*\{?\s*/g)) {
+      if (head.index < end) continue;
+      const from = head.index + head[0].length;
+      const [, to] = chainBounds(call.args, from, from + head[1].length);
+      end = to;
+      if (!new RegExp(String.raw`^${head[1]}\b`).test(call.args.slice(from))) continue;
+      const inner = chainCalls(call.args.slice(from, to));
+      const at = base + call.argsAt + from;
+      hits.push(...inner.map((hit) => ({ ...hit, at: at + hit.at })));
+      hits.push(...closureCalls(inner, at));
+    }
+  }
+  return hits;
+}
+
+function primitiveHelpers(code) {
+  return fnBodies(code).filter(({ signature }) => primitiveHelper.test(signature.trim())).map(({ name }) => name);
+}
+
+function conditionalStateStyle({ name, args }) {
+  if (!/^(?:active|hover|group_active|group_hover|focus|in_focus|focus_visible|drag_over|group_drag_over)$/.test(name)) return false;
+  const start = name.startsWith("group_") ? chainBounds(args, 0, 0)[1] + 1 : 0;
+  return /^\s*(?:move\s+)?\|[^|]*\|[\s\S]*\b(?:if|match)\b/.test(args.slice(start));
+}
+
+function restyledPrimitives(code, helpers = primitiveHelpers(code)) {
+  const helper = helpers.length ? `|${helpers.join("|")}` : "";
+  const root = new RegExp(String.raw`(?<![\w:.])(?:(${primitiveCtor})${helper})\s*\(`, "g");
+  const hits = new Set();
+  const restyles = (from, to, ownChain) => {
+    const calls = chainCalls(code.slice(from, to));
+    for (const call of calls) {
+      if ((!ownChain && restyleMethod.test(call.name)) || conditionalStateStyle(call)) hits.add(from + call.at);
+    }
+    for (const call of closureCalls(calls, from)) {
+      if (restyleMethod.test(call.name) || conditionalStateStyle(call)) hits.add(call.at);
+    }
+  };
+  const fns = fnBodies(code);
+  for (const match of code.matchAll(root)) {
+    if (/\bfn\s+$/.test(code.slice(Math.max(0, match.index - 8), match.index))) continue;
+    const [from, to] = chainBounds(code, match.index, closingParen(code, match.index + match[0].length - 1) + 1);
+    if (!chainLead.test(code.slice(from, match.index).trim())) continue;
+    restyles(match.index, to, match[1] !== undefined);
+    const bound = /\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;]*)?=\s*$/.exec(code.slice(Math.max(0, from - 120), from + 1).replace(/\s+$/, " "));
+    if (!bound) continue;
+    const name = bound[1];
+    const scope = innermostFn(fns, match.index);
+    const end = scope ? scope.end : code.length;
+    const rebound = new RegExp(String.raw`\blet\s+(?:mut\s+)?${name}\b`, "g");
+    rebound.lastIndex = to;
+    const until = Math.min(end, rebound.exec(code)?.index ?? end);
+    const use = new RegExp(String.raw`(?<![\w.:])${name}\b(?=\s*\.)`, "g");
+    use.lastIndex = to;
+    for (let at = use.exec(code); at && at.index < until; at = use.exec(code)) {
+      const [start, stop] = chainBounds(code, at.index, at.index + name.length);
+      if (chainLead.test(code.slice(start, at.index).trim())) restyles(at.index, stop, false);
+    }
+  }
+  return [...hits].sort((a, b) => a - b);
+}
+
+const sizeToken = /^px\(\s*(?:(?:crate|ardia_theme|primitives|tokens|::)\s*::\s*)*(?:type_size\s*::\s*(\w+)\s*\(\s*\)|TypeSize\s*::\s*(\w+)\s*\.\s*points\s*\(\s*\))\s*\)$/;
+const heightToken = /^px\(\s*(?:(?:crate|ardia_theme|primitives|tokens|::)\s*::\s*)*(?:line_height\s*::\s*(\w+)\s*\(\s*\)|TypeSize\s*::\s*(\w+)\s*\.\s*line_height\s*\(\s*\)|(DISPLAY_LINE_HEIGHT))\s*\)$/;
+const weightToken = /^(?:(?:gpui|crate)\s*::\s*)*FontWeight\s*::\s*(\w+)$/;
+const textRoles = {
+  "large SEMIBOLD": "Heading", "title SEMIBOLD": "Title",
+  "body SEMIBOLD": "Label", "body MEDIUM": "BodyEmphasis", "body NORMAL": "Body",
+  "small SEMIBOLD": "SupportingStrong", "small MEDIUM": "SupportingEmphasis", "small NORMAL": "Supporting",
+  "caption SEMIBOLD": "CaptionStrong", "caption MEDIUM": "CaptionEmphasis", "caption NORMAL": "Caption",
+  "tiny MEDIUM": "Tiny", "badge SEMIBOLD": "Badge", "display SEMIBOLD": "Display", "hero BOLD": "Hero",
+};
+const roleHeight = { display: "display", hero: "display" };
+
+function handTextStyles(code) {
+  const role = [];
+  const pair = [];
+  const seen = new Set();
+  for (const match of code.matchAll(/\.\s*text_size\s*\(/g)) {
+    const [from, to] = chainBounds(code, match.index, closingParen(code, match.index + match[0].length - 1) + 1);
+    if (seen.has(from)) continue;
+    seen.add(from);
+    const calls = chainCalls(code.slice(from, to));
+    const arg = (name) => calls.filter((call) => call.name === name).map((call) => call.args.trim());
+    const sizes = arg("text_size");
+    if (sizes.length !== 1 || arg("font_family").some((family) => /mono/.test(family))) continue;
+    const size = sizeToken.exec(sizes[0]);
+    if (!size) continue;
+    const scale = (size[1] ?? size[2]).toLowerCase();
+    const weights = arg("font_weight");
+    const heights = arg("line_height");
+    if (weights.length > 1 || heights.length > 1 || (!weights.length && !heights.length)) continue;
+    const weight = weights.length ? weightToken.exec(weights[0])?.[1] : "NORMAL";
+    if (!weight) continue;
+    const height = heights.length ? heightToken.exec(heights[0]) : undefined;
+    const heightScale = height && (height[3] ? "display" : (height[1] ?? height[2]).toLowerCase());
+    const matchingHeight = !heights.length || heightScale === (roleHeight[scale] ?? scale);
+    const at = from + calls.find((call) => call.name === "text_size").at;
+    if (textRoles[`${scale} ${weight}`] && matchingHeight && (weights.length || heights.length)) role.push(at);
+    else if (weights.length) pair.push(at);
+  }
+  return { role, pair };
+}
+
+const groupCorner = /^px\(\s*(?:\w+\s*::\s*)*radius\s*::\s*(?:card|control)\s*\(\s*\)\s*\)$/;
+const quietInk = /\btext_(?:secondary|tertiary)$/;
+const quietSize = /^px\(\s*(?:\w+\s*::\s*)*(?:type_size\s*::\s*(?:body|small)\s*\(\s*\)|TypeSize\s*::\s*(?:Body|Small)\s*\.\s*points\s*\(\s*\))\s*\)$/;
+const emptyCopy = /^(?:(?:crate\s*::\s*)?i18n\s*::\s*)?(?:t|shared)\s*\(\s*"(?:No |Empty|Nothing )/;
+const textChild = /^(?:"|(?:(?:crate\s*::\s*)?i18n\s*::\s*)?(?:t|shared|tr)\s*\(|format!\s*\(|SharedString\s*::\s*from\s*\(|(?:title|label|text|name)\w*(?:\.clone\(\))?(?:\.into\(\))?$)/;
+
+function handBuiltCardsAndPills(code, prose) {
+  const hits = [];
+  const seen = new Set();
+  for (const match of code.matchAll(/(?<![\w:.])(?:TextRole\s*::\s*(\w+)\s*\.\s*apply\s*\(\s*(?:gpui\s*::\s*)?(?:div|h_flex|v_flex)\s*\(\s*\)\s*\)|(?<!apply\s*\(\s*)(?:gpui\s*::\s*)?(?:div|h_flex|v_flex)\s*\(\s*\))/g)) {
+    const [from, to] = chainBounds(code, match.index, match.index + match[0].length);
+    if (seen.has(from) || !chainLead.test(code.slice(from, match.index).trim())) continue;
+    seen.add(from);
+    const calls = chainCalls(code.slice(match.index, to));
+    const names = new Set(calls.map((call) => call.name));
+    if (["on_click", "on_mouse_down", "on_mouse_up", "absolute"].some((name) => names.has(name))) continue;
+    const args = (name) => calls.filter((call) => call.name === name).map((call) => call.args.trim());
+    const children = calls.filter((call) => call.name === "child").map((call) => prose.slice(match.index + call.argsAt, match.index + call.argsAt + call.args.length).trim());
+    const role = match[1];
+    const sized = role !== undefined || names.has("text_size");
+    const card = args("rounded").some((corner) => groupCorner.test(corner)) &&
+      args("bg").some((fill) => /\bgroup_fill$/.test(fill)) && args("border_color").some((edge) => /\bgroup_border$/.test(edge));
+    const pill = (names.has("rounded_full") || args("rounded").some((corner) => /\bcapsule\s*\(|\bradius\s*::\s*badge\s*\(/.test(corner))) &&
+      names.has("bg") && sized && children.some((child) => textChild.test(child));
+    const empty = (/^(?:Body|BodyEmphasis|Supporting|SupportingEmphasis)$/.test(role ?? "") || args("text_size").some((size) => quietSize.test(size))) &&
+      args("text_color").some((ink) => quietInk.test(ink)) && children.some((child) => emptyCopy.test(child));
+    if (card || pill || empty) hits.push(match.index);
+  }
+  return hits;
+}
+
+function designFindings(source) {
+  const prose = production(source);
+  const code = maskLiterals(prose);
+  const line = (at) => code.slice(0, at).split("\n").length;
+  const found = Object.fromEntries(Object.keys(designRules).map((rule) => [rule, []]));
+  for (const match of code.matchAll(rawRadius)) found["raw-radius"].push(line(match.index));
+  for (const match of code.matchAll(rawSpacing)) {
+    if (match[1] === undefined || Number(match[1].replace(/_?f(?:32|64)$|_/g, "")) !== 0) found["raw-spacing"].push(line(match.index));
+  }
+  for (const match of code.matchAll(badgeCorner)) {
+    const chain = chainAround(code, match.index, match.index + match[0].length);
+    const calls = chainCalls(chain);
+    if (calls.some(activates) || closureCalls(calls).some(activates)) found["badge-radius-on-control"].push(line(match.index));
+  }
+  for (const match of code.matchAll(stateFillCall)) {
+    const open = match.index + match[0].length - 1;
+    if (/\.bg\s*\(/.test(code.slice(open, closingParen(code, open) + 1))) found["hand-state-fill"].push(line(match.index));
+  }
+  const animated = washSpans(code);
+  for (const match of code.matchAll(washCall)) {
+    const open = match.index + match[0].length - 1;
+    if (animated.some(([from, to]) => from < match.index && match.index < to)) continue;
+    if (literalWash(code, open)) found["literal-wash"].push(line(match.index));
+  }
+  found["restyled-primitive"] = restyledPrimitives(code).map(line);
+  const text = handTextStyles(code);
+  found["hand-text-style"] = text.role.map(line);
+  found["hand-text-pair"] = text.pair.map(line);
+  found["hand-built-card-or-pill"] = handBuiltCardsAndPills(code, prose).map(line);
+  return found;
+}
+
+function designCounts(paths = rust(ui).filter((path) => !path.startsWith(`${ui}/primitives/`)), source = read) {
+  const counts = Object.fromEntries(Object.keys(designRules).map((rule) => [rule, {}]));
+  const lines = Object.fromEntries(Object.keys(designRules).map((rule) => [rule, {}]));
+  for (const path of paths) {
+    const text = source(path);
+    if (/^\s*#!\[cfg\(test\)\]/.test(text)) continue;
+    for (const [rule, at] of Object.entries(designFindings(text))) {
+      if (!at.length) continue;
+      counts[rule][path] = at.length;
+      lines[rule][path] = at;
+    }
+  }
+  return { counts, lines };
+}
+
+function designDrift(current, ceilings) {
+  const problems = [];
+  for (const [rule, why] of Object.entries(designRules)) {
+    const now = current.counts[rule];
+    const allowed = ceilings[rule] ?? {};
+    for (const path of new Set([...Object.keys(now), ...Object.keys(allowed)])) {
+      const count = now[path] ?? 0;
+      const limit = allowed[path] ?? 0;
+      if (count > limit) {
+        problems.push(`${rule}: ${path} has ${count}, the baseline allows ${limit} (lines ${current.lines[rule][path].join(", ")}): ${why}`);
+      } else if (count < limit) {
+        problems.push(`${rule}: ${path} dropped to ${count} from ${limit}; lower the baseline with node scripts/gpui-invariants.test.mjs --update-design-baseline`);
+      }
+    }
+  }
+  return problems;
+}
+
+function sortedBaseline(counts) {
+  return Object.fromEntries(Object.entries(counts).map(([rule, files]) =>
+    [rule, Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)))]));
+}
+
+const heldTextRoleFiles = /^crates\/ardia-ui\/src\/(?:sidebar\/(?:tab_strip|header|tab_row|mod)\.rs|sidebar\/drag|sidebar\/pinned_grid|content\/|window\/|popovers\/|omnibox\/|site\/|report\/sheet\.rs)/;
+
+function designRegressions(current, changes) {
+  const problems = [];
+  for (const [rule, files] of Object.entries(current.lines)) {
+    if (!design.rules.has(rule)) continue;
+    for (const [path, lines] of Object.entries(files)) {
+      const fresh = lines.filter((line) => design.regression({ ruleId: rule, file: path, range: { start: { line: line - 1 }, end: { line: line - 1 } } }, changes));
+      if (fresh.length) problems.push(`${rule}: ${path} lines ${fresh.join(", ")} changed since ARDIA_DESIGN_BASE: ${designRules[rule]}`);
+    }
+  }
+  return problems;
+}
+
+test("badge corners count conditional activation on the same element only", () => {
+  const found = designFindings([
+    "div().rounded(px(radius::badge())).when(enabled, |this| this.on_click(handler));",
+    "div().rounded(px(radius::badge())).when_some(action, |row, act| { row.id(id).on_click(act) });",
+    "div().rounded(px(radius::badge())).when(ready, |el| el.when(active, |e| e.a11y(Role::Button)));",
+    "div().rounded(px(radius::badge())).when(enabled, |el| el.child(div().on_click(handler)));",
+    "div().rounded(px(radius::badge())).when(enabled, |el| other.on_click(handler));",
+    "div().rounded(px(radius::badge())).child(div().when(enabled, |el| el.on_click(handler)));",
+    "div().rounded(px(radius::badge())).when(show, |el| el.child(div().when(enabled, |child| child.on_click(handler))));",
+  ].join("\n"));
+  assert.deepEqual(found["badge-radius-on-control"], [1, 2, 3]);
+});
+
+test("UI controls take radius, spacing and state fills from the design system, ratcheted by scripts/gpui-design-baseline.json", () => {
+  const ceilings = JSON.parse(read(designBaselinePath));
+  assert.deepEqual(Object.keys(ceilings).sort(), Object.keys(designRules).sort(), "the design baseline names every rule");
+  assert.deepEqual(
+    Object.keys(ceilings["hand-text-style"]).filter((path) => !heldTextRoleFiles.test(path)),
+    [],
+    "a chain that equals a TextRole is an error; the baseline holds only files other branches are editing, so apply TextRole::<Role>.apply(el) everywhere else",
+  );
+  const current = designCounts();
+  assert.deepEqual(designDrift(current, ceilings), [], "keep hand-built styling out of ardia-ui; when a count drops, run node scripts/gpui-invariants.test.mjs --update-design-baseline");
+  if (process.env.ARDIA_DESIGN_BASE) {
+    assert.deepEqual(designRegressions(current, design.changedLines(root)), [], "findings on changed lines fail even under the baseline");
+  }
+});
+
+test("the design ratchet catches hand-built controls and ignores tokens, primitives and tests", () => {
+  const sample = [
+    "fn chip() -> Div {",
+    "    let base = div().rounded(px(radius::badge())).gap(px(0.)).cursor_pointer();",
+    "    let tag = div().rounded(px(ardia_theme::tokens::radius::badge())).bg(fill);",
+    "    div().rounded(px(6.)).rounded_t(px(4)).rounded_md()",
+    "        .gap(px(3.)).px(px(spacing(space::M))).py(px(5_f32)).gap_2().p_0()",
+    "        .hover(|s| s.bg(ink.hover)).active(|s| s.opacity(0.5)).group_hover(\"g\", |s| s.bg(x))",
+    "        .rounded(px(radius::control()))",
+    "        .on_click(|_, _, _| {})",
+    "        .border_color(c.p.accent.opacity(0.45)).bg(white(0.1)).opacity(1.0).opacity(0.)",
+    "        .bg(SPECULAR.with_alpha(if dark { 0.06 } else { 0.24 })).opacity(0.2 * fade).bg(Hsla::white())",
+    "        .with_animation(\"a\", anim, |d, t| d.opacity(0.4)).when(self.hidden, |t| t.opacity(0.3))",
+    "        .when(open, |t| t.opacity(0.5))",
+    "}",
+    "#[cfg(test)]",
+    "mod tests {",
+    "    fn t() { div().rounded(px(9.)).hover(|s| s.bg(x)); }",
+    "}",
+  ].join("\n");
+  const found = designFindings(sample);
+  assert.deepEqual(found["raw-radius"], [4, 4, 4]);
+  assert.deepEqual(found["raw-spacing"], [5, 5, 5]);
+  assert.deepEqual(found["hand-state-fill"], [6, 6]);
+  assert.deepEqual(found["badge-radius-on-control"], [2]);
+  assert.deepEqual(found["literal-wash"], [6, 9, 9, 10, 12]);
+  const files = { "a.rs": sample, "b.rs": "fn ok() { div().rounded(px(radius::control())); }" };
+  const current = designCounts(Object.keys(files), (path) => files[path]);
+  assert.deepEqual(current.counts["raw-radius"], { "a.rs": 3 });
+  const grown = designDrift(current, { "raw-radius": { "a.rs": 2 }, "raw-spacing": { "a.rs": 3 }, "hand-state-fill": { "a.rs": 2 }, "badge-radius-on-control": { "a.rs": 1 }, "literal-wash": { "a.rs": 5 } });
+  assert.equal(grown.length, 1);
+  assert.match(grown[0], /raw-radius: a\.rs has 3, the baseline allows 2 \(lines 4, 4, 4\): .*radius::control\(\)/);
+  const shrunk = designDrift(current, { "raw-radius": { "a.rs": 4 }, "raw-spacing": { "a.rs": 3 }, "hand-state-fill": { "a.rs": 2, "gone.rs": 1 }, "badge-radius-on-control": { "a.rs": 1 }, "literal-wash": { "a.rs": 5 } });
+  assert.deepEqual(shrunk.map((problem) => problem.split(" dropped")[0]), ["raw-radius: a.rs", "hand-state-fill: gone.rs"]);
+  assert.match(shrunk[0], /--update-design-baseline/);
+  const washed = designDrift(current, { "raw-radius": { "a.rs": 3 }, "raw-spacing": { "a.rs": 3 }, "hand-state-fill": { "a.rs": 2 }, "badge-radius-on-control": { "a.rs": 1 }, "literal-wash": { "a.rs": 4 } });
+  assert.equal(washed.length, 1);
+  assert.match(washed[0], /literal-wash: a\.rs has 5, the baseline allows 4 \(lines 6, 9, 9, 10, 12\): .*opacity scale/);
+});
+
+test("the design ratchet catches conditional state styles on the primitive's own chain", () => {
+  const found = designFindings([
+    "TabControl::action(id, label, h, radius)",
+    "    .active(move |s| if on { pressed_scale(s, press_scale::ICON) } else { s })",
+    "    .hover(|s| { match tone { Hot => s.bg(fill), _ => s } })",
+    "    .group_hover(group, move |s| if let Some(ink) = ink { s.text_color(ink) } else { s })",
+    "    .group_active(group, |s| match mode { On => press(s), _ => s })",
+    "    .focus(|s| s.border_color(if on { accent } else { muted }))",
+    "    .in_focus(|s| if on { s.shadow_sm() } else { s })",
+    "    .focus_visible(|s: StyleRefinement| if on { ring(s) } else { s })",
+    "    .drag_over::<Paths>(move |s, paths, _, _| if accepts(paths) { highlight(s) } else { s })",
+    "    .group_drag_over::<Paths>(group, |s| { if on { highlight(s) } else { s } });",
+    "TabControl::action(id, label, h, radius).when(ready, |t| t.group_hover(group, |s| if on { glow(s) } else { s }));",
+    "PushButton::card_face(div(), false, &p).drag_over::<Paths>(move |s, _, _, _| s.bg(selected));",
+    "TabControl::action(id, label, h, radius).group_hover(if on { a } else { b }, |s| s);",
+    "TabControl::action(id, label, h, radius).hover(|s| paint(s, \"if match\"));",
+    "TabControl::action(id, label, h, radius).on_hover(|on, _, _| if *on { notify() });",
+    "TabControl::action(id, label, h, radius).child(div().active(|s| if on { press(s) } else { s }));",
+  ].join("\n"));
+  assert.deepEqual(found["restyled-primitive"], [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+});
+
+test("the design ratchet catches restyled primitives, hand-built text styles, cards, pills and empty lines", () => {
+  const sample = [
+    "fn chip(c: &Chrome) -> IconButton {",
+    "    IconButton::new(id, icon, p)",
+    "}",
+    "fn rows(p: &Palette, hovered: bool, busy: bool) -> Div {",
+    "    let option = ListRow::option_surface(id, label, selected, fill, hover);",
+    "    let quiet = ListRow::new(id, p).px(px(space::M));",
+    "    option.rounded(px(radius::control())).px(px(space::ML)).flex_none();",
+    "    chip(c).bg(p.control).size(px(20.));",
+    "    TabControl::action(id, title, h, r).w(px(w)).when_some(fill, |this, fill| this.bg(fill)).when(busy, |t| t.opacity(0.5).child(spinner()));",
+    "    IconButton::toolbar_chip_on(div(), id, label).when(ring, |this| this.border(px(1.)).when(hovered, |t| t.bg(p.hover)));",
+    "    div().child(TextRole::Label.apply(div()).text_color(p.text).child(title));",
+    "    div().text_size(px(type_size::body())).font_weight(FontWeight::SEMIBOLD).child(title);",
+    "    div().text_size(px(crate::primitives::tokens::type_size::small())).line_height(px(crate::primitives::tokens::line_height::small())).child(note);",
+    "    div().text_size(px(TypeSize::Caption.points())).line_height(px(line_height::body())).font_weight(FontWeight::MEDIUM).child(note);",
+    "    div().text_size(px(type_size::title())).font_weight(gpui::FontWeight::MEDIUM).child(name);",
+    "    div().font_family(mono_font()).text_size(px(type_size::small())).font_weight(FontWeight::SEMIBOLD).child(code);",
+    "    div().text_size(px(c.points(type_size::body()))).font_weight(FontWeight::SEMIBOLD).child(title);",
+    "    match row { Row::Title(t) => placed.text_size(px(type_size::caption())).font_weight(FontWeight::SEMIBOLD).child(t), _ => placed };",
+    "    div().mt(px(space::L)).rounded(px(radius::card())).bg(p.group_fill).border(px(THICK_HAIRLINE)).border_color(p.group_border).child(rows);",
+    "    div().rounded(px(radius::card())).bg(p.group_fill).border_color(p.group_border).on_click(open);",
+    "    div().h(px(20.)).px(px(space::M)).rounded_full().bg(p.toolbar_hover).text_size(px(type_size::caption())).child(i18n::t(\"Incognito\"));",
+    "    TextRole::CaptionStrong.apply(div()).rounded(px(capsule(20.))).bg(ink.fill).child(title.into());",
+    "    div().rounded_full().bg(p.accent).size(px(8.));",
+    "    div().text_size(px(type_size::body())).text_color(p.text_secondary).child(crate::i18n::t(\"No downloads yet\"));",
+    "    TextRole::Body.apply(div()).text_color(p.text_tertiary).child(i18n::t(\"Empty\"));",
+    "    div().text_size(px(type_size::body())).text_color(p.text_secondary).child(i18n::t(\"Downloads\"));",
+    "}",
+    "#[cfg(test)]",
+    "mod tests {",
+    "    fn t() { let row = ListRow::new(id, p); row.bg(x); div().text_size(px(type_size::body())).font_weight(FontWeight::SEMIBOLD); }",
+    "}",
+  ].join("\n");
+  const found = designFindings(sample);
+  assert.deepEqual(found["restyled-primitive"], [7, 7, 8, 9, 10, 10]);
+  assert.deepEqual(found["hand-text-style"], [12, 13, 18]);
+  assert.deepEqual(found["hand-text-pair"], [14, 15]);
+  assert.deepEqual(found["hand-built-card-or-pill"], [19, 21, 22, 24, 25]);
+  const files = { "crates/ardia-ui/src/a.rs": sample };
+  const current = designCounts(Object.keys(files), (path) => files[path]);
+  const ceilings = Object.fromEntries(Object.keys(designRules).map((rule) => [rule, { ...current.counts[rule] }]));
+  assert.deepEqual(designDrift(current, ceilings), []);
+  ceilings["hand-text-style"]["crates/ardia-ui/src/a.rs"] = 2;
+  assert.match(designDrift(current, ceilings)[0], /hand-text-style: crates\/ardia-ui\/src\/a\.rs has 3, the baseline allows 2 \(lines 12, 13, 18\): .*TextRole::<Role>\.apply/);
+  assert.ok(!heldTextRoleFiles.test("crates/ardia-ui/src/live/card.rs"));
+  assert.ok(heldTextRoleFiles.test("crates/ardia-ui/src/sidebar/tab_row.rs") && heldTextRoleFiles.test("crates/ardia-ui/src/content/toolbar/pane.rs"));
+  const changes = new Map([["crates/ardia-ui/src/a.rs", [[11, 12]]]]);
+  assert.deepEqual(designRegressions(current, changes), [
+    "hand-text-style: crates/ardia-ui/src/a.rs lines 12 changed since ARDIA_DESIGN_BASE: " + designRules["hand-text-style"],
+  ]);
+});
+
+if (process.argv.includes("--update-design-baseline")) {
+  const { counts } = designCounts();
+  writeFileSync(join(root, designBaselinePath), `${JSON.stringify(sortedBaseline(counts), null, 2)}\n`);
+  for (const [rule, files] of Object.entries(counts)) {
+    const total = Object.values(files).reduce((sum, count) => sum + count, 0);
+    console.log(`${rule}: ${total} in ${Object.keys(files).length} files`);
+  }
+  console.log(`wrote ${designBaselinePath}`);
+  process.exit(0);
+}
+
+const pluginUpdatePaths = [
+  `${app}/plugins/v3/manager_updates.rs`,
+  `${app}/plugins/v3/manager_upgrade.rs`,
+  `${app}/plugins/v3/manager_catalog.rs`,
+  `${app}/plugins/v3/manager_delivery.rs`,
+  `${app}/plugins/v3/official.rs`,
+  `${app}/plugins/v3/migrate.rs`,
+  `${app}/plugins/after_update.rs`,
+];
+const turnsPluginOff = /\bturn_off\s*\(|\.disable\s*\(\s*\)|Activation::Disabled|\bset_toggle\s*\(|\bset_grant\s*\(|AccessToggle::Enabled\s*,\s*false|\bforget\s*\(\s*name\s*\)/;
+const pluginOffExemptions = { uninstall_official_locked: /\bforget\s*\(\s*name\s*\)/ };
+
+function pluginUpdateTurnOffs(source) {
+  const code = maskLiterals(production(source));
+  return rustFns(code).flatMap(({ name, body }) => body.split("\n").flatMap((line) => {
+    const hit = turnsPluginOff.exec(line);
+    if (!hit || pluginOffExemptions[name]?.test(hit[0])) return [];
+    return [`${name}: ${line.trim()}`];
+  }));
+}
+
+function callersOf(paths, call, source = read) {
+  const pattern = new RegExp(String.raw`(?<!fn\s)\b${call}\s*\(`);
+  return paths.flatMap((path) => rustFns(maskLiterals(production(source(path))))
+    .filter(({ body }) => pattern.test(body.replace(new RegExp(String.raw`^\s*${rustFnQualifiers}fn\s+${call}\b`), "")))
+    .map(({ name }) => `${path.replace(`${app}/`, "")}#${name}`));
+}
+
+test("browser-update plugin updates never turn an enabled plugin off", () => {
+  assert.deepEqual(pluginUpdatePaths.flatMap((path) => pluginUpdateTurnOffs(read(path)).map((hit) => `${path}: ${hit}`)), [],
+    "a plugin update keeps every enabled plugin enabled; only the user's toggle or an uninstall turns one off");
+});
+
+test("an intact official copy Ardia installed keeps running after a browser update moves its pin", () => {
+  const trusted = functionBody(production(read(`${app}/plugins/v3/official.rs`)), "trusted_copy");
+  assert.ok(trusted, "trusted_copy exists");
+  assert.doesNotMatch(trusted, /\.trusts\s*\(/, "a pin bump must not stop the copy that still matches its receipt before its update lands");
+});
+
+test("the plugin turn-off rule rejects every way an update could switch a plugin off", () => {
+  const offenders = [
+    "fn a() { book.turn_off(id); }",
+    "fn b() { grants.disable(); }",
+    "fn c() { let x = Activation::Disabled; }",
+    "fn d() { self.set_toggle(id, AccessToggle::Enabled, false, \"\"); }",
+    "fn e() { self.set_grant(id, AccessToggle::Enabled, false); }",
+    "fn f() { self.write_book(|book| book.forget(name)); }",
+  ];
+  for (const source of offenders) assert.equal(pluginUpdateTurnOffs(source).length, 1, source);
+  assert.deepEqual(pluginUpdateTurnOffs("fn uninstall_official_locked() { book.forget(name); }"), []);
+  assert.deepEqual(pluginUpdateTurnOffs("async fn h() { book.turn_off(id); }"), ["h: async fn h() { book.turn_off(id); }"]);
+  assert.deepEqual(pluginUpdateTurnOffs("pub(super) async unsafe fn i() {\n    grants.disable();\n}"), ["i: grants.disable();"]);
+  assert.deepEqual(pluginUpdateTurnOffs("pub async fn uninstall_official_locked() {\n    book.forget(name);\n    book.turn_off(id);\n}"), ["uninstall_official_locked: book.turn_off(id);"]);
+  assert.deepEqual(pluginUpdateTurnOffs("async fn uninstall_official() {\n    book.forget(name);\n}"), ["uninstall_official: book.forget(name);"]);
+  assert.deepEqual(pluginUpdateTurnOffs("fn g() { book.turn_on_with_access(&manifest); }"), []);
+});
+
+test("browser-update plugin updates run once from the plugin start thread under consent", () => {
+  const paths = rust(app);
+  assert.deepEqual(callersOf(paths, "update_plugins_for_browser"), ["plugins/v3/manager.rs#start"]);
+  assert.deepEqual(callersOf(paths, "update_officials_at_start"), ["plugins/v3/manager_upgrade.rs#update_plugins_for_browser"]);
+  assert.deepEqual(callersOf(paths, "upgrade_legacy_officials"), ["plugins/v3/manager_updates.rs#update_officials_at_start"]);
+  const background = functionBody(production(read(`${app}/plugins/v3/mod.rs`)), "start_in_background");
+  assert.ok(background, "start_in_background exists");
+  assert.match(background, /crate::counted::thread_under\(\s*"ardia-plugins-v3-start",\s*crate::counted::token\(\),\s*move \|\| \{[^}]*\}\s*manager\.start\(\)\s*\},\s*\);/);
+  assert.match(background, /manager\.start\(\)/);
+  const starts = paths.flatMap((path) => (production(read(path)).match(/\bmanager\.start\(\)/g) ?? []).map(() => path));
+  assert.deepEqual(starts, [`${app}/plugins/v3/mod.rs`], "the v3 manager starts only on its counted background thread");
+});
+
+test("the plugin update caller rule sees direct calls and ignores the definition", () => {
+  const sources = {
+    "a.rs": "fn start() { self.update_plugins_for_browser(v); }\nfn update_plugins_for_browser() {}\n",
+    "b.rs": "fn elsewhere() { manager.update_plugins_for_browser(v); }\n",
+    "c.rs": "async fn extra() { manager.update_plugins_for_browser(v); }\npub(crate) async fn update_plugins_for_browser() {}\n",
+  };
+  assert.deepEqual(callersOf(Object.keys(sources), "update_plugins_for_browser", (path) => sources[path]), ["a.rs#start", "b.rs#elsewhere", "c.rs#extra"]);
+});
+
+const appActivations = /"NSWorkspaceDidActivateApplicationNotification"/g;
+const launchServicesQueries = /\b(?:activationPolicy|processIdentifier|bundleIdentifier|bundleURL|executableURL|localizedName|isTerminated|ownsMenuBar|LSCopy\w*|URLs?ForApplications?ToOpenURL)\b|\.(?:pid|regular|latest_other\w*)\(\)/;
+
+function launchServicesOnActivation(path, source) {
+  const uncommented = withoutComments(source);
+  const code = maskLiterals(uncommented);
+  const fns = fnBodies(code);
+  const byName = Map.groupBy(fns, (fn) => fn.name);
+  const found = [];
+  for (const match of uncommented.matchAll(appActivations)) {
+    const start = innermostFn(fns, match.index);
+    if (!start) continue;
+    const seen = new Set([start]);
+    const queue = [start];
+    while (queue.length) {
+      const fn = queue.shift();
+      if (launchServicesQueries.test(fn.body)) found.push(`${path}: ${start.name} reaches ${fn.name}`);
+      for (const [name] of fn.body.matchAll(/\b\w+\b/g)) {
+        for (const callee of byName.get(name) ?? []) {
+          if (!seen.has(callee)) {
+            seen.add(callee);
+            queue.push(callee);
+          }
+        }
+      }
+    }
+  }
+  return [...new Set(found)];
+}
+
+test("app activation observers never read the activated app from LaunchServices on the main thread", () => {
+  const found = [app, webkit, ui].flatMap((dir) => rust(dir).map((path) => launchServicesOnActivation(path, production(read(path))))).flat();
+  assert.deepEqual(found, [], "keep the activated app in little_handoff::recent::RecentApps and read it only when a link or hand-back needs it");
+});
+
+test("the activation LaunchServices rule follows observers into helpers and ignores unrelated code", () => {
+  const observer = (handler) => `fn observe() {\n    let block = RcBlock::new(|note| ${handler});\n    observe_forever(Center::Workspace, "NSWorkspaceDidActivateApplicationNotification", Queue::Main, &block);\n}\n`;
+  const policy = "fn is_other(app: &AnyObject) -> bool {\n    let policy: isize = unsafe { msg_send![app, activationPolicy] };\n    policy == 0\n}\n";
+  assert.deepEqual(launchServicesOnActivation("a.rs", observer("note_active(note)") + "fn note_active(app: &AnyObject) {\n    if is_other(app) {}\n}\n" + policy), ["a.rs: observe reaches is_other"]);
+  assert.deepEqual(launchServicesOnActivation("b.rs", observer("h.recent.latest_other_regular()")), ["b.rs: observe reaches observe"]);
+  assert.deepEqual(launchServicesOnActivation("e.rs", observer("if app.pid() > 0 { h.recent.activated(app) }")), ["e.rs: observe reaches observe"]);
+  assert.deepEqual(launchServicesOnActivation("c.rs", observer("h.recent.activated(app, now)") + "fn app_for_link() {\n    is_other(app);\n}\n" + policy), []);
+  assert.deepEqual(launchServicesOnActivation("d.rs", observer("note_active(note)") + "fn note_active(app: Retained<AnyObject>) {\n    with(|h| h.recent.activated(app));\n}\n// activationPolicy processIdentifier\n"), []);
 });

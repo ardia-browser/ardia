@@ -20,17 +20,17 @@ use crate::little_ardia::small_chrome::{
     small_window_radius,
 };
 use crate::msg::Msg;
-use crate::primitives::controls::shadow;
+use crate::primitives::controls::{PushButton, shadow};
 use crate::primitives::icons::Icon;
-use crate::primitives::theme_bridge::{ThemedFill, rgba, themed_fill, vibrancy_under};
+use crate::primitives::theme_bridge::{ThemedFill, hsla, rgba, themed_fill, vibrancy_under};
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
 pub const PEEK_BAR: f32 = ardia_theme::layout::LITTLE_ARDIA_BAR_HEIGHT;
-pub const SIDE_GAP: f32 = 8.0;
+pub const SIDE_GAP: f32 = ardia_theme::tokens::space::M;
 pub const SIDE_ROOM: f32 = SMALL_BAR_BUTTON + 2.0 * SIDE_GAP;
 pub const INSET_FRACTION: f32 = 0.055;
-pub const MIN_INSET: f32 = 16.0;
+pub const MIN_INSET: f32 = ardia_theme::tokens::space::XL;
 pub const SCRIM_DARK: f32 = 0.45;
 pub const SCRIM_LIGHT: f32 = 0.25;
 
@@ -58,7 +58,9 @@ pub fn peek_insets(width: f32, height: f32) -> [f32; 2] {
 pub fn peek_scrim(dark: bool) -> Hsla {
     crate::primitives::controls::overlay_roles(dark)
         .peek_scrim
-        .unwrap_or_else(|| gpui::black().opacity(if dark { SCRIM_DARK } else { SCRIM_LIGHT }))
+        .unwrap_or_else(|| {
+            hsla(ardia_theme::tokens::SHADE).opacity(if dark { SCRIM_DARK } else { SCRIM_LIGHT })
+        })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -204,9 +206,8 @@ fn pressed_on_chrome(msg: Msg) -> Msg {
     Msg::PeekChrome(Box::new(msg))
 }
 
-fn color(rgb_alpha: (f32, f32)) -> Hsla {
-    let (white, alpha) = rgb_alpha;
-    gpui::hsla(0.0, 0.0, white, alpha)
+fn color((white, alpha): (f32, f32)) -> Hsla {
+    hsla(ardia_theme::RgbaColor::gray(white).with_alpha(alpha))
 }
 
 pub type PeekPinch = Rc<dyn Fn(&PinchEvent, &mut Window, &mut App)>;
@@ -343,7 +344,7 @@ pub fn peek_overlay(
             this.child(crate::content::web_slot::page_hole(card_radius))
         })
         .shadow(vec![shadow(
-            gpui::black().opacity(card_shadow.0),
+            hsla(ardia_theme::tokens::SHADE).opacity(card_shadow.0),
             card_shadow.1,
             card_shadow.2,
         )])
@@ -446,13 +447,7 @@ pub fn peek_overlay(
                 this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             })
             .children(list.into_iter().rev().map(|button| {
-                div()
-                    .size(px(SMALL_BAR_BUTTON))
-                    .rounded_full()
-                    .bg(p.popover_fill)
-                    .border(px(0.5))
-                    .border_color(p.popover_border)
-                    .shadow(vec![shadow(p.shadow.opacity(0.5), 1., 4.)])
+                crate::primitives::controls::floating_plate(SMALL_BAR_BUTTON, p)
                     .child(shaped_small_button(c, button, SMALL_BAR_BUTTON / 2.0))
                     .when(scrim_shown && page_above, |this| {
                         this.child(crate::content::web_slot::page_hole(SMALL_BAR_BUTTON / 2.0))
@@ -505,7 +500,6 @@ pub fn peek_overlay(
         .child(
             div()
                 .id("peek-scrim")
-                .a11y_button("Close Peek")
                 .debug_selector(|| "peek-scrim".into())
                 .absolute()
                 .inset_0()
@@ -520,9 +514,13 @@ pub fn peek_overlay(
                     PeekScrim::LeavesPage => this,
                 })
                 .when(scrim_shown, |this| {
-                    this.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        emit.send(dismiss.clone(), window, cx);
-                    })
+                    this.child(
+                        PushButton::on_press("dismiss-peek", "Close Peek", move |window, cx| {
+                            emit.send(dismiss.clone(), window, cx);
+                        })
+                        .absolute()
+                        .inset_0(),
+                    )
                 }),
         )
         .map(|shell| crate::chrome_surfaces::peek(c, &tab.id, shell, side, chrome, page_layer))
@@ -819,8 +817,14 @@ mod tests {
     fn an_unthemed_peek_keeps_todays_inset_scrim_and_radius() {
         let _base = ardia_theme::theme_file::base_theme_here(None);
         assert_eq!(peek_inset_share(), INSET_FRACTION);
-        assert_eq!(peek_scrim(true), gpui::black().opacity(SCRIM_DARK));
-        assert_eq!(peek_scrim(false), gpui::black().opacity(SCRIM_LIGHT));
+        assert_eq!(
+            peek_scrim(true),
+            hsla(ardia_theme::tokens::SHADE).opacity(SCRIM_DARK)
+        );
+        assert_eq!(
+            peek_scrim(false),
+            hsla(ardia_theme::tokens::SHADE).opacity(SCRIM_LIGHT)
+        );
         assert_eq!(small_window_radius(), SMALL_WINDOW_RADIUS);
     }
 

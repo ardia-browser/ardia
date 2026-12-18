@@ -107,6 +107,7 @@ ardia_sources = [
   "ac_zoom.cc",
   "pip/ac_pip_controls.cc",
   "pip/ac_pip_controls.h",
+  "pip/ac_pip_glass_layout.h",
   "pip/ac_pip_mac.h",
   "pip/ac_pip_window.cc",
   "pip/ac_pip_window.h",
@@ -117,7 +118,13 @@ if (is_mac) {
   ardia_sources += [
     "ac_external_apps.h",
     "ac_external_apps.mm",
+    "ac_memory_mac.cc",
+    "ac_memory_mac.h",
     "ac_reauth.cc",
+    "pip/ac_pip_glass_controls_mac.h",
+    "pip/ac_pip_glass_controls_mac.mm",
+    "pip/ac_pip_glass_mac.h",
+    "pip/ac_pip_glass_mac.mm",
     "pip/ac_pip_mac.mm",
   ]
 }
@@ -162,15 +169,11 @@ if (!is_win) {
     "ac_cli_tab_probe_cache.cc",
     "ac_cli_tab_probe_cache.h",
     "ac_cli_tab_report.cc",
-    "ac_extension_alarms.cc",
-    "ac_extension_dnr.cc",
     "ac_extension_grants.cc",
-    "ac_extension_mirror.cc",
-    "ac_extension_mirror_internal.h",
-    "ac_extension_storage.cc",
     "ac_local_storage.cc",
     "ac_passwords_page.cc",
     "ac_registrable_domains.cc",
+    "ac_web_apps.cc",
   ]
 }
 
@@ -238,6 +241,7 @@ source_set("ardia") {
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/browser/ui/views/overlay",
     "//chrome/browser/ui/zoom",
+    "//chrome/browser/web_applications",
     "//chrome/common",
     "//chrome/common/extensions/api",
     "//components/autofill/core/browser",
@@ -316,6 +320,16 @@ source_set("ardia") {
   }
 
   if (is_mac) {
+    deps += [
+      "//ardia/core/mojom",
+      "//chrome/browser/webdata_services",
+      "//components/webdata/common",
+      "//components/webdata_services",
+      "//ipc",
+      "//mojo/public/cpp/bindings",
+      "//sql",
+    ]
+
     frameworks = [ "QuartzCore.framework" ]
 
     frameworks += [

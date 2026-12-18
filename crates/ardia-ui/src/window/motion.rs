@@ -1,10 +1,7 @@
 use std::time::{Duration, Instant};
 
 use ardia_state::chrome_motion::{ChromeMotion, SpringSpec};
-use ardia_theme::motion::{
-    ARC_DOCK_MS, ARC_PEEK_OUT_MS, CubicBezier, PEEK_IN_MS, Spring, ease_in_out_cubic,
-    ease_out_cubic,
-};
+use ardia_theme::motion::{CubicBezier, PEEK_IN_MS, Spring, ease_in_out_cubic, ease_out_cubic};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Curve {
@@ -13,6 +10,7 @@ pub enum Curve {
     EaseInQuad,
     EaseInOutQuad,
     DockSlide,
+    StripSettle,
     Linear,
     Spring {
         response_ms: u16,
@@ -22,65 +20,61 @@ pub enum Curve {
 
 pub const SPRING_SETTLE_EPSILON: f64 = 1e-3;
 
-pub const DOCK_SLIDE_MS: u64 = 200;
 pub const PEEK_IN: Duration = Duration::from_millis(PEEK_IN_MS);
-pub const ARC_PEEK_OUT: Duration = Duration::from_millis(ARC_PEEK_OUT_MS);
+pub const PEEK_MOVE: (Duration, Curve) = (PEEK_IN, Curve::EaseOut);
+pub const STRIP_PEEK_MOVE: (Duration, Curve) = (PEEK_IN, Curve::StripSettle);
 
-pub fn peek_move(wanted: bool, arc: bool) -> (Duration, Curve) {
-    if wanted || !arc {
-        (PEEK_IN, Curve::EaseOut)
-    } else {
-        (ARC_PEEK_OUT, Curve::EaseInOut)
-    }
+const STRIP_SETTLE_SPAN: f32 = std::f32::consts::TAU
+    / ardia_theme::motion::Spring::STRIP_DOCK.response as f32
+    * PEEK_IN.as_secs_f32();
+
+fn critically_damped(span: f32) -> f32 {
+    1.0 - (1.0 + span) * (-span).exp()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DockMove {
     Jump,
-    ArcDock,
+    Spring,
+    HoverToDock,
     Slide,
 }
 
-pub fn dock_move(open: bool, animated: bool, arc: bool, peek_out: bool) -> DockMove {
-    if !animated || (arc && open && peek_out) {
+pub fn dock_move(open: bool, animated: bool, strip: bool, peek_out: bool) -> DockMove {
+    if !animated {
         DockMove::Jump
-    } else if arc {
-        DockMove::ArcDock
-    } else {
+    } else if strip {
         DockMove::Slide
+    } else if open && peek_out {
+        DockMove::HoverToDock
+    } else {
+        DockMove::Spring
     }
 }
 
-pub fn dock_timing(dock: DockMove, open: bool, motion: &ChromeMotion) -> (Duration, Curve) {
+pub const SETTLED_OFFSET: f32 = 0.002;
+pub const SETTLED_SPEED: f32 = 0.05;
+const SETTLE_SEARCH_LIMIT_MS: u32 = 1000;
+
+pub fn dock_timing(dock: DockMove, open: bool, motion: &ChromeMotion) -> Option<(Duration, Curve)> {
     let spring = if open {
         motion.sidebar_show
     } else {
         motion.sidebar_hide
     };
-    match (dock, spring) {
-        (DockMove::Jump, _) => (Duration::ZERO, Curve::Linear),
-        (_, Some(spec)) => spring_motion(spec),
-        (DockMove::ArcDock, None) => (Duration::from_millis(ARC_DOCK_MS), Curve::EaseOut),
-        (DockMove::Slide, None) => (Duration::from_millis(DOCK_SLIDE_MS), Curve::DockSlide),
+    match dock {
+        DockMove::Jump => None,
+        DockMove::Spring | DockMove::HoverToDock | DockMove::Slide => spring.map(spring_motion),
     }
 }
 
-pub fn peek_timing(
-    wanted: bool,
-    sidebar_field: bool,
-    reduce: bool,
-    motion: &ChromeMotion,
-) -> (Duration, Curve) {
+pub fn peek_timing(wanted: bool, reduce: bool, motion: &ChromeMotion) -> (Duration, Curve) {
     let spring = if wanted {
         motion.peek_in
     } else {
         motion.peek_out
     };
-    let (duration, curve) = match spring {
-        Some(spec) => spring_motion(spec),
-        None if wanted || !sidebar_field => (Duration::from_millis(PEEK_IN_MS), Curve::EaseOut),
-        None => (Duration::from_millis(ARC_PEEK_OUT_MS), Curve::EaseInOut),
-    };
+    let (duration, curve) = spring.map_or(PEEK_MOVE, spring_motion);
     (if reduce { Duration::ZERO } else { duration }, curve)
 }
 
@@ -137,6 +131,9 @@ impl Curve {
                 }
             }
             Curve::DockSlide => CubicBezier::EASE_IN_OUT.ease(f64::from(t)) as f32,
+            Curve::StripSettle => {
+                critically_damped(STRIP_SETTLE_SPAN * t) / critically_damped(STRIP_SETTLE_SPAN)
+            }
             Curve::Linear => t,
             Curve::Spring { .. } => match self.spring() {
                 Some(spring) if t < 1.0 => spring_progress(spring, f64::from(t) * settle),
@@ -167,6 +164,44 @@ fn spring_progress(spring: Spring, seconds: f64) -> f32 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+struct SpringFlight {
+    offset: f32,
+    velocity: f32,
+    omega: f32,
+}
+
+impl SpringFlight {
+    fn offset_at(self, seconds: f32) -> f32 {
+        let a = self.offset;
+        let b = self.velocity + self.omega * a;
+        let x = (a + b * seconds) * (-self.omega * seconds).exp();
+        if x * a < 0.0 { 0.0 } else { x }
+    }
+
+    fn velocity_at(self, seconds: f32) -> f32 {
+        if self.offset_at(seconds) == 0.0 && seconds > 0.0 {
+            return 0.0;
+        }
+        let a = self.offset;
+        let b = self.velocity + self.omega * a;
+        (self.velocity - self.omega * b * seconds) * (-self.omega * seconds).exp()
+    }
+
+    fn settles_after(self) -> Duration {
+        (0..=SETTLE_SEARCH_LIMIT_MS)
+            .map(|ms| ms as f32 / 1000.0)
+            .find(|&t| {
+                self.offset_at(t).abs() < SETTLED_OFFSET
+                    && self.velocity_at(t).abs() < SETTLED_SPEED
+            })
+            .map_or(
+                Duration::from_millis(u64::from(SETTLE_SEARCH_LIMIT_MS)),
+                Duration::from_secs_f32,
+            )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Motion {
     from: f32,
     to: f32,
@@ -174,6 +209,7 @@ pub struct Motion {
     duration: Duration,
     curve: Curve,
     settle: f64,
+    spring: Option<SpringFlight>,
 }
 
 impl Motion {
@@ -185,6 +221,7 @@ impl Motion {
             duration: Duration::ZERO,
             curve: Curve::Linear,
             settle: 0.0,
+            spring: None,
         }
     }
 
@@ -199,9 +236,33 @@ impl Motion {
         if self.duration.is_zero() {
             return self.to;
         }
-        let elapsed = now.saturating_duration_since(start).as_secs_f32();
-        let t = (elapsed / self.duration.as_secs_f32()).min(1.0);
+        let elapsed = now.saturating_duration_since(start);
+        if elapsed >= self.duration {
+            return self.to;
+        }
+        if let Some(flight) = self.spring {
+            return self.to + flight.offset_at(elapsed.as_secs_f32());
+        }
+        let t = (elapsed.as_secs_f32() / self.duration.as_secs_f32()).min(1.0);
         self.from + (self.to - self.from) * self.curve.apply_settled(t, self.settle)
+    }
+
+    pub fn velocity(&self, now: Instant) -> f32 {
+        let Some(start) = self.start.filter(|_| self.running(now)) else {
+            return 0.0;
+        };
+        let elapsed = now.saturating_duration_since(start);
+        if let Some(flight) = self.spring {
+            return flight.velocity_at(elapsed.as_secs_f32());
+        }
+        let step = Duration::from_millis(1);
+        let before = now
+            .checked_sub(step)
+            .filter(|at| *at >= start)
+            .unwrap_or(now);
+        let after = now + step;
+        let span = after.saturating_duration_since(before).as_secs_f32();
+        (self.value(after) - self.value(before)) / span
     }
 
     pub fn ends_at(&self) -> Option<Instant> {
@@ -226,6 +287,34 @@ impl Motion {
             duration,
             curve,
             settle: curve.settle_seconds().unwrap_or(0.0),
+            spring: None,
+        };
+    }
+
+    pub fn go_spring(&mut self, to: f32, spring: ardia_theme::motion::Spring, now: Instant) {
+        let (from, velocity) = (self.value(now), self.velocity(now));
+        let flight = SpringFlight {
+            offset: from - to,
+            velocity,
+            omega: spring.angular_frequency() as f32,
+        };
+        let duration = if flight.omega.is_finite() && flight.omega > 0.0 {
+            flight.settles_after()
+        } else {
+            Duration::ZERO
+        };
+        if duration.is_zero() {
+            self.snap(to);
+            return;
+        }
+        *self = Motion {
+            from,
+            to,
+            start: Some(now),
+            duration,
+            curve: Curve::Linear,
+            settle: 0.0,
+            spring: Some(flight),
         };
     }
 
@@ -275,15 +364,97 @@ mod tests {
     }
 
     #[test]
-    fn arc_uses_the_same_move_in_both_directions_and_jumps_from_a_peek() {
+    fn vertical_sidebars_dock_on_a_spring_and_a_peek_morphs_into_the_dock() {
         assert_eq!(dock_move(true, false, false, false), DockMove::Jump);
-        assert_eq!(dock_move(true, true, true, true), DockMove::Jump);
-        assert_eq!(dock_move(false, true, true, false), DockMove::ArcDock);
-        assert_eq!(dock_move(false, true, false, false), DockMove::Slide);
-        assert_eq!(dock_move(true, true, true, false), DockMove::ArcDock);
-        assert_eq!(dock_move(true, true, false, false), DockMove::Slide);
+        assert_eq!(dock_move(true, false, false, true), DockMove::Jump);
+        assert_eq!(dock_move(true, true, false, true), DockMove::HoverToDock);
+        assert_eq!(dock_move(false, true, false, true), DockMove::Spring);
+        assert_eq!(dock_move(false, true, false, false), DockMove::Spring);
+        assert_eq!(dock_move(true, true, false, false), DockMove::Spring);
+        assert_eq!(dock_move(true, true, true, true), DockMove::Slide);
+        assert_eq!(dock_move(false, true, true, false), DockMove::Slide);
         assert!((Curve::DockSlide.apply(0.5) - 0.5).abs() < 1e-4);
         assert!(Curve::DockSlide.apply(0.25) < 0.25);
+    }
+
+    #[test]
+    fn the_dock_spring_rises_without_overshoot_and_settles_in_time() {
+        let start = Instant::now();
+        let ms = |n: u64| start + Duration::from_millis(n);
+        let mut dock = Motion::rest(0.0);
+        dock.go_spring(1.0, ardia_theme::motion::Spring::SIDEBAR_DOCK, start);
+        assert_eq!(dock.value(start), 0.0);
+        let samples: Vec<f32> = (0..=400).map(|n| dock.value(ms(n))).collect();
+        assert!(
+            samples.windows(2).all(|pair| pair[1] >= pair[0]),
+            "{samples:?}"
+        );
+        assert!(samples.iter().all(|value| (0.0..=1.0).contains(value)));
+        let at = |n: u64| dock.value(ms(n));
+        assert!((0.35..0.65).contains(&at(50)), "{}", at(50));
+        assert!((0.75..0.9).contains(&at(100)), "{}", at(100));
+        assert!(at(150) > 0.9 && at(200) > 0.97, "{} {}", at(150), at(200));
+        let end = dock.ends_at().expect("a spring has an end");
+        let settle = end.duration_since(start);
+        assert!(
+            settle >= Duration::from_millis(220) && settle <= Duration::from_millis(340),
+            "{settle:?}"
+        );
+        assert!(dock.running(end - Duration::from_millis(1)));
+        assert!(!dock.running(end));
+        assert_eq!(dock.value(end), 1.0);
+        assert_eq!(dock.velocity(end), 0.0);
+    }
+
+    #[test]
+    fn a_dock_spring_reverses_mid_flight_keeping_its_place_and_speed() {
+        let start = Instant::now();
+        let ms = |n: u64| start + Duration::from_millis(n);
+        let mut dock = Motion::rest(1.0);
+        dock.go_spring(0.0, ardia_theme::motion::Spring::SIDEBAR_DOCK, start);
+        let turn = ms(60);
+        let (place, speed) = (dock.value(turn), dock.velocity(turn));
+        assert!(speed < -1.0, "{speed}");
+        dock.go_spring(1.0, ardia_theme::motion::Spring::SIDEBAR_DOCK, turn);
+        assert!((dock.value(turn) - place).abs() < 1e-6);
+        assert!((dock.velocity(turn) - speed).abs() < 1e-3);
+        let after: Vec<f32> = (60..=500).map(|n| dock.value(ms(n))).collect();
+        let lowest = after.iter().cloned().fold(f32::INFINITY, f32::min);
+        assert!(lowest < place && lowest >= 0.0, "{lowest} {place}");
+        let steps: Vec<f32> = after.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        assert!(
+            steps.iter().all(|step| step.abs() < 0.03),
+            "no jump: {steps:?}"
+        );
+        assert!(after.iter().all(|value| *value <= 1.0));
+        assert_eq!(*after.last().expect("samples"), 1.0);
+        assert!(!dock.running(ms(500)));
+    }
+
+    #[test]
+    fn a_spring_aimed_where_it_rests_lands_at_once() {
+        let now = Instant::now();
+        let mut dock = Motion::rest(1.0);
+        dock.go_spring(1.0, ardia_theme::motion::Spring::SIDEBAR_DOCK, now);
+        assert!(!dock.running(now));
+        assert_eq!(dock.value(now), 1.0);
+    }
+
+    #[test]
+    fn a_timed_motion_hands_its_speed_to_a_spring() {
+        let start = Instant::now();
+        let mut peek = Motion::rest(0.0);
+        peek.go(1.0, Duration::from_millis(200), Curve::Linear, start);
+        let mid = start + Duration::from_millis(100);
+        assert!(
+            (peek.velocity(mid) - 5.0).abs() < 0.05,
+            "{}",
+            peek.velocity(mid)
+        );
+        let place = peek.value(mid);
+        peek.go_spring(0.0, ardia_theme::motion::Spring::SIDEBAR_DOCK, mid);
+        assert!((peek.value(mid) - place).abs() < 1e-6);
+        assert!(peek.velocity(mid) > 4.9);
     }
 
     #[test]
@@ -299,40 +470,21 @@ mod tests {
         SpringSpec { response, damping }
     }
 
-    fn head_dock(dock: DockMove) -> (Duration, Curve) {
-        match dock {
-            DockMove::Jump => (Duration::ZERO, Curve::Linear),
-            DockMove::ArcDock => (Duration::from_millis(100), Curve::EaseOut),
-            DockMove::Slide => (Duration::from_millis(200), Curve::DockSlide),
-        }
-    }
-
-    fn head_peek(wanted: bool, sidebar_field: bool, reduce: bool) -> (Duration, Curve) {
-        let (duration, curve) = if wanted {
-            (Duration::from_millis(150), Curve::EaseOut)
-        } else if sidebar_field {
-            (Duration::from_millis(150), Curve::EaseInOut)
-        } else {
-            (Duration::from_millis(150), Curve::EaseOut)
-        };
-        (if reduce { Duration::ZERO } else { duration }, curve)
-    }
-
     const FLAGS: [bool; 2] = [false, true];
 
     #[test]
-    fn unset_chrome_motion_keeps_every_dock_move_timing_from_head() {
+    fn unset_chrome_motion_leaves_every_dock_move_to_its_own_motion() {
         let unset = ChromeMotion::default();
         let mut cases = 0;
         for open in FLAGS {
             for animated in FLAGS {
-                for sidebar_field in FLAGS {
+                for strip in FLAGS {
                     for peek_out in FLAGS {
-                        let dock = dock_move(open, animated, sidebar_field, peek_out);
+                        let dock = dock_move(open, animated, strip, peek_out);
                         assert_eq!(
                             dock_timing(dock, open, &unset),
-                            head_dock(dock),
-                            "open {open} animated {animated} sidebar_field {sidebar_field} peek_out {peek_out}"
+                            None,
+                            "open {open} animated {animated} strip {strip} peek_out {peek_out}"
                         );
                         cases += 1;
                     }
@@ -343,17 +495,16 @@ mod tests {
     }
 
     #[test]
-    fn unset_chrome_motion_keeps_every_peek_timing_from_head() {
+    fn unset_chrome_motion_keeps_every_peek_timing() {
         let unset = ChromeMotion::default();
         for wanted in FLAGS {
-            for sidebar_field in FLAGS {
-                for reduce in FLAGS {
-                    assert_eq!(
-                        peek_timing(wanted, sidebar_field, reduce, &unset),
-                        head_peek(wanted, sidebar_field, reduce),
-                        "wanted {wanted} sidebar_field {sidebar_field} reduce {reduce}"
-                    );
-                }
+            for reduce in FLAGS {
+                let (duration, curve) = PEEK_MOVE;
+                assert_eq!(
+                    peek_timing(wanted, reduce, &unset),
+                    (if reduce { Duration::ZERO } else { duration }, curve),
+                    "wanted {wanted} reduce {reduce}"
+                );
             }
         }
     }
@@ -368,31 +519,35 @@ mod tests {
             ..ChromeMotion::default()
         };
         assert_eq!(
-            dock_timing(DockMove::Slide, true, &motion),
-            spring_motion(spec(0.25, 0.9))
+            dock_timing(DockMove::Spring, true, &motion),
+            Some(spring_motion(spec(0.25, 0.9)))
         );
         assert_eq!(
-            dock_timing(DockMove::ArcDock, false, &motion),
-            spring_motion(spec(0.15, 0.95))
+            dock_timing(DockMove::HoverToDock, true, &motion),
+            Some(spring_motion(spec(0.25, 0.9)))
+        );
+        assert_eq!(
+            dock_timing(DockMove::Spring, false, &motion),
+            Some(spring_motion(spec(0.15, 0.95)))
         );
         assert_eq!(
             dock_timing(DockMove::Slide, false, &motion),
-            spring_motion(spec(0.15, 0.95))
+            Some(spring_motion(spec(0.15, 0.95)))
         );
         assert_eq!(
-            dock_timing(dock_move(true, false, true, false), true, &motion).0,
-            Duration::ZERO
+            dock_timing(dock_move(true, false, false, false), true, &motion),
+            None
         );
         assert_eq!(
-            peek_timing(true, true, false, &motion),
+            peek_timing(true, false, &motion),
             spring_motion(spec(0.25, 0.9))
         );
         assert_eq!(
-            peek_timing(false, false, false, &motion),
+            peek_timing(false, false, &motion),
             spring_motion(spec(0.15, 0.95))
         );
-        assert_eq!(peek_timing(true, true, true, &motion).0, Duration::ZERO);
-        assert_eq!(peek_timing(false, true, true, &motion).0, Duration::ZERO);
+        assert_eq!(peek_timing(true, true, &motion).0, Duration::ZERO);
+        assert_eq!(peek_timing(false, true, &motion).0, Duration::ZERO);
     }
 
     #[test]

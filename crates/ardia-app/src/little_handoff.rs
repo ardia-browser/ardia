@@ -5,6 +5,8 @@ use std::time::Instant;
 
 use ardia_state::WindowId;
 
+pub mod recent;
+
 pub const IGNORED_SCHEMES: [&str; 4] = ["http", "https", "file", "x-apple.systempreferences"];
 pub const ACTIVATION_WINDOW_SECONDS: f64 = 3.0;
 pub const CLOSE_RETURN_SECONDS: f64 = 1.5;
@@ -183,53 +185,33 @@ pub fn take_opening(window: &WindowId) -> Opening {
 }
 
 pub fn install(coordinator: &std::sync::Arc<crate::coordinator::AppCoordinator>) {
-    #[cfg(target_os = "macos")]
-    mac::install(coordinator);
-    #[cfg(not(target_os = "macos"))]
-    let _ = coordinator;
+    crate::host_window::handoff_install(coordinator);
 }
 
 pub fn app_for_link(sent_by: Option<&str>) -> Option<LinkReturn> {
-    #[cfg(target_os = "macos")]
-    return mac::app_for_link(sent_by).map(|(bundle, pid)| LinkReturn::of(bundle, pid));
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = sent_by;
-        None
-    }
+    crate::host_window::caller_app_for_link(sent_by).map(|app| LinkReturn::of(app.id, app.pid))
 }
 
 pub fn opened(window: &WindowId, link_from: Option<&LinkReturn>) {
-    #[cfg(target_os = "macos")]
-    mac::opened(window, link_from);
-    #[cfg(not(target_os = "macos"))]
-    let _ = (window, link_from);
+    crate::host_window::handoff_opened(window, link_from);
 }
 
 pub fn close_asked(coordinator: &crate::coordinator::AppCoordinator, window: &WindowId) {
-    #[cfg(target_os = "macos")]
-    mac::close_asked(coordinator, window);
-    #[cfg(not(target_os = "macos"))]
-    let _ = (coordinator, window);
+    crate::host_window::handoff_close_asked(coordinator, window);
 }
 
 pub fn close_cancelled(window: &WindowId) {
-    #[cfg(target_os = "macos")]
-    mac::close_cancelled(window);
-    #[cfg(not(target_os = "macos"))]
-    let _ = window;
+    crate::host_window::handoff_close_cancelled(window);
 }
 
 pub fn closed(window: &WindowId) {
     forget_opening(window);
-    #[cfg(target_os = "macos")]
-    mac::closed(window);
+    crate::host_window::handoff_closed(window);
 }
 
 pub fn promoted(window: &WindowId) {
     forget_opening(window);
-    #[cfg(target_os = "macos")]
-    mac::disarm(window);
+    crate::host_window::handoff_disarm(window);
 }
 
 pub fn engine_close_asked(
@@ -247,21 +229,16 @@ pub fn engine_close_asked(
 }
 
 pub fn app_link_opened_from(tab: Option<ardia_state::TabId>) {
-    #[cfg(target_os = "macos")]
-    mac::app_link_opened_from(tab);
-    #[cfg(not(target_os = "macos"))]
-    let _ = tab;
+    crate::host_window::handoff_app_link_opened_from(tab);
 }
 
 impl crate::coordinator::AppCoordinator {
     #[cfg(target_os = "macos")]
     pub(crate) fn native_of_window(&self, window: &WindowId) -> Option<usize> {
-        let engine_window = self.bridge.try_lock()?.windows.by_left(window).copied()?;
-        let native = self.hosted_native_window(engine_window)?;
-        Some(native.handle().as_ptr() as usize).filter(|native| *native != 0)
+        crate::host_window::native_handle(self, window).map(ardia_platform::HostWindowHandle::raw)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn close_little_ardia_for_app_link(&self, window: &WindowId) {
         let little = self
             .store()
@@ -289,7 +266,7 @@ pub(crate) fn activate_other_app(app: &objc2::runtime::AnyObject) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-mod mac {
+pub(crate) mod mac {
     use std::cell::{Cell, RefCell};
     use std::ptr::NonNull;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -302,13 +279,13 @@ mod mac {
     use objc2::{class, msg_send, sel};
     use objc2_foundation::NSString;
 
+    use super::recent::{RecentApps, RunningApp};
     use super::*;
     use crate::coordinator::AppCoordinator;
     use crate::counted::main_queue::later_under;
     use crate::counted::token;
     use crate::main_thread::mac::{app, app_active, on_main_thread};
 
-    const REGULAR_POLICY: isize = 0;
     const USER_CANCELLED: isize = 3072;
 
     static BACKGROUND: AtomicBool = AtomicBool::new(false);
@@ -318,7 +295,7 @@ mod mac {
         coordinator: Option<ArcWeak<AppCoordinator>>,
         returns: Returns<Retained<AnyObject>>,
         close_consent: HashMap<WindowId, crate::counted::Token>,
-        last_other_app: Option<Retained<AnyObject>>,
+        recent: RecentApps<Retained<AnyObject>>,
         activated_at: Option<Instant>,
     }
 
@@ -352,15 +329,8 @@ mod mac {
         apps.and_then(|apps| unsafe { msg_send![&*apps, firstObject] })
     }
 
-    fn same_app(a: &AnyObject, b: &AnyObject) -> bool {
-        unsafe { msg_send![a, isEqual: b] }
-    }
-
-    fn is_other(app: &AnyObject) -> bool {
-        let current = current_app();
-        let ours = current.is_some_and(|current| same_app(app, &current));
-        let policy: isize = unsafe { msg_send![app, activationPolicy] };
-        !ours && policy == REGULAR_POLICY
+    fn is_other(app: &Retained<AnyObject>) -> bool {
+        super::recent::other_process(app.pid()) && app.regular()
     }
 
     fn bundle_of(app: &AnyObject) -> Option<String> {
@@ -382,8 +352,12 @@ mod mac {
             return;
         }
         note_active(frontmost_app());
+        if app_active() {
+            ardia_activated();
+        }
         observe_workspace_activations();
-        observe_resign_active();
+        observe_app("NSApplicationDidBecomeActiveNotification", ardia_activated);
+        observe_app("NSApplicationDidResignActiveNotification", user_left_ardia);
         watch_app_links();
     }
 
@@ -405,26 +379,24 @@ mod mac {
         }
     }
 
-    fn observe_resign_active() {
-        let block = RcBlock::new(|_: NonNull<AnyObject>| user_left_ardia());
+    fn observe_app(name: &str, handler: fn()) {
+        let block = RcBlock::new(move |_: NonNull<AnyObject>| handler());
         crate::note_center::observe_forever(
             crate::note_center::Center::App,
-            "NSApplicationDidResignActiveNotification",
+            name,
             crate::note_center::Queue::Main,
             &block,
         );
     }
 
     fn note_active(app: Option<Retained<AnyObject>>) {
-        let Some(app) = app else {
-            return;
-        };
-        let ours = current_app().is_some_and(|current| same_app(&app, &current));
-        if ours {
-            with(|h| h.activated_at = Some(Instant::now()));
-        } else if is_other(&app) {
-            with(|h| h.last_other_app = Some(app));
+        if let Some(app) = app {
+            with(|h| h.recent.activated(app));
         }
+    }
+
+    fn ardia_activated() {
+        with(|h| h.activated_at = Some(Instant::now()));
     }
 
     fn user_left_ardia() {
@@ -465,16 +437,13 @@ mod mac {
         {
             return identity(&front);
         }
-        let (recent, last) = with(|h| {
-            (
-                h.activated_at
-                    .is_some_and(|at| at.elapsed().as_secs_f64() < ACTIVATION_WINDOW_SECONDS),
-                h.last_other_app.clone(),
-            )
-        })?;
-        recent
-            .then(|| last.and_then(|app| identity(&app)))
-            .flatten()
+        let came_from = with(|h| {
+            h.activated_at
+                .is_some_and(|at| at.elapsed().as_secs_f64() < ACTIVATION_WINDOW_SECONDS)
+                .then(|| h.recent.latest_other_regular().cloned())
+                .flatten()
+        })??;
+        identity(&came_from)
     }
 
     pub fn opened(window: &WindowId, link_from: Option<&LinkReturn>) {
@@ -486,7 +455,7 @@ mod mac {
             Some(link) => instance(link).or_else(frontmost_app),
             None => frontmost_app(),
         };
-        let came_from = came_from.filter(|app| is_other(app));
+        let came_from = came_from.filter(is_other);
         with(|h| h.returns.opened(window, came_from));
     }
 
@@ -494,11 +463,7 @@ mod mac {
         if !on_main_thread() || with(|h| h.returns.has_return(window)) != Some(true) {
             return;
         }
-        let Some(key) = coordinator.native_of_window(window).map(|native| {
-            let window = native as *mut AnyObject;
-            let key: bool = unsafe { msg_send![window, isKeyWindow] };
-            key
-        }) else {
+        let Some(key) = crate::host_window::is_key_window(coordinator, window) else {
             return;
         };
         let consent = crate::counted::token();
@@ -907,5 +872,53 @@ mod tests {
         summon_opened(&id("w4"));
         forget_opening(&id("w4"));
         assert!(!take_opening(&id("w4")).summoned);
+    }
+
+    #[test]
+    fn app_link_closes_only_open_little_ardia_windows_across_platforms() {
+        use std::sync::Arc;
+
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::Action;
+        use ardia_state::ids::IdGen;
+        use ardia_state::windows::WindowKind;
+
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "little-app-link",
+        )));
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+        let app = crate::coordinator::AppCoordinator::new(
+            store,
+            engine,
+            crate::CoordinatorConfig::default(),
+        );
+        app.start();
+        app.pump();
+        let main = app.focused_window().expect("main window");
+        let little = app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::LittleArdia,
+                profile: None,
+                url: Some("https://meet.example/".into()),
+                frame: None,
+            })
+            .expect("little opens")
+            .window
+            .expect("little id");
+        app.pump();
+
+        app.close_little_ardia_for_app_link(&main);
+        app.pump();
+        assert!(
+            app.store().snapshot().window(main.as_str()).is_some(),
+            "main windows stay open"
+        );
+
+        app.close_little_ardia_for_app_link(&little);
+        app.pump();
+        assert!(
+            app.store().snapshot().window(little.as_str()).is_none(),
+            "Little Ardia closes when its page hands off to another app"
+        );
     }
 }

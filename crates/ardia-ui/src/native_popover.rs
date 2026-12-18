@@ -100,6 +100,7 @@ impl NativePopovers {
 struct Envelope<'a, T: Serialize> {
     kind: &'a str,
     dark: bool,
+    glass: bool,
     anchor: [f32; 4],
     edge: Edge,
     body: &'a T,
@@ -116,6 +117,7 @@ pub fn envelope<T: Serialize>(
     serde_json::to_string(&Envelope {
         kind,
         dark: c.p.dark,
+        glass: c.look.glass,
         anchor: [
             scaled(anchor.x),
             scaled(anchor.y),
@@ -300,7 +302,19 @@ pub fn present(
                 surface.sidebar_toggle,
             )
         }),
-        Some(Popover::Downloads) => Some(crate::popovers::native_downloads_wanted(c)),
+        Some(Popover::Downloads) => {
+            if !state
+                .shown
+                .as_ref()
+                .is_some_and(|shown| shown.popover == Popover::Downloads)
+            {
+                if !window.is_window_active() {
+                    return sync(state, c, None, window, cx);
+                }
+                crate::pages::downloads::recheck_files();
+            }
+            Some(crate::popovers::native_downloads_wanted(c))
+        }
         _ => None,
     };
     sync(state, c, wanted, window, cx);

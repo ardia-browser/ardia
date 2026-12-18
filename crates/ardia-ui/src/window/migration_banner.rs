@@ -5,6 +5,7 @@ use crate::primitives::a11y::{Accessible, Role};
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ChromeLayout, Rect};
+use ardia_theme::theme_look::MigrationBanner;
 
 pub const MIGRATION_BANNER_HEIGHT: f32 = 80.0;
 pub const LEARN_MORE_URL: &str = "https://ardia.dev/docs";
@@ -27,6 +28,10 @@ fn rgb(hex: u32, alpha: f32) -> Hsla {
     color.into()
 }
 
+fn ink(color: ardia_theme::color::RgbaColor) -> Hsla {
+    crate::primitives::theme_bridge::hsla(color)
+}
+
 pub fn days_left(
     deadline: Option<ardia_theme::theme_look::MigrationDeadline>,
     today: chrono::NaiveDate,
@@ -38,10 +43,20 @@ pub fn days_left(
         })
 }
 
-pub fn title(days: u32) -> String {
-    match days {
-        1 => "You have 1 day left to migrate Arf data.".to_owned(),
-        days => format!("You have {days} days left to migrate Arf data."),
+pub fn title(banner: &MigrationBanner, days: u32) -> String {
+    let text = match (&banner.title_one_day, days) {
+        (Some(one), 1) => one,
+        _ => &banner.title,
+    };
+    text.replace("{days}", &days.to_string())
+}
+
+fn unit(banner: &MigrationBanner, days: u32) -> String {
+    match (days, &banner.unit, &banner.unit_one_day) {
+        (1, _, Some(one)) => one.clone(),
+        (1, None, None) => crate::i18n::t("Day").to_owned(),
+        (_, Some(many), _) => many.clone(),
+        _ => crate::i18n::t("Days").to_owned(),
     }
 }
 
@@ -63,17 +78,17 @@ pub fn banner_rect(layout: &ChromeLayout, shown: bool) -> Option<Rect> {
 
 pub fn migration_banner(c: &Chrome) -> Option<AnyElement> {
     let rect = c.layout.migration_banner()?;
+    let banner = ardia_theme::theme_look::migration_banner()?;
+    let colors = banner.colors;
     let corner = px(c.layout.frame.radius);
-    let days = days_left(
-        ardia_theme::theme_look::migration_deadline(),
-        chrono::Local::now().date_naive(),
-    );
-    let title = title(days);
+    let days = days_left(banner.until, chrono::Local::now().date_naive());
+    let title = title(&banner, days);
     let half = |top: bool| {
-        div()
-            .w_full()
-            .h(px(BADGE_HEIGHT / 2.0))
-            .bg(rgb(if top { 0x853B3D } else { 0x55292D }, 1.0))
+        div().w_full().h(px(BADGE_HEIGHT / 2.0)).bg(ink(if top {
+            colors.badge_top
+        } else {
+            colors.badge_bottom
+        }))
     };
     let badge = div()
         .relative()
@@ -90,7 +105,7 @@ pub fn migration_banner(c: &Chrome) -> Option<AnyElement> {
                 .w_full()
                 .top(px(BADGE_HEIGHT / 2.0 - 0.25))
                 .h(px(0.5))
-                .bg(rgb(0x4A2224, 1.0)),
+                .bg(ink(colors.badge_seam)),
         )
         .child(
             div()
@@ -101,7 +116,7 @@ pub fn migration_banner(c: &Chrome) -> Option<AnyElement> {
                 .justify_center()
                 .text_size(px(18.75))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(0xFFFFFF, 1.0))
+                .text_color(ink(colors.text))
                 .child(days.to_string()),
         );
     let counter = div()
@@ -116,12 +131,8 @@ pub fn migration_banner(c: &Chrome) -> Option<AnyElement> {
                 .text_size(px(11.0))
                 .line_height(px(14.0))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(0xFFB4B6, 1.0))
-                .child(if days == 1 {
-                    crate::i18n::t("Day")
-                } else {
-                    crate::i18n::t("Days")
-                }),
+                .text_color(ink(colors.unit))
+                .child(unit(&banner, days)),
         );
     let words = div()
         .flex_1()
@@ -136,20 +147,18 @@ pub fn migration_banner(c: &Chrome) -> Option<AnyElement> {
                 .text_size(px(14.5))
                 .line_height(px(18.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(0xFFFFFF, 1.0))
+                .text_color(ink(colors.text))
                 .child(title.clone()),
         )
-        .child(
+        .children(banner.detail.clone().map(|detail| {
             div()
                 .truncate()
                 .text_size(px(11.75))
                 .line_height(px(15.0))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(0xFFB8B6, 1.0))
-                .child(crate::i18n::t(
-                    "To keep your data, import your setup to Ardia, or export your data in Settings.",
-                )),
-        );
+                .text_color(ink(colors.detail))
+                .child(detail)
+        }));
     let learn_more = c.active.map(|tab| {
         let host = std::sync::Arc::clone(c.host);
         let window = c.window.id.clone();
@@ -160,7 +169,7 @@ pub fn migration_banner(c: &Chrome) -> Option<AnyElement> {
             .a11y(Role::Link, "Learn more")
             .text_size(px(13.5))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(0xFFE9E8, 1.0))
+            .text_color(ink(colors.link))
             .child(crate::i18n::t("Learn more"))
             .on_click(move |_, _, _| {
                 crate::pages::links::open_url(
@@ -172,16 +181,19 @@ pub fn migration_banner(c: &Chrome) -> Option<AnyElement> {
                 )
             })
     });
+    let button_label = banner
+        .button
+        .unwrap_or_else(|| crate::i18n::t("Import").to_owned());
     let button = div()
         .id("migration-banner-move")
         .debug_selector(|| "migration-banner-move".into())
-        .a11y(Role::Button, "Move to Ardia")
+        .a11y(Role::Button, button_label.clone())
         .h(px(BUTTON_HEIGHT))
         .px(px(BUTTON_PADDING))
         .flex()
         .items_center()
         .rounded(px(BUTTON_RADIUS))
-        .bg(rgb(0xFFFFFF, 1.0))
+        .bg(ink(colors.button))
         .shadow(vec![gpui::BoxShadow {
             color: rgb(0x000000, 0.18),
             offset: gpui::point(px(0.0), px(0.5)),
@@ -191,8 +203,8 @@ pub fn migration_banner(c: &Chrome) -> Option<AnyElement> {
         }])
         .text_size(px(14.0))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(0x141414, 1.0))
-        .child(crate::i18n::t("Move to Ardia"))
+        .text_color(ink(colors.button_text))
+        .child(button_label)
         .on_click(
             c.emit
                 .click(Msg::Utility(crate::host::UtilityWindowKind::Import)),
@@ -211,7 +223,7 @@ pub fn migration_banner(c: &Chrome) -> Option<AnyElement> {
             .rounded_br(corner)
             .overflow_hidden()
             .occlude()
-            .bg(rgb(0xDB494A, 1.0))
+            .bg(ink(colors.fill))
             .flex()
             .items_start()
             .gap(px(TEXT_GAP))
@@ -279,9 +291,24 @@ mod tests {
         assert_eq!(days_left(deadline, on(22)), 0);
         assert_eq!(days_left(deadline, on(30)), 0);
         assert_eq!(days_left(None, on(17)), 0);
-        assert_eq!(title(5), "You have 5 days left to migrate Arf data.");
-        assert_eq!(title(1), "You have 1 day left to migrate Arf data.");
-        assert_eq!(title(0), "You have 0 days left to migrate Arf data.");
+        let banner = MigrationBanner {
+            until: deadline,
+            title: "{days} days left".to_owned(),
+            title_one_day: Some("1 day left".to_owned()),
+            detail: None,
+            unit: None,
+            unit_one_day: None,
+            button: None,
+            colors: Default::default(),
+        };
+        assert_eq!(title(&banner, 5), "5 days left");
+        assert_eq!(title(&banner, 1), "1 day left");
+        assert_eq!(title(&banner, 0), "0 days left");
+        let plain = MigrationBanner {
+            title_one_day: None,
+            ..banner
+        };
+        assert_eq!(title(&plain, 1), "1 days left");
     }
 
     #[test]

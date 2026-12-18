@@ -8,6 +8,9 @@ use ardia_state::shortcuts::{Platform, Shortcut, default_sources};
 use serde_json::{Map, Value};
 
 use crate::plugins::defaults::{CONFIG_FILE, CONFIG_SETTING_KEYS, same_value};
+use excluded::EXCLUDED;
+
+mod excluded;
 
 const MAX_PROVIDERS: usize = 32;
 const MAX_PROVIDER_ROWS: usize = 200;
@@ -49,6 +52,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
         "must be previouslyActive, tabAbove or tabBelow",
     ),
     ("tabSwitcherOrder", "must be recent or inOrder"),
+    ("tabSwitcherProfiles", "must be current or all"),
     ("tabSwitcherView", "must be thumbnails, compactList or none"),
     ("undoReopensClosedTab", "must be true or false"),
     ("warnBeforeMovingTabsToProfile", "must be true or false"),
@@ -113,6 +117,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("windowButtons", "must be native, trafficLights or hidden"),
     ("glassTintWithTheme", "must be true or false"),
     ("glassTintAmount", "must be a number from 0 to 1"),
+    ("appIconTintWithTheme", "must be true or false"),
     ("fadeUnloadedTabs", "must be true or false"),
     ("strikeSleepingTabs", "must be true or false"),
     ("warnBeforeClosingTabGroup", "must be true or false"),
@@ -129,6 +134,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("showBookmarks", "must be true or false"),
     ("bookmarksBar", "must be always, newTab or never"),
     ("bookmarksImportDismissed", "must be true or false"),
+    ("copyUrlHintsShown", "must be a whole number"),
     ("appearance", "must be auto, light or dark"),
     ("adaptiveDarkMode", "must be true or false"),
     ("adaptiveDarkModeSites", "must be an object"),
@@ -136,6 +142,10 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("addressBar", "must be toolbar or sidebar"),
     ("compactToolbar", "must be true or false"),
     ("addressBarButtons", "must be hover or always"),
+    (
+        "addressBarAction",
+        "must be copyLink, bookmark, share or findOnPage",
+    ),
     ("borderlessMode", "must be true or false"),
     ("tabCornerRadius", "must be a number from 0 to 20 or null"),
     ("minimalismMode", "must be true or false"),
@@ -143,6 +153,8 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("pageFrame", "must be a number from 0 to 12"),
     ("pageFrameZeroInFullScreen", "must be true or false"),
     ("pageFrameZeroWhenTabsHidden", "must be true or false"),
+    ("dragWindowFromAnySite", "must be true or false"),
+    ("slidingTabHighlight", "must be true or false"),
     (
         "commandBarPlacement",
         "must be field, centred or centredOnClick",
@@ -156,6 +168,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("mouseGestures", "must be true or false"),
     ("middleClickAutoscroll", "must be true or false"),
     ("openLinksInLittleArdia", "must be true or false"),
+    ("openLinksInApps", "must be true or false"),
     ("littleArdiaOpensNewTabLinks", "must be true or false"),
     ("littleArdiaShortcutFromAnyApp", "must be true or false"),
     ("littleArdiaSize", "must be a list of 2 numbers above 0"),
@@ -183,27 +196,6 @@ pub const DESCRIBED: &[(&str, &str)] = &[
         "must be small, medium, large, larger or largest",
     ),
     ("readerFont", "must be serif or sans"),
-];
-
-pub const EXCLUDED: &[&str] = &[
-    "customSearchUrl",
-    "newTabUrl",
-    "customSearchEngines",
-    "customSiteSearches",
-    "extensionSearchEngines",
-    "allowJavaScriptFromAppleEvents",
-    "cliControl",
-    "defaultProfileId",
-    "engineMode",
-    "pageEngine",
-    "websiteEngines",
-    "protectedVideoInWebKit",
-    "offerWebKitForProtectedVideo",
-    "engineSwitchKeepsPage",
-    "engineSwitchAsksAboutUnsavedWork",
-    "engineSwitchCarriesSiteData",
-    "showCliPill",
-    "webKitFraudWarnings",
 ];
 
 #[derive(Debug, Default, PartialEq)]
@@ -349,10 +341,9 @@ fn keep_link_keys_apart(out: &mut ConfigSettings, settings: &Settings) {
     ));
     out.values
         .retain(|(k, _)| k != "peekModifier" && k != "splitLinkModifier");
+    out.values.push(("peekModifier".into(), "alt".into()));
     out.values
-        .push(("peekModifier".into(), Value::String("alt".into())));
-    out.values
-        .push(("splitLinkModifier".into(), Value::String("altShift".into())));
+        .push(("splitLinkModifier".into(), "altShift".into()));
 }
 
 pub fn changed(values: &[(String, Value)], settings: &Settings) -> Vec<(String, Value)> {

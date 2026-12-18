@@ -1,31 +1,28 @@
+use crate::primitives::tokens::typography::TextRole;
 use std::sync::Arc;
 
 use gpui::{
-    Context, FontWeight, IntoElement, ParentElement, Render, Styled, Window, div, hsla, prelude::*,
+    Context, FontWeight, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*,
 };
 
 use crate::host::UiHost;
+use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
+use ardia_theme::tokens::{media, pill_height};
 
 use super::format_duration;
 use super::state::{RecordingState, ReportCommand};
+use crate::primitives::tokens::space;
 
-pub const HEIGHT: f32 = 32.0;
-pub const STOP_HEIGHT: f32 = 24.0;
+pub const HEIGHT: f32 = pill_height::BAR;
+pub const STOP_HEIGHT: f32 = pill_height::CHIP;
 pub const DOT: f32 = 8.0;
-pub const PAD: f32 = 8.0;
-
-pub const FILL: gpui::Hsla = gpui::Hsla {
-    h: 0.,
-    s: 0.,
-    l: 0.,
-    a: 0.82,
-};
+pub const PAD: f32 = ardia_theme::tokens::space::M;
 
 pub fn pill_fill(dark: bool) -> gpui::Hsla {
     crate::primitives::controls::overlay_roles(dark)
         .report_pill
-        .unwrap_or(FILL)
+        .unwrap_or_else(|| hsla(media::HUD))
 }
 
 pub fn pill_seconds(recording: &RecordingState) -> f64 {
@@ -52,7 +49,7 @@ impl Render for RecordingPillView {
             .report()
             .map_or(0.0, |view| pill_seconds(&view.recording));
         let host = Arc::clone(&self.host);
-        let white = hsla(0., 0., 1., 1.);
+        let white = hsla(media::FOREGROUND);
         let fill = pill_fill(crate::look::system_dark(window.appearance()));
         div()
             .debug_selector(|| "report-recording-pill".into())
@@ -61,58 +58,55 @@ impl Render for RecordingPillView {
             .items_center()
             .justify_center()
             .child(
-                div()
+                TextRole::BodyEmphasis
+                    .apply(div())
                     .h(px(HEIGHT))
-                    .pl(px(14.))
-                    .pr(px(4.))
+                    .pl(px((HEIGHT - DOT) / 2.))
+                    .pr(px(space::XS))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(space::ML))
                     .rounded_full()
                     .bg(fill)
-                    .border(px(0.5))
-                    .border_color(hsla(0., 0., 1., 0.12))
-                    .text_size(px(crate::primitives::tokens::type_size::body()))
-                    .font_weight(FontWeight::MEDIUM)
+                    .border(px(crate::primitives::tokens::HAIRLINE))
+                    .border_color(hsla(media::HUD_BORDER))
                     .text_color(white)
                     .child(
                         div()
                             .size(px(DOT))
                             .rounded_full()
-                            .bg(hsla(3. / 360., 1.0, 0.61, 1.0)),
+                            .bg(hsla(media::RECORDING)),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(px(space::S))
                             .child(crate::i18n::t("Recording"))
                             .child(
                                 div()
-                                    .text_color(hsla(0., 0., 1., 0.7))
+                                    .text_color(hsla(media::HUD_SECONDARY))
                                     .child(format_duration(seconds)),
                             ),
                     )
                     .child(
-                        div()
-                            .id("report-recording-stop")
-                            .h(px(STOP_HEIGHT))
-                            .px(px(10.))
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .rounded_full()
-                            .bg(hsla(0., 0., 1., 0.16))
-                            .cursor_pointer()
-                            .on_click(move |_, _, _| {
-                                host.report_command(ReportCommand::StopRecording)
-                            })
-                            .child(div().size(px(DOT)).rounded(px(1.5)).bg(white))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(crate::i18n::t("Stop")),
-                            ),
+                        crate::primitives::controls::media_action(
+                            "report-recording-stop",
+                            "Stop",
+                            STOP_HEIGHT,
+                            move |_, _, _| host.report_command(ReportCommand::StopRecording),
+                        )
+                        .child(
+                            div()
+                                .size(px(DOT))
+                                .rounded(px(ardia_theme::tokens::radius::badge().min(DOT / 4.)))
+                                .bg(white),
+                        )
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(crate::i18n::t("Stop")),
+                        ),
                     ),
             )
             .p(px(PAD))
@@ -126,7 +120,7 @@ mod tests {
     #[test]
     fn an_unthemed_pill_keeps_its_dark_glass() {
         let _base = ardia_theme::theme_file::base_theme_here(None);
-        assert_eq!(pill_fill(true), hsla(0., 0., 0., 0.82));
-        assert_eq!(pill_fill(false), hsla(0., 0., 0., 0.82));
+        assert_eq!(pill_fill(true), hsla(media::HUD));
+        assert_eq!(pill_fill(false), hsla(media::HUD));
     }
 }

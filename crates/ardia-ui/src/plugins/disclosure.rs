@@ -1,14 +1,15 @@
+use crate::primitives::tokens::typography::TextRole;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div,
-    prelude::*,
+    AnyElement, App, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
 };
 
 use crate::look::Palette;
 use crate::primitives::controls::Toggle;
 use crate::primitives::list::{Row, group};
+use crate::primitives::tokens::space;
 use crate::primitives::tokens::type_size;
 use crate::scale::px;
 
@@ -97,7 +98,7 @@ impl Blast {
             Blast::PageScripts => {
                 "Installs its own Chrome extensions and runs scripts and styles on the sites it lists."
             }
-            Blast::Appearance => "Changes Ardia's colours, sizes and layout.",
+            Blast::Appearance => "Changes Ardia's colors, sizes and layout.",
         }
     }
 }
@@ -539,18 +540,17 @@ pub fn card(
         .debug_selector(move || selector)
         .flex()
         .flex_col()
-        .gap(px(8.))
-        .mt(px(12.))
+        .gap(px(space::M))
+        .mt(px(space::L))
         .child(
             div()
-                .px(px(6.))
+                .px(px(space::S))
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap(px(space::XXS))
                 .child(
-                    div()
-                        .text_size(px(type_size::body()))
-                        .font_weight(FontWeight::SEMIBOLD)
+                    TextRole::Label
+                        .apply(div())
                         .text_color(p.text)
                         .child(heading),
                 )
@@ -585,7 +585,7 @@ pub fn card(
                     .px(px(6.))
                     .mt(px(4.))
                     .text_size(px(type_size::small()))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(p.text_secondary)
                     .child(OPTIONS_HEADING),
             )
@@ -707,7 +707,7 @@ mod tests {
     fn option_commands_round_trip_and_refuse_garbage() {
         for on in [true, false] {
             let change = OptionChange {
-                plugin: "arc-ify".into(),
+                plugin: "compact-sidebar".into(),
                 option: "command-bar".into(),
                 on,
             };

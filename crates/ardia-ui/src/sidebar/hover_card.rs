@@ -7,6 +7,7 @@ use ardia_state::TabId;
 use ardia_state::model::SidebarSide;
 use ardia_state::tabs::Tab;
 use ardia_theme::motion::{CubicBezier, HOVER_CARD_FADE_MS};
+use ardia_theme::tokens::radius;
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Bounds, IntoElement, MouseButton, ParentElement, Pixels,
     Point, RenderOnce, SharedString, Styled, Window, anchored, canvas, deferred, div, point,
@@ -14,29 +15,20 @@ use gpui::{
 };
 
 use crate::msg::{Emit, Msg};
-use crate::primitives::glass_states::{
-    GLASS_CONTROL_GROUP, GlassBacking, GlassStates, stateful_glass,
-};
-use crate::primitives::icons::{Icon, icon};
-use crate::sidebar::pinned_grid::TileInk;
+use crate::primitives::controls::ActionTile;
+use crate::primitives::icons::Icon;
 use crate::sidebar::row_look;
 use crate::window::backdrop_fallback::PanelFallback;
 use crate::window::chrome::Chrome;
 
 pub const WIDTH: f32 = 264.0;
-pub const GAP: f32 = 8.0;
-pub const PAD: f32 = 10.0;
+pub const GAP: f32 = ardia_theme::tokens::space::M;
+pub const PAD: f32 = ardia_theme::tokens::space::ML;
 pub const HEADER: f32 = 18.0;
-pub const WINDOW_MARGIN: f32 = 8.0;
+pub const WINDOW_MARGIN: f32 = ardia_theme::tokens::space::M;
 pub const LEAVE_TOWARD_MS: u64 = ardia_theme::motion::HOVER_CARD_LEAVE_TOWARD_MS;
-pub const ACTION_HEIGHT: f32 = 44.0;
-pub const ACTION_GAP: f32 = 4.0;
-pub const PANEL_RADIUS: f32 = 12.0;
-
-pub fn panel_radius() -> f32 {
-    ardia_theme::tokens::radius::panel()
-}
-pub const CAPTION_RISE: f32 = 1.0;
+pub const ACTION_HEIGHT: f32 = crate::primitives::controls::ActionTileSize::Stacked.height();
+pub const ACTION_GAP: f32 = ardia_theme::tokens::space::XS;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
@@ -47,15 +39,15 @@ pub struct Shown {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Fade {
+pub(crate) struct Fade {
     from: f32,
     to: f32,
     started: Instant,
-    span: Duration,
+    pub(crate) span: Duration,
 }
 
 impl Fade {
-    fn alpha(&self, now: Instant, still: bool) -> f32 {
+    pub(crate) fn alpha(&self, now: Instant, still: bool) -> f32 {
         if still || self.span.is_zero() {
             return self.to;
         }
@@ -66,16 +58,20 @@ impl Fade {
         self.from + (self.to - self.from) * eased
     }
 
-    fn running(&self, now: Instant, still: bool) -> bool {
+    pub(crate) fn running(&self, now: Instant, still: bool) -> bool {
         !still && !self.span.is_zero() && now.saturating_duration_since(self.started) < self.span
     }
 
-    fn retarget(from: f32, to: f32, now: Instant, still: bool) -> Self {
+    pub(crate) fn retarget(from: f32, to: f32, now: Instant, still: bool) -> Self {
+        Self::over(from, to, now, still, HOVER_CARD_FADE_MS)
+    }
+
+    pub(crate) fn over(from: f32, to: f32, now: Instant, still: bool, full_ms: u64) -> Self {
         let distance = (to - from).abs();
         let ms = if still || distance < 1e-4 {
             0
         } else {
-            ((HOVER_CARD_FADE_MS as f32) * distance).round().max(1.0) as u64
+            ((full_ms as f32) * distance).round().max(1.0) as u64
         };
         Self {
             from,
@@ -240,6 +236,34 @@ pub(crate) fn refresh_after(
         .detach();
 }
 
+pub(crate) fn refresh_once_faded(
+    window: &mut Window,
+    cx: &mut App,
+    at: Instant,
+    then: impl FnOnce(&App) -> bool + 'static,
+) {
+    window
+        .spawn(cx, async move |cx| {
+            loop {
+                let Ok(left) = cx.update(|_, cx| {
+                    at.saturating_duration_since(crate::sidebar::motion_clock::now_in(cx))
+                }) else {
+                    return;
+                };
+                if left.is_zero() {
+                    break;
+                }
+                cx.background_executor().timer(left).await;
+            }
+            let _ = cx.update(|window, cx| {
+                if then(cx) {
+                    window.refresh();
+                }
+            });
+        })
+        .detach();
+}
+
 fn interrupt_state(window_key: &str) -> (bool, Option<LeaveHook>) {
     crate::media::volume::release_under(&mini_owner(window_key));
     let had = with_state(window_key, |s| {
@@ -349,7 +373,7 @@ pub fn dismiss(window_key: &str, window: &mut Window, cx: &mut App) {
     if wait.is_zero() {
         return;
     }
-    refresh_after(window, cx, wait, move |_| {
+    refresh_once_faded(window, cx, now + wait, move |_| {
         with_state(&key, |s| {
             if s.leave_generation == leave {
                 s.leaving = None;
@@ -473,12 +497,12 @@ fn row_hovered(
         let hold = with_state(window_key, |s| {
             let shown = s.shown.as_ref().filter(|shown| &shown.tab != tab)?;
             if calendar_crossing(shown, mouse, side) {
-                return Some(CALENDAR_CROSSING_MS);
+                return Some(CALENDAR_CROSSING_DEBOUNCE_MS);
             }
             let from = s.exit.unwrap_or(mouse);
             s.card
                 .is_some_and(|card| card_reach(card, from, mouse) != CardReach::Away)
-                .then_some(AIM_HOLD_MS)
+                .then_some(AIM_HOLD_DEBOUNCE_MS)
         });
         if let Some(hold) = hold {
             hold_for_aim(window_key, tab, side, calendar_preview, hold, window, cx);
@@ -572,7 +596,7 @@ fn row_hovered(
     let key = window_key.to_owned();
     let generation = shown.generation;
     let wait = Duration::from_millis(if crossing {
-        CALENDAR_CROSSING_MS
+        CALENDAR_CROSSING_DEBOUNCE_MS
     } else {
         LEAVE_TOWARD_MS
     });
@@ -593,8 +617,8 @@ fn row_hovered(
         .detach();
 }
 
-pub const AIM_HOLD_MS: u64 = 200;
-const CALENDAR_CROSSING_MS: u64 = 300;
+pub const AIM_HOLD_DEBOUNCE_MS: u64 = 200;
+const CALENDAR_CROSSING_DEBOUNCE_MS: u64 = 300;
 const EXIT_SLOP: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -753,7 +777,7 @@ fn card_container(
         .id(id)
         .debug_selector(move || selector.into())
         .occlude()
-        .child(crate::content::web_slot::page_hole(panel_radius()))
+        .child(crate::content::web_slot::page_hole(radius::card()))
         .on_hover(card_hover(key.to_owned(), generation))
         .when(independent, |this| {
             this.hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
@@ -825,7 +849,7 @@ pub fn sidebar_surface(
     frame: crate::window::layout::Rect,
     body: impl IntoElement,
 ) -> gpui::Stateful<gpui::Div> {
-    surface_in(
+    crate::sidebar::peek_backdrop::hover_card_surface(
         panel,
         c.look,
         [c.layout.width, c.layout.height],
@@ -833,28 +857,6 @@ pub fn sidebar_surface(
         painted_backdrop(c.window.id.as_str()),
         body,
     )
-}
-
-pub(crate) fn surface_in(
-    panel: gpui::Stateful<gpui::Div>,
-    look: &crate::look::Look,
-    window: [f32; 2],
-    frame: crate::window::layout::Rect,
-    painted: Option<PanelFallback>,
-    body: impl IntoElement,
-) -> gpui::Stateful<gpui::Div> {
-    use crate::sidebar::peek_backdrop::{SidebarBackdrop, panel_rim, panel_shadow};
-    panel
-        .relative()
-        .w(px(frame.w))
-        .rounded(px(panel_radius()))
-        .shadow(panel_shadow(look))
-        .child(
-            SidebarBackdrop::new("hover-card-backdrop", look, window, frame, panel_radius())
-                .painted(painted),
-        )
-        .child(body)
-        .child(panel_rim(look, panel_radius()))
 }
 
 fn note_anchor(key: &str, tab: &TabId, bounds: Bounds<Pixels>) {
@@ -869,11 +871,38 @@ fn note_anchor(key: &str, tab: &TabId, bounds: Bounds<Pixels>) {
     });
 }
 
+struct ShowOnLaunch;
+
+impl gpui::Global for ShowOnLaunch {}
+
+pub fn show_on_launch(cx: &mut App) {
+    cx.set_global(ShowOnLaunch);
+}
+
+fn show_at_rest(key: &str, tab: &TabId, anchor: Bounds<Pixels>) {
+    with_state(key, |s| {
+        s.generation += 1;
+        s.fade = None;
+        s.anchors.insert(tab.clone(), anchor);
+        s.shown = Some(Shown {
+            tab: tab.clone(),
+            anchor,
+            generation: s.generation,
+            calendar_preview: false,
+        });
+    });
+}
+
 pub fn anchor_probe(window_key: &str, tab: &TabId) -> AnyElement {
     let key = window_key.to_owned();
     let tab = tab.clone();
     canvas(
-        move |bounds, _, _| {
+        move |bounds, window, cx| {
+            if cx.has_global::<ShowOnLaunch>() {
+                cx.remove_global::<ShowOnLaunch>();
+                show_at_rest(&key, &tab, bounds);
+                window.refresh();
+            }
             note_anchor(&key, &tab, bounds);
             crate::window::parts::on_reuse(|| {
                 let key = key.clone();
@@ -1153,84 +1182,41 @@ pub fn away_from_pin(tab: &Tab) -> bool {
     crate::sidebar::away_title::away_from_pin(tab)
 }
 
-fn card_tile_ink(c: &Chrome) -> TileInk {
-    themed_tile_ink(
-        crate::sidebar::pinned_grid::tile_ink(c),
+pub(crate) fn action_face(
+    id: impl Into<gpui::ElementId>,
+    p: &crate::look::Palette,
+    label: impl Into<SharedString>,
+) -> ActionTile {
+    ActionTile::new(id, label, p).stacked()
+}
+
+fn card_tile_palette(c: &Chrome) -> crate::look::Palette {
+    themed_tile_palette(
+        *c.p,
         crate::primitives::controls::overlay_roles(c.p.dark).hover_card_tile,
     )
 }
 
-fn themed_tile_ink(stock: TileInk, tile: Option<gpui::Hsla>) -> TileInk {
+fn themed_tile_palette(
+    stock: crate::look::Palette,
+    tile: Option<gpui::Hsla>,
+) -> crate::look::Palette {
     match tile {
-        Some(rest) => TileInk { rest, ..stock },
+        Some(prompt_fill) => crate::look::Palette {
+            prompt_fill,
+            ..stock
+        },
         None => stock,
     }
 }
 
-fn tile_fill(
-    tile: gpui::Stateful<gpui::Div>,
-    look: &crate::look::Look,
-    glass: bool,
-    ink: TileInk,
-) -> gpui::Stateful<gpui::Div> {
-    let radius = ardia_theme::layout::sidebar::PINNED_TILE_RADIUS;
-    let tile = tile.relative().rounded(px(radius)).continuous_corners();
-    if glass {
-        return tile.group(GLASS_CONTROL_GROUP).child(stateful_glass(
-            look,
-            radius,
-            GlassStates::TILE,
-            GlassBacking::Native,
-        ));
+fn chrome_action_face(c: &Chrome, key: &'static str, label: &'static str) -> ActionTile {
+    let face = action_face(key, &card_tile_palette(c), label);
+    if row_look::quiet(c) {
+        face
+    } else {
+        face.glass(c.look)
     }
-    tile.bg(ink.rest)
-        .when_some(ink.stroke, |tile, stroke| {
-            tile.border(px(ardia_theme::layout::sidebar::PINNED_RESTING_HAIRLINE))
-                .border_color(stroke)
-        })
-        .hover(move |style| style.bg(ink.hover))
-        .active(move |style| style.bg(ink.pressed))
-}
-
-pub(crate) fn action_face(
-    id: impl Into<gpui::ElementId>,
-    look: &crate::look::Look,
-    glass: bool,
-    ink: TileInk,
-    glyph: impl IntoElement,
-    label: impl Into<SharedString>,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .flex_1()
-        .min_w_0()
-        .h(px(ACTION_HEIGHT))
-        .map(|this| tile_fill(this, look, glass, ink))
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(ACTION_GAP))
-        .cursor_pointer()
-        .child(
-            div()
-                .w(px(18.))
-                .h(px(16.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(glyph),
-        )
-        .child(
-            div()
-                .text_size(px(crate::primitives::tokens::type_size::tiny()))
-                .line_height(px(crate::primitives::tokens::line_height::tiny()))
-                .relative()
-                .top(px(-CAPTION_RISE))
-                .text_color(look.p.text_secondary)
-                .whitespace_nowrap()
-                .child(label.into()),
-        )
 }
 
 pub(crate) fn action_row(actions: Vec<AnyElement>) -> gpui::Div {
@@ -1240,23 +1226,6 @@ pub(crate) fn action_row(actions: Vec<AnyElement>) -> gpui::Div {
         .flex()
         .gap(px(ACTION_GAP))
         .children(actions)
-}
-
-fn chrome_action_face(
-    c: &Chrome,
-    id: &'static str,
-    glyph: Icon,
-    color: gpui::Hsla,
-    label: &'static str,
-) -> gpui::Stateful<gpui::Div> {
-    action_face(
-        id,
-        c.look,
-        crate::sidebar::pinned_grid::tile_glass(c),
-        card_tile_ink(c),
-        icon(glyph, 13., color),
-        label,
-    )
 }
 
 fn action_tile(
@@ -1269,41 +1238,42 @@ fn action_tile(
 ) -> AnyElement {
     let emit: Emit = c.emit.clone();
     let window_key = c.window.id.as_str().to_owned();
-    chrome_action_face(
-        c,
-        key,
-        glyph,
-        if active { c.p.accent } else { c.p.icon },
-        label,
-    )
-    .debug_selector(move || format!("hover-card-{key}"))
-    .on_click(move |_, window, cx| {
-        crate::press_telemetry::note_hover_card_press(key == "reset");
-        for msg in &msgs {
-            emit.send(msg.clone(), window, cx);
-        }
-        dismiss(&window_key, window, cx);
-    })
-    .into_any_element()
+    div()
+        .flex_1()
+        .min_w_0()
+        .child(
+            chrome_action_face(c, key, label)
+                .icon(glyph)
+                .selected(active)
+                .selector(format!("hover-card-{key}"))
+                .on_click(move |_, window, cx| {
+                    crate::press_telemetry::note_hover_card_press(key == "reset");
+                    for msg in &msgs {
+                        emit.send(msg.clone(), window, cx);
+                    }
+                    dismiss(&window_key, window, cx);
+                }),
+        )
+        .into_any_element()
 }
 
 fn pip_tile(c: &Chrome, tab: &ardia_state::TabId, pip: bool) -> AnyElement {
     let host = Arc::clone(c.host);
     let id = tab.clone();
     let window_key = c.window.id.as_str().to_owned();
-    chrome_action_face(
-        c,
-        "pip",
-        Icon::PictureInPicture,
-        c.p.icon,
-        if pip { "Exit PiP" } else { "PiP" },
-    )
-    .on_click(move |_, window, cx| {
-        crate::press_telemetry::note_hover_card_press(false);
-        host.send(crate::HostCommand::ToggleMediaPip(id.clone()));
-        dismiss(&window_key, window, cx);
-    })
-    .into_any_element()
+    div()
+        .flex_1()
+        .min_w_0()
+        .child(
+            chrome_action_face(c, "pip", if pip { "Exit PiP" } else { "PiP" })
+                .icon(Icon::PictureInPicture)
+                .on_click(move |_, window, cx| {
+                    crate::press_telemetry::note_hover_card_press(false);
+                    host.send(crate::HostCommand::ToggleMediaPip(id.clone()));
+                    dismiss(&window_key, window, cx);
+                }),
+        )
+        .into_any_element()
 }
 
 fn bookmark_of(c: &Chrome, tab: &Tab) -> Option<ardia_state::ids::BookmarkId> {
@@ -1442,27 +1412,28 @@ mod tests {
 
     #[test]
     fn with_no_theme_the_card_keeps_its_radius() {
-        assert_eq!(panel_radius(), PANEL_RADIUS);
+        let _base = ardia_theme::theme_file::base_theme_here(None);
+        assert_eq!(radius::card(), radius::CARD);
     }
 
     #[test]
     fn a_themed_tile_role_replaces_only_the_rest_fill() {
-        let stock = TileInk {
-            rest: gpui::hsla(0.0, 0.0, 0.0, 0.05),
-            hover: gpui::hsla(0.0, 0.0, 0.0, 0.08),
-            pressed: gpui::hsla(0.0, 0.0, 0.0, 0.12),
-            stroke: Some(gpui::hsla(0.0, 0.0, 0.0, 0.06)),
-        };
-        let tile = gpui::hsla(0.5, 0.2, 0.9, 1.0);
-        let themed = themed_tile_ink(stock, Some(tile));
-        assert_eq!(
-            themed,
-            TileInk {
-                rest: tile,
-                ..stock
-            }
+        let state = ardia_state::BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(
+                ardia_state::persistence::session::LoadOptions::default(),
+            ),
+            0,
         );
-        assert_eq!(themed_tile_ink(stock, None), stock);
+        let stock = crate::look::Look::new(&state, "missing", gpui::WindowAppearance::Light).p;
+        let tile = gpui::hsla(0.5, 0.2, 0.9, 1.0);
+        let themed = themed_tile_palette(stock, Some(tile));
+        assert_eq!(themed.prompt_fill, tile);
+        assert_eq!(themed.prompt_fill_hover, stock.prompt_fill_hover);
+        assert_eq!(themed.prompt_fill_pressed, stock.prompt_fill_pressed);
+        assert_eq!(
+            themed_tile_palette(stock, None).prompt_fill,
+            stock.prompt_fill
+        );
     }
 
     #[test]
@@ -1486,5 +1457,49 @@ mod tests {
         assert_eq!(card_address("", false), "");
         assert!(!card_address("https://github.com/a/b", false).contains('/'));
         assert!(card_address("https://github.com/a/b", true).contains("/a/b"));
+    }
+
+    struct Blank;
+
+    impl gpui::Render for Blank {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            gpui::div()
+        }
+    }
+
+    #[gpui::test]
+    fn the_leave_fade_ends_on_the_motion_clock_not_the_executor(cx: &mut gpui::TestAppContext) {
+        let _clock = crate::tests::support::SteppedClock::start();
+        let key = "hover-card-leave-on-the-motion-clock";
+        let window = cx.add_window(|_, _| Blank);
+        let now = cx.update(|cx| crate::sidebar::motion_clock::now_in(cx));
+        with_state(key, |s| {
+            s.shown = Some(Shown {
+                tab: TabId::new("t"),
+                anchor: row(6., 200.),
+                generation: 1,
+                calendar_preview: false,
+            });
+            s.fade = Some(Fade::retarget(1.0, 1.0, now, false));
+        });
+        window
+            .update(cx, |_, window, cx| dismiss(key, window, cx))
+            .expect("open");
+        let leaving = || with_state(key, |s| s.leaving.is_some());
+        assert!(leaving(), "dismissing starts the leave fade");
+        let span = Duration::from_millis(HOVER_CARD_FADE_MS);
+        cx.executor().advance_clock(span * 3);
+        cx.run_until_parked();
+        assert!(
+            leaving(),
+            "the executor passing the fade's span alone keeps the card fading"
+        );
+        crate::sidebar::motion_clock::advance(span);
+        cx.executor().advance_clock(span);
+        cx.run_until_parked();
+        assert!(
+            !leaving(),
+            "the card leaves once the motion clock reaches the end of its fade"
+        );
     }
 }

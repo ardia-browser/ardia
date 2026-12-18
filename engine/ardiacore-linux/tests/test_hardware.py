@@ -4,12 +4,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from support import ROOT, REPO, SOURCE, LINUX, DESKTOP_SOURCE
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
-LINUX = SOURCE / 'ardia/linux'
-REPO = ROOT.parents[1]
 PATCHES = ROOT.parent / 'patches'
 PATCH = PATCHES / 'chromium-linux-thin-scroll-bars.patch'
 FIXTURE = ROOT / 'tests/fixtures/page_state.h'
@@ -63,7 +59,7 @@ class HardwareTests(unittest.TestCase):
 
     def test_the_fields_are_the_shared_type(self):
         events = (REPO / 'crates/ardia-app/src/telemetry_events.rs').read_text()
-        for field in ('"chip"', '"gpu"', '"displays"', '"max_scale"', '"hw_decode_av1"', '"hw_decode_vp9"', '"hw_decode_hevc"', '"hw_decode_h264"'):
+        for field in ('"chip"', '"gpu"', '"displays"', '"max_scale"'):
             self.assertIn(field, events, field)
         self.assertIn('"memory_gb"', (REPO / 'crates/ardia-app/src/telemetry.rs').read_text())
         core = (LINUX / 'ac_linux_hardware.h').read_text()

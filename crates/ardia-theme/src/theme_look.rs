@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Map, Value};
 
+use crate::color::RgbaColor;
 use crate::tokens::TypeSize;
 
 pub const LOOK_KEYS: [&str; 6] = [
@@ -16,7 +17,13 @@ pub const LOOK_KEYS: [&str; 6] = [
 ];
 pub const MAX_SPACE_PRESETS: usize = 24;
 pub const SPACE_PRESET_NAME: std::ops::RangeInclusive<usize> = 1..=24;
-pub const MONO_FAMILY: &str = "Menlo";
+pub const MONO_FAMILY: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else if cfg!(windows) {
+    "Consolas"
+} else {
+    "monospace"
+};
 pub const TYPE_SIZES: [(&str, TypeSize); 7] = [
     ("badge", TypeSize::Badge),
     ("tiny", TypeSize::Tiny),
@@ -36,13 +43,13 @@ const FONT_WEIGHTS: [&str; 9] = [
     "100", "200", "300", "400", "500", "600", "700", "800", "900",
 ];
 const RADII: [(&str, f32, f32); 7] = [
-    ("row", 10.0, 24.0),
-    ("pinned", 10.0, 24.0),
-    ("tile", 8.0, 24.0),
-    ("control", 4.0, 12.0),
-    ("toolbar", 7.0, 24.0),
-    ("panel", 12.0, 28.0),
-    ("sheet", 16.0, 32.0),
+    ("row", crate::layout::sidebar::ROW_RADIUS, 24.0),
+    ("pinned", crate::layout::sidebar::PINNED_TILE_RADIUS, 24.0),
+    ("tile", crate::tokens::radius::CONTROL, 24.0),
+    ("control", crate::tokens::radius::BADGE, 12.0),
+    ("toolbar", crate::tokens::radius::TOOLBAR, 24.0),
+    ("panel", crate::tokens::radius::CARD, 28.0),
+    ("sheet", crate::tokens::radius::SHEET, 32.0),
 ];
 pub const CHROME_PARTS: [&str; 10] = [
     "pinned",
@@ -568,7 +575,7 @@ pub struct ThemeLook {
     pub new_tab: Option<String>,
     pub icons: BTreeMap<String, String>,
     pub space_presets: Vec<SpacePreset>,
-    pub migration_deadline: Option<MigrationDeadline>,
+    pub migration_banner: Option<MigrationBanner>,
     pub space_defaults: Option<SpaceDefaults>,
 }
 
@@ -612,7 +619,7 @@ impl Default for ThemeLook {
             new_tab: None,
             icons: BTreeMap::new(),
             space_presets: Vec::new(),
-            migration_deadline: None,
+            migration_banner: None,
             space_defaults: None,
         }
     }
@@ -1021,18 +1028,18 @@ fn parse_layout(
                 _ => report(format!("{at} must be one of address, rename")),
             },
             "migrationBanner" => match value {
-                Value::Bool(on) => {
-                    look.layout.migration_banner = *on;
-                    look.migration_deadline = None;
+                Value::Bool(false) => {
+                    look.layout.migration_banner = false;
+                    look.migration_banner = None;
                 }
-                Value::String(date) => match MigrationDeadline::parse(date) {
-                    Some(deadline) => {
+                Value::Object(fields) => match MigrationBanner::parse(fields) {
+                    Ok(banner) => {
                         look.layout.migration_banner = true;
-                        look.migration_deadline = Some(deadline);
+                        look.migration_banner = Some(banner);
                     }
-                    None => report(format!("{at} must be true, false or a YYYY-MM-DD date")),
+                    Err(problem) => report(format!("{at}.{problem}")),
                 },
-                _ => report(format!("{at} must be true, false or a YYYY-MM-DD date")),
+                _ => report(format!("{at} must be false or an object")),
             },
             "pointerCursor" => match value.as_bool() {
                 Some(on) => look.layout.arrow_cursor = !on,
@@ -1226,8 +1233,149 @@ impl MigrationDeadline {
     }
 }
 
-pub fn migration_deadline() -> Option<MigrationDeadline> {
-    with_look(|look| look.and_then(|l| l.migration_deadline))
+pub const BANNER_TEXT_LIMIT: usize = 120;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BannerColors {
+    pub fill: RgbaColor,
+    pub badge_top: RgbaColor,
+    pub badge_bottom: RgbaColor,
+    pub badge_seam: RgbaColor,
+    pub text: RgbaColor,
+    pub unit: RgbaColor,
+    pub detail: RgbaColor,
+    pub link: RgbaColor,
+    pub button: RgbaColor,
+    pub button_text: RgbaColor,
+}
+
+impl Default for BannerColors {
+    fn default() -> Self {
+        BannerColors {
+            fill: RgbaColor::hex(0x3A3D44),
+            badge_top: RgbaColor::hex(0x2A2C31),
+            badge_bottom: RgbaColor::hex(0x1F2125),
+            badge_seam: RgbaColor::hex(0x18191C),
+            text: RgbaColor::WHITE,
+            unit: RgbaColor::hexa(0xFFFFFFB3),
+            detail: RgbaColor::hexa(0xFFFFFFB3),
+            link: RgbaColor::hexa(0xFFFFFFE6),
+            button: RgbaColor::WHITE,
+            button_text: RgbaColor::hex(0x141414),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MigrationBanner {
+    pub until: Option<MigrationDeadline>,
+    pub title: String,
+    pub title_one_day: Option<String>,
+    pub detail: Option<String>,
+    pub unit: Option<String>,
+    pub unit_one_day: Option<String>,
+    pub button: Option<String>,
+    pub colors: BannerColors,
+}
+
+const BANNER_KEYS: [&str; 8] = [
+    "until",
+    "title",
+    "titleOneDay",
+    "detail",
+    "unit",
+    "unitOneDay",
+    "button",
+    "colors",
+];
+
+const BANNER_COLOR_KEYS: [&str; 10] = [
+    "fill",
+    "badgeTop",
+    "badgeBottom",
+    "badgeSeam",
+    "text",
+    "unit",
+    "detail",
+    "link",
+    "button",
+    "buttonText",
+];
+
+impl MigrationBanner {
+    pub fn parse(fields: &Map<String, Value>) -> Result<Self, String> {
+        if let Some(key) = fields
+            .keys()
+            .find(|key| !BANNER_KEYS.contains(&key.as_str()))
+        {
+            return Err(format!("{key} is not one of {}", BANNER_KEYS.join(", ")));
+        }
+        let text = |key: &str| -> Result<Option<String>, String> {
+            match fields.get(key) {
+                None => Ok(None),
+                Some(Value::String(text))
+                    if !text.trim().is_empty() && text.chars().count() <= BANNER_TEXT_LIMIT =>
+                {
+                    Ok(Some(text.clone()))
+                }
+                Some(_) => Err(format!("{key} must be 1 to {BANNER_TEXT_LIMIT} characters")),
+            }
+        };
+        let until = match fields.get("until") {
+            None => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .and_then(MigrationDeadline::parse)
+                    .ok_or_else(|| "until must be a YYYY-MM-DD date".to_owned())?,
+            ),
+        };
+        let title = text("title")?.ok_or_else(|| "title is required".to_owned())?;
+        let mut colors = BannerColors::default();
+        if let Some(value) = fields.get("colors") {
+            let block = value
+                .as_object()
+                .ok_or_else(|| "colors must be an object".to_owned())?;
+            for (key, value) in block {
+                let slot = match key.as_str() {
+                    "fill" => &mut colors.fill,
+                    "badgeTop" => &mut colors.badge_top,
+                    "badgeBottom" => &mut colors.badge_bottom,
+                    "badgeSeam" => &mut colors.badge_seam,
+                    "text" => &mut colors.text,
+                    "unit" => &mut colors.unit,
+                    "detail" => &mut colors.detail,
+                    "link" => &mut colors.link,
+                    "button" => &mut colors.button,
+                    "buttonText" => &mut colors.button_text,
+                    _ => {
+                        return Err(format!(
+                            "colors.{key} is not one of {}",
+                            BANNER_COLOR_KEYS.join(", ")
+                        ));
+                    }
+                };
+                *slot = value
+                    .as_str()
+                    .and_then(RgbaColor::parse)
+                    .ok_or_else(|| format!("colors.{key} must be a color"))?;
+            }
+        }
+        Ok(MigrationBanner {
+            until,
+            title,
+            title_one_day: text("titleOneDay")?,
+            detail: text("detail")?,
+            unit: text("unit")?,
+            unit_one_day: text("unitOneDay")?,
+            button: text("button")?,
+            colors,
+        })
+    }
+}
+
+pub fn migration_banner() -> Option<MigrationBanner> {
+    with_look(|look| look.and_then(|l| l.migration_banner.clone()))
 }
 
 pub fn space_presets() -> Option<Vec<SpacePreset>> {
@@ -1313,12 +1461,14 @@ pub(crate) fn set_plugin_style(style: crate::plugin_style::Style) {
 }
 
 pub fn configured_width() -> Option<f32> {
-    ACTIVE
-        .read()
-        .unwrap_or_else(|p| p.into_inner())
-        .base
-        .as_ref()?
-        .sidebar_width
+    crate::dev_tokens::value(crate::dev_tokens::TokenSlot::MetricsSidebarWidth).or_else(|| {
+        ACTIVE
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .base
+            .as_ref()?
+            .sidebar_width
+    })
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1525,11 +1675,13 @@ pub fn new_tab_at_top() -> Option<bool> {
 }
 
 pub fn themed_metrics() -> Option<LookMetrics> {
-    with_look(|look| look.map(|l| l.metrics))
+    crate::dev_tokens::metrics_over(with_look(|look| look.map(|l| l.metrics)))
 }
 
 pub fn home_sidebar_width() -> f32 {
-    with_look(|look| look?.sidebar_width).map_or(crate::layout::DEFAULT_SIDEBAR_WIDTH, f32::round)
+    crate::dev_tokens::value(crate::dev_tokens::TokenSlot::MetricsSidebarWidth)
+        .or_else(|| with_look(|look| look?.sidebar_width))
+        .map_or(crate::layout::DEFAULT_SIDEBAR_WIDTH, f32::round)
 }
 
 #[cfg(test)]
@@ -1645,22 +1797,22 @@ mod tests {
         use crate::tokens::radius;
         assert_eq!(
             [
+                radius::badge(),
                 radius::control(),
-                radius::tile(),
-                radius::panel(),
+                radius::card(),
                 radius::sheet(),
                 radius::toolbar(),
                 radius::chrome(),
                 radius::pinned(),
             ],
-            [4.0, 8.0, 12.0, 16.0, 7.0, 10.0, 10.0]
+            [4.0, 8.0, 12.0, 16.0, 8.0, 10.0, 10.0]
         );
         let (look, _) = parsed(json!({"metrics": {"radius": {"panel": 20, "row": 4}}}));
         assert!(set_active_look(look));
-        let themed = (radius::panel(), radius::chrome(), radius::tile());
+        let themed = (radius::card(), radius::chrome(), radius::control());
         set_active_look(None);
         assert_eq!(themed, (20.0, 4.0, 8.0));
-        assert_eq!(radius::panel(), 12.0);
+        assert_eq!(radius::card(), 12.0);
     }
 
     #[test]
@@ -2369,38 +2521,60 @@ mod tests {
     }
 
     #[test]
-    fn the_migration_banner_is_off_unless_a_theme_turns_it_on() {
+    fn the_migration_banner_is_off_unless_a_theme_brings_its_own_words() {
         assert!(!LayoutOptions::default().migration_banner);
-        let (look, problems) = parsed(json!({"layout": {"migrationBanner": true}}));
+        let (look, problems) = parsed(json!({"layout": {"migrationBanner": {
+            "until": "2026-12-22",
+            "title": "{days} days left",
+            "titleOneDay": "1 day left",
+            "button": "Import",
+            "colors": {"fill": "#112233"}
+        }}}));
         assert!(problems.is_empty(), "{problems:?}");
         let look = look.expect("a look");
         assert!(look.layout.migration_banner);
-        assert_eq!(look.migration_deadline, None);
-        let (look, problems) = parsed(json!({"layout": {"migrationBanner": "2026-12-22"}}));
-        assert!(problems.is_empty(), "{problems:?}");
-        let look = look.expect("a look");
-        assert!(look.layout.migration_banner);
+        let banner = look.migration_banner.expect("a banner");
         assert_eq!(
-            look.migration_deadline,
+            banner.until,
             Some(MigrationDeadline {
                 year: 2026,
                 month: 12,
                 day: 22
             })
         );
-        for bad in [
-            json!("yes"),
-            json!("2026-02-30"),
-            json!("2026-1-5"),
-            json!(3),
+        assert_eq!(banner.title, "{days} days left");
+        assert_eq!(banner.title_one_day.as_deref(), Some("1 day left"));
+        assert_eq!(banner.detail, None);
+        assert_eq!(banner.colors.fill, RgbaColor::hex(0x112233));
+        assert_eq!(banner.colors.text, BannerColors::default().text);
+        let (look, problems) = parsed(json!({"layout": {"migrationBanner": false}}));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(look, None);
+        for (bad, problem) in [
+            (json!(true), "must be false or an object"),
+            (json!("2026-12-22"), "must be false or an object"),
+            (json!({}), ".title is required"),
+            (json!({"title": ""}), ".title must be 1 to 120 characters"),
+            (
+                json!({"title": "x", "until": "2026-02-30"}),
+                ".until must be a YYYY-MM-DD date",
+            ),
+            (
+                json!({"title": "x", "colors": {"fill": "red-ish"}}),
+                ".colors.fill must be a color",
+            ),
+            (
+                json!({"title": "x", "url": "https://example.com"}),
+                ".url is not one of until, title, titleOneDay, detail, unit, unitOneDay, button, colors",
+            ),
         ] {
             let (_, problems) = parsed(json!({"layout": {"migrationBanner": bad}}));
+            let separator = if problem.starts_with('.') { "" } else { " " };
             assert_eq!(
                 problems,
-                vec![
-                    "t.json: layout.migrationBanner must be true, false or a YYYY-MM-DD date"
-                        .to_owned()
-                ]
+                vec![format!(
+                    "t.json: layout.migrationBanner{separator}{problem}"
+                )]
             );
         }
     }

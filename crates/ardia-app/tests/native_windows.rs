@@ -451,7 +451,7 @@ mod macos {
         run.check(
             "Little Ardia answers both its title and its floating subrole",
             reads(little, "Little page")
-                && subrole_of(handle(little)).as_deref() == Some("AXSystemFloatingWindow"),
+                && subrole_of(handle(little)).as_deref() == Some("AXFloatingWindow"),
         );
         name(first, "Moved on");
         run.check(
@@ -509,8 +509,8 @@ mod macos {
             browser_role(WindowKind::LittleArdia).unwrap_or(WindowRole::Floating),
         );
         run.check(
-            "Little Ardia answers AXSystemFloatingWindow even when its window class answers the subrole itself",
-            subrole_of(handle(little)).as_deref() == Some("AXSystemFloatingWindow"),
+            "Little Ardia answers AXFloatingWindow even when its window class answers the subrole itself",
+            subrole_of(handle(little)).as_deref() == Some("AXFloatingWindow"),
         );
         run.check(
             "an unmarked window of that class keeps its own answer",
@@ -534,7 +534,7 @@ mod macos {
         float_for_window_managers(handle(super_marked), WindowRole::Floating);
         run.check(
             "a super-calling subclass answers its marked subrole",
-            subrole_of(handle(super_marked)).as_deref() == Some("AXSystemFloatingWindow"),
+            subrole_of(handle(super_marked)).as_deref() == Some("AXFloatingWindow"),
         );
         run.check(
             "an unmarked super-calling subclass calls through to NSWindow without recursing",
@@ -561,13 +561,15 @@ mod macos {
         let settings = window(0.0, 0.0, 820.0, 641.0, UTILITY);
         let hidden_until_placed = !visible(settings);
         let shown = place_utility(handle(settings), UtilityWindowKind::Settings, false);
+        let [width, height] = ardia_ui::settings::SETTINGS_SIZE.map(f64::from);
+        let [min_width, min_height] = ardia_ui::settings::SETTINGS_MIN_SIZE.map(f64::from);
         run.check(
-            "Settings opens at 820 by 640 with its 720 by 480 minimum and shows once placed",
+            "Settings opens at its default size with its minimum enforced and shows once placed",
             hidden_until_placed
                 && shown
                 && visible(settings)
-                && sized(content(settings), 820.0, 640.0)
-                && sized(min_size(settings), 720.0, 480.0),
+                && sized(content(settings), width, height)
+                && sized(min_size(settings), min_width, min_height),
         );
         let placed = frame(settings);
         let moved = NSRect::new(

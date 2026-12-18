@@ -1,0 +1,12 @@
+{
+  "light": {
+    "tabHover": "#0E0F101A",
+    "peekScrim": "#00000033"
+  },
+  "dark": {
+    "peekScrim": "#00000066"
+  },
+  "metrics": {
+    "rowHeight": 34
+  }
+}

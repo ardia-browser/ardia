@@ -478,18 +478,18 @@ pub fn www_guess(text: &str) -> Option<String> {
     .then(|| format!("https://www.{word}.com"))
 }
 
-fn inserted_many(before: &str, after: &str) -> bool {
-    after.chars().count() > before.chars().count() + 1
-}
-
 impl CommandPanel {
     pub fn new(cx: &mut gpui::App) -> Self {
+        Self::with_input(cx.new(|cx| {
+            TextInput::new("Search or enter address", cx)
+                .folding_pasted_lines()
+                .passing_idle_history()
+        }))
+    }
+
+    fn with_input(input: Entity<TextInput>) -> Self {
         CommandPanel {
-            input: cx.new(|cx| {
-                TextInput::new("Search or enter address", cx)
-                    .folding_pasted_lines()
-                    .passing_idle_history()
-            }),
+            input,
             result: SuggestionResult::default(),
             selected: None,
             scroll: gpui::ScrollHandle::new(),
@@ -812,7 +812,7 @@ impl CommandPanel {
             && let Some(by_space) = keyword
         {
             let Some(indexed) = self.prepare_suggestions(state, window, cx) else {
-                self.prevent_inline = deleting || inserted_many(&before, &next);
+                self.prevent_inline = deleting || selection::inserted_many(&before, &next);
                 self.typed = next;
                 self.edited = true;
                 self.defer_rows();
@@ -840,7 +840,7 @@ impl CommandPanel {
         if !self.remote_fits_typed() || self.remote_request(state, window).is_none() {
             self.forget_remote();
         }
-        let prevent = deleting || inserted_many(&before, &self.typed);
+        let prevent = deleting || selection::inserted_many(&before, &self.typed);
         self.rebuild(state, window, prevent, now, cx);
     }
 
@@ -1994,11 +1994,12 @@ impl StartRows {
 
 pub fn other_open_tabs(state: &BrowserState, window: &WindowId) -> Vec<(TabId, String)> {
     let active = state.active_tab(window.as_str()).map(|t| t.id.clone());
-    crate::sidebar::model::sections(state, window.as_str())
-        .ordered_tabs()
+    let mut seen = std::collections::HashSet::new();
+    crate::sidebar::model::shared_sections(state, window.as_str())
+        .ordered_open_tabs()
         .iter()
         .filter_map(|id| state.tab(id.as_str()))
-        .filter(|t| !t.url.is_empty() && Some(&t.id) != active.as_ref())
+        .filter(|t| !t.url.is_empty() && Some(&t.id) != active.as_ref() && seen.insert(&t.id))
         .take(ADD_CHIP_OTHER_TABS)
         .map(|t| {
             let title = if t.title.is_empty() {
@@ -2386,9 +2387,9 @@ mod tests {
 
     #[test]
     fn pasting_several_characters_suppresses_inline_completion() {
-        assert!(inserted_many("", "git"));
-        assert!(!inserted_many("gi", "git"));
-        assert!(!inserted_many("git", "gi"));
+        assert!(selection::inserted_many("", "git"));
+        assert!(!selection::inserted_many("gi", "git"));
+        assert!(!selection::inserted_many("git", "gi"));
     }
 
     #[gpui::test]
@@ -2482,10 +2483,7 @@ mod tests {
                 )
                 .unwrap();
             cx.update(|cx| panel.warm_index(&state, &window, cx));
-            assert_eq!(
-                panel.index.as_ref().unwrap().data.get().is_some(),
-                count < 256
-            );
+            assert!(panel.index.as_ref().unwrap().data.get().is_none());
             cx.run_until_parked();
             let ready = panel.index.as_ref().unwrap().data.get().unwrap();
             let address = Arc::as_ptr(&ready.index);
@@ -2508,6 +2506,21 @@ mod tests {
             assert_eq!(updated.hosts.as_slice(), ["fresh.test", "site.test"]);
             assert_eq!(*updated.index, state.suggestion_index(&profile));
         }
+    }
+
+    #[gpui::test]
+    fn a_small_index_builds_at_once_for_typing_but_warms_off_the_open_turn(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (state, _, window, _) = start_world();
+        let mut typing = cx.update(CommandPanel::new);
+        assert!(cx.update(|cx| typing.prepare_suggestions(&state, &window, cx).is_some()));
+        let mut opening = cx.update(CommandPanel::new);
+        cx.update(|cx| opening.warm_index(&state, &window, cx));
+        assert!(opening.index.as_ref().unwrap().data.get().is_none());
+        assert!(cx.update(|cx| opening.prepare_suggestions(&state, &window, cx).is_none()));
+        cx.run_until_parked();
+        assert!(cx.update(|cx| opening.prepare_suggestions(&state, &window, cx).is_some()));
     }
 
     #[gpui::test]

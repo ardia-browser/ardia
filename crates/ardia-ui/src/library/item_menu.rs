@@ -128,47 +128,54 @@ pub fn visit_menu(c: &Chrome, entry: &HistoryEntry, owner: Option<ProfileId>) ->
         let active = active.clone();
         let url = url.clone();
         let owner = owner.clone();
-        show_native(&host, &choices, window, cx, move |index, window, cx| {
-            let Some((pick, ..)) = rows.get(index) else {
-                return;
-            };
-            let open = |mode: OpenMode| match active.as_ref() {
-                Some(tab) => open_url(&host_for_pick, &window_id, tab, &url, mode),
-                None => {
-                    let _ = host_for_pick.store().dispatch(Action::NewTab {
-                        window: window_id.clone(),
-                        tab: ardia_state::NewTab {
-                            url: Some(url.clone()),
-                            ..ardia_state::NewTab::default()
-                        },
-                    });
-                }
-            };
-            match pick {
-                VisitPick::Tab => open(OpenMode::Foreground),
-                VisitPick::Split => open(OpenMode::Split),
-                VisitPick::Window => open(OpenMode::Window),
-                VisitPick::Incognito => open(OpenMode::Incognito),
-                VisitPick::Copy => emit.send(Msg::Copy(url.clone()), window, cx),
-                VisitPick::MoreFromSite => emit.send(
-                    Msg::Library(LibraryMsg::Query(SharedString::from(host_label(&url)))),
-                    window,
-                    cx,
-                ),
-                VisitPick::Remove => {
-                    if let Some(profile) = owner.clone() {
-                        emit.send(
-                            Msg::Store(Action::RemoveHistoryPages {
-                                profile,
-                                urls: vec![url.clone()],
-                            }),
-                            window,
-                            cx,
-                        );
+        show_native(
+            None,
+            &host,
+            &choices,
+            window,
+            cx,
+            move |index, window, cx| {
+                let Some((pick, ..)) = rows.get(index) else {
+                    return;
+                };
+                let open = |mode: OpenMode| match active.as_ref() {
+                    Some(tab) => open_url(&host_for_pick, &window_id, tab, &url, mode),
+                    None => {
+                        let _ = host_for_pick.store().dispatch(Action::NewTab {
+                            window: window_id.clone(),
+                            tab: ardia_state::NewTab {
+                                url: Some(url.clone()),
+                                ..ardia_state::NewTab::default()
+                            },
+                        });
+                    }
+                };
+                match pick {
+                    VisitPick::Tab => open(OpenMode::Foreground),
+                    VisitPick::Split => open(OpenMode::Split),
+                    VisitPick::Window => open(OpenMode::Window),
+                    VisitPick::Incognito => open(OpenMode::Incognito),
+                    VisitPick::Copy => emit.send(Msg::Copy(url.clone()), window, cx),
+                    VisitPick::MoreFromSite => emit.send(
+                        Msg::Library(LibraryMsg::Query(SharedString::from(host_label(&url)))),
+                        window,
+                        cx,
+                    ),
+                    VisitPick::Remove => {
+                        if let Some(profile) = owner.clone() {
+                            emit.send(
+                                Msg::Store(Action::RemoveHistoryPages {
+                                    profile,
+                                    urls: vec![url.clone()],
+                                }),
+                                window,
+                                cx,
+                            );
+                        }
                     }
                 }
-            }
-        });
+            },
+        );
     })
 }
 
@@ -196,15 +203,22 @@ pub fn file_menu(c: &Chrome, path: PathBuf, reveal: &'static str) -> Opener {
         let host_for_pick = Arc::clone(&host);
         let emit = emit.clone();
         let path = path.clone();
-        show_native(&host, &choices, window, cx, move |index, window, cx| {
-            let shown = path.to_string_lossy().into_owned();
-            match rows.get(index).map(|row| row.0) {
-                Some(FilePick::Open) => host_for_pick.open_folder_file(&path),
-                Some(FilePick::Reveal) => emit.send(Msg::Reveal(shown), window, cx),
-                Some(FilePick::CopyPath) => emit.send(Msg::Copy(shown), window, cx),
-                None => {}
-            }
-        });
+        show_native(
+            None,
+            &host,
+            &choices,
+            window,
+            cx,
+            move |index, window, cx| {
+                let shown = path.to_string_lossy().into_owned();
+                match rows.get(index).map(|row| row.0) {
+                    Some(FilePick::Open) => host_for_pick.open_folder_file(&path),
+                    Some(FilePick::Reveal) => emit.send(Msg::Reveal(shown), window, cx),
+                    Some(FilePick::CopyPath) => emit.send(Msg::Copy(shown), window, cx),
+                    None => {}
+                }
+            },
+        );
     })
 }
 

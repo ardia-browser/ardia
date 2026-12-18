@@ -39,6 +39,10 @@ mod catalog;
 mod delivery;
 #[path = "manager_entry.rs"]
 mod entry;
+#[path = "manager_updates.rs"]
+mod updates;
+#[path = "manager_upgrade.rs"]
+pub mod upgrade;
 
 use entry::{Entry, still_approved};
 
@@ -186,10 +190,7 @@ impl Manager {
             &config.data_dir,
             config.isolated,
         ));
-        let official_transport = (!config.isolated).then(|| {
-            Arc::new(crate::plugins::official::HttpDownload)
-                as Arc<dyn crate::plugins::official::Download>
-        });
+        let official_transport = updates::transport(config.isolated);
         let journal = Arc::new(super::event_journal::EventJournal::open(
             &config.data_dir,
             config.persist_grants,
@@ -340,7 +341,7 @@ impl Manager {
         self.start_hot_reload();
         self.warm_intact_cache();
         self.env.changed();
-        self.upgrade_legacy_officials();
+        self.update_plugins_for_browser(crate::cli::app_version());
     }
 
     pub fn profiles_changed(&self) {
@@ -407,6 +408,7 @@ impl Manager {
         let mut fresh = Vec::new();
         let mut stale = Vec::new();
         let mut dropped = Vec::new();
+        let mut reshaped = Vec::new();
         {
             let book = self.book.lock();
             let mut plugins = self.plugins.lock();
@@ -433,10 +435,23 @@ impl Manager {
                 }
                 match plugins.get_mut(&found.id) {
                     Some(entry) => {
-                        if entry.running.as_ref().is_some_and(|running| {
-                            !still_approved(&found, running, book.get(&found.id))
-                        }) {
-                            stale.push(found.id.clone());
+                        let hash_of = |found: &super::discovery::Found| {
+                            found
+                                .manifest
+                                .as_ref()
+                                .ok()
+                                .map(ManifestV3::capability_hash)
+                        };
+                        match entry.running.as_ref() {
+                            Some(running)
+                                if !still_approved(&found, running, book.get(&found.id)) =>
+                            {
+                                stale.push(found.id.clone());
+                            }
+                            Some(_) if hash_of(&entry.found) != hash_of(&found) => {
+                                reshaped.push(found.id.clone());
+                            }
+                            _ => {}
                         }
                         entry.rediscovered(found);
                     }
@@ -482,6 +497,22 @@ impl Manager {
                 .lock()
                 .retain(|id, entry| entry.running.is_some() || listed.contains(id));
         }
+        let mut restyled = false;
+        for id in &reshaped {
+            let Some(manifest) = self.manifest(id) else {
+                continue;
+            };
+            if !manifest.declares_settings() && manifest.themes.is_empty() {
+                continue;
+            }
+            if let Err(problem) = self.apply_declared(id, &manifest) {
+                log::warn!(target: "ardia_app::plugins::v3", "{id}: {problem}");
+            }
+            restyled |= !manifest.themes.is_empty();
+        }
+        if restyled {
+            self.env.themes_changed();
+        }
         for name in fresh {
             self.env.toast(
                 &format!("{name} wants access"),
@@ -514,16 +545,17 @@ impl Manager {
         if self.refuses_in_safe_mode() {
             return Some(super::safe_mode::SAFE_MODE_ON);
         }
-        let Some(manifest) = self.manifest(id) else {
+        if self.manifest(id).is_none() {
             return Some("Couldn't load plugin.json. Check Settings › Plugins for details.");
-        };
-        let book = self.book.lock();
-        let Some(grants) = book.get(id).filter(|grants| !grants.approved.is_empty()) else {
-            return Some(
-                "Not approved. In Settings › Plugins, review What it gets and turn the plugin on.",
-            );
-        };
-        grants::needs_review(&manifest, Some(grants)).then_some(super::migrate::CHANGED_SINCE)
+        }
+        let approved = self
+            .book
+            .lock()
+            .get(id)
+            .is_some_and(|grants| !grants.approved.is_empty());
+        (!approved).then_some(
+            "Not approved. In Settings › Plugins, review What it gets and turn the plugin on.",
+        )
     }
 
     pub fn running(&self, id: &str) -> Option<Arc<PluginCtx>> {
@@ -610,6 +642,7 @@ impl Manager {
         if !effective.enabled {
             return Err("it's turned off or asks for new access".into());
         }
+        self.refresh_official_approval(id, &manifest, launch_pin.is_some());
         let theme_problems = theme_files::check_themes(&dir, &manifest);
         if !theme_problems.is_empty() {
             telemetry::failed(Failure::Manifest);

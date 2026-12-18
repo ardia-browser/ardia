@@ -109,6 +109,121 @@ class TripwireTest(Scratch):
                      "--state", self.tmp / "s", env={"TRIPWIRE_KEY": "short"}, check=False)
         self.assertNotEqual(result.returncode, 0)
 
+    def test_verify_copies_manifest_to_state_and_handles_edge_filenames_and_large_files(self):
+        from unittest import mock
+        import tripwire
+
+        root = self.tmp / "root"
+        write(root / "lost+found/ignored.txt", "skip")
+        write(root / "sub/lost+found/kept.txt", "keep")
+        write(root / "dir_target/inside.txt", "inside")
+        os.symlink("dir_target", root / "a_dir_link")
+        os.symlink("/nonexistent/target", root / "b_broken_link")
+        for name, text in (
+            ("-dash.txt", "dash"),
+            ("with space.txt", "space"),
+            ("back\\slash.txt", "slash"),
+            ("new\nline.txt", "newline"),
+            ("empty.txt", ""),
+        ):
+            write(root / "edge" / name, text)
+        large = root / "big.bin"
+        large.write_bytes(b"Z" * (tripwire.LARGE_FILE_BYTES + 17))
+        for i in range(6):
+            write(root / "many" / f"f{i}.txt", f"payload-{i}")
+
+        with mock.patch.object(tripwire, "BATCH_MAX_FILES", 2):
+            rows_default = tripwire.table(root)
+            with mock.patch.object(tripwire, "sha256sum_bin", return_value=None):
+                rows_py = tripwire.table(root)
+        self.assertEqual(rows_default, rows_py)
+        self.assertNotIn("lost+found/ignored.txt", rows_default)
+        self.assertIn("sub/lost+found/kept.txt", rows_default)
+        self.assertEqual(rows_default["a_dir_link"][4], "->dir_target")
+        self.assertEqual(rows_default["b_broken_link"][4], "->/nonexistent/target")
+        self.assertEqual(rows_default["big.bin"][4], hashlib.sha256(large.read_bytes()).hexdigest())
+
+        self.seal()
+        self.tripwire("verify", check=True)
+        self.assertEqual((self.tmp / "state").read_bytes(), (root / tripwire.SEAL_DIR / "manifest.gz").read_bytes())
+
+    def test_walk_entries_refuses_mount_points_in_sorted_order(self):
+        from unittest import mock
+        import tripwire
+
+        root = self.tmp / "mount-root"
+        (root / "z_mount").mkdir(parents=True)
+        (root / "a_mount").mkdir(parents=True)
+        real_scandir = os.scandir
+
+        class FakeDirEntry:
+            def __init__(self, entry, fake_dev=None):
+                self._entry = entry
+                self.name = entry.name
+                self.path = entry.path
+                self._fake_dev = fake_dev
+
+            def is_dir(self, follow_symlinks=True):
+                return self._entry.is_dir(follow_symlinks=follow_symlinks)
+
+            def stat(self, follow_symlinks=True):
+                st = self._entry.stat(follow_symlinks=follow_symlinks)
+                if self._fake_dev is None:
+                    return st
+                return mock.Mock(st_dev=self._fake_dev, st_ino=st.st_ino, st_mode=st.st_mode,
+                                 st_size=st.st_size, st_mtime_ns=st.st_mtime_ns)
+
+        class FakeScandir:
+            def __init__(self, path):
+                self._ctx = real_scandir(path)
+
+            def __enter__(self):
+                entries = list(self._ctx.__enter__())
+                out = []
+                for e in entries:
+                    if e.name in ("a_mount", "z_mount"):
+                        st = e.stat(follow_symlinks=False)
+                        out.append(FakeDirEntry(e, fake_dev=st.st_dev + 999))
+                    else:
+                        out.append(FakeDirEntry(e))
+                return out
+
+            def __exit__(self, *exc):
+                return self._ctx.__exit__(*exc)
+
+        with mock.patch.object(os, "scandir", side_effect=FakeScandir):
+            with self.assertRaises(SystemExit) as ctx:
+                list(tripwire.walk_entries(root))
+        self.assertIn("a_mount", str(ctx.exception))
+        self.assertIn("mount point", str(ctx.exception))
+
+    def test_symlink_root_uses_target_device_and_helper_env_drops_tripwire_key(self):
+        from unittest import mock
+        import tripwire
+
+        target = self.tmp / "target-root"
+        write(target / "sub/file.txt", "ok")
+        link_root = self.tmp / "link-root"
+        os.symlink(target, link_root)
+        real_stat = os.stat
+        real_lstat = os.lstat
+
+        def fake_lstat(path, *args, **kwargs):
+            st = real_lstat(path, *args, **kwargs)
+            if os.fspath(path) == os.fspath(link_root):
+                return mock.Mock(st_dev=st.st_dev + 777, st_ino=st.st_ino, st_mode=st.st_mode,
+                                 st_size=st.st_size, st_mtime_ns=st.st_mtime_ns)
+            return st
+
+        with mock.patch.object(os, "lstat", side_effect=fake_lstat), mock.patch.object(os, "stat", side_effect=real_stat):
+            entries = list(tripwire.walk_entries(link_root))
+        self.assertEqual([rel for rel, _, _ in entries], ["sub/file.txt"])
+
+        with mock.patch.dict(os.environ, {"TRIPWIRE_KEY": KEY, "OTHER_VAR": "1"}):
+            env = tripwire.helper_env()
+        self.assertNotIn("TRIPWIRE_KEY", env)
+        self.assertEqual(env.get("OTHER_VAR"), "1")
+
 
 @unittest.skipUnless(any(shutil.which(t) and b"GNU tar" in subprocess.run([shutil.which(t), "--version"], capture_output=True).stdout
                          for t in ("gtar", "tar")) and shutil.which("zstd"), "needs GNU tar and zstd")
@@ -489,6 +604,126 @@ class SnapshotIndexTest(Scratch):
         (self.tmp / "index.json").write_text(json.dumps(index))
         self.assertNotEqual(run(CI / "snapshot_index.py", "keys", self.tmp / "index.json", check=False).returncode, 0)
 
+    def test_scandir_listing_handles_symlinks_symlinked_dirs_lost_and_found_excludes_and_order(self):
+        import snapshot_index
+        root = self.tmp / "scan-root"
+        write(root / "lost+found/ignored.txt", "skip")
+        write(root / "sub/lost+found/kept.txt", "keep")
+        write(root / "dir_target/inside.txt", "inside")
+        write(root / "z_root.txt", "root-file", 0o755)
+        os.symlink("dir_target", root / "a_dir_link")
+        os.symlink("z_root.txt", root / "m_file_link")
+        os.symlink("/nonexistent/target", root / "b_broken_link")
+        write(root / "out/a.o", "obj")
+        write(root / "out/nested/b.o", "nested-obj")
+        write(root / "out2/keep.o", "keep")
+        write(root / "out2/siso_output", "log")
+        write(root / "out2/siso_cache/entry", "cache")
+        rows = snapshot_index.listing(root, ["out", "out2/siso_"])
+        rels = [row[0] for row in rows]
+        self.assertEqual(rels, [
+            "a_dir_link",
+            "b_broken_link",
+            "m_file_link",
+            "z_root.txt",
+            "dir_target/inside.txt",
+            "out2/keep.o",
+            "sub/lost+found/kept.txt",
+        ])
+        by_rel = {row[0]: row for row in rows}
+        self.assertEqual(by_rel["a_dir_link"][1], oct(stat.S_IFLNK))
+        self.assertEqual(by_rel["a_dir_link"][5], "dir_target")
+        self.assertEqual(by_rel["b_broken_link"][1], oct(stat.S_IFLNK))
+        self.assertEqual(by_rel["b_broken_link"][5], "/nonexistent/target")
+        self.assertEqual(by_rel["m_file_link"][5], "z_root.txt")
+        st_root = os.lstat(root / "z_root.txt")
+        self.assertEqual(by_rel["z_root.txt"], (
+            "z_root.txt",
+            oct(stat.S_IFREG),
+            oct(st_root.st_mode & 0o7777),
+            str(st_root.st_size),
+            str(st_root.st_mtime_ns),
+            "",
+        ))
+        self.assertEqual(snapshot_index.listing(self.tmp / "does-not-exist", []), [])
+
+    def test_reconcile_skips_second_scan_when_nothing_removed_and_rescans_on_removals(self):
+        from unittest import mock
+        import snapshot_index
+        root = self.tmp / "rec-root"
+        write(root / "a/f.txt", "hello")
+        listing_file = self.tmp / "listing.tsv"
+        listing_file.write_text(self.listing(root))
+
+        real_listing = snapshot_index.listing
+        with mock.patch.object(snapshot_index, "listing", side_effect=real_listing) as spy:
+            snapshot_index.reconcile(root, listing_file)
+        self.assertEqual(spy.call_count, 1)
+
+        write(root / "a/extra.txt", "extra")
+        with mock.patch.object(snapshot_index, "listing", side_effect=real_listing) as spy:
+            snapshot_index.reconcile(root, listing_file)
+        self.assertEqual(spy.call_count, 2)
+        self.assertFalse((root / "a/extra.txt").exists())
+
+        (root / "empty_parent/empty_child").mkdir(parents=True)
+        with mock.patch.object(snapshot_index, "listing", side_effect=real_listing) as spy:
+            snapshot_index.reconcile(root, listing_file)
+        self.assertEqual(spy.call_count, 2)
+        self.assertFalse((root / "empty_parent").exists())
+
+        os.utime(root / "a/f.txt", ns=(0, 1))
+        with mock.patch.object(snapshot_index, "listing", side_effect=real_listing) as spy:
+            with self.assertRaises(SystemExit) as ctx:
+                snapshot_index.reconcile(root, listing_file)
+        self.assertEqual(spy.call_count, 1)
+        self.assertIn("1 differ", str(ctx.exception))
+
+    def test_parallel_verify_and_index_report_mismatches_in_deterministic_order(self):
+        import snapshot_index
+        parts = self.tmp / "par-parts"
+        payloads = {
+            "base-1/piece": b"base-one",
+            "base-2/piece": b"base-two",
+            "overlay/part.tar.zst": b"overlay-bytes",
+            "out/part.tar.zst": b"out-bytes",
+            "listing/listing.zst": b"listing-bytes",
+        }
+        for rel, data in payloads.items():
+            path = parts / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        base_sha = hashlib.sha256(b"base-onebase-two").hexdigest()
+        index = snapshot_index.build_index("engine-mac-g-x-27", "5-1", "c", "true", base_sha, "2", "1", str(parts))
+        self.assertEqual(index["overlay"]["sha256"], hashlib.sha256(b"overlay-bytes").hexdigest())
+        self.assertEqual(index["out"]["sha256"], hashlib.sha256(b"out-bytes").hexdigest())
+        self.assertEqual(index["listing"]["sha256"], hashlib.sha256(b"listing-bytes").hexdigest())
+        snapshot_index.verify_parts(index, str(parts))
+
+        for rel in ("base-2/piece", "overlay/part.tar.zst", "out/part.tar.zst", "listing/listing.zst"):
+            (parts / rel).write_bytes(b"corrupt")
+        with self.assertRaises(SystemExit) as ctx:
+            snapshot_index.verify_parts(index, str(parts))
+        self.assertEqual(str(ctx.exception), "snapshot: the base doesn't match its SHA-256")
+
+        (parts / "base-2/piece").write_bytes(payloads["base-2/piece"])
+        with self.assertRaises(SystemExit) as ctx:
+            snapshot_index.verify_parts(index, str(parts))
+        self.assertEqual(str(ctx.exception), "snapshot: overlay doesn't match its SHA-256")
+
+        (parts / "overlay/part.tar.zst").write_bytes(payloads["overlay/part.tar.zst"])
+        with self.assertRaises(SystemExit) as ctx:
+            snapshot_index.verify_parts(index, str(parts))
+        self.assertEqual(str(ctx.exception), "snapshot: out doesn't match its SHA-256")
+
+        (parts / "out/part.tar.zst").write_bytes(payloads["out/part.tar.zst"])
+        with self.assertRaises(SystemExit) as ctx:
+            snapshot_index.verify_parts(index, str(parts))
+        self.assertEqual(str(ctx.exception), "snapshot: listing doesn't match its SHA-256")
+
+        (parts / "listing/listing.zst").write_bytes(payloads["listing/listing.zst"])
+        snapshot_index.verify_parts(index, str(parts))
+
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("zstd") and shutil.which("bsdtar"), "macOS with zstd")
 class MacTreeTest(Scratch):
@@ -531,6 +766,42 @@ class MacTreeTest(Scratch):
         bad = self.mac_tree("unpack", "--root", self.tmp / "restored2", "--parts", self.tmp / "p2", check=False)
         self.assertNotEqual(bad.returncode, 0)
         self.assertFalse((self.tmp / "restored2/chromium_git").exists())
+
+    def test_parallel_pack_and_unpack_handle_missing_out_symlinked_dirs_and_corrupt_stream(self):
+        root = self.tmp / "par-root"
+        src = root / "chromium_git/chromium/src"
+        write(src / "base/a.cc", "a", 0o755)
+        write(src / "dir_real/x.h", "x")
+        os.symlink("dir_real", src / "dir_link")
+        self.mac_tree("pack", "--root", root, "--parts", self.tmp / "no-out", "--prefix", "engine-mac-g-x-27", "--run", "1-1",
+                      "--commit", "c", "--base")
+        restored_no_out = self.tmp / "restored-no-out"
+        self.mac_tree("unpack", "--root", restored_no_out, "--parts", self.tmp / "no-out")
+        listing = lambda r, *e: run(CI / "snapshot_index.py", "list", "--root", r, *sum((["--exclude", x] for x in e), [])).stdout
+        self.assertEqual(listing(root), listing(restored_no_out))
+        self.assertTrue((restored_no_out / "chromium_git/chromium/src/dir_link").is_symlink())
+        self.assertFalse((restored_no_out / "chromium_git/chromium/src/out").exists())
+
+        for i in range(10):
+            write(src / f"sub-{i}/f.cc", f"src-{i}")
+            write(src / f"out/Release_GN_arm64/obj-{i}/f.o", f"obj-{i}")
+        write(src / "out/Release_GN_arm64/siso_output", "ignored")
+        self.mac_tree("pack", "--root", root, "--parts", self.tmp / "with-out", "--prefix", "engine-mac-g-x-27", "--run", "2-1",
+                      "--commit", "d", "--complete")
+        shutil.copytree(self.tmp / "no-out/base-1", self.tmp / "with-out/base-1")
+        restored_with_out = self.tmp / "restored-with-out"
+        self.mac_tree("unpack", "--root", restored_with_out, "--parts", self.tmp / "with-out")
+        self.assertEqual(listing(root, "chromium_git/chromium/src/out/Release_GN_arm64/siso_"), listing(restored_with_out))
+
+        bad_parts = self.tmp / "bad-stream"
+        shutil.copytree(self.tmp / "with-out", bad_parts)
+        (bad_parts / "out/part.tar.zst").write_bytes(b"not-a-zstd-stream")
+        index = json.loads((bad_parts / "index.json").read_text())
+        index["out"]["sha256"] = hashlib.sha256(b"not-a-zstd-stream").hexdigest()
+        (bad_parts / "index.json").write_text(json.dumps(index))
+        run(CI / "snapshot_index.py", "sign", "--index", bad_parts / "index.json", env={"TRIPWIRE_KEY": KEY})
+        failed = self.mac_tree("unpack", "--root", self.tmp / "restored-bad", "--parts", bad_parts, check=False)
+        self.assertNotEqual(failed.returncode, 0)
 
 
 class UnpackArtifactTest(Scratch):
@@ -973,9 +1244,13 @@ class PlanTest(Scratch):
 
     def test_only_a_schedule_mounts_trees_main_has_nothing_to_build_in(self):
         workflow = (CI.parents[2] / ".github/workflows/engine-ci.yml").read_text()
-        self.assertRegex(workflow, r'(?m)^    - cron: "[^"]+ \*/3 \* \*"$')
+        self.assertRegex(workflow, r'(?m)^    - cron: "[^"]+ \* \* 1,4"$')
+        keepalive = workflow.split("\n  keepalive:\n", 1)[1].split("\n\n  ", 1)[0]
+        self.assertIn("needs.plan.outputs.tree != '[]'", keepalive)
+        self.assertIn("github.event_name == 'schedule'", keepalive)
         main_tree = workflow.split("\n  main-tree:\n", 1)[1].split("\n\n  ", 1)[0]
         self.assertIn("needs.plan.outputs.tree != '[]'", main_tree)
+        self.assertIn("github.event_name != 'schedule'", main_tree)
 
     def test_each_cpu_is_published_by_its_own_table(self):
         import plan
@@ -1101,6 +1376,38 @@ class TreePlatformTest(Scratch):
                 self.assertLess(calls.index(sync), len(calls) - 1 - calls[::-1].index(gn_args), (platform, resumed, calls))
                 self.assertEqual("04-series.sh" in calls, not resumed, (platform, resumed, calls))
                 self.assertTrue((root / ".ardia-ci-tree.json").is_file())
+
+    def run_base(self, repo, platform, root, dest):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AC_")}
+        return subprocess.run([str(repo / "scripts/engine/ci/tree.sh"), "base", "--platform", platform, "--root", str(root),
+                               "--dest", str(dest)], capture_output=True, text=True, env=env)
+
+    def test_base_packs_a_fresh_tree_after_step_4_and_never_builds_or_touches_a_seeded_one(self):
+        repo, log = self.fake_repo()
+        write(repo / "scripts/engine/series-base-pack.py", f"import sys\nwith open({str(log)!r}, 'a') as f:\n"
+                                                           "    f.write('series-base-pack.py ' + ' '.join(sys.argv[1:]) + '\\n')\n")
+        for platform, os_name, cpu, base in (("linux-x64", "linux", "x64", "series-base-linux-x64"),
+                                             ("mac-arm64", "mac", "arm64", "series-base")):
+            root = self.fake_root(f"base-{platform}")
+            dest = self.tmp / f"dest-{platform}"
+            log.write_text("")
+            result = self.run_base(repo, platform, root, dest)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            calls = [line.split() for line in log.read_text().splitlines()]
+            names = [call[0] for call in calls if call[0] != "metal-toolchain.sh"]
+            self.assertEqual(names, ["01-sync.sh", "run-step3.py", "run-capture.py", "04-series.sh", "series-base-pack.py"])
+            self.assertEqual(calls[-1][1:], ["pack", "--platform", os_name, "--cpu", cpu, "--base", str(root / base),
+                                             "--src", str(root / "chromium_git/chromium/src"), "--dest", str(dest)])
+            self.assertFalse((root / ".ardia-ci-tree.json").exists())
+        seeded = self.fake_root("seeded")
+        write(seeded / ".ardia-ci-tree.json", "{}")
+        partial = self.fake_root("partial")
+        write(partial / ".ardia-ci-seed/sync", "")
+        for platform, root in (("linux-x64", seeded), ("linux-x64", partial), ("win-x64", self.fake_root("win"))):
+            log.write_text("")
+            result = self.run_base(repo, platform, root, self.tmp / "dest-refused")
+            self.assertEqual(result.returncode, 64, (platform, root, result.stderr))
+            self.assertEqual(log.read_text(), "")
 
     def test_the_mac_runner_trees_know_their_out_dirs(self):
         import plan
@@ -1242,6 +1549,41 @@ class EngineTagTest(Scratch):
                     self.assertNotIn(f"row-{platform}=", r.stdout)
                     self.assertNotIn("fell-through", r.stdout)
                     self.assertIn(f"whose {expected_plat} engine key isn't {k}: refusing to upload into it", r.stderr)
+
+
+class SeriesOverlayTest(Scratch):
+    def checkout(self, name, files):
+        root = self.tmp / name
+        for rel, text in files.items():
+            write(root / "engine/patches" / rel, text)
+        return root
+
+    def test_only_the_series_and_patch_files_come_from_the_pull_request(self):
+        import series_overlay
+        main = self.checkout("main", {"series": "chromium a.patch\n", "a.patch": "a\n", "series.py": "main\n",
+                                      "build/03-helium.py": "step3\n"})
+        pr = self.checkout("pr", {"series": "chromium a.patch\nchromium b.patch\n", "a.patch": "a\n", "b.patch": "b\n",
+                                  "series.py": "evil\n", "build/03-helium.py": "step3\n", "build/04-series.sh": "evil\n",
+                                  "notes.txt": "x\n"})
+        self.assertEqual(series_overlay.overlay(pr, main), ["series", "b.patch"])
+        self.assertEqual((main / "engine/patches/b.patch").read_text(), "b\n")
+        self.assertEqual((main / "engine/patches/series.py").read_text(), "main\n")
+        self.assertFalse((main / "engine/patches/build/04-series.sh").exists())
+        self.assertFalse((main / "engine/patches/notes.txt").exists())
+
+    def test_a_symlinked_patch_or_a_changed_step3_input_is_refused(self):
+        import series_base
+        import series_overlay
+        main = self.checkout("main", {"series": "", "build/03-helium.py": "step3\n"})
+        linked = self.checkout("linked", {"series": "", "build/03-helium.py": "step3\n"})
+        os.symlink("/etc/hosts", linked / "engine/patches/x.patch")
+        with self.assertRaises(series_base.Problem):
+            series_overlay.overlay(linked, main)
+        moved = self.checkout("moved", {"series": "", "build/03-helium.py": "changed\n"})
+        with self.assertRaises(series_base.Problem) as caught:
+            series_overlay.overlay(moved, main)
+        self.assertIn("03-helium.py", str(caught.exception))
+        self.assertFalse((main / "engine/patches/x.patch").exists())
 
 
 if __name__ == "__main__":

@@ -108,7 +108,7 @@ struct DeckTransitionTests {
     transition.beginPull(tabID: "a", pageFrame: CGRect(x: 0, y: 0, width: 402, height: 874), pageCorner: 62)
     let corner = transition.pose?.cardCorner ?? 0
     #expect(corner == DeckGeometry.Arc.cardCorner)
-    #expect(transition.pose?.corner(at: 0) == 62)
+    #expect(transition.pose?.corner(at: 0) == corner)
   }
 
   @Test func `the page follows the finger with a spring instead of jumping to it`() {
@@ -244,6 +244,27 @@ struct DeckTransitionTests {
       #expect(pose.cardFrame.minY < card.minY)
     }
     #expect(overshot)
+  }
+
+  @Test(arguments: [60, 120])
+  func `opening a card ends as soon as the remaining travel is subpixel`(fps: Int) {
+    let clock = PullClock()
+    let opening = DeckPullTransition { clock.now }
+    opening.screen = CGSize(width: 402, height: 874)
+    var completions = 0
+    opening.openCard(tabID: "a", cardFrame: card, cardCorner: 20) { completions += 1 }
+    var previous = opening.progress
+    for frame in 1...fps {
+      clock.now = Double(frame) / Double(fps)
+      opening.animator.tick()
+      opening.rise.tick()
+      #expect((0...previous).contains(opening.progress))
+      if opening.phase == .idle { break }
+      previous = opening.progress
+    }
+    #expect(previous > 0 && previous * opening.screen.height < 0.33)
+    #expect(clock.now <= 0.36)
+    #expect(opening.phase == .idle && completions == 1)
   }
 
   @Test func `finishing clears the pose`() {

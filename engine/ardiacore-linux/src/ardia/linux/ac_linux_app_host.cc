@@ -3,7 +3,6 @@
 #include <dlfcn.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -24,6 +23,7 @@
 #include "ardia/core/ac_launch_switches.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_engine_ops.h"
+#include "ardia/desktop/ac_desktop_extension_view.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_profile_ops.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
@@ -31,8 +31,8 @@
 #include "ardia/desktop/ac_desktop_window_ops.h"
 #include "ardia/linux/ac_linux_app_core.h"
 #include "ardia/linux/ac_linux_app_call.h"
-#include "ardia/linux/ac_linux_app_extension_view.h"
 #include "ardia/linux/ac_linux_app_launch_policy.h"
+#include "ardia/linux/ac_linux_auto_pip_service.h"
 #include "ardia/linux/ac_linux_component_extension_policy.h"
 #include "ardia/linux/ac_linux_extension_service.h"
 #include "ardia/linux/ac_linux_extensions.h"
@@ -42,7 +42,9 @@
 #include "ardia/linux/ac_linux_launch_urls.h"
 #include "ardia/linux/ac_linux_main_world_evaluation.h"
 #include "ardia/linux/ac_linux_page_holes.h"
+#include "ardia/linux/ac_linux_page_media.h"
 #include "ardia/linux/ac_linux_page_shortcuts.h"
+#include "ardia/linux/ac_linux_search_engines.h"
 #include "ardia/linux/ac_linux_tab_sleep.h"
 #include "ardia/linux/ac_linux_wayland_host.h"
 #include "ardia/linux/ac_linux_x11_host.h"
@@ -90,6 +92,7 @@
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
+#include "chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_destroyer.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -154,7 +157,6 @@
 #include "net/http/http_response_headers.h"
 #include "net/ssl/ssl_connection_status_flags.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
-#include "third_party/blink/public/common/input/web_keyboard_event.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/aura/env.h"
@@ -166,9 +168,9 @@
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/compositor/compositor.h"
 #include "ui/events/event.h"
 #include "ui/events/event_handler.h"
-#include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
@@ -185,6 +187,7 @@ extern void (*g_ardia_linux_before_shutdown)();
 extern bool (*g_ardia_linux_defer_quit)();
 extern const char* (*g_ardia_linux_window_class)(const BrowserWindowInterface*);
 extern bool (*g_ardia_linux_automation_window)(const BrowserWindowInterface*);
+extern int (*g_ardia_linux_tab_shown)(content::WebContents*);
 
 namespace ardiacore {
 
@@ -194,8 +197,37 @@ using AppTabObserver = ardia::desktop::DesktopTabObserver;
 
 namespace {
 
-using linux_app::AppExtensionView;
-using linux_app::AppExtensionViewKind;
+int AppTabShownForAutoPictureInPicture(content::WebContents* contents) {
+  const std::optional<bool> shown = ShownByHost(contents);
+  return shown ? (*shown ? 1 : 0) : -1;
+}
+
+void AppTabLeftForAutoPictureInPicture(base::WeakPtr<content::WebContents> contents) {
+  if (!contents || ShownByHost(contents.get()) != false) {
+    return;
+  }
+  if (auto* helper = AutoPictureInPictureTabHelper::FromWebContents(contents.get())) {
+    helper->OnTabActivatedChanged(false);
+  }
+}
+
+void NoteAppTabLeftForAutoPictureInPicture(content::WebContents* contents) {
+  DepartWhenLinuxPageHidden(
+      contents, base::BindOnce(&AppTabLeftForAutoPictureInPicture, contents->GetWeakPtr()));
+}
+
+void NoteAppTabReturnedForAutoPictureInPicture(content::WebContents* contents, bool was_left) {
+  ReturnBeforeLinuxPageHidden(contents);
+  if (!was_left) {
+    return;
+  }
+  if (auto* helper = AutoPictureInPictureTabHelper::FromWebContents(contents)) {
+    helper->OnTabActivatedChanged(true);
+  }
+}
+
+using AppExtensionView = ardia::desktop::DesktopExtensionView;
+using AppExtensionViewKind = ardia::desktop::DesktopExtensionViewKind;
 using linux_app::AppLifecycle;
 using linux_app::AppPhase;
 using linux_app::AsksAppForPageShortcut;
@@ -271,68 +303,20 @@ const char* HostedPageWindowClass(const BrowserWindowInterface* browser) {
 constexpr base::TimeDelta kOfferDeadline = base::Seconds(30);
 constexpr base::TimeDelta kTerminateCheckInterval = base::Seconds(30);
 using ardia::desktop::ErrorDict;
+using ardia::desktop::KeyEventDict;
 using ardia::desktop::OkDict;
 using ardia::desktop::OptionalIntArg;
 using ardia::desktop::RunEngineServiceCall;
 using ardia::desktop::SerializeJson;
 using ardia::desktop::StringArg;
 
-std::string KeyboardText(
-    const std::array<char16_t, blink::WebKeyboardEvent::kTextLengthCap>& text) {
-  size_t length = 0;
-  while (length < text.size() && text[length] != 0) {
-    ++length;
-  }
-  return base::UTF16ToUTF8(std::u16string_view(text.data(), length));
-}
-
-uint32_t KeyModifiersOf(int blink_modifiers) {
-  uint32_t result = 0;
-  if (blink_modifiers & blink::WebInputEvent::kCapsLockOn) {
-    result |= 1u << 16;
-  }
-  if (blink_modifiers & blink::WebInputEvent::kShiftKey) {
-    result |= 1u << 17;
-  }
-  if (blink_modifiers & blink::WebInputEvent::kControlKey) {
-    result |= 1u << 18;
-  }
-  if (blink_modifiers & blink::WebInputEvent::kAltKey) {
-    result |= 1u << 19;
-  }
-  if (blink_modifiers & blink::WebInputEvent::kMetaKey) {
-    result |= 1u << 20;
-  }
-  if (blink_modifiers & blink::WebInputEvent::kIsKeyPad) {
-    result |= 1u << 21;
-  }
-  return result;
-}
-
-base::DictValue KeyEventDict(const input::NativeWebKeyboardEvent& event,
-                             const char* kind) {
-  std::string characters = KeyboardText(event.text);
-  std::string unmodified = KeyboardText(event.unmodified_text);
-  if (unmodified.empty()) {
-    if (event.windows_key_code == ui::VKEY_ESCAPE) {
-      unmodified = "\x1b";
-    } else {
-      unmodified = characters;
-    }
-  }
-  if (characters.empty() && event.windows_key_code == ui::VKEY_ESCAPE) {
-    characters = "\x1b";
-  }
-  base::DictValue key_event;
-  key_event.Set("kind", kind);
-  key_event.Set("keyCode", event.windows_key_code);
-  key_event.Set("characters", std::move(characters));
-  key_event.Set("charactersIgnoringModifiers", std::move(unmodified));
-  key_event.Set("modifiers", static_cast<int>(KeyModifiersOf(event.GetModifiers())));
-  key_event.Set(
-      "isRepeat",
-      (event.GetModifiers() & blink::WebInputEvent::kIsAutoRepeat) != 0);
-  return key_event;
+void RunLinuxTabMediaCommand(content::WebContents* contents,
+                             const base::DictValue& args,
+                             ardia::desktop::DesktopTabCallReply reply) {
+  ardia::desktop::RunDesktopMediaCommand(contents, StringArg(args, "action"),
+                                         args.FindDouble("seconds"),
+                                         LinuxReportedVideoFrame(contents));
+  std::move(reply).Run(base::Value(OkDict()));
 }
 
 std::vector<PageHoleCut> PageHoleCutsOf(const base::ListValue* holes) {
@@ -563,6 +547,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_automation_window = [](const BrowserWindowInterface* browser) {
       return TheHost().IsAutomationBrowser(browser);
     };
+    g_ardia_linux_tab_shown = &AppTabShownForAutoPictureInPicture;
   }
 
   bool StartLibrary(const base::FilePath& library_path) {
@@ -580,6 +565,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_automation_window = [](const BrowserWindowInterface* browser) {
       return TheHost().IsAutomationBrowser(browser);
     };
+    g_ardia_linux_tab_shown = &AppTabShownForAutoPictureInPicture;
     g_ardia_keeps_window_without_tabs = [](const BrowserWindowInterface* browser) {
       return TheHost().KeepsBrowser(browser);
     };
@@ -713,6 +699,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_defer_quit = nullptr;
     g_ardia_linux_before_shutdown = nullptr;
     g_ardia_linux_automation_window = nullptr;
+    g_ardia_linux_tab_shown = nullptr;
     ChromeDevToolsManagerDelegate::AllowBrowserToClose();
   }
 
@@ -1310,6 +1297,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     std::string shown;
     FrameRect place;
     bool app_owned_placement = false;
+    bool page_compositor_paused = false;
     bool shaped = false;
     uint64_t placement_window = 0;
     std::optional<PagePlacement> placement;
@@ -1456,6 +1444,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_defer_quit = nullptr;
     g_ardia_linux_before_shutdown = nullptr;
     g_ardia_linux_automation_window = nullptr;
+    g_ardia_linux_tab_shown = nullptr;
     ChromeDevToolsManagerDelegate::AllowBrowserToClose();
     if (!ui_task_runner_) {
       return;
@@ -1784,6 +1773,14 @@ class LinuxAppHost : public BrowserCollectionObserver,
     hosted.shaped = true;
   }
 
+  static ui::Compositor* PageCompositor(Browser* browser) {
+    ui::BaseWindow* window = browser->GetWindow();
+    views::Widget* widget =
+        window ? views::Widget::GetWidgetForNativeWindow(window->GetNativeWindow())
+               : nullptr;
+    return widget ? widget->GetCompositor() : nullptr;
+  }
+
   void NoteShownTabLeft(Browser* browser, content::WebContents* shown) {
     NoteTabShownByHost(shown, false);
     shown->UpdateWebContentsVisibility(content::Visibility::HIDDEN);
@@ -1801,6 +1798,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
       }
     }
     if (content::WebContents* shown = FindTab(hosted.shown)) {
+      if (IsRunningOnWayland() && hosted.app_owned_placement && !reparent_to_root) {
+        if (auto* compositor = PageCompositor(browser);
+            compositor && compositor->IsVisible()) {
+          hosted.page_compositor_paused = true;
+          compositor->SetVisible(false);
+        }
+      }
       NoteShownTabLeft(browser, shown);
     }
     hosted.shown.clear();
@@ -2026,6 +2030,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     if (!args.FindBool("visible").value_or(true)) {
       if (found->second.shown == key) {
         HidePage(browser, found->second, false);
+        NoteAppTabLeftForAutoPictureInPicture(contents);
       }
       return OkDict();
     }
@@ -2105,13 +2110,22 @@ class LinuxAppHost : public BrowserCollectionObserver,
       content::WebContents* previous = FindTab(hosted.shown);
       if (previous && previous != contents && BrowserOf(previous) == browser) {
         NoteShownTabLeft(browser, previous);
+        NoteAppTabLeftForAutoPictureInPicture(previous);
       }
     }
     hosted.shown = key;
     performance_manager::PageLiveStateDecorator::SetIsActiveTab(contents, true);
     NoteTabInShownSlot(contents);
+    const bool was_left = ShownByHost(contents) == false;
     NoteTabShownByHost(contents, true);
     contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
+    if (std::exchange(hosted.page_compositor_paused, false)) {
+      if (auto* compositor = PageCompositor(browser)) {
+        compositor->SetVisible(true);
+        compositor->ScheduleFullRedraw();
+      }
+    }
+    NoteAppTabReturnedForAutoPictureInPicture(contents, was_left);
     return OkDict();
   }
 
@@ -2418,7 +2432,6 @@ class LinuxAppHost : public BrowserCollectionObserver,
     const std::optional<int> which =
         args.contains("which") ? OptionalIntArg(args, "which")
                                 : std::optional<int>(0);
-    base::DictValue result;
     if (which && *which == 0) {
       Browser* browser = BrowserOf(contents);
       const uint64_t handle =
@@ -2430,14 +2443,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
         if (auto found = hosted_.find(browser); found != hosted_.end()) {
           found->second.app_owned_placement = true;
         }
+        base::DictValue result;
         result.Set("handle", FormatDecimalUint64(handle));
-      } else {
-        result.Set("handle", base::Value());
+        std::move(reply).Run(base::Value(std::move(result)));
+        return;
       }
-    } else {
-      result.Set("handle", base::Value());
     }
-    std::move(reply).Run(base::Value(std::move(result)));
+    std::move(reply).Run(base::Value());
   }
 
   ardia::desktop::DesktopTabCallHooks TabCallHooks() {
@@ -2453,6 +2465,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         });
     hooks.native_view = base::BindRepeating(&LinuxAppHost::NativeViewOp,
                                             weak_factory_.GetWeakPtr());
+    hooks.media_command = base::BindRepeating(&RunLinuxTabMediaCommand);
     hooks.execute_extension_action = base::BindRepeating(
         [](LinuxAppHost* host, content::WebContents* contents,
            const base::DictValue& args, DesktopTabCallReply reply) {
@@ -2612,6 +2625,16 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     if (op == "writeClipboardText") {
       WriteClipboardText(args, std::move(reply));
+      return;
+    }
+    if (op == "setDefaultSearchEngine") {
+      if (auto error = SetLinuxDefaultSearchEngine(
+              StringArg(args, "name"), StringArg(args, "keyword"),
+              StringArg(args, "url"))) {
+        reply.SendError(*error);
+      } else {
+        reply.SendDict(OkDict());
+      }
       return;
     }
     if (op == "askBeforeTerminating") {
@@ -2826,13 +2849,24 @@ class LinuxAppHost : public BrowserCollectionObserver,
       reply.SendDict(base::DictValue().Set("tab", base::Value()));
       return;
     }
+    ardia::desktop::DesktopExtensionViewOptions options;
+    if (IsRunningOnWayland()) {
+      options.configure_params =
+          base::BindOnce([](views::Widget::InitParams* params) {
+            params->wayland_app_id = kHostedPageWindowClass;
+          });
+      options.before_widget_close =
+          base::BindOnce([](gfx::NativeWindow window) {
+            linux_app::DetachWaylandNative(window);
+          });
+    }
     std::unique_ptr<AppExtensionView> view = AppExtensionView::Open(
         browser, url, kind,
-        IsRunningOnWayland() ? kHostedPageWindowClass : nullptr,
         base::BindRepeating(&LinuxAppHost::ExtensionViewResized,
                             weak_factory_.GetWeakPtr(), key),
         base::BindOnce(&LinuxAppHost::ExtensionViewClosed,
-                       weak_factory_.GetWeakPtr(), key));
+                       weak_factory_.GetWeakPtr(), key),
+        std::move(options));
     if (!view) {
       reply.SendDict(base::DictValue().Set("tab", base::Value()));
       return;
@@ -2988,21 +3022,18 @@ class LinuxAppHost : public BrowserCollectionObserver,
                            WaylandSurfaceOfNative(native)))
                      : X11WindowOfNative(native))
               : 0;
-      base::DictValue result;
       if (handle != 0) {
+        base::DictValue result;
         result.Set("handle", FormatDecimalUint64(handle));
-      } else {
-        result.Set("handle", base::Value());
+        reply.SendDict(std::move(result));
+        return;
       }
-      reply.SendDict(std::move(result));
+      reply.SendValue(base::Value());
       return;
     }
     if (op == "hasLiveFrame") {
-      content::RenderFrameHost* frame =
-          hosted.view->contents()
-              ? hosted.view->contents()->GetPrimaryMainFrame()
-              : nullptr;
-      reply.SendValue(base::Value(frame && frame->IsRenderFrameLive()));
+      reply.SendValue(base::Value(
+          ardia::desktop::HasLiveDesktopFrame(hosted.view->contents(), args)));
       return;
     }
     reply.SendError("unsupported");
@@ -3398,13 +3429,6 @@ void StopLinuxAppHost() {
     return;
   }
   TheHost().StopLibrary();
-}
-
-std::optional<std::string> AskLinuxAppQuestion(const base::DictValue& question) {
-  if (!LinuxAppLibraryMode()) {
-    return std::nullopt;
-  }
-  return TheHost().AskQuestion(question);
 }
 
 bool HandleLinuxAppUnhandledKey(content::WebContents* contents,

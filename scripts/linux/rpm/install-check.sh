@@ -15,26 +15,15 @@ same_repo_files() {
   done
 }
 
+source /install-test-deps.sh rpm
 if command -v zypper >/dev/null; then
   family=zypper
   cp /tls/ca.pem /etc/pki/trust/anchors/ardia-rpm-test.pem
   update-ca-certificates >/dev/null 2>&1 || fail "update-ca-certificates"
-  install() { local try; for try in 1 2 3; do zypper -q -n install "$@" && return 0; [ "$try" = 3 ] || sleep 10; done; return 1; }
   install_file() { zypper -q -n install "$@"; }
   install_from_repository() { zypper -n refresh -f ardia || true; zypper -n install ardia; }
   remove() { zypper -q -n remove "$@"; }
   upgrade() { zypper -n refresh -f ardia || true; zypper -n update ardia; }
-  refreshed() {
-    local try
-    for try in 1 2 3 4 5; do
-      [ "$try" != 3 ] || sed -i "s|http://download.opensuse.org/|https://downloadcontent.opensuse.org/|" /etc/zypp/repos.d/*.repo
-      zypper -q -n --gpg-auto-import-keys refresh --force >/dev/null && return 0
-      [ "$try" = 5 ] || sleep 30
-    done
-    return 1
-  }
-  refreshed || fail "zypper could not refresh its repositories in 5 tries"
-  install findutils diffutils desktop-file-utils which apparmor-parser apparmor-abstractions >/dev/null 2>&1
   add_repo_file() { zypper -q -n addrepo "$1"; }
   drop_repo_file() { zypper -q -n removerepo ardia >/dev/null 2>&1 || true; rm -f /etc/zypp/repos.d/ardia.repo.rpmnew /etc/zypp/repos.d/ardia.repo.rpmsave; }
   pruned=(-o -path /etc/zypp)
@@ -43,17 +32,13 @@ else
   family=dnf
   cp /tls/ca.pem /etc/pki/ca-trust/source/anchors/ardia-rpm-test.pem
   update-ca-trust || fail "update-ca-trust"
-  echo "retries=5" >> /etc/dnf/dnf.conf
-  install() { dnf install -y -q "$@"; }
   install_file() { dnf install -y -q "$@"; }
-  install_from_repository() { dnf -y --refresh install ardia; }
+  install_from_repository() { dnf -y --refresh --disablerepo='*' --enablerepo=ardia install ardia; }
   remove() { dnf remove -y -q "$@"; }
-  upgrade() { dnf -y --refresh upgrade ardia; }
+  upgrade() { dnf -y --refresh --disablerepo='*' --enablerepo=ardia upgrade ardia; }
   if command -v dnf5 >/dev/null; then
-    install findutils diffutils desktop-file-utils which dnf5-plugins >/dev/null 2>&1
     add_repo_file() { dnf -q config-manager addrepo --from-repofile="$1"; }
   else
-    install findutils diffutils desktop-file-utils which dnf-plugins-core >/dev/null 2>&1
     add_repo_file() { dnf -q config-manager --add-repo "$1"; }
   fi
   drop_repo_file() { rm -f /etc/yum.repos.d/ardia.repo /etc/yum.repos.d/ardia.repo.rpmnew /etc/yum.repos.d/ardia.repo.rpmsave; }
@@ -84,6 +69,7 @@ done
 rm -rf /tmp/keys /tmp/foreign-keys
 echo "ok   rpm -K: signed with the signing key, and another key doesn't verify it"
 
+deps_started=$SECONDS
 mapfile -t requires < <(rpm -qp --requires /pkg/new.rpm 2>/dev/null | grep -Ev "^(rpmlib|config)\(" | sort -u)
 mapfile -t recommends < <(rpm -qp --recommends /pkg/new.rpm 2>/dev/null | grep -Ev "^(rpmlib|config)\(" | sort -u)
 if [ "$family" = zypper ]; then
@@ -95,17 +81,19 @@ if [ "$family" = zypper ]; then
   done
 fi
 install "${requires[@]}" >/tmp/deps.log 2>&1 || { cat /tmp/deps.log; fail "the dependencies do not resolve on $family"; }
-for rec in "${recommends[@]}"; do
-  if ! install "$rec" >/tmp/deps.log 2>&1; then
-    if [ "$family" = dnf ] && [ "$(uname -m)" = aarch64 ] && [ "$rec" = "(libvulkan_lvp or mesa-vulkan-drivers)" ]; then
-      echo "note $rec is unavailable on this aarch64 distro; continuing without optional Vulkan ICD"
-      continue
+if [ ${#recommends[@]} -gt 0 ] && ! install "${recommends[@]}" >/tmp/deps.log 2>&1; then
+  for rec in "${recommends[@]}"; do
+    if ! install "$rec" >/tmp/deps.log 2>&1; then
+      if [ "$family" = dnf ] && [ "$(uname -m)" = aarch64 ] && [ "$rec" = "(libvulkan_lvp or mesa-vulkan-drivers)" ]; then
+        echo "note $rec is unavailable on this aarch64 distro; continuing without optional Vulkan ICD"
+        continue
+      fi
+      cat /tmp/deps.log
+      fail "the recommended dependency $rec does not resolve on $family"
     fi
-    cat /tmp/deps.log
-    fail "the recommended dependency $rec does not resolve on $family"
-  fi
-done
-echo "ok   dependencies resolve ($family)"
+  done
+fi
+echo "ok   dependencies resolve ($family) in $((SECONDS - deps_started))s"
 
 install_from_added_repository() {
   add_repo_file "$served_repo_file" >/tmp/addrepo.log 2>&1 || { cat /tmp/addrepo.log; fail "adding $served_repo_file to $family"; }

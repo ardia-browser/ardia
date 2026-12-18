@@ -7,8 +7,6 @@ struct DeckHeaderRow: View {
   let deck: DeckModel
   let onIncognito: () -> Void
 
-  @Environment(AppModel.self) private var app
-
   private var incognito: Bool { deck.side.isIncognito }
 
   var body: some View {
@@ -19,7 +17,7 @@ struct DeckHeaderRow: View {
         if deck.snapshot.syncOn {
           DeckIncognitoSwitch(deck: deck, size: HitTarget.minimum, action: onIncognito)
         }
-        DeckMoreMenu(deck: deck, syncOn: deck.snapshot.syncOn, incognito: incognito)
+        DeckMoreMenu(incognito: incognito)
       }
     }
     .incognitoGlassScheme(incognito)
@@ -104,18 +102,16 @@ struct DeckSpaceGlyph: View {
 }
 
 struct DeckMoreMenu: View {
-  let deck: DeckModel
-  let syncOn: Bool
   let incognito: Bool
 
   @Environment(AppModel.self) private var app
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var showing = false
-  @State private var pending: ShellEvent?
 
   var body: some View {
-    Button {
-      showing = true
+    Menu {
+      Button("History", systemImage: "clock.arrow.circlepath") { app.send(.present(.library(.history))) }
+      Button("Bookmarks", systemImage: "star") { app.send(.present(.library(.bookmarks))) }
+      Button("Downloads", systemImage: "arrow.down.circle") { app.send(.present(.library(.downloads))) }
+      Button("Settings", systemImage: "gearshape") { app.send(.present(.settings(page: nil))) }
     } label: {
       DeckGlassCircle(size: HitTarget.minimum, incognito: incognito, tint: nil) {
         Image(systemName: "ellipsis")
@@ -124,76 +120,11 @@ struct DeckMoreMenu: View {
       }
     }
     .buttonStyle(.ardiaGlyphOnGlass)
+    .menuIndicator(.hidden)
+    .menuOrder(.fixed)
+    .tint(.primary)
+    .roundMenuPreview()
     .accessibilityLabel("More")
-    .popover(isPresented: $showing) {
-      VStack(spacing: 0) {
-        DeckMenuRow(title: "Stack", systemImage: "square.stack", checked: deck.layout == .stack) { choose(.stack) }
-        DeckMenuRow(title: "Grid", systemImage: "square.grid.2x2", checked: deck.layout == .grid) { choose(.grid) }
-        Divider()
-        if syncOn {
-          DeckMenuRow(title: "Spaces", systemImage: "laptopcomputer.and.iphone") { open(.present(.spaces)) }
-        }
-        DeckMenuRow(title: "History", systemImage: "clock.arrow.circlepath") { open(.present(.library(.history))) }
-        DeckMenuRow(title: "Bookmarks", systemImage: "star") { open(.present(.library(.bookmarks))) }
-        DeckMenuRow(title: "Downloads", systemImage: "arrow.down.circle") { open(.present(.library(.downloads))) }
-        DeckMenuRow(title: "Settings", systemImage: "gearshape") { open(.present(.settings(page: nil))) }
-      }
-      .padding(.vertical, Spacing.hairline)
-      .fixedSize()
-      .tint(.primary)
-      .presentationCompactAdaptation(.popover)
-      .onDisappear(perform: flushPending)
-    }
-  }
-
-  private func choose(_ mode: DeckLayoutMode) {
-    showing = false
-    withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deck.layout = mode }
-  }
-
-  private func open(_ intent: ShellEvent) {
-    pending = intent
-    showing = false
-  }
-
-  private func flushPending() {
-    guard let intent = pending else { return }
-    pending = nil
-    app.send(intent)
-  }
-}
-
-struct DeckMenuRow: View {
-  let title: LocalizedStringKey
-  let systemImage: String
-  var checked: Bool?
-  let action: () -> Void
-
-  @ScaledMetric(relativeTo: .body) private var glyph: CGFloat = 24
-
-  var body: some View {
-    Button(action: action) {
-      HStack(spacing: Spacing.small) {
-        Image(systemName: systemImage)
-          .frame(width: glyph)
-          .accessibilityHidden(true)
-        Text(title)
-          .frame(maxWidth: .infinity, alignment: .leading)
-        if checked != nil {
-          Image(systemName: "checkmark")
-            .fontWeight(.semibold)
-            .frame(width: glyph)
-            .opacity(checked == true ? 1 : 0)
-            .accessibilityHidden(true)
-        }
-      }
-      .font(.body)
-      .foregroundStyle(.primary)
-      .padding(.horizontal, Spacing.page)
-      .frame(minHeight: HitTarget.minimum)
-    }
-    .buttonStyle(.ardiaRow)
-    .accessibilityAddTraits(checked == true ? .isSelected : [])
   }
 }
 

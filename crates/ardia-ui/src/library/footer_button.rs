@@ -308,7 +308,7 @@ pub fn library_button(c: &Chrome) -> AnyElement {
         || lidding
         || replacing.is_some_and(|(_, _, _, moving)| moving);
     let tint = if state == ButtonState::Blocked {
-        p.warning
+        p.panel_text.warning_glyph
     } else {
         p.downloads_tint
     };

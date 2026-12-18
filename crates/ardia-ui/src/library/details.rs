@@ -295,7 +295,8 @@ fn header(icon: AnyElement, title: String, color: Hsla) -> AnyElement {
 }
 
 fn frame(c: &Chrome) -> gpui::Div {
-    crate::primitives::controls::hover_card(WIDTH, c.p)
+    crate::primitives::controls::hover_card(c.p)
+        .w(px(WIDTH))
         .p(px(PAD))
         .flex()
         .flex_col()

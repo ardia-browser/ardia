@@ -410,7 +410,7 @@ impl Tx<'_> {
                 }
             }
             if let Some(t) = self.tab_mut(id) {
-                t.window_id = window.clone();
+                t.move_to_window(window);
                 t.opener_id = None;
             }
         }
@@ -672,6 +672,7 @@ impl Tx<'_> {
             t.page.made_by = made_by;
             t.page.request(&url);
             t.chrome_opened = false;
+            t.live.new_tab_home = None;
             t.live.navigation = Some(url);
             t.live.progress = 0.0;
         }
@@ -731,6 +732,9 @@ impl Tx<'_> {
         mut update: PageUpdate,
     ) -> Result<(), ActionError> {
         update.url = update.url.map(crate::tabs::app_new_tab_address);
+        if update.new_tab_home.flatten().is_some() && !self.s.can_mark_new_tab_home(id) {
+            update.new_tab_home = None;
+        }
         let tab = self.require_tab(id)?;
         let filled_blank_little = tab.url.is_empty()
             && update.url.as_deref().is_some_and(|u| !u.is_empty())
@@ -755,13 +759,11 @@ impl Tx<'_> {
             Topics::LIVE
         };
         self.edit_tab(id, topics, !persisted && !restore_taken, |t| {
-            if restore_taken {
+            t.update_new_tab_home(&update);
+            if restore_taken || persisted {
                 t.page.wake = None;
             }
             if let Some(url) = update.url {
-                if url != t.url {
-                    t.page.wake = None;
-                }
                 if !t.page.has_page() {
                     t.page.kind = PageKind::Loaded;
                     t.page.request(&url);
@@ -1067,7 +1069,9 @@ impl Tx<'_> {
             return Vec::new();
         };
         let mut child_of: HashMap<&TabId, &GroupId> = HashMap::new();
-        if let Some(children) = children_of.get(group) {
+        if !g.collapsed
+            && let Some(children) = children_of.get(group)
+        {
             for child in children {
                 for id in &child.tab_ids {
                     child_of.insert(id, &child.id);
@@ -1088,10 +1092,6 @@ impl Tx<'_> {
         out
     }
 
-    fn entry_holds(&self, entry: &NumberedEntry, tab: &TabId) -> bool {
-        self.entry_tabs(entry).contains(tab)
-    }
-
     fn entry_tabs(&self, entry: &NumberedEntry) -> Vec<TabId> {
         match entry {
             NumberedEntry::Group(g) => self
@@ -1104,7 +1104,7 @@ impl Tx<'_> {
                 .s
                 .splits
                 .get(split)
-                .map(|s| s.tab_ids())
+                .map(|s| crate::tidy::split_row_panes_of(self.s, s))
                 .unwrap_or_default(),
             NumberedEntry::Tab(id) => vec![id.clone()],
         }
@@ -1233,14 +1233,19 @@ impl Tx<'_> {
                     }
                     return;
                 }
-                let mut held: Vec<TabId> = active.cloned().into_iter().collect();
-                held.extend(group.shown_tab_ids.clone().unwrap_or_default());
-                let kept: Vec<&NumberedEntry> = entries
-                    .iter()
-                    .filter(|e| held.iter().any(|t| self.entry_holds(e, t)))
+                let held: HashSet<&TabId> = active
+                    .into_iter()
+                    .chain(group.shown_tab_ids.iter().flatten())
                     .collect();
-                let on_screen: HashSet<TabId> =
-                    kept.iter().flat_map(|e| self.entry_tabs(e)).collect();
+                let mut on_screen = HashSet::new();
+                let mut kept = Vec::new();
+                for entry in &entries {
+                    let tabs = self.entry_tabs(entry);
+                    if tabs.iter().any(|tab| held.contains(tab)) {
+                        on_screen.extend(tabs);
+                        kept.push(entry);
+                    }
+                }
                 let members: Vec<TabId> = group
                     .tab_ids
                     .iter()

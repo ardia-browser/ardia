@@ -34,6 +34,7 @@ while [ $# -gt 0 ]; do
       rest=${{spec#*:}}
       guest=${{rest%%:*}}
       mounts[$guest]=$host
+      if [ "$guest" = /install-test-deps.sh ]; then bash -n "$host" || exit 2; fi
       [ -z "${{MOUNTS_SEEN:-}}" ] || echo "$guest" >> "$MOUNTS_SEEN"
       if [ "$guest" = /work ]; then work_dir=$host; fi
       shift 2 ;;
@@ -119,9 +120,68 @@ class InstallTestScriptTests(unittest.TestCase):
     def test_every_script_the_install_tests_run_in_a_container_parses(self):
         for name, (package, expected) in SCRIPTS.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as scratch:
-                result, seen, _ = run_with_stub_engine(HERE / name, package, pathlib.Path(scratch))
+                result, seen, mounts = run_with_stub_engine(HERE / name, package, pathlib.Path(scratch))
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(sorted(seen), sorted(expected), result.stdout + result.stderr)
+                if name != 'deb-install-test.sh':
+                    self.assertIn('/install-test-deps.sh', mounts)
+
+    @unittest.skipUnless(shutil.which('flatpak'), 'needs flatpak')
+    def test_release_bundles_the_exported_flatpak_and_writes_its_checksum(self):
+        workflow = (HERE.parents[1] / '.github/workflows/linux.yml').read_text()
+        start = workflow.index('flatpak_pkg=')
+        bundle = workflow[start:workflow.index('timed smoke-tar', start)]
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            build_x64 = root / 'build-x64'
+            (build_x64 / 'files').mkdir(parents=True)
+            (build_x64 / 'export').mkdir()
+            (build_x64 / 'metadata').write_text('[Application]\nname=dev.ardia.Ardia\nruntime=org.freedesktop.Platform/x86_64/25.08\n')
+            repo_x64 = root / 'repo-x64'
+            subprocess.run(['flatpak', 'build-export', '--arch=x86_64', repo_x64, build_x64, 'stable'], check=True, stdout=subprocess.DEVNULL)
+            env_x64 = dict(os.environ, CPU='x64', VERSION='0.3.0', flatpak_repo=str(repo_x64), out=scratch, logs=scratch)
+            result = subprocess.run(['bash', '-euo', 'pipefail', '-c', bundle + 'wait "$bundle_pid"'],
+                                    cwd=HERE.parents[1], env=env_x64, timeout=30)
+            self.assertEqual(result.returncode, 0, (root / 'flatpak-bundle.log').read_text())
+            package_x64 = root / 'Ardia-0.3.0-linux-x64.flatpak'
+            self.assertGreater(package_x64.stat().st_size, 0)
+            subprocess.run(['sha256sum', '--check', package_x64.name + '.sha256'], cwd=root, check=True)
+
+            env_arm64_defer = dict(os.environ, CPU='arm64', VERSION='0.3.0', flatpak_repo=str(repo_x64), out=scratch, logs=scratch)
+            defer = subprocess.run(['bash', '-euo', 'pipefail', '-c', bundle + 'test -z "$bundle_pid"'],
+                                   cwd=HERE.parents[1], env=env_arm64_defer, timeout=30)
+            self.assertEqual(defer.returncode, 0)
+
+            build_arm64 = root / 'build-arm64'
+            (build_arm64 / 'files').mkdir(parents=True)
+            (build_arm64 / 'export').mkdir()
+            (build_arm64 / 'metadata').write_text('[Application]\nname=dev.ardia.Ardia\nruntime=org.freedesktop.Platform/aarch64/25.08\n')
+            repo_arm64 = root / 'repo-arm64'
+            subprocess.run(['flatpak', 'build-export', '--arch=aarch64', repo_arm64, build_arm64, 'stable'], check=True, stdout=subprocess.DEVNULL)
+            out_arm64 = root / 'linux'
+            out_arm64.mkdir()
+            (out_arm64 / 'provenance.txt').write_text('tar 0000  Ardia-0.3.0-linux-arm64.tar.xz\nflatpak deferred: Ardia-0.3.0-linux-arm64.flatpak\n')
+            subprocess.run(['tar', '-cf', str(out_arm64 / 'flatpak-repo.tar'), '-C', str(repo_arm64), '.'], check=True)
+            job_start = workflow.index('  release-flatpak-arm64:\n')
+            step_start = workflow.index('          set -euo pipefail\n', job_start)
+            step_end = workflow.index('\n      - uses: actions/upload-artifact@', step_start)
+            step_script = '\n'.join(line[10:] for line in workflow[step_start:step_end].splitlines())
+            step_script = step_script.replace('scripts/linux/apt-install.sh flatpak', 'true')
+            summary = root / 'summary.md'
+            env_arm64 = dict(os.environ, VERSION='0.3.0', RUNNER_TEMP=str(root), GITHUB_RUN_ID='42', GITHUB_STEP_SUMMARY=str(summary))
+            bundled = subprocess.run(['bash', '-c', step_script], cwd=HERE.parents[1], env=env_arm64, capture_output=True, text=True, timeout=30)
+            self.assertEqual(bundled.returncode, 0, bundled.stdout + bundled.stderr)
+            package_arm64 = out_arm64 / 'Ardia-0.3.0-linux-arm64.flatpak'
+            self.assertGreater(package_arm64.stat().st_size, 0)
+            subprocess.run(['sha256sum', '--check', package_arm64.name + '.sha256'], cwd=out_arm64, check=True)
+            provenance = (out_arm64 / 'provenance.txt').read_text()
+            self.assertNotIn('flatpak deferred:', provenance)
+            self.assertIn('flatpak ', provenance)
+            self.assertFalse((out_arm64 / 'flatpak-repo.tar').exists())
+
+    def test_the_flatpak_test_initializes_the_system_repo_for_fedora(self):
+        script = (HERE / 'flatpak-install-test.sh').read_text()
+        self.assertIn('flatpak remote-add --system --if-not-exists flathub', script)
 
     def test_the_flatpak_test_installs_a_bundle_or_an_exported_repo(self):
         for package, repo, guest, absent in (('ardia.flatpak', False, '/pkg/ardia.flatpak', '/pkg/ardia-repo'),
@@ -152,6 +212,7 @@ class InstallTestScriptTests(unittest.TestCase):
                 root = pathlib.Path(scratch)
                 broken = root / name
                 shutil.copy2(HERE / 'widevine-check.html', root / 'widevine-check.html')
+                shutil.copy2(HERE / 'install-test-deps.sh', root / 'install-test-deps.sh')
                 text = (HERE / name).read_text()
                 if "\ncheck='\n" in text:
                     broken.write_text(text.replace("\ncheck='\n", "\ncheck='\n}\n", 1))

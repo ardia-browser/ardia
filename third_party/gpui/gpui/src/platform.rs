@@ -457,14 +457,15 @@ pub trait Platform: 'static {
     /// Returns the appearance of the application's windows.
     fn window_appearance(&self) -> WindowAppearance;
 
-    /// Overrides the appearance (light/dark) applied to the app's windows, independent
-    /// of the OS-wide setting. Pass `None` to clear the override and follow the system
-    /// again. The override is reflected by [`Platform::window_appearance`].
+    /// Overrides the appearance (light/dark) of the app's own windows, independent of the
+    /// OS-wide setting. Pass `None` to clear the override and follow the system again. Each
+    /// window reports it through [`PlatformWindow::appearance`].
     ///
-    /// Currently only implemented on macOS, where it sets `NSApplication.appearance` so
-    /// the native window chrome (the window border and titlebar) of every window matches
-    /// a dark app theme even when the system is in light mode (or vice versa). A no-op on
-    /// other platforms.
+    /// Currently only implemented on macOS, where it sets the appearance of every window
+    /// GPUI draws in, and of each one it opens later, so their native chrome matches the
+    /// app's theme. `NSApplication.appearance` is left alone, so [`Platform::window_appearance`]
+    /// and anything else that reads the app's appearance, such as web content's
+    /// `prefers-color-scheme`, keep following the system. A no-op on other platforms.
     fn set_window_appearance(&self, _appearance: Option<WindowAppearance>) {}
 
     /// Returns the window button layout configuration when supported.

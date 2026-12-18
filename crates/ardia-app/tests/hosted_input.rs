@@ -24,8 +24,8 @@ mod macos {
     use gpui::{
         Bounds, ContentMask, Context, DispatchEventResult, ExternalWindowHandle, HitboxId, Hsla,
         IntoElement, NativeViewId, PaintNativeView, Platform, PlatformInput, PlatformWindow,
-        Render, ScaledPixels, Scene, Window, WindowHandle, WindowId, WindowKind, WindowParams, div,
-        point, px, size,
+        Render, ScaledPixels, Scene, Window, WindowAppearance, WindowHandle, WindowId, WindowKind,
+        WindowParams, div, point, px, size,
     };
     use gpui_macos::MacPlatform;
     use objc2::rc::Retained;
@@ -1412,6 +1412,65 @@ mod macos {
         )
     }
 
+    fn appearance_name(object: &AnyObject) -> Option<String> {
+        unsafe {
+            let appearance: *mut AnyObject = msg_send![object, appearance];
+            if appearance.is_null() {
+                return None;
+            }
+            Some(text_of(msg_send![appearance, name]))
+        }
+    }
+
+    fn the_appearance_setting_dresses_gpuis_windows_and_leaves_the_app_to_the_system()
+    -> Result<(), String> {
+        let app: *mut AnyObject = unsafe { msg_send![class!(NSApplication), sharedApplication] };
+        let app = unsafe { &*app };
+        let platform = MacPlatform::new_attached();
+        let host = host_window(class!(NSWindow));
+        let (_window, _) = open_hosted(&platform, 95, &host, None)?;
+        let bystander = host_window(class!(NSWindow));
+
+        platform.set_window_appearance(Some(WindowAppearance::Light));
+        ensure(
+            appearance_name(app).is_none(),
+            "the app keeps following the system, so pages keep their own scheme",
+        )?;
+        let host_light = appearance_name(&host);
+        ensure(
+            host_light.as_deref() == Some("NSAppearanceNameAqua"),
+            format!("the hosted window wears Light, got {host_light:?}"),
+        )?;
+        ensure(
+            appearance_name(&bystander).is_none(),
+            "a window GPUI doesn't draw in is left alone",
+        )?;
+
+        let later = host_window(class!(NSWindow));
+        let (_later_window, _) = open_hosted(&platform, 96, &later, None)?;
+        let later_light = appearance_name(&later);
+        ensure(
+            later_light.as_deref() == Some("NSAppearanceNameAqua"),
+            format!("a window opened afterwards wears Light too, got {later_light:?}"),
+        )?;
+
+        platform.set_window_appearance(Some(WindowAppearance::Dark));
+        let host_dark = appearance_name(&host);
+        ensure(
+            host_dark.as_deref() == Some("NSAppearanceNameDarkAqua")
+                && appearance_name(app).is_none(),
+            format!("Dark reaches the window and not the app, got {host_dark:?}"),
+        )?;
+
+        platform.set_window_appearance(None);
+        ensure(
+            appearance_name(&host).is_none()
+                && appearance_name(&later).is_none()
+                && appearance_name(app).is_none(),
+            "Automatic hands every window back to the system",
+        )
+    }
+
     fn in_the_background_an_activated_hosted_window_stays_lowered() -> Result<(), String> {
         ardia_engine::macos::platform::install_background_guard().map_err(|e| e.to_string())?;
         let platform = MacPlatform::new_attached();
@@ -1515,7 +1574,7 @@ mod macos {
 
     pub fn run() -> i32 {
         let _app: *mut AnyObject = unsafe { msg_send![class!(NSApplication), sharedApplication] };
-        let checks: [(&str, Check); 13] = [
+        let checks: [(&str, Check); 14] = [
             (
                 "hooks install once and track windows",
                 hooks_install_once_and_track_windows,
@@ -1567,6 +1626,10 @@ mod macos {
             (
                 "a held close stops with the window it was pressed in",
                 a_held_close_stops_with_the_window_it_was_pressed_in,
+            ),
+            (
+                "the appearance setting dresses GPUI's windows and leaves the app to the system",
+                the_appearance_setting_dresses_gpuis_windows_and_leaves_the_app_to_the_system,
             ),
         ];
         let mut failed = 0;

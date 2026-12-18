@@ -153,5 +153,9 @@ struct ShellStateTests {
     #expect(LaunchOptions(arguments: ["-ArdiaSurface", "nowhere"]).surface == nil)
     #expect(LaunchOptions(arguments: ["-ArdiaToast", String(repeating: "x", count: 40)]).toast == nil)
     #expect(LaunchOptions(arguments: ["-ArdiaToast"]).toast == nil)
+    #expect(options.barButtons == nil)
+    #expect(LaunchOptions(arguments: ["-ArdiaBarButtons", "backForward"]).barButtons == .backForward)
+    #expect(LaunchOptions(arguments: ["-ArdiaBarButtons", "arrows"]).barButtons == nil)
+    #expect(LaunchOptions(arguments: ["-ArdiaSearchFrom", "plus"]).search?.anchor == .barPlus)
   }
 }

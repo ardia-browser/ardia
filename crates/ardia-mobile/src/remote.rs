@@ -213,6 +213,7 @@ pub enum SettingKey {
     BarMatchesPage,
     BarTint,
     TintNewTabMenu,
+    BarButtons,
     InterfaceStyle,
     SchemeChoice,
     ReaderSizeStep,

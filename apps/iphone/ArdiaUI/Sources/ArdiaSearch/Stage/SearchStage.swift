@@ -115,6 +115,7 @@ struct SearchStage: View {
     #if canImport(UIKit)
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
       if let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect { raisedKeyboard.top = end.minY }
+      launchOpen()
     }
     #endif
     .onChange(of: query.scope) { was, now in
@@ -420,6 +421,7 @@ struct SearchStage: View {
     }
     crossfade = 1
     Task {
+      try? await Task.sleep(for: SearchMorph.keyboardFallback)
       if generation == machine.generation { launchOpen() }
     }
   }

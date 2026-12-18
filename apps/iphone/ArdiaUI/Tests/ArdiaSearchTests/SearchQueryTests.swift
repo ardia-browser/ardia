@@ -575,32 +575,15 @@ struct SearchGeometryTests {
   }
 
   @Test(arguments: [320, 375, 402, 440] as [CGFloat])
-  func `the phone panel shows four pin columns on every iPhone width`(width: CGFloat) {
-    let phone = PinMetrics.phoneColumns
-    #expect(PinMetrics.columns(width: width, limit: phone) == 4)
-    #expect(PinMetrics.slot(width: width, limit: phone) >= PinMetrics.face)
+  func `the phone panel fits four pins on every iPhone width`(width: CGFloat) {
+    #expect(PinMetrics.columns(width: width, limit: PinMetrics.phoneColumns) == 4)
   }
 
-  @Test(arguments: [320, 375, 402, 440] as [CGFloat])
-  func `pin titles stay inside the search field edges`(width: CGFloat) {
-    #expect(PinMetrics.side >= SearchGeometry.fieldGap)
-    let phone = PinMetrics.phoneColumns
-    let rowEnd = PinMetrics.side + 4 * PinMetrics.slot(width: width, limit: phone) + 3 * PinMetrics.gap(width: width, limit: phone)
-    #expect(rowEnd <= width - SearchGeometry.fieldGap + 0.5)
+  @Test func `pins line up with the search field edges`() {
+    #expect(PinMetrics.side == SearchGeometry.fieldGap)
   }
 
   @Test func `the command bar is not held to the phone column count`() {
     #expect(PinMetrics.columns(width: 600) > PinMetrics.phoneColumns)
-  }
-
-  @Test func `four phone pins span the panel with the outer faces on the field text`() {
-    let width: CGFloat = 402
-    let phone = PinMetrics.phoneColumns
-    let slot = PinMetrics.slot(width: width, limit: phone)
-    let gap = PinMetrics.gap(width: width, limit: phone)
-    let firstFace = PinMetrics.side + (slot - PinMetrics.face) / 2
-    let lastFaceEnd = PinMetrics.side + 4 * slot + 3 * gap - (slot - PinMetrics.face) / 2
-    #expect(abs(firstFace - (SearchGeometry.fieldGap + SearchGeometry.fieldLeading)) < 0.5)
-    #expect(abs((width - lastFaceEnd) - firstFace) < 0.5)
   }
 }

@@ -27,6 +27,10 @@ struct SearchCompanion: View {
 
   private var fieldEdge: Edge { rowsBelowField ? .top : .bottom }
 
+  private var resultsTop: CGFloat {
+    query.showsPins && allowsPins ? PinMetrics.side : SearchGeometry.phoneResultsTop
+  }
+
   var body: some View {
     Group {
       if rowsBelowField {
@@ -40,10 +44,10 @@ struct SearchCompanion: View {
       } else {
         ViewThatFits(in: .vertical) {
           suggestions
-            .padding(.top, SearchGeometry.phoneResultsTop)
+            .padding(.top, resultsTop)
             .fixedSize(horizontal: false, vertical: true)
           GeometryReader { viewport in
-            let edge = min(SearchGeometry.phoneResultsTop, max(viewport.size.height - RowMetrics.minHeight, 0))
+            let edge = min(resultsTop, max(viewport.size.height - RowMetrics.minHeight, 0))
             scrollingSuggestions
               .contentMargins(.top, edge, for: .scrollContent)
               .modifier(SearchResultsEdge(height: edge))
@@ -82,7 +86,6 @@ struct SearchCompanion: View {
           pins: query.idle.pins,
           width: width,
           columnLimit: rowsBelowField ? .max : PinMetrics.phoneColumns,
-          showsTitles: fontScale < LargeTextThreshold.hidesPinTitles,
           menusLive: menusLive,
           open: pinActions.open,
           copyLink: pinActions.copyLink,

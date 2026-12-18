@@ -763,6 +763,132 @@ int main() {{
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('isolated world trusted events passed', result.stdout)
 
+    def test_lazy_subframe_input_hook_and_config_buffering(self):
+        patch_path = SOURCE.parents[1] / 'patches/chromium-lazy-subframe-input-hook.patch'
+        patch = patch_path.read_text()
+        for snippet in (
+            '+BLINK_EXPORT void SetArdiaSubframeInputHook(void (*hook)(WebLocalFrame*)) {',
+            '+  if (g_ardia_subframe_input_hook && event_->isTrusted() && frame &&',
+            '+      !frame->IsOutermostMainFrame() &&',
+            '+      (event_->type() == event_type_names::kMousedown ||',
+            '+       event_->type() == event_type_names::kClick ||',
+            '+       event_->type() == event_type_names::kKeydown ||',
+            '+       event_->type() == event_type_names::kPlay)) {',
+        ):
+            self.assertIn(snippet, patch)
+
+        harness = r'''
+#include <cstdio>
+#include <map>
+#include <string>
+#include <vector>
+
+struct WebLocalFrame {
+  bool main_frame = false;
+  int installs = 0;
+  bool deferred = false;
+  std::map<std::string, std::string> pending;
+  std::vector<std::pair<std::string, std::string>> delivered;
+};
+
+void (*g_hook)(WebLocalFrame*) = nullptr;
+void SetArdiaSubframeInputHook(void (*hook)(WebLocalFrame*)) { g_hook = hook; }
+
+bool NeedsImmediateAutoplayGuard(const std::string& kind, const std::string& json) {
+  if (kind != "config") return false;
+  return json.find("\"blockAutoplay\":true") != std::string::npos ||
+         json.find("\"blockAutoplay\": true") != std::string::npos;
+}
+
+void RunAtDocumentStart(WebLocalFrame* f) {
+  if (!f->main_frame) {
+    f->deferred = true;
+    f->pending.clear();
+    return;
+  }
+  ++f->installs;
+}
+
+void EnsureDeferred(WebLocalFrame* f) {
+  if (!f->deferred) return;
+  auto pending = std::move(f->pending);
+  f->pending.clear();
+  f->deferred = false;
+  ++f->installs;
+  for (const auto& entry : pending) {
+    f->delivered.push_back(entry);
+  }
+}
+
+void Call(WebLocalFrame* f, const std::string& kind, const std::string& json) {
+  if (f->deferred) {
+    if ((kind == "config" || kind == "peekConfig") &&
+        !NeedsImmediateAutoplayGuard(kind, json)) {
+      f->pending[kind] = json;
+      return;
+    }
+    EnsureDeferred(f);
+  }
+  f->delivered.emplace_back(kind, json);
+}
+
+void Dispatch(WebLocalFrame* f, const std::string& type, bool trusted) {
+  if (g_hook && trusted && f && !f->main_frame &&
+      (type == "mousedown" || type == "click" || type == "keydown" || type == "play")) {
+    g_hook(f);
+  }
+}
+
+int main() {
+  SetArdiaSubframeInputHook(&EnsureDeferred);
+  WebLocalFrame main_f, sub_f, kbd_f, media_f, autoplay_f, cmd_f;
+  main_f.main_frame = true;
+  RunAtDocumentStart(&main_f);
+  RunAtDocumentStart(&sub_f);
+  RunAtDocumentStart(&kbd_f);
+  RunAtDocumentStart(&media_f);
+  RunAtDocumentStart(&autoplay_f);
+  RunAtDocumentStart(&cmd_f);
+  if (main_f.installs != 1 || sub_f.installs != 0) return 1;
+
+  Call(&sub_f, "config", "{\"blockAutoplay\":false}");
+  Call(&sub_f, "peekConfig", "{\"m\":\"shift\"}");
+  Dispatch(&sub_f, "click", false);
+  Dispatch(&sub_f, "focusin", true);
+  if (sub_f.installs != 0 || !sub_f.delivered.empty()) return 2;
+
+  Dispatch(&sub_f, "mousedown", true);
+  if (sub_f.installs != 1 || sub_f.delivered.size() != 2) return 3;
+
+  Dispatch(&kbd_f, "keydown", true);
+  if (kbd_f.installs != 1) return 4;
+
+  Dispatch(&media_f, "play", true);
+  if (media_f.installs != 1) return 5;
+
+  Call(&autoplay_f, "config", "{\"blockAutoplay\":true}");
+  if (autoplay_f.installs != 1 || autoplay_f.delivered.size() != 1) return 6;
+
+  Call(&cmd_f, "find", "{\"q\":\"x\"}");
+  if (cmd_f.installs != 1 || cmd_f.delivered.size() != 1) return 7;
+
+  std::printf("lazy subframe hook passed\n");
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='ardia-lazy-subframe-') as directory:
+            source = Path(directory) / 'lazy.cc'
+            binary = Path(directory) / 'lazy'
+            source.write_text(harness)
+            build = subprocess.run(
+                [os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror',
+                 '-fsanitize=address,undefined', str(source), '-o', str(binary)],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('lazy subframe hook passed', result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -107,4 +107,28 @@ test("Linux and Windows isolated page worlds skip untrusted UI events in Blink w
   const agent = read("../../../../engine/ardiacore-linux/src/ardia/linux/renderer/ac_linux_page_agent.cc");
   assert.match(agent, /info\.ignore_untrusted_ui_events = true;/);
   assert.match(agent, /const blink::WebString& PageScriptSource\(\)/);
+  const winAgent = read("../src/ardia/win/renderer/win_page_agent.cc");
+  assert.match(winAgent, /info\.ignore_untrusted_ui_events = true;/);
+});
+
+test("Linux and Windows defer subframe page-script worlds until trusted input", () => {
+  const series = read("../../../../engine/patches/series");
+  assert.match(series, /^chromium chromium-lazy-subframe-input-hook\.patch linux,win$/m);
+  const accepted = read("../accepted-patches.txt");
+  assert.match(accepted, /^chromium-lazy-subframe-input-hook\.patch$/m);
+  const patch = read("../../../../engine/patches/chromium-lazy-subframe-input-hook.patch");
+  assert.match(patch, /\+BLINK_EXPORT void SetArdiaSubframeInputHook\(void \(\*hook\)\(WebLocalFrame\*\)\)/);
+  assert.match(patch, /\+      !frame->IsOutermostMainFrame\(\) &&/);
+  assert.match(patch, /\+      \(event_->type\(\) == event_type_names::kMousedown \|\|/);
+  assert.match(patch, /\+       event_->type\(\) == event_type_names::kClick \|\|/);
+  assert.match(patch, /\+       event_->type\(\) == event_type_names::kKeydown \|\|/);
+  assert.match(patch, /\+       event_->type\(\) == event_type_names::kPlay\)\)/);
+  const linuxAgent = read("../../../../engine/ardiacore-linux/src/ardia/linux/renderer/ac_linux_page_agent.cc");
+  assert.match(linuxAgent, /blink::SetArdiaSubframeInputHook\(&LinuxPageAgent::OnSubframeInput\)/);
+  assert.match(linuxAgent, /deferred_subframe_ = true;/);
+  assert.match(linuxAgent, /NeedsImmediateAutoplayGuard/);
+  const winAgent = read("../src/ardia/win/renderer/win_page_agent.cc");
+  assert.match(winAgent, /blink::SetArdiaSubframeInputHook\(&WinPageAgent::PrepareSubframe\)/);
+  assert.match(winAgent, /if \(!top \|\| !top->IsWebLocalFrame\(\)\) return;/);
+  assert.match(winAgent, /if \(cfg\.empty\(\)\) return;/);
 });

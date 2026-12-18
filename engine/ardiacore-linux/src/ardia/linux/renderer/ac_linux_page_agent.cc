@@ -43,6 +43,10 @@
 #include "v8/include/v8-persistent-handle.h"
 #include "v8/include/v8-primitive.h"
 
+namespace blink {
+BLINK_EXPORT void SetArdiaSubframeInputHook(void (*hook)(WebLocalFrame*));
+}
+
 namespace ardia {
 
 namespace {
@@ -80,6 +84,11 @@ class LinuxPageAgent : public content::RenderFrameObserver,
  public:
   explicit LinuxPageAgent(content::RenderFrame* frame)
       : content::RenderFrameObserver(frame), registered_frame_(frame) {
+    static bool hooked = false;
+    if (!hooked) {
+      hooked = true;
+      blink::SetArdiaSubframeInputHook(&LinuxPageAgent::OnSubframeInput);
+    }
     Agents()[frame] = this;
     frame->GetAssociatedInterfaceRegistry()->AddInterface<linux_page::mojom::PageAgent>(
         base::BindRepeating(&LinuxPageAgent::Bind, weak_factory_.GetWeakPtr()));
@@ -117,14 +126,65 @@ class LinuxPageAgent : public content::RenderFrameObserver,
     }
   }
 
+  static void OnSubframeInput(blink::WebLocalFrame* web_frame) {
+    if (!web_frame) return;
+    content::RenderFrame* rf = content::RenderFrame::FromWebFrame(web_frame);
+    if (LinuxPageAgent* agent = rf ? LinuxPageAgent::For(rf) : nullptr) {
+      agent->EnsureDeferredInstalled();
+    }
+  }
+
   void RunAtDocumentStart() {
-    const GURL url = render_frame()->GetWebFrame()->GetDocument().Url();
+    blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+    if (!frame) return;
+    const GURL url = frame->GetDocument().Url();
     if (!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIsFile()) return;
+    if (!frame->IsOutermostMainFrame()) {
+      Forget();
+      deferred_subframe_ = true;
+      return;
+    }
     Install();
   }
 
+  void EnsureDeferredInstalled() {
+    if (!deferred_subframe_) return;
+    auto alive = weak_factory_.GetWeakPtr();
+    auto pending = std::move(pending_calls_);
+    pending_calls_.clear();
+    deferred_subframe_ = false;
+    blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+    if (!frame || frame->IsOutermostMainFrame()) return;
+    const GURL url = frame->GetDocument().Url();
+    if (!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIsFile()) return;
+    Install();
+    if (!alive || receive_.IsEmpty()) return;
+    for (const auto& entry : pending) {
+      if (!alive) return;
+      Call(entry.first, entry.second);
+    }
+  }
+
+  static bool NeedsImmediateAutoplayGuard(const std::string& kind,
+                                          const std::string& json) {
+    if (kind != "config") return false;
+    return json.find("\"blockAutoplay\":true") != std::string::npos ||
+           json.find("\"blockAutoplay\": true") != std::string::npos;
+  }
+
   void Call(const std::string& kind, const std::string& json) override {
-    if (receive_.IsEmpty() || !ardiacore::LinuxPageMessageEnvelopeFits(kind, json)) return;
+    if (!ardiacore::LinuxPageMessageEnvelopeFits(kind, json)) return;
+    auto alive = weak_factory_.GetWeakPtr();
+    if (deferred_subframe_) {
+      if ((kind == "config" || kind == "peekConfig") &&
+          !NeedsImmediateAutoplayGuard(kind, json)) {
+        pending_calls_[kind] = json;
+        return;
+      }
+      EnsureDeferredInstalled();
+      if (!alive) return;
+    }
+    if (receive_.IsEmpty()) return;
     blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
     v8::Isolate* isolate = frame->GetAgentGroupScheduler()->Isolate();
     v8::HandleScope handle_scope(isolate);
@@ -149,6 +209,8 @@ class LinuxPageAgent : public content::RenderFrameObserver,
   }
 
   void Forget() {
+    deferred_subframe_ = false;
+    pending_calls_.clear();
     receive_.Reset();
     context_.Reset();
     post_weak_factory_.InvalidateWeakPtrs();
@@ -250,6 +312,8 @@ class LinuxPageAgent : public content::RenderFrameObserver,
   v8::Global<v8::Function> receive_;
   v8::Global<v8::Context> context_;
   ardiacore::PageScriptReport<blink::DocumentToken> page_script_;
+  bool deferred_subframe_ = false;
+  std::map<std::string, std::string> pending_calls_;
   raw_ptr<content::RenderFrame> registered_frame_;
   base::WeakPtrFactory<LinuxPageAgent> post_weak_factory_{this};
   base::WeakPtrFactory<LinuxPageAgent> weak_factory_{this};

@@ -3,6 +3,17 @@ import type { Request, RequestAnswer } from "../page/pagePrompts.ts";
 
 export type ExitClearMoment = "leaving" | "launch";
 
+export type ExitClearCount =
+  | "data_cleared_on_leaving"
+  | "data_cleared_at_launch"
+  | "data_cleared_unconfirmed_on_leaving"
+  | "data_cleared_unconfirmed_at_launch";
+
+export const exitClearCount = (moment: ExitClearMoment, confirmed: boolean): ExitClearCount => {
+  if (confirmed) return moment === "launch" ? "data_cleared_at_launch" : "data_cleared_on_leaving";
+  return moment === "launch" ? "data_cleared_unconfirmed_at_launch" : "data_cleared_unconfirmed_on_leaving";
+};
+
 export type LeavingSignal = "appState" | "hostHidden";
 
 export const leavingSignal = (platform: string): LeavingSignal => (platform === "android" ? "hostHidden" : "appState");
@@ -15,7 +26,7 @@ export type ExitClearSteps = {
   mustWait: () => boolean | Promise<boolean>;
   clearTabsAndHistory: () => boolean;
   clearWebsiteData: (stillCurrent: () => boolean) => Promise<boolean>;
-  cleared: (moment: ExitClearMoment) => void;
+  cleared: (moment: ExitClearMoment, confirmed: boolean) => void;
 };
 
 export type ClearResult = "cleared" | "unconfirmed" | "tabsKept" | "websiteDataKept";
@@ -47,17 +58,18 @@ export function exitClear(steps: ExitClearSteps): ExitClear {
     const session = sessions;
     const attempt = (attempts += 1);
     const tabsGone = forgetTabsAndHistory();
+    const isCurrent = () => attempt === attempts && (moment !== "leaving" || session === sessions);
     let confirmed: boolean;
     try {
-      confirmed = await steps.clearWebsiteData(() => attempt === attempts);
+      confirmed = await steps.clearWebsiteData(isCurrent);
     } catch {
       return "websiteDataKept";
     }
     if (!tabsGone) return "tabsKept";
-    if (attempt !== attempts) return confirmed ? "cleared" : "unconfirmed";
-    steps.cleared(moment);
+    if (!isCurrent()) return confirmed ? "cleared" : "unconfirmed";
+    steps.cleared(moment, confirmed);
     if (!confirmed) return "unconfirmed";
-    if (moment === "leaving" && session === sessions) mark(false);
+    if (moment === "leaving") mark(false);
     return "cleared";
   }
 

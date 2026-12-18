@@ -12,7 +12,7 @@ import { forgetEveryTab } from "../tabs/store";
 import { countUsage } from "../telemetry/telemetry";
 import { showToast } from "../toasts/store";
 import { launchClearWarning } from "./copy";
-import { exitClear, leavingSignal, pictureInPictureHoldsClear, settledOrLongest, type ClearResult } from "./exitClear";
+import { exitClear, exitClearCount, leavingSignal, pictureInPictureHoldsClear, settledOrLongest, type ClearResult } from "./exitClear";
 import { awayForPage } from "./pageTrips";
 
 export const EXIT_CLEAR_SESSION_KEY = "privacy.clearDataOnExitPending";
@@ -49,7 +49,7 @@ const clearer = exitClear({
     await pages.clearWebsiteData(["cache", "cookiesAndSiteData"], null);
     return pages.confirmsWebsiteDataDeletion();
   },
-  cleared: (moment) => countUsage(moment === "launch" ? "data_cleared_at_launch" : "data_cleared_on_leaving"),
+  cleared: (moment, confirmed) => countUsage(exitClearCount(moment, confirmed)),
 });
 
 let launchClearing: Promise<ClearResult> | null = null;

@@ -340,10 +340,17 @@ final class WebMedia {
       const mode = getter(HTMLVideoElement.prototype, "webkitPresentationMode");
       const paused = getter(HTMLMediaElement.prototype, "paused");
       if (!mode || !paused) return false;
+      const disabled = getter(HTMLVideoElement.prototype, "disablePictureInPicture");
+      const supportsMode = typeof HTMLVideoElement.prototype.webkitSupportsPresentationMode === "function" ? HTMLVideoElement.prototype.webkitSupportsPresentationMode : null;
+      const pipEnabled = getter(Document.prototype, "pictureInPictureEnabled");
       const floatsFullScreen = \(floatsFullScreen);
       return Array.prototype.some.call(Document.prototype.querySelectorAll.call(document, "video"), (video) => {
         const shown = mode.call(video);
-        return shown === "picture-in-picture" || (floatsFullScreen && shown === "fullscreen" && !paused.call(video));
+        if (shown === "picture-in-picture") return true;
+        if (!floatsFullScreen || shown !== "fullscreen" || paused.call(video)) return false;
+        if (disabled && disabled.call(video)) return false;
+        if (supportsMode) return supportsMode.call(video, "picture-in-picture") === true;
+        return !pipEnabled || pipEnabled.call(document) === true;
       });
     })()
     """
@@ -351,7 +358,7 @@ final class WebMedia {
 
   func pictureInPictureShown(automatic: Bool) async -> Bool {
     if automatic && WebVideoFloat.isPresentingWebVideo { return true }
-    let query = Self.pictureInPictureQuery(floatsFullScreen: automatic)
+    let query = Self.pictureInPictureQuery(floatsFullScreen: automatic && Self.pictureInPictureSupported)
     let reporting = frames.flatMap { pageID, pageFrames in pageFrames.values.map { (pageID, $0.frame) } }
     for (pageID, frame) in reporting {
       guard let webView = host.webView(pageID) else { continue }

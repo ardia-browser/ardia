@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import type { Request, RequestAnswer } from "../page/pagePrompts.ts";
 import { launchClearWarning, LAUNCH_CLEAR_UNFINISHED, LAUNCH_TABS_KEPT } from "./copy.ts";
-import { answerLeavesForPage, exitClear, LAUNCH_CLEAR_LONGEST_MS, leavingSignal, pageTrips, PICTURE_IN_PICTURE_ASK_LONGEST_MS, pictureInPictureHoldsClear, settledOrLongest, type ClearResult, type ExitClearMoment, type MediaOnLeaving } from "./exitClear.ts";
+import { answerLeavesForPage, exitClear, exitClearCount, LAUNCH_CLEAR_LONGEST_MS, leavingSignal, pageTrips, PICTURE_IN_PICTURE_ASK_LONGEST_MS, pictureInPictureHoldsClear, settledOrLongest, type ClearResult, type ExitClearMoment, type MediaOnLeaving } from "./exitClear.ts";
+import { COUNTED, emptyDay, usageProps } from "../../lib/telemetrySchema.ts";
+
+const WEB_MEDIA_SWIFT_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../../packages/phone/ios/WebMedia.swift");
 
 type Phone = {
   enabled: boolean;
@@ -610,4 +617,145 @@ test("on iPhone a page that fakes full-screen playback can't hold off the clear;
     }, neverEnds);
   }
   assert.deepEqual(asked, [true, false]);
+});
+
+test("returning or turning off Clear Data on Exit during forgetNightShadeVerdicts on a departure aborts website data deletion", async () => {
+  for (const interrupt of ["return", "turnOff"] as const) {
+    let verdictsForgotten: () => void = () => undefined;
+    const deleted: string[] = [];
+    const cleared: unknown[] = [];
+    const state = { enabled: true, marked: true };
+    const clear = exitClear({
+      enabled: () => state.enabled,
+      sessionMarked: () => state.marked,
+      markSession: (marked) => void (state.marked = marked),
+      mustWait: () => false,
+      clearTabsAndHistory: () => true,
+      clearWebsiteData: async (stillCurrent) => {
+        await new Promise<void>((resolve) => (verdictsForgotten = resolve));
+        if (!stillCurrent()) return false;
+        deleted.push("website data");
+        return true;
+      },
+      cleared: (moment) => void cleared.push(moment),
+    });
+    const leaving = clear.left();
+    if (interrupt === "return") {
+      clear.becameActive();
+    } else {
+      state.enabled = false;
+      clear.turnedOff();
+    }
+    verdictsForgotten();
+    assert.equal(await leaving, false);
+    assert.deepEqual(deleted, []);
+    assert.deepEqual(cleared, []);
+    assert.equal(state.marked, interrupt === "return");
+  }
+});
+
+test("unconfirmed website data clears report confirmed=false separately from confirmed clears", async () => {
+  const recorded: [ExitClearMoment, boolean][] = [];
+  const make = (confirmed: boolean) =>
+    exitClear({
+      enabled: () => true,
+      sessionMarked: () => true,
+      markSession: () => undefined,
+      mustWait: () => false,
+      clearTabsAndHistory: () => true,
+      clearWebsiteData: async () => confirmed,
+      cleared: (moment, ok) => void recorded.push([moment, ok]),
+    });
+  await make(true).left();
+  await make(true).launched();
+  await make(false).left();
+  await make(false).launched();
+  assert.deepEqual(recorded, [
+    ["leaving", true],
+    ["launch", true],
+    ["leaving", false],
+    ["launch", false],
+  ]);
+  assert.deepEqual(
+    recorded.map(([moment, confirmed]) => exitClearCount(moment, confirmed)),
+    [
+      "data_cleared_on_leaving",
+      "data_cleared_at_launch",
+      "data_cleared_unconfirmed_on_leaving",
+      "data_cleared_unconfirmed_at_launch",
+    ],
+  );
+  for (const field of ["data_cleared_unconfirmed_on_leaving", "data_cleared_unconfirmed_at_launch"] as const) {
+    assert.ok((COUNTED as readonly string[]).includes(field));
+    assert.ok(field in usageProps(emptyDay("2026-12-17"), "android"));
+    assert.ok(!(field in usageProps(emptyDay("2026-12-17"), "ios")));
+  }
+});
+
+test("iOS pictureInPictureQuery respects disablePictureInPicture and PiP support on fullscreen videos", () => {
+  const swift = readFileSync(WEB_MEDIA_SWIFT_PATH, "utf8");
+  const match = swift.match(/static func pictureInPictureQuery\(floatsFullScreen: Bool\) -> String \{\s*"""([\s\S]*?)"""/);
+  assert.ok(match, "pictureInPictureQuery exists in WebMedia.swift");
+  const evalQuery = (
+    floatsFullScreen: boolean,
+    videos: { mode: string; paused: boolean; disablePictureInPicture?: boolean; supportsPiP?: boolean }[],
+    options: { pipElement?: unknown; pictureInPictureEnabled?: boolean; hasWebkitSupports?: boolean } = {},
+  ): boolean => {
+    const script = match[1]!.replace("\\(floatsFullScreen)", String(floatsFullScreen));
+    class HTMLMediaElement {
+      private _paused: boolean;
+      constructor(paused: boolean) {
+        this._paused = paused;
+      }
+      get paused() {
+        return this._paused;
+      }
+    }
+    class HTMLVideoElement extends HTMLMediaElement {
+      private _mode: string;
+      private _disabled: boolean;
+      private _supportsPiP: boolean;
+      constructor(spec: { mode: string; paused: boolean; disablePictureInPicture?: boolean; supportsPiP?: boolean }) {
+        super(spec.paused);
+        this._mode = spec.mode;
+        this._disabled = spec.disablePictureInPicture ?? false;
+        this._supportsPiP = spec.supportsPiP ?? true;
+      }
+      get webkitPresentationMode() {
+        return this._mode;
+      }
+      get disablePictureInPicture() {
+        return this._disabled;
+      }
+      webkitSupportsPresentationMode(target: string) {
+        return target === "picture-in-picture" ? this._supportsPiP : true;
+      }
+    }
+    if (options.hasWebkitSupports === false) {
+      delete (HTMLVideoElement.prototype as { webkitSupportsPresentationMode?: unknown }).webkitSupportsPresentationMode;
+    }
+    const elements = videos.map((spec) => new HTMLVideoElement(spec));
+    class Document {
+      get pictureInPictureElement() {
+        return options.pipElement ?? null;
+      }
+      get pictureInPictureEnabled() {
+        return options.pictureInPictureEnabled ?? true;
+      }
+      querySelectorAll(selector: string) {
+        return selector === "video" ? elements : [];
+      }
+    }
+    const document = new Document();
+    return Boolean(vm.runInNewContext(script, { Document, HTMLMediaElement, HTMLVideoElement, document, Array, Object }));
+  };
+
+  assert.equal(evalQuery(true, [{ mode: "fullscreen", paused: false, disablePictureInPicture: true, supportsPiP: true }]), false);
+  assert.equal(evalQuery(true, [{ mode: "fullscreen", paused: false, disablePictureInPicture: false, supportsPiP: false }]), false);
+  assert.equal(evalQuery(true, [{ mode: "fullscreen", paused: false, disablePictureInPicture: false, supportsPiP: true }]), true);
+  assert.equal(evalQuery(false, [{ mode: "fullscreen", paused: false, disablePictureInPicture: false, supportsPiP: true }]), false);
+  assert.equal(evalQuery(true, [{ mode: "fullscreen", paused: true, disablePictureInPicture: false, supportsPiP: true }]), false);
+  assert.equal(evalQuery(false, [{ mode: "picture-in-picture", paused: true, disablePictureInPicture: true, supportsPiP: false }]), true);
+  assert.equal(evalQuery(true, [{ mode: "fullscreen", paused: false, disablePictureInPicture: false }], { hasWebkitSupports: false, pictureInPictureEnabled: false }), false);
+  assert.equal(evalQuery(true, [{ mode: "fullscreen", paused: false, disablePictureInPicture: false }], { hasWebkitSupports: false, pictureInPictureEnabled: true }), true);
 });

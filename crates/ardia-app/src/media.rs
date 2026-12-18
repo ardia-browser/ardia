@@ -1,12 +1,11 @@
+mod autoplay;
 mod pip;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ardia_engine::{
-    BrowserEngine, EngineEvent, EngineTabId, PageMessage, PipKind, Services, TabCommand,
-};
+use ardia_engine::{BrowserEngine, EngineEvent, EngineTabId, PageMessage, PipKind, TabCommand};
 use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::model::PageKind;
 use ardia_state::tabs::Tab;
@@ -25,14 +24,6 @@ use crate::coordinator::AppCoordinator;
 
 pub(crate) fn can_resume_discarded_page(tab: &Tab) -> bool {
     tab.live.discarded && !matches!(tab.page.kind, PageKind::Asleep | PageKind::Frozen { .. })
-}
-
-fn url_origin(url: &str) -> String {
-    url::Url::parse(url)
-        .ok()
-        .map(|u| u.origin().ascii_serialization())
-        .filter(|o| o != "null")
-        .unwrap_or_default()
 }
 
 pub fn autoplay_blocked(settings: &Value, everywhere: bool) -> bool {
@@ -305,84 +296,10 @@ impl AppCoordinator {
                 if message.main_frame && !discarded {
                     self.reset_page_media(tab);
                 }
-                self.answer_autoplay(tab, message);
+                self.answer_autoplay(tab, message, false);
             }
+            "autoplayAsk" => self.answer_autoplay(tab, message, true),
             _ => {}
-        }
-    }
-
-    fn answer_autoplay(&self, tab: &TabId, message: &PageMessage) {
-        let state = self.store.snapshot();
-        let Some(listed) = state.tab(tab.as_str()) else {
-            return;
-        };
-        let origin = message
-            .origin
-            .clone()
-            .filter(|origin| message.main_frame && !origin.is_empty())
-            .unwrap_or_else(|| url_origin(&listed.url));
-        if !origin.starts_with("http") {
-            return;
-        }
-        let (Some(engine), Some(dir)) =
-            (self.engine(), self.service_profile_dir(&listed.profile_id))
-        else {
-            return;
-        };
-        let everywhere = state.settings.block_autoplay_everywhere;
-        let reply = Services::new(engine.as_ref(), &dir)
-            .sites()
-            .settings(&origin);
-        let me = self.weak();
-        let tab = tab.clone();
-        let frame = message.frame_id.clone();
-        self.spawn(async move {
-            let settings = match reply.await {
-                Ok(value) => value,
-                Err(problem) => {
-                    log::debug!("autoplay settings didn't load: {problem}");
-                    Value::Null
-                }
-            };
-            if !autoplay_blocked(&settings, everywhere) {
-                return;
-            }
-            if let Some(me) = me.upgrade() {
-                me.send_page_config(&tab, &frame);
-            }
-        });
-    }
-
-    fn send_page_config(&self, tab: &TabId, frame: &str) {
-        let (Some(engine_tab), Some(engine)) = (self.engine_tab(tab), self.engine()) else {
-            return;
-        };
-        let state = self.store.snapshot();
-        let peek: Value =
-            serde_json::from_str(&crate::peek_links::peek_config(&state, tab)).unwrap_or_default();
-        let json = serde_json::json!({
-            "blockAutoplay": true,
-            "displayMediaPicker": true,
-            "peek": peek.get("modifier"),
-            "split": peek.get("split"),
-            "peekTrace": peek.get("trace"),
-            "peekOtherSites": peek.get("otherSites"),
-        })
-        .to_string();
-        let command = if frame.is_empty() {
-            TabCommand::CallPage {
-                kind: "config".into(),
-                json,
-            }
-        } else {
-            TabCommand::CallFrame {
-                frame: frame.into(),
-                kind: "config".into(),
-                json,
-            }
-        };
-        if let Err(problem) = engine.tab_command(engine_tab, command) {
-            log::debug!("{tab} didn't take the page config: {problem}");
         }
     }
 
@@ -875,6 +792,114 @@ mod autoplay_tests {
         assert!(!autoplay_blocked(&default, false));
         assert!(autoplay_blocked(&json!(null), true));
         assert!(!autoplay_blocked(&json!(null), false));
+    }
+}
+
+#[cfg(test)]
+mod autoplay_answer_tests {
+    use ardia_engine::{EngineError, EngineEvent, EngineTabId, PageMessage};
+    use serde_json::{Value, json};
+
+    use crate::tab_lifecycle::tests::World;
+
+    fn says(world: &World, tab: EngineTabId, kind: &str, frame: &str) {
+        world.engine.emit(EngineEvent::PageMessage {
+            tab,
+            message: PageMessage {
+                kind: kind.into(),
+                json: "{}".into(),
+                frame_id: frame.into(),
+                main_frame: frame.is_empty(),
+                origin: None,
+            },
+        });
+        world.pump();
+        world.app.poll_parked();
+        world.pump();
+    }
+
+    fn answers(world: &World, tab: EngineTabId, kind: &str) -> Vec<(String, Value)> {
+        world
+            .engine
+            .page_calls(tab)
+            .into_iter()
+            .filter(|(sent, _, _)| sent == kind)
+            .map(|(_, frame, json)| (frame, serde_json::from_str(&json).expect("json")))
+            .collect()
+    }
+
+    fn site_says(world: &World, autoplay: &'static str) {
+        world
+            .engine
+            .set_service_handler("ac_site_settings_get", move |_, _| {
+                Ok(json!({ "autoplay": { "value": autoplay, "isDefault": false } }))
+            });
+    }
+
+    #[test]
+    fn a_page_back_from_the_cache_is_told_again_whether_its_site_blocks_autoplay() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = World::new(0);
+        let tab = world.engine_tab(&world.front);
+
+        site_says(&world, "block");
+        says(&world, tab, "autoplayAsk", "");
+        assert_eq!(
+            answers(&world, tab, "autoplay"),
+            [(String::new(), json!({ "blocked": true }))]
+        );
+
+        site_says(&world, "allow");
+        says(&world, tab, "autoplayAsk", "");
+        assert_eq!(
+            answers(&world, tab, "autoplay").last(),
+            Some(&(String::new(), json!({ "blocked": false }))),
+            "a site that no longer blocks lifts the block the cached page held"
+        );
+
+        site_says(&world, "block");
+        says(&world, tab, "autoplayAsk", "child");
+        assert_eq!(
+            answers(&world, tab, "autoplay").last(),
+            Some(&("child".to_owned(), json!({ "blocked": true }))),
+            "a restored frame is answered itself"
+        );
+        assert!(
+            answers(&world, tab, "config").is_empty(),
+            "a restore sends the decision, not the whole config again"
+        );
+    }
+
+    #[test]
+    fn a_page_back_from_the_cache_keeps_what_it_has_when_the_site_settings_don_t_load() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = World::new(0);
+        let tab = world.engine_tab(&world.front);
+        world
+            .engine
+            .set_service_handler("ac_site_settings_get", |_, _| {
+                Err(EngineError::failed("no settings"))
+            });
+        says(&world, tab, "autoplayAsk", "");
+        assert!(answers(&world, tab, "autoplay").is_empty());
+    }
+
+    #[test]
+    fn a_new_page_is_still_answered_with_its_config_only_when_the_site_blocks_autoplay() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = World::new(0);
+        let tab = world.engine_tab(&world.front);
+
+        site_says(&world, "allow");
+        says(&world, tab, "hello", "");
+        assert!(answers(&world, tab, "config").is_empty());
+        assert!(answers(&world, tab, "autoplay").is_empty());
+
+        site_says(&world, "block");
+        says(&world, tab, "hello", "");
+        let config = answers(&world, tab, "config");
+        assert_eq!(config.len(), 1);
+        assert_eq!(config[0].1["blockAutoplay"], json!(true));
     }
 }
 

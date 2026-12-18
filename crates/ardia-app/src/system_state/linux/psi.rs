@@ -1,4 +1,3 @@
-use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::os::fd::AsRawFd;
@@ -107,7 +106,7 @@ fn classify_averages(totals: PsiTotals, current: MemoryPressure) -> MemoryPressu
 #[derive(Debug, Default)]
 pub(super) struct PsiTracker {
     level: MemoryPressure,
-    samples: VecDeque<(PsiTotals, u64)>,
+    samples: Vec<(PsiTotals, u64)>,
     measuring: bool,
 }
 
@@ -118,9 +117,9 @@ impl PsiTracker {
         now_us: u64,
         triggered: bool,
     ) -> MemoryPressure {
-        let Some(&(base, base_us)) = self.samples.back() else {
+        let Some(&(base, base_us)) = self.samples.last() else {
             self.level = classify_averages(totals, self.level);
-            self.samples.push_back((totals, now_us));
+            self.samples.push((totals, now_us));
             self.measuring = triggered;
             return self.level;
         };
@@ -128,7 +127,7 @@ impl PsiTracker {
             matches!((totals.full, base.full), (Some(now), Some(then)) if now < then);
         if totals.some < base.some || full_went_back || now_us < base_us {
             self.samples.clear();
-            self.samples.push_back((totals, now_us));
+            self.samples.push((totals, now_us));
             self.measuring = triggered;
             return self.level;
         }
@@ -144,13 +143,12 @@ impl PsiTracker {
             return self.level;
         }
         let horizon = now_us.saturating_sub(TRIGGER_WINDOW_US);
-        while self.samples.get(1).is_some_and(|&(_, at)| at <= horizon) {
-            self.samples.pop_front();
-        }
+        let expired = self.samples[1..].partition_point(|&(_, at)| at <= horizon);
+        self.samples.drain(..expired);
         if triggered && totals.some - self.samples[0].0.some >= TRIGGER_STALL_US {
             self.level = worse(self.level, MemoryPressure::Warning);
         }
-        self.samples.push_back((totals, now_us));
+        self.samples.push((totals, now_us));
         self.measuring = triggered;
         self.level
     }

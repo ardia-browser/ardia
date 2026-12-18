@@ -11,6 +11,9 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const tool = join(root, "scripts/release/preflight.mjs");
 const VERSION_FILE = "version.env";
 const PLIST = "crates/ardia-app/resources/Info.plist";
+const OFFICIAL_PLUGINS = "apps/browser/official-plugins.json";
+const OFFICIAL_PLUGINS_HISTORY = "apps/browser/official-plugins-history.json";
+const DEFAULT_PLUGIN_SHA = "a".repeat(64);
 
 function feed(items) {
   const body = items
@@ -36,7 +39,17 @@ const LIVE = feed([
   ["1.2.3-nightly.1", 39, "nightly"],
 ]);
 
-function fixture({ version = "1.2.3", builds = [42], versions, minMacos = "15.0", notes = "---\ndate: 2026-11-22\nheadline: A test release.\n---\n\n- A fix.\n", plistVersion = "@VERSION@", plistBuild = "@BUILD@" } = {}) {
+function fixture({
+  version = "1.2.3",
+  builds = [42],
+  versions,
+  minMacos = "15.0",
+  notes = "---\ndate: 2026-11-22\nheadline: A test release.\n---\n\n- A fix.\n",
+  plistVersion = "@VERSION@",
+  plistBuild = "@BUILD@",
+  officialPlugins = { version: 1, plugins: [{ name: "cli", version: "0.11.0", artifacts: { "macos-arm64": { file: "cli.tar.gz", sha256: DEFAULT_PLUGIN_SHA } } }] },
+  officialPluginsHistory = { version: 1, plugins: { cli: [{ release: `v${version}`, version: "0.11.0", artifact: DEFAULT_PLUGIN_SHA }] } },
+} = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ac-preflight-"));
   const marketing = versions ?? [version];
   writeFileSync(
@@ -48,6 +61,9 @@ function fixture({ version = "1.2.3", builds = [42], versions, minMacos = "15.0"
     join(dir, PLIST),
     `<plist version="1.0">\n<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>${plistVersion}</string>\n\t<key>CFBundleVersion</key>\n\t<string>${plistBuild}</string>\n</dict>\n</plist>\n`,
   );
+  mkdirSync(dirname(join(dir, OFFICIAL_PLUGINS)), { recursive: true });
+  if (officialPlugins !== null) writeFileSync(join(dir, OFFICIAL_PLUGINS), typeof officialPlugins === "string" ? officialPlugins : JSON.stringify(officialPlugins));
+  if (officialPluginsHistory !== null) writeFileSync(join(dir, OFFICIAL_PLUGINS_HISTORY), typeof officialPluginsHistory === "string" ? officialPluginsHistory : JSON.stringify(officialPluginsHistory));
   mkdirSync(join(dir, "apps/site/src/content/release-notes"), { recursive: true });
   if (notes !== null) writeFileSync(join(dir, `apps/site/src/content/release-notes/${version}.md`), notes);
   return dir;
@@ -596,4 +612,50 @@ test("release preflight ignores release.yml runs on gpui_ref without masking oth
   });
   assert.notEqual(otherChecksFailed.status, 0);
   assert.match(otherChecksFailed.output, /has failed checks: completed failure checks/);
+});
+
+test("preflight refuses a release or dry run whose official-plugins-history.json lacks a matching v<version> entry, while candidates only note it (#8261)", async () => {
+  for (const mode of ["release", "dry-run"]) {
+    const missing = await run({ version: "1.2.3", root: fixture({ officialPluginsHistory: { version: 1, plugins: { cli: [] } } }), feed: "none", mode });
+    assert.equal(missing.ok, false, mode);
+    assert.match(missing.fails.join("\n"), /official-plugins-history\.json has no v1\.2\.3 entry for cli 0\.11\.0/, mode);
+
+    const wrongSha = await run({
+      version: "1.2.3",
+      root: fixture({ officialPluginsHistory: { version: 1, plugins: { cli: [{ release: "v1.2.3", version: "0.11.0", artifact: "b".repeat(64) }] } } }),
+      feed: "none",
+      mode,
+    });
+    assert.equal(wrongSha.ok, false, mode);
+    assert.match(wrongSha.fails.join("\n"), /v1\.2\.3 entry for cli says 0\.11\.0 b{64}, but apps\/browser\/official-plugins\.json pins 0\.11\.0 a{64}/, mode);
+
+    const duplicate = await run({
+      version: "1.2.3",
+      root: fixture({
+        officialPluginsHistory: {
+          version: 1,
+          plugins: {
+            cli: [
+              { release: "v1.2.3", version: "0.11.0", artifact: DEFAULT_PLUGIN_SHA },
+              { release: "v1.2.3", version: "0.11.0", artifact: DEFAULT_PLUGIN_SHA },
+            ],
+          },
+        },
+      }),
+      feed: "none",
+      mode,
+    });
+    assert.equal(duplicate.ok, false, mode);
+    assert.match(duplicate.fails.join("\n"), /has 2 v1\.2\.3 entries for cli/, mode);
+  }
+
+  const candidate = await run({ version: "1.2.3", root: fixture({ officialPluginsHistory: { version: 1, plugins: { cli: [] } } }), feed: "none", mode: "candidate" });
+  assert.deepEqual(candidate.fails, []);
+  assert.equal(candidate.ok, true);
+  assert.match(candidate.notes.join("\n"), /official-plugins-history\.json has no v1\.2\.3 entry for cli 0\.11\.0/);
+
+  const good = await run({ version: "1.2.3", root: fixture(), feed: "none" });
+  assert.deepEqual(good.fails, []);
+  assert.equal(good.ok, true);
+  assert.match(good.passes.join("\n"), /official-plugins-history\.json records v1\.2\.3 for cli 0\.11\.0/);
 });

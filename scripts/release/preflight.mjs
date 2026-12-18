@@ -14,8 +14,8 @@ network request (the published appcast):
   the version fits a channel; apps/site/src/content/release-notes/<version>.md exists, has a body
   and its frontmatter reads; ARDIA_VERSION, ARDIA_BUILD and ARDIA_MIN_MACOS each
   have exactly one value in version.env and ARDIA_VERSION is <version>; the GPUI
-  app's Info.plist template takes both from the build;
-  and tarball, and the committed .SRCINFO matches its PKGBUILD; the build number
+  app's Info.plist template takes both from the build; apps/browser/official-plugins-history.json
+  has a matching v<version> entry for each pinned official plugin; the build number
   is above every build in the feed, stable and nightly.
 
   --mode release     everything fails (the default)
@@ -42,6 +42,7 @@ const MODES = new Set(["release", "dry-run", "candidate"]);
 const FETCH_TIMEOUT_MS = 4_000;
 const PARSE_TIMEOUT_MS = 3_000;
 const MAX_FEED_BYTES = 8 * 1024 * 1024;
+const SHA256 = /^[0-9a-f]{64}$/;
 
 export function channelOf(version) {
   if (/^\d+\.\d+\.\d+-nightly\.\d+$/.test(version)) return "nightly";
@@ -65,6 +66,49 @@ export function versionSettings(text, name) {
 function plistString(text, key) {
   const match = new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(text);
   return match ? match[1] : null;
+}
+
+export function officialPluginsHistoryCheck(root, version) {
+  const pinPath = join(root, "apps/browser/official-plugins.json");
+  const historyPath = join(root, "apps/browser/official-plugins-history.json");
+  if (!existsSync(pinPath)) return { problems: ["no apps/browser/official-plugins.json"], covered: [] };
+  let pin;
+  try {
+    pin = JSON.parse(readFileSync(pinPath, "utf8"));
+  } catch (error) {
+    return { problems: [`apps/browser/official-plugins.json isn't valid JSON: ${error.message}`], covered: [] };
+  }
+  const pinned = (Array.isArray(pin?.plugins) ? pin.plugins : []).filter((plugin) => {
+    const sha = plugin?.artifacts?.["macos-arm64"]?.sha256;
+    return typeof sha === "string" && SHA256.test(sha);
+  });
+  if (pinned.length === 0) return { problems: [], covered: [] };
+  if (!existsSync(historyPath)) return { problems: ["no apps/browser/official-plugins-history.json"], covered: [] };
+  let history;
+  try {
+    history = JSON.parse(readFileSync(historyPath, "utf8"));
+  } catch (error) {
+    return { problems: [`apps/browser/official-plugins-history.json isn't valid JSON: ${error.message}`], covered: [] };
+  }
+  const known = history?.plugins && typeof history.plugins === "object" ? history.plugins : {};
+  const tag = `v${version}`;
+  const problems = [];
+  const covered = [];
+  for (const plugin of pinned) {
+    const sha = plugin.artifacts["macos-arm64"].sha256;
+    const entries = Array.isArray(known[plugin.name]) ? known[plugin.name] : [];
+    const matches = entries.filter((item) => item?.release === tag);
+    if (matches.length === 0) {
+      problems.push(`apps/browser/official-plugins-history.json has no ${tag} entry for ${plugin.name} ${plugin.version} (${sha})`);
+    } else if (matches.length > 1) {
+      problems.push(`apps/browser/official-plugins-history.json has ${matches.length} ${tag} entries for ${plugin.name}`);
+    } else if (matches[0].version !== plugin.version || matches[0].artifact !== sha) {
+      problems.push(`apps/browser/official-plugins-history.json's ${tag} entry for ${plugin.name} says ${matches[0].version} ${matches[0].artifact}, but apps/browser/official-plugins.json pins ${plugin.version} ${sha}`);
+    } else {
+      covered.push(`${plugin.name} ${plugin.version}`);
+    }
+  }
+  return { problems, covered };
 }
 
 const PARSE_FEED = `
@@ -232,6 +276,16 @@ export async function preflight({ version, mode = "release", feed, feedOut, valu
   if (shortVersion !== "@VERSION@") fail(`the GPUI app's Info.plist has CFBundleShortVersionString ${shortVersion}, not @VERSION@`);
   if (bundleVersion !== "@BUILD@") fail(`the GPUI app's Info.plist has CFBundleVersion ${bundleVersion}, not @BUILD@`);
   if (shortVersion === "@VERSION@" && bundleVersion === "@BUILD@") pass("the GPUI app's Info.plist takes its version and build from the build");
+
+  const history = officialPluginsHistoryCheck(root, version);
+  if (history.problems.length > 0) {
+    for (const problem of history.problems) {
+      if (mode === "candidate") note(`${problem} (ignored for --rc candidates)`);
+      else fail(`${problem}: add the v${version} entry before releasing`);
+    }
+  } else if (history.covered.length > 0) {
+    pass(`apps/browser/official-plugins-history.json records v${version} for ${history.covered.join(", ")}`);
+  }
 
   let alreadyReleased = "none";
   const source = feed ?? process.env.APPCAST_BASE ?? DEFAULT_FEED;

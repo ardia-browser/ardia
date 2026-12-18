@@ -51,7 +51,7 @@ For each fix:
      from 1 since `$stable` (`git tag -l "v<next stable>-nightly.*"`). The build number goes up by one, as always.
    - Notes: `apps/site/src/content/release-notes/<version>.md` with the usual frontmatter and headline
      (`apps/site/src/content/release-notes/README.md` › Nightlies). Source: `git log $prev..HEAD -- apps/browser packages engine`.
-   - Bump and build: step 3 below, with `scripts/release.sh <version>` (the `-nightly.<n>` version makes it a nightly).
+   - Bump and build: step 3 below (bump `version.env`, add the `v<version>` entry to `apps/browser/official-plugins-history.json` for each plugin pinned in `apps/browser/official-plugins.json`), with `scripts/release.sh <version>` (the `-nightly.<n>` version makes it a nightly).
    - Smoke test: `.claude/skills/release/scripts/gpui-smoke.sh dist/<version> <version>` (CI's `gpui-smoke` and
      `gpui-update-smoke` jobs run it and the UX invariants on every release). Its update test runs the nightly's own
      appcast item twice: a copy of the previous nightly on Stable must not be offered it, one on Nightly must install
@@ -210,14 +210,16 @@ pinned `UBO_VERSION` followed by ubo.sh's patch level as a fourth part (`1.75.0.
 scriptlets when that version changes, so our patches reach existing profiles), and the smoke test's "uBlock blocks an ad script" check passes. An error means
 the release is odd (no digest, a version mismatch): keep the old pin and say so in the report.
 
+Add the `v<version>` entry to `apps/browser/official-plugins-history.json` for each official plugin pinned in `apps/browser/official-plugins.json` (`release`, `version`, and the `macos-arm64` `sha256` as `artifact`), then bump and commit:
+
 ```bash
 sed -i '' 's/^ARDIA_VERSION=.*/ARDIA_VERSION=<version>/; s/^ARDIA_BUILD=.*/ARDIA_BUILD=<n+1>/' version.env
-git add apps/site/src/content/release-notes/<version>.md version.env
+git add apps/site/src/content/release-notes/<version>.md version.env apps/browser/official-plugins-history.json
 git commit -m "Release <version>"
 scripts/release.sh <version>     # ~15–25 min with notarization; run it in the background and wait
 ```
 
-For a nightly, set `ARDIA_VERSION` in `version.env` to `<version>` (`0.2.37-nightly.1`) the same way, commit as "Nightly <version>",
+For a nightly, set `ARDIA_VERSION` in `version.env` to `<version>` (`0.2.37-nightly.1`) and add the `v<version>` entry to `apps/browser/official-plugins-history.json` the same way, commit as "Nightly <version>",
 and run `scripts/release.sh <version>`: the version alone makes it a nightly.
 
 Before any of that, check the commit in about a second:
@@ -229,7 +231,7 @@ scripts/release/preflight.mjs <version>    # --mode dry-run as the CI dry run ch
 It reads the published appcast once and fails on everything that would stop the release later: a version that fits
 no channel, missing, empty or unreadable notes, `ARDIA_VERSION`, `ARDIA_BUILD` or `ARDIA_MIN_MACOS` set more than
 once in `version.env` or a version that isn't `<version>`, a GPUI `Info.plist` template that stopped taking them from
-the build (`@VERSION@`, `@BUILD@`), an Arch `pkgver` that `update-pkgbuild.sh` wouldn't derive from `<version>`, a stable
+the build (`@VERSION@`, `@BUILD@`), a missing or mismatched `v<version>` entry in `apps/browser/official-plugins-history.json` for any pinned official plugin, an Arch `pkgver` that `update-pkgbuild.sh` wouldn't derive from `<version>`, a stable
 that isn't above the latest stable in the feed, and a build number that isn't above every build in it (stable and
 nightly share one feed). `release.sh` and the
 Release workflow's `preflight` job run it first, so a stale build number fails in seconds instead of after the engine

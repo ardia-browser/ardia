@@ -9,8 +9,7 @@ nonisolated enum PinMetrics {
   static let spacing: CGFloat = Spacing.tight
   static let side: CGFloat = SearchGeometry.fieldGap
   static let corner: CGFloat = SearchGeometry.keyboardCornerRadius - side
-  static let rowContentTop: CGFloat = RowMetrics.verticalInset + Spacing.small / 2
-  static func bottom(hasRows: Bool) -> CGFloat { hasRows ? side - rowContentTop : side }
+  static func bottom(hasRows: Bool) -> CGFloat { hasRows ? RowMetrics.verticalInset : side }
   static let phoneColumns = 4
 
   static func columns(width: CGFloat, limit: Int = .max) -> Int {

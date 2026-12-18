@@ -92,7 +92,6 @@ struct SearchCompanion: View {
           share: pinActions.share
         )
         .padding(.bottom, PinMetrics.bottom(hasRows: !query.rows.isEmpty))
-        .zIndex(1)
         .transition(.opacity)
       }
       rows

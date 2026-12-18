@@ -31,8 +31,9 @@ impl Tab {
         let host = host_of(self.pinned_url.as_deref()?);
         copies
             .iter()
+            .filter(|copy| crate::pin_share::is_top_app(copy))
             .filter_map(|copy| copy.pinned_favicon.as_ref())
-            .find(|icon| icon.host == host)
+            .find(|icon| !host.is_empty() && icon.host == host)
             .cloned()
     }
 

@@ -573,6 +573,11 @@ fn shared_work(session: Value) -> Harness {
 
 #[test]
 fn a_parked_shared_tile_keeps_the_latest_home_icon_after_the_holder_closes() {
+    check_parked_home_icon(false);
+    check_parked_home_icon(true);
+}
+
+fn check_parked_home_icon(split: bool) {
     let mut session = session_with_parked_shared_apps();
     session["windows"][0]["tabIds"] = json!(["active"]);
     session["tabs"].as_array_mut().unwrap().truncate(1);
@@ -594,9 +599,21 @@ fn a_parked_shared_tile_keeps_the_latest_home_icon_after_the_holder_closes() {
         parked.snapshot.pinned_favicon.as_ref().unwrap().icon,
         "https://mail.test/old.ico"
     );
+    if split {
+        let chat = h.htab("chat.test");
+        h.pin(&chat, TabPin::TILE);
+        h.split(&[&tile, &chat], Orientation::Horizontal);
+        assert!(h.s().split_of(tile.as_str()).is_some());
+    }
     h.w.act(update("https://mail.test/new.ico"));
     let latest = h.s().tabs[&tile].pinned_favicon.clone().unwrap();
     assert_eq!(latest.icon, "https://mail.test/new.ico");
+    let parked = &h.s().persisted.parked_pins[&personal].tabs;
+    let mail = parked
+        .iter()
+        .find(|p| p.id == h.s().tabs[&tile].pin_key())
+        .unwrap();
+    assert_eq!(mail.snapshot.pinned_favicon.as_ref(), Some(&latest));
     h.close_this();
     h.w.act(Action::OpenWindow {
         kind: WindowKind::Main,
@@ -608,7 +625,7 @@ fn a_parked_shared_tile_keeps_the_latest_home_icon_after_the_holder_closes() {
         .s()
         .tabs
         .values()
-        .find(|t| t.profile_id == personal && t.pin == Some(TabPin::TILE))
+        .find(|t| t.profile_id == personal && t.pin_home() == "https://mail.test/")
         .unwrap();
     assert_eq!(adopted.pinned_favicon.as_ref(), Some(&latest));
     h.check();

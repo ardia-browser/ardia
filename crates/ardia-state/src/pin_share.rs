@@ -50,7 +50,7 @@ pub fn woken_page(tab: &Tab) -> TabPage {
     page
 }
 
-fn is_regular(window: Option<&Arc<BrowserWindow>>) -> bool {
+pub(crate) fn is_regular(window: Option<&Arc<BrowserWindow>>) -> bool {
     window.is_some_and(|w| w.kind == WindowKind::Main)
 }
 
@@ -134,7 +134,7 @@ pub fn shares(s: &BrowserState, tab: Option<&Tab>) -> bool {
         && s.split_of(t.id.as_str()).is_none()
 }
 
-fn family_of(s: &BrowserState, holder: &Tab, copy: &Tab) -> bool {
+pub(crate) fn family_of(s: &BrowserState, holder: &Tab, copy: &Tab) -> bool {
     if holder.profile_id == copy.profile_id {
         holder.window_id != copy.window_id
     } else {
@@ -348,7 +348,8 @@ pub fn swap_pin_page(s: &BrowserState, id: &TabId) -> Option<Swapped> {
 
 fn swap_pin_page_in(next: &mut BrowserState, id: &TabId) -> Option<TabId> {
     let copy = next.tabs.get(id)?.clone();
-    let holder = holder_of(next, id)?.clone();
+    let mut holder = holder_of(next, id)?.clone();
+    next.inherit_tile_icon(&mut holder, std::slice::from_ref(&copy));
     let from = holder.window_id.clone();
     let to = copy.window_id.clone();
     let a = holder.id.clone();
@@ -547,11 +548,8 @@ fn one_owner_per_pin(
             .chain(family)
             .filter(|t| t.id != keeper.id)
             .collect();
+        view.inherit_tile_icon(&mut keeper, &losers);
         let tabs = Arc::make_mut(&mut view.tabs);
-        if let Some(icon) = keeper.fallback_pinned_favicon(&losers) {
-            Arc::make_mut(&mut keeper).pinned_favicon = Some(icon);
-            tabs.insert(keeper.id.clone(), keeper.clone());
-        }
         for loser in losers {
             let mut frozen = (*loser).clone();
             freeze_onto(&mut frozen, &keeper);
@@ -878,7 +876,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn leaving_a_split_preserves_the_matching_home_icon_on_both_copies() {
+    fn leaving_a_split_preserves_the_matching_home_icon_on_all_copies() {
         use crate::ids::SplitId;
         use crate::splits::{SplitSide, SplitView};
 
@@ -895,6 +893,13 @@ pub(crate) mod tests {
         leaver.favicon = Some("https://cdn.example.com/mail.ico".into());
         leaver.remember_pinned_favicon();
         let home = leaver.pinned_favicon.clone().unwrap();
+        let profile = ProfileId::default_profile();
+        let mut sleeping = pinned("d", "w3", &profile, "a", TabPage::ASLEEP);
+        sleeping.pinned_url = Some(sleeping.url.clone());
+        let d = sleeping.id.clone();
+        tabs.insert(d.clone(), Arc::new(sleeping));
+        let third = window("w3", &profile, &["d"]);
+        Arc::make_mut(&mut prev.windows).insert(third.id.clone(), Arc::new(third));
         let split = SplitView::paired(
             SplitId::new("split"),
             WindowId::new("w2"),
@@ -908,6 +913,9 @@ pub(crate) mod tests {
 
         let settled = settle_shared_pins(&next, &prev).unwrap();
         assert_eq!(holder_of_page(Some(&settled.tabs[&b])), Some(&a));
+        assert_eq!(settled.tabs[&d].pinned_favicon.as_ref(), Some(&home));
+        assert_eq!(settled.tabs[&d].page, prev.tabs[&d].page);
+        assert_eq!(settled.tabs[&d].url, prev.tabs[&d].url);
         for id in [&a, &b] {
             let tab = &settled.tabs[id];
             assert_eq!(tab.url, prev.tabs[&a].url);
@@ -916,9 +924,87 @@ pub(crate) mod tests {
         }
         assert!(settle_shared_pins(&settled, &next).is_none());
 
+        let mut isolated = next.clone();
+        let sleeping = Arc::make_mut(Arc::make_mut(&mut isolated.tabs).get_mut(&d).unwrap());
+        sleeping.container_id = Some(crate::ContainerId::new("other"));
+        let separate = settle_shared_pins(&isolated, &prev).unwrap();
+        assert!(separate.tabs[&d].pinned_favicon.is_none());
+        let sleeping = Arc::make_mut(Arc::make_mut(&mut isolated.tabs).get_mut(&d).unwrap());
+        sleeping.container_id = None;
+        sleeping.favicon = Some("https://cdn.example.com/newer.ico".into());
+        sleeping.remember_pinned_favicon();
+        let kept = settle_shared_pins(&isolated, &prev).unwrap();
+        assert_eq!(
+            kept.tabs[&d].pinned_favicon,
+            isolated.tabs[&d].pinned_favicon
+        );
+
         let keeper = Arc::make_mut(Arc::make_mut(&mut next.tabs).get_mut(&a).unwrap());
         keeper.pinned_url = Some("https://other.example.com/".into());
         let changed = settle_shared_pins(&next, &prev).unwrap();
+        assert!(changed.tabs[&a].pinned_favicon.is_none());
+        assert!(changed.tabs[&b].pinned_favicon.is_none());
+        assert!(changed.tabs[&d].pinned_favicon.is_none());
+    }
+
+    #[test]
+    fn handing_off_a_page_keeps_the_sleeping_tiles_only_home_icon() {
+        use crate::persistence::session::{LoadOptions, session_from_doc};
+
+        let mut s = two_windows();
+        let (a, b) = (TabId::new("a"), TabId::new("b"));
+        let tabs = Arc::make_mut(&mut s.tabs);
+        let holder = Arc::make_mut(tabs.get_mut(&a).unwrap());
+        holder.pinned_url = Some(holder.url.clone());
+        holder.reopen_at_pinned_url = Some(false);
+        holder.url = "https://login.example/".into();
+        holder.favicon = Some("https://login.example/login.ico".into());
+        let copy = Arc::make_mut(tabs.get_mut(&b).unwrap());
+        copy.pinned_url = Some(copy.url.clone());
+        copy.reopen_at_pinned_url = Some(false);
+        copy.favicon = Some("https://cdn.example/mail.ico".into());
+        copy.remember_pinned_favicon();
+        let home = copy.pinned_favicon.clone().unwrap();
+        let second = Arc::make_mut(
+            Arc::make_mut(&mut s.windows)
+                .get_mut(&WindowId::new("w2"))
+                .unwrap(),
+        );
+        second
+            .active_tab_ids
+            .insert(ProfileId::default_profile(), TabId::new("c"));
+        let doc = s.to_session_value().as_object().unwrap().clone();
+        let (data, dropped) = session_from_doc(doc, LoadOptions::default());
+        assert_eq!(dropped, 0);
+        let mut restored = BrowserState::from_session(data, 100);
+        let ids = crate::IdGen::new(100);
+        restored
+            .apply(
+                crate::Action::UpdatePage {
+                    tab: a.clone(),
+                    update: crate::PageUpdate {
+                        url: Some(s.tabs[&a].url.clone()),
+                        ..Default::default()
+                    },
+                },
+                101,
+                &ids,
+            )
+            .unwrap();
+        assert!(restored.tabs[&a].pinned_favicon.is_none());
+        assert!(restored.tabs[&b].page.is_asleep());
+        assert_eq!(restored.tabs[&b].pinned_favicon.as_ref(), Some(&home));
+        let (next, _) = restored
+            .reduce(crate::Action::ActivateTab { tab: b.clone() }, 102, &ids)
+            .unwrap();
+        assert_eq!(next.tabs[&a].window_id, WindowId::new("w2"));
+        for id in [&a, &b] {
+            assert_eq!(next.tabs[id].pinned_favicon.as_ref(), Some(&home));
+            assert_eq!(next.tabs[id].favicon, s.tabs[&a].favicon);
+        }
+        let holder = Arc::make_mut(Arc::make_mut(&mut s.tabs).get_mut(&a).unwrap());
+        holder.pinned_url = Some("https://other.example/".into());
+        let (changed, _) = handed_off(&s, &b).unwrap();
         assert!(changed.tabs[&a].pinned_favicon.is_none());
         assert!(changed.tabs[&b].pinned_favicon.is_none());
     }

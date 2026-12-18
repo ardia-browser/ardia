@@ -1015,6 +1015,17 @@ test("the service name check refuses a made-up service and an exception that is 
   );
 });
 
+test("desktop hosts open new tabs in the container the app asked for", () => {
+  for (const file of [
+    "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc",
+    "scripts/windows/engine/src/ardia/win/host.cc",
+  ]) {
+    const containers = [...read(file).matchAll(/\bOpenNewTab\(([^;]*)\);/g)].map((m) => m[1].split(",")[3]?.trim());
+    assert.ok(containers.length > 0, `${file} no longer opens tabs through DesktopHostCore::OpenNewTab`);
+    assert.deepEqual(containers.filter((arg) => arg !== "container"), [], `${file} drops the requested container`);
+  }
+});
+
 const extractJsonMacroKeys = (objBody) => {
   const keys = [];
   let opName = null;

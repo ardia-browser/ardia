@@ -35,7 +35,8 @@ fn word_bits() {
     let offset: usize = kani::any();
     kani::assume(offset < BITS_PER_WORD);
     let at = word * BITS_PER_WORD + offset;
-    assert_eq!((index >> (BITS_PER_WORD - 1 - offset)) & 1, bit(&stream, at));
+    let expected = usize::from((stream[at / 8] >> (7 - (at % 8))) & 1);
+    assert_eq!((index >> (BITS_PER_WORD - 1 - offset)) & 1, expected);
     assert_eq!(WORD_COUNT * BITS_PER_WORD, stream.len() * 8);
 }
 

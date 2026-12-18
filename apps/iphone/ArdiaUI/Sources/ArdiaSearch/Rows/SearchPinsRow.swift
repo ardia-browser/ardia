@@ -4,11 +4,11 @@ import SwiftUI
 
 nonisolated enum PinMetrics {
   static let height: CGFloat = HitTarget.minimum + Spacing.tight
-  static let corner: CGFloat = Radius.control
   static let icon: CGFloat = 24
   static let narrowest: CGFloat = 64
   static let spacing: CGFloat = Spacing.tight
   static let side: CGFloat = SearchGeometry.fieldGap
+  static let corner: CGFloat = SearchGeometry.keyboardCornerRadius - side
   static let phoneColumns = 4
 
   static func columns(width: CGFloat, limit: Int = .max) -> Int {

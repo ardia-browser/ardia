@@ -581,6 +581,7 @@ struct SearchGeometryTests {
 
   @Test func `pins line up with the search field edges`() {
     #expect(PinMetrics.side == SearchGeometry.fieldGap)
+    #expect(PinMetrics.corner + PinMetrics.side == SearchGeometry.keyboardCornerRadius)
   }
 
   @Test func `the command bar is not held to the phone column count`() {

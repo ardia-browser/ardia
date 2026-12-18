@@ -75,6 +75,7 @@ const COLORS: &[&str] = &[
     "plum", "blue", "purple", "pink", "red", "orange", "yellow", "green", "neutral", "custom",
 ];
 const BAR_TINTS: &[&str] = &["bar", "plus", "none"];
+const BAR_BUTTONS: &[&str] = &["newTab", "backForward"];
 const INTERFACE: &[&str] = &["glass", "classic"];
 const SCHEMES: &[&str] = &["matchMac", "system", "light", "dark"];
 const READER_THEMES: &[&str] = &["light", "sepia", "dark"];
@@ -163,6 +164,7 @@ settings! {
     SearchSuggestions = "browsing.searchSuggestions", Kind::Flag, SettingValue::Bool(true);
     SearchEngine = "browsing.searchEngine", Kind::Pattern(engine_id), SettingValue::Text("google".into());
     CustomSiteSearches = "search.customSiteSearches", Kind::Pattern(custom_site_searches), SettingValue::Text("[]".into());
+    HoldPlusToSpeak = "browsing.holdPlusToSpeak", Kind::Flag, SettingValue::Bool(true);
     CollapseBottomBar = "settings.collapseBottomBar", Kind::OptionalFlag, SettingValue::Bool(true);
     AutoOpenKeyboard = "settings.autoOpenKeyboard", Kind::Flag, SettingValue::Bool(false);
     FinishedOnboarding = "settings.finishedOnboarding", Kind::Flag, SettingValue::Bool(false);
@@ -178,6 +180,7 @@ settings! {
     BarMatchesPage = "settings.barMatchesPage", Kind::Flag, SettingValue::Bool(true);
     BarTint = "settings.barTint", Kind::Choice(BAR_TINTS), SettingValue::Text("none".into());
     TintNewTabMenu = "settings.tintNewTabMenu", Kind::Flag, SettingValue::Bool(false);
+    BarButtons = "settings.barButtons", Kind::Choice(BAR_BUTTONS), SettingValue::Text("newTab".into());
     InterfaceStyle = "settings.interfaceStyle", Kind::Choice(INTERFACE), SettingValue::Text("glass".into());
     SchemeChoice = "settings.schemeChoice", Kind::Choice(SCHEMES), SettingValue::Text("matchMac".into());
     ReaderSizeStep = "reader.sizeStep", Kind::Number { min: 0.0, max: 6.0, step: 1.0 }, SettingValue::Number(2.0);
@@ -396,10 +399,49 @@ mod tests {
     }
 
     #[test]
+    fn hold_plus_to_speak_is_on_by_default() {
+        assert_eq!(
+            Settings::default().get(SettingKey::HoldPlusToSpeak),
+            SettingValue::Bool(true)
+        );
+    }
+
+    #[test]
     fn auto_archive_defaults_to_one_day() {
         assert_eq!(
             Settings::default().get(SettingKey::AutoArchiveInterval),
             SettingValue::Text("day".into())
+        );
+    }
+
+    #[test]
+    fn bar_buttons_default_to_new_tab_and_ignore_unknown_stored_values() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO settings VALUES ('settings.barButtons', 'arrows');",
+        )
+        .unwrap();
+        let mut settings = Settings::load(&conn).unwrap();
+        assert!(!settings.is_explicit(SettingKey::BarButtons));
+        assert_eq!(
+            settings.get(SettingKey::BarButtons),
+            SettingValue::Text("newTab".into())
+        );
+        settings
+            .set(
+                SettingKey::BarButtons,
+                &SettingValue::Text("backForward".into()),
+            )
+            .unwrap();
+        assert_eq!(
+            settings.get(SettingKey::BarButtons),
+            SettingValue::Text("backForward".into())
+        );
+        assert!(
+            settings
+                .set(SettingKey::BarButtons, &SettingValue::Text("plus".into()))
+                .is_err()
         );
     }
 

@@ -1,3 +1,4 @@
+import ArdiaDesign
 import Foundation
 
 nonisolated public enum SettingsValue: Hashable, Sendable {
@@ -17,6 +18,7 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
   case pageCornerRadius = "browsing.pageCornerRadius"
   case searchSuggestions = "browsing.searchSuggestions"
   case searchEngine = "browsing.searchEngine"
+  case holdPlusToSpeak = "browsing.holdPlusToSpeak"
   case collapseBottomBar = "settings.collapseBottomBar"
   case color = "settings.color"
   case customTheme = "settings.customTheme"
@@ -24,6 +26,7 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
   case barMatchesPage = "settings.barMatchesPage"
   case barTint = "settings.barTint"
   case tintNewTabMenu = "settings.tintNewTabMenu"
+  case barButtons = "settings.barButtons"
   case interfaceStyle = "settings.interfaceStyle"
   case schemeChoice = "settings.schemeChoice"
   case glassClarity = "settings.glassClarity"
@@ -49,12 +52,14 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
     case .pageCornerRadius: .number(16)
     case .searchSuggestions: .bool(true)
     case .searchEngine: .text("google")
+    case .holdPlusToSpeak: .bool(true)
     case .collapseBottomBar: .bool(true)
     case .color, .customTheme: .unset
     case .presetThemes: .text("{}")
     case .barMatchesPage: .bool(true)
     case .barTint: .text(BarTint.none.rawValue)
     case .tintNewTabMenu: .bool(false)
+    case .barButtons: .text(BarButtons.newTab.rawValue)
     case .interfaceStyle: .text(InterfaceStyle.glass.rawValue)
     case .schemeChoice: .text(SchemeChoice.matchMac.rawValue)
     case .glassClarity: .number(0.5)

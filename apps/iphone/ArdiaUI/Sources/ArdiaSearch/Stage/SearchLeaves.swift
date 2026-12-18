@@ -233,7 +233,6 @@ struct SearchFieldContent: View {
         } else if showsVoice {
           Button("Voice Search", systemImage: "mic", action: controls.voice)
             .font(.system(size: SearchGeometry.accessoryGlyph))
-            .presentationSource(.voice)
             .padding(.leading, SearchGeometry.voiceLead)
             .frame(width: HitTarget.minimum, height: HitTarget.minimum)
             .transition(.opacity.combined(with: .offset(x: -8)).animation(Motion.fade))

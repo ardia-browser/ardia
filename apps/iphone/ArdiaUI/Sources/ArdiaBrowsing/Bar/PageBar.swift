@@ -15,8 +15,12 @@ struct BarActions {
   var reload: () -> Void
   var selectTab: (String) -> Void
   var closeTab: () -> Void
+  var newTabSearch: () -> Void
+  var newTab: (_ incognito: Bool) -> Void
+  var plusVoice: PlusVoice
   var goBack: () -> Void
   var goForward: () -> Void
+  var goToHistory: (PageHistoryItem) -> Void
   var openDownloads: () -> Void
   var previousTab: () -> Void
   var nextTab: () -> Void
@@ -33,6 +37,7 @@ struct PageBar: View {
   let page: PageState
   let presentation: BarPresentation
   let pillShift: CGFloat
+  let buttons: BarButtons
   let tabCount: Int
   let recentTabs: [RecentTab]
   let tint: RGBA?
@@ -54,7 +59,8 @@ struct PageBar: View {
   private var fold: CGFloat { presentation == .folded ? 1 : 0 }
   private var hidden: Bool { presentation == .hidden }
   private var incognito: Bool { page.isPrivate }
-  private var showsForward: Bool { page.canGoForward }
+  private var showsForward: Bool { buttons == .backForward && page.canGoForward }
+  private var plusHandedOff: Bool { buttons == .newTab && hiddenAnchor == .barPlus }
 
   var body: some View {
     GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
@@ -62,7 +68,7 @@ struct PageBar: View {
         row
         if reduceMotion {
           addressShape
-            .id(presentation == .folded)
+            .id(ReducedMotionIdentity(folded: presentation == .folded, buttons: buttons))
             .transition(.opacity)
         } else {
           addressShape
@@ -77,6 +83,7 @@ struct PageBar: View {
     .animation(Motion.snap.animation(reduceMotion: reduceMotion), value: presentation)
     .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: showsForward)
     .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: pillShift)
+    .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: buttons)
     .incognitoGlassScheme(incognito)
   }
 
@@ -90,15 +97,16 @@ struct PageBar: View {
     let slide = reduceMotion ? 0 : geometry.sideSlide * fold
     let scale = reduceMotion ? 1 : 1 - (1 - BarGeometry.foldScale) * fold
     let shown = fold < 0.5
-    let nav = geometry.navButton(forward: showsForward)
+    let trailing = geometry.trailing(buttons, forward: showsForward)
     return ZStack {
       tabsButton
         .frame(width: geometry.control, height: geometry.control)
         .overlay { PullGhost(fold: fold) { bar in PullLeadingGhost(spaces: bar.spaces) } }
         .materializedGlass(shown, glass, in: .circle, clarity: clarity)
         .position(x: geometry.tabsButton.midX + slide, y: geometry.tabsButton.midY)
-      navButton
-        .frame(width: nav.width, height: geometry.control)
+      trailingButtons
+        .handedOff(plusHandedOff)
+        .frame(width: trailing.width, height: geometry.control)
         .overlay(alignment: .trailing) {
           PullGhost(fold: fold) { _ in
             Image(systemName: "plus")
@@ -107,8 +115,10 @@ struct PageBar: View {
           }
         }
         .clipShape(.capsule)
-        .materializedGlass(shown, glass, in: .capsule, clarity: clarity)
-        .position(x: nav.midX - slide, y: nav.midY)
+        .materializedGlass(shown, glass, in: .capsule, handedOff: plusHandedOff, clarity: clarity)
+        .searchAnchor(.barPlus, shape: .circle, glyph: .symbol("plus"), tint: anchorTint, isEnabled: buttons == .newTab)
+        .modifier(MorphID(id: .barPlus, namespace: morph))
+        .position(x: trailing.midX - slide, y: trailing.midY)
     }
     .frame(width: geometry.screen.width, height: geometry.screen.height)
     .scaleEffect(scale, anchor: UnitPoint(x: 0.5, y: geometry.centerY / max(geometry.screen.height, 1)))
@@ -189,7 +199,7 @@ struct PageBar: View {
 
   private var addressShape: some View {
     let pillFrame = geometry.pill(width: pillWidth, shift: pillShift)
-    let address = geometry.address(forward: showsForward)
+    let address = geometry.address(buttons, forward: showsForward)
     let frame = fold == 1 ? pillFrame : address
     let height = fold == 1 ? BarGeometry.pillHeight : geometry.control
     return ZStack {
@@ -255,11 +265,11 @@ struct PageBar: View {
     Button(String(localized: "Page Menu"), action: actions.pageMenu)
   }
 
-  private var navButton: some View {
+  private var trailingButtons: some View {
     HStack(spacing: 0) {
-      navGlyph("chevron.left", label: String(localized: "Back"), enabled: page.canGoBack, action: actions.goBack)
+      leadingTrailingButton
       if showsForward {
-        navGlyph("chevron.right", label: String(localized: "Forward"), enabled: true, action: actions.goForward)
+        forwardButton
           .transition(.opacity)
       }
     }
@@ -267,20 +277,79 @@ struct PageBar: View {
     .modifier(PullGlyphs())
   }
 
-  private func navGlyph(_ symbol: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
+  private var leadingTrailingButton: some View {
+    let plus = buttons == .newTab
+    let enabled = plus || page.canGoBack
+    let label = plus ? newTabLabel : String(localized: "Back")
+    let symbol = plus ? "plus" : "chevron.left"
+    return Button(action: plus ? actions.newTabSearch : actions.goBack) {
       Image(systemName: symbol)
-        .font(.system(size: BarGlyph.nav, weight: .medium))
+        .font(.system(size: plus ? BarGlyph.plus : BarGlyph.nav, weight: .medium))
+        .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace.downUp))
         .foregroundStyle(enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(.rect)
     }
     .buttonStyle(.ardiaGlyphOnGlass)
     .disabled(!enabled)
+    .roundMenuPreview()
+    .plusMenu(
+      plus ? plusMenuItems : [historyItems(page.history.back)],
+      anchor: .barPlus,
+      voice: plus ? actions.plusVoice : .off,
+      listsActions: plus,
+      hint: plus ? nil : historyHint(page.history.back)
+    )
     .accessibilityLabel(label)
     .accessibilityShowsLargeContentViewer {
       Label(label, systemImage: symbol)
     }
+  }
+
+  private var plusMenuItems: [[PlusMenuItem]] {
+    var items: [PlusMenuItem] = []
+    if incognito {
+      items.append(PlusMenuItem(String(localized: "New Tab"), systemImage: "plus") { actions.newTab(false) })
+    }
+    items.append(PlusMenuItem(String(localized: "New Incognito Tab"), systemImage: "eyes") { actions.newTab(true) })
+    return [items]
+  }
+
+  private func historyItems(_ items: [PageHistoryItem]) -> [PlusMenuItem] {
+    items.map { item in PlusMenuItem(item.title, id: String(item.offset)) { actions.goToHistory(item) } }
+  }
+
+  private var newTabLabel: String {
+    incognito ? String(localized: "New Incognito Tab") : String(localized: "New Tab")
+  }
+
+  private var forwardButton: some View {
+    let label = String(localized: "Forward")
+    return Button(action: actions.goForward) {
+      Image(systemName: "chevron.right")
+        .font(.system(size: BarGlyph.nav, weight: .medium))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(.rect)
+    }
+    .buttonStyle(.ardiaGlyphOnGlass)
+    .roundMenuPreview()
+    .contextMenu { historyMenu(page.history.forward) }
+    .accessibilityLabel(label)
+    .accessibilityHint(historyHint(page.history.forward))
+    .accessibilityShowsLargeContentViewer {
+      Label(label, systemImage: "chevron.right")
+    }
+  }
+
+  @ViewBuilder
+  private func historyMenu(_ items: [PageHistoryItem]) -> some View {
+    ForEach(items) { item in
+      Button(item.title) { actions.goToHistory(item) }
+    }
+  }
+
+  private func historyHint(_ items: [PageHistoryItem]) -> String {
+    items.isEmpty ? "" : String(localized: "Touch and hold to see history.")
   }
 
   private var loadingLine: some View {
@@ -411,10 +480,16 @@ private enum BarLabel {
 private enum BarGlyph {
   static let pointPerSide: CGFloat = 0.78
   static let nav: CGFloat = 19 * pointPerSide
+  static let plus: CGFloat = 18
   static let search: CGFloat = 17 * pointPerSide
   static let menu: CGFloat = 23.3 * pointPerSide
   static let deckGhost: CGFloat = 18
   static let deckSearch: CGFloat = 14
+}
+
+private struct ReducedMotionIdentity: Hashable {
+  let folded: Bool
+  let buttons: BarButtons
 }
 
 private struct MorphID: ViewModifier {

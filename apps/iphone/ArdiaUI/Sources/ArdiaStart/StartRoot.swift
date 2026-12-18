@@ -83,9 +83,10 @@ public struct StartRoot: View {
           hidesPlusGlass: model.shell.search?.anchor == .startPlus,
           actions: StartBarActions(
             leading: openLeading,
-            plus: { openSearch(anchor: .startPlus) },
+            plus: { model.tapPlus { openSearch(anchor: .startPlus) } },
             menu: perform,
-            settings: { model.present(.settings(page: nil), from: .settings) }
+            settings: { model.present(.settings(page: nil), from: .settings) },
+            voice: model.plusVoice(anchor: .startPlus, incognito: incognito)
           )
         )
         .padding(.leading, sides.leading)

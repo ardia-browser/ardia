@@ -1,3 +1,4 @@
+import ArdiaDesign
 import Foundation
 
 nonisolated public protocol SettingsChoice: RawRepresentable, CaseIterable, Hashable, Sendable, Identifiable where RawValue == String, AllCases == [Self] {
@@ -67,6 +68,15 @@ nonisolated public enum BarTint: String, SettingsChoice {
     case .bar: String(localized: "Whole Bar")
     case .plus: String(localized: "New Tab Button")
     case .none: String(localized: "None")
+    }
+  }
+}
+
+nonisolated extension BarButtons: SettingsChoice {
+  public var title: String {
+    switch self {
+    case .newTab: String(localized: "New Tab")
+    case .backForward: String(localized: "Back and Forward")
     }
   }
 }

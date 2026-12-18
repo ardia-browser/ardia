@@ -63,6 +63,7 @@ public struct RootView: View {
       .accessibilityHidden(true)
     }
     .privacyCover(model)
+    .environment(\.plusMenuRequest, model.plusMenuRequest)
     .environment(model)
     .environment(\.haptics, model.haptics)
     .environment(\.searchMorphNamespace, searchMorph)

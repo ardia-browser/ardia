@@ -139,6 +139,7 @@ struct ArdiaApp: App {
             .environment(library)
             .environment(\.searchGlassClarity, live?.settings.number(.glassClarity) ?? 0.5)
             .chromeGlassClarity(live?.settings.number(.glassClarity) ?? 0.5)
+            .environment(\.barButtons, launch.barButtons ?? live?.settings.barButtons)
             .environment(\.deckTransition, deck.transition)
             .environment(\.settingsServices, settings)
             .environment(\.mediaPreferences, mediaPreferences)
@@ -172,6 +173,7 @@ struct ArdiaApp: App {
       .onChange(of: settings.bool(.deckGrid), initial: true) { _, grid in deck.deck.layout = grid ? .grid : .stack }
       .onChange(of: mediaPreferences, initial: true) { _, preferences in WebSession.shared.mediaPreferences = preferences }
       .onChange(of: live?.settings.bool(.miniPlayerEverySpace) ?? false, initial: true) { _, everySpace in model.miniPlayerEverySpace = everySpace }
+      .onChange(of: live?.settings.bool(.holdPlusToSpeak) ?? true, initial: true) { _, on in model.holdsPlusToSpeak = on }
     }
     .commands { BrowserCommands(keys: BrowserKeyCommands(controller: deck)) }
   }
@@ -199,12 +201,7 @@ extension ShellFeatures {
       case .library, .archive, .spaces: AnyView(LibraryRoot(route: route))
       }
     },
-    cover: { route in
-      switch route {
-      case .voiceSearch: AnyView(VoiceSearchRoot())
-      case .reader, .browseForMe, .scanner: AnyView(ReaderRoot(route: route))
-      }
-    },
+    cover: { route in AnyView(ReaderRoot(route: route)) },
     onboarding: { AnyView(OnboardingRoot()) },
     miniPlayer: { AnyView(MiniPlayerLayer()) }
   )

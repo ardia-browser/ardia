@@ -69,9 +69,9 @@ nonisolated extension EnvironmentValues {
 }
 
 extension View {
-  public func searchAnchor(_ id: SearchAnchorID, shape: SearchAnchorShape, glyph: SearchAnchorGlyph, tint: RGBA? = nil) -> some View {
+  public func searchAnchor(_ id: SearchAnchorID, shape: SearchAnchorShape, glyph: SearchAnchorGlyph, tint: RGBA? = nil, isEnabled: Bool = true) -> some View {
     anchorPreference(key: SearchAnchorPreferenceKey.self, value: .bounds) { bounds in
-      [id: SearchAnchorSource(id: id, bounds: bounds, shape: shape, glyph: glyph, tint: tint)]
+      isEnabled ? [id: SearchAnchorSource(id: id, bounds: bounds, shape: shape, glyph: glyph, tint: tint)] : [:]
     }
   }
 }

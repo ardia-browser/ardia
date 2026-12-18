@@ -14,6 +14,7 @@ public struct BrowsingRoot: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.deckTransition) private var deckTransition
+  @Environment(\.barButtons) private var storedButtons
 
   private let session: WebSession
   @State private var pillTapped = false
@@ -22,6 +23,7 @@ public struct BrowsingRoot: View {
   @State private var frozenOrder: [String]?
   @State private var launched = false
   @State private var pillWidth: CGFloat = 120
+  @State private var buttons = BarButtonsPresentation(stored: nil)
 
   public init(session: WebSession = .shared) {
     self.session = session
@@ -76,6 +78,20 @@ public struct BrowsingRoot: View {
       }
     }
     .task { await runLaunchScript() }
+    .onChange(of: storedButtons, initial: true) { _, stored in
+      updateButtons { $0.receive(stored, covered: model.shell.isPresenting) }
+    }
+    .onChange(of: model.shell.isPresenting) { _, presenting in
+      if !presenting { updateButtons { $0.uncover() } }
+    }
+  }
+
+  private func updateButtons(_ update: (inout BarButtonsPresentation) -> BarButtonsPresentation.Change) {
+    var next = buttons
+    let change = update(&next)
+    var transaction = Transaction(animation: change == .animated ? Motion.layout.animation(reduceMotion: reduceMotion) : nil)
+    transaction.disablesAnimations = change != .animated
+    withTransaction(transaction) { buttons = next }
   }
 
   @ViewBuilder
@@ -110,6 +126,7 @@ public struct BrowsingRoot: View {
         page: shown.state,
         presentation: presentation,
         pillShift: BarGeometry.pillShift(besideShowing: miniPlayerState(presentation: presentation) == .beside),
+        buttons: buttons.shown(before: storedButtons),
         tabCount: line.count,
         recentTabs: tabs.recentTabs(excluding: core.id, scope: model.spaceScope),
         tint: nil,
@@ -130,7 +147,8 @@ public struct BrowsingRoot: View {
       .modifier(PullFade(transition: deckTransition))
       .gesture(BarPanGesture(
         intent: { translation in
-          BarGestureRules.intent(translation: translation, pullEnabled: model.shell.search == nil, pagerEnabled: presentation == .expanded)
+          guard !model.voiceHold.isHolding else { return .none }
+          return BarGestureRules.intent(translation: translation, pullEnabled: model.shell.search == nil, pagerEnabled: presentation == .expanded)
         },
         onEvent: { event in barEvent(event, core: core, line: line, index: index, geometry: geometry) }
       ))
@@ -374,8 +392,17 @@ public struct BrowsingRoot: View {
       reload: { tab.reload() },
       selectTab: { id in model.selectTab(id: id) },
       closeTab: { model.closeTab(id: core.id) },
+      newTabSearch: {
+        model.tapPlus {
+          model.haptics.play(.snap)
+          model.send(.openSearch(SearchSession(anchor: .barPlus, incognito: tab.isPrivate)))
+        }
+      },
+      newTab: { incognito in model.send(.openSearch(SearchSession(anchor: .barPlus, incognito: incognito))) },
+      plusVoice: model.plusVoice(anchor: .barPlus, incognito: tab.isPrivate),
       goBack: { tab.goBack() },
       goForward: { tab.goForward() },
+      goToHistory: { item in tab.goToHistory(item) },
       openDownloads: {
         session.downloads.markFailuresSeen()
         model.present(.library(.downloads), from: .downloads)

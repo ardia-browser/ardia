@@ -98,7 +98,7 @@ struct DeckPlusButton: View {
 
   var body: some View {
     Button {
-      onNewTab(incognito)
+      app.tapPlus { onNewTab(incognito) }
     } label: {
       Image(systemName: "plus")
         .font(.system(size: 18, weight: .medium))
@@ -117,7 +117,7 @@ struct DeckPlusButton: View {
     )
     .modifier(MorphID(id: SearchAnchorID.deckPlus.rawValue, namespace: morph))
     .searchAnchor(.deckPlus, shape: .circle, glyph: .symbol("plus"), tint: SpaceInk.glassTint(for: app.spaceLook, incognito: incognito))
-    .contextMenu { menu }
+    .plusMenu(menuSections, anchor: .deckPlus, voice: app.plusVoice(anchor: .deckPlus, incognito: incognito))
     .roundMenuPreview()
     .accessibilityLabel("New Tab")
     .confirmationDialog(
@@ -142,60 +142,58 @@ struct DeckPlusButton: View {
     )
   }
 
-  @ViewBuilder
-  private var menu: some View {
+  private var menuSections: [[PlusMenuItem]] {
     let animation = Motion.layout.animation(reduceMotion: reduceMotion)
+    var opening: [PlusMenuItem] = []
     if incognito {
-      Button("New Tab", systemImage: "plus") { onNewTab(false) }
-      Button("New Incognito Tab", systemImage: "eyes") { onNewTab(true) }
-    } else {
-      Button("New Incognito Tab", systemImage: "eyes") { onNewTab(true) }
+      opening.append(PlusMenuItem(String(localized: "New Tab"), systemImage: "plus") { onNewTab(false) })
     }
+    opening.append(PlusMenuItem(String(localized: "New Incognito Tab"), systemImage: "eyes") { onNewTab(true) })
     if deck.snapshot.canReopen {
-      Button("Reopen Last Closed Tab", systemImage: "arrow.uturn.backward") { deck.undoClose(refocus: nil) }
+      opening.append(PlusMenuItem(String(localized: "Reopen Last Closed Tab"), systemImage: "arrow.uturn.backward") { deck.undoClose(refocus: nil) })
     }
     if !incognito, !deck.recentlyClosed.isEmpty {
-      Menu {
-        ForEach(deck.recentlyClosed) { tab in
-          Button {
-            withAnimation(animation) { deck.reopenClosed(tab) }
-          } label: {
-            Text(tab.displayTitle)
-            if !tab.host.isEmpty, tab.host != tab.displayTitle { Text(tab.host) }
-          }
-          .accessibilityHint("Reopens this tab.")
+      let tabs = deck.recentlyClosed.map { tab in
+        PlusMenuItem(
+          tab.displayTitle, subtitle: !tab.host.isEmpty && tab.host != tab.displayTitle ? tab.host : nil, id: String(describing: tab.id)
+        ) {
+          withAnimation(animation) { deck.reopenClosed(tab) }
         }
-      } label: {
-        Label("Recently Closed Tabs", systemImage: "clock.arrow.circlepath")
       }
+      opening.append(PlusMenuItem(String(localized: "Recently Closed Tabs"), systemImage: "clock.arrow.circlepath", submenu: tabs))
     }
-    Divider()
+    var closing: [PlusMenuItem] = []
     if deck.sideTabCount > 1 {
-      Button(TabGroupCopy.tidyTabs, systemImage: "sparkles") {
+      closing.append(PlusMenuItem(TabGroupCopy.tidyTabs, systemImage: "sparkles") {
         withAnimation(animation) { deck.tidy() }
-      }
-      .accessibilityHint(TabGroupCopy.tidyHint)
+      })
     }
-    ForEach(deck.groups) { group in
-      DeckGroupMenuRow(
-        group: group,
-        onToggle: { withAnimation(animation) { deck.toggleCollapsed(group) } },
-        onRename: { deck.requestRename(group) },
-        onUngroup: { withAnimation(animation) { deck.ungroupTabGroup(id: group.id) } }
-      )
+    for group in deck.groups {
+      closing.append(PlusMenuItem("\(group.name) · \(TabGroupCopy.tabCount(group.tabIDs.count))", systemImage: "rectangle.stack", submenu: [
+        PlusMenuItem(
+          group.isCollapsed ? TabGroupCopy.expand : TabGroupCopy.collapse,
+          systemImage: group.isCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
+          id: "toggle-\(group.id)"
+        ) { withAnimation(animation) { deck.toggleCollapsed(group) } },
+        PlusMenuItem(TabGroupCopy.rename, systemImage: "pencil", id: "rename-\(group.id)") { deck.requestRename(group) },
+        PlusMenuItem(TabGroupCopy.ungroup, systemImage: "rectangle.stack.badge.minus", id: "ungroup-\(group.id)") {
+          withAnimation(animation) { deck.ungroupTabGroup(id: group.id) }
+        },
+      ], id: "group-\(group.id)"))
     }
     if !incognito, deck.duplicateCount > 0 {
-      Button(TabCleanupCopy.closeDuplicates(deck.duplicateCount), systemImage: "square.on.square") {
+      closing.append(PlusMenuItem(TabCleanupCopy.closeDuplicates(deck.duplicateCount), systemImage: "square.on.square") {
         withAnimation(animation) { deck.closeDuplicates() }
-      }
+      })
     }
     if incognito {
       if deck.hasIncognitoTabs {
-        Button("Close Incognito Tabs", systemImage: "xmark", role: .destructive) { deck.requestCloseIncognito() }
+        closing.append(PlusMenuItem(String(localized: "Close Incognito Tabs"), systemImage: "xmark", isDestructive: true) { deck.requestCloseIncognito() })
       }
     } else if !deck.snapshot.tabs.isEmpty {
-      Button("Close All Tabs", systemImage: "xmark", role: .destructive) { deck.requestCloseAll() }
+      closing.append(PlusMenuItem(String(localized: "Close All Tabs"), systemImage: "xmark", isDestructive: true) { deck.requestCloseAll() })
     }
+    return closing.isEmpty ? [opening] : [opening, closing]
   }
 }
 

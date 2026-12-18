@@ -15,10 +15,14 @@ public struct LaunchOptions: Hashable, Sendable {
   public var sheet: SheetRoute?
   public var incognito = false
   public var search: LaunchSearch?
+  public var barButtons: BarButtons?
+  public var voice: VoiceScript?
+  public var voiceFile: String?
 
   public struct LaunchSearch: Hashable, Sendable {
     public var anchor: SearchAnchorID?
     public var query: String
+    public var voice: VoiceEntry?
   }
 
   public init() {}
@@ -44,10 +48,22 @@ public struct LaunchOptions: Hashable, Sendable {
     scheme = values["ArdiaColorScheme"].flatMap(Scheme.init(rawValue:))
     sheet = values["ArdiaOpenSheet"].flatMap(Self.sheet(named:))
     incognito = yes("BrowseIncognito")
+    barButtons = values["ArdiaBarButtons"].flatMap(BarButtons.init(rawValue:))
     let query = values["BrowseQuery"].map { String($0.prefix(256)) }
     let origin = values["ArdiaSearchFrom"]
-    if query != nil || origin != nil {
-      search = LaunchSearch(anchor: origin.flatMap(Self.searchAnchor(named:)), query: query ?? "")
+    let entry = values["ArdiaVoiceEntry"].flatMap(VoiceEntry.init(rawValue:))
+    if query != nil || origin != nil || entry != nil {
+      search = LaunchSearch(anchor: origin.flatMap(Self.searchAnchor(named:)), query: query ?? "", voice: entry)
+    }
+    voiceFile = values["ArdiaVoiceFile"].flatMap { $0.hasPrefix("/") && $0.count <= 512 ? $0 : nil }
+    let words = values["ArdiaVoiceWords"]
+    let access = values["ArdiaVoiceAccess"].flatMap(VoiceScript.Access.init(rawValue:))
+    if words != nil || access != nil {
+      voice = VoiceScript(
+        words: String((words ?? "").prefix(256)).split(separator: " ").map(String.init),
+        access: access ?? .granted,
+        answer: values["ArdiaVoiceAnswer"].flatMap(VoiceScript.Access.init(rawValue:)) ?? .granted
+      )
     }
   }
 
@@ -74,7 +90,7 @@ public struct LaunchOptions: Hashable, Sendable {
   static func searchAnchor(named name: String) -> SearchAnchorID? {
     switch name {
     case "address": .address
-    case "plus": .address
+    case "plus": .barPlus
     case "start": .startPlus
     case "deck": .deckPlus
     default: nil

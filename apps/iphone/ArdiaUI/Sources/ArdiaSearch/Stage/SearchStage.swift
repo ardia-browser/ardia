@@ -33,12 +33,16 @@ struct SearchStage: View {
   @State private var departing = false
   @State private var selectAllToken = 0
   @State private var pendingDelete: String?
+  @State private var voice: VoiceController
+  @State private var voiceEntry: VoiceEntry?
+  @State private var voiceFromField = false
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.scenePhase) private var scenePhase
 
   init(model: AppModel, session: SearchSession, rider: KeyboardRider, commandBar: Bool = false) {
     self.model = model
@@ -53,6 +57,8 @@ struct SearchStage: View {
       context: SearchContext(currentPage: page, browseForMeAvailable: true),
       incognito: session.incognito || model.isIncognito
     ))
+    _voice = State(initialValue: VoiceController(engine: VoiceEngines.make(script: model.voiceScript, file: model.voiceFile), haptics: model.haptics))
+    _voiceEntry = State(initialValue: session.voice)
   }
 
   private var fontScale: CGFloat { Typography.fontScale(for: dynamicTypeSize) }
@@ -61,6 +67,7 @@ struct SearchStage: View {
   private var incognito: Bool { query.incognito }
   private var fieldScheme: ColorScheme { incognito ? .dark : scheme }
   private var usesSearchTint: Bool { !commandBar && !reduceTransparency && contrast == .standard }
+  private var speaking: Bool { voiceEntry != nil }
   private var accent: Color {
     RGBA(SpaceInk.accent(for: model.spaceLook, dark: fieldScheme == .dark).ink).color
   }
@@ -109,6 +116,8 @@ struct SearchStage: View {
       Text("“\(text)” will be removed from your history on this iPhone.")
     }
     .onAppear(perform: open)
+    .onAppear(perform: startVoice)
+    .onDisappear(perform: endVoice)
     .onChange(of: session.query) { _, text in
       query.update(text)
       if query.context.currentPage != nil { selectAllToken += 1 }
@@ -116,6 +125,14 @@ struct SearchStage: View {
     .onChange(of: query.scope) { was, now in
       if was == nil, now != nil { model.haptics.play(.selection) }
     }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active {
+        voice.recheckAccess()
+      } else if voice.machine.isActive {
+        voice.cancel()
+      }
+    }
+    .onChange(of: voice.phase) { _, phase in announce(phase) }
     .task { await query.start() }
   }
 
@@ -239,7 +256,10 @@ struct SearchStage: View {
   private var leadGlyph: some View {
     switch anchorGlyph {
     case .symbol(let name):
-      Image(systemName: name).font(.system(size: 18, weight: .medium)).foregroundStyle(.primary)
+      Image(systemName: speaking ? "waveform" : name)
+        .font(.system(size: 18, weight: .medium))
+        .foregroundStyle(.primary)
+        .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace.offUp))
     case .host(let host):
       Text(host).fixedFont(.barHost).foregroundStyle(.primary).lineLimit(1)
         .padding(.horizontal, SearchGeometry.hostLeading)
@@ -255,15 +275,24 @@ struct SearchStage: View {
 
   private func fieldBar(height: CGFloat) -> some View {
     let insidePanel = hasPhonePanel && companionShown
-    return SearchFieldContent(
-      query: query,
-      commandBar: commandBar,
-      wantsFocus: wantsFocus,
-      selectAllToken: selectAllToken,
-      fontScale: fontScale,
-      accent: accent,
-      controls: fieldControls
-    )
+    return ZStack {
+      if speaking {
+        VoiceField(voice: voice, fontScale: fontScale, retry: { voice.arm(.handsFree) })
+          .tint(accent)
+          .transition(.opacity.animation(Motion.fade))
+      } else {
+        SearchFieldContent(
+          query: query,
+          commandBar: commandBar,
+          wantsFocus: wantsFocus,
+          selectAllToken: selectAllToken,
+          fontScale: fontScale,
+          accent: accent,
+          controls: fieldControls
+        )
+        .transition(.opacity.animation(Motion.fade))
+      }
+    }
     .padding(.leading, SearchGeometry.fieldLeading)
     .padding(.trailing, SearchGeometry.fieldTrailing)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -315,7 +344,7 @@ struct SearchStage: View {
         query.update("", isDeletion: true)
         wantsFocus = true
       },
-      voice: { model.present(.voiceSearch, from: .voice) },
+      voice: listenFromField,
       toggleIncognito: {
         let next = !incognito
         query.setIncognito(next)
@@ -374,7 +403,7 @@ struct SearchStage: View {
       query.update(session.query)
       if query.context.currentPage != nil { selectAllToken += 1 }
     }
-    wantsFocus = true
+    wantsFocus = !speaking
     backdropShown = true
     if reduceMotion {
       phase = .open
@@ -397,6 +426,7 @@ struct SearchStage: View {
 
   private func close(fromDrag: Bool, velocity: CGFloat = 0) {
     guard phase != .closing, !departing, model.shell.search == session else { return }
+    endVoice()
     query.cancel()
     wantsFocus = false
     backdropShown = false
@@ -480,12 +510,56 @@ struct SearchStage: View {
     guard phase != .closing, !departing, model.shell.search == session else { return }
     action()
     guard model.shell.search == nil else { return }
+    endVoice()
     query.cancel()
     wantsFocus = false
     backdropShown = false
     withAnimation(reduceMotion ? Motion.fade : Motion.depart.animation) {
       departing = true
     }
+  }
+
+  private func startVoice() {
+    voice.onHeard = { text in query.update(text) }
+    voice.onCommit = { text in
+      query.update(text)
+      apply(query.commitTyped())
+    }
+    voice.onFold = foldVoice
+    guard let entry = voiceEntry else { return }
+    voice.arm(entry)
+    if entry == .hold { model.voiceHold.attach { event in voice.hold(event) } }
+  }
+
+  private func endVoice() {
+    model.voiceHold.detach()
+    voice.end()
+  }
+
+  private func listenFromField() {
+    voiceFromField = true
+    wantsFocus = false
+    withAnimation(Motion.fade) { voiceEntry = .handsFree }
+    voice.arm(.handsFree)
+  }
+
+  private func foldVoice(openMenu: Bool) {
+    model.voiceHold.detach()
+    guard voiceFromField else {
+      close(fromDrag: false)
+      if openMenu { model.requestPlusMenu(from: session.anchor) }
+      return
+    }
+    voiceFromField = false
+    voice.end()
+    query.update("", isDeletion: true)
+    withAnimation(Motion.fade) { voiceEntry = nil }
+    wantsFocus = true
+  }
+
+  private func announce(_ phase: VoicePhase) {
+    guard case .failed(let issue) = phase else { return }
+    AccessibilityNotification.Announcement(VoiceCopy.title(for: issue)).post()
   }
 
   private func openPin(_ link: PinnedLink) {

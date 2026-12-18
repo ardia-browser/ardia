@@ -236,6 +236,7 @@ fn expo_db(path: &Path) {
          INSERT INTO visits VALUES (2, 'file:///etc/passwd', 'nope', 41, NULL, 'typed');
          INSERT INTO preferences VALUES ('browsing.swipeNavigation', 'edges');
          INSERT INTO preferences VALUES ('tabs.autoArchiveInterval', 'day');
+         INSERT INTO preferences VALUES ('browsing.holdPlusToSpeak', 'false');
          INSERT INTO preferences VALUES ('settings.materialYou', 'true');
          INSERT INTO preferences VALUES ('unknown.key', 'x');
          PRAGMA user_version = 2;",
@@ -302,6 +303,10 @@ fn the_expo_database_imports_once_and_is_never_deleted() {
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&theme).unwrap(),
         serde_json::from_str::<serde_json::Value>(EXPO_THEME).unwrap()
+    );
+    assert_eq!(
+        store.setting(SettingKey::HoldPlusToSpeak),
+        SettingValue::Bool(false)
     );
     assert_eq!(
         store.import_legacy(&source, 200).unwrap(),

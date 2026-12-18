@@ -197,6 +197,10 @@ UI
   leave the row out until the Duo surfaces host the zap bar. Hide, Undo and Show Hidden Items write through one serial
   chain per tab (`zapWrites`); the navigation read waits for it and rereads when an edit lands meanwhile, and a failed
   read (`nil`) keeps the current selectors.
+- Bar Buttons (Appearance) picks the bar's trailing control: + (`newTab`, the default, search grows from it, touch and
+  hold for New Incognito Tab) or Back and Forward (`backForward`, from Expo's #8660, touch and hold for history). Both
+  share one glass capsule, so a switch replaces the symbol and resizes the glass. A switch made while Settings covers
+  the bar plays when the sheet goes. The deck keeps its bottom row + in both; it has no trailing + after the last card.
 
 - Peek is the first item of a link's long-press menu. It opens the link live (scroll, taps, forms, alerts, downloads) in a
   card over the page (`PeekStage`, `WebSession+Peek.swift`); the page underneath never moves. The card is a real
@@ -285,6 +289,7 @@ These are read only when `ArdiaTestBuild` is YES (the Debug configuration). Rele
   (32 characters at most).
 - `-ArdiaOpenSheet settings|settings:<page>|archive|spaces|history|bookmarks|readingList|downloads|pageMenu`.
 - `-BrowseQuery <text>` and `-ArdiaSearchFrom address|plus|start|deck` open the search stage. `-BrowseIncognito YES`.
+- `-ArdiaBarButtons newTab|backForward` overrides Settings > Appearance > Bar Buttons.
 - `-ArdiaDeck <steps>` (comma list: `many[:n]`, `one`, `two`, `empty`, `incognito[:n]`, `grid`, `spaces`, ...) and
   `-ArdiaLibrary <steps>` script the demo deck and library. Read `DeckDemoPlan.swift` and `LibraryDemo.swift` for the
   full list.

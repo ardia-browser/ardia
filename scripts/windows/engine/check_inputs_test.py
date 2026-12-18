@@ -236,6 +236,24 @@ class AcceptTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('runs or sources hidden.sh', result.stdout)
 
+    def test_a_build_step_cannot_hide_an_unkeyed_directory_outside_the_sparse_checkout(self):
+        self.edit('scripts/windows/engine/04-series.sh', 'set -euo pipefail', 'set -euo pipefail\nls "$AC_REPO/unkeyed_dir"')
+        folder = os.path.join(self.root, 'unkeyed_dir', 'nested')
+        os.makedirs(folder, exist_ok=True)
+        leaf = os.path.join(folder, 'item.txt')
+        with open(leaf, 'w') as f:
+            f.write('data\n')
+        for args in (
+            ('init', '-q'),
+            ('add', 'unkeyed_dir/nested/item.txt'),
+            ('update-index', '--skip-worktree', 'unkeyed_dir/nested/item.txt'),
+        ):
+            subprocess.run(['git', *args], cwd=self.root, check=True)
+        shutil.rmtree(os.path.join(self.root, 'unkeyed_dir'))
+        result = self.accept()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('runs or sources unkeyed_dir', result.stdout)
+
     def test_a_new_file_series_win_reads_must_be_in_the_key(self):
         self.edit('scripts/windows/engine/series_win.py', 'def launch_switches_source():\n',
                   'def launch_switches_source():\n    open(os.path.join(REPO, "README.md")).close()\n')

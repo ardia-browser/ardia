@@ -129,9 +129,15 @@ def repo_rel(path):
 
 def script_inputs(key):
     skipped = set()
+    skipped_dirs = set()
     if os.path.exists(os.path.join(build.REPO, '.git')):
         listing = key.git('ls-files', '-t', '-z').stdout
         skipped = {os.fsdecode(entry[2:]) for entry in listing.split(b'\0') if entry.startswith(b'S ')}
+        for path in skipped:
+            parent = os.path.dirname(path)
+            while parent and parent not in skipped_dirs:
+                skipped_dirs.add(parent)
+                parent = os.path.dirname(parent)
     here = os.path.relpath(build.HERE, build.REPO).replace(os.sep, '/')
     pending = [f'{here}/{name}' for name in sorted(os.listdir(build.HERE)) if STEP_SCRIPT.match(name)]
     found = set()
@@ -165,7 +171,7 @@ def script_inputs(key):
             references += [(base, rest) for rest in re.findall(r'\$\{?' + name + r'\}?/([A-Za-z0-9_.@+-][A-Za-z0-9_./@+-]*)', text)]
         for base, rest in references:
             target = repo_rel(os.path.join(build.REPO, base, rest.rstrip('/.')))
-            if target and target != '.' and (target in skipped or os.path.exists(build.checkout_path(target))):
+            if target and target != '.' and (target in skipped or target in skipped_dirs or os.path.exists(build.checkout_path(target))):
                 pending.append(target)
     return found
 

@@ -40,7 +40,7 @@ string_enum!(WindowButtons { Native = "native", TrafficLights = "trafficLights",
 string_enum!(BatterySaverWhen { LowBattery = "lowBattery", Unplugged = "unplugged", Never = "never" } default LowBattery);
 string_enum!(UnloadProfilesAfter { Never = "never", FiveMinutes = "5m", FifteenMinutes = "15m", OneHour = "1h", TwoHours = "2h" } default FifteenMinutes);
 string_enum!(MemorySaverMode { Moderate = "moderate", Balanced = "balanced", Maximum = "maximum" } default Balanced);
-string_enum!(SleepUnusedTabsAfter { Never = "never", OneHour = "1h", FourHours = "4h", TwelveHours = "12h", OneDay = "24h" } default FourHours);
+string_enum!(SleepUnusedTabsAfter { Never = "never", FiveMinutes = "5m", FifteenMinutes = "15m", ThirtyMinutes = "30m", OneHour = "1h", FourHours = "4h", TwelveHours = "12h", OneDay = "24h" } default FourHours);
 string_enum!(BookmarksBar { Always = "always", NewTab = "newTab", Never = "never" } default Never);
 string_enum!(Appearance { Auto = "auto", Light = "light", Dark = "dark" } default Auto);
 string_enum!(PageScrollBars { System = "system", Thin = "thin" } default Thin);
@@ -85,13 +85,16 @@ impl Settings {
 }
 
 impl SleepUnusedTabsAfter {
-    pub const fn hours(self) -> Option<u64> {
+    pub const fn minutes(self) -> Option<u64> {
         match self {
             SleepUnusedTabsAfter::Never => None,
-            SleepUnusedTabsAfter::OneHour => Some(1),
-            SleepUnusedTabsAfter::FourHours => Some(4),
-            SleepUnusedTabsAfter::TwelveHours => Some(12),
-            SleepUnusedTabsAfter::OneDay => Some(24),
+            SleepUnusedTabsAfter::FiveMinutes => Some(5),
+            SleepUnusedTabsAfter::FifteenMinutes => Some(15),
+            SleepUnusedTabsAfter::ThirtyMinutes => Some(30),
+            SleepUnusedTabsAfter::OneHour => Some(60),
+            SleepUnusedTabsAfter::FourHours => Some(240),
+            SleepUnusedTabsAfter::TwelveHours => Some(720),
+            SleepUnusedTabsAfter::OneDay => Some(1440),
         }
     }
 }

@@ -50,7 +50,6 @@ pub const LIFECYCLE_TICK: Duration = Duration::from_secs(5);
 pub const LIFECYCLE_MIN_GAP: Duration = Duration::from_millis(500);
 const RECENT_TABS_WITHIN_MS: Millis = 24 * 60 * MINUTE_MS;
 const MINUTE_MS: Millis = 60_000;
-const RECENTLY_SEEN_MS: Millis = 10 * MINUTE_MS;
 const RECENTLY_AUDIBLE_MS: Millis = MINUTE_MS;
 const FREQUENT_SWITCHES: u32 = 15;
 const FREQUENT_STALE_MS: Millis = 2 * 60 * MINUTE_MS;
@@ -171,14 +170,6 @@ pub fn sleep_rules(settings: &Settings, system: Option<&SystemState>) -> Option<
     })
 }
 
-fn seen_window_ms(rules: &SleepRules) -> Millis {
-    if rules.pressure == MemoryPressure::Normal {
-        rules.hidden_ms.max(RECENTLY_SEEN_MS)
-    } else {
-        rules.hidden_ms
-    }
-}
-
 pub fn sleep_veto(tab: &TabSleepFacts, now: Millis, rules: &SleepRules) -> Option<SleepVeto> {
     if !tab.sleepable {
         return Some(SleepVeto::NotSleepable);
@@ -211,7 +202,7 @@ pub fn sleep_veto(tab: &TabSleepFacts, now: Millis, rules: &SleepRules) -> Optio
     if tab.reopened_soon && rules.pressure == MemoryPressure::Normal {
         return Some(SleepVeto::ReopenedSoon);
     }
-    if now - tab.last_seen_at < seen_window_ms(rules) {
+    if now - tab.last_seen_at < rules.hidden_ms {
         return Some(SleepVeto::RecentlySeen);
     }
     if tab.ask_again_at > now {
@@ -241,11 +232,15 @@ pub fn tabs_to_sleep(awake: &[TabSleepFacts], now: Millis, rules: &SleepRules) -
 }
 
 pub fn unused_after_ms(settings: &Settings) -> Option<Millis> {
-    let hours = settings
+    let minutes = settings
         .sleep_unused_tabs_after
-        .hours()
+        .minutes()
         .filter(|_| settings.memory_saver)?;
-    Some(hours as Millis * 60 * MINUTE_MS)
+    Some(minutes as Millis * MINUTE_MS)
+}
+
+pub fn unused_sweep_ms(after_ms: Millis) -> Millis {
+    UNUSED_SWEEP_MS.min(after_ms * UNUSED_SWEEP_MS / (60 * MINUTE_MS))
 }
 
 pub fn unused_tabs_to_sleep(awake: &[TabSleepFacts], now: Millis, after_ms: Millis) -> SleepPlan {
@@ -258,7 +253,7 @@ pub fn unused_tabs_to_sleep(awake: &[TabSleepFacts], now: Millis, after_ms: Mill
     };
     let mut ordered: Vec<&TabSleepFacts> = awake.iter().collect();
     ordered.sort_by_key(|t| {
-        let eligible_at = t.last_seen_at.saturating_add(seen_window_ms(&rules));
+        let eligible_at = t.last_seen_at.saturating_add(after_ms);
         (eligible_at.max(t.ask_again_at), t.last_seen_at)
     });
     let mut plan = SleepPlan::default();
@@ -640,7 +635,7 @@ pub struct LifecycleBook {
     slept_at: HashMap<TabId, (Millis, Option<Consent>)>,
     reopened_soon: HashMap<TabId, (Millis, Option<Consent>)>,
     unused_ask_again_at: HashMap<TabId, Millis>,
-    unused_slot: Option<Millis>,
+    unused_swept_at: Option<Millis>,
     on_screen: HashSet<TabId>,
     pub(crate) menu_sleeps: MenuSleeps,
     pub(crate) reopening: HashMap<TabId, Option<Consent>>,
@@ -816,23 +811,20 @@ impl LifecycleBook {
         &self.on_screen
     }
 
-    pub fn unused_sweep_needs_main(&self, wanted: bool, now: Millis) -> bool {
-        if !wanted {
-            return self.unused_slot.is_some();
-        }
-        let slot = now.div_euclid(UNUSED_SWEEP_MS);
-        self.unused_slot.is_none_or(|last| slot > last)
+    pub fn unused_sweep_needs_main(&self, after_ms: Millis, now: Millis) -> bool {
+        let every = unused_sweep_ms(after_ms);
+        self.unused_swept_at
+            .is_none_or(|at| now.div_euclid(every) > at.div_euclid(every))
     }
 
-    pub fn unused_sweep_due(&mut self, wanted: bool, now: Millis) -> bool {
-        if !wanted {
-            self.unused_slot = None;
+    pub fn unused_sweep_due(&mut self, after_ms: Option<Millis>, now: Millis) -> bool {
+        let Some(after_ms) = after_ms else {
+            self.unused_swept_at = None;
             return false;
-        }
-        let slot = now.div_euclid(UNUSED_SWEEP_MS);
-        let due = self.unused_slot.is_some_and(|last| slot > last);
-        if due || self.unused_slot.is_none() {
-            self.unused_slot = Some(slot);
+        };
+        let due = self.unused_swept_at.is_some() && self.unused_sweep_needs_main(after_ms, now);
+        if due || self.unused_swept_at.is_none() {
+            self.unused_swept_at = Some(now);
         }
         due
     }
@@ -1371,13 +1363,13 @@ impl AppCoordinator {
             return true;
         }
         let unused_after = unused_after_ms(&state.settings);
-        if unused_after.is_none() && book.unused_slot.is_some() {
+        if unused_after.is_none() && book.unused_swept_at.is_some() {
             return true;
         }
         if let Some(after_ms) = unused_after
             && Self::has_hidden_awake_page(bridge, state)
-            && (book.unused_slot.is_none()
-                || (book.unused_sweep_needs_main(true, now)
+            && (book.unused_swept_at.is_none()
+                || (book.unused_sweep_needs_main(after_ms, now)
                     && Self::earliest_unused_eligible_at(bridge, state, after_ms)
                         .is_some_and(|at| now >= at)))
         {
@@ -1478,20 +1470,21 @@ impl AppCoordinator {
             }
         }
         let unused_after = unused_after_ms(&state.settings);
-        if unused_after.is_none() && book.unused_slot.is_some() {
+        if unused_after.is_none() && book.unused_swept_at.is_some() {
             return Some(Duration::ZERO);
         }
         if let Some(after_ms) = unused_after
             && Self::has_hidden_awake_page(bridge, state)
         {
-            if book.unused_slot.is_none() {
+            if book.unused_swept_at.is_none() {
                 return Some(Duration::ZERO);
             }
             if let Some(earliest) = Self::earliest_unused_eligible_at(bridge, state, after_ms) {
-                if book.unused_sweep_needs_main(true, now) && now >= earliest {
+                if book.unused_sweep_needs_main(after_ms, now) && now >= earliest {
                     return Some(Duration::ZERO);
                 }
-                let next_slot_at = (now.div_euclid(UNUSED_SWEEP_MS) + 1) * UNUSED_SWEEP_MS;
+                let every = unused_sweep_ms(after_ms);
+                let next_slot_at = (now.div_euclid(every) + 1) * every;
                 let target = if now >= earliest {
                     next_slot_at
                 } else {
@@ -2609,6 +2602,15 @@ pub(crate) mod tests {
             unused_tabs_to_sleep(&[kept], now, 60 * MINUTE_MS).vetoed,
             vec![(TabId::new("t"), SleepVeto::KeptRecently)]
         );
+        let short = [
+            facts("four", now - 4 * MINUTE_MS),
+            facts("five", now - 5 * MINUTE_MS),
+            facts("six", now - 6 * MINUTE_MS),
+        ];
+        assert_eq!(
+            unused_tabs_to_sleep(&short, now, 5 * MINUTE_MS).sleep,
+            vec![TabId::new("six"), TabId::new("five")]
+        );
     }
 
     #[test]
@@ -2658,6 +2660,9 @@ pub(crate) mod tests {
         };
         let waits: Vec<Option<Millis>> = [
             After::Never,
+            After::FiveMinutes,
+            After::FifteenMinutes,
+            After::ThirtyMinutes,
             After::OneHour,
             After::FourHours,
             After::TwelveHours,
@@ -2669,6 +2674,9 @@ pub(crate) mod tests {
             waits,
             vec![
                 None,
+                Some(5 * MINUTE_MS),
+                Some(15 * MINUTE_MS),
+                Some(30 * MINUTE_MS),
                 Some(60 * MINUTE_MS),
                 Some(240 * MINUTE_MS),
                 Some(720 * MINUTE_MS),
@@ -2684,15 +2692,26 @@ pub(crate) mod tests {
 
     #[test]
     fn the_unused_sweep_runs_on_its_own_five_minute_grid_and_stops_at_never() {
+        let hour = Some(60 * MINUTE_MS);
         let mut book = LifecycleBook::default();
         let start = 1_000 * UNUSED_SWEEP_MS + 10;
-        assert!(!book.unused_sweep_due(true, start));
-        assert!(!book.unused_sweep_due(true, start + UNUSED_SWEEP_MS - 20));
-        assert!(book.unused_sweep_due(true, start + UNUSED_SWEEP_MS));
-        assert!(!book.unused_sweep_due(true, start + UNUSED_SWEEP_MS + 5_000));
-        assert!(!book.unused_sweep_due(false, start + 3 * UNUSED_SWEEP_MS));
-        assert!(!book.unused_sweep_due(true, start + 3 * UNUSED_SWEEP_MS));
-        assert!(book.unused_sweep_due(true, start + 4 * UNUSED_SWEEP_MS));
+        assert!(!book.unused_sweep_due(hour, start));
+        assert!(!book.unused_sweep_due(hour, start + UNUSED_SWEEP_MS - 20));
+        assert!(book.unused_sweep_due(hour, start + UNUSED_SWEEP_MS));
+        assert!(!book.unused_sweep_due(hour, start + UNUSED_SWEEP_MS + 5_000));
+        assert!(!book.unused_sweep_due(None, start + 3 * UNUSED_SWEEP_MS));
+        assert!(!book.unused_sweep_due(hour, start + 3 * UNUSED_SWEEP_MS));
+        assert!(book.unused_sweep_due(hour, start + 4 * UNUSED_SWEEP_MS));
+        assert_eq!(
+            [5, 15, 30, 60, 240, 1440].map(|m| unused_sweep_ms(m * MINUTE_MS) / 1_000),
+            [25, 75, 150, 300, 300, 300]
+        );
+        let at = start + 4 * UNUSED_SWEEP_MS;
+        let short = Some(5 * MINUTE_MS);
+        assert!(!book.unused_sweep_due(short, at + 25_000 - 20));
+        assert!(book.unused_sweep_due(short, at + 25_000));
+        assert!(!book.unused_sweep_due(hour, at + UNUSED_SWEEP_MS - 20));
+        assert!(book.unused_sweep_due(hour, at + UNUSED_SWEEP_MS));
     }
 
     pub(crate) struct World {
@@ -5520,7 +5539,7 @@ pub(crate) mod tests {
             let mut bridge = world.app.bridge.lock();
             bridge.lifecycle.system = Some(system);
             bridge.lifecycle.last_sweep_at = Some(t0);
-            bridge.lifecycle.unused_slot = Some(t0.div_euclid(UNUSED_SWEEP_MS));
+            bridge.lifecycle.unused_swept_at = Some(t0);
             bridge.lifecycle.busy.last_tick_at = None;
         }
         assert!(
@@ -5749,6 +5768,48 @@ pub(crate) mod tests {
             steady,
             t0 + UNUSED_SWEEP_MS + 1_000,
         ));
+    }
+
+    #[test]
+    fn a_five_minute_choice_wakes_and_sleeps_the_tab_five_minutes_after_it_was_last_seen() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let t0: Millis =
+            (ardia_state::store::now_ms() / UNUSED_SWEEP_MS + 1) * UNUSED_SWEEP_MS + 10_000;
+        world.seen(tab, t0);
+        world.unused_after("5m");
+        let steady = SystemState {
+            on_battery: false,
+            battery_level: Some(1.0),
+            low_power_mode: false,
+            memory_pressure: MemoryPressure::Normal,
+            physical_memory: 16 << 30,
+            power_unread: false,
+        };
+        world.app.lifecycle_tick_at(steady, None, t0);
+        world.pump();
+        let due = t0 + 5 * MINUTE_MS;
+        {
+            let state = world.app.store().snapshot();
+            let bridge = world.app.bridge.lock();
+            let wait = AppCoordinator::next_lifecycle_wait_locked(
+                &bridge,
+                &state,
+                steady,
+                t0 + 1_000,
+                Instant::now(),
+                false,
+                true,
+            );
+            assert_eq!(wait, Some(Duration::from_millis((due - t0 - 1_000) as u64)));
+            let needs_main =
+                |at| AppCoordinator::lifecycle_needs_main_locked(&bridge, &state, steady, at);
+            assert!(!needs_main(due - 1));
+            assert!(needs_main(due));
+        }
+        world.engine.take_calls();
+        assert_eq!(world.app.sleep_unused_tabs(due), vec![tab.clone()]);
+        assert_eq!(world.unused_asks(), vec![(world.engine_tab(tab), 300.0)]);
     }
 
     #[test]

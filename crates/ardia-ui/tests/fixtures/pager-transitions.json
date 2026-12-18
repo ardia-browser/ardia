@@ -13,7 +13,7 @@
       { "switchTo": 1, "returns": true },
       { "expect": { "states": [["selected", 0, false, "a"], ["selected", 1, false, "b"]], "snapshot": { "phase": "settling", "selected": 1 }, "moving": true } },
       { "settle": true },
-      { "expect": { "states": [["settled", 1, false, "b"]], "snapshot": { "phase": "idle", "position": 1, "profileId": "b" }, "moving": false, "smooth": 0.12, "monotonic": true } }
+      { "expect": { "states": [["settled", 1, false, "b"]], "snapshot": { "phase": "idle", "position": 1, "profileId": "b" }, "moving": false, "smooth": 0.14, "monotonic": true } }
     ]
   },
   {
@@ -206,7 +206,7 @@
       { "frames": 4 },
       { "lead": true, "returns": true },
       { "settle": true },
-      { "expect": { "snapshot": { "selected": -1, "leading": true, "lead": 1 }, "debug": { "home": 1, "anchor": 1 }, "smooth": 0.12 } }
+      { "expect": { "snapshot": { "selected": -1, "leading": true, "lead": 1 }, "debug": { "home": 1, "anchor": 1 }, "smooth": 0.14 } }
     ]
   },
   {

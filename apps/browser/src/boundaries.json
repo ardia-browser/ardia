@@ -37,6 +37,18 @@
   },
   "rows": [
     {
+      "id": "native:ui-response-diagnostics",
+      "source": "native",
+      "guard": "Native GPUI input and display callbacks produce only fixed activity, control, window and source categories, code line numbers, counts and timings. No event text, control labels, page content, positions or identifiers. Skip private browser windows. Require the same sharing period to report an outcome. The local reporting CLI independently validates categories and numbers before printing.",
+      "checks": [
+        "crates/ardia-profile/src/record/cadence.rs#a_dip_wakes_the_reporter_on_the_first_missed_refresh_and_counts_each_loss",
+        "crates/ardia-ui/src/press_telemetry/dead_click.rs#private_and_missing_windows_are_not_reportable",
+        "crates/ardia-ui/src/press_telemetry/dead_click.rs#real_clicks_wait_for_delayed_effects_recheck_consent_and_limit_reports",
+        "scripts/fps-drops.test.mjs#untrusted labels, misleading numeric strings and terminal escapes cannot reach the reporter"
+      ],
+      "detected": false
+    },
+    {
       "id": "native-crash:layout-exception",
       "source": "native",
       "guard": "Mac browser crash reports and the saved layout note yield bounded integer counts and fixed writer, view and exception categories. The saved note requires a matching consent period, process ID and crash time within five seconds. Neither the note nor raw exception text is uploaded.",
@@ -1771,13 +1783,13 @@
       "count": 1
     },
     {
-      "id": "rust-webkit-handler:ardia-webkit/src/services.rs",
+      "id": "rust-webkit-handler:ardia-webkit/src/services/macos.rs",
       "source": "page",
       "guard": "The autofill and services handler: forward parses the body with message_json (at most 64 KiB) and parse_body, takes only OWNED_KINDS unless it came through the autofill world, routes each kind only to the tab that owns the web view (owner_of), and validates pip messages through webkit::media::pip_report so active is a boolean and ended/unloaded are absent or booleans before mutating AutoPip or media.book",
       "checks": [
-        "crates/ardia-webkit/src/services.rs#pub fn parse_body",
-        "crates/ardia-webkit/src/services.rs#pub const OWNED_KINDS",
-        "crates/ardia-webkit/src/services.rs#fn forward(",
+        "crates/ardia-webkit/src/services/mod.rs#pub fn parse_body",
+        "crates/ardia-webkit/src/services/mod.rs#pub const OWNED_KINDS",
+        "crates/ardia-webkit/src/services/macos.rs#fn forward(",
         "crates/ardia-webkit/src/media.rs#pub fn pip_report",
         "crates/ardia-app/src/webkit/media.rs#hostile_pip_ended_and_unloaded_messages_do_not_mutate_state"
       ],
@@ -3329,7 +3341,7 @@
       "source": "native",
       "guard": "The macOS app reads the arguments of its own direct children (proc_listpids by parent, rechecked by parent pid and start time) through sysctl KERN_PROCARGS2: argv_of keeps only argv[0..argc] from the NUL-separated buffer and drops the executable path and the environment, so a path or an environment value can never read as a switch; a short, truncated or malformed buffer, a zero or negative argc, or a failed read gives nothing and isn't cached, so the next tick reads that child again. gpu_access::reading_of matches whole switches after argv[0] and takes a GPU helper only with --type=gpu-process and a numeric --gpu-recent-crash-count; the result only shows a notice and counts numbers",
       "checks": [
-        "crates/ardia-app/src/child_cpu.rs#pub fn argv_of",
+        "crates/ardia-app/src/child_cpu/mod.rs#pub fn argv_of",
         "crates/ardia-app/src/gpu_access.rs#pub fn reading_of"
       ],
       "detected": false

@@ -215,12 +215,23 @@ test("Linux engine fixtures start on every crate source a fixture module reads, 
   }
 });
 
-test("Linux engine fixtures scope a pull request's run to the modules it reaches and run everything on main, by hand and with full-ci", () => {
+test("Linux engine fixtures scope a pull request's run to the modules it reaches and run everything on main, by hand and with full-ci", (t) => {
   const text = workflow("linux-engine-fixtures.yml");
   const scopeJob = text.match(/^  scope:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.ok(scopeJob, "the workflow has its scope job");
   assert.match(scopeJob, /^          persist-credentials: false\n          fetch-depth: 2$/m, "the merge commit's first parent is there to diff against");
   assert.match(scopeJob, /^    permissions:\n      contents: read\n      pull-requests: read$/m, "a re-run can read the pull request's labels as they are now");
+  const jobs = YAML.parse(text).jobs;
+  assert.equal(jobs.checks["runs-on"], "ubuntu-24.04");
+  const matrix = jobs.scope.steps.find((step) => step.id === "shards");
+  const dir = mkdtempSync(join(tmpdir(), "linux-matrix-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [only, expected] of [["test_cast.py", [1]], ["", [1, 2, 3, 4, 5, 6]]]) {
+    const output = join(dir, `shards-${expected.length}`);
+    const run = spawnSync("bash", ["-c", matrix.run], { encoding: "utf8", env: { ...process.env, ONLY: only, GITHUB_OUTPUT: output } });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(readFileSync(output, "utf8").trim(), `shards=${JSON.stringify(expected)}`);
+  }
   const step = scopeJob.match(/^      - id: scope\n((?: {8}[^\n]*\n)+)/m)?.[1];
   assert.ok(step, "the scope job has a scope step");
   assert.match(step, /^        if: github\.event_name == 'pull_request'\n        continue-on-error: true\n/m);
@@ -293,12 +304,12 @@ test("desktop workflows explicitly filter blobs for every sparse checkout", () =
   }
 });
 
-test("GPUI builds, test shards and planner tests check out the same sources", () => {
+test("GPUI planner, lint, macOS and Linux jobs share their checkout", () => {
   const { jobs } = YAML.parse(workflow("gpui.yml"));
   const sources = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with["sparse-checkout"];
   const paths = sources("macos");
   assert.ok(paths);
-  for (const id of ["planner-tests", "linux", "linux-test", "bundle", "windows-lint", "windows-build", "windows"]) {
+  for (const id of ["planner-tests", "linux", "linux-test", "bundle", "windows-lint"]) {
     assert.equal(sources(id), paths, id);
   }
 });
@@ -414,6 +425,22 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
   for (const output of ["windows_test_crates_csv", "windows_shards"]) {
     assert.match(text, new RegExp(`^      ${output}: \\$\\{\\{ steps\\.scope\\.outputs\\.${output} \\}\\}$`, "m"));
   }
+});
+
+test("GPUI macOS and Windows prune every Cargo cache save, including focused test scopes", () => {
+  const { jobs } = YAML.parse(workflow("gpui.yml"));
+  for (const name of ["macos", "windows-build"]) {
+    const { steps } = jobs[name];
+    const tests = steps.find((step) => step.env?.PRUNE_STALE);
+    const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
+    assert.equal(tests.env.PRUNE_STALE, "${{ steps.env.outputs.save == 'true' && '--prune-stale-executables' || '' }}");
+    assert.match(tests.run, /(?:args|extra)\+=\("\$PRUNE_STALE"\)/);
+    assert.equal(save.with.save, "${{ steps.env.outputs.save }}");
+    assert.ok(steps.indexOf(tests) < steps.indexOf(save));
+  }
+  const prefix = jobs["windows-build"].steps.find((step) => step.id === "env").with.cache_prefix;
+  assert.equal(prefix, "gpui-windows-v4");
+  assert.ok(workflow("agent-check.yml").includes(`prefix=${prefix}-rust-`));
 });
 
 test("GPUI desktop test builds leave ardia-ui at opt-level zero", () => {
@@ -636,6 +663,38 @@ function sparseSelection(t, checkout) {
   };
 }
 
+test("GPUI Windows checks out compile inputs on the builder and selectors and runtime fixtures on shards", (t) => {
+  const { jobs } = YAML.parse(workflow("gpui.yml"));
+  const checkout = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+  const selected = sparseSelection(t, checkout);
+  const files = tracked();
+  const { inputs, members } = embeddedInputs();
+  const sources = files.filter((path) => members.some((dir) => path === `${dir}/Cargo.toml` ||
+    (path.endsWith(".rs") && (path.startsWith(`${dir}/src/`) || path.startsWith(`${dir}/tests/`)))));
+  const shared = ["scripts/ci/gpui-plan.py", "scripts/ci/gpui-tests.py", "third_party/gpui/gpui_windows/src/shaders.hlsl"];
+  const build = [
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/ci/gpui-cache-times.py", "scripts/ci/rustup.sh",
+    "scripts/ci/tune-runner.sh", ".github/actions/rust-env/toolchain.sh", ".github/actions/rust-cache-save/action.yml",
+    ".github/actions/tune-runner/action.yml", "crates/ardia-app/resources/app-icons/daylight.png", "packages/core-rs/Cargo.toml",
+    "crates/ardia-app/swift/translate/ArdiaTranslate.swift", "crates/ardia-app-host/resources/app-host.manifest.xml",
+  ];
+  const runtime = [
+    "packages/import/fixtures/csv/chrome-passwords.csv", "packages/sync/tests/fixtures/windows-interop/mac.json",
+    "packages/sync/tests/fixtures/sync-vectors/expected.json", "packages/ardiacore/ios/page_script.js",
+    "extras/plugins/kitchen-sink/plugin.json", "extras/plugins/zen-tiling-shell/src/main.ts", "scripts/security/hostile-inputs.mjs",
+    "crates/ardia-app/tests/fixtures_calendar.json", "crates/ardia-app/assets/capture/target.js",
+    "crates/ardia-webkit/assets/webkit/page_media.js", "third_party/gpui/gpui/examples/image/exif-orientation-rotate-180.jpg",
+  ];
+  const unrelated = ["assets/brand/icon.png", "apps/browser/src/probe.ts", "scripts/agent/run", ".github/workflows/gpui.yml"];
+  const trackedPaths = new Set(files);
+  const embeds = inputs.flatMap((input) => input.reads).filter((path) => trackedPaths.has(path));
+  const required = [...new Set([...shared, ...sources, ...build, ...embeds])];
+  assert.deepEqual(selected("windows-build", [...required, ...unrelated]), required);
+  const selectors = sources.filter((path) => !path.startsWith("packages/") && !/^third_party\/gpui\/gpui_(apple|macos|linux|wgpu)\//.test(path));
+  const tests = [...shared, ...selectors, ...runtime];
+  assert.deepEqual(selected("windows", [...tests, ...build, ...unrelated]), tests);
+});
+
 test("Linux install checkout includes the engine key inputs, packaging files and install suites", (t) => {
   const { steps } = YAML.parse(workflow("linux.yml")).jobs["gpui-install"];
   const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
@@ -652,6 +711,17 @@ test("Linux install checkout includes the engine key inputs, packaging files and
     "scripts/linux/deb-install-test.sh", "scripts/linux/rpm-install-test.sh", "scripts/linux/flatpak-install-test.sh",
   ];
   assert.deepEqual(selected("gpui-install", [...inputs, "crates/ardia-app/src/main.rs", "third_party/gpui/Cargo.toml"]), inputs);
+});
+
+test("Linux deb installs use the weekly distro cache and prefetch both images while packaging", () => {
+  const { steps } = YAML.parse(workflow("linux.yml")).jobs["gpui-install"];
+  const restore = steps.find((step) => step.id === "distro-cache");
+  assert.equal(restore.if, undefined);
+  assert.equal(restore.with.path, "~/.cache/ardia-distro-${{ matrix.suite }}");
+  const run = steps.find((step) => step.id === "install").run;
+  assert.match(run, /deb\) pull_images=\(debian:13 ubuntu:24\.04\)[\s\S]*docker pull -q "\$img".* &[\s\S]*package\.py .* --deb /);
+  assert.match(run, /export ARDIA_DEB_APT_CACHE_DIR="\$HOME\/\.cache\/ardia-distro-\$SUITE"\s+timeout .*deb-install-test\.sh .*\n\s+echo "tested=true" >> "\$GITHUB_OUTPUT"/);
+  assert.match(steps.find((step) => step.id === "distro-packages").if, /steps\.install\.outputs\.tested == 'true' && steps\.distro-cache\.outputs\.cache-hit != 'true'/);
 });
 
 test("Windows sparse checkouts keep build inputs separate from packaging and smoke inputs", (t) => {

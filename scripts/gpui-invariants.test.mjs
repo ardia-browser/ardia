@@ -504,7 +504,7 @@ test("app and UI timers and loops never add a dedicated worker thread", () => {
     "report.rs#send": 1,
     "scripting.rs#ticks": 1,
     "shutdown_watchdog.rs#arm": 1,
-    "symbols.rs#warm_from_last_launch": 1,
+    "symbols/mod.rs#warm_from_last_launch": 1,
     "tab_lifecycle.rs#start_tab_lifecycle": 1,
     "webkit/notifications.rs#show_web_notification": 1,
   };
@@ -559,7 +559,7 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
     "report.rs": 1,
     "scripting.rs": 1,
     "shutdown_watchdog.rs": 1,
-    "symbols.rs": 1,
+    "symbols/mod.rs": 1,
     "crates/ardia-sync/src/lib.rs": 2,
     "crates/ardia-webkit/src/page_safety.rs": 1,
   }, "use counted::schedule_under or counted::sleep_under instead of a sleeping thread");
@@ -756,6 +756,31 @@ function rustFns(code) {
     return { name, body, test: attributes.some((attribute) => /^#\[(?:gpui::)?test\b/.test(attribute)) };
   });
 }
+
+test("tab switch echoes and side effects cannot force a second reconcile", () => {
+  const body = (path, name) => {
+    const fn = rustFns(maskLiterals(production(read(`${app}/${path}.rs`)))).find((item) => item.name === name);
+    assert.ok(fn, name);
+    return fn.body;
+  };
+  const pump = body("coordinator/pump", "pump");
+  assert.match(pump, /if\s+self\.take_dirty\(\)\s*&&\s*self\.is_started\(\)\s*\{\s*self\.reconcile_showing_windows_first\(\)/);
+  assert.match(body("coordinator/pump", "event_needs_reconcile"), /EngineEvent::TabActivated\s*\{[^}]*\}\s*=>\s*false/);
+  const beforeWaiting = body("reconcile", "show_window_tabs").split("WindowTabs::Waiting")[0];
+  assert.match(beforeWaiting, /\.drop_stale_switch\(&window\.id,\s*window\.active_tab\(\)\)/, "retire stale tickets even when the next page is not live");
+  assert.match(body("reconcile", "drop_stale_switch"), /spend_tab_switch\(&mut bridge,\s*window_id,\s*None,\s*active\)/, "keep the current visit's ticket");
+  const activation = body("reconcile", "activate_engine_tab");
+  assert.match(activation, /Err\([^)]+\)\s*=>\s*\{[\s\S]*?\.mark_dirty\(\)/, "retry a refused activation on both switch paths");
+  for (const [path, name] of [
+    ["app_icon_theme", "sync_app_icon_on_update"],
+    ["app_icon_theme", "sync_app_icon_on_stale"],
+    ["cli_active_tab", "report_cli_active_tab"],
+    ["reconcile", "schedule_deferred_activate"],
+    ["coordinator/pump", "post_deferred_activate"],
+  ]) {
+    assert.doesNotMatch(body(path, name), /\.(?:post|post_under|later_under|reconcile)\s*\(/, name);
+  }
+});
 
 function clocklessStripTests(code) {
   const fns = rustFns(code);
@@ -2857,8 +2882,8 @@ test("the plugin update caller rule sees direct calls and ignores the definition
   assert.deepEqual(callersOf(Object.keys(sources), "update_plugins_for_browser", (path) => sources[path]), ["a.rs#start", "b.rs#elsewhere", "c.rs#extra"]);
 });
 
-const appActivations = /"NSWorkspaceDidActivateApplicationNotification"/g;
-const launchServicesQueries = /\b(?:activationPolicy|processIdentifier|bundleIdentifier|bundleURL|executableURL|localizedName|isTerminated|ownsMenuBar|LSCopy\w*|URLs?ForApplications?ToOpenURL)\b|\.(?:pid|regular|latest_other\w*)\(\)/;
+const appActivations = /"(?:NSWorkspaceDidActivateApplicationNotification|NSApplicationWillBecomeActiveNotification|NSApplicationDidBecomeActiveNotification)"(?:\s*,\s*(\w+))?/g;
+const launchServicesQueries = /\b(?:activationPolicy|processIdentifier|bundleIdentifier|bundleURL|executableURL|localizedName|isTerminated|ownsMenuBar|LSCopy\w*|URLs?ForApplications?ToOpenURL|runningApplications\w*|frontmostApplication|CFPreferences\w*|NSUserDefaults|standardUserDefaults|initWithSuiteName)\b|\.(?:pid|regular|latest_other\w*)\(\)/;
 
 function launchServicesOnActivation(path, source) {
   const uncommented = withoutComments(source);
@@ -2867,7 +2892,7 @@ function launchServicesOnActivation(path, source) {
   const byName = Map.groupBy(fns, (fn) => fn.name);
   const found = [];
   for (const match of uncommented.matchAll(appActivations)) {
-    const start = innermostFn(fns, match.index);
+    const start = byName.get(match[1])?.[0] ?? innermostFn(fns, match.index);
     if (!start) continue;
     const seen = new Set([start]);
     const queue = [start];
@@ -2887,9 +2912,12 @@ function launchServicesOnActivation(path, source) {
   return [...new Set(found)];
 }
 
-test("app activation observers never read the activated app from LaunchServices on the main thread", () => {
+const readsOnlyWhenPipHandsFocusBack = ["crates/ardia-app/src/pip_activation.rs: became_active reaches gives_focus_back"];
+
+test("app activation observers never read LaunchServices or cfprefsd on the main thread", () => {
   const found = [app, webkit, ui].flatMap((dir) => rust(dir).map((path) => launchServicesOnActivation(path, production(read(path))))).flat();
-  assert.deepEqual(found, [], "keep the activated app in little_handoff::recent::RecentApps and read it only when a link or hand-back needs it");
+  assert.deepEqual(found.filter((hit) => !readsOnlyWhenPipHandsFocusBack.includes(hit)), [], "keep the activated app in little_handoff::recent::RecentApps, read Stage Manager from link_activation's stage_manager watcher, match window managers by proc_pidpath, and read LaunchServices only when a link or hand-back needs it");
+  assert.deepEqual(readsOnlyWhenPipHandsFocusBack.filter((hit) => !found.includes(hit)), [], "drop the PiP hand-back exception once it no longer reads LaunchServices");
 });
 
 test("the activation LaunchServices rule follows observers into helpers and ignores unrelated code", () => {
@@ -2900,4 +2928,58 @@ test("the activation LaunchServices rule follows observers into helpers and igno
   assert.deepEqual(launchServicesOnActivation("e.rs", observer("if app.pid() > 0 { h.recent.activated(app) }")), ["e.rs: observe reaches observe"]);
   assert.deepEqual(launchServicesOnActivation("c.rs", observer("h.recent.activated(app, now)") + "fn app_for_link() {\n    is_other(app);\n}\n" + policy), []);
   assert.deepEqual(launchServicesOnActivation("d.rs", observer("note_active(note)") + "fn note_active(app: Retained<AnyObject>) {\n    with(|h| h.recent.activated(app));\n}\n// activationPolicy processIdentifier\n"), []);
+  const own = (name, handler) => `fn install() {\n    observe(\n        "${name}",\n        ${handler},\n    );\n    observe("NSApplicationDidResignActiveNotification", resigned);\n}\nfn resigned() {\n    frontmost();\n}\nfn frontmost() {\n    unsafe { msg_send![workspace, frontmostApplication] }\n}\n`;
+  const prefs = "fn stage_manager_on() -> bool {\n    unsafe { CFPreferencesAppSynchronize(domain) };\n    true\n}\n";
+  const pids = "fn pids_of(bundle: &NSString) {\n    unsafe { msg_send![class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: bundle] };\n}\n";
+  assert.deepEqual(launchServicesOnActivation("f.rs", own("NSApplicationWillBecomeActiveNotification", "will_become_active") + "fn will_become_active() {\n    stage_manager_on();\n}\n" + prefs), ["f.rs: will_become_active reaches stage_manager_on"]);
+  assert.deepEqual(launchServicesOnActivation("g.rs", own("NSApplicationDidBecomeActiveNotification", "became_active") + "fn became_active() {\n    pids_of(bundle);\n}\n" + pids), ["g.rs: became_active reaches pids_of"]);
+  assert.deepEqual(launchServicesOnActivation("h.rs", own("NSApplicationWillBecomeActiveNotification", "will_become_active") + "fn will_become_active() {\n    stage_manager::on();\n}\n"), []);
+});
+
+function rawViewportDockCalls(source) {
+  const page = functionBody(maskLiterals(production(source)), "page");
+  if (!page) return ["missing fn page"];
+  const issues = [];
+  if (/\bdock_during\s*\([^;]*\bspan\.viewport\b/.test(page)) {
+    issues.push("dock_during reads live span.viewport instead of resting_list_viewport");
+  }
+  if (!/\bresting_list_viewport\s*\(\s*span\.viewport\s*,\s*[^)]*slot_expansion\b/.test(page)) {
+    issues.push("page does not restore sidebar_player::slot_expansion before dock_during");
+  }
+  return issues;
+}
+
+test("sidebar docking uses the resting viewport so hover-expanded footer slots cannot oscillate New Tab", () => {
+  const sidebarMod = read(`${ui}/sidebar/mod.rs`);
+  assert.deepEqual(rawViewportDockCalls(sidebarMod), []);
+  const player = maskLiterals(production(read(`${ui}/media/sidebar_player.rs`)));
+  const slotFrame = functionBody(player, "slot_frame");
+  assert.ok(slotFrame && /\bplayer_slot_probe\s*\([^)]*docked\b/.test(slotFrame), "slot_frame probes docked resting expansion for both single-profile and shared cards");
+  assert.deepEqual(rawViewportDockCalls("fn page() { dock_during(was_docked, span.viewport - measured_room, height, folding); }"), [
+    "dock_during reads live span.viewport instead of resting_list_viewport",
+    "page does not restore sidebar_player::slot_expansion before dock_during",
+  ]);
+  assert.deepEqual(rawViewportDockCalls("fn page() { let resting = resting_list_viewport(span.viewport, slot_expansion(w, p)); dock_during(was_docked, resting - measured_room, height, folding); }"), []);
+});
+
+test("folder_watch only attaches RecursiveMode::Recursive through streams::watches on existing roots", () => {
+  const recursiveSites = rust(app).filter((path) => /\bRecursiveMode::Recursive\b/.test(production(read(path))));
+  assert.deepEqual(
+    recursiveSites,
+    [`${app}/folder_watch/notify_backend.rs`],
+    "do not attach RecursiveMode::Recursive directly; route watches through folder_watch::streams::watches so missing ancestors stay NonRecursive",
+  );
+  const backend = production(read(`${app}/folder_watch/notify_backend.rs`));
+  const restart = functionBody(backend, "restart");
+  assert.ok(restart, "notify_backend::restart exists");
+  assert.match(restart, /super::streams::watches\(&state\.roots\)/, "notify_backend::restart must plan watches through streams::watches");
+  assert.match(restart, /watcher\.watch\(&watch\.path,\s*recursive_mode\(watch\.mode\)\)/, "notify_backend::restart must translate WatchMode via recursive_mode");
+  assert.doesNotMatch(restart, /\bRecursiveMode::Recursive\b/, "notify_backend::restart must never hardcode RecursiveMode::Recursive");
+  const streams = production(read(`${app}/folder_watch/streams.rs`));
+  const streamMode = functionBody(streams, "stream_mode");
+  assert.ok(streamMode, "streams::stream_mode exists");
+  assert.match(streamMode, /root\.real == root\.stream/, "stream_mode must require root.real == root.stream before selecting WatchMode::Recursive");
+  const ancestors = functionBody(streams, "ancestor_paths");
+  assert.ok(ancestors, "streams::ancestor_paths exists");
+  assert.doesNotMatch(ancestors, /WatchMode::Recursive\s*,/, "ancestor watches stay NonRecursive");
 });

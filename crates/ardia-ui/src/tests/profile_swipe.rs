@@ -491,6 +491,25 @@ fn a_swipe_over_the_tab_strip_switches_profile_like_the_old_strip(cx: &mut TestA
 }
 
 #[gpui::test]
+fn repeated_strip_swipes_page_from_the_profile_now_shown(cx: &mut TestAppContext) {
+    crate::sidebar::motion_clock::step_by_hand();
+    let _clock = SteppedClock;
+    let (browser, home) = top_strip_profiles(cx, 0);
+    browser.create_profile(cx, "Travel", None);
+    let order = browser.state().profile_order.clone();
+    assert_eq!(home, order[0]);
+    let dx = f32::from(browser.drawn(cx, "tab-strip").size.width) / 6.0;
+    for (delta, target) in [(-dx, 1), (-dx, 2), (dx, 1), (dx, 0)] {
+        assert_eq!(
+            swipe_over_strip(&browser, cx, delta, gpui::ScrollPhase::Ended),
+            1
+        );
+        assert_eq!(profile_of(&browser), order[target]);
+        browser.settle_rows(cx);
+    }
+}
+
+#[gpui::test]
 fn a_swipe_over_a_strip_that_can_still_scroll_scrolls_it_first(cx: &mut TestAppContext) {
     let (browser, home) = top_strip_profiles(cx, 30);
     assert_eq!(
@@ -538,7 +557,7 @@ fn turning_tab_reorder_haptics_off_still_silences_reorder_ticks(cx: &mut TestApp
 
 #[gpui::test]
 fn the_page_settle_setting_reaches_the_space_pager(cx: &mut TestAppContext) {
-    use crate::swipe_pager::{critically_damped_at, settle_omega_for};
+    use crate::swipe_pager::{critically_damped_at, profile_omega_for};
     let s = two_profiles(cx);
     let window = s.browser.window.as_str().to_owned();
     let state = s.browser.state();
@@ -560,7 +579,7 @@ fn the_page_settle_setting_reaches_the_space_pager(cx: &mut TestAppContext) {
         })
     };
     let expected =
-        |response: f32| critically_damped_at(settle_omega_for(response), 0.0, 1.0, 0.0, 0.1).0;
+        |response: f32| critically_damped_at(profile_omega_for(response), 0.0, 1.0, 0.0, 0.1).0;
     let default = after_a_tenth(cx);
     assert!((default - expected(0.25)).abs() < 1e-4, "{default}");
     s.browser.act(
@@ -587,6 +606,7 @@ fn the_page_settle_setting_reaches_the_space_pager(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_showing_selected_row_pill_slides_with_its_page_mid_swipe(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
     let browser = Browser::open(cx);
     let home = browser.profile();
     browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
@@ -607,8 +627,12 @@ fn a_showing_selected_row_pill_slides_with_its_page_mid_swipe(cx: &mut TestAppCo
         });
         visual.run_until_parked();
     }
-    std::thread::sleep(std::time::Duration::from_millis(
-        crate::sidebar::selected_pill::SETTLE_MS + 50,
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(
+        crate::sidebar::selected_pill::SETTLE_MS,
+    ));
+    browser.redraw(cx);
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(
+        crate::sidebar::selected_pill::ENTER_MS,
     ));
     browser.redraw(cx);
     assert!(
@@ -620,6 +644,19 @@ fn a_showing_selected_row_pill_slides_with_its_page_mid_swipe(cx: &mut TestAppCo
     let before = pill(cx).origin.x - row(cx).origin.x;
     hold_mid_swipe(&browser, cx);
     browser.redraw(cx);
+    let built = crate::sidebar::tab_row::rows_built();
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_secs_f64(1.0 / 120.0));
+    visual.simulate_event(swipe_event(
+        list.center(),
+        -20.0,
+        gpui::ScrollPhase::Changed,
+    ));
+    visual.run_until_parked();
+    assert_eq!(
+        crate::sidebar::tab_row::rows_built(),
+        built,
+        "a stationary pill can slide with the cached page"
+    );
     let slid = row(cx).origin.x - list.origin.x;
     assert!(slid.abs() > gpui::px(20.), "the page slid {slid:?}");
     let during = pill(cx).origin.x - row(cx).origin.x;
@@ -631,6 +668,7 @@ fn a_showing_selected_row_pill_slides_with_its_page_mid_swipe(cx: &mut TestAppCo
 
 #[gpui::test]
 fn a_showing_selected_row_pill_clips_to_the_sidebar_on_right_swipe(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
     let browser = Browser::open(cx);
     browser.visual(cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
@@ -665,8 +703,12 @@ fn a_showing_selected_row_pill_clips_to_the_sidebar_on_right_swipe(cx: &mut Test
         });
         visual.run_until_parked();
     }
-    std::thread::sleep(std::time::Duration::from_millis(
-        crate::sidebar::selected_pill::SETTLE_MS + 50,
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(
+        crate::sidebar::selected_pill::SETTLE_MS,
+    ));
+    browser.redraw(cx);
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(
+        crate::sidebar::selected_pill::ENTER_MS,
     ));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "selected-row-pill").is_some());
@@ -724,6 +766,50 @@ fn swipe_sidebar(browser: &Browser, cx: &mut TestAppContext, lift: gpui::ScrollP
     visual.run_until_parked();
     browser.redraw(cx);
     browser.settle_rows(cx);
+}
+
+#[gpui::test]
+fn a_sidebar_swipe_releases_the_pager_within_fifteen_display_frames(cx: &mut TestAppContext) {
+    use crate::sidebar::{motion_clock, pager};
+    use std::time::Duration;
+
+    motion_clock::step_by_hand();
+    let _clock = SteppedClock;
+    let browser = two_profiles(cx).browser;
+    let home = profile_of(&browser);
+    let sidebar = browser.drawn(cx, "sidebar");
+    let at = sidebar.center();
+    let step = -f32::from(sidebar.size.width) / 8.0;
+    let tick = Duration::from_secs_f64(1.0 / 60.0);
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(at, None, Modifiers::none());
+    let started = std::time::Instant::now();
+    visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Began));
+    for _ in 0..10 {
+        visual.simulate_event(swipe_event(at, step, gpui::ScrollPhase::Changed));
+    }
+    visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Ended));
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert_ne!(profile_of(&browser), home);
+    let id = browser.window.as_str();
+    assert!(pager::settling(id));
+    let mut frames = 0;
+    while pager::settling(id) && frames < 60 {
+        motion_clock::advance(tick);
+        cx.executor().advance_clock(tick);
+        cx.simulate_display_frame(browser.handle.into());
+        cx.run_until_parked();
+        frames += 1;
+    }
+    if std::env::var_os("ARDIA_MOTION_DUMP").is_some() {
+        eprintln!(
+            "swipe frames={frames} elapsed_us={}",
+            started.elapsed().as_micros()
+        );
+    }
+    assert!(frames <= 15, "swipe took {frames} frames to settle");
+    assert!(!pager::active(id));
 }
 
 #[gpui::test]

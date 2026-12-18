@@ -121,6 +121,7 @@ MACOS_CLIPPY_CRATES = frozenset({"ardia-webkit", "ardia-engine", "ardia-app", "a
 MACOS_ONLY_TEST_CRATES = frozenset({"gpui_macos", "gpui_apple", "ardia-webkit", "ardia-hotpatch"})
 LINUX_TESTS_MANIFEST = "manifest.json"
 LINUX_TESTS_ARCHIVE = "linux-tests.tar.zst"
+LINUX_ZSTD_WINDOW = "--long=29"
 WINDOWS_TESTS_MANIFEST = "manifest.json"
 WINDOWS_TESTS_ARCHIVE = "tests.tar.zst"
 ELF_MAGIC = b"\x7fELF"
@@ -251,6 +252,93 @@ def prune_stale_executables(active_executables):
     return pruned, reclaimed
 
 
+LEGACY_ARTIFACT = re.compile(r"-([0-9a-f]{16})(?:\.(?:rlib|rmeta|d|dylib|so|a|exe|dll|(?:dll\.)?lib|(?:.+\.)?rcgu\.o))?$")
+
+
+def stale_cargo_units(debug, active):
+    outputs = {path if path.name == "out" else path.parent for path in active}
+    deps = {
+        match[1] for path in active
+        if path.parent == debug / "deps" and (match := LEGACY_ARTIFACT.search(path.name))
+    }
+    units = {}
+    current = set()
+    replaced = set()
+    for pattern in ("build/*/*/fingerprint/*.json", ".fingerprint/*/*.json"):
+        for path in debug.glob(pattern):
+            folder = path.parent
+            if folder.name == "fingerprint":
+                unit = folder.parent
+                package, digest = unit.parent.name, unit.name
+                selected = unit / "out" in outputs
+            else:
+                unit = folder
+                package, _, digest = folder.name.rpartition("-")
+                selected = (
+                    digest in deps
+                    or debug / "build" / folder.name in outputs
+                    or debug / "build" / folder.name / "out" in outputs
+                )
+            if not package or not re.fullmatch("[0-9a-f]{16}", digest):
+                continue
+            if unit in units or path.resolve() != path:
+                raise ValueError(f"ambiguous Cargo fingerprint {path}")
+            data = json.loads(path.read_text())
+            key = (package, path.stem, data["profile"], data["compile_kind"])
+            encoded = path.with_suffix("").read_text().strip()
+            dependencies = [dep[3] for dep in data["deps"]]
+            if not re.fullmatch("[0-9a-f]{16}", encoded) or not all(isinstance(dep, int) for dep in dependencies):
+                raise ValueError(f"unknown Cargo fingerprint format {path}")
+            fingerprint = int.from_bytes(bytes.fromhex(encoded), "little")
+            units[unit] = (key, fingerprint, dependencies)
+            if selected:
+                current.add(unit)
+                replaced.add(key)
+
+    candidates = {}
+    needed = []
+    for unit, (key, fingerprint, dependencies) in units.items():
+        if key in replaced and unit not in current:
+            candidates.setdefault(fingerprint, []).append(unit)
+        else:
+            needed.extend(dependencies)
+    while needed:
+        for unit in candidates.pop(needed.pop(), ()):
+            needed.extend(units[unit][2])
+    return {unit for group in candidates.values() for unit in group}
+
+
+def prune_stale_artifacts(active):
+    if not active:
+        return
+    debug = target_root() / "debug"
+    try:
+        stale = stale_cargo_units(debug, active)
+        legacy = set()
+        for unit in stale:
+            if unit.parent == debug / ".fingerprint":
+                legacy.add(unit.name.rsplit("-", 1)[1])
+                build = debug / "build" / unit.name
+                if build.is_dir() and build.resolve() == build:
+                    shutil.rmtree(build)
+            shutil.rmtree(unit)
+        deps = debug / "deps"
+        if legacy and deps.is_dir() and deps.resolve() == deps:
+            for path in deps.iterdir():
+                match = LEGACY_ARTIFACT.search(path.name)
+                if match and match[1] in legacy and path.is_file() and not path.is_symlink():
+                    path.unlink()
+        for name in ("ardia", "ardia.exe"):
+            app = debug / name
+            if app in active and app.is_file() and any(
+                output.is_file() for output in debug.glob(f"build/ardia-app/*/out/{name}")
+            ):
+                app.unlink()
+        print(f"==> pruned {len(stale)} superseded Cargo units", flush=True)
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+        print(f"==> stopped Cargo cache pruning: {error}", flush=True)
+
+
 def build_all_tests(
     flags,
     expected_harnesses=(),
@@ -259,6 +347,7 @@ def build_all_tests(
     runtime=None,
     runtime_packages=None,
     active_executables=None,
+    active_artifacts=None,
     target_flags=("--lib", "--bins", "--tests"),
     manifest_names=None,
 ):
@@ -283,6 +372,13 @@ def build_all_tests(
         reason = message.get("reason")
         if reason == "compiler-artifact" and message.get("executable") and active_executables is not None:
             active_executables.add(Path(message["executable"]))
+        if active_artifacts is not None:
+            if reason == "compiler-artifact":
+                active_artifacts.update(Path(name) for name in message.get("filenames", ()))
+                if message.get("executable"):
+                    active_artifacts.add(Path(message["executable"]))
+            elif reason == "build-script-executed" and message.get("out_dir"):
+                active_artifacts.add(Path(message["out_dir"]))
         if runtime is not None and is_local_package(message.get("package_id", "")):
             if reason == "build-script-executed" and message.get("out_dir"):
                 runtime.add(Path(message["out_dir"]))
@@ -1279,7 +1375,7 @@ def load_linux_tests(directory, packages, harnesses, root=REPO):
         )
     unpack_dir = directory / "bin"
     unpack_dir.mkdir(parents=True, exist_ok=True)
-    unpack_windows_tests(directory / LINUX_TESTS_ARCHIVE, unpack_dir)
+    unpack_test_archive(directory / LINUX_TESTS_ARCHIVE, unpack_dir, window=LINUX_ZSTD_WINDOW)
     executables = {
         (pkg, target): (unpack_dir / exe, root / folder)
         for pkg, target, exe, folder in manifest["executables"]
@@ -1401,7 +1497,7 @@ def runtime_files(paths):
 def zstd_program():
     program = shutil.which("zstd")
     if not program:
-        raise ValueError("zstd is not on PATH, so the Windows test archive can't be packed or unpacked")
+        raise ValueError("zstd is not on PATH, so the test archive can't be packed or unpacked")
     return program
 
 
@@ -1451,7 +1547,7 @@ def stage_stripped_files(files, root, stage, strip_bin):
     def strip_one(pair):
         src, dest = pair
         result = subprocess.run(
-            [strip_bin, "--strip-debug", "-o", str(dest), str(src)],
+            [strip_bin, "--strip-unneeded", "-o", str(dest), str(src)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=COMMAND_TIMEOUT,
@@ -1469,12 +1565,11 @@ def stage_stripped_files(files, root, stage, strip_bin):
     return stage
 
 
-def pack_windows_tests(files, archive, root=REPO, *, strip_debug=True, level=1):
+def pack_test_archive(files, archive, root, zstd_flags, *, strip_bin=None):
     archive.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="gpui-pack-", dir=archive.parent) as tmp:
         tmp_path = Path(tmp)
         pack_root = root
-        strip_bin = strip_program() if strip_debug else None
         if strip_bin is not None:
             staged = stage_stripped_files(files, root, tmp_path / "stage", strip_bin)
             if staged is not None:
@@ -1483,18 +1578,24 @@ def pack_windows_tests(files, archive, root=REPO, *, strip_debug=True, level=1):
         listing.write_text("".join(f"{repo_relative(path, root)}\n" for path in files), encoding="utf-8")
         pipe(
             ["tar", "-cf", "-", "-T", str(listing)],
-            [zstd_program(), "-T0", f"-{level}", "--long=27", "-q", "-f", "-o", str(archive)],
+            [zstd_program(), "-T0", *zstd_flags, "-q", "-f", "-o", str(archive)],
             cwd=pack_root,
         )
     return f"==> packed {len(files)} files into {archive.name}, {archive.stat().st_size / 2**20:.0f} MiB\n"
 
 
-def pack_linux_tests(files, archive, root=REPO, *, strip_debug=True):
-    return pack_windows_tests(files, archive, root, strip_debug=strip_debug, level=5)
+def pack_windows_tests(files, archive, root=REPO):
+    return pack_test_archive(files, archive, root, ["-1", "--long=27"])
 
 
-def unpack_windows_tests(archive, root=REPO):
-    pipe([zstd_program(), "-d", "-q", "-c", str(archive)], ["tar", "-xf", "-"], cwd=root)
+def pack_linux_tests(files, archive, root=REPO):
+    return pack_test_archive(
+        files, archive, root, ["-5", LINUX_ZSTD_WINDOW, "--zstd=ldmMinMatch=32"], strip_bin=strip_program(),
+    )
+
+
+def unpack_test_archive(archive, root=REPO, *, window="--long=27"):
+    pipe([zstd_program(), "-d", window, "-q", "-c", str(archive)], ["tar", "-xf", "-"], cwd=root)
 
 
 def windows_tests_manifest(packages, harnesses, executables, standard, doctests, root=REPO, *, doctests_ran=True):
@@ -1620,7 +1721,7 @@ def build_windows_tests(
     options = dict(
         runtime=runtime,
         runtime_packages=runtime_pkgs if extra_packages else None,
-        active_executables=active,
+        active_artifacts=active,
     )
     if focused:
         executables, standard = build_focused_windows_tests(
@@ -1630,8 +1731,6 @@ def build_windows_tests(
         build_harnesses = windows_harnesses("all") if extra_packages else harnesses
         pkg_flags = package_flags(allowed | extra_packages, build_harnesses)
         executables, standard = build_all_tests(pkg_flags, harnesses, **options)
-    if prune_stale:
-        prune_stale_executables(active)
     custom = {(pkg, target) for pkg in runtime_pkgs for target in manifest_custom_harnesses(pkg, root=root)}
     dead_harnesses = {
         exe for pair, (exe, _) in executables.items()
@@ -1643,11 +1742,14 @@ def build_windows_tests(
     executables = {pair: val for pair, val in executables.items() if pair not in custom or pair in allowed_harnesses}
     standard = [entry for entry in standard if not ("test" in entry[2] and (entry[0], entry[1]) in custom)]
     runtime -= dead_harnesses
+    runtime.discard(target_root(root) / "debug" / "ardia.exe")
     files = runtime_files(runtime | {exe for exe, _ in executables.values()} | {entry[3] for entry in standard})
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / WINDOWS_TESTS_ARCHIVE
     print(pack_windows_tests(files, archive, root), end="", flush=True)
     doctests = (0, 0) if focused else run_doctests(pkg_flags)
+    if prune_stale:
+        prune_stale_artifacts(active)
     manifest = windows_tests_manifest(packages, harnesses, executables, standard, doctests, root, doctests_ran=not focused)
     (out_dir / WINDOWS_TESTS_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     print(
@@ -1676,7 +1778,7 @@ def load_windows_tests(directory, packages, harnesses, root=REPO, *, require_doc
         )
     if require_doctests and not manifest.get("doctests_ran", True):
         raise ValueError("the build skipped doctests (focused mode), so it cannot satisfy a shard that requires doctests")
-    unpack_windows_tests(directory / WINDOWS_TESTS_ARCHIVE, root)
+    unpack_test_archive(directory / WINDOWS_TESTS_ARCHIVE, root)
     executables = {(pkg, target): (root / exe, root / folder) for pkg, target, exe, folder in manifest["executables"]}
     standard = [(pkg, target, tuple(kinds), root / exe, root / folder) for pkg, target, kinds, exe, folder in manifest["standard"]]
     return executables, standard, (manifest["doctests"], manifest["ignored_doctests"])
@@ -1849,7 +1951,7 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active):
     if all_tests:
         flags = package_flags(set(packages) | set(unify_packages or ()), harnesses)
         executables, _ = build_all_tests(
-            flags, harnesses, require_translate_shim=("ardia-app" in packages), active_executables=active,
+            flags, harnesses, require_translate_shim=("ardia-app" in packages), active_artifacts=active,
         )
         return executables, [["--locked", *flags, "--lib", "--bins", "--tests"]], {}
 
@@ -1861,7 +1963,7 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active):
     for batch, targets, expected in focused_test_batches(workspace, packages, harnesses, selectors, platform="macos"):
         flags = package_flags(batch, expected)
         built, _ = build_all_tests(
-            flags, expected, target_flags=targets, manifest_names=manifest_names, active_executables=active,
+            flags, expected, target_flags=targets, manifest_names=manifest_names, active_artifacts=active,
             require_translate_shim=(
                 "ardia-app" in packages and "ardia-app" in batch
                 and ("--lib" in targets or any(pkg == "ardia-app" for pkg, _ in expected))
@@ -1908,8 +2010,6 @@ def run_macos(
                 except KeyboardInterrupt:
                     if failure is KeyboardInterrupt:
                         raise
-    if prune_stale:
-        prune_stale_executables(active)
     if clippy_target_dir is not None and not beside:
         finish_clippy(start_clippy(packages, clippy_target_dir))
     allowed_packages = set(packages)
@@ -1996,6 +2096,8 @@ def run_macos(
                     if failure is KeyboardInterrupt:
                         raise
 
+    if prune_stale:
+        prune_stale_artifacts(active)
     passed.update(f"{package}/{target}/@harness" for package, target in harnesses)
     result = report(expected, ignored, passed)
     print(

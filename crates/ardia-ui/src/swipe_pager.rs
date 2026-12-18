@@ -74,11 +74,16 @@ pub fn release_target(position: f32, velocity: f32, began: usize, pages: usize) 
 }
 
 pub fn settle_omega() -> f32 {
-    settle_omega_for(SETTLE_RESPONSE)
+    profile_omega_for(SETTLE_RESPONSE)
 }
 
 pub fn settle_omega_for(response: f32) -> f32 {
     std::f32::consts::TAU / response.max(f32::EPSILON)
+}
+
+pub fn profile_omega_for(response: f32) -> f32 {
+    const PROFILE_SETTLE_SPAN: f32 = 11.0;
+    PROFILE_SETTLE_SPAN / response.max(f32::EPSILON)
 }
 
 pub fn restart_response(response: f32) -> f32 {
@@ -86,7 +91,13 @@ pub fn restart_response(response: f32) -> f32 {
 }
 
 pub fn critically_damped(from: f32, to: f32, velocity: f32, elapsed: f32) -> (f32, f32) {
-    critically_damped_at(settle_omega(), from, to, velocity, elapsed)
+    clamped_damped_at(settle_omega(), from, to, velocity, elapsed)
+}
+
+fn clamped_damped_at(omega: f32, from: f32, to: f32, velocity: f32, elapsed: f32) -> (f32, f32) {
+    let limit = omega * (to - from);
+    let velocity = velocity.clamp(limit.min(0.0), limit.max(0.0));
+    critically_damped_at(omega, from, to, velocity, elapsed)
 }
 
 pub fn critically_damped_at(
@@ -163,10 +174,33 @@ struct Settle {
     omega: f32,
 }
 
-impl Settle {
-    fn at(&self, now: Instant) -> (f32, f32) {
-        let elapsed = now.saturating_duration_since(self.start).as_secs_f32();
-        critically_damped_at(self.omega, self.from, self.to, self.velocity, elapsed)
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Motion {
+    Free,
+    Profile,
+}
+
+impl Motion {
+    fn omega_for(self, response: f32) -> f32 {
+        match self {
+            Self::Free => settle_omega_for(response),
+            Self::Profile => profile_omega_for(response),
+        }
+    }
+
+    fn sample(self, settle: Settle, now: Instant) -> (f32, f32) {
+        let elapsed = now.saturating_duration_since(settle.start).as_secs_f32();
+        let Settle {
+            from,
+            to,
+            velocity,
+            omega,
+            ..
+        } = settle;
+        match self {
+            Self::Free => critically_damped_at(omega, from, to, velocity, elapsed),
+            Self::Profile => clamped_damped_at(omega, from, to, velocity, elapsed),
+        }
     }
 }
 
@@ -198,6 +232,7 @@ pub struct Release {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SwipePager {
     scale: f32,
+    motion: Motion,
     position: f32,
     settle: Option<Settle>,
     gesture: Option<Gesture>,
@@ -212,6 +247,7 @@ impl SwipePager {
     pub fn new(scale: f32, position: f32) -> Self {
         SwipePager {
             scale,
+            motion: Motion::Free,
             position,
             settle: None,
             gesture: None,
@@ -240,9 +276,16 @@ impl SwipePager {
         }
     }
 
+    pub(crate) fn profiles() -> Self {
+        Self {
+            motion: Motion::Profile,
+            ..Self::new(TRACKING_SCALE, 0.0)
+        }
+    }
+
     pub fn position(&mut self, now: Instant) -> f32 {
         if let Some(settle) = self.settle {
-            let (x, v) = settle.at(now);
+            let (x, v) = self.motion.sample(settle, now);
             if (x - settle.to).abs() < REST && v.abs() < 0.01 {
                 self.position = settle.to;
                 self.settle = None;
@@ -262,7 +305,7 @@ impl SwipePager {
     }
 
     pub fn settle_velocity(&self, now: Instant) -> f32 {
-        self.settle.map_or(0.0, |settle| settle.at(now).1)
+        self.settle.map_or(0.0, |s| self.motion.sample(s, now).1)
     }
 
     pub fn idle(&self) -> bool {
@@ -343,7 +386,7 @@ impl SwipePager {
             to,
             velocity,
             start: now,
-            omega: settle_omega_for(response),
+            omega: self.motion.omega_for(response),
         });
     }
 
@@ -725,8 +768,12 @@ mod tests {
 
     #[test]
     fn the_default_settle_is_a_quarter_second_critically_damped_spring() {
-        assert_eq!(settle_omega(), std::f32::consts::TAU / 0.25);
-        assert_eq!(settle_omega_for(SETTLE_RESPONSE), settle_omega());
+        assert_eq!(settle_omega(), 11.0 / 0.25);
+        assert_eq!(profile_omega_for(SETTLE_RESPONSE), settle_omega());
+        assert_eq!(
+            settle_omega_for(SETTLE_RESPONSE),
+            std::f32::consts::TAU / 0.25
+        );
         let pager = SwipePager::new(1.0, 0.0);
         assert_eq!(pager.settle_response(), 0.25);
         for elapsed in [0.0, 0.016, 0.05, 0.1, 0.25, 0.4] {

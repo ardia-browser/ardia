@@ -3048,6 +3048,7 @@ fn new_tab_buttons(c: &Chrome, count: Option<AnyElement>) -> AnyElement {
                 .on_mouse_down(MouseButton::Right, menu(c.emit.clone()))
                 .child(
                     IconButton::new("strip-new-tab-button", Icon::Plus, c.p)
+                        .observed_control(crate::press_telemetry::dead_click::NEW_TAB)
                         .square(ITEM_HEIGHT, tab_radius())
                         .glyph(NEW_TAB_ICON)
                         .color(row_look::tokens_of(c).new_tab_icon)
@@ -3992,8 +3993,15 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let end_out_store = end_store.clone();
     let p = *c.p;
     let ring = (left - 4.0, frame.right - 4.0);
-    let swipe: crate::sidebar::SwipeHandler =
-        std::rc::Rc::new(crate::sidebar::swipe_handler(c, page_width + flare * 2.0));
+    let index = super::paging_index(c);
+    super::pager::with_pager(window_id, |pager| {
+        pager.sync(&c.window.profile_id, index, now)
+    });
+    let swipe: crate::sidebar::SwipeHandler = std::rc::Rc::new(crate::sidebar::swipe_handler(
+        c,
+        page_width + flare * 2.0,
+        index,
+    ));
     div()
         .id(if frame.floating {
             "tab-strip-floating"

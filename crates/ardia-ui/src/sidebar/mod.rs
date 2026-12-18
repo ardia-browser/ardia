@@ -198,6 +198,10 @@ pub fn dock_at_rest(docked: bool, viewport: f32, rows: f32) -> bool {
     docked_after(docked, slack.max(0.0))
 }
 
+pub fn resting_list_viewport(viewport: f32, transient_expansion: f32) -> f32 {
+    viewport + transient_expansion.max(0.0)
+}
+
 pub fn dock_during(docked: bool, viewport: f32, rows: f32, folding: Option<f32>) -> bool {
     let rest = dock_at_rest(docked, viewport, rows + folding.unwrap_or(0.0));
     if folding.is_none() || rest == docked || docked {
@@ -216,6 +220,7 @@ pub fn visible_slots(position: f32, pages: usize) -> Vec<usize> {
 struct PageSnapKey {
     sections_gen: u64,
     active: Option<ardia_state::TabId>,
+    selected_pill: selected_pill::Snapshot,
     scroll_y: u32,
     width: u32,
     height: u32,
@@ -712,16 +717,18 @@ fn field_control(
     tip: SharedString,
     msg: Msg,
 ) -> AnyElement {
+    let site_controls = matches!(
+        msg,
+        Msg::TogglePopover(ardia_state::windows::Popover::SiteControls)
+    );
     field_control_button(c, id, glyph, active, tip)
+        .when(site_controls, |button| {
+            button.observed_control(crate::press_telemetry::dead_click::SITE_CONTROLS)
+        })
         .on_click({
             let emit = c.emit.clone();
-            let opens_site = !active
-                && matches!(
-                    msg,
-                    Msg::TogglePopover(ardia_state::windows::Popover::SiteControls)
-                );
             move |_, window, cx| {
-                if opens_site {
+                if site_controls && !active {
                     ardia_telemetry::counts::count("site_controls_opens_from_sidebar_field");
                 }
                 emit.send(msg.clone(), window, cx);
@@ -1247,12 +1254,19 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
         crate::scale::points(b.top() - handle.bounds().top())
     });
     let folding = crate::sidebar::group_list::fold_deficit(c.state, c.window.id.as_str(), profile);
+    let resting_viewport = resting_list_viewport(
+        span.viewport,
+        crate::media::sidebar_player::slot_expansion(c.window.id.as_str(), profile),
+    );
     let docked = !new_tab_at_top(c)
         && new_tab_shown()
         && match rows_height {
-            Some(height) if span.viewport > 0.0 => {
-                dock_during(was_docked, span.viewport - measured_room, height, folding)
-            }
+            Some(height) if resting_viewport > 0.0 => dock_during(
+                was_docked,
+                resting_viewport - measured_room,
+                height,
+                folding,
+            ),
             _ => was_docked,
         };
     if docked != was_docked {
@@ -1478,7 +1492,7 @@ pub(crate) fn page_active<'a>(
         .filter(|tab| tab.window_id == window.id)
 }
 
-fn paging_index(c: &Chrome) -> Option<usize> {
+pub(crate) fn paging_index(c: &Chrome) -> Option<usize> {
     if c.window.kind == WindowKind::Incognito {
         return None;
     }
@@ -1609,6 +1623,7 @@ impl Element for CachedSlidingPage {
             gpui::AvailableSpace::Definite(bounds.size.width),
             gpui::AvailableSpace::Definite(bounds.size.height),
         );
+        let assets_before = window.pending_asset_loads();
         element.layout_as_root(available, window, cx);
         if a11y_active {
             element.prepaint_at(bounds.origin, window, cx);
@@ -1617,7 +1632,6 @@ impl Element for CachedSlidingPage {
         let capture_mask = slide_capture_mask(bounds);
         let window_key = self.slot_key.split(':').next().unwrap_or("");
         let settle_before = crate::primitives::virtual_list::settle_generation();
-        let assets_before = window.pending_asset_loads();
         let (((_, dropped_deferred), debug_bounds), places) = list_motion::capture_places(|| {
             window.capture_debug_bounds(|window| {
                 window.prepaint_inert_for_snapshot(capture_mask, |window| {
@@ -1690,10 +1704,9 @@ impl Element for CachedSlidingPage {
                 {
                     page_snapshots::keep(
                         self.slot_key.clone(),
+                        self.profile.clone(),
                         CachedPageSnapshot {
                             key: self.snap_key.clone(),
-                            profile: self.profile.clone(),
-                            settled: window.pending_asset_loads() == 0,
                             scale,
                             epoch,
                             snapshot: std::rc::Rc::clone(&snapshot),
@@ -1805,14 +1818,16 @@ fn pages(
             && !motion_busy(c.window.id.as_str())
             && !crate::sidebar::drag::active(c)
             && !crate::sidebar::hover_card::has_overlay(c.window.id.as_str())
-            && !crate::sidebar::selected_pill::active_on_page(
-                c,
-                &slot_key,
-                page_active_tab.map(|t| &t.id),
-            )
             && !crate::sidebar::live_folders::has_folders(c, &profile)
             && c.host.sidebar_player_tab(&c.window.id, &profile).is_none();
-        if can_snapshot {
+        if can_snapshot
+            && let Some(selected_pill) = selected_pill::snapshot(
+                c,
+                &slot_key,
+                handle.bounds(),
+                page_active_tab.map(|t| &t.id),
+            )
+        {
             let scroll_y = crate::scale::points(handle.offset().y).to_bits();
             let (sections_gen, active, dark, glass, text_bits, accent_bits, other_holder) =
                 if profile == current {
@@ -1844,6 +1859,7 @@ fn pages(
             let snap_key = PageSnapKey {
                 sections_gen,
                 active,
+                selected_pill,
                 scroll_y,
                 width: width.to_bits(),
                 height: page_height.to_bits(),
@@ -2011,13 +2027,15 @@ fn pages(
 pub(crate) fn swipe_handler(
     c: &Chrome,
     width: f32,
+    index: Option<usize>,
 ) -> impl Fn(&gpui::ScrollEvent, &mut Window, &mut App) + 'static {
     let emit = c.emit.clone();
     let window_id = c.window.id.clone();
     let order = c.state.profile_order.clone();
     let current = c.window.profile_id.clone();
-    let enabled = c.window.kind != WindowKind::Incognito
-        && (order.len() > 1 || crate::library::swipe_reachable(c.state, window_id.as_str()));
+    let index = index.filter(|_| {
+        order.len() > 1 || crate::library::swipe_reachable(c.state, window_id.as_str())
+    });
     let pane = crate::window::panes::redraw_here_keeping_parts();
     let leading = window_id.clone();
     let redraw = move |window: &mut Window, cx: &mut App| {
@@ -2031,11 +2049,10 @@ pub(crate) fn swipe_handler(
     };
     let state = std::sync::Arc::clone(c.state);
     move |event, window, cx| {
-        if !enabled {
+        let Some(index) = index else {
             return;
-        }
+        };
         let now = crate::sidebar::motion_clock::now();
-        let index = order.iter().position(|id| *id == current).unwrap_or(0);
         let (dx, dy) = match event.delta {
             ScrollDelta::Pixels(delta) => {
                 (crate::scale::points(delta.x), crate::scale::points(delta.y))
@@ -2289,7 +2306,7 @@ fn morphing_sidebar(
     };
     let slide = crate::library::layout::slide(morph.lead, morph.room, trailing);
     let edge = |width: f32| if trailing { shown_w - width } else { 0.0 };
-    let swipe: SwipeHandler = std::rc::Rc::new(swipe_handler(&inner_chrome, base));
+    let swipe: SwipeHandler = std::rc::Rc::new(swipe_handler(&inner_chrome, base, paging_index(c)));
     div()
         .id("sidebar")
         .debug_selector(|| "sidebar".into())
@@ -2448,6 +2465,20 @@ mod tests {
         );
         assert!(docked_after(false, 11.0) && !docked_after(false, 12.0));
         assert!(docked_after(true, 0.5) && !docked_after(true, 1.0));
+        assert_eq!(resting_list_viewport(406.0, 94.0), 500.0);
+        assert_eq!(resting_list_viewport(406.0, -10.0), 406.0);
+        assert!(!dock_during(
+            false,
+            resting_list_viewport(406.0, 94.0),
+            430.0,
+            None
+        ));
+        assert!(dock_during(
+            false,
+            resting_list_viewport(406.0, 0.0),
+            430.0,
+            None
+        ));
         let fb = |a, h, i| {
             let b = field_buttons(a, h, i);
             (b.leading, b.page, b.site_controls)

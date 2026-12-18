@@ -1885,7 +1885,7 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
 }
 
 - (void)tabDidCommitDocument:(ArdiaCoreTab *)tab {
-  ACClearPageFrame(tab);
+  ACPageDocumentCommitted(tab);
   ACCaptureTabMoved(TabIdent(tab));
   DropUnclaimedExternalAsks(tab);
   [ABPopupWindow dismissExternalAsksForTab:tab];

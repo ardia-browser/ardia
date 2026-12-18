@@ -14,11 +14,14 @@
 - (BOOL)isOccluded {
   return self.occluded;
 }
+- (NSTimer *)timer {
+  return [objc_getAssociatedObject(self, &kOcclusionFrame) valueForKey:@"timer"];
+}
 - (NSTimer *)change:(BOOL)occluded {
   self.occluded = occluded;
   [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidChangeOcclusionStateNotification
                                                     object:self userInfo:@{@"WindowOcclusionCheckerMac": @YES}];
-  return [objc_getAssociatedObject(self, &kOcclusionFrame) valueForKey:@"timer"];
+  return self.timer;
 }
 @end
 
@@ -81,6 +84,33 @@ int main() {
     assert(widget.layer.sublayers.lastObject == live);
     [release fire];
     assert(!preview.superlayer);
+
+    ACPageDocumentCommitted(core);
+    assert(!tab.timer.valid);
+    tab.reply = nil;
+    NSDate *deadline = [tab change:YES].fireDate;
+    ACPageDocumentCommitted(core);
+    assert(tab.timer.valid && [tab.timer.fireDate isEqual:deadline]);
+    [tab.timer fire];
+    assert(tab.reply);
+    void (^previousDocument)(CGImageRef) = tab.reply;
+    tab.reply = nil;
+    ACPageDocumentCommitted(core);
+    previousDocument(picture);
+    assert(widget.layer.sublayers.count == 1);
+    [tab.timer fire];
+    assert(tab.reply);
+    tab.reply(picture);
+    assert(widget.layer.sublayers.count == 2);
+    ACPageDocumentCommitted(core);
+    assert(widget.layer.sublayers.count == 1 && tab.timer.valid);
+    [tab.timer fire];
+    tab.reply(picture);
+    assert(widget.layer.sublayers.count == 2);
+    NSTimer *cleanup = [tab change:NO];
+    [[tab change:YES] fire];
+    tab.reply(nullptr);
+    assert(!cleanup.valid && widget.layer.sublayers.count == 1);
 
     [[tab change:YES] fire];
     void (^late)(CGImageRef) = tab.reply;

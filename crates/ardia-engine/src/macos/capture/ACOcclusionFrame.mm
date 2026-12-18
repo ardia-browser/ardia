@@ -4,6 +4,7 @@
 #import <objc/runtime.h>
 
 static NSTimeInterval captureDelay;
+static constexpr NSTimeInterval kCaptureAfterCommit = 1;
 static constexpr NSTimeInterval kReleaseAfterReturn = 4;
 
 extern "C" void ardia_bridge_set_occlusion_preview_delay(uint32_t seconds) {
@@ -38,6 +39,7 @@ static CGImageRef CreatePreview(CGImageRef image) {
 @interface ACOcclusionFrame : NSObject
 @property(nonatomic, weak) ArdiaCoreTab *tab;
 - (void)clear;
+- (void)documentCommitted;
 @end
 
 @implementation ACOcclusionFrame {
@@ -60,6 +62,7 @@ static CGImageRef CreatePreview(CGImageRef image) {
 }
 
 - (void)capture:(NSWindow *)window {
+  _timer = nil;
   NSView *page = _tab.view;
   if (!window || page.window != window || page.hiddenOrHasHiddenAncestor || !PageOccluded(window)) return;
   Class pageView = NSClassFromString(@"ArdiaCorePageView");
@@ -92,18 +95,32 @@ static CGImageRef CreatePreview(CGImageRef image) {
   }
 }
 
+- (void)armCapture:(NSWindow *)window after:(NSTimeInterval)delay {
+  [self clear];
+  __weak ACOcclusionFrame *owner = self;
+  __weak NSWindow *host = window;
+  _timer = [NSTimer scheduledTimerWithTimeInterval:delay repeats:NO block:^(NSTimer *) {
+    [owner capture:host];
+  }];
+}
+
+- (void)documentCommitted {
+  NSWindow *window = _tab.view.window;
+  if (!PageOccluded(window)) return [self clear];
+  if (_timer.valid && !_preview) return;
+  [self armCapture:window after:kCaptureAfterCommit];
+}
+
 - (void)changed:(NSNotification *)note {
   NSWindow *window = note.object;
   if (!note.userInfo[@"WindowOcclusionCheckerMac"] || _tab.view.window != window) return;
+  if (PageOccluded(window)) return [self armCapture:window after:captureDelay];
   ++_generation;
   [_timer invalidate];
-  BOOL occluded = PageOccluded(window);
-  if (!occluded && !_preview) return;
+  if (!_preview) return;
   __weak ACOcclusionFrame *owner = self;
-  __weak NSWindow *host = window;
-  _timer = [NSTimer scheduledTimerWithTimeInterval:occluded ? captureDelay : kReleaseAfterReturn repeats:NO block:^(NSTimer *) {
-    if (occluded) [owner capture:host];
-    else [owner clear];
+  _timer = [NSTimer scheduledTimerWithTimeInterval:kReleaseAfterReturn repeats:NO block:^(NSTimer *) {
+    [owner clear];
   }];
 }
 @end
@@ -126,4 +143,8 @@ void ACNotePageShown(ArdiaCoreTab *tab, BOOL shown) {
 
 void ACClearPageFrame(ArdiaCoreTab *tab) {
   [(ACOcclusionFrame *)objc_getAssociatedObject(tab, &kOcclusionFrame) clear];
+}
+
+void ACPageDocumentCommitted(ArdiaCoreTab *tab) {
+  [(ACOcclusionFrame *)objc_getAssociatedObject(tab, &kOcclusionFrame) documentCommitted];
 }

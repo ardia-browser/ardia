@@ -320,11 +320,15 @@ fn payload(completion: Completion) -> EngineResult<Value> {
 }
 
 fn occlusion_preview_delay(args: &[String]) -> u32 {
+    const NATIVE_HOLD_SECONDS: u32 = 10 * 60;
     args.iter()
         .take_while(|arg| arg.as_str() != "--")
         .filter_map(|arg| arg.strip_prefix("--enable-features="))
         .flat_map(|list| list.split(','))
         .find_map(|feature| {
+            if feature == "HoldCompositorWhileOccluded" {
+                return Some(NATIVE_HOLD_SECONDS);
+            }
             feature
                 .strip_prefix("HoldCompositorWhileOccluded:hold_for/")?
                 .strip_suffix('s')?
@@ -2171,6 +2175,8 @@ mod tests {
     fn occlusion_preview_only_precedes_the_effective_compositor_deadline() {
         let mut launch = crate::launch::LaunchOptions::new("profile");
         assert_eq!(occlusion_preview_delay(&launch.to_args()), 118);
+        launch.extra_switches = vec!["--enable-features=HoldCompositorWhileOccluded".into()];
+        assert_eq!(occlusion_preview_delay(&launch.to_args()), 598);
         launch.extra_switches =
             vec!["--enable-features=HoldCompositorWhileOccluded:hold_for/5s".into()];
         assert_eq!(occlusion_preview_delay(&launch.to_args()), 3);

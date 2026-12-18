@@ -6,15 +6,28 @@ use crate::coordinator::AppCoordinator;
 
 impl AppCoordinator {
     #[cfg(target_os = "macos")]
-    pub(crate) fn hold_auto_pip_for_window_exit(&self) {
+    pub(crate) fn hold_auto_pip_for_window_exit(&self, window_id: &ardia_state::WindowId) {
         if let Some(engine) = self.engine() {
-            let now = self.clock_now();
-            self.bridge
-                .lock()
-                .media
-                .full_screen_pip_hold
-                .hold_for(now, super::AUTO_PIP_FULL_SCREEN_TAIL);
-            self.apply_auto_pip_for(&self.store.snapshot(), &engine);
+            let snapshot = self.store.snapshot();
+            let tab = snapshot
+                .shown_peek(window_id.as_str())
+                .map(|peek| peek.tab_id.clone())
+                .or_else(|| {
+                    snapshot
+                        .window(window_id.as_str())
+                        .and_then(|window| window.active_tab())
+                        .cloned()
+                });
+            if let Some(tab) = tab {
+                let now = self.clock_now();
+                self.bridge.lock().media.full_screen_pip_hold.hold_for(
+                    window_id.clone(),
+                    tab,
+                    now,
+                    super::AUTO_PIP_FULL_SCREEN_TAIL,
+                );
+            }
+            self.apply_auto_pip_for(&snapshot, &engine);
         }
     }
 

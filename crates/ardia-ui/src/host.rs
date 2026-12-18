@@ -617,7 +617,7 @@ pub trait UiHost: Send + Sync + 'static {
         true
     }
 
-    fn will_exit_page_full_screen(&self) {}
+    fn will_exit_page_full_screen(&self, _window_id: WindowId) {}
 
     fn window_transitions(&self, _window_id: &WindowId) -> u64 {
         0

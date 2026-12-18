@@ -1014,8 +1014,8 @@ impl UiHost for AppCoordinator {
     }
 
     #[cfg(target_os = "macos")]
-    fn will_exit_page_full_screen(&self) {
-        self.hold_auto_pip_for_window_exit();
+    fn will_exit_page_full_screen(&self, window_id: WindowId) {
+        self.hold_auto_pip_for_window_exit(&window_id);
     }
 
     fn window_corner(&self, window: &gpui::Window) -> Option<ardia_ui::WindowCorner> {

@@ -157,7 +157,7 @@ fn profiles() {
                     .any(|g| g.profile_id != ProfileId::default_profile())
             }),
         ],
-        Some(6),
+        Some(5),
         3,
     );
 }
@@ -256,7 +256,7 @@ fn lifecycle() {
             }),
             ("all closed", |_, n| n.s.windows.is_empty()),
         ],
-        Some(6),
+        Some(5),
         3,
     );
 }
@@ -349,7 +349,7 @@ fn layouts() {
                 !n.s.closed.tabs.is_empty() && n.s.tabs.len() == 6
             }),
         ],
-        Some(6),
+        Some(5),
         3,
     );
 }

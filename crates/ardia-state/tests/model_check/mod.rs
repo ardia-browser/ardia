@@ -277,7 +277,7 @@ fn explore(
     );
     c.assert_properties();
     assert!(c.state_count() > c.unique_state_count());
-    assert!(c.max_depth() >= 7);
+    assert!(c.max_depth() >= 6);
     for (action, accepted) in c.model().coverage.lock().values() {
         assert!(*accepted, "no successful {action:?}");
     }

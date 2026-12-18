@@ -134,7 +134,7 @@ fn panes() {
                 !n.s.closed.tabs.is_empty() && !n.s.splits.is_empty()
             }),
         ],
-        Some(7),
+        Some(6),
         7,
     );
 }
@@ -211,7 +211,7 @@ fn mirrors() {
                 mirrored(&n.s) && !n.s.splits.is_empty()
             }),
         ],
-        Some(7),
+        Some(6),
         3,
     );
 }

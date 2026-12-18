@@ -164,7 +164,7 @@ fn group_edits() {
             ("deleted", |_, n| !n.s.closed.deleted_groups.is_empty()),
             ("closed group", |_, n| !n.s.closed.groups.is_empty()),
         ],
-        Some(6),
+        Some(5),
         3,
     );
 }

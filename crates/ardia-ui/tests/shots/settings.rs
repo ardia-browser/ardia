@@ -182,7 +182,7 @@ pub(super) fn shoot_the_save_passwords_note_in_settings() {
 }
 
 pub(super) fn shoot_settings_in_each_language() {
-    for (language, query) in [("en", "downloads"), ("zh-Hans", "下载")] {
+    for (language, query) in [("en", "downloads"), ("zh-Hans", "下载"), ("pt-BR", "abas")] {
         for (pane, name) in [(Pane::General, "general"), (Pane::Tabs, "tabs")] {
             let mut shot = settings_shot(language, pane);
             shot.save(&format!("settings-{name}-{language}"), 0, 2000);
@@ -203,7 +203,7 @@ pub(super) fn shoot_settings_in_each_language() {
 }
 
 pub(super) fn shoot_the_browser_window_in_each_language() {
-    for language in ["en", "zh-Hans"] {
+    for language in ["en", "zh-Hans", "pt-BR"] {
         let mut shot = Shot::open(|host, window| {
             host.dispatch(Action::UpdateSettings {
                 patch: SettingsPatch::new()

@@ -5,6 +5,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,8 +18,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -30,6 +36,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -43,13 +50,17 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.Surface
+import com.ardia.android.browse.selected
 import com.ardia.android.browse.parseTone
 import com.ardia.android.reading.PinchPageHost
 import com.ardia.android.theme.LocalBarLook
@@ -72,13 +83,14 @@ import com.ardia.mobile.barPresentation
 import com.ardia.mobile.displayUrl
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
-fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, deckTransition: DeckTransitionController) {
+fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, deckTransition: DeckTransitionController, trayColor: Color?) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val snapshot by browser.snapshot.collectAsState()
-    val selected by browser.selectedTab.collectAsState()
+    val selected = snapshot.selected()
     val pictureRevision by browser.pictures.revision.collectAsState()
     val reduceMotion = LocalReduceMotion.current
     val pager = rememberTabSwipeController()
@@ -141,12 +153,9 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
     }
     fun incoming(cardSide: Int): IncomingPose =
         TabSwipePhysics.incomingPose(cardSide, pager.offset.value, pager.width, hasLeft, hasRight, reduceMotion)
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(scheme.surface)
-            .onSizeChanged { pager.width = it.width.toFloat() },
-    ) {
+    val pageState = page?.state?.collectAsState()?.value
+    val docked = pageState?.hasBottomBar == true
+    BrowsingScaffold(browser, page, miniPlayer, pager, docked = docked, trayColor = trayColor) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -206,7 +215,77 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
                 )
             }
         }
-        BrowsingBar(browser, page, miniPlayer, pager)
+    }
+}
+
+internal fun PageState.trayBackground(): Int? = bottomBarColor ?: backgroundColor ?: themeColor
+
+@Composable
+private fun BrowsingScaffold(
+    browser: Browser,
+    page: Page?,
+    miniPlayer: MiniPlayerView,
+    pager: TabSwipeController,
+    docked: Boolean,
+    trayColor: Color?,
+    content: @Composable () -> Unit,
+) {
+    val reduceMotion = LocalReduceMotion.current
+    val trayScheme = LocalBarLook.current.scheme ?: MaterialTheme.colorScheme
+    var lastTrayColor by remember { mutableStateOf(trayColor) }
+    if (docked) lastTrayColor = trayColor
+    val background = (if (docked) trayColor else lastTrayColor) ?: trayScheme.surface
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    val navigation = WindowInsets.navigationBars
+    val navigationBottom by remember(density, ime, navigation) {
+        derivedStateOf { if (ime.getBottom(density) > 0) 0 else navigation.getBottom(density) }
+    }
+    val expandedHeight = Bar.height + Bar.inset * 2 + miniPlayerRoom(miniPlayer, Surface.Browsing, false)
+    val clearance = expandedHeight.value + navigationBottom / density.density
+    LaunchedEffect(page, clearance) { page?.setFooterClearance(clearance) }
+    val dockProgress by animateFloatAsState(
+        targetValue = if (docked) 1f else 0f,
+        animationSpec = when {
+            reduceMotion -> tween(0)
+            docked -> tween(240, easing = Emphasized)
+            else -> tween(420, easing = FastOutSlowInEasing)
+        },
+        label = "dockTray",
+    )
+    Layout(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (docked) Modifier.background(background) else Modifier)
+            .windowInsetsPadding(ime)
+            .onSizeChanged { pager.width = it.width.toFloat() },
+        content = {
+            Box(Modifier.fillMaxSize()) { content() }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = dockProgress }
+                    .background(background),
+            )
+            Box(Modifier.fillMaxWidth()) {
+                BrowsingBar(browser, page, miniPlayer, pager, docked = docked, dockProgress = dockProgress)
+            }
+        },
+    ) { children, constraints ->
+        val bar = children[2].measure(constraints.copy(minHeight = 0))
+        val barTop = constraints.maxHeight - bar.height
+        val pageHeight = if (docked) {
+            (constraints.maxHeight - (bar.height * dockProgress).roundToInt()).coerceAtLeast(0)
+        } else {
+            constraints.maxHeight
+        }
+        val viewport = children[0].measure(Constraints.fixed(constraints.maxWidth, pageHeight))
+        val tray = children[1].measure(Constraints.fixed(constraints.maxWidth, bar.height))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            viewport.place(0, 0)
+            if (dockProgress > 0.001f) tray.place(0, barTop)
+            bar.place(0, barTop)
+        }
     }
 }
 
@@ -228,7 +307,7 @@ fun PageLayer(browser: Browser, page: Page?) {
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 val settings by browser.store.settingValues.collectAsState()
                 val swipe = swipeModeOf((settings[SettingKey.SWIPE_NAVIGATION] as? SettingValue.Text)?.v1)
-                if (page != null) PinchPageHost(page, browser.reading, swipe, browser::showDeck)
+                if (page != null) key(page.id) { PinchPageHost(page, browser.reading, swipe, browser::showDeck) }
             }
         }
     }
@@ -314,10 +393,16 @@ fun browsingBarPresentation(
 )
 
 @Composable
-fun BrowsingBar(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, pager: TabSwipeController? = null) {
-    val selected by browser.selectedTab.collectAsState()
-    val tab = selected ?: return
+fun BrowsingBar(
+    browser: Browser,
+    page: Page?,
+    miniPlayer: MiniPlayerView,
+    pager: TabSwipeController? = null,
+    docked: Boolean = false,
+    dockProgress: Float = if (docked) 1f else 0f,
+) {
     val snapshot by browser.snapshot.collectAsState()
+    val tab = snapshot.selected() ?: return
     val settings by browser.store.settingValues.collectAsState()
     val finding by browser.finding.collectAsState()
     val state = page?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)
@@ -384,12 +469,18 @@ fun BrowsingBar(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, pager
         line.filter { it.id != tab.id }.sortedByDescending { it.lastActiveMs }.take(5).map { it.id to it.title.ifBlank { shownHost(it.url) } }
     }
     MaterialTheme(colorScheme = LocalBarLook.current.scheme ?: MaterialTheme.colorScheme) {
-        Box(Modifier.fillMaxSize()) {
+        val topPadding = Bar.inset * dockProgress
+        val playerRoom = if (docked) miniPlayerRoom(miniPlayer, Surface.Browsing, false) else 0.dp
+        Box(
+            Modifier.fillMaxWidth()
+                .padding(top = if (finding) topPadding + playerRoom else topPadding),
+        ) {
             BarPlace {
                 if (finding && page != null) {
                     FindBar(page, onClose = browser::endFind)
                 } else {
                     FoldingPageBar(
+                        playerRoom = playerRoom,
                         collapsed = collapsed,
                         model = model,
                         bar = { modifier ->

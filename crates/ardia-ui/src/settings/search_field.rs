@@ -3,6 +3,7 @@ use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window,
 
 use super::{PANE_TILE, SettingsWindowView};
 use crate::primitives::controls::{KeyCap, field_metrics, search_field_box};
+use crate::primitives::glass::{GlassRole, glass_surface_styled};
 use crate::primitives::text_input;
 use crate::primitives::tokens::{
     HAIRLINE, THICK_HAIRLINE, border, capsule, line_height, space, spacing, type_size,
@@ -116,14 +117,13 @@ impl SettingsWindowView {
         }
         div()
             .relative()
-            .child(crate::primitives::glass::glass_surface_on(
+            .child(glass_surface_styled(
                 div()
                     .id("settings-search-glass")
                     .absolute()
                     .inset_0()
                     .rounded(px(capsule(field_metrics::TEXT_HEIGHT))),
-                crate::primitives::glass::GlassRole::Command,
-                p.glass_panel_tint,
+                GlassRole::Command.style(p.glass_panel_tint),
             ))
             .child(field)
             .into_any_element()

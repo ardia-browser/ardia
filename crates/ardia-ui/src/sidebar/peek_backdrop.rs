@@ -14,8 +14,6 @@ use crate::window::backdrop_fallback::{PanelFallback, panel_element};
 use crate::window::layout::Rect;
 use crate::window::place_at::PlaceAt;
 
-pub const PANEL_SHADOW_Y: f32 = 6.0;
-pub const PANEL_SHADOW_RADIUS: f32 = 20.0;
 pub const PANEL_RIM: f32 = 0.5;
 
 #[derive(IntoElement)]
@@ -84,20 +82,32 @@ impl RenderOnce for SidebarBackdrop {
 }
 
 pub fn panel_shadow(look: &Look) -> Vec<BoxShadow> {
-    vec![crate::primitives::controls::shadow(
-        gpui::black().opacity(look.surface().theme.roles.panel_shadow_opacity),
-        PANEL_SHADOW_Y,
-        PANEL_SHADOW_RADIUS,
+    raised_shadow(look, 1.0)
+}
+
+fn raised_shadow(look: &Look, elevation: f32) -> Vec<BoxShadow> {
+    let mut shadow_color = look.surface().p.panel_shadow;
+    shadow_color.a *= elevation.clamp(0.0, 1.0);
+    vec![crate::primitives::controls::level_shadow(
+        shadow_color,
+        &ardia_theme::tokens::shadow::FLOATING_SIDEBAR,
     )]
 }
 
 pub fn panel_rim(look: &Look, radius: f32) -> Div {
+    raised_rim(look, radius, 1.0)
+}
+
+fn raised_rim(look: &Look, radius: f32, elevation: f32) -> Div {
+    let mut colour = hsla(look.surface().theme.roles.panel_border);
+    colour.a *= elevation.clamp(0.0, 1.0);
     div()
         .absolute()
         .inset_0()
         .rounded(px(radius))
+        .continuous_corners()
         .border(px(PANEL_RIM))
-        .border_color(hsla(look.surface().theme.roles.panel_border))
+        .border_color(colour)
 }
 
 pub(crate) fn hover_card_surface(
@@ -108,24 +118,16 @@ pub(crate) fn hover_card_surface(
     painted: Option<PanelFallback>,
     body: impl IntoElement,
 ) -> gpui::Stateful<gpui::Div> {
-    use crate::sidebar::hover_card::PANEL_RADIUS;
-    let panel = panel.relative().w(px(frame.w)).rounded(px(PANEL_RADIUS));
-    if look.glass {
-        return crate::primitives::glass::glass_surface_on(
-            panel,
-            crate::primitives::glass::GlassRole::Popover,
-            look.p.glass_panel_tint,
-        )
-        .child(body);
-    }
-    panel
-        .shadow(panel_shadow(look))
-        .child(
-            SidebarBackdrop::new("hover-card-backdrop", look, window, frame, PANEL_RADIUS)
-                .painted(painted),
-        )
+    let radius = ardia_theme::tokens::radius::card();
+    look.p
+        .sidebar_hover_panel(panel.w(px(frame.w)), radius, |shell| {
+            shell.shadow(panel_shadow(look)).child(
+                SidebarBackdrop::new("hover-card-backdrop", look, window, frame, radius)
+                    .painted(painted),
+            )
+        })
         .child(body)
-        .child(panel_rim(look, PANEL_RADIUS))
+        .when(!look.glass, |this| this.child(panel_rim(look, radius)))
 }
 
 pub struct FloatingCard {
@@ -135,6 +137,7 @@ pub struct FloatingCard {
     pub radius: f32,
     pub keep_active: bool,
     pub painted: Option<PanelFallback>,
+    pub elevation: f32,
 }
 
 pub fn floating_card(
@@ -150,13 +153,15 @@ pub fn floating_card(
         radius,
         keep_active,
         painted,
+        elevation,
     } = card;
+    let radius = radius * elevation.clamp(0.0, 1.0);
     shell
         .place_at(rect)
         .rounded(px(radius))
         .occlude()
         .child(crate::content::web_slot::page_hole(radius))
-        .shadow(panel_shadow(look))
+        .shadow(raised_shadow(look, elevation))
         .child(
             SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
                 .sidebar_tint(look.glass)
@@ -164,7 +169,7 @@ pub fn floating_card(
                 .painted(painted),
         )
         .child(body)
-        .child(panel_rim(look, radius))
+        .child(raised_rim(look, radius, elevation))
 }
 
 pub const UNMEASURED_HEIGHT: f32 = 120.0;
@@ -297,6 +302,35 @@ mod tests {
     use super::*;
     use ardia_theme::{ProfileColor, Theme, ThemeFamily};
     use gpui::Rgba;
+
+    #[test]
+    fn the_floating_sidebar_casts_its_token_shadow_at_the_theme_panel_opacity() {
+        let state = ardia_state::BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(
+                ardia_state::persistence::session::LoadOptions::default(),
+            ),
+            0,
+        );
+        for appearance in [gpui::WindowAppearance::Light, gpui::WindowAppearance::Dark] {
+            let look = Look::new(&state, "missing", appearance);
+            let level = ardia_theme::tokens::shadow::FLOATING_SIDEBAR;
+            let shadows = panel_shadow(&look);
+            assert_eq!(shadows.len(), 1);
+            assert_eq!(
+                shadows[0].blur_radius,
+                gpui::px(level.radius * crate::scale::current())
+            );
+            assert_eq!(
+                shadows[0].offset.y,
+                gpui::px(level.offset[1] * crate::scale::current())
+            );
+            assert!(
+                (shadows[0].color.a - look.theme.roles.panel_shadow_opacity).abs() < 1e-4,
+                "{appearance:?}"
+            );
+            assert!((level.opacity(look.dark) - shadows[0].color.a).abs() < 1e-4);
+        }
+    }
 
     #[test]
     fn a_hover_card_backdrop_frames_its_measured_bounds_and_falls_back_to_its_origin() {

@@ -1,3 +1,5 @@
+#[cfg(feature = "dev-dylib")]
+extern crate ardia_dev_dylib as _;
 pub mod alert;
 pub mod bookmarks_bar;
 pub mod chrome_slots;
@@ -24,6 +26,7 @@ pub mod ntp;
 pub mod omnibox;
 pub mod onboarding;
 pub mod pages;
+pub mod platform;
 pub use ardia_state::platform_copy;
 pub mod plugins;
 pub mod popovers;
@@ -176,7 +179,7 @@ pub fn open_little_ardia_window(
         resizable: true,
         deep_color: false,
     });
-    options.kind = window::floating_kind();
+    options.kind = window::little_ardia_kind(host.opens_as_child_popup(&target.window_id), cx);
     options.window_decorations = Some(window::client_frame::wanted_decorations(
         state.settings.window_buttons,
     ));
@@ -267,7 +270,7 @@ fn open_settings(
         cx,
     );
     options.show = show;
-    options.kind = window::floating_kind();
+    options.kind = window::floating_kind_on(crate::platform::current(cx));
     options.window_decorations = Some(window::client_frame::wanted_decorations(
         host.store().snapshot().settings.window_buttons,
     ));
@@ -339,7 +342,7 @@ fn open_import(
         cx,
     );
     options.show = show;
-    options.kind = window::floating_kind();
+    options.kind = window::floating_kind_on(crate::platform::current(cx));
     let handle = cx.open_window(options, move |window, cx| {
         cx.new(|cx| import::ImportWindowView::new(host, window, cx))
     })?;

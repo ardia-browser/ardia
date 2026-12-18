@@ -154,7 +154,7 @@ impl<'a, V: gpui::Render + 'static> Win<'a, V> {
     }
 
     fn keys(&mut self, keys: &str) {
-        let k = chord(keys);
+        let k = super::support::chord_on(self.cx.read(crate::platform::current), keys);
         self.cx.simulate_keystrokes(self.handle.into(), &k);
         self.cx.run_until_parked();
     }
@@ -164,7 +164,6 @@ impl<'a, V: gpui::Render + 'static> Win<'a, V> {
         self.cx.run_until_parked();
     }
 
-    #[cfg(target_os = "macos")]
     fn replace_field(&mut self, sel: &'static str, text: &str) {
         self.click(sel);
         self.keys("cmd-a");
@@ -268,7 +267,6 @@ impl<'a> Win<'a, SettingsWindowView> {
         self.dispatch(Action::UpdateProfile { profile, patch });
     }
 
-    #[cfg(target_os = "macos")]
     fn type_profile_name(&mut self, name: &str) {
         self.click("settings-pane:Profiles");
         self.replace_field("profile-name", name);
@@ -459,7 +457,6 @@ fn settings_reset_requires_consent_and_clears_keyboard_and_mouse_together(cx: &m
     assert!(s.cfg().shortcuts.is_empty() && s.cfg().mouse_shortcuts.is_empty());
 }
 
-#[cfg(target_os = "macos")]
 #[gpui::test]
 fn settings_invalid_address_keeps_the_last_valid_page(cx: &mut TestAppContext) {
     let mut s = Win::settings_on(cx, "settings-pane:Tabs");
@@ -749,8 +746,11 @@ fn sidebar_text_size_slider_keys_and_menu_resize_the_sidebar_live(cx: &mut TestA
 
     let ring_on_slider = |s: &mut Win<'_, SettingsWindowView>| {
         let slider = s.bounds("slider:sidebarTextSize").expect("slider");
-        s.bounds("focus-ring")
-            .is_some_and(|ring| (ring.center().y - slider.center().y).abs() < px(2.))
+        s.bounds("focus-ring").is_some_and(|ring| {
+            (ring.center().y - slider.center().y).abs() < px(2.)
+                && ring.left() <= slider.center().x
+                && slider.center().x <= ring.right()
+        })
     };
     let mut tabs = 0;
     while !ring_on_slider(&mut s) {
@@ -899,7 +899,6 @@ fn linux_settings_choose_native_buttons_traffic_lights_or_none(cx: &mut TestAppC
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn the_custom_clean_up_sheet_checks_and_saves_its_time(cx: &mut TestAppContext) {
     let mut s = Win::settings(cx);
     s.update(|v, w, cx| v.open_clean_up_sheet(w, cx));
@@ -925,7 +924,6 @@ fn the_custom_clean_up_sheet_checks_and_saves_its_time(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn the_profile_name_field_saves_on_enter_blur_close_and_trims_padding(cx: &mut TestAppContext) {
     let mut s = Win::settings_on(cx, "settings-pane:Profiles");
     assert_eq!(s.profile_field(), s.first_profile().name);
@@ -1192,14 +1190,16 @@ fn settings_slash_hint_tracks_interface_style_and_focus(cx: &mut TestAppContext)
             from_sync: false,
         });
         assert_eq!(s.bounds("settings-search-hint"), Some(hint));
-        assert_eq!(has_glass(&mut s), style == "glass");
+        assert_eq!(
+            has_glass(&mut s),
+            style == "glass",
+            "the Settings nav search field wears glass only in the glass style, as in macOS System Settings ({style})"
+        );
         if style == "glass" {
             s.keys("/");
             assert!(!s.has("settings-search-hint"));
-            assert!(has_glass(&mut s));
             s.keys("escape");
             assert_eq!(s.bounds("settings-search-hint"), Some(hint));
-            assert!(has_glass(&mut s));
         }
     }
 }
@@ -1318,6 +1318,66 @@ fn mac_settings_search_filters_shortcuts_lists_app_menu_and_reveals_rows(cx: &mu
     s.keys("cmd-f");
     s.typed("zzzz");
     assert!(s.has("settings-no-results"));
+}
+
+#[gpui::test]
+fn settings_no_results_wraps_inside_the_search_column(cx: &mut TestAppContext) {
+    let mut s = Win::settings_search(cx, "zzqxv");
+    let column = s.bounds("settings-no-results").expect("no results shown");
+    for part in ["empty-state-title", "empty-state-subtitle"] {
+        let drawn = s.bounds(part).expect(part);
+        assert!(
+            drawn.left() >= column.left() && drawn.right() <= column.right(),
+            "{part} {drawn:?} stays inside the search column {column:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn little_ardia_offers_keep_window_on_top_where_the_desktop_has_no_menu_bar(
+    cx: &mut TestAppContext,
+) {
+    let (mut w, little) = open_little(cx, |_| {});
+    let offered = crate::window::offers_keep_on_top_button_on(Platform::current(), false);
+    assert_eq!(w.has("little-keep-on-top"), offered);
+    if !offered {
+        return;
+    }
+    let copy = w.bounds("little-copy").expect("Copy Link");
+    let pin = w.bounds("little-keep-on-top").expect("Keep Window on Top");
+    assert!(pin.origin.x < copy.origin.x);
+    w.click("little-keep-on-top");
+    assert!(w.has_call(&HostCall::AppCommand {
+        window: little,
+        command: "toggleKeepOnTop".into(),
+    }));
+}
+
+#[test]
+fn keep_window_on_top_shows_whether_little_ardia_is_pinned() {
+    use crate::little_ardia::KeepOnTopButton;
+    assert_eq!(KeepOnTopButton::shown(false, true), KeepOnTopButton::Hidden);
+    assert_eq!(
+        KeepOnTopButton::shown(false, false),
+        KeepOnTopButton::Hidden
+    );
+    assert_eq!(KeepOnTopButton::shown(true, true), KeepOnTopButton::Pinned);
+    assert_eq!(
+        KeepOnTopButton::shown(true, false),
+        KeepOnTopButton::Unpinned
+    );
+    assert_eq!(KeepOnTopButton::default(), KeepOnTopButton::Hidden);
+    let pinned = crate::little_ardia::keep_on_top_button(true);
+    let loose = crate::little_ardia::keep_on_top_button(false);
+    assert_eq!(pinned.glyph, crate::primitives::icons::Icon::PinFill);
+    assert_eq!(loose.glyph, crate::primitives::icons::Icon::Pin);
+    assert_eq!(pinned.tooltip.as_ref(), "Stop Keeping Window on Top");
+    assert_eq!(loose.tooltip.as_ref(), "Keep Window on Top");
+    assert_eq!(pinned.msg, loose.msg);
+    assert_eq!(
+        pinned.msg,
+        crate::msg::Msg::Command(crate::little_ardia::KEEP_ON_TOP_COMMAND.into())
+    );
 }
 
 #[gpui::test]
@@ -2121,12 +2181,10 @@ fn opened_kind<V: 'static>(w: &mut Win<'_, V>) -> gpui::WindowKind {
 }
 
 #[gpui::test]
-fn settings_import_and_little_ardia_float_over_the_browser_on_linux(cx: &mut TestAppContext) {
-    let floating = if cfg!(target_os = "linux") {
-        gpui::WindowKind::Floating
-    } else {
-        gpui::WindowKind::Normal
-    };
+fn settings_import_and_alerts_float_over_the_browser_on_linux_while_little_ardia_stays_regular(
+    cx: &mut TestAppContext,
+) {
+    let floating = crate::window::floating_kind_on(cx.read(crate::platform::current));
     {
         let mut settings = Win::settings(cx);
         assert_eq!(opened_kind(&mut settings), floating, "Settings");
@@ -2141,7 +2199,11 @@ fn settings_import_and_little_ardia_float_over_the_browser_on_linux(cx: &mut Tes
     }
     {
         let (mut little, _) = open_little(cx, |_| {});
-        assert_eq!(opened_kind(&mut little), floating, "Little Ardia");
+        assert_eq!(
+            opened_kind(&mut little),
+            gpui::WindowKind::Normal,
+            "Little Ardia is a regular window that Keep Window on Top pins, not a dialog of the browser window"
+        );
     }
     {
         let mut onboarding = Win::onboarding(cx, |_| {});
@@ -2153,4 +2215,18 @@ fn settings_import_and_little_ardia_float_over_the_browser_on_linux(cx: &mut Tes
     }
     let alert = crate::alert::window_options(gpui::Bounds::default());
     assert_eq!(alert.kind, floating, "an alert");
+}
+
+#[gpui::test]
+fn every_settings_slider_track_is_the_same_width(cx: &mut TestAppContext) {
+    let mut s = Win::settings_on(cx, "settings-pane:Appearance");
+    s.reveal("appearance.pageFrame");
+    let frame = s.bounds("slider:pageFrame").expect("page frame slider");
+    let value_and_gap = 36. + crate::primitives::tokens::space::M;
+    let frame_track = frame.size.width - px(value_and_gap);
+    s.reveal("appearance.sidebarTextSize");
+    let text_size = s
+        .bounds("slider:sidebarTextSize")
+        .expect("text size slider");
+    assert_eq!(text_size.size.width, frame_track);
 }

@@ -36,7 +36,14 @@ struct Pages {
 }
 
 fn profile_wheel() -> WheelBurst {
-    if cfg!(target_os = "linux") {
+    profile_wheel_on(ardia_state::platform::Platform::current())
+}
+
+fn profile_wheel_on(platform: ardia_state::platform::Platform) -> WheelBurst {
+    if ardia_state::platform::PlatformProfile::for_os(platform)
+        .input
+        .wheel_burst_quiet_hold
+    {
         WheelBurst::held_until_quiet(WHEEL_QUIET)
     } else {
         WheelBurst::default()
@@ -109,6 +116,15 @@ impl Pager {
 
     pub fn animating(&self) -> bool {
         self.swipe.animating()
+    }
+
+    pub fn motion_mark(&self) -> (bool, bool, u32, Option<u32>) {
+        (
+            self.moving(),
+            self.engaged(),
+            self.swipe.last_position().to_bits(),
+            self.swipe.settling_to().map(f32::to_bits),
+        )
     }
 
     pub fn swallows_momentum(&self) -> bool {
@@ -253,6 +269,28 @@ crate::window::forget::window_state! {
     static PAGERS: HashMap<String, Pager>;
 }
 
+pub fn gesture_phase(event: &gpui::ScrollEvent, window: &str) -> Option<Phase> {
+    use gpui::{ScrollDelta, ScrollPhase, TouchPhase};
+    match event.gesture_phase {
+        ScrollPhase::MayBegin => Some(Phase::Prepare),
+        ScrollPhase::Began => Some(Phase::Started),
+        ScrollPhase::Changed | ScrollPhase::Stationary => Some(Phase::Moved),
+        ScrollPhase::Ended => Some(Phase::Ended),
+        ScrollPhase::Cancelled => Some(Phase::Cancelled),
+        ScrollPhase::None => match (event.delta, event.touch_phase) {
+            (ScrollDelta::Pixels(_), TouchPhase::Started) => Some(Phase::Started),
+            (ScrollDelta::Pixels(_), TouchPhase::Ended) => Some(Phase::Ended),
+            (ScrollDelta::Pixels(_), TouchPhase::Cancelled) => Some(Phase::Cancelled),
+            (ScrollDelta::Pixels(_), TouchPhase::Moved)
+                if with_pager(window, |pager| pager.tracking()) =>
+            {
+                Some(Phase::Moved)
+            }
+            _ => None,
+        },
+    }
+}
+
 pub fn with_pager<R>(window: &str, f: impl FnOnce(&mut Pager) -> R) -> R {
     PAGERS.with(|pagers| {
         let mut pagers = pagers.borrow_mut();
@@ -389,6 +427,24 @@ mod tests {
         }
         assert!(1.0 - critically_damped(0.0, 1.0, 0.0, 0.25).0 < 0.02);
         assert!(1.0 - critically_damped(0.0, 1.0, 0.0, 0.4).0 < 0.001);
+    }
+
+    #[test]
+    fn a_still_swipe_tick_leaves_the_motion_mark_alone_and_a_move_changes_it() {
+        let now = crate::sidebar::motion_clock::now();
+        let mut pager = Pager::default();
+        pager.sync(&ProfileId::new("a"), Some(1), now);
+        pager.swipe(Phase::Started, 0.0, 0.0, 200.0, 3, now);
+        pager.swipe(Phase::Moved, -40.0, 0.0, 200.0, 3, now);
+        assert!(pager.moving());
+        let tracked = pager.motion_mark();
+        pager.swipe(Phase::Moved, 0.0, 0.0, 200.0, 3, now);
+        assert_eq!(pager.motion_mark(), tracked);
+        pager.swipe(Phase::Moved, -20.0, 0.0, 200.0, 3, now);
+        assert_ne!(pager.motion_mark(), tracked);
+        let moved = pager.motion_mark();
+        pager.swipe(Phase::Ended, 0.0, 0.0, 200.0, 3, now);
+        assert_ne!(pager.motion_mark(), moved);
     }
 
     #[test]
@@ -828,12 +884,17 @@ mod tests {
 
     #[test]
     fn only_linux_holds_the_wheel_until_quiet() {
-        let expected = if cfg!(target_os = "linux") {
+        use ardia_state::platform::Platform;
+        assert_eq!(
+            profile_wheel_on(Platform::Linux),
             WheelBurst::held_until_quiet(WHEEL_QUIET)
-        } else {
-            WheelBurst::default()
-        };
-        assert_eq!(Pager::default().wheel, expected);
+        );
+        assert_eq!(profile_wheel_on(Platform::Mac), WheelBurst::default());
+        assert_eq!(profile_wheel_on(Platform::Windows), WheelBurst::default());
+        assert_eq!(
+            Pager::default().wheel,
+            profile_wheel_on(Platform::current())
+        );
     }
 
     #[test]

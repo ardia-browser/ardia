@@ -464,9 +464,10 @@ pub fn send_tab_entry(tab: &Tab, targets: &[crate::sync_api::SendTarget]) -> Opt
     }
     let item = |key: String, title: String, target: &crate::sync_api::SendTarget| {
         MenuItem::new(key, title)
-            .icon(device_icon(crate::sync_api::device_symbol(
+            .icon(device_icon(crate::sync_api::device_symbol_for(
                 target.kind,
                 &target.name,
+                target.os.as_deref(),
             )))
             .msg(Msg::Command(SharedString::from(format!(
                 "{SEND_TAB}{}:{}",
@@ -930,9 +931,11 @@ fn customize(state: &BrowserState, tab: &Tab, housed: bool, unread: Vec<MenuEntr
         );
     }
     let mut others = Vec::new();
-    if let Some(title) =
-        ardia_state::engines::tab_menu_engine_item(state, tab).filter(|_| cfg!(target_os = "macos"))
-    {
+    if let Some(title) = ardia_state::engines::tab_menu_engine_item(state, tab).filter(|_| {
+        ardia_state::platform::PlatformProfile::current()
+            .capabilities
+            .webkit_engine_option()
+    }) {
         others.push(
             MenuItem::new("engine", title)
                 .icon(Icon::Globe)
@@ -1328,7 +1331,7 @@ const GROUP_COLOR_ORDER: [GroupColor; 9] = [
 
 pub(crate) fn color_name(color: GroupColor) -> &'static str {
     match color {
-        GroupColor::Grey => "Grey",
+        GroupColor::Grey => "Gray",
         GroupColor::Blue => "Blue",
         GroupColor::Red => "Red",
         GroupColor::Yellow => "Yellow",
@@ -1342,7 +1345,8 @@ pub(crate) fn color_name(color: GroupColor) -> &'static str {
 }
 
 fn neutral_swatch(dark: bool) -> Hsla {
-    crate::primitives::theme_bridge::neutral_ink(dark).opacity(0.3)
+    crate::primitives::theme_bridge::neutral_ink(dark)
+        .opacity(crate::primitives::tokens::opacity::TINT_HOVER)
 }
 
 pub fn nearest_group_color(site: ardia_theme::color::RgbaColor) -> Option<GroupColor> {

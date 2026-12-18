@@ -23,12 +23,13 @@ crate::window::forget::window_state! {
     static ANCHORS: HashMap<(WindowId, String), Bounds<Pixels>>;
 }
 
-pub fn record_anchor(window: &WindowId, slot: &str, bounds: Bounds<Pixels>) {
+pub fn record_anchor(window: &WindowId, slot: &str, bounds: Bounds<Pixels>) -> bool {
     ANCHORS.with(|anchors| {
         anchors
             .borrow_mut()
-            .insert((window.clone(), slot.to_owned()), bounds);
-    });
+            .insert((window.clone(), slot.to_owned()), bounds)
+            != Some(bounds)
+    })
 }
 
 pub fn anchor_of(window: &WindowId, slot: &str) -> Option<Bounds<Pixels>> {
@@ -45,7 +46,11 @@ pub fn anchor_probe(window: &WindowId, slot: &str) -> AnyElement {
     let window = window.clone();
     let slot = slot.to_owned();
     canvas(
-        move |bounds, _, _| record_anchor(&window, &slot, bounds),
+        move |bounds, frame, _| {
+            if record_anchor(&window, &slot, bounds) {
+                frame.request_animation_frame();
+            }
+        },
         |_, _, _, _| {},
     )
     .absolute()
@@ -108,6 +113,25 @@ pub fn fitted_height(height: f32, top: f32, window_height: f32) -> f32 {
     height
         .min(window_height - top - POPUP_EDGE)
         .max(POPUP_MIN.1)
+}
+
+pub(crate) fn popup_body(
+    natives: &mut crate::window::native_views::NativeViews,
+    popup: Option<&ExtensionPopupView>,
+    background: gpui::Hsla,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> Option<AnyElement> {
+    let slot = ardia_state::TabId::new("extension-popup");
+    let handle = popup.and_then(|popup| popup.view);
+
+    natives
+        .attach(&slot, false, handle, background, window, cx)
+        .map(|view| {
+            view.set_round_visible_clip(true);
+            natives.round(&slot, false, popup_corners(), window, cx);
+            div().size_full().child(view).into_any_element()
+        })
 }
 
 pub fn extension_popup(

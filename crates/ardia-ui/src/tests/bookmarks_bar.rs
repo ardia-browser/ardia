@@ -1,11 +1,14 @@
 use std::sync::Arc;
 
 use ardia_state::groups::GroupColor;
+use ardia_state::model::TabPin;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, BookmarkId, GroupPatch};
 use gpui::TestAppContext;
 
-use super::support::{AnyWindow, Browser, InWindow, active_profile as profile, bar_titles};
+use super::support::{
+    AnyWindow, Browser, InWindow, SteppedClock, active_profile as profile, bar_titles,
+};
 use crate::UiHost;
 use crate::pages::bookmarks::edits;
 
@@ -402,6 +405,7 @@ fn star_pane_left_of_middle(browser: &Browser, cx: &mut TestAppContext) -> bool 
 
 #[gpui::test]
 fn the_star_on_an_inactive_split_pane_bookmarks_that_pane(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     const LEFT: &str = "https://left.example/";
     const RIGHT: &str = "https://right.example/";
     let browser = Browser::open(cx);
@@ -418,7 +422,7 @@ fn the_star_on_an_inactive_split_pane_bookmarks_that_pane(cx: &mut TestAppContex
         vec![left.clone(), right.clone()],
         ardia_state::model::Orientation::Horizontal,
     );
-    browser.redraw(cx);
+    browser.settle_split_motion(cx);
     let window: gpui::AnyWindowHandle = browser.handle.into();
     let stars = window.with_view(cx, |_, window, _| window.debug_bounds_count("url-bookmark"));
     assert_eq!(stars, 2, "each split pane shows its own star");
@@ -473,7 +477,7 @@ fn split_two(
             orientation,
         },
     );
-    browser.redraw(cx);
+    browser.settle_split_motion(cx);
     (browser, [first, second])
 }
 
@@ -526,6 +530,7 @@ fn close_dialog(browser: &Browser, cx: &mut TestAppContext) {
 
 fn bookmark_from_each_pane(cx: &mut TestAppContext, orientation: ardia_state::model::Orientation) {
     use crate::bookmarks_bar::dialog::RIGHT_INSET;
+    let _clock = SteppedClock::start();
     let (browser, tabs) = split_two(cx, orientation, toolbar_star());
     let split = browser.drawn(cx, "split-view");
     let mut rings = Vec::new();
@@ -572,6 +577,7 @@ fn the_bookmark_dialog_hangs_from_the_active_stacked_pane(cx: &mut TestAppContex
 fn bookmark_all_tabs_stays_at_the_window_corner_from_a_lower_split_pane(cx: &mut TestAppContext) {
     use crate::bookmarks_bar::dialog::RIGHT_INSET;
     let case = "Bookmark All Tabs from the lower pane";
+    let _clock = SteppedClock::start();
     let (browser, [_, lower]) = split_two(
         cx,
         ardia_state::model::Orientation::Vertical,
@@ -601,6 +607,7 @@ fn bookmark_all_tabs_stays_at_the_window_corner_from_a_lower_split_pane(cx: &mut
 
 #[gpui::test]
 fn a_narrow_split_window_without_a_sidebar_keeps_the_dialog_on_screen(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, tabs) = split_two(
         cx,
         ardia_state::model::Orientation::Horizontal,
@@ -608,7 +615,7 @@ fn a_narrow_split_window_without_a_sidebar_keeps_the_dialog_on_screen(cx: &mut T
     );
     browser.update(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-        view.dock.snap(0.0);
+        view.snap_dock(0.0);
     });
     let visual = browser.visual(cx);
     visual.simulate_resize(gpui::size(gpui::px(500.0), gpui::px(640.0)));
@@ -687,6 +694,7 @@ fn minimalism_split_panes_hang_the_dialog_from_their_own_top_with_no_toolbar(
 ) {
     use crate::bookmarks_bar::dialog::{BELOW_TOOLBAR, RIGHT_INSET};
     use crate::scale::points;
+    let _clock = SteppedClock::start();
     let (browser, placed) = bookmark_each_stacked_pane(
         cx,
         SettingsPatch::new().set("minimalismMode", true),
@@ -719,6 +727,7 @@ fn minimalism_split_panes_hang_the_dialog_from_their_own_top_with_no_toolbar(
 
 #[gpui::test]
 fn a_sidebar_field_split_hangs_the_dialog_under_the_field_for_every_pane(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, placed) = bookmark_each_stacked_pane(
         cx,
         SettingsPatch::new()
@@ -856,7 +865,7 @@ fn the_dialog_hangs_under_the_sidebar_field_docked_and_floating(cx: &mut TestApp
     assert!(browser.bounds(cx, "bookmark-dialog").is_none());
 
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.update(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
         view.peek.snap(1.0);
@@ -875,6 +884,9 @@ fn the_dialog_hangs_under_the_sidebar_field_docked_and_floating(cx: &mut TestApp
         motion_clock::advance(step);
         cx.executor().advance_clock(step);
         browser.redraw(cx);
+        if browser.bounds(cx, "peek-sidebar").is_none() {
+            continue;
+        }
         assert_eq!(
             browser.bounds(cx, "bookmark-dialog"),
             Some(opened),
@@ -927,6 +939,57 @@ fn add_to_sidebar_keeps_subfolders_as_nested_pinned_groups(cx: &mut TestAppConte
     assert_eq!(inner.name, "Hotels");
     assert!(inner.pinned);
     assert_eq!(inner.tab_ids.len(), 2);
+}
+
+#[gpui::test]
+fn a_folder_group_opens_every_screen_of_one_web_app_once(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let profile = profile(&browser);
+    let top_app = browser.new_tab(cx, "https://app.example/#/a");
+    browser.pin_tabs(cx, vec![top_app], Some(TabPin::TILE));
+    let store = browser.host.store();
+    let folder = edits::add_folder_to_bar(store, &profile, "Mail").unwrap();
+    for (title, url) in [
+        ("Inbox", "https://mail.example/mail/u/0/#inbox"),
+        ("Sent", "https://mail.example/mail/u/0/#sent"),
+        ("Inbox again", "https://mail.example/mail/u/0#inbox"),
+        ("Docs", "https://docs.example/x"),
+        ("Docs slash", "https://docs.example/x/"),
+        ("Docs empty", "https://docs.example/x#"),
+        ("App A", "https://app.example/#/a"),
+        ("App B", "https://app.example/#/b"),
+    ] {
+        edits::add_url(store, &profile, &folder, None, title, url).unwrap();
+    }
+    let host: Arc<dyn UiHost> = browser.host.clone();
+    let made = crate::bookmarks_bar::groups::add_folder_groups(
+        &host,
+        Some(&browser.window),
+        &profile,
+        std::slice::from_ref(&folder),
+        false,
+    );
+    cx.run_until_parked();
+    let state = browser.state();
+    assert_eq!(made.groups.len(), 1);
+    let urls: Vec<&str> = state
+        .groups
+        .get(&made.groups[0])
+        .unwrap()
+        .tab_ids
+        .iter()
+        .filter_map(|id| state.tabs.get(id))
+        .map(|tab| tab.url.as_str())
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            "https://mail.example/mail/u/0/#inbox",
+            "https://mail.example/mail/u/0/#sent",
+            "https://docs.example/x",
+            "https://app.example/#/b",
+        ]
+    );
 }
 
 #[gpui::test]

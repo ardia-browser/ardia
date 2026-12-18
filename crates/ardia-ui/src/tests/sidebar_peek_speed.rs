@@ -6,7 +6,7 @@ use gpui::TestAppContext;
 
 use super::support::{Browser, SteppedClock};
 use crate::msg::Msg;
-use crate::sidebar::edge_peek::PEEK_CLOSE_DELAY;
+use crate::sidebar::edge_peek::PEEK_CLOSE_DEBOUNCE;
 use crate::sidebar::motion_clock;
 use crate::window::motion::PEEK_IN;
 
@@ -47,7 +47,7 @@ fn wait_for_hide(browser: &Browser, cx: &mut TestAppContext) -> Duration {
     let mut waited = Duration::ZERO;
     while peek(browser, cx).1 > 0.5 {
         assert!(
-            waited < PEEK_CLOSE_DELAY * 2,
+            waited < PEEK_CLOSE_DEBOUNCE * 2,
             "the peek never starts hiding"
         );
         tick(cx);
@@ -60,7 +60,7 @@ fn hidden_arc_sidebar(cx: &mut TestAppContext) -> Browser {
     let browser = Browser::open(cx);
     browser.patch(cx, SettingsPatch::new().set("addressBar", "sidebar"));
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     assert_eq!(
         browser.state().effective_layout(browser.window.as_str()),

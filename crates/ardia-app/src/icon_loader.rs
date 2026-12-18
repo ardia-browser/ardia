@@ -31,6 +31,14 @@ impl AppCoordinator {
         None
     }
 
+    pub fn favicon_revision(&self) -> u64 {
+        let bridge = self.bridge.lock();
+        bridge
+            .icons
+            .revision()
+            .wrapping_add(bridge.page_icons_revision)
+    }
+
     pub fn favicon_inker(&self, url: &str) -> Option<ardia_ui::primitives::favicon::FaviconInker> {
         let bridge = self.bridge.lock();
         let entry = bridge.icons.get(url)?;
@@ -239,6 +247,9 @@ impl AppCoordinator {
                 .map(|(tab, _)| tab.clone())
                 .collect()
         };
+        for tab in &tabs {
+            self.recheck_missing_page_icon(tab, None);
+        }
         let state = settled.is_none().then(|| self.store.snapshot());
         for tab in &tabs {
             let theme = settled.unwrap_or_else(|| {
@@ -448,6 +459,76 @@ mod tests {
             Some(IconTheme::Default),
             "later frames read the remembered theme instead of decoding again"
         );
+    }
+
+    #[test]
+    fn a_live_tile_replaces_a_cached_page_badge_with_the_downloaded_ico() {
+        use ardia_ui::primitives::favicon::{prime_data_uri, resolve_tab_favicon};
+        use image::codecs::ico::{IcoEncoder, IcoFrame};
+
+        let page = "https://mail.example/thread";
+        let icon = "https://mail.example/favicon.ico";
+        let (app, tab) = coordinator_with_tab(page);
+        app.store
+            .dispatch(Action::SetPin {
+                tab: tab.clone(),
+                pin: Some(ardia_state::model::TabPin::TILE),
+            })
+            .unwrap();
+        app.store
+            .dispatch(Action::UpdatePage {
+                tab: tab.clone(),
+                update: ardia_state::actions::PageUpdate {
+                    engine_tab_id: Some(Some("1".into())),
+                    ..ardia_state::actions::PageUpdate::default()
+                },
+            })
+            .unwrap();
+        let profile = ProfileId::default_profile();
+        let shown = || {
+            let state = app.store.snapshot();
+            let listed = state.tab(tab.as_str()).unwrap();
+            resolve_tab_favicon(
+                tab_favicon_of(listed),
+                &listed.url,
+                listed.live.engine_tab_id.is_some(),
+                app.as_ref(),
+                &listed.profile_id,
+            )
+        };
+        let badge = png(16, 16, |_, _| [220, 20, 20, 255]);
+        let inline = data_url(&badge);
+        prime_data_uri(&inline);
+        app.favicon_for_tab(tab.clone(), Some(inline));
+        assert!(matches!(shown(), Favicon::Image(_)));
+        assert!(matches!(
+            app.icon_theme_for(tab.clone()),
+            Some(IconTheme::Template { .. })
+        ));
+
+        let cached = favicons::prepare(&badge).unwrap();
+        let stale = Favicon::Image(Arc::clone(&cached.image));
+        app.bridge.lock().remember_page_icon(
+            crate::page_icons::page_icon_key(&profile, page),
+            Some(cached),
+        );
+        app.bridge.lock().icons.begin(icon, Instant::now());
+        app.favicon_for_tab(tab.clone(), Some(icon.into()));
+        assert_eq!(shown(), stale);
+
+        let frames = [16, 32, 256].map(|side| {
+            let bytes = png(side, side, |x, _| colourful(x * 32 / side));
+            IcoFrame::with_encoded(bytes, side, side, image::ExtendedColorType::Rgba8).unwrap()
+        });
+        let mut ico = Vec::new();
+        IcoEncoder::new(&mut ico).encode_images(&frames).unwrap();
+        app.icon_bytes_arrived(icon.into(), Some(ico));
+        let downloaded = app.favicon_image(&profile, icon).expect("decoded ICO");
+        assert_eq!(shown(), Favicon::Image(downloaded));
+        assert!(matches!(
+            app.icon_theme_for(tab),
+            Some(IconTheme::Blur { .. })
+        ));
     }
 
     #[test]

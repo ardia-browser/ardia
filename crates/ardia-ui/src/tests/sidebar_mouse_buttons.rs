@@ -227,7 +227,7 @@ fn side_buttons_page_a_hovered_floating_sidebar_without_closing_it(cx: &mut Test
     let (browser, order) = three_profiles(cx);
     let page = browser.drawn(cx, "page").center();
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar").is_none());
     let mut visual = browser.visual(cx);
@@ -379,13 +379,14 @@ fn escape_cancels_sidebar_resize_and_cross_window_strip_drag(cx: &mut TestAppCon
     let restored_handle = browser.drawn(cx, "sidebar-resize");
     assert_eq!(restored_handle.origin.x, handle.origin.x);
 
+    let _clock = super::support::SteppedClock::start();
     let second = browser.new_tab(cx, "https://b.test/");
     browser.split_tabs(
         cx,
         vec![tab.clone(), second],
         ardia_state::model::Orientation::Horizontal,
     );
-    browser.redraw(cx);
+    browser.settle_split_motion(cx);
     let initial_split_slots = browser
         .state()
         .split_of(tab.as_str())

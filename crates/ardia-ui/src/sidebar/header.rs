@@ -2,10 +2,10 @@ use crate::primitives::theme_bridge::hsla;
 use ardia_theme::tokens::SHADE;
 use std::sync::Arc;
 
+use crate::popovers::drawn_anchor;
 use crate::scale::px;
-use crate::window::place_at::PlaceAt;
 use ardia_state::shortcuts::Platform;
-use ardia_state::windows::{Popover, WindowKind};
+use ardia_state::windows::WindowKind;
 use ardia_theme::layout::{lights, sidebar};
 use gpui::{
     AnyElement, App, Element, FontWeight, GlobalElementId, InspectorElementId, LayoutId,
@@ -17,16 +17,21 @@ use crate::content::nav_buttons::{HistoryButton, NavPlace, ReloadButton, back_ms
 use crate::keybindings::hint;
 use crate::msg::{MenuTarget, Msg};
 use crate::primitives::a11y::Accessible;
-use crate::primitives::controls::{IconButton, progress_ring, tooltip};
+use crate::primitives::controls::{IconButton, tooltip};
 use crate::primitives::icons::{Icon, icon};
+use crate::window::caption_buttons::strip_slot_empty;
 use crate::window::chrome::Chrome;
 use crate::window::page_overlays::HistoryDirection;
 
+mod downloads_button;
 mod press_to_drag;
 pub mod window_menu;
 
 pub use crate::sidebar::header_room::indicator_room;
-use crate::sidebar::header_room::{centred_indicator_room, centred_leading};
+use crate::sidebar::header_room::{
+    centred_indicator_room, centred_leading, corner_claim, corner_over_peek,
+};
+pub use downloads_button::downloads_button;
 pub use press_to_drag::PressToDrag;
 
 pub const INDICATOR_X: f32 = 84.0;
@@ -40,6 +45,7 @@ pub fn indicator_font() -> f32 {
     crate::primitives::tokens::type_size::body()
 }
 pub const HEADER_RIGHT: f32 = 8.0;
+pub const PROFILE_BUTTON_ANCHOR: &str = "profile-button";
 pub const DOWNLOADS_SIZE: f32 = ardia_theme::tokens::icon_button::TOOLBAR.box_size;
 pub const DOWNLOADS_GLYPH: f32 = ardia_theme::tokens::icon_button::TOOLBAR.glyph;
 pub const DOWNLOADS_RADIUS: f32 = ardia_theme::tokens::radius::TOOLBAR;
@@ -106,11 +112,12 @@ fn header_menu_room(c: &Chrome) -> f32 {
 
 fn header_actions_crowded(c: &Chrome) -> bool {
     let overhang = dia_leading_overhang(c);
-    if overhang <= 0.0 || c.layout.strip.is_some() {
+    let corner = corner_claim(c);
+    if overhang.max(corner) <= 0.0 || c.layout.strip.is_some() {
         return false;
     }
     let update = crate::sidebar::update_button::width(c, crate::sidebar::update_button::Fit::Icon);
-    let downloads = if has_downloads(c) {
+    let downloads = if reserve_downloads_space(c) {
         DOWNLOADS_SIZE
     } else {
         0.0
@@ -120,7 +127,7 @@ fn header_actions_crowded(c: &Chrome) -> bool {
     } else {
         0.0
     };
-    INDICATOR_X + overhang + update + gap + downloads + header_menu_room(c) + HEADER_RIGHT
+    INDICATOR_X + overhang + update + gap + downloads + header_menu_room(c) + HEADER_RIGHT + corner
         > c.layout.sidebar_width + 0.01
 }
 
@@ -134,6 +141,14 @@ pub fn has_downloads(c: &Chrome) -> bool {
         && !crate::pages::downloads::shown_downloads(c.state, &c.window.id)
             .items
             .is_empty()
+}
+
+pub(super) fn reserve_downloads_space(c: &Chrome) -> bool {
+    if !crate::sidebar::footer::dots_shown(c) {
+        return has_downloads(c);
+    }
+    !ardia_theme::theme_look::hides("downloads")
+        && c.state.downloads.items().iter().any(|d| !d.is_private())
 }
 
 fn caption_row(c: &Chrome) -> f32 {
@@ -167,6 +182,11 @@ pub(crate) fn mac_lights_end() -> f32 {
     lights::X + (2.0 * LIGHT_PITCH + LIGHT / 2.0 + 6.0) / crate::scale::current()
 }
 
+pub(crate) fn mac_lights_lead() -> f32 {
+    use crate::window::caption_buttons::LIGHT;
+    (LIGHT / 2.0 + 6.0) / crate::scale::current()
+}
+
 fn mac_toggle_x() -> f32 {
     TOOLS_TOGGLE_X.max(mac_lights_end() + TOOLS_PLATE / 2.0)
 }
@@ -177,6 +197,9 @@ fn dia_leading_overhang(c: &Chrome) -> f32 {
             return 0.0;
         }
         return (mac_lights_end() - INDICATOR_X).max(0.0);
+    }
+    if corner_over_peek(c.layout).is_some() && strip_slot_empty(Platform::Linux, window_frame(c)) {
+        return sidebar::INSET - INDICATOR_X;
     }
     crate::window::caption_buttons::leading_overhang(
         crate::window::caption_buttons::platform(),
@@ -411,6 +434,11 @@ fn indicator_plate(c: &Chrome, id: &'static str, incognito: bool) -> gpui::State
     let tip = "Switch between profiles";
     IconButton::toolbar_surface(id, tip, INDICATOR_HEIGHT, INDICATOR_RADIUS, false, c.p)
         .w(gpui::auto())
+        .child(drawn_anchor::probe(
+            &c.window.id,
+            PROFILE_BUTTON_ANCHOR,
+            false,
+        ))
         .tooltip(tooltip(tip.into(), c.p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, {
@@ -515,86 +543,6 @@ fn toggle_downloads_panel(
         "downloads_panel_opens_button"
     });
     emit.send(Msg::command("downloads"), window, cx);
-}
-
-pub fn downloads_button(c: &Chrome) -> AnyElement {
-    let p = *c.p;
-    let progress = c.state.downloads.active_progress();
-    let open = c.window.chrome.downloads_open
-        || matches!(c.window.chrome.popover, Some(Popover::Downloads));
-    let tip = with_shortcut("Downloads", hint(c.state, "downloads"));
-    crate::primitives::controls::IconButton::toolbar_surface(
-        "downloads-button",
-        "Downloads",
-        DOWNLOADS_SIZE,
-        DOWNLOADS_RADIUS,
-        open,
-        &p,
-    )
-    .debug_selector(|| "downloads-button".into())
-    .on_mouse_down(MouseButton::Left, {
-        let window_id = c.window.id.clone();
-        move |event, _, cx| {
-            crate::popovers::downloads::note_button_press(&window_id, event);
-            cx.stop_propagation();
-        }
-    })
-    .on_click({
-        let emit = c.emit.clone();
-        let window_id = c.window.id.clone();
-        move |event, window, cx| {
-            let pressed = matches!(event, gpui::ClickEvent::Mouse(_));
-            toggle_downloads_panel(&emit, &window_id, open, pressed, window, cx);
-        }
-    })
-    .on_mouse_down(MouseButton::Right, {
-        let emit = c.emit.clone();
-        move |event, window, cx| {
-            cx.stop_propagation();
-            emit.send(
-                Msg::Menu(Some((MenuTarget::DownloadsButton, event.position))),
-                window,
-                cx,
-            );
-        }
-    })
-    .when(
-        !open && !matches!(c.ui.menu, Some((MenuTarget::DownloadsButton, _))),
-        |this| this.tooltip(tooltip(tip, c.p)),
-    )
-    .when_some(
-        crate::pages::downloads::newest_draggable_download(c.state, &c.window.id),
-        |this, newest| {
-            crate::primitives::file_drag::drags_file_privately(
-                this,
-                &newest.path,
-                newest.file,
-                c.host
-                    .file_icon(&newest.path, crate::primitives::file_drag::FILE_DRAG_ICON),
-            )
-        },
-    )
-    .on_drop({
-        let emit = c.emit.clone();
-        let window_id = c.window.id.clone();
-        move |_: &crate::primitives::file_drag::PrivateFileDrag, window, cx| {
-            toggle_downloads_panel(&emit, &window_id, open, true, window, cx);
-        }
-    })
-    .child(icon(
-        Icon::ArrowDownCircle,
-        DOWNLOADS_GLYPH,
-        p.downloads_tint,
-    ))
-    .when_some(progress, |this, fraction| {
-        this.child(div().centred_overlay().child(progress_ring(
-            19.,
-            fraction as f32,
-            p.downloads_tint.opacity(0.2),
-            p.form_accent,
-        )))
-    })
-    .into_any_element()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -937,12 +885,14 @@ pub fn header(c: &Chrome) -> AnyElement {
     } else {
         dia_leading_overhang(c)
     };
+    let [corner_room, row_y] = corner_over_peek(c.layout).unwrap_or_else(|| [0.0, lights_y(c)]);
     let buttons_room = if centred {
         centred_indicator_room(c.layout.sidebar_width, downloads_here)
     } else {
         indicator_room(c.layout.sidebar_width, downloads_here)
     } - menu_room
-        - overhang;
+        - overhang
+        - corner_room;
     let fit = crate::sidebar::update_button::fit_for(
         buttons_room,
         sides * update_slot(crate::sidebar::update_button::Fit::Label),
@@ -968,9 +918,11 @@ pub fn header(c: &Chrome) -> AnyElement {
     } else {
         INDICATOR_X + overhang
     };
+    let downloads =
+        crate::sidebar::header_room::header_downloads(c, downloads_here, update.is_some());
     base.pl(px(leading))
-        .pr(px(HEADER_RIGHT))
-        .pt(px(lights_y(c) - INDICATOR_HEIGHT / 2.0))
+        .pr(px(HEADER_RIGHT + corner_room))
+        .pt(px(row_y - INDICATOR_HEIGHT / 2.0))
         .flex()
         .items_start()
         .when(centred, |this| this.child(div().flex_1()))
@@ -986,13 +938,10 @@ pub fn header(c: &Chrome) -> AnyElement {
                     .h(px(DOWNLOADS_SIZE))
                     .flex()
                     .items_center()
-                    .when(downloads_here, |this| {
-                        this.mr(px(crate::sidebar::update_button::GAP))
-                    })
                     .child(update),
             )
         })
-        .when(downloads_here, |this| this.child(downloads_button(c)))
+        .children(downloads.into_iter().flatten())
         .when(header_menu(c), |this| {
             this.child(
                 div()

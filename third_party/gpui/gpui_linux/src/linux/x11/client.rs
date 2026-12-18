@@ -213,6 +213,8 @@ pub struct X11ClientState {
     pub(crate) keyboard_focused_window: Option<xproto::Window>,
     last_active_window: Option<xproto::Window>,
     floating_windows: HashSet<xproto::Window>,
+    lifted_family: HashSet<xproto::Window>,
+    family_windows: HashMap<xproto::Window, bool>,
     pub(crate) xkb: xkbc::State,
     keyboard_layout: LinuxKeyboardLayout,
     pub(crate) ximc: Option<X11rbClient<Rc<XCBConnection>>>,
@@ -275,12 +277,14 @@ impl X11ClientStatePtr {
         };
         let mut state = client.0.borrow_mut();
 
-        if let Some(window_ref) = state.windows.remove(&x_window)
-            && let Some(RefreshState::PeriodicRefresh {
+        if let Some(window_ref) = state.windows.remove(&x_window) {
+            window_ref.frame_demand.detach();
+            if let Some(RefreshState::PeriodicRefresh {
                 event_loop_token, ..
             }) = window_ref.refresh_state
-        {
-            state.loop_handle.remove(event_loop_token);
+            {
+                state.loop_handle.remove(event_loop_token);
+            }
         }
         if state.mouse_focused_window == Some(x_window) {
             state.mouse_focused_window = None;
@@ -367,11 +371,14 @@ impl Drop for X11Connection {
         let refresh_tokens = state
             .windows
             .values_mut()
-            .filter_map(|window| match window.refresh_state.take() {
-                Some(RefreshState::PeriodicRefresh {
-                    event_loop_token, ..
-                }) => Some(event_loop_token),
-                _ => None,
+            .filter_map(|window| {
+                window.frame_demand.detach();
+                match window.refresh_state.take() {
+                    Some(RefreshState::PeriodicRefresh {
+                        event_loop_token, ..
+                    }) => Some(event_loop_token),
+                    _ => None,
+                }
             })
             .collect::<Vec<_>>();
         for token in refresh_tokens {
@@ -454,6 +461,14 @@ impl X11Connection {
 
         let root = xcb_connection.setup().roots[0].root;
         crate::fast::x11_unseen_presses::select(&xcb_connection, root).log_err();
+        check_reply(
+            || "X11 ChangeWindowAttributes watching the root window's client list failed.",
+            xcb_connection.change_window_attributes(
+                root,
+                &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+            ),
+        )
+        .log_err();
         let compositor_present = check_compositor_present(&xcb_connection, root);
         let supported = supported_window_manager_atoms(&xcb_connection, &atoms, root);
         let gtk_frame_extents_supported = supported.contains(&atoms._GTK_FRAME_EXTENTS);
@@ -577,6 +592,8 @@ impl X11Connection {
                 keyboard_focused_window: None,
                 last_active_window: None,
                 floating_windows: HashSet::default(),
+                lifted_family: HashSet::default(),
+                family_windows: HashMap::default(),
                 xkb: xkb_state,
                 keyboard_layout,
                 ximc,
@@ -1013,6 +1030,95 @@ impl X11Client {
             .map(|window_reference| window_reference.window.clone())
     }
 
+    fn is_root_client_list(&self, event: &xproto::PropertyNotifyEvent) -> bool {
+        let state = self.0.borrow();
+        event.atom == state.atoms._NET_CLIENT_LIST_STACKING
+            && event.window == state.xcb_connection.setup().roots[state.x_root_index].root
+    }
+
+    pub(crate) fn lift_family(&self) {
+        let (xcb, root, atoms, any_kept, ours, lifted, mut known) = {
+            let Ok(state) = self.0.try_borrow() else {
+                return;
+            };
+            let any_kept = state
+                .windows
+                .values()
+                .any(|window_ref| window_ref.window.kept_on_top());
+            if !any_kept && state.lifted_family.is_empty() {
+                return;
+            }
+            (
+                state.xcb_connection.clone(),
+                state.xcb_connection.setup().roots[state.x_root_index].root,
+                state.atoms,
+                any_kept,
+                state.windows.keys().copied().collect::<HashSet<_>>(),
+                state.lifted_family.clone(),
+                state.family_windows.clone(),
+            )
+        };
+        let Some(clients) = get_reply(
+            || "X11 GetProperty for _NET_CLIENT_LIST_STACKING failed.",
+            xcb.get_property(
+                false,
+                root,
+                atoms._NET_CLIENT_LIST_STACKING,
+                AtomEnum::WINDOW,
+                0,
+                u32::MAX,
+            ),
+        )
+        .log_err()
+        .and_then(|reply| reply.value32().map(Iterator::collect::<Vec<_>>)) else {
+            return;
+        };
+        let own_pid = std::process::id();
+        known.retain(|window, _| clients.contains(window));
+        let family: Vec<xproto::Window> = clients
+            .into_iter()
+            .filter(|window| !ours.contains(window))
+            .filter(|window| {
+                *known.entry(*window).or_insert_with(|| {
+                    let pid = xcb
+                        .get_property(false, *window, atoms._NET_WM_PID, AtomEnum::CARDINAL, 0, 1)
+                        .ok()
+                        .and_then(|cookie| cookie.reply().ok())
+                        .and_then(|reply| reply.value32().and_then(|mut pids| pids.next()));
+                    super::kept_above_family::is_family(pid, own_pid)
+                })
+            })
+            .collect();
+        let changes = super::kept_above_family::family_changes(any_kept, &family, &lifted);
+        for (windows, action) in [(&changes.lift, 1u32), (&changes.release, 0u32)] {
+            for window in windows {
+                let message = ClientMessageEvent::new(
+                    32,
+                    *window,
+                    atoms._NET_WM_STATE,
+                    [action, atoms._NET_WM_STATE_ABOVE, 0, 1, 0],
+                );
+                check_reply(
+                    || "X11 SendEvent keeping one of this app's windows above failed.",
+                    xcb.send_event(
+                        false,
+                        root,
+                        EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                        message,
+                    ),
+                )
+                .log_err();
+            }
+        }
+        if !changes.lift.is_empty() || !changes.release.is_empty() {
+            xcb_flush(&xcb);
+        }
+        if let Ok(mut state) = self.0.try_borrow_mut() {
+            state.lifted_family = changes.lifted;
+            state.family_windows = known;
+        }
+    }
+
     pub(crate) fn get_window(&self, win: xproto::Window) -> Option<X11WindowStatePtr> {
         let state = self.0.borrow();
         state
@@ -1213,6 +1319,9 @@ impl X11Client {
                     .set_bounds(bounds)
                     .context("X11: Failed to set window bounds")
                     .log_err();
+            }
+            Event::PropertyNotify(event) if self.is_root_client_list(&event) => {
+                self.lift_family();
             }
             Event::PropertyNotify(event) => {
                 let window = self.get_window(event.window)?;
@@ -2254,6 +2363,7 @@ impl X11ClientState {
                     event_loop_token,
                 }),
             ) => {
+                window_ref.frame_demand.detach();
                 self.loop_handle.remove(event_loop_token);
                 window_ref.refresh_state = Some(RefreshState::Hidden { refresh_rate });
             }
@@ -2322,11 +2432,9 @@ impl X11ClientState {
         x_window: xproto::Window,
         refresh_rate: Duration,
     ) -> RegistrationToken {
-        if self.common.borrow().host_driven {
-            match self.start_host_driven_refresh_loop(x_window, refresh_rate) {
-                Ok(token) => return token,
-                Err(error) => log::error!("X11 frame timer for a host-driven loop: {error:#}"),
-            }
+        match self.start_demand_driven_refresh_loop(x_window, refresh_rate) {
+            Ok(token) => return token,
+            Err(error) => log::error!("X11 frame timer: {error:#}"),
         }
         self.loop_handle
             .insert_source(calloop::timer::Timer::immediate(), {
@@ -2364,46 +2472,57 @@ impl X11ClientState {
             .expect("Failed to initialize window refresh timer")
     }
 
-    fn start_host_driven_refresh_loop(
+    fn start_demand_driven_refresh_loop(
         &self,
         x_window: xproto::Window,
         refresh_rate: Duration,
     ) -> anyhow::Result<RegistrationToken> {
+        let demand = self
+            .windows
+            .get(&x_window)
+            .map(|window| window.frame_demand.clone())
+            .context("starting a frame timer for an unknown X11 window")?;
         let timer = super::frame_timer::FrameTimer::new(refresh_rate)?;
         let this = self.this.clone();
-        self.loop_handle
+        let token = self
+            .loop_handle
             .insert_source(
-                Generic::new(timer, calloop::Interest::READ, calloop::Mode::Level),
+                Generic::new(timer.clone(), calloop::Interest::READ, calloop::Mode::Level),
                 move |_, timer, ()| {
                     let Some(client) = this.get_client() else {
                         return Ok(calloop::PostAction::Remove);
                     };
                     timer.acknowledge();
                     let instant = Instant::now();
-                    let xcb_connection = {
+                    let (xcb_connection, window) = {
                         let state = client.0.borrow();
                         let xcb_connection = state.xcb_connection.clone();
                         let window = state
                             .windows
                             .get(&x_window)
                             .map(|window| window.window.clone());
-                        drop(state);
-                        if let Some(window) = window {
-                            window.refresh(RequestFrameOptions {
-                                require_presentation: false,
-                                force_render: false,
-                                signal_at: PlatformFrameSignal::capture(|| instant),
-                                signal_source: FrameRequestSource::LocalSchedule,
-                                target_presented_at: None,
-                            });
-                        }
-                        xcb_connection
+                        (xcb_connection, window)
                     };
+                    if let Some(window) = &window {
+                        window.frame_demand.begin_frame();
+                        window.refresh(RequestFrameOptions {
+                            require_presentation: false,
+                            force_render: false,
+                            signal_at: PlatformFrameSignal::capture(|| instant),
+                            signal_source: FrameRequestSource::LocalSchedule,
+                            target_presented_at: None,
+                        });
+                    }
                     client.process_x11_events(&xcb_connection).log_err();
+                    if let Some(window) = &window {
+                        window.frame_demand.settle();
+                    }
                     Ok(calloop::PostAction::Continue)
                 },
             )
-            .map_err(|error| anyhow!("registering the X11 frame timer: {error}"))
+            .map_err(|error| anyhow!("registering the X11 frame timer: {error}"))?;
+        demand.attach(timer);
+        Ok(token)
     }
 
     fn get_cursor_icon(&mut self, style: CursorStyle) -> Option<xproto::Cursor> {

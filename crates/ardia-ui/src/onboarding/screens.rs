@@ -4,17 +4,17 @@ use std::collections::HashSet;
 use ardia_state::omnibox::url::host_of;
 use ardia_state::{BrowserState, WindowId};
 use ardia_theme::ProfileColor;
-use ardia_theme::tokens::{radius, space};
+use ardia_theme::tokens::space;
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div,
-    img, prelude::*,
+    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, img,
+    prelude::*,
 };
 use serde_json::{Map, Value, json};
 
 use super::OnboardingWindowView;
 use super::copy::{self, Choice};
 use super::flow::{self, QuestionId, SetupMode, Source};
-use super::parts::{self, Ink, Segment, TILE_WIDTH};
+use super::parts::{self, Ink, Segment};
 use super::plugins_step;
 use super::source::SourceTile;
 use crate::primitives::a11y::Accessible;
@@ -731,7 +731,7 @@ impl OnboardingWindowView {
     }
 
     fn source_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(page) = self.setup_code_section(cx) {
+        if let Some(page) = self.setup_code_section() {
             return page;
         }
         let ink = self.ink();
@@ -792,13 +792,9 @@ impl OnboardingWindowView {
             "onboarding-sources:{}",
             tiles.first().map_or("fresh", |tile| tile.name.as_str())
         );
-        div()
+        parts::tile_grid()
             .id(SharedString::from(group))
             .role(crate::primitives::a11y::Role::RadioGroup)
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(space::M))
             .children(items.into_iter().map(|(source, name, tile)| {
                 let click = self.listen(cx, move |this, _, cx| {
                     this.flow.choose_source(Some(source));
@@ -814,7 +810,6 @@ impl OnboardingWindowView {
                 parts::ringed_tile(
                     SharedString::from(format!("onboarding-source-{}", source.key())),
                     &name,
-                    TILE_WIDTH,
                     super::source::SOURCE_TILE_HEIGHT,
                     selected == Some(source),
                     ring,
@@ -875,13 +870,9 @@ impl OnboardingWindowView {
             .filter(|e| copy::ENGINES.contains(&e.id.as_str()) || e.id == current)
             .collect();
         let dark = self.look.dark;
-        let grid = div()
+        let grid = parts::tile_grid()
             .id("onboarding-engines")
             .a11y(crate::primitives::a11y::Role::RadioGroup, "Search engine")
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(space::M))
             .children(engines.into_iter().map(|engine| {
                 let id: &'static str = copy::ENGINES
                     .iter()
@@ -899,7 +890,6 @@ impl OnboardingWindowView {
                 parts::select_tile(
                     SharedString::from(format!("onboarding-engine-{}", engine.id)),
                     &engine.name,
-                    TILE_WIDTH,
                     64.,
                     engine.id == current,
                     logo,
@@ -935,33 +925,38 @@ impl OnboardingWindowView {
         let ink = self.ink();
         let selected = self.chosen_pins();
         let dark = self.look.dark;
-        let grid = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(space::M))
+        let grid = parts::tile_grid()
             .children(copy::PINNABLE_SITES.iter().map(|site| {
                 let on = selected.iter().any(|s| s == site.id);
                 let id = site.id;
-                let current = selected.clone();
+                let displayed = selected.clone();
                 let click = self.listen(cx, move |this, _, cx| {
-                    let mut pins = current.clone();
+                    let mut pins = this
+                        .flow
+                        .extras
+                        .pins
+                        .clone()
+                        .unwrap_or_else(|| displayed.clone());
                     if pins.iter().any(|p| p == id) {
                         pins.retain(|p| p != id);
                     } else {
                         pins.push(id.to_owned());
                     }
                     this.flow.extras.pins = Some(pins);
+                    this.pin_error = None;
                     cx.notify();
                 });
                 let logo = div()
-                    .opacity(if on { 1.0 } else { 0.7 })
+                    .opacity(if on {
+                        1.0
+                    } else {
+                        ardia_theme::tokens::opacity::STRONG
+                    })
                     .child(site_logo(site.url, 22., dark, &ink))
                     .into_any_element();
                 parts::check_tile(
                     SharedString::from(format!("onboarding-pin-{}", site.id)),
                     site.title,
-                    80.,
                     70.,
                     on,
                     logo,
@@ -970,7 +965,12 @@ impl OnboardingWindowView {
                 )
             }))
             .into_any_element();
-        section_layout("Pin your favorite apps", None, vec![grid], &ink)
+        section_layout(
+            "Pin your favorite apps",
+            self.pin_error.map(str::to_owned),
+            vec![grid],
+            &ink,
+        )
     }
 
     fn default_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1076,6 +1076,7 @@ impl OnboardingWindowView {
 
     fn outro_section(&mut self, _cx: &mut Context<Self>) -> AnyElement {
         let ink = self.ink();
+        let p = self.look.p;
         let rows = div()
             .flex()
             .flex_col()
@@ -1086,7 +1087,7 @@ impl OnboardingWindowView {
                     .flex_row()
                     .items_center()
                     .gap(px(space::L))
-                    .child(key_cap(&keys, &ink))
+                    .child(crate::primitives::controls::KeyCap::new(keys, &p))
                     .child(
                         div()
                             .text_size(px(crate::primitives::tokens::type_size::body()))
@@ -1116,6 +1117,9 @@ impl OnboardingWindowView {
         match self.flow.current(&fcx) {
             Some(QuestionId::Source) if self.setup_code.is_some() => {}
             Some(QuestionId::Source) if self.flow.source.is_none() => self.skip(true, window, cx),
+            Some(QuestionId::Pins) if self.flow.extras.pins.is_none() => {
+                self.skip(true, window, cx)
+            }
             Some(QuestionId::Default) => self.skip(false, window, cx),
             Some(QuestionId::Outro) | None => {}
             Some(_) => self.forward(window, cx),
@@ -1350,14 +1354,21 @@ impl OnboardingWindowView {
             }
             QuestionId::Pins => {
                 let pins = self.chosen_pins();
-                if !pins.is_empty() {
-                    self.pin_sites(&pins);
+                if let Err(problem) = self.pin_sites(&pins) {
+                    if !pins.is_empty() {
+                        self.flow.extras.pins = Some(pins);
+                    }
+                    self.pin_error = Some(problem);
+                    cx.notify();
+                    return;
                 }
+                self.pin_error = None;
                 let picked = match pins.len() {
                     0 => Vec::new(),
                     1 => vec!["1 app pinned".to_owned()],
                     n => vec![format!("{n} apps pinned")],
                 };
+                self.flow.extras.pins = Some(pins);
                 (Map::new(), picked)
             }
             QuestionId::Default => (Map::new(), self.apply_system()),
@@ -1510,7 +1521,7 @@ pub fn site_logo(url: &str, side: f32, dark: bool, ink: &Ink) -> AnyElement {
         Some(found) => img(found.image(dark)).size(px(side)).into_any_element(),
         None => div()
             .size(px(side))
-            .rounded(px(side / 4.))
+            .rounded(px(crate::primitives::favicon::favicon_radius(side)))
             .bg(ink.icon_container)
             .flex()
             .items_center()
@@ -1518,23 +1529,4 @@ pub fn site_logo(url: &str, side: f32, dark: bool, ink: &Ink) -> AnyElement {
             .child(icon(Icon::Globe, side * 0.6, ink.subtitle))
             .into_any_element(),
     }
-}
-
-pub fn key_cap(keys: &str, ink: &Ink) -> AnyElement {
-    div()
-        .h(px(22.))
-        .min_w(px(22.))
-        .px(px(space::S))
-        .rounded(px(radius::badge() + 1.))
-        .bg(ink.actions.button)
-        .border(px(1.))
-        .border_color(ink.row_border)
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(px(crate::primitives::tokens::type_size::small()))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(ink.title)
-        .child(SharedString::from(keys.to_owned()))
-        .into_any_element()
 }

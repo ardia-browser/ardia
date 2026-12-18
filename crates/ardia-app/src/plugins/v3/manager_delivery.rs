@@ -105,6 +105,12 @@ impl Manager {
             ardia_telemetry::counts::count("plugin_v3_official_cancelled");
         }
         self.discover_locked();
+        let hot = self.hot.lock().clone();
+        if installed.is_ok()
+            && let Some(hot) = hot
+        {
+            hot.track_replacing(self.hot_targets(), Some(name));
+        }
         let wanted = self
             .effective(name)
             .is_some_and(|effective| effective.enabled);
@@ -114,6 +120,13 @@ impl Manager {
             && let Err(problem) = self.start_or_retire(name)
         {
             log::warn!(target: "ardia_app::plugins::v3", "{name} didn't start after its update: {problem}");
+        }
+        if replacing.is_some()
+            && installed.is_ok()
+            && name == super::super::CONTROL_PLUGIN
+            && let Some(ctx) = self.running(name)
+        {
+            self.restore_approved_control(&ctx.manifest, true);
         }
         self.env.changed();
         installed
@@ -266,8 +279,43 @@ impl Manager {
         Ok(outcome)
     }
 
+    fn restore_approved_control(&self, manifest: &ManifestV3, updated: bool) {
+        let Some(state) = self.env.state() else {
+            return;
+        };
+        let key = crate::program_control::CONTROL_KEY;
+        if state.settings.cli_control
+            || state.settings_meta.chosen_here(key)
+            || (!updated && state.settings_meta.inferred.iter().any(|k| k == key))
+        {
+            return;
+        }
+        let approved = self.book.lock().get(&manifest.id).is_some_and(|grant| {
+            grant.is_enabled()
+                && !grant.is_pending_control()
+                && grant.approved == manifest.capability_hash()
+        });
+        if !approved {
+            return;
+        }
+        let legacy = migrate::legacy_approval(
+            &self.config.data_dir,
+            &self.official_catalog(),
+            &manifest.id,
+            manifest,
+        );
+        if matches!(
+            legacy,
+            migrate::LegacyApproval::ApprovedWithControl | migrate::LegacyApproval::NotApproved
+        ) && let Err(problem) = self.env.restore_migrated_control()
+        {
+            log::warn!("Command Line: couldn't restore control: {problem}");
+        }
+    }
+
     pub(super) fn restore_control_after_start(&self, manifest: &ManifestV3) {
         if self.book.lock().pending_control_grant(manifest).is_none() {
+            self.restore_approved_control(manifest, false);
             return;
         }
         if migrate::legacy_approval(

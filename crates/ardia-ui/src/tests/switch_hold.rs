@@ -64,6 +64,43 @@ fn two_pages(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
 }
 
 #[gpui::test]
+fn a_surface_switch_keeps_the_old_page_under_the_new_one_until_its_frame(cx: &mut TestAppContext) {
+    let (browser, first, second) = two_pages(cx);
+    let old = view_id(&browser, cx, &first);
+    let new = view_id(&browser, cx, &second);
+    let window = browser.handle.into();
+    let middle = browser.drawn(cx, "page").center();
+    cx.set_native_view_placements_shown(window, false);
+    browser.activate_tab(cx, &second);
+    assert_eq!(painted(&browser, cx), [(old, 1.0), (new, 1.0)]);
+    assert_eq!(cx.hit_test_native_view(window, middle), None);
+    cx.set_native_view_placements_shown(window, true);
+    assert_eq!(painted(&browser, cx), [(new, 1.0)]);
+    assert_eq!(cx.hit_test_native_view(window, middle), Some(new));
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn a_surface_switch_can_reverse_or_time_out_without_leaving_input_blocked(cx: &mut TestAppContext) {
+    let (browser, first, second) = two_pages(cx);
+    let old = view_id(&browser, cx, &first);
+    let new = view_id(&browser, cx, &second);
+    let window = browser.handle.into();
+    let middle = browser.drawn(cx, "page").center();
+    cx.set_native_view_placements_shown(window, false);
+    browser.activate_tab(cx, &second);
+    assert_eq!(painted(&browser, cx), [(old, 1.0), (new, 1.0)]);
+    browser.activate_tab(cx, &first);
+    assert_eq!(painted(&browser, cx), [(old, 1.0)]);
+    assert_eq!(cx.hit_test_native_view(window, middle), Some(old));
+    browser.activate_tab(cx, &second);
+    crate::sidebar::motion_clock::advance(SWITCH_HOLD_MAX);
+    assert_eq!(painted(&browser, cx), [(new, 1.0)]);
+    assert_eq!(cx.hit_test_native_view(window, middle), Some(new));
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
 fn switching_to_a_cold_page_keeps_the_outgoing_page_up_until_the_new_one_draws(
     cx: &mut TestAppContext,
 ) {
@@ -261,7 +298,7 @@ fn a_stalled_switch_finishes_a_glide_that_starts_as_the_page_hold_ends(cx: &mut 
     browser.redraw(cx);
     browser.host.set_page_frame(second.clone(), cold(24));
     browser.activate_tab(cx, &second);
-    let late_start = Duration::from_millis(300);
+    let late_start = SWITCH_HOLD_MAX - Duration::from_millis(GLIDE_MS + 35);
     elapse_without_frame(cx, late_start);
     browser.host.set_page_frame(second, drawn(25));
     browser.redraw(cx);

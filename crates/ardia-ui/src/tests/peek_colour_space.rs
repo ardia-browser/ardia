@@ -43,7 +43,7 @@ struct Spaces {
 fn colour_spaces(browser: &Browser, cx: &mut TestAppContext) -> Spaces {
     browser.visual(cx).set_composites_visual_effects(true);
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(300.), px(400.)), None, Modifiers::none());
@@ -74,6 +74,7 @@ fn colour_spaces(browser: &Browser, cx: &mut TestAppContext) -> Spaces {
                     && near(region.bounds.size.width, panel.size.width)
                     && near(region.bounds.size.height, panel.size.height)
             })
+            .inspect(|region| assert!(region.continuous, "the hover sidebar has squircle corners"))
             .and_then(|region| region.layers.as_deref().map(|layers| layers.display_p3))
             .expect("the hover sidebar's material carries the theme layers")
     });

@@ -61,8 +61,12 @@ final class PopoverHost: NSObject {
     popover.show(
       relativeTo: Self.rect(header.anchor, in: view), of: view,
       preferredEdge: Self.edge(header.edge, in: view))
+    guard popover.isShown, let window = controller.view.window else {
+      finish()
+      return
+    }
     self.anchorWindow = anchorWindow
-    popover.contentViewController?.view.window?.makeKey()
+    window.makeKey()
     watchForDismissal()
   }
 
@@ -70,6 +74,10 @@ final class PopoverHost: NSObject {
     guard let popover, let data = json.data(using: .utf8),
       let header = try? JSONDecoder().decode(Header.self, from: data), header.kind == kind
     else { return }
+    guard popover.isShown, popover.contentViewController?.view.window != nil else {
+      finish()
+      return
+    }
     popover.appearance = NSAppearance(named: header.dark ? .darkAqua : .aqua)
     if header.anchor.count == 4, let view = anchorWindow?.contentView {
       let anchor = Self.rect(header.anchor, in: view)
@@ -91,6 +99,7 @@ final class PopoverHost: NSObject {
     let context = self.context
     let event = self.event
     let popover = self.popover
+    let restoreFocus = NSApp.isActive && popover?.contentViewController?.view.window?.isKeyWindow == true
     self.context = nil
     self.event = nil
     self.popover = nil
@@ -101,7 +110,7 @@ final class PopoverHost: NSObject {
     observers = []
     popover?.delegate = nil
     popover?.close()
-    anchorWindow?.makeKey()
+    if restoreFocus { anchorWindow?.makeKey() }
     anchorWindow = nil
     if context != nil { Self.send("closed", context: context, event: event) }
   }
@@ -214,6 +223,14 @@ public func ardiaPopoverDownloadsSize(
     .makeController(glass: false).preferredContentSize
   width?.pointee = Double(size.width)
   height?.pointee = Double(size.height)
+}
+
+@_cdecl("ardia_popover_downloads_open_work")
+public func ardiaPopoverDownloadsOpenWork(
+  _ iconsReadOnMain: UnsafeMutablePointer<Int>?, _ rowsBuilt: UnsafeMutablePointer<Int>?
+) {
+  iconsReadOnMain?.pointee = FileIcons.shared.readOnMain
+  rowsBuilt?.pointee = DownloadsPanel.rowsBuiltBeforeShowing
 }
 
 @_cdecl("ardia_popover_close")

@@ -6,7 +6,7 @@ use gpui::{Modifiers, MouseButton, TestAppContext};
 
 use super::sharing::on as sharing_on;
 use super::support::{Browser, float_the_sidebar};
-use crate::content::nav_buttons::{HANDOFF, LONG_PRESS, STATE_IN, STATE_OUT};
+use crate::content::nav_buttons::{HANDOFF, LONG_PRESS_TIMEOUT, STATE_IN, STATE_OUT};
 use crate::window::page_overlays::{HISTORY_MENU_WIDTH, NavigationStep, fit_left, under_button};
 
 fn with_history(cx: &mut TestAppContext, layout: &[(&str, &str)]) -> Browser {
@@ -75,7 +75,7 @@ fn long_press(browser: &Browser, cx: &mut TestAppContext, selector: &'static str
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
-    cx.executor().advance_clock(LONG_PRESS);
+    cx.executor().advance_clock(LONG_PRESS_TIMEOUT);
     cx.run_until_parked();
     browser.redraw(cx);
     assert!(
@@ -154,7 +154,7 @@ fn a_short_click_on_back_still_goes_back_in_every_layout(cx: &mut TestAppContext
             .filter(|call| matches!(call, crate::mock::HostCall::Back(_)))
             .count();
         assert_eq!(backs, 1, "{name}: clicking {back} goes back once");
-        cx.executor().advance_clock(LONG_PRESS);
+        cx.executor().advance_clock(LONG_PRESS_TIMEOUT);
         browser.redraw(cx);
         assert!(
             browser.bounds(cx, "history-menu").is_none(),
@@ -620,7 +620,7 @@ fn the_history_menu_holds_a_floating_sidebar_and_closes_when_it_moves(cx: &mut T
         "the open menu holds the floating sidebar out"
     );
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(1.0));
+    browser.update(cx, |view, _, _| view.snap_dock(1.0));
     browser.redraw(cx);
     browser.redraw(cx);
     assert!(
@@ -642,7 +642,7 @@ fn holding_a_sidebar_history_button_opens_the_menu_under_it(cx: &mut TestAppCont
 fn a_toolbar_history_menu_stays_open_while_a_floating_sidebar_slides_out(cx: &mut TestAppContext) {
     let browser = with_history_both_ways(cx, &[]);
     browser.keys(cx, "cmd-s");
-    browser.update(cx, |view, _, _| view.dock.snap(0.0));
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     right_click(&browser, cx, "toolbar-back");
     assert!(browser.bounds(cx, "history-menu").is_some());

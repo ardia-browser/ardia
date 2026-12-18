@@ -9,6 +9,7 @@ impl gpui::Global for PreviewScroll {}
 pub fn preview_section(name: &str) -> Option<&'static str> {
     components::section_anchor(&format!("ardia://design-system#{name}"))
 }
+pub(crate) mod download_files;
 pub mod downloads;
 pub mod history;
 pub mod history_model;
@@ -18,7 +19,7 @@ mod shell;
 
 use ardia_state::omnibox::url::encode_uri_component;
 use ardia_state::{BrowserState, TabId, WindowId};
-use gpui::{AnyElement, IntoElement};
+use gpui::{AnyElement, IntoElement, Styled};
 
 use crate::chrome_slots::{self, SlotId};
 use crate::primitives::icons::Icon;
@@ -233,7 +234,16 @@ pub fn internal_page(
 ) -> Option<AnyElement> {
     let window = c.window.id.as_str();
     let id = Some(tab.id.as_str());
-    let unavailable = || shell::empty_state(Icon::Puzzle, "This plugin page is unavailable", c.p);
+    let unavailable = || {
+        crate::primitives::list::empty_state(
+            Icon::Puzzle,
+            "This plugin page is unavailable",
+            None,
+            c.p,
+        )
+        .size_full()
+        .into_any_element()
+    };
     Some(match page {
         InternalPage::NewTab => return None,
         InternalPage::History { query } => {

@@ -352,7 +352,7 @@ appearance and four look blocks. Every key is optional, and a block left out is 
   (`popoverShadow`); tooltips and hover cards
   (`tooltipPlainFill`, `tooltipPlainText`, `hoverCardTile`); dragging (`dragShadow`, `dragShadowBlur` 0–32); peek and
   small windows (`peekScrim`, `peekScrimBorder`, `smallWindowField`, `smallWindowFieldHover`); split view, the tab
-  switcher and downloads (`splitEmptyFill`, `switcherFill`, `switcherText`, `switcherCard`, `downloadRowHover`);
+  switcher and downloads (`splitEmptyFill`, `switcherText`, `switcherCard`, `downloadRowHover`);
   focus and media (`focusRing`, `mediaControl`); the new tab page (`ntpCard`, `ntpCardBorder`, `ntpText`,
   `ntpSecondaryText`); pills and popups (`selectedPillFill`, `selectedPillStroke`, `reportPill`,
   `extensionPopupBorder`); and the Library (`libraryItem`, `libraryItemHover`, `libraryItemOutline`).
@@ -492,7 +492,8 @@ Sizes and corner radii, in points.
 | `windowMaterial` | `"hud"` or `"vibrant"` | `"hud"` | The macOS material behind the window's tint. `"hud"` is the grey HUD material (the dark material in dark appearance). `"vibrant"` uses the older vibrant light and vibrant dark materials, which let more of the desktop's colour through, so a space colour reads stronger |
 | `spaceTint` | `"stock"` or `"full"` | `"stock"` | How strongly a space colour covers the window. `"stock"` lays the colour at 0.2 + 0.55 x intensity over a light underlay. `"full"` lays it at its intensity straight over the window material with no underlay, so a space shows at its own colour with the material just showing through, and with `darkChrome` `"tinted"` a light-content space keeps that colour in dark appearance with no 0.216 shift |
 | `tabTooltip` | `"address"` or `"rename"` | `"address"` | What the second line of a sidebar tab's tooltip says when Show tab hover menu is off: the site's host, or "Double-click to rename" on rows that rename on a double-click (top apps keep the host). The tooltip is a card plate with the title at medium weight and the second line dimmer; with `spacePalette` `"derived"` every plain tooltip takes the space's background and primary text inks and this line its secondary ink |
-| `migrationBanner` | `true`, `false` or a `"YYYY-MM-DD"` date | `false` | Reserves a red strip at the bottom of the page card that reads "You have N days left to migrate Arf data." with a Move to Ardia button that opens Import. With a date, N counts down the whole local days left until that date and stops at 0; `true` alone always shows 0 |
+| `migrationBanner` | `false` or an object | `false` | Reserves a strip at the bottom of the page card, whose corners square off above it, with a countdown badge, a title, an optional detail line, a Learn more link that opens ardia.dev/docs and a button that opens Import. The object takes `title` (required, where `{days}` becomes the whole local days left), `titleOneDay`, `detail`, `unit` and `unitOneDay` (the badge label, Days and Day when unset), `button` (Import when unset), `until` (a `"YYYY-MM-DD"` date the count runs down to and stops at 0; unset shows 0), and `colors` with any of `fill`, `badgeTop`, `badgeBottom`, `badgeSeam`, `text`, `unit`, `detail`, `link`, `button` and `buttonText` as hex colors over neutral gray defaults. Text fields take at most 120 characters |
+| `toolbarSwipe` | `"none"` or `"spaces"` | `"none"` | What a two-finger swipe over the toolbar does when swiping between tabs is off: nothing, or page between spaces like a swipe over the sidebar |
 
 The parts `hide` takes, all in the sidebar: `pinned` (the top apps grid, with its drop slots: tabs can't be dragged
 into a hidden grid), `newTab` (the New Tab row, inline or docked), `addressField` (the sidebar address field, when the

@@ -499,16 +499,13 @@ impl Manager {
         }
         let mut restyled = false;
         for id in &reshaped {
-            let Some(manifest) = self.manifest(id) else {
+            let Some((before, manifest)) = self.reshape_running(id) else {
                 continue;
             };
-            if !manifest.declares_settings() && manifest.themes.is_empty() {
-                continue;
-            }
             if let Err(problem) = self.apply_declared(id, &manifest) {
                 log::warn!(target: "ardia_app::plugins::v3", "{id}: {problem}");
             }
-            restyled |= !manifest.themes.is_empty();
+            restyled |= !before.themes.is_empty() || !manifest.themes.is_empty();
         }
         if restyled {
             self.env.themes_changed();
@@ -519,6 +516,21 @@ impl Manager {
                 "Review what it can do in Settings › Plugins, then turn it on.",
             );
         }
+    }
+
+    fn reshape_running(&self, id: &str) -> Option<(ManifestV3, ManifestV3)> {
+        let book = self.book.lock();
+        let mut plugins = self.plugins.lock();
+        let entry = plugins.get_mut(id)?;
+        let manifest = entry.found.manifest.as_ref().ok()?.clone();
+        let running = entry.running.as_mut()?;
+        if running.manifest.runs_code() || manifest.runs_code() {
+            return None;
+        }
+        let effective = grants::effective(&manifest, book.get(id)?);
+        let before = std::mem::replace(&mut running.manifest, manifest.clone());
+        running.effective = effective;
+        Some((before, manifest))
     }
 
     fn manifest(&self, id: &str) -> Option<ManifestV3> {
@@ -946,6 +958,7 @@ impl Manager {
     fn apply_declared(&self, id: &str, manifest: &ManifestV3) -> Result<(), String> {
         let claims_default = manifest.default_theme().is_some();
         if !manifest.declares_settings() && !claims_default {
+            self.retire_declared(id);
             return Ok(());
         }
         let hash = manifest.capability_hash();

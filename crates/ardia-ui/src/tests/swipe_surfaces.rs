@@ -162,7 +162,9 @@ const SIDEBAR_SURFACES: [&str; 6] = [
 ];
 
 #[gpui::test]
-fn every_sidebar_surface_and_the_toolbar_swipe_between_spaces_by_default(cx: &mut TestAppContext) {
+fn every_sidebar_surface_swipes_between_spaces_and_the_toolbar_stays_still_by_default(
+    cx: &mut TestAppContext,
+) {
     for surface in SIDEBAR_SURFACES {
         assert_eq!(
             outcome(cx, "sidebar", None, surface),
@@ -170,13 +172,29 @@ fn every_sidebar_surface_and_the_toolbar_swipe_between_spaces_by_default(cx: &mu
             "{surface}"
         );
     }
-    for surface in ["favourites", "tab list", "footer", "toolbar"] {
+    for surface in ["favourites", "tab list", "footer"] {
         assert_eq!(
             outcome(cx, "toolbar", None, surface),
             (true, false),
             "toolbar bar: {surface}"
         );
     }
+    assert_eq!(outcome(cx, "toolbar", None, "toolbar"), (false, false));
+}
+
+#[gpui::test]
+fn a_theme_that_asks_for_it_makes_the_toolbar_swipe_between_spaces(cx: &mut TestAppContext) {
+    use ardia_theme::theme_look::{LayoutOptions, ThemeLook, ThreadLook, set_thread_look};
+    set_thread_look(ThreadLook::Override(Box::new(ThemeLook {
+        layout: LayoutOptions {
+            toolbar_space_swipe: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    })));
+    assert_eq!(outcome(cx, "toolbar", None, "toolbar"), (true, false));
+    assert_eq!(outcome(cx, "toolbar", Some(true), "toolbar"), (false, true));
+    set_thread_look(ThreadLook::Clear);
 }
 
 #[gpui::test]

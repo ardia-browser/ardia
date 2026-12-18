@@ -2382,6 +2382,42 @@ fn motion_skin(with_motion: bool) -> Value {
 }
 
 #[test]
+fn an_update_that_declares_nothing_puts_every_setting_back_live() {
+    let world = World::new();
+    let before = world.settings();
+    let manager = persistent(&world);
+    let dir = world.data.path().join("Plugins").join("skin");
+    std::fs::create_dir_all(dir.join("themes")).unwrap();
+    std::fs::write(dir.join("themes/look.json"), LOOK).unwrap();
+    std::fs::write(dir.join("plugin.json"), motion_skin(true).to_string()).unwrap();
+    manager.discover();
+    assert_eq!(
+        manager.set_grant("skin", AccessToggle::Enabled, true),
+        Ok(true)
+    );
+    manager.enable("skin").expect("the old version starts");
+    assert_ne!(
+        world.settings().get("chromeMotion"),
+        before.get("chromeMotion")
+    );
+    let bare = json!({
+        "manifest": 3,
+        "id": "skin",
+        "name": "Skin",
+        "contributes": {
+            "themes": [{ "id": "look", "title": "Look", "path": "themes/look.json" }]
+        }
+    });
+    std::fs::write(dir.join("plugin.json"), bare.to_string()).unwrap();
+    manager.discover();
+    assert!(manager.is_running("skin"));
+    let now = world.settings();
+    assert_eq!(now.get("chromeMotion"), before.get("chromeMotion"));
+    assert_eq!(now.sidebar_library, before.sidebar_library);
+    manager.shutdown();
+}
+
+#[test]
 fn an_option_removed_in_an_update_puts_its_settings_back_live_and_after_a_restart() {
     for restart in [false, true] {
         for user_changed in [false, true] {
@@ -2471,6 +2507,19 @@ fn an_option_removed_in_an_update_puts_its_settings_back_live_and_after_a_restar
                 now.get("chromeMotion"),
                 "the stale motion choice applies nothing ({label})"
             );
+            for on in [false, true] {
+                assert!(updated.set_option("skin", "library", on), "{label}");
+                let deadline = Instant::now() + WAIT;
+                while !updated.settled() {
+                    assert!(Instant::now() < deadline, "the option change never settled");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert_eq!(
+                    world.settings().get("chromeMotion"),
+                    now.get("chromeMotion"),
+                    "turning a remaining option {on} leaves the removed one gone ({label})"
+                );
+            }
             updated.shutdown();
         }
     }

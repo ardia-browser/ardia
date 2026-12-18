@@ -1935,6 +1935,7 @@ fn stock_pane_bar(
         .debug_selector(|| "toolbar".into())
         .on_scroll({
             let tabs = c.state.settings.swipe_between_tabs;
+            let spaces = !tabs && ardia_theme::theme_look::layout_options().toolbar_space_swipe;
             let tab_swipe = crate::window::page_overlays::tab_swipe_handler(
                 c.emit,
                 tabs,
@@ -1943,14 +1944,14 @@ fn stock_pane_bar(
             let space_swipe = crate::sidebar::swipe_handler(
                 c,
                 c.layout.sidebar_width,
-                crate::sidebar::paging_index(c),
+                crate::sidebar::paging_index(c).filter(|_| spaces),
             );
             move |event: &gpui::ScrollEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
-                if tabs {
-                    tab_swipe(event, window, cx);
-                } else {
+                if spaces {
                     space_swipe(event, window, cx);
                     cx.stop_propagation();
+                } else {
+                    tab_swipe(event, window, cx);
                 }
             }
         })

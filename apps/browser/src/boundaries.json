@@ -4144,33 +4144,33 @@
       "detected": false
     },
     {
-      "id": "rust-folder-listing:ardia-app/src/folder_media.rs",
+      "id": "rust-folder-listing:ardia-app/src/folder_media/mod.rs",
       "source": "page",
       "guard": "The downloads folder's own files, which any site can put there: listed off the main thread with lstat semantics, top level only, regular files only (no symlinks, FIFOs, sockets, devices, folders or dotfiles), kind decided by an extension of at most 8 characters only, at most 20,000 entries scanned and the newest 500 kept in a bounded heap; names are shown with bidi, control, zero-width and line-separator characters stripped while the real path is kept; read errors become denied, missing or unavailable; the folder is watched only while Media shows, by at most 64 watches (the cap is checked again under the lock), debounced 250 ms and at most 1 s; a lister that panics leaves the folder unavailable and listable again; a picked file opens only if it is still a regular, visible file with a media extension: checked with symlink_metadata, then opened with O_NOFOLLOW | O_NONBLOCK and the open descriptor checked (fstat: a regular file with the same device and inode), and the path handed on is the one that descriptor resolves to (F_GETPATH), held open while it is handed on",
       "checks": [
-        "crates/ardia-app/src/folder_media.rs#pub fn list_folder_media",
-        "crates/ardia-app/src/folder_media.rs#pub fn shown_name",
-        "crates/ardia-app/src/folder_media.rs#pub fn still_a_regular_file",
-        "crates/ardia-app/src/folder_media.rs#pub fn openable_media_file",
-        "crates/ardia-app/src/folder_media.rs#pub fn verified_media_file",
-        "crates/ardia-app/src/folder_media.rs#fn open_as_seen",
-        "crates/ardia-app/src/folder_media.rs#pub fn debounce_deadline",
-        "crates/ardia-app/src/folder_media.rs#pub fn watch"
+        "crates/ardia-app/src/folder_media/mod.rs#pub fn list_folder_media",
+        "crates/ardia-app/src/folder_media/mod.rs#pub fn shown_name",
+        "crates/ardia-app/src/folder_media/mod.rs#pub fn still_a_regular_file",
+        "crates/ardia-app/src/folder_media/mod.rs#pub fn openable_media_file",
+        "crates/ardia-app/src/folder_media/mod.rs#pub fn verified_media_file",
+        "crates/ardia-app/src/folder_media/mod.rs#fn open_as_seen",
+        "crates/ardia-app/src/folder_media/mod.rs#pub fn debounce_deadline",
+        "crates/ardia-app/src/folder_media/mod.rs#pub fn watch"
       ],
       "detected": false
     },
     {
-      "id": "rust-file-thumbnail:ardia-app/src/file_thumbnails.rs",
+      "id": "rust-file-thumbnail:ardia-app/src/file_thumbnails/mod.rs",
       "source": "page",
       "guard": "A picture in the downloads folder, decoded for a Library thumbnail: absolute regular files only, refused when dataless (never downloads from iCloud) or over 128 MB (32 MB off macOS), opened with O_NOFOLLOW and checked (fstat) to be the same file it was before opening; on macOS ImageIO reads it through a sequential data provider on that descriptor, so the file is never held in memory and no read or skip passes the byte cap, refused before reading unless its name is a picture's, refused before decoding when its header claims more than 64 million pixels, decoded by ImageIO's thumbnail path (CGImageSourceCreateThumbnailAtIndex, kCGImageSourceThumbnailMaxPixelSize at the tile's pixel size, FromImageAlways, ShouldCacheImmediately; the image crate with 8192 px and 256 MB limits elsewhere) to at most 1024 px. Peak memory per decode, measured on a 64 MP RGBA PNG (the worst case: a format ImageIO can't subsample while reading): about 15 MB at 256 px, 21 MB at 512 px and 43 MB at the 1024 px cap, plus a 4 MB bitmap, so two concurrent decodes stay near 100 MB; a picture whose header claims more is refused at under 1 MB; at most 2 decodes at once, a memory cache of 256 images and 64 MB, failures retried after 30 s and at most 1,024 remembered, a decoder that panics fails only that file, private-window thumbnails kept in memory only, and a forget drops results still decoding, and a queued picture nobody has asked for in 3 s (the Library closed or scrolled away) is dropped unread",
       "checks": [
-        "crates/ardia-app/src/file_thumbnails.rs#fn decode_bounded",
-        "crates/ardia-app/src/file_thumbnails.rs#fn open_checked",
-        "crates/ardia-app/src/file_thumbnails.rs#fn within_pixel_budget",
-        "crates/ardia-app/src/file_thumbnails.rs#fn landed",
-        "crates/ardia-app/src/file_thumbnails.rs#fn forget_old_failures",
-        "crates/ardia-app/src/file_thumbnails.rs#fn take_job",
-        "crates/ardia-app/src/file_thumbnails.rs#pub fn has_picture_name"
+        "crates/ardia-app/src/file_thumbnails/mod.rs#fn decode_bounded",
+        "crates/ardia-app/src/file_thumbnails/mod.rs#fn open_checked",
+        "crates/ardia-app/src/file_thumbnails/mod.rs#fn within_pixel_budget",
+        "crates/ardia-app/src/file_thumbnails/mod.rs#fn landed",
+        "crates/ardia-app/src/file_thumbnails/mod.rs#fn forget_old_failures",
+        "crates/ardia-app/src/file_thumbnails/mod.rs#fn take_job",
+        "crates/ardia-app/src/file_thumbnails/mod.rs#pub fn has_picture_name"
       ],
       "detected": false
     },

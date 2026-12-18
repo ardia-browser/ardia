@@ -483,6 +483,7 @@ pub struct LayoutOptions {
     pub full_space_tint: bool,
     pub rename_tab_tooltip: bool,
     pub migration_banner: bool,
+    pub toolbar_space_swipe: bool,
 }
 
 impl LayoutOptions {
@@ -513,6 +514,7 @@ impl LayoutOptions {
             | (self.full_space_tint as u32) << 19
             | (self.rename_tab_tooltip as u32) << 20
             | (self.migration_banner as u32) << 21
+            | (self.toolbar_space_swipe as u32) << 22
     }
 
     const fn unpacked(bits: u32) -> Self {
@@ -546,6 +548,7 @@ impl LayoutOptions {
             full_space_tint: bits & (1 << 19) != 0,
             rename_tab_tooltip: bits & (1 << 20) != 0,
             migration_banner: bits & (1 << 21) != 0,
+            toolbar_space_swipe: bits & (1 << 22) != 0,
         }
     }
 }
@@ -934,6 +937,7 @@ fn parse_layout(
         "spaceTint",
         "tabTooltip",
         "migrationBanner",
+        "toolbarSwipe",
     ];
     let places = PLACES.join(", ");
     for (key, value) in block {
@@ -1026,6 +1030,11 @@ fn parse_layout(
                 Some("address") => look.layout.rename_tab_tooltip = false,
                 Some("rename") => look.layout.rename_tab_tooltip = true,
                 _ => report(format!("{at} must be one of address, rename")),
+            },
+            "toolbarSwipe" => match value.as_str() {
+                Some("none") => look.layout.toolbar_space_swipe = false,
+                Some("spaces") => look.layout.toolbar_space_swipe = true,
+                _ => report(format!("{at} must be one of none, spaces")),
             },
             "migrationBanner" => match value {
                 Value::Bool(false) => {
@@ -1613,6 +1622,7 @@ impl LayoutOptions {
             full_space_tint: false,
             rename_tab_tooltip: false,
             migration_banner: false,
+            toolbar_space_swipe: false,
         }
         .packed()
     }
@@ -2580,6 +2590,22 @@ mod tests {
     }
 
     #[test]
+    fn the_toolbar_swipes_spaces_only_when_a_theme_asks() {
+        assert!(!LayoutOptions::default().toolbar_space_swipe);
+        let (look, problems) = parsed(json!({"layout": {"toolbarSwipe": "none"}}));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(look.is_none_or(|look| !look.layout.toolbar_space_swipe));
+        let (look, problems) = parsed(json!({"layout": {"toolbarSwipe": "spaces"}}));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(look.expect("a look").layout.toolbar_space_swipe);
+        let (_, problems) = parsed(json!({"layout": {"toolbarSwipe": true}}));
+        assert_eq!(
+            problems,
+            vec!["t.json: layout.toolbarSwipe must be one of none, spaces".to_owned()]
+        );
+    }
+
+    #[test]
     fn the_tab_tooltip_key_defaults_to_the_address() {
         assert!(!LayoutOptions::default().rename_tab_tooltip);
         let (look, problems) = parsed(json!({"layout": {"tabTooltip": "address"}}));
@@ -2656,7 +2682,7 @@ mod tests {
             ProfileSwitcher::Dots,
             ProfileSwitcher::Icons,
         ] {
-            for bits in 0..1048576u32 {
+            for bits in 0..2097152u32 {
                 let options = LayoutOptions {
                     profile_switcher: switcher,
                     footer_new_button: bits & 1 != 0,
@@ -2683,6 +2709,7 @@ mod tests {
                     full_space_tint: bits & 131072 != 0,
                     rename_tab_tooltip: bits & 262144 != 0,
                     migration_banner: bits & 524288 != 0,
+                    toolbar_space_swipe: bits & 1048576 != 0,
                 };
                 assert_eq!(LayoutOptions::unpacked(options.packed()), options);
             }

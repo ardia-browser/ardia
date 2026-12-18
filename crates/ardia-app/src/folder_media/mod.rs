@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "stub.rs")]
+mod platform;
+
 use ardia_ui::host::{
     FOLDER_MEDIA_LIMIT, FileMediaKind, FolderFile, FolderListing, FolderStatus, FolderWatchToken,
 };
@@ -47,34 +51,6 @@ pub fn kind_from_table(extension: &str) -> Option<FileMediaKind> {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn kind_by_content_type(extension: &str) -> Option<FileMediaKind> {
-    use objc2_foundation::NSString;
-    use objc2_uniform_type_identifiers::UTType;
-
-    objc2::rc::autoreleasepool(|_| {
-        let kind = UTType::typeWithFilenameExtension(&NSString::from_str(extension))?;
-        let conforms = |identifier: &str| {
-            UTType::typeWithIdentifier(&NSString::from_str(identifier))
-                .is_some_and(|wanted| kind.conformsToType(&wanted))
-        };
-        if conforms("public.image") {
-            Some(FileMediaKind::Image)
-        } else if conforms("public.movie") {
-            Some(FileMediaKind::Video)
-        } else if conforms("public.audio") {
-            Some(FileMediaKind::Audio)
-        } else {
-            None
-        }
-    })
-}
-
-#[cfg(not(target_os = "macos"))]
-fn kind_by_content_type(extension: &str) -> Option<FileMediaKind> {
-    kind_from_table(extension)
-}
-
 #[derive(Default)]
 struct KindBook {
     known: HashMap<String, Option<FileMediaKind>>,
@@ -90,7 +66,7 @@ impl KindBook {
         if let Some(known) = self.known.get(&extension) {
             return *known;
         }
-        let kind = kind_by_content_type(&extension);
+        let kind = platform::kind_by_content_type(&extension);
         self.known.insert(extension, kind);
         kind
     }
@@ -135,60 +111,6 @@ fn millis(at: SystemTime) -> i64 {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn added_to_folder_ms(path: &Path) -> Option<i64> {
-    use std::os::unix::ffi::OsStrExt as _;
-
-    #[repr(C, packed(4))]
-    struct AddedReply {
-        length: u32,
-        returned: libc::attribute_set_t,
-        added: libc::timespec,
-    }
-
-    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    let mut asked = libc::attrlist {
-        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
-        reserved: 0,
-        commonattr: libc::ATTR_CMN_RETURNED_ATTRS | libc::ATTR_CMN_ADDEDTIME,
-        volattr: 0,
-        dirattr: 0,
-        fileattr: 0,
-        forkattr: 0,
-    };
-    let mut reply = std::mem::MaybeUninit::<AddedReply>::zeroed();
-    let answered = unsafe {
-        libc::getattrlist(
-            c_path.as_ptr(),
-            (&raw mut asked).cast(),
-            reply.as_mut_ptr().cast(),
-            std::mem::size_of::<AddedReply>(),
-            libc::FSOPT_NOFOLLOW,
-        )
-    };
-    if answered != 0 {
-        return None;
-    }
-    let reply = unsafe { reply.assume_init() };
-    let returned = reply.returned.commonattr;
-    if returned & libc::ATTR_CMN_ADDEDTIME == 0 {
-        return None;
-    }
-    let added = reply.added;
-    let seconds = added.tv_sec;
-    let nanos = added.tv_nsec;
-    Some(
-        seconds
-            .saturating_mul(1000)
-            .saturating_add(nanos / 1_000_000),
-    )
-}
-
-#[cfg(not(target_os = "macos"))]
-fn added_to_folder_ms(_: &Path) -> Option<i64> {
-    None
-}
-
 fn file_from(
     path: PathBuf,
     name: &OsStr,
@@ -198,7 +120,9 @@ fn file_from(
     let modified_ms = meta.modified().map(millis).ok();
     let created_ms = meta.created().map(millis).ok();
     let modified = modified_ms.or(created_ms).unwrap_or(0);
-    let added_ms = added_to_folder_ms(&path).or(created_ms).unwrap_or(modified);
+    let added_ms = platform::added_to_folder_ms(&path)
+        .or(created_ms)
+        .unwrap_or(modified);
     FolderFile {
         name: shown_name(name),
         path,
@@ -676,7 +600,7 @@ impl crate::coordinator::AppCoordinator {
             log::info!("a Library file changed before it opened, so it wasn't opened");
             return false;
         };
-        let opened = open_regular_file(&verified.real_path);
+        let opened = platform::open_regular_file(&verified.real_path);
         drop(verified.held);
         opened
     }
@@ -736,46 +660,10 @@ fn open_as_seen(path: &Path, seen: FileIdentity) -> Option<VerifiedFile> {
     if !opened.file_type().is_file() || identity_of(&opened) != seen {
         return None;
     }
-    let real_path = real_path_of(&held).unwrap_or_else(|| path.to_path_buf());
+    let real_path = platform::real_path_of(&held).unwrap_or_else(|| path.to_path_buf());
     let same_name = real_path.file_name() == path.file_name();
     (same_name && real_path.is_absolute() && openable_media_file(&real_path))
         .then_some(VerifiedFile { held, real_path })
-}
-
-#[cfg(target_os = "macos")]
-fn real_path_of(file: &std::fs::File) -> Option<PathBuf> {
-    use std::os::fd::AsRawFd as _;
-    use std::os::unix::ffi::OsStrExt as _;
-
-    let mut buffer = vec![0u8; libc::PATH_MAX as usize];
-    let answered = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) };
-    if answered == -1 {
-        return None;
-    }
-    let length = buffer.iter().position(|byte| *byte == 0)?;
-    Some(PathBuf::from(OsStr::from_bytes(&buffer[..length])))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn real_path_of(_: &std::fs::File) -> Option<PathBuf> {
-    None
-}
-
-#[cfg(target_os = "macos")]
-fn open_regular_file(path: &Path) -> bool {
-    match ardia_engine::macos::platform::open_path(path).block() {
-        Ok(opened) => opened,
-        Err(problem) => {
-            log::warn!("couldn't open a Library file: {problem}");
-            false
-        }
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn open_regular_file(_: &Path) -> bool {
-    log::info!("opening Library files isn't supported here yet");
-    false
 }
 
 fn count_status(status: FolderStatus) {

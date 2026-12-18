@@ -680,6 +680,9 @@ test("tab switch echoes and side effects cannot force a second reconcile", () =>
   const pump = body("coordinator/pump", "pump");
   assert.match(pump, /if\s+self\.take_dirty\(\)\s*&&\s*self\.is_started\(\)\s*\{\s*self\.reconcile_showing_windows_first\(\)/);
   assert.match(body("coordinator/pump", "event_needs_reconcile"), /EngineEvent::TabActivated\s*\{[^}]*\}\s*=>\s*false/);
+  const beforeWaiting = body("reconcile", "show_window_tabs").split("WindowTabs::Waiting")[0];
+  assert.match(beforeWaiting, /\.drop_stale_switch\(&window\.id,\s*window\.active_tab\(\)\)/, "retire stale tickets even when the next page is not live");
+  assert.match(body("reconcile", "drop_stale_switch"), /spend_tab_switch\(&mut bridge,\s*window_id,\s*None,\s*active\)/, "keep the current visit's ticket");
   const activation = body("reconcile", "activate_engine_tab");
   assert.match(activation, /Err\([^)]+\)\s*=>\s*\{[\s\S]*?\.mark_dirty\(\)/, "retry a refused activation on both switch paths");
   for (const [path, name] of [

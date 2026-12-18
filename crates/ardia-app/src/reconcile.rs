@@ -1264,6 +1264,7 @@ impl AppCoordinator {
         window: &BrowserWindow,
         engine: &Arc<dyn BrowserEngine>,
     ) -> WindowTabs {
+        self.drop_stale_switch(&window.id, window.active_tab());
         let Some(engine_window) = self.engine_window(&window.id) else {
             return WindowTabs::Waiting;
         };
@@ -1357,7 +1358,6 @@ impl AppCoordinator {
             } else {
                 WindowTabs::Waiting
             };
-        self.drop_stale_deferral(&window.id, window.active_tab());
         let mut profile_page_shown = false;
         if let Some((tab, engine_tab)) = active {
             let (current, already_deferred) = {
@@ -1543,25 +1543,14 @@ impl AppCoordinator {
         );
     }
 
-    fn drop_stale_deferral(&self, window_id: &WindowId, active: Option<&TabId>) {
+    fn drop_stale_switch(&self, window_id: &WindowId, active: Option<&TabId>) {
         let mut bridge = self.bridge.lock();
-        let stale =
-            bridge
-                .deferred_activate
-                .get(window_id)
-                .is_some_and(|(_, _, pending, generation)| {
-                    Some(pending) != active
-                        || !ticket_open(&bridge, window_id, pending, *generation)
-                });
-        if !stale {
-            return;
-        }
-        ardia_telemetry::counts::count("tab_switch_stale_deferrals_dropped");
-        let Some((_, _, abandoned, generation)) = bridge.deferred_activate.remove(window_id) else {
-            return;
-        };
-        if Some(&abandoned) != active && ticket_open(&bridge, window_id, &abandoned, generation) {
-            bridge.tab_switches.remove(window_id);
+        spend_tab_switch(&mut bridge, window_id, None, active);
+        if let Some((_, _, pending, generation)) = bridge.deferred_activate.get(window_id)
+            && !ticket_open(&bridge, window_id, pending, *generation)
+        {
+            bridge.deferred_activate.remove(window_id);
+            ardia_telemetry::counts::count("tab_switch_stale_deferrals_dropped");
         }
     }
 
@@ -3674,6 +3663,26 @@ mod little_frame_tests {
                 .unwrap();
         }
 
+        fn select_restoring_tab(&self) {
+            let restoring = self
+                .app
+                .store()
+                .dispatch(Action::NewTab {
+                    window: self.window.clone(),
+                    tab: ardia_state::actions::NewTab {
+                        url: Some("https://restoring.example/".into()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            self.app.begin_restore(&restoring);
+            self.app.reconcile();
+            assert_eq!(self.app.engine_tab(&restoring), None);
+            assert_eq!(self.app.active_tab(), Some(restoring));
+        }
+
         fn defer(&self, which: usize) -> Option<u64> {
             let (tab, engine_tab) = &self.tabs[which];
             self.app
@@ -4335,6 +4344,28 @@ mod little_frame_tests {
     }
 
     #[test]
+    fn a_refused_switch_gets_a_fresh_retry_after_visiting_a_restoring_tab() {
+        let _scope = ControlScope::isolated();
+        let world = SwitchWorld::new();
+        pump_settled(&world.app);
+        world.engine.remove_tab_losing_its_events(world.tabs[1].1);
+        let visit = || {
+            let before = world.app.reconcile_runs();
+            world.select(1);
+            world.app.pump();
+            assert_eq!(world.app.reconcile_runs(), before + 2);
+            assert!(!world.app.has_pending_work());
+            let ticket = world.open_ticket().expect("refused activation");
+            assert!(ticket.activation_retried);
+            ticket.generation
+        };
+        let first = visit();
+        world.select_restoring_tab();
+        assert_eq!(world.open_ticket(), None);
+        assert_ne!(visit(), first);
+    }
+
+    #[test]
     fn posted_tab_switches_retire_the_previous_visit_before_returning_to_the_same_tab() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let world = SwitchWorld::new();
@@ -4443,35 +4474,7 @@ mod little_frame_tests {
         let (deferred_tab, first_visit) = world.deferred().expect("deferred");
         assert_eq!(deferred_tab, world.tabs[1].0);
 
-        let restoring = world
-            .app
-            .store()
-            .dispatch(Action::NewTab {
-                window: world.window.clone(),
-                tab: ardia_state::actions::NewTab {
-                    url: Some("https://restoring.example/".into()),
-                    ..Default::default()
-                },
-            })
-            .unwrap()
-            .tab
-            .unwrap();
-        world
-            .app
-            .bridge
-            .lock()
-            .runtime_mut(&restoring)
-            .engine
-            .pending_restore = Some(1);
-        world
-            .app
-            .store()
-            .dispatch(Action::ActivateTab {
-                tab: restoring.clone(),
-            })
-            .unwrap();
-        world.app.reconcile();
-        assert_eq!(world.app.engine_tab(&restoring), None);
+        world.select_restoring_tab();
         assert_eq!((world.deferred(), world.open_ticket()), (None, None));
 
         world.select(1);

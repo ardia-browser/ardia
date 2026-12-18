@@ -124,7 +124,8 @@ pub fn post_once_authorized_unless_withdrawn(
     post_once_authorized(
         center,
         Box::new(move || {
-            if waiting.lock().release(ticket) {
+            let mut held = waiting.lock();
+            if held.release(ticket) {
                 post();
             }
         }),
@@ -687,6 +688,24 @@ mod tests {
         WAITING.lock().withdraw(&["web:closed".to_owned()]);
         center.answer();
         assert_eq!(center.steps(), ["status", "ask"]);
+    }
+
+    #[test]
+    fn a_withdraw_waits_until_the_released_post_is_submitted() {
+        static WAITING: Mutex<WaitingPosts> = Mutex::new(WaitingPosts::new());
+        let center = FakeCenter::with_status(AUTHORIZATION_NOT_DETERMINED);
+        let steps = center.steps.clone();
+        let post = Box::new(move || {
+            let withdraw_blocked = WAITING.try_lock().is_none();
+            steps.lock().push(if withdraw_blocked {
+                "post"
+            } else {
+                "post racing withdraw"
+            });
+        });
+        post_once_authorized_unless_withdrawn(center.clone(), &WAITING, "web:racing", None, post);
+        center.answer();
+        assert_eq!(center.steps(), ["status", "ask", "post"]);
     }
 
     #[test]

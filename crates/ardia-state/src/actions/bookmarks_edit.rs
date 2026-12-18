@@ -90,6 +90,28 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(super) fn check_bookmark_move_depth(
+        &self,
+        profile: &ProfileId,
+        ids: &[BookmarkId],
+        parent: &BookmarkId,
+    ) -> Result<(), ActionError> {
+        let height = self.bookmark_tree(profile).and_then(|tree| {
+            ids.iter()
+                .filter(|id| tree.is_folder(id.as_str()))
+                .map(|id| tree.height_of(id.as_str()))
+                .max()
+        });
+        if let Some(height) = height
+            && !self.folder_room(profile, parent, height)
+        {
+            return Err(ActionError::Invalid(
+                "bookmark folders can't nest that deep",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn move_bookmarks(
         &mut self,
         profile: ProfileId,
@@ -97,24 +119,7 @@ impl Tx<'_> {
         parent: BookmarkId,
         index: Option<usize>,
     ) -> Result<(), ActionError> {
-        let height = self
-            .bookmark_tree(&profile)
-            .map(|tree| {
-                ids.iter()
-                    .filter(|id| tree.is_folder(id.as_str()))
-                    .map(|id| tree.height_of(id.as_str()))
-                    .max()
-                    .unwrap_or(0)
-            })
-            .unwrap_or(0);
-        let folders = self
-            .bookmark_tree(&profile)
-            .is_some_and(|tree| ids.iter().any(|id| tree.is_folder(id.as_str())));
-        if folders && !self.folder_room(&profile, &parent, height) {
-            return Err(ActionError::Invalid(
-                "bookmark folders can't nest that deep",
-            ));
-        }
+        self.check_bookmark_move_depth(&profile, &ids, &parent)?;
         let moved = self
             .bookmarks_mut(&profile)
             .move_many(&ids, &parent, index)?;
@@ -160,7 +165,7 @@ mod tests {
     use crate::bookmarks::{BookmarkNode, MAX_BOOKMARK_DEPTH};
     use crate::groups::{FolderLook, GroupColor};
     use crate::ids::IdGen;
-    use crate::{Action, BookmarkId, BrowserState, BrowserStore, ProfileId};
+    use crate::{Action, ActionError, BookmarkId, BrowserState, BrowserStore, ProfileId};
 
     fn store() -> (BrowserStore, ProfileId) {
         let store = BrowserStore::in_memory(BrowserState::default(), IdGen::with_launch("t"));
@@ -342,19 +347,35 @@ mod tests {
             assert!(made <= MAX_BOOKMARK_DEPTH);
         }
         assert_eq!(made, MAX_BOOKMARK_DEPTH - 1);
+        let parent = parent.unwrap();
         let top = folder(&store, &profile, None, "Second");
         let child = folder(&store, &profile, Some(top.clone()), "Child");
-        assert!(
-            store
-                .dispatch(Action::MoveBookmarks {
-                    profile,
-                    ids: vec![top],
-                    parent: parent.unwrap(),
-                    index: None,
-                })
-                .is_err()
+        let before = store.snapshot();
+        for action in [
+            Action::MoveBookmark {
+                profile: profile.clone(),
+                id: child,
+                parent: parent.clone(),
+                index: None,
+            },
+            Action::MoveBookmarks {
+                profile: profile.clone(),
+                ids: vec![top],
+                parent,
+                index: None,
+            },
+        ] {
+            assert_eq!(
+                store.dispatch(action),
+                Err(ActionError::Invalid(
+                    "bookmark folders can't nest that deep"
+                ))
+            );
+        }
+        assert_eq!(
+            before.bookmarks_of(&profile),
+            store.snapshot().bookmarks_of(&profile)
         );
-        let _ = child;
     }
 
     #[test]

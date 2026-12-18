@@ -3,6 +3,8 @@ package com.ardia.android.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -166,7 +168,7 @@ internal fun SettingsHome(browser: Browser, sync: AndroidSync?, selectedCategory
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsHomeRow(
     entry: RootEntry,
@@ -189,13 +191,24 @@ private fun SettingsHomeRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.tight),
         ) {
-            if (entry.pane == SettingsPane.Sync) syncStateOf(sync)?.let { SyncStatus(it) }
             if (updateDot && (entry.pane == SettingsPane.General || entry.pane == SettingsPane.About)) NoticeDot()
             Symbol(ArdiaSymbols.chevronRight, size = Spacing.page, tint = LocalContentColor.current)
         }
     }
     val headline: @Composable () -> Unit = {
-        Text(entry.pane.title, style = TextRole.Body.style)
+        val syncState = if (entry.pane == SettingsPane.Sync) syncStateOf(sync) else null
+        if (syncState != null) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(entry.pane.title, style = TextRole.Body.style)
+                SyncStatus(syncState)
+            }
+        } else {
+            Text(entry.pane.title, style = TextRole.Body.style)
+        }
     }
     if (selectable) {
         SegmentedListItem(

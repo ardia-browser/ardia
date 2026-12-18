@@ -295,7 +295,14 @@ apply.sh also has two hooks for idle wakeups:
   period while more than 5 GiB are free. At or below 5 GiB, or if the check fails, Chrome checks every 5 s.
 
 `ACMainDelegate::BasicStartupComplete` sets the first two (60 s) and turns on
-`PartitionAllocAdaptiveMemoryReclaimInterval`. HangWatcher stays on.
+`PartitionAllocAdaptiveMemoryReclaimInterval`.
+
+Launch defaults that hold on every desktop platform (HangWatcher, Optimization Guide, history embeddings and the other
+idle or AI features off; `AlignWakeUps`, `ImprovedStartupBestEffortDelay` and `DeferSpellcheckInitialization` on;
+`--disable-stack-profiler`) live in `engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_launch_policy.h`. Linux
+(`InitializeLinuxLaunchConfig`) and both Windows launch paths apply it, and macOS sets the same entries in
+`LaunchOptions::to_args`. An explicit opposite switch wins. `test_every_macos_launch_default_reaches_linux_and_windows`
+fails when a macOS default is missing on Linux or Windows and isn't listed as macOS-only with a reason.
 
 In the browser process, `BasicStartupComplete` disables `TabHoverCardImages` to avoid generating thumbnails
 for unused hover cards. It enables `DeferSpellcheckInitialization` to start the Cocoa spellchecker after startup

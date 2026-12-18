@@ -10,6 +10,19 @@ from support import SOURCE, DESKTOP_SOURCE, REPO
 
 
 SHARED = SOURCE.parents[1] / 'ardiacore/src'
+MACOS_ONLY_LAUNCH_FEATURES = {
+    'AsyncLiveResize': 'macOS live resize, not measured on Linux or Windows yet',
+    'MacAppCodeSignClone': 'macOS code signature clone',
+    'MacOcclusionForceShutoff': 'macOS occlusion',
+    'HoldCompositorWhileOccluded': 'patched only in the mac series',
+    'SuppressFullscreenFromUnfocusedView': 'macOS key window full screen',
+    'DevToolsAcceptDebuggingConnections': 'Linux disables it for the CLI DevTools server; Windows has not decided',
+    'WebContentsDiscard': 'Linux enables it in chromium-linux-auto-pip.patch; the Windows WebUI shell has not',
+    'BrowserInitiatedAutomaticPictureInPicture': 'Linux enables it in chromium-linux-auto-pip.patch',
+    'InfiniteTabsFreezing': 'tab freezing ships only on macOS',
+    'CPUMeasurementInFreezingPolicy': 'tab freezing ships only on macOS',
+    'LazyKeyedServiceInstantiation': 'needs the extension parameters only the macOS engine applies',
+}
 
 FIXTURE = r'''
 #pragma once
@@ -215,6 +228,7 @@ HARNESS = r'''
 #include <algorithm>
 #include <cassert>
 #include "ardia/core/ac_launch_switches.h"
+#include "ardia/desktop/ac_desktop_launch_policy.h"
 #include "ardia/desktop/ac_desktop_memory_policy.h"
 #include "ardia/linux/ac_linux_hand_off_launch.h"
 #include "ardia/linux/ac_linux_launch_config.h"
@@ -295,11 +309,13 @@ int main(int argc, char** argv) {
   assert(!config.At("testInstance").boolean);
   assert(config.At("test").dict->values.empty());
   assert(!config.At("switches").dict->At("newTabPrewarm").boolean);
-  const std::string allocator_defaults = "," + std::string(ardia::desktop_memory::kDisabledFeatures);
+  const std::string desktop_disabled = "," + std::string(ardia::desktop_launch::kDisabledFeatures) + "," +
+                                       std::string(ardia::desktop_memory::kDisabledFeatures);
+  const std::string desktop_enabled = "," + std::string(ardia::desktop_launch::kEnabledFeatures);
   if (scenario == "defaults") {
     assert(!ardiacore::TestFlag("mediaRouteProvider"));
     assert(command->GetSwitchValueASCII("disable-features") ==
-           "DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy" + allocator_defaults);
+           "DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy" + desktop_disabled);
     assert(command->SwitchCount("disable-features") == 1);
     assert(command->GetSwitchValueASCII("disk-cache-size") == "536870912");
     assert(command->SwitchCount("disk-cache-size") == 1);
@@ -311,9 +327,9 @@ int main(int argc, char** argv) {
     const char* expected_enabled = std::getenv("FIXTURE_ENABLED_FEATURES");
     assert(expected_disabled != nullptr);
     assert(expected_enabled != nullptr);
-    assert(command->GetSwitchValueASCII("disable-features") == std::string(expected_disabled) + allocator_defaults);
+    assert(command->GetSwitchValueASCII("disable-features") == std::string(expected_disabled) + desktop_disabled);
     assert(command->SwitchCount("disable-features") == 1);
-    assert(command->GetSwitchValueASCII("enable-features") == std::string(expected_enabled));
+    assert(command->GetSwitchValueASCII("enable-features") == std::string(expected_enabled) + desktop_enabled);
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "test-cast-sink") {
     assert(ardiacore::TestFlag("mediaRouteProvider"));
@@ -350,24 +366,24 @@ int main(int argc, char** argv) {
   } else if (scenario == "approval") {
     assert(command->GetSwitchValueASCII("disable-features") ==
            "DevToolsAcceptDebuggingConnections:x,DevToolsAcceptDebuggingConnections,"
-           "MemoryMeasurementInFreezingPolicy" + allocator_defaults);
+           "MemoryMeasurementInFreezingPolicy" + desktop_disabled);
     assert(command->SwitchCount("disable-features") == 1);
     assert(command->GetSwitchValueASCII("enable-features") ==
            "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "Canvas2dDeferredFlush");
+           "Canvas2dDeferredFlush" + desktop_enabled);
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "qualified-features") {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "V8ConcurrentSparkplug.A:V8ConcurrentSparkplugMaxThreads/2,"
            "*V8ConcurrentMaglevHighPriorityThreads,"
            "V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "Canvas2dDeferredFlush");
+           "Canvas2dDeferredFlush" + desktop_enabled);
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "user-features") {
     assert(command->GetSwitchValueASCII("disable-features") ==
            "HardwareMediaKeyHandling,DevToolsAcceptDebuggingConnections,"
-           "MemoryMeasurementInFreezingPolicy" + allocator_defaults);
+           "MemoryMeasurementInFreezingPolicy" + desktop_disabled);
     assert(command->SwitchCount("disable-features") == 1);
     ardiacore::MergeLinuxFeatures(command, "enable-features",
                                   "BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard");
@@ -375,13 +391,13 @@ int main(int argc, char** argv) {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "Example,V8ConcurrentSparkplug<Trial,V8ConcurrentSparkplugHighPriorityThreads,"
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "Canvas2dDeferredFlush,BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,"
+           "Canvas2dDeferredFlush" + desktop_enabled + ",BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,"
            "WebUICodeCache");
     assert(command->SwitchCount("enable-features") == 1);
     ardiacore::MergeLinuxFeatures(command, "disable-features", "HardwareMediaKeyHandling");
     assert(command->GetSwitchValueASCII("disable-features") ==
            "HardwareMediaKeyHandling,DevToolsAcceptDebuggingConnections,"
-           "MemoryMeasurementInFreezingPolicy" + allocator_defaults);
+           "MemoryMeasurementInFreezingPolicy" + desktop_disabled);
     assert(command->SwitchCount("disable-features") == 1);
     ardiacore::MergeLinuxFeatures(command, "force-fieldtrials", "");
     assert(!command->HasSwitch("force-fieldtrials") && command->SwitchCount("force-fieldtrials") == 0);
@@ -543,12 +559,14 @@ class LaunchSwitchTests(unittest.TestCase):
     def test_production_defaults_and_disabled_prewarm(self):
         self.run_case('defaults')
 
-    def test_desktop_memory_policy_matches_across_browser_launchers(self):
-        for source in (REPO / 'crates/ardia-engine/src/launch.rs', REPO / 'crates/ardia-engine/src/launch'):
-            (self.root / source.name).symlink_to(source)
-        rust = self.root / 'mac'
-        subprocess.run(['rustc', '--edition=2024', '-Adead_code', '-Ccodegen-units=1', '-', '-o', rust],
-                       cwd=self.root, check=True, text=True, input="""
+    @classmethod
+    def other_launchers(cls):
+        if not hasattr(cls, 'launchers'):
+            for source in (REPO / 'crates/ardia-engine/src/launch.rs', REPO / 'crates/ardia-engine/src/launch'):
+                (cls.root / source.name).symlink_to(source)
+            rust = cls.root / 'mac'
+            subprocess.run(['rustc', '--edition=2024', '-Adead_code', '-Ccodegen-units=1', '-', '-o', rust],
+                           cwd=cls.root, check=True, text=True, input="""
 mod launch;
 fn main() {
     let mut options = launch::LaunchOptions::new("/tmp/Chromium");
@@ -556,8 +574,54 @@ fn main() {
     for arg in options.to_args() { println!("{arg}"); }
 }
 """)
-        win = runpy.run_path(str(REPO / 'scripts/windows/engine/tests/test_launch_switches.py'))
-        windows = win['build_memory_fixture'](self.root)
+            win = runpy.run_path(str(REPO / 'scripts/windows/engine/tests/test_launch_switches.py'))
+            cls.launchers = rust, win['build_memory_fixture'](cls.root)
+        return cls.launchers
+
+    def launcher_outputs(self, *args):
+        rust, windows = self.other_launchers()
+        outputs = {'macOS': subprocess.check_output([rust, *args], text=True),
+                   'Linux': self.run_case('memory', *args).stdout}
+        for mode in ('Hosted', 'WebUI'):
+            outputs['Windows ' + mode] = subprocess.check_output([windows, mode, *args], text=True)
+        return {platform: output.splitlines() for platform, output in outputs.items()}
+
+    def test_every_macos_launch_default_reaches_linux_and_windows(self):
+        def names(switches, list_name):
+            prefix = f'--{list_name}='
+            entries = [entry for switch in switches if switch.startswith(prefix)
+                       for entry in switch[len(prefix):].split(',')]
+            return {entry.lstrip('*').split('<')[0].split(':')[0].split('.')[0].strip() for entry in entries}
+
+        outputs = self.launcher_outputs()
+        mac = outputs.pop('macOS')
+        for list_name in ('disable-features', 'enable-features'):
+            expected = names(mac, list_name) - set(MACOS_ONLY_LAUNCH_FEATURES)
+            for platform, switches in outputs.items():
+                with self.subTest(platform=platform, list=list_name):
+                    self.assertEqual(sorted(expected - names(switches, list_name)), [])
+        for platform, switches in outputs.items():
+            with self.subTest(platform=platform):
+                self.assertEqual(switches.count('--disable-stack-profiler'), 1)
+        stale = [name for name in MACOS_ONLY_LAUNCH_FEATURES
+                 if name not in names(mac, 'disable-features') | names(mac, 'enable-features')]
+        self.assertEqual(stale, [])
+
+    def test_launch_defaults_yield_to_an_explicit_opposite_switch(self):
+        outputs = self.launcher_outputs('--enable-features=EnableHangWatcher,TabHoverCardImages',
+                                        '--disable-features=AlignWakeUps', '--disable-stack-profiler')
+        for platform, switches in outputs.items():
+            with self.subTest(platform=platform):
+                disabled = [s for s in switches if s.startswith('--disable-features=')]
+                enabled = [s for s in switches if s.startswith('--enable-features=')]
+                self.assertEqual(len(disabled), 1)
+                self.assertEqual(len(enabled), 1)
+                self.assertNotIn('EnableHangWatcher', disabled[0].split('=', 1)[1].split(','))
+                self.assertNotIn('TabHoverCardImages', disabled[0].split('=', 1)[1].split(','))
+                self.assertNotIn('AlignWakeUps', enabled[0].split('=', 1)[1].split(','))
+                self.assertIn('--disable-stack-profiler', switches)
+
+    def test_desktop_memory_policy_matches_across_browser_launchers(self):
         caches = ['PartitionAllocLargeEmptySlotSpanRing', 'PartitionAllocLargeThreadCacheSize',
                   'PartitionAllocAdjustSizeWhenInForeground']
         reducer = '--no-memory-reducer-limit-based --gc-memory-reducer-start-delay-ms=4000 --memory-reducer-delay-ms=4000'
@@ -573,13 +637,8 @@ fn main() {
               '--js-flags=--no-memory-reducer'], False, caches[1:], '--no-memory-reducer'),
             (['--disable-features=Other,ProcessPerSiteUpToMainFrameThreshold'], False, caches, reducer),
         ]:
-            outputs = {'macOS': subprocess.check_output([rust, *args], text=True),
-                       'Linux': self.run_case('memory', *args).stdout}
-            for mode in ('Hosted', 'WebUI'):
-                outputs['Windows ' + mode] = subprocess.check_output([windows, mode, *args], text=True)
-            for platform, output in outputs.items():
+            for platform, switches in self.launcher_outputs(*args).items():
                 with self.subTest(platform=platform, args=args):
-                    switches = output.splitlines()
                     self.assertEqual(switches.count('--process-per-site'), int(reuse))
                     self.assertNotIn('--disable-site-isolation-trials', switches)
                     self.assertNotIn('--single-process', switches)

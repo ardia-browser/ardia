@@ -103,12 +103,15 @@ pub(crate) struct EngineTabState {
     pub devtools_tool: Option<ardia_ui::DevToolsTool>,
     pub new_tab: bool,
     pub theme_stale: bool,
+    pub focused_link_frame: Option<String>,
+    pub home: super::TabHomeState,
 }
 
 #[derive(Default)]
 pub(crate) struct TabRuntime {
     pub engine: EngineTabState,
-    pub(super) hard_reload_on_bind: bool,
+    pub consumed_auto_home: bool,
+    pub reload_on_bind: Option<super::ReloadOnBind>,
     pub launch_card: bool,
     pub closing: bool,
     pub scrolled_down: bool,
@@ -177,29 +180,10 @@ impl Bridge {
         }
     }
 
-    pub(crate) fn hard_reload_on_bind(&self, tab: &TabId) -> bool {
-        self.runtime(tab).hard_reload_on_bind
-    }
-
-    pub(crate) fn set_hard_reload_on_bind(&mut self, tab: &TabId, wanted: bool) {
-        if wanted {
-            self.may_have_hard_reloads = true;
-            self.runtime_mut(tab).hard_reload_on_bind = true;
-        } else if let Some(runtime) = self.tab_runtime.get_mut(tab) {
-            runtime.hard_reload_on_bind = false;
-        }
-    }
-
     pub(crate) fn take_theme_stale(&mut self, tab: &TabId) -> bool {
         self.tab_runtime
             .get_mut(tab)
             .is_some_and(|runtime| std::mem::take(&mut runtime.engine.theme_stale))
-    }
-
-    pub(crate) fn leave_engine_new_tab(&mut self, tab: &TabId) -> bool {
-        self.tab_runtime
-            .get_mut(tab)
-            .is_some_and(|runtime| std::mem::take(&mut runtime.engine.new_tab))
     }
 }
 
@@ -211,8 +195,10 @@ pub struct Bridge {
     pub tabs: BiMap<TabId, EngineTabId>,
     pub tab_bindings: HashMap<TabId, TabBinding>,
     pub(crate) tab_runtime: HashMap<TabId, TabRuntime>,
+    pub(crate) pending_openings:
+        HashMap<TabId, Option<ardia_state::new_tab_extensions::NewTabChoice>>,
     pub(crate) link_peek_count: usize,
-    pub(super) may_have_hard_reloads: bool,
+    pub(super) may_have_reloads: bool,
     pub profiles: ProfileMap,
     pub profile_keys: HashMap<ProfileId, String>,
     pub profile_paths: HashMap<ProfileId, String>,
@@ -227,6 +213,8 @@ pub struct Bridge {
     pub placeholders: HashMap<WindowId, TabId>,
     pub(crate) pending_links:
         HashMap<EngineTabId, crate::counted::Counted<crate::events_pump::PendingLink>>,
+    pub(crate) pending_new_tab_openings:
+        HashMap<TabId, std::sync::Weak<std::sync::atomic::AtomicBool>>,
     pub(crate) stray_rewrites: HashMap<EngineTabId, crate::new_tab_links::StrayRewrite>,
     pub(crate) link_notes: HashMap<EngineTabId, crate::link_clicks::LinkNotes>,
     pub(crate) app_link_tabs: crate::app_link_tabs::AppLinkTabs,
@@ -287,6 +275,7 @@ pub struct Bridge {
     pub sync_init: crate::sync_engine::ui_bridge::SyncInit,
     pub shared_folders: Option<Arc<crate::shared_folders::SharedFolders>>,
     pub(crate) page_icons: HashMap<String, Option<crate::page_icons::PageIcon>>,
+    pub(crate) page_icons_revision: u64,
     pub page_icon_queue: HashMap<ProfileId, Vec<String>>,
     pub file_icons: crate::library_actions::FileIcons,
     pub page_overlays: crate::page_overlays::PageOverlayBook,
@@ -325,6 +314,7 @@ pub struct Bridge {
     pub popups: HashMap<WindowId, crate::extensions::PopupEntry>,
     pub popup_tabs: HashMap<EngineTabId, WindowId>,
     pub engine_made_unshown: HashSet<WindowId>,
+    pub engine_made: HashSet<WindowId>,
     pub engine_popups: HashSet<WindowId>,
     pub side_panels: HashMap<WindowId, crate::extensions::SidePanelEntry>,
     pub pin_dialogs: HashSet<WindowId>,

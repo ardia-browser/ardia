@@ -36,9 +36,7 @@ impl AppCoordinator {
                 .map(|c| c.epoch().to_owned())
                 .unwrap_or_default(),
         );
-        let home = crate::plugins::folders::home_dir();
-        let config_dir =
-            crate::plugins::folders::config_dir_for(data_dir, scratch, home.as_deref());
+        let config_dir = crate::plugins::folders::config_dir_for(data_dir, scratch);
         crate::control_events::record_launch(&self.store().snapshot());
         self.start_plugins_v3(data_dir, scratch);
         crate::config_problems::start(self);
@@ -116,8 +114,6 @@ impl AppCoordinator {
                 );
             }
         });
-        crate::webkit::content_rules::start(self.config.data_dir.as_deref(), None);
-        self.install_webkit_services();
         crate::held_keys::install();
         crate::mouse_shortcuts::install(self.weak());
         crate::mouse_gestures::install(self.weak());
@@ -145,6 +141,7 @@ impl AppCoordinator {
                 .is_none_or(|record| {
                     !record.completed && record.step.as_deref().is_none_or(|step| step == "intro")
                 });
+            crate::app_icon_choice::warm_previews();
             self.effect(ShellEffect::OpenUtility(if fresh {
                 UtilityWindowKind::Intro
             } else {

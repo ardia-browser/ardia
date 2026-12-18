@@ -42,7 +42,7 @@ impl AppCoordinator {
         };
         match self.store.dispatch(action) {
             Ok(outcome) => {
-                self.prune_hard_reloads();
+                self.prune_reloads();
                 self.cancel_ended_downloads(&outcome);
                 self.retire_unloaded(&closing.unloaded);
                 self.follow_through(intent, &outcome);
@@ -69,7 +69,7 @@ impl AppCoordinator {
         };
         let action = match self.gate_opening_action(action) {
             crate::control_decide::Gated::Proceed(action) => action,
-            crate::control_decide::Gated::Done(outcome) => return Ok(outcome),
+            crate::control_decide::Gated::Done(outcome) => return Ok(*outcome),
             crate::control_decide::Gated::Fail(err) => return Err(err),
         };
         if self.guard_shared_removal(&action) {
@@ -134,6 +134,8 @@ impl AppCoordinator {
             _ => None,
         };
         let arranged = self.arrangement_before(&action);
+        let blank_tab =
+            matches!(&action, Action::NewTab { tab, .. } if tab.url.is_none() && !tab.background);
         let click = match &action {
             Action::ActivateTab { tab } => self.store.read(|state| {
                 let target = state.tab(tab.as_str())?;
@@ -158,7 +160,7 @@ impl AppCoordinator {
         if let Some(window) = promoting.as_ref() {
             crate::little_handoff::promoted(window);
         }
-        self.prune_hard_reloads();
+        self.prune_reloads();
         let retry_profile = self.resolved_retry_profile(retry_hint, &outcome);
         if let Some(profile) = retry_profile {
             self.clear_profile_failures(&profile);
@@ -167,10 +169,13 @@ impl AppCoordinator {
         for (field, by) in counted.into_iter().chain(outcome.counts.iter().copied()) {
             ardia_telemetry::counts::add(field, by);
         }
-        self.follow_through(intent, &outcome);
         self.retire_unloaded(&closing.unloaded);
+        self.follow_through(intent, &outcome);
         if self.side.is_owner() && self.is_started() {
             self.reconcile();
+            if let Some(tab) = outcome.tab.as_ref().filter(|_| blank_tab) {
+                self.warm_spare_renderer_for_blank_tab(tab);
+            }
         } else {
             self.mark_dirty();
         }
@@ -183,6 +188,9 @@ impl AppCoordinator {
     }
 
     fn follow_through(&self, intent: Intent, outcome: &Outcome) {
+        for tab in &outcome.replacement_tabs {
+            self.open_new_tab_home_in(tab);
+        }
         match intent {
             Intent::None => {}
             Intent::ShowsProfile => self.password_app_profile_shown(),

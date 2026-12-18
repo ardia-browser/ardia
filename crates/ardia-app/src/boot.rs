@@ -148,12 +148,7 @@ pub fn open_store(config: &LaunchConfig) -> anyhow::Result<(Arc<BrowserStore>, b
         config.startup.onboarding && saved.as_ref().is_none_or(|doc| !doc.completed());
     let (store, report) = {
         let _span = ardia_profile::span(ardia_profile::Span::SessionRestore);
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        let config_dir = crate::plugins::folders::config_dir_for(
-            &config.data_dir,
-            config.scratch,
-            home.as_deref(),
-        );
+        let config_dir = crate::plugins::folders::config_dir_for(&config.data_dir, config.scratch);
         BrowserStore::open(
             dir,
             crate::config_settings::launch_load_options(&config_dir),
@@ -419,7 +414,7 @@ pub fn hosted_coordinator(
             note_session_counts(&store);
             crate::telemetry::started(&coordinator);
             platform::start_gpu_access(&coordinator, &config);
-            crate::auto_clean_up::start(&coordinator);
+            coordinator.after_first_windows(crate::auto_clean_up::start);
             owner_writes.run(&coordinator);
             coordinator.start_plugins(&config.data_dir, config.scratch);
             coordinator.start_user_scripts(&config.data_dir);
@@ -482,7 +477,7 @@ fn run_standalone(
     crate::telemetry::started(&coordinator);
     crate::auto_clean_up::start(&coordinator);
     ardia_telemetry::counts::add("launch_command_line_links", config.open_urls.len() as u64);
-    coordinator.queue_urls(config.open_urls.clone());
+    coordinator.take_launch(&config.switches, config.open_urls.clone());
     coordinator.start_plugins(&config.data_dir, config.scratch);
     coordinator.start_user_scripts(&config.data_dir);
     ipc::start_ipc(&config, &coordinator);

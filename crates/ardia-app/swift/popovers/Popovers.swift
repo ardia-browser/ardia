@@ -2,6 +2,8 @@ import AppKit
 
 public typealias ArdiaPopoverEvent = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void
 
+public typealias ArdiaVerifyDownload = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?) -> Bool
+
 private struct Header: Decodable {
   let kind: String
   let dark: Bool
@@ -32,11 +34,15 @@ final class PopoverHost: NSObject {
   private var glass = false
   private weak var anchorWindow: NSWindow?
   private var downloads: DownloadsPanel?
+  private var verifyDownload: ArdiaVerifyDownload?
   private var monitors: [Any] = []
   private var observers: [NSObjectProtocol] = []
 
-  func show(json: String, context: UnsafeMutableRawPointer?, event: ArdiaPopoverEvent?) {
+  func show(
+    json: String, context: UnsafeMutableRawPointer?, verify: ArdiaVerifyDownload?, event: ArdiaPopoverEvent?
+  ) {
     finish()
+    verifyDownload = verify
     guard let data = json.data(using: .utf8),
       let header = try? JSONDecoder().decode(Header.self, from: data),
       let anchorWindow = NSApp.keyWindow ?? NSApp.mainWindow,
@@ -61,8 +67,12 @@ final class PopoverHost: NSObject {
     popover.show(
       relativeTo: Self.rect(header.anchor, in: view), of: view,
       preferredEdge: Self.edge(header.edge, in: view))
+    guard popover.isShown, let window = controller.view.window else {
+      finish()
+      return
+    }
     self.anchorWindow = anchorWindow
-    popover.contentViewController?.view.window?.makeKey()
+    window.makeKey()
     watchForDismissal()
   }
 
@@ -70,6 +80,10 @@ final class PopoverHost: NSObject {
     guard let popover, let data = json.data(using: .utf8),
       let header = try? JSONDecoder().decode(Header.self, from: data), header.kind == kind
     else { return }
+    guard popover.isShown, popover.contentViewController?.view.window != nil else {
+      finish()
+      return
+    }
     popover.appearance = NSAppearance(named: header.dark ? .darkAqua : .aqua)
     if header.anchor.count == 4, let view = anchorWindow?.contentView {
       let anchor = Self.rect(header.anchor, in: view)
@@ -91,6 +105,7 @@ final class PopoverHost: NSObject {
     let context = self.context
     let event = self.event
     let popover = self.popover
+    let restoreFocus = NSApp.isActive && popover?.contentViewController?.view.window?.isKeyWindow == true
     self.context = nil
     self.event = nil
     self.popover = nil
@@ -101,7 +116,7 @@ final class PopoverHost: NSObject {
     observers = []
     popover?.delegate = nil
     popover?.close()
-    anchorWindow?.makeKey()
+    if restoreFocus { anchorWindow?.makeKey() }
     anchorWindow = nil
     if context != nil { Self.send("closed", context: context, event: event) }
   }
@@ -123,11 +138,24 @@ final class PopoverHost: NSObject {
         return nil
       }
       let panel = DownloadsPanel(body: envelope.body, press: press, secondary: secondary)
+      if let verifyDownload {
+        panel.verify = { item, reply in
+          guard !item.path.utf8.contains(0) else { return reply(false) }
+          DispatchQueue.global(qos: .userInitiated).async {
+            let verified = verifyDownload(item.path, item.identity)
+            DispatchQueue.main.async { reply(verified) }
+          }
+        }
+      }
       downloads = panel
       return panel.makeController(glass: header.glass)
     default:
       return nil
     }
+  }
+
+  func downloadDragStarted() {
+    emit("download-drag")
   }
 
   private func emit(_ text: String) {
@@ -187,12 +215,13 @@ extension PopoverHost: NSPopoverDelegate {
   }
 }
 
-@_cdecl("ardia_popover_show")
+@_cdecl("ardia_popover_show_with_file_check")
 public func ardiaPopoverShow(
-  _ json: UnsafePointer<CChar>?, _ context: UnsafeMutableRawPointer?, _ event: ArdiaPopoverEvent?
+  _ json: UnsafePointer<CChar>?, _ context: UnsafeMutableRawPointer?,
+  _ verify: ArdiaVerifyDownload?, _ event: ArdiaPopoverEvent?
 ) {
   let text = json.map { String(cString: $0) } ?? ""
-  onMain { PopoverHost.shared.show(json: text, context: context, event: event) }
+  onMain { PopoverHost.shared.show(json: text, context: context, verify: verify, event: event) }
 }
 
 @_cdecl("ardia_popover_update")

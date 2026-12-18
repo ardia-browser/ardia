@@ -326,6 +326,54 @@ fn the_ctrl_tab_switcher_stays_open_through_shift_and_commits_when_ctrl_goes_up(
 }
 
 #[gpui::test]
+fn command_w_closes_a_loaded_new_tab_home_beside_a_sleeping_pin(cx: &mut TestAppContext) {
+    let (b, pin) = open_tab(cx);
+    set_setting(&b, cx, "newTabOpens", "page");
+    set_setting(&b, cx, "newTabUrl", "https://home.example/");
+    b.act(
+        cx,
+        Action::SetPin {
+            tab: pin.clone(),
+            pin: Some(TabPin::TILE),
+        },
+    );
+    let page = b.new_tab(cx, "https://page.example/");
+    b.act(
+        cx,
+        Action::CloseTabs {
+            tabs: vec![pin],
+            last_closes_window: false,
+        },
+    );
+    b.keys(cx, "cmd-w");
+    let home = b.active();
+    assert_ne!(home, page);
+    assert!(b.state().is_empty_card_tab(&b.state().tabs[&home]));
+    let choice = b.host.new_tab_home(&b.window);
+    b.act(
+        cx,
+        Action::Navigate {
+            tab: home.clone(),
+            input: choice.url.clone().unwrap(),
+        },
+    );
+    b.host.opened_new_tab_home(&home, &choice);
+    b.act(
+        cx,
+        Action::UpdatePage {
+            tab: home,
+            update: PageUpdate {
+                url: choice.url,
+                loading: Some(false),
+                ..Default::default()
+            },
+        },
+    );
+    b.keys(cx, "cmd-w");
+    assert!(b.state().window(b.window.as_str()).is_none());
+}
+
+#[gpui::test]
 fn close_tab_dismisses_command_bar_and_keeps_window_when_appropriate(cx: &mut TestAppContext) {
     let b = Browser::open(cx);
     b.new_tab(cx, "https://two.example");
@@ -738,9 +786,10 @@ fn empty_pane_and_pinned_folder_panel_keys(cx: &mut TestAppContext) {
                 url: None,
             },
         );
-        b.redraw(cx);
+        b.settle_split_motion(cx);
         b.active()
     };
+    let _clock = super::support::SteppedClock::start();
     let b = Browser::open(cx);
     let empty = open_empty(&b, cx, SplitSide::Right);
     b.typed(cx, "abc");
@@ -865,7 +914,7 @@ fn pane_drag_ends_when_released_outside_or_hidden(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn page_full_screen_covers_draw_probes_and_private_windows(cx: &mut TestAppContext) {
-    let draw_wait = crate::window::page_full_screen::DRAW_WAIT;
+    let draw_wait = crate::window::page_full_screen::DRAW_TIMEOUT;
     let (b, tab) = open_tab(cx);
     b.host.hold_covers();
     page_fs(&b, cx, &tab, true);

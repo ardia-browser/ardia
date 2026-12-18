@@ -113,16 +113,8 @@ impl BrowserWindowView {
             return;
         }
         let home = self.host.new_tab_home(&self.window_id);
-        if let Some(url) = home.url.clone() {
-            let before = self.active_tab().map(|t| t.id.clone());
-            self.host.dispatch(Action::NewTab {
-                window: self.window_id.clone(),
-                tab: NewTab {
-                    url: Some(url),
-                    ..NewTab::default()
-                },
-            });
-            self.note_opened_new_tab_home(before.as_ref(), &home);
+        if home.url.is_some() {
+            let _ = self.open_new_tab_home(&home);
             self.on_store(ardia_state::Topics::ALL, window, cx);
             return;
         }
@@ -1463,7 +1455,11 @@ impl BrowserWindowView {
             Command::MoveTabDown => self.move_tab_by(1, window, cx),
             Command::MoveTabUp => self.move_tab_by(-1, window, cx),
             Command::OpenProfileMenu => {
-                let at = gpui::point(gpui::px(80.), gpui::px(40.));
+                let anchor = crate::sidebar::header::PROFILE_BUTTON_ANCHOR;
+                let button = crate::popovers::drawn_anchor::bounds(&self.window_id, anchor);
+                let at = button.map_or(gpui::point(gpui::px(80.), gpui::px(40.)), |b| {
+                    b.bottom_left()
+                });
                 self.handle(
                     Msg::Menu(Some((crate::msg::MenuTarget::Profile, at))),
                     window,

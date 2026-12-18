@@ -43,8 +43,11 @@ the signed digest), and runs its after-update actions once per version (`ardia s
 **Program control is on by default**, even before you install the command. Use Settings › Advanced › Let programs
 control Ardia, or Settings › Plugins › Command Line once installed. Turning it off there or choosing Stop on the
 control pill keeps it off across launches, installs and updates. Closing the pill only hides it.
+Older versions saved Off as the default. When a verified, approved Command Line starts with that old default
+and no recorded choice, Ardia saves On. A legacy approval without control does not restore it.
 If the engine fails to start or stops listening, Ardia records its own Off separately. Installing Command Line,
-updating an approved copy or migrating a legacy approval that included control restores that automatic Off to On.
+updating an approved copy (automatically or in Settings) or migrating a legacy approval that included control
+restores that automatic Off to On.
 Ardia counts the cause in `usage_counts.cli_control_self_stop_<cause>` (`policy`, `listen`, `deadline`, `stopped`, `other`).
 
 An install you approved moves to the version this Ardia pins by itself when the new version asks
@@ -241,8 +244,11 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
   window is for pages the person finishes. The flags themselves live in the command (`plugins/cli`).
 - **Release smoke.** `scripts/release/cli-bootstrap-smoke.sh` checks that a fresh profile gets no `ardia` until it installs
   Command Line, and that an installed one gets `ardia` from the signed copy at the pinned version with `ardia tabs`
-  answering. `scripts/release/token-smoke.sh` runs `ardia browse` over the real token connection with the app's built-in
-  `ardia`. The React Native release smoke (`smoke.sh`, now on `release/legacy-desktop`) ran both; the GPUI release
+  answering. Run `scripts/release/token-smoke.sh <scratch Ardia.app> <pinned cli/bin/ardia>` on macOS to check the
+  real token connection. It snapshots a local page with 1,000 buttons, clicks one and closes the tab with
+  `ardia repl --close`. After three seconds to settle, the session daemon must average under 3% CPU for six seconds
+  with no commands running (#10923). The same session then handles the `ardia browse` checks.
+  The React Native release smoke (`smoke.sh`, now on `release/legacy-desktop`) ran both. The GPUI release
   smoke (`gpui-smoke.sh`) doesn't run them yet, so run them by hand on a candidate until it does.
 - **Telemetry.** The command's events go to the same service under `source = 'ardia-cli'` (the dashboard's CLI health
   page reads them); the What's Sent copy in the app lists them, since the consent is the app's. A new CLI event needs

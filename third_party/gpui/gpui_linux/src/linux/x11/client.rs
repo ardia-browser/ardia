@@ -92,15 +92,20 @@ impl WindowRef {
         self.window.state.borrow().handle
     }
 
-    /// Whether the X server is presenting this window. Compositing window
-    /// managers rarely report `FULLY_OBSCURED`, so under them this is the
-    /// mapped state alone.
     fn visibility(&self) -> WindowVisibility {
-        if self.is_mapped && !matches!(self.last_visibility, Visibility::FULLY_OBSCURED) {
-            WindowVisibility::Visible
-        } else {
-            WindowVisibility::Hidden
-        }
+        presented_visibility(self.is_mapped, self.is_hidden_by_wm(), self.last_visibility)
+    }
+}
+
+fn presented_visibility(
+    is_mapped: bool,
+    hidden_by_wm: bool,
+    last_visibility: Visibility,
+) -> WindowVisibility {
+    if is_mapped && !hidden_by_wm && !matches!(last_visibility, Visibility::FULLY_OBSCURED) {
+        WindowVisibility::Visible
+    } else {
+        WindowVisibility::Hidden
     }
 }
 
@@ -277,12 +282,14 @@ impl X11ClientStatePtr {
         };
         let mut state = client.0.borrow_mut();
 
-        if let Some(window_ref) = state.windows.remove(&x_window)
-            && let Some(RefreshState::PeriodicRefresh {
+        if let Some(window_ref) = state.windows.remove(&x_window) {
+            window_ref.frame_demand.detach();
+            if let Some(RefreshState::PeriodicRefresh {
                 event_loop_token, ..
             }) = window_ref.refresh_state
-        {
-            state.loop_handle.remove(event_loop_token);
+            {
+                state.loop_handle.remove(event_loop_token);
+            }
         }
         if state.mouse_focused_window == Some(x_window) {
             state.mouse_focused_window = None;
@@ -369,11 +376,14 @@ impl Drop for X11Connection {
         let refresh_tokens = state
             .windows
             .values_mut()
-            .filter_map(|window| match window.refresh_state.take() {
-                Some(RefreshState::PeriodicRefresh {
-                    event_loop_token, ..
-                }) => Some(event_loop_token),
-                _ => None,
+            .filter_map(|window| {
+                window.frame_demand.detach();
+                match window.refresh_state.take() {
+                    Some(RefreshState::PeriodicRefresh {
+                        event_loop_token, ..
+                    }) => Some(event_loop_token),
+                    _ => None,
+                }
             })
             .collect::<Vec<_>>();
         for token in refresh_tokens {
@@ -880,7 +890,7 @@ impl X11Client {
                     .borrow()
                     .windows
                     .get(&x_window)
-                    .and_then(|window| window.is_mapped.then(|| window.window.clone()));
+                    .map(|window| window.window.clone());
                 if let Some(window) = window {
                     window.refresh(RequestFrameOptions {
                         require_presentation: true,
@@ -1324,6 +1334,9 @@ impl X11Client {
                     .property_notify(event)
                     .context("X11: Failed to handle property notify")
                     .log_err();
+                if event.atom == self.0.borrow().atoms._NET_WM_STATE {
+                    handle_visibility_changed(self.0.borrow_mut(), event.window);
+                }
             }
             Event::FocusIn(event) | Event::FocusOut(event)
                 if crate::fast::x11_focus::is_inferior(event.detail) => {}
@@ -2203,8 +2216,8 @@ impl X11Client {
         let state = self.0.borrow_mut();
         state
             .clipboard
-            .set_text(
-                std::borrow::Cow::Owned(item.text().unwrap_or_default()),
+            .set(
+                &item,
                 clipboard::ClipboardKind::Primary,
                 clipboard::WaitConfig::None,
             )
@@ -2216,8 +2229,8 @@ impl X11Client {
         let mut state = self.0.borrow_mut();
         state
             .clipboard
-            .set_text(
-                std::borrow::Cow::Owned(item.text().unwrap_or_default()),
+            .set(
+                &item,
                 clipboard::ClipboardKind::Clipboard,
                 clipboard::WaitConfig::None,
             )
@@ -2358,6 +2371,7 @@ impl X11ClientState {
                     event_loop_token,
                 }),
             ) => {
+                window_ref.frame_demand.detach();
                 self.loop_handle.remove(event_loop_token);
                 window_ref.refresh_state = Some(RefreshState::Hidden { refresh_rate });
             }
@@ -2426,11 +2440,9 @@ impl X11ClientState {
         x_window: xproto::Window,
         refresh_rate: Duration,
     ) -> RegistrationToken {
-        if self.common.borrow().host_driven {
-            match self.start_host_driven_refresh_loop(x_window, refresh_rate) {
-                Ok(token) => return token,
-                Err(error) => log::error!("X11 frame timer for a host-driven loop: {error:#}"),
-            }
+        match self.start_demand_driven_refresh_loop(x_window, refresh_rate) {
+            Ok(token) => return token,
+            Err(error) => log::error!("X11 frame timer: {error:#}"),
         }
         self.loop_handle
             .insert_source(calloop::timer::Timer::immediate(), {
@@ -2468,46 +2480,57 @@ impl X11ClientState {
             .expect("Failed to initialize window refresh timer")
     }
 
-    fn start_host_driven_refresh_loop(
+    fn start_demand_driven_refresh_loop(
         &self,
         x_window: xproto::Window,
         refresh_rate: Duration,
     ) -> anyhow::Result<RegistrationToken> {
+        let demand = self
+            .windows
+            .get(&x_window)
+            .map(|window| window.frame_demand.clone())
+            .context("starting a frame timer for an unknown X11 window")?;
         let timer = super::frame_timer::FrameTimer::new(refresh_rate)?;
         let this = self.this.clone();
-        self.loop_handle
+        let token = self
+            .loop_handle
             .insert_source(
-                Generic::new(timer, calloop::Interest::READ, calloop::Mode::Level),
+                Generic::new(timer.clone(), calloop::Interest::READ, calloop::Mode::Level),
                 move |_, timer, ()| {
                     let Some(client) = this.get_client() else {
                         return Ok(calloop::PostAction::Remove);
                     };
                     timer.acknowledge();
                     let instant = Instant::now();
-                    let xcb_connection = {
+                    let (xcb_connection, window) = {
                         let state = client.0.borrow();
                         let xcb_connection = state.xcb_connection.clone();
                         let window = state
                             .windows
                             .get(&x_window)
                             .map(|window| window.window.clone());
-                        drop(state);
-                        if let Some(window) = window {
-                            window.refresh(RequestFrameOptions {
-                                require_presentation: false,
-                                force_render: false,
-                                signal_at: PlatformFrameSignal::capture(|| instant),
-                                signal_source: FrameRequestSource::LocalSchedule,
-                                target_presented_at: None,
-                            });
-                        }
-                        xcb_connection
+                        (xcb_connection, window)
                     };
+                    if let Some(window) = &window {
+                        window.frame_demand.begin_frame();
+                        window.refresh(RequestFrameOptions {
+                            require_presentation: false,
+                            force_render: false,
+                            signal_at: PlatformFrameSignal::capture(|| instant),
+                            signal_source: FrameRequestSource::LocalSchedule,
+                            target_presented_at: None,
+                        });
+                    }
                     client.process_x11_events(&xcb_connection).log_err();
+                    if let Some(window) = &window {
+                        window.frame_demand.settle();
+                    }
                     Ok(calloop::PostAction::Continue)
                 },
             )
-            .map_err(|error| anyhow!("registering the X11 frame timer: {error}"))
+            .map_err(|error| anyhow!("registering the X11 frame timer: {error}"))?;
+        demand.attach(timer);
+        Ok(token)
     }
 
     fn get_cursor_icon(&mut self, style: CursorStyle) -> Option<xproto::Cursor> {
@@ -2655,7 +2678,7 @@ pub fn mode_refresh_rate(mode: &randr::ModeInfo) -> Duration {
     Duration::from_micros(micros)
 }
 
-/// Applies a mapped/obscured change to the refresh loop and reports the
+/// Applies a visibility change to the refresh loop and reports the
 /// resulting visibility to the window. Consumes the client borrow because the
 /// visibility callback re-enters GPUI.
 fn handle_visibility_changed(mut state: RefMut<'_, X11ClientState>, x_window: xproto::Window) {
@@ -3383,6 +3406,24 @@ fn note_xinput_press(clicks: &mut ClickCount, over_gpui: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_the_window_manager_minimized_without_unmapping_is_hidden() {
+        use WindowVisibility::{Hidden, Visible};
+        for (is_mapped, hidden_by_wm, last_visibility, expected) in [
+            (true, false, Visibility::UNOBSCURED, Visible),
+            (true, false, Visibility::PARTIALLY_OBSCURED, Visible),
+            (true, true, Visibility::UNOBSCURED, Hidden),
+            (true, false, Visibility::FULLY_OBSCURED, Hidden),
+            (false, false, Visibility::UNOBSCURED, Hidden),
+        ] {
+            assert_eq!(
+                presented_visibility(is_mapped, hidden_by_wm, last_visibility),
+                expected,
+                "mapped: {is_mapped}, hidden: {hidden_by_wm}, last: {last_visibility:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_press_on_a_window_outside_gpui_breaks_the_x11_click_sequence() {

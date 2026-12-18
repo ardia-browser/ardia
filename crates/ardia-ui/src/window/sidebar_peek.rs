@@ -378,21 +378,23 @@ impl BrowserWindowView {
         let wait = at.saturating_duration_since(crate::sidebar::motion_clock::now());
         if wait.is_zero() {
             self.sidebar_edge.timer = None;
-            self.sidebar_close_due(at, window, cx);
+            self.sidebar_close_due(window, cx);
             return;
         }
         self.sidebar_edge.timer = Some(cx.spawn_in(window, async move |view, cx| {
-            cx.background_executor().timer(wait).await;
-            let _ = view.update_in(cx, |view, window, cx| {
-                view.sidebar_close_due(at, window, cx)
-            });
+            crate::sidebar::motion_clock::sleep_until(cx.background_executor().clone(), at).await;
+            let _ = view.update_in(cx, |view, window, cx| view.sidebar_close_due(window, cx));
         }));
     }
 
-    fn sidebar_close_due(&mut self, at: Instant, window: &mut Window, cx: &mut Context<Self>) {
+    fn sidebar_close_due(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let held = self.sidebar_peek_held(window);
         self.sidebar_edge.timer = None;
-        if self.sidebar_edge.peek.due(at, held) {
+        if self
+            .sidebar_edge
+            .peek
+            .due(crate::sidebar::motion_clock::now(), held)
+        {
             self.ui.url_hover = false;
             self.ui.url_buttons_hover = false;
             self.update_peek(window, cx);
@@ -491,16 +493,21 @@ impl BrowserWindowView {
         {
             self.schedule_sidebar_close(Some(at), window, cx);
         }
-        let cover_page = crate::window::caption_buttons::platform()
-            == ardia_state::shortcuts::Platform::Linux
-            && layout.frame.inset < pointer.band
-            && self.sidebar_edge_enabled();
+        let over_page = if layout.frame.inset < pointer.band && self.sidebar_edge_enabled() {
+            ardia_state::platform::PlatformProfile::for_os(
+                crate::window::caption_buttons::platform(),
+            )
+            .input
+            .edge_strip_over_pages
+        } else {
+            ardia_state::platform::EdgeStripOverPages::LeftToPage
+        };
         Some(edge_watch(
             &self.emit,
             pointer,
             self.sidebar_edge.peek.strip_over,
             !self.sidebar_edge.peek.arm.armed || self.sidebar_edge.peek.dwelling(),
-            cover_page,
+            over_page,
         ))
     }
 

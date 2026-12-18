@@ -20,7 +20,7 @@
 //! the view around it: [`RebuildHandle`] holds it as an [`AnyView`] when it
 //! was placed as an entity or an `AnyView`, and [`Rebuild`] what it inherited.
 
-use crate::fast::dependencies::RenderDependencies;
+use crate::fast::dependencies::{RenderDependencies, StateVersion};
 use crate::fast::layers::invalidate::read_an_offset;
 use crate::fast::retained::{EnclosingRetained, OpenPaint};
 use crate::fast::retained::{
@@ -204,6 +204,7 @@ enum GapLayout {
 /// A view drawn from last frame around the nested views built again in it.
 pub(crate) struct Splice {
     previous: usize,
+    kept_states: Rc<[(StateVersion, u64)]>,
     entity_updates: u64,
     writes_at_layout: u64,
     gaps: Vec<Gap>,
@@ -361,7 +362,6 @@ impl Window {
 
     pub(crate) fn splice_layout(&mut self, id: &GlobalElementId, cx: &mut App) -> Option<Splice> {
         if self.refreshing
-            || cx.has_active_drag()
             || crate::fast::a11y::stale(&self.a11y)
             || self.fonts_stale()
             || self.is_inspector_picking(cx)
@@ -470,6 +470,7 @@ impl Window {
             None
         };
 
+        let kept_states = record.dependencies.unchanged_states();
         let entity_updates = cx.entities.access_log.update_generation();
         let writes_at_layout = cx.entities.write_generation();
         let previous_layout = layout.clone();
@@ -533,7 +534,10 @@ impl Window {
         self.next_frame
             .accessed_element_states
             .extend(kept_states_slice.iter().cloned());
-        cx.replay_dependencies(&self.rendered_frame.retained.records[previous].dependencies);
+        cx.replay_with_states(
+            &self.rendered_frame.retained.records[previous].dependencies,
+            &kept_states,
+        );
         let mut held = Vec::new();
         if !unchanged {
             held = mem::take(&mut self.splice_scratch.held);
@@ -604,6 +608,7 @@ impl Window {
         }
         Some(Splice {
             previous,
+            kept_states,
             entity_updates,
             writes_at_layout,
             gaps: built,
@@ -627,7 +632,6 @@ impl Window {
         cx: &mut App,
     ) -> Option<Splice> {
         if self.refreshing
-            || cx.has_active_drag()
             || crate::fast::a11y::stale(&self.a11y)
             || self.fonts_stale()
             || self.is_inspector_picking(cx)
@@ -691,15 +695,20 @@ impl Window {
             return None;
         }
 
+        let kept_states = record.dependencies.unchanged_states();
         let entity_updates = cx.entities.access_log.update_generation();
         let writes_at_layout = cx.entities.write_generation();
         let gaps = gaps
             .into_iter()
             .map(|gap| self.cached_gap(gap, cx))
             .collect::<Option<Vec<_>>>()?;
-        cx.replay_dependencies(&self.rendered_frame.retained.records[previous].dependencies);
+        cx.replay_with_states(
+            &self.rendered_frame.retained.records[previous].dependencies,
+            &kept_states,
+        );
         Some(Splice {
             previous,
+            kept_states,
             entity_updates,
             writes_at_layout,
             gaps,
@@ -922,6 +931,7 @@ impl Window {
     ) -> ViewPrepaint {
         let Splice {
             previous,
+            kept_states,
             mut gaps,
             layout,
             entity_updates,
@@ -1083,7 +1093,9 @@ impl Window {
             }
             deps
         };
+        dependencies.states = kept_states;
         dependencies.updates = entity_updates;
+        dependencies.generation = self.retained_state.globals_at_frame_start;
         for gap in &gaps {
             let gap_id = &self.rendered_frame.retained.records[gap.record].id;
             if let Some(&gap_index) = target.by_id.get(gap_id) {
@@ -1346,7 +1358,12 @@ impl Window {
             }
             deps
         };
+        dependencies.states = self.next_frame.retained.records[*index]
+            .dependencies
+            .states
+            .clone();
         dependencies.updates = *entity_updates;
+        dependencies.generation = self.retained_state.globals_at_frame_start;
         for gap in gaps.iter() {
             let gap_id = &self.rendered_frame.retained.records[gap.record].id;
             if let Some(&gap_index) = self.next_frame.retained.by_id.get(gap_id) {

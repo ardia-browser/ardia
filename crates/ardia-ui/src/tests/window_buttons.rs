@@ -459,23 +459,15 @@ fn linux_keyboard_opens_the_header_menu_under_its_button(cx: &mut TestAppContext
             let button = browser.drawn(cx, "app-menu");
             browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
             cx.run_until_parked();
-            let mut anchor = None;
-            for _ in 0..40 {
-                browser.keys(cx, "tab");
-                browser.keys(cx, "enter");
-                let menu = browser.view(cx, |view| view.ui.menu.clone());
-                if let Some((MenuTarget::App, at)) = menu {
-                    anchor = Some(at);
-                    break;
-                }
-                if menu.is_some() {
-                    browser.update(cx, |view, window, cx| {
-                        view.handle(Msg::Menu(None), window, cx)
-                    });
-                    browser.redraw(cx);
-                }
-            }
-            let anchor = anchor.unwrap_or_else(|| panic!("{side} {style}: Tab reaches the menu"));
+            assert!(
+                browser.tab_to_app_menu(cx, "tab"),
+                "{side} {style}: Tab reaches the menu"
+            );
+            browser.press_and_release(cx, "enter");
+            let Some((MenuTarget::App, anchor)) = browser.view(cx, |view| view.ui.menu.clone())
+            else {
+                panic!("{side} {style}: Enter opens the menu");
+            };
             assert!(
                 (anchor.x - button.left()).abs() < gpui::px(1.0)
                     && (anchor.y - button.bottom()).abs() < gpui::px(1.0),
@@ -993,6 +985,76 @@ fn linux_profile_name_keeps_its_place_after_the_left_buttons_while_the_sidebar_s
 }
 
 #[gpui::test]
+fn linux_profile_name_clears_the_window_buttons_over_a_peeking_right_sidebar(
+    cx: &mut TestAppContext,
+) {
+    use gpui::WindowButton as B;
+    let _linux = DrawnAsLinux::on();
+    let browser = two_profiles(cx, "Personal");
+    browser.new_tab(cx, "https://example.com/");
+    for (key, value) in [
+        ("addressBar", "toolbar"),
+        ("windowButtons", "native"),
+        ("sidebarSide", "right"),
+    ] {
+        set(&browser, cx, key, value);
+    }
+    super::support::float_the_sidebar(&browser, cx);
+    for downloads in [false, true] {
+        if downloads {
+            add_download(&browser, cx);
+        }
+        for (left, right) in [
+            (&[][..], &[B::Minimize, B::Maximize, B::Close][..]),
+            (&[B::Close][..], &[B::Minimize, B::Maximize][..]),
+        ] {
+            let _desktop = DesktopLayout::of(left, right);
+            for width in [160.0, 190.0, 240.0, 400.0] {
+                browser.patch(cx, SettingsPatch::new().set("sidebarWidth", width));
+                browser.redraw(cx);
+                let row = Row {
+                    browser: &browser,
+                    case: format!("{left:?}:{right:?}, {width} pt, downloads {downloads}"),
+                };
+                let sidebar = row.at(cx, "peek-sidebar");
+                assert_eq!(sidebar.size.width, crate::scale::px(width), "{}", row.case);
+                let corner = row.at(cx, "caption-corner");
+                for selector in [
+                    "profile-indicator",
+                    "profile-indicator-icon",
+                    "downloads-button",
+                ] {
+                    let Some(drawn) = browser.bounds(cx, selector) else {
+                        continue;
+                    };
+                    if drawn.center().y > sidebar.center().y {
+                        continue;
+                    }
+                    assert!(
+                        drawn.left() >= sidebar.left() && drawn.right() <= corner.left(),
+                        "{}: {selector} {drawn:?} between {sidebar:?} and {corner:?}",
+                        row.case
+                    );
+                    assert!(
+                        f32::from(drawn.center().y - corner.center().y).abs() < 0.5,
+                        "{}: {selector} {drawn:?} level with {corner:?}",
+                        row.case
+                    );
+                }
+                if downloads {
+                    row.at(cx, "downloads-button");
+                }
+                if width >= 400.0 || (width >= 240.0 && left.is_empty() && !downloads) {
+                    row.at(cx, "profile-indicator");
+                } else if width >= 240.0 || (width >= 190.0 && left.is_empty()) {
+                    row.at(cx, "profile-indicator-icon");
+                }
+            }
+        }
+    }
+}
+
+#[gpui::test]
 fn linux_narrow_sidebar_keeps_update_and_downloads_inside_beside_three_left_buttons(
     cx: &mut TestAppContext,
 ) {
@@ -1328,6 +1390,7 @@ fn linux_native_content_clears_the_outer_curve_without_changing_the_page_frame(
 #[gpui::test]
 fn linux_frame_keeps_the_split_seam_and_tiled_edges_flush(cx: &mut TestAppContext) {
     let _linux = DrawnAsLinux::on();
+    let _clock = super::support::SteppedClock::start();
     let browser = Browser::open(cx);
     let first = browser.active();
     let second = browser.new_tab(cx, "https://second.example");
@@ -1361,7 +1424,7 @@ fn linux_frame_keeps_the_split_seam_and_tiled_edges_flush(cx: &mut TestAppContex
             },
         },
     );
-    browser.redraw(cx);
+    browser.settle_split_motion(cx);
     browser.update(cx, |view, window, _| {
         let mut panes = window
             .rendered_scene()

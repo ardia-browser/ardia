@@ -735,6 +735,13 @@ pub enum Removal {
     Failed,
 }
 
+fn folder_keys(folders: &HashMap<Ref, Folder>) -> HashSet<(ProfileId, String)> {
+    folders
+        .keys()
+        .map(|(profile, key)| (ProfileId::new(profile.as_str()), key.clone()))
+        .collect()
+}
+
 impl SharedFolders {
     pub fn new(
         data_dir: &Path,
@@ -755,13 +762,15 @@ impl SharedFolders {
             }
         });
         let icloud_available = !real || crate::sync_engine::vault::is_dir(&icloud_drive());
+        let loaded = load_folders(data_dir);
+        store.set_shared_folders(folder_keys(&loaded));
         Arc::new_cyclic(|me: &Weak<SharedFolders>| SharedFolders {
             data_dir: data_dir.to_path_buf(),
             location,
             icloud_available,
             store,
             main,
-            folders: Mutex::new(load_folders(data_dir)),
+            folders: Mutex::new(loaded),
             sync: Mutex::new(HashMap::new()),
             signatures: Mutex::new(HashMap::new()),
             watcher: watcher_for(me.clone()),
@@ -990,6 +999,11 @@ impl SharedFolders {
         }
     }
 
+    fn sync_store_shared_folders(&self) {
+        let keys = folder_keys(&self.folders.lock());
+        self.store.set_shared_folders(keys);
+    }
+
     pub fn bind(
         &self,
         profile: &ProfileId,
@@ -1009,6 +1023,7 @@ impl SharedFolders {
                 identity,
             },
         );
+        self.sync_store_shared_folders();
         let saved = self.save();
         drop(self.plan.lock());
         self.wake.notify_all();
@@ -1035,6 +1050,7 @@ impl SharedFolders {
         if self.folders.lock().remove(&r).is_none() {
             return true;
         }
+        self.sync_store_shared_folders();
         self.sync.lock().remove(&r);
         let saved = self.save();
         self.notify();
@@ -2424,6 +2440,245 @@ mod round_tests {
         b.unbind(&profile, &key_b);
         assert!(b.statuses().is_empty());
     }
+
+    #[test]
+    fn dragging_the_last_link_out_keeps_the_shared_folder_empty_and_synced() {
+        let data = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        let (store, window) = mac("empty-drag");
+        let group = shared_group(&store, &window, &[("Docs", "https://docs.example/")]);
+        let folders = SharedFolders::new(data.path(), true, store.clone(), Weak::new());
+        let made = create(&shared.path().to_string_lossy(), None, "Team Links").unwrap();
+        let profile = ProfileId::new("default");
+        let key = store.snapshot().groups[&group].pin_key().to_owned();
+        folders.bind(&profile, &key, &made.path, Some(made.identity));
+        folders.round(&profile, &key);
+        assert!(Path::new(&made.path).join("Docs.webloc").exists());
+        let link = store.snapshot().groups[&group]
+            .tab_ids
+            .iter()
+            .find(|id| store.snapshot().tabs[*id].pin_home() == "https://docs.example/")
+            .cloned()
+            .unwrap();
+        assert_eq!(store.snapshot().groups[&group].tab_ids, vec![link.clone()]);
+
+        store
+            .dispatch(Action::RemoveFromGroups {
+                tabs: vec![link.clone()],
+            })
+            .unwrap();
+
+        let s = store.snapshot();
+        assert!(
+            s.groups.contains_key(&group),
+            "emptied shared folder must stay in the sidebar"
+        );
+        assert!(s.group_of(link.as_str()).is_none());
+        let g = &s.groups[&group];
+        assert!(g.pinned && g.parent_id.is_none());
+        assert_eq!(g.tab_ids.len(), 1);
+        let placeholder = &s.tabs[&g.tab_ids[0]];
+        assert_eq!(placeholder.url, sf::EMPTY_FOLDER_URL);
+        assert_eq!(placeholder.title, sf::EMPTY_FOLDER_TITLE);
+        assert!(placeholder.page.is_asleep());
+
+        folders.round(&profile, &key);
+        assert!(
+            folders.bound(&profile, &key).is_some(),
+            "sync round must keep the emptied shared folder bound"
+        );
+        assert!(!Path::new(&made.path).join("Docs.webloc").exists());
+        assert_eq!(folders.statuses()[0].state, SharedFolderState::Synced);
+
+        store
+            .dispatch(Action::DropIntoGroup {
+                group: group.clone(),
+                tabs: vec![link.clone()],
+            })
+            .unwrap();
+        folders.round(&profile, &key);
+        assert!(Path::new(&made.path).join("Docs.webloc").exists());
+        assert_eq!(
+            links_in(&store, &group),
+            vec![("Docs".to_owned(), "https://docs.example/".to_owned())]
+        );
+        assert_eq!(store.snapshot().groups[&group].tab_ids, vec![link]);
+    }
+
+    #[test]
+    fn subfolder_move_split_drop_and_delete_keep_shared_folder() {
+        let data = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        let (store, window) = mac("empty-siblings");
+        let home = store.snapshot().windows[&window].tab_ids[0].clone();
+        let group = shared_group(&store, &window, &[("Docs", "https://docs.example/")]);
+        let folders = SharedFolders::new(data.path(), true, store.clone(), Weak::new());
+        let made = create(&shared.path().to_string_lossy(), None, "Team Links").unwrap();
+        let profile = ProfileId::new("default");
+        let key = store.snapshot().groups[&group].pin_key().to_owned();
+        folders.bind(&profile, &key, &made.path, Some(made.identity));
+        folders.round(&profile, &key);
+
+        let link = store.snapshot().groups[&group].tab_ids[0].clone();
+        let sub = store
+            .dispatch(Action::CreateGroup {
+                tabs: vec![link],
+                name: "Sub".into(),
+            })
+            .unwrap()
+            .group
+            .unwrap();
+        assert_eq!(
+            store.snapshot().groups[&sub].parent_id.as_ref(),
+            Some(&group)
+        );
+        store
+            .dispatch(Action::MoveGroup {
+                group: sub.clone(),
+                before: None,
+                pinned: false,
+                parent: None,
+            })
+            .unwrap();
+        let s = store.snapshot();
+        assert!(
+            s.groups.contains_key(&group),
+            "moving the only subfolder out must keep the shared folder"
+        );
+        assert!(!s.groups[&sub].pinned && s.groups[&sub].parent_id.is_none());
+        assert_eq!(
+            s.tabs[&s.groups[&group].tab_ids[0]].title,
+            sf::EMPTY_FOLDER_TITLE
+        );
+        folders.round(&profile, &key);
+        assert!(folders.bound(&profile, &key).is_some());
+
+        store
+            .dispatch(Action::MoveGroup {
+                group: sub.clone(),
+                before: None,
+                pinned: true,
+                parent: Some(group.clone()),
+            })
+            .unwrap();
+        folders.round(&profile, &key);
+        store
+            .dispatch(Action::DeleteGroup { group: sub.clone() })
+            .unwrap();
+        let s = store.snapshot();
+        assert!(!s.groups.contains_key(&sub));
+        assert!(
+            s.groups.contains_key(&group),
+            "deleting a subfolder holding all links must keep the shared folder"
+        );
+        assert_eq!(
+            s.tabs[&s.groups[&group].tab_ids[0]].title,
+            sf::EMPTY_FOLDER_TITLE
+        );
+        folders.round(&profile, &key);
+        assert!(folders.bound(&profile, &key).is_some());
+
+        let fresh = store
+            .dispatch(Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://guide.example/".into()),
+                    background: true,
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        store
+            .dispatch(Action::DropIntoGroup {
+                group: group.clone(),
+                tabs: vec![fresh.clone()],
+            })
+            .unwrap();
+        folders.round(&profile, &key);
+        assert_eq!(store.snapshot().groups[&group].tab_ids, vec![fresh.clone()]);
+
+        store
+            .dispatch(Action::DropIntoSplit {
+                tab: fresh.clone(),
+                anchor: home,
+                side: ardia_state::splits::SplitSide::Right,
+            })
+            .unwrap();
+        let s = store.snapshot();
+        assert!(s.split_of(fresh.as_str()).is_some());
+        assert!(
+            s.groups.contains_key(&group),
+            "splitting the last link out must keep the shared folder"
+        );
+        assert_eq!(
+            s.tabs[&s.groups[&group].tab_ids[0]].title,
+            sf::EMPTY_FOLDER_TITLE
+        );
+        folders.round(&profile, &key);
+        assert!(folders.bound(&profile, &key).is_some());
+
+        let plain_tab = store
+            .dispatch(Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://plain.example/".into()),
+                    background: true,
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        let plain_group = store
+            .dispatch(Action::GroupTabs {
+                tabs: vec![plain_tab.clone()],
+                name: "Plain".into(),
+                pinned: true,
+            })
+            .unwrap()
+            .group
+            .unwrap();
+        store
+            .dispatch(Action::RemoveFromGroups {
+                tabs: vec![plain_tab],
+            })
+            .unwrap();
+        assert!(
+            !store.snapshot().groups.contains_key(&plain_group),
+            "normal non-shared pinned folders still dissolve when emptied"
+        );
+
+        let work = store
+            .dispatch(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        store
+            .dispatch(Action::SwitchProfile {
+                window: window.clone(),
+                profile: work.clone(),
+            })
+            .unwrap();
+        let (next, work_group) =
+            with_shared_group(&store.snapshot(), &window, "Work Shared", store.ids(), 2).unwrap();
+        store.replace(next);
+        let work_key = store.snapshot().groups[&work_group].pin_key().to_owned();
+        let work_dir = create(&shared.path().to_string_lossy(), None, "Work Shared").unwrap();
+        folders.bind(&work, &work_key, &work_dir.path, Some(work_dir.identity));
+        store
+            .dispatch(Action::DeleteProfile {
+                profile: work.clone(),
+            })
+            .unwrap();
+        assert!(!store.snapshot().profiles.contains_key(&work));
+        assert!(!store.snapshot().groups.contains_key(&work_group));
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -2664,6 +2919,56 @@ mod guard_tests {
             asked(),
             2,
             "leaving the page doesn't ask about the folder twice"
+        );
+        mac.app.begin_shutdown();
+    }
+
+    #[test]
+    fn emptying_a_shared_folder_never_prompts_and_keeps_it_bound() {
+        script(false);
+        let (mac, _) = mac("guard-empty", false);
+        let webloc_count = |dir: &Path| {
+            std::fs::read_dir(dir)
+                .unwrap()
+                .filter_map(Result::ok)
+                .filter(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .ends_with(sf::LINK_EXTENSION)
+                })
+                .count()
+        };
+        mac.pump_until(|mac| {
+            mac.bound()
+                && mac.app.store.snapshot().groups[&mac.group].tab_ids == mac.members
+                && webloc_count(mac._shared.path()) == mac.members.len()
+        });
+        let folders = crate::sync_engine::ui_bridge::shared_folders(&mac.app).unwrap();
+        let profile = ProfileId::new("default");
+        for member in &mac.members {
+            mac.app
+                .dispatch_action(Action::RemoveFromGroups {
+                    tabs: vec![member.clone()],
+                })
+                .unwrap();
+        }
+        mac.pump();
+        assert_eq!(asked(), 0, "emptying a shared folder must not prompt");
+        assert!(
+            mac.has_group(),
+            "the emptied shared folder stays in the sidebar"
+        );
+        let s = mac.app.store.snapshot();
+        let g = &s.groups[&mac.group];
+        assert_eq!(g.tab_ids.len(), 1);
+        assert_eq!(s.tabs[&g.tab_ids[0]].title, sf::EMPTY_FOLDER_TITLE);
+        folders.schedule(&profile, &mac.key, Duration::ZERO);
+        mac.pump_until(|mac| webloc_count(mac._shared.path()) == 0);
+        assert_eq!(asked(), 0);
+        assert!(mac.has_group());
+        assert!(
+            mac.bound(),
+            "the emptied shared folder stays bound after sync"
         );
         mac.app.begin_shutdown();
     }

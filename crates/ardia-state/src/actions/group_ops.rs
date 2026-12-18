@@ -427,7 +427,11 @@ impl Tx<'_> {
             .parent_id
             .as_ref()
             .and_then(|p| self.s.groups.get(p))
-            .filter(|p| p.tab_ids.len() == g.tab_ids.len() && walked.insert(p.id.clone()))
+            .filter(|p| {
+                p.tab_ids.len() == g.tab_ids.len()
+                    && !self.s.is_shared_group(p)
+                    && walked.insert(p.id.clone())
+            })
         {
             g = Arc::clone(parent);
         }

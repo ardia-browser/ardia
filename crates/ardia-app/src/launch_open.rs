@@ -130,6 +130,7 @@ fn launch_window_target(input: &str, search: &str) -> Option<String> {
 
 #[derive(Default)]
 struct LaunchProgress {
+    profile: Option<ProfileId>,
     window: Option<WindowId>,
     last: Option<TabId>,
     links: usize,
@@ -190,11 +191,20 @@ impl LaunchProgress {
         let opened = crate::control_decide::passing_gate(|| app.dispatch_action(action))
             .map_err(|problem| ControlError::new("failed", problem.to_string()))?;
         if self.window.is_none() {
-            self.window = Some(
-                opened
-                    .window
-                    .ok_or_else(|| ControlError::new("failed", "no window opened"))?,
-            );
+            let id = opened
+                .window
+                .ok_or_else(|| ControlError::new("failed", "no window opened"))?;
+            if !private {
+                self.profile = Some(
+                    app.store()
+                        .snapshot()
+                        .window(id.as_str())
+                        .ok_or_else(|| ControlError::new("no_window", "The launch window closed."))?
+                        .profile_id
+                        .clone(),
+                );
+            }
+            self.window = Some(id);
             ardia_telemetry::counts::count(counter);
         }
         if let Some(tab) = opened.tab {
@@ -225,6 +235,15 @@ impl LaunchProgress {
         let (send, receive) = futures::channel::oneshot::channel();
         let require_profile = {
             let app = app()?;
+            if let Some(id) = &self.window {
+                let state = app.store().snapshot();
+                let window = state
+                    .window(id.as_str())
+                    .ok_or_else(|| ControlError::new("no_window", "The launch window closed."))?;
+                if Some(&window.profile_id) != self.profile.as_ref() {
+                    return Err(ControlError::new("failed", NewTab::PROFILE_MOVED));
+                }
+            }
             let ask = OpeningAsk {
                 url: url.clone(),
                 via: if self.window.is_some() {
@@ -234,12 +253,7 @@ impl LaunchProgress {
                 },
                 window: self.window.clone(),
                 tab: None,
-                profile: self.window.as_ref().and_then(|id| {
-                    app.store()
-                        .snapshot()
-                        .window(id.as_str())
-                        .map(|w| w.profile_id.clone())
-                }),
+                profile: self.profile.clone(),
             };
             let profile = ask.profile.clone();
             app.decide_opening_then(ask, move |_, verdict| {
@@ -1406,6 +1420,39 @@ mod tests {
             windows(&app, WindowKind::Main).last().unwrap().1,
             ["https://rewritten.test/"]
         );
+    }
+
+    #[test]
+    fn launch_handoff_rejects_a_profile_switch_between_batches() {
+        use ardia_state::actions::{Action, NewTab};
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let app = app(links_first());
+        let work = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        let first = forwarded(
+            &app,
+            json!({"private":false,"more":true,"urls":["https://a.test/"]}),
+        )
+        .unwrap();
+        let window = app.store().snapshot().window_order.last().unwrap().clone();
+        app.dispatch_action(Action::SwitchProfile {
+            window,
+            profile: work,
+        })
+        .unwrap();
+        let reply = forwarded(
+            &app,
+            json!({"private":false,"more":false,"continuation":first["continuation"],"urls":["https://b.test/"]}),
+        );
+        assert!(reply.unwrap_err().message.contains(NewTab::PROFILE_MOVED));
+        assert!(!main_urls(&app).contains(&"https://b.test/".to_owned()));
     }
 
     #[test]

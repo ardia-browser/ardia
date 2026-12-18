@@ -19,15 +19,25 @@ pub struct PumpReport {
     pub repaint: Vec<WindowId>,
 }
 
+fn service_is_metadata(topic: ardia_engine::ServiceTopic) -> bool {
+    use ardia_engine::ServiceTopic;
+    matches!(
+        topic,
+        ServiceTopic::ExtensionsAction
+            | ServiceTopic::ExtensionGrants
+            | ServiceTopic::HistoryChanged
+            | ServiceTopic::BookmarksChanged
+            | ServiceTopic::EngineCounts
+            | ServiceTopic::PagePressed
+            | ServiceTopic::CliDevTools
+    )
+}
+
 fn event_needs_reconcile(event: &ardia_engine::EngineEvent) -> bool {
-    use ardia_engine::{EngineEvent, ServiceTopic};
+    use ardia_engine::EngineEvent;
     match event {
-        EngineEvent::PageScroll { .. }
-        | EngineEvent::PageOverscroll { .. }
-        | EngineEvent::StatusText { .. }
-        | EngineEvent::ProgressChanged { .. }
-        | EngineEvent::PageMessage { .. }
-        | EngineEvent::LoadingChanged { .. }
+        EngineEvent::Service(service) if service_is_metadata(service.topic_kind()) => false,
+        EngineEvent::LoadingChanged { .. }
         | EngineEvent::NavigationStateChanged { .. }
         | EngineEvent::TitleChanged { .. }
         | EngineEvent::ShownTitleChanged { .. }
@@ -35,20 +45,13 @@ fn event_needs_reconcile(event: &ardia_engine::EngineEvent) -> bool {
         | EngineEvent::ThemeColorChanged { .. }
         | EngineEvent::RequestsBlocked { .. }
         | EngineEvent::SecurityChanged { .. }
-        | EngineEvent::FindMatches { .. } => false,
-        EngineEvent::Service(service) => {
-            !service.is_tab_strip()
-                && !matches!(
-                    service.topic_kind(),
-                    ServiceTopic::ExtensionsAction
-                        | ServiceTopic::ExtensionGrants
-                        | ServiceTopic::HistoryChanged
-                        | ServiceTopic::BookmarksChanged
-                        | ServiceTopic::EngineCounts
-                        | ServiceTopic::PagePressed
-                        | ServiceTopic::CliDevTools
-                )
-        }
+        | EngineEvent::FindMatches { .. }
+        | EngineEvent::PageScroll { .. }
+        | EngineEvent::PageOverscroll { .. }
+        | EngineEvent::StatusText { .. }
+        | EngineEvent::ProgressChanged { .. }
+        | EngineEvent::PageMessage { .. } => false,
+        EngineEvent::Service(service) => !service.is_tab_strip(),
         _ => true,
     }
 }

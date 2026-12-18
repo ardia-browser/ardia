@@ -1853,9 +1853,12 @@ const EYE_PAGE = `
   eye;
 `;
 
+const fieldEvent = (env, target, type) =>
+  env.dispatchAlong([env.sandbox, env.document, target], new env.sandbox.Event(type, { target }));
+
 const typeIntoFocused = (env, input, value) => {
   input.value = value;
-  env.document.dispatchEvent(new env.sandbox.Event("input", { target: input }));
+  fieldEvent(env, input, "input");
 };
 
 test("a focused text field that turns into a password field still gets the reveal eye once typed into", () => {
@@ -1863,7 +1866,7 @@ test("a focused text field that turns into a password field still gets the revea
   const eye = vm.runInContext(EYE_PAGE, env.context);
   const input = vm.runInContext("new HTMLInputElement()", env.context);
   env.document.activeElement = input;
-  env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: input }));
+  fieldEvent(env, input, "focusin");
   input.type = "password";
   typeIntoFocused(env, input, "hunter2");
   assert.ok(eye.host, "the eye was created");
@@ -1877,13 +1880,34 @@ test("a page stopping focusin during window capture still gets the reveal eye on
   const input = vm.runInContext("new HTMLInputElement()", env.context);
   input.type = "password";
   env.document.activeElement = input;
-  env.dispatchAlong([env.sandbox, env.document, input], new env.sandbox.Event("focusin", { target: input }));
+  fieldEvent(env, input, "focusin");
   typeIntoFocused(env, input, "hunter2");
   assert.ok(eye.host, "the eye was created despite window focusin suppression");
   assert.equal(eye.host.style.display, "block");
 });
 
-test("a page stopping document capture input or window capture focusout cannot break or pin the lazy input listener", () => {
+test("synthetic clicks use one window listener and leave the password input listener idle", () => {
+  const env = loadPageScript();
+  vm.runInContext(EYE_PAGE, env.context);
+  const input = vm.runInContext("new HTMLInputElement()", env.context);
+  input.type = "checkbox";
+  const inputCount = () => [env.sandbox, env.document].flatMap(env.listenerTypes).filter((type) => type === "input").length;
+  assert.equal(env.listenerTypes(env.sandbox).filter((type) => type === "click").length, 1);
+  assert.equal(inputCount(), 0);
+  let clicks = 0;
+  input.addEventListener("click", () => clicks++);
+  input.click();
+  assert.equal(clicks, 1);
+  assert.equal(inputCount(), 0);
+  env.document.activeElement = input;
+  fieldEvent(env, input, "focusin");
+  assert.equal(inputCount(), 1);
+  env.document.activeElement = null;
+  fieldEvent(env, input, "input");
+  assert.equal(inputCount(), 0, "an unfocused input clears the listener after a silent detach");
+});
+
+test("stopping document input or window focusout cannot break reveal or pin its input listener", () => {
   const env = loadPageScript();
   const eye = vm.runInContext(EYE_PAGE, env.context);
   vm.runInContext(
@@ -1893,46 +1917,19 @@ test("a page stopping document capture input or window capture focusout cannot b
     `,
     env.context,
   );
-  const text = vm.runInContext("new HTMLInputElement()", env.context);
-  env.document.activeElement = text;
-  env.dispatchAlong([env.sandbox, env.document, text], new env.sandbox.Event("focusin", { target: text }));
-  env.document.activeElement = null;
-  env.dispatchAlong([env.sandbox, env.document, text], new env.sandbox.Event("focusout", { target: text }));
-  let typeReads = 0;
-  const spy = vm.runInContext("new HTMLInputElement()", env.context);
-  Object.defineProperty(spy, "type", {
-    get() {
-      typeReads += 1;
-      return "text";
-    },
-  });
-  env.dispatchAlong([env.sandbox, env.document, spy], new env.sandbox.Event("input", { target: spy }));
-  assert.equal(typeReads, 0, "input listener detached despite window focusout suppression");
-
-  const pwd = vm.runInContext("new HTMLInputElement()", env.context);
-  pwd.type = "password";
-  env.document.activeElement = pwd;
-  env.dispatchAlong([env.sandbox, env.document, pwd], new env.sandbox.Event("focusin", { target: pwd }));
-  pwd.value = "hunter2";
-  env.dispatchAlong([env.sandbox, env.document, pwd], new env.sandbox.Event("input", { target: pwd }));
-  assert.ok(eye.host, "the eye was created despite document-capture input suppression");
+  const input = vm.runInContext("new HTMLInputElement()", env.context);
+  input.type = "password";
+  env.document.activeElement = input;
+  fieldEvent(env, input, "focusin");
+  typeIntoFocused(env, input, "hunter2");
   assert.equal(eye.host.style.display, "block");
   eye.button.handlers.click({ preventDefault() {}, stopPropagation() {} });
-  assert.equal(pwd.type, "text", "the eye revealed the password");
+  assert.equal(input.type, "text");
   env.document.activeElement = null;
-  env.dispatchAlong([env.sandbox, env.document, pwd], new env.sandbox.Event("focusout", { target: pwd }));
+  fieldEvent(env, input, "focusout");
   env.flushTimers();
-  assert.equal(pwd.type, "password", "revealed password still conceals despite window focusout suppression");
-
-  env.document.activeElement = text;
-  env.dispatchAlong([env.sandbox, env.document, text], new env.sandbox.Event("focusin", { target: text }));
-  env.document.activeElement = null;
-  const checkbox = vm.runInContext("new HTMLInputElement()", env.context);
-  checkbox.type = "checkbox";
-  env.dispatchAlong([env.sandbox, env.document, checkbox], new env.sandbox.Event("input", { target: checkbox }));
-  typeReads = 0;
-  env.dispatchAlong([env.sandbox, env.document, spy], new env.sandbox.Event("input", { target: spy }));
-  assert.equal(typeReads, 0, "unfocused input after detached field without focusout detaches the lazy listener");
+  assert.equal(input.type, "password");
+  assert.equal(env.listenerTypes(env.sandbox).includes("input"), false);
 });
 
 const PAGE_LISTENER_OVERRIDES = {
@@ -1957,7 +1954,7 @@ for (const [style, windowOverride] of Object.entries(PAGE_LISTENER_OVERRIDES))
     const input = vm.runInContext("new HTMLInputElement()", env.context);
     input.type = "password";
     env.document.activeElement = input;
-    env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: input }));
+    fieldEvent(env, input, "focusin");
     typeIntoFocused(env, input, "hunter2");
     eye.button.handlers.click({ preventDefault() {}, stopPropagation() {} });
     assert.equal(input.type, "text", "the eye revealed the password");
@@ -1970,7 +1967,7 @@ for (const [style, windowOverride] of Object.entries(PAGE_LISTENER_OVERRIDES))
     assert.equal(input.type, "password", "leaving the page hides it again");
     eye.button.handlers.click({ preventDefault() {}, stopPropagation() {} });
     env.document.activeElement = null;
-    env.document.dispatchEvent(new env.sandbox.Event("focusout", { target: input }));
+    fieldEvent(env, input, "focusout");
     env.flushTimers();
     assert.equal(input.type, "password", "focus leaving the field hides it again");
   });
@@ -1984,9 +1981,9 @@ test("an eye shown for a field the page swapped back to a password while focus m
   q.type = "password";
   const focus = (el) => {
     env.document.activeElement = el;
-    env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: el }));
+    fieldEvent(env, el, "focusin");
   };
-  const blur = (el) => env.document.dispatchEvent(new env.sandbox.Event("focusout", { target: el }));
+  const blur = (el) => fieldEvent(env, el, "focusout");
   focus(p);
   typeIntoFocused(env, p, "secret");
   blur(p);
@@ -2053,7 +2050,7 @@ test("a page's own capture listeners stopping submit or pagehide can't keep a re
   const input = vm.runInContext("new HTMLInputElement()", env.context);
   input.type = "password";
   env.document.activeElement = input;
-  env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: input }));
+  fieldEvent(env, input, "focusin");
   typeIntoFocused(env, input, "hunter2");
   eye.button.handlers.click({ preventDefault() {}, stopPropagation() {} });
   assert.equal(input.type, "text", "the eye revealed the password");

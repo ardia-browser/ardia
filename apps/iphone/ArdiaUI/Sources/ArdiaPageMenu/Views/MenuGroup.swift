@@ -93,6 +93,7 @@ struct MenuRow: View {
     case .sendTo(let device): run(.send(deviceID: device.id))
     case .fillPassword: run(.fillPassword)
     case .translate: confirmTranslate()
+    case .showOriginal: run(.showOriginal)
     case .print: run(.print)
     case .addToHomeScreen: run(.addToHomeScreen)
     case .siteSettings: openSite()

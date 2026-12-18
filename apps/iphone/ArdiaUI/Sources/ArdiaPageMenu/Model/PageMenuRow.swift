@@ -8,6 +8,7 @@ nonisolated public enum PageMenuRow: Hashable, Sendable {
   case contentBlockers(isOn: Bool, blocked: Int)
   case fillPassword
   case translate(language: String?)
+  case showOriginal
   case print
   case addToHomeScreen
   case siteSettings
@@ -25,6 +26,7 @@ nonisolated public enum PageMenuRow: Hashable, Sendable {
     case .contentBlockers: String(localized: "Content Blockers")
     case .fillPassword: String(localized: "Fill Password")
     case .translate(let language): language.map { String(localized: "Translate to \($0)") } ?? String(localized: "Translate")
+    case .showOriginal: String(localized: "Show Original")
     case .print: String(localized: "Print")
     case .addToHomeScreen: String(localized: "Add to Home Screen")
     case .siteSettings: String(localized: "Site Settings")
@@ -42,7 +44,7 @@ nonisolated public enum PageMenuRow: Hashable, Sendable {
     case .sendTo, .sendToDevices: "paperplane"
     case .contentBlockers(let isOn, _): isOn ? "hand.raised" : "hand.raised.slash"
     case .fillPassword: "lock.fill"
-    case .translate: "translate"
+    case .translate, .showOriginal: "translate"
     case .print: "printer"
     case .addToHomeScreen: "apps.iphone.badge.plus"
     case .siteSettings: "gearshape"

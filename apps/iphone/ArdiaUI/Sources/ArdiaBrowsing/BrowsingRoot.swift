@@ -76,6 +76,7 @@ public struct BrowsingRoot: View {
       }
     }
     .task { await runLaunchScript() }
+    .modifier(PageTranslationTask(tab: session.liveTab))
   }
 
   @ViewBuilder

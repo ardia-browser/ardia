@@ -118,6 +118,9 @@ import Testing
     #expect(!PageMenuLayout.groups(for: facts()).flatMap(\.self).contains(.translate(language: nil)))
     #expect(PageMenuLayout.closesMenu(.translate))
     #expect(facts().translateAsks)
+    let translated = PageMenuLayout.groups(for: facts { $0.translateOffered = true; $0.isTranslated = true }).flatMap(\.self)
+    #expect(translated.contains(.showOriginal))
+    #expect(!translated.contains(.translate(language: nil)))
   }
 
   @Test func addToHomeScreenShowsOnlyWhenTheBuildCanAddAndRunsAfterTheMenu() {

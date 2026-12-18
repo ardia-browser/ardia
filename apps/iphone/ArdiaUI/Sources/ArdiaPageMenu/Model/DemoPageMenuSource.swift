@@ -16,7 +16,10 @@ public final class DemoPageMenuSource: PageMenuSource {
     guard var next = facts else { return }
     switch action {
     case .setBlockers(let on): next.blockersOn = on
-    case .translate: next.translateAsks = next.isPrivate
+    case .translate:
+      next.translateAsks = false
+      next.isTranslated = true
+    case .showOriginal: next.isTranslated = false
     case .setNightShade(let on): next.site.nightShade = on
     case .setZoom(let percent): next.site.zoomPercent = percent
     case .setDesktopSite(let on): next.site.desktopSite = on

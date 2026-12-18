@@ -56,7 +56,11 @@ nonisolated public enum PageMenuLayout {
       }
     }
     if !facts.isPrivate, case .offered(let isSaved) = facts.readingList { rows.append(.readingList(isSaved: isSaved)) }
-    if facts.translateOffered { rows.append(.translate(language: facts.translateLanguage)) }
+    if facts.isTranslated {
+      rows.append(.showOriginal)
+    } else if facts.translateOffered {
+      rows.append(.translate(language: facts.translateLanguage))
+    }
     if facts.canPrint, !facts.shareOffersPrint { rows.append(.print) }
     if !facts.isPrivate, !facts.isLoading, facts.canAddToHomeScreen { rows.append(.addToHomeScreen) }
     if facts.canHideItems { rows.append(.hideDistractingItems) }
@@ -82,7 +86,7 @@ nonisolated public enum PageMenuLayout {
     switch action {
     case .stop, .copyLink, .togglePin, .setNightShade, .setZoom, .revoke, .toggleReadingList: false
     case .back, .forward, .reload, .editAddress, .reader, .find, .share, .summarize, .send, .setBlockers, .fillPassword,
-      .translate, .print, .addToHomeScreen, .openInApp, .openInDefaultBrowser, .setDesktopSite, .allSiteSettings,
+      .translate, .showOriginal, .print, .addToHomeScreen, .openInApp, .openInDefaultBrowser, .setDesktopSite, .allSiteSettings,
       .hideDistractingItems, .showHiddenItems:
       true
     }

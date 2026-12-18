@@ -81,6 +81,7 @@ nonisolated public struct PageMenuFacts: Hashable, Sendable {
   public var canHideItems = false
   public var hiddenItemCount = 0
   public var readingList: PageMenuReadingList = .notOffered
+  public var isTranslated = false
 
   public init(
     url: String,
@@ -142,6 +143,7 @@ nonisolated public enum PageMenuAction: Hashable, Sendable {
   case setBlockers(Bool)
   case fillPassword
   case translate
+  case showOriginal
   case print
   case addToHomeScreen
   case openInDefaultBrowser

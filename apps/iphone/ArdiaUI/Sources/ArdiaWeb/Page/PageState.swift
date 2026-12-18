@@ -1,4 +1,5 @@
 import ArdiaDesign
+import ArdiaShell
 import Foundation
 import Observation
 
@@ -40,6 +41,10 @@ public final class PageState {
   public internal(set) var zap: ElementZapSession?
   public internal(set) var hiddenSelectors: [String] = []
   var hiddenSelectorsHost: String?
+  public internal(set) var language: String?
+  public internal(set) var translationAvailability: TranslationAvailability?
+  public internal(set) var translation: PageTranslationPhase = .original
+  public internal(set) var translationRequest: PageTranslationRequest?
 
   public init(tabID: String, isPrivate: Bool, url: URL? = nil, title: String = "") {
     self.tabID = tabID

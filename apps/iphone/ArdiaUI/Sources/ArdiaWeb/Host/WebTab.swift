@@ -692,6 +692,7 @@ extension WebTab: WKNavigationDelegate {
     probeScreen()
     resetMedia()
     state.cancelRequests()
+    resetTranslation()
     pageChangedForFeatures()
     elementZapPageChanged()
     expandBar()
@@ -707,6 +708,7 @@ extension WebTab: WKNavigationDelegate {
     saveState()
     findPageApp()
     reapplyHiddenElements()
+    detectPageLanguage()
     scheduleSnapshot()
   }
 

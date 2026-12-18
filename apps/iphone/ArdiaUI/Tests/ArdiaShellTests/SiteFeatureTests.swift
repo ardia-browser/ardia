@@ -66,6 +66,35 @@ struct PageTranslationTests {
     #expect(!PageTranslation.asks(isPrivate: false, confirmed: true))
   }
 
+  @Test(arguments: [
+    ("fr", "en", TranslationAvailability.installed, false, TranslationRoute.onDevice),
+    ("fr", "en", .needsDownload, true, .onDevice),
+    ("is", "en", .unsupported, false, .web),
+    ("is", "en", .unsupported, true, .hidden),
+    ("en-GB", "en", .installed, false, .hidden),
+    ("zh-Hant", "zh-CN", .installed, false, .onDevice),
+    ("zh-TW", "zh-Hant", .installed, false, .hidden),
+  ] as [(String, String, TranslationAvailability, Bool, TranslationRoute)])
+  func `translation stays on device when it can and never leaves an incognito tab`(
+    page: String, target: String, availability: TranslationAvailability, isPrivate: Bool, route: TranslationRoute
+  ) {
+    #expect(PageTranslation.route(pageLanguage: page, target: target, availability: availability, isPrivate: isPrivate) == route)
+  }
+
+  @Test func `a page whose language is not known yet offers web translation outside incognito`() {
+    #expect(PageTranslation.route(pageLanguage: nil, target: "en", availability: nil, isPrivate: false) == .web)
+    #expect(PageTranslation.route(pageLanguage: "de", target: "en", availability: nil, isPrivate: false) == .web)
+    #expect(PageTranslation.route(pageLanguage: nil, target: "en", availability: nil, isPrivate: true) == .hidden)
+    #expect(PageTranslation.route(pageLanguage: "de", target: "en", availability: nil, isPrivate: true) == .hidden)
+  }
+
+  @Test func `a confident reading of the text beats a wrong lang attribute`() {
+    #expect(PageTranslation.pageLanguage(declared: "en", detected: "pt", confidence: 0.9, sampleLength: 900) == "pt")
+    #expect(PageTranslation.pageLanguage(declared: "en", detected: "pt", confidence: 0.3, sampleLength: 900) == "en")
+    #expect(PageTranslation.pageLanguage(declared: "", detected: "pt", confidence: 0.9, sampleLength: 20) == nil)
+    #expect(PageTranslation.pageLanguage(declared: "x\"><", detected: nil, confidence: 0, sampleLength: 0) == nil)
+  }
+
   @Test func systemLanguageHandlesChineseScripts() {
     #expect(PageTranslation.systemLanguage(preferred: ["zh-Hant-TW"]) == "zh-TW")
     #expect(PageTranslation.systemLanguage(preferred: ["zh-Hans-CN"]) == "zh-CN")

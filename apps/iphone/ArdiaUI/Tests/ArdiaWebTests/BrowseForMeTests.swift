@@ -58,12 +58,14 @@ import Testing
     #expect(quoted?.outline.rows.count == 1)
   }
 
-  @Test func `summaries stay off until Pinch to Summarize is turned on`() throws {
-    let defaults = try #require(UserDefaults(suiteName: "summaries-\(UUID().uuidString)"))
-    let summarizer = OnDeviceSummarizer(defaults: defaults)
+  @Test func `summaries follow the Pinch to Summarize switch each time they are asked`() {
+    var switchedOn = false
+    let summarizer = OnDeviceSummarizer(isEnabled: { switchedOn })
     #expect(summarizer.availability() == .turnedOff)
-    defaults.set(true, forKey: "pageSummaries.enabled")
+    switchedOn = true
     #expect(summarizer.availability() == nil)
+    switchedOn = false
+    #expect(summarizer.availability() == .turnedOff)
   }
 }
 

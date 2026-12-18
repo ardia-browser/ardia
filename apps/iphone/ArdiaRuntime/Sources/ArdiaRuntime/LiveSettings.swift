@@ -67,7 +67,8 @@ public final class LiveSettings: SettingsServices {
   }
 
   public func start() async {
-    guard await runtime.openedClient() != nil else { return }
+    guard let client = await runtime.openedClient() else { return }
+    ExpoSummarySwitch.carry(into: client.settings)
     reload()
     await customLists.load()
     hooks.refreshBlocking()

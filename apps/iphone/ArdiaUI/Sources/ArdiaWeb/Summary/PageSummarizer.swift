@@ -13,18 +13,17 @@ extension PageSummarizing {
 }
 
 public final class OnDeviceSummarizer: PageSummarizing {
-  public static let enabledKey = "pageSummaries.enabled"
   static let responseTokens = 320
   static let instructionTokens = 120
   static let charactersPerToken = 3
 
-  private let defaults: UserDefaults
+  private let enabled: () -> Bool
 
-  public init(defaults: UserDefaults = .standard) {
-    self.defaults = defaults
+  public init(isEnabled: @escaping () -> Bool) {
+    enabled = isEnabled
   }
 
-  public var isEnabled: Bool { defaults.bool(forKey: Self.enabledKey) }
+  public var isEnabled: Bool { enabled() }
 
   public func summarize(_ content: ReadableContent, onPartial: @escaping @MainActor (String) -> Void) async -> PageSummaryResult? {
     let model = SystemLanguageModel.default

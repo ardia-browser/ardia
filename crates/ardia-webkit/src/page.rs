@@ -424,6 +424,7 @@ mod mac {
 
     use super::super::{WebKitEvent, WebKitNavigation, WebKitSink, next_zoom};
     use super::*;
+    use crate::button::middle_pressed;
 
     const WATCHED: [&str; 9] = [
         "hasOnlySecureContent",
@@ -1204,7 +1205,7 @@ mod mac {
                 && matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
             {
                 let flags = unsafe { action.modifierFlags() };
-                let middle = unsafe { action.buttonNumber() } == 2;
+                let middle = middle_pressed(action);
                 if flags.contains(NSEventModifierFlags::Command) || middle {
                     self.emit(WebKitEvent::OpenUrl {
                         url: text,
@@ -1234,7 +1235,7 @@ mod mac {
             let chosen = disposition(
                 flags.contains(NSEventModifierFlags::Command),
                 flags.contains(NSEventModifierFlags::Shift),
-                unsafe { action.buttonNumber() } == 2,
+                middle_pressed(action),
                 sized,
             );
             let url = unsafe { action.request() }
@@ -1286,7 +1287,7 @@ mod mac {
             let chosen = disposition(
                 flags.contains(NSEventModifierFlags::Command),
                 flags.contains(NSEventModifierFlags::Shift),
-                unsafe { action.buttonNumber() } == 2,
+                middle_pressed(action),
                 sized,
             );
             let url = unsafe { action.request() }
@@ -4035,6 +4036,30 @@ mod tests {
             ]
         );
         assert_ne!(store_identifier("/tmp/a", ""), store_identifier("", ""));
+    }
+
+    #[test]
+    fn webkit_reports_the_middle_button_as_four_and_the_right_button_as_two() {
+        use crate::button::is_middle_button;
+
+        assert!(is_middle_button(4));
+        assert!(!is_middle_button(0));
+        assert!(!is_middle_button(1));
+        assert!(!is_middle_button(2));
+        assert!(!is_middle_button(8));
+        assert!(!is_middle_button(16));
+        assert_eq!(
+            disposition(false, false, is_middle_button(4), false),
+            Disposition::Background
+        );
+        assert_eq!(
+            disposition(false, true, is_middle_button(4), false),
+            Disposition::Foreground
+        );
+        assert_eq!(
+            disposition(false, false, is_middle_button(2), false),
+            Disposition::Foreground
+        );
     }
 
     #[test]

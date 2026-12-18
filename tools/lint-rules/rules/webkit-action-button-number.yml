@@ -1,0 +1,18 @@
+id: webkit-action-button-number
+language: rust
+severity: error
+message: "WKNavigationAction.buttonNumber is a button mask on macOS (1 left, 2 right, 4 middle), not NSEvent's number where 2 is the middle button; comparing it to a number takes a right-button action for a middle click and misses the real middle click"
+note: "Ask middle_pressed(action), the one function that reads buttonNumber and decodes it through is_middle_button (#6156)."
+files:
+  - crates/ardia-webkit/**/*.rs
+ignores:
+  - third_party/**
+rule:
+  pattern: $ACTION.buttonNumber()
+  not:
+    inside:
+      kind: function_item
+      stopBy: end
+      has:
+        field: name
+        regex: ^middle_pressed$

@@ -205,6 +205,7 @@ test("GPUI Linux jobs isolate eatmydata from tests, smoke, release, and ASan", (
     assert.match(steps[start].run, /sudo LD_PRELOAD="\${LD_PRELOAD%%:\*}"/);
     assert.match(steps[start].run, /echo "LD_PRELOAD=" >> "\$GITHUB_ENV"/);
     const wait = steps.findIndex((step) => step.name === "Wait for runtime and display tools");
+    assert.ok(wait > start);
     const overlap = steps.slice(start + 1, wait);
     assert.ok(overlap.some((step) => step.uses?.startsWith("actions/download-artifact@")));
     assert.ok(overlap.some((step) => step.id === "ubo"));

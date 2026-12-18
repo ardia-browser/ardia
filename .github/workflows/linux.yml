@@ -1157,10 +1157,11 @@ jobs:
             return "$rc"
           }
           run_smoke() {
-            local root="$logs/$1"
+            local root="$RUNNER_TEMP/smoke-env/$1"
             shift
             export HOME="$root-home" XDG_RUNTIME_DIR="$root-runtime"
             unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME
+            mkdir -p "$RUNNER_TEMP/smoke-env" || return
             mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR" || return
             timeout -k 30s 10m dbus-run-session -- node scripts/linux/smoke-gpui.mjs "$@"
           }

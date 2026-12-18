@@ -188,7 +188,7 @@ struct SearchRowView: View, Equatable {
       Button("Share", systemImage: "square.and.arrow.up") { actions.share(url) }
     case .calculator(_, let value):
       Button("Copy", systemImage: "doc.on.doc") { actions.copyValue(value) }
-    case .paste, .browseForMe:
+    case .browseForMe:
       EmptyView()
     }
   }

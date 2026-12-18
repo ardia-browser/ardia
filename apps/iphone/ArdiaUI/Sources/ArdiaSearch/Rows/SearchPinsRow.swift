@@ -5,7 +5,7 @@ import SwiftUI
 nonisolated enum PinMetrics {
   static let face: CGFloat = HitTarget.minimum
   static let corner: CGFloat = Radius.control
-  static let column: CGFloat = 80
+  static let column: CGFloat = face + 2 * Spacing.small
   static let spacing: CGFloat = Spacing.page
   static let side: CGFloat = SearchGeometry.fieldGap + SearchGeometry.fieldLeading - (column - face) / 2
   static let phoneColumns = 4

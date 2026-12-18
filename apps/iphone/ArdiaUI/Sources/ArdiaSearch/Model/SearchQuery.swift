@@ -32,7 +32,6 @@ public final class SearchQuery {
   public private(set) var completion = ""
   public private(set) var rows: [SearchRow] = []
   public private(set) var incognito: Bool
-  public private(set) var pasteOffer: PasteOffer?
   public private(set) var idle = OmniboxIdle.empty
   public private(set) var scope: OmniboxScope?
   public private(set) var offeredScope: OmniboxScope?
@@ -45,7 +44,6 @@ public final class SearchQuery {
   @ObservationIgnored private let core: any CoreServices
   @ObservationIgnored private let omnibox: any OmniboxServices
   @ObservationIgnored private let fetcher: any SuggestionFetching
-  @ObservationIgnored private let pasteboard: any PasteboardReading
   @ObservationIgnored private let sleep: Sleep
   @ObservationIgnored private let nowMs: () -> Int64
   @ObservationIgnored private var work: Task<Void, Never>?
@@ -56,7 +54,6 @@ public final class SearchQuery {
     core: any CoreServices,
     omnibox: (any OmniboxServices)? = nil,
     fetcher: any SuggestionFetching = URLSessionSuggestionFetcher(),
-    pasteboard: any PasteboardReading = SystemPasteboard(),
     context: SearchContext = SearchContext(),
     incognito: Bool = false,
     sleep: @escaping Sleep = { try await Task.sleep(for: $0) },
@@ -65,7 +62,6 @@ public final class SearchQuery {
     self.core = core
     self.omnibox = omnibox ?? core.omnibox ?? FallbackOmnibox(core: core)
     self.fetcher = fetcher
-    self.pasteboard = pasteboard
     self.context = context
     self.incognito = incognito
     self.sleep = sleep
@@ -86,11 +82,7 @@ public final class SearchQuery {
   public var engineName: String { omnibox.currentEngine().name }
 
   public func start() async {
-    async let loadedIdle = omnibox.idle(limit: SearchTiming.idleLimit)
-    let offer = await pasteboard.detect()
-    let loaded = await loadedIdle
-    idle = loaded
-    pasteOffer = offer
+    idle = await omnibox.idle(limit: SearchTiming.idleLimit)
     if scope == nil, trimmedText.isEmpty { rows = idleRows() }
   }
 
@@ -213,11 +205,6 @@ public final class SearchQuery {
       return validate(url, source: .sync).map { .open($0, incognito: incognito) } ?? .refused
     case .calculator(_, let value):
       return .copy(value)
-    case .paste:
-      guard let raw = pasteboard.read() else { return .nothing }
-      let pasted = SearchInput.pasted(raw)
-      guard !pasted.isEmpty else { return .nothing }
-      return open(text: pasted, source: .pasted)
     case .browseForMe(let query):
       return .browseForMe(query)
     case .currentPage(let url, _):
@@ -399,7 +386,6 @@ public final class SearchQuery {
       lowest.append(SearchRow(id: "currentPage", kind: .currentPage(url: page.url, title: page.title)))
     }
     var idleRows: [SearchRow] = []
-    if let pasteOffer { idleRows.append(SearchRow(id: "paste", kind: .paste(pasteOffer))) }
     if !incognito {
       idleRows += idle.recentSearches.map { SearchRow(id: "recent:" + $0, kind: .query(text: $0, url: "", bangEngine: nil, remembered: true)) }
       idleRows += idle.macTabs.map { SearchRow(id: "mac:" + $0.url, kind: .macTab(url: $0.url, title: $0.title, device: $0.device)) }

@@ -428,32 +428,48 @@ fn an_ancestor_relay_stops_at_startup_and_while_events_keep_coming() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_unwatched_ancestor_is_not_live_and_the_same_roots_repair_it() {
-    use std::os::unix::fs::PermissionsExt;
-    let (dir, folder) = tmp_sub("locked/plugins");
-    let locked = dir.path().join("locked");
-    let allow = |mode| fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).unwrap();
+    let (dir, folder) = tmp_sub("config/plugins");
+    let config = dir.path().join("config");
+    let moved = dir.path().join("moved");
+    let other = dir.path().join("themes");
+    mkdir(&other);
+    let roots = vec![Root::new(&folder), Root::new(&other)];
+    fs::rename(&config, &moved).unwrap();
     let (tx, rx) = mpsc::channel();
     let watcher = FolderWatcher::new(Box::new(move |hits| {
         let _ = tx.send(hits);
     }));
     let offset = held_clock(&watcher);
-    let roots = vec![to_s(&folder)];
+    let register = || {
+        FolderWatcher::set_roots(
+            &watcher.shared,
+            &mut watcher.shared.state.lock(),
+            roots.clone(),
+            false,
+        );
+    };
+    register();
+    {
+        let state = watcher.shared.state.lock();
+        assert_eq!(state.root_streams, 1);
+        assert_eq!(state.gaps, 2, "both the ancestor and the root went away");
+    }
+    assert!(!watcher.watching());
+    register();
     let marker = PathBuf::from("restart-marker");
-    allow(0o111);
-    watcher.watch(roots.clone());
-    let live_while_unwatched = watcher.watching();
-    watcher.watch(roots.clone());
     watcher.shared.state.lock().streams.push(marker.clone());
-    watcher.watch(roots.clone());
-    let waited = watcher.shared.state.lock().streams.contains(&marker);
-    allow(0o755);
-    assert!(!live_while_unwatched);
-    assert!(waited, "an unwatched ancestor was retried inside the gap");
+    register();
+    assert!(watcher.shared.state.lock().streams.contains(&marker));
     *offset.lock() = Duration::from_secs(1);
-    watcher.watch(roots.clone());
+    register();
+    assert!(!watcher.shared.state.lock().streams.contains(&marker));
+    *offset.lock() = Duration::from_secs(3);
+    fs::rename(&moved, &config).unwrap();
+    let affected = [to_s(&folder)];
+    expect_hit(&rx, &affected, "return of the missing ancestor");
     assert!(watcher.watching());
-    fs::rename(&locked, dir.path().join("moved")).unwrap();
-    expect_hit(&rx, &roots, "rename of the repaired ancestor");
+    fs::rename(&config, &moved).unwrap();
+    expect_hit(&rx, &affected, "rename of the repaired ancestor");
 
     let (_dir, folder) = tmp_sub("plugins");
     let (watcher, _rx, roots) = watch_channel(&[folder]);

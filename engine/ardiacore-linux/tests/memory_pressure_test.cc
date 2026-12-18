@@ -88,6 +88,35 @@ void Levels() {
   LinuxMemoryPressureTracker restart;
   restart.Observe(*ParseLinuxPsi(Psi(0, 5000000, 0, 0)), 1000000, false);
   assert(restart.Observe(*ParseLinuxPsi(Psi(0, 10, 0, 0)), 2000000, false) == LinuxMemoryLevel::kNormal);
+  struct Step {
+    unsigned long long some;
+    uint64_t now_us;
+    bool triggered;
+    LinuxMemoryLevel level;
+    int wait_ms;
+  };
+  const auto normal = LinuxMemoryLevel::kNormal, warning = LinuxMemoryLevel::kWarning;
+  const Step steps[] = {
+      {1000000, 0, false, normal, 30000},
+      {1000034, 711000, true, normal, 1000},
+      {1000034, 1477000, true, normal, 1000},
+      {1000130, 2477000, false, normal, 30000},
+      {1200130, 32477000, false, normal, 30000},
+      {1200164, 40000000, true, normal, 1000},
+      {1200164, 41000000, false, normal, 30000},
+      {1290164, 42000000, false, normal, 30000},
+      {1350164, 42300000, true, warning, 1000},
+      {1425164, 43300000, false, warning, 2000},
+      {1500164, 44300000, true, warning, 1000},
+      {1500164, 45300000, false, normal, 30000},
+      {7, 46000000, true, normal, 1000},
+      {7, 47000000, false, normal, 30000},
+  };
+  LinuxMemoryPressureTracker triggers;
+  for (const Step& step : steps) {
+    assert(triggers.Observe(*ParseLinuxPsi(Psi(0, step.some, 0, 0)), step.now_us, step.triggered) == step.level);
+    assert(triggers.NextWaitMs(true) == step.wait_ms);
+  }
 }
 
 void Sources(const char* directory) {

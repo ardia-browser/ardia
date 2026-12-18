@@ -100,11 +100,13 @@ test("a seed must hold a saved engine and exactly the default lists", () => {
 
 test("a capture must read every snapshot back from an unchanged store", () => {
   const [main, net, ext] = SELFIE_KEYS;
+  const registry = SELFIE_KEYS.map((key) => key.slice("cache/".length));
   const snapshots = Object.fromEntries(SELFIE_KEYS.map((key) => [key, "UOSC_1 {}"]));
   const local = { [main]: `${main}#7f0c`, [net]: `${net}#11aa`, [ext]: "UOSC_1 {}" };
-  assert.deepEqual(captureProblems({ local, snapshots, settled: true }, SELFIE_KEYS), []);
-  assert.deepEqual(captureProblems({ local, snapshots, settled: false }, SELFIE_KEYS), ["uBlock Origin rewrote a snapshot during the capture"]);
-  assert.deepEqual(captureProblems({ local: { ...local, [net]: `${main}#7f0c` }, snapshots: {}, settled: true }, SELFIE_KEYS), [`a pointer without its record in ${main}`, `another snapshot's pointer in ${net}`, `an unreadable ${ext}`]);
+  assert.deepEqual(captureProblems({ registry, local, snapshots, settled: true }, SELFIE_KEYS), []);
+  assert.deepEqual(captureProblems({ registry: registry.slice(1), local, snapshots, settled: true }, SELFIE_KEYS), ["uBlock Origin has not registered every snapshot"]);
+  assert.deepEqual(captureProblems({ registry, local, snapshots, settled: false }, SELFIE_KEYS), ["uBlock Origin rewrote a snapshot during the capture"]);
+  assert.deepEqual(captureProblems({ registry, local: { ...local, [net]: `${main}#7f0c` }, snapshots: {}, settled: true }, SELFIE_KEYS), [`a pointer without its record in ${main}`, `another snapshot's pointer in ${net}`, `an unreadable ${ext}`]);
 });
 
 test("the seed keeps the saved engine and drops list copies uBlock Origin can rebuild and the bridge's own keys", () => {

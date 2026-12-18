@@ -45,8 +45,11 @@ export function snapshotProblem(key, value) {
   return `no serialized snapshot in ${key}`;
 }
 
-export function captureProblems({ local, snapshots, settled }, keys) {
+const registered = (registry, keys) => keys.every((key) => registry.includes(key.slice("cache/".length)));
+
+export function captureProblems({ local, snapshots, settled, registry }, keys) {
   const problems = settled ? [] : ["uBlock Origin rewrote a snapshot during the capture"];
+  if (!registered(registry, keys)) problems.push("uBlock Origin has not registered every snapshot");
   for (const key of keys) if (typeof snapshots[key] !== "string") problems.push(snapshotProblem(key, local[key]) ?? `an unreadable ${key}`);
   return problems;
 }
@@ -115,17 +118,21 @@ export function seedStorage(storage, assets) {
   return kept;
 }
 
-const summaryFor = (keys) => `chrome.storage.local.get(null).then((all) => JSON.stringify({ keys: Object.keys(all).length, version: all.version ?? null, selfie: ${JSON.stringify(keys)}.map((key) => typeof all[key] === "string" ? [all[key].length, all[key].slice(0, 128)] : [0]) }))`;
-const captureFor = (keys) => `(async () => {
+const captureFor = (keys, full = false) => `(async () => {
   const keys = ${JSON.stringify(keys)};
-  const [{ default: cacheStorage }, s14e, { default: { hiddenSettings } }] = await Promise.all(["cachestorage", "s14e-serializer", "background"].map((name) => import("/js/" + name + ".js")));
-  const local = await chrome.storage.local.get(null);
+  const s14e = await import("/js/s14e-serializer.js");
+  const local = await chrome.storage.local.get(${full ? "null" : '["assetCacheRegistry", "version", ...keys]'});
+  const registry = Object.keys(await s14e.deserializeAsync(local.assetCacheRegistry) ?? {});
+  if (!${full}) return JSON.stringify({
+    registry, version: local.version, selfie: keys.map((key) => typeof local[key] === "string" ? [local[key].length, local[key].slice(0, 128)] : [0]),
+  });
+  const [{ default: cacheStorage }, { default: { hiddenSettings } }] = await Promise.all([import("/js/cachestorage.js"), import("/js/background.js")]);
   const found = (await cacheStorage.get(keys)) ?? {};
   const options = { compress: hiddenSettings.cacheStorageCompression, compressThreshold: hiddenSettings.cacheStorageCompressionThreshold, multithreaded: hiddenSettings.cacheStorageMultithread };
   const snapshots = {};
   for (const key of keys) if (found[key] instanceof Object) snapshots[key] = await s14e.serializeAsync(found[key], options);
   const after = await chrome.storage.local.get(keys);
-  return JSON.stringify({ local, snapshots, settled: keys.every((key) => after[key] === local[key]) });
+  return JSON.stringify({ local, snapshots, registry, settled: keys.every((key) => after[key] === local[key]) });
 })()`;
 
 async function blockerStorage(app, expression) {
@@ -140,14 +147,14 @@ async function blockerStorage(app, expression) {
   }
 }
 
-const saved = (summary) => !!summary && summary.selfie.every(([length]) => length > 0);
+const saved = (summary, keys) => !!summary && registered(summary.registry, keys) && summary.selfie.every(([length]) => length > 0);
 const sameSummary = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export async function seed({ chrome, ui, blocker, timeoutMs = 240000, log = console.error }) {
   const startPath = join(blocker, "js/start.js");
   const assets = JSON.parse(await readFile(join(blocker, "assets/assets.json"), "utf8"));
   const keys = selfieKeys(await readFile(join(blocker, "js/storage.js"), "utf8"));
-  const summary = summaryFor(keys);
+  const summary = captureFor(keys);
   await writeFile(startPath, patchStart(await readFile(startPath, "utf8")));
   await rm(join(blocker, "ardia-seed"), { recursive: true, force: true });
   const scratch = await mkdtemp(join(tmpdir(), "ardia-ubo-seed-"));
@@ -168,11 +175,11 @@ export async function seed({ chrome, ui, blocker, timeoutMs = 240000, log = cons
     let stable = 0;
     await until(async () => {
       const now = await blockerStorage(app, summary).catch(() => null);
-      stable = saved(now) && sameSummary(now, last) ? stable + 1 : 0;
+      stable = saved(now, keys) && sameSummary(now, last) ? stable + 1 : 0;
       last = now;
       return stable >= 2;
     }, { timeout: timeoutMs, interval: 1000, label: "uBlock Origin to save its engine", abort: () => app.exitReason() });
-    const captured = await blockerStorage(app, captureFor(keys));
+    const captured = await blockerStorage(app, captureFor(keys, true));
     if (!captured) throw new Error("could not read uBlock Origin's storage");
     const storage = { ...captured.local, ...captured.snapshots };
     const problems = [...new Set([...captureProblems(captured, keys), ...seedProblems(storage, assets, keys)])];

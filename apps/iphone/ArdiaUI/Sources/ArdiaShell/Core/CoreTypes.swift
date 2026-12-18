@@ -99,6 +99,7 @@ public nonisolated struct CoreTabsSnapshot: Hashable, Sendable {
 
 public nonisolated enum CoreTabAction: Hashable, Sendable {
   case open(url: String, isPrivate: Bool, fromAnotherApp: Bool)
+  case openWindow(url: String, isPrivate: Bool, opener: String)
   case select(id: String?)
   case close(id: String)
   case closeAll

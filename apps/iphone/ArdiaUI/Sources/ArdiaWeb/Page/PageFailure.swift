@@ -93,6 +93,10 @@ nonisolated public struct PageFailure: Hashable, Sendable {
       return network(String(localized: "The server took too long to respond. Try again later."), failingURL)
     case NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost:
       return network(String(localized: "The server stopped responding. Try again later."), failingURL)
+    case NSURLErrorHTTPTooManyRedirects:
+      return network(String(localized: "The page redirected too many times. Try again later."), failingURL)
+    case NSURLErrorRedirectToNonExistentLocation:
+      return network(String(localized: "The page redirected to an address that doesn’t exist."), failingURL)
     case NSURLErrorAppTransportSecurityRequiresSecureConnection:
       return network(String(localized: "This page needs a secure connection, and the site doesn’t offer one."), failingURL)
     default:

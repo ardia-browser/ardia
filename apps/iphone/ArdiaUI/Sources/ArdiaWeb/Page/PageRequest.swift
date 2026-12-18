@@ -9,12 +9,13 @@ nonisolated public enum PageRequestKind: Hashable, Sendable {
   case capture(camera: Bool, microphone: Bool)
   case location
   case download(fileName: String, canView: Bool)
+  case popup(destination: String)
 }
 
 nonisolated public enum PageRequestAnswer: Sendable {
   case accepted
   case declined
-  case viewed
+  case alternative
   case text(String)
   case credential(user: String, password: String)
 }
@@ -35,19 +36,26 @@ nonisolated public struct PageRequestCopy: Hashable, Sendable {
   public static let longestMessage = 1000
   public static let longestTitleHost = 253
 
-  public static func make(_ kind: PageRequestKind, host: String) -> PageRequestCopy {
+  public static func make(_ kind: PageRequestKind, host: String, offersBlock: Bool = false) -> PageRequestCopy {
     let host = clean(host, limit: longestTitleHost)
     let pageTitle = host.isEmpty ? String(localized: "This Page Says") : host
     let cancel = String(localized: "Cancel")
     let ok = String(localized: "OK")
+    let block = offersBlock ? String(localized: "Block Dialogs") : nil
     switch kind {
     case .alert(let message):
-      return PageRequestCopy(title: pageTitle, message: clean(message), field: nil, cancel: nil, confirm: ok)
+      return PageRequestCopy(title: pageTitle, message: clean(message), field: nil, cancel: nil, confirm: ok, alternative: block)
     case .confirm(let message):
-      return PageRequestCopy(title: pageTitle, message: clean(message), field: nil, cancel: cancel, confirm: ok)
+      return PageRequestCopy(title: pageTitle, message: clean(message), field: nil, cancel: cancel, confirm: ok, alternative: block)
     case .prompt(let message, let defaultText):
       return PageRequestCopy(
-        title: pageTitle, message: clean(message), field: .text(defaultValue: clean(defaultText)), cancel: cancel, confirm: ok
+        title: pageTitle, message: clean(message), field: .text(defaultValue: clean(defaultText)), cancel: cancel, confirm: ok, alternative: block
+      )
+    case .popup(let destination):
+      let title = host.isEmpty ? String(localized: "This Page Is Trying to Open a Pop-Up") : String(localized: "“\(host)” Is Trying to Open a Pop-Up")
+      let shown = clean(destination, limit: longestTitleHost)
+      return PageRequestCopy(
+        title: title, message: shown.isEmpty || shown == host ? nil : shown, field: nil, cancel: String(localized: "Block"), confirm: String(localized: "Allow")
       )
     case .openExternal(let url, let app):
       let detail = app == .phone ? clean(url.absoluteString.replacingOccurrences(of: "tel:", with: ""), limit: 64) : nil
@@ -111,10 +119,10 @@ public final class PageRequest: Identifiable {
   public let copy: PageRequestCopy
   private var reply: ((PageRequestAnswer) -> Void)?
 
-  public init(kind: PageRequestKind, host: String, reply: @escaping (PageRequestAnswer) -> Void) {
+  public init(kind: PageRequestKind, host: String, offersBlock: Bool = false, reply: @escaping (PageRequestAnswer) -> Void) {
     self.kind = kind
     self.host = host
-    copy = PageRequestCopy.make(kind, host: host)
+    copy = PageRequestCopy.make(kind, host: host, offersBlock: offersBlock)
     self.reply = reply
   }
 

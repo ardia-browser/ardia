@@ -30,6 +30,7 @@ public final class DownloadCenter: NSObject {
   @ObservationIgnored public var onFailure: ((String, DownloadFailureReason) -> Void)?
   @ObservationIgnored public var observer: (any DownloadObserving)?
   @ObservationIgnored private var downloads: [ObjectIdentifier: (id: UUID, download: WKDownload)] = [:]
+  @ObservationIgnored private var unconfirmed: [UUID: Unconfirmed] = [:]
   @ObservationIgnored private var progressWatches: [UUID: [NSKeyValueObservation]] = [:]
   @ObservationIgnored private let directory: URL?
   @ObservationIgnored private let now: () -> TimeInterval
@@ -64,11 +65,23 @@ public final class DownloadCenter: NSObject {
     unseenFailures = 0
   }
 
-  public func track(_ download: WKDownload, isPrivate: Bool, site: String? = nil) {
+  public typealias Confirmation = @MainActor (String) async -> Bool
+
+  private struct Unconfirmed {
+    let item: Item
+    let confirm: Confirmation
+  }
+
+  public func track(_ download: WKDownload, isPrivate: Bool, site: String? = nil, confirm: Confirmation? = nil) {
     let id = UUID()
     download.delegate = self
     downloads[ObjectIdentifier(download)] = (id, download)
-    items.append(Item(id: id, name: DownloadName.fallback, isPrivate: isPrivate, startedAt: now(), site: site))
+    let item = Item(id: id, name: DownloadName.fallback, isPrivate: isPrivate, startedAt: now(), site: site)
+    if let confirm {
+      unconfirmed[id] = Unconfirmed(item: item, confirm: confirm)
+    } else {
+      items.append(item)
+    }
     let progress = download.progress
     let throttle = Mutex(DownloadProgressThrottle())
     progressWatches[id] = [
@@ -98,9 +111,10 @@ public final class DownloadCenter: NSObject {
   }
 
   public func forgetPrivate() {
-    for entry in downloads.values where items.first(where: { $0.id == entry.id })?.isPrivate == true {
+    for entry in downloads.values where items.first(where: { $0.id == entry.id })?.isPrivate == true || unconfirmed[entry.id]?.item.isPrivate == true {
       entry.download.cancel { _ in }
     }
+    unconfirmed = unconfirmed.filter { !$0.value.item.isPrivate }
     items.removeAll { $0.isPrivate && $0.phase == .running }
   }
 
@@ -115,10 +129,18 @@ public final class DownloadCenter: NSObject {
     downloads[ObjectIdentifier(download)]?.id
   }
 
+  private func drop(_ id: UUID) {
+    progressWatches[id]?.forEach { $0.invalidate() }
+    progressWatches[id] = nil
+    downloads = downloads.filter { $0.value.id != id }
+    unconfirmed[id] = nil
+  }
+
   private func finish(_ id: UUID, phase: Item.Phase) {
     progressWatches[id]?.forEach { $0.invalidate() }
     progressWatches[id] = nil
     downloads = downloads.filter { $0.value.id != id }
+    unconfirmed[id] = nil
     guard let index = items.firstIndex(where: { $0.id == id }), items[index].phase == .running else { return }
     items[index].phase = phase
     observer?.downloadChanged(items[index])
@@ -160,6 +182,14 @@ extension DownloadCenter: WKDownloadDelegate {
   public func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
     guard let id = item(for: download) else { return nil }
     let name = DownloadName.shown(suggested: suggestedFilename, url: response.url)
+    if let waiting = unconfirmed[id] {
+      guard await waiting.confirm(name), unconfirmed[id] != nil, item(for: download) == id else {
+        drop(id)
+        return nil
+      }
+      unconfirmed[id] = nil
+      items.append(waiting.item)
+    }
     if let index = items.firstIndex(where: { $0.id == id }) {
       items[index].name = name
       if response.expectedContentLength > 0 { items[index].expected = response.expectedContentLength }
@@ -201,6 +231,7 @@ extension DownloadCenter: WKDownloadDelegate {
 
   public func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
     guard let id = item(for: download) else { return }
+    if unconfirmed[id] != nil { return drop(id) }
     let error = error as NSError
     finish(id, phase: .failed(DownloadFailureReason.from(domain: error.domain, code: error.code)))
   }

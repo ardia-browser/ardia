@@ -16,6 +16,8 @@ public final class WebTab: NSObject {
   private var observations: [NSKeyValueObservation] = []
   private var scrollTracker = ScrollDirectionTracker()
   private var recovery = PageProcessRecovery()
+  private var scrollBeforeCrash: CGPoint?
+  private var resumeOffset: CGPoint?
   private var refreshHold = PullRefreshHold()
   private var refreshTimeout: Task<Void, Never>?
   private var snapshotTask: Task<Void, Never>?
@@ -29,6 +31,10 @@ public final class WebTab: NSObject {
   private var committedGeneration = 0
   private var startedGeneration = 0
   private let mediaProxy = ScriptMessageProxy()
+  private let popupProxy = ScriptMessageProxy()
+  private var adopted: WKWebView?
+  private var blockedPopups = BlockedPopupPolicy()
+  private var dialogs = DialogGate()
   let loginProxy = ScriptMessageProxy()
   let zapProxy = ScriptMessageProxy()
   var zapTask: Task<Void, Never>?
@@ -50,16 +56,20 @@ public final class WebTab: NSObject {
   private(set) var mediaFrame: WKFrameInfo?
   private var automaticPiPFrame: WKFrameInfo?
 
-  init(id: String, isPrivate: Bool, url: URL?, title: String, session: WebSession, isPeek: Bool = false) {
+  init(
+    id: String, isPrivate: Bool, url: URL?, title: String, session: WebSession, isPeek: Bool = false, adopting: WKWebView? = nil
+  ) {
     state = PageState(tabID: id, isPrivate: isPrivate, url: url, title: title)
-    pendingURL = url
+    pendingURL = adopting == nil ? url : nil
+    adopted = adopting
     self.isPeek = isPeek
     self.session = session
     super.init()
     mediaProxy.receive = { [weak self] message in self?.receiveMedia(message) }
     loginProxy.receive = { [weak self] message in self?.receiveLogin(message) }
     zapProxy.receive = { [weak self] message in self?.receiveZap(message) }
-    if !isPrivate, !isPeek { restoreState(from: session.sessions) }
+    popupProxy.receive = { [weak self] message in self?.receiveBlockedPopup(message) }
+    if !isPrivate, !isPeek, adopting == nil { restoreState(from: session.sessions) }
   }
 
   func becomeTab(id: String) {
@@ -90,6 +100,10 @@ public final class WebTab: NSObject {
     guard let view = ensureWebView(), restoring == nil else { return }
     guard !startPending(in: view) else { return }
     if recovery.pageShown() == .reload { restartAfterProcessEnded(in: view) }
+  }
+
+  func prepareWindow() {
+    _ = ensureWebView()
   }
 
   @discardableResult
@@ -243,6 +257,7 @@ public final class WebTab: NSObject {
 
   func unload() {
     guard let webView else { return }
+    state.cancelRequests()
     saveState()
     captureSnapshot()
     if webView.url != nil {
@@ -383,9 +398,11 @@ public final class WebTab: NSObject {
   private func ensureWebView() -> WKWebView? {
     if let webView { return webView }
     guard let session else { return nil }
-    let warm = session.takeWarmView(isPrivate: isPrivate)
-    let configuration = warm?.configuration ?? session.configuration(isPrivate: isPrivate)
+    let warm = adopted == nil ? session.takeWarmView(isPrivate: isPrivate) : nil
+    let configuration = adopted?.configuration ?? warm?.configuration ?? session.configuration(isPrivate: isPrivate)
     let controller = configuration.userContentController
+    controller.addUserScript(WKUserScript(source: PageScripts.popupReporter, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+    controller.add(popupProxy, contentWorld: .page, name: PageScripts.popupHandler)
     let world = WKContentWorld.world(name: PageScripts.mediaWorldName)
     controller.addUserScript(WKUserScript(source: PageScripts.mediaReporter, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: world))
     controller.add(mediaProxy, contentWorld: world, name: PageScripts.mediaHandler)
@@ -398,7 +415,8 @@ public final class WebTab: NSObject {
       controller.add(loginProxy, contentWorld: passwords, name: PasswordScripts.handler)
     }
     session.blocker.prepare(controller, forHost: state.url?.host(), isPrivate: isPrivate)
-    let view = warm ?? WKWebView(frame: .zero, configuration: configuration)
+    let view = adopted ?? warm ?? WKWebView(frame: .zero, configuration: configuration)
+    adopted = nil
     view.overrideUserInterfaceStyle = session.pageStyle
     view.navigationDelegate = self
     view.uiDelegate = self
@@ -440,6 +458,7 @@ public final class WebTab: NSObject {
     view.scrollView.delegate = nil
     view.configuration.userContentController.removeScriptMessageHandler(forName: PageScripts.mediaHandler, contentWorld: .world(name: PageScripts.mediaWorldName))
     view.configuration.userContentController.removeScriptMessageHandler(forName: ElementZapScript.handler, contentWorld: .world(name: ElementZapScript.worldName))
+    view.configuration.userContentController.removeScriptMessageHandler(forName: PageScripts.popupHandler, contentWorld: .page)
     zapTask?.cancel()
     if state.zap != nil { state.zap = nil }
     if !isPrivate {
@@ -639,11 +658,24 @@ public final class WebTab: NSObject {
 
   private func restartAfterProcessEnded(in view: WKWebView) {
     recovery.reloadStarted()
+    if let offset = scrollBeforeCrash { resumeOffset = offset }
+    if state.isLive, let session, session.liveTabID == id { session.pageReloadedAfterCrash() }
     if view.url != nil {
       view.reload()
     } else if let url = state.url {
       view.load(URLRequest(url: url))
     }
+  }
+
+  private func resumeScrollAfterCrash(in view: WKWebView) {
+    guard let offset = resumeOffset else { return }
+    resumeOffset = nil
+    scrollBeforeCrash = nil
+    let scroll = view.scrollView
+    let top = -scroll.adjustedContentInset.top
+    guard !scroll.isTracking, !scroll.isDecelerating, scroll.contentOffset.y <= top + 1 else { return }
+    let bottom = max(top, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+    scroll.contentOffset = CGPoint(x: offset.x, y: min(offset.y, bottom))
   }
 
   private func scheduleSnapshot() {
@@ -712,14 +744,11 @@ extension WebTab: WKNavigationDelegate {
       if let target = request.url { askToOpenExternal(target, app: app) }
       return (.cancel, preferences)
     case .download:
-      let target = request.url
-      let name = DownloadName.shown(suggested: nil, url: target)
-      let answer = await ask(.download(fileName: name, canView: false), host: target?.host() ?? state.barHost)
-      guard webView === self.webView, case .accepted = answer else { return (.cancel, preferences) }
       return (.download, preferences)
     case .web:
       if isMainFrame, let session {
         session.blocker.prepare(webView.configuration.userContentController, forHost: request.url?.host(), isPrivate: isPrivate)
+        webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = allowsPopups(on: lastCommittedURL) && allowsPopups(on: request.url)
       }
       if isMainFrame {
         preferences.preferredContentMode = desktopSite(for: request.url) ? .desktop : .mobile
@@ -740,7 +769,7 @@ extension WebTab: WKNavigationDelegate {
     guard webView === self.webView else { return .cancel }
     switch answer {
     case .accepted: return .download
-    case .viewed: return canView ? .allow : .cancel
+    case .alternative: return canView ? .allow : .cancel
     default: return .cancel
     }
   }
@@ -760,6 +789,7 @@ extension WebTab: WKNavigationDelegate {
     isProvisional = false
     navigationCounter &+= 1
     lastCommittedURL = webView.url
+    webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = allowsPopups(on: webView.url)
     let transition = pendingTransition ?? .other
     pendingTransition = nil
     recovery.pageCommitted(host: webView.url?.host())
@@ -767,6 +797,8 @@ extension WebTab: WKNavigationDelegate {
     probeScreen()
     resetMedia()
     state.cancelRequests()
+    dialogs.documentChanged()
+    blockedPopups.documentChanged()
     pageChangedForFeatures()
     elementZapPageChanged()
     expandBar()
@@ -780,6 +812,7 @@ extension WebTab: WKNavigationDelegate {
   public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard webView === self.webView else { return }
     recovery.loadFinished(at: ProcessInfo.processInfo.systemUptime)
+    resumeScrollAfterCrash(in: webView)
     saveState()
     findPageApp()
     reapplyHiddenElements()
@@ -787,6 +820,9 @@ extension WebTab: WKNavigationDelegate {
   }
 
   public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+    if webView === self.webView {
+      webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = allowsPopups(on: lastCommittedURL)
+    }
     failed(webView, error, provisional: true)
   }
 
@@ -820,6 +856,8 @@ extension WebTab: WKNavigationDelegate {
       session?.mediaChanged(self)
     }
     state.cancelRequests()
+    let scroll = webView.scrollView
+    scrollBeforeCrash = scroll.contentOffset.y > -scroll.adjustedContentInset.top + 1 ? scroll.contentOffset : nil
     switch recovery.processEnded(shown: state.isLive, at: ProcessInfo.processInfo.systemUptime) {
     case .reload: restartAfterProcessEnded(in: webView)
     case .showFailure: state.failure = .crashed
@@ -828,7 +866,12 @@ extension WebTab: WKNavigationDelegate {
   }
 
   public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-    session?.downloads.track(download, isPrivate: isPrivate, site: isPrivate ? nil : state.barHost)
+    let host = navigationAction.request.url.flatMap { NavigationPolicy.isWebPage($0) ? $0.host() : nil } ?? state.barHost
+    session?.downloads.track(download, isPrivate: isPrivate, site: isPrivate ? nil : state.barHost) { [weak self] name in
+      guard let self, self.webView === webView else { return false }
+      if case .accepted = await self.ask(.download(fileName: name, canView: false), host: host) { return true }
+      return false
+    }
   }
 
   public func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
@@ -877,17 +920,32 @@ extension WebTab: WKUIDelegate {
     _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction,
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
-    guard webView === self.webView, let url = navigationAction.request.url else { return nil }
-    let request = NavigationRequest(url: url, isMainFrame: true, isUserInitiated: true, isPrivate: isPrivate)
-    switch NavigationPolicy.route(request) {
-    case .web:
-      session?.openInNewTab(url, from: self, background: false)
-    case .external(let app):
-      askToOpenExternal(url, app: app)
-    case .download, .blocked:
-      break
+    guard webView === self.webView, let session else { return nil }
+    let opened = window(for: navigationAction, configuration: configuration, in: session)
+    if opened == nil, navigationAction.navigationType == .other {
+      blockedPopups.refusedByArdia(at: ProcessInfo.processInfo.systemUptime)
     }
-    return nil
+    return opened
+  }
+
+  private func window(for navigationAction: WKNavigationAction, configuration: WKWebViewConfiguration, in session: WebSession) -> WKWebView? {
+    let url = navigationAction.request.url.flatMap { $0.absoluteString.isEmpty ? nil : $0 }
+    if let url {
+      switch NavigationPolicy.route(NavigationRequest(url: url, isMainFrame: true, isUserInitiated: true, isPrivate: isPrivate)) {
+      case .web:
+        break
+      case .external(let app):
+        askToOpenExternal(url, app: app)
+        return nil
+      case .download, .blocked:
+        return nil
+      }
+    }
+    if isPeek {
+      if let url { session.openInNewTab(url, from: self, background: false) }
+      return nil
+    }
+    return session.openWindow(from: self, url: url, configuration: configuration)
   }
 
   public func webViewDidClose(_ webView: WKWebView) {
@@ -897,12 +955,12 @@ extension WebTab: WKUIDelegate {
 
   public func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
     guard webView === self.webView else { return }
-    _ = await ask(.alert(message: message), host: frame.securityOrigin.host)
+    _ = await askDialog(.alert(message: message), frame: frame)
   }
 
   public func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
     guard webView === self.webView else { return false }
-    if case .accepted = await ask(.confirm(message: message), host: frame.securityOrigin.host) { return true }
+    if case .accepted = await askDialog(.confirm(message: message), frame: frame) { return true }
     return false
   }
 
@@ -910,10 +968,56 @@ extension WebTab: WKUIDelegate {
     _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo
   ) async -> String? {
     guard webView === self.webView else { return nil }
-    if case .text(let text) = await ask(.prompt(message: prompt, defaultText: defaultText ?? ""), host: frame.securityOrigin.host) {
+    if case .text(let text) = await askDialog(.prompt(message: prompt, defaultText: defaultText ?? ""), frame: frame) {
       return String(text.prefix(PageRequestCopy.longestMessage * 4))
     }
     return nil
+  }
+
+  private func askDialog(_ kind: PageRequestKind, frame: WKFrameInfo) async -> PageRequestAnswer {
+    guard let host = DialogGate.shownHost(frameHost: frame.securityOrigin.host, isMainFrame: frame.isMainFrame),
+      case .show(let offersBlock) = dialogs.request()
+    else { return .declined }
+    let answer = await withCheckedContinuation { continuation in
+      handle(PageRequest(kind: kind, host: host, offersBlock: offersBlock) { continuation.resume(returning: $0) })
+    }
+    guard case .alternative = answer else { return answer }
+    dialogs.block()
+    return .declined
+  }
+
+  private func allowsPopups(on page: URL?) -> Bool {
+    guard let page, let host = page.host()?.lowercased(), !host.isEmpty, let session else { return false }
+    let origin = SitePermissionOrigin(scheme: page.scheme ?? "", host: host, port: page.port ?? 0)
+    return session.allowsPopups(from: origin, host: host, isPrivate: isPrivate)
+  }
+
+  private func receiveBlockedPopup(_ message: WKScriptMessage) {
+    guard message.webView === webView, message.frameInfo.isMainFrame, let page = webView?.url,
+      let target = BlockedPopupPolicy.target(message.body, page: page), let host = page.host()?.lowercased(), !host.isEmpty
+    else { return }
+    let origin = SitePermissionOrigin(scheme: page.scheme ?? "", host: host, port: page.port ?? 0)
+    let allowed = allowsPopups(on: page)
+    switch blockedPopups.blocked(target, isAllowed: allowed, at: ProcessInfo.processInfo.systemUptime) {
+    case .ignore:
+      break
+    case .open(let url):
+      session?.openReportedPopup(url, from: self)
+    case .ask(let url):
+      let document = loginArmed.document
+      handle(PageRequest(kind: .popup(destination: url.host() ?? ""), host: host) { [weak self] answer in
+        guard let self else { return }
+        guard case .accepted = answer else {
+          if self.loginArmed.document == document { self.blockedPopups.answered(allowed: false) }
+          return
+        }
+        guard self.loginArmed.document == document else { return }
+        self.blockedPopups.answered(allowed: true)
+        self.session?.allowPopups(from: origin, host: host, isPrivate: self.isPrivate)
+        self.webView?.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        self.session?.openReportedPopup(url, from: self)
+      })
+    }
   }
 
   public func webView(
@@ -1001,14 +1105,10 @@ extension WebTab: WKUIDelegate {
 
   private func downloadLinkedFile(_ url: URL) {
     guard let webView, NavigationPolicy.isWebPage(url) else { return }
-    let name = DownloadName.shown(suggested: nil, url: url)
-    handle(PageRequest(kind: .download(fileName: name, canView: false), host: url.host() ?? state.barHost) { [weak self, weak webView] answer in
-      guard case .accepted = answer, let webView, let self else { return }
-      webView.startDownload(using: URLRequest(url: url)) { [weak self] download in
-        guard let self else { return }
-        self.session?.downloads.track(download, isPrivate: self.isPrivate, site: self.isPrivate ? nil : self.state.barHost)
-      }
-    })
+    webView.startDownload(using: URLRequest(url: url)) { [weak self] download in
+      guard let self else { return }
+      self.session?.downloads.track(download, isPrivate: self.isPrivate, site: self.isPrivate ? nil : self.state.barHost)
+    }
   }
 }
 

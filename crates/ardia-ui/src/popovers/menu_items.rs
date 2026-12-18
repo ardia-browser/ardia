@@ -534,7 +534,7 @@ fn facts(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> Facts {
 }
 
 fn pin_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
-    let reset = (f.housed && ardia_state::actions::away_from_home(tab)).then(|| {
+    let reset = (f.housed && ardia_state::actions::left_home(tab)).then(|| {
         MenuItem::new("backToPin", "Reset Pinned Tab")
             .icon(Icon::Undo)
             .shortcut(hint_when(f.active, state, "returnToPinnedUrl"))
@@ -889,7 +889,7 @@ fn customize(state: &BrowserState, tab: &Tab, housed: bool, unread: Vec<MenuEntr
     }
     names.extend(crate::sidebar::tile_letters::menu_items(state, tab));
     if housed {
-        let away = ardia_state::actions::away_from_home(tab);
+        let away = ardia_state::actions::left_home(tab);
         names.push(MenuEntry::Separator);
         names.push(
             MenuItem::new("replacePin", "Replace Pinned URL with Current")

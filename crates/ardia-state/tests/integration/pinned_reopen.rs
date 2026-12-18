@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::common;
 use crate::common::{World, check_invariants};
-use ardia_state::actions::{Action, PageUpdate, away_from_home, same_address};
+use ardia_state::actions::{Action, PageUpdate, keeps_last_page, left_home, same_address};
 use ardia_state::model::{TabPage, TabPin};
 use ardia_state::tabs::Tab;
 use ardia_state::windows::WindowKind;
@@ -175,7 +175,7 @@ fn pinned_tab(url: &str, home: &str) -> Tab {
 #[test]
 fn a_hash_route_leaves_home_and_a_page_anchor_or_tracking_tag_does_not() {
     let inbox = "https://mail.google.com/mail/u/0/#inbox";
-    let away = |url: &str, home: &str| away_from_home(&pinned_tab(url, home));
+    let away = |url: &str, home: &str| left_home(&pinned_tab(url, home));
     assert!(away(
         "https://mail.google.com/mail/u/0/#inbox/FMfcgzQZT",
         inbox
@@ -208,6 +208,25 @@ fn a_hash_route_leaves_home_and_a_page_anchor_or_tracking_tag_does_not() {
     ));
     assert!(!away("https://a.com/x?utm_source=feed", "https://a.com/x"));
     assert!(away("https://a.com/y", "https://a.com/x"));
+}
+
+#[test]
+fn a_pinned_tab_at_a_page_anchor_still_goes_home_or_keeps_that_page_when_closed() {
+    let home = "https://en.wikipedia.org/wiki/Cat";
+    let anchor = "https://en.wikipedia.org/wiki/Cat#Diet";
+
+    let mut w = World::new();
+    let (_, p) = pinned_at(&mut w, home, anchor);
+    assert_eq!(close(&mut w, &p), [("pinned_closes_back_to_pinned_url", 1)]);
+    assert_eq!(w.state.tabs[&p].url, home);
+
+    let mut w = World::new();
+    reopen_setting(&mut w, false);
+    let (_, p) = pinned_at(&mut w, home, anchor);
+    assert!(keeps_last_page(&w.state.settings, &w.state.tabs[&p]));
+    assert_eq!(close(&mut w, &p), [("pinned_closes_kept_last_page", 1)]);
+    assert_eq!(w.state.tabs[&p].url, anchor);
+    check_invariants(&w.state);
 }
 
 fn two_pins(w: &mut World) -> (WindowId, TabId) {

@@ -17,7 +17,7 @@ pub struct AwayTitle {
 }
 
 pub fn away_from_pin(tab: &Tab) -> bool {
-    ardia_state::actions::away_from_home(tab)
+    ardia_state::actions::left_home(tab)
 }
 
 pub fn away_from_url(url: &str, pinned: &str) -> bool {

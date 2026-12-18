@@ -42,10 +42,16 @@ pub fn left_pinned_page(url: &str, home: &str) -> bool {
     }
 }
 
-pub fn away_from_home(tab: &Tab) -> bool {
+pub fn left_home(tab: &Tab) -> bool {
     tab.pinned_url
         .as_deref()
         .is_some_and(|home| left_pinned_page(&tab.url, home))
+}
+
+pub fn away_from_home(tab: &Tab) -> bool {
+    tab.pinned_url.as_deref().is_some_and(|home| {
+        !home.is_empty() && !tab.url.is_empty() && !same_address(&tab.url, home)
+    })
 }
 
 pub fn keeps_last_page(settings: &crate::settings::Settings, tab: &Tab) -> bool {

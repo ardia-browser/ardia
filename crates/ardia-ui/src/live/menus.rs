@@ -405,7 +405,7 @@ pub fn live_item_menu(
     };
     let away = tab
         .and_then(|t| browser.tab(t.as_str()))
-        .is_some_and(|t| ardia_state::actions::away_from_home(t));
+        .is_some_and(|t| ardia_state::actions::left_home(t));
     let mut first = vec![
         MenuItem::new("live-open", if tab.is_some() { "Show Tab" } else { "Open" })
             .icon(Icon::ArrowUpRight)

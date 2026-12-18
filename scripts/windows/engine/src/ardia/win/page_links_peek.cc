@@ -27,8 +27,11 @@ void PageLinks::PeekLink(const base::DictValue& data,
   MouseUp& up = LastUp();
   const base::TimeTicks now = base::TimeTicks::Now();
   std::string refused;
+  content::RenderFrameHost* frame = content::RenderFrameHost::FromID(frame_id);
   if (action.empty()) {
     refused = "that key opens nothing now";
+  } else if (!frame || !frame->HasTransientUserActivation()) {
+    refused = "that frame has no user activation";
   } else if (other_site && !main) {
     refused = "only the page itself peeks links to other sites";
   } else if (page.empty() || !Host::Get()->Shows(page)) {
@@ -101,8 +104,10 @@ void PageLinks::FallBack(const base::DictValue& data,
   const bool fresh = up.at &&
                      base::TimeTicks::Now() - *up.at <= kFallbackLifetime &&
                      !up.pressed_since;
+  content::RenderFrameHost* frame = content::RenderFrameHost::FromID(frame_id);
   const bool user_clicked = fresh && up.seq != up.used_seq &&
-                            up.page == PageKey() && up.keys == page_flag;
+                            up.page == PageKey() && up.keys == page_flag &&
+                            frame && frame->HasTransientUserActivation();
   if (split && user_clicked) {
     up.used_seq = up.seq;
   }

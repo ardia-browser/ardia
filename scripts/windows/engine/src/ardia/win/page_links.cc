@@ -44,7 +44,8 @@ namespace {
 using namespace links;
 
 constexpr base::TimeDelta kNewTabLinkLifetime = base::Seconds(2);
-constexpr size_t kNewTabLinksKept = 4;
+constexpr size_t kNewTabLinksPerFrame = 4;
+constexpr size_t kNewTabLinksTotal = 32;
 
 struct LinkKeys {
   std::string peek = "shift";
@@ -286,7 +287,9 @@ void PageLinks::Heard(content::RenderFrameHost* frame,
   if (*kind == "peek") {
     PeekLink(*data, frame->GetGlobalId(), frame->IsInPrimaryMainFrame());
   } else if (*kind == "newTabLink") {
-    NoteNewTabLink(*data, frame->GetGlobalFrameToken());
+    if (frame->HasTransientUserActivation()) {
+      NoteNewTabLink(*data, frame->GetGlobalFrameToken());
+    }
   } else if (*kind == "theme" && frame->IsInPrimaryMainFrame()) {
     const base::Value* color = data->Find("color");
     const base::Value* source = data->Find("source");
@@ -324,10 +327,23 @@ void PageLinks::NoteNewTabLink(const base::DictValue& data,
     return;
   }
   DropStaleNewTabLinks();
-  new_tab_links_.push_back(NewTabLink{url, frame, base::TimeTicks::Now()});
-  if (new_tab_links_.size() > kNewTabLinksKept) {
-    new_tab_links_.erase(new_tab_links_.begin());
+  size_t for_frame = 0;
+  for (const NewTabLink& link : new_tab_links_) {
+    if (link.frame == frame) {
+      ++for_frame;
+    }
   }
+  if (for_frame >= kNewTabLinksPerFrame) {
+    auto oldest = std::find_if(
+        new_tab_links_.begin(), new_tab_links_.end(),
+        [&frame](const NewTabLink& link) { return link.frame == frame; });
+    if (oldest != new_tab_links_.end()) {
+      new_tab_links_.erase(oldest);
+    }
+  } else if (new_tab_links_.size() >= kNewTabLinksTotal) {
+    return;
+  }
+  new_tab_links_.push_back(NewTabLink{url, frame, base::TimeTicks::Now()});
 }
 
 void PageLinks::DropStaleNewTabLinks() {

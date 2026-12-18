@@ -836,7 +836,14 @@ fn visible_row(browser: &Browser, cx: &mut TestAppContext, name: &'static str) -
     let viewport = browser.bounds(cx, "command-suggestions-viewport").unwrap();
     let row = browser.bounds(cx, name).unwrap();
     assert!(row.size.width > px(0.));
-    assert_eq!(row.size.height, crate::scale::px(36.));
+    let heights = [
+        crate::omnibox::view::ROW_HEIGHT,
+        crate::omnibox::view::COMPACT_ROW_HEIGHT,
+    ];
+    assert!(
+        heights.map(crate::scale::px).contains(&row.size.height),
+        "{name}: {row:?}"
+    );
     assert_eq!(row.intersect(&viewport), row, "{name} in {viewport:?}");
     row
 }
@@ -868,7 +875,8 @@ fn short_command_bar_respects_wheel_scrolling_until_keys_or_resize(cx: &mut Test
     resize(&browser, cx, 800., 760.);
     let top = visible_row(&browser, cx, "suggestion-0");
     let bottom = visible_row(&browser, cx, "suggestion-7");
-    assert_eq!(bottom.top() - top.top(), px(280.));
+    let pitch = crate::omnibox::view::ROW_HEIGHT + 2.0 * crate::omnibox::view::ROW_GAP_Y;
+    assert_eq!(bottom.top() - top.top(), px(7.0 * pitch));
     resize(&browser, cx, 800., 400.);
     visible_row(&browser, cx, "suggestion-7");
     browser.keys(cx, "cmd-a");

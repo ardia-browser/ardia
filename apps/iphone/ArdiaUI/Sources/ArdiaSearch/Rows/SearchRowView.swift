@@ -2,10 +2,24 @@ import ArdiaDesign
 import SwiftUI
 
 nonisolated enum RowMetrics {
-  static let minHeight = HitTarget.control
-  static let tile = Spacing.section
-  static let leadingInset = Spacing.small
-  static let trailingInset: CGFloat = 10
+  static let minHeight = HitTarget.minimum
+  static let verticalInset: CGFloat = 10
+  static let favicon: CGFloat = 28
+  static let tile = favicon
+  static let leadingInset = SearchGeometry.fieldLeading
+  static let trailingInset = SearchGeometry.fieldLeading
+}
+
+extension View {
+  @ViewBuilder
+  func liftShape(cornerRadius: CGFloat) -> some View {
+    #if os(iOS)
+    contentShape(.contextMenuPreview, .rect(cornerRadius: cornerRadius, style: .continuous))
+      .contentShape(.dragPreview, .rect(cornerRadius: cornerRadius, style: .continuous))
+    #else
+    self
+    #endif
+  }
 }
 
 nonisolated enum SymbolSlot {
@@ -51,6 +65,7 @@ struct SearchRowView: View, Equatable {
     HStack(spacing: 0) {
       Button { actions.open(row) } label: { content.containerShape(.rect(cornerRadius: Radius.row)) }
         .buttonStyle(ArdiaPressStyle(.row, highlighted: highlighted))
+        .liftShape(cornerRadius: Radius.row)
         .contextMenu { menu }
         .accessibilityHint(hint)
       if case .currentPage(let url, _) = row.kind {
@@ -70,8 +85,7 @@ struct SearchRowView: View, Equatable {
     let detail = supportingText
     return HStack(spacing: Spacing.small) {
       leading
-        .frame(width: RowMetrics.tile, height: RowMetrics.tile)
-        .background(ink(.field), in: .rect(cornerRadius: Radius.control, style: .continuous))
+        .frame(width: RowMetrics.tile)
       VStack(alignment: .leading, spacing: Spacing.scale[2]) {
         titleText
           .textRole(row.queryText == nil ? .label : .body)
@@ -90,7 +104,7 @@ struct SearchRowView: View, Equatable {
     }
     .padding(.leading, RowMetrics.leadingInset)
     .padding(.trailing, RowMetrics.trailingInset)
-    .padding(.vertical, Spacing.hairline)
+    .padding(.vertical, RowMetrics.verticalInset)
     .frame(minHeight: RowMetrics.minHeight)
     .contentShape(.rect)
     .accessibilityElement(children: .combine)
@@ -106,7 +120,7 @@ struct SearchRowView: View, Equatable {
         .foregroundStyle(ink(.supporting))
         .accessibilityHidden(true)
     } else {
-      Favicon(image: nil, pageURL: row.pageURL, size: FaviconSize.row)
+      Favicon(image: nil, pageURL: row.pageURL, size: RowMetrics.favicon)
     }
   }
 
@@ -134,8 +148,9 @@ struct SearchRowView: View, Equatable {
     case .page(let url, let title, nil), .currentPage(let url, let title):
       guard !title.isEmpty, let host = Monogram.host(of: url), host != title else { return nil }
       return host
-    case .macTab(_, _, let device):
-      return device.isEmpty ? nil : device
+    case .macTab(let url, let title, _):
+      guard let host = Monogram.host(of: url), host != title else { return nil }
+      return host
     default:
       return row.detail
     }
@@ -186,7 +201,7 @@ struct SearchRowView: View, Equatable {
       Button("Share", systemImage: "square.and.arrow.up") { actions.share(url) }
     case .calculator(_, let value):
       Button("Copy", systemImage: "doc.on.doc") { actions.copyValue(value) }
-    case .paste, .browseForMe:
+    case .browseForMe:
       EmptyView()
     }
   }

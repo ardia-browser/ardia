@@ -83,7 +83,11 @@ public struct StartRoot: View {
           hidesPlusGlass: model.shell.search?.anchor == .startPlus,
           actions: StartBarActions(
             leading: openLeading,
-            plus: { openSearch(anchor: .startPlus) },
+            plus: {
+              guard !searching else { return }
+              haptics?.play(.snap)
+              openSearch(anchor: .startPlus)
+            },
             menu: perform,
             settings: { model.present(.settings(page: nil), from: .settings) }
           )

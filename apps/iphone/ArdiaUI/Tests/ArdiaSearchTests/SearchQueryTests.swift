@@ -10,7 +10,6 @@ struct SearchQueryTests {
   func makeQuery(
     omnibox: FakeOmnibox = FakeOmnibox(),
     fetcher: FakeFetcher = FakeFetcher(),
-    pasteboard: FakePasteboard = FakePasteboard(offer: nil, content: nil),
     context: SearchContext = SearchContext(),
     incognito: Bool = false
   ) -> SearchQuery {
@@ -19,7 +18,6 @@ struct SearchQueryTests {
       core: PreviewCoreServices(),
       omnibox: omnibox,
       fetcher: fetcher,
-      pasteboard: pasteboard,
       context: context,
       incognito: incognito,
       sleep: { try await sleeper.sleep($0) },
@@ -271,57 +269,17 @@ struct SearchQueryTests {
     let idle = OmniboxIdle(recentSearches: (1...8).map { "search \($0)" })
     let query = makeQuery(
       omnibox: FakeOmnibox(idle: idle),
-      pasteboard: FakePasteboard(offer: .link, content: "https://example.com"),
       context: SearchContext(currentPage: .init(url: "https://ardia.dev/", title: "Ardia", tabID: "t1"))
     )
     await query.start()
     #expect(query.rows.count == 6)
     #expect(query.rows.first?.id == "currentPage")
-    #expect(query.rows[1].kind == .paste(.link))
+    #expect(!query.rows.contains { $0.id == "paste" })
     #expect(!query.showsPins)
   }
 
-  @Test func `opening search detects a copied link without reading it`() async {
-    let pasteboard = FakePasteboard(offer: .link, content: "https://example.com/page")
-    let query = makeQuery(pasteboard: pasteboard)
-    await query.start()
-    #expect(pasteboard.detections == 1)
-    #expect(pasteboard.reads == 0)
-    #expect(query.rows.first?.kind == .paste(.link))
-    query.update("a")
-    #expect(!query.rows.contains { $0.kind == .paste(.link) })
-  }
 
-  @Test func `tapping Paste and Go reads once and opens the link`() async throws {
-    let pasteboard = FakePasteboard(offer: .link, content: "  https://example.com/page \n")
-    let query = makeQuery(pasteboard: pasteboard)
-    await query.start()
-    let row = try #require(query.rows.first)
-    guard case .open(let url, let incognito) = query.commit(row) else {
-      Issue.record("expected the pasted link to open")
-      return
-    }
-    #expect(url.url == "https://example.com/page")
-    #expect(!incognito)
-    #expect(pasteboard.reads == 1)
-  }
 
-  @Test(arguments: [
-    "data:text/html,<script>alert(1)</script>",
-    "javascript:alert(document.cookie)",
-    " JaVaScRiPt:alert(1)",
-    "blob:https://example.com/123",
-    "file:///etc/passwd",
-    "view-source:https://example.com",
-    "java\u{200B}script:alert(1)",
-  ])
-  func `pasted script and local schemes never open`(text: String) async throws {
-    let pasteboard = FakePasteboard(offer: .text, content: text)
-    let query = makeQuery(pasteboard: pasteboard)
-    await query.start()
-    let row = try #require(query.rows.first)
-    #expect(query.commit(row) == .refused)
-  }
 
   @Test(arguments: [
     "data:text/html,<h1>hi</h1>",
@@ -335,23 +293,7 @@ struct SearchQueryTests {
     #expect(query.commitTyped() == .refused)
   }
 
-  @Test func `pasted text is capped before it becomes a search`() async throws {
-    let huge = String(repeating: "a", count: 200_000)
-    let pasteboard = FakePasteboard(offer: .text, content: huge)
-    let query = makeQuery(pasteboard: pasteboard)
-    await query.start()
-    let row = try #require(query.rows.first)
-    guard case .open(let url, _) = query.commit(row) else {
-      Issue.record("expected a search to open")
-      return
-    }
-    #expect(url.url.utf8.count < SearchInput.longestQuery + 64)
-  }
 
-  @Test func `a link wrapped over lines joins back together`() {
-    #expect(SearchInput.pasted("https://example.com/a/very/\nlong/path") == "https://example.com/a/very/long/path")
-    #expect(SearchInput.pasted("two words\nand more") == "two words and more")
-  }
 
   @Test func `inline completion completes the typed text and stops on delete`() async {
     let omnibox = FakeOmnibox(remote: false, completion: { $0 == "git" ? "hub.com" : "" })
@@ -526,8 +468,6 @@ struct SearchRowTests {
   }
 
   @Test func `rows carry the spec copy`() {
-    #expect(SearchRow(id: "p", kind: .paste(.link)).detail == "Link You Copied")
-    #expect(SearchRow(id: "p", kind: .paste(.text)).detail == "Text You Copied")
     #expect(SearchRow(id: "t", kind: .page(url: "https://a.example", title: "A", tabID: "1")).detail == "Switch to Tab")
     #expect(SearchRow(id: "b", kind: .query(text: "!w cats", url: "", bangEngine: "Wikipedia", remembered: false)).detail == "Search Wikipedia")
     #expect(SearchRow(id: "c", kind: .calculator(expression: "2*3", value: "6")).title == "= 6")
@@ -591,8 +531,60 @@ struct SearchGeometryTests {
     #expect(frame.height >= 0)
   }
 
-  @Test func `pins fit four columns on a 402 point screen`() {
-    #expect(PinMetrics.columns(width: 402) == 4)
-    #expect(PinMetrics.columns(width: 320) == 3)
+  @Test func `a tap on the field while it folds lands on the fold path`() {
+    let plus = CGRect(x: 120, y: 800, width: 160, height: 48)
+    let lowered = CGRect(x: 16, y: 770, width: 370, height: 52)
+    let path = SearchGeometry.foldPath(lead: plus, field: lowered, keyboardTop: 538)
+    #expect(path.contains(CGPoint(x: 201, y: 505)))
+    #expect(path.contains(CGPoint(x: 201, y: 650)))
+    #expect(path.contains(CGPoint(x: 201, y: 828)))
+    #expect(!path.contains(CGPoint(x: 201, y: 120)))
+    #expect(!SearchGeometry.foldPath(lead: plus, field: lowered, keyboardTop: nil).contains(CGPoint(x: 201, y: 505)))
+  }
+
+  @Test func `the plus never shows over the field text or the sheet`() {
+    for step in 0...100 {
+      let progress = Double(step) / 100
+      let glyph = SearchMorph.glyphOpacity(progress)
+      let content = SearchMorph.contentOpacity(progress)
+      #expect(glyph + content <= 1, "progress \(progress): glyph \(glyph), content \(content)")
+      #expect(SearchMorph.companionOpacity(progress) == 0 || glyph == 0, "the sheet shows while the plus is still visible at \(progress)")
+    }
+    #expect(SearchMorph.glyphOpacity(0) == 1)
+    #expect(SearchMorph.contentOpacity(0) == 0)
+    #expect(SearchMorph.glyphOpacity(1) == 0)
+    #expect(SearchMorph.contentOpacity(1) == 1)
+  }
+
+  @Test func `the plus starts centered in its capsule and lands where the text begins`() {
+    let start = SearchMorph.glyphLeading(0, capsuleWidth: 44, glyphWidth: 18, rest: nil, landing: SearchGeometry.glyphLanding)
+    let end = SearchMorph.glyphLeading(1, capsuleWidth: 370, glyphWidth: 18, rest: nil, landing: SearchGeometry.glyphLanding)
+    #expect(start == 13)
+    #expect(end == SearchGeometry.glyphLanding)
+    let host = SearchMorph.glyphLeading(0, capsuleWidth: 270, glyphWidth: nil, rest: SearchGeometry.hostLeading, landing: SearchGeometry.glyphLanding)
+    #expect(host == SearchGeometry.hostLeading)
+  }
+
+  @Test func `the page address is selected again once the field lands`() {
+    let url = "https://ardia.dev/"
+    #expect(SearchMorph.reselectsOnLanding(landed: true, editsPage: true, opened: url, typed: url))
+    #expect(!SearchMorph.reselectsOnLanding(landed: false, editsPage: true, opened: url, typed: url))
+    #expect(!SearchMorph.reselectsOnLanding(landed: true, editsPage: false, opened: url, typed: url))
+    #expect(!SearchMorph.reselectsOnLanding(landed: true, editsPage: true, opened: url, typed: "https://ardia.de"))
+    #expect(!SearchMorph.reselectsOnLanding(landed: true, editsPage: true, opened: "", typed: ""))
+  }
+
+  @Test(arguments: [320, 375, 402, 440] as [CGFloat])
+  func `the phone panel fits four pins on every iPhone width`(width: CGFloat) {
+    #expect(PinMetrics.columns(width: width, limit: PinMetrics.phoneColumns) == 4)
+  }
+
+  @Test func `pins line up with the search field edges`() {
+    #expect(PinMetrics.side == SearchGeometry.fieldGap)
+    #expect(PinMetrics.corner + PinMetrics.side == SearchGeometry.keyboardCornerRadius)
+  }
+
+  @Test func `the command bar is not held to the phone column count`() {
+    #expect(PinMetrics.columns(width: 600) > PinMetrics.phoneColumns)
   }
 }

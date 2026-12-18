@@ -3,37 +3,37 @@ import ArdiaShell
 import SwiftUI
 
 nonisolated enum PinMetrics {
-  static let face: CGFloat = HitTarget.minimum
-  static let corner: CGFloat = Radius.control
-  static let column: CGFloat = 80
-  static let spacing: CGFloat = Spacing.page
-  static let side: CGFloat = Spacing.page
+  static let height: CGFloat = HitTarget.minimum + Spacing.tight
+  static let icon: CGFloat = 24
+  static let narrowest: CGFloat = 64
+  static let spacing: CGFloat = Spacing.tight
+  static let side: CGFloat = SearchGeometry.fieldGap
+  static let corner: CGFloat = SearchGeometry.keyboardCornerRadius - side
+  static func bottom(hasRows: Bool) -> CGFloat { hasRows ? RowMetrics.verticalInset : side }
+  static let phoneColumns = 4
 
-  static func columns(width: CGFloat) -> Int {
-    max(Int(((width - 2 * side + spacing) / column).rounded(.down)), 1)
+  static func columns(width: CGFloat, limit: Int = .max) -> Int {
+    min(max(Int(((width - 2 * side + spacing) / (narrowest + spacing)).rounded(.down)), 1), max(limit, 1))
   }
 }
 
 struct SearchPinsRow: View {
   let pins: [OmniboxPin]
   let width: CGFloat
-  let showsTitles: Bool
+  let columnLimit: Int
   let menusLive: Bool
   let open: (PinnedLink) -> Void
   let copyLink: (String) -> Void
   let share: (String) -> Void
 
   var body: some View {
-    let shown = Array(pins.prefix(PinMetrics.columns(width: width)))
     HStack(spacing: PinMetrics.spacing) {
-      ForEach(shown) { pin in
+      ForEach(pins.prefix(PinMetrics.columns(width: width, limit: columnLimit))) { pin in
         tile(pin)
           .frame(maxWidth: .infinity)
       }
     }
     .padding(.horizontal, PinMetrics.side)
-    .padding(.top, Spacing.hairline)
-    .padding(.bottom, Spacing.tight)
   }
 
   @ViewBuilder
@@ -42,6 +42,7 @@ struct SearchPinsRow: View {
     case .link(let url):
       Button { open(PinnedLink(key: pin.id, url: url)) } label: { face(pin) }
         .buttonStyle(.ardiaFilled)
+        .liftShape(cornerRadius: PinMetrics.corner)
         .draggableLink(url)
         .contextMenu {
           Button("Open", systemImage: "arrow.up.forward") { open(PinnedLink(key: pin.id, url: url)) }
@@ -70,29 +71,19 @@ struct SearchPinsRow: View {
   }
 
   private func face(_ pin: OmniboxPin) -> some View {
-    VStack(spacing: Spacing.hairline) {
-      Group {
-        switch pin.kind {
-        case .link(let url):
-          Favicon(image: nil, pageURL: url, size: PinMetrics.face)
-        case .folder:
-          RoundedRectangle(cornerRadius: PinMetrics.corner, style: .continuous)
-            .fill(.primary.opacity(0.08))
-            .overlay {
-              Image(systemName: "folder.fill")
-                .font(.system(size: 22))
-                .foregroundStyle(.secondary)
-            }
-        }
-      }
-      .frame(width: PinMetrics.face, height: PinMetrics.face)
-      .clipShape(.rect(cornerRadius: PinMetrics.corner, style: .continuous))
-      if showsTitles {
-        Text(pin.title)
-          .font(.caption.weight(.medium))
+    let shape = RoundedRectangle(cornerRadius: PinMetrics.corner, style: .continuous)
+    return Group {
+      switch pin.kind {
+      case .link(let url):
+        Favicon(image: nil, pageURL: url, size: PinMetrics.icon)
+      case .folder:
+        Image(systemName: "folder.fill")
+          .font(.system(size: 18))
           .foregroundStyle(.secondary)
-          .lineLimit(1)
       }
     }
+    .frame(maxWidth: .infinity, minHeight: PinMetrics.height, maxHeight: PinMetrics.height)
+    .background(.fill.tertiary, in: shape)
+    .contentShape(shape)
   }
 }

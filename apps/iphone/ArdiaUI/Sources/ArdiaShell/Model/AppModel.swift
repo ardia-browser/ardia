@@ -30,6 +30,7 @@ public final class AppModel {
   public var isIncognito = false
   public private(set) var isSearchClosing = false
   public private(set) var searchEpoch = 0
+  public private(set) var searchResumeRequests = 0
   public var onboardingStep: Int?
   public private(set) var outboxWaiting: UInt32 = 0
   public private(set) var presentationOrigin: PresentationOrigin?
@@ -114,12 +115,22 @@ public final class AppModel {
     return searchEpoch
   }
 
+  public func resumeSearch(_ epoch: Int) -> Bool {
+    guard isSearchClosing, epoch == searchEpoch else { return false }
+    isSearchClosing = false
+    return true
+  }
+
   public func finishSearchClose(_ epoch: Int) {
     guard isSearchClosing, epoch == searchEpoch else { return }
     send(.closeSearch)
   }
 
   public func send(_ event: ShellEvent) {
+    if isSearchClosing, case .openSearch(let requested) = event, requested == shell.search {
+      searchResumeRequests += 1
+      return
+    }
     let wasOnboarding = shell.isOnboarding
     var next = shell
     next.handle(event)

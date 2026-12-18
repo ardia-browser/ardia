@@ -1,5 +1,5 @@
 use super::*;
-use crate::bookmarks::{MAX_BOOKMARK_DEPTH, RemovedBookmarks};
+use crate::bookmarks::{BookmarkNode, MAX_BOOKMARK_DEPTH, RemovedBookmarks};
 
 impl Tx<'_> {
     fn bookmark_tree(&self, profile: &ProfileId) -> Option<&BookmarkTree> {
@@ -99,6 +99,7 @@ impl Tx<'_> {
         let height = self.bookmark_tree(profile).and_then(|tree| {
             ids.iter()
                 .filter(|id| tree.is_folder(id.as_str()))
+                .filter(|id| tree.get(id.as_str()).and_then(BookmarkNode::parent) != Some(parent))
                 .map(|id| tree.height_of(id.as_str()))
                 .max()
         });
@@ -334,6 +335,7 @@ mod tests {
     #[test]
     fn folders_stop_at_the_depth_limit() {
         let (store, profile) = store();
+        let mut prev_parent = None;
         let mut parent = None;
         let mut made = 0;
         while let Ok(outcome) = store.dispatch(Action::AddBookmarkFolder {
@@ -342,11 +344,13 @@ mod tests {
             title: format!("level {made}"),
             index: None,
         }) {
+            prev_parent = parent;
             parent = outcome.bookmark;
             made += 1;
             assert!(made <= MAX_BOOKMARK_DEPTH);
         }
         assert_eq!(made, MAX_BOOKMARK_DEPTH - 1);
+        let prev_parent = prev_parent.unwrap();
         let parent = parent.unwrap();
         let top = folder(&store, &profile, None, "Second");
         let child = folder(&store, &profile, Some(top.clone()), "Child");
@@ -361,7 +365,7 @@ mod tests {
             Action::MoveBookmarks {
                 profile: profile.clone(),
                 ids: vec![top],
-                parent,
+                parent: parent.clone(),
                 index: None,
             },
         ] {
@@ -376,6 +380,40 @@ mod tests {
             before.bookmarks_of(&profile),
             store.snapshot().bookmarks_of(&profile)
         );
+        store
+            .dispatch(Action::AddBookmarkAt {
+                profile: profile.clone(),
+                parent: Some(parent.clone()),
+                index: None,
+                title: "leaf".into(),
+                url: "https://leaf.example/".into(),
+            })
+            .unwrap();
+        let sibling = folder(&store, &profile, Some(prev_parent.clone()), "Sibling");
+        store
+            .dispatch(Action::MoveBookmark {
+                profile: profile.clone(),
+                id: parent.clone(),
+                parent: prev_parent.clone(),
+                index: Some(1),
+            })
+            .unwrap();
+        store
+            .dispatch(Action::MoveBookmarks {
+                profile: profile.clone(),
+                ids: vec![parent],
+                parent: prev_parent.clone(),
+                index: Some(0),
+            })
+            .unwrap();
+        assert_eq!(
+            titles(&store, &profile, &prev_parent),
+            [
+                format!("level {}", MAX_BOOKMARK_DEPTH - 2),
+                "Sibling".into()
+            ]
+        );
+        let _ = sibling;
     }
 
     #[test]

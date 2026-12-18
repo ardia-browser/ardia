@@ -44,6 +44,15 @@ import Testing
     #expect(geometry.pill(width: 120, shift: 12).minX == 153)
   }
 
+  @Test func `the folded host leaves room for padding and the download indicator`() {
+    for download: CGFloat in [0, 22] {
+      let width = BarLabel.fittedWidth(measured: 334, downloadWidth: download)
+      let content = width * BarLabel.pillScale + 2 * BarLabel.pillLeading + BarLabel.spacing + download
+      #expect(abs(content - BarGeometry.pillMaxWidth) < 0.001)
+      #expect(BarLabel.fittedWidth(measured: 100, downloadWidth: download) == 100)
+    }
+  }
+
   @Test func `the folded pill and the mini player beside it center together as one group`() {
     #expect(BarGeometry.pillShift(besideShowing: false) == 0)
     for width in [CGFloat(10), 120, 900] {

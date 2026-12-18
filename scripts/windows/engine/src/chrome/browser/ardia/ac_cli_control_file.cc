@@ -198,6 +198,7 @@ std::optional<policy::Entry> EntryOf(HANDLE handle) {
     final_path.assign(stack_path.data(), length);
   } else {
     if (length > 32768) {
+      ::SetLastError(ERROR_BUFFER_OVERFLOW);
       return std::nullopt;
     }
     final_path.resize(length);
@@ -205,6 +206,9 @@ std::optional<policy::Entry> EntryOf(HANDLE handle) {
         handle, final_path.data(), static_cast<DWORD>(final_path.size()),
         kPathFlags);
     if (written == 0 || written >= final_path.size()) {
+      if (written >= final_path.size()) {
+        ::SetLastError(ERROR_BUFFER_OVERFLOW);
+      }
       return std::nullopt;
     }
     final_path.resize(written);

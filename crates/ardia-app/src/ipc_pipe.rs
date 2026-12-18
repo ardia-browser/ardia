@@ -580,8 +580,7 @@ fn serve_connection(
         if stop.load(Ordering::Acquire) {
             return;
         }
-        line.fill(0);
-        line.clear();
+        zeroize::Zeroize::zeroize(&mut *line);
         if line.capacity() > PIPE_BUFFER as usize {
             line.shrink_to(PIPE_BUFFER as usize);
         }
@@ -626,8 +625,7 @@ fn serve_connection(
                 answer_wire_line_with(connection, request, trimmed, coordinator, Some(&peer_state));
             (request, answer)
         };
-        line.fill(0);
-        line.clear();
+        zeroize::Zeroize::zeroize(&mut *line);
         let (request, answer) = answer;
         let live = coordinator
             .upgrade()

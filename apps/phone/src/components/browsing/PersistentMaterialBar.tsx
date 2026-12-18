@@ -266,7 +266,7 @@ export function MaterialBarPill({ tab, scheme, wash = null, onExpand, onMore }: 
           {address.insecure ? (
             <NotSecureLock testID="materialBarPillNotSecure" size={materialBarPill.siteIcon} color={scheme.error} />
           ) : address.isPrivate ? null : address.pageUrl ? (
-            <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={materialBarPill.siteIcon} />
+            <Favicon tabId={address.tabId} iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={materialBarPill.siteIcon} />
           ) : null}
           <Text testID="materialBarPillHost" numberOfLines={1} ellipsizeMode="middle" style={[materialType.labelLarge, styles.pillHost, { color: scheme.onSurface }]}>
             {address.host}

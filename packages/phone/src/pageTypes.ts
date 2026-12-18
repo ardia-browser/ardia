@@ -22,8 +22,12 @@ export type PageLoadFailure = {
   visitToken?: string;
 };
 
+export type PageFaviconTone = "opaque" | "darkOnClear" | "lightOnClear" | "mixed" | "blank";
+
 export type PageState = PageNavigationState & {
   faviconUrl: string | null;
+  faviconImage?: string | null;
+  faviconTone?: PageFaviconTone | null;
   themeColor: string | null;
   backgroundColor: string | null;
   security: PageSecurity;

@@ -5,6 +5,7 @@ import { history } from "../history/store";
 import { HISTORY_RETENTION_MS } from "../history/historySummary";
 import { useLibrary } from "../library/store";
 import {
+  clearIcon,
   clearTone,
   closeWarmPage,
   isRefusedSnapshot,
@@ -15,6 +16,7 @@ import {
   settled,
   snapshotIsCurrent,
   snapshotPage,
+  storeIcon,
   storeNavigation,
   type SnapshotTiming,
   storeTone,
@@ -24,6 +26,7 @@ import {
   type PageTone,
   warmPageInBackground,
 } from "../pages/store";
+import { pageFaviconFromState } from "../../lib/favicon";
 import { whenIdle } from "../../lib/whenIdle";
 import { snapshotMaxWidth } from "../../lib/snapshotSize";
 import { neighboursToWarm } from "./neighbourWarmth";
@@ -1519,9 +1522,16 @@ function scheduleSnapshot(id: string, tries = SNAPSHOT_RETRIES) {
   );
 }
 
+function syncPageIcon(id: string, state: PageState) {
+  const icon = pageFaviconFromState(state);
+  if (icon) storeIcon(id, icon);
+  else clearIcon(id);
+}
+
 function backgroundPageState(id: string, state: PageState) {
   const tab = findTab(currentTabs(), id);
   if (!tab) return;
+  syncPageIcon(id, state);
   keepTitleThroughFailure(tab, state);
   const patch = pageStatePatch(tab, state, false);
   if (patch) updateTabById(id, patch);
@@ -1553,6 +1563,7 @@ export function pageStateChanged(id: string, state: PageState) {
   if (Platform.OS === "android" && state.failure && arrival) finishArrival(id, arrival);
   const tab = findTab(currentTabs(), id);
   if (!tab) return;
+  syncPageIcon(id, state);
   keepTitleThroughFailure(tab, state);
   const title = state.failure ? null : state.title.trim() ? state.title : null;
   const patch = pageStatePatch(tab, state, true);

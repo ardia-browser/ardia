@@ -27,6 +27,7 @@ import * as browserDatabase from "../store/browserDatabase.ts";
 import * as received from "../tabs/received.ts";
 import * as linkRules from "../links/linkRules.ts";
 import { serialQueue } from "../../lib/serialQueue.ts";
+import * as faviconLib from "../../lib/favicon.ts";
 
 function load<T>(relative: string, modules: Record<string, unknown>): T {
   const path = fileURLToPath(new URL(relative, import.meta.url));
@@ -49,6 +50,7 @@ function harness(os: "ios" | "android", browseModules: Record<string, unknown> =
   let toast: ToastCard | null = null;
   const counts: string[] = [];
   const visits: string[] = [];
+  const pageIcons = new Map<string, faviconLib.PageFavicon>();
   let onPageEvent: ((event: PageEngineEvent) => void) | undefined;
   let idle: (() => Promise<void>) | undefined;
   const search = { open: false, incognitoOnCancel: null as boolean | null };
@@ -122,11 +124,14 @@ function harness(os: "ios" | "android", browseModules: Record<string, unknown> =
     "../pages/store": {
       settled: async (run: () => unknown) => run(),
       storeNavigation: noop,
+      storeIcon: (id: string, icon: faviconLib.PageFavicon) => pageIcons.set(id, icon),
+      clearIcon: (id: string) => pageIcons.delete(id),
       pageNavigation: () => null,
       livePageIds: async () => [],
       warmPageInBackground: async () => true,
       listenToPages: (receive: typeof onPageEvent) => { onPageEvent = receive; },
     },
+    "../../lib/favicon": faviconLib,
     "../../platform/links": { setHidesFromRecents: noop },
     "../../platform/lab": { labTrace: noop },
     "../app/interactionPerf": { markTiming: noop },
@@ -139,7 +144,7 @@ function harness(os: "ios" | "android", browseModules: Record<string, unknown> =
     return toast.action.run;
   };
   const visible = () => tabsState.deckOrder(tabs.currentTabs()).filter((tab) => tab.isPrivate === tabs.useTabs.getState().incognito).map((tab) => tab.id);
-  return { tabs, browse, counts, search, undo, visible, rows, visits, waitForIdle: () => idle?.(), sendPageEvent: (event: PageEngineEvent) => onPageEvent?.(event) };
+  return { tabs, browse, counts, search, undo, visible, rows, visits, pageIcons, waitForIdle: () => idle?.(), sendPageEvent: (event: PageEngineEvent) => onPageEvent?.(event) };
 }
 
 function shareAddHarness(t: { after(run: () => void): void }, fallback = false, removeShareAdd: () => boolean = () => true) {
@@ -758,4 +763,49 @@ test("Reduce Motion allows touches when its live fade begins without interruptin
   assert.equal(motion.landGrowingPage("a"), false);
   assert.deepEqual(landings, [{ id: "a", interrupted: false }]);
   motion.endDeckPull();
+});
+
+test("navigating to a new page with an omitted or null faviconImage clears the prior page icon", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const { browse, tabs, pageIcons, sendPageEvent } = harness("android", { "./positions": { watchFrontScroll: () => () => undefined } });
+  t.mock.method(tabs, "loadTabs", () => undefined);
+  t.mock.method(tabs, "onTabWritesStalled", () => undefined);
+  browse.startBrowser();
+  const png = "data:image/png;base64,iVBORw0KGgo=";
+  const base: PageState = {
+    url: "http://192.168.1.1/",
+    title: "Router",
+    progress: 1,
+    isLoading: false,
+    canGoBack: false,
+    canGoForward: false,
+    faviconUrl: null,
+    themeColor: null,
+    backgroundColor: null,
+    security: "insecure",
+    failure: null,
+    pageZoom: 1,
+    isDesktopSite: false,
+    scrollDirection: "up",
+    isScrolledToTop: true,
+    blockedRequests: 0,
+    isLive: true,
+    isPrivate: false,
+  };
+
+  browse.pageStateChanged("b", { ...base, faviconImage: png, faviconTone: "darkOnClear" });
+  assert.deepEqual(pageIcons.get("b"), { image: png, tone: "darkOnClear" });
+
+  browse.pageStateChanged("b", { ...base, title: "Other", isLoading: true });
+  assert.equal(pageIcons.has("b"), false);
+
+  browse.pageStateChanged("b", { ...base, faviconImage: png, faviconTone: "opaque" });
+  assert.deepEqual(pageIcons.get("b"), { image: png, tone: "opaque" });
+  browse.pageStateChanged("b", { ...base, title: "Other", isLoading: true, faviconImage: null, faviconTone: null });
+  assert.equal(pageIcons.has("b"), false);
+
+  sendPageEvent({ name: "page.state", pageId: "a", state: { ...base, title: "NAS", faviconImage: png, faviconTone: "opaque" } });
+  assert.deepEqual(pageIcons.get("a"), { image: png, tone: "opaque" });
+  sendPageEvent({ name: "page.state", pageId: "a", state: { ...base, title: "Next", isLoading: true } });
+  assert.equal(pageIcons.has("a"), false);
 });

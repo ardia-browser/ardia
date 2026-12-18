@@ -122,7 +122,7 @@ function MaterialCardClose({ color }: { color: string }) {
 function MaterialCardIcon({ tab }: { tab: BrowserTab }) {
   const scheme = useDeckScheme(tab.isPrivate);
   const backdrop = useDeckScheme(useIncognito());
-  if (!tab.isPrivate) return <Favicon iconUrl={tab.faviconUrl} pageUrl={tab.url} size={tabsLayout.faviconSize} />;
+  if (!tab.isPrivate) return <Favicon tabId={tab.id} iconUrl={tab.faviconUrl} pageUrl={tab.url} size={tabsLayout.faviconSize} />;
   return (
     <View testID="materialCardIncognitoIcon" style={[styles.privateIcon, { backgroundColor: scheme.surfaceContainerHighest }]}>
       <Symbol name="eyes" size={tabsLayout.faviconSize - 4} color={scheme.onSurface} />

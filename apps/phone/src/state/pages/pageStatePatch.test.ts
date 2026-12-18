@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createPageEvents, type NativePageEvent } from "@ardia/phone-native/src/pageEvents.ts";
-import type { NativeState } from "@ardia/phone-native/src/normalize.ts";
+import { normalizeState, type NativeState } from "@ardia/phone-native/src/normalize.ts";
 import type { PageEngineEvent } from "@ardia/phone-native/src/pageTypes.ts";
+import { pageFaviconFromState } from "../../lib/favicon.ts";
 import { mergeNativeState } from "../../../../../packages/phone/src/statePatch.ts";
 
 const full = { title: "News", progress: 0.3, isLoading: true, canGoBack: false, canGoForward: false, url: "https://news.example/", failure: { kind: "network", title: "Offline" } };
@@ -111,4 +112,16 @@ test("a full page event supersedes an in-flight fallback", async () => {
   assert.equal(observed?.name, "page.state");
   assert.equal(observed.state.url, newPage.url);
   listener.remove();
+});
+
+test("normalizeState defaults stripped faviconImage and faviconTone fields to null", () => {
+  const png = "data:image/png;base64,iVBORw0KGgo=";
+  const base: NativeState = { title: "Router", progress: 1, isLoading: false, canGoBack: false, canGoForward: false };
+  const withIcon = normalizeState({ ...base, faviconImage: png, faviconTone: "darkOnClear" }, false);
+  assert.equal(withIcon.faviconImage, png);
+  assert.equal(withIcon.faviconTone, "darkOnClear");
+  const stripped = normalizeState(base, false);
+  assert.equal(stripped.faviconImage, null);
+  assert.equal(stripped.faviconTone, null);
+  assert.equal(pageFaviconFromState(stripped), null);
 });

@@ -2,8 +2,9 @@ import { favicons } from "@ardia/phone-native";
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { createContext, memo, useContext, useEffect, useMemo, useState } from "react";
 import { Image, Platform, StyleSheet, Text, View } from "react-native";
-import { FAVICON_USER_AGENT, faviconCandidates, firstUsable, monogram, type FaviconBacking, type FaviconLookResult } from "../../lib/favicon";
+import { FAVICON_USER_AGENT, faviconCandidates, firstUsable, monogram, preferredFavicon, type FaviconBacking, type FaviconLookResult } from "../../lib/favicon";
 import { linearGradientCss } from "../../lib/gradient";
+import { usePages } from "../../state/pages/store";
 import { countUsage } from "../../state/telemetry/telemetry";
 import { Symbol } from "./Symbol";
 import { useTheme } from "./theme";
@@ -32,19 +33,24 @@ function lookOf(url: string, dark: boolean): Promise<FaviconLookResult> {
 
 export const FaviconLoading = createContext(true);
 
-type Props = { iconUrl: string | null; pageUrl: string | null; size: number };
+type Props = { tabId?: string; iconUrl: string | null; pageUrl: string | null; size: number };
 
 type Chosen = { url: string; backing: FaviconBacking; image: string | null } | "none" | null;
 
-export const Favicon = memo(function Favicon({ iconUrl, pageUrl, size }: Props) {
+const noop = () => {};
+
+export const Favicon = memo(function Favicon({ tabId, iconUrl, pageUrl, size }: Props) {
   const dark = useTheme().dark;
   const loads = useContext(FaviconLoading);
+  const pageIcon = usePages((s) => (tabId ? s.icons[tabId] ?? null : null));
+  const direct = useMemo(() => preferredFavicon(pageIcon, dark), [pageIcon, dark]);
   const [failures, setFailures] = useState(0);
   const candidates = useMemo(() => faviconCandidates(iconUrl, pageUrl).filter((url) => !failedIcons.has(url)), [iconUrl, pageUrl, failures]);
   const asked = `${dark ? "d" : "l"}|${candidates.join(" ")}`;
   const [answer, setAnswer] = useState<{ asked: string; chosen: Chosen }>({ asked: "", chosen: null });
   const chosen = answer.asked === asked ? answer.chosen : (settledAnswers.get(asked) ?? null);
   useEffect(() => {
+    if (direct) return;
     const settled = settledAnswers.get(asked);
     if (settled !== undefined) {
       if (settled !== chosen) setAnswer({ asked, chosen: settled });
@@ -68,8 +74,11 @@ export const Favicon = memo(function Favicon({ iconUrl, pageUrl, size }: Props) 
     return () => {
       live = false;
     };
-  }, [asked, loads]);
+  }, [asked, direct, loads]);
   const corner = size * faviconLayout.cornerShare;
+  if (direct) {
+    return <SiteIcon key={direct.url} chosen={direct} loads={loads} pageUrl={pageUrl} size={size} corner={corner} onFailed={noop} />;
+  }
   if (!chosen || chosen === "none") return <MonogramTile pageUrl={pageUrl} size={size} corner={corner} />;
   return (
     <SiteIcon

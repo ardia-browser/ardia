@@ -817,6 +817,7 @@ class Browser(
     internal fun forgetPage(id: String) {
         reading.pageClosed(id)
         nowPlaying.forget(id)
+        com.ardia.android.ui.FaviconCache.forgetPageIcon(id)
         engine.existing(id)?.let { NativePictureInPicture.endFullscreen(it.fullscreen.value, "its page closed") }
         NativePictureInPicture.forget(id)
         watches.remove(id)?.cancel()
@@ -835,6 +836,18 @@ class Browser(
                 page.events.collect { event -> handle(id, page, event) }
             }
             launch { followFullscreen(id, page) }
+            launch {
+                page.state
+                    .map { if (it.failure != null) null else it.favicon }
+                    .distinctUntilChanged()
+                    .collect { bitmap ->
+                        if (bitmap == null) {
+                            com.ardia.android.ui.FaviconCache.forgetPageIcon(id)
+                        } else {
+                            com.ardia.android.ui.FaviconCache.rememberPageIcon(id, bitmap)
+                        }
+                    }
+            }
             launch {
                 var previousIcon: String? = null
                 var icon: String? = null

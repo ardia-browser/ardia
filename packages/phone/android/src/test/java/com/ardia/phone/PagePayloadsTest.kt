@@ -1,16 +1,28 @@
 package com.ardia.phone
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import com.ardia.browser.PageRequest
 import com.ardia.browser.SitePermission
 import com.ardia.browser.VisitKind
+import com.ardia.design.EncodedFavicon
+import com.ardia.design.FaviconPixels
+import com.ardia.design.FaviconTone
 import expo.modules.kotlin.exception.CodedException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class PagePayloadsTest {
     @Test
     fun answersParseIntoPageAnswers() {
@@ -77,5 +89,40 @@ class PagePayloadsTest {
         assertEquals(listOf("video/*"), capture["acceptTypes"])
         assertEquals(PagePayloads.Answer.Capture(photo = true), PagePayloads.answer("takePhoto", null, null, null, null))
         assertEquals(PagePayloads.Answer.Capture(photo = false), PagePayloads.answer("recordVideo", null, null, null, null))
+    }
+
+    @Test
+    fun pageFaviconEncodesOncePerBitmapAndDropsBlankOrFailedIcons() {
+        val sample = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
+        val blank = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        val encoded = PagePayloads.pageFavicon(sample, failed = false)
+        assertNotNull(encoded)
+        assertEquals(FaviconTone.Opaque, encoded!!.tone)
+        assertTrue(encoded.image.startsWith(FaviconPixels.PNG_DATA_PREFIX))
+        assertNull(PagePayloads.pageFavicon(blank, failed = false))
+        assertNull(PagePayloads.pageFavicon(sample, failed = true))
+        assertNull(PagePayloads.pageFavicon(null, failed = false))
+
+        val tall = Bitmap.createBitmap(8, 128, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
+        val scaledTall = FaviconPixels.prepare(tall, FaviconPixels.PREPARED_SIDE)
+        assertNotNull(scaledTall)
+        val encodedTall = FaviconPixels.encodePng(scaledTall!!, FaviconPixels.PREPARED_SIDE)
+        assertNotNull(encodedTall)
+        assertTrue(encodedTall!!.image.startsWith(FaviconPixels.PNG_DATA_PREFIX))
+
+        val cached = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+        var calls = 0
+        val expected = EncodedFavicon(FaviconTone.DarkOnClear, FaviconPixels.PNG_DATA_PREFIX + "AAAA")
+        val first = PagePayloads.pageFavicon(cached, failed = false) {
+            calls++
+            expected
+        }
+        val second = PagePayloads.pageFavicon(cached, failed = false) {
+            calls++
+            expected
+        }
+        assertEquals(expected, first)
+        assertEquals(expected, second)
+        assertEquals(1, calls)
     }
 }

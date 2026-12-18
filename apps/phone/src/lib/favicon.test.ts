@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { faviconCandidates, firstUsable, monogram, monogramHash, monogramHost, monogramLetter, monogramTint, tileGradient, usableLook } from "./favicon.ts";
+import { faviconBacking, faviconCandidates, firstUsable, monogram, monogramHash, monogramHost, monogramLetter, monogramTint, pageFaviconFromState, preferredFavicon, tileGradient, usableLook } from "./favicon.ts";
 
 test("a page's own icon comes first, then the site's favicon.ico", () => {
   assert.deepEqual(faviconCandidates("https://cdn.example.com/icon.png", "https://www.example.com/a/b?c=1"), [
@@ -67,4 +67,26 @@ test("once the caller stops wanting the answer, no further candidates are looked
   };
   assert.equal(await firstUsable(["https://a.example/icon.png", "https://a.example/favicon.ico", "https://a.example/apple-touch-icon.png"], look, () => wanted), null);
   assert.deepEqual(asked, ["https://a.example/icon.png"]);
+});
+
+test("a page's own PNG data icon is preferred over fetched icons with its tone backing", () => {
+  const png = "data:image/png;base64,iVBORw0KGgo=";
+  const icon = pageFaviconFromState({ faviconImage: png, faviconTone: "darkOnClear", failure: null });
+  assert.deepEqual(icon, { image: png, tone: "darkOnClear" });
+  assert.deepEqual(preferredFavicon(icon, true), { url: png, backing: "light", image: png });
+  assert.deepEqual(preferredFavicon(icon, false), { url: png, backing: null, image: png });
+  assert.equal(faviconBacking("lightOnClear", false), "dark");
+  assert.equal(faviconBacking("lightOnClear", true), null);
+  assert.equal(faviconBacking("opaque", true), null);
+});
+
+test("blank, failed, or non-PNG page icons are ignored", () => {
+  const png = "data:image/png;base64,iVBORw0KGgo=";
+  assert.equal(pageFaviconFromState({ faviconImage: png, faviconTone: "blank", failure: null }), null);
+  assert.equal(pageFaviconFromState({ faviconImage: png, faviconTone: "opaque", failure: { kind: "network" } }), null);
+  assert.equal(pageFaviconFromState({ faviconImage: "http://192.168.1.1/favicon.ico", faviconTone: "opaque", failure: null }), null);
+  assert.equal(pageFaviconFromState({ faviconImage: "data:image/png;base64,", faviconTone: "opaque", failure: null }), null);
+  assert.equal(pageFaviconFromState({ faviconImage: null, faviconTone: null, failure: null }), null);
+  assert.equal(preferredFavicon(null, false), null);
+  assert.equal(preferredFavicon({ image: "https://example.com/a.png", tone: "opaque" }, false), null);
 });

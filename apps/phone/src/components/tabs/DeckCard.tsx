@@ -526,7 +526,7 @@ export function CardIcon({ tab }: { tab: BrowserTab }) {
       <IncognitoSpecs size={tabsLayout.specsIcon} color={tabsInk.onDark} />
     </View>
   ) : (
-    <Favicon iconUrl={tab.faviconUrl} pageUrl={tab.url} size={tabsLayout.faviconSize} />
+    <Favicon tabId={tab.id} iconUrl={tab.faviconUrl} pageUrl={tab.url} size={tabsLayout.faviconSize} />
   );
 }
 

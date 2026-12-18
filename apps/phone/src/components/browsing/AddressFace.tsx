@@ -70,7 +70,7 @@ function AddressGlyphs({ address, ink, testIDPrefix, centered = false }: { addre
       {address?.insecure ? (
         <NotSecureLock testID={`${testIDPrefix}NotSecure`} size={floatingBarLayout.siteIcon} color={ink.notSecure} />
       ) : address?.isPrivate || centered ? null : address?.pageUrl ? (
-        <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={floatingBarLayout.siteIcon} />
+        <Favicon tabId={address.tabId} iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={floatingBarLayout.siteIcon} />
       ) : null}
       <Text testID={`${testIDPrefix}Host`} maxFontSizeMultiplier={floatingBarLayout.maxTextScale} numberOfLines={1} ellipsizeMode="middle" style={[styles.host, { color: ink.foreground }]}>
         {address?.host ?? ""}

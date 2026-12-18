@@ -61,7 +61,7 @@ export function HostPill({ tab, dark, wash = null, shown, anchors = false, sampl
                   {address.insecure ? (
                     <NotSecureLock testID="hostPillNotSecure" size={hostPillLayout.siteIcon} color={ink.notSecure} />
                   ) : address.isPrivate ? null : address.pageUrl ? (
-                    <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={hostPillLayout.siteIcon} />
+                    <Favicon tabId={address.tabId} iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={hostPillLayout.siteIcon} />
                   ) : null}
                   <Text testID="hostPillHost" maxFontSizeMultiplier={hostPillLayout.maxTextScale} numberOfLines={1} ellipsizeMode="middle" style={[styles.host, { color: ink.foreground }]}>
                     {address.host}

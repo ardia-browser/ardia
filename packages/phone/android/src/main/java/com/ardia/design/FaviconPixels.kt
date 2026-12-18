@@ -2,6 +2,7 @@ package com.ardia.design
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.Base64
 import com.ardia.research.ResearchAddressPolicy
 import com.ardia.research.ResearchDns
 import com.ardia.research.ResearchFetch
@@ -105,7 +106,11 @@ class HttpFaviconFetcher(
     }
 }
 
+data class EncodedFavicon(val tone: FaviconTone, val image: String)
+
 object FaviconPixels {
+    const val PREPARED_SIDE = 96
+    const val PNG_DATA_PREFIX = "data:image/png;base64,"
     private const val MINIMUM_SIDE = 8
 
     fun decode(bytes: ByteArray, preparedSide: Int): Bitmap? {
@@ -115,11 +120,31 @@ object FaviconPixels {
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= preparedSide) sample *= 2
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
-        val longest = maxOf(decoded.width, decoded.height)
-        if (longest <= preparedSide) return decoded
+        val prepared = prepare(decoded, preparedSide)
+        if (prepared !== decoded) decoded.recycle()
+        return prepared
+    }
+
+    fun prepare(bitmap: Bitmap, preparedSide: Int = PREPARED_SIDE): Bitmap? {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0 || maxOf(bitmap.width, bitmap.height) < MINIMUM_SIDE) return null
+        val longest = maxOf(bitmap.width, bitmap.height)
+        if (longest <= preparedSide) return bitmap
         val scale = preparedSide.toFloat() / longest
-        val scaled = Bitmap.createScaledBitmap(decoded, maxOf(1, (decoded.width * scale).toInt()), maxOf(1, (decoded.height * scale).toInt()), true)
-        if (scaled !== decoded) decoded.recycle()
-        return scaled
+        return Bitmap.createScaledBitmap(bitmap, maxOf(1, (bitmap.width * scale).toInt()), maxOf(1, (bitmap.height * scale).toInt()), true)
+    }
+
+    fun encodePng(bitmap: Bitmap, preparedSide: Int = PREPARED_SIDE): EncodedFavicon? {
+        val prepared = prepare(bitmap, preparedSide) ?: return null
+        return try {
+            val tone = FaviconTone.measure(prepared)
+            val png = ByteArrayOutputStream().use { out ->
+                if (!prepared.compress(Bitmap.CompressFormat.PNG, 100, out)) return null
+                out.toByteArray()
+            }
+            if (png.isEmpty()) return null
+            EncodedFavicon(tone, PNG_DATA_PREFIX + Base64.encodeToString(png, Base64.NO_WRAP))
+        } finally {
+            if (prepared !== bitmap) prepared.recycle()
+        }
     }
 }

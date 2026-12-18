@@ -16,6 +16,7 @@ import {
   type RefusedSnapshot,
 } from "../../platform/pages";
 import { callNow } from "../../lib/callNow";
+import type { PageFavicon } from "../../lib/favicon";
 import { keepUnchanged } from "../../lib/keepUnchanged";
 import { finishNativeLoadReveal, forgetNativeLoadReveal } from "../../lib/loadWash";
 import { SNAPSHOT_QUALITY } from "../../lib/snapshotSize";
@@ -28,12 +29,13 @@ type PagesState = {
   tones: Record<string, PageTone>;
   lastTones: Record<string, PageTone>;
   heldTones: Record<string, PageTone>;
+  icons: Record<string, PageFavicon>;
   finds: Record<string, FindResult | null>;
   requests: Record<string, PageRequest | null>;
   fullscreen: Record<string, boolean>;
 };
 
-export const usePages = create<PagesState>()(() => ({ navigation: {}, tones: {}, lastTones: {}, heldTones: {}, finds: {}, requests: {}, fullscreen: {} }));
+export const usePages = create<PagesState>()(() => ({ navigation: {}, tones: {}, lastTones: {}, heldTones: {}, icons: {}, finds: {}, requests: {}, fullscreen: {} }));
 
 const handles = new Map<string, PageViewHandle>();
 const loadGenerations = new Map<string, number>();
@@ -105,6 +107,21 @@ export function clearTone(id: string) {
   });
 }
 
+export function storeIcon(id: string, icon: PageFavicon) {
+  const before = usePages.getState().icons[id];
+  if (before && before.image === icon.image && before.tone === icon.tone) return;
+  usePages.setState((s) => ({ icons: { ...s.icons, [id]: icon } }));
+}
+
+export function clearIcon(id: string) {
+  if (!(id in usePages.getState().icons)) return;
+  usePages.setState((s) => {
+    const icons = { ...s.icons };
+    delete icons[id];
+    return { icons };
+  });
+}
+
 export const storeFind = (id: string, result: FindResult | null) => usePages.setState((s) => ({ finds: { ...s.finds, [id]: result } }));
 
 export const storeRequest = (id: string, request: PageRequest | null) => usePages.setState((s) => ({ requests: { ...s.requests, [id]: request } }));
@@ -129,6 +146,7 @@ export function endPages(ids: readonly string[]) {
     const tones = { ...s.tones };
     const lastTones = { ...s.lastTones };
     const heldTones = { ...s.heldTones };
+    const icons = { ...s.icons };
     const finds = { ...s.finds };
     const requests = { ...s.requests };
     const fullscreen = { ...s.fullscreen };
@@ -139,11 +157,12 @@ export function endPages(ids: readonly string[]) {
       delete tones[id];
       delete lastTones[id];
       delete heldTones[id];
+      delete icons[id];
       delete finds[id];
       delete requests[id];
       delete fullscreen[id];
     }
-    return { navigation, tones, lastTones, heldTones, finds, requests, fullscreen };
+    return { navigation, tones, lastTones, heldTones, icons, finds, requests, fullscreen };
   });
   for (const id of ids) {
     handles.delete(id);

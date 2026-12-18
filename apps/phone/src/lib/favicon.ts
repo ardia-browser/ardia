@@ -59,7 +59,36 @@ export const FAVICON_USER_AGENT =
 
 export type FaviconBacking = "light" | "dark" | null;
 
-export type FaviconLookResult = { tone: "opaque" | "darkOnClear" | "lightOnClear" | "mixed" | "blank"; backing: FaviconBacking; image?: string } | null;
+export type FaviconToneName = "opaque" | "darkOnClear" | "lightOnClear" | "mixed" | "blank";
+
+export type FaviconLookResult = { tone: FaviconToneName; backing: FaviconBacking; image?: string } | null;
+
+export type PageFavicon = { image: string; tone: Exclude<FaviconToneName, "blank"> };
+
+const PNG_DATA_PREFIX = "data:image/png;base64,";
+const USABLE_TONES = new Set<Exclude<FaviconToneName, "blank">>(["opaque", "darkOnClear", "lightOnClear", "mixed"]);
+
+export function pageFaviconFromState(state: { faviconImage?: string | null; faviconTone?: string | null; failure?: object | null }): PageFavicon | null {
+  if (state.failure) return null;
+  const image = state.faviconImage;
+  if (typeof image !== "string" || !image.startsWith(PNG_DATA_PREFIX) || image.length <= PNG_DATA_PREFIX.length) return null;
+  if (state.faviconTone === "blank") return null;
+  const tone = typeof state.faviconTone === "string" && USABLE_TONES.has(state.faviconTone as Exclude<FaviconToneName, "blank">)
+    ? (state.faviconTone as Exclude<FaviconToneName, "blank">)
+    : "mixed";
+  return { image, tone };
+}
+
+export function faviconBacking(tone: Exclude<FaviconToneName, "blank">, dark: boolean): FaviconBacking {
+  if (tone === "darkOnClear" && dark) return "light";
+  if (tone === "lightOnClear" && !dark) return "dark";
+  return null;
+}
+
+export function preferredFavicon(pageIcon: PageFavicon | null | undefined, dark: boolean): { url: string; backing: FaviconBacking; image: string } | null {
+  if (!pageIcon || !pageIcon.image.startsWith(PNG_DATA_PREFIX) || pageIcon.image.length <= PNG_DATA_PREFIX.length) return null;
+  return { url: pageIcon.image, backing: faviconBacking(pageIcon.tone, dark), image: pageIcon.image };
+}
 
 export const usableLook = (look: FaviconLookResult): boolean => look !== null && look.tone !== "blank";
 

@@ -1,6 +1,7 @@
 package com.ardia.phone
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import com.ardia.browser.ExternalApp
 import com.ardia.browser.FindResult
@@ -15,10 +16,15 @@ import com.ardia.browser.ReadableContent
 import com.ardia.browser.ScrollDirection
 import com.ardia.browser.SitePermission
 import com.ardia.browser.VisitKind
+import com.ardia.design.EncodedFavicon
+import com.ardia.design.FaviconPixels
+import com.ardia.design.FaviconTone
 import expo.modules.kotlin.exception.CodedException
+import java.util.WeakHashMap
 
 object PagePayloads {
     const val LONGEST_TITLE = 1024
+    private val encodedIcons = WeakHashMap<Bitmap, EncodedFavicon?>()
 
     fun pageTitle(title: String): String = clampText(title, LONGEST_TITLE)
 
@@ -28,27 +34,42 @@ object PagePayloads {
         return text.substring(0, end)
     }
 
-    fun state(context: Context, state: PageState, isPrivate: Boolean): Map<String, Any?> = mapOf(
-        "url" to state.url,
-        "title" to pageTitle(state.title),
-        "progress" to shownProgress(state.progress),
-        "isLoading" to state.isLoading,
-        "canGoBack" to state.canGoBack,
-        "canGoForward" to state.canGoForward,
-        "faviconUrl" to state.faviconUrl,
-        "themeColor" to state.themeColor?.let(PageColors::hex),
-        "backgroundColor" to state.backgroundColor?.let(PageColors::hex),
-        "security" to security(state.security),
-        "failure" to state.failure?.let { failure(context, it) },
-        "pageZoom" to state.pageZoom,
-        "navigationGeneration" to state.navigationGeneration.toDouble(),
-        "isDesktopSite" to state.isDesktopSite,
-        "scrollDirection" to if (state.scrollDirection == ScrollDirection.Down) "down" else "up",
-        "isScrolledToTop" to state.isScrolledToTop,
-        "blockedRequests" to state.blockedRequests,
-        "isLive" to state.isLive,
-        "isPrivate" to isPrivate,
-    )
+    internal fun pageFavicon(bitmap: Bitmap?, failed: Boolean, encode: (Bitmap) -> EncodedFavicon? = FaviconPixels::encodePng): EncodedFavicon? {
+        if (failed || bitmap == null) return null
+        synchronized(encodedIcons) {
+            if (encodedIcons.containsKey(bitmap)) return encodedIcons[bitmap]
+        }
+        val encoded = encode(bitmap)?.takeIf { it.tone != FaviconTone.Blank && it.image.startsWith(FaviconPixels.PNG_DATA_PREFIX) }
+        synchronized(encodedIcons) { encodedIcons[bitmap] = encoded }
+        return encoded
+    }
+
+    fun state(context: Context, state: PageState, isPrivate: Boolean): Map<String, Any?> {
+        val icon = pageFavicon(state.favicon, state.failure != null)
+        return mapOf(
+            "url" to state.url,
+            "title" to pageTitle(state.title),
+            "progress" to shownProgress(state.progress),
+            "isLoading" to state.isLoading,
+            "canGoBack" to state.canGoBack,
+            "canGoForward" to state.canGoForward,
+            "faviconUrl" to state.faviconUrl,
+            "faviconImage" to icon?.image,
+            "faviconTone" to icon?.tone?.let(FaviconPayloads::tone),
+            "themeColor" to state.themeColor?.let(PageColors::hex),
+            "backgroundColor" to state.backgroundColor?.let(PageColors::hex),
+            "security" to security(state.security),
+            "failure" to state.failure?.let { failure(context, it) },
+            "pageZoom" to state.pageZoom,
+            "navigationGeneration" to state.navigationGeneration.toDouble(),
+            "isDesktopSite" to state.isDesktopSite,
+            "scrollDirection" to if (state.scrollDirection == ScrollDirection.Down) "down" else "up",
+            "isScrolledToTop" to state.isScrolledToTop,
+            "blockedRequests" to state.blockedRequests,
+            "isLive" to state.isLive,
+            "isPrivate" to isPrivate,
+        )
+    }
 
     const val PROGRESS_STEPS = 20.0
 

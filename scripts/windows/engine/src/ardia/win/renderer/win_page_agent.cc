@@ -98,10 +98,23 @@ class WinPageAgent : public content::RenderFrameObserver,
 
   void OnDestruct() override { delete this; }
 
-  void DidCommitProvisionalLoad(ui::PageTransition) override { Forget(); }
+  void ClearSubframePendingConfig() {
+    blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+    if (!frame || !frame->IsOutermostMainFrame()) {
+      pending_config_json_.clear();
+    }
+  }
+
+  void DidCommitProvisionalLoad(ui::PageTransition) override {
+    ClearSubframePendingConfig();
+    Forget();
+  }
 
   void WillReleaseScriptContext(v8::Local<v8::Context>, int32_t world_id) override {
-    if (world_id == ISOLATED_WORLD_ID_ARDIA_PAGE || world_id == 0) Forget();
+    if (world_id == ISOLATED_WORLD_ID_ARDIA_PAGE || world_id == 0) {
+      ClearSubframePendingConfig();
+      Forget();
+    }
   }
 
   static void PrepareSubframe(blink::WebLocalFrame* web_frame) {
@@ -113,18 +126,18 @@ class WinPageAgent : public content::RenderFrameObserver,
     if (!agent || agent->IsInstalledForCurrentContext() || !agent->Scriptable()) {
       return;
     }
+    content::RenderFrame* top_rf =
+        content::RenderFrame::FromWebFrame(top->ToWebLocalFrame());
+    WinPageAgent* top_agent = top_rf ? WinPageAgent::For(top_rf) : nullptr;
     std::string cfg = agent->pending_config_json_;
-    if (cfg.empty()) {
-      content::RenderFrame* top_rf =
-          content::RenderFrame::FromWebFrame(top->ToWebLocalFrame());
-      WinPageAgent* top_agent = top_rf ? WinPageAgent::For(top_rf) : nullptr;
-      if (top_agent) cfg = top_agent->pending_config_json_;
+    if (cfg.empty() && top_agent) {
+      cfg = top_agent->pending_config_json_;
     }
-    if (cfg.empty()) return;
+    if (cfg.empty() && (!top_agent || top_agent->context_.IsEmpty())) return;
     auto alive = agent->weak_factory_.GetWeakPtr();
     agent->Install(true);
     if (!alive || agent->context_.IsEmpty()) return;
-    agent->Call(agent->config_fn_, &cfg);
+    if (!cfg.empty()) agent->Call(agent->config_fn_, &cfg);
   }
 
   void RunAtDocumentStart() {
@@ -227,6 +240,7 @@ class WinPageAgent : public content::RenderFrameObserver,
     v8::HandleScope handle_scope(isolate);
     if (frame->GetScriptContextFromWorldId(isolate, ISOLATED_WORLD_ID_ARDIA_PAGE) !=
         context_.Get(isolate)) {
+      ClearSubframePendingConfig();
       Forget();
       return false;
     }

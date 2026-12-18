@@ -109,8 +109,8 @@ function createHookRuntime() {
     useEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => {
       const slot = nextSlot<EffectSlot>(() => ({ kind: "effect", deps: undefined }));
       if (depsChanged(slot.deps, deps)) {
-        slot.deps = deps;
         effects.push(() => {
+          slot.deps = deps;
           slot.cleanup?.();
           const cleanup = effect();
           slot.cleanup = typeof cleanup === "function" ? cleanup : undefined;
@@ -120,8 +120,8 @@ function createHookRuntime() {
     useLayoutEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => {
       const slot = nextSlot<EffectSlot>(() => ({ kind: "effect", deps: undefined }));
       if (depsChanged(slot.deps, deps)) {
-        slot.deps = deps;
         effects.push(() => {
+          slot.deps = deps;
           slot.cleanup?.();
           const cleanup = effect();
           slot.cleanup = typeof cleanup === "function" ? cleanup : undefined;
@@ -143,13 +143,17 @@ function createHookRuntime() {
     }
   };
 
+  const discardEffects = () => {
+    effects.length = 0;
+  };
+
   const reset = () => {
     slots.length = 0;
     effects.length = 0;
     cursor = 0;
   };
 
-  return { react, render, flushEffects, reset };
+  return { react, render, flushEffects, discardEffects, reset };
 }
 
 function loadTsxModule(filePath: string, mocks: Record<string, unknown>, react: Record<string, unknown>): Record<string, unknown> {
@@ -1138,4 +1142,116 @@ test("SpacesParts icon row keeps pins beyond the first row reachable via horizon
   assert.equal(buttons.length, 7);
   (buttons[6]!.props.onPress as () => void)();
   assert.deepEqual(opened, ["https://pin6.example.com"]);
+});
+
+test("useKeyboardRoom latches only after commit so an abandoned render cannot drop remembered keyboard height", () => {
+  const runtime = createHookRuntime();
+  const noop = () => undefined;
+  const mod = loadTsxModule(
+    SEARCH_TRAY_PATH,
+    {
+      "react-native": {
+        AppState: { addEventListener: () => ({ remove: noop }) },
+        Keyboard: { addListener: () => ({ remove: noop }), dismiss: noop },
+        Platform: { OS: "android", Version: 35 },
+        Pressable: Stub("Pressable"),
+        ScrollView: Stub("ScrollView"),
+        StyleSheet: { create: <T,>(s: T) => s, absoluteFill: {}, hairlineWidth: 0.5 },
+        Text: Stub("Text"),
+        useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
+        View: Stub("View"),
+      },
+      "react-native-gesture-handler": createGestureMock(),
+      "react-native-reanimated": createReanimatedMock(),
+      "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+      "@ardia/phone-native": { hardwareKeyboardShown: () => false, incognitoEyesAvailable: () => true, NativeIncognitoEyes: Stub("NativeIncognitoEyes"), subscribeHardwareKeyboard: () => noop, system: {} },
+      "../../state/app/launchFlags": { launchArguments: () => ({ keyboardWarmDelaySeconds: null }), probes: () => false },
+      "../../lib/whenIdle": { whenIdle: () => noop },
+      "../../lib/stageClose": { closeStageBeforeKeyboard: () => false },
+      "../../lib/sheetPresence": { initialPresence: () => ({}), presenceSettled: () => false, presenceShown: () => false, presenceTarget: () => 0 },
+      "../../lib/sheetFrame": { centeredSheetFrame },
+      "../../lib/trayScrub": { idleScrub: () => ({}), SCRUB: {}, scrubBegin: () => ({}), scrubEnd: () => ({}), scrubMove: () => ({}) },
+      "../../lib/trayRows": { rowFade: () => 1, rowsFadeEdge: () => 0, rowsOverflow: () => false, wholeRowsHeight: () => 0 },
+      "../../lib/readableInk": { readableVeil: (c: string) => c },
+      "../../platform/lab": { labLog: noop, labTrace: noop, markShownFrame: noop, traceSlice: noop },
+      "../../platform/systemGlass": { SystemGlass: Stub("SystemGlass"), systemGlassIsNative: () => false },
+      "../../platform/searchStage": { SearchStage: Stub("SearchStage"), SearchStagePanel: Stub("SearchStagePanel"), searchStageIsNative: () => false },
+      "../../platform/completingField": { completingFieldIsNative: () => false },
+      "../../state/app/interactionPerf": { countRender: noop },
+      "../../state/app/haptics": { haptics: {} },
+      "../../state/app/screenLayout": { useScreenLayout: () => ({ phoneLayout: true, duo: null }) },
+      "../../state/onboarding/store": { useOnboarding: () => false },
+      "../../state/browse/store": { activateRow: noop, cancelSearch: noop, pageCovered: () => false, submitSearch: noop, toggleTrayIncognito: noop, useBrowse: () => "page" },
+      "../../state/browse/tabMenus": { copyLink: noop, menuOpenedHaptic: noop, trayRowActions: () => [], trayRowHoldAction: () => null },
+      "../../state/browse/deckTurn": { deckTurn: {}, usePhoneTurn: () => 0 },
+      "../../state/browse/tabSwitch": { tabSwitchCuts: () => false },
+      "../../state/search/hooks": { useSearchEditsPage: () => false, useSearchFieldVersion: () => 0, useSearchFrom: () => "plus", useSearchInitialText: () => "", useSearchOpen: () => false, useSearchOrigin: () => "page", useSearchRows: () => [], useSearchSession: () => 1, useSearchText: () => "", useSearchToneCoverage: noop },
+      "../../state/search/stageBar": { BACKDROP_TAP_SLOP: 10, backdropTapCloses: () => false, hasStageBarPill: () => false, SEARCH_BACKDROP_ID: "", SEARCH_FIELD_ID: "", SEARCH_PANEL_FACE_ID: "", SEARCH_REVEAL_ID: "", SEARCH_ROWS_REVEAL_ID: "", setStageMorphs: noop, stageAnchorIds: () => ({}), stageExit: () => "morph", stageLeadMaterial: () => "solid", stageOpened: noop, stagePanelSystemGlass: () => false, stagePresented: noop, stageSettled: noop, stageSourceHasPill: () => false, useStageBar: () => false },
+      "../browsing/BarGlass": { useBarSystemGlass: () => false },
+      "../../state/search/standbyReveal": { adoptStandby: noop, closeEarlyReveal: noop, dropEarlyStandby: noop, earlyRevealWithdrawn: noop, nextStandbyGeneration: () => 1, NOT_PREPARED: null, PLUS_ORIGIN: "page", prepareStandby: noop, pressedReveal: () => ({ press: 0, generation: 0 }), refuseEarlyReveal: noop, shownForGeneration: () => false, standbyAdopted: () => false, standbyShownEarly: { value: { press: 0, generation: 0 } }, unprepareStandby: noop, useStandbyLayout: () => ({}), whenPressRefused: noop },
+      "../../state/search/store": { preparedIdleKey: () => "", preparedIdleRows: () => [], searchPresented: noop, subscribeIdleRows: () => noop, searchState: () => ({ open: false, session: 1, text: "", editsPage: false, ending: "cancelled" }), setSearchText: noop, typeSearch: noop, warmSearchWhenIdle: () => noop, whenSearchLeads: noop, whenSearchPresents: noop },
+      "../../state/search/searchTiming": { endSearchTiming: noop, markSearchClosePhase: noop, markSearchPhase: noop, markSearchPresented: noop },
+      "../../state/search/omnibox": { refinedText: () => "" },
+      "../../state/search/trayBack": { coverTray: () => noop, followTrayBack: () => noop, trayBackTravel: 100, useTrayCovers: () => false },
+      "../../state/page/store": { pageUi: () => ({ findOpen: false }) },
+      "../../state/settings/appearance": { useGlassClarity: () => 0.5 },
+      "../../state/tabs/hooks": { useIncognito: () => false, useSelectedTab: () => null, useSelectedTabId: () => null },
+      "../../state/tabs/store": { useTabs: { getState: () => ({ incognito: false }) } },
+      "../../state/telemetry/telemetry": { countUsage: noop, reportLaunchTray: noop },
+      "../../state/voice/store": { canSearchByVoice: () => false, useVoice: () => false },
+      "../../lib/bottomBarSpan": { isOpenDuo: () => false },
+      "../../lib/trayMotion": { TRAY_LIFT: { keyboardThreshold: 80 } },
+      "../../lib/sharedWords": { actionWords: {} },
+      "../ui": { browseLayout: {}, closingGate: () => ({}), concentricRadius: (o: number, i: number) => o - i, departBezier: [], shadowCss: () => undefined, Favicon: Stub("Favicon"), FieldAccessory: Stub("FieldAccessory"), iconRoles: {}, smoothCorners: {}, FloatingMenu: Stub("FloatingMenu"), font: {}, ink: { clear: "transparent" }, LookFrost: Stub("LookFrost"), MotionView: Stub("MotionView"), moveTo: noop, radius: {}, screenReaderActions: () => ({}), trayLandingDelayMs: 0, space: {}, stageMotion: {}, barReturnMotion: {}, slotAround: noop, Symbol: Stub("Symbol"), SURFACES_FROST: "", tabsCurve: {}, stroke: {}, tabsInk: {}, tabsLayout: {}, Tappable: Stub("Tappable"), ToggleIconButton: Stub("ToggleIconButton"), trayMotion: { resultsIn: 120, resultsOut: 120, settle: {}, accessory: { duration: 160, easing: {} } }, trayShadow: {}, useTheme: () => ({}), FadeView: Stub("FadeView"), fadeIsNative: () => false, floatingPanelLayout: {}, useDesign: () => "redesigned", useReduceMotion: () => false },
+      "../ui/tokens": { chromeInk: { light: { edge: "#ddd" }, dark: { edge: "#333" } }, chromeLayout: { edge: 0.5 }, nativeClassicChrome: false },
+      "../ui/theme": { incognitoTheme: (t: unknown) => t },
+      "../ui/IncognitoEyes": { IncognitoEyes: Stub("IncognitoEyes") },
+      "../ui/Symbol": { NativeGlyph: Stub("NativeGlyph"), nativeSymbolColor: (c: string) => c, nativeSymbolFor: () => "" },
+      "../ui/FieldControls": { FIELD_ACCESSORY_GLYPH: 20 },
+      "../ui/sfSymbolNames": { sfPointSizePerSide: () => 0.8 },
+      "../ui/IncognitoMark": { IncognitoMark: Stub("IncognitoMark") },
+      "../ui/FabricCatchUp": { FabricCatchUp: Stub("FabricCatchUp") },
+      "../ui/Sheet": { SheetScrollContext: runtime.react.createContext(null), SheetScrollView: Stub("SheetScrollView") },
+      "../ui/UiFrameMark": { UiFrameMark: Stub("UiFrameMark"), uiFrameMarkStyle: {} },
+      "../ui/Favicon": { FaviconLoading: runtime.react.createContext(true) },
+      "../ui/LookViews": { plateMaterial: () => "solid", SEARCH_PANEL_FACE: "frost", useSolidChrome: () => true, usesGlass: () => false },
+      "../duo/CommandBar": { commandBarMotion: noop, commandPanelPlace: noop, useCommandBar: () => null },
+      "./rowConfirm": { rowMenuItems: () => [], useRowConfirm: () => ({}) },
+      "./SuggestionRow": { panelRowLayout: {}, panelTitleLines: 1, SuggestionRow: Stub("SuggestionRow") },
+      "./MaterialSearchView": { MaterialSearchTray: Stub("MaterialSearchTray") },
+      "./NewTabPins": { DockedPins: Stub("DockedPins"), PanelPins: Stub("PanelPins"), usePanelPins: () => ({ height: 0 }) },
+      "./TrayInput": { TrayInput: Stub("TrayInput"), TRAY_PLACEHOLDER: "" },
+      "./VoiceSearchView": { presentVoiceSearchFrom: noop },
+      "./searchPanelTokens": { searchFieldHeight: () => 48, searchFieldInnerHeight: () => 46, searchFieldRadius: () => 24, searchPanel: { fieldInset: 16, dockGap: 8 }, searchPanelFieldCenter: () => 40, searchPanelInk: () => ({ solid: "#fff", tint: "#fff" }), searchPanelPlace: () => ({}), searchPanelPlacement: () => "aboveKeyboard", searchPanelRadius: () => 40, searchTrayHeight: () => 48 },
+      "./useKeyboardHeight": { useKeyboardTopFromBottom: () => 0 },
+      "./useTrayKeyboard": { rememberedKeyboardHeight: () => 300, usePrepareTabPage: noop, useTrayKeyboard: () => ({}) },
+    },
+    runtime.react,
+  );
+  const useKeyboardRoom = mod.useKeyboardRoom as (target: number, closing: boolean, standby: boolean, hardwareKeyboard: boolean, width: number, height: number) => number;
+  type Args = { target: number; closing?: boolean; standby?: boolean; hardwareKeyboard?: boolean };
+  const Probe = ({ target, closing = false, standby = false, hardwareKeyboard = false }: Args) =>
+    useKeyboardRoom(target, closing, standby, hardwareKeyboard, 390, 844);
+
+  assert.equal(runtime.render(Probe, { target: 0 }), 300);
+  runtime.flushEffects();
+
+  assert.equal(runtime.render(Probe, { target: 260 }), 260);
+  runtime.discardEffects();
+
+  assert.equal(runtime.render(Probe, { target: 0 }), 300);
+  runtime.flushEffects();
+
+  assert.equal(runtime.render(Probe, { target: 260 }), 260);
+  runtime.flushEffects();
+
+  assert.equal(runtime.render(Probe, { target: 0 }), 0);
+  runtime.flushEffects();
+
+  runtime.reset();
+  assert.equal(runtime.render(Probe, { target: 320, standby: true }), 320);
+  runtime.flushEffects();
+  assert.equal(runtime.render(Probe, { target: 0, standby: false }), 300);
+  assert.equal(runtime.render(Probe, { target: 0, closing: true }), 0);
+  assert.equal(runtime.render(Probe, { target: 0, hardwareKeyboard: true }), 0);
 });

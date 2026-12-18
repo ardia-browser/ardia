@@ -803,8 +803,11 @@ const STANDBY_FURNISH_IDLE_MS = 1000;
 
 export function useKeyboardRoom(target: number, closing: boolean, standby: boolean, hardwareKeyboard: boolean, width: number, height: number): number {
   const risen = useRef(false);
-  if (!standby && target > TRAY_LIFT.keyboardThreshold) risen.current = true;
-  if (risen.current || closing || hardwareKeyboard) return target;
+  const rising = !standby && target > TRAY_LIFT.keyboardThreshold;
+  useLayoutEffect(() => {
+    if (rising) risen.current = true;
+  }, [rising]);
+  if (risen.current || rising || closing || hardwareKeyboard) return target;
   return Math.max(target, rememberedKeyboardHeight(width, height));
 }
 

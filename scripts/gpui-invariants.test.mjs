@@ -671,6 +671,26 @@ function rustFns(code) {
   });
 }
 
+test("tab switch echoes and side effects cannot force a second reconcile", () => {
+  const body = (path, name) => {
+    const fn = rustFns(maskLiterals(production(read(`${app}/${path}.rs`)))).find((item) => item.name === name);
+    assert.ok(fn, name);
+    return fn.body;
+  };
+  const pump = body("coordinator/pump", "pump");
+  assert.match(pump, /if\s+self\.take_dirty\(\)\s*&&\s*self\.is_started\(\)\s*\{\s*self\.reconcile_showing_windows_first\(\)/);
+  assert.match(body("coordinator/pump", "event_needs_reconcile"), /EngineEvent::TabActivated\s*\{[^}]*\}\s*=>\s*false/);
+  for (const [path, name] of [
+    ["app_icon_theme", "sync_app_icon_on_update"],
+    ["app_icon_theme", "sync_app_icon_on_stale"],
+    ["cli_active_tab", "report_cli_active_tab"],
+    ["reconcile", "schedule_deferred_activate"],
+    ["coordinator/pump", "post_deferred_activate"],
+  ]) {
+    assert.doesNotMatch(body(path, name), /\.(?:post|post_under|later_under|reconcile)\s*\(/, name);
+  }
+});
+
 function clocklessStripTests(code) {
   const fns = rustFns(code);
   const byName = new Map(fns.map((fn) => [fn.name, fn]));

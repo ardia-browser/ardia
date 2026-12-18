@@ -1533,11 +1533,15 @@ impl AppCoordinator {
         if MANUAL_TAB_SWITCHES.get() {
             return;
         }
-        self.later_under(
+        let app = self.weak();
+        crate::counted::schedule_under(
             "ardia-tab-activate",
-            crate::counted::token(),
             ardia_ui::window::switch_hold::SWITCH_ACTIVATE_AFTER,
-            move |app| app.flush_deferred_activate(&window_id, Some(seq)),
+            move || {
+                if let Some(app) = app.upgrade() {
+                    app.post_deferred_activate(window_id, seq);
+                }
+            },
         );
     }
 
@@ -1677,6 +1681,8 @@ impl AppCoordinator {
         if shown {
             self.bridge.lock().profile_switch_refocus.remove(window_id);
             self.ask_to_refocus_page(&pending.2);
+        } else {
+            self.mark_dirty();
         }
     }
 
@@ -4327,6 +4333,7 @@ mod little_frame_tests {
                 app.dispatch_action(Action::ActivateTab { tab }).unwrap();
             });
         }
+        let before = world.app.reconcile_runs();
         let previous_mode = MANUAL_TAB_SWITCHES.replace(true);
         world.app.pump();
         MANUAL_TAB_SWITCHES.set(previous_mode);
@@ -4337,6 +4344,11 @@ mod little_frame_tests {
         assert_eq!(world.shown(), Some(world.tabs[2].1));
         world.release(1, current);
         assert_eq!(world.shown(), Some(world.tabs[1].1));
+        world
+            .app
+            .post_deferred_activate(world.window.clone(), current);
+        pump_settled(&world.app);
+        assert_eq!(world.app.reconcile_runs(), before + 2);
     }
 
     #[test]
@@ -4485,10 +4497,13 @@ mod little_frame_tests {
             .app
             .flush_deferred_activate(&world.window, Some(first_visit));
         assert_eq!(world.activations(1), before);
+        let passes = world.app.reconcile_runs();
         world
             .app
-            .flush_deferred_activate(&world.window, Some(second_visit));
+            .post_deferred_activate(world.window.clone(), second_visit);
+        pump_settled(&world.app);
         assert_eq!(world.activations(1), before + 1);
+        assert_eq!(world.app.reconcile_runs(), passes);
     }
 
     #[cfg(target_os = "macos")]

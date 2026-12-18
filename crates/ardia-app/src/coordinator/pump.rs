@@ -142,6 +142,12 @@ impl AppCoordinator {
         self.post_under(crate::counted::token(), job);
     }
 
+    pub(crate) fn post_deferred_activate(&self, window_id: WindowId, seq: u64) {
+        self.post_effect_under(crate::counted::token(), move |app| {
+            app.flush_deferred_activate(&window_id, Some(seq));
+        });
+    }
+
     pub fn queued_jobs(&self) -> usize {
         self.jobs.lock().len()
     }
@@ -160,8 +166,12 @@ impl AppCoordinator {
         std::mem::take(&mut *self.effects.lock())
     }
 
-    pub(crate) fn mark_dirty(&self) {
+    pub(crate) fn require_reconcile(&self) {
         self.dirty.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn mark_dirty(&self) {
+        self.require_reconcile();
         self.wake();
     }
 
@@ -212,7 +222,7 @@ impl AppCoordinator {
         let page_details = update.changes.page_details_only
             && (Topics::TABS | Topics::LIVE).contains(update.changes.topics);
         if structural && !page_details {
-            self.dirty.store(true, Ordering::Release);
+            self.require_reconcile();
         }
         let progress_only = update.changes.progress_only
             && (Topics::TABS | Topics::LIVE).contains(update.changes.topics);
@@ -236,7 +246,7 @@ impl AppCoordinator {
         }
         let topics = update.changes.topics;
         if !progress_only {
-            self.note_cli_active_tab_update(topics, &update.state);
+            self.note_cli_active_tab_update(topics, update.revision);
         }
         if topics.intersects(Topics::SETTINGS) {
             self.post(|coordinator| coordinator.sync_control_server());
@@ -309,19 +319,20 @@ impl AppCoordinator {
                 .iter()
                 .any(|event| event_needs_reconcile(event.get()));
             self.apply_counted_events(events);
+            if events_need_reconcile {
+                self.require_reconcile();
+            }
             for job in jobs {
-                self.dirty.store(true, Ordering::Release);
                 job(self);
             }
             let front_incognito = (!urls.is_empty())
                 .then(|| crate::links::front_incognito(&self.store.snapshot()))
                 .flatten();
             for url in urls {
-                self.dirty.store(true, Ordering::Release);
+                self.require_reconcile();
                 url.run(|(url, batch)| self.open_url_seen(&url, batch, front_incognito.clone()));
             }
-            let owed = self.dirty.swap(false, Ordering::AcqRel) || events_need_reconcile;
-            if self.is_started() && owed {
+            if self.take_dirty() && self.is_started() {
                 self.reconcile_showing_windows_first();
             }
             if self.windows_waiting_to_show.swap(false, Ordering::AcqRel) {
@@ -339,7 +350,9 @@ impl AppCoordinator {
             self.watch_engine_downloads();
             self.load_engine_bookmarks();
             crate::sync_engine::ui_bridge::engine(self);
-            self.report_cli_active_tab_owed();
+        }
+        if self.is_started() {
+            self.report_cli_active_tab_owed(showing_windows);
         }
         if self.has_pending_work() {
             self.wake();

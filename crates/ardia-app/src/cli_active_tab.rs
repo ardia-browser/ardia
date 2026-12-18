@@ -23,9 +23,10 @@ impl Default for SentActive {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct PendingActiveTab {
-    tab: Option<TabId>,
-    carried: crate::counted::Carried,
+    revision: u64,
+    token: crate::counted::Token,
 }
 
 pub fn shown_tab(state: &BrowserState) -> Option<TabId> {
@@ -35,7 +36,7 @@ pub fn shown_tab(state: &BrowserState) -> Option<TabId> {
 }
 
 impl AppCoordinator {
-    pub(crate) fn note_cli_active_tab_update(&self, topics: Topics, state: &BrowserState) {
+    pub(crate) fn note_cli_active_tab_update(&self, topics: Topics, revision: u64) {
         if topics.intersects(
             Topics::WINDOWS
                 | Topics::TABS
@@ -44,43 +45,49 @@ impl AppCoordinator {
                 | Topics::LIVE
                 | Topics::SETTINGS,
         ) {
-            let tab = shown_tab(state);
-            let carried = crate::counted::carried();
+            let mut token = crate::counted::token();
             let mut owed = self.cli_active_tab_owed.lock();
-            let carried = match owed.as_ref() {
-                Some(prev) if prev.carried != carried => {
-                    ardia_telemetry::counts::counting_under(None, crate::counted::carried)
-                }
-                _ => carried,
-            };
-            *owed = Some(PendingActiveTab { tab, carried });
+            if owed.as_ref().is_some_and(|prev| prev.token != token) {
+                token = None;
+            }
+            *owed = Some(PendingActiveTab { revision, token });
         }
     }
 
-    pub(crate) fn report_cli_active_tab_owed(&self) {
-        let owed = self.cli_active_tab_owed.lock().take();
-        if let Some(pending) = owed {
-            let _counting = pending.carried.enter();
-            self.report_cli_active_tab_for(pending.tab);
+    pub(crate) fn report_cli_active_tab_owed(&self, showing_windows: bool) {
+        let pending = {
+            let mut owed = self.cli_active_tab_owed.lock();
+            if showing_windows {
+                owed.clone()
+            } else {
+                owed.take()
+            }
+        };
+        if let Some(pending) = pending {
+            let (revision, state) = self.store().current();
+            let token = pending.token.filter(|_| pending.revision == revision);
+            ardia_telemetry::counts::counting_under(token, || {
+                self.report_cli_active_tab_for(&state);
+            });
         }
     }
 
     pub(crate) fn report_cli_active_tab(&self) {
         if !self.on_main_thread() {
-            self.post(|coordinator| coordinator.report_cli_active_tab());
+            self.post_effect_under(crate::counted::token(), Self::report_cli_active_tab);
             return;
         }
-        self.report_cli_active_tab_for(shown_tab(&self.store().snapshot()));
+        self.report_cli_active_tab_for(&self.store().snapshot());
     }
 
-    fn report_cli_active_tab_for(&self, tab: Option<TabId>) {
+    fn report_cli_active_tab_for(&self, state: &BrowserState) {
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
             return;
         };
-        if !self.program_control_on() {
+        if !state.settings.cli_control {
             return;
         }
-        let engine_tab = tab.and_then(|tab| self.engine_tab(&tab));
+        let engine_tab = shown_tab(state).and_then(|tab| self.engine_tab(&tab));
         let sent = self.bridge.lock().cli_active_tab;
         if engine_tab.is_some() && sent.tab == engine_tab {
             return;
@@ -265,6 +272,44 @@ mod tests {
             .get("cli_active_tab_reports")
             .and_then(Value::as_u64)
             .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_window_show_turn_publishes_the_latest_commit_even_before_its_notification() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let _started = crate::telemetry::test_client::start_isolated(true);
+        let world = World::new(2);
+        let on = ardia_telemetry::consent_now();
+        assert!(on.is_some());
+        reported(&world);
+        counted(&on);
+        let app = world.app.clone();
+        let first = world.hidden[0].clone();
+        let second = world.hidden[1].clone();
+        let _subscription = world.app.store().subscribe(
+            ardia_state::Interest::Topics(Topics::ALL),
+            move |update| {
+                if shown_tab(&update.state).as_ref() == Some(&first) {
+                    let _unshared = ardia_telemetry::counts::counting_nothing();
+                    app.dispatch_quietly(Action::ActivateTab {
+                        tab: second.clone(),
+                    });
+                    app.windows_waiting_to_show
+                        .store(true, std::sync::atomic::Ordering::Release);
+                    app.pump();
+                }
+            },
+        );
+        world.app.dispatch_quietly(Action::ActivateTab {
+            tab: world.hidden[0].clone(),
+        });
+        assert_eq!(
+            reported(&world),
+            [json!(chrome_tab(&world, &world.hidden[1]))]
+        );
+        assert_eq!(counted(&on), 0);
+        world.pump();
+        assert!(reported(&world).is_empty());
     }
 
     #[test]

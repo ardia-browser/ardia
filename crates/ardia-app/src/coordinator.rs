@@ -156,7 +156,7 @@ pub struct AppCoordinator {
     touched: Mutex<HashMap<WindowId, bool>>,
     spare_renderer_due: Mutex<Option<EngineProfileId>>,
     pub(crate) launch_spare_after_present: Mutex<Option<WindowId>>,
-    pub(crate) dirty: AtomicBool,
+    dirty: AtomicBool,
     pub(crate) cli_active_tab_owed: Mutex<Option<crate::cli_active_tab::PendingActiveTab>>,
     pub(crate) app_icon_stale: AtomicBool,
     menu_revision: AtomicU64,

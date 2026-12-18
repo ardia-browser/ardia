@@ -1452,43 +1452,44 @@ fn pump_skips_reconcile_and_profile_info_on_scroll_and_progress_events() {
 #[test]
 fn a_tab_switch_reconciles_once_however_it_is_asked() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    let (app, _mock) = plain_app();
-    let first = app.active_tab().expect("active tab");
-    let second = app
-        .dispatch_action(Action::NewTab {
-            window: app.store().snapshot().window_order[0].clone(),
-            tab: Default::default(),
-        })
-        .unwrap()
-        .tab
-        .expect("second tab");
-    let settle = || while app.pump().rounds > 0 {};
-    let runs = || app.reconcile_runs.load(Ordering::Relaxed);
-    settle();
+    let world = crate::tab_lifecycle::tests::World::new(1);
+    let app = &world.app;
+    let first = world.hidden[0].clone();
+    let second = world.front.clone();
+    let before = app.reconcile_runs();
+    app.dispatch(Action::ActivateTab { tab: first.clone() });
+    world.pump();
+    assert_eq!(app.active_tab(), Some(first.clone()));
+    assert_eq!(app.reconcile_runs(), before + 1, "UI switch and its echo");
 
-    let before = runs();
-    app.dispatch_action(Action::ActivateTab { tab: first })
-        .unwrap();
-    settle();
-    assert_eq!(runs(), before + 1, "a switch asked on the main thread");
-
+    world.engine.emit(EngineEvent::ActivationRequested {
+        tab: world.engine_tab(&first),
+        reason: "focus".into(),
+        from_other_app: false,
+    });
     app.post(move |app| {
         app.dispatch_action(Action::ActivateTab { tab: second })
             .unwrap();
     });
-    settle();
-    assert_eq!(runs(), before + 2, "a switch asked from a queued job");
+    world.pump();
+    assert_eq!(app.active_tab(), Some(world.front.clone()));
+    assert_eq!(
+        app.reconcile_runs(),
+        before + 2,
+        "queued switch after events"
+    );
 
     app.post(|_| {});
-    settle();
-    assert_eq!(runs(), before + 3, "a job that ran no pass is owed one");
+    world.pump();
+    assert_eq!(app.reconcile_runs(), before + 3, "a job that ran no pass");
 
     app.post(|app| {
         app.reconcile();
         app.mark_dirty();
     });
-    settle();
-    assert_eq!(runs(), before + 5, "work marked after a pass began");
+    world.pump();
+    assert_eq!(app.reconcile_runs(), before + 5, "work after a pass began");
+    assert!(!app.has_pending_work());
 }
 
 #[test]

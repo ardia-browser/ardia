@@ -11,14 +11,13 @@ struct AppearancePage: View {
   @State private var clarityDraft: GlassClarity?
 
   var body: some View {
-    let style = services.choice(.interfaceStyle, as: InterfaceStyle.self)
     let storedClarity = GlassClarity(services.number(.glassClarity))
     let clarity = clarityDraft ?? storedClarity
     let look = model.spaceLook
     let editedPreset = services.text(.color).flatMap(SpacePreset.init(rawValue:)).flatMap { services.editedPreset($0) == nil ? nil : $0 }
     Form {
       Section {
-        AppearancePreview(look: look, style: style, clarity: clarity, matchesPage: services.bool(.barMatchesPage))
+        AppearancePreview(look: look, clarity: clarity, matchesPage: services.bool(.barMatchesPage), tinted: services.choice(.barTint, as: BarTint.self) == .bar)
           .padding(.vertical, Spacing.hairline)
       }
       Section(String(localized: "Color")) {
@@ -40,19 +39,12 @@ struct AppearancePage: View {
         }
       }
       Section {
-        StylePictures(selected: style, look: look) { services.setChoice(.interfaceStyle, $0) }
+        ClaritySlider(stored: storedClarity, draft: $clarityDraft) { services.set(.glassClarity, to: .number($0.value)) }
+          .disabled(reduceTransparency)
       } header: {
-        Text("Interface Style")
+        Text("Glass")
       } footer: {
         if reduceTransparency { Text("Reduce Transparency makes the bar opaque.") }
-      }
-      if style == .glass {
-        Section {
-          ClaritySlider(stored: storedClarity, draft: $clarityDraft) { services.set(.glassClarity, to: .number($0.value)) }
-            .disabled(reduceTransparency)
-        } header: {
-          Text("Glass")
-        }
       }
       Section {
         Toggle(String(localized: "Match Bar to Page"), isOn: services.binding(.barMatchesPage))
@@ -61,7 +53,6 @@ struct AppearancePage: View {
         }
         .pickerStyle(.menu)
         .tint(.secondary)
-        Toggle(String(localized: "Tint New Tab Menu"), isOn: services.binding(.tintNewTabMenu))
       }
       Section {
         Picker(String(localized: "Light or Dark"), selection: Binding(
@@ -292,83 +283,11 @@ struct Swatch: View {
   }
 }
 
-struct StylePictures: View {
-  let selected: InterfaceStyle
-  let look: SpaceLook
-  let pick: (InterfaceStyle) -> Void
-
-  var body: some View {
-    HStack(spacing: Spacing.page) {
-      ForEach(InterfaceStyle.allCases) { style in
-        Button { pick(style) } label: {
-          VStack(spacing: Spacing.tight) {
-            StyleThumb(style: style, look: look)
-              .frame(height: 96)
-              .clipShape(.rect(cornerRadius: Radius.control, style: .continuous))
-              .overlay {
-                RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(.separator, lineWidth: 0.5)
-              }
-              .padding(3)
-              .overlay {
-                if selected == style {
-                  RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(RGBA(SpaceInk.accent(for: look, dark: false).ink).color, lineWidth: 2.5)
-                }
-              }
-            Text(style.title).font(.subheadline)
-            ZStack {
-              if selected == style {
-                Circle().fill(.tint)
-                Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
-              } else {
-                Circle().strokeBorder(.tertiary, lineWidth: 1.5)
-              }
-            }
-            .frame(width: 22, height: 22)
-          }
-          .frame(maxWidth: .infinity)
-          .contentShape(.rect)
-        }
-        .buttonStyle(.ardiaFilled)
-        .accessibilityLabel(Text(style.title))
-        .accessibilityAddTraits(selected == style ? [.isSelected, .isButton] : .isButton)
-      }
-    }
-    .padding(.vertical, Spacing.tight)
-    .sensoryFeedback(.selection, trigger: selected)
-  }
-}
-
-struct StyleThumb: View {
-  let style: InterfaceStyle
-  let look: SpaceLook
-
-  var body: some View {
-    VStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: 5) {
-        Capsule().fill(ColorRoles.previewPlaceholderStrong.color).frame(width: 70, height: 6)
-        Capsule().fill(RGBA(look.swatch).color.opacity(0.45)).frame(width: 90, height: 6)
-        Capsule().fill(ColorRoles.previewPlaceholderMuted.color).frame(width: 75, height: 6)
-      }
-      .padding(10)
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      .background(ColorRoles.previewDarkPage.color)
-      Capsule()
-        .fill(style == .glass ? RGBA(look.swatch).color.mix(with: .black, by: 0.4) : ColorRoles.classicBarSurface.dark.color)
-        .frame(height: 20)
-        .padding(.horizontal, Spacing.tight)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity)
-        .background(RGBA(look.swatch).color)
-    }
-    .environment(\.colorScheme, .dark)
-  }
-}
-
 struct AppearancePreview: View {
   let look: SpaceLook
-  let style: InterfaceStyle
   let clarity: GlassClarity
   let matchesPage: Bool
+  let tinted: Bool
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
@@ -386,7 +305,7 @@ struct AppearancePreview: View {
       .padding(Spacing.page)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .background(page)
-      MiniBar(style: style, clarity: clarity, tint: RGBA(look.swatch).color, dark: matchesPage ? pageDark : colorScheme == .dark)
+      MiniBar(clarity: clarity, tint: tinted ? SpaceInk.glassTint(for: look, incognito: false)?.color : nil, dark: matchesPage ? pageDark : colorScheme == .dark)
         .padding(Spacing.small)
         .frame(height: 72)
         .frame(maxWidth: .infinity)
@@ -400,17 +319,16 @@ struct AppearancePreview: View {
   }
 
   private var label: String {
-    var parts = [String(localized: "Preview"), style.title]
-    if style == .glass { parts.append(String(localized: "Clarity \(clarity.title())")) }
+    var parts = [String(localized: "Preview"), String(localized: "Clarity \(clarity.title())")]
+    if tinted { parts.append(String(localized: "Tinted Bar")) }
     parts.append(matchesPage ? String(localized: "Match Bar to Page on") : String(localized: "Match Bar to Page off"))
     return parts.joined(separator: ", ")
   }
 }
 
 struct MiniBar: View {
-  let style: InterfaceStyle
   let clarity: GlassClarity
-  let tint: Color
+  let tint: Color?
   let dark: Bool
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -439,18 +357,12 @@ struct MiniBar: View {
       .background { surface(Circle()) }
   }
 
-  @ViewBuilder
   private func surface(_ shape: some Shape) -> some View {
-    switch style {
-    case .glass:
-      Color.clear
-        .glassEffect(clarity.glass.tint(tint.opacity(0.35)), in: shape)
-        .overlay {
-          if !reduceTransparency { shape.fill(clarity.veilColor(dark: dark)) }
-        }
-    case .classic:
-      shape.fill(ColorRoles.classicBarSurface.resolved(for: dark ? .dark : .light).color)
-    }
+    Color.clear
+      .glassEffect(clarity.glass.tint(tint), in: shape)
+      .overlay {
+        if !reduceTransparency { shape.fill(clarity.veilColor(dark: dark)) }
+      }
   }
 }
 

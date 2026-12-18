@@ -13,6 +13,8 @@ use gpui::{
 
 use crate::HostCommand;
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
+use crate::media::call_card::{call_controls_row, call_marks, call_tick_ms, call_title};
+use crate::media::call_controls::resting_call_button;
 use crate::media::marquee::marquee;
 use crate::media::mini_player::{
     animating, artwork, end_seek, mute_title, muted, next_elapsed_tick_ms, next_remaining_tick_ms,
@@ -36,23 +38,24 @@ use crate::window::chrome::Chrome;
 
 mod keyboard;
 
-use keyboard::{keyboard_button, keyboard_switch, keyboard_target, stack_opener, switch_to};
+pub(crate) use keyboard::keyboard_button;
+use keyboard::{keyboard_switch, keyboard_target, stack_opener, switch_to};
 
 pub const ROW_HEIGHT: f32 = 40.0;
-const ROW_INSET: f32 = space::S;
-const TRAILING_INSET: f32 = space::XS;
-const ART: f32 = 28.0;
+pub(super) const ROW_INSET: f32 = space::S;
+pub(super) const TRAILING_INSET: f32 = space::XS;
+pub(super) const ART: f32 = 28.0;
 const LIVE_DOT: f32 = 6.0;
-const BUTTON: f32 = icon_button::M.box_size;
+pub(super) const BUTTON: f32 = icon_button::M.box_size;
 
 pub fn close_corner_inset() -> f32 {
     (radius::card() - radius::badge()).max(TRAILING_INSET)
 }
-const TITLE_HEIGHT: f32 = 16.0;
-const ARTIST_HEIGHT: f32 = 14.0;
+pub(super) const TITLE_HEIGHT: f32 = 16.0;
+pub(super) const ARTIST_HEIGHT: f32 = 14.0;
 const TITLE_DROP: f32 = ARTIST_HEIGHT / 2.0;
 const SEEK_ROW: f32 = 18.0;
-const CONTROLS_ROW: f32 = 32.0;
+pub(super) const CONTROLS_ROW: f32 = 32.0;
 const CONTROLS_GAP: f32 = space::S;
 const CONTROLS_LIFT: f32 = space::S;
 const TRANSPORT_BUTTONS_WIDTH: f32 = 4.0 * BUTTON + icon_button::L.box_size;
@@ -61,6 +64,8 @@ const PIN_HANDOFF: f32 = 0.5;
 const EXPANDED_BOTTOM: f32 = space::XS;
 pub const EXPANDED_HEIGHT: f32 = ROW_HEIGHT + SEEK_ROW + CONTROLS_ROW + EXPANDED_BOTTOM;
 pub const GROWTH: f32 = EXPANDED_HEIGHT - ROW_HEIGHT;
+pub const CALL_GROWTH: f32 = CONTROLS_ROW + EXPANDED_BOTTOM;
+pub const CALL_EXPANDED_HEIGHT: f32 = ROW_HEIGHT + CALL_GROWTH;
 const HOVER_SLOP: f32 = space::M;
 pub const EXPAND_MS: f32 = duration::ms(duration::MEDIUM);
 pub const COLLAPSE_MS: f32 = duration::ms(duration::MEDIUM);
@@ -324,7 +329,15 @@ fn ramp(p: f32, from: f32, to: f32) -> f32 {
     ((p - from) / (to - from)).clamp(0.0, 1.0)
 }
 
+pub fn growth(call: bool) -> f32 {
+    if call { CALL_GROWTH } else { GROWTH }
+}
+
 pub fn reveal(p: f32, pin: f32) -> Reveal {
+    reveal_grown(p, pin, GROWTH)
+}
+
+pub fn reveal_grown(p: f32, pin: f32, growth: f32) -> Reveal {
     Reveal {
         trailing: (1.0 - ramp(p, 0.0, TRAILING_FADE_END)).max(ramp(pin, PIN_HANDOFF, 1.0)),
         unpinned: 1.0 - ramp(pin, 0.0, PIN_HANDOFF),
@@ -332,7 +345,7 @@ pub fn reveal(p: f32, pin: f32) -> Reveal {
         artist: ramp(p, 0.3, 1.0),
         seek: ramp(p, 0.7, 1.0),
         controls: ramp(p, TRAILING_FADE_END, 1.0),
-        controls_lift: (-GROWTH + CONTROLS_LIFT) * (1.0 - p),
+        controls_lift: (-growth + CONTROLS_LIFT) * (1.0 - p),
         closing: ramp(p, 0.5, 1.0),
     }
 }
@@ -544,11 +557,11 @@ impl gpui::Element for OnSlot {
     }
 }
 
-fn card_height(p: f32, slot_expanded: bool) -> f32 {
+fn card_height(p: f32, slot_expanded: bool, growth: f32) -> f32 {
     if slot_expanded {
-        EXPANDED_HEIGHT
+        ROW_HEIGHT + growth
     } else {
-        ROW_HEIGHT + GROWTH * p
+        ROW_HEIGHT + growth * p
     }
 }
 
@@ -598,15 +611,15 @@ fn stack_reveal(p: f32, slot_expanded: bool) -> f32 {
     if slot_expanded { 1.0 } else { p }
 }
 
-pub fn group_height(p: f32, slot_expanded: bool, siblings: Siblings) -> f32 {
-    card_height(p, slot_expanded) + siblings.stack_height() * stack_reveal(p, slot_expanded)
+pub fn group_height(p: f32, slot_expanded: bool, siblings: Siblings, growth: f32) -> f32 {
+    card_height(p, slot_expanded, growth) + siblings.stack_height() * stack_reveal(p, slot_expanded)
 }
 
 pub fn stack_row_bottom(index: usize, card: f32, reveal: f32) -> f32 {
     card + (STACK_GAP + index as f32 * (STACK_ROW + STACK_GAP)) * reveal
 }
 
-fn card_width(c: &Chrome) -> f32 {
+pub(super) fn card_width(c: &Chrome) -> f32 {
     (c.layout.sidebar_width - 2.0 * ardia_theme::layout::sidebar::INSET).max(0.0)
 }
 
@@ -893,37 +906,6 @@ fn play_button(
     )
 }
 
-fn mute_button(
-    c: &Chrome,
-    key: &str,
-    slot: &str,
-    tab: &Tab,
-    call: bool,
-    enabled: bool,
-) -> AnyElement {
-    let host = Arc::clone(c.host);
-    let tab_for_press = tab.clone();
-    icon_button(
-        c,
-        format!("{key}:{slot}"),
-        if muted(c, tab) {
-            "speaker.slash.fill"
-        } else {
-            "speaker.wave.2.fill"
-        },
-        icon_button::M,
-        mute_title(c, tab),
-        enabled,
-        None,
-        move |_, _| {
-            if call {
-                ardia_telemetry::counts::count("media_card_call_mutes");
-            }
-            toggle_mute(&host, &tab_for_press)
-        },
-    )
-}
-
 fn controls(
     c: &Chrome,
     key: &str,
@@ -945,6 +927,9 @@ fn controls(
     let inner = (card_width(c) - 2.0 * (ROW_INSET + 2.0)).max(0.0);
     let controls_gap = ((inner - TRANSPORT_BUTTONS_WIDTH) / 4.0).clamp(0.0, CONTROLS_GAP);
     let hold = |index: usize| Some((motion_key.to_owned(), index));
+    if call {
+        return call_controls_row(c, key, tab, &session.now, r.controls, open, live);
+    }
     div()
         .px(px(ROW_INSET + 2.0))
         .flex()
@@ -973,37 +958,35 @@ fn controls(
                         .items_center()
                         .gap(px(controls_gap))
                         .opacity(1.0 - open)
-                        .when(!call, |this| {
-                            this.child(icon_button(
-                                c,
-                                format!("{key}:back"),
-                                icons.back,
-                                icon_button::M,
-                                icons.back_tip,
-                                live,
-                                hold(BACK_HOLD),
-                                act(c, &tab.id, MediaAction::Back),
-                            ))
-                            .child(play_button(
-                                c,
-                                key,
-                                &tab.id,
-                                playing,
-                                true,
-                                live,
-                                hold(PLAY_HOLD),
-                            ))
-                            .child(icon_button(
-                                c,
-                                format!("{key}:ahead"),
-                                icons.ahead,
-                                icon_button::M,
-                                icons.ahead_tip,
-                                live,
-                                hold(AHEAD_HOLD),
-                                act(c, &tab.id, MediaAction::Ahead),
-                            ))
-                        }),
+                        .child(icon_button(
+                            c,
+                            format!("{key}:back"),
+                            icons.back,
+                            icon_button::M,
+                            icons.back_tip,
+                            live,
+                            hold(BACK_HOLD),
+                            act(c, &tab.id, MediaAction::Back),
+                        ))
+                        .child(play_button(
+                            c,
+                            key,
+                            &tab.id,
+                            playing,
+                            true,
+                            live,
+                            hold(PLAY_HOLD),
+                        ))
+                        .child(icon_button(
+                            c,
+                            format!("{key}:ahead"),
+                            icons.ahead,
+                            icon_button::M,
+                            icons.ahead_tip,
+                            live,
+                            hold(AHEAD_HOLD),
+                            act(c, &tab.id, MediaAction::Ahead),
+                        )),
                 )
                 .child(div().opacity(r.unpinned).map(|this| {
                     if video {
@@ -1081,6 +1064,7 @@ fn row(
     step: &Stepped,
     motion_key: Option<&str>,
 ) -> AnyElement {
+    let call = session.now.is_call(c.host.media_access(&tab.id));
     let title = session_title(tab, session);
     let artist = session_artist(tab, session);
     let reset = format!("{title}|{artist}");
@@ -1130,7 +1114,7 @@ fn row(
                     }
                 }),
         )
-        .when(session.now.is_live(), |this| {
+        .when(!call && session.now.is_live(), |this| {
             this.child(
                 div()
                     .id("live")
@@ -1142,7 +1126,7 @@ fn row(
                     .bg(c.p.destructive),
             )
         })
-        .when(muted(c, tab), |this| {
+        .when(!call && muted(c, tab), |this| {
             this.child(
                 div()
                     .flex_none()
@@ -1162,32 +1146,36 @@ fn row(
                     )),
             )
         })
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .ml(px(space::S))
-                .flex()
-                .flex_col()
-                .when(has_artist, |this| this.relative().top(px(r.title_drop)))
-                .child(
-                    div().h(px(TITLE_HEIGHT)).flex().child(
-                        marquee(key, &reset, iterations, "title", title)
-                            .size(12.0, TITLE_HEIGHT - 1.0)
-                            .weight(FontWeight::SEMIBOLD)
-                            .color(c.p.text),
-                    ),
-                )
-                .when(has_artist, |this| {
-                    this.child(
-                        div().h(px(ARTIST_HEIGHT)).flex().opacity(r.artist).child(
-                            marquee(key, &reset, iterations, "artist", artist)
-                                .size(11.0, ARTIST_HEIGHT)
-                                .color(c.p.text_secondary),
-                        ),
-                    )
-                }),
-        );
+        .map(|this| {
+            let title_line = marquee(key, &reset, iterations, "title", title)
+                .size(12.0, TITLE_HEIGHT - 1.0)
+                .weight(FontWeight::SEMIBOLD)
+                .color(c.p.text);
+            if call {
+                return this
+                    .child(call_title(c, tab, session, r, title_line))
+                    .children(call_marks(c, tab, r.trailing));
+            }
+            this.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .ml(px(space::S))
+                    .flex()
+                    .flex_col()
+                    .when(has_artist, |this| this.relative().top(px(r.title_drop)))
+                    .child(div().h(px(TITLE_HEIGHT)).flex().child(title_line))
+                    .when(has_artist, |this| {
+                        this.child(
+                            div().h(px(ARTIST_HEIGHT)).flex().opacity(r.artist).child(
+                                marquee(key, &reset, iterations, "artist", artist)
+                                    .size(11.0, ARTIST_HEIGHT)
+                                    .color(c.p.text_secondary),
+                            ),
+                        )
+                    }),
+            )
+        });
     let Some(motion_key) = motion_key else {
         return element.into_any_element();
     };
@@ -1305,10 +1293,14 @@ fn reserved_slot(c: &Chrome, profile: &ProfileId, docked: bool) -> Option<AnyEle
         note_shown_profile(window, profile, true);
     }
     let siblings = Siblings::of(players.len() - 1, card_width(c));
+    let call = players
+        .first()
+        .is_some_and(|(tab, _, s)| s.now.is_call(c.host.media_access(tab)));
+    let grown = growth(call);
     let now = crate::sidebar::motion_clock::now();
     let height = MOTIONS.with(|m| {
         m.borrow().get(&motion_key).map_or(ROW_HEIGHT, |m| {
-            group_height(m.progress(now), m.slot_expanded(), siblings)
+            group_height(m.progress(now), m.slot_expanded(), siblings, grown)
         })
     });
     let room = div()
@@ -1447,12 +1439,17 @@ fn card(
     with_motion(&motion_key, |m| {
         m.keep_rows(siblings.stacked, opens_by_keyboard);
         m.keep_controls(!call, video);
+        if call {
+            m.hold_row(CLOSE_HOLD, false);
+        }
     });
     let show_time_left = shows_time_left(c, &tab_id, &session);
     let step = stepped(key, &motion_key, now, !show_time_left);
-    let r = reveal(step.p, step.pin);
+    let grown = growth(call);
+    let r = reveal_grown(step.p, step.pin, grown);
     let settled = visible && step.expanded && step.slot_expanded;
     let playing = session.now.is_playing();
+    let call_tick = call_tick_ms(call && r.artist > 0.0, &session.now);
     let tick_ms = show_time_left
         .then(|| {
             let duration = session.now.duration.unwrap_or(0.0);
@@ -1465,9 +1462,10 @@ fn card(
                 r.seek > 0.0,
             )
         })
-        .flatten();
+        .flatten()
+        .or(call_tick);
     let below = if docked { 0.0 } else { HOVER_SLOP };
-    let height = card_height(step.p, step.slot_expanded);
+    let height = card_height(step.p, step.slot_expanded, grown);
     let unfold = stack_reveal(step.p, step.slot_expanded);
     let stack_height = siblings.stack_height();
     let chips_width = siblings.chips_width();
@@ -1489,6 +1487,7 @@ fn card(
     } else {
         div().w(px(BUTTON)).into_any_element()
     };
+    let close_reserve = BUTTON + close_corner_inset() - TRAILING_INSET;
     let primary = div()
         .debug_selector(|| "sidebar-player".into())
         .absolute()
@@ -1540,34 +1539,38 @@ fn card(
                             div()
                                 .debug_selector(|| "sidebar-player-close-slot".into())
                                 .relative()
-                                .min_w(px(BUTTON + close_corner_inset() - TRAILING_INSET))
+                                .min_w(px(close_reserve * if call { r.trailing } else { 1.0 }))
                                 .h(px(BUTTON))
                                 .flex()
                                 .items_center()
                                 .justify_end()
-                                .child(div().invisible().child(room))
-                                .child(
-                                    div()
-                                        .debug_selector(|| "sidebar-player-close".into())
-                                        .absolute()
-                                        .top(px(close_corner_inset() - (ROW_HEIGHT - BUTTON) / 2.0))
-                                        .right(px(close_corner_inset() - TRAILING_INSET))
-                                        .opacity(r.closing)
-                                        .child(icon_button(
-                                            c,
-                                            format!("{key}:close"),
-                                            "xmark",
-                                            icon_button::M,
-                                            "Close Player",
-                                            settled,
-                                            Some((motion_key.clone(), CLOSE_HOLD)),
-                                            move |_, _| {
-                                                close_host.send(HostCommand::DismissPlayer(
-                                                    close_tab.clone(),
-                                                ))
-                                            },
-                                        )),
-                                ),
+                                .when(!call, |this| this.child(div().invisible().child(room)))
+                                .when(!call, |this| {
+                                    this.child(
+                                        div()
+                                            .debug_selector(|| "sidebar-player-close".into())
+                                            .absolute()
+                                            .top(px(
+                                                close_corner_inset() - (ROW_HEIGHT - BUTTON) / 2.0
+                                            ))
+                                            .right(px(close_corner_inset() - TRAILING_INSET))
+                                            .opacity(r.closing)
+                                            .child(icon_button(
+                                                c,
+                                                format!("{key}:close"),
+                                                "xmark",
+                                                icon_button::M,
+                                                "Close Player",
+                                                settled,
+                                                Some((motion_key.clone(), CLOSE_HOLD)),
+                                                move |_, _| {
+                                                    close_host.send(HostCommand::DismissPlayer(
+                                                        close_tab.clone(),
+                                                    ))
+                                                },
+                                            )),
+                                    )
+                                }),
                         ),
                 ),
         )
@@ -1593,7 +1596,7 @@ fn card(
                     .map(|this| {
                         let enabled = visible && (step.pinned || !settled);
                         if call {
-                            this.child(mute_button(c, key, "call-mute", &tab, true, enabled))
+                            this.child(resting_call_button(c, key, &tab, enabled))
                         } else if show_time_left {
                             this.child(time_left(c, key, &tab_id, &session, enabled))
                         } else {
@@ -1688,8 +1691,9 @@ fn card(
             )
     });
     let pill_room = if video { BUTTON + CONTROLS_GAP } else { 0.0 };
+    let seek_row = if call { 0.0 } else { SEEK_ROW };
     let pill_bottom =
-        height - (ROW_HEIGHT + r.controls_lift + SEEK_ROW + (CONTROLS_ROW + BUTTON) / 2.0);
+        height - (ROW_HEIGHT + r.controls_lift + seek_row + (CONTROLS_ROW + BUTTON) / 2.0);
     let pill = visible.then(|| {
         div()
             .absolute()
@@ -1727,7 +1731,7 @@ fn card(
                 .right(px(zone_right))
                 .bottom(px(-below))
                 .h(px(if step.expanded {
-                    EXPANDED_HEIGHT + stack_height
+                    ROW_HEIGHT + grown + stack_height
                 } else {
                     ROW_HEIGHT
                 } + HOVER_SLOP
@@ -1841,9 +1845,9 @@ mod tests {
     #[test]
     fn the_stack_unfolds_from_the_cards_top_edge() {
         let siblings = Siblings::of(2, 400.0);
-        assert_eq!(group_height(0.0, false, siblings), ROW_HEIGHT);
+        assert_eq!(group_height(0.0, false, siblings, GROWTH), ROW_HEIGHT);
         assert_eq!(
-            group_height(1.0, true, siblings),
+            group_height(1.0, true, siblings, GROWTH),
             EXPANDED_HEIGHT + 2.0 * (STACK_ROW + STACK_GAP)
         );
         assert_eq!(stack_row_bottom(0, ROW_HEIGHT, 0.0), ROW_HEIGHT);
@@ -1855,7 +1859,7 @@ mod tests {
         let mut last = 0.0;
         for step in 0..=20 {
             let p = step as f32 / 20.0;
-            let h = group_height(p, false, siblings);
+            let h = group_height(p, false, siblings, GROWTH);
             assert!(h >= last, "the group only grows while opening");
             last = h;
         }
@@ -1885,6 +1889,25 @@ mod tests {
         assert_eq!(EXPANDED_HEIGHT, 94.0);
         assert_eq!(GROWTH, 54.0);
         assert_eq!(SIDEBAR_PLAYER_HEIGHT, 48.0);
+    }
+
+    #[test]
+    fn a_call_card_opens_to_76pt_with_its_controls_row_on_the_resting_row() {
+        assert_eq!(CALL_EXPANDED_HEIGHT, 76.0);
+        assert_eq!(growth(true), CALL_GROWTH);
+        assert_eq!(growth(false), GROWTH);
+        let controls_centre_from_bottom = EXPANDED_BOTTOM + CONTROLS_ROW / 2.0;
+        assert_eq!(
+            controls_centre_from_bottom,
+            ROW_HEIGHT / 2.0,
+            "the open card's mic lands where the resting mic was"
+        );
+        assert_eq!(reveal_grown(1.0, 0.0, CALL_GROWTH).controls_lift, 0.0);
+        assert_eq!(
+            card_height(1.0, true, CALL_GROWTH),
+            CALL_EXPANDED_HEIGHT,
+            "a call card has no seek row"
+        );
     }
 
     #[test]

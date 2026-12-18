@@ -238,6 +238,7 @@ pub enum HostCall {
         action: crate::media::session::MediaAction,
     },
     DismissPlayer(TabId),
+    Call(TabId, crate::media::call::CallControl),
     ChooseSidebarPlayer(TabId),
     AnswerDisplay {
         tab: TabId,
@@ -778,6 +779,8 @@ impl MockUiHost {
             .lock()
             .media_access
             .insert(tab.clone(), access);
+        let now = crate::media::mini_player::now_ms();
+        self.media.lock().calls.note_capture(tab, access, now);
         self.signal.emit(crate::host_data::HostTopics::PAGE);
     }
 
@@ -799,7 +802,7 @@ impl MockUiHost {
         now_ms: f64,
     ) {
         let state = self.store.snapshot();
-        self.media.lock().apply(&state, tab, report, now_ms);
+        self.media.lock().apply_call(&state, tab, report, now_ms);
         self.signal.emit(crate::host_data::HostTopics::PAGE);
     }
 
@@ -1713,6 +1716,10 @@ impl UiHost for MockUiHost {
         self.media.lock().session(tab_id).cloned()
     }
 
+    fn call_mute(&self, tab_id: &TabId) -> crate::media::call::CallMute {
+        self.media.lock().calls.mute(tab_id)
+    }
+
     fn display_request(&self, tab_id: &TabId) -> Option<crate::media::share::DisplayRequest> {
         self.display.lock().get(tab_id).cloned()
     }
@@ -1797,7 +1804,7 @@ impl UiHost for MockUiHost {
 
     fn shows_mini_player(&self, tab_id: &TabId) -> bool {
         let state = self.store.snapshot();
-        self.media.lock().shows_mini_player(&state, tab_id)
+        self.media.lock().shows_hover_player(&state, tab_id)
     }
 
     fn window_corner(&self, _window: &gpui::Window) -> Option<crate::host::WindowCorner> {
@@ -1919,6 +1926,10 @@ impl UiHost for MockUiHost {
                     .lock()
                     .action(&tab, action, crate::media::mini_player::now_ms());
                 self.record(HostCall::MediaAction { tab, action });
+            }
+            HostCommand::Call(tab, control) => {
+                self.media.lock().calls.toggle(&tab, control);
+                self.record(HostCall::Call(tab, control));
             }
             HostCommand::DismissPlayer(tab) => {
                 self.media.lock().dismiss(&tab);

@@ -1587,7 +1587,7 @@ fn pip_calls(browser: &Browser, tab: &TabId) -> usize {
         .count()
 }
 
-fn set_sidebar_width(browser: &Browser, cx: &mut TestAppContext, width: f32) {
+pub(super) fn set_sidebar_width(browser: &Browser, cx: &mut TestAppContext, width: f32) {
     browser.patch(
         cx,
         ardia_state::settings::SettingsPatch::new().set("sidebarWidth", width),

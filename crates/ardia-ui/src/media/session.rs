@@ -4,7 +4,6 @@ use ardia_state::model::PageKind;
 use ardia_state::tabs::Tab;
 use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
 
-use crate::host_data::MediaCapture;
 use serde_json::Value;
 
 pub const SKIP_SECONDS: f64 = 15.0;
@@ -118,15 +117,6 @@ impl NowPlaying {
         self.duration.is_none()
     }
 
-    fn has_action(&self, action: &str) -> bool {
-        self.actions.iter().any(|a| a == action)
-    }
-
-    pub fn is_call(&self, capture: MediaCapture) -> bool {
-        CALL_ACTIONS.iter().any(|action| self.has_action(action))
-            || (self.is_live() && (capture.camera || capture.microphone))
-    }
-
     pub fn position_at(&self, now_ms: f64) -> f64 {
         let elapsed = if self.is_playing() {
             (now_ms - self.timestamp) / 1000.0 * if self.rate == 0.0 { 1.0 } else { self.rate }
@@ -146,8 +136,6 @@ impl NowPlaying {
         }
     }
 }
-
-const CALL_ACTIONS: [&str; 3] = ["togglemicrophone", "togglecamera", "hangup"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransportIcons {
@@ -277,6 +265,7 @@ pub enum MediaCommand {
     SeekBy(f64),
     SeekTo(f64),
     SetVolume(f64),
+    HangUp,
 }
 
 impl MediaCommand {
@@ -290,6 +279,7 @@ impl MediaCommand {
             MediaCommand::SeekBy(seconds) => ("seekBy", seconds),
             MediaCommand::SeekTo(seconds) => ("seekTo", seconds),
             MediaCommand::SetVolume(level) => ("volume", level),
+            MediaCommand::HangUp => ("hangup", 0.0),
         }
     }
 
@@ -408,6 +398,7 @@ pub struct MediaBook {
     hidden_before: HashSet<TabId>,
     shared_players: HashMap<WindowId, Option<TabId>>,
     own_players: HashMap<(WindowId, ProfileId), TabId>,
+    pub calls: crate::media::call::CallBook,
 }
 
 fn active_of(
@@ -467,7 +458,7 @@ fn is_hidden_player_tab(state: &BrowserState, tab: &TabId) -> bool {
     state.settings.sidebar_media_controls && !is_tab_shown(state, tab, Some(profile))
 }
 
-fn pinned_with_media_controls(state: &BrowserState, tab: &TabId) -> bool {
+pub(crate) fn pinned_with_media_controls(state: &BrowserState, tab: &TabId) -> bool {
     state.settings.sidebar_media_controls
         && state
             .tab(tab.as_str())
@@ -487,6 +478,7 @@ impl MediaBook {
         self.left_paused.remove(tab);
         self.pip_open.remove(tab);
         self.hidden_before.remove(tab);
+        self.calls.forget(tab);
         self.own_players.retain(|_, picked| picked != tab);
         self.shared_players
             .retain(|_, picked| picked.as_ref() != Some(tab));
@@ -825,6 +817,7 @@ impl MediaBook {
         self.left_paused.retain(|id| !gone(id));
         self.pip_open.retain(|id| !gone(id));
         self.hidden_before.retain(|id| !gone(id));
+        self.calls.retain(|id| !gone(id));
         before
             != self.sessions.len()
                 + self.dismissed.len()
@@ -836,6 +829,7 @@ impl MediaBook {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host_data::MediaCapture;
     use serde_json::json;
 
     fn report(state: &str, controllable: bool) -> NowPlaying {

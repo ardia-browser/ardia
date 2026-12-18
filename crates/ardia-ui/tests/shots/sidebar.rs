@@ -246,6 +246,84 @@ pub(super) fn shoot_the_sidebar_media_card() {
     }
 }
 
+pub(super) fn shoot_the_sidebar_call_card() {
+    use ardia_ui::host_data::MediaCapture;
+    use ardia_ui::media::call::CallControl;
+    for dark in [false, true] {
+        for muted in [false, true] {
+            let mode = if dark { "dark" } else { "light" };
+            let state = if muted { "muted" } else { "live" };
+            let mut shot = Shot::open(|host, window| {
+                host.dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("appearance", mode),
+                    from_sync: false,
+                });
+                let first = host
+                    .store()
+                    .snapshot()
+                    .active_tab(window.as_str())
+                    .map(|t| t.id.clone())
+                    .expect("the first tab");
+                let tab = host
+                    .store()
+                    .dispatch(Action::NewTab {
+                        window: window.clone(),
+                        tab: NewTab {
+                            url: Some("https://meet.example/abc-defg-hij".into()),
+                            ..NewTab::default()
+                        },
+                    })
+                    .expect("a new tab")
+                    .tab
+                    .expect("its id");
+                host.dispatch(Action::UpdatePage {
+                    tab: tab.clone(),
+                    update: ardia_state::actions::PageUpdate {
+                        title: Some("Weekly Standup".into()),
+                        ..Default::default()
+                    },
+                });
+                host.set_media_access(
+                    &tab,
+                    MediaCapture {
+                        microphone: true,
+                        camera: true,
+                        screen: false,
+                    },
+                );
+                let report = ardia_ui::media::session::NowPlaying::sanitized(&serde_json::json!({
+                    "title": "Weekly Standup",
+                    "playbackState": "none",
+                    "actions": ["hangup"],
+                    "controllable": false,
+                }));
+                host.set_now_playing(&tab, report, ardia_ui::media::mini_player::now_ms());
+                if muted {
+                    host.send(ardia_ui::HostCommand::Call(
+                        tab.clone(),
+                        CallControl::Microphone,
+                    ));
+                    host.send(ardia_ui::HostCommand::Call(tab, CallControl::Camera));
+                }
+                host.dispatch(Action::ActivateTab { tab: first });
+            });
+            shot.settle();
+            save_around(
+                &mut shot,
+                &format!("sidebar-call-card-{mode}-{state}-resting"),
+                &["sidebar-player-group"],
+            );
+            let card = bounds_of(&mut shot, "sidebar-player");
+            shot.pointer(card.center());
+            save_around(
+                &mut shot,
+                &format!("sidebar-call-card-{mode}-{state}"),
+                &["sidebar-player-group"],
+            );
+        }
+    }
+}
+
 struct HiddenFieldLook;
 
 impl HiddenFieldLook {

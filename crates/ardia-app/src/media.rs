@@ -1,3 +1,4 @@
+mod call;
 mod pip;
 
 use std::collections::{HashMap, HashSet};
@@ -296,6 +297,7 @@ impl AppCoordinator {
                     ardia_telemetry::counts::add("autoplay_plays_blocked", count);
                 }
             }
+            "callTracks" => self.note_call_frame(tab, &message.frame_id),
             "hello" => {
                 let discarded = self
                     .store
@@ -499,7 +501,7 @@ impl AppCoordinator {
             if resume.is_some() {
                 media.waking.remove(tab);
             }
-            (media.book.apply(&state, tab, report, now), resume)
+            (media.book.apply_call(&state, tab, report, now), resume)
         };
         for command in resume.unwrap_or_default() {
             self.send_media_command(tab, command);
@@ -665,7 +667,8 @@ impl AppCoordinator {
 
     pub(crate) fn shows_mini_player_for(&self, tab: &TabId) -> bool {
         let state = self.store.snapshot();
-        self.bridge.lock().media.book.shows_mini_player(&state, tab)
+        let bridge = self.bridge.lock();
+        bridge.media.book.shows_hover_player(&state, tab)
     }
 
     pub(crate) fn hover_player_waits_for_playback_for(&self, tab: &TabId) -> bool {

@@ -194,6 +194,16 @@
       "checks": []
     },
     {
+      "id": "chromium-page-message:callTracks",
+      "source": "frame",
+      "guard": "No payload is read: it only adds the sending frame's id to that tab's list of frames holding microphone or camera tracks, at most 16 per tab (oldest dropped), kept across calls and cleared when its page goes or the tab closes; the frame is then sent Ardia's own mute state as two booleans (CallMute::wire), so a page can learn whether the user muted it but never change it. The page script takes the call command's microphone and camera only as true booleans",
+      "checks": [
+        "crates/ardia-ui/src/media/call.rs#a_tab_keeps_at_most_sixteen_call_frames",
+        "crates/ardia-engine/tests/page_script.test.mjs#a stopped track is let go and a hostile call command mutes nothing"
+      ],
+      "detected": false
+    },
+    {
       "id": "chromium-page-message:nowPlaying",
       "source": "frame",
       "guard": "Held with a byte cap; drives the media UI only",

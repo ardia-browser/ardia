@@ -999,6 +999,10 @@ impl UiHost for AppCoordinator {
         self.media_session_of(tab_id)
     }
 
+    fn call_mute(&self, tab_id: &TabId) -> ardia_ui::media::call::CallMute {
+        self.call_mute_of(tab_id)
+    }
+
     fn menu_bar_shown_over(&self, window: &gpui::Window) -> bool {
         crate::full_screen_menu_bar::watch(self);
         crate::full_screen_menu_bar::shown_over(window)

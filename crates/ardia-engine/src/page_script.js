@@ -209,6 +209,111 @@
   };
   installDisplayMedia();
 
+  const callMute = { audio: false, video: false };
+  const callTracks = new Set();
+  let callBook = null;
+  const openCallBook = () => (callBook ||= { kinds: new WeakMap(), enabled: new WeakMap() });
+  const isCallTrack = (track) => callBook !== null && callBook.kinds.has(track);
+  let callTracksReported = false;
+  const installCallMute = () => {
+    const trackProto = window.MediaStreamTrack && window.MediaStreamTrack.prototype;
+    const streamProto = window.MediaStream && window.MediaStream.prototype;
+    const devices = navigator.mediaDevices;
+    const devicesProto = devices && Object.getPrototypeOf(devices);
+    const enabled = trackProto && Object.getOwnPropertyDescriptor(trackProto, "enabled");
+    const kindOf = trackProto && Object.getOwnPropertyDescriptor(trackProto, "kind")?.get;
+    const readyStateOf = trackProto && Object.getOwnPropertyDescriptor(trackProto, "readyState")?.get;
+    const tracksOf = streamProto && streamProto.getTracks;
+    if (!enabled || !enabled.get || !enabled.set || !kindOf || !readyStateOf || typeof tracksOf !== "function") return;
+    if (!devicesProto || typeof devicesProto.getUserMedia !== "function") return;
+    const { get: readEnabled, set: writeEnabled } = enabled;
+    const promiseThen = Promise.prototype.then;
+    const Weak = typeof WeakRef === "function" ? WeakRef : null;
+    const derefOf = Weak && Weak.prototype.deref;
+    if (typeof derefOf !== "function") return;
+    const liveCallTracks = () => {
+      const live = [];
+      for (const held of callTracks) {
+        const track = apply(derefOf, held, []);
+        if (track && apply(readyStateOf, track, []) !== "ended") live.push(track);
+        else callTracks.delete(held);
+      }
+      return live;
+    };
+    const silence = (track) => apply(writeEnabled, track, [callBook.enabled.get(track) && !callMute[callBook.kinds.get(track)]]);
+    const adopt = (track, wanted) => {
+      if (isCallTrack(track)) return;
+      const kind = apply(kindOf, track, []);
+      if (kind !== "audio" && kind !== "video") return;
+      liveCallTracks();
+      const book = openCallBook();
+      book.kinds.set(track, kind);
+      book.enabled.set(track, wanted === undefined ? apply(readEnabled, track, []) : wanted);
+      callTracks.add(new Weak(track));
+      silence(track);
+      if (callTracksReported) return;
+      callTracksReported = true;
+      send("callTracks", {});
+    };
+    const fromDevice = (asked) => !!asked && !(typeof asked === "object" && (asked.chromeMediaSource || (asked.mandatory && asked.mandatory.chromeMediaSource)));
+    const deviceKinds = (constraints) => {
+      try {
+        return { audio: fromDevice(constraints && constraints.audio), video: fromDevice(constraints && constraints.video) };
+      } catch (e) {
+        return { audio: false, video: false };
+      }
+    };
+    const adoptStream = (stream, kinds) => {
+      guard(() => {
+        for (const track of apply(tracksOf, stream, [])) if (kinds[apply(kindOf, track, [])]) adopt(track);
+      })();
+      return stream;
+    };
+    devicesProto.getUserMedia = asNative(devicesProto.getUserMedia, (target, self, args) => {
+      const kinds = deviceKinds(args[0]);
+      return apply(promiseThen, apply(target, self, args), [(stream) => adoptStream(stream, kinds)]);
+    });
+    const navigatorProto = Object.getPrototypeOf(navigator);
+    if (navigatorProto && typeof navigatorProto.webkitGetUserMedia === "function")
+      navigatorProto.webkitGetUserMedia = asNative(navigatorProto.webkitGetUserMedia, (target, self, args) => {
+        const kinds = deviceKinds(args[0]);
+        const done = args[1];
+        const adopted = typeof done === "function" ? (stream) => apply(done, undefined, [adoptStream(stream, kinds)]) : done;
+        return apply(target, self, [args[0], adopted, ...[...args].slice(2)]);
+      });
+    if (typeof trackProto.clone === "function")
+      trackProto.clone = asNative(trackProto.clone, (target, self, args) => {
+        const copy = apply(target, self, args);
+        if (isCallTrack(self)) adopt(copy, callBook.enabled.get(self));
+        return copy;
+      });
+    if (typeof streamProto.clone === "function")
+      streamProto.clone = asNative(streamProto.clone, (target, self, args) => {
+        const sources = apply(tracksOf, self, []);
+        const copy = apply(target, self, args);
+        const copies = apply(tracksOf, copy, []);
+        for (let i = 0; i < copies.length; i++) if (sources[i] && isCallTrack(sources[i])) adopt(copies[i], callBook.enabled.get(sources[i]));
+        return copy;
+      });
+    Object.defineProperty(trackProto, "enabled", {
+      ...enabled,
+      get: asNative(readEnabled, (target, self, args) => (isCallTrack(self) ? callBook.enabled.get(self) : apply(target, self, args))),
+      set: asNative(writeEnabled, (target, self, args) => {
+        if (!isCallTrack(self)) return apply(target, self, args);
+        callBook.enabled.set(self, !!args[0]);
+        silence(self);
+      }),
+    });
+    handlers.call = ({ microphone, camera }) => {
+      callMute.audio = microphone === true;
+      callMute.video = camera === true;
+      const live = liveCallTracks();
+      for (const track of live) silence(track);
+      if (!live.length) callTracksReported = false;
+    };
+  };
+  installCallMute();
+
   const receive = (kind, json) => {
     const handler = handlers[kind];
     if (handler) guard(handler)(fromJSON(json));
@@ -334,13 +439,15 @@
   const NOW_PLAYING_DRIFT_S = 1;
   let lastNowPlaying = null;
   let reportedMedia = null;
+  const CALL_ACTIONS = ["togglemicrophone", "togglecamera", "hangup"];
   const projectedPosition = (last, now) => last.position + (last.playing ? ((now - last.at) / 1000) * last.rate : 0);
   const reportNowPlaying = later(() => {
     const el = pickMedia();
     reportedMedia = el;
     const md = session && session.metadata;
     let state = null;
-    if (el || md) {
+    const callActions = CALL_ACTIONS.some((name) => actions.has(name));
+    if (el || md || callActions) {
       const duration = positionState?.duration ?? el?.duration;
       const sessionState = session ? session.playbackState : "none";
       const onTimeline = timeline && timelineReport(timeline, el, performance.now());
@@ -360,7 +467,7 @@
         loop: !positionState && !!el && el.loop,
         volume: volumeOf(el),
       };
-      if (!state.title && !el) state = null;
+      if (!state.title && !el && !callActions) state = null;
     }
     const now = Date.now();
     const key = serialize(state && { ...state, position: 0 });
@@ -732,6 +839,9 @@
         break;
       case "enterpictureinpicture":
         call("enterpictureinpicture");
+        break;
+      case "hangup":
+        call("hangup");
         break;
       case "volume":
         if (el && typeof seconds === "number" && isFinite(seconds) && seconds >= 0 && seconds <= 1) {

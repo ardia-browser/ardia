@@ -131,7 +131,15 @@ test("macOS release checks only reuse main coverage with all four repository sha
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const output = join(dir, "output");
   const script = runStep("preflight", "Check main push coverage for checks-macos").run;
-  const ghStub = 'gh() { if [[ "$*" == *"/jobs?"* ]]; then echo "$JOBS"; elif [[ "$*" == *"/compare/"* ]]; then echo "${SYNC_COMPARE:-ahead}"; else echo 123; fi; }';
+  const ghStub = [
+    'gh() {',
+    '  if [[ "$*" == *"workflows/release.yml/runs"* ]]; then printf "999\\trelsha\\n";',
+    '  elif [[ "$*" == *"/runs/999/jobs"* ]]; then echo "${SYNC_RAN-Sync and root tests in parallel}";',
+    '  elif [[ "$*" == *"/jobs?"* ]]; then echo "$JOBS";',
+    '  elif [[ "$*" == *"/compare/"* ]]; then echo "${SYNC_COMPARE:-ahead}";',
+    '  else echo 123; fi',
+    '}',
+  ].join("\n");
   for (const omit of [...repositoryShards, ""]) {
     const jobs = repositoryShards.filter((name) => name !== omit).join("\n");
     writeFileSync(output, "");
@@ -142,13 +150,18 @@ test("macOS release checks only reuse main coverage with all four repository sha
     assert.equal(result.status, 0, result.stderr);
     assert.equal(readFileSync(output, "utf8").trim(), `run=${Boolean(omit)}`, omit);
   }
-  writeFileSync(output, "");
-  const uncoveredSync = spawnSync("bash", ["-c", `${ghStub}\n${script}`], {
-    encoding: "utf8",
-    env: { ...process.env, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "test/test", GITHUB_SHA: "test", JOBS: repositoryShards.join("\n"), SYNC_COMPARE: "behind" },
-  });
-  assert.equal(uncoveredSync.status, 0, uncoveredSync.stderr);
-  assert.equal(readFileSync(output, "utf8").trim(), "run=true", "uncovered packages/sync commit forces checks-macos");
+  for (const [label, extra] of [
+    ["uncovered packages/sync commit forces checks-macos", { SYNC_COMPARE: "behind" }],
+    ["promoted release without native sync step forces checks-macos", { SYNC_RAN: "" }],
+  ]) {
+    writeFileSync(output, "");
+    const res = spawnSync("bash", ["-c", `${ghStub}\n${script}`], {
+      encoding: "utf8",
+      env: { ...process.env, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "test/test", GITHUB_SHA: "test", JOBS: repositoryShards.join("\n"), ...extra },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(readFileSync(output, "utf8").trim(), "run=true", label);
+  }
 });
 
 test("reusing main checks requires all repository shards and accepts skipped typecheck when prior main run passed", (t) => {

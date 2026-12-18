@@ -122,13 +122,18 @@ jobs:
             pj=$!
             if [ -n "$sync_sha" ]; then
               (
-                rel_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null || true)
-                if [ -n "$rel_sha" ]; then
+                while IFS=$'\t' read -r rel_id rel_sha; do
+                  [ -n "$rel_id" ] && [ -n "$rel_sha" ] || continue
                   cmp=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sync_sha...$rel_sha" --jq '.status // empty' 2>/dev/null || true)
-                  if [ "$cmp" = ahead ] || [ "$cmp" = identical ]; then
-                    echo ok
+                  if [ "$cmp" != ahead ] && [ "$cmp" != identical ]; then
+                    continue
                   fi
-                fi
+                  sync_ran=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$rel_id/jobs?per_page=100" --jq '.jobs[] | select(.name == "checks-macos" and .conclusion == "success") | .steps[] | select(.name == "Sync and root tests in parallel" and .conclusion == "success") | .name' 2>/dev/null || true)
+                  if [ -n "$sync_ran" ]; then
+                    echo ok
+                    break
+                  fi
+                done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?branch=main&status=success&per_page=10" --jq '.workflow_runs[] | "\(.id)\t\(.head_sha)"' 2>/dev/null || true)
               ) >"$tmp/sync_ok" &
               ps=$!
             else

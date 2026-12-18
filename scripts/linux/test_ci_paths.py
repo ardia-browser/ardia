@@ -6,6 +6,7 @@ import pathlib
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -44,6 +45,58 @@ def in_tree_crates(names):
 
 
 class LinuxWorkflowPathTests(unittest.TestCase):
+    def test_release_apt_installs_once_then_falls_back_only_for_optional_tools(self):
+        workflow = (REPO / '.github/workflows/linux.yml').read_text()
+
+        def step(name):
+            body = workflow.split(f'name: {name}\n', 1)[1].split('        run: |\n', 1)[1]
+            return textwrap.dedent(body.split('\n      - ', 1)[0])
+
+        packages = step('Runtime and packaging tools (release)')
+        flatpak = step('Start Flatpak release tools')
+        wait = step('Wait for release tools')
+        for start, cpu, missing, expected, count in (
+            (packages, 'x64', '', 0, 1),
+            (packages, 'arm64', '', 0, 1),
+            (packages, 'x64', 'createrepo-c', 0, 4),
+            (packages, 'arm64', 'gnupg', 0, 3),
+            (packages, 'x64', 'flatpak', 0, 4),
+            (packages, 'x64', 'xvfb', 42, 2),
+            (flatpak, 'x64', '', 0, 1),
+            (flatpak, 'arm64', 'flatpak', 0, 1),
+        ):
+            with self.subTest(cpu=cpu, missing=missing, tools=start == flatpak), tempfile.TemporaryDirectory() as scratch:
+                root = pathlib.Path(scratch)
+                apt = root / 'scripts/linux/apt-install.sh'
+                apt.parent.mkdir(parents=True)
+                apt.write_text('''#!/bin/sh
+[ "$ARDIA_APT_EATMYDATA" = 1 ] || exit 99
+echo "$*" >> calls
+case " $* " in *" $MISSING "*) exit 42 ;; esac
+''')
+                apt.chmod(0o755)
+                (root / 'sysctl').write_text('#!/bin/sh\necho 0\n')
+                (root / 'sysctl').chmod(0o755)
+                env = dict(os.environ, PATH=f'{scratch}:{os.environ["PATH"]}', RUNNER_TEMP=scratch, CPU=cpu,
+                           MISSING=missing, GITHUB_ENV=str(root / 'env'), GITHUB_OUTPUT=str(root / 'output'))
+                subprocess.run(['bash', '-ec', start + '\nwait'], cwd=root, env=env, check=True, timeout=5)
+                joined = subprocess.run(['bash', '-ec', wait], cwd=root, env=env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(joined.returncode, expected, joined.stdout + joined.stderr)
+                self.assertEqual((root / 'env').read_text(), 'LD_PRELOAD=\n')
+                self.assertEqual((root / 'output').exists(), not expected and not (start == flatpak and missing))
+                calls = (root / 'calls').read_text().splitlines()
+                self.assertEqual(len(calls), count)
+                if start == packages:
+                    self.assertIn('xvfb', calls[0].split())
+                    self.assertIn('createrepo-c gnupg', calls[0])
+                    self.assertEqual('flatpak' in calls[0].split(), cpu == 'x64')
+                    if missing:
+                        self.assertEqual(calls[1], calls[0].split(' createrepo-c')[0])
+                        optional = ['createrepo-c gnupg', 'flatpak'] if cpu == 'x64' else ['createrepo-c gnupg']
+                        self.assertEqual(calls[2:], [] if expected else optional)
+                else:
+                    self.assertIn('flatpak flatpak-builder ostree', calls[0])
+
     @unittest.skipUnless(shutil.which('cargo') or os.environ.get('CI'), 'needs cargo')
     def test_every_in_tree_crate_the_linux_binaries_build_from_triggers_the_linux_workflow(self):
         paths = linux_pull_request_paths()

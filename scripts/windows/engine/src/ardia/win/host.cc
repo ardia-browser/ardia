@@ -898,6 +898,17 @@ void Host::CloseSparePages() {
   }
 }
 
+namespace {
+
+bool InPartition(content::WebContents* contents, const std::string& container) {
+  return contents &&
+         ardia::IsInRequestedPartition(
+             Profile::FromBrowserContext(contents->GetBrowserContext()),
+             container, contents);
+}
+
+}
+
 void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
   std::string key = Text(args, "key");
   if (key.empty() || !::IsWindow(parent)) {
@@ -934,6 +945,10 @@ void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
     TabEvents::Attach(existing);
   }
   if (existing) {
+    if (names_partition && !InPartition(existing, container)) {
+      std::move(reply).Run(Error("the tab belongs to another container"));
+      return;
+    }
     if (!PlaceTab(existing, parent)) {
       std::move(reply).Run(Error("the tab could not move to this window"));
       return;
@@ -1216,6 +1231,7 @@ base::DictValue Host::Info() {
   }
   base::DictValue result = core_.BuildHostInfo(params);
   result.Set("chromiumVersion", std::string(version_info::GetVersionNumber()));
+  result.Set("tabContainers", true);
   result.Set("keepAlive", KeepAliveActive());
   result.Set("crashesStayInProfile", true);
   return result;

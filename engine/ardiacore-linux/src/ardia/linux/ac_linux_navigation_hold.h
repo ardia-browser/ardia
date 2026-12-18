@@ -3,12 +3,14 @@
 
 #include <string>
 
+#include "base/time/time.h"
+
 class Profile;
 
 namespace ardia {
 
 void InstallLinuxNavigationHold();
-void HoldLinuxNavigations(Profile* profile);
+void HoldLinuxNavigations(Profile* profile, base::TimeDelta deadline);
 void ReleaseLinuxNavigations(Profile* profile, const std::string& why);
 
 }

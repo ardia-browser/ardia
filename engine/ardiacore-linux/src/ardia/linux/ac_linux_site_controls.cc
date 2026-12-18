@@ -603,13 +603,6 @@ base::DictValue BlockerSettingsValue(const BlockerSettings& settings) {
       .Set("autoUpdate", base::Value(settings.auto_update));
 }
 
-bool HoldsNavigationTo(std::string_view scheme) {
-  for (const std::string_view exempt : {"chrome-extension", "chrome", "chrome-untrusted", "devtools", "about"}) {
-    if (scheme == exempt) return false;
-  }
-  return true;
-}
-
 bool ShouldHoldNavigations(bool leader) {
   return !leader;
 }

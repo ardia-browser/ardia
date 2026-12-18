@@ -90,7 +90,12 @@ struct BlockerRequest {
 inline constexpr int64_t kHoldDeadlineMs = 2000;
 inline constexpr int kInheritAttempts = 6;
 
-bool HoldsNavigationTo(std::string_view scheme);
+inline bool HoldsNavigationTo(std::string_view scheme) {
+  for (const std::string_view exempt : {"chrome-extension", "chrome", "chrome-untrusted", "devtools", "about"}) {
+    if (scheme == exempt) return false;
+  }
+  return true;
+}
 bool ShouldHoldNavigations(bool leader);
 bool HoldUntilFirstCopy(bool leader, bool new_profile);
 int64_t InheritRetryDelayMs(int attempt);

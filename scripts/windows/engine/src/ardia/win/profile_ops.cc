@@ -10,6 +10,7 @@
 
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_profile_ops.h"
+#include "ardia/linux/ac_linux_navigation_hold.h"
 #include "ardia/win/ac_calls.h"
 #include "ardia/win/private_sessions.h"
 #include "ardia/win/profile_op_policy.h"
@@ -19,12 +20,15 @@
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/path_service.h"
+#include "base/time/time.h"
 #include "base/win/scoped_handle.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 
 namespace ardia_win {
 
 namespace {
+
+constexpr base::TimeDelta kNavigationHoldDeadline = base::Seconds(10);
 
 std::optional<std::wstring> FinalPath(const base::FilePath& path) {
   base::win::ScopedHandle handle(::CreateFileW(
@@ -76,10 +80,34 @@ void ProfileServiceReplied(void* context, const char* json) {
   std::move(*reply).Run(result ? std::move(*result) : Error("bad reply"));
 }
 
+base::DictValue NavigationHoldOp(const std::string& op,
+                                 const base::DictValue& args) {
+  const std::string* name = args.FindString("profile");
+  Profile* profile = name ? FindLoadedProfile(*name) : nullptr;
+  if (!profile) {
+    return Error("profile not loaded");
+  }
+  if (op == "holdNavigationsUntilRulesetsOf") {
+    ardia::InstallLinuxNavigationHold();
+    ardia::HoldLinuxNavigations(profile, kNavigationHoldDeadline);
+  } else {
+    const std::string* reason = args.FindString("reason");
+    ardia::ReleaseLinuxNavigations(profile, reason ? *reason : std::string());
+  }
+  return base::DictValue().Set("ok", true);
+}
+
 }
 
 void RunProfileOp(base::DictValue args, Reply reply) {
   PrivateSessions::Get();
+  const std::string* op = args.FindString("op");
+  if (op && (*op == "holdNavigationsUntilRulesetsOf" ||
+             *op == "releaseNavigationHold" ||
+             *op == "releaseNavigationHoldReady")) {
+    std::move(reply).Run(NavigationHoldOp(*op, args));
+    return;
+  }
   auto shared_reply = std::make_shared<Reply>(std::move(reply));
   ardia::desktop::DesktopProfileOpOptions options;
   options.bundled_folder = base::BindOnce(&BundledExtensionsFolder);

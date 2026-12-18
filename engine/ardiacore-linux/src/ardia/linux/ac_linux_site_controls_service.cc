@@ -200,7 +200,7 @@ class LinuxContentBlocker : public ProfileObserver, public content::WebContentsO
     if (controls::ShouldHoldNavigations(raw->leader_)) {
       raw->holding_ = true;
       raw->hold_until_copy_ = controls::HoldUntilFirstCopy(raw->leader_, profile->IsNewProfile());
-      HoldLinuxNavigations(profile);
+      HoldLinuxNavigations(profile, base::Milliseconds(controls::kHoldDeadlineMs));
     }
     raw->Start();
     return raw;

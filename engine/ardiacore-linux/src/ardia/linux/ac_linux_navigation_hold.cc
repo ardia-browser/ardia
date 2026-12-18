@@ -13,7 +13,6 @@
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "base/task/sequenced_task_runner.h"
-#include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
@@ -34,9 +33,9 @@ class HoldThrottle;
 
 class Hold : public ProfileObserver {
  public:
-  explicit Hold(Profile* profile) : profile_(profile) {
+  Hold(Profile* profile, base::TimeDelta deadline) : profile_(profile) {
     observation_.Observe(profile);
-    deadline_.Start(FROM_HERE, base::Milliseconds(controls::kHoldDeadlineMs),
+    deadline_.Start(FROM_HERE, deadline,
                     base::BindOnce(&Hold::Release, base::Unretained(this), std::string("timed out")));
   }
 
@@ -120,11 +119,11 @@ void InstallLinuxNavigationHold() {
   g_ardia_linux_navigation_throttles = &MaybeAddHoldThrottle;
 }
 
-void HoldLinuxNavigations(Profile* profile) {
+void HoldLinuxNavigations(Profile* profile, base::TimeDelta deadline) {
   if (!profile) return;
   Profile* original = profile->GetOriginalProfile();
   if (Holds().contains(original)) return;
-  Holds()[original] = std::make_unique<Hold>(original);
+  Holds()[original] = std::make_unique<Hold>(original, deadline);
 }
 
 void ReleaseLinuxNavigations(Profile* profile, const std::string& why) {

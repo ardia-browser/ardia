@@ -47,13 +47,14 @@ on:
   push:
     branches: [main]
     paths: *inputs
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: true
+  group: checks-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && github.sha || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gate:
@@ -106,7 +107,7 @@ jobs:
           filter: blob:none
           sparse-checkout: .github
       - id: filter
-        if: github.event_name != 'pull_request' || github.event.pull_request.changed_files < 3000
+        if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.changed_files < 3000)
         continue-on-error: true
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
         with:
@@ -221,8 +222,8 @@ jobs:
     needs: [gate, changes]
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     concurrency:
-      group: checks-code-${{ github.ref }}
-      cancel-in-progress: true
+      group: checks-code-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && github.sha || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -268,8 +269,8 @@ jobs:
     needs: [gate, changes]
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.repo == 'true') }}
     concurrency:
-      group: checks-repo-${{ matrix.shard }}-${{ github.ref }}
-      cancel-in-progress: true
+      group: checks-repo-${{ matrix.shard }}-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && github.sha || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -339,8 +340,8 @@ jobs:
     needs: [gate, changes]
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.phone == 'true') }}
     concurrency:
-      group: checks-phone-${{ github.ref }}
-      cancel-in-progress: true
+      group: checks-phone-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && github.sha || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -375,8 +376,8 @@ jobs:
     needs: [gate, changes]
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.vault == 'true') }}
     concurrency:
-      group: checks-vault-${{ github.ref }}
-      cancel-in-progress: true
+      group: checks-vault-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && github.sha || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -426,8 +427,8 @@ jobs:
     needs: [gate, changes]
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.translate == 'true') }}
     concurrency:
-      group: checks-translate-${{ github.ref }}
-      cancel-in-progress: true
+      group: checks-translate-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && github.sha || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

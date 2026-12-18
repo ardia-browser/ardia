@@ -168,12 +168,27 @@ test("every Checks job runs when its filter matches, when the filter can't tell 
     );
     assert.match(
       job,
-      /\n    concurrency:\n      group: checks-(?:code|phone|vault|translate|repo-\$\{\{ matrix\.shard \}\})-\$\{\{ github\.ref \}\}\n      cancel-in-progress: true\n/,
-      `${name} cancels only superseded runs of the same job on main`,
+      /\n    concurrency:\n      group: checks-(?:code|phone|vault|translate|repo-\$\{\{ matrix\.shard \}\})-\$\{\{ github\.event_name == 'pull_request' && github\.ref \|\| github\.event_name == 'push' && github\.sha \|\| github\.run_id \}\}\n      cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}\n/,
+      `${name} cancels only superseded pull request runs and isolates main push commits by sha`,
     );
   }
-  assert.match(text, /\nconcurrency:\n  group: checks-\$\{\{ github\.event_name == 'pull_request' && github\.ref \|\| github\.run_id \}\}\n  cancel-in-progress: true\n/);
-  assert.match(text, /- id: filter\n        if: github\.event_name != 'pull_request' \|\| github\.event\.pull_request\.changed_files < 3000\n        continue-on-error: true\n/);
+  assert.match(text, /\nconcurrency:\n  group: checks-\$\{\{ github\.event_name == 'pull_request' && github\.ref \|\| github\.event_name == 'push' && github\.sha \|\| github\.run_id \}\}\n  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}\n/);
+  assert.match(text, /- id: filter\n        if: github\.event_name == 'push' \|\| \(github\.event_name == 'pull_request' && github\.event\.pull_request\.changed_files < 3000\)\n        continue-on-error: true\n/);
+});
+
+test("main push runs in Checks, Linux and Windows never cancel earlier main commits, and Checks supports workflow_dispatch (#7443)", () => {
+  const keyExpr = "github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && github.sha || github.run_id";
+  const cancelExpr = "${{ github.event_name == 'pull_request' }}";
+  for (const name of ["checks.yml", "linux.yml", "windows.yml"]) {
+    const parsed = YAML.parse(workflow(name));
+    assert.ok("workflow_dispatch" in parsed.on, `${name} supports workflow_dispatch for safe older-commit re-runs`);
+    const blocks = [["workflow", parsed.concurrency], ...Object.entries(parsed.jobs ?? {}).filter(([, job]) => job.concurrency).map(([id, job]) => [id, job.concurrency])];
+    assert.ok(blocks.length >= 1, `${name} defines concurrency`);
+    for (const [where, block] of blocks) {
+      assert.ok(String(block.group).includes(keyExpr), `${name} ${where} keys push runs by github.sha: ${block.group}`);
+      assert.equal(block["cancel-in-progress"], cancelExpr, `${name} ${where} cancels in-progress runs only on pull requests`);
+    }
+  }
 });
 
 test("Checks runs every phone test script: the typecheck and the node tests", () => {

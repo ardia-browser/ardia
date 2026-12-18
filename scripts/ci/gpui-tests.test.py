@@ -4131,5 +4131,51 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertIn("all 2 listed tests passed exactly once across 2 shards", out.getvalue())
 
 
+    def test_interrupt_stops_active_libtest_processes_and_clears_queue(self):
+        started = threading.Event()
+        stopped = threading.Event()
+        ran = []
+
+        class FakeProcess:
+            pid = 99999
+
+        def fake_kill(process):
+            stopped.set()
+
+        def fake_run(job):
+            ran.append(job.names[0])
+            if job.names[0] == "first":
+                proc = FakeProcess()
+                with gpui.ACTIVE_PROCESSES_LOCK:
+                    gpui.ACTIVE_PROCESSES.add(proc)
+                started.set()
+                try:
+                    stopped.wait(timeout=5)
+                finally:
+                    with gpui.ACTIVE_PROCESSES_LOCK:
+                        gpui.ACTIVE_PROCESSES.discard(proc)
+                raise ValueError("stopped")
+            return set(job.names)
+
+        jobs = [
+            gpui.LibtestJob("a", "b", Path("b"), Path("."), ("first",), 2.0, False),
+            gpui.LibtestJob("a", "b", Path("b"), Path("."), ("second",), 1.0, False),
+        ]
+        original_join = threading.Thread.join
+        interrupted = [False]
+
+        def interrupting_join(thread, timeout=None):
+            if not interrupted[0]:
+                interrupted[0] = True
+                self.assertTrue(started.wait(timeout=5))
+                raise KeyboardInterrupt
+            return original_join(thread, timeout)
+
+        with patch.object(gpui, "kill_test_tree", side_effect=fake_kill),                 patch.object(threading.Thread, "join", interrupting_join),                 self.assertRaises(KeyboardInterrupt):
+            gpui.run_libtest_jobs(jobs, workers=1, race_limit=1, run_job=fake_run)
+        self.assertTrue(stopped.is_set())
+        self.assertEqual(ran, ["first"])
+
+
 if __name__ == "__main__":
     unittest.main()

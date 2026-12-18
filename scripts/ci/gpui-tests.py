@@ -492,12 +492,28 @@ def kill_test_tree(process):
     process.wait(timeout=10)
 
 
+ACTIVE_PROCESSES_LOCK = threading.Lock()
+ACTIVE_PROCESSES = set()
+
+
+def stop_active_processes():
+    with ACTIVE_PROCESSES_LOCK:
+        active = list(ACTIVE_PROCESSES)
+    for process in active:
+        try:
+            kill_test_tree(process)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
 def run_logged(command, *, cwd, env, timeout, label, capture_output=True):
     group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     with tempfile.TemporaryFile() if capture_output else nullcontext() as log:
         process = subprocess.Popen(
             command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT if capture_output else None, **group,
         )
+        with ACTIVE_PROCESSES_LOCK:
+            ACTIVE_PROCESSES.add(process)
         try:
             code = process.wait(timeout=timeout)
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
@@ -511,6 +527,9 @@ def run_logged(command, *, cwd, env, timeout, label, capture_output=True):
                 log.seek(0)
                 print(f"Output from {label} ({process.pid}):\n{log.read().decode(**UTF8_OUTPUT)}", flush=True)
             raise
+        finally:
+            with ACTIVE_PROCESSES_LOCK:
+                ACTIVE_PROCESSES.discard(process)
         if log is None:
             return code, ""
         log.seek(0)
@@ -1056,17 +1075,25 @@ def run_lanes(lanes, *, beside=None):
         beside_future = pool.submit(beside) if beside is not None else None
         futures = [pool.submit(run_lane, lane) for lane in lanes]
         errors = []
-        for future in futures:
-            try:
-                print(future.result(), end="", flush=True)
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                errors.append(error)
         result = None
-        if beside_future is not None:
-            try:
-                result = beside_future.result()
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                errors.append(error)
+        try:
+            for future in futures:
+                try:
+                    print(future.result(), end="", flush=True)
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    errors.append(error)
+            if beside_future is not None:
+                try:
+                    result = beside_future.result()
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    errors.append(error)
+        except KeyboardInterrupt:
+            for future in futures:
+                future.cancel()
+            if beside_future is not None:
+                beside_future.cancel()
+            stop_active_processes()
+            raise
     if errors:
         raise ValueError("\n".join(str(error) for error in errors))
     return result
@@ -1357,8 +1384,17 @@ def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None
     threads = [threading.Thread(target=work) for _ in range(max(1, workers))]
     for thread in threads:
         thread.start()
-    for thread in threads:
-        thread.join()
+    try:
+        for thread in threads:
+            thread.join()
+    except KeyboardInterrupt:
+        with ready:
+            pending.clear()
+            ready.notify_all()
+        stop_active_processes()
+        for thread in threads:
+            thread.join()
+        raise
     if failures:
         raise ValueError("\n".join(failures))
     return passed

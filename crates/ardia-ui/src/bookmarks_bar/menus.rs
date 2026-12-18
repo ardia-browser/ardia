@@ -864,24 +864,23 @@ pub fn render_panels(
                         .when(!*fading, |this| {
                             let panel_hover = ctx.clone();
                             let panel_level = panel.level;
-                            this.child(measure(&ctx.ui, menu_key)).on_hover(
-                                move |hovered, _, cx| {
+                            this.child(measure(&ctx.ui, menu_key))
+                                .on_hover(move |hovered, _, cx| {
                                     if *hovered {
                                         panel_hover.ui.update(cx, |ui, _| {
                                             enter_panel_hover(ui, panel_level);
                                         });
                                     }
-                                },
-                            )
-                        })
-                        .on_mouse_down_out(move |event, _, cx| {
-                            if inside_any_panel(&closer, cx, event.position) {
-                                return;
-                            }
-                            closer.ui.update(cx, |ui, cx| {
-                                ui.close_all(true);
-                                cx.notify();
-                            });
+                                })
+                                .on_mouse_down_out(move |event, _, cx| {
+                                    if inside_any_panel(&closer, cx, event.position) {
+                                        return;
+                                    }
+                                    closer.ui.update(cx, |ui, cx| {
+                                        ui.close_all(true);
+                                        cx.notify();
+                                    });
+                                })
                         })
                         .on_drag_move::<BarDrag>(move |event, window, cx| {
                             let inside = event.bounds.contains(&event.event.position)

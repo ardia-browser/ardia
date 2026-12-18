@@ -97,7 +97,7 @@ jobs:
       pin: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.pin == 'true' }}
       vault: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.vault == 'true' }}
       translate: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.translate == 'true' }}
-      repo_shards: ${{ steps.shard-plan.outcome == 'success' && steps.shard-plan.outputs.repo_shards || '[1, 2, 3, 4]' }}
+      repo_shards: ${{ steps.shard-plan.outcome == 'success' && ((steps.shard-plan.outputs.repo_shards == '[1]' && '[1]') || (steps.shard-plan.outputs.repo_shards == '[1,2]' && '[1, 2]') || (steps.shard-plan.outputs.repo_shards == '[1,2,3]' && '[1, 2, 3]') || '[1, 2, 3, 4]') || '[1, 2, 3, 4]' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: github.event_name == 'push'

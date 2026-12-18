@@ -91,6 +91,8 @@ struct SearchCompanion: View {
           copyLink: pinActions.copyLink,
           share: pinActions.share
         )
+        .padding(.bottom, PinMetrics.bottom(hasRows: !query.rows.isEmpty))
+        .zIndex(1)
         .transition(.opacity)
       }
       rows

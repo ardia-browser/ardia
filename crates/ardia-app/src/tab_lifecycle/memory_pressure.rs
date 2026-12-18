@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::coordinator::AppCoordinator;
 use crate::system_state::{MemoryPressure, SystemState};
 
-use super::{LIFECYCLE_TICK, RECENTLY_SEEN_MS, is_awake_engine_tab, is_web_page, shown_or_mounted};
+use super::{LIFECYCLE_TICK, is_awake_engine_tab, is_web_page, shown_or_mounted};
 
 pub(super) const FOOTPRINT_SAMPLE_EVERY: Duration = Duration::from_secs(60);
 const FOOTPRINT_WARNING_MIN_BYTES: u64 = 1_536 << 20;
@@ -344,7 +344,6 @@ impl AppCoordinator {
         after_ms: Millis,
     ) -> Option<Millis> {
         let shown = shown_or_mounted(state, &bridge.mounted_viewports);
-        let window = after_ms.max(RECENTLY_SEEN_MS);
         let book = &bridge.lifecycle;
         let candidate_at = |tab: &TabId| -> Option<Millis> {
             if shown.contains(tab) || !is_awake_engine_tab(bridge, state, tab) {
@@ -358,7 +357,7 @@ impl AppCoordinator {
                 .last_active_at
                 .max(book.seen_at.get(tab).copied().unwrap_or(0));
             let ask_again = book.unused_ask_again_at.get(tab).copied().unwrap_or(0);
-            Some(seen_at.saturating_add(window).max(ask_again))
+            Some(seen_at.saturating_add(after_ms).max(ask_again))
         };
         bridge
             .tabs

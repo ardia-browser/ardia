@@ -1663,12 +1663,13 @@ fn wake_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         FrameSource::Metal(frames) => {
             let frames = frames.clone();
             let in_frame = state.in_frame_callback;
+            let dispatching_movement = state.dispatching_movement;
             let route = (state.present_mode.is_direct()
                 && !in_frame
                 && !state.in_commit_frame
                 && !frames.is_in_gesture_mode())
             .then(|| {
-                if state.pending_material_motion || state.dispatching_movement {
+                if state.pending_material_motion || dispatching_movement {
                     present_mode::FrameRoute::Direct
                 } else {
                     state.present_mode.on_wake(std::time::Instant::now())
@@ -1676,7 +1677,7 @@ fn wake_frame(window_state: &Rc<Mutex<MacWindowState>>) {
             });
             drop(lock);
             frames.wake();
-            if !in_frame && frames.is_in_gesture_mode() {
+            if !in_frame && !dispatching_movement && frames.is_in_gesture_mode() {
                 gesture_present::schedule_tick(window_state, &frames);
             }
             let Some(route) = route else {
@@ -3290,6 +3291,17 @@ impl PlatformWindow for MacWindow {
         self.0.as_ref().lock().request_frame_callback = Some(callback);
     }
 
+    fn on_display_time(
+        &self,
+        callback: Arc<dyn Fn(usize, Duration) + Send + Sync>,
+    ) -> Option<Rc<Cell<Option<usize>>>> {
+        let mut lock = self.0.lock();
+        if lock.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        Some(lock.renderer.set_display_time_callback(callback))
+    }
+
     fn on_input_latency(&self, callback: Option<Box<dyn FnMut(InputLatencySample)>>) {
         let mut lock = self.0.lock();
         let FrameSource::Metal(metal_frames) = &lock.frame_source else {
@@ -3456,7 +3468,7 @@ impl PlatformWindow for MacWindow {
         if !drew {
             lock.frame_demand.request();
         }
-        lock.attach_display_link(&self.0);
+        lock.start_display_link(&self.0);
         drew
     }
 
@@ -3668,6 +3680,15 @@ impl PlatformWindow for MacWindow {
             if !lock.in_frame_callback && !lock.in_commit_frame {
                 lock.request_direct_frame(&self.0);
             }
+        }
+    }
+
+    fn continue_gesture_motion(&self) {
+        let lock = self.0.lock();
+        if lock.in_frame_callback
+            && let FrameSource::Metal(frames) = &lock.frame_source
+        {
+            frames.continue_gesture_motion();
         }
     }
 

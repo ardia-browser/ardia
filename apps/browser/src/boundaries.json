@@ -37,16 +37,16 @@
   },
   "rows": [
     {
-      "id": "ladybird:hub-events",
-      "detected": false,
-      "source": "page",
-      "guard": "The macOS hub reader checks message lengths and endpoint IDs. New tabs require a source view, a matching live page generation and an HTTP or HTTPS site. The coordinator takes the window and profile from the source tab and skips history for private tabs.",
+      "id": "native:ui-response-diagnostics",
+      "source": "native",
+      "guard": "Native GPUI input and display callbacks produce only fixed activity, control, window and source categories, code line numbers, counts and timings. No event text, control labels, page content, positions or identifiers. Skip private browser windows. Require the same sharing period to report an outcome. The local reporting CLI independently validates categories and numbers before printing.",
       "checks": [
-        "crates/ardia-app/src/ladybird/mach_ipc.rs#fn parse_received_message",
-        "crates/ardia-app/src/ladybird/protocol.rs#pub fn decode_hub_message",
-        "crates/ardia-app/src/ladybird/tabs.rs#fn on_ladybird_event",
-        "crates/ardia-app/src/ladybird/tabs.rs#fn note_ladybird_visit"
-      ]
+        "crates/ardia-profile/src/record/cadence.rs#a_dip_wakes_the_reporter_on_the_first_missed_refresh_and_counts_each_loss",
+        "crates/ardia-ui/src/press_telemetry/dead_click.rs#private_and_missing_windows_are_not_reportable",
+        "crates/ardia-ui/src/press_telemetry/dead_click.rs#real_clicks_wait_for_delayed_effects_recheck_consent_and_limit_reports",
+        "scripts/fps-drops.test.mjs#untrusted labels, misleading numeric strings and terminal escapes cannot reach the reporter"
+      ],
+      "detected": false
     },
     {
       "id": "native-crash:layout-exception",
@@ -1747,6 +1747,18 @@
         "packages/phone/android/src/test/java/com/ardia/browser/PageMediaKeeperTest.kt#aPagesClaimAloneKeepsItForAMinuteAndOnlyTheNewestTwoPlayingAreKept"
       ],
       "detected": false
+    },
+    {
+      "id": "ladybird:hub-events",
+      "detected": false,
+      "source": "page",
+      "guard": "The macOS hub reader checks message lengths and endpoint IDs. New tabs require a source view, a matching live page generation and an HTTP or HTTPS site. The coordinator takes the window and profile from the source tab and skips history for private tabs.",
+      "checks": [
+        "crates/ardia-app/src/ladybird/mach_ipc.rs#fn parse_received_message",
+        "crates/ardia-app/src/ladybird/protocol.rs#pub fn decode_hub_message",
+        "crates/ardia-app/src/ladybird/tabs.rs#fn on_ladybird_event",
+        "crates/ardia-app/src/ladybird/tabs.rs#fn note_ladybird_visit"
+      ]
     },
     {
       "id": "rust-webkit-handler:ardia-webkit/src/content_rules/scripts.rs",

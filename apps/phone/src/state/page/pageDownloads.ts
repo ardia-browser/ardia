@@ -25,10 +25,12 @@ type Tracked = {
 };
 
 type Retry = { pageId: string; url: string; fileName: string };
+type PendingRetry = { id: string; retry: Retry };
 
 const tracked = new Map<string, Tracked>();
 const cancelled = new Set<string>();
-const retrying = new Map<string, string>();
+const asking = new Set<string>();
+const retrying = new Map<string, PendingRetry>();
 const retries = new Map<string, Retry>();
 const KEEP_RETRIES = 32;
 let refusals = 0;
@@ -40,7 +42,11 @@ const quietly = (call: () => Promise<unknown>) => void settled(call, undefined);
 const browsingPrivately = () => useTabs.getState().incognito;
 
 onFailuresForgotten((ids) => {
+  const gone = new Set(ids);
   for (const id of ids) retries.delete(id);
+  for (const [key, pending] of retrying) {
+    if (gone.has(pending.id)) retrying.delete(key);
+  }
   quietly(() => downloads.dismissNotices(ids));
 });
 
@@ -91,20 +97,54 @@ export function downloadCancelledElsewhere(id: string) {
   noteDownloadStopped();
 }
 
+function takeRetryFor(pageId: string, url: string): PendingRetry | null {
+  const key = retryKey(pageId, url);
+  const pending = retrying.get(key) ?? null;
+  if (pending) retrying.delete(key);
+  return pending;
+}
+
+function urlFileName(url: string): string {
+  try {
+    const path = new URL(url).pathname;
+    const slash = path.lastIndexOf("/");
+    return slash >= 0 ? path.slice(slash + 1) : path;
+  } catch {
+    return "";
+  }
+}
+
+function takeRetryForFinished(event: Finished): PendingRetry | null {
+  for (const [key, pending] of retrying) {
+    const matchesName =
+      event.fileName !== "" &&
+      (pending.retry.fileName === event.fileName || urlFileName(pending.retry.url) === event.fileName);
+    if (matchesName || (event.fileName === "" && retrying.size === 1)) {
+      retrying.delete(key);
+      return pending;
+    }
+  }
+  return null;
+}
+
+function confirmRetry(pending: PendingRetry) {
+  forgetFailedDownload(pending.id);
+  if (!browsingPrivately()) countUsage("downloads_retried");
+}
+
 export async function retryDownload(id: string): Promise<boolean> {
   const retry = retries.get(id);
   if (!retry || !findTab(currentTabs(), retry.pageId)) return false;
-  retries.delete(id);
   const key = retryKey(retry.pageId, retry.url);
-  retrying.set(key, retry.fileName);
-  const started = await settled(() => pages.download(retry.pageId, retry.url, retry.fileName || null).then(() => true), false);
-  if (!started) {
-    retrying.delete(key);
-    if (useDownloadOutcomes.getState().failed.some((entry) => entry.id === id)) rememberRetry(id, retry);
+  if (asking.has(key)) return false;
+  asking.add(key);
+  retrying.set(key, { id, retry });
+  const asked = await settled(() => pages.download(retry.pageId, retry.url, retry.fileName || null).then(() => true), false);
+  asking.delete(key);
+  if (!asked) {
+    if (retrying.get(key)?.id === id) retrying.delete(key);
     return false;
   }
-  forgetFailedDownload(id);
-  if (!browsingPrivately()) countUsage("downloads_retried");
   return true;
 }
 
@@ -147,6 +187,8 @@ function recordFailure(entry: Omit<FailedDownload, "seen">) {
 }
 
 export function downloadStarted(event: PageDownload) {
+  const pending = takeRetryFor(event.pageId, event.url);
+  if (pending) confirmRetry(pending);
   if (event.downloadId === null) {
     if (!event.isPrivate) countUsage("downloads_refused");
     refusals += 1;
@@ -155,7 +197,7 @@ export function downloadStarted(event: PageDownload) {
       id: `refused:${refusals}`,
       pageId: event.pageId,
       url: event.url,
-      fileName: event.fileName,
+      fileName: pending?.retry.fileName || event.fileName,
       reason: downloadFailureWhy(failure),
       isPrivate: event.isPrivate,
       retries: downloadRetries(failure, event.url, event.isPrivate),
@@ -164,13 +206,11 @@ export function downloadStarted(event: PageDownload) {
   }
   const id = event.downloadId;
   forgetFailuresOfLink(event);
-  const again = retrying.get(retryKey(event.pageId, event.url));
-  if (again !== undefined) retrying.delete(retryKey(event.pageId, event.url));
   const download: Tracked = {
     id,
     pageId: event.pageId,
     url: event.url,
-    fileName: again || event.fileName,
+    fileName: pending?.retry.fileName || event.fileName,
     isPrivate: event.isPrivate,
     total: event.contentLength !== null && event.contentLength > 0 ? event.contentLength : null,
   };
@@ -200,16 +240,18 @@ function claim(event: Finished): Tracked | null {
   return found;
 }
 
-function failed(event: Finished, download: Tracked | null) {
-  const isPrivate = download ? download.isPrivate : event.isPrivate !== false;
+function failed(event: Finished, download: Tracked | null, retried: Retry | null = null) {
+  const isPrivate = download ? download.isPrivate : retried ? event.isPrivate === true : event.isPrivate !== false;
+  const pageId = download?.pageId ?? retried?.pageId ?? "";
+  const url = download?.url ?? retried?.url ?? "";
   recordFailure({
     id: download?.id ?? event.id ?? `failed:${event.fileName}`,
-    pageId: download?.pageId ?? "",
-    url: download?.url ?? "",
-    fileName: download?.fileName || event.fileName || "",
+    pageId,
+    url,
+    fileName: download?.fileName || retried?.fileName || event.fileName || "",
     reason: downloadFailureWhy(event.failure),
     isPrivate,
-    retries: download !== null && downloadRetries(event.failure, download.url, download.isPrivate),
+    retries: (download !== null || retried !== null) && downloadRetries(event.failure, url, isPrivate),
   });
 }
 
@@ -222,24 +264,29 @@ export function downloadFinished(event: Finished) {
     return;
   }
   const download = claim(event);
-  if (download ? !download.isPrivate : event.isPrivate === false) countUsage(event.failure ? "downloads_failed" : "downloads_saved");
+  const pending = download ? null : takeRetryForFinished(event);
+  if (pending) confirmRetry(pending);
+  const isPrivate = download ? download.isPrivate : pending ? event.isPrivate === true : event.isPrivate !== false;
+  if (!isPrivate) countUsage(event.failure ? "downloads_failed" : "downloads_saved");
   if (event.failure) {
-    failed(event, download);
+    failed(event, download, pending?.retry ?? null);
     return;
   }
-  noteDownloadSucceeded(download ? download.isPrivate : event.isPrivate !== false);
+  noteDownloadSucceeded(isPrivate);
   if (useLibrary.getState().open) void loadDownloads();
 }
 
 export function downloadDropped(event: Finished) {
   if (event.id) cancelled.delete(event.id);
-  claim(event);
+  const download = claim(event);
+  if (!download) takeRetryForFinished(event);
   noteDownloadStopped();
 }
 
 export function forgetPageDownloads() {
   tracked.clear();
   cancelled.clear();
+  asking.clear();
   retrying.clear();
   retries.clear();
   refusals = 0;

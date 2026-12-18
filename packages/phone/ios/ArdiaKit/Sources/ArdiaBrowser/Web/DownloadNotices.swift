@@ -61,10 +61,19 @@ public final class DownloadNoticePosting {
     if !ids.isEmpty { remove(ids) }
   }
 
-  public func post(_ id: UUID, add: () async -> Bool, remove: ([UUID]) -> Void) async -> Bool? {
+  public func post(_ id: UUID, allowed: () async -> Bool, add: () async -> Bool, remove: ([UUID]) -> Void) async -> Bool? {
     guard pending[id] == true else {
       pending[id] = nil
       return nil
+    }
+    let canPost = await allowed()
+    guard pending[id] == true else {
+      pending[id] = nil
+      return nil
+    }
+    guard canPost else {
+      pending[id] = nil
+      return false
     }
     let posted = await add()
     guard pending.removeValue(forKey: id) == true else {

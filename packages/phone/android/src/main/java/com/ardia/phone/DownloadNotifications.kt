@@ -31,6 +31,8 @@ class DownloadNotifications(context: Context, private val fileVisible: (Uri) -> 
     private val totals = HashMap<Long, Long>()
     private val finishedPrivate = HashMap<Long, String?>()
     private val completedUris = LinkedHashMap<String, String>()
+    private var fileDismissals = 0L
+    internal var activeNotificationScans = 0
 
     fun started(id: Long, download: PageDownload, pageId: String) = synchronized(this) {
         val notice = NoticeDownload(id, download.fileName, download.url, pageId, download.isPrivate, download.privateSession)
@@ -54,16 +56,44 @@ class DownloadNotifications(context: Context, private val fileVisible: (Uri) -> 
         }
     }
 
-    fun finished(id: Long, outcome: DownloadOutcome) = synchronized(this) {
-        val notice = running.remove(id) ?: known[id]
-        shownSteps.remove(id)
-        val total = totals.remove(id)
-        postSummary()
-        if (notice == null) return@synchronized
-        when (outcome) {
-            is DownloadOutcome.Finished -> {
-                val uri = outcome.uri
-                if (uri == null || !fileVisible(uri)) {
+    fun finished(id: Long, outcome: DownloadOutcome) {
+        if (outcome is DownloadOutcome.Finished) {
+            finishFile(id, outcome)
+            return
+        }
+        synchronized(this) {
+            val notice = running.remove(id) ?: known[id]
+            shownSteps.remove(id)
+            totals.remove(id)
+            postSummary()
+            if (notice == null) return@synchronized
+            val failure = outcome as DownloadOutcome.Failed
+            if (failure.reason == DownloadFailure.PrivateSessionEnded) {
+                cancel(id)
+                return@synchronized
+            }
+            post(DownloadNotices.failed(notice, failure.fileName, failure.reason), id)
+            if (notice.isPrivate) finishedPrivate[id] = notice.privateSession
+        }
+    }
+
+    private fun finishFile(id: Long, outcome: DownloadOutcome.Finished) {
+        val uri = outcome.uri
+        var attempt = 0
+        while (true) {
+            val version = synchronized(this) { fileDismissals }
+            val visible = uri != null && fileVisible(uri)
+            synchronized(this) {
+                if (visible && fileDismissals != version && attempt < MAX_VISIBILITY_RECHECKS) {
+                    attempt += 1
+                    return@synchronized
+                }
+                val notice = running.remove(id) ?: known[id]
+                shownSteps.remove(id)
+                val total = totals.remove(id)
+                postSummary()
+                if (notice == null) return
+                if (uri == null || !visible || fileDismissals != version) {
                     cancel(id)
                 } else {
                     val file = uri.toString()
@@ -72,16 +102,10 @@ class DownloadNotifications(context: Context, private val fileVisible: (Uri) -> 
                     while (completedUris.size > KEEP_KNOWN) completedUris.remove(completedUris.keys.first())
                     post(completion, id, file, outcome.fileName)
                 }
-            }
-            is DownloadOutcome.Failed -> {
-                if (outcome.reason == DownloadFailure.PrivateSessionEnded) {
-                    cancel(id)
-                    return@synchronized
-                }
-                post(DownloadNotices.failed(notice, outcome.fileName, outcome.reason), id)
+                if (notice.isPrivate) finishedPrivate[id] = notice.privateSession
+                return
             }
         }
-        if (notice.isPrivate) finishedPrivate[id] = notice.privateSession
     }
 
     fun cancelled(id: Long) = synchronized(this) {
@@ -102,13 +126,18 @@ class DownloadNotifications(context: Context, private val fileVisible: (Uri) -> 
         }
     }
 
-    fun dismissFile(uri: Uri) = synchronized(this) {
-        val file = uri.toString()
+    fun dismissFile(uri: Uri) = dismissFiles(listOf(uri))
+
+    fun dismissFiles(uris: Collection<Uri>) = synchronized(this) {
+        if (uris.isEmpty()) return@synchronized
+        fileDismissals += 1
+        val files = uris.mapTo(HashSet(uris.size)) { it.toString() }
         val manager = app.getSystemService(NotificationManager::class.java) ?: return@synchronized
-        val keys = completedUris.filterValues { it == file }.keys.map { it to DOWNLOAD_ID }.toMutableSet()
+        val keys = completedUris.filterValues { it in files }.keys.map { it to DOWNLOAD_ID }.toMutableSet()
+        activeNotificationScans += 1
         runCatching { manager.activeNotifications }.getOrNull()?.forEach { notice ->
             val tag = notice.tag ?: return@forEach
-            if ((tag == LEGACY_TAG || tag.startsWith(DOWNLOAD_TAG_PREFIX)) && notice.notification.extras.getString(EXTRA_URI) == file) {
+            if ((tag == LEGACY_TAG || tag.startsWith(DOWNLOAD_TAG_PREFIX)) && notice.notification.extras.getString(EXTRA_URI) in files) {
                 keys.add(tag to notice.id)
             }
         }
@@ -179,6 +208,7 @@ class DownloadNotifications(context: Context, private val fileVisible: (Uri) -> 
         internal const val SUMMARY_TAG = "ardia-download-summary"
         private const val SUMMARY_ID = 1
         private const val KEEP_KNOWN = 64
+        private const val MAX_VISIBILITY_RECHECKS = 3
         private const val PREFERENCES = "ardia-download-notifications"
         private const val ASKED = "asked"
         const val ACTION_CANCEL = "com.ardia.phone.download.CANCEL"

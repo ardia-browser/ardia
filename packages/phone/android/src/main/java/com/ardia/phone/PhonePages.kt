@@ -138,7 +138,7 @@ object PhonePages {
         }
         scope.launch {
             downloads.identifiedOutcomes.collect { identified ->
-                downloadNotices(context).finished(identified.id, identified.outcome)
+                kotlinx.coroutines.withContext(Dispatchers.IO) { downloadNotices(context).finished(identified.id, identified.outcome) }
                 downloadSink?.invoke(finished(identified.id, identified.outcome))
             }
         }
@@ -662,7 +662,6 @@ object PhonePages {
     }
 
     fun retryDownloadFromNotice(context: Context, id: Long) {
-        downloadNotices(context).cancelled(id)
         downloadSink?.invoke(mapOf("name" to "downloads.retryRequested", "id" to id.toString()))
     }
 

@@ -137,6 +137,23 @@ internal class DownloadedFilesTest {
     }
 
     @Test
+    fun deleteAllScansActiveNotificationsOnceForAllDeletedFiles() {
+        val notifications = PhonePages.downloadNotices(context)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        fun begin(id: Long, name: String) {
+            notifications.started(id, PageDownload("https://files.example/$name", name, null, 128, null, null, null, false, null), "t0")
+        }
+        begin(201, "report.pdf")
+        notifications.finished(201, DownloadOutcome.Finished("report.pdf", Uri.parse(uri(1))))
+        begin(202, "photo.jpg")
+        notifications.finished(202, DownloadOutcome.Finished("photo.jpg", Uri.parse(uri(2))))
+        val scansBefore = notifications.activeNotificationScans
+        assertEquals(2, DownloadedFiles.deleteAll(context))
+        assertEquals(1, notifications.activeNotificationScans - scansBefore)
+        assertTrue(manager.activeNotifications.none { it.tag == notifications.downloadTag(201) || it.tag == notifications.downloadTag(202) })
+    }
+
+    @Test
     fun deletingFilesDismissesOnlyTheirCompletionNotices() {
         val notifications = PhonePages.downloadNotices(context)
         val manager = context.getSystemService(NotificationManager::class.java)

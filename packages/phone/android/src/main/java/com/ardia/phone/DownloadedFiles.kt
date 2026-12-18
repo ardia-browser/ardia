@@ -81,13 +81,22 @@ internal object DownloadedFiles {
     }
 
     fun delete(context: Context, uri: String): Boolean {
-        val (found, _) = file(context, uri) ?: return false
-        val deleted = runCatching { context.contentResolver.delete(found, null, null) > 0 }.getOrDefault(false)
-        if (deleted) PhonePages.downloadNotices(context).dismissFile(found)
-        return deleted
+        val deleted = deleteFile(context, uri) ?: return false
+        PhonePages.downloadNotices(context).dismissFile(deleted)
+        return true
     }
 
-    fun deleteAll(context: Context): Int = list(context).count { delete(context, it["uri"] as String) }
+    fun deleteAll(context: Context): Int {
+        val deleted = list(context).mapNotNull { deleteFile(context, it["uri"] as String) }
+        if (deleted.isNotEmpty()) PhonePages.downloadNotices(context).dismissFiles(deleted)
+        return deleted.size
+    }
+
+    private fun deleteFile(context: Context, uri: String): Uri? {
+        val (found, _) = file(context, uri) ?: return null
+        val deleted = runCatching { context.contentResolver.delete(found, null, null) > 0 }.getOrDefault(false)
+        return if (deleted) found else null
+    }
 
     fun preview(context: Context, uri: String): Boolean {
         val (found, row) = file(context, uri) ?: return false

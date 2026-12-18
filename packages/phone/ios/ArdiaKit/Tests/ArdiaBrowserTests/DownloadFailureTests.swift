@@ -50,17 +50,62 @@ import Testing
 
     posting.begin(old)
     posting.begin(retry)
-    let removed = await posting.post(old, add: {
+    let removed = await posting.post(old, allowed: { true }, add: {
       posting.dismiss([old], remove: remove)
       delivered.insert(old)
       return true
     }, remove: remove)
-    let kept = await posting.post(retry, add: {
+    let kept = await posting.post(retry, allowed: { true }, add: {
       delivered.insert(retry)
       return true
     }, remove: remove)
     #expect(removed == nil)
     #expect(kept == true)
     #expect(delivered == [retry])
+  }
+
+  @MainActor @Test func `a notice dismissed during the settings check is never added`() async {
+    let posting = DownloadNoticePosting()
+    let dismissed = UUID()
+    var addCalls = 0
+    var delivered: Set<UUID> = []
+    func remove(_ ids: [UUID]) { delivered.subtract(ids) }
+
+    posting.begin(dismissed)
+    let outcome = await posting.post(dismissed, allowed: {
+      posting.dismiss([dismissed], remove: remove)
+      return true
+    }, add: {
+      addCalls += 1
+      delivered.insert(dismissed)
+      return true
+    }, remove: remove)
+    #expect(outcome == nil)
+    #expect(addCalls == 0)
+    #expect(delivered.isEmpty)
+  }
+
+  @MainActor @Test func `a notice dismissed during the settings check returns nil even when notifications are denied`() async {
+    let posting = DownloadNoticePosting()
+    let dismissed = UUID()
+    let kept = UUID()
+    var addCalls = 0
+
+    posting.begin(dismissed)
+    posting.begin(kept)
+    let dismissedOutcome = await posting.post(dismissed, allowed: {
+      posting.dismiss([dismissed], remove: { _ in })
+      return false
+    }, add: {
+      addCalls += 1
+      return true
+    }, remove: { _ in })
+    let deniedOutcome = await posting.post(kept, allowed: { false }, add: {
+      addCalls += 1
+      return true
+    }, remove: { _ in })
+    #expect(dismissedOutcome == nil)
+    #expect(deniedOutcome == false)
+    #expect(addCalls == 0)
   }
 }

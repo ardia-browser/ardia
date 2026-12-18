@@ -34,6 +34,7 @@ public final class DownloadNotifications: NSObject {
   }
 
   private var running: [UUID: Running] = [:]
+  private var lingering: [UUID: Activity<DownloadActivityAttributes>] = [:]
   private let posting = DownloadNoticePosting()
   private var finishing = 0
   private var starts = 0
@@ -50,6 +51,7 @@ public final class DownloadNotifications: NSObject {
       UNNotificationCategory(identifier: Self.retryCategory, actions: [retry], intentIdentifiers: []),
     ])
     for activity in Activity<DownloadActivityAttributes>.activities { Self.end(activity) }
+    lingering.removeAll()
     let retryCategory = Self.retryCategory
     center.getDeliveredNotifications { delivered in
       let ids = delivered.map(\.request).filter { $0.identifier.hasPrefix("ardia-download-") && $0.content.categoryIdentifier == retryCategory }.map(\.identifier)
@@ -77,6 +79,7 @@ public final class DownloadNotifications: NSObject {
     )
     var entry = Running(attributes: attributes, url: start.url, total: start.contentLength)
     for ended in Activity<DownloadActivityAttributes>.activities where ended.activityState == .ended { Self.end(ended) }
+    lingering.removeAll()
     if ActivityAuthorizationInfo().areActivitiesEnabled {
       let content = ActivityContent(state: Self.state(bytes: 0, total: start.contentLength, isPrivate: isPrivate), staleDate: Date().addingTimeInterval(Self.staleAfter))
       entry.activity = try? Activity.request(attributes: attributes, content: content)
@@ -140,10 +143,14 @@ public final class DownloadNotifications: NSObject {
     posting.begin(id)
     finishing += 1
     Task {
-      let posted = await posting.post(id, add: { await Self.post(request) }, remove: Self.remove)
+      let posted = await posting.post(id, allowed: Self.notificationsAllowed, add: { await Self.add(request) }, remove: Self.remove)
       let lingers = posted == false && startsThen == starts
+      if lingers, let activity { lingering[id] = activity }
       await activity?.end(ActivityContent(state: final, staleDate: nil), dismissalPolicy: lingers ? .default : .immediate)
-      if lingers, startsThen != starts { await activity?.end(nil, dismissalPolicy: .immediate) }
+      if lingers, startsThen != starts || lingering[id] == nil {
+        lingering.removeValue(forKey: id)
+        await activity?.end(nil, dismissalPolicy: .immediate)
+      }
       finishing -= 1
       releaseBackgroundWhenIdle()
     }
@@ -189,7 +196,6 @@ public final class DownloadNotifications: NSObject {
 
   private func respond(action: String, downloadID: String) {
     if action == Self.retryAction {
-      if let id = UUID(uuidString: downloadID) { dismiss([id]) }
       PhonePages.shared.downloadSink?(["name": "downloads.retryRequested", "id": downloadID])
       return
     }
@@ -233,6 +239,9 @@ public final class DownloadNotifications: NSObject {
 
   func dismiss(_ ids: [UUID]) {
     posting.dismiss(ids, remove: Self.remove)
+    for id in ids {
+      if let activity = lingering.removeValue(forKey: id) { Self.end(activity) }
+    }
   }
 
   private static func remove(_ ids: [UUID]) {
@@ -279,11 +288,13 @@ public final class DownloadNotifications: NSObject {
     Task { await activity.end(nil, dismissalPolicy: .immediate) }
   }
 
-  private static func post(_ request: UNNotificationRequest) async -> Bool {
-    let center = UNUserNotificationCenter.current()
-    let status = await center.notificationSettings().authorizationStatus
-    guard status == .authorized || status == .provisional else { return false }
-    return (try? await center.add(request)) != nil
+  private static func notificationsAllowed() async -> Bool {
+    let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    return status == .authorized || status == .provisional
+  }
+
+  private static func add(_ request: UNNotificationRequest) async -> Bool {
+    (try? await UNUserNotificationCenter.current().add(request)) != nil
   }
 }
 

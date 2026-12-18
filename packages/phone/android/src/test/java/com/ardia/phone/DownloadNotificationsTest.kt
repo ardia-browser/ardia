@@ -9,6 +9,7 @@ import com.ardia.browser.DownloadOutcome
 import com.ardia.browser.DownloadProgress
 import com.ardia.browser.PageDownload
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -121,5 +122,59 @@ class DownloadNotificationsTest {
         notifications.progressed(listOf(DownloadProgress(8, "a.pdf", 10, 100)))
         notifications.finished(8, DownloadOutcome.Finished("a.pdf", Uri.parse("content://media/external/downloads/43")))
         assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun finishedChecksFileVisibilityOutsideTheNotificationLock() {
+        var heldLock: Boolean? = null
+        lateinit var checked: DownloadNotifications
+        checked = DownloadNotifications(context) {
+            heldLock = Thread.holdsLock(checked)
+            true
+        }
+        checked.started(9, page("lock.pdf"), "t0")
+        checked.finished(9, DownloadOutcome.Finished("lock.pdf", Uri.parse("content://media/external/downloads/44")))
+        assertEquals(false, heldLock)
+    }
+
+    @Test
+    fun aConcurrentFileDeletionDuringFinishedRechecksVisibilityAndLeavesNoStaleNotice() {
+        val uri = Uri.parse("content://media/external/downloads/45")
+        var visible = true
+        var checks = 0
+        lateinit var raced: DownloadNotifications
+        raced = DownloadNotifications(context) {
+            checks += 1
+            if (checks == 1) {
+                visible = false
+                raced.dismissFile(uri)
+                true
+            } else {
+                visible
+            }
+        }
+        raced.started(10, page("race.pdf"), "t0")
+        raced.finished(10, DownloadOutcome.Finished("race.pdf", uri))
+        assertEquals(2, checks)
+        assertNull(manager.activeNotifications.firstOrNull { it.tag == raced.downloadTag(10) })
+    }
+
+    @Test
+    fun retryDownloadFromNoticeDoesNotDismissTheNoticeBeforeJavaScriptConfirms() {
+        val notices = PhonePages.downloadNotices(context)
+        val events = mutableListOf<Map<String, Any?>>()
+        val previous = PhonePages.downloadSink
+        PhonePages.downloadSink = { events += it }
+        try {
+            notices.started(11, page("retry.pdf"), "t0")
+            notices.finished(11, DownloadOutcome.Failed("retry.pdf", DownloadFailure.Network))
+            assertNotNull(manager.activeNotifications.firstOrNull { it.tag == notices.downloadTag(11) })
+            PhonePages.retryDownloadFromNotice(context, 11)
+            assertNotNull(manager.activeNotifications.firstOrNull { it.tag == notices.downloadTag(11) })
+            assertEquals(listOf(mapOf("name" to "downloads.retryRequested", "id" to "11")), events)
+        } finally {
+            PhonePages.downloadSink = previous
+            notices.dismiss(11)
+        }
     }
 }

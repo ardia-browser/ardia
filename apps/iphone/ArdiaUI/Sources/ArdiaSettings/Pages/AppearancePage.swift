@@ -8,6 +8,7 @@ struct AppearancePage: View {
   @Environment(AppModel.self) private var model
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.startPreferences) private var startPreferences
+  @Environment(\.screenLayout) private var screenLayout
   @State private var clarityDraft: GlassClarity?
 
   var body: some View {
@@ -85,8 +86,81 @@ struct AppearancePage: View {
           }
         }
       }
+      if screenLayout == .wide {
+        PageBorderSection(services: services)
+      }
     }
     .settingsChrome(SettingsPage.appearance.title)
+  }
+}
+
+struct PageBorderSection: View {
+  let services: any SettingsServices
+
+  var body: some View {
+    let bordered = services.bool(.pageBorder)
+    let storedRadius = Double(DuoMetrics.clampPageCornerRadius(services.number(.pageCornerRadius)))
+    Section {
+      Toggle(String(localized: "Page Border"), isOn: services.binding(.pageBorder))
+      if bordered {
+        CornerRadiusSlider(stored: storedRadius) { services.set(.pageCornerRadius, to: .number($0)) }
+      }
+    } header: {
+      Text("Page")
+    } footer: {
+      Text(SettingsCopy.pageBorderFooter(bordered: bordered))
+    }
+  }
+}
+
+struct CornerRadiusSlider: View {
+  let stored: Double
+  let commit: (Double) -> Void
+  @State private var draft: Double?
+
+  var body: some View {
+    let shown = draft ?? stored
+    let shownText = SettingsCopy.pageCornerRadiusValue(shown)
+    let bounds = Double(DuoMetrics.pageCornerRange.lowerBound)...Double(DuoMetrics.pageCornerRange.upperBound)
+    VStack(spacing: Spacing.tight) {
+      HStack {
+        Text("Corner Radius")
+        Spacer(minLength: Spacing.small)
+        Text(shownText)
+          .foregroundStyle(.secondary)
+          .monospacedDigit()
+      }
+      .accessibilityHidden(true)
+      Slider(
+        value: Binding(get: { shown }, set: { draft = Double(DuoMetrics.clampPageCornerRadius($0)) }),
+        in: bounds,
+        step: 1
+      ) {
+        Text("Corner Radius")
+      } onEditingChanged: { editing in
+        if !editing { settle() }
+      }
+      .accessibilityValue(Text(shownText))
+      .accessibilityAdjustableAction { direction in
+        switch direction {
+        case .increment:
+          draft = nil
+          commit(SettingsCopy.steppedPageCornerRadius(shown, increment: true))
+        case .decrement:
+          draft = nil
+          commit(SettingsCopy.steppedPageCornerRadius(shown, increment: false))
+        @unknown default: break
+        }
+      }
+    }
+    .padding(.vertical, Spacing.tight)
+    .onDisappear(perform: settle)
+  }
+
+  private func settle() {
+    guard let draft else { return }
+    self.draft = nil
+    if draft != stored { commit(draft) }
   }
 }
 

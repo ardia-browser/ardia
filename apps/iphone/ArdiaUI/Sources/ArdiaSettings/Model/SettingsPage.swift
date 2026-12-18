@@ -118,7 +118,7 @@ nonisolated public struct SettingsRootRow: Hashable, Sendable, Identifiable {
       SettingsRootRow(page: .general, systemImage: "gearshape.fill", tint: "neutral", keywords: "open app links privacy clear data on exit share anonymous usage stats set up again"),
       SettingsRootRow(page: .passwords, systemImage: "key.fill", tint: "green", keywords: "autofill save logins face ID"),
       SettingsRootRow(page: .tabs, systemImage: "square.on.square.fill", tint: "orange", keywords: "tab view grid stack archive inactive archived export open"),
-      SettingsRootRow(page: .appearance, systemImage: "circle.lefthalf.filled", tint: "indigo", keywords: "color light dark mode interface style glass clarity bar tint start page"),
+      SettingsRootRow(page: .appearance, systemImage: "circle.lefthalf.filled", tint: "indigo", keywords: "color light dark mode interface style glass clarity bar tint start page border corner radius"),
       SettingsRootRow(page: .search, systemImage: "magnifyingglass", tint: "blue", keywords: "engine suggestions"),
       SettingsRootRow(page: .pictureInPicture, systemImage: "pip.fill", tint: "green", keywords: "PiP video keep playing in the background mini player skip length"),
       SettingsRootRow(page: .siteSettings, systemImage: "globe", tint: "teal", keywords: "content blocking adblock ads trackers cookie banners permissions camera microphone location night shade swipe navigate collapse bottom bar"),

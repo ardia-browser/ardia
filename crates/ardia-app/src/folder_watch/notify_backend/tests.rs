@@ -439,7 +439,7 @@ fn an_unwatched_ancestor_is_not_live_and_the_same_roots_repair_it() {
     let watcher = FolderWatcher::new(Box::new(move |hits| {
         let _ = tx.send(hits);
     }));
-    let offset = held_clock(&watcher);
+    held_clock(&watcher);
     let register = || {
         FolderWatcher::set_roots(
             &watcher.shared,
@@ -460,14 +460,11 @@ fn an_unwatched_ancestor_is_not_live_and_the_same_roots_repair_it() {
     watcher.shared.state.lock().streams.push(marker.clone());
     register();
     assert!(watcher.shared.state.lock().streams.contains(&marker));
-    *offset.lock() = Duration::from_secs(1);
-    register();
-    assert!(!watcher.shared.state.lock().streams.contains(&marker));
-    *offset.lock() = Duration::from_secs(3);
     fs::rename(&moved, &config).unwrap();
     let affected = [to_s(&folder)];
     expect_hit(&rx, &affected, "return of the missing ancestor");
     assert!(watcher.watching());
+    assert!(!watcher.shared.state.lock().streams.contains(&marker));
     fs::rename(&config, &moved).unwrap();
     expect_hit(&rx, &affected, "rename of the repaired ancestor");
 

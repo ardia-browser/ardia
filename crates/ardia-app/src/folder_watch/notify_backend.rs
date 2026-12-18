@@ -332,7 +332,16 @@ impl FolderWatcher {
                     state.streams.push(watch.path);
                     state.root_streams += usize::from(watch.is_root);
                 }
-                Err(problem) => log::warn!("[watch] a folder can't be watched: {problem}"),
+                Err(problem) => {
+                    let denied = matches!(
+                        &problem.kind,
+                        notify::ErrorKind::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied
+                    );
+                    if !watch.is_root && (cfg!(windows) || denied) {
+                        state.gaps -= 1;
+                    }
+                    log::warn!("[watch] a folder can't be watched: {problem}");
+                }
             }
         }
         if !state.streams.is_empty() {

@@ -188,7 +188,7 @@ LinuxMemoryLevel LinuxMemoryPressureTracker::Observe(const LinuxPsiTotals& total
   } else if (!triggered) {
     return level_;
   }
-  const uint64_t horizon = now_us - std::min(now_us, 2 * kTriggerWindowUs);
+  const uint64_t horizon = now_us - std::min(now_us, kTriggerWindowUs);
   while (samples_.size() > 1 && samples_[1].second <= horizon) samples_.pop_front();
   if (triggered && totals.some - samples_.front().first.some >= kTriggerStallUs)
     level_ = std::max(level_, LinuxMemoryLevel::kWarning);

@@ -131,6 +131,10 @@ pub(crate) fn docked_split(
     Some((docked, split))
 }
 
+pub(crate) fn devtools_pane() -> gpui::Div {
+    div().key_context(crate::keybindings::DEVTOOLS_CONTEXT)
+}
+
 fn pane(name: &str, tab: &TabId, rect: Bounds<Pixels>) -> gpui::Stateful<gpui::Div> {
     let selector = format!("{name}:{tab}");
     div()
@@ -156,7 +160,7 @@ pub(crate) fn panes(
         .relative()
         .child(
             pane("viewport-devtools", tab, split.devtools)
-                .child(div().size_full().child(docked.view)),
+                .child(devtools_pane().size_full().child(docked.view)),
         )
         .child(
             pane("viewport-page", tab, split.page)

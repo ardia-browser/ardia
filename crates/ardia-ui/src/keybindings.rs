@@ -34,6 +34,7 @@ pub const SWITCHER_CONTEXT: &str = "TabSwitcher";
 pub const SWITCHER_KEYS: [&str; 6] = ["escape", "enter", "left", "right", "cmd-w", "ctrl-w"];
 pub const LITTLE_CONTEXT: &str = "LittleArdia";
 pub const SETTINGS_CONTEXT: &str = "SettingsWindow";
+pub(crate) const DEVTOOLS_CONTEXT: &str = "DockedDevTools";
 pub const PAGE_FULL_SCREEN_CONTEXT: &str = "PageFullScreen";
 
 const RESERVED_OVER_A_FULL_SCREEN_PAGE: &[&str] = &["std:toggleFullScreen:"];
@@ -53,6 +54,7 @@ pub const fn safe_mode_keys_on(platform: Platform) -> &'static str {
 const RESERVED: &[&str] = &[
     SAFE_MODE_COMMAND,
     PAGE_ESCAPE_COMMAND,
+    "copyUrl",
     "newTab",
     "closeTab",
     "newWindow",
@@ -607,38 +609,34 @@ fn command_bindings_on(
                         }
                     }
                 };
-                match (page_scoped && reserved, page_scoped && over_full_page) {
-                    (true, _) => {
-                        if let Some(clear) = scoped(name, false) {
-                            load(
-                                Box::new(RunReservedCommand::new(source.id.clone())),
-                                clear,
-                                &mut out,
-                            );
-                        }
-                        if let Some(full) = scoped(name, true) {
-                            load(Box::new(RunCommand::new(source.id.clone())), full, &mut out);
-                        }
+                let reserved_action = || Box::new(RunReservedCommand::new(source.id.clone()));
+                if page_scoped && reserved {
+                    let clear = if platform.is_mac()
+                        && source.id == Command::CopyUrl.id()
+                        && keys == "shift-cmd-c"
+                    {
+                        scoped(&format!("{name} && !{DEVTOOLS_CONTEXT}"), false)
+                    } else {
+                        scoped(name, false)
+                    };
+                    if let Some(clear) = clear {
+                        load(reserved_action(), clear, &mut out);
                     }
-                    (false, true) => {
-                        load(
-                            action_for_on(platform, &source.id),
-                            Rc::clone(predicate),
-                            &mut out,
-                        );
-                        if let Some(full) = scoped(name, true) {
-                            load(
-                                Box::new(RunReservedCommand::new(source.id.clone())),
-                                full,
-                                &mut late,
-                            );
-                        }
+                    if let Some(full) = scoped(name, true) {
+                        load(Box::new(RunCommand::new(source.id.clone())), full, &mut out);
                     }
-                    (false, false) => load(
+                } else {
+                    load(
                         action_for_on(platform, &source.id),
                         Rc::clone(predicate),
                         &mut out,
-                    ),
+                    );
+                    if page_scoped
+                        && over_full_page
+                        && let Some(full) = scoped(name, true)
+                    {
+                        load(reserved_action(), full, &mut late);
+                    }
                 }
             }
         }
@@ -1847,12 +1845,7 @@ mod tests {
                 assert!(!is_reserved_on(platform, id), "{id} on {platform:?}");
             }
         }
-        for id in [
-            "toggleSidebar",
-            "copyUrl",
-            "devTools",
-            "tabSwitcher:forward",
-        ] {
+        for id in ["toggleSidebar", "devTools", "tabSwitcher:forward"] {
             assert!(!is_reserved_on(Platform::Mac, id), "{id} on the Mac");
         }
     }

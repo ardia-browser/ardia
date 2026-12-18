@@ -1739,6 +1739,48 @@ fn native_views_move_between_windows_unless_held_in_full_screen(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn mac_copy_url_precedes_the_focused_page_but_leaves_inspect_to_devtools(cx: &mut TestAppContext) {
+    let b = H(Browser::open_on(cx, Platform::Mac));
+    let raw = ptr::<u32>();
+    let tab = b.active();
+    b.set_native(cx, &tab, raw, Some(raw + 64));
+    let bounds = b.rect(cx, "page");
+    let width = f32::from(bounds.size.width) / 2.0;
+    let height = f32::from(bounds.size.height);
+    b.host.set_devtools_layout(
+        tab,
+        Some(DevToolsLayout {
+            page: rect(0.0, 0.0, width, height),
+            devtools: rect(width, 0.0, width, height),
+        }),
+    );
+    b.host.signal().emit(HostTopics::PAGE);
+    cx.run_until_parked();
+    b.redraw(cx);
+    let window = b.handle.into();
+    for (pane, taken) in [("devtools-pane", false), ("page-pane", true)] {
+        let center = b.rect(cx, pane).center();
+        let native = cx
+            .hit_test_native_view(window, center)
+            .expect("native pane");
+        cx.simulate_native_view_focused(window, native);
+        cx.run_until_parked();
+        let event = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("cmd-shift-c").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        assert_eq!(
+            cx.simulate_key_down_before_native_view(window, event),
+            taken,
+            "{pane}"
+        );
+        cx.run_until_parked();
+        assert_eq!(copied_text(cx).as_deref(), taken.then_some(START_URL));
+    }
+}
+
+#[gpui::test]
 fn devtools_follows_engine_dock_layout_instead_of_fixed_right_split(cx: &mut TestAppContext) {
     let b = H::open(cx);
     let tab = b.active();

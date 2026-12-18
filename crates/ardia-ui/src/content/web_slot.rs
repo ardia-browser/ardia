@@ -961,7 +961,7 @@ pub(crate) fn web_slot(
             .rounded_b(px(corners.bottom))
             .overflow_hidden()
             .child(
-                div()
+                crate::window::viewport_devtools::devtools_pane()
                     .id(SharedString::from(format!("devtools-pane:{}", tab.id)))
                     .debug_selector(|| "devtools-pane".into())
                     .absolute()
@@ -1002,7 +1002,7 @@ pub(crate) fn web_slot(
         )
         .when_some(devtools, |this, devtools| {
             this.child(
-                div()
+                crate::window::viewport_devtools::devtools_pane()
                     .flex_none()
                     .w(relative(DOCKED_DEVTOOLS_SHARE))
                     .h_full()

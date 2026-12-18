@@ -46,6 +46,7 @@ pub struct Report {
     pub pid: Option<u64>,
     pub time: f64,
     pub file_time: f64,
+    pub file_name: String,
     pub process: String,
     pub frames: Vec<NativeFrame>,
     pub exception_frames: Vec<NativeFrame>,
@@ -880,6 +881,7 @@ pub fn parse(contents: &[u8], owner: &Owner, modified_ms: f64) -> Option<Report>
         pid: body["pid"].as_u64(),
         time: report_time_exact(body.get("captureTime")).unwrap_or(modified_ms),
         file_time: modified_ms,
+        file_name: String::new(),
         process: process.to_owned(),
         frames,
         exception_frames,
@@ -918,7 +920,13 @@ pub fn reports_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Logs/DiagnosticReports"))
 }
 
-pub fn read_since(dir: &Path, since: f64, owner: &Owner) -> Vec<Report> {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cursor {
+    pub time: f64,
+    pub names: Vec<String>,
+}
+
+pub fn read_since(dir: &Path, cursor: &Cursor, owner: &Owner) -> Vec<Report> {
     let executable_name = owner.executable.rsplit('/').next().unwrap_or("").to_owned();
     let prefixes: Vec<String> = std::iter::once(executable_name)
         .chain(owner.helpers.iter().map(|(n, _)| n.clone()))
@@ -944,10 +952,16 @@ pub fn read_since(dir: &Path, since: f64, owner: &Owner) -> Vec<Report> {
                 .duration_since(std::time::UNIX_EPOCH)
                 .ok()?
                 .as_millis() as f64;
-            if modified <= since {
+            if modified < cursor.time
+                || (modified == cursor.time
+                    && (cursor.names.is_empty() || cursor.names.contains(&name)))
+            {
                 return None;
             }
-            parse(&std::fs::read(entry.path()).ok()?, owner, modified)
+            parse(&std::fs::read(entry.path()).ok()?, owner, modified).map(|report| Report {
+                file_name: name.clone(),
+                ..report
+            })
         })
         .collect();
     reports.sort_by(|a, b| a.file_time.total_cmp(&b.file_time));
@@ -961,6 +975,49 @@ pub fn read_since(dir: &Path, since: f64, owner: &Owner) -> Vec<Report> {
         .collect();
     kept.sort_by(|a, b| a.file_time.total_cmp(&b.file_time));
     kept
+}
+
+pub fn advance(cursor: &Cursor, reports: &[Report]) -> Option<Cursor> {
+    let newest = reports
+        .iter()
+        .map(|r| r.file_time)
+        .fold(f64::NEG_INFINITY, f64::max);
+    if newest < cursor.time || (newest == cursor.time && cursor.names.is_empty()) {
+        return None;
+    }
+    let mut names: Vec<String> = reports
+        .iter()
+        .filter(|r| r.file_time == newest)
+        .map(|r| r.file_name.clone())
+        .collect();
+    if newest == cursor.time {
+        names.extend(cursor.names.iter().cloned());
+    }
+    names.sort();
+    names.dedup();
+    let next = Cursor {
+        time: newest,
+        names,
+    };
+    (next != *cursor).then_some(next)
+}
+
+fn decode_cursor_names(text: &str) -> Option<Vec<String>> {
+    serde_json::from_str(text).ok()
+}
+
+fn cursor_names_field(names: &[String]) -> Value {
+    json!(json!(names).to_string())
+}
+
+fn saved_cursor(saved: &crate::choice::Saved) -> Cursor {
+    Cursor {
+        time: saved.number("crashCursor").unwrap_or(0) as f64,
+        names: saved
+            .text("crashCursorNames")
+            .and_then(|text| decode_cursor_names(&text))
+            .unwrap_or_default(),
+    }
 }
 
 fn whole(value: Option<i64>) -> Option<i64> {
@@ -1067,14 +1124,12 @@ pub fn report_new(
     consent: Option<&Consent>,
     context: &dyn Fn(&Report) -> Map<String, Value>,
 ) -> usize {
-    let since = client.saved_number("crashCursor").unwrap_or(0) as f64;
-    let mut reports = read_since(dir, since, owner);
+    let (cursor, epoch) = client.with_saved(|saved| (saved_cursor(saved), saved.epoch()));
+    let mut reports = read_since(dir, &cursor, owner);
     layout::restore(client, &mut reports, consent);
     let now = now_ms();
-    let mut latest = since;
     let mut sent = 0;
     for report in &reports {
-        latest = latest.max(report.file_time);
         let (mut props, raw) = properties(report, now);
         props.extend(context(report));
         if client.capture(
@@ -1091,19 +1146,43 @@ pub fn report_new(
             sent += 1;
         }
     }
-    let floor = client.saved_number("crashCursor").unwrap_or(0) as f64;
-    if latest > floor {
-        client.save_fields(Map::from_iter([(
-            "crashCursor".to_owned(),
-            json!(latest as i64),
-        )]));
-    }
+    client.update_saved(|saved| {
+        if saved.epoch() != epoch {
+            return None;
+        }
+        let next = advance(&saved_cursor(saved), &reports)?;
+        Some(Map::from_iter([
+            ("crashCursor".to_owned(), json!(next.time as i64)),
+            ("crashCursorNames".to_owned(), cursor_names_field(&next.names)),
+        ]))
+    });
     sent
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crash_cursor_names_round_trip_without_splitting_newlines() {
+        let names = vec!["Ardia-a\nb.ips".into()];
+        let field = cursor_names_field(&names);
+        assert_eq!(decode_cursor_names(field.as_str().unwrap()), Some(names));
+    }
+
+    #[test]
+    fn a_late_scan_cannot_move_a_newer_cursor_back() {
+        let cursor = Cursor {
+            time: 23.0,
+            names: vec![],
+        };
+        let report = Report {
+            file_time: 22.0,
+            file_name: "Ardia-before-sharing.ips".into(),
+            ..Report::default()
+        };
+        assert!(advance(&cursor, &[report]).is_none());
+    }
 
     fn owner() -> Owner {
         Owner {
@@ -1595,6 +1674,41 @@ mod tests {
         assert!(!text.contains("secret"));
         assert!(text.contains("<path>"));
         assert_eq!(raw["crash_images"].as_array().map(Vec::len), Some(1));
+    }
+
+    fn write_report(dir: &Path, name: &str, at: std::time::SystemTime) {
+        let path = dir.join(name);
+        std::fs::write(&path, ips()).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_report_written_in_the_cursors_millisecond_is_still_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_800_000_000_123);
+        write_report(dir.path(), "Ardia-first.ips", stamp);
+        let first = read_since(dir.path(), &Cursor::default(), &owner());
+        let cursor = advance(&Cursor::default(), &first).unwrap();
+        write_report(dir.path(), "Ardia-second.ips", stamp);
+        let later = read_since(dir.path(), &cursor, &owner());
+        let names: Vec<&str> = later.iter().map(|r| r.file_name.as_str()).collect();
+        assert_eq!(names, ["Ardia-second.ips"]);
+    }
+
+    #[test]
+    fn a_report_already_sent_at_the_cursors_millisecond_is_not_sent_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_800_000_000_123);
+        write_report(dir.path(), "Ardia-first.ips", stamp);
+        let first = read_since(dir.path(), &Cursor::default(), &owner());
+        let cursor = advance(&Cursor::default(), &first).unwrap();
+        assert!(read_since(dir.path(), &cursor, &owner()).is_empty());
+        assert!(advance(&cursor, &[]).is_none());
     }
 
     #[test]

@@ -383,6 +383,7 @@ pub fn sharing_patch(
             .map_or_else(install_id, str::to_owned);
         patch.insert("installId".into(), json!(id));
         patch.insert("crashCursor".into(), json!(now));
+        patch.insert("crashCursorNames".into(), Value::Null);
         patch.insert("lastVersion".into(), json!(app_version));
         patch.insert("settingsDay".into(), Value::Null);
         patch.insert("sessionOpen".into(), json!(true));

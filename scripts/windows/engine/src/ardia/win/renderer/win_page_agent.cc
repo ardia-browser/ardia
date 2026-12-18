@@ -142,10 +142,10 @@ class WinPageAgent : public content::RenderFrameObserver,
 
   void Sync(const std::string& json, bool rebind) override {
     auto alive = weak_factory_.GetWeakPtr();
+    if (rebind) host_.reset();
     if (json.size() <= links::kLongestMessage) {
       pending_config_json_ = json;
     }
-    if (rebind) host_.reset();
     const bool had_context = IsInstalledForCurrentContext();
     if (!had_context) {
       blink::WebLocalFrame* frame = render_frame()->GetWebFrame();

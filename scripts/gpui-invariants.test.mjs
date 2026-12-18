@@ -680,6 +680,8 @@ test("tab switch echoes and side effects cannot force a second reconcile", () =>
   const pump = body("coordinator/pump", "pump");
   assert.match(pump, /if\s+self\.take_dirty\(\)\s*&&\s*self\.is_started\(\)\s*\{\s*self\.reconcile_showing_windows_first\(\)/);
   assert.match(body("coordinator/pump", "event_needs_reconcile"), /EngineEvent::TabActivated\s*\{[^}]*\}\s*=>\s*false/);
+  const activation = body("reconcile", "activate_engine_tab");
+  assert.match(activation, /Err\([^)]+\)\s*=>\s*\{[\s\S]*?\.mark_dirty\(\)/, "retry a refused activation on both switch paths");
   for (const [path, name] of [
     ["app_icon_theme", "sync_app_icon_on_update"],
     ["app_icon_theme", "sync_app_icon_on_stale"],

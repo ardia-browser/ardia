@@ -57,28 +57,27 @@ thread_local! {
     static MANUAL_TAB_SWITCHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-fn ticket_for(
-    bridge: &mut crate::coordinator::Bridge,
+fn ticket_for<'a>(
+    bridge: &'a mut crate::coordinator::Bridge,
     window_id: &WindowId,
     tab_id: &TabId,
-) -> crate::coordinator::TabSwitchTicket {
-    if let Some(open) = bridge
-        .tab_switches
-        .get(window_id)
-        .filter(|open| open.tab == *tab_id)
-    {
-        return open.clone();
+) -> &'a mut crate::coordinator::TabSwitchTicket {
+    match bridge.tab_switches.entry(window_id.clone()) {
+        std::collections::hash_map::Entry::Occupied(open) if open.get().tab == *tab_id => {
+            open.into_mut()
+        }
+        entry => {
+            bridge.tab_switch_generation += 1;
+            entry
+                .insert_entry(crate::coordinator::TabSwitchTicket {
+                    tab: tab_id.clone(),
+                    generation: bridge.tab_switch_generation,
+                    released: false,
+                    activation_retried: false,
+                })
+                .into_mut()
+        }
     }
-    bridge.tab_switch_generation += 1;
-    let ticket = crate::coordinator::TabSwitchTicket {
-        tab: tab_id.clone(),
-        generation: bridge.tab_switch_generation,
-        released: false,
-    };
-    bridge
-        .tab_switches
-        .insert(window_id.clone(), ticket.clone());
-    ticket
 }
 
 fn ticket_open(
@@ -1342,8 +1341,8 @@ impl AppCoordinator {
         let active = window
             .active_tab()
             .and_then(|tab| live.iter().find(|(shown, _)| shown == tab))
-            .map(|(_, engine_tab)| *engine_tab)
-            .filter(|tab| {
+            .map(|(tab, engine_tab)| (tab, *engine_tab))
+            .filter(|(_, tab)| {
                 !app_owned
                     || self
                         .bridge
@@ -1360,7 +1359,7 @@ impl AppCoordinator {
             };
         self.drop_stale_deferral(&window.id, window.active_tab());
         let mut profile_page_shown = false;
-        if let Some(engine_tab) = active {
+        if let Some((tab, engine_tab)) = active {
             let (current, already_deferred) = {
                 let bridge = self.bridge.lock();
                 (
@@ -1387,7 +1386,6 @@ impl AppCoordinator {
                     self.cancel_scroll_for_engine_tab(previous);
                 }
                 if current.is_some()
-                    && let Some(tab) = window.active_tab()
                     && self.can_wake_into(&window.id, tab)
                     && let Some(seq) =
                         self.defer_tab_switch(&window.id, engine_window, engine_tab, tab)
@@ -1401,7 +1399,7 @@ impl AppCoordinator {
                         engine,
                         engine_window,
                         engine_tab,
-                        window.active_tab(),
+                        tab,
                         current,
                     );
                 }
@@ -1470,41 +1468,41 @@ impl AppCoordinator {
         engine: &Arc<dyn BrowserEngine>,
         engine_window: EngineWindowId,
         engine_tab: EngineTabId,
-        active_tab: Option<&TabId>,
+        active_tab: &TabId,
         current: Option<EngineTabId>,
     ) -> bool {
         let now = self.clock_now();
-        self.bridge
-            .lock()
-            .strip_follow
-            .sent(window_id, engine_tab, now);
         match engine.activate_tab(engine_window, engine_tab) {
             Ok(()) => {
                 {
                     let mut bridge = self.bridge.lock();
                     let left = current.and_then(|c| bridge.tabs.by_right(&c).cloned());
                     bridge.engine_active.insert(window_id.clone(), engine_tab);
-                    if let Some(tab) = active_tab {
-                        bridge
-                            .strip_follow
-                            .switched(window_id, left, tab.clone(), now);
-                    }
+                    bridge.strip_follow.sent(window_id, engine_tab, now);
+                    bridge
+                        .strip_follow
+                        .switched(window_id, left, active_tab.clone(), now);
                 }
                 let latest = self.latest_active_tab(window_id);
                 spend_tab_switch(
                     &mut self.bridge.lock(),
                     window_id,
-                    active_tab,
+                    Some(active_tab),
                     latest.as_ref(),
                 );
-                if let Some(tab) = active_tab {
-                    self.note_front_tab(window_id, tab);
-                }
+                self.note_front_tab(window_id, active_tab);
                 true
             }
             Err(problem) => {
                 ardia_telemetry::counts::count("tab_strip_commands_refused");
                 log::debug!("{window_id} couldn't show its tab: {problem}");
+                let mut bridge = self.bridge.lock();
+                let ticket = ticket_for(&mut bridge, window_id, active_tab);
+                if !ticket.activation_retried {
+                    ticket.activation_retried = true;
+                    drop(bridge);
+                    self.mark_dirty();
+                }
                 false
             }
         }
@@ -1591,11 +1589,12 @@ impl AppCoordinator {
             ardia_telemetry::counts::count("tab_switch_released_before_deferral");
             return None;
         }
+        let generation = ticket.generation;
         bridge.deferred_activate.insert(
             window_id.clone(),
-            (engine_window, engine_tab, tab_id.clone(), ticket.generation),
+            (engine_window, engine_tab, tab_id.clone(), generation),
         );
-        Some(ticket.generation)
+        Some(generation)
     }
 
     pub(crate) fn release_tab_switch(&self, window_id: &WindowId, tab_id: &TabId, ticket: u64) {
@@ -1671,18 +1670,11 @@ impl AppCoordinator {
             return;
         };
         let shown = self.activate_engine_tab(
-            window_id,
-            &engine,
-            pending.0,
-            pending.1,
-            Some(&pending.2),
-            pending.3,
+            window_id, &engine, pending.0, pending.1, &pending.2, pending.3,
         );
         if shown {
             self.bridge.lock().profile_switch_refocus.remove(window_id);
             self.ask_to_refocus_page(&pending.2);
-        } else {
-            self.mark_dirty();
         }
     }
 
@@ -4318,6 +4310,28 @@ mod little_frame_tests {
                 .contains_key(&little),
             "Little Ardia never takes the queue, so nothing is left in it"
         );
+    }
+
+    #[test]
+    fn a_refused_immediate_switch_reconciles_once_more_and_then_stops() {
+        let _scope = ControlScope::isolated();
+        let world = SwitchWorld::new();
+        pump_settled(&world.app);
+        let (tab, target) = world.tabs[1].clone();
+        let shown = world.shown();
+        let echoes = world.echoes();
+        let before = world.app.reconcile_runs();
+        world.engine.remove_tab_losing_its_events(target);
+        world.app.post(move |app| {
+            app.dispatch_action(Action::ActivateTab { tab }).unwrap();
+        });
+        world.app.pump();
+        assert_eq!(world.app.active_tab(), Some(world.tabs[1].0.clone()));
+        assert_eq!(world.shown(), shown);
+        assert_eq!(world.app.reconcile_runs(), before + 2);
+        assert_eq!(world.echoes(), echoes);
+        assert!(!world.app.has_pending_work());
+        assert_eq!(world.app.pump().rounds, 0);
     }
 
     #[test]

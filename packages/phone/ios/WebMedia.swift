@@ -163,7 +163,21 @@ final class WebMedia {
   private func remember(_ token: String, frame: WKFrameInfo, pageID: String) {
     var pageFrames = known[pageID] ?? [:]
     pageFrames[token] = KnownFrame(frame: frame, at: ProcessInfo.processInfo.systemUptime)
-    if pageFrames.count > Self.knownFramesPerPage, let oldest = pageFrames.min(by: { $0.value.at < $1.value.at })?.key { pageFrames[oldest] = nil }
+    if pageFrames.count > Self.knownFramesPerPage {
+      let reporting = frames[pageID] ?? [:]
+      let slots = pageFrames.map { key, entry in
+        PageMediaRetention.FrameSlot(
+          token: key,
+          isMainFrame: entry.frame.isMainFrame,
+          updatedAt: entry.at,
+          reporting: reporting[key] != nil,
+          playing: reporting[key]?.report.state == .playing
+        )
+      }
+      for dropped in PageMediaRetention.evict(slots, keeping: token, limit: Self.knownFramesPerPage) {
+        pageFrames[dropped] = nil
+      }
+    }
     known[pageID] = pageFrames
   }
 
@@ -189,7 +203,19 @@ final class WebMedia {
       let pausedAt = report.state == .playing ? nil : (previous?.report.state == report.state ? previous?.pausedAt : nil) ?? now
       pageFrames[report.token] = Frame(report: report, frame: frame, updatedAt: now, startedAt: started ? now : previous?.startedAt ?? now, startedWallMs: started ? wallMs : previous?.startedWallMs ?? wallMs, pausedAt: pausedAt)
     }
-    if pageFrames.count > Self.framesPerPage, let oldest = pageFrames.min(by: { $0.value.updatedAt < $1.value.updatedAt })?.key { pageFrames[oldest] = nil }
+    if pageFrames.count > Self.framesPerPage {
+      let slots = pageFrames.map { key, entry in
+        PageMediaRetention.FrameSlot(
+          token: key,
+          isMainFrame: entry.frame.isMainFrame,
+          updatedAt: entry.updatedAt,
+          playing: entry.report.state == .playing
+        )
+      }
+      for dropped in PageMediaRetention.evict(slots, keeping: report.token, limit: Self.framesPerPage) {
+        pageFrames[dropped] = nil
+      }
+    }
     frames[pageID] = pageFrames.isEmpty ? nil : pageFrames
     let after = best(pageID)
     if before?.report.inPictureInPicture == true, after?.report.inPictureInPicture != true, let returnTo = returning.pictureInPictureEnded(pageID, at: now) {

@@ -859,6 +859,92 @@ struct PageMediaRetentionTests {
   }
 }
 
+struct PageMediaFrameBoundTests {
+  typealias FrameSlot = PageMediaRetention.FrameSlot
+
+  @Test func mainFrameSurvivesWhenEmbeddedFramesCrowdTheReportingLimit() {
+    var slots: [String: FrameSlot] = [
+      "main": FrameSlot(token: "main", isMainFrame: true, updatedAt: 1, playing: false),
+    ]
+    for index in 0..<9 {
+      let token = "e\(index)"
+      slots[token] = FrameSlot(token: token, isMainFrame: false, updatedAt: Double(index + 2), playing: false)
+      for dropped in PageMediaRetention.evict(Array(slots.values), keeping: token, limit: 8) {
+        slots[dropped] = nil
+      }
+    }
+    #expect(slots.count == 8)
+    #expect(slots["main"] != nil)
+    #expect(slots["e0"] == nil && slots["e1"] == nil)
+    #expect(Set(slots.keys) == Set(["main", "e2", "e3", "e4", "e5", "e6", "e7", "e8"]))
+  }
+
+  @Test func mainFrameSurvivesEvenWhenEveryEmbeddedFrameIsPlaying() {
+    var slots: [String: FrameSlot] = [
+      "main": FrameSlot(token: "main", isMainFrame: true, updatedAt: 1, playing: false),
+    ]
+    for index in 0..<9 {
+      let token = "e\(index)"
+      slots[token] = FrameSlot(token: token, isMainFrame: false, updatedAt: Double(index + 2), playing: true)
+      for dropped in PageMediaRetention.evict(Array(slots.values), keeping: token, limit: 8) {
+        slots[dropped] = nil
+      }
+    }
+    #expect(slots.count == 8)
+    #expect(slots["main"] != nil)
+    #expect(slots["e0"] == nil && slots["e1"] == nil)
+  }
+
+  @Test func pausedEmbeddedFramesLeaveBeforePlayingOnesAndMainFrame() {
+    let slots = [
+      FrameSlot(token: "main", isMainFrame: true, updatedAt: 1, playing: false),
+      FrameSlot(token: "playingEmbed", isMainFrame: false, updatedAt: 2, playing: true),
+      FrameSlot(token: "e0", isMainFrame: false, updatedAt: 3, playing: false),
+      FrameSlot(token: "e1", isMainFrame: false, updatedAt: 4, playing: false),
+      FrameSlot(token: "e2", isMainFrame: false, updatedAt: 5, playing: false),
+      FrameSlot(token: "e3", isMainFrame: false, updatedAt: 6, playing: false),
+      FrameSlot(token: "e4", isMainFrame: false, updatedAt: 7, playing: false),
+      FrameSlot(token: "e5", isMainFrame: false, updatedAt: 8, playing: false),
+      FrameSlot(token: "e6", isMainFrame: false, updatedAt: 9, playing: false),
+    ]
+    #expect(PageMediaRetention.evict(slots, keeping: "e6", limit: 8) == ["e0"])
+  }
+
+  @Test func mainFrameTokenSurvivesWhenEmbeddedHellosCrowdTheKnownLimit() {
+    var slots: [String: FrameSlot] = [
+      "main": FrameSlot(token: "main", isMainFrame: true, updatedAt: 1, reporting: false, playing: false),
+    ]
+    for index in 0..<17 {
+      let token = "e\(index)"
+      slots[token] = FrameSlot(token: token, isMainFrame: false, updatedAt: Double(index + 2), reporting: false, playing: false)
+      for dropped in PageMediaRetention.evict(Array(slots.values), keeping: token, limit: 16) {
+        slots[dropped] = nil
+      }
+    }
+    #expect(slots.count == 16)
+    #expect(slots["main"] != nil)
+    #expect(slots["e0"] == nil && slots["e1"] == nil)
+  }
+
+  @Test func knownEvictionDropsSilentEmbeddedFramesBeforeReportingAndPlayingOnes() {
+    let slots = [
+      FrameSlot(token: "main", isMainFrame: true, updatedAt: 1, reporting: false, playing: false),
+      FrameSlot(token: "playingEmbed", isMainFrame: false, updatedAt: 2, reporting: true, playing: true),
+      FrameSlot(token: "pausedEmbed", isMainFrame: false, updatedAt: 3, reporting: true, playing: false),
+      FrameSlot(token: "silentEmbed", isMainFrame: false, updatedAt: 4, reporting: false, playing: false),
+      FrameSlot(token: "newest", isMainFrame: false, updatedAt: 5, reporting: false, playing: false),
+    ]
+    #expect(PageMediaRetention.evict(slots, keeping: "newest", limit: 4) == ["silentEmbed"])
+    #expect(PageMediaRetention.evict(slots, keeping: "newest", limit: 3) == ["silentEmbed", "pausedEmbed"])
+    #expect(PageMediaRetention.evict(slots, keeping: "newest", limit: 2) == ["silentEmbed", "pausedEmbed", "playingEmbed"])
+  }
+
+  @Test func allMainFrameOverflowStillEnforcesTheLimitAndKeepsTheIncomingToken() {
+    let slots = (0..<9).map { FrameSlot(token: "m\($0)", isMainFrame: true, updatedAt: Double($0 + 1), playing: false) }
+    #expect(PageMediaRetention.evict(slots, keeping: "m8", limit: 8) == ["m0"])
+  }
+}
+
 @MainActor
 struct MediaRosterTests {
   @Test func anAudiblePageOutlivesTheLimitAndMemoryPressureWhileAPausedOneOnlyOutlivesTheLimit() {

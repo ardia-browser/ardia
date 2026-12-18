@@ -21,6 +21,22 @@ public enum PageMediaRetention {
     public var nextExpiry: TimeInterval?
   }
 
+  public struct FrameSlot: Sendable, Equatable {
+    public var token: String
+    public var isMainFrame: Bool
+    public var updatedAt: TimeInterval
+    public var reporting: Bool
+    public var playing: Bool
+
+    public init(token: String, isMainFrame: Bool, updatedAt: TimeInterval, reporting: Bool = true, playing: Bool = false) {
+      self.token = token
+      self.isMainFrame = isMainFrame
+      self.updatedAt = updatedAt
+      self.reporting = reporting
+      self.playing = playing
+    }
+  }
+
   public static let pausedSlots = 2
   public static let pausedFor: TimeInterval = 600
 
@@ -30,5 +46,19 @@ public enum PageMediaRetention {
     let paused = fresh.prefix(pausedSlots)
     let nextExpiry = paused.compactMap(\.pausedAt).map { $0 + pausedFor }.min()
     return Kept(audible: Array(audible), paused: paused.map(\.id), nextExpiry: nextExpiry)
+  }
+
+  public static func evict(_ slots: [FrameSlot], keeping: String, limit: Int) -> [String] {
+    guard limit > 0, slots.count > limit else { return [] }
+    let ranked = slots
+      .filter { $0.token != keeping }
+      .sorted { a, b in
+        if a.isMainFrame != b.isMainFrame { return !a.isMainFrame }
+        if a.reporting != b.reporting { return !a.reporting }
+        if a.playing != b.playing { return !a.playing }
+        if a.updatedAt != b.updatedAt { return a.updatedAt < b.updatedAt }
+        return a.token < b.token
+      }
+    return ranked.prefix(slots.count - limit).map(\.token)
   }
 }

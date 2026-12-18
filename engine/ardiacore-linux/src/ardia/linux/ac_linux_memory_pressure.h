@@ -4,9 +4,11 @@
 #include <poll.h>
 
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ardiacore {
@@ -31,8 +33,7 @@ class LinuxMemoryPressureTracker {
   int NextWaitMs(bool armed) const;
 
  private:
-  std::optional<LinuxPsiTotals> baseline_;
-  uint64_t baseline_us_ = 0;
+  std::deque<std::pair<LinuxPsiTotals, uint64_t>> samples_;
   bool measuring_ = false;
   LinuxMemoryLevel level_ = LinuxMemoryLevel::kNormal;
 };

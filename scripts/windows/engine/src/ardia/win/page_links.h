@@ -50,7 +50,9 @@ class PageLinks : public content::WebContentsObserver,
   void ReattachForTest();
   void RendererReady();
   void ResampleTheme();
-  bool TakeNewTabLink(const std::vector<GURL>& urls);
+  bool TakeNewTabLink(
+      const std::vector<GURL>& urls,
+      const std::optional<content::GlobalRenderFrameHostToken>& initiator_frame);
   int ScriptFrames() const;
   base::ListValue ReportsForTest() const;
 
@@ -68,6 +70,7 @@ class PageLinks : public content::WebContentsObserver,
   friend class content::WebContentsUserData<PageLinks>;
   struct NewTabLink {
     GURL url;
+    content::GlobalRenderFrameHostToken frame;
     base::TimeTicks at;
   };
 
@@ -92,7 +95,8 @@ class PageLinks : public content::WebContentsObserver,
   void PeekLink(const base::DictValue& data,
                 content::GlobalRenderFrameHostId frame_id,
                 bool main);
-  void NoteNewTabLink(const base::DictValue& data);
+  void NoteNewTabLink(const base::DictValue& data,
+                      content::GlobalRenderFrameHostToken frame);
   void DropStaleNewTabLinks();
   void FallBack(const base::DictValue& data,
                 const GURL& url,
@@ -125,8 +129,14 @@ class OpenRequest : public content::WebContentsObserver,
   static void Note(content::WebContents* opened);
 
   bool started() const { return started_; }
-  bool clicked() const { return started_ && gesture_ && !form_; }
+  bool clicked() const {
+    return started_ && gesture_ && !form_ && initiator_frame_.has_value();
+  }
   const GURL& url() const { return url_; }
+  const std::optional<content::GlobalRenderFrameHostToken>& initiator_frame()
+      const {
+    return initiator_frame_;
+  }
 
   void DidStartNavigation(content::NavigationHandle* handle) override;
 
@@ -138,6 +148,7 @@ class OpenRequest : public content::WebContentsObserver,
   bool gesture_ = false;
   bool form_ = false;
   GURL url_;
+  std::optional<content::GlobalRenderFrameHostToken> initiator_frame_;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 

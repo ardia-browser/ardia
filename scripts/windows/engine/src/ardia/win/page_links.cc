@@ -286,7 +286,7 @@ void PageLinks::Heard(content::RenderFrameHost* frame,
   if (*kind == "peek") {
     PeekLink(*data, frame->GetGlobalId(), frame->IsInPrimaryMainFrame());
   } else if (*kind == "newTabLink") {
-    NoteNewTabLink(*data);
+    NoteNewTabLink(*data, frame->GetGlobalFrameToken());
   } else if (*kind == "theme" && frame->IsInPrimaryMainFrame()) {
     const base::Value* color = data->Find("color");
     const base::Value* source = data->Find("source");
@@ -317,13 +317,14 @@ void PageLinks::ResampleTheme() {
                                 weak_factory_.GetWeakPtr()));
 }
 
-void PageLinks::NoteNewTabLink(const base::DictValue& data) {
+void PageLinks::NoteNewTabLink(const base::DictValue& data,
+                               content::GlobalRenderFrameHostToken frame) {
   const GURL url(Field(data, "url", kLongestUrl));
   if (!Web(url)) {
     return;
   }
   DropStaleNewTabLinks();
-  new_tab_links_.push_back(NewTabLink{url, base::TimeTicks::Now()});
+  new_tab_links_.push_back(NewTabLink{url, frame, base::TimeTicks::Now()});
   if (new_tab_links_.size() > kNewTabLinksKept) {
     new_tab_links_.erase(new_tab_links_.begin());
   }
@@ -336,10 +337,16 @@ void PageLinks::DropStaleNewTabLinks() {
   });
 }
 
-bool PageLinks::TakeNewTabLink(const std::vector<GURL>& urls) {
+bool PageLinks::TakeNewTabLink(
+    const std::vector<GURL>& urls,
+    const std::optional<content::GlobalRenderFrameHostToken>& initiator_frame) {
   DropStaleNewTabLinks();
+  if (!initiator_frame) {
+    return false;
+  }
   for (auto it = new_tab_links_.begin(); it != new_tab_links_.end(); ++it) {
-    if (std::find(urls.begin(), urls.end(), it->url) != urls.end()) {
+    if (it->frame == *initiator_frame &&
+        std::find(urls.begin(), urls.end(), it->url) != urls.end()) {
       new_tab_links_.erase(it);
       return true;
     }
@@ -367,6 +374,10 @@ void OpenRequest::DidStartNavigation(content::NavigationHandle* handle) {
   gesture_ = handle->HasUserGesture();
   form_ = handle->IsFormSubmission();
   url_ = handle->GetURL();
+  if (const std::optional<blink::LocalFrameToken>& token =
+          handle->GetInitiatorFrameToken()) {
+    initiator_frame_.emplace(handle->GetInitiatorProcessId(), *token);
+  }
 }
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(PageLinks);

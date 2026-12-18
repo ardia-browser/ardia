@@ -74,7 +74,7 @@ holds the rest.
   deploys from.
 - `gpui.yml` checks the GPUI workspace on Ubuntu and macOS, with native attached tests on macOS, Linux and
   Windows. The PR and release rules are in [GPUI CI](#gpui-ci).
-- The heavy workflows (`ios.yml`, `android.yml`, `linux.yml`, `rust.yml`, `gpui.yml`, `engine-series.yml`) run their vouch
+- The heavy workflows (`mobile-core.yml`, `android.yml`, `linux.yml`, `rust.yml`, `gpui.yml`, `engine-series.yml`) run their vouch
   `gate` job only for pull requests from forks. Pushes, manual runs and branches of this repository skip it and start
   the build at once. A newer push or pull request run cancels the one before it (`engine-series.yml` cancels only
   superseded pull request runs: each push runs on its own); manual and release runs each have their own

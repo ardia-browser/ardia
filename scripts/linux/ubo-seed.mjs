@@ -24,10 +24,12 @@ lacks. Run it on the staged copy package.py makes, never on the vendor copy.
   --timeout-ms N    deadline for uBlock Origin to save its engine (default 240000)`;
 
 export const SEED_PATH = "ardia-seed/storage.json";
+const COMPONENTS = ["Main", "NetFilteringEngine", "ExtFilteringEngine"];
+const INDEXED_SNAPSHOT_KEYS = COMPONENTS.map((component) => `cache/selfie/staticArdia3${component}`);
 
 export function selfieKeys(storageSource) {
   const keys = [...storageSource.matchAll(/\bio\.toCache\('(selfie\/static[\w/-]+)',/g)].map(([, key]) => `cache/${key}`);
-  return ["Main", "NetFilteringEngine", "ExtFilteringEngine"].map((component) => {
+  return COMPONENTS.map((component) => {
     const matches = keys.filter((key) => key.endsWith(component));
     if (matches.length !== 1) throw new Error(`js/storage.js must save exactly one selfie key for ${component}`);
     return matches[0];
@@ -70,6 +72,18 @@ const SEED_LOADER = `const ardiaSeedFromPackage = async ( ) => {
         for ( const [ key, list ] of Object.entries(assets) ) {
             if ( list.content !== 'filters' || list.off !== true ) { continue; }
             if ( µb.listMatchesEnvironment(list) && selected.includes(key) === false ) { return; }
+        }
+        const snapshotKeys = ${JSON.stringify(INDEXED_SNAPSHOT_KEYS)};
+        if ( snapshotKeys.some(key => Object.hasOwn(seed.storage, key)) ) {
+            const s14e = await import('./s14e-serializer.js');
+            const snapshots = {};
+            for ( const key of snapshotKeys ) {
+                const snapshot = s14e.isSerialized(seed.storage[key]) && await s14e.deserializeAsync(seed.storage[key]);
+                if ( snapshot instanceof Object === false ) { return; }
+                snapshots[key] = snapshot;
+                delete seed.storage[key];
+            }
+            await cacheStorage.set(snapshots);
         }
         await vAPI.storage.set(seed.storage);
         ubolog(\`Storage seeded from the package \${Date.now()-vAPI.T0} ms after launch\`);

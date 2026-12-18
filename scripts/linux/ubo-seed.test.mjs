@@ -24,7 +24,10 @@ async function runLoader({ stored = {}, seed = { storage: storage() }, languages
   const loader = patchStart(START).split("µb.isReadyPromise")[0];
   const writes = [];
   const fetched = [];
-  const vAPI = { T0: 0, app: { version: appVersion }, storage: { get: async () => stored, set: async (bin) => void writes.push(bin) } };
+  const vAPI = { T0: 0, app: { version: appVersion }, storage: { get: async () => stored, set: async (bin) => void writes.push(["storage.local", bin]) } };
+  const cacheStorage = { set: async (bin) => void writes.push(["cacheStorage", bin]) };
+  const s14e = { isSerialized: (value) => typeof value === "string" && value.startsWith("UOSC"), deserializeAsync: async (value) => (value.endsWith("broken") ? undefined : { from: value }) };
+  const importModule = async (path) => (path === "./s14e-serializer.js" ? s14e : undefined);
   const µb = { listMatchesEnvironment: (list) => typeof list.lang === "string" && list.lang.split(/\s+/).some((lang) => languages.includes(lang)) };
   const fetch = async (path) => {
     fetched.push(path);
@@ -35,8 +38,8 @@ async function runLoader({ stored = {}, seed = { storage: storage() }, languages
     if (path === "/assets/assets.json") return { ok: true, json: async () => ASSETS };
     throw new Error(`unexpected fetch ${path}`);
   };
-  const run = new Function("vAPI", "µb", "fetch", "ubolog", `${loader}\nreturn ardiaSeedFromPackage();`);
-  await run(vAPI, µb, fetch, () => {});
+  const run = new Function("vAPI", "µb", "fetch", "ubolog", "cacheStorage", "importModule", `${loader.replace("import(", "importModule(")}\nreturn ardiaSeedFromPackage();`);
+  await run(vAPI, µb, fetch, () => {}, cacheStorage, importModule);
   return { writes, fetched };
 }
 
@@ -48,11 +51,13 @@ test("patching start.js loads the seed before uBlock Origin's own start sequence
   assert.throws(() => patchStart("const x = 1;"), /no longer has exactly one start sequence/);
 });
 
-test("an empty profile in an English locale takes the seed", async () => {
+test("an empty profile in an English locale takes the seed, its engine snapshots through the cache storage first", async () => {
   const { writes } = await runLoader();
-  assert.equal(writes.length, 1);
-  assert.equal(writes[0].version, VERSION);
-  assert.equal(writes[0][SELFIE_KEYS[0]], `UOSC/lz4_1 ${SELFIE_KEYS[0]}`);
+  assert.deepEqual(writes.map(([where]) => where), ["cacheStorage", "storage.local"]);
+  assert.deepEqual(writes[0][1], Object.fromEntries(SELFIE_KEYS.map((key) => [key, { from: `UOSC/lz4_1 ${key}` }])));
+  assert.deepEqual(writes[1][1], Object.fromEntries(Object.entries(storage()).filter(([key]) => !SELFIE_KEYS.includes(key))));
+  const legacy = Object.fromEntries(Object.entries(storage()).map(([key, value]) => [key.replace("Ardia3", "Ardia2"), value]));
+  assert.deepEqual((await runLoader({ seed: { storage: { ...legacy } } })).writes, [["storage.local", legacy]]);
 });
 
 test("a profile uBlock Origin already started in keeps its own storage", async () => {
@@ -64,7 +69,7 @@ test("a profile uBlock Origin already started in keeps its own storage", async (
 test("a locale that selects a regional list the seed lacks compiles its own lists", async () => {
   assert.deepEqual((await runLoader({ languages: ["de", "en"] })).writes, []);
   const withGerman = storage({ selectedFilterLists: ["user-filters", "ublock-filters", "easylist", "DEU-0"] });
-  assert.equal((await runLoader({ languages: ["de"], seed: { storage: withGerman } })).writes.length, 1);
+  assert.deepEqual((await runLoader({ languages: ["de"], seed: { storage: withGerman } })).writes.map(([where]) => where), ["cacheStorage", "storage.local"]);
 });
 
 test("a seed from another uBlock Origin build, a malformed seed or no seed is ignored", async () => {
@@ -72,6 +77,12 @@ test("a seed from another uBlock Origin build, a malformed seed or no seed is ig
   assert.deepEqual((await runLoader({ seed: { storage: storage({ selectedFilterLists: "all" }) } })).writes, []);
   assert.deepEqual((await runLoader({ seed: [] })).writes, []);
   assert.deepEqual((await runLoader({ seedMissing: true })).writes, []);
+  const [main, net, ext] = SELFIE_KEYS;
+  const incomplete = storage();
+  delete incomplete[ext];
+  for (const broken of [incomplete, storage({ [main]: `${main}#7f0c` }), storage({ [net]: "UOSC_1 broken" }), storage({ [ext]: { from: "raw" } })]) {
+    assert.deepEqual((await runLoader({ seed: { storage: broken } })).writes, []);
+  }
 });
 
 test("the default selection is user filters and every list not off by default", () => {

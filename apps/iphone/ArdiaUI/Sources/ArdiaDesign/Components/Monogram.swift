@@ -30,12 +30,34 @@ nonisolated public struct Monogram: Hashable, Sendable {
     return lowered.hasPrefix("www.") ? String(lowered.dropFirst(4)) : lowered
   }
 
+  static let secondLevels: Set<String> = ["ac", "co", "com", "edu", "gov", "ltd", "mil", "ne", "net", "nhs", "or", "org", "plc", "sch"]
+
   public static func letter(of host: String?) -> Character? {
-    guard let host else { return nil }
-    for character in host where character.isLetter || character.isNumber {
+    guard let label = siteLabel(of: host) else { return nil }
+    for character in label where character.isLetter || character.isNumber {
       return Character(character.uppercased())
     }
     return nil
+  }
+
+  public static func siteLabel(of host: String?) -> String? {
+    guard var host = host?.lowercased(), !host.isEmpty else { return nil }
+    if host.hasSuffix(".") { host.removeLast() }
+    guard !host.hasPrefix("["), !isIPv4(host) else { return nil }
+    let labels = host.split(separator: ".").map { Punycode.decodeLabel(String($0)) }.filter { !$0.isEmpty }
+    guard let last = labels.last else { return nil }
+    guard labels.count > 1 else { return last }
+    let tld = labels[labels.count - 1]
+    let second = labels[labels.count - 2]
+    if labels.count > 2, tld.count == 2, secondLevels.contains(second) {
+      return labels[labels.count - 3]
+    }
+    return second
+  }
+
+  static func isIPv4(_ host: String) -> Bool {
+    let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+    return parts.count == 4 && parts.allSatisfy { part in !part.isEmpty && part.count <= 3 && part.allSatisfy(\.isASCII) && part.allSatisfy(\.isNumber) }
   }
 
   public static func hash(_ host: String) -> UInt32 {

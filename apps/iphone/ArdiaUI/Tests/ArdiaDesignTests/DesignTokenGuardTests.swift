@@ -28,7 +28,6 @@ nonisolated struct DesignTokenGuardTests {
     "ArdiaSystem/Debug/DemoFavicon.swift": 1,
     "ArdiaSystem/ShareViews/ShareSpaceMark.swift": 4,
     "ArdiaSystem/Widgets/LockScreenViews.swift": 2,
-    "ArdiaSystem/Widgets/MacTabRow.swift": 1,
     "ArdiaSystem/Widgets/SearchWidgetContent.swift": 3,
     "ArdiaWeb/Overlays/SummaryStage.swift": 1,
   ]

@@ -13,10 +13,15 @@
               WidgetBackdrop(color: "plum")
             }
             tile(width: 158, height: 158) {
-              SearchWidgetContent(size: .small, showsBackground: false, key: nil)
+              RecentTabsWidgetContent(snapshot: SystemDemo.phoneTabs, size: .small, key: nil)
             } background: {
               WidgetPalette.plainBackground
             }
+          }
+          tile(width: 338, height: 158) {
+            SearchWidgetContent(size: .medium, showsBackground: false, key: nil)
+          } background: {
+            WidgetPalette.plainBackground
           }
           tile(width: 338, height: 158) {
             SearchWidgetContent(size: .medium, showsBackground: true, key: nil)
@@ -25,6 +30,11 @@
           }
           tile(width: 338, height: 158) {
             MacTabsWidgetContent(snapshot: SystemDemo.macTabs, size: .medium, key: nil)
+          } background: {
+            WidgetPalette.plainBackground
+          }
+          tile(width: 338, height: 158) {
+            MacTabsWidgetContent(snapshot: SystemDemo.studioTabs, size: .medium, key: nil)
           } background: {
             WidgetPalette.plainBackground
           }
@@ -38,20 +48,18 @@
           } background: {
             WidgetPalette.plainBackground
           }
-          HStack(spacing: Spacing.medium) {
-            tile(width: 158, height: 158) {
-              RecentTabsWidgetContent(snapshot: SystemDemo.phoneTabs, size: .small, key: nil)
-            } background: {
-              WidgetPalette.plainBackground
-            }
-            tile(width: 158, height: 158) {
-              RecentTabsWidgetContent(snapshot: .empty, size: .small, key: nil)
-            } background: {
-              WidgetPalette.plainBackground
-            }
+          tile(width: 158, height: 158) {
+            RecentTabsWidgetContent(snapshot: .empty, size: .small, key: nil)
+          } background: {
+            WidgetPalette.plainBackground
           }
           tile(width: 338, height: 158) {
             RecentTabsWidgetContent(snapshot: SystemDemo.phoneTabs, size: .medium, key: nil)
+          } background: {
+            WidgetPalette.plainBackground
+          }
+          tile(width: 338, height: 158) {
+            RecentTabsWidgetContent(snapshot: SystemDemo.oneRecentTab, size: .medium, key: nil)
           } background: {
             WidgetPalette.plainBackground
           }

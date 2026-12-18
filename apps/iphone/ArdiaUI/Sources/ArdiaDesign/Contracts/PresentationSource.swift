@@ -7,6 +7,7 @@ nonisolated public enum PresentationSourceID: String, Hashable, Sendable {
   case downloads
   case voice
   case reader
+  case page
 }
 
 nonisolated extension EnvironmentValues {

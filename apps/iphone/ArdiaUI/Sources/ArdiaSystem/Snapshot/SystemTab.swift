@@ -1,3 +1,4 @@
+import ArdiaDesign
 import Foundation
 
 public nonisolated struct SystemTab: Codable, Hashable, Identifiable, Sendable {
@@ -18,6 +19,21 @@ public nonisolated struct SystemTab: Codable, Hashable, Identifiable, Sendable {
   public var displayTitle: String {
     let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.isEmpty ? (host ?? url) : trimmed
+  }
+
+  public var subtitle: String? {
+    guard let host else { return nil }
+    let title = displayTitle.lowercased()
+    let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    return title == host || title == bare || title == "www." + bare ? nil : host
+  }
+
+  public var siteLetter: String {
+    Monogram.letter(of: host).map(String.init) ?? ""
+  }
+
+  public var nameLetter: String {
+    displayTitle.first(where: { $0.isLetter || $0.isNumber }).map { String($0).uppercased() } ?? siteLetter
   }
 
   func sanitized() -> SystemTab? {

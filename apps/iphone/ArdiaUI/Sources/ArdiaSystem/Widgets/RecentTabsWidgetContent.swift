@@ -47,7 +47,7 @@
           .font(.subheadline.weight(.semibold))
           .foregroundStyle(.primary)
           .lineLimit(3)
-        if let host = tab.host {
+        if let host = tab.subtitle {
           Text(verbatim: host)
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -59,7 +59,9 @@
     }
 
     private var list: some View {
-      VStack(alignment: .leading, spacing: 10) {
+      let limit = MacTabsLayout.rowLimit(size: size, roomyType: typeSize <= .large)
+      let tabs = Array(snapshot.recentTabs.prefix(limit))
+      return SpreadRows(count: tabs.count, slots: limit) {
         HStack(spacing: 5) {
           Image(systemName: "square.on.square")
             .font(.caption.weight(.semibold))
@@ -72,15 +74,14 @@
         }
         .foregroundStyle(WidgetPalette.accent)
         .widgetAccentable()
-        ForEach(snapshot.recentTabs.prefix(MacTabsLayout.rowLimit(size: size, roomyType: typeSize <= .large))) { tab in
-          if let destination = Self.link(for: tab, key: key) {
-            Link(destination: destination) { MacTabRow(tab: tab) }
-              .buttonStyle(.plain)
-          }
+      } row: { index in
+        if let destination = Self.link(for: tabs[index], key: key) {
+          Link(destination: destination) { MacTabRow(tab: tabs[index], compact: size != .large) }
+            .buttonStyle(.plain)
+        } else {
+          MacTabRow(tab: tabs[index], compact: size != .large)
         }
-        Spacer(minLength: 0)
       }
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     static func link(for tab: SystemTab, key: LinkKey?) -> URL? {

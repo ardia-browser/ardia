@@ -419,7 +419,7 @@ extension WebSession {
     let vault = loginVault
     Task { [weak self] in
       let saved = await vault.save(origin: pending.origin, username: pending.username, password: pending.password)
-      if saved { self?.haptics?.play(.success) } else { self?.model?.toasts.show(Toast(key: "password-save-failed", title: "Ardia couldn’t save this password.", tone: .warning, outcome: .error)) }
+      if saved { self?.haptics?.play(.success) } else { self?.model?.toasts.show(Toast(key: "password-save-failed", title: "Password Not Saved", tone: .warning, outcome: .error)) }
     }
   }
 
@@ -460,7 +460,16 @@ extension WebSession: PageCommands {
   public func zoom(_ change: PageZoomChange) { selected?.zoom(change) }
   public func setDesktopSite(_ enabled: Bool) { selected?.setDesktopSite(enabled) }
   public func print() { selected?.printPage() }
-  public func summarize() { selected?.summarize() }
+  public func summarize() {
+    guard let tab = selected else { return }
+    tab.summarize()
+    presentSummary(of: tab, from: .pageMenu)
+  }
+
+  func presentSummary(of tab: WebTab, from source: PresentationSourceID) {
+    guard let model, tab.state.summary != nil, tab.id == model.selectedTab?.id else { return }
+    model.present(.summary, from: source)
+  }
   public var pageHasApp: Bool { selected?.pageApp != nil }
   public func openInApp() { selected?.openInApp() }
   public func startHidingItems() { selected?.startElementZap() }

@@ -53,12 +53,10 @@ struct DuoBrowsing: View {
         } else {
           overlay(frame: DuoMetrics.sidebarFrame(screen: screen, insets: insets), screen: screen)
         }
-        summary(screen: screen, insets: insets)
         if let shownTab {
           DuoHandoff(core: shownTab, session: session)
         }
       }
-      .animation(.smooth(duration: 0.5), value: shownPage?.state.summary == nil)
       .frame(width: screen.width, height: screen.height, alignment: .topLeading)
       .incognitoGlassScheme(incognito)
       .ignoresSafeArea()
@@ -126,22 +124,6 @@ struct DuoBrowsing: View {
     .frame(width: max(card.width, 0), height: max(card.height, 0), alignment: .bottom)
     .position(x: card.midX, y: card.midY)
     .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: zapping)
-  }
-
-  @ViewBuilder
-  private func summary(screen: CGSize, insets: EdgeInsets) -> some View {
-    if let tab = shownPage, let summary = tab.state.summary {
-      let page = tab.state
-      SummaryStage(
-        phase: summary, title: page.title, host: page.barHost, isPrivate: page.isPrivate,
-        share: { text in TextShare.present(text) },
-        close: { withAnimation(.smooth(duration: 0.45)) { tab.closeSummary() } }
-      )
-      .safeAreaPadding(insets)
-      .placed(CGRect(origin: .zero, size: screen))
-      .transition(.opacity.combined(with: .scale(scale: 0.96)))
-      .zIndex(5)
-    }
   }
 
   private var shownTab: CoreTab? {

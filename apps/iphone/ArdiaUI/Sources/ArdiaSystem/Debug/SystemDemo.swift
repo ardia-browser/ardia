@@ -77,6 +77,11 @@ public nonisolated extension SystemDemo {
   )
 }
 
+public nonisolated extension SystemDemo {
+  static let studioTabs = SystemSnapshot(isSyncEnabled: true, macs: [studio], macTabs: Array(macTabs.macTabs.dropFirst()))
+  static let oneRecentTab = SystemSnapshot(isSyncEnabled: true, recentTabs: Array(phoneTabs.recentTabs.prefix(1)))
+}
+
 public nonisolated struct DiscardingOutbox: OutboxWriter {
   public init() {}
   public func enqueue(_ request: OutboxRequest) throws(OutboxFailure) {}

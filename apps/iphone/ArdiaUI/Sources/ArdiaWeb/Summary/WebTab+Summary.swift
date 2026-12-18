@@ -1,4 +1,5 @@
 #if canImport(UIKit) && canImport(WebKit)
+import ArdiaDesign
 import ArdiaSystem
 import Foundation
 import QuartzCore
@@ -62,7 +63,9 @@ extension WebTab {
     }
     recognizer.onLetGo = { [weak self, weak webView] fired in
       if let layer = webView?.layer { PagePinchLook.release(layer) }
-      if fired { self?.summarize() }
+      guard fired, let self else { return }
+      self.summarize()
+      self.session?.presentSummary(of: self, from: .page)
     }
     webView.addGestureRecognizer(recognizer)
   }

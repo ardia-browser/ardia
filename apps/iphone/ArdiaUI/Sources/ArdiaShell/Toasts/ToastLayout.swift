@@ -14,7 +14,6 @@ nonisolated public struct ToastPlacement: Hashable, Sendable {
 
   public let edge: Edge
   public let side: CGFloat
-  public let corner: CGFloat
 
   public static func resolve(
     screen: CGSize,
@@ -28,9 +27,8 @@ nonisolated public struct ToastPlacement: Hashable, Sendable {
     let insets = BarInsets(screen: screen, model: model)
     let safeSide = max(safeArea.leading, safeArea.trailing)
     let side = insets.sideInset(safeSide: safeSide)
-    let corner = ToastTokens.corner(displayCorner: insets.displayCorner?.radius ?? 0, sideInset: insets.edge)
     if keyboardWasUpOnArrival, keyboardHeight > 0 {
-      return ToastPlacement(edge: .top(safeArea.top + ToastTokens.keyboardTopGap), side: side, corner: corner)
+      return ToastPlacement(edge: .top(safeArea.top + ToastTokens.keyboardTopGap), side: side)
     }
     var bottom: CGFloat =
       switch anchor {
@@ -39,6 +37,6 @@ nonisolated public struct ToastPlacement: Hashable, Sendable {
       }
     if miniPlayerShowing { bottom += ToastTokens.miniPlayerLift }
     if keyboardHeight > 0 { bottom = max(bottom, keyboardHeight + ToastTokens.barGap) }
-    return ToastPlacement(edge: .bottom(bottom), side: side, corner: corner)
+    return ToastPlacement(edge: .bottom(bottom), side: side)
   }
 }

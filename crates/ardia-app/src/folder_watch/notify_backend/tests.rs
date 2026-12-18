@@ -378,6 +378,100 @@ fn a_shallow_watch_keeps_the_ancestors_of_a_deeper_root() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn an_ancestor_relay_stops_at_startup_and_while_events_keep_coming() {
+    use crate::folder_watch::linux::Ancestors;
+    let wait = Duration::from_secs(10);
+    let ended = Err(mpsc::RecvTimeoutError::Disconnected);
+    let (dir, _) = tmp_sub("plugins");
+    let top = dir.path().to_path_buf();
+    let quiet = |path: PathBuf| streams::StreamWatch {
+        path,
+        mode: WatchMode::NonRecursive,
+        is_root: false,
+    };
+    let missing = quiet(top.join("missing"));
+    for _ in 0..64 {
+        let (running, end) = mpsc::channel::<()>();
+        let (relay, unwatched) =
+            Ancestors::watch(vec![missing.clone(), quiet(top.clone())], move |_| {
+                let _ = &running;
+            });
+        assert_eq!(unwatched, [missing.clone()]);
+        drop(relay.unwrap());
+        assert_eq!(end.recv_timeout(wait), ended);
+    }
+
+    let (seen, events) = mpsc::channel();
+    let churn = top.join("churn");
+    let made = AtomicBool::new(false);
+    let (relay, _) = Ancestors::watch(vec![quiet(top.clone())], move |_| {
+        let _ = if made.fetch_xor(true, Ordering::Relaxed) {
+            fs::remove_dir(&churn)
+        } else {
+            fs::create_dir(&churn)
+        };
+        let _ = seen.send(());
+    });
+    let relay = relay.unwrap();
+    mkdir(top.join("first"));
+    for _ in 0..8 {
+        events.recv_timeout(wait).unwrap();
+    }
+    assert!(relay.live());
+    drop(relay);
+    let deadline = Instant::now() + wait;
+    while events.recv_timeout(wait) != ended {
+        assert!(Instant::now() < deadline, "the relay kept draining events");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unwatched_ancestor_is_not_live_and_the_same_roots_repair_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, folder) = tmp_sub("locked/plugins");
+    let locked = dir.path().join("locked");
+    let allow = |mode| fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let watcher = FolderWatcher::new(Box::new(move |hits| {
+        let _ = tx.send(hits);
+    }));
+    let offset = held_clock(&watcher);
+    let roots = vec![to_s(&folder)];
+    let marker = PathBuf::from("restart-marker");
+    allow(0o111);
+    watcher.watch(roots.clone());
+    let live_while_unwatched = watcher.watching();
+    watcher.watch(roots.clone());
+    watcher.shared.state.lock().streams.push(marker.clone());
+    watcher.watch(roots.clone());
+    let waited = watcher.shared.state.lock().streams.contains(&marker);
+    allow(0o755);
+    assert!(!live_while_unwatched);
+    assert!(waited, "an unwatched ancestor was retried inside the gap");
+    *offset.lock() = Duration::from_secs(1);
+    watcher.watch(roots.clone());
+    assert!(watcher.watching());
+    fs::rename(&locked, dir.path().join("moved")).unwrap();
+    expect_hit(&rx, &roots, "rename of the repaired ancestor");
+
+    let (_dir, folder) = tmp_sub("plugins");
+    let (watcher, _rx, roots) = watch_channel(&[folder]);
+    watcher
+        .shared
+        .state
+        .lock()
+        .ancestors
+        .as_ref()
+        .unwrap()
+        .fail();
+    assert!(!watcher.watching());
+    watcher.watch(roots);
+    assert!(watcher.watching());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_partial_watch_retries_no_sooner_than_the_rescan_gap() {
     let (dir, first) = tmp_sub("plugins");
     let broken = dir.path().join("themes");
@@ -572,16 +666,26 @@ fn linux_non_utf8_rescan_failed_root_and_reanchoring() {
     let watched = to_s(&folder);
     let root = Root::new(watched.clone());
     fs::remove_dir(&folder).unwrap();
-    let watcher = FolderWatcher::new(Box::new(|_| {}));
+    let (tx, rx) = mpsc::channel();
+    let watcher = FolderWatcher::new(Box::new(move |hits| {
+        let _ = tx.send(hits);
+    }));
     FolderWatcher::set_roots(
         &watcher.shared,
         &mut watcher.shared.state.lock(),
-        vec![root],
+        vec![root.clone()],
         false,
     );
-    assert!(watcher.shared.state.lock().watcher.is_some());
+    assert!(watcher.shared.state.lock().ancestors.is_some());
+    assert!(!inotify_masks(root.stream.parent().unwrap()).is_empty());
     assert!(!watcher.watching());
     mkdir(&folder);
+    expect_hit(
+        &rx,
+        std::slice::from_ref(&watched),
+        "the folder reappeared under its watched ancestor",
+    );
+    assert!(watcher.watching());
     watcher.watch(vec![watched]);
     assert!(watcher.watching());
 

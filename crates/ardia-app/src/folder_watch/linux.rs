@@ -1,10 +1,13 @@
 use super::paths::{Root, paths_touch};
+use super::streams::StreamWatch;
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask};
 use notify::event::{CreateKind, Flag, MetadataKind, ModifyKind, RemoveKind, RenameMode};
 use notify::{Event, EventKind};
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const CHANGED: mio::Token = mio::Token(0);
 const STOP: mio::Token = mio::Token(1);
@@ -15,19 +18,48 @@ impl Root {
     }
 }
 
-pub(super) struct Ancestors(mio::Waker);
+struct Stop {
+    stopped: AtomicBool,
+    waker: mio::Waker,
+}
+
+pub(super) struct Ancestors(Arc<Stop>);
 
 impl Drop for Ancestors {
     fn drop(&mut self) {
-        let _ = self.0.wake();
+        self.0.stopped.store(true, Ordering::Release);
+        let _ = self.0.waker.wake();
     }
 }
 
 impl Ancestors {
+    pub(super) fn live(&self) -> bool {
+        !self.0.stopped.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(super) fn fail(&self) {
+        self.0.stopped.store(true, Ordering::Release);
+        let _ = self.0.waker.wake();
+    }
+
     pub(super) fn watch(
-        paths: Vec<PathBuf>,
+        plan: Vec<StreamWatch>,
         on_event: impl Fn(notify::Result<Event>) + Send + 'static,
-    ) -> std::io::Result<Option<Ancestors>> {
+    ) -> (Option<Ancestors>, Vec<StreamWatch>) {
+        let (roots, quiet): (Vec<_>, Vec<_>) = plan.into_iter().partition(|watch| watch.is_root);
+        let (relay, mut rest) = Self::start(&quiet, on_event).unwrap_or_else(|problem| {
+            log::warn!("[watch] folder ancestors share the folders' own watcher: {problem}");
+            (None, quiet)
+        });
+        rest.extend(roots);
+        (relay, rest)
+    }
+
+    fn start(
+        quiet: &[StreamWatch],
+        on_event: impl Fn(notify::Result<Event>) + Send + 'static,
+    ) -> std::io::Result<(Option<Ancestors>, Vec<StreamWatch>)> {
         let inotify = Inotify::init()?;
         let mask = WatchMask::CREATE
             | WatchMask::DELETE
@@ -37,16 +69,17 @@ impl Ancestors {
             | WatchMask::DELETE_SELF
             | WatchMask::ATTRIB;
         let mut watched = HashMap::new();
-        for path in paths {
-            match inotify.watches().add(&path, mask) {
+        let mut unwatched = Vec::new();
+        for watch in quiet {
+            match inotify.watches().add(&watch.path, mask) {
                 Ok(wd) => {
-                    watched.insert(wd, path);
+                    watched.insert(wd, watch.path.clone());
                 }
-                Err(problem) => log::warn!("[watch] a folder can't be watched: {problem}"),
+                Err(_) => unwatched.push(watch.clone()),
             }
         }
         if watched.is_empty() {
-            return Ok(None);
+            return Ok((None, unwatched));
         }
         let poll = mio::Poll::new()?;
         poll.registry().register(
@@ -54,45 +87,58 @@ impl Ancestors {
             CHANGED,
             mio::Interest::READABLE,
         )?;
-        let stop = mio::Waker::new(poll.registry(), STOP)?;
+        let stop = Arc::new(Stop {
+            stopped: AtomicBool::new(false),
+            waker: mio::Waker::new(poll.registry(), STOP)?,
+        });
+        let relayed = Arc::clone(&stop);
         crate::counted::thread_under(
             "ardia-folder-ancestors",
             crate::counted::token(),
-            move || relay(poll, inotify, watched, on_event),
+            move || {
+                if let Err(problem) = relay(poll, inotify, watched, &relayed, &on_event) {
+                    relayed.stopped.store(true, Ordering::Release);
+                    on_event(Err(notify::Error::io(problem)));
+                    on_event(Ok(rescan()));
+                }
+            },
         )?;
-        Ok(Some(Ancestors(stop)))
+        Ok((Some(Ancestors(stop)), unwatched))
     }
+}
+
+fn rescan() -> Event {
+    Event::new(EventKind::Other).set_flag(Flag::Rescan)
 }
 
 fn relay(
     mut poll: mio::Poll,
     mut inotify: Inotify,
     watched: HashMap<WatchDescriptor, PathBuf>,
-    on_event: impl Fn(notify::Result<Event>),
-) {
+    stop: &Stop,
+    on_event: &impl Fn(notify::Result<Event>),
+) -> std::io::Result<()> {
     let mut ready = mio::Events::with_capacity(2);
     let mut buffer = [0; 4096];
     loop {
         match poll.poll(&mut ready, None) {
             Err(problem) if problem.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(problem) => return on_event(Err(notify::Error::io(problem))),
-            Ok(()) => {}
-        }
-        if ready.iter().any(|event| event.token() == STOP) {
-            return;
+            polled => polled?,
         }
         loop {
+            if stop.stopped.load(Ordering::Acquire) {
+                return Ok(());
+            }
             let mut events = match inotify.read_events(&mut buffer) {
-                Ok(events) => events.peekable(),
                 Err(problem) if problem.kind() == std::io::ErrorKind::WouldBlock => break,
-                Err(problem) => return on_event(Err(notify::Error::io(problem))),
+                read => read?.peekable(),
             };
             if events.peek().is_none() {
                 break;
             }
             for event in events {
                 if event.mask.contains(EventMask::Q_OVERFLOW) {
-                    on_event(Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan)));
+                    on_event(Ok(rescan()));
                 }
                 let (Some(kind), Some(at)) = (kind(event.mask), watched.get(&event.wd)) else {
                     continue;

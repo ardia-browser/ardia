@@ -131,6 +131,7 @@ pub enum HostCall {
         window: WindowId,
         command: String,
     },
+    EnterPip(TabId),
     Pip(TabId),
     Cast(TabId),
     Share(TabId),
@@ -791,13 +792,11 @@ impl MockUiHost {
     }
 
     pub fn set_media_pip_open(&self, tab: &TabId, open: bool) {
-        let mut recorded = self.recorded.lock();
         if open {
-            recorded.media_pips.insert(tab.clone());
+            self.recorded.lock().media_pips.insert(tab.clone());
         } else {
-            recorded.media_pips.remove(tab);
+            self.recorded.lock().media_pips.remove(tab);
         }
-        drop(recorded);
         self.signal.emit(crate::host_data::HostTopics::PAGE);
     }
 
@@ -1810,6 +1809,10 @@ impl UiHost for MockUiHost {
         &self.store
     }
 
+    fn any_media_pip_open(&self) -> bool {
+        !self.recorded.lock().media_pips.is_empty()
+    }
+
     fn media_pip_open(&self, tab_id: &TabId) -> bool {
         self.recorded.lock().media_pips.contains(tab_id)
     }
@@ -2025,9 +2028,8 @@ impl UiHost for MockUiHost {
             HostCommand::ShowDevToolsPanel(tab, panel) => {
                 self.record(HostCall::DevToolsPanel(tab, panel))
             }
-            HostCommand::EnterPip(tab) | HostCommand::ToggleMediaPip(tab) => {
-                self.record(HostCall::Pip(tab))
-            }
+            HostCommand::EnterPip(tab) => self.record(HostCall::EnterPip(tab)),
+            HostCommand::ToggleMediaPip(tab) => self.record(HostCall::Pip(tab)),
             HostCommand::Media(tab, action) => {
                 self.media
                     .lock()

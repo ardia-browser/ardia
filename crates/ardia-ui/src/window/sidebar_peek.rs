@@ -526,7 +526,7 @@ impl BrowserWindowView {
             let reduce = self.reduce_motion(cx);
             let (duration, curve) = peek_timing(wanted, reduce, &self.state.settings.chrome_motion);
             if !reduce {
-                window.hold_interactive_motion();
+                crate::window::motion::begin_chrome_motion(window);
             }
             if wanted {
                 if !reduce && cx.power_mode() == gpui::PowerMode::LowPower {

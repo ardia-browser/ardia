@@ -27,6 +27,7 @@ use crate::window::backdrop::BackdropDriver;
 use crate::window::chrome::{Chrome, ChromeUi};
 use crate::window::layout::{ChromeLayout, LayoutInput, chrome_layout, little_ardia_layout};
 use crate::window::native_views::NativeViews;
+use crate::window::overlay_layers;
 use crate::window::page_overlays::{PaneOverlayMsg, PaneOverlays};
 pub use keep_on_top::{KEEP_ON_TOP_COMMAND, KeepOnTopButton, keep_on_top_button};
 
@@ -1587,6 +1588,8 @@ impl LittleArdiaWindowView {
         );
         let panel_open = self.panel.is_open();
         let popup = self.host.extension_popup(&self.window_id);
+        let panel_priority =
+            overlay_layers::command_panel_priority(false, panel_open, popup.is_some());
         let body = crate::popovers::extensions::popup_body(
             &mut self.popup_natives,
             popup.as_ref(),
@@ -1697,22 +1700,22 @@ impl LittleArdiaWindowView {
                                 right_emit.send(Msg::CloseOverlays, window, cx);
                             }),
                     )
-                    .with_priority(1),
+                    .with_priority(overlay_layers::OVERLAY_CATCHER_PRIORITY),
                 )
             })
             .when_some(popup, |this, popup| {
                 let card =
                     crate::popovers::extensions::extension_popup(&chrome, &popup, width, body);
-                this.child(deferred(card).with_priority(2))
+                this.child(deferred(card).with_priority(overlay_layers::POPOVER_PRIORITY))
             })
             .when_some(toast_layer, |this, toasts| {
-                this.child(deferred(toasts).with_priority(2))
+                this.child(deferred(toasts).with_priority(overlay_layers::POPOVER_PRIORITY))
             })
             .when_some(history_menu, |this, menu| {
-                this.child(deferred(menu).with_priority(2))
+                this.child(deferred(menu).with_priority(overlay_layers::POPOVER_PRIORITY))
             })
             .when_some(panel_layer, |this, layer| {
-                this.child(deferred(layer).with_priority(2))
+                this.child(deferred(layer).with_priority(panel_priority))
             })
             .map(|root| crate::window::client_frame::decorate(root, window))
             .into_any_element()
@@ -1731,15 +1734,16 @@ pub fn fits_below_saved(fitted: [f32; 2], saved: [f64; 2]) -> bool {
 }
 
 pub fn nav_left(frame: crate::window::caption_buttons::WindowFrame) -> f32 {
-    let after_lights = ardia_theme::layout::lights::LITTLE_ARDIA_CENTER[0]
-        + 2.0 * TRAFFIC_LIGHT_PITCH
-        + NAV_CENTER_PAST_ZOOM
-        - SMALL_BAR_BUTTON / 2.0;
-    let after_buttons = crate::window::caption_buttons::utility_row_right(
-        ardia_theme::layout::lights::LITTLE_ARDIA_CENTER,
-        crate::window::caption_buttons::platform(),
-        frame,
-    ) + SMALL_BAR_GAP * 3.0;
+    let first = ardia_theme::layout::lights::LITTLE_ARDIA_CENTER;
+    let platform = crate::window::caption_buttons::platform();
+    let after_lights =
+        first[0] + 2.0 * TRAFFIC_LIGHT_PITCH + NAV_CENTER_PAST_ZOOM - SMALL_BAR_BUTTON / 2.0;
+    let gap = SMALL_BAR_GAP * 3.0;
+    let after_buttons = if platform == ardia_state::shortcuts::Platform::Mac && !frame.full_screen {
+        crate::primitives::theme_bridge::mac_traffic_lights_end(first[0], gap)
+    } else {
+        crate::window::caption_buttons::utility_row_right(first, platform, frame) + gap
+    };
     after_lights.max(after_buttons)
 }
 

@@ -109,7 +109,7 @@ pub const DOWNLOADS: Mark = mark(
 );
 pub const PROFILES: Mark = mark(
     "square.stack",
-    Icon::CardStack,
+    Icon::SquareStack,
     &[
         bouncing(Cut::BandAbove, Cut::Elements(&[1]), 2),
         bouncing(Cut::BandBelow, Cut::Elements(&[0]), 0),

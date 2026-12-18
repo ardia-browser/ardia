@@ -1224,6 +1224,10 @@ impl DesktopShared {
                 };
                 event.insert("window".into(), json!(window.get()));
                 named_window = Some(window);
+            } else if event.get("event").and_then(Value::as_str) == Some("devToolsChanged")
+                && let Some(window) = named_tab.and_then(|tab| tab.window)
+            {
+                event.insert("window".into(), json!(window.get()));
             }
             let mut named_profile = None;
             if let Some(profile) = event.remove("profile") {
@@ -2498,11 +2502,12 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
     fn open_extension_view(
         &self,
         window: EngineWindowId,
+        source: EngineTabId,
         url: &str,
         profile: EngineProfileId,
         kind: ExtensionViewKind,
     ) -> EngineResult<Option<EngineTabId>> {
-        self.open_extension_view_op(window, url, profile, kind)
+        self.open_extension_view_op(window, source, url, profile, kind)
     }
 
     fn restore_tab(
@@ -4738,6 +4743,7 @@ mod tests {
         assert_eq!(
             events.drain(),
             [EngineEvent::OpenUrls {
+                activation: Default::default(),
                 urls: vec![
                     "https://ardia.dev/".to_owned(),
                     "file:///C:/Users/a/page.html".to_owned()
@@ -4758,6 +4764,7 @@ mod tests {
             [
                 EngineEvent::WindowRequested,
                 EngineEvent::OpenUrls {
+                    activation: Default::default(),
                     urls: vec!["https://ardia.dev/".to_owned()],
                     sender: None,
                 },

@@ -407,6 +407,7 @@ pub(crate) fn sample_download(id: &str) -> Download {
         state: DownloadState::Finished,
         paused: false,
         dangerous: None,
+        failure_reason: None,
         received: 1.0,
         total: 1.0,
         speed: 0.0,

@@ -33,7 +33,7 @@ pub fn small_card_radius(inset: f32, window_radius: f32) -> f32 {
     }
 }
 
-pub const TRAFFIC_LIGHT_PITCH: f32 = 23.0;
+pub const TRAFFIC_LIGHT_PITCH: f32 = crate::window::caption_buttons::LIGHT_PITCH;
 pub const NAV_CENTER_PAST_ZOOM: f32 = 27.0;
 pub const PAGE_ICON_BOX: f32 = 16.0;
 pub const PAGE_ICON_GLYPH: f32 = 12.0;

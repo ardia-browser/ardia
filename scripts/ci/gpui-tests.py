@@ -416,14 +416,14 @@ def sticky_children(directory):
 
 def prune_orphaned_build_units(profile, cutoff):
     fingerprints = profile / ".fingerprint"
-    if fingerprints.is_symlink():
+    if fingerprints.is_symlink() or not fingerprints.is_dir():
         return
     removed = 0
     for package in sticky_children(profile / "build"):
         if not package.is_dir() or os.path.lexists(fingerprints / package.name):
             continue
         units = [path for path in package.iterdir() if re.fullmatch("[0-9a-f]{16}", path.name)]
-        if not units and re.fullmatch(".+-[0-9a-f]{16}", package.name):
+        if not units and re.fullmatch(".+-[0-9a-f]{16}", package.name) and package.stat().st_mtime < cutoff:
             shutil.rmtree(package)
             removed += 1
         for unit in units:

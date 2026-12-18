@@ -3911,6 +3911,7 @@ class WindowsArchiveTest(unittest.TestCase):
         self.put(fingerprints / compiled.parent.name / "build-script-build-script-build")
         self.put(fingerprints / generated.parent.parent.name / "run-build-script-build-script-build")
         orphan = self.put(build / "core-0000000000000003/out/generated")
+        fresh_orphan = self.put(build / "core-000000000000000a/out/generated")
         modern = self.cargo_unit("core-0000000000000004", 5)
         stale = self.put(build / "core/0000000000000006/out/generated")
         recent = self.put(build / "core/0000000000000007/out/generated")
@@ -3920,14 +3921,21 @@ class WindowsArchiveTest(unittest.TestCase):
         link.symlink_to(outside.parent.parent, target_is_directory=True)
         dangling = self.put(build / "core-0000000000000009/out/generated")
         (fingerprints / dangling.parent.parent.name).symlink_to(self.root / "missing")
-        for path in (compiled.parent, generated.parent.parent, modern.parent.parent, stale.parent.parent):
+        for path in (compiled.parent, generated.parent.parent, orphan.parent.parent, modern.parent.parent, stale.parent.parent):
             os.utime(path, (1, 1))
         with patch.object(gpui.time, "time", return_value=86402), patch.object(gpui.subprocess, "run"):
             gpui.prune_sticky(self.root)
         for path in (orphan, stale):
             self.assertFalse(path.parent.parent.exists(), path)
-        for path in (compiled, generated, modern, recent, unknown, outside, link, dangling):
+        for path in (compiled, generated, fresh_orphan, modern, recent, unknown, outside, link, dangling):
             self.assertTrue(path.exists(), path)
+
+    def test_sticky_skips_orphan_build_pruning_without_fingerprint_tree(self):
+        orphan = self.put(self.target / "build/core-0000000000000003/out/generated")
+        os.utime(orphan.parent.parent, (1, 1))
+        with patch.object(gpui.time, "time", return_value=86402), patch.object(gpui.subprocess, "run"):
+            gpui.prune_sticky(self.root)
+        self.assertTrue(orphan.exists())
 
     def test_sticky_build_sizes_report_only_five_largest_directories(self):
         build = self.target / "build"

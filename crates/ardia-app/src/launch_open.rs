@@ -136,7 +136,22 @@ struct LaunchProgress {
     links: usize,
 }
 
+pub(crate) const PROFILE_CHANGED: &str = "profile_changed";
+
 impl LaunchProgress {
+    fn check_profile(&self, app: &AppCoordinator) -> Result<(), ControlError> {
+        if let Some(id) = &self.window {
+            let state = app.store().snapshot();
+            let window = state
+                .window(id.as_str())
+                .ok_or_else(|| ControlError::new("no_window", "The launch window closed."))?;
+            if Some(&window.profile_id) != self.profile.as_ref() {
+                return Err(ControlError::new(PROFILE_CHANGED, NewTab::PROFILE_MOVED));
+            }
+        }
+        Ok(())
+    }
+
     fn open_decided(
         &mut self,
         app: &AppCoordinator,
@@ -235,15 +250,7 @@ impl LaunchProgress {
         let (send, receive) = futures::channel::oneshot::channel();
         let require_profile = {
             let app = app()?;
-            if let Some(id) = &self.window {
-                let state = app.store().snapshot();
-                let window = state
-                    .window(id.as_str())
-                    .ok_or_else(|| ControlError::new("no_window", "The launch window closed."))?;
-                if Some(&window.profile_id) != self.profile.as_ref() {
-                    return Err(ControlError::new("failed", NewTab::PROFILE_MOVED));
-                }
-            }
+            self.check_profile(&app)?;
             let ask = OpeningAsk {
                 url: url.clone(),
                 via: if self.window.is_some() {
@@ -264,13 +271,17 @@ impl LaunchProgress {
         let verdict = receive
             .await
             .map_err(|_| ControlError::new("failed", QUITTING))?;
+        self.check_profile(app()?.as_ref())?;
         if let Some(url) = admitted_link(url, verdict) {
             let settings = matches!(
                 crate::links::app_link_action(&url),
                 Some(crate::links::AppLinkAction::Settings(_))
             );
-            if settings || handoff::allows_link(app()?.as_ref(), &url).await? {
-                self.open_decided(app()?.as_ref(), false, Some(url), require_profile, counter)?;
+            let allowed = settings || handoff::allows_link(app()?.as_ref(), &url).await?;
+            let app = app()?;
+            self.check_profile(&app)?;
+            if allowed {
+                self.open_decided(&app, false, Some(url), require_profile, counter)?;
             }
         }
         Ok(())
@@ -1424,7 +1435,7 @@ mod tests {
 
     #[test]
     fn launch_handoff_rejects_a_profile_switch_between_batches() {
-        use ardia_state::actions::{Action, NewTab};
+        use ardia_state::actions::Action;
         let _scope = crate::control_scope::ControlScope::isolated();
         let app = app(links_first());
         let work = app
@@ -1451,19 +1462,31 @@ mod tests {
             &app,
             json!({"private":false,"more":false,"continuation":first["continuation"],"urls":["https://b.test/"]}),
         );
-        assert!(reply.unwrap_err().message.contains(NewTab::PROFILE_MOVED));
+        assert_eq!(
+            reply.unwrap(),
+            json!({"accepted":[],"stopped":"profile_changed"})
+        );
         assert!(!main_urls(&app).contains(&"https://b.test/".to_owned()));
     }
 
     #[test]
+    fn profile_switch_preserves_progress_after_a_veto() {
+        switch_during_hook(json!({"cancel":true}));
+    }
+
+    #[test]
     fn launch_handoff_pending_tab_cannot_move_to_another_profile() {
-        use ardia_state::actions::{Action, NewTab};
+        switch_during_hook(json!({}));
+    }
+
+    fn switch_during_hook(answer: serde_json::Value) {
+        use ardia_state::actions::Action;
 
         let _scope = crate::control_scope::ControlScope::isolated();
         let dir = tempfile::tempdir().unwrap();
         let hooks = json!({"hooks":[{"name":"Ask","on":"tab.opening","match":["*://b.test/*"],"run":["/bin/cat"]}]});
         let app = app_with_hooks(dir.path(), hooks.clone());
-        let runner = Runner::serve(&app, &hooks, 9389003);
+        let runner = Runner::serve(&app, &hooks, 9389005);
         let work = app
             .dispatch_action(Action::CreateProfile {
                 name: "Work".into(),
@@ -1483,7 +1506,8 @@ mod tests {
         super::handoff::receive(
             &app,
             0,
-            json!({"private":false,"more":false,"continuation":first["continuation"],"urls":["https://b.test/"]}),
+            json!({"private":false,"more":true,"continuation":first["continuation"],
+                "urls":["data:text/html,x","https://kept.test/","https://b.test/","https://later.test/"]}),
             Box::new(move |reply| tx.send(reply).unwrap()),
         );
         settle(&app);
@@ -1493,15 +1517,13 @@ mod tests {
             profile: work,
         })
         .unwrap();
-        runner.answer(&app, "https://b.test/", json!({}));
-        assert!(
-            rx.try_recv()
-                .unwrap()
-                .unwrap_err()
-                .message
-                .contains(NewTab::PROFILE_MOVED)
+        runner.answer(&app, "https://b.test/", answer);
+        assert_eq!(
+            rx.try_recv().unwrap().unwrap(),
+            json!({"accepted":[1],"stopped":"profile_changed"})
         );
         assert!(!main_urls(&app).contains(&"https://b.test/".to_owned()));
+        assert!(!main_urls(&app).contains(&"https://later.test/".to_owned()));
     }
 
     #[test]

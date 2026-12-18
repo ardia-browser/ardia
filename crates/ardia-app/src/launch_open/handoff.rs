@@ -128,9 +128,16 @@ impl Destination {
                 continue;
             };
             let before = self.progress.links;
-            self.progress
+            if let Err(error) = self
+                .progress
                 .decide_link(&app.weak(), self.private, url, WINDOWS_OPENED, connection)
-                .await?;
+                .await
+            {
+                if error.code == PROFILE_CHANGED {
+                    return Ok(json!({"accepted": accepted, "stopped": PROFILE_CHANGED}));
+                }
+                return Err(error);
+            }
             if self.progress.links > before {
                 accepted.push(index);
             }

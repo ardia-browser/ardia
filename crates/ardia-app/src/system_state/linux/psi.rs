@@ -143,7 +143,7 @@ impl PsiTracker {
         } else if !triggered {
             return self.level;
         }
-        let horizon = now_us.saturating_sub(2 * TRIGGER_WINDOW_US);
+        let horizon = now_us.saturating_sub(TRIGGER_WINDOW_US);
         while self.samples.get(1).is_some_and(|&(_, at)| at <= horizon) {
             self.samples.pop_front();
         }
@@ -380,6 +380,7 @@ mod tests {
             (1_000_034, 1_477_000, true, normal, MEASURE_WAIT_MS),
             (1_000_130, 2_477_000, false, normal, ARMED_WAIT_MS),
             (1_200_130, 32_477_000, false, normal, ARMED_WAIT_MS),
+            (1_200_164, 35_477_000, true, normal, MEASURE_WAIT_MS),
             (1_200_164, 40_000_000, true, normal, MEASURE_WAIT_MS),
             (1_200_164, 41_000_000, false, normal, ARMED_WAIT_MS),
             (1_290_164, 42_000_000, false, normal, ARMED_WAIT_MS),

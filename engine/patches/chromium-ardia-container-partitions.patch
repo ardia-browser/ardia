@@ -98,3 +98,16 @@
      if (base::FeatureList::IsEnabled(features::kPrecomputeSiteInfo)) {
        instance->SetSiteInfoAndOriginalUrl(site_info, url_info.url);
      } else {
+--- a/content/browser/renderer_host/render_frame_host_impl.cc
++++ b/content/browser/renderer_host/render_frame_host_impl.cc
+@@ -20772,6 +20772,10 @@
+   SetPolicyContainerHost(std::move(policy_container_host),
+                          current_initiator_state_token_,
+                          /*bypass_lifecycle_checks=*/true);
++  if (!RuntimeFeatureStateDocumentData::GetForCurrentDocument(this)) {
++    RuntimeFeatureStateDocumentData::CreateForCurrentDocument(
++        this, blink::RuntimeFeatureStateContext());
++  }
+ }
+ 
+ void RenderFrameHostImpl::OnDidRunInsecureContent(

@@ -823,6 +823,17 @@ test("DesktopEngine ops stay covered on macOS, Linux, and Windows with a ratchet
   validatePlatformCoverage("windows", declared, windows.handled, allowlist.windows);
 });
 
+test("desktop hosts open new tabs in the container the app asked for", () => {
+  for (const file of [
+    "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc",
+    "scripts/windows/engine/src/ardia/win/host.cc",
+  ]) {
+    const containers = [...read(file).matchAll(/\bOpenNewTab\(([^;]*)\);/g)].map((m) => m[1].split(",")[3]?.trim());
+    assert.ok(containers.length > 0, `${file} no longer opens tabs through DesktopHostCore::OpenNewTab`);
+    assert.deepEqual(containers.filter((arg) => arg !== "container"), [], `${file} drops the requested container`);
+  }
+});
+
 const extractJsonMacroKeys = (objBody) => {
   const keys = [];
   let opName = null;

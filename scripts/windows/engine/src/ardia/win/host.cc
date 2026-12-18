@@ -38,6 +38,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/win/windows_version.h"
+#include "chrome/browser/ardia/ac_container_partitions.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -812,18 +813,36 @@ void Host::CloseSparePages() {
   }
 }
 
+namespace {
+
+bool InPartition(content::WebContents* contents, const std::string& container) {
+  return contents &&
+         ardia::IsInRequestedPartition(
+             Profile::FromBrowserContext(contents->GetBrowserContext()),
+             container, contents);
+}
+
+}
+
 void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
   std::string key = Text(args, "key");
   if (key.empty() || !::IsWindow(parent)) {
     std::move(reply).Run(Error("a tab needs a key and a window"));
     return;
   }
+  std::string container = Text(args, "container");
+  const bool names_partition = args.Find("container") != nullptr;
   std::string adopt = Text(args, "adopt");
   content::WebContents* existing = Find(key);
   if (!existing && !adopt.empty()) {
     existing = FindOffered(adopt);
     if (!existing) {
       std::move(reply).Run(Error("the offered tab is gone"));
+      return;
+    }
+    if (names_partition && !InPartition(existing, container)) {
+      std::move(reply).Run(
+          Error("the offered tab belongs to another container"));
       return;
     }
     const int tab_id = TabState::TabIdOf(existing);
@@ -838,6 +857,10 @@ void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
     TabEvents::Attach(existing);
   }
   if (existing) {
+    if (names_partition && !InPartition(existing, container)) {
+      std::move(reply).Run(Error("the tab belongs to another container"));
+      return;
+    }
     if (!PlaceTab(existing, parent)) {
       std::move(reply).Run(Error("the tab could not move to this window"));
       return;
@@ -865,13 +888,16 @@ void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
   WithProfile(profile_name,
               base::BindOnce(&Host::CreateTabInProfile,
                              weak_factory_.GetWeakPtr(), std::move(key),
-                             Text(args, "url"), profile_name, parent,
+                             Text(args, "url"), profile_name,
+                             std::move(container), names_partition, parent,
                              attach_generation, std::move(reply)));
 }
 
 void Host::CreateTabInProfile(std::string key,
                               std::string url,
                               std::string profile_name,
+                              std::string container,
+                              bool names_partition,
                               HWND parent,
                               std::optional<uint64_t> attach_generation,
                               Reply reply,
@@ -894,6 +920,10 @@ void Host::CreateTabInProfile(std::string key,
   }
   profile_names_[profile] = profile_name;
   if (content::WebContents* existing = Find(key)) {
+    if (names_partition && !InPartition(existing, container)) {
+      std::move(reply).Run(Error("the tab belongs to another container"));
+      return;
+    }
     PlaceTab(existing, parent);
     base::DictValue result;
     result.Set("tab", TabState::TabIdOf(existing));
@@ -910,7 +940,7 @@ void Host::CreateTabInProfile(std::string key,
   }
   std::string error;
   content::WebContents* contents = core_.OpenNewTab(
-      browser, key, url, std::string(), base::BindOnce(&BindTab), &error);
+      browser, key, url, container, base::BindOnce(&BindTab), &error);
   if (!contents) {
     std::move(reply).Run(Error(error.empty() ? "the tab did not open" : error));
     return;
@@ -1113,6 +1143,7 @@ base::DictValue Host::Info() {
   }
   base::DictValue result = core_.BuildHostInfo(params);
   result.Set("chromiumVersion", std::string(version_info::GetVersionNumber()));
+  result.Set("tabContainers", true);
   result.Set("keepAlive", KeepAliveActive());
   return result;
 }

@@ -454,16 +454,6 @@
       "status": "macOS-only",
       "reason": "macOS MetalFX video upscaling state query"
     },
-    "profile.container_clear": {
-      "status": "tracked",
-      "issue": 9792,
-      "reason": "Windows Host::Info does not advertise tabContainers support yet"
-    },
-    "profile.container_delete": {
-      "status": "tracked",
-      "issue": 9792,
-      "reason": "Windows Host::Info does not advertise tabContainers support yet"
-    },
     "profile.delete": {
       "status": "tracked",
       "issue": 7540,

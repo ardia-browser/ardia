@@ -317,12 +317,52 @@ fn an_overdue_repair_runs_even_while_ordinary_writes_are_queued() {
 }
 
 #[cfg(target_os = "linux")]
+fn inotify_masks(folder: &Path) -> Vec<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let inode = format!(" ino:{:x} ", fs::metadata(folder).unwrap().ino());
+    fs::read_dir("/proc/self/fdinfo")
+        .unwrap()
+        .flatten()
+        .filter_map(|fd| fs::read_to_string(fd.path()).ok())
+        .flat_map(|info| {
+            info.lines()
+                .filter(|line| line.starts_with("inotify ") && line.contains(&inode))
+                .filter_map(|line| {
+                    line.split_once(" mask:")?
+                        .1
+                        .split(' ')
+                        .next()
+                        .map(str::to_owned)
+                })
+                .collect::<Vec<_>>()
+        })
+        .map(|mask| u32::from_str_radix(&mask, 16).unwrap())
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn a_shallow_watch_keeps_the_ancestors_of_a_deeper_root() {
     let (dir, _) = tmp_sub("a/b/c/d");
     let top = fs::canonicalize(dir.path()).unwrap().join("a");
     let leaf = top.join("b/c/d");
     let (_watcher, rx) = changed_paths_channel(&[top.join("missing"), leaf.clone()]);
+    let traffic =
+        (inotify::WatchMask::OPEN | inotify::WatchMask::MODIFY | inotify::WatchMask::CLOSE_WRITE)
+            .bits();
+    for ancestor in [top.join("b"), top.join("b/c")] {
+        let masks = inotify_masks(&ancestor);
+        assert!(
+            !masks.is_empty() && masks.iter().all(|mask| mask & traffic == 0),
+            "{} must be watched for renames only, not opens or writes: {masks:x?}",
+            ancestor.display()
+        );
+    }
+    assert!(
+        inotify_masks(&leaf)
+            .iter()
+            .any(|mask| mask & traffic == traffic)
+    );
     fs::write(top.join("sibling.json"), "{}").unwrap();
     fs::write(top.join("b/sibling.json"), "{}").unwrap();
     assert!(rx.recv_timeout(Duration::from_millis(250)).is_err());

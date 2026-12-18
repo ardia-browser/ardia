@@ -13,6 +13,8 @@ const FLUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 struct State {
     watcher: Option<notify::RecommendedWatcher>,
+    #[cfg(not(windows))]
+    ancestors: Option<super::linux::Ancestors>,
     streams: Vec<PathBuf>,
     root_streams: usize,
     roots: Vec<Root>,
@@ -211,6 +213,8 @@ impl FolderWatcher {
             clock: crate::clock::Clock::default(),
             state: Mutex::new(State {
                 watcher: None,
+                #[cfg(not(windows))]
+                ancestors: None,
                 streams: Vec::new(),
                 root_streams: 0,
                 roots: Vec::new(),
@@ -272,6 +276,10 @@ impl FolderWatcher {
         state.streams.clear();
         state.root_streams = 0;
         state.watcher = None;
+        #[cfg(not(windows))]
+        {
+            state.ancestors = None;
+        }
         state.backoff.repair = None;
     }
 
@@ -281,11 +289,12 @@ impl FolderWatcher {
             return;
         }
         let weak = Arc::downgrade(shared);
-        let made = notify::recommended_watcher(move |event| {
+        let noticing = move |event: notify::Result<notify::Event>| {
             if let Some(shared) = weak.upgrade() {
                 noticed(&shared, event);
             }
-        });
+        };
+        let made = notify::recommended_watcher(noticing.clone());
         let mut watcher = match made {
             Ok(watcher) => watcher,
             Err(problem) => {
@@ -293,7 +302,14 @@ impl FolderWatcher {
                 return;
             }
         };
+        #[cfg(not(windows))]
+        let mut ancestors = Vec::new();
         for watch in super::streams::watches(&state.roots) {
+            #[cfg(not(windows))]
+            if !watch.is_root {
+                ancestors.push(watch.path);
+                continue;
+            }
             match watcher.watch(&watch.path, recursive_mode(watch.mode)) {
                 Ok(()) => {
                     state.streams.push(watch.path);
@@ -301,6 +317,11 @@ impl FolderWatcher {
                 }
                 Err(problem) => log::warn!("[watch] a folder can't be watched: {problem}"),
             }
+        }
+        #[cfg(not(windows))]
+        match super::linux::Ancestors::watch(ancestors, noticing) {
+            Ok(watched) => state.ancestors = watched,
+            Err(problem) => log::warn!("[watch] a folder can't be watched: {problem}"),
         }
         if !state.streams.is_empty() {
             state.watcher = Some(watcher);

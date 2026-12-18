@@ -71,10 +71,11 @@ struct Slot {
     pos: String,
 }
 
+#[derive(Default)]
 struct Ids {
     tab_of_key: HashMap<String, String>,
     group_of_key: HashMap<String, String>,
-    key_of_local: HashMap<String, String>,
+    key_of_local: [HashMap<String, String>; 2],
 }
 
 impl Ids {
@@ -94,13 +95,15 @@ impl Ids {
         };
         map.insert(key.to_owned(), id.clone());
         if id != key {
-            self.key_of_local.insert(id.clone(), key.to_owned());
+            self.key_of_local[usize::from(groups)].insert(id.clone(), key.to_owned());
         }
         id
     }
 
-    fn key_of<'a>(&'a self, id: &'a str) -> &'a str {
-        self.key_of_local.get(id).map_or(id, String::as_str)
+    fn key_of<'a>(&'a self, groups: bool, id: &'a str) -> &'a str {
+        self.key_of_local[usize::from(groups)]
+            .get(id)
+            .map_or(id, String::as_str)
     }
 }
 
@@ -362,11 +365,7 @@ pub fn pinned_state(
     }
     let new_pin_window = if shown { home.clone() } else { park.clone() };
     let scope: HashSet<WindowId> = [home.clone(), park.clone()].into_iter().collect();
-    let mut ids = Ids {
-        tab_of_key: HashMap::new(),
-        group_of_key: HashMap::new(),
-        key_of_local: HashMap::new(),
-    };
+    let mut ids = Ids::default();
     let pinned_member: HashSet<TabId> = s
         .groups
         .values()
@@ -411,9 +410,11 @@ pub fn pinned_state(
                 .or_insert_with(|| g.id.to_string());
         }
     }
-    for (k, id) in ids.tab_of_key.iter().chain(&ids.group_of_key) {
-        if id != k {
-            ids.key_of_local.insert(id.clone(), k.clone());
+    for (groups, map) in [(false, &ids.tab_of_key), (true, &ids.group_of_key)] {
+        for (k, id) in map {
+            if id != k {
+                ids.key_of_local[usize::from(groups)].insert(id.clone(), k.clone());
+            }
         }
     }
     let mut pins: IndexMap<String, PinValue> = IndexMap::new();
@@ -499,7 +500,7 @@ pub fn pinned_state(
         parent_group.insert(id.clone(), parent.filter(|p| p != id && all.contains(p)));
     }
     let mut sorted: Vec<&String> = all.iter().collect();
-    sorted.sort_by_key(|id| ids.key_of(id));
+    sorted.sort_by_key(|id| ids.key_of(true, id));
     let mut rooted: HashSet<String> = HashSet::new();
     for start in sorted {
         let mut path: Vec<String> = Vec::new();
@@ -511,7 +512,7 @@ pub fn pinned_state(
             }
             if let Some(&loop_at) = on_path.get(&cur) {
                 let mut cycle: Vec<String> = path[loop_at..].to_vec();
-                cycle.sort_by(|a, b| ids.key_of(a).cmp(ids.key_of(b)));
+                cycle.sort_by(|a, b| ids.key_of(true, a).cmp(ids.key_of(true, b)));
                 parent_group.insert(cycle[0].clone(), None);
                 break;
             }
@@ -597,13 +598,13 @@ pub fn pinned_state(
             pos: group_values
                 .get(id)
                 .and_then(|g| g.pos.clone())
-                .unwrap_or_else(|| format!("\u{ffff}{}", ids.key_of(id))),
+                .unwrap_or_else(|| format!("\u{ffff}{}", ids.key_of(true, id))),
         }
     }));
     let by_slot = |a: &Slot, z: &Slot| {
         a.pos
             .cmp(&z.pos)
-            .then_with(|| utf16_order(ids.key_of(&a.id), ids.key_of(&z.id)))
+            .then_with(|| utf16_order(ids.key_of(a.group, &a.id), ids.key_of(z.group, &z.id)))
     };
     area_slots.sort_by(by_slot);
     let mut kids: HashMap<String, Vec<Slot>> = HashMap::new();
@@ -765,7 +766,7 @@ pub fn pinned_state(
     for id in &group_order {
         let Some(v) = look_of(id) else { continue };
         let old = s.groups.get(id.as_str()).cloned();
-        let look_key = ids.key_of(id);
+        let look_key = ids.key_of(true, id);
         let color = looked_color(
             v.c.as_ref(),
             base(&format!("{GROUP_LOOK}{look_key}")).as_ref(),
@@ -787,7 +788,7 @@ pub fn pinned_state(
                     Vec::new(),
                     now,
                 );
-                if let Some(key) = ids.key_of_local.get(id) {
+                if let Some(key) = ids.key_of_local[1].get(id) {
                     g.pin_key = Some(key.clone());
                 }
                 g.name = v.n.clone();
@@ -873,7 +874,7 @@ pub fn pinned_state(
         if !s.windows.contains_key(&window_id) {
             continue;
         }
-        let key = ids.key_of(id);
+        let key = ids.key_of(false, id);
         let mut tab = Tab::new(
             TabId::new(id.as_str()),
             window_id.clone(),

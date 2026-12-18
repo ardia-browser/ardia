@@ -671,7 +671,7 @@ int main() {
         )
         self.assertNotIn('DeprecatedLayoutImmediately', added, 'no second layout per pass')
 
-    def test_a_hosted_window_builds_its_location_bar_trailing_views_on_demand(self):
+    def test_a_hosted_window_builds_its_content_setting_icons_on_demand(self):
         name = 'chromium-hosted-location-bar-children-on-demand.patch'
         patch = (REPO / 'engine/patches' / name).read_text()
         self.assertIn(f'chromium {name} linux,win\n', (REPO / 'engine/patches/series').read_text())
@@ -681,53 +681,49 @@ int main() {
             [
                 'chrome/browser/ui/views/location_bar/location_bar_view.h',
                 'chrome/browser/ui/views/location_bar/location_bar_view.cc',
+                'chrome/browser/ui/views/location_bar/content_setting_image_view.h',
+                'chrome/browser/ui/views/location_bar/content_setting_image_view.cc',
             ],
-            'the toolbar, the omnibox and the permission chips stay as Chromium builds them',
+        )
+        self.assertFalse(
+            [line for line in patch.splitlines() if line[:1] in '+-' and 'page_action_container' in line],
+            'page actions bind to the tab controller and stay built in Init',
         )
         after = '\n'.join(
             line[1:] for line in patch.splitlines() if line[:1] in ('+', ' ') and not line.startswith('+++')
         )
         self.assertNotIn('g_ardia_', after, 'Linux and Windows share one rule')
         self.assertIn(
-            '         browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&\n'
-            '         !WindowFeatureController::From(browser_.get())\n'
-            '              ->CanSupportWindowFeature(\n'
-            '                  WindowFeatureController::WindowFeature::kFeatureLocationBar);',
+            '  if (!browser_ ||\n'
+            '      browser_->GetType() != BrowserWindowInterface::TYPE_NORMAL ||\n'
+            '      WindowFeatureController::From(browser_.get())\n'
+            '          ->CanSupportWindowFeature(\n'
+            '              WindowFeatureController::WindowFeature::kFeatureLocationBar)) {\n'
+            '    BuildContentSettingViews();\n'
+            '  }',
             after,
             'only a normal window that can never show its location bar waits',
         )
-        self.assertIn(
-            '  if (!BuildsTrailingViewsOnDemand()) {\n'
-            '    BuildContentSettingViews();\n'
-            '    BuildPageActionContainer();\n'
-            '  }',
-            after,
-            'every other window builds both in Init',
+        unbuilt = after[after.index('  if (!unbuilt_content_setting_models_.empty()) {'):]
+        unbuilt = unbuilt[: unbuilt.index('    return visibility_changed;\n  }')]
+        self.assertEqual(
+            re.findall(r'->Update\(|->UpdateFromModel\(\)', unbuilt),
+            ['->Update(', '->Update(', '->UpdateFromModel()'],
+            'each model updates once a pass: the icon reads the model the pass already updated',
         )
+        self.assertNotIn('v->Update()', unbuilt)
         self.assertIn(
-            '  if (!page_action_container_ && is_initialized_) {\n'
-            '    BuildPageActionContainer();\n'
-            '    page_action_container_->SetController(GetPageActionController());\n'
-            '  }',
+            '  content_setting_image_model_->Update(force_hide ? nullptr : web_contents);\n'
+            '  UpdateFromModel();\n'
+            '}\n'
+            '\n'
+            'void ContentSettingImageView::UpdateFromModel() {\n'
+            '  content::WebContents* web_contents =\n'
+            '      delegate_->GetContentSettingWebContents();\n',
             after,
-            'a bubble anchor gets the real view, bound to the tab on show',
         )
-        self.assertIn(
-            '      model->Update(contents);\n'
-            '      if (model->is_visible()) {\n'
-            '        BuildContentSettingViews();\n'
-            '        break;\n'
-            '      }',
-            after,
-            'the icons appear with the first setting that has something to show',
-        )
-        self.assertIn(
-            'GetPermissionDashboardController()->Update(model.get())',
-            after,
-            'camera, microphone and sensor indicators need no icon',
-        )
+        self.assertIn('GetPermissionDashboardController()->Update(model.get())', unbuilt)
         self.assertIn('GetIndexOf(selected_keyword_view_.get()).value() + 1', after)
-        self.assertIn('GetIndexOf(clear_all_button_.get()).value()', after)
         self.assertLess(
             patch.index('unbuilt_content_setting_models_;'),
             patch.index('permission_dashboard_controller_;'),

@@ -780,7 +780,7 @@ impl LiveHub {
             }
             LiveSourceId::Jira => {
                 let email = user.unwrap_or_default().trim().to_owned();
-                let base = sources::site_base(site);
+                let base = sources::https_site(site)?;
                 let (me, _) = net.request(
                     "GET",
                     &format!("{}/rest/api/3/myself", self.endpoints.jira(&base)),

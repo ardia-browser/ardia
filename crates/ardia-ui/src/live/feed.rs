@@ -34,7 +34,7 @@ fn section(it: &LiveItem, kind: LiveFolderKind) -> Option<Section> {
     if let Some(issue) = &it.issue {
         return Some(match issue.section {
             IssueSection::Assigned => Section::Assigned,
-            IssueSection::Reported => Section::Reported,
+            IssueSection::Created => Section::Created,
             IssueSection::Watching => Section::Watching,
         });
     }
@@ -193,7 +193,7 @@ pub fn folder_data(live: &LiveState, f: &LiveFolder, paused_minutes: Option<i64>
             Section::Team,
             Section::Documents,
             Section::Assigned,
-            Section::Reported,
+            Section::Created,
             Section::Watching,
         ]
         .into_iter()

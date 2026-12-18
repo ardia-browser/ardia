@@ -56,7 +56,7 @@ pub enum Section {
     Team,
     Documents,
     Assigned,
-    Reported,
+    Created,
     Watching,
 }
 
@@ -68,7 +68,7 @@ impl Section {
             Section::Team => "team",
             Section::Documents => "documents",
             Section::Assigned => "assigned",
-            Section::Reported => "reported",
+            Section::Created => "created",
             Section::Watching => "watching",
         }
     }
@@ -77,7 +77,7 @@ impl Section {
         match self {
             Section::Review => Some("Review Requests"),
             Section::Team => Some("Team Review Requests"),
-            Section::Reported => Some("Created by Me"),
+            Section::Created => Some("Created by Me"),
             Section::Watching => Some("Watching"),
             Section::Authored | Section::Documents | Section::Assigned => None,
         }
@@ -268,7 +268,7 @@ pub fn folder_rows(folder: &Folder, items: &[Item], show_all: &HashSet<Section>)
     let sections: Vec<Section> = match folder.kind {
         FolderKind::PullRequests => vec![Section::Authored, Section::Review, Section::Team],
         FolderKind::Documents => vec![Section::Documents],
-        FolderKind::Issues => vec![Section::Assigned, Section::Reported, Section::Watching],
+        FolderKind::Issues => vec![Section::Assigned, Section::Created, Section::Watching],
     };
     let stack_homes = if folder.group_stacks && folder.kind == FolderKind::PullRequests {
         stack_home_sections(items)

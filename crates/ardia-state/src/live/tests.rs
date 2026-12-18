@@ -379,7 +379,7 @@ fn jira_issues_land_in_assigned_created_and_watching() {
         sections,
         [
             IssueSection::Assigned,
-            IssueSection::Reported,
+            IssueSection::Created,
             IssueSection::Watching,
         ]
     );
@@ -392,6 +392,30 @@ fn jira_issues_land_in_assigned_created_and_watching() {
     assert_eq!(issue.issue_type, "Bug");
     assert_eq!(issue.project.as_deref(), Some("Ardia"));
     assert_eq!(items[2].title, "OPS-7");
+}
+
+#[test]
+fn created_by_me_follows_the_creator_and_not_the_reporter() {
+    let search = json!({"issues": [
+        {"id": "1", "key": "ARD-1", "fields": {"summary": "Filed for a customer", "creator": {"accountId": "acc-1"}, "reporter": {"accountId": "customer"}}},
+        {"id": "2", "key": "ARD-2", "fields": {"summary": "Filed on my behalf", "creator": {"accountId": "agent"}, "reporter": {"accountId": "acc-1"}}},
+    ]});
+    let sections: Vec<(String, IssueSection)> = map_jira(
+        &search,
+        "https://acme.atlassian.net",
+        "acc-1",
+        LiveFilters::default(),
+    )
+    .into_iter()
+    .filter_map(|it| it.issue.map(|i| (i.key, i.section)))
+    .collect();
+    assert_eq!(
+        sections,
+        [
+            ("ARD-1".to_owned(), IssueSection::Created),
+            ("ARD-2".to_owned(), IssueSection::Watching),
+        ]
+    );
 }
 
 #[test]
@@ -428,7 +452,7 @@ fn issue_filters_shape_the_query_and_move_tickets_to_the_next_section_they_fit()
     assert_eq!(
         jira_jql(all).as_deref(),
         Some(
-            "(assignee = currentUser() OR reporter = currentUser() OR watcher = currentUser()) AND statusCategory != Done ORDER BY updated DESC"
+            "(assignee = currentUser() OR creator = currentUser() OR watcher = currentUser()) AND statusCategory != Done ORDER BY updated DESC"
         )
     );
     let not_assigned = LiveFilters {
@@ -438,7 +462,7 @@ fn issue_filters_shape_the_query_and_move_tickets_to_the_next_section_they_fit()
     assert_eq!(
         jira_jql(not_assigned).as_deref(),
         Some(
-            "(reporter = currentUser() OR watcher = currentUser()) AND statusCategory != Done ORDER BY updated DESC"
+            "(creator = currentUser() OR watcher = currentUser()) AND statusCategory != Done ORDER BY updated DESC"
         )
     );
     let nothing = LiveFilters {
@@ -464,7 +488,7 @@ fn issue_filters_shape_the_query_and_move_tickets_to_the_next_section_they_fit()
         sections(not_assigned),
         [
             ("ARD-12".to_owned(), IssueSection::Watching),
-            ("ARD-13".to_owned(), IssueSection::Reported),
+            ("ARD-13".to_owned(), IssueSection::Created),
             ("OPS-7".to_owned(), IssueSection::Watching),
         ]
     );

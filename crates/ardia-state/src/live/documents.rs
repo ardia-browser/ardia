@@ -11,7 +11,7 @@ pub const CONFLUENCE_CQL: &str = "type=page AND (contributor=currentUser() OR cr
 pub fn jira_jql(filters: LiveFilters) -> Option<String> {
     let roles: Vec<&str> = [
         (IssueSection::Assigned, "assignee = currentUser()"),
-        (IssueSection::Reported, "reporter = currentUser()"),
+        (IssueSection::Created, "creator = currentUser()"),
         (IssueSection::Watching, "watcher = currentUser()"),
     ]
     .into_iter()
@@ -26,7 +26,7 @@ pub fn jira_jql(filters: LiveFilters) -> Option<String> {
     })
 }
 
-pub const JIRA_FIELDS: &str = "summary,status,issuetype,project,assignee,reporter,updated";
+pub const JIRA_FIELDS: &str = "summary,status,issuetype,project,assignee,creator,updated";
 
 pub const DRIVE_QUERY: [(&str, &str); 4] = [
     (
@@ -206,7 +206,7 @@ fn jira_section(fields: &Value, me: &str, filters: LiveFilters) -> Option<IssueS
     let mine = |role: &str| fields.get(role).and_then(|u| text(u, "accountId")) == Some(me);
     [
         (IssueSection::Assigned, mine("assignee")),
-        (IssueSection::Reported, mine("reporter")),
+        (IssueSection::Created, mine("creator")),
         (IssueSection::Watching, true),
     ]
     .into_iter()

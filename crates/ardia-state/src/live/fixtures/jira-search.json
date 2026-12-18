@@ -22,7 +22,7 @@
      "accountId": "acc-1",
      "displayName": "Octo Dev"
     },
-    "reporter": {
+    "creator": {
      "accountId": "acc-2",
      "displayName": "Mira Chen"
     },
@@ -51,7 +51,7 @@
      "accountId": "acc-2",
      "displayName": "Mira Chen"
     },
-    "reporter": {
+    "creator": {
      "accountId": "acc-1",
      "displayName": "Octo Dev"
     },
@@ -77,7 +77,7 @@
      "name": "Operations"
     },
     "assignee": null,
-    "reporter": {
+    "creator": {
      "accountId": "acc-3",
      "displayName": "Ana Ruiz"
     },

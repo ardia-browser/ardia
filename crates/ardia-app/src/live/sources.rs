@@ -314,6 +314,18 @@ pub fn site_base(site: Option<&str>) -> String {
     }
 }
 
+pub fn https_site(site: Option<&str>) -> Result<String, LiveError> {
+    let base = site_base(site);
+    if base.starts_with("https://") {
+        Ok(base)
+    } else {
+        Err(LiveError::new(
+            LiveErrorKind::Other,
+            "The site has to start with https://",
+        ))
+    }
+}
+
 pub fn basic(user: &str, secret: &str) -> String {
     format!("Basic {}", base64(&format!("{user}:{secret}")))
 }
@@ -1535,6 +1547,9 @@ pub fn fetch_confluence(net: &Net, state: &LiveState) -> Result<Vec<LiveItem>, L
     Ok(map_confluence(&json, &site))
 }
 
+pub const JIRA_PAGE_SIZE: usize = 100;
+pub const JIRA_MAX_PAGES: usize = 3;
+
 pub fn fetch_jira(
     net: &Net,
     state: &LiveState,
@@ -1554,17 +1569,41 @@ pub fn fetch_jira(
         &state.config.jira_email,
         &net.secret(state, LiveSourceId::Jira)?,
     );
-    let url = format!(
-        "{}/rest/api/3/search/jql?maxResults=50&fields={JIRA_FIELDS}&jql={}",
+    let search = format!(
+        "{}/rest/api/3/search/jql?maxResults={JIRA_PAGE_SIZE}&fields={JIRA_FIELDS}&jql={}",
         net.endpoints.jira(&site),
         encode(&jql)
     );
-    let (json, _) = net.request("GET", &url, &[("Authorization", auth)], None)?;
+    let mut issues = Vec::new();
+    let mut next: Option<String> = None;
+    for _ in 0..JIRA_MAX_PAGES {
+        let url = match &next {
+            Some(token) => format!("{search}&nextPageToken={}", encode(token)),
+            None => search.clone(),
+        };
+        let (page, _) = net.request("GET", &url, &[("Authorization", auth.clone())], None)?;
+        if let Some(found) = page.get("issues").and_then(Value::as_array) {
+            issues.extend(found.iter().cloned());
+        }
+        next = page
+            .get("nextPageToken")
+            .and_then(Value::as_str)
+            .filter(|_| page.get("isLast").and_then(Value::as_bool) != Some(true))
+            .map(str::to_owned);
+        if next.is_none() {
+            break;
+        }
+    }
     let me = state
         .accounts
         .get(&LiveSourceId::Jira)
         .map_or("", |a| a.login.as_str());
-    Ok(map_jira(&json, &site, me, folder.filters))
+    Ok(map_jira(
+        &json!({ "issues": issues }),
+        &site,
+        me,
+        folder.filters,
+    ))
 }
 
 #[derive(Clone, Debug, PartialEq)]

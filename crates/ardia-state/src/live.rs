@@ -139,7 +139,7 @@ impl LiveFilters {
     pub const fn shows_issues(self, section: IssueSection) -> bool {
         match section {
             IssueSection::Assigned => self.assigned,
-            IssueSection::Reported => self.authored,
+            IssueSection::Created => self.authored,
             IssueSection::Watching => self.watching,
         }
     }
@@ -233,21 +233,21 @@ impl PullRequestSection {
 #[serde(rename_all = "camelCase")]
 pub enum IssueSection {
     Assigned,
-    Reported,
+    Created,
     Watching,
 }
 
 impl IssueSection {
     pub const ALL: [IssueSection; 3] = [
         IssueSection::Assigned,
-        IssueSection::Reported,
+        IssueSection::Created,
         IssueSection::Watching,
     ];
 
     pub const fn order(self) -> u8 {
         match self {
             IssueSection::Assigned => 0,
-            IssueSection::Reported => 1,
+            IssueSection::Created => 1,
             IssueSection::Watching => 2,
         }
     }
@@ -255,7 +255,7 @@ impl IssueSection {
     pub const fn key(self) -> &'static str {
         match self {
             IssueSection::Assigned => "assigned",
-            IssueSection::Reported => "reported",
+            IssueSection::Created => "created",
             IssueSection::Watching => "watching",
         }
     }
@@ -263,7 +263,7 @@ impl IssueSection {
     pub const fn title(self) -> Option<&'static str> {
         match self {
             IssueSection::Assigned => None,
-            IssueSection::Reported => Some("Created by Me"),
+            IssueSection::Created => Some("Created by Me"),
             IssueSection::Watching => Some("Watching"),
         }
     }

@@ -87,14 +87,10 @@ impl Ids {
         if let Some(known) = map.get(key) {
             return known.clone();
         }
-        let id = if taken {
-            if groups {
-                new_group_id().to_string()
-            } else {
-                new_tab_id().to_string()
-            }
-        } else {
-            key.to_owned()
+        let id = match (taken, groups) {
+            (true, true) => new_group_id().to_string(),
+            (true, false) => new_tab_id().to_string(),
+            (false, _) => key.to_owned(),
         };
         map.insert(key.to_owned(), id.clone());
         if id != key {
@@ -415,9 +411,9 @@ pub fn pinned_state(
                 .or_insert_with(|| g.id.to_string());
         }
     }
-    for (key, id) in ids.tab_of_key.iter().chain(&ids.group_of_key) {
-        if id != key {
-            ids.key_of_local.insert(id.clone(), key.clone());
+    for (k, id) in ids.tab_of_key.iter().chain(&ids.group_of_key) {
+        if id != k {
+            ids.key_of_local.insert(id.clone(), k.clone());
         }
     }
     let mut pins: IndexMap<String, PinValue> = IndexMap::new();

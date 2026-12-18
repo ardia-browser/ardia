@@ -81,6 +81,14 @@ struct BrowserKeyCommandsTests {
     #expect(app.selectedTab?.id == id)
   }
 
+  @Test func `numbers follow tabs closed while the deck is away`() {
+    #expect(keys.isEnabled(.showTab(4)))
+    app.closeTab(id: "t1")
+    #expect(keys.tab(number: 1)?.id == "t2")
+    #expect(!keys.isEnabled(.showTab(4)))
+    #expect(keys.tab(number: 9)?.id == "t4")
+  }
+
   @Test func `numbers count only the tabs on the side you're on`() {
     #expect(!keys.isEnabled(.showTab(5)))
     app.selectTab(id: "p1")

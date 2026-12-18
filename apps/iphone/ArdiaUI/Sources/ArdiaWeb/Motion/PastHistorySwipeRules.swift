@@ -1,3 +1,4 @@
+import ArdiaShell
 import Foundation
 
 nonisolated public struct PastHistorySwipeRules: Hashable, Sendable {
@@ -31,6 +32,23 @@ nonisolated public struct PastHistorySwipeRules: Hashable, Sendable {
   public static func commits(distance: Double, velocity: Double, wasArmed: Bool) -> Bool {
     if distance > flickDistance && velocity > flickSpeed { return true }
     return isArmed(distance: distance, wasArmed: wasArmed) && velocity > -50
+  }
+
+  public static func landing(closing id: String, in line: [String]) -> String? {
+    guard let index = line.firstIndex(of: id) else { return nil }
+    if line.indices.contains(index + 1) { return line[index + 1] }
+    return index > 0 ? line[index - 1] : nil
+  }
+
+  public static func landing(closing id: String, isPrivate: Bool, in tabs: [CoreTab], scope: SpaceScope) -> String? {
+    let shown = tabs.filter { $0.id == id || scope.contains($0) }
+    let line = shown.filter { $0.isPrivate == isPrivate }.map(\.id)
+    return landing(closing: id, in: line)
+      ?? (isPrivate ? shown.filter { !$0.isPrivate }.max { $0.lastActiveMs < $1.lastActiveMs }?.id : nil)
+  }
+
+  public static func landingOffset(distance: Double, width: Double) -> Double {
+    -parallax * max(width - distance, 0)
   }
 
   public static func progress(distance: Double, width: Double) -> Double {

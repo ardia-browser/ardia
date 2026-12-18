@@ -86,6 +86,12 @@ struct PageBar: View {
     GlassTokens.glass(clarity: clarity, interactive: true, tint: tint, incognito: incognito)
   }
 
+  private var addressClarity: GlassClarity { fold == 1 ? clarity.legible : clarity }
+
+  private var addressGlass: Glass {
+    GlassTokens.glass(clarity: addressClarity, interactive: true, tint: tint, incognito: incognito)
+  }
+
   private var row: some View {
     let slide = reduceMotion ? 0 : geometry.sideSlide * fold
     let scale = reduceMotion ? 1 : 1 - (1 - BarGeometry.foldScale) * fold
@@ -213,7 +219,7 @@ struct PageBar: View {
     .clipShape(.capsule)
     .presentationSource(.reader)
     .handedOff(hiddenAnchor == .address)
-    .materializedGlass(true, glass, in: .capsule, handedOff: hiddenAnchor == .address, clarity: clarity)
+    .materializedGlass(true, addressGlass, in: .capsule, handedOff: hiddenAnchor == .address, clarity: addressClarity)
     .searchAnchor(.address, shape: .capsule, glyph: .host(page.barHost), tint: anchorTint)
     .modifier(MorphID(id: .address, namespace: morph))
     .contentShape(.contextMenuPreview, Capsule())

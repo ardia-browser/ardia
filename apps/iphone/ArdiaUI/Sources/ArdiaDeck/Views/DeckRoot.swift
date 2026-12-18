@@ -85,7 +85,7 @@ public struct DeckRoot: View {
     }
     app.toastAnchor = .barTop(fromBottom: geometry.insets.barTopFromBottom)
     actions.open = { tab, frame in open(tab, from: frame, geometry: geometry) }
-    actions.close = close
+    actions.close = { tab in close(tab, geometry: geometry) }
     actions.copy = { tab in
       DeckPasteboard.copy(tab.url, isPrivate: tab.isPrivate)
       app.toasts.show(.copiedLink())
@@ -123,10 +123,14 @@ public struct DeckRoot: View {
     }
   }
 
-  private func close(_ tab: DeckTab) {
-    withAnimation((controller.deck.layout == .grid ? Motion.snap : Motion.layout).animation(reduceMotion: reduceMotion)) {
-      controller.deck.close(tab.id)
+  private func close(_ tab: DeckTab, geometry: DeckGeometry) {
+    app.haptics.play(.commit)
+    let deck = controller.deck
+    guard deck.layout == .stack else {
+      withAnimation(Motion.snap.animation(reduceMotion: reduceMotion)) { deck.close(tab.id) }
+      return
     }
+    deck.flyAway(tab.id, geometry: geometry, reduceMotion: reduceMotion)
   }
 
   private func toggleSide() {

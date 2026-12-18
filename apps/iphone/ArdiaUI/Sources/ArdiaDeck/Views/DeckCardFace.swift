@@ -25,7 +25,7 @@ struct DeckCardFace: View {
       if tab.isPrivate {
         IncognitoCardFace(tab: tab)
       } else {
-        PlainCardFace(tab: tab)
+        TabFace(title: tab.displayTitle, host: tab.host, pageURL: tab.url)
       }
       if let snapshot {
         Image(decorative: snapshot, scale: 1)
@@ -49,32 +49,6 @@ struct DeckCardFace: View {
       withAnimation(reduceMotion ? nil : Motion.fade) { shown = true }
     }
   }
-}
-
-struct PlainCardFace: View {
-  let tab: DeckTab
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: Spacing.small) {
-      Favicon(image: nil, pageURL: tab.url, size: 32)
-      Text(tab.displayTitle)
-        .font(.body.weight(.semibold))
-        .foregroundStyle(.primary)
-        .lineLimit(4)
-      if !tab.host.isEmpty, tab.host != tab.displayTitle {
-        Text(tab.host)
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-      }
-    }
-    .padding(.horizontal, Spacing.page)
-    .padding(.top, 48)
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .background(PlainCardFace.fill)
-  }
-
-  static let fill = ColorRoles.cardSurface.color
 }
 
 struct IncognitoCardFace: View {

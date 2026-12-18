@@ -60,7 +60,11 @@ public struct BrowsingRoot: View {
       deckTransition?.reduceMotion = reduced
     }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .background { session.sceneDidEnterBackground() }
+      switch phase {
+      case .background: session.sceneDidEnterBackground()
+      case .inactive: session.captureLive()
+      default: break
+      }
     }
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
       session.didReceiveMemoryWarning()
@@ -202,10 +206,11 @@ public struct BrowsingRoot: View {
   }
 
   private func pageStack(tab: WebTab, line: [CoreTab], index: Int, geometry: BarGeometry, safeTop: CGFloat, bottomInset: CGFloat) -> some View {
-    PageStrip(pager: pager, line: line, index: index, corner: geometry.insets.displayCorner?.radius ?? 0) { core, isCurrent in
+    PageStrip(pager: pager, line: line, index: index, corner: geometry.insets.displayCorner?.radius ?? 0,
+      deckIdle: deckTransition == nil || deckTransition?.phase == .idle, sheetOpen: model.shell.sheet != nil) { core, isCurrent, isLive in
       let slotTab = isCurrent ? tab : session.existingTab(core.id)
       ZStack {
-        PageSlot(core: core, tab: slotTab, isCurrent: isCurrent, snapshots: session.snapshots, topInset: safeTop, bottomInset: bottomInset)
+        PageSlot(core: core, tab: slotTab, isCurrent: isCurrent, isLive: isLive, snapshots: session.snapshots, topInset: safeTop, bottomInset: bottomInset)
         if #unavailable(iOS 26), let slotTab {
           PageStatusBand(page: slotTab.state, height: safeTop)
         }
@@ -319,6 +324,7 @@ public struct BrowsingRoot: View {
   }
 
   private func beginPull(core: CoreTab, geometry: BarGeometry) {
+    if deckTransition?.phase == .idle { session.captureLive() }
     deckTransition?.beginPull(
       tabID: core.id,
       pageFrame: CGRect(origin: .zero, size: geometry.screen),

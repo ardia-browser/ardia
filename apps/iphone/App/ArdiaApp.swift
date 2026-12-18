@@ -150,6 +150,7 @@ struct ArdiaApp: App {
             .environment(\.startPreferences, startPreferences)
             .environment(\.tabCleanup, deck.deck)
             .environment(\.tabGrouping, deck.deck)
+            .environment(\.tabTitles, deck.deck)
             .environment(\.duoPageEdge, duoPageEdge)
             .readsScreenLayout(forced: BuildFlags.isTestBuild ? DuoCanvas.mode(defaults: .standard) : nil)
             .modifier(VisibleTabEntity(model: model))

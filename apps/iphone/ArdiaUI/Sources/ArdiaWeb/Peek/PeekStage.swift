@@ -85,7 +85,7 @@ public struct PeekStage: View {
       ZStack {
         Color(uiColor: .systemBackground)
         if peek.tab.webView != nil {
-          WebPageView(tab: peek.tab, topInset: expanding ? tabTopInset : 0, bottomInset: expanding ? tabBottomInset : 0)
+          WebPageView(tab: peek.tab, topInset: expanding ? tabTopInset : 0, bottomInset: expanding ? tabBottomInset : 0, isLive: phase == .resting)
         }
         if let failure = page.failure {
           PageFailureView(failure: failure, isRetrying: page.isRetrying, retry: { peek.tab.reload() }, visitAnyway: { peek.tab.visitDespiteCertificate() })

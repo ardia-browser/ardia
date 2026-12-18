@@ -153,6 +153,10 @@ public final class WebSession {
     liveOwnerID = nil
   }
 
+  public func captureLive() {
+    liveTab?.captureSnapshot()
+  }
+
   public func sync(with snapshot: CoreTabsSnapshot) {
     let alive = Set(snapshot.tabs.map(\.id))
     for (id, tab) in tabs where !alive.contains(id) {
@@ -358,6 +362,17 @@ public final class WebSession {
       return
     }
     model?.closeTab(id: tab.id)
+  }
+
+  func swipeLanding(for tab: WebTab) -> SwipeLanding {
+    guard let model else { return .page(nil) }
+    let tabs = model.tabs.tabs
+    let id = PastHistorySwipeRules.landing(closing: tab.id, isPrivate: tab.isPrivate, in: tabs, scope: model.spaceScope)
+    guard let id, let landing = tabs.first(where: { $0.id == id }) else {
+      return .start(look: model.spaceLook, incognito: tab.isPrivate)
+    }
+    guard landing.hasPage else { return .start(look: model.spaceLook, incognito: landing.isPrivate) }
+    return .page(snapshots.image(for: id))
   }
 
   func openExternal(_ url: URL) {

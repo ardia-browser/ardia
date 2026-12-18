@@ -29,7 +29,7 @@ public struct BrowserKeyCommands {
   }
 
   private var shownTabs: [DeckTab] {
-    deck.source.snapshot.tabs(on: side)
+    deck.currentSnapshot.tabs(on: side)
   }
 
   private var closingID: String? {
@@ -41,7 +41,7 @@ public struct BrowserKeyCommands {
     switch command {
     case .newTab, .newIncognitoTab, .openLocation, .showAllTabs: isReady
     case .closeTab: closingID != nil
-    case .reopenClosedTab: isReady && deck.source.snapshot.canReopen
+    case .reopenClosedTab: isReady && deck.currentSnapshot.canReopen
     case .reload: page != nil
     case .find: page?.canFind == true
     case .back: page?.canGoBack == true

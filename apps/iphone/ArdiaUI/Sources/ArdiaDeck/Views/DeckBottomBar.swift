@@ -152,7 +152,9 @@ struct DeckPlusButton: View {
       Button("New Incognito Tab", systemImage: "eyes") { onNewTab(true) }
     }
     if deck.snapshot.canReopen {
-      Button("Reopen Last Closed Tab", systemImage: "arrow.uturn.backward") { deck.undoClose(refocus: nil) }
+      Button("Reopen Last Closed Tab", systemImage: "arrow.uturn.backward") {
+        withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deck.undoClose(refocus: nil) }
+      }
     }
     if !incognito, !deck.recentlyClosed.isEmpty {
       Menu {

@@ -541,7 +541,6 @@ public final class WebTab: NSObject {
   }
 
   @objc private func pulledToRefresh(_ control: UIRefreshControl) {
-    session?.haptics?.play(.impact)
     refreshHold.pulled(generation: startedGeneration)
     reload()
     refreshTimeout?.cancel()

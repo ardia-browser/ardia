@@ -4,12 +4,6 @@ import SwiftUI
 import UIKit
 #endif
 
-nonisolated enum StartIconMetrics {
-  static let side: CGFloat = 128
-  static let corner: CGFloat = 128 * 0.225
-  static let fill = ColorRoles.appIconFill.color
-}
-
 struct StartAppIcon: View {
   let incognito: Bool
   let open: () -> Void

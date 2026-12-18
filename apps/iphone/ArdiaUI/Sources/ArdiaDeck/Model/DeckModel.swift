@@ -13,10 +13,12 @@ public final class DeckModel {
   public let spaceShift: SpringAnimator
   public private(set) var snapshot: DeckSnapshot {
     didSet {
+      snapshotRevision = app.tabs.revision
       publishScope()
       reloadClosedAndDuplicates()
     }
   }
+  @ObservationIgnored private var snapshotRevision: UInt64 = 0
   public private(set) var tabs: [DeckTab] = []
   public private(set) var recentlyClosed: [DeckTab] = []
   public private(set) var duplicateCount = 0
@@ -53,12 +55,17 @@ public final class DeckModel {
     spaceShift = SpringAnimator(scale: SpringAnimator.pointScale, now: now)
     liftOffset = SpringAnimator(0, scale: SpringAnimator.pointScale, now: now)
     snapshot = source.snapshot
+    snapshotRevision = app.tabs.revision
     tabs = filtered()
     publishScope()
     reloadClosedAndDuplicates()
   }
 
   public static let recentlyClosedLimit = 10
+
+  public var currentSnapshot: DeckSnapshot {
+    snapshotRevision == app.tabs.revision ? snapshot : source.snapshot
+  }
 
   public var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -222,6 +229,10 @@ public final class DeckModel {
     }
     liftedID = nil
     liftOffset.set(0)
+    flyAway(id, from: lift, velocity: velocity, geometry: geometry, reduceMotion: reduceMotion)
+  }
+
+  public func flyAway(_ id: String, from lift: CGFloat = 0, velocity: CGFloat = 0, geometry: DeckGeometry, reduceMotion: Bool) {
     guard !reduceMotion, let index = tabs.firstIndex(where: { $0.id == id }) else {
       withAnimation(Motion.fade) { close(id) }
       return
@@ -251,7 +262,6 @@ public final class DeckModel {
     draggingID = id
     dragOrder = tabs.map(\.id)
     dragLanded = false
-    app.haptics.play(.commit)
   }
 
   @discardableResult
@@ -348,6 +358,7 @@ public final class DeckModel {
     if let target, let index = tabs.firstIndex(where: { $0.id == target }) {
       scroll.set(Double(index))
     }
+    app.haptics.play(.snap)
   }
 
   public func reopenClosed(_ tab: DeckTab) {
@@ -467,12 +478,14 @@ public final class DeckModel {
     if target != index {
       if aimed != target { app.haptics.play(.selection) }
       let shift = CGFloat(spaceShift.stop())
-      selectSpace(snapshot.spaces[target])
       guard !reduceMotion else {
-        spaceShift.set(0)
-        isSpacePaging = false
+        withAnimation(Motion.fade) { selectSpace(snapshot.spaces[target]) }
+        spaceShift.ease(to: 0, duration: Motion.fadeDuration) { [weak self] in
+          self?.isSpacePaging = false
+        }
         return
       }
+      selectSpace(snapshot.spaces[target])
       spaceShift.set(Double(shift + (target > index ? width : -width)))
     }
     spaceShift.land(to: 0, velocity: Double(velocity), token: Motion.snap, reduceMotion: reduceMotion) { [weak self] in
@@ -600,5 +613,12 @@ extension DeckModel: TabCleanup {
 
   public func closeDuplicateTabs() {
     closeDuplicates()
+  }
+}
+
+extension DeckModel: TabTitles {
+  public func storedTitle(for tabID: String) -> String? {
+    guard let title = snapshot.tabs.first(where: { $0.id == tabID })?.title, !title.isEmpty else { return nil }
+    return title
   }
 }

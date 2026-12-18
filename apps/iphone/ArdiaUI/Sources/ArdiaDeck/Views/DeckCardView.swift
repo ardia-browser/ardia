@@ -44,18 +44,6 @@ struct DeckCardView: View {
       )
       .equatable()
       .scaleEffect(placement.scale, anchor: .center)
-      .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: corner, style: .continuous).scale(placement.scale))
-      .contextMenu {
-        DeckCardMenu(
-          tab: tab,
-          snapshot: snapshot,
-          onCopy: { actions.copy(tab) },
-          onPin: { actions.pin(tab) },
-          onMove: { space in actions.move(tab, space) },
-          onGroup: { command in actions.group(tab, command) },
-          onClose: { actions.close(tab) }
-        )
-      }
     }
     .frame(width: size.width, height: size.height, alignment: .topLeading)
     .position(x: placement.frame.midX, y: placement.frame.midY)
@@ -113,6 +101,18 @@ struct DeckCardContent: View, Equatable {
       .contentShape(.dragPreview, shape)
       .modifier(DeckLinkDrag(tab: tab, actions: actions))
       .pressEffect(.filled, isPressed: isPressed)
+      .contentShape(.contextMenuPreview, shape)
+      .contextMenu {
+        DeckCardMenu(
+          tab: tab,
+          snapshot: snapshot,
+          onCopy: { [actions, tab] in actions.copy(tab) },
+          onPin: { [actions, tab] in actions.pin(tab) },
+          onMove: { [actions, tab] space in actions.move(tab, space) },
+          onGroup: { [actions, tab] command in actions.group(tab, command) },
+          onClose: { [actions, tab] in actions.close(tab) }
+        )
+      }
   }
 }
 

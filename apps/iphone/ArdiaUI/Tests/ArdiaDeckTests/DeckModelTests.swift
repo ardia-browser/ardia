@@ -30,6 +30,12 @@ struct DeckModelTests {
     deck.enter(focusing: "t3")
   }
 
+  @Test func `a page cover gets the title its deck card shows, and nothing for a tab it does not know`() {
+    source.setTitle("t2", "Ignored while the core has a title")
+    #expect(deck.storedTitle(for: "t2") == "Tab 2")
+    #expect(deck.storedTitle(for: "missing") == nil)
+  }
+
   @Test func `flicking the first of two cards away closes it on release and settles the next card to the centre`() throws {
     let clock = Mutex(0.0)
     let core = PreviewCoreServices(
@@ -269,7 +275,7 @@ struct DeckModelTests {
     #expect(!deck.move("t1", before: nil))
   }
 
-  @Test func `a grid drag that ends off a tile puts the tab back where it started`() {
+  @Test func `a grid drag that ends off a tile puts the tab back where it started, leaving the lift haptic to the system`() {
     deck.beginDrag("t2")
     #expect(deck.draggingID == "t2")
     #expect(deck.dragOver("t4"))
@@ -279,7 +285,7 @@ struct DeckModelTests {
     deck.endDrag(landed: false)
     #expect(deck.draggingID == nil)
     #expect(deck.tabs.map(\.id) == ["t1", "t2", "t3", "t4", "t5"])
-    #expect(app.haptics.played.first == .commit)
+    #expect(!app.haptics.played.contains(.commit))
     #expect(app.haptics.played.contains(.selection))
     #expect(!app.haptics.played.contains(.snap))
   }
@@ -349,7 +355,7 @@ struct DeckModelTests {
     deck.endSpacePaging(dx: -80, velocity: -900, width: 402, reduceMotion: true)
     #expect(deck.snapshot.currentSpaceId == "work")
     #expect(app.haptics.played.filter { $0 == .selection }.count == 1)
-    #expect(!deck.isSpacePaging)
+    #expect(deck.spaceShift.target == 0)
   }
 
   @Test func `opening a card selects it and shows the page`() throws {

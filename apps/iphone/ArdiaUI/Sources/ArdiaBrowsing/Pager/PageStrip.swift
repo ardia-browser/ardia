@@ -9,16 +9,22 @@ struct PageStrip<Slot: View>: View {
   let line: [CoreTab]
   let index: Int
   let corner: CGFloat
-  @ViewBuilder let slot: (CoreTab, Bool) -> Slot
+  let deckIdle: Bool
+  let sheetOpen: Bool
+  @ViewBuilder let slot: (CoreTab, Bool, Bool) -> Slot
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     ZStack {
       ForEach(slots, id: \.tab.id) { entry in
-        slot(entry.tab, entry.step == 0)
+        slot(entry.tab, entry.step == 0, entry.step == 0 && isAtRest)
           .modifier(StripPlacement(pager: pager, step: entry.step, corner: corner, reduceMotion: reduceMotion))
       }
     }
+  }
+
+  private var isAtRest: Bool {
+    !pager.isMoving && !pager.isHeld && deckIdle && !sheetOpen
   }
 
   private var slots: [Entry] {
@@ -71,43 +77,22 @@ struct PageSlot: View {
   let core: CoreTab
   let tab: WebTab?
   let isCurrent: Bool
+  let isLive: Bool
   let snapshots: any TabSnapshotProviding
   let topInset: CGFloat
   let bottomInset: CGFloat
 
+  @Environment(\.tabTitles) private var tabTitles
+
   var body: some View {
-    let painted = tab?.state.hasPainted ?? false
     ZStack {
       if let tab, tab.webView != nil {
-        WebPageView(tab: tab, topInset: topInset, bottomInset: bottomInset)
+        WebPageView(tab: tab, topInset: topInset, bottomInset: bottomInset, isLive: isLive)
           .id(tab.state.isLoaded ? "loaded" : "unloaded")
       }
-      if !painted {
-        if isCurrent, let tab {
-          PagePlaceholder(page: tab.state, snapshot: snapshots.snapshot(for: core.id))
-            .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(Motion.fade)))
-        } else {
-          SnapshotFace(core: core, image: snapshots.snapshot(for: core.id))
-        }
-      } else if tab?.state.isOnScreen == false, let image = snapshots.snapshot(for: core.id) {
-        SnapshotFace(core: core, image: image)
+      if PageCover.isShown(hasPainted: tab?.state.hasPainted ?? false, isOnScreen: tab?.state.isOnScreen ?? false) {
+        PageCover(core: core, page: tab?.state, image: snapshots.snapshot(for: core.id), storedTitle: tabTitles?.storedTitle(for: core.id))
           .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(Motion.fade)))
-      }
-    }
-  }
-}
-
-private struct SnapshotFace: View {
-  let core: CoreTab
-  let image: Image?
-
-  var body: some View {
-    ZStack {
-      Color(uiColor: .systemBackground)
-      if let image {
-        image.resizable().aspectRatio(contentMode: .fill).frame(maxHeight: .infinity, alignment: .top)
-      } else {
-        Favicon(image: nil, pageURL: core.url, size: FaviconSize.placeholder)
       }
     }
   }

@@ -4,7 +4,7 @@ import Foundation
 
 nonisolated public struct DeckGeometry: Hashable, Sendable {
   public enum Arc {
-    public static let cardWidthRatio: CGFloat = 0.655
+    public static let cardWidthRatio: CGFloat = TabFace.cardWidthRatio
     public static let step: CGFloat = 0.844
     public static let peek: CGFloat = 0.264
     public static let tail: CGFloat = 0.091

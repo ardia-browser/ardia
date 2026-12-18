@@ -309,7 +309,8 @@ struct SearchStage: View {
           guard query.leaveScope() else { return false }
           wantsFocus = true
           return true
-        }
+        },
+        pasteAndGo: { text in apply(query.commitPasted(text)) }
       ),
       clear: {
         query.update("", isDeletion: true)
@@ -341,7 +342,8 @@ struct SearchStage: View {
         case let other: apply(other)
         }
       },
-      delete: { text in pendingDelete = text }
+      delete: { text in pendingDelete = text },
+      paste: { pasted in apply(query.commitPasted(pasted.text)) }
     )
   }
 
@@ -470,7 +472,7 @@ struct SearchStage: View {
       wantsFocus = true
     case .refused:
       model.haptics.play(.error)
-      model.toasts.show(Toast(key: "refused", title: "Ardia Can’t Open This Address", systemImage: "exclamationmark.triangle", outcome: .error))
+      model.toasts.show(.refusedAddress())
     case .nothing:
       break
     }

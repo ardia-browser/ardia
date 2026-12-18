@@ -1,4 +1,5 @@
 import ArdiaDesign
+import ArdiaShell
 import SwiftUI
 
 nonisolated enum SearchFieldCopy {
@@ -21,6 +22,7 @@ struct SearchFieldActions {
   var dismissCompletion: () -> Bool = { false }
   var acceptScope: () -> Bool = { false }
   var leaveScope: () -> Bool = { false }
+  var pasteAndGo: (String) -> Void = { _ in }
 }
 
 #if canImport(UIKit)
@@ -76,6 +78,7 @@ struct SearchTextField: UIViewRepresentable {
     field.onAcceptScope = actions.acceptScope
     field.onLeaveScope = actions.leaveScope
     field.offersScope = offersScope
+    field.onPasteAndGo = actions.pasteAndGo
     let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
     if field.font != font || field.attributedPlaceholder?.string != placeholder {
       field.font = font
@@ -157,6 +160,7 @@ final class CompletingTextField: UITextField {
   var onAcceptScope: (() -> Bool)?
   var onLeaveScope: (() -> Bool)?
   var offersScope = false
+  var onPasteAndGo: ((String) -> Void)?
   var wantsFocus = false
   private(set) var isPasting = false
   var completionTint: UIColor = .tintColor {
@@ -248,6 +252,19 @@ final class CompletingTextField: UITextField {
     isPasting = true
     defer { isPasting = false }
     super.paste(sender)
+  }
+
+  override func pasteAndGo(_ sender: Any?) {
+    let pasteboard = UIPasteboard.general
+    guard let text = pasteboard.url?.absoluteString ?? pasteboard.string else { return }
+    onPasteAndGo?(UntrustedText(text).text)
+  }
+
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    if action == #selector(pasteAndGo(_:)) {
+      return onPasteAndGo != nil && (UIPasteboard.general.hasURLs || UIPasteboard.general.hasStrings)
+    }
+    return super.canPerformAction(action, withSender: sender)
   }
 
   override func didMoveToWindow() {

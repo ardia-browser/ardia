@@ -9,7 +9,6 @@ nonisolated public protocol SuggestionFetching: Sendable {
 
 nonisolated public protocol PasteboardReading: Sendable {
   @MainActor func detect() async -> PasteOffer?
-  @MainActor func read() -> String?
 }
 
 nonisolated public enum SuggestionFetchError: Error {
@@ -60,19 +59,9 @@ nonisolated public struct SystemPasteboard: PasteboardReading {
     return nil
     #endif
   }
-
-  @MainActor
-  public func read() -> String? {
-    #if canImport(UIKit)
-    UIPasteboard.general.url?.absoluteString ?? UIPasteboard.general.string
-    #else
-    nil
-    #endif
-  }
 }
 
 nonisolated public struct NoPasteboard: PasteboardReading {
   public init() {}
   @MainActor public func detect() async -> PasteOffer? { nil }
-  @MainActor public func read() -> String? { nil }
 }

@@ -1,4 +1,5 @@
 import ArdiaDesign
+import ArdiaShell
 import SwiftUI
 
 nonisolated enum RowMetrics {
@@ -30,6 +31,7 @@ struct SearchRowActions {
   var share: (String) -> Void
   var openOtherSide: (SearchRow) -> Void
   var delete: (String) -> Void
+  var paste: (UntrustedText) -> Void
 }
 
 struct SearchRowView: View, Equatable {
@@ -48,6 +50,27 @@ struct SearchRowView: View, Equatable {
   }
 
   var body: some View {
+    if case .paste = row.kind {
+      pasteRow
+    } else {
+      rowButton
+    }
+  }
+
+  private var pasteRow: some View {
+    HStack(spacing: 0) {
+      content
+      PasteButton(payloadType: UntrustedText.self) { items in
+        guard let first = items.first else { return }
+        actions.paste(first)
+      }
+      .labelStyle(.titleAndIcon)
+      .buttonBorderShape(.capsule)
+      .padding(.trailing, RowMetrics.trailingInset)
+    }
+  }
+
+  private var rowButton: some View {
     HStack(spacing: 0) {
       Button { actions.open(row) } label: { content.containerShape(.rect(cornerRadius: Radius.row)) }
         .buttonStyle(ArdiaPressStyle(.row, highlighted: highlighted))

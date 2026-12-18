@@ -11,7 +11,7 @@ struct BarActions {
   var expand: () -> Void
   var copyLink: () -> Void
   var share: () -> Void
-  var pasteAndGo: () -> Void
+  var pasteAndGo: (UntrustedText) -> Void
   var reload: () -> Void
   var selectTab: (String) -> Void
   var closeTab: () -> Void
@@ -217,7 +217,9 @@ struct PageBar: View {
     .searchAnchor(.address, shape: .capsule, glyph: .host(page.barHost), tint: anchorTint)
     .modifier(MorphID(id: .address, namespace: morph))
     .contentShape(.contextMenuPreview, Capsule())
+    .contentShape(.dragPreview, Capsule())
     .contextMenu { addressMenu }
+    .modifier(AddressDrop(url: page.shareableURL, open: actions.pasteAndGo))
     .frame(height: fold == 1 ? BarGeometry.pillHitHeight : geometry.control)
     .overlay {
       if fold == 1 {
@@ -239,7 +241,10 @@ struct PageBar: View {
       Button(String(localized: "Copy Link"), systemImage: "link", action: actions.copyLink)
       Button(String(localized: "Share"), systemImage: "square.and.arrow.up", action: actions.share)
     }
-    Button(String(localized: "Paste and Go"), systemImage: "doc.on.clipboard", action: actions.pasteAndGo)
+    PasteButton(payloadType: UntrustedText.self) { items in
+      guard let first = items.first else { return }
+      actions.pasteAndGo(first)
+    }
     Divider()
     Button(String(localized: "Reload"), systemImage: "arrow.clockwise", action: actions.reload)
     Button(String(localized: "Page Menu"), systemImage: "ellipsis.circle", action: actions.pageMenu)
@@ -250,7 +255,6 @@ struct PageBar: View {
     if page.shareableURL != nil {
       Button(String(localized: "Copy Link"), action: actions.copyLink)
     }
-    Button(String(localized: "Paste and Go"), action: actions.pasteAndGo)
     Button(String(localized: "Reload"), action: actions.reload)
     Button(String(localized: "Page Menu"), action: actions.pageMenu)
   }

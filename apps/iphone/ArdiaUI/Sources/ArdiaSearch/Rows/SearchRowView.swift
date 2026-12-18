@@ -10,6 +10,18 @@ nonisolated enum RowMetrics {
   static let trailingInset = SearchGeometry.fieldLeading
 }
 
+extension View {
+  @ViewBuilder
+  func liftShape(cornerRadius: CGFloat) -> some View {
+    #if os(iOS)
+    contentShape(.contextMenuPreview, .rect(cornerRadius: cornerRadius, style: .continuous))
+      .contentShape(.dragPreview, .rect(cornerRadius: cornerRadius, style: .continuous))
+    #else
+    self
+    #endif
+  }
+}
+
 nonisolated enum SymbolSlot {
   static let pointsPerSide: CGFloat = 0.78
 }
@@ -53,6 +65,7 @@ struct SearchRowView: View, Equatable {
     HStack(spacing: 0) {
       Button { actions.open(row) } label: { content.containerShape(.rect(cornerRadius: Radius.row)) }
         .buttonStyle(ArdiaPressStyle(.row, highlighted: highlighted))
+        .liftShape(cornerRadius: Radius.row)
         .contextMenu { menu }
         .accessibilityHint(hint)
       if case .currentPage(let url, _) = row.kind {

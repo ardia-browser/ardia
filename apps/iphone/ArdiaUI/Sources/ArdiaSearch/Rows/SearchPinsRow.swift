@@ -42,6 +42,7 @@ struct SearchPinsRow: View {
     case .link(let url):
       Button { open(PinnedLink(key: pin.id, url: url)) } label: { face(pin) }
         .buttonStyle(.ardiaFilled)
+        .liftShape(cornerRadius: PinMetrics.corner)
         .draggableLink(url)
         .contextMenu {
           Button("Open", systemImage: "arrow.up.forward") { open(PinnedLink(key: pin.id, url: url)) }

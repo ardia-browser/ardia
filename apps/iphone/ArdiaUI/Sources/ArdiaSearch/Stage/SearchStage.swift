@@ -108,6 +108,7 @@ struct SearchStage: View {
       Text("“\(text)” will be removed from your history on this iPhone.")
     }
     .onAppear(perform: open)
+    .onChange(of: model.searchResumeRequests) { reopen() }
     .onChange(of: session.query) { _, text in
       query.update(text)
       if query.context.currentPage != nil { selectAllToken += 1 }

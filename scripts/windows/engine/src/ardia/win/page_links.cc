@@ -6,31 +6,22 @@
 #include <string_view>
 #include <utility>
 
-#include "ardia/core/ac_launch_switches.h"
-#include "ardia/win/host.h"
-#include "ardia/win/main.h"
 #include "ardia/win/page_links_internal.h"
 #include "ardia/win/page_theme.h"
-#include "ardia/win/tab_calls.h"
 #include "ardia/win/tab_state.h"
-#include "base/containers/span.h"
 #include "base/functional/bind.h"
-#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/location.h"
-#include "base/logging.h"
 #include "base/no_destructor.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
-#include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/events/event.h"
 #include "ui/events/event_constants.h"
 #include "ui/events/types/event_type.h"
-#include "url/origin.h"
 
 namespace ardia_win {
 
@@ -149,6 +140,7 @@ bool Web(const GURL& url) {
 }
 
 bool ScriptableDocument(content::RenderFrameHost* frame) {
+  if (!frame || !frame->IsActive() || !frame->IsRenderFrameLive()) return false;
   const GURL& url = frame->GetLastCommittedURL();
   return url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile();
 }
@@ -163,29 +155,23 @@ base::DictValue PointValue(gfx::PointF point) {
 }
 
 PageLinks::PageLinks(content::WebContents* contents)
-    : content::WebContentsUserData<PageLinks>(*contents) {
+    : content::WebContentsObserver(contents),
+      content::WebContentsUserData<PageLinks>(*contents),
+      receivers_(contents, this) {
   Live().insert(this);
 }
 
 PageLinks::~PageLinks() {
   Live().erase(this);
-  if (host_) {
-    host_->DetachClient(this);
-  }
 }
 
 void PageLinks::Watch(content::WebContents* contents) {
-  if (PageLinks::FromWebContents(contents)) {
-    return;
-  }
   PageLinks::CreateForWebContents(contents);
-  if (contents->GetPrimaryMainFrame()->IsRenderFrameLive()) {
-    PageLinks::FromWebContents(contents)->Attach();
-  }
+  PageLinks::FromWebContents(contents)->SyncAllFrames();
 }
 
 void PageLinks::RendererReady() {
-  Attach();
+  SyncAllFrames();
 }
 
 void PageLinks::Configure(const base::DictValue& args) {
@@ -270,32 +256,28 @@ std::string PageLinks::ConfigJson() {
   return base::WriteJson(config).value_or("{}");
 }
 
-void PageLinks::Heard(int context, const std::string& payload) {
+void PageLinks::Heard(content::RenderFrameHost* frame,
+                      const std::string& payload) {
   if (payload.size() > kLongestMessage) {
     NoteReportForTest(std::string(), std::string(), "too large");
     return;
   }
-  auto found = contexts_.find(context);
-  content::RenderFrameHost* frame =
-      found == contexts_.end() ? nullptr
-                               : ActiveFrameWithToken(found->second.frame_token);
+  if (!ScriptableDocument(frame)) {
+    NoteReportForTest({}, {}, "from a frame without an active web or file document");
+    return;
+  }
   std::optional<base::DictValue> message =
       base::JSONReader::ReadDict(payload, base::JSON_PARSE_RFC);
   const std::string* kind = message ? message->FindString("kind") : nullptr;
   const base::DictValue* data = message ? message->FindDict("data") : nullptr;
-  const char* outcome = !kind || !data      ? "unreadable"
-                        : !frame            ? "from a context with no active frame"
-                        : !ScriptableDocument(frame)
-                            ? "from a document not on http(s) or file"
-                            : "heard";
   NoteReportForTest(kind ? *kind : std::string(),
                     data ? Field(*data, "url", kLongestUrl) : std::string(),
-                    outcome);
-  if (std::string_view(outcome) != "heard") {
+                    kind && data ? "heard" : "unreadable");
+  if (!kind || !data) {
     return;
   }
   if (*kind == "peek") {
-    PeekLink(*data, context, frame->IsInPrimaryMainFrame());
+    PeekLink(*data, frame->GetGlobalId(), frame->IsInPrimaryMainFrame());
   } else if (*kind == "newTabLink") {
     NoteNewTabLink(*data);
   } else if (*kind == "theme" && frame->IsInPrimaryMainFrame()) {
@@ -326,20 +308,6 @@ void PageLinks::ResampleTheme() {
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&PageLinks::ResampleThemeNow,
                                 weak_factory_.GetWeakPtr()));
-}
-
-void PageLinks::ResampleThemeNow() {
-  theme_resample_pending_ = false;
-  const std::string main_token = GetWebContents()
-                                     .GetPrimaryMainFrame()
-                                     ->GetDevToolsFrameToken()
-                                     .ToString();
-  for (const auto& entry : contexts_) {
-    if (entry.second.frame_token == main_token) {
-      Evaluate(entry.first,
-               "globalThis.ardiaTheme && globalThis.ardiaTheme.resample();");
-    }
-  }
 }
 
 void PageLinks::NoteNewTabLink(const base::DictValue& data) {

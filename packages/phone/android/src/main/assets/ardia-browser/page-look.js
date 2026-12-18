@@ -52,7 +52,8 @@
     const h = window.innerHeight;
     const viewportLocked = !!scrollRoot && scrollRoot.scrollHeight <= h + 12;
     if (w > 0 && h > 0 && document.elementsFromPoint) {
-      const xs = [0.1, 0.28, 0.5, 0.72, 0.9].map(f => Math.round(w * f));
+      const columns = Math.min(31, Math.max(5, Math.ceil(w / 40) | 1));
+      const xs = Array.from({ length: columns }, (_, i) => Math.floor((i + 0.5) * w / columns));
       const ys = [h - 8, h - 24, h - 44, h - 64].filter(y => y >= 0);
       const seen = new Set();
       const interactive = 'a,button,input,select,textarea,[role="button"],[role="tab"],[role="link"],[role="navigation"],[role="tablist"],[role="toolbar"],[role="menuitem"],nav';

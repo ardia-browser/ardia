@@ -91,18 +91,38 @@ pub fn dash_starts(width: f32, dash: f32) -> Vec<f32> {
     out
 }
 
-fn dashes(color: gpui::Hsla) -> AnyElement {
+pub fn line_thickness(solid: bool, height: f32, scale_factor: f32) -> f32 {
+    if solid && scale_factor.is_finite() && scale_factor >= 1.0 {
+        (1.0 / scale_factor).min(height)
+    } else {
+        height
+    }
+}
+
+fn dashes(color: gpui::Hsla, solid: bool) -> AnyElement {
     gpui::canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            let dash = crate::scale::px(DASH);
             let width = f32::from(bounds.size.width);
+            let height =
+                line_thickness(solid, f32::from(bounds.size.height), window.scale_factor());
+            if solid {
+                window.paint_quad(gpui::fill(
+                    gpui::Bounds::new(
+                        bounds.origin,
+                        gpui::size(bounds.size.width, gpui::px(height)),
+                    ),
+                    color,
+                ));
+                return;
+            }
+            let dash = crate::scale::px(DASH);
             for start in dash_starts(width, f32::from(dash)) {
                 let w = (width - start).min(f32::from(dash));
                 window.paint_quad(gpui::fill(
                     gpui::Bounds::new(
                         gpui::point(bounds.origin.x + gpui::px(start), bounds.origin.y),
-                        gpui::size(gpui::px(w), bounds.size.height),
+                        gpui::size(gpui::px(w), gpui::px(height)),
                     ),
                     color,
                 ));
@@ -323,7 +343,11 @@ pub fn clear_divider(c: &Chrome, profile: &ardia_state::ProfileId, clearable: us
                 .flex_1()
                 .h(px(1.))
                 .overflow_hidden()
-                .child(dashes(c.p.divider)),
+                .debug_selector(|| "clear-divider-line".into())
+                .child(dashes(
+                    c.p.divider,
+                    crate::sidebar::space_look::solid_space_divider(),
+                )),
         )
         .when(tidy || clear, |this| {
             this.child(
@@ -356,5 +380,23 @@ mod tests {
     fn dashes_run_three_on_three_off() {
         assert_eq!(dash_starts(14.0, 3.0), vec![0.0, 6.0, 12.0]);
         assert!(dash_starts(10.0, 0.0).is_empty());
+    }
+
+    #[test]
+    fn a_dashed_line_keeps_its_full_height_and_a_solid_one_is_one_device_pixel() {
+        assert_eq!(line_thickness(false, 1.0, 2.0), 1.0);
+        assert_eq!(line_thickness(true, 1.0, 2.0), 0.5);
+        assert_eq!(line_thickness(true, 1.0, 1.0), 1.0);
+        assert_eq!(line_thickness(true, 1.0, 3.0), 1.0 / 3.0);
+        assert_eq!(line_thickness(true, 1.0, f32::NAN), 1.0);
+        assert_eq!(line_thickness(true, 1.0, 0.5), 1.0);
+    }
+
+    #[test]
+    fn with_no_theme_the_divider_stays_dashed() {
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        let solid = crate::sidebar::space_look::solid_space_divider();
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert!(!solid);
     }
 }

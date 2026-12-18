@@ -1,15 +1,70 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use ardia_ui::host::PluginLine;
 use ardia_ui::plugins::disclosure::{AccessItem, AccessToggle, Blast, ToggleState};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use super::manifest::ManifestV3;
+use super::manifest::{MAX_OPTIONS, MAX_SETTINGS, ManifestV3, SETTING_KEYS, valid_option_id};
+use super::options::Choices;
 
 pub const GRANTS_FOLDER: &str = "PluginsV3";
 pub const GRANTS_FILE: &str = "grants.json";
 pub const MAX_GRANTS_BYTES: u64 = 512 * 1024;
+pub const MAX_HASH_BYTES: usize = 64;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppliedSetting {
+    pub value: Value,
+    pub previous: Value,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Declared {
+    pub applied_for: String,
+    pub settings: BTreeMap<String, AppliedSetting>,
+    pub default_claim: u64,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub options: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LastDefault {
+    pub plugin: String,
+    pub theme: String,
+}
+
+impl LastDefault {
+    fn bounded(&self) -> bool {
+        super::manifest::valid_id(&self.plugin)
+            && self.theme.len() <= super::manifest::MAX_THEME_ID_BYTES
+            && super::manifest::valid_id(&self.theme)
+    }
+}
+
+impl Declared {
+    fn bounded(&self) -> bool {
+        self.applied_for.len() <= MAX_HASH_BYTES
+            && self.settings.len() <= MAX_SETTINGS
+            && self
+                .settings
+                .keys()
+                .all(|key| SETTING_KEYS.contains(&key.as_str()))
+            && bounded_option_ids(self.options.iter())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.settings.is_empty() && self.default_claim == 0
+    }
+}
+
+fn bounded_option_ids<'a>(mut ids: impl ExactSizeIterator<Item = &'a String>) -> bool {
+    ids.len() <= MAX_OPTIONS && ids.all(|id| valid_option_id(id))
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -127,11 +182,18 @@ pub fn needs_review(_manifest: &ManifestV3, _grants: Option<&Grants>) -> bool {
 struct Stored {
     version: u32,
     plugins: BTreeMap<String, Grants>,
+    declared: BTreeMap<String, Declared>,
+    last_default: Option<LastDefault>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    options: BTreeMap<String, Choices>,
 }
 
 pub struct GrantBook {
     path: Option<PathBuf>,
     plugins: BTreeMap<String, Grants>,
+    declared: BTreeMap<String, Declared>,
+    last_default: Option<LastDefault>,
+    options: BTreeMap<String, Choices>,
     landed: u64,
 }
 
@@ -140,29 +202,140 @@ impl GrantBook {
         GrantBook {
             path: None,
             plugins: BTreeMap::new(),
+            declared: BTreeMap::new(),
+            last_default: None,
+            options: BTreeMap::new(),
             landed: 0,
         }
     }
 
     pub fn load(data_dir: &Path) -> Self {
         let path = data_dir.join(GRANTS_FOLDER).join(GRANTS_FILE);
-        let plugins = crate::plugins::folders::read_regular_capped(&path, MAX_GRANTS_BYTES)
+        let stored = crate::plugins::folders::read_regular_capped(&path, MAX_GRANTS_BYTES)
             .ok()
             .and_then(|text| serde_json::from_str::<Stored>(&text).ok())
-            .map(|stored| stored.plugins)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let plugins = stored
+            .plugins
             .into_iter()
             .filter(|(id, _)| super::manifest::valid_id(id))
+            .collect();
+        let declared = stored
+            .declared
+            .into_iter()
+            .filter(|(id, declared)| super::manifest::valid_id(id) && declared.bounded())
+            .collect();
+        let last_default = stored.last_default.filter(LastDefault::bounded);
+        let options = stored
+            .options
+            .into_iter()
+            .filter(|(id, choices)| {
+                super::manifest::valid_id(id) && bounded_option_ids(choices.keys())
+            })
             .collect();
         GrantBook {
             path: Some(path),
             plugins,
+            declared,
+            last_default,
+            options,
             landed: 0,
         }
     }
 
     pub fn landed(&self) -> u64 {
         self.landed
+    }
+
+    pub fn option_choices(&self, id: &str) -> Option<&Choices> {
+        self.options.get(id)
+    }
+
+    pub fn set_option(
+        &mut self,
+        manifest: &ManifestV3,
+        option: &str,
+        on: bool,
+    ) -> Result<bool, String> {
+        let Some(declared) = manifest.option(option) else {
+            return Ok(false);
+        };
+        let before = self.options.get(&manifest.id).cloned();
+        let shown = before
+            .as_ref()
+            .and_then(|choices| choices.get(option))
+            .copied()
+            .unwrap_or(declared.default);
+        if shown == on {
+            return Ok(false);
+        }
+        let mut choices: Choices = before
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(id, _)| manifest.option(id).is_some())
+            .collect();
+        choices.insert(option.to_owned(), on);
+        self.options.insert(manifest.id.clone(), choices);
+        match self.save() {
+            Ok(()) => Ok(true),
+            Err(problem) => {
+                match before {
+                    Some(before) => self.options.insert(manifest.id.clone(), before),
+                    None => self.options.remove(&manifest.id),
+                };
+                Err(problem)
+            }
+        }
+    }
+
+    pub fn last_default(&self) -> Option<&LastDefault> {
+        self.last_default.as_ref()
+    }
+
+    pub fn remember_default(&mut self, shown: Option<LastDefault>) -> Result<(), String> {
+        let shown = shown.filter(LastDefault::bounded);
+        if self.last_default == shown {
+            return Ok(());
+        }
+        let before = std::mem::replace(&mut self.last_default, shown);
+        self.save().inspect_err(|_| self.last_default = before)
+    }
+
+    pub fn declared(&self, id: &str) -> Option<&Declared> {
+        self.declared.get(id)
+    }
+
+    pub fn declared_ids(&self) -> Vec<String> {
+        self.declared.keys().cloned().collect()
+    }
+
+    pub fn next_claim(&self) -> u64 {
+        self.declared
+            .values()
+            .map(|declared| declared.default_claim)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+    }
+
+    pub fn put_declared(&mut self, changed: BTreeMap<String, Declared>) -> Result<(), String> {
+        let before = self.declared.clone();
+        for (id, declared) in changed {
+            if declared.is_empty() {
+                self.declared.remove(&id);
+            } else {
+                self.declared.insert(id, declared);
+            }
+        }
+        if self.declared == before {
+            return Ok(());
+        }
+        self.save().inspect_err(|_| self.declared = before)
+    }
+
+    pub fn all_declared(&self) -> &BTreeMap<String, Declared> {
+        &self.declared
     }
 
     pub fn get(&self, id: &str) -> Option<&Grants> {
@@ -258,7 +431,10 @@ impl GrantBook {
     }
 
     pub fn forget(&mut self, id: &str) -> Result<(), String> {
-        if self.plugins.remove(id).is_some() {
+        let granted = self.plugins.remove(id).is_some();
+        let declared = self.declared.remove(id).is_some();
+        let chosen = self.options.remove(id).is_some();
+        if granted || declared || chosen {
             self.save()?;
         }
         Ok(())
@@ -272,6 +448,9 @@ impl GrantBook {
         let stored = Stored {
             version: 1,
             plugins: self.plugins.clone(),
+            declared: self.declared.clone(),
+            last_default: self.last_default.clone(),
+            options: self.options.clone(),
         };
         let written = serde_json::to_vec_pretty(&stored)
             .map_err(std::io::Error::other)
@@ -410,6 +589,7 @@ pub fn access_items(manifest: &ManifestV3) -> Vec<AccessItem> {
         });
     }
     items.extend(page_items(manifest));
+    items.extend(appearance_items(manifest));
     items
 }
 
@@ -527,6 +707,39 @@ pub fn page_items(manifest: &ManifestV3) -> Vec<AccessItem> {
                     listed(&sites, 6)
                 )
             },
+        });
+    }
+    items
+}
+
+pub fn appearance_items(manifest: &ManifestV3) -> Vec<AccessItem> {
+    let mut items: Vec<AccessItem> = manifest
+        .themes
+        .iter()
+        .map(|theme| AccessItem {
+            blast: Blast::Appearance,
+            detail: if theme.default {
+                format!(
+                    "Theme {}, used while config.json picks no theme",
+                    theme.title
+                )
+            } else {
+                format!("Theme {}", theme.title)
+            },
+        })
+        .collect();
+    if !manifest.settings.is_empty() {
+        let keys: Vec<&str> = manifest
+            .settings
+            .iter()
+            .map(|setting| setting.key.as_str())
+            .collect();
+        items.push(AccessItem {
+            blast: Blast::Appearance,
+            detail: format!(
+                "Settings {}, put back when it's turned off",
+                keys.join(", ")
+            ),
         });
     }
     items
@@ -714,6 +927,69 @@ mod tests {
             Blast::SecretsClipboard,
         ] {
             assert!(blasts.contains(&blast), "{blast:?}");
+        }
+    }
+
+    #[test]
+    fn option_choices_persist_apart_from_approval_and_load_only_when_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let skin = parse(
+            r#"{"manifest":3,"id":"skin","name":"Skin","contributes":{"options":[
+                {"id":"compact","title":"Compact","settings":{"pageFrame":4}},
+                {"id":"quiet","title":"Quiet","default":false,"settings":{"sidebarLibrary":true}}]}}"#,
+        )
+        .unwrap();
+        let mut book = GrantBook::load(dir.path());
+        let hash = skin.capability_hash();
+        assert_eq!(
+            book.set_option(&skin, "compact", true),
+            Ok(false),
+            "already on"
+        );
+        assert_eq!(book.set_option(&skin, "missing", false), Ok(false));
+        assert_eq!(book.set_option(&skin, "compact", false), Ok(true));
+        assert_eq!(book.set_option(&skin, "quiet", true), Ok(true));
+        assert!(
+            book.get("skin").is_none(),
+            "choosing options approves nothing"
+        );
+        assert_eq!(
+            skin.capability_hash(),
+            hash,
+            "choices are not part of the approval hash"
+        );
+
+        let again = GrantBook::load(dir.path());
+        let choices = again.option_choices("skin").expect("choices reload");
+        assert_eq!(choices.get("compact"), Some(&false));
+        assert_eq!(choices.get("quiet"), Some(&true));
+
+        let mut book = again;
+        assert_eq!(book.forget("skin"), Ok(()));
+        assert!(GrantBook::load(dir.path()).option_choices("skin").is_none());
+
+        let file = dir.path().join(GRANTS_FOLDER).join(GRANTS_FILE);
+        let crowded: serde_json::Map<String, Value> = (0..=MAX_OPTIONS)
+            .map(|n| (format!("o{n}"), Value::Bool(false)))
+            .collect();
+        std::fs::write(
+            &file,
+            serde_json::json!({
+                "version": 1,
+                "options": {
+                    "skin": { "compact": false },
+                    "Bad Id": { "compact": false },
+                    "crowded": crowded,
+                    "odd": { "No Way": true }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let loaded = GrantBook::load(dir.path());
+        assert!(loaded.option_choices("skin").is_some());
+        for refused in ["Bad Id", "crowded", "odd"] {
+            assert!(loaded.option_choices(refused).is_none(), "{refused}");
         }
     }
 }

@@ -1254,7 +1254,7 @@ impl LittleArdiaWindowView {
         let window_corner =
             crate::window::layout::window_corner_in(self.host.window_corner(window));
         let window_radius = window_corner.windowed;
-        let radius = ardia_theme::layout::PageFrame::concentric(inset, window_radius).radius;
+        let radius = small_chrome::small_card_radius(inset, window_radius);
         let now = motion_clock::now();
         let zoom = self.zoom.value(now);
         let swipe_x = self.swipe.offset(now);
@@ -1733,6 +1733,7 @@ fn nav_buttons(
         host: Arc::clone(c.host),
         back: back.clone(),
         focus: None,
+        arrows: false,
     };
     [
         button("little-back", HistoryDirection::Back, 0.0, "back"),

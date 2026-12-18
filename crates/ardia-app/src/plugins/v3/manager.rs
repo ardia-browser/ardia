@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use ardia_shell::{DirectorySource, RuntimeConfig, ShellRuntime, ThemePalette};
 use ardia_telemetry::plugins_v3::{self as telemetry, Event, Failure, Timing};
+use ardia_ui::plugins::disclosure::OptionSwitch;
 use ardia_ui::shell_widgets::{WidgetPolicy, plugin_widgets};
 use parking_lot::{Mutex, RwLock};
 
@@ -16,6 +17,7 @@ use super::host::{self, CtxParts, PluginCtx, ThemeInfo};
 use super::manifest::ManifestV3;
 use super::pillars::{self, Pillars};
 use super::ui::{UiOp, UiSink};
+use super::{declared, options, theme_files};
 
 pub const LOAD_TIMEOUT: Duration = Duration::from_secs(10);
 pub const STOP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -50,12 +52,43 @@ pub struct ManagerConfig {
     pub persist_grants: bool,
 }
 
-struct Running {
+struct Live {
     ctx: Arc<PluginCtx>,
     runtime: ShellRuntime,
+    pillars: Option<Arc<Pillars>>,
+}
+
+struct Running {
+    manifest: ManifestV3,
+    effective: grants::Effective,
+    live: Option<Live>,
     source: Source,
     dir: PathBuf,
-    pillars: Option<Arc<Pillars>>,
+}
+
+struct BootTheme {
+    plugin: String,
+    theme: String,
+    dir: PathBuf,
+    manifest: ManifestV3,
+}
+
+fn boot_theme(roots: &[(PathBuf, Source)], book: &GrantBook) -> Option<BootTheme> {
+    let last = book.last_default()?;
+    let grants = book.get(&last.plugin)?;
+    roots.iter().find_map(|(root, _)| {
+        let dir = root.join(&last.plugin);
+        let manifest = discovery::load(&dir, &last.plugin)?.ok()?;
+        let shown = manifest
+            .default_theme()
+            .is_some_and(|theme| theme.id == last.theme);
+        (shown && grants::effective(&manifest, grants).enabled).then(|| BootTheme {
+            plugin: last.plugin.clone(),
+            theme: last.theme.clone(),
+            dir,
+            manifest,
+        })
+    })
 }
 
 #[derive(Clone, Default)]
@@ -93,6 +126,8 @@ pub struct Manager {
     theme: Arc<RwLock<ThemeInfo>>,
     palette: RwLock<PushedPalette>,
     book: Mutex<GrantBook>,
+    boot: Mutex<Option<BootTheme>>,
+    discovering: AtomicBool,
     plugins: Mutex<BTreeMap<String, Entry>>,
     lifecycle: Mutex<()>,
     stopped: AtomicBool,
@@ -141,6 +176,10 @@ impl Manager {
         } else {
             GrantBook::in_memory()
         };
+        let boot = boot_theme(
+            &discovery::roots(&config.data_dir, &config.config_dir),
+            &book,
+        );
         let pillar_shared =
             pillars::Shared::new(&config.data_dir, Arc::clone(&env), config.persist_grants);
         let programs = Arc::new(super::programs::Linker::new(
@@ -166,6 +205,8 @@ impl Manager {
             theme: Arc::new(RwLock::new(theme_info(&ThemePalette::default(), true, 0))),
             palette: RwLock::new(PushedPalette::default()),
             book: Mutex::new(book),
+            boot: Mutex::new(boot),
+            discovering: AtomicBool::new(true),
             plugins: Mutex::new(BTreeMap::new()),
             lifecycle: Mutex::new(()),
             stopped: AtomicBool::new(false),
@@ -242,7 +283,8 @@ impl Manager {
             .lock()
             .get(id)
             .and_then(|entry| entry.running.as_ref())
-            .map(|running| running.runtime.palette())
+            .and_then(|running| running.live.as_ref())
+            .map(|live| live.runtime.palette())
     }
 
     pub fn roots(&self) -> [(PathBuf, Source); 2] {
@@ -276,7 +318,12 @@ impl Manager {
         self.pillar_shared.set_safe(self.refuses_in_safe_mode());
         self.reconcile_programs_at_start();
         self.migrate_at_start();
-        for id in self.ids() {
+        let mut ids = self.ids();
+        ids.sort_by_key(|id| {
+            self.manifest(id)
+                .is_some_and(|manifest| manifest.runs_code())
+        });
+        for id in ids {
             if self.refuses_in_safe_mode()
                 || !self.effective(&id).is_some_and(|grant| grant.enabled)
             {
@@ -288,6 +335,7 @@ impl Manager {
                 log::warn!(target: "ardia_app::plugins::v3", "{id} didn't start: {problem}");
             }
         }
+        self.settle_declared_at_start();
         self.watch_folders();
         self.start_hot_reload();
         self.warm_intact_cache();
@@ -310,7 +358,10 @@ impl Manager {
                 .plugins
                 .lock()
                 .values()
-                .filter_map(|entry| entry.running.as_ref().map(|r| Arc::clone(&r.ctx)))
+                .filter_map(|entry| {
+                    let live = entry.running.as_ref()?.live.as_ref()?;
+                    Some(Arc::clone(&live.ctx))
+                })
                 .collect();
             for ctx in running {
                 ctx.stores.invalidate_profile_locked(profile);
@@ -418,9 +469,13 @@ impl Manager {
         }
         for id in &dropped {
             self.retire_leftovers(id);
+            self.retire_declared(id);
         }
         for id in &stale {
             self.stop_stale(id);
+            if !self.parks(id) {
+                self.retire_declared(id);
+            }
         }
         if !stale.is_empty() {
             self.plugins
@@ -476,12 +531,25 @@ impl Manager {
             entry
                 .running
                 .as_ref()
-                .map(|running| Arc::clone(&running.ctx))
+                .and_then(|running| running.live.as_ref())
+                .map(|live| Arc::clone(&live.ctx))
         })
     }
 
     pub fn is_running(&self, id: &str) -> bool {
-        self.running(id).is_some()
+        self.plugins
+            .lock()
+            .get(id)
+            .is_some_and(|entry| entry.running.is_some())
+    }
+
+    fn active(&self, id: &str) -> Option<(ManifestV3, grants::Effective)> {
+        self.plugins.lock().get(id).and_then(|entry| {
+            entry
+                .running
+                .as_ref()
+                .map(|running| (running.manifest.clone(), running.effective))
+        })
     }
 
     pub fn ids(&self) -> Vec<String> {
@@ -541,6 +609,14 @@ impl Manager {
         };
         if !effective.enabled {
             return Err("it's turned off or asks for new access".into());
+        }
+        let theme_problems = theme_files::check_themes(&dir, &manifest);
+        if !theme_problems.is_empty() {
+            telemetry::failed(Failure::Manifest);
+            return Err(theme_problems.join("; "));
+        }
+        if !manifest.runs_code() {
+            return self.start_declarative(id, manifest, effective, source, dir, started);
         }
         let storage_dir = host::storage::storage_dir(&self.config.data_dir, id);
         std::fs::create_dir_all(&storage_dir).map_err(|error| {
@@ -663,11 +739,15 @@ impl Manager {
         if let Some(entry) = plugins.get_mut(id) {
             entry.failure = None;
             entry.running = Some(Running {
-                ctx,
-                runtime,
+                manifest: manifest.clone(),
+                effective,
+                live: Some(Live {
+                    ctx,
+                    runtime,
+                    pillars: pillars.clone(),
+                }),
                 source,
                 dir,
-                pillars: pillars.clone(),
             });
         }
         drop(plugins);
@@ -690,9 +770,56 @@ impl Manager {
         if verified_cli {
             self.restore_control_after_start(&manifest);
         }
+        self.finish_start(id, &manifest, started);
+        Ok(())
+    }
+
+    fn start_declarative(
+        &self,
+        id: &str,
+        manifest: ManifestV3,
+        effective: grants::Effective,
+        source: Source,
+        dir: PathBuf,
+        started: Instant,
+    ) -> Result<(), String> {
+        {
+            let mut plugins = self.plugins.lock();
+            if self.closing() {
+                return Err(CLOSING.into());
+            }
+            let Some(entry) = plugins.get_mut(id) else {
+                return Err(format!("{id} was removed while it started"));
+            };
+            entry.failure = None;
+            entry.running = Some(Running {
+                manifest: manifest.clone(),
+                effective,
+                live: None,
+                source,
+                dir,
+            });
+        }
+        self.refresh_hot();
+        self.finish_start(id, &manifest, started);
+        Ok(())
+    }
+
+    fn finish_start(&self, id: &str, manifest: &ManifestV3, started: Instant) {
         telemetry::note(Event::Enabled);
         telemetry::took(Timing::Enable, started.elapsed());
-        Ok(())
+        if let Err(problem) = self.apply_declared(id, manifest) {
+            log::warn!(target: "ardia_app::plugins::v3", "{id}: {problem}");
+            if let Some(entry) = self.plugins.lock().get_mut(id)
+                && !entry.unsaved.contains(&problem)
+            {
+                entry.unsaved.push(problem);
+            }
+        }
+        if !manifest.themes.is_empty() {
+            self.remember_default();
+            self.env.themes_changed();
+        }
     }
 
     pub fn disable(&self, id: &str) -> bool {
@@ -706,24 +833,29 @@ impl Manager {
             .lock()
             .get_mut(id)
             .and_then(|entry| entry.running.take());
-        let Some(Running {
-            ctx,
-            runtime,
-            pillars,
-            ..
-        }) = running
-        else {
+        let Some(Running { manifest, live, .. }) = running else {
             return false;
         };
         let started = Instant::now();
-        if let Some(pillars) = pillars.filter(|_| retire) {
-            pillars.retire();
+        if let Some(Live {
+            ctx,
+            runtime,
+            pillars,
+        }) = live
+        {
+            if let Some(pillars) = pillars.filter(|_| retire) {
+                pillars.retire();
+            }
+            ctx.teardown.close();
+            self.ui.send(UiOp::Release { owner: ctx.owner() });
+            ctx.detach();
+            if !runtime.shutdown(STOP_TIMEOUT) {
+                telemetry::failed(Failure::Teardown);
+            }
         }
-        ctx.teardown.close();
-        self.ui.send(UiOp::Release { owner: ctx.owner() });
-        ctx.detach();
-        if !runtime.shutdown(STOP_TIMEOUT) {
-            telemetry::failed(Failure::Teardown);
+        if !manifest.themes.is_empty() {
+            self.remember_default();
+            self.env.themes_changed();
         }
         self.refresh_hot();
         telemetry::note(Event::Disabled);
@@ -734,4 +866,283 @@ impl Manager {
     fn closing(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
     }
+}
+
+impl Manager {
+    pub fn is_discovering(&self) -> bool {
+        self.discovering.load(Ordering::Acquire)
+    }
+
+    fn settle_declared_at_start(&self) {
+        let safe = self.refuses_in_safe_mode();
+        {
+            let _serial = self.lifecycle.lock();
+            if !safe {
+                let leftover = self.book.lock().declared_ids();
+                for id in leftover {
+                    if !self.is_running(&id) && !self.parks(&id) {
+                        self.retire_declared(&id);
+                    }
+                }
+            }
+        }
+        let booted = self.boot.lock().take().is_some();
+        self.discovering.store(false, Ordering::Release);
+        if booted && !safe {
+            self.remember_default();
+        }
+        self.env.themes_changed();
+    }
+
+    fn file_keys(&self) -> BTreeSet<String> {
+        crate::plugins::defaults::file_keys(&self.config.config_dir)
+    }
+
+    fn update_settings(&self, patch: declared::Patch) {
+        if patch.is_empty() {
+            return;
+        }
+        if let Err(problem) = self.env.dispatch(ardia_state::Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch(patch),
+            from_sync: false,
+        }) {
+            log::warn!(target: "ardia_app::plugins::v3", "a plugin's settings weren't changed: {problem}");
+        }
+    }
+
+    fn apply_declared(&self, id: &str, manifest: &ManifestV3) -> Result<(), String> {
+        let claims_default = manifest.default_theme().is_some();
+        if !manifest.declares_settings() && !claims_default {
+            return Ok(());
+        }
+        let hash = manifest.capability_hash();
+        let browser = self.env.state();
+        let file_keys = self.file_keys();
+        let patch = {
+            let mut book = self.book.lock();
+            let on = options::enabled(manifest, book.option_choices(id));
+            let wanted = options::wanted_settings(manifest, &on);
+            let mut all = book.all_declared().clone();
+            let mut record = all.get(id).cloned().unwrap_or_default();
+            if claims_default && record.default_claim == 0 {
+                record.default_claim = book.next_claim();
+            }
+            let mut patch = declared::Patch::new();
+            if let Some(browser) = browser.as_ref() {
+                let keys = if record.applied_for == hash {
+                    let before = options::wanted_settings(manifest, &record.options);
+                    Some(options::changed_keys(&before, &wanted))
+                } else {
+                    None
+                };
+                if keys.as_ref().is_none_or(|keys| !keys.is_empty()) {
+                    all.insert(id.to_owned(), record);
+                    patch = match keys.as_ref() {
+                        None => declared::plan_restore(id, &mut all, &browser.settings, &file_keys),
+                        Some(keys) => declared::plan_restore_keys(
+                            id,
+                            keys,
+                            &mut all,
+                            &browser.settings,
+                            &file_keys,
+                        ),
+                    };
+                    record = all.remove(id).unwrap_or_default();
+                    let restored = declared::settled(&browser.settings, &patch);
+                    let reapplied: Vec<_> = wanted
+                        .iter()
+                        .filter(|setting| {
+                            keys.as_ref().is_none_or(|keys| keys.contains(&setting.key))
+                        })
+                        .cloned()
+                        .collect();
+                    let (applied, steps) = declared::plan_apply(&restored, &reapplied, &file_keys);
+                    for (key, value) in applied {
+                        patch.retain(|(known, _)| *known != key);
+                        patch.push((key, value));
+                    }
+                    record.settings.extend(steps);
+                }
+                record.applied_for = hash;
+                record.options = on;
+            }
+            all.insert(id.to_owned(), record);
+            book.put_declared(all)?;
+            patch
+        };
+        self.update_settings(patch);
+        Ok(())
+    }
+
+    pub fn set_option(self: &Arc<Self>, id: &str, option: &str, on: bool) -> bool {
+        let Some(manifest) = self.manifest(id) else {
+            return false;
+        };
+        let (saved, landed) = self.write_book_at(|book| book.set_option(&manifest, option, on));
+        match saved {
+            Ok(true) => {}
+            Ok(false) => return false,
+            Err(problem) => {
+                self.report(id, &problem, landed);
+                return false;
+            }
+        }
+        let guard = WorkGuard::enter(self);
+        let id = id.to_owned();
+        let restyles = manifest
+            .option(option)
+            .is_some_and(|option| option.theme.is_some());
+        let applied =
+            crate::counted::thread_under("ardia-plugins-v3", crate::counted::token(), move || {
+                let guard = guard;
+                guard.0.apply_option_change(&id, restyles);
+                guard.0.env.changed();
+            });
+        if applied.is_err() {
+            log::warn!(target: "ardia_app::plugins::v3", "couldn't apply a plugin option change");
+        }
+        true
+    }
+
+    fn apply_option_change(&self, id: &str, restyles: bool) {
+        let _serial = self.lifecycle.lock();
+        let Some((manifest, _)) = self.active(id) else {
+            return;
+        };
+        if let Err(problem) = self.apply_declared(id, &manifest) {
+            log::warn!(target: "ardia_app::plugins::v3", "{id}: {problem}");
+        }
+        if restyles {
+            self.env.themes_changed();
+        }
+    }
+
+    fn options_on(&self, manifest: &ManifestV3) -> BTreeSet<String> {
+        options::enabled(manifest, self.book.lock().option_choices(&manifest.id))
+    }
+
+    pub(super) fn retire_declared(&self, id: &str) {
+        let Some(browser) = self.env.state() else {
+            return;
+        };
+        let file_keys = self.file_keys();
+        let patch = {
+            let mut book = self.book.lock();
+            if book
+                .declared(id)
+                .is_none_or(|record| record.settings.is_empty() && record.applied_for.is_empty())
+            {
+                return;
+            }
+            let mut all = book.all_declared().clone();
+            let patch = declared::plan_restore(id, &mut all, &browser.settings, &file_keys);
+            if let Err(problem) = book.put_declared(all) {
+                log::warn!(target: "ardia_app::plugins::v3", "{id}: {problem}");
+            }
+            patch
+        };
+        self.update_settings(patch);
+    }
+
+    fn remember_default(&self) {
+        if self.boot.lock().is_some() {
+            return;
+        }
+        let shown = self
+            .default_theme()
+            .map(|(plugin, theme)| grants::LastDefault { plugin, theme });
+        if let Err(problem) = self.book.lock().remember_default(shown) {
+            log::warn!(target: "ardia_app::plugins::v3", "{problem}");
+        }
+    }
+
+    pub fn default_theme(&self) -> Option<(String, String)> {
+        if let Some(boot) = self.boot.lock().as_ref() {
+            return Some((boot.plugin.clone(), boot.theme.clone()));
+        }
+        let book = self.book.lock();
+        self.plugins
+            .lock()
+            .iter()
+            .filter_map(|(id, entry)| {
+                let running = entry.running.as_ref()?;
+                let theme = running.manifest.default_theme()?;
+                let claim = book.declared(id)?.default_claim;
+                (claim > 0).then(|| (claim, id.clone(), theme.id.clone()))
+            })
+            .max_by_key(|(claim, _, _)| *claim)
+            .map(|(_, plugin, theme)| (plugin, theme))
+    }
+
+    fn active_theme(&self, plugin: &str, id: &str) -> Option<(PathBuf, ManifestV3)> {
+        let offers = |manifest: &ManifestV3| manifest.themes.iter().any(|theme| theme.id == id);
+        if let Some(boot) = self.boot.lock().as_ref()
+            && boot.plugin == plugin
+            && offers(&boot.manifest)
+        {
+            return Some((boot.dir.clone(), boot.manifest.clone()));
+        }
+        self.plugins.lock().get(plugin).and_then(|entry| {
+            let running = entry.running.as_ref()?;
+            offers(&running.manifest).then(|| (running.dir.clone(), running.manifest.clone()))
+        })
+    }
+
+    pub fn theme_mark(&self, plugin: &str, id: &str) -> Option<String> {
+        let (_, manifest) = self.active_theme(plugin, id)?;
+        let hash = manifest.capability_hash();
+        let signature = options::theme_signature(&manifest, &self.options_on(&manifest));
+        Some(
+            if manifest.options.iter().any(|option| option.theme.is_some()) {
+                format!("v3:{hash}:{signature}")
+            } else {
+                format!("v3:{hash}")
+            },
+        )
+    }
+
+    pub fn theme_folder(&self, plugin: &str) -> Option<PathBuf> {
+        if let Some(boot) = self.boot.lock().as_ref()
+            && boot.plugin == plugin
+        {
+            return std::fs::canonicalize(&boot.dir).ok();
+        }
+        let dir = self
+            .plugins
+            .lock()
+            .get(plugin)?
+            .running
+            .as_ref()
+            .filter(|running| !running.manifest.themes.is_empty())?
+            .dir
+            .clone();
+        std::fs::canonicalize(dir).ok()
+    }
+
+    pub fn theme_text(&self, plugin: &str, id: &str) -> Option<Result<(String, String), String>> {
+        let (dir, manifest) = self.active_theme(plugin, id)?;
+        let theme = manifest.themes.iter().find(|theme| theme.id == id)?;
+        let on = self.options_on(&manifest);
+        Some(
+            options::compose(&dir, plugin, theme, &manifest, &on)
+                .map(|text| (theme_files::label(plugin, theme), text)),
+        )
+    }
+}
+
+pub(super) fn option_switches(
+    manifest: &ManifestV3,
+    choices: Option<&options::Choices>,
+) -> Vec<OptionSwitch> {
+    let on = options::enabled(manifest, choices);
+    manifest
+        .options
+        .iter()
+        .map(|option| OptionSwitch {
+            id: option.id.clone(),
+            title: option.title.clone(),
+            description: option.description.clone(),
+            on: on.contains(&option.id),
+        })
+        .collect()
 }

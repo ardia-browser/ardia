@@ -34,10 +34,31 @@ pub fn shown_sidebar_width(saved: f32, window_width: Option<f32>) -> f32 {
     saved.min(sidebar_width_limit(window_width))
 }
 
+fn tuned_pair(metrics: [crate::theme_look::Metric; 2], stock: [f32; 2]) -> [f32; 2] {
+    [0, 1].map(|i| crate::theme_look::metric(metrics[i]).unwrap_or(stock[i]))
+}
+
+pub fn little_ardia_default_size() -> [f32; 2] {
+    use crate::theme_look::Metric;
+    tuned_pair(
+        [Metric::SmallWindowWidth, Metric::SmallWindowHeight],
+        LITTLE_ARDIA_DEFAULT_SIZE,
+    )
+}
+
+pub fn little_ardia_min_size() -> [f32; 2] {
+    use crate::theme_look::Metric;
+    tuned_pair(
+        [Metric::SmallWindowMinWidth, Metric::SmallWindowMinHeight],
+        LITTLE_ARDIA_MIN_SIZE,
+    )
+}
+
 pub fn little_ardia_size(saved: [f32; 2], visible: [f32; 2]) -> [f32; 2] {
+    let min = little_ardia_min_size();
     let fit = |i: usize| {
-        let cap = (visible[i] * LITTLE_ARDIA_MAX_SHARE).max(LITTLE_ARDIA_MIN_SIZE[i]);
-        saved[i].clamp(LITTLE_ARDIA_MIN_SIZE[i], cap)
+        let cap = (visible[i] * LITTLE_ARDIA_MAX_SHARE).max(min[i]);
+        saved[i].clamp(min[i], cap)
     };
     [fit(0), fit(1)]
 }
@@ -87,6 +108,12 @@ impl PageFrame {
         let inset = inset.max(0.0);
         let corner = (window_radius.max(0.0) - inset).max(0.0);
         Self::with_corner(inset, concentric_radius(window_radius, inset), corner)
+    }
+
+    pub fn with_radius(inset: f32, radius: f32) -> Self {
+        let inset = inset.max(0.0);
+        let corner = radius.max(0.0);
+        Self::with_corner(inset, if inset <= 0.0 { 0.0 } else { corner }, corner)
     }
 
     pub fn default_window(inset: f32) -> Self {
@@ -294,6 +321,58 @@ pub mod sidebar {
     pub const PROFILE_NAME_MIN_TRUNCATED: f32 = 52.0;
     pub const SPINNER_SIZE: f32 = 12.0;
 
+    pub const FIELD_HEIGHT: f32 = 34.0;
+    pub const TAB_TITLE_GAP: f32 = 7.0;
+    pub const PINNED_FAVICON: f32 = 16.0;
+
+    fn tuned(metric: crate::theme_look::Metric, stock: f32) -> f32 {
+        crate::theme_look::metric(metric).unwrap_or(stock)
+    }
+
+    pub fn inset() -> f32 {
+        tuned(crate::theme_look::Metric::SidebarInset, INSET)
+    }
+
+    pub fn field_height() -> f32 {
+        tuned(crate::theme_look::Metric::FieldHeight, FIELD_HEIGHT)
+    }
+
+    pub fn field_text_left_or(stock: f32) -> f32 {
+        tuned(crate::theme_look::Metric::FieldTextLeft, stock)
+    }
+
+    pub fn field_gap_or(stock: f32) -> f32 {
+        tuned(crate::theme_look::Metric::FieldGap, stock)
+    }
+
+    pub fn new_tab_glyph() -> Option<f32> {
+        crate::theme_look::metric(crate::theme_look::Metric::NewTabGlyph)
+    }
+
+    pub fn new_tab_stroke_or(stock: f32) -> f32 {
+        tuned(crate::theme_look::Metric::NewTabStroke, stock)
+    }
+
+    pub fn pinned_min_width_or(stock: f32) -> f32 {
+        tuned(crate::theme_look::Metric::PinnedMinWidth, stock)
+    }
+
+    pub fn pinned_gap() -> f32 {
+        tuned(crate::theme_look::Metric::PinnedGap, PINNED_TILE_GAP)
+    }
+
+    pub fn row_favicon() -> f32 {
+        tuned(crate::theme_look::Metric::RowFavicon, ROW_FAVICON)
+    }
+
+    pub fn row_title_gap() -> f32 {
+        tuned(crate::theme_look::Metric::RowTitleGap, TAB_TITLE_GAP)
+    }
+
+    pub fn pinned_favicon() -> f32 {
+        tuned(crate::theme_look::Metric::PinnedFavicon, PINNED_FAVICON)
+    }
+
     pub const MINIMALISM_ROW_HEIGHT: f32 = 28.0;
     pub const MINIMALISM_ROW_GAP: f32 = 2.0;
     pub const MINIMALISM_PINNED_TILE_HEIGHT: f32 = 34.0;
@@ -418,6 +497,7 @@ pub mod lights {
     pub const TOP_STRIP_CENTER: [f32; 2] = [20.75, 20.75];
     pub const DIA_SIDEBAR_CENTERS: [[f32; 2]; 3] = [[24.75, 26.75], [47.75, 26.75], [70.75, 26.75]];
     pub const LITTLE_ARDIA_CENTER: [f32; 2] = [20.0, LITTLE_ARDIA_BAR_HEIGHT / 2.0];
+    pub const SPACING: f32 = 23.0;
     pub const REACH: f32 = 80.0;
 
     pub fn center(frame: f32, compact: bool) -> [f32; 2] {
@@ -518,6 +598,125 @@ pub mod tab_strip {
     pub const TAB_MIN_SELECTED: f32 = 128.0;
     pub const EDGE_FADE: f32 = 88.0;
     pub const GROUP_GAP: f32 = 8.0;
+}
+
+pub mod link_peek {
+    use crate::motion::Spring;
+    use crate::theme_look::{Metric, metric};
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct CardShadow {
+        pub opacity: f32,
+        pub blur: f32,
+        pub y: f32,
+    }
+
+    pub fn inset_x() -> Option<f32> {
+        metric(Metric::PeekInsetX)
+    }
+
+    pub fn inset_y() -> Option<f32> {
+        metric(Metric::PeekInsetY)
+    }
+
+    pub fn inset_or(stock: [f32; 2]) -> [f32; 2] {
+        [inset_x().unwrap_or(stock[0]), inset_y().unwrap_or(stock[1])]
+    }
+
+    pub fn radius() -> Option<f32> {
+        metric(Metric::PeekRadius)
+    }
+
+    pub fn shadow() -> Option<CardShadow> {
+        let opacity = metric(Metric::PeekShadowOpacity)?;
+        Some(CardShadow {
+            opacity,
+            blur: metric(Metric::PeekShadowBlur).unwrap_or(0.0),
+            y: metric(Metric::PeekShadowY).unwrap_or(0.0),
+        })
+    }
+
+    fn spring(response: Metric, damping: Metric) -> Option<Spring> {
+        let response = metric(response)?;
+        let damping = metric(damping).unwrap_or(1.0);
+        Some(Spring::new(f64::from(response), f64::from(damping)))
+    }
+
+    pub fn open_spring() -> Option<Spring> {
+        spring(Metric::PeekOpenResponse, Metric::PeekOpenDamping)
+    }
+
+    pub fn close_spring() -> Option<Spring> {
+        spring(Metric::PeekCloseResponse, Metric::PeekCloseDamping)
+    }
+}
+
+pub mod split_view {
+    use crate::theme_look::{Metric, metric};
+
+    pub fn divider_hit_or(stock: f32) -> f32 {
+        metric(Metric::SplitDividerHit).unwrap_or(stock)
+    }
+
+    pub fn handle_fade() -> Option<std::time::Duration> {
+        metric(Metric::SplitHandleFade).map(std::time::Duration::from_secs_f32)
+    }
+}
+
+pub mod hover_card {
+    use crate::theme_look::{Metric, metric};
+
+    pub fn delay() -> std::time::Duration {
+        metric(Metric::HoverCardDelay)
+            .map(std::time::Duration::from_secs_f32)
+            .unwrap_or(std::time::Duration::from_millis(
+                crate::motion::HOVER_CARD_DELAY_MS,
+            ))
+    }
+}
+
+pub mod tab_switcher {
+    use crate::theme_look::{Metric, metric};
+
+    pub fn card_or(stock: f32) -> f32 {
+        metric(Metric::SwitcherCard).unwrap_or(stock)
+    }
+
+    pub fn card_height_or(stock: f32) -> f32 {
+        metric(Metric::SwitcherCardHeight).unwrap_or(stock)
+    }
+
+    pub fn radius_or(stock: f32) -> f32 {
+        metric(Metric::SwitcherCardRadius).unwrap_or(stock)
+    }
+
+    pub fn gap_or(stock: f32) -> f32 {
+        metric(Metric::SwitcherGap).unwrap_or(stock)
+    }
+}
+
+pub mod sidebar_text {
+    use crate::theme_look::{Metric, metric};
+
+    pub fn row_or(stock: f32) -> f32 {
+        metric(Metric::SidebarRowText).unwrap_or(stock)
+    }
+
+    pub fn field_or(stock: f32) -> f32 {
+        metric(Metric::SidebarFieldText).unwrap_or(stock)
+    }
+
+    pub fn space_title_or(stock: f32) -> f32 {
+        metric(Metric::SidebarSpaceTitleText).unwrap_or(stock)
+    }
+
+    pub fn header_glyph_or(stock: f32) -> f32 {
+        metric(Metric::HeaderButtonGlyph).unwrap_or(stock)
+    }
+
+    pub fn new_button_glyph_or(stock: f32) -> f32 {
+        metric(Metric::ProfileDockNewGlyph).unwrap_or(stock)
+    }
 }
 
 pub mod split_target {
@@ -646,6 +845,42 @@ mod tests {
         assert_eq!(PageFrame::default_window(9.0).radius, 7.0);
         assert_eq!(concentric_radius(16.0, 0.0), 0.0);
         assert_eq!(concentric_radius(16.0, -3.0), 0.0);
+    }
+
+    #[test]
+    fn a_set_card_radius_keeps_every_gap_of_the_concentric_frame() {
+        for inset in [1.0, 9.0, 10.0, 12.0, 18.0] {
+            let concentric = PageFrame::concentric(inset, 17.5);
+            let set = PageFrame::with_radius(inset, 6.0);
+            assert_eq!(set.radius, 6.0);
+            assert_eq!(set.inset, concentric.inset);
+            assert_eq!(set.split_gap, concentric.split_gap);
+            assert_eq!(set.dock_gap, concentric.dock_gap);
+            assert_eq!(
+                (set.peek.left, set.peek.top, set.peek.bottom),
+                (
+                    concentric.peek.left,
+                    concentric.peek.top,
+                    concentric.peek.bottom
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_set_card_radius_carries_the_peek_corner_rule() {
+        assert_eq!(PageFrame::with_radius(10.0, 6.0).peek.radius, 6.0);
+        assert_eq!(PageFrame::with_radius(0.5, 6.0).peek.radius, 5.5);
+        assert_eq!(PageFrame::with_radius(0.0, 6.0).peek.radius, 5.0);
+    }
+
+    #[test]
+    fn a_set_card_radius_is_square_without_an_inset_and_never_negative() {
+        assert_eq!(PageFrame::with_radius(0.0, 6.0).radius, 0.0);
+        assert_eq!(PageFrame::with_radius(-3.0, 6.0).radius, 0.0);
+        assert_eq!(PageFrame::with_radius(10.0, -2.0).radius, 0.0);
+        assert_eq!(PageFrame::with_radius(10.0, f32::NAN).radius, 0.0);
+        assert_eq!(PageFrame::with_radius(10.0, 0.0).radius, 0.0);
     }
 
     #[test]
@@ -898,5 +1133,271 @@ mod tests {
             little_ardia_size([100.0, 100.0], [1512.0, 949.0]),
             [420.0, 300.0]
         );
+    }
+
+    #[test]
+    fn sidebar_accessors_are_todays_numbers_without_a_look() {
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Clear);
+        let unthemed = [
+            sidebar::inset(),
+            sidebar::field_height(),
+            sidebar::pinned_gap(),
+            sidebar::row_favicon(),
+            sidebar::row_title_gap(),
+            sidebar::pinned_favicon(),
+        ];
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert_eq!(unthemed, [9.0, 34.0, 6.0, 16.0, 7.0, 16.0]);
+    }
+
+    #[test]
+    fn sidebar_accessors_follow_a_look_that_tunes_them() {
+        let mut problems = Vec::new();
+        let doc = serde_json::json!({"metrics": {
+            "sidebarInset": 12, "fieldHeight": 40, "pinnedGap": 8,
+            "rowFavicon": 18, "rowTitleGap": 9, "pinnedFavicon": 20
+        }});
+        let look = crate::theme_look::parse_look(
+            "t.json",
+            doc.as_object().expect("an object"),
+            &mut problems,
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::from_override(look));
+        let themed = [
+            sidebar::inset(),
+            sidebar::field_height(),
+            sidebar::pinned_gap(),
+            sidebar::row_favicon(),
+            sidebar::row_title_gap(),
+            sidebar::pinned_favicon(),
+        ];
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert_eq!(themed, [12.0, 40.0, 8.0, 18.0, 9.0, 20.0]);
+    }
+    #[test]
+    fn the_pinned_minimum_width_keeps_the_stock_value_until_a_look_tunes_it() {
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Clear);
+        let unthemed = sidebar::pinned_min_width_or(50.0);
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert_eq!(unthemed, 50.0);
+        wear(serde_json::json!({"metrics": {"pinnedMinWidth": 47}}));
+        let themed = sidebar::pinned_min_width_or(50.0);
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert_eq!(themed, 47.0);
+    }
+
+    #[test]
+    fn the_field_inset_and_gap_keep_the_stock_values_until_a_look_tunes_them() {
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Clear);
+        let unthemed = (
+            sidebar::field_text_left_or(10.0),
+            sidebar::field_gap_or(6.0),
+        );
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert_eq!(unthemed, (10.0, 6.0));
+        wear(serde_json::json!({"metrics": {"fieldTextLeft": 12.5, "fieldGap": 8}}));
+        let themed = (
+            sidebar::field_text_left_or(10.0),
+            sidebar::field_gap_or(6.0),
+        );
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert_eq!(themed, (12.5, 8.0));
+    }
+
+    fn wear(doc: serde_json::Value) {
+        let mut problems = Vec::new();
+        let look = crate::theme_look::parse_look(
+            "t.json",
+            doc.as_object().expect("an object"),
+            &mut problems,
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::from_override(look));
+    }
+
+    #[test]
+    fn peek_and_split_accessors_are_unset_without_a_look() {
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Clear);
+        let stock = [16.0, 44.0];
+        assert_eq!(link_peek::inset_or(stock), stock);
+        assert_eq!(link_peek::radius(), None);
+        assert_eq!(link_peek::shadow(), None);
+        assert_eq!(link_peek::open_spring(), None);
+        assert_eq!(link_peek::close_spring(), None);
+        assert_eq!(split_view::divider_hit_or(8.0), 8.0);
+        assert_eq!(split_view::handle_fade(), None);
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+    }
+
+    #[test]
+    fn peek_and_split_accessors_follow_a_look_that_tunes_them() {
+        wear(serde_json::json!({"metrics": {
+            "peek": {
+                "insetX": 146, "insetY": 12, "radius": 8,
+                "shadowOpacity": 0.3, "shadowBlur": 4, "shadowY": 1,
+                "openResponse": 0.245, "openDamping": 0.865,
+                "closeResponse": 0.225, "closeDamping": 0.895
+            },
+            "splitView": {"dividerHit": 24, "handleFade": 0.16}
+        }}));
+        let inset = link_peek::inset_or([16.0, 44.0]);
+        let radius = link_peek::radius();
+        let shadow = link_peek::shadow();
+        let open = link_peek::open_spring();
+        let close = link_peek::close_spring();
+        let hit = split_view::divider_hit_or(8.0);
+        let fade = split_view::handle_fade();
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert_eq!(inset, [146.0, 12.0]);
+        assert_eq!(radius, Some(8.0));
+        assert_eq!(
+            shadow,
+            Some(link_peek::CardShadow {
+                opacity: 0.3,
+                blur: 4.0,
+                y: 1.0
+            })
+        );
+        let open = open.expect("an open spring");
+        let close = close.expect("a close spring");
+        assert!((open.response - 0.245).abs() < 1e-6);
+        assert!((open.damping_ratio - 0.865).abs() < 1e-6);
+        assert!((close.response - 0.225).abs() < 1e-6);
+        assert!((close.damping_ratio - 0.895).abs() < 1e-6);
+        assert_eq!(hit, 24.0);
+        assert!(fade.is_some_and(|d| (d.as_secs_f32() - 0.16).abs() < 1e-6));
+    }
+
+    #[test]
+    fn hover_card_and_switcher_accessors_keep_today_without_a_look() {
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Clear);
+        let seen = (
+            hover_card::delay(),
+            tab_switcher::card_or(168.0),
+            tab_switcher::card_height_or(105.0),
+            tab_switcher::radius_or(12.0),
+            tab_switcher::gap_or(4.0),
+        );
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert_eq!(
+            seen,
+            (
+                std::time::Duration::from_millis(crate::motion::HOVER_CARD_DELAY_MS),
+                168.0,
+                105.0,
+                12.0,
+                4.0
+            )
+        );
+    }
+
+    #[test]
+    fn hover_card_and_switcher_accessors_follow_a_look_that_tunes_them() {
+        wear(serde_json::json!({"metrics": {
+            "hoverCard": {"delay": 0.2},
+            "tabSwitcher": {"card": 160, "cardHeight": 126, "radius": 10, "gap": 8}
+        }}));
+        let seen = (
+            hover_card::delay(),
+            tab_switcher::card_or(168.0),
+            tab_switcher::card_height_or(105.0),
+            tab_switcher::radius_or(12.0),
+            tab_switcher::gap_or(4.0),
+        );
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert!((seen.0.as_secs_f32() - 0.2).abs() < 1e-6);
+        assert_eq!((seen.1, seen.2, seen.3, seen.4), (160.0, 126.0, 10.0, 8.0));
+    }
+
+    #[test]
+    fn a_switcher_tuned_in_part_keeps_the_rest_stock() {
+        wear(serde_json::json!({"metrics": {"tabSwitcher": {"gap": 8}}}));
+        let seen = (
+            hover_card::delay(),
+            tab_switcher::card_or(168.0),
+            tab_switcher::card_height_or(105.0),
+            tab_switcher::radius_or(12.0),
+            tab_switcher::gap_or(4.0),
+        );
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert_eq!(
+            seen,
+            (
+                std::time::Duration::from_millis(crate::motion::HOVER_CARD_DELAY_MS),
+                168.0,
+                105.0,
+                12.0,
+                8.0
+            )
+        );
+    }
+
+    fn sidebar_sizes() -> [f32; 5] {
+        [
+            sidebar_text::row_or(13.0),
+            sidebar_text::field_or(13.0),
+            sidebar_text::space_title_or(13.0),
+            sidebar_text::header_glyph_or(15.0),
+            sidebar_text::new_button_glyph_or(14.0),
+        ]
+    }
+
+    #[test]
+    fn sidebar_text_sizes_keep_today_without_a_look() {
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Clear);
+        let seen = sidebar_sizes();
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert_eq!(seen, [13.0, 13.0, 13.0, 15.0, 14.0]);
+    }
+
+    #[test]
+    fn sidebar_text_sizes_follow_a_look_that_tunes_them() {
+        wear(serde_json::json!({"metrics": {
+            "sidebarText": {"row": 14},
+            "headerButtons": {"glyph": 16},
+            "profileDock": {"newGlyph": 17}
+        }}));
+        let seen = sidebar_sizes();
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert_eq!(seen, [14.0, 13.0, 13.0, 16.0, 17.0]);
+    }
+
+    #[test]
+    fn a_peek_tuned_on_one_axis_keeps_the_other_stock() {
+        wear(serde_json::json!({"metrics": {"peek": {"insetY": 12, "openResponse": 0.3}}}));
+        let inset = link_peek::inset_or([16.0, 44.0]);
+        let open = link_peek::open_spring();
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert_eq!(inset, [16.0, 12.0]);
+        assert_eq!(open.map(|s| s.damping_ratio), Some(1.0));
+    }
+
+    #[test]
+    fn little_ardia_sizes_are_todays_without_a_look() {
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Clear);
+        let default = little_ardia_default_size();
+        let min = little_ardia_min_size();
+        let fitted = little_ardia_size([100.0, 100.0], [3000.0, 2000.0]);
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert_eq!(default, LITTLE_ARDIA_DEFAULT_SIZE);
+        assert_eq!(min, LITTLE_ARDIA_MIN_SIZE);
+        assert_eq!(fitted, LITTLE_ARDIA_MIN_SIZE);
+    }
+
+    #[test]
+    fn little_ardia_sizes_follow_a_look_that_tunes_them() {
+        wear(serde_json::json!({"metrics": {"smallWindow": {
+            "width": 1185, "height": 832, "minWidth": 300, "minHeight": 360
+        }}}));
+        let default = little_ardia_default_size();
+        let min = little_ardia_min_size();
+        let fitted = little_ardia_size([100.0, 100.0], [3000.0, 2000.0]);
+        let capped = little_ardia_size([1185.0, 832.0], [1000.0, 800.0]);
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert_eq!(default, [1185.0, 832.0]);
+        assert_eq!(min, [300.0, 360.0]);
+        assert_eq!(fitted, [300.0, 360.0]);
+        assert_eq!(capped, [800.0, 640.0]);
     }
 }

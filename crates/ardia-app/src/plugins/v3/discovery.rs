@@ -95,13 +95,17 @@ pub fn load(dir: &Path, name: &str) -> Option<Result<ManifestV3, Vec<String>>> {
         return None;
     }
     Some(parse(&text).and_then(|mut manifest| {
-        if manifest.id == name {
-            super::extension_access::load(dir, &mut manifest).map_err(|problem| vec![problem])?;
+        if manifest.id != name {
+            return Err(vec![format!(
+                "{MANIFEST_FILE}: id must be {name}, the folder's name"
+            )]);
+        }
+        super::extension_access::load(dir, &mut manifest).map_err(|problem| vec![problem])?;
+        let problems = super::theme_files::check_themes(dir, &manifest);
+        if problems.is_empty() {
             Ok(manifest)
         } else {
-            Err(vec![format!(
-                "{MANIFEST_FILE}: id must be {name}, the folder's name"
-            )])
+            Err(problems)
         }
     }))
 }

@@ -3,6 +3,10 @@ use std::time::{Duration, Instant};
 
 use ardia_state::ProfileId;
 
+use crate::sidebar::pager_lead::{
+    LeadingView, StepAction, drag_bounds_from, leading_view, release_target_from, step_action,
+    towards,
+};
 pub use crate::swipe_pager::{
     CANCEL_DOMINANCE, Gate, Phase, RELEASE_VELOCITY, RUBBER_COEFFICIENT, RUBBER_LIMIT,
     SETTLE_RESPONSE, START_DISTANCE, START_DOMINANCE, WHEEL_BURST, WHEEL_COOLDOWN, WHEEL_QUIET,
@@ -25,18 +29,48 @@ pub fn drag_bounds(home: usize, position: f32, pages: usize) -> (usize, usize) {
     (lo, hi)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageTarget {
+    Library,
+    Profile(usize),
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SwipeOutcome {
-    pub target: Option<usize>,
+    pub target: Option<PageTarget>,
     pub detent: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pages {
-    home: usize,
-    lo: usize,
-    hi: usize,
-    detent: usize,
+    home: i32,
+    floor: i32,
+    lo: i32,
+    hi: i32,
+    detent: i32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Lead {
+    anchor: Option<usize>,
+    heading: bool,
+    on_rest: bool,
+    available: bool,
+    reachable: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Claim {
+    #[default]
+    Open,
+    Paging,
+    Scrolling,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shown {
+    pub page: f32,
+    pub lead: f32,
 }
 
 fn profile_wheel() -> WheelBurst {
@@ -55,6 +89,10 @@ pub struct Pager {
     index: usize,
     wheel: WheelBurst,
     own_switch: Option<ProfileId>,
+    lead: Lead,
+    arriving: bool,
+    barred: bool,
+    claim: Claim,
 }
 
 impl Default for Pager {
@@ -66,13 +104,18 @@ impl Default for Pager {
             index: 0,
             wheel: profile_wheel(),
             own_switch: None,
+            lead: Lead::default(),
+            arriving: false,
+            barred: false,
+            claim: Claim::Open,
         }
     }
 }
 
 impl Pager {
     pub fn sync(&mut self, profile: &ProfileId, index: Option<usize>, now: Instant) -> f32 {
-        let Some(index) = index else {
+        let leading = self.lead.anchor.is_some() || self.lead.on_rest;
+        let Some(index) = index.or_else(|| leading.then_some(0)) else {
             self.index = 0;
             self.profile = Some(profile.clone());
             self.swipe.drop_gesture();
@@ -81,24 +124,207 @@ impl Pager {
             return 0.0;
         };
         self.index = index;
+        self.swipe.set_still(crate::sidebar::motion_clock::still());
         if self.profile.as_ref() != Some(profile) {
             let ours = self.own_switch.as_ref() == Some(profile);
             self.own_switch = None;
             self.profile = Some(profile.clone());
-            if !ours {
+            if self.lead.anchor.is_some() && !ours {
+                self.reanchor(index);
+            } else if !ours {
                 self.swipe.drop_gesture();
                 self.pages = None;
                 self.swipe.place(index as f32);
             }
+        } else if self.lead.anchor.is_some_and(|anchor| anchor != index) {
+            self.reanchor(index);
         }
-        if self.swipe.idle() && (self.swipe.last_position() - index as f32).abs() > REST {
-            self.swipe.place(index as f32);
+        let rest = self.selected() as f32;
+        if self.swipe.idle() && (self.swipe.last_position() - rest).abs() > REST {
+            self.swipe.place(rest);
         }
-        self.position(now)
+        let position = self.position(now);
+        self.rested(now);
+        position
+    }
+
+    pub fn shown(&mut self, now: Instant) -> Shown {
+        let position = self.position(now);
+        self.rested(now);
+        let view = self.view_at(position);
+        Shown {
+            page: view.page_position,
+            lead: view.lead,
+        }
+    }
+
+    pub fn set_leading(&mut self, available: bool, reachable: bool, now: Instant) {
+        self.lead.available = available;
+        self.lead.reachable = available && reachable;
+        if available {
+            return;
+        }
+        self.lead.on_rest = false;
+        if self.lead.heading {
+            self.close_now();
+        } else if !self.swipe.decided() && !self.swipe.animating() {
+            self.lead.anchor = None;
+        }
+        self.rested(now);
+    }
+
+    pub fn heading_leading(&self) -> bool {
+        self.lead.heading || self.lead.on_rest
+    }
+
+    pub fn at_leading(&self) -> bool {
+        self.lead.heading && self.lead.anchor.is_some() && !self.swipe.moving()
+    }
+
+    pub fn has_lead(&self) -> bool {
+        self.lead.anchor.is_some()
+    }
+
+    pub fn open_library(&mut self, now: Instant) -> bool {
+        if !self.lead.available {
+            return false;
+        }
+        self.end_gesture();
+        let velocity = self.coasting(now);
+        let position = self.position(now);
+        if self.lead.anchor.is_none() {
+            let sliding = self
+                .swipe
+                .settling_to()
+                .is_some_and(|to| (to - position).abs() > REST);
+            if sliding {
+                self.lead.on_rest = true;
+                return true;
+            }
+            self.lead.anchor = Some(self.index);
+        }
+        self.lead.on_rest = false;
+        self.lead.heading = true;
+        let target = self.view_at(position).floor as f32;
+        self.swipe
+            .settle_to(target, towards(target, position, velocity), now);
+        true
+    }
+
+    pub fn close_library(&mut self, now: Instant) {
+        self.lead.on_rest = false;
+        let Some(anchor) = self.lead.anchor else {
+            self.lead.heading = false;
+            return;
+        };
+        self.end_gesture();
+        self.lead.heading = false;
+        let velocity = self.coasting(now);
+        let position = self.position(now);
+        let target = anchor as f32;
+        self.swipe
+            .settle_to(target, towards(target, position, velocity), now);
+    }
+
+    pub fn close_now(&mut self) {
+        self.lead = Lead {
+            available: self.lead.available,
+            reachable: self.lead.reachable,
+            ..Lead::default()
+        };
+        self.end_gesture();
+        self.swipe.let_go();
+        self.swipe.place(self.index as f32);
+    }
+
+    pub fn step(&mut self, delta: i32, wrap: bool, count: usize) -> StepAction {
+        step_action(
+            self.lead.anchor,
+            self.selected(),
+            self.lead.available && self.lead.anchor.is_some(),
+            count,
+            delta,
+            wrap,
+        )
+    }
+
+    fn enterable(&self) -> bool {
+        self.lead.reachable && self.index == 0 && !self.arriving
+    }
+
+    fn end_gesture(&mut self) {
+        self.swipe.drop_gesture();
+        self.pages = None;
+    }
+
+    fn coasting(&self, now: Instant) -> f32 {
+        if self.swipe.animating() {
+            self.swipe.settle_velocity(now)
+        } else {
+            0.0
+        }
+    }
+
+    fn selected(&self) -> i32 {
+        match self.lead.anchor {
+            Some(anchor) if self.lead.heading => anchor as i32 - 1,
+            _ => self.index as i32,
+        }
+    }
+
+    fn floor_on(&self) -> bool {
+        self.lead.reachable || (self.lead.available && self.lead.anchor.is_some())
+    }
+
+    fn view_at(&self, position: f32) -> LeadingView {
+        leading_view(self.lead.anchor, self.selected(), position, self.floor_on())
+    }
+
+    fn reanchor(&mut self, index: usize) {
+        let Some(anchor) = self.lead.anchor else {
+            return;
+        };
+        if !self.lead.heading {
+            self.lead.anchor = None;
+            return;
+        }
+        let shift = index as i32 - anchor as i32;
+        self.lead.anchor = Some(index);
+        self.swipe.shift(shift as f32);
+        if let Some(pages) = self.pages.as_mut() {
+            pages.home += shift;
+            pages.floor += shift;
+            pages.lo += shift;
+            pages.hi += shift;
+            pages.detent += shift;
+        }
+    }
+
+    fn rested(&mut self, now: Instant) {
+        if self.swipe.moving() || self.swipe.engaged() {
+            return;
+        }
+        self.arriving = false;
+        if !self.lead.heading
+            && self
+                .lead
+                .anchor
+                .is_some_and(|anchor| self.swipe.last_position() >= anchor as f32 - REST)
+        {
+            self.lead.anchor = None;
+        }
+        if self.lead.on_rest {
+            self.open_library(now);
+        }
     }
 
     pub fn position(&mut self, now: Instant) -> f32 {
         self.swipe.position(now)
+    }
+
+    pub fn set_settle(&mut self, page_settle: Option<f64>) {
+        self.swipe
+            .set_settle_response(page_settle.map_or(SETTLE_RESPONSE, |settle| settle as f32));
     }
 
     pub fn moving(&self) -> bool {
@@ -125,9 +351,62 @@ impl Pager {
         self.swipe.momentum_ended();
     }
 
+    pub fn began_on(&mut self, began: bool, index: usize) {
+        self.barred = !began || index != self.index;
+    }
+
+    pub fn claim(&self) -> Claim {
+        self.claim
+    }
+
+    pub fn route_scroll(&mut self, event: &gpui::ScrollEvent, now: Instant) -> bool {
+        let phased = event.gesture_phase != gpui::ScrollPhase::None
+            || event.momentum_phase != gpui::ScrollPhase::None;
+        if !phased {
+            self.claim = Claim::Open;
+            return false;
+        }
+        match self.claim {
+            Claim::Paging => true,
+            Claim::Scrolling => false,
+            Claim::Open => {
+                let vertical = match event.delta {
+                    gpui::ScrollDelta::Pixels(delta) => delta.y != gpui::px(0.0),
+                    gpui::ScrollDelta::Lines(lines) => lines.y != 0.0,
+                };
+                if vertical && self.swipe.engaged() {
+                    self.claim = Claim::Scrolling;
+                    self.pages = None;
+                    self.swipe.abandon(self.selected() as f32, now);
+                }
+                false
+            }
+        }
+    }
+
+    pub fn trace(&self) -> String {
+        format!(
+            "index={} position={:.3} moving={} engaged={} decided={} arriving={} anchor={:?} heading={} claim={:?}",
+            self.index,
+            self.swipe.last_position(),
+            self.swipe.moving(),
+            self.swipe.engaged(),
+            self.swipe.decided(),
+            self.arriving,
+            self.lead.anchor,
+            self.lead.heading,
+            self.claim,
+        )
+    }
+
     pub fn follow(&mut self, profile: &ProfileId, index: usize, now: Instant, animate: bool) {
         let aimed = self.own_switch.as_ref().or(self.profile.as_ref());
         if aimed.is_none_or(|aimed| aimed == profile) {
+            return;
+        }
+        if self.lead.heading && self.lead.anchor.is_some() {
+            self.own_switch = Some(profile.clone());
+            self.reanchor(index);
             return;
         }
         if animate {
@@ -141,7 +420,13 @@ impl Pager {
         self.swipe.drop_gesture();
         self.pages = None;
         self.own_switch = Some(profile.clone());
+        self.lead.on_rest = false;
+        if self.lead.anchor.is_some() {
+            self.reanchor(index);
+            self.lead.heading = false;
+        }
         if animate {
+            self.arriving |= index != self.index;
             let velocity = self.swipe.settle_velocity(now);
             self.swipe.settle_to(index as f32, velocity, now);
         } else {
@@ -173,25 +458,37 @@ impl Pager {
         event_time: Option<Duration>,
     ) -> SwipeOutcome {
         let none = SwipeOutcome::default();
-        if width <= 0.0 || pages < 2 {
+        let barred = phase == Phase::Started && std::mem::take(&mut self.barred);
+        let leads = self.lead.anchor.is_some() || self.enterable();
+        if width <= 0.0 || pages == 0 || (pages < 2 && !leads) {
             return none;
         }
-        let rest = self.index as f32;
+        let rest = self.selected() as f32;
         match phase {
             Phase::Prepare => {
+                self.claim = Claim::Open;
                 self.swipe.prepare(now);
                 none
             }
             Phase::Started => {
+                self.claim = Claim::Open;
+                self.lead.on_rest = false;
                 let position = self.position(now);
-                let home = self.index.min(pages - 1);
-                let (lo, hi) = drag_bounds(home, position, pages);
+                let at_rest =
+                    !self.swipe.moving() && !self.swipe.engaged() && position.abs() < REST;
+                if self.lead.anchor.is_none() && !barred && at_rest && self.enterable() {
+                    self.lead.anchor = Some(0);
+                }
+                let home = self.selected().min(pages as i32 - 1);
+                let floor = self.view_at(position).floor;
+                let (lo, hi) = drag_bounds_from(home, position, floor, pages);
                 self.swipe.begin(lo as f32, hi as f32, now, event_time);
                 self.pages = Some(Pages {
                     home,
+                    floor,
                     lo,
                     hi,
-                    detent: (position.round().max(lo as f32) as usize).min(hi),
+                    detent: (position.round() as i32).clamp(lo, hi),
                 });
                 self.track(dx, dy, width, now, event_time)
             }
@@ -200,13 +497,27 @@ impl Pager {
                 let Some(release) = self.swipe.end(dx, dy, width, rest, now) else {
                     return none;
                 };
-                let home = self.pages.take().map_or(self.index, |pages| pages.home);
+                let (home, floor) = self
+                    .pages
+                    .take()
+                    .map_or((self.selected(), 0), |pages| (pages.home, pages.floor));
                 let target = if phase == Phase::Cancelled {
                     home
                 } else {
-                    release_target(release.position, release.velocity, home, pages)
+                    release_target_from(release.position, release.velocity, home, floor, pages)
                 };
                 self.swipe.land(target as f32, release, width, now);
+                let library = self
+                    .lead
+                    .anchor
+                    .is_some_and(|anchor| target == anchor as i32 - 1);
+                self.lead.heading = library;
+                self.arriving |= !library && target != home;
+                let target = if library {
+                    PageTarget::Library
+                } else {
+                    PageTarget::Profile(usize::try_from(target).unwrap_or(0))
+                };
                 SwipeOutcome {
                     target: Some(target),
                     detent: false,
@@ -227,15 +538,17 @@ impl Pager {
         match self.swipe.step(dx, dy, width, now, event_time) {
             Track::Waiting => none,
             Track::Rejected => {
+                self.claim = Claim::Scrolling;
                 self.pages = None;
-                self.swipe.abandon(self.index as f32, now);
+                self.swipe.abandon(self.selected() as f32, now);
                 none
             }
             Track::Moved(position) => {
+                self.claim = Claim::Paging;
                 let Some(pages) = self.pages.as_mut() else {
                     return none;
                 };
-                let nearest = (position.round().max(pages.lo as f32) as usize).min(pages.hi);
+                let nearest = (position.round() as i32).clamp(pages.lo, pages.hi);
                 let detent = nearest != pages.detent;
                 pages.detent = nearest;
                 SwipeOutcome {
@@ -270,7 +583,7 @@ crate::window::forget::window_state! {
 pub fn with_pager<R>(window: &str, f: impl FnOnce(&mut Pager) -> R) -> R {
     PAGERS.with(|pagers| {
         let mut pagers = pagers.borrow_mut();
-        f(pagers.entry(window.to_owned()).or_default())
+        crate::primitives::keyed::with_slot(&mut pagers, window, f)
     })
 }
 
@@ -311,7 +624,36 @@ pub fn pager_position(window: &str, now: Instant) -> Option<f32> {
             .borrow_mut()
             .get_mut(window)
             .filter(|pager| pager.moving())
-            .map(|pager| pager.position(now))
+            .map(|pager| pager.shown(now).page)
+    })
+}
+
+pub fn library_lead(window: &str, now: Instant) -> f32 {
+    PAGERS.with(|pagers| {
+        pagers
+            .borrow_mut()
+            .get_mut(window)
+            .map_or(0.0, |pager| pager.shown(now).lead)
+    })
+}
+
+pub fn library_heading(window: &str) -> bool {
+    PAGERS.with(|pagers| {
+        pagers
+            .borrow()
+            .get(window)
+            .is_some_and(Pager::heading_leading)
+    })
+}
+
+pub fn close_every_library() -> usize {
+    PAGERS.with(|pagers| {
+        pagers
+            .borrow_mut()
+            .values_mut()
+            .filter(|pager| pager.has_lead() || pager.heading_leading())
+            .map(Pager::close_now)
+            .count()
     })
 }
 
@@ -418,7 +760,7 @@ mod tests {
             3,
             now + Duration::from_millis(16),
         );
-        assert_eq!(outcome.target, Some(1));
+        assert_eq!(outcome.target, Some(PageTarget::Profile(1)));
         assert!(pager.moving());
         assert!(pager.swallows_momentum());
     }
@@ -541,7 +883,7 @@ mod tests {
             stray_phase(gpui::ScrollPhase::Ended, gpui::TouchPhase::Moved).expect("an end phase");
         let at = now + Duration::from_secs(2);
         let outcome = pager.swipe(phase, 0.0, 0.0, 200.0, 3, at);
-        assert_eq!(outcome.target, Some(1));
+        assert_eq!(outcome.target, Some(PageTarget::Profile(1)));
         assert!(!pager.engaged());
         let settled = pager.sync(&a, Some(1), at + Duration::from_millis(800));
         assert_eq!(settled, 1.0);
@@ -973,7 +1315,7 @@ mod tests {
         }
         let now = at + Duration::from_millis(8);
         let outcome = pager.swipe(Phase::Ended, 0.0, 0.0, 233.0, 4, now);
-        assert_eq!(outcome.target, Some(1));
+        assert_eq!(outcome.target, Some(PageTarget::Profile(1)));
         pager.note_switch(&b);
         pager.swipe(Phase::Prepare, 0.0, 0.0, 233.0, 4, now);
         let held = pager.sync(&b, Some(1), now);
@@ -997,5 +1339,355 @@ mod tests {
         let later = at + Duration::from_millis(30);
         let position = pager.position(later);
         assert!((0.0..=1.2).contains(&position), "{position}");
+    }
+
+    fn leading_pager(index: usize, now: Instant) -> (Pager, Vec<ProfileId>) {
+        let order: Vec<ProfileId> = ["a", "b", "c"].into_iter().map(ProfileId::new).collect();
+        let mut pager = Pager::default();
+        pager.set_leading(true, true, now);
+        pager.sync(&order[index], Some(index), now);
+        (pager, order)
+    }
+
+    fn drag(pager: &mut Pager, moves: &[f32], now: Instant) -> (Instant, Vec<SwipeOutcome>) {
+        let mut at = now;
+        let mut outcomes = vec![pager.swipe(Phase::Started, 0.0, 0.0, 200.0, 3, at)];
+        for dx in moves {
+            at += Duration::from_millis(16);
+            outcomes.push(pager.swipe(Phase::Moved, *dx, 0.0, 200.0, 3, at));
+        }
+        at += Duration::from_millis(400);
+        outcomes.push(pager.swipe(Phase::Ended, 0.0, 0.0, 200.0, 3, at));
+        (at, outcomes)
+    }
+
+    fn settled(pager: &mut Pager, at: Instant) -> Shown {
+        let later = at + Duration::from_secs(2);
+        pager.shown(later);
+        pager.shown(later)
+    }
+
+    #[test]
+    fn with_the_library_off_the_floor_stays_at_the_first_profile() {
+        let now = crate::sidebar::motion_clock::now();
+        let mut pager = Pager::default();
+        pager.sync(&ProfileId::new("a"), Some(0), now);
+        let (at, outcomes) = drag(&mut pager, &[60.0, 60.0, 60.0], now);
+        assert_eq!(
+            outcomes.last().unwrap().target,
+            Some(PageTarget::Profile(0))
+        );
+        assert!(outcomes.iter().all(|outcome| !outcome.detent));
+        assert_eq!(
+            settled(&mut pager, at),
+            Shown {
+                page: 0.0,
+                lead: 0.0
+            }
+        );
+        assert!(!pager.has_lead());
+        assert_eq!(pager.step(-1, false, 3), StepAction::Stay);
+    }
+
+    #[test]
+    fn swiping_back_from_the_first_profile_reaches_the_library() {
+        let now = crate::sidebar::motion_clock::now();
+        let (mut pager, _) = leading_pager(0, now);
+        let (at, outcomes) = drag(&mut pager, &[60.0; 5], now);
+        assert_eq!(outcomes.last().unwrap().target, Some(PageTarget::Library));
+        assert!(outcomes.iter().any(|outcome| outcome.detent));
+        assert!(pager.heading_leading());
+        let shown = settled(&mut pager, at);
+        assert_eq!(shown.page, 0.0);
+        assert!((shown.lead - 1.0).abs() < 1e-3, "{shown:?}");
+        assert!(pager.at_leading());
+    }
+
+    #[test]
+    fn swiping_past_the_library_rubber_bands_and_stays() {
+        let now = crate::sidebar::motion_clock::now();
+        let (mut pager, _) = leading_pager(0, now);
+        assert!(pager.open_library(now));
+        let open = now + Duration::from_secs(2);
+        pager.shown(open);
+        pager.swipe(Phase::Started, 0.0, 0.0, 200.0, 3, open);
+        let mut at = open;
+        for _ in 0..4 {
+            at += Duration::from_millis(16);
+            pager.swipe(Phase::Moved, 80.0, 0.0, 200.0, 3, at);
+        }
+        let stretched = pager.shown(at);
+        assert!(
+            stretched.lead > 1.0 && stretched.lead < 2.0,
+            "{stretched:?}"
+        );
+        let ended = pager.swipe(
+            Phase::Ended,
+            0.0,
+            0.0,
+            200.0,
+            3,
+            at + Duration::from_millis(400),
+        );
+        assert_eq!(ended.target, Some(PageTarget::Library));
+        let shown = settled(&mut pager, at);
+        assert!((shown.lead - 1.0).abs() < 1e-3, "{shown:?}");
+    }
+
+    #[test]
+    fn swiping_forward_from_the_library_lands_on_its_anchor() {
+        let now = crate::sidebar::motion_clock::now();
+        let (mut pager, _) = leading_pager(0, now);
+        assert!(pager.open_library(now));
+        let open = now + Duration::from_secs(2);
+        pager.shown(open);
+        let (at, outcomes) = drag(&mut pager, &[-60.0, -60.0, -60.0], open);
+        assert_eq!(
+            outcomes.last().unwrap().target,
+            Some(PageTarget::Profile(0))
+        );
+        assert!(!pager.heading_leading());
+        assert_eq!(
+            settled(&mut pager, at),
+            Shown {
+                page: 0.0,
+                lead: 0.0
+            }
+        );
+        assert!(!pager.has_lead());
+    }
+
+    #[test]
+    fn turning_the_setting_off_jumps_home() {
+        let now = crate::sidebar::motion_clock::now();
+        let (mut pager, _) = leading_pager(1, now);
+        assert!(pager.open_library(now));
+        let midway = now + Duration::from_millis(60);
+        assert!(pager.shown(midway).lead > 0.0);
+        pager.set_leading(false, false, midway);
+        assert_eq!(
+            pager.shown(midway),
+            Shown {
+                page: 1.0,
+                lead: 0.0
+            }
+        );
+        assert!(!pager.heading_leading() && !pager.has_lead());
+        assert!(!pager.open_library(midway));
+    }
+
+    #[test]
+    fn the_library_opens_from_any_profile_and_reanchors_when_it_moves() {
+        let now = crate::sidebar::motion_clock::now();
+        let (mut pager, order) = leading_pager(1, now);
+        assert!(pager.open_library(now));
+        let open = now + Duration::from_secs(2);
+        assert!((pager.shown(open).lead - 1.0).abs() < 1e-3);
+        pager.sync(&order[1], Some(2), open);
+        assert_eq!(
+            pager.shown(open),
+            Shown {
+                page: 2.0,
+                lead: 1.0
+            }
+        );
+        pager.sync(&order[0], Some(0), open);
+        assert_eq!(
+            pager.shown(open),
+            Shown {
+                page: 0.0,
+                lead: 1.0
+            }
+        );
+        assert!(pager.heading_leading());
+    }
+
+    #[test]
+    fn a_profile_switch_while_open_keeps_the_library_open() {
+        let now = crate::sidebar::motion_clock::now();
+        let (mut pager, order) = leading_pager(0, now);
+        assert!(pager.open_library(now));
+        let open = now + Duration::from_secs(2);
+        pager.shown(open);
+        pager.follow(&order[2], 2, open, true);
+        pager.sync(&order[2], Some(2), open);
+        assert_eq!(
+            pager.shown(open),
+            Shown {
+                page: 2.0,
+                lead: 1.0
+            }
+        );
+    }
+
+    #[test]
+    fn closing_onto_a_profile_settles_on_it() {
+        let now = crate::sidebar::motion_clock::now();
+        let (mut pager, order) = leading_pager(0, now);
+        assert!(pager.open_library(now));
+        let open = now + Duration::from_secs(2);
+        pager.shown(open);
+        pager.page_to(&order[2], 2, open, true);
+        assert!(!pager.heading_leading());
+        pager.sync(&order[2], Some(2), open);
+        assert_eq!(
+            settled(&mut pager, open),
+            Shown {
+                page: 2.0,
+                lead: 0.0
+            }
+        );
+        assert!(!pager.has_lead());
+    }
+
+    #[test]
+    fn wheel_steps_never_open_the_library_but_switch_out_of_it() {
+        let now = crate::sidebar::motion_clock::now();
+        let (mut pager, _) = leading_pager(0, now);
+        assert_eq!(pager.step(-1, false, 3), StepAction::Stay);
+        assert!(pager.open_library(now));
+        assert_eq!(pager.step(1, false, 3), StepAction::Switch(0));
+        assert_eq!(pager.step(-1, false, 3), StepAction::Stay);
+    }
+
+    #[test]
+    fn a_swipe_that_begins_while_the_first_space_slides_in_stays_out_of_the_library() {
+        let now = crate::sidebar::motion_clock::now();
+        let (mut pager, order) = leading_pager(1, now);
+        pager.page_to(&order[0], 0, now, true);
+        pager.sync(&order[0], Some(0), now);
+        let sliding = now + Duration::from_millis(30);
+        pager.swipe(Phase::Prepare, 0.0, 0.0, 200.0, 3, sliding);
+        pager.began_on(true, 0);
+        let (_, outcomes) = drag(&mut pager, &[60.0; 5], sliding);
+        assert_eq!(
+            outcomes.last().unwrap().target,
+            Some(PageTarget::Profile(0))
+        );
+        assert!(!pager.has_lead() && !pager.heading_leading());
+    }
+
+    #[test]
+    fn only_a_real_began_on_the_resting_first_space_reaches_the_library() {
+        let now = crate::sidebar::motion_clock::now();
+        let library = |began: bool, from: usize| {
+            let (mut pager, _) = leading_pager(0, now);
+            pager.began_on(began, from);
+            let (_, outcomes) = drag(&mut pager, &[60.0; 5], now);
+            outcomes.last().unwrap().target == Some(PageTarget::Library)
+        };
+        assert!(library(true, 0));
+        assert!(!library(false, 0), "a start without a began phase");
+        assert!(!library(true, 1), "a began seen on another space");
+    }
+
+    #[test]
+    fn a_bar_lasts_for_one_start_only() {
+        let now = crate::sidebar::motion_clock::now();
+        let (mut pager, _) = leading_pager(0, now);
+        pager.began_on(false, 0);
+        let (at, outcomes) = drag(&mut pager, &[60.0; 5], now);
+        assert_eq!(
+            outcomes.last().unwrap().target,
+            Some(PageTarget::Profile(0))
+        );
+        let rested = at + Duration::from_secs(2);
+        settled(&mut pager, rested);
+        let (_, outcomes) = drag(&mut pager, &[60.0; 5], rested);
+        assert_eq!(outcomes.last().unwrap().target, Some(PageTarget::Library));
+    }
+
+    fn scroll(
+        dx: f32,
+        dy: f32,
+        gesture: gpui::ScrollPhase,
+        momentum: gpui::ScrollPhase,
+    ) -> gpui::ScrollEvent {
+        gpui::ScrollEvent {
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(dx), gpui::px(dy))),
+            gesture_phase: gesture,
+            momentum_phase: momentum,
+            ..gpui::ScrollEvent::default()
+        }
+    }
+
+    #[test]
+    fn a_horizontal_swipe_holds_its_vertical_deltas_and_momentum_until_the_next_gesture() {
+        use gpui::ScrollPhase::{Began, Changed, Ended, None as Off};
+        let now = crate::sidebar::motion_clock::now();
+        let (mut pager, _) = leading_pager(0, now);
+        assert!(pager.open_library(now));
+        let open = now + Duration::from_secs(2);
+        settled(&mut pager, open);
+        pager.swipe(Phase::Started, 0.0, 0.0, 200.0, 3, open);
+        assert!(!pager.route_scroll(&scroll(0.0, 0.0, Began, Off), open));
+        pager.swipe(Phase::Moved, -20.0, -3.0, 200.0, 3, open);
+        assert_eq!(pager.claim(), Claim::Paging);
+        assert!(pager.route_scroll(&scroll(-20.0, -3.0, Changed, Off), open));
+        pager.swipe(Phase::Ended, 0.0, 0.0, 200.0, 3, open);
+        assert!(pager.route_scroll(&scroll(0.0, 0.0, Ended, Off), open));
+        assert!(pager.route_scroll(&scroll(-8.0, -6.0, Off, Changed), open));
+        assert!(pager.route_scroll(&scroll(0.0, 0.0, Off, Ended), open));
+        pager.swipe(Phase::Started, 0.0, 0.0, 200.0, 3, open);
+        assert_eq!(pager.claim(), Claim::Open);
+        assert!(!pager.route_scroll(&scroll(0.0, -5.0, Changed, Off), open));
+    }
+
+    #[test]
+    fn a_vertical_scroll_keeps_the_pager_out_until_the_next_gesture() {
+        use gpui::ScrollPhase::{Changed, None as Off};
+        let now = crate::sidebar::motion_clock::now();
+        let (mut pager, _) = leading_pager(0, now);
+        assert!(pager.open_library(now));
+        let open = now + Duration::from_secs(2);
+        settled(&mut pager, open);
+        pager.swipe(Phase::Started, 0.0, 0.0, 200.0, 3, open);
+        pager.swipe(Phase::Moved, 0.0, -6.0, 200.0, 3, open);
+        assert!(!pager.route_scroll(&scroll(0.0, -6.0, Changed, Off), open));
+        assert_eq!(pager.claim(), Claim::Scrolling);
+        for _ in 0..5 {
+            assert_eq!(
+                pager.swipe(Phase::Moved, -40.0, 0.0, 200.0, 3, open),
+                SwipeOutcome::default()
+            );
+            assert!(!pager.route_scroll(&scroll(-40.0, 0.0, Changed, Off), open));
+        }
+        assert_eq!(
+            pager.swipe(Phase::Ended, 0.0, 0.0, 200.0, 3, open),
+            SwipeOutcome::default()
+        );
+        assert!(pager.heading_leading());
+        assert!(!pager.route_scroll(&scroll(0.0, -4.0, Off, Changed), open));
+    }
+
+    #[test]
+    fn a_wheel_without_phases_is_never_held() {
+        use gpui::ScrollPhase::None as Off;
+        let now = crate::sidebar::motion_clock::now();
+        let (mut pager, _) = leading_pager(0, now);
+        pager.swipe(Phase::Started, 0.0, 0.0, 200.0, 3, now);
+        pager.swipe(Phase::Moved, -20.0, 0.0, 200.0, 3, now);
+        assert_eq!(pager.claim(), Claim::Paging);
+        assert!(!pager.route_scroll(&scroll(0.0, -4.0, Off, Off), now));
+        assert_eq!(pager.claim(), Claim::Open);
+    }
+
+    #[test]
+    fn reduced_motion_rests_the_library_at_once() {
+        let now = crate::sidebar::motion_clock::now();
+        let (mut pager, order) = leading_pager(0, now);
+        crate::sidebar::motion_clock::note_still(true);
+        pager.sync(&order[0], Some(0), now);
+        assert!(pager.open_library(now));
+        let shown = pager.shown(now);
+        crate::sidebar::motion_clock::note_still(false);
+        assert_eq!(
+            shown,
+            Shown {
+                page: 0.0,
+                lead: 1.0
+            }
+        );
+        assert!(!pager.moving());
     }
 }

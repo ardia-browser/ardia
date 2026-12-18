@@ -267,7 +267,7 @@ fn frame_rect(window: &BrowserWindow, fallback: Rect) -> Rect {
 
 fn little_ardia_frame(saved: [f64; 2]) -> Rect {
     let [width, height] = saved;
-    let fallback = ardia_theme::layout::LITTLE_ARDIA_DEFAULT_SIZE;
+    let fallback = ardia_theme::layout::little_ardia_default_size();
     let side = |value: f64, default: f32| {
         if value.is_finite() && value > 0.0 {
             value
@@ -3204,6 +3204,26 @@ mod little_frame_tests {
         }
     }
 
+    #[test]
+    fn little_ardia_without_a_saved_size_opens_at_the_themes_size() {
+        let mut problems = Vec::new();
+        let doc = serde_json::json!({"metrics": {"smallWindow": {"width": 1185, "height": 832}}});
+        let look = ardia_theme::theme_look::parse_look(
+            "t.json",
+            doc.as_object().expect("an object"),
+            &mut problems,
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(look),
+        );
+        let unsaved = little_ardia_frame([0.0, f64::INFINITY]);
+        let saved = little_ardia_frame([700.0, 500.0]);
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!((unsaved.width, unsaved.height), (1185.0, 832.0));
+        assert_eq!((saved.width, saved.height), (700.0, 500.0));
+    }
+
     fn coordinator_with_mock() -> (Arc<AppCoordinator>, Arc<ardia_engine::MockBrowserEngine>) {
         coordinator_with_backend(EngineBackend::Mock)
     }
@@ -3407,9 +3427,11 @@ mod little_frame_tests {
 
     #[test]
     fn little_ardia_frame_and_chromium_loading_color_updates() {
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
         let frame = little_ardia_frame([900.0, 640.0]);
-        assert_eq!((frame.width, frame.height), (900.0, 640.0));
         let broken = little_ardia_frame([f64::NAN, -4.0]);
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!((frame.width, frame.height), (900.0, 640.0));
         assert_eq!((broken.width, broken.height), (900.0, 640.0));
 
         let (app, engine) = coordinator_with_backend(EngineBackend::Mac);

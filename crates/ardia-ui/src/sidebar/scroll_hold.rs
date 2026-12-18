@@ -50,18 +50,18 @@ pub fn hold_enter(
         return false;
     }
     let start_settling = HELD.with(|held| {
-        let mut held = held.borrow_mut();
-        let entry = held.entry(window_key.to_owned()).or_default();
-        entry.entered += 1;
-        let entered = entry.entered;
-        if entry
-            .enters
-            .insert(row.to_owned(), (entered, enter))
-            .is_none()
-        {
-            ardia_telemetry::counts::count("sidebar_scroll_held_hovers");
-        }
-        !std::mem::replace(&mut entry.settling, true)
+        crate::primitives::keyed::with_slot(&mut held.borrow_mut(), window_key, |entry| {
+            entry.entered += 1;
+            let entered = entry.entered;
+            if entry
+                .enters
+                .insert(row.to_owned(), (entered, enter))
+                .is_none()
+            {
+                ardia_telemetry::counts::count("sidebar_scroll_held_hovers");
+            }
+            !std::mem::replace(&mut entry.settling, true)
+        })
     });
     if start_settling {
         settle_when_still(window_key.to_owned(), window, cx);

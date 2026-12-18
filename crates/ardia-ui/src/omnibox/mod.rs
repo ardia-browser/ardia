@@ -49,6 +49,12 @@ pub use view::command_panel;
 
 pub const SUGGESTION_LIMIT: usize = 8;
 pub const OPEN_TAB_START_LIMIT: usize = 8;
+
+pub fn suggestion_limit(variant: Variant) -> usize {
+    variant
+        .tuned(ardia_theme::theme_look::Metric::CommandBarMaxRows)
+        .map_or(SUGGESTION_LIMIT, |rows| rows.round() as usize)
+}
 pub const ADD_CHIP_OTHER_TABS: usize = 12;
 pub const PROVIDER_MAX_QUERY: usize = 512;
 
@@ -1038,7 +1044,7 @@ impl CommandPanel {
         let active = state.shown_page(window.as_str());
         let current_tab: Option<&TabId> = active.map(|t| &t.id).filter(|_| self.new_tab.is_none());
         let mut options = SuggestOptions::new(&default_engine, now);
-        options.limit = SUGGESTION_LIMIT;
+        options.limit = suggestion_limit(self.variant);
         options.prepared_actions = &self.actions;
         let groups = organize::groups::actions(state, window.as_str(), &self.typed);
         options.group_actions = &groups;

@@ -40,6 +40,34 @@ const MIN_FIELD: f32 = 44.;
 const ROW_INSETS: f32 = 2. * (POPOVER_BORDER + NARROW_PADDING);
 const PANE_INSETS: f32 = ROW_INSETS + 2. * NARROW_PADDING;
 pub(crate) const MIN_FIND_PANE: f32 = MIN_FIELD + PANE_INSETS;
+const BUTTON_ROOM: f32 = 8.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FindLook {
+    pub height: f32,
+    pub radius: f32,
+    pub button: f32,
+    pub button_radius: f32,
+}
+
+impl FindLook {
+    pub fn from_metrics(metric: impl Fn(ardia_theme::theme_look::Metric) -> Option<f32>) -> Self {
+        use ardia_theme::theme_look::Metric;
+        let height = metric(Metric::FindBarHeight).unwrap_or(FIND_HEIGHT);
+        let radius =
+            metric(Metric::FindBarRadius).unwrap_or_else(ardia_theme::tokens::radius::panel);
+        FindLook {
+            height,
+            radius,
+            button: BUTTON_BOX.min(height - BUTTON_ROOM),
+            button_radius: BUTTON_RADIUS.min(radius),
+        }
+    }
+
+    pub fn current() -> Self {
+        FindLook::from_metrics(ardia_theme::theme_look::metric)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MatchCount {
@@ -106,10 +134,16 @@ pub fn with_shortcut(title: &str, hint: Option<String>) -> SharedString {
     }
 }
 
-fn find_button(id: &'static str, glyph: Icon, c: &Chrome, live: bool) -> IconButton {
+fn find_button(
+    id: &'static str,
+    glyph: Icon,
+    c: &Chrome,
+    look: &FindLook,
+    live: bool,
+) -> IconButton {
     IconButton::new(id, glyph, c.p)
         .when(live, |button| button.selector(id))
-        .square(BUTTON_BOX, BUTTON_RADIUS)
+        .square(look.button, look.button_radius)
         .glyph(BUTTON_GLYPH)
 }
 
@@ -233,7 +267,7 @@ fn replace_button(c: &Chrome, width: f32, live: bool, has_query: bool, all: bool
     let title = if all { "All" } else { REPLACE_PLACEHOLDER };
     let msg = Msg::Find(FindMsg::Replace { all });
     if !all && width < 72. {
-        return find_button(id, Icon::SwapVertical, c, true)
+        return find_button(id, Icon::SwapVertical, c, &FindLook::current(), true)
             .disabled(!enabled)
             .tooltip(title, p)
             .on_click(c.emit.click(msg))
@@ -404,7 +438,12 @@ pub fn find_bar_rect(page: Rect, corner_plate: Option<Rect>) -> Rect {
     let left = page.right() - margin - width;
     let edge =
         crate::window::caption_buttons::top_below_corner_plate(corner_plate, left, width, page.y);
-    Rect::new(left, edge + FIND_TOP, width, row_height(width, FIND_HEIGHT))
+    Rect::new(
+        left,
+        edge + FIND_TOP,
+        width,
+        row_height(width, FindLook::current().height),
+    )
 }
 
 fn find_row(
@@ -428,7 +467,7 @@ fn find_row(
     let (size, gap, right, height) = if replace {
         (14., 4., 6., REPLACE_HEIGHT)
     } else {
-        (15., 2., 4., FIND_HEIGHT)
+        (15., 2., 4., FindLook::current().height)
     };
     let field = div()
         .flex()
@@ -522,6 +561,7 @@ pub fn find_bar(
         (left, top)
     };
     let has_query = !find.query.is_empty();
+    let look = FindLook::current();
     let buttons = div()
         .flex_none()
         .max_w_full()
@@ -531,7 +571,7 @@ pub fn find_bar(
         .items_center()
         .gap(px(2.))
         .child(
-            find_button("find-previous", Icon::ChevronUp, c, live)
+            find_button("find-previous", Icon::ChevronUp, c, &look, live)
                 .disabled(none)
                 .tooltip(
                     with_shortcut(
@@ -546,7 +586,7 @@ pub fn find_bar(
                 ),
         )
         .child(
-            find_button("find-next", Icon::ChevronDown, c, live)
+            find_button("find-next", Icon::ChevronDown, c, &look, live)
                 .disabled(none)
                 .tooltip(
                     with_shortcut("Next", crate::keybindings::hint(c.state, "findNext")),
@@ -558,7 +598,7 @@ pub fn find_bar(
             this.child(div().mx(px(4.)).child(divider(18., p.divider)))
         })
         .child(
-            find_button("find-close", Icon::XMark, c, live)
+            find_button("find-close", Icon::XMark, c, &look, live)
                 .tooltip("Done (Esc)", p)
                 .on_click(c.emit.click(Msg::FindIn(pane.tab.clone(), FindMsg::Close))),
         );
@@ -589,7 +629,7 @@ pub fn find_bar(
     crate::primitives::controls::glass_panel(
         SharedString::from(format!("find-bar:{}", pane.tab)),
         p.glass,
-        FIND_RADIUS,
+        look.radius,
         p,
     )
     .occlude()
@@ -622,6 +662,48 @@ pub fn find_bar(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unthemed_find_bar_keeps_todays_size() {
+        let look = FindLook::from_metrics(|_| None);
+        assert_eq!(look.height, FIND_HEIGHT);
+        assert_eq!(look.radius, FIND_RADIUS);
+        assert_eq!(look.button, BUTTON_BOX);
+        assert_eq!(look.button_radius, BUTTON_RADIUS);
+    }
+
+    #[test]
+    fn the_find_bar_reads_the_worn_theme_and_nothing_else() {
+        let parsed = ardia_theme::theme_file::parse_theme_file(
+            "t.json",
+            r#"{"metrics": {"findBar": {"height": 32, "radius": 5}}}"#,
+        );
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(parsed.look),
+        );
+        let worn = FindLook::current();
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        let bare = FindLook::current();
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!((worn.height, worn.radius, worn.button), (32.0, 5.0, 24.0));
+        assert_eq!((bare.height, bare.radius), (FIND_HEIGHT, FIND_RADIUS));
+    }
+
+    #[test]
+    fn a_short_find_bar_shrinks_its_buttons_to_fit() {
+        use ardia_theme::theme_look::Metric;
+        let look = FindLook::from_metrics(|metric| match metric {
+            Metric::FindBarHeight => Some(32.0),
+            Metric::FindBarRadius => Some(5.0),
+            _ => None,
+        });
+        assert_eq!((look.height, look.radius), (32.0, 5.0));
+        assert_eq!(look.button, 24.0);
+        assert_eq!(look.button_radius, 4.0);
+    }
+
     #[test]
     fn replace_drafts_belong_to_their_tab_and_go_when_its_bar_goes() {
         let (a, b) = (ardia_state::TabId::from("a"), ardia_state::TabId::from("b"));
@@ -654,8 +736,6 @@ mod tests {
             Some(String::new())
         );
     }
-
-    use super::*;
 
     #[test]
     fn two_narrow_neighbours_both_get_room_for_a_whole_query_field() {

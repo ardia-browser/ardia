@@ -30,6 +30,14 @@ impl Tx<'_> {
         });
         let mut profile = Profile::new(id.clone(), name, color, self.now);
         profile.icon = icon;
+        if ardia_theme::theme_look::space_defaults().is_some() {
+            profile.theme = Some(Arc::new(ardia_theme::ProfileTheme::solid(
+                color.spec().swatch,
+                None,
+                None,
+            )));
+            profile.seen_theme = Some(profile.theme.clone());
+        }
         Arc::make_mut(&mut self.s.profiles).insert(id.clone(), Arc::new(profile));
         Arc::make_mut(&mut self.s.profile_order).push(id.clone());
         self.out.changes.note(Topics::PROFILES, false);

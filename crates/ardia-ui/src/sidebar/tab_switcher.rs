@@ -79,12 +79,29 @@ pub fn keys_held_in(
     keys_held(binding, pressed.control, pressed.command, pressed.option)
 }
 
-pub fn shot_height() -> f32 {
-    (CARD / SHOT_ASPECT).round()
+pub fn card_width() -> f32 {
+    ardia_theme::layout::tab_switcher::card_or(CARD)
+}
+
+pub fn gap() -> f32 {
+    ardia_theme::layout::tab_switcher::gap_or(GAP)
+}
+
+pub fn card_radius() -> f32 {
+    ardia_theme::layout::tab_switcher::radius_or(CARD_RADIUS)
+}
+
+pub fn card_chrome_height() -> f32 {
+    LABEL + 2.0 * CARD_INSET
 }
 
 pub fn row_height() -> f32 {
-    shot_height() + LABEL + 2.0 * CARD_INSET
+    let stock = (card_width() / SHOT_ASPECT).round() + card_chrome_height();
+    ardia_theme::layout::tab_switcher::card_height_or(stock)
+}
+
+pub fn shot_height() -> f32 {
+    (row_height() - card_chrome_height()).max(0.0)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,7 +118,7 @@ pub fn panel_size(list: bool, items: usize, window_width: f32, window_height: f3
             .floor()
             .max(1.0) as usize
     } else {
-        ((window_width - WINDOW_MARGIN - 2.0 * PAD + GAP) / (CARD + GAP))
+        ((window_width - WINDOW_MARGIN - 2.0 * PAD + gap()) / (card_width() + gap()))
             .floor()
             .max(1.0) as usize
     };
@@ -112,7 +129,7 @@ pub fn panel_size(list: bool, items: usize, window_width: f32, window_height: f3
     let viewport = if list {
         count as f32 * LIST_ROW
     } else {
-        count as f32 * CARD + (count as f32 - 1.0) * GAP
+        count as f32 * card_width() + (count as f32 - 1.0) * gap()
     };
     let width = if list {
         LIST_WIDTH.min(window_width - WINDOW_MARGIN)
@@ -157,6 +174,36 @@ pub struct SwitcherColors {
 }
 
 pub fn switcher_colors(dark: bool) -> SwitcherColors {
+    let roles = crate::primitives::controls::overlay_roles(dark);
+    themed_switcher_colors(
+        stock_switcher_colors(dark),
+        roles.switcher_fill,
+        roles.switcher_text,
+        roles.switcher_card,
+    )
+}
+
+pub fn packed_rgba(color: Hsla) -> u32 {
+    let rgba = gpui::Rgba::from(color);
+    let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    channel(rgba.r) << 24 | channel(rgba.g) << 16 | channel(rgba.b) << 8 | channel(rgba.a)
+}
+
+pub fn themed_switcher_colors(
+    stock: SwitcherColors,
+    fill: Option<Hsla>,
+    text: Option<Hsla>,
+    card: Option<Hsla>,
+) -> SwitcherColors {
+    SwitcherColors {
+        fill: fill.map_or(stock.fill, packed_rgba),
+        title: text.map_or(stock.title, packed_rgba),
+        blank_fill: card.map_or(stock.blank_fill, packed_rgba),
+        ..stock
+    }
+}
+
+pub fn stock_switcher_colors(dark: bool) -> SwitcherColors {
     if dark {
         SwitcherColors {
             fill: 0x1C1C1EF2,
@@ -575,7 +622,7 @@ impl Switcher {
         if self.view == TabSwitcherView::CompactList {
             n * LIST_ROW
         } else {
-            n * CARD + (n - 1.0).max(0.0) * GAP
+            n * card_width() + (n - 1.0).max(0.0) * gap()
         }
     }
 }
@@ -743,10 +790,11 @@ pub fn note_row_closed(state: &BrowserState, window: &str, tab: &TabId) {
     });
     if still_listed {
         CLOSING_ROWS.with(|rows| {
-            rows.borrow_mut()
-                .entry(window.to_owned())
-                .or_default()
-                .insert(tab.clone());
+            crate::primitives::keyed::with_slot(
+                &mut rows.borrow_mut(),
+                window,
+                |closing: &mut HashSet<TabId>| closing.insert(tab.clone()),
+            );
         });
     } else {
         ardia_telemetry::counts::count("tab_switcher_row_closes");
@@ -1508,14 +1556,15 @@ fn wheel(
                         open.scrub_focus = None;
                     }
                     let base = open.scrub_focus.unwrap_or(open.index as f32);
-                    let scrub = (base + moved / (CARD + GAP)).clamp(0.0, max_index);
+                    let scrub = (base + moved / (card_width() + gap())).clamp(0.0, max_index);
                     open.scrub_focus = Some(scrub);
                     open.scrub_at = Some(now);
                     motion::snap_focus(&key, scrub);
                     scrub
                 };
                 open.index = scrub.round() as usize;
-                open.offset = (scrub * (CARD + GAP)).clamp(0.0, (content - viewport).max(0.0));
+                open.offset =
+                    (scrub * (card_width() + gap())).clamp(0.0, (content - viewport).max(0.0));
             }
             open.revealed = Some((open.index, viewport));
             let first = open.visible(now) && !open.wheeled;
@@ -1677,7 +1726,7 @@ fn list_row(
         .debug_selector(move || format!("switcher-row:{debug_id}"))
         .h(px(LIST_ROW))
         .px(px(LIST_INSET))
-        .rounded(px(CARD_RADIUS))
+        .rounded(px(card_radius()))
         .flex()
         .items_center()
         .gap(px(LIST_GAP))
@@ -2295,7 +2344,13 @@ pub fn overlay_with_backdrop(
     let offset = if open.revealed == shown {
         scrolled_offset(start, 0.0, content, size.viewport)
     } else {
-        revealed_offset(open.index, start, size.viewport, CARD, CARD + GAP)
+        revealed_offset(
+            open.index,
+            start,
+            size.viewport,
+            card_width(),
+            card_width() + gap(),
+        )
     };
     if (offset - start).abs() > f32::EPSILON || open.offset.is_nan() || open.revealed != shown {
         SWITCHERS.with(|s| {
@@ -2411,6 +2466,67 @@ pub fn overlay_with_backdrop(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn with_no_theme_the_switcher_keeps_its_card_geometry() {
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        let seen = (
+            super::card_width(),
+            super::gap(),
+            super::card_radius(),
+            super::shot_height(),
+        );
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!(
+            seen,
+            (
+                super::CARD,
+                super::GAP,
+                super::CARD_RADIUS,
+                (super::CARD / super::SHOT_ASPECT).round()
+            )
+        );
+    }
+
+    #[test]
+    fn a_tuned_card_width_keeps_the_picture_aspect_until_its_height_is_tuned() {
+        let wear = |doc: serde_json::Value| {
+            let mut problems = Vec::new();
+            let look = ardia_theme::theme_look::parse_look(
+                "t.json",
+                doc.as_object().expect("an object"),
+                &mut problems,
+            );
+            assert!(problems.is_empty(), "{problems:?}");
+            ardia_theme::theme_look::set_thread_look(
+                ardia_theme::theme_look::ThreadLook::from_override(look),
+            );
+        };
+        wear(serde_json::json!({"metrics": {"tabSwitcher": {"card": 160}}}));
+        let width_only = (super::card_width(), super::shot_height());
+        wear(serde_json::json!({"metrics": {"tabSwitcher": {
+            "card": 160, "cardHeight": 126, "radius": 10, "gap": 8
+        }}}));
+        let all = (
+            super::card_width(),
+            super::shot_height(),
+            super::card_radius(),
+            super::gap(),
+        );
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!(width_only, (160.0, 100.0));
+        assert_eq!(all, (160.0, 126.0 - 38.0, 10.0, 8.0));
+    }
+
+    #[test]
+    fn with_no_theme_the_switcher_keeps_its_colours() {
+        for dark in [false, true] {
+            assert_eq!(
+                super::switcher_colors(dark),
+                super::stock_switcher_colors(dark)
+            );
+        }
+    }
+
+    #[test]
     fn a_sync_stamp_goes_stale_when_any_input_of_the_tab_filter_changes() {
         let state = BrowserState::default();
         let stamp = super::SyncStamp::of(&state);
@@ -2428,6 +2544,28 @@ mod tests {
             change(&mut changed);
             assert!(!stamp.matches(&changed));
         }
+    }
+
+    #[test]
+    fn themed_switcher_roles_replace_fill_title_and_blank_card() {
+        let stock = super::stock_switcher_colors(false);
+        let fill: gpui::Hsla = gpui::rgba(0x112233CC).into();
+        let text: gpui::Hsla = gpui::rgba(0xFFFFFFFF).into();
+        let card: gpui::Hsla = gpui::rgba(0x445566FF).into();
+        let themed = super::themed_switcher_colors(stock, Some(fill), Some(text), Some(card));
+        assert_eq!(
+            themed,
+            super::SwitcherColors {
+                fill: 0x112233CC,
+                title: 0xFFFFFFFF,
+                blank_fill: 0x445566FF,
+                ..stock
+            }
+        );
+        assert_eq!(
+            super::themed_switcher_colors(stock, None, None, None),
+            stock
+        );
     }
 
     #[test]

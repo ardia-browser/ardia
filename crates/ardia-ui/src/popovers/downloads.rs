@@ -259,7 +259,7 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(panel::ICON_GAP))
-        .hover(move |style| style.bg(p.menu_hover))
+        .hover(move |style| style.bg(download_row_hover(p)))
         .when(done, |this| {
             this.active(move |style| style.bg(p.popover_row_pressed))
         })
@@ -1032,7 +1032,7 @@ fn view_all(c: &Chrome) -> AnyElement {
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .hover(move |style| style.bg(p.menu_hover))
+                .hover(move |style| style.bg(download_row_hover(&p)))
                 .active(move |style| style.bg(p.popover_row_pressed))
                 .on_click(move |_, window, cx| {
                     emit.send(Msg::TogglePopover(Popover::Downloads), window, cx);
@@ -1199,6 +1199,12 @@ pub fn placement(c: &Chrome) -> Rect {
         placed.width,
         0.0,
     )
+}
+
+pub fn download_row_hover(p: &crate::look::Palette) -> gpui::Hsla {
+    crate::primitives::controls::overlay_roles(p.surface_dark)
+        .download_row_hover
+        .unwrap_or(p.menu_hover)
 }
 
 #[cfg(test)]

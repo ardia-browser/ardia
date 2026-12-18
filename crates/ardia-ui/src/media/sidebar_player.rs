@@ -991,7 +991,7 @@ fn icon_button(
             glyph,
             side,
             SymbolWeight::Regular,
-            c.p.icon,
+            media_tokens(c).control.unwrap_or(c.p.icon),
         )));
     keyboard_switch(c, id, element, enabled, radius::control(), holds)
 }

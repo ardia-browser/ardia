@@ -20,7 +20,7 @@ pub fn surface(
     width: f32,
     p: &Palette,
 ) -> crate::primitives::controls::PagePanel {
-    glass_panel(id, p.glass, panel::RADIUS, p)
+    glass_panel(id, p.glass, ardia_theme::tokens::radius::panel(), p)
         .w(px(width))
         .flex()
         .flex_col()

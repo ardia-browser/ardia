@@ -755,11 +755,11 @@ pub fn note_closes(window: &str, closed: &[TabId]) {
     }
     ardia_telemetry::counts::add("sidebar_tab_close_motions", found.len() as u64);
     GHOSTS.with(|ghosts| {
-        ghosts
-            .borrow_mut()
-            .entry(window.to_owned())
-            .or_default()
-            .extend(found)
+        crate::primitives::keyed::with_slot(
+            &mut ghosts.borrow_mut(),
+            window,
+            |list: &mut Vec<Ghost>| list.extend(found),
+        )
     });
 }
 
@@ -777,7 +777,9 @@ pub fn ghosts_under(window: &str, anchor: &TabId) -> Option<AnyElement> {
     })?;
     let live: Vec<Ghost> = GHOSTS.with(|ghosts| {
         let mut ghosts = ghosts.borrow_mut();
-        let list = ghosts.entry(window.to_owned()).or_default();
+        let Some(list) = ghosts.get_mut(window) else {
+            return Vec::new();
+        };
         list.retain(|g| motion_clock::since(g.since) < Duration::from_millis(CLOSE_FADE_MS));
         list.clone()
     });
@@ -809,7 +811,7 @@ pub fn ghosts_under(window: &str, anchor: &TabId) -> Option<AnyElement> {
                     .pr(px(sidebar::ROW_TRAILING))
                     .flex()
                     .items_center()
-                    .gap(px(crate::sidebar::tab_row::TITLE_GAP))
+                    .gap(px(sidebar::row_title_gap()))
                     .when_some(snap.container, |d, mark| {
                         d.child(row_look::container_wash(
                             mark,

@@ -308,7 +308,7 @@ impl RenderOnce for Dialog {
         let key_dismiss = self.on_dismiss;
         let submit = self.on_submit;
         let key_focus = focus.clone();
-        let surface = panel_surface(&p, radius::sheet(), shadow::DIALOG)
+        let surface = panel_surface(&p, radius::sheet(), shadow::dialog())
             .id(ElementId::NamedChild(
                 std::sync::Arc::new(self.id.clone()),
                 "surface".into(),
@@ -482,7 +482,7 @@ pub fn toast_shell(p: &Palette, corner: f32) -> PageHoleShell<gpui::Div> {
                 .rounded(px(corner))
                 .border(px(HAIRLINE))
                 .border_color(gpui::transparent_black())
-                .shadow(shadows(&shadow::CARD, p.dark))
+                .shadow(shadows(&shadow::card(), p.dark))
                 .relative()
                 .child(material_layer(
                     TOAST_MATERIAL,

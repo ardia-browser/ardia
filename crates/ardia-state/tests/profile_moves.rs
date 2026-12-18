@@ -695,3 +695,56 @@ fn deleting_the_only_profile_is_refused_even_when_the_order_repeats_it() {
     assert!(refused.is_err(), "the only profile can't be deleted");
     assert!(w.state.profiles.contains_key(&home));
 }
+
+struct ThreadLook;
+
+impl Drop for ThreadLook {
+    fn drop(&mut self) {
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+    }
+}
+
+fn wear(doc: serde_json::Value) -> ThreadLook {
+    let mut problems = Vec::new();
+    let look = ardia_theme::theme_look::parse_look(
+        "t.json",
+        doc.as_object().expect("an object"),
+        &mut problems,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::from_override(
+        look,
+    ));
+    ThreadLook
+}
+
+fn new_space(w: &mut World, name: &str) -> std::sync::Arc<ardia_state::profiles::Profile> {
+    let id = w
+        .act(Action::CreateProfile {
+            name: name.into(),
+            color: Some(ardia_theme::ProfileColor::Pink),
+            icon: None,
+        })
+        .profile
+        .expect("a profile");
+    w.state.profiles[&id].clone()
+}
+
+#[test]
+fn a_new_space_takes_the_theme_space_defaults_and_keeps_the_stock_look_without_them() {
+    let mut w = World::new();
+    w.open();
+    let stock = new_space(&mut w, "Stock");
+    assert!(stock.theme.is_none());
+    let _look = wear(serde_json::json!({"spaceDefaults": {"intensity": 0.8, "grain": 0}}));
+    let themed = new_space(&mut w, "Themed");
+    let theme = themed.theme.as_deref().expect("a look of its own");
+    assert_eq!(theme.look.intensity, 0.8);
+    assert_eq!(theme.look.grain, 0.0);
+    assert_eq!(theme.look.stops.len(), 1);
+    assert_eq!(
+        theme.look.stops[0].color.to_rgba(),
+        ardia_theme::ProfileColor::Pink.spec().swatch.opaque()
+    );
+    check_invariants(&w.state);
+}

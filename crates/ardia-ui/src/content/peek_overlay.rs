@@ -15,9 +15,9 @@ use gpui::{
 use crate::content::peek_motion::{Affine, PeekFrame, StageGeometry, stage_geometry, stage_input};
 
 use crate::little_ardia::small_chrome::{
-    SMALL_BAR_BUTTON, SMALL_BAR_GAP, SMALL_FIELD_GAP, SMALL_FIELD_HEIGHT, SMALL_INSET,
-    SMALL_WINDOW_RADIUS, SmallButton, buttons_width, page_label, shaped_small_button, small_button,
-    small_window_frame,
+    SMALL_BAR_BUTTON, SMALL_BAR_GAP, SMALL_FIELD_GAP, SMALL_FIELD_HEIGHT, SMALL_INSET, SmallButton,
+    buttons_width, page_label, shaped_small_button, small_button, small_window_frame,
+    small_window_radius,
 };
 use crate::msg::Msg;
 use crate::primitives::controls::shadow;
@@ -33,6 +33,33 @@ pub const INSET_FRACTION: f32 = 0.055;
 pub const MIN_INSET: f32 = 16.0;
 pub const SCRIM_DARK: f32 = 0.45;
 pub const SCRIM_LIGHT: f32 = 0.25;
+
+pub fn peek_inset_share() -> f32 {
+    ardia_theme::theme_look::metric(ardia_theme::theme_look::Metric::PeekInset)
+        .unwrap_or(INSET_FRACTION)
+}
+
+pub fn peek_card_radius() -> f32 {
+    ardia_theme::layout::link_peek::radius().unwrap_or_else(small_window_radius)
+}
+
+pub fn peek_card_shadow(rest: (f32, f32, f32)) -> (f32, f32, f32) {
+    ardia_theme::layout::link_peek::shadow().map_or(rest, |s| (s.opacity, s.y, s.blur))
+}
+
+pub fn peek_insets(width: f32, height: f32) -> [f32; 2] {
+    let share = peek_inset_share();
+    ardia_theme::layout::link_peek::inset_or([
+        MIN_INSET.max((width * share).round()),
+        MIN_INSET.max((height * share).round()),
+    ])
+}
+
+pub fn peek_scrim(dark: bool) -> Hsla {
+    crate::primitives::controls::overlay_roles(dark)
+        .peek_scrim
+        .unwrap_or_else(|| gpui::black().opacity(if dark { SCRIM_DARK } else { SCRIM_LIGHT }))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PeekGeometry {
@@ -57,8 +84,7 @@ pub fn peek_geometry(
 ) -> PeekGeometry {
     let page_w = width.max(1.0);
     let page_h = (height - page_top).max(1.0);
-    let ix = MIN_INSET.max((width * INSET_FRACTION).round());
-    let iy = MIN_INSET.max((height * INSET_FRACTION).round());
+    let [ix, iy] = peek_insets(width, height);
     let (room_left, room_right) = side_room(buttons);
     let left = ix.max(room_left);
     let right = ix.max(room_right);
@@ -271,7 +297,10 @@ pub fn peek_overlay(
     let emit = c.emit.clone();
     let dismiss = Msg::Store(Action::ClosePeek { window });
     let list = buttons(c, tab);
-    let scrim = if p.dark { SCRIM_DARK } else { SCRIM_LIGHT };
+    let scrim = peek_scrim(p.dark);
+    let scrim_border = crate::primitives::controls::overlay_roles(p.dark).peek_scrim_border;
+    let card_radius = peek_card_radius();
+    let card_shadow = peek_card_shadow((frame.shadow_opacity, frame.shadow_y, frame.shadow_radius));
     let vibrancy = vibrancy_under(p.dark);
     let fill = themed_fill(&c.look.treatment, [card.w, card.h], vibrancy);
     let tint: Hsla = rgba(c.look.treatment.base_tint).into();
@@ -286,7 +315,7 @@ pub fn peek_overlay(
     let chrome_shown = chrome_alpha >= LEAST_SHOWN_OPACITY;
     let scrim_shown = f.scrim_alpha >= LEAST_SHOWN_OPACITY;
     let page_above = over_pages.page_sits_above();
-    let page_shade = scrim * f.scrim_alpha.clamp(0.0, 1.0);
+    let page_shade = scrim.a * f.scrim_alpha.clamp(0.0, 1.0);
     let (chrome_at, chrome_scale) = placed(card, f.card);
     let (page_at, page_scale) = placed(g.page, f.page);
     let page_scale_safe = page_scale.max(1e-3);
@@ -302,38 +331,35 @@ pub fn peek_overlay(
             this.scale(chrome_scale)
         })
         .opacity(chrome_alpha.clamp(0.0, 1.0))
-        .rounded(px(SMALL_WINDOW_RADIUS))
+        .rounded(px(card_radius))
+        .when_some(scrim_border, |this, hairline| {
+            this.border(px(0.5)).border_color(hairline)
+        })
         .when(chrome_shown, |this| {
             this.occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         })
         .when(chrome_shown && page_above, |this| {
-            this.child(crate::content::web_slot::page_hole(SMALL_WINDOW_RADIUS))
+            this.child(crate::content::web_slot::page_hole(card_radius))
         })
         .shadow(vec![shadow(
-            gpui::black().opacity(frame.shadow_opacity),
-            frame.shadow_y,
-            frame.shadow_radius,
+            gpui::black().opacity(card_shadow.0),
+            card_shadow.1,
+            card_shadow.2,
         )])
         .child(
             div()
                 .absolute()
                 .inset_0()
-                .rounded(px(SMALL_WINDOW_RADIUS))
+                .rounded(px(card_radius))
                 .overflow_hidden()
                 .bg(vibrancy)
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(SMALL_WINDOW_RADIUS))
-                        .bg(tint),
-                )
+                .child(div().absolute().inset_0().rounded(px(card_radius)).bg(tint))
                 .children(fill.layers.iter().map(|layer| {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(px(SMALL_WINDOW_RADIUS))
+                        .rounded(px(card_radius))
                         .bg(layer.background())
                 }))
                 .child(
@@ -385,7 +411,7 @@ pub fn peek_overlay(
             div()
                 .absolute()
                 .inset_0()
-                .rounded(px(SMALL_WINDOW_RADIUS))
+                .rounded(px(card_radius))
                 .border(px(0.5))
                 .border_color(color(frame.inner_rim)),
         )
@@ -396,7 +422,7 @@ pub fn peek_overlay(
                 .top(px(-0.5))
                 .right(px(-0.5))
                 .bottom(px(-0.5))
-                .rounded(px(SMALL_WINDOW_RADIUS + 0.5))
+                .rounded(px(card_radius + 0.5))
                 .border(px(0.5))
                 .border_color(color(frame.outer_rim)),
         );
@@ -461,7 +487,7 @@ pub fn peek_overlay(
                 top: f.top_radius / page_scale_safe,
                 bottom: f.bottom_radius / page_scale_safe,
                 card_gap: c.layout.frame.inset / page_scale_safe,
-                card_radius: SMALL_WINDOW_RADIUS / page_scale_safe,
+                card_radius: card_radius / page_scale_safe,
                 fill,
             },
             f.chrome_alpha,
@@ -484,7 +510,7 @@ pub fn peek_overlay(
                 .absolute()
                 .inset_0()
                 .rounded(px(radius))
-                .bg(gpui::black().opacity(scrim))
+                .bg(scrim)
                 .opacity(f.scrim_alpha.clamp(0.0, 1.0))
                 .when(scrim_shown, |this| match over_pages {
                     PeekScrim::CutsPage => this.child(crate::content::web_slot::page_hole(radius)),
@@ -644,7 +670,7 @@ pub fn peek_native_hole(shown: &PeekFrame, gap: f32) -> gpui::Corners<gpui::Pixe
     let scale = shown.page.s.max(1e-3);
     let bottom = shown.bottom_radius / scale;
     let outside_card = shown.chrome_alpha >= LEAST_SHOWN_OPACITY
-        && fillet_outline(bottom, gap / scale, SMALL_WINDOW_RADIUS / scale)
+        && fillet_outline(bottom, gap / scale, peek_card_radius() / scale)
             .is_some_and(|outline| outline.is_empty());
     if !outside_card {
         return gpui::Corners::default();
@@ -669,7 +695,7 @@ pub fn peek_native_corners(shown: &PeekFrame, gap: f32) -> gpui::Corners<gpui::P
     let top = gpui::px(shown.top_radius / scale * inside);
     let bottom_radius = shown.bottom_radius / scale;
     let bottom = if filleted && bottom_radius > 0.0 {
-        let floor = native_corner_inside_card(gap / scale, SMALL_WINDOW_RADIUS / scale);
+        let floor = native_corner_inside_card(gap / scale, peek_card_radius() / scale);
         (bottom_radius * inside).max(floor).min(bottom_radius)
     } else {
         bottom_radius * inside
@@ -755,6 +781,48 @@ pub fn peek_mark(c: &Chrome, source: &TabId, size: f32) -> Option<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::little_ardia::small_chrome::SMALL_WINDOW_RADIUS;
+
+    #[test]
+    fn the_peek_card_reads_the_worn_link_peek_metrics_and_nothing_else() {
+        let parsed = ardia_theme::theme_file::parse_theme_file(
+            "t.json",
+            r#"{"metrics": {"peek": {"insetX": 146, "insetY": 12, "radius": 8, "shadowOpacity": 0.3, "shadowBlur": 4, "shadowY": 1}}}"#,
+        );
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+        let rest = (0.66, 21.0, 23.0);
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        let stock = (
+            peek_insets(1000.0, 800.0),
+            peek_card_radius(),
+            peek_card_shadow(rest),
+        );
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(parsed.look),
+        );
+        let worn = (
+            peek_insets(1000.0, 800.0),
+            peek_card_radius(),
+            peek_card_shadow(rest),
+            peek_geometry(1000.0, 800.0, 0.0, 6.0, PeekButtons::Top).card,
+        );
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!(stock, ([55.0, 44.0], SMALL_WINDOW_RADIUS, rest));
+        assert_eq!(
+            (worn.0, worn.1, worn.2),
+            ([146.0, 12.0], 8.0, (0.3, 1.0, 4.0))
+        );
+        assert!(worn.3.x >= 146.0 - 1e-3 && worn.3.y >= 12.0 - 1e-3);
+    }
+
+    #[test]
+    fn an_unthemed_peek_keeps_todays_inset_scrim_and_radius() {
+        let _base = ardia_theme::theme_file::base_theme_here(None);
+        assert_eq!(peek_inset_share(), INSET_FRACTION);
+        assert_eq!(peek_scrim(true), gpui::black().opacity(SCRIM_DARK));
+        assert_eq!(peek_scrim(false), gpui::black().opacity(SCRIM_LIGHT));
+        assert_eq!(small_window_radius(), SMALL_WINDOW_RADIUS);
+    }
 
     #[test]
     fn a_scrim_over_pages_above_the_app_never_cuts_them_away() {

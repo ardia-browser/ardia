@@ -1760,6 +1760,7 @@ pub fn install(
     {
         let coordinator = coordinator.clone();
         cx.on_app_quit(move |_| {
+            ardia_ui::library::hide_for_quit();
             let coordinator = coordinator.clone();
             async move {
                 crate::updater::stop_retries();

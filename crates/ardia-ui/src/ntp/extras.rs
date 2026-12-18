@@ -82,6 +82,19 @@ struct NtpInk {
 }
 
 fn ntp_ink(dark: bool) -> NtpInk {
+    let roles = crate::primitives::controls::overlay_roles(dark);
+    let base = base_ntp_ink(dark);
+    NtpInk {
+        card_fill: roles.ntp_card.unwrap_or(base.card_fill),
+        card_border: roles.ntp_card_border.unwrap_or(base.card_border),
+        title: roles.ntp_text.unwrap_or(base.title),
+        body: roles.ntp_secondary_text.unwrap_or(base.body),
+        arrow: roles.ntp_secondary_text.unwrap_or(base.arrow),
+        ..base
+    }
+}
+
+fn base_ntp_ink(dark: bool) -> NtpInk {
     let c = |value: u32| Hsla::from(rgba(value));
     if dark {
         NtpInk {

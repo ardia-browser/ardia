@@ -107,6 +107,27 @@ pub fn group_title_color(dark: bool, high_contrast: bool) -> Hsla {
     })
 }
 
+fn themed_role(
+    c: &Chrome,
+    name: &str,
+    pick: fn(&ardia_theme::ColorRoles) -> RgbaColor,
+) -> Option<Hsla> {
+    let roles = &c.look.theme.roles;
+    ardia_theme::theme_file::themed_role_for(name, roles.dark).then(|| hsla(pick(roles)))
+}
+
+pub fn group_title_ink(c: &Chrome) -> Hsla {
+    themed_role(c, "groupTitle", |roles| roles.group_title)
+        .unwrap_or_else(|| group_title_color(c.look.dark, c.look.high_contrast))
+}
+
+pub fn neutral_group_surface(c: &Chrome) -> (Hsla, Hsla) {
+    (
+        themed_role(c, "rowChild", |roles| roles.row_child).unwrap_or(c.p.group_box),
+        c.p.group_stroke,
+    )
+}
+
 pub fn has_own_icon(icon: Option<&str>) -> bool {
     icon.is_some_and(|icon| !icon.trim().is_empty() && icon != NO_GROUP_ICON)
 }
@@ -229,7 +250,7 @@ pub(crate) fn group_title(label: SharedString, color: Hsla, size: f32, height: f
 }
 
 fn title(c: &Chrome, group: &TabGroup, label: SharedString) -> AnyElement {
-    let color = group_title_color(c.look.dark, c.look.high_contrast);
+    let color = group_title_ink(c);
     let mark = shared_mark(c, group);
     group_title(label, color, c.points(13.), c.points(18.))
         .when_some(mark, |this, mark| {
@@ -1015,7 +1036,7 @@ fn group_block(
     children: &[Entry],
     moving: &super::MotionRows,
 ) -> AnyElement {
-    let (fill, stroke, at_rest) = group_surface(group.color, (c.p.group_box, c.p.group_stroke));
+    let (fill, stroke, at_rest) = group_surface(group.color, neutral_group_surface(c));
     let window = c.window.id.as_str();
     let kept = kept_children(c.state, window, group, children);
     let first_kept = children

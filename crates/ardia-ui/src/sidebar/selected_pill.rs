@@ -407,16 +407,7 @@ pub fn selected_row_pill(c: &Chrome) -> Option<AnyElement> {
     let scale_now = pose.scale;
     let running = transition.running(now, still);
     let tokens_dark = c.p.dark;
-    let fill: Hsla = if tokens_dark {
-        gpui::rgb(0x141617).into()
-    } else {
-        Hsla::white()
-    };
-    let stroke = if tokens_dark {
-        Hsla::white().opacity(0.1)
-    } else {
-        Hsla::black().opacity(0.1)
-    };
+    let PillInks { fill, stroke } = pill_inks(tokens_dark);
     let width = PAD_LEFT + ICON + ICON_GAP + ARROW + PAD_RIGHT;
     let x = f32::from(view.center().x) - width * scale / 2.0;
     let y = match side {
@@ -543,9 +534,64 @@ pub(crate) fn reveal(handle: &gpui::ScrollHandle, window_key: &str, tab: &TabId)
     handle.set_offset(point(handle.offset().x, Pixels::from(clamped)));
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PillInks {
+    pub fill: Hsla,
+    pub stroke: Hsla,
+}
+
+pub fn stock_pill_inks(dark: bool) -> PillInks {
+    if dark {
+        PillInks {
+            fill: gpui::rgb(0x141617).into(),
+            stroke: Hsla::white().opacity(0.1),
+        }
+    } else {
+        PillInks {
+            fill: Hsla::white(),
+            stroke: Hsla::black().opacity(0.1),
+        }
+    }
+}
+
+pub fn themed_pill_inks(stock: PillInks, fill: Option<Hsla>, stroke: Option<Hsla>) -> PillInks {
+    PillInks {
+        fill: fill.unwrap_or(stock.fill),
+        stroke: stroke.unwrap_or(stock.stroke),
+    }
+}
+
+pub fn pill_inks(dark: bool) -> PillInks {
+    let roles = crate::primitives::controls::overlay_roles(dark);
+    themed_pill_inks(
+        stock_pill_inks(dark),
+        roles.selected_pill_fill,
+        roles.selected_pill_stroke,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_no_theme_the_pill_keeps_its_fill_and_stroke() {
+        for dark in [false, true] {
+            assert_eq!(pill_inks(dark), stock_pill_inks(dark));
+        }
+    }
+
+    #[test]
+    fn themed_pill_roles_replace_fill_and_stroke() {
+        let stock = stock_pill_inks(true);
+        let fill = gpui::hsla(0.6, 0.3, 0.2, 1.0);
+        let stroke = gpui::hsla(0.0, 0.0, 1.0, 0.2);
+        assert_eq!(
+            themed_pill_inks(stock, Some(fill), Some(stroke)),
+            PillInks { fill, stroke }
+        );
+        assert_eq!(themed_pill_inks(stock, None, None), stock);
+    }
 
     #[test]
     fn a_row_is_away_only_when_wholly_outside_the_viewport() {

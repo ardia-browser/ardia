@@ -220,7 +220,9 @@ impl Render for AlertView {
                     .rounded(px(radius::control() + FOCUS_RING))
                     .border(px(FOCUS_RING))
                     .border_color(if ring {
-                        p.form_accent
+                        crate::primitives::controls::overlay_roles(p.surface_dark)
+                            .focus_ring
+                            .unwrap_or(p.form_accent)
                     } else {
                         gpui::transparent_black()
                     })

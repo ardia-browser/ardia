@@ -114,6 +114,7 @@ pub struct MenuContext {
     pub extensions: Vec<MenuEntry>,
     pub bookmarks: MenuBookmarks,
     pub bookmarks_hidden: bool,
+    pub library_shown: bool,
     pub show_onboarding: bool,
     pub video_tour: bool,
 }
@@ -135,6 +136,15 @@ const PAGE_DOWN: &str = "\u{F72D}";
 const BACKSPACE: &str = "\u{8}";
 const RETURN: &str = "\u{D}";
 const TAB: &str = "\u{9}";
+
+fn library_item(shown: bool) -> MenuItem {
+    let item = command("Show Library", "toggleLibrary");
+    if shown {
+        item.item()
+    } else {
+        item.hidden().item()
+    }
+}
 
 fn command(title: &str, id: &str) -> CommandItem {
     CommandItem {
@@ -623,6 +633,7 @@ pub fn dia_menu_bar(context: &MenuContext) -> MenuBar {
                     command("Collapse Pinned Tabs", "togglePinnedFold").item(),
                 ],
             ),
+            library_item(context.library_shown),
             submenu(
                 "Split View",
                 vec![
@@ -1108,6 +1119,27 @@ mod tests {
         assert!(
             matches!(&bar.menus[0].items[6], MenuItem::Submenu(menu) if menu.role == Some(MenuRole::Services))
         );
+    }
+
+    #[test]
+    fn show_library_is_hidden_unless_the_library_is_on() {
+        let show_library = |context: &MenuContext| {
+            dia_menu_bar(context)
+                .commands()
+                .into_iter()
+                .find(|c| c.command == "toggleLibrary")
+                .cloned()
+                .expect("the item")
+        };
+        let off = show_library(&context());
+        assert!(off.hidden);
+        assert_eq!(off.shortcut, None);
+        let on = show_library(&MenuContext {
+            library_shown: true,
+            ..context()
+        });
+        assert!(!on.hidden);
+        assert_eq!(on.title, "Show Library");
     }
 
     #[test]

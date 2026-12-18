@@ -236,6 +236,62 @@
   "synced": true
  },
  {
+  "key": "sidebarLibrary",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "sidebarLibraryViews",
+  "schema": {
+   "type": "object",
+   "description": "How each Library section in the sidebar lays out its items. A missing section keeps its own default.",
+   "additionalProperties": false,
+   "properties": {
+    "media": {
+     "type": "string",
+     "enum": [
+      "list",
+      "cards"
+     ]
+    },
+    "downloads": {
+     "type": "string",
+     "enum": [
+      "list",
+      "cards"
+     ]
+    },
+    "history": {
+     "type": "string",
+     "enum": [
+      "list",
+      "cards"
+     ]
+    }
+   }
+  },
+  "default": {
+   "media": "cards",
+   "downloads": "list",
+   "history": "list"
+  },
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "sidebarLibraryAllProfiles",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "autoHideTabs",
   "schema": {
    "type": "boolean"
@@ -407,7 +463,7 @@
   "schema": {
    "type": "boolean"
   },
-  "default": true,
+  "default": false,
   "writable": true,
   "synced": true
  },
@@ -1389,6 +1445,215 @@
   "default": "still",
   "writable": true,
   "synced": false
+ },
+ {
+  "key": "chromeMotion",
+  "schema": {
+   "type": "object",
+   "description": "Springs for sidebar and peek motion, the edge peek and the space pager settle time. Set by plugins in config.json; there is no Settings row. Empty keeps Ardia's own motion.",
+   "additionalProperties": false,
+   "properties": {
+    "pageSettle": {
+     "type": "number",
+     "minimum": 0.15,
+     "maximum": 0.6,
+     "description": "Seconds the space pager takes to settle."
+    },
+    "sidebarShow": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "response",
+      "damping"
+     ],
+     "properties": {
+      "response": {
+       "type": "number",
+       "minimum": 0.08,
+       "maximum": 0.6,
+       "description": "Seconds the spring takes to respond."
+      },
+      "damping": {
+       "type": "number",
+       "minimum": 0.8,
+       "maximum": 1,
+       "description": "Damping ratio; 1 settles without overshoot."
+      }
+     }
+    },
+    "sidebarHide": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "response",
+      "damping"
+     ],
+     "properties": {
+      "response": {
+       "type": "number",
+       "minimum": 0.08,
+       "maximum": 0.6,
+       "description": "Seconds the spring takes to respond."
+      },
+      "damping": {
+       "type": "number",
+       "minimum": 0.8,
+       "maximum": 1,
+       "description": "Damping ratio; 1 settles without overshoot."
+      }
+     }
+    },
+    "peekIn": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "response",
+      "damping"
+     ],
+     "properties": {
+      "response": {
+       "type": "number",
+       "minimum": 0.08,
+       "maximum": 0.6,
+       "description": "Seconds the spring takes to respond."
+      },
+      "damping": {
+       "type": "number",
+       "minimum": 0.8,
+       "maximum": 1,
+       "description": "Damping ratio; 1 settles without overshoot."
+      }
+     }
+    },
+    "peekOut": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "response",
+      "damping"
+     ],
+     "properties": {
+      "response": {
+       "type": "number",
+       "minimum": 0.08,
+       "maximum": 0.6,
+       "description": "Seconds the spring takes to respond."
+      },
+      "damping": {
+       "type": "number",
+       "minimum": 0.8,
+       "maximum": 1,
+       "description": "Damping ratio; 1 settles without overshoot."
+      }
+     }
+    },
+    "peekEdge": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "How the hidden sidebar peeks in from the window edge.",
+     "properties": {
+      "zone": {
+       "type": "number",
+       "minimum": 2,
+       "maximum": 12,
+       "description": "Points from the window edge that open the peek."
+      },
+      "openDelay": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 400,
+       "description": "Milliseconds the pointer rests at the edge before the sidebar peeks in."
+      },
+      "closeDelay": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 600,
+       "description": "Milliseconds after the pointer leaves before the sidebar slides away."
+      }
+     }
+    }
+   }
+  },
+  "default": {},
+  "writable": true,
+  "synced": false
+ },
+ {
+  "key": "dragEdgeSwitch",
+  "schema": {
+   "type": "object",
+   "description": "How dragging a tab to the sidebar edge switches spaces. Set in config.json; there is no Settings row. Empty keeps Ardia's own timing.",
+   "additionalProperties": false,
+   "properties": {
+    "band": {
+     "type": "number",
+     "minimum": 12,
+     "maximum": 40,
+     "description": "Points from the sidebar edge that count as the switch band."
+    },
+    "hold": {
+     "type": "number",
+     "minimum": 150,
+     "maximum": 1000,
+     "description": "Milliseconds a drag rests in the band before the space switches."
+    },
+    "restartAfter": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 8,
+     "description": "Points the pointer must move before the hold starts again."
+    }
+   }
+  },
+  "default": {},
+  "writable": true,
+  "synced": false
+ },
+ {
+  "key": "sidebarSnap",
+  "schema": {
+   "type": "object",
+   "description": "A sidebar width that resizing snaps to. Set in config.json; there is no Settings row. Empty turns snapping off; otherwise give both keys.",
+   "additionalProperties": false,
+   "properties": {
+    "width": {
+     "type": "number",
+     "minimum": 160,
+     "maximum": 400,
+     "description": "Sidebar width in points that resizing snaps to."
+    },
+    "zone": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 16,
+     "description": "Points either side of the width that snap to it."
+    }
+   },
+   "anyOf": [
+    {
+     "properties": {},
+     "additionalProperties": false
+    },
+    {
+     "required": [
+      "width",
+      "zone"
+     ]
+    }
+   ]
+  },
+  "default": {},
+  "writable": true,
+  "synced": false
+ },
+ {
+  "key": "swipePastLastCreates",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
  },
  {
   "key": "folderStyle",

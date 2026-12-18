@@ -25,10 +25,12 @@ pub mod motion_clock;
 pub mod mouse_buttons;
 pub mod overflow_menu;
 pub mod pager;
+pub mod pager_lead;
 pub mod paint_log;
 pub mod peek_backdrop;
 pub mod pinned_grid;
 pub mod pinned_split;
+pub mod profile_dock;
 pub mod resize;
 pub mod row_look;
 pub mod scroll_edge;
@@ -37,6 +39,7 @@ pub mod search_tabs;
 pub mod selected_pill;
 mod slots;
 pub mod sort_tabs;
+pub mod space_look;
 pub mod split_rules;
 pub mod strip_counts;
 pub mod strip_drag;
@@ -50,6 +53,7 @@ pub mod tab_strip;
 pub mod tab_switcher;
 pub mod tidy_tabs;
 pub mod tile_letters;
+pub mod tile_width;
 pub mod update_button;
 
 use std::cell::RefCell;
@@ -70,12 +74,13 @@ use gpui::{
 use crate::msg::{MenuTarget, Msg};
 use crate::primitives::icons::Icon;
 use crate::sidebar::footer::{footer, footer_height, footer_moving};
-use crate::sidebar::pager::{Phase, with_pager};
+use crate::sidebar::pager::{PageTarget, Phase, with_pager};
+use crate::sidebar::pager_lead::StepAction;
 use crate::sidebar::scroll_edge::{
     EDGE_INSET, edge_line, edge_slot, hidden_below, list_edge_lift, scrolled_past_top, span_of,
 };
 use crate::window::chrome::Chrome;
-use crate::window::layout::{ARC_FIELD_GAP, ARC_FIELD_ROW, Rect};
+use crate::window::layout::{Rect, field_gap};
 pub use empty_field::{EmptyFieldButtons, empty_field_buttons};
 pub use slots::sidebar_body;
 use slots::{rows, tile_grid};
@@ -94,14 +99,27 @@ pub const DOCKED_TILES_GAP: f32 = 6.0;
 pub const FIELD_BORDER: f32 = 0.5;
 pub const FIELD_PLACEHOLDER: &str = "Search or enter address";
 pub const FIELD_CONTROL_BOX: f32 = 24.0;
-pub const FIELD_CONTROL_INSET: f32 = (ARC_FIELD_ROW - FIELD_CONTROL_BOX) / 2.0;
+
+pub fn field_text_size() -> f32 {
+    ardia_theme::layout::sidebar_text::field_or(crate::primitives::tokens::type_size::body())
+}
+
+pub fn field_control_inset() -> f32 {
+    (sidebar::field_height() - FIELD_CONTROL_BOX) / 2.0
+}
+
+pub(super) fn field_incognito_margin() -> f32 {
+    field_control_inset() + 2.0
+}
+
+pub fn field_actions_trigger_width() -> f32 {
+    FIELD_CONTROL_BOX + field_control_inset()
+}
 pub const FIELD_TEXT_GAP: f32 = 6.0;
 pub const FIELD_TEXT_ALONE: f32 = 10.0;
 pub const FIELD_TRAIL_FADE: f32 = 14.0;
 const FIELD_EMPTY_LEFT: f32 = 12.0;
 const FIELD_INCOGNITO_ICON: f32 = 16.0;
-const FIELD_INCOGNITO_MARGIN: f32 = FIELD_CONTROL_INSET + 2.0;
-pub const FIELD_ACTIONS_TRIGGER_WIDTH: f32 = FIELD_CONTROL_BOX + FIELD_CONTROL_INSET;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FieldButtons {
@@ -125,7 +143,7 @@ pub fn grid_height(count: usize, inner_width: f32, balanced: bool) -> f32 {
     }
     let (columns, _) = pinned_grid::pin_grid(count, inner_width, balanced);
     let rows = count.div_ceil(columns.max(1)) as f32;
-    rows * sidebar::pinned_tile_height() + (rows - 1.0) * sidebar::PINNED_TILE_GAP
+    rows * sidebar::pinned_tile_height() + (rows - 1.0) * sidebar::pinned_gap()
 }
 
 pub fn tiles_fit_dock(
@@ -213,6 +231,7 @@ struct PageSnapKey {
     recording_log: bool,
     text_bits: [u32; 4],
     accent_bits: [u32; 4],
+    window_inactive: bool,
 }
 
 struct CachedPageSnapshot {
@@ -389,8 +408,8 @@ fn address_field(c: &Chrome) -> AnyElement {
             crate::window::page_overlays::SwipeSurface::SidebarField,
         ))
         .flex_none()
-        .h(px(ARC_FIELD_ROW))
-        .mb(px(ARC_FIELD_GAP))
+        .h(px(sidebar::field_height()))
+        .mb(px(field_gap()))
         .relative()
         .rounded(px(row_look::chrome_radius()))
         .child(crate::window::hover_hold::sidebar_field_probe(
@@ -416,7 +435,11 @@ fn address_field(c: &Chrome) -> AnyElement {
                 this.bg(if field_hovered {
                     p.tab_hover
                 } else {
-                    p.pinned_resting
+                    space_look::field_rest_fill(
+                        space_look::quiet_field_host(),
+                        p.pinned_resting,
+                        p.url_pill,
+                    )
                 })
                 .border(px(FIELD_BORDER))
                 .border_color(p.pinned_resting_stroke)
@@ -444,7 +467,7 @@ fn address_field(c: &Chrome) -> AnyElement {
                         .a11y(crate::primitives::a11y::Role::Group, "Incognito")
                         .debug_selector(|| "arc-address-incognito".into())
                         .flex_none()
-                        .ml(px(FIELD_INCOGNITO_MARGIN))
+                        .ml(px(field_incognito_margin()))
                         .w(px(FIELD_INCOGNITO_ICON))
                         .h_full()
                         .flex()
@@ -489,7 +512,7 @@ fn address_field(c: &Chrome) -> AnyElement {
                         c,
                         field_hovered,
                         always,
-                        FIELD_CONTROL_INSET,
+                        field_control_inset(),
                         shown_row,
                     )
                 });
@@ -497,10 +520,23 @@ fn address_field(c: &Chrome) -> AnyElement {
                     crate::window::hover_hold::clear_sidebar_field_actions(c.window.id.as_str());
                 }
                 this.when(!show_incognito, |this| this.pl(px(FIELD_EMPTY_LEFT)))
-                    .when(!has_accessories, |this| this.pr(px(FIELD_CONTROL_INSET)))
+                    .when(!has_accessories, |this| this.pr(px(field_control_inset())))
                     .on_hover({
                         let emit = c.emit.clone();
                         move |hovered, window, cx| emit.send(Msg::UrlHover(*hovered), window, cx)
+                    })
+                    .when(space_look::field_search_glyph(), |this| {
+                        this.child(
+                            div()
+                                .flex_none()
+                                .mr(px(space_look::SEARCH_GLYPH_GAP))
+                                .debug_selector(|| "field-search-glyph".into())
+                                .child(crate::primitives::icons::icon(
+                                    Icon::Search,
+                                    space_look::SEARCH_GLYPH,
+                                    p.placeholder,
+                                )),
+                        )
                     })
                     .child(
                         div()
@@ -512,9 +548,11 @@ fn address_field(c: &Chrome) -> AnyElement {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(crate::primitives::tokens::type_size::body()))
+                            .text_size(px(field_text_size()))
                             .text_color(p.placeholder)
-                            .child(SharedString::new_static(FIELD_PLACEHOLDER)),
+                            .child(SharedString::new_static(
+                                space_look::placeholder_follows_space_title(),
+                            )),
                     )
                     .children(accessories)
             } else {
@@ -544,7 +582,7 @@ fn address_field(c: &Chrome) -> AnyElement {
 }
 
 pub fn field_load_width(sidebar_width: f32) -> f32 {
-    (sidebar_width - 2.0 * sidebar::INSET).max(0.0)
+    (sidebar_width - 2.0 * sidebar::inset()).max(0.0)
 }
 
 fn field_accessories(
@@ -609,7 +647,7 @@ fn field_actions_container(
             .into_any_element()
     } else if !always && field_hovered {
         use crate::primitives::a11y::Accessible;
-        let trigger_radius = row_look::concentric(row_look::chrome_radius(), FIELD_CONTROL_INSET);
+        let trigger_radius = row_look::concentric(row_look::chrome_radius(), field_control_inset());
         base.relative()
             .flex_none()
             .h_full()
@@ -641,7 +679,7 @@ fn field_actions_container(
             .right_0()
             .top_0()
             .bottom_0()
-            .w(px(FIELD_ACTIONS_TRIGGER_WIDTH))
+            .w(px(field_actions_trigger_width()))
             .into_any_element()
     }
 }
@@ -655,13 +693,13 @@ fn field_load(c: &Chrome, tab: &ardia_state::tabs::Tab) -> AnyElement {
         .top(px(-border))
         .left(px(-border))
         .w(px(width))
-        .h(px(ARC_FIELD_ROW))
+        .h(px(sidebar::field_height()))
         .child(crate::content::load_fill::FieldLoadFill {
             id: ElementId::Name(SharedString::from(format!("sidebar-field-load:{}", tab.id))),
             loading: tab.live.loading,
             progress: tab.live.progress,
             width,
-            height: ARC_FIELD_ROW,
+            height: sidebar::field_height(),
             color: crate::content::toolbar::field_load_color(c),
             radius: row_look::chrome_radius(),
         })
@@ -680,7 +718,7 @@ fn field_control_button(
         .selector(id)
         .square(
             FIELD_CONTROL_BOX,
-            row_look::concentric(row_look::chrome_radius(), FIELD_CONTROL_INSET),
+            row_look::concentric(row_look::chrome_radius(), field_control_inset()),
         )
         .glyph(13.0)
         .toggled(active.then_some(p.toolbar_pressed))
@@ -730,7 +768,11 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
     );
     let always =
         c.state.settings.address_bar_buttons == ardia_state::settings::AddressBarButtons::Always;
-    let shown = field_buttons(always, actions_hovered, insecure);
+    let shown = if space_look::field_controls_at_rest() && !always {
+        space_look::field_buttons_at_rest(insecure)
+    } else {
+        field_buttons(always, actions_hovered, insecure)
+    };
     let host = crate::content::toolbar::page_host_label(&tab.url);
     let trail = crate::content::toolbar::url_trail(
         &tab.url,
@@ -738,12 +780,14 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
         field_hovered,
         c.state.settings.show_full_url,
     );
+    let (host_weight, host_ink) =
+        space_look::field_host_ink(space_look::quiet_field_host(), p.text, p.text_secondary);
     let site = Msg::TogglePopover(ardia_state::windows::Popover::SiteControls);
     let mut out = Vec::new();
     if shown.leading {
         out.push(
             div()
-                .ml(px(FIELD_CONTROL_INSET))
+                .ml(px(field_control_inset()))
                 .relative()
                 .child(crate::window::hover_hold::site_button_probe(
                     c.window.id.as_str().to_owned(),
@@ -776,7 +820,7 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
             .pl(px(if shown.leading || show_incognito {
                 FIELD_TEXT_GAP
             } else {
-                FIELD_TEXT_ALONE
+                space_look::field_text_left()
             }))
             .when(!always && !field_hovered && !actions_hovered, |this| {
                 this.pr(px(FIELD_TEXT_ALONE))
@@ -788,9 +832,9 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
                     .flex_shrink(1.0)
                     .min_w_0()
                     .truncate()
-                    .text_size(px(crate::primitives::tokens::type_size::body()))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(p.text)
+                    .text_size(px(field_text_size()))
+                    .font_weight(host_weight)
+                    .text_color(host_ink)
                     .child(SharedString::from(host)),
             )
             .child(
@@ -881,7 +925,7 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
         c,
         field_hovered,
         always,
-        FIELD_CONTROL_INSET,
+        field_control_inset(),
         trailing,
     ));
     out
@@ -930,6 +974,16 @@ fn native_rows(
             )
         })
         .when(!pinned_end_inside, |this| this.child(drag::pinned_tail(c)))
+        .when(
+            !show_divider && c.layout.sidebar_field && profile_dock::title_row_wanted(),
+            |this| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .h(px(profile_dock::TITLE_GAP_WITHOUT_DIVIDER)),
+                )
+            },
+        )
         .when(show_divider, |this| {
             let lift = tiles_above == Some(true) && !pinned_rows;
             this.child(
@@ -1138,7 +1192,7 @@ fn sidebar_top_gap(c: &Chrome) -> f32 {
 }
 
 fn sidebar_inner_width(c: &Chrome) -> f32 {
-    (c.layout.sidebar_width - 2.0 * sidebar::INSET).max(0.0)
+    (c.layout.sidebar_width - 2.0 * sidebar::inset()).max(0.0)
 }
 
 fn top_apps_fit(c: &Chrome, cells: usize, page_height: f32) -> bool {
@@ -1252,6 +1306,10 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
             this.child(grid)
                 .child(div().flex_none().h(px(TILES_TO_LIST)))
         })
+        .when(
+            c.layout.sidebar_field && profile_dock::title_row_wanted(),
+            |this| this.children(profile_dock::title_row(c, profile)),
+        )
         .child(edge_slot(
             top_line,
             -(EDGE_INSET + sidebar::SCROLL_EDGE_LINE) - lift,
@@ -1262,8 +1320,8 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
                 .debug_selector(|| "sidebar-list".into())
                 .flex_1()
                 .min_h_0()
-                .mx(px(-sidebar::INSET - side_room))
-                .px(px(sidebar::INSET + side_room))
+                .mx(px(-sidebar::inset() - side_room))
+                .px(px(sidebar::inset() + side_room))
                 .mt(px(-glow_room))
                 .pt(px(glow_room))
                 .flex()
@@ -1441,6 +1499,7 @@ fn motion_busy(window_key: &str) -> bool {
         || crate::sidebar::drag_motion::busy(window_key)
         || crate::sidebar::dock_drag::active(window_key)
         || crate::sidebar::dock_drag::moving(window_key, crate::sidebar::motion_clock::now())
+        || crate::sidebar::tile_width::moving(window_key)
 }
 
 const SLIDE_CAPTURE_MARGIN: f32 = 16_384.0;
@@ -1801,6 +1860,7 @@ fn pages(
                 recording_log: paint_log::recording(),
                 text_bits,
                 accent_bits,
+                window_inactive: c.ui.window_inactive,
             };
             let cached = PAGE_SNAPSHOTS.with(|m| {
                 m.borrow().get(&slot_key).and_then(|entry| {
@@ -1842,7 +1902,7 @@ fn pages(
                 Some(
                     div()
                         .size_full()
-                        .px(px(sidebar::INSET))
+                        .px(px(sidebar::inset()))
                         .child(body)
                         .into_any_element(),
                 )
@@ -1891,7 +1951,7 @@ fn pages(
                 .bottom_0()
                 .left(px(offset))
                 .w(px(width))
-                .px(px(sidebar::INSET))
+                .px(px(sidebar::inset()))
                 .child(body)
                 .into_any_element(),
         )
@@ -1907,7 +1967,7 @@ fn pages(
         .flex_1()
         .min_h_0()
         .relative()
-        .mx(px(-sidebar::INSET))
+        .mx(px(-sidebar::inset()))
         .mt(px(-GLOW_ROOM))
         .when(index.is_some(), |this| this.overflow_hidden())
         .children(children)
@@ -1935,7 +1995,7 @@ fn pages(
                 .id("shared-top-apps")
                 .absolute()
                 .top(px(GLOW_ROOM + sidebar_top_gap(c)))
-                .left(px(sidebar::INSET))
+                .left(px(sidebar::inset()))
                 .child(grid)
         }))
         .into_any_element()
@@ -1949,9 +2009,20 @@ pub(crate) fn swipe_handler(
     let window_id = c.window.id.clone();
     let order = c.state.profile_order.clone();
     let current = c.window.profile_id.clone();
-    let enabled = c.window.kind != WindowKind::Incognito && order.len() > 1;
+    let enabled = c.window.kind != WindowKind::Incognito
+        && (order.len() > 1 || crate::library::swipe_reachable(c.state, window_id.as_str()));
     let host = std::sync::Arc::clone(c.host);
-    let redraw = crate::window::panes::redraw_here();
+    let pane = crate::window::panes::redraw_here();
+    let leading = window_id.clone();
+    let redraw = move |window: &mut Window, cx: &mut App| {
+        if with_pager(leading.as_str(), |pager| {
+            pager.has_lead() || pager.heading_leading()
+        }) {
+            window.refresh();
+        } else {
+            pane.run(window, cx);
+        }
+    };
     move |event, window, cx| {
         if !enabled {
             return;
@@ -1964,6 +2035,17 @@ pub(crate) fn swipe_handler(
             }
             ScrollDelta::Lines(lines) => (lines.x, lines.y),
         };
+        if log::log_enabled!(target: "ardia::pager", log::Level::Debug) {
+            let state = with_pager(window_id.as_str(), |pager| pager.trace());
+            log::debug!(
+                target: "ardia::pager",
+                "scroll gesture={:?} momentum={:?} touch={:?} time={:?} dx={dx:.2} dy={dy:.2} space={index} {state}",
+                event.gesture_phase,
+                event.momentum_phase,
+                event.touch_phase,
+                event.timestamp,
+            );
+        }
         if event.momentum_phase != gpui::ScrollPhase::None
             && event.gesture_phase == gpui::ScrollPhase::None
         {
@@ -1997,13 +2079,21 @@ pub(crate) fn swipe_handler(
         };
         let wheel = gesture.is_none();
         let lines = matches!(event.delta, ScrollDelta::Lines(_));
+        let was_open = with_pager(window_id.as_str(), |pager| pager.heading_leading());
         let target = match gesture {
             Some(phase) => {
                 let (outcome, moving) = with_pager(window_id.as_str(), |pager| {
+                    if phase == Phase::Started {
+                        pager.began_on(event.gesture_phase == gpui::ScrollPhase::Began, index);
+                    }
                     let outcome =
                         pager.swipe_at(phase, dx, dy, width, order.len(), now, event.timestamp);
                     (outcome, pager.moving())
                 });
+                if log::log_enabled!(target: "ardia::pager", log::Level::Debug) {
+                    let state = with_pager(window_id.as_str(), |pager| pager.trace());
+                    log::debug!(target: "ardia::pager", "swipe {phase:?} -> {:?} {state}", outcome.target);
+                }
                 if outcome.detent {
                     host.haptic_alignment();
                 }
@@ -2013,24 +2103,56 @@ pub(crate) fn swipe_handler(
                     crate::sidebar::row_look::clear_hovered(window_id.as_str());
                 }
                 if moving || matches!(phase, Phase::Ended | Phase::Cancelled) {
-                    redraw.run(window, cx);
+                    redraw(window, cx);
                 }
                 outcome.target
             }
             None => {
-                let step_target = |step: i32| {
-                    let next = index as i64 + i64::from(step);
-                    usize::try_from(next).ok().filter(|n| *n < order.len())
-                };
-                with_pager(window_id.as_str(), |pager| {
-                    pager.wheel(dx, dy, lines, now, |step| step_target(step).is_some())
-                })
-                .and_then(step_target)
+                let step = with_pager(window_id.as_str(), |pager| {
+                    let back = pager.step(-1, false, order.len());
+                    let ahead = pager.step(1, false, order.len());
+                    pager
+                        .wheel(dx, dy, lines, now, |step| {
+                            let action = if step < 0 { back } else { ahead };
+                            action != StepAction::Stay
+                        })
+                        .map(|step| pager.step(step, false, order.len()))
+                });
+                match step {
+                    Some(StepAction::Lead) => {
+                        with_pager(window_id.as_str(), |pager| pager.open_library(now));
+                        Some(PageTarget::Library)
+                    }
+                    Some(StepAction::Switch(target)) => Some(PageTarget::Profile(target)),
+                    Some(StepAction::Stay) | None => None,
+                }
             }
         };
-        let Some(target) = target.filter(|target| *target != index) else {
-            return;
+        let target = match target {
+            Some(PageTarget::Library) => {
+                if !was_open {
+                    ardia_telemetry::counts::count(crate::library::EntryCause::Swipe.count_name());
+                }
+                redraw(window, cx);
+                return;
+            }
+            Some(PageTarget::Profile(target)) => target,
+            None => return,
         };
+        if was_open {
+            if let Some(name) = crate::library::ExitCause::Swipe.count_name() {
+                ardia_telemetry::counts::count(name);
+            }
+            if wheel && let Some(profile) = order.get(target) {
+                with_pager(window_id.as_str(), |pager| {
+                    pager.page_to(profile, target, now, true)
+                });
+            }
+            redraw(window, cx);
+        }
+        if target == index {
+            return;
+        }
         let Some(profile) = order.get(target) else {
             return;
         };
@@ -2120,6 +2242,10 @@ fn stray_gestures(window_key: String, swipe: SwipeHandler) -> AnyElement {
 
 pub fn docked_sidebar(c: &Chrome, window: &Window, rect: Rect) -> AnyElement {
     drag::note_sidebar(c.window.id.as_str(), Some((rect.x, rect.w)));
+    let morph = c.ui.library.morph;
+    if morph.lead > 0.0 {
+        return morphing_sidebar(c, window, rect, morph);
+    }
     div()
         .id("sidebar")
         .debug_selector(|| "sidebar".into())
@@ -2130,6 +2256,93 @@ pub fn docked_sidebar(c: &Chrome, window: &Window, rect: Rect) -> AnyElement {
         .h(px(rect.h))
         .on_drop(drag::sidebar_link_drop(c))
         .child(sidebar_body(c, window))
+        .into_any_element()
+}
+
+fn morphing_sidebar(
+    c: &Chrome,
+    window: &Window,
+    rect: Rect,
+    morph: crate::library::Morph,
+) -> AnyElement {
+    let trailing = c.layout.trailing;
+    let base = morph.base.max(0.0);
+    let shown_w = base + morph.growth;
+    let x = if trailing {
+        rect.x + rect.w - shown_w
+    } else {
+        rect.x
+    };
+    let mut inner = *c.layout;
+    inner.sidebar_width = base;
+    if let Some(sidebar) = inner.sidebar.as_mut() {
+        if trailing {
+            sidebar.x += sidebar.w - base;
+        }
+        sidebar.w = base;
+    }
+    let inner_chrome = Chrome {
+        drag_source: c.drag_source.clone(),
+        layout: &inner,
+        ..*c
+    };
+    let slide = crate::library::layout::slide(morph.lead, morph.room, trailing);
+    let edge = |width: f32| if trailing { shown_w - width } else { 0.0 };
+    let swipe: SwipeHandler = std::rc::Rc::new(swipe_handler(&inner_chrome, base));
+    div()
+        .id("sidebar")
+        .debug_selector(|| "sidebar".into())
+        .absolute()
+        .left(px(x))
+        .top(px(rect.y))
+        .w(px(shown_w))
+        .h(px(rect.h))
+        .overflow_hidden()
+        .child(
+            div()
+                .id("sidebar-morphing")
+                .debug_selector(|| "sidebar-morphing".into())
+                .absolute()
+                .top_0()
+                .left(px(edge(base) + slide.sidebar))
+                .w(px(base))
+                .h_full()
+                .child(sidebar_body(&inner_chrome, window))
+                .child(div().absolute().inset_0().block_mouse_except_scroll()),
+        )
+        .child(
+            div()
+                .id("library-layer")
+                .debug_selector(|| "library-layer".into())
+                .absolute()
+                .top_0()
+                .left(px(edge(morph.room) + slide.library))
+                .w(px(morph.room))
+                .h_full()
+                .child(crate::library::library_layer(
+                    &inner_chrome.ink(),
+                    &c.ui.library,
+                    morph.lead,
+                )),
+        )
+        .child(
+            div()
+                .id("library-swipe")
+                .absolute()
+                .inset_0()
+                .on_scroll({
+                    let swipe = swipe.clone();
+                    let key = c.window.id.as_str().to_owned();
+                    move |event, window, cx| {
+                        swipe(event, window, cx);
+                        let now = crate::sidebar::motion_clock::now();
+                        if with_pager(&key, |pager| pager.route_scroll(event, now)) {
+                            cx.stop_propagation();
+                        }
+                    }
+                })
+                .child(stray_gestures(c.window.id.as_str().to_owned(), swipe)),
+        )
         .into_any_element()
 }
 

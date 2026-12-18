@@ -457,12 +457,84 @@ pub fn editor(
     )
 }
 
+fn same_swatch(a: Hsla, b: Hsla) -> bool {
+    let (a, b) = (a.to_rgb(), b.to_rgb());
+    (a.r - b.r).abs() < 0.004 && (a.g - b.g).abs() < 0.004 && (a.b - b.b).abs() < 0.004
+}
+
+pub fn theme_swatches(
+    emit: &Emit,
+    profile: &ProfileId,
+    edited: Option<Hsla>,
+    presets: &[ardia_theme::theme_look::SpacePreset],
+) -> AnyElement {
+    div()
+        .id("theme-color")
+        .a11y(Role::RadioGroup, "Theme color")
+        .flex()
+        .flex_wrap()
+        .gap(px(SWATCH_GAP))
+        .children(presets.iter().enumerate().map(|(index, preset)| {
+            let fill = hsla(ardia_theme::space_palette::shown_as_display_p3(
+                preset.color,
+            ));
+            let selected = edited.is_some_and(|accent| same_swatch(accent, hsla(preset.color)));
+            div()
+                .id(SharedString::from(format!("space-preset:{index}")))
+                .a11y(Role::RadioButton, preset.name.clone())
+                .a11y_toggled(selected)
+                .debug_selector(move || format!("space-preset:{index}"))
+                .relative()
+                .size(px(SWATCH))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .when(selected, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .size_full()
+                            .rounded_full()
+                            .border(px(2.))
+                            .border_color(fill),
+                    )
+                })
+                .child(
+                    div()
+                        .size(px(if selected {
+                            SWATCH - 12.0
+                        } else {
+                            SWATCH - 8.0
+                        }))
+                        .rounded_full()
+                        .bg(fill),
+                )
+                .on_click(emit.click(Msg::Store(Action::UpdateProfile {
+                    profile: profile.clone(),
+                    patch: ProfilePatch {
+                        color: Some(ardia_theme::nearest_preset(preset.color)),
+                        theme: Some(Some(Arc::new(ProfileTheme::solid(
+                            preset.color,
+                            preset.intensity,
+                            preset.grain,
+                        )))),
+                        ..ProfilePatch::default()
+                    },
+                })))
+        }))
+        .into_any_element()
+}
+
 pub fn swatches(
     emit: &Emit,
     profile: &ProfileId,
     chosen: Option<ProfileColor>,
     edited: Option<Hsla>,
 ) -> AnyElement {
+    if let Some(presets) = ardia_theme::theme_look::space_presets() {
+        return theme_swatches(emit, profile, edited, &presets);
+    }
     div()
         .id("theme-color")
         .a11y(Role::RadioGroup, "Theme color")

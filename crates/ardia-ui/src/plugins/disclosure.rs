@@ -13,6 +13,9 @@ use crate::primitives::tokens::type_size;
 use crate::scale::px;
 
 pub const MAX_DETAILS_SHOWN: usize = 6;
+pub const CODE_FREE_NOTE: &str = "Changes how Ardia looks. Runs no code.";
+pub const CODE_FREE_ENABLED: &str =
+    "Uses its look. Turning it off puts back the theme and settings you had before.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Blast {
@@ -26,10 +29,11 @@ pub enum Blast {
     WebViewOrigins,
     SecretsClipboard,
     PageScripts,
+    Appearance,
 }
 
 impl Blast {
-    pub const ALL: [Blast; 10] = [
+    pub const ALL: [Blast; 11] = [
         Blast::Subprocesses,
         Blast::Filesystem,
         Blast::Network,
@@ -40,6 +44,7 @@ impl Blast {
         Blast::PageScripts,
         Blast::WebViewOrigins,
         Blast::SecretsClipboard,
+        Blast::Appearance,
     ];
 
     pub const fn title(self) -> &'static str {
@@ -54,6 +59,7 @@ impl Blast {
             Blast::WebViewOrigins => "WebView Origins",
             Blast::SecretsClipboard => "Secrets & Clipboard",
             Blast::PageScripts => "Extensions & Page Scripts",
+            Blast::Appearance => "Appearance",
         }
     }
 
@@ -69,6 +75,7 @@ impl Blast {
             Blast::WebViewOrigins => "globe",
             Blast::SecretsClipboard => "key",
             Blast::PageScripts => "puzzlepiece.extension",
+            Blast::Appearance => "paintpalette",
         }
     }
 
@@ -90,6 +97,7 @@ impl Blast {
             Blast::PageScripts => {
                 "Installs its own Chrome extensions and runs scripts and styles on the sites it lists."
             }
+            Blast::Appearance => "Changes Ardia's colours, sizes and layout.",
         }
     }
 }
@@ -203,6 +211,14 @@ pub struct ToggleState {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OptionSwitch {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub on: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AccessDisclosure {
     pub id: String,
     pub title: String,
@@ -214,6 +230,8 @@ pub struct AccessDisclosure {
     pub needs_review: bool,
     pub problems: Vec<String>,
     pub capability_hash: String,
+    pub code_free: bool,
+    pub options: Vec<OptionSwitch>,
 }
 
 impl AccessDisclosure {
@@ -237,6 +255,33 @@ impl AccessDisclosure {
 
     pub fn is_on(&self, toggle: AccessToggle) -> bool {
         self.toggle(toggle).is_some_and(|state| state.on)
+    }
+
+    pub fn status(&self) -> String {
+        if !self.problems.is_empty() {
+            self.problems
+                .iter()
+                .take(2)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("; ")
+        } else if self.needs_review {
+            "It asks for new access. Review it, then turn it on.".to_owned()
+        } else if self.running && self.code_free {
+            "On".to_owned()
+        } else if self.running {
+            "Running".to_owned()
+        } else {
+            "Off".to_owned()
+        }
+    }
+
+    pub fn toggle_description(&self, toggle: AccessToggle) -> &'static str {
+        if self.code_free && toggle == AccessToggle::Enabled {
+            CODE_FREE_ENABLED
+        } else {
+            toggle.description()
+        }
     }
 }
 
@@ -282,7 +327,51 @@ pub fn parse_toggle_command(argument: &str) -> Option<AccessChange> {
     })
 }
 
+pub const MAX_OPTION_ID_LEN: usize = 40;
+pub const OPTIONS_HEADING: &str = "Options";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OptionChange {
+    pub plugin: String,
+    pub option: String,
+    pub on: bool,
+}
+
+fn plain_id(id: &str, max: usize) -> bool {
+    !id.is_empty()
+        && id.len() <= max
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+pub fn option_command(change: &OptionChange) -> String {
+    format!(
+        "{}:{}:{}",
+        if change.on { "on" } else { "off" },
+        change.option,
+        change.plugin
+    )
+}
+
+pub fn parse_option_command(argument: &str) -> Option<OptionChange> {
+    let mut parts = argument.splitn(3, ':');
+    let on = match parts.next()? {
+        "on" => true,
+        "off" => false,
+        _ => return None,
+    };
+    let option = parts.next().filter(|id| plain_id(id, MAX_OPTION_ID_LEN))?;
+    let plugin = parts.next().filter(|id| plain_id(id, 64))?;
+    Some(OptionChange {
+        plugin: plugin.to_owned(),
+        option: option.to_owned(),
+        on,
+    })
+}
+
 pub type OnToggle = Rc<dyn Fn(AccessChange, &mut Window, &mut App)>;
+pub type OnOption = Rc<dyn Fn(OptionChange, &mut Window, &mut App)>;
 
 fn group_row(id: &str, blast: Blast, items: &[&AccessItem], p: &Palette) -> AnyElement {
     let mut details: Vec<&str> = items
@@ -341,7 +430,7 @@ fn toggle_row(
             )
             .native(true)
             .title(toggle.title())
-            .description(toggle.description())
+            .description(disclosure.toggle_description(toggle))
             .child(
                 Toggle::new(
                     SharedString::from(format!("access:{}:{}", id, toggle.key())),
@@ -369,28 +458,65 @@ fn toggle_row(
         .into_any_element()
 }
 
-pub fn card(disclosure: &AccessDisclosure, p: &Palette, on_toggle: OnToggle) -> AnyElement {
+fn option_row(
+    disclosure: &AccessDisclosure,
+    switch: &OptionSwitch,
+    p: &Palette,
+    on_option: &OnOption,
+) -> AnyElement {
+    let plugin = disclosure.id.clone();
+    let option = switch.id.clone();
+    let selector = format!("access-option:{plugin}:{option}");
+    let handler = on_option.clone();
+    let mut row = Row::new(
+        SharedString::from(format!("option-row:{plugin}:{option}")),
+        p,
+    )
+    .native(true)
+    .title(switch.title.clone());
+    if !switch.description.is_empty() {
+        row = row.description(switch.description.clone());
+    }
+    div()
+        .debug_selector(move || selector)
+        .child(
+            row.child(
+                Toggle::new(
+                    SharedString::from(format!("option:{plugin}:{option}")),
+                    switch.on,
+                    p,
+                )
+                .native(true)
+                .label(format!("{} for {}", switch.title, disclosure.title))
+                .on_toggle(move |on, window, cx| {
+                    handler(
+                        OptionChange {
+                            plugin: plugin.clone(),
+                            option: option.clone(),
+                            on,
+                        },
+                        window,
+                        cx,
+                    )
+                }),
+            ),
+        )
+        .into_any_element()
+}
+
+pub fn card(
+    disclosure: &AccessDisclosure,
+    p: &Palette,
+    on_toggle: OnToggle,
+    on_option: OnOption,
+) -> AnyElement {
     let id = disclosure.id.clone();
     let heading = if disclosure.version.is_empty() {
         disclosure.title.clone()
     } else {
         format!("{} {}", disclosure.title, disclosure.version)
     };
-    let status = if !disclosure.problems.is_empty() {
-        disclosure
-            .problems
-            .iter()
-            .take(2)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("; ")
-    } else if disclosure.needs_review {
-        "It asks for new access. Review it, then turn it on.".to_owned()
-    } else if disclosure.running {
-        "Running".to_owned()
-    } else {
-        "Off".to_owned()
-    };
+    let status = disclosure.status();
     let groups: Vec<AnyElement> = disclosure
         .groups()
         .into_iter()
@@ -402,6 +528,11 @@ pub fn card(disclosure: &AccessDisclosure, p: &Palette, on_toggle: OnToggle) -> 
         .copied()
         .filter(|state| state.available)
         .map(|state| toggle_row(disclosure, state, p, &on_toggle))
+        .collect();
+    let options: Vec<AnyElement> = disclosure
+        .options
+        .iter()
+        .map(|switch| option_row(disclosure, switch, p, &on_option))
         .collect();
     let selector = format!("access-card:{id}");
     div()
@@ -431,6 +562,14 @@ pub fn card(disclosure: &AccessDisclosure, p: &Palette, on_toggle: OnToggle) -> 
                             .child(disclosure.description.clone()),
                     )
                 })
+                .when(disclosure.code_free, |this| {
+                    this.child(
+                        div()
+                            .text_size(px(type_size::small()))
+                            .text_color(p.text_secondary)
+                            .child(CODE_FREE_NOTE),
+                    )
+                })
                 .child(
                     div()
                         .text_size(px(type_size::small()))
@@ -440,6 +579,18 @@ pub fn card(disclosure: &AccessDisclosure, p: &Palette, on_toggle: OnToggle) -> 
         )
         .when(!groups.is_empty(), |this| this.child(group(p, groups)))
         .when(!toggles.is_empty(), |this| this.child(group(p, toggles)))
+        .when(!options.is_empty(), |this| {
+            this.child(
+                div()
+                    .px(px(6.))
+                    .mt(px(4.))
+                    .text_size(px(type_size::small()))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text_secondary)
+                    .child(OPTIONS_HEADING),
+            )
+            .child(group(p, options))
+        })
         .into_any_element()
 }
 
@@ -488,6 +639,48 @@ mod tests {
     }
 
     #[test]
+    fn a_code_free_card_says_so_plainly_and_lists_its_look_last() {
+        let mut card = AccessDisclosure {
+            id: "skin".into(),
+            title: "Skin".into(),
+            items: vec![
+                AccessItem {
+                    blast: Blast::Appearance,
+                    detail: "Theme Skin".into(),
+                },
+                AccessItem {
+                    blast: Blast::Network,
+                    detail: "api.example.com".into(),
+                },
+            ],
+            code_free: true,
+            ..AccessDisclosure::default()
+        };
+        assert_eq!(
+            card.groups()
+                .iter()
+                .map(|(blast, _)| *blast)
+                .collect::<Vec<_>>(),
+            vec![Blast::Network, Blast::Appearance]
+        );
+        assert_eq!(card.status(), "Off");
+        card.running = true;
+        assert_eq!(card.status(), "On");
+        assert_eq!(
+            card.toggle_description(AccessToggle::Enabled),
+            CODE_FREE_ENABLED
+        );
+        card.code_free = false;
+        assert_eq!(card.status(), "Running");
+        assert_eq!(
+            card.toggle_description(AccessToggle::Enabled),
+            AccessToggle::Enabled.description()
+        );
+        card.problems = vec!["broken".into()];
+        assert_eq!(card.status(), "broken");
+    }
+
+    #[test]
     fn toggle_commands_round_trip_the_reviewed_hash_and_refuse_garbage() {
         for toggle in AccessToggle::ALL {
             for on in [true, false] {
@@ -508,5 +701,126 @@ mod tests {
         assert_eq!(parse_toggle_command("enabled:on:ab:a\nb"), None);
         assert_eq!(parse_toggle_command("enabled:on:x"), None);
         assert_eq!(parse_toggle_command("enabled:on:zz:x"), None);
+    }
+
+    #[test]
+    fn option_commands_round_trip_and_refuse_garbage() {
+        for on in [true, false] {
+            let change = OptionChange {
+                plugin: "arc-ify".into(),
+                option: "command-bar".into(),
+                on,
+            };
+            assert_eq!(parse_option_command(&option_command(&change)), Some(change));
+        }
+        let long = "a".repeat(MAX_OPTION_ID_LEN + 1);
+        for garbage in [
+            "maybe:x:p",
+            "on::p",
+            "on:x:",
+            "on:x",
+            "on:X:p",
+            "on:x:p:q",
+            "on:x y:p",
+            "on:x:a\nb",
+            &format!("on:{long}:p"),
+        ] {
+            assert_eq!(parse_option_command(garbage), None, "{garbage}");
+        }
+    }
+
+    fn options_card() -> AccessDisclosure {
+        AccessDisclosure {
+            id: "skin".into(),
+            title: "Skin".into(),
+            code_free: true,
+            toggles: vec![ToggleState {
+                toggle: AccessToggle::Enabled,
+                on: true,
+                available: true,
+            }],
+            options: vec![
+                OptionSwitch {
+                    id: "compact".into(),
+                    title: "Compact rows".into(),
+                    description: "Shorter tab rows.".into(),
+                    on: true,
+                },
+                OptionSwitch {
+                    id: "motion".into(),
+                    title: "Sidebar motion".into(),
+                    description: String::new(),
+                    on: false,
+                },
+            ],
+            ..AccessDisclosure::default()
+        }
+    }
+
+    struct CardFrame {
+        card: AccessDisclosure,
+        changes: Rc<std::cell::RefCell<Vec<OptionChange>>>,
+    }
+
+    impl gpui::Render for CardFrame {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let state = crate::mock::fresh_state();
+            let p = crate::look::Look::new(&state, "w", gpui::WindowAppearance::Light).p;
+            let changes = self.changes.clone();
+            let on_option: OnOption =
+                Rc::new(move |change, _, _| changes.borrow_mut().push(change));
+            div()
+                .size_full()
+                .child(card(&self.card, &p, Rc::new(|_, _, _| {}), on_option))
+        }
+    }
+
+    #[gpui::test]
+    fn option_switches_render_on_the_card_and_report_each_toggle(cx: &mut gpui::TestAppContext) {
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let frame_changes = changes.clone();
+        let (_, cx) = cx.add_window_view(|_, _| CardFrame {
+            card: options_card(),
+            changes: frame_changes,
+        });
+        cx.simulate_resize(gpui::size(gpui::px(640.0), gpui::px(800.0)));
+        cx.run_until_parked();
+        let toggles = cx
+            .debug_bounds("access-toggle:skin:enabled")
+            .expect("the Enabled switch shows");
+        let compact = cx
+            .debug_bounds("access-option:skin:compact")
+            .expect("the first option shows");
+        let motion = cx
+            .debug_bounds("access-option:skin:motion")
+            .expect("the second option shows");
+        assert!(
+            toggles.bottom() <= compact.top(),
+            "options follow the access switches"
+        );
+        assert!(
+            compact.bottom() <= motion.top(),
+            "options keep their declared order"
+        );
+        for (bounds, option, on) in [(compact, "compact", false), (motion, "motion", true)] {
+            cx.executor()
+                .advance_clock(crate::tests::support::CLICK_REACH);
+            let switch = gpui::point(
+                bounds.right() - gpui::px(30.0),
+                bounds.top() + bounds.size.height / 2.0,
+            );
+            cx.simulate_click(switch, gpui::Modifiers::none());
+            cx.run_until_parked();
+            assert_eq!(
+                changes.borrow().last(),
+                Some(&OptionChange {
+                    plugin: "skin".into(),
+                    option: option.into(),
+                    on,
+                }),
+                "{option}"
+            );
+        }
+        assert_eq!(changes.borrow().len(), 2);
     }
 }

@@ -724,6 +724,54 @@ pub fn plugin_row_line(detail: &PluginDetail) -> String {
     .join(" · ")
 }
 
+fn option_rows(view: &SettingsWindowView, name: &str) -> Vec<AnyElement> {
+    let Some(disclosure) = view
+        .host
+        .access_disclosures()
+        .into_iter()
+        .find(|disclosure| disclosure.id == name)
+    else {
+        return Vec::new();
+    };
+    let p = view.look.p;
+    disclosure
+        .options
+        .iter()
+        .map(|switch| {
+            let emit = view.emit.clone();
+            let plugin = disclosure.id.clone();
+            let option = switch.id.clone();
+            let selector = format!("plugin-option:{plugin}:{option}");
+            let mut option_row = row(selector.clone(), &p).title(switch.title.clone());
+            if !switch.description.is_empty() {
+                option_row = option_row.description(switch.description.clone());
+            }
+            let toggle = format!("toggle:{selector}");
+            tagged(
+                selector,
+                option_row.child(tagged(
+                    toggle.clone(),
+                    Toggle::new(SharedString::from(toggle), switch.on, &p)
+                        .native(true)
+                        .label(format!("{} for {}", switch.title, disclosure.title))
+                        .on_toggle(move |on, window, cx| {
+                            let change = crate::plugins::disclosure::OptionChange {
+                                plugin: plugin.clone(),
+                                option: option.clone(),
+                                on,
+                            };
+                            let command = format!(
+                                "option:{}",
+                                crate::plugins::disclosure::option_command(&change)
+                            );
+                            emit.send(cmd(command), window, cx)
+                        }),
+                )),
+            )
+        })
+        .collect()
+}
+
 fn plugin_toggle(view: &SettingsWindowView, detail: &PluginDetail) -> AnyElement {
     let emit = view.emit.clone();
     let name = detail.name.clone();
@@ -995,6 +1043,11 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
         ));
     }
     blocks.push(rows_group(&p, top));
+    let options = option_rows(view, name);
+    if !options.is_empty() {
+        blocks.push(section(&p, crate::plugins::disclosure::OPTIONS_HEADING));
+        blocks.push(rows_group(&p, options));
+    }
     if control_plugin {
         let allowed = crate::settings::general_subpages::approval_rows(view);
         if !allowed.is_empty() {
@@ -1782,6 +1835,11 @@ pub fn run(
             }
         }
         "off" => view.host.turn_plugin_off(argument.to_owned()),
+        "option" => {
+            if let Some(change) = crate::plugins::disclosure::parse_option_command(argument) {
+                view.host.set_plugin_option(change);
+            }
+        }
         "log" => view.host.plugin_command(argument, PluginCommand::ShowLog),
         "restart" => view.host.plugin_command(argument, PluginCommand::Restart),
         "remove" => remove_plugin(view, argument.to_owned(), window, cx),

@@ -74,6 +74,7 @@ pub enum HostCall {
     Update(UpdateCommand),
     PluginCommand(String, crate::host::PluginCommand),
     TurnPluginOff(String),
+    SetPluginOption(crate::plugins::disclosure::OptionChange),
     TurnPluginOn(String),
     RefreshSitePanel(TabId),
     Replace {
@@ -316,6 +317,8 @@ pub struct Staged {
     pub app_icons: Vec<crate::host::AppIconChoice>,
     pub app_icon_note: Option<&'static str>,
     pub file_icons: HashMap<String, Arc<gpui::Image>>,
+    pub folder_media: HashMap<std::path::PathBuf, Arc<crate::host::FolderListing>>,
+    pub thumbnails: HashMap<std::path::PathBuf, Arc<gpui::RenderImage>>,
     pub calendar: Option<Arc<crate::live::CalendarView>>,
     pub frozen_picture: Option<Arc<gpui::Image>>,
     pub frozen_tab_pictures: HashMap<TabId, Arc<gpui::Image>>,
@@ -347,6 +350,7 @@ struct Recorded {
     user_zooms: Vec<(WindowId, TabId)>,
     sidebar_edges: HashMap<WindowId, crate::sidebar::edge_peek::SidebarEdgeSink>,
     calls: Vec<HostCall>,
+    haptic_alignments: usize,
     report: Option<Arc<crate::report::state::ReportView>>,
     official_plugins: Option<Vec<crate::host::OfficialPlugin>>,
     official_plugins_calls: usize,
@@ -433,6 +437,12 @@ struct Recorded {
     approves_automation: bool,
     suggestion_asks: Vec<SuggestionAsk>,
     downloads: Option<crate::host::DownloadSettings>,
+    folder_watches: Vec<(crate::host::FolderWatchToken, std::path::PathBuf)>,
+    folder_watches_made: u64,
+    folder_files_opened: Vec<std::path::PathBuf>,
+    thumbnail_asks: Vec<(std::path::PathBuf, u32, bool)>,
+    thumbnails_forgotten: Vec<Option<Vec<std::path::PathBuf>>>,
+    ephemeral_thumbnails_forgotten: usize,
     capture_shown: Option<crate::window::capture::CaptureShown>,
     #[cfg(test)]
     scrolled_down: std::collections::HashSet<TabId>,
@@ -809,6 +819,43 @@ impl MockUiHost {
         self.recorded.lock().staged.clone()
     }
 
+    pub fn folder_watches(&self) -> Vec<std::path::PathBuf> {
+        self.recorded
+            .lock()
+            .folder_watches
+            .iter()
+            .map(|(_, folder)| folder.clone())
+            .collect()
+    }
+
+    pub fn folder_files_opened(&self) -> Vec<std::path::PathBuf> {
+        self.recorded.lock().folder_files_opened.clone()
+    }
+
+    pub fn thumbnail_asks(&self) -> Vec<(std::path::PathBuf, u32, bool)> {
+        self.recorded.lock().thumbnail_asks.clone()
+    }
+
+    pub fn forgotten_thumbnails(&self) -> Vec<Option<Vec<std::path::PathBuf>>> {
+        self.recorded.lock().thumbnails_forgotten.clone()
+    }
+
+    pub fn ephemeral_thumbnails_forgotten(&self) -> usize {
+        self.recorded.lock().ephemeral_thumbnails_forgotten
+    }
+
+    pub fn stage_folder_media(
+        &self,
+        folder: &std::path::Path,
+        listing: crate::host::FolderListing,
+    ) {
+        self.recorded
+            .lock()
+            .staged
+            .folder_media
+            .insert(folder.to_path_buf(), Arc::new(listing));
+    }
+
     pub fn set_plugin_details(&self, details: Vec<crate::host::PluginDetail>) {
         self.recorded.lock().plugin_details = details;
     }
@@ -887,6 +934,10 @@ impl MockUiHost {
 
     pub fn calls(&self) -> Vec<HostCall> {
         self.recorded.lock().calls.clone()
+    }
+
+    pub fn haptic_alignments(&self) -> usize {
+        self.recorded.lock().haptic_alignments
     }
 
     pub fn take_calls(&self) -> Vec<HostCall> {
@@ -1445,6 +1496,10 @@ impl UiHost for MockUiHost {
         self.record(HostCall::DismissControlPill);
     }
 
+    fn haptic_alignment(&self) {
+        self.recorded.lock().haptic_alignments += 1;
+    }
+
     fn answer_handoff(&self, tab: TabId, id: String, done: bool) {
         self.record(HostCall::AnswerHandoff { tab, id, done });
     }
@@ -1459,6 +1514,67 @@ impl UiHost for MockUiHost {
 
     fn file_icon(&self, path: &str, _points: f32) -> Option<Arc<gpui::Image>> {
         self.staged().file_icons.get(path).cloned()
+    }
+
+    fn list_folder_media(
+        &self,
+        folder: &std::path::Path,
+    ) -> Option<Arc<crate::host::FolderListing>> {
+        self.recorded
+            .lock()
+            .staged
+            .folder_media
+            .get(folder)
+            .cloned()
+    }
+
+    fn watch_folder(&self, folder: &std::path::Path) -> Option<crate::host::FolderWatchToken> {
+        let mut recorded = self.recorded.lock();
+        recorded.folder_watches_made += 1;
+        let token = crate::host::FolderWatchToken(recorded.folder_watches_made);
+        recorded.folder_watches.push((token, folder.to_path_buf()));
+        Some(token)
+    }
+
+    fn stop_folder_watch(&self, token: crate::host::FolderWatchToken) {
+        self.recorded
+            .lock()
+            .folder_watches
+            .retain(|(watching, _)| *watching != token);
+    }
+
+    fn file_thumbnail(
+        &self,
+        path: &std::path::Path,
+        pixels: u32,
+        ephemeral: bool,
+    ) -> crate::host::ThumbAsk {
+        let mut recorded = self.recorded.lock();
+        recorded
+            .thumbnail_asks
+            .push((path.to_path_buf(), pixels, ephemeral));
+        match recorded.staged.thumbnails.get(path) {
+            Some(picture) => crate::host::ThumbAsk::Ready(Arc::clone(picture)),
+            None => crate::host::ThumbAsk::Pending,
+        }
+    }
+
+    fn forget_thumbnails(&self, paths: Option<&[std::path::PathBuf]>) {
+        self.recorded
+            .lock()
+            .thumbnails_forgotten
+            .push(paths.map(<[std::path::PathBuf]>::to_vec));
+    }
+
+    fn forget_ephemeral_thumbnails(&self) {
+        self.recorded.lock().ephemeral_thumbnails_forgotten += 1;
+    }
+
+    fn open_folder_file(&self, path: &std::path::Path) {
+        self.recorded
+            .lock()
+            .folder_files_opened
+            .push(path.to_path_buf());
     }
 
     fn open_at_login(&self) -> Option<crate::host::LoginItemState> {
@@ -1651,6 +1767,13 @@ impl UiHost for MockUiHost {
             .lock()
             .calls
             .push(HostCall::PluginCommand(name.to_owned(), command));
+    }
+
+    fn set_plugin_option(&self, change: crate::plugins::disclosure::OptionChange) {
+        self.recorded
+            .lock()
+            .calls
+            .push(HostCall::SetPluginOption(change));
     }
 
     fn turn_plugin_off(&self, name: String) {

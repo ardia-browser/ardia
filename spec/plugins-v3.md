@@ -50,7 +50,56 @@ over a config folder with the same id. The id must equal the folder name.
 ```
 
 `process`, `fs` and `net` take `true` or a list of what they use (shown under **What it gets**). The rest are
-`true`/`false`. `storage` and `theme` are always available. A plugin needs `main`, a dock or a slot.
+`true`/`false`. `storage` and `theme` are always available. A plugin needs `main`, a dock, a slot, a
+contribution, a theme, settings or options.
+
+## Themes and settings (no code)
+
+```json
+{
+  "manifest": 3,
+  "id": "arc-ify",
+  "name": "Arc-ify",
+  "contributes": {
+    "themes": [{ "id": "arc-ify", "title": "Arc-ify", "path": "themes/arc-ify.json", "default": true }],
+    "settings": { "tabLayout": "sidebar", "sidebarWidth": 228 }
+  }
+}
+```
+
+- A plugin with no `main`, dock, slot or other contribution runs no code: it gets no VM, may not declare
+  capabilities, shortcuts or commands, and its card says "Changes how Ardia looks. Runs no code."
+- `themes`: an entry with a `path` is a theme file; an entry without one is a theme override (see
+  [theme tokens](plugin-tokens.md)). At most 8 theme files, each `{ id, title, path, default? }`. `id` is 1 to 40 lowercase letters, digits
+  and dashes; `path` is a relative `.json` path inside the plugin. Discovery and enable read each file
+  beneath the plugin folder (no symlinked file or folder, 256 KiB) and parse it with the theme file
+  loader; any problem keeps the plugin off. At most one theme is the `default`.
+- While the plugin is on, its themes can be picked in `config.json` as `plugin:<id>/<theme>`. A default
+  theme shows while `config.json` has no `theme` key. It is claimed on the plugin's first enable only:
+  turning it off and on again doesn't take the default back from a plugin enabled later, and a theme the
+  user picks in `config.json` always wins.
+- `settings`: at most 16 of `tabLayout`, `addressBar`, `sidebarWidth`, `pageFrame`, `elementOutlines`,
+  `interfaceStyle`, `selectedTopApp`, `newTabOpens`, `commandBarPlacement`, `sidebarLibrary`,
+  `chromeMotion`, `showTabHoverMenu`, each with a value Ardia accepts. Turning the plugin on skips keys `config.json` sets
+  and records each previous value in `grants.json`; turning it off, removing it, deleting its folder or
+  changing its `plugin.json` puts back each value it still holds. A value the user changed since stays.
+- `options`: at most 24, each `{ id, title, description?, default?, theme?, settings? }`, so a user can turn
+  parts of a plugin off on its card. `id` follows the theme id rule, `title` is 1 to 80 bytes and
+  `description` one line of at most 160; `default` is `true` unless it says `false`. An option needs a `theme`,
+  `settings` or both. `theme` is a relative `.json` path to a partial theme (any subset of the theme file) and
+  needs a theme in `themes`; `settings` takes the same keys and values as `settings`, and no key may be set
+  twice across `settings` and all options. Discovery and enable read each partial like a theme file, require
+  a JSON object, merge it over each of the plugin's themes and parse the result; any problem keeps the plugin
+  off.
+- While an option is on, its partial is merged over the plugin's theme before it is parsed: objects merge
+  key by key, anything else (lists included) replaces, and options apply in the order declared. Its settings
+  apply and unwind like `settings`. Each option's on or off is stored in `grants.json` under `options` and
+  isn't part of the approval hash; the declarations are. Turning one on or off re-reads the theme and changes
+  only the settings it owns, with no restart; a value the user changed since stays. A plugin that is off
+  applies nothing, whatever its options say.
+- Ardia remembers the default theme last shown in `grants.json` and serves it at launch, before plugins
+  start, only if that plugin is still on, unchanged and its theme file still loads.
+- Themes, settings and option declarations are part of the approval hash.
 
 ## Plugin settings and grants
 
@@ -60,6 +109,8 @@ switch. Its page's **What it gets** lists everything it declares, grouped by bla
 Window Overrides, Extensions & Page Scripts, WebView Origins, Secrets & Clipboard, plus Private
 Windows and, for Command Line, Ardia control), and is never empty: a plugin that declares nothing
 says it has no special access. Installing an official plugin turns it on.
+A plugin with `options` lists them under Options on its page, one switch each with its title and
+description.
 
 - Nothing runs until the user turns the plugin on. Once enabled, a plugin runs trusted with full
   direct access to every host module (`ardia/fs`, `ardia/net`, `ardia/process`, `ardia/browser`,
@@ -351,7 +402,8 @@ the plugin hands work to an ISOLATED script of its own through the DOM.
 
 ## Lifecycle
 
-`enable` spawns the runtime, loads `main`, then mounts docks, slots and shortcuts on the main thread.
+`enable` spawns the runtime, loads `main`, then mounts docks, slots and shortcuts on the main thread; a
+plugin that runs no code only applies its themes and settings.
 `disable`, `reload`, `uninstall` and app exit close the plugin's teardown (processes, workers,
 sockets, fetches, watches, CDP sessions, store subscriptions), release every slot, dock, keymap and
 view it owns, and stop its VM. App exit gives every plugin 4 seconds in all, including one that is

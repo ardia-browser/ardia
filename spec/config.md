@@ -46,8 +46,8 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
 }
 ```
 
-- `settings` takes the keys on the config allowlist, a list next to `SETTING_SPECS`
-  (`apps/browser/src/state/settings/settings.ts`). A test makes every setting either allowlisted or deliberately
+- `settings` takes the keys on the config allowlist, `CONFIG_SETTING_KEYS` in
+  `crates/ardia-app/src/plugins/defaults.rs`. A test makes every setting either allowlisted or deliberately
   left out, so a new setting never becomes file-writable by accident. Left out, because they grant control, send
   data somewhere or change which engine handles a site: `cliControl`, `showCliPill`, `allowJavaScriptFromAppleEvents`,
   `extensionSearchEngines`, `defaultProfileId`, `customSearchUrl`, `newTabUrl`, `customSearchEngines`, `engineMode`, `pageEngine`,
@@ -92,7 +92,9 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   `previousTab`, `selectTab`, `selectLastTab`) run at once; any other waits for approval in Settings › Advanced ›
   Automation. Re-reading config.json never runs them again. The setting isn't synced: it belongs to this Mac.
 - `theme` is a theme name (`^[a-z0-9][a-z0-9_-]*$`, the file `themes/<name>.json`) or `null`. A bad value, or a
-  `config.json` that doesn't parse, keeps the theme that is showing.
+  `config.json` that doesn't parse, keeps the theme that is showing. With no `theme` key (or no `config.json`), a
+  plugin that is on and marks one of its themes `default` shows that theme while it stays on; when several do, the
+  one turned on most recently wins. `"theme": null` always means Ardia's own colours, and a named theme always wins.
 - `sidebarMediaControls` (the sidebar's media card and a pinned tab's media controls) and `adaptTextToColor`
   (an edited theme colour's text follows its colours), both `true` by default, `pageScrollBars` (`"system"`
   by default, following the OS, or `"thin"` for slim overlay scroll bars even with a mouse plugged in, except
@@ -203,6 +205,51 @@ Settings row: plugins (github.com/ardia-browser/plugins, `nightly6-feel`) and pe
   and `LiveFolderIcon`. Telemetry: `settings_snapshot` carries `setting_pressMotion`, `setting_folderStyle` and
   `setting_liveFolderIcon` with their defaults; watch how many installs pick `bounce`, `neutral` and `service`.
 
+### Chrome motion and the sidebar Library
+
+`settings.chromeMotion` tunes how the sidebar and the space pager move, and `settings.sidebarLibrary` turns on the
+Library page before the first space. Neither has a Settings row of its own yet: plugins and people write them here,
+along with the other keys in this section.
+
+```json
+"chromeMotion": { "pageSettle": 0.4, "sidebarShow": { "response": 0.3, "damping": 1 }, "peekEdge": { "openDelay": 150 } },
+"sidebarLibrary": true,
+"sidebarLibraryViews": { "media": "list" },
+"dragEdgeSwitch": { "hold": 500 },
+"sidebarSnap": { "width": 240, "zone": 8 },
+"swipePastLastCreates": true
+```
+
+- `chromeMotion`: an object, `{}` by default, which keeps Ardia's own motion. `pageSettle` (0.15–0.6 s) is how long
+  the space pager takes to settle after a swipe (0.25 s when unset). `sidebarShow`, `sidebarHide`, `peekIn` and
+  `peekOut` each take a spring `{ "response": 0.08–0.6 s, "damping": 0.8–1 }` for showing and hiding the sidebar and
+  for the hidden sidebar peeking in and out; unset keeps today's tween. A damping of 1 settles without overshoot;
+  down to 0.8 allows a small one. `peekEdge` tunes the hidden sidebar's edge peek: `zone` (2–12 points from the
+  window edge), `openDelay` (0–400 ms resting at the edge before it peeks in) and `closeDelay` (0–600 ms after the
+  pointer leaves before it slides away); each key unset keeps today's. Unknown keys, a missing `response` or
+  `damping`, and values out of range refuse the whole value with `chromeMotion must be an object of springs: response
+  0.08 to 0.6 s, damping 0.8 to 1; pageSettle 0.15 to 0.6 s; peekEdge zone 2 to 12, openDelay 0 to 400 ms,
+  closeDelay 0 to 600 ms`. macOS Reduce Motion still jumps. Not synced: it belongs to this Mac.
+- `sidebarLibrary`: `true` or `false` (the default). On, swiping past the first space, or the Library button in the
+  sidebar footer, opens the Library. Synced.
+- `sidebarLibraryViews`: how each Library section lays out, `"list"` or `"cards"` for `media` (default `"cards"`),
+  `downloads` and `history` (default `"list"`). A missing section keeps its default; any other key or word refuses the
+  whole value. Synced.
+- `sidebarLibraryAllProfiles`: `true` (the default) or `false`. On, the Library shows items from every profile; off,
+  only the current profile's. Synced.
+- `dragEdgeSwitch`: how dragging a tab to the sidebar's edge switches spaces. `band` (12–40 points from the edge),
+  `hold` (150–1000 ms resting in the band before the space switches) and `restartAfter` (0–8 points the pointer must
+  move before the hold starts again); `{}` (the default) and each unset key keep today's. Not synced.
+- `sidebarSnap`: a sidebar width that resizing snaps to. `{}` (the default) is off; otherwise give both `width`
+  (160–400 points) and `zone` (0–16 points either side that snap). Not synced.
+- `swipePastLastCreates`: `true` or `false` (the default). On, swiping past the last space starts a new one. Synced.
+- `swipeBetweenTabs`: `true` or `false` (the default). Off, a sideways two-finger swipe anywhere on the sidebar,
+  the address field and the toolbar included, pages between spaces. On, a swipe on the address field or the toolbar
+  changes tabs instead, and the rest of the sidebar still pages spaces. Swipes over the page stay its own back and
+  forward. A saved `true` that was never chosen is dropped once, so only people who turned it on keep it. Synced.
+- Telemetry: `usage_counts.chrome_motion_custom` counts each time a non-empty `chromeMotion` is applied, from this
+  file or a plugin's defaults. Never the values.
+
 ### The file wins
 
 `config.json` is read-only to the app. Ardia never writes it, so there is nothing to race with.
@@ -270,6 +317,37 @@ appearance and four look blocks. Every key is optional, and a block left out is 
 - `dark` and `light` take any colour role of `colorRoles` (`apps/browser/src/components/ui/tokens.ts`). Colours are
   `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(r,g,b)` or `rgba(r,g,b,a)` (r, g, b integers 0–255, a 0–1). Number roles are
   finite: `grain` and the `…Opacity` roles 0–1, the `…Radius` roles 0–100. `tabSelectedBorder` takes two colours.
+- `pageCardShadow` (a colour), `pageCardShadowBlur` (0–24) and `pageCardShadowY` (−8 to 8) give the page card a soft
+  shadow; by default it is transparent with no blur, so no shadow is drawn. `commandBarPanel` and `commandBarBorder`
+  colour the command bar's panel and its edge; by default they are the command bar's colours today.
+- More roles, each defaulting to what the chrome draws today: the command bar (`commandBarDivider`,
+  `commandBarText`, `commandBarSecondaryText`, `commandBarPlaceholder`, `commandBarShadowBlur` 0–64,
+  `commandBarShadowY` −8 to 32, `commandBarSelectedOpacity` 0–1, `commandBarSelectedText`,
+  `commandBarSelectedSecondaryText`, `commandBarIconTile`, `commandBarMaterialTint`, `commandBarHintKey`); the sidebar (`tabSelectedInactive`, `pinnedSelectedFillInactive`,
+  `windowControlsDimmed`, `newTabText`, `spaceTitle` (the space name over the tab list), `rowChild`, `groupTitle`, `loadingIndicator`, `pinnedSelectedShadow`,
+  `pinnedSelectedShadowBlur` 0–24, `pinnedSelectedShadowY` −8 to 8); popovers
+  (`popoverShadow`); tooltips and hover cards
+  (`tooltipPlainFill`, `tooltipPlainText`, `hoverCardTile`); dragging (`dragShadow`, `dragShadowBlur` 0–32); peek and
+  small windows (`peekScrim`, `peekScrimBorder`, `smallWindowField`, `smallWindowFieldHover`); split view, the tab
+  switcher and downloads (`splitEmptyFill`, `switcherFill`, `switcherText`, `switcherCard`, `downloadRowHover`);
+  focus and media (`focusRing`, `mediaControl`); the new tab page (`ntpCard`, `ntpCardBorder`, `ntpText`,
+  `ntpSecondaryText`); pills and popups (`selectedPillFill`, `selectedPillStroke`, `reportPill`,
+  `extensionPopupBorder`); and the Library (`libraryItem`, `libraryItemHover`, `libraryItemOutline`).
+- A few of these follow another role when the theme sets that role but not them: `tabSelectedInactive` follows
+  `tabSelected`, `pinnedSelectedFillInactive` follows `pinnedSelectedFill`, `smallWindowFieldHover` follows `toolbarHover`, and `focusRing` follows `formAccent` at half its opacity.
+- The Library roles (`libraryItem`, `libraryItemHover`, `libraryItemOutline`) are used only in an appearance where
+  the theme sets them; anywhere else the Library keeps its own colours.
+- In the command bar (centred and floating only): `commandBarSelectedOpacity` is how strongly the space colour fills
+  the selected result (by default 0.56 dark, 0.3 light); `commandBarSelectedText` and `commandBarSelectedSecondaryText`
+  colour that result's title and detail; `commandBarIconTile` draws a rounded tile behind its favicon;
+  `commandBarMaterialTint` turns the panel into a blurred material under this tint, and with Reduce Transparency on it
+  keeps `commandBarPanel`; `commandBarHintKey` fills the Tab key shown with the search hint.
+- `pinnedSelectedShadow`, `pinnedSelectedShadowBlur` and `pinnedSelectedShadowY` give the selected favourite a drop
+  shadow; by default it is transparent, so none is drawn.
+- `panelShadowOpacity` also sets the shadows under dialogs, cards, sheets and the peek panel (cards at 0.8 of it).
+- A custom profile look (a space's own colours, including spaces imported from Arc) uses Ardia's own selected-tab
+  fill. When the theme sets `tabSelected` or `pinnedSelectedFill` itself, that fill is kept for custom looks too,
+  adjusted only as far as it needs to stay visible.
 - The file's roles replace Ardia's in the base palettes, before anything else. Profile colours and custom profile
   themes keep adding what they add today (backdrop, tint, accent); incognito uses the dark palette, with the file's
   dark roles, plus its tint.
@@ -304,6 +382,7 @@ Sizes and corner radii, in points.
 | `rowGap` | 0–12 | 3 | the space between sidebar rows, with the same followers |
 | `pinnedHeight` | 28–72 | 41 | pinned tiles in the sidebar's top apps grid, and the grid's drop slots |
 | `sidebarWidth` | 160–400 | none: the width is yours | the sidebar takes this width when you switch to the theme or change the value, and a double-click on the sidebar edge returns to it |
+| `windowControlsX` | 14–26 | none: 25 | the centre of the first window button (close) from the window's left edge, in the sidebar layouts and the peeking sidebar. The top strip and Little Ardia keep theirs |
 | `radius.row` | 0–24 | 10 | sidebar rows, the sidebar address field, top-strip tabs |
 | `radius.pinned` | 0–24 | 10 | pinned tiles |
 | `radius.tile` | 0–24 | 8 | list and menu rows, fields, cards, icon tiles |
@@ -311,6 +390,58 @@ Sizes and corner radii, in points.
 | `radius.toolbar` | 0–24 | 7 | toolbar button plates |
 | `radius.panel` | 0–28 | 12 | popovers, menus and panels |
 | `radius.sheet` | 0–32 | 16 | sheets, the tab switcher, search and other large panels |
+| `radius.pageCard` | 0–24 | none: follows the page frame | the page card around the web page, its split panes and the page itself. With a page frame of 0 the card stays square |
+| `radius.floating` | 0–28 | 16 | Little Ardia and other small floating windows |
+| `sidebarInset` | 4–16 | 9 | the sidebar's inset from the window edge |
+| `rowFavicon` | 12–24 | 16 | the favicon in sidebar rows |
+| `rowTitleGap` | 4–16 | 7 | the gap between a row's favicon and its title |
+| `fieldHeight` | 28–48 | 34 | the sidebar address field |
+| `pinnedGap` | 2–16 | 6 | the gap between pinned tiles |
+| `pinnedFavicon` | 12–24 | 16 | the favicon on pinned tiles |
+| `pinnedMinWidth` | 32–120 | 50 | the narrowest a pinned tile gets before the grid starts another row |
+| `fieldTextLeft` | 4–24 | 10 | where the sidebar address field's text starts when no button sits before it |
+| `fieldGap` | 0–24 | 6 | the space under the sidebar address field |
+| `newTabGlyph` | 6–24 | unset | when set, the New Tab row's plus is drawn as two rounded bars this long, in the `icon` colour; unset keeps the plus icon |
+| `newTabStroke` | 0.5–4 | 1.5 | the thickness of those bars (only with `newTabGlyph`) |
+| `commandBar.width` | 480–900 | none: follows the window | the centred command bar's width |
+| `commandBar.inputHeight` | 44–80 | 55 | its field |
+| `commandBar.rowHeight`, `.rowGap`, `.rowRadius`, `.rowInset` | 28–64, 0–8, 0–16, 0–16 | 36, 2, 8, 8 | its result rows |
+| `commandBar.radius` | 0–28 | 20 | its panel's corners |
+| `commandBar.top` | 0.1–0.5 | 0.22 | how far down the page it sits, as a share of the page's height |
+| `commandBar.inputText`, `.rowText` | 13–24, 11–18 | none: the type scale | its field's and rows' text sizes |
+| `commandBar.dividerInset` | 0–40 | 0 | how far the line under the field stays from the panel's sides |
+| `commandBar.iconTile`, `.iconTileRadius` | 16–32, 0–12 | 24, 5 | the size and corners of the tile behind the selected result's favicon, when `commandBarIconTile` is set |
+| `commandBar.rowWeight` | 100–900 | none: regular | the weight of each result's title, rounded to a step of 100 |
+| `commandBar.maxRows` | 1–12 | 8 | how many results it lists |
+| `commandBar.iconLeft`, `.textLeft`, `.iconSize` | 8–40, 32–80, 10–24 | none: 21 in the centred bar, 18 in the new-tab field, 13 in the dropdown; the text follows the icon; 18 | where its field's leading icon sits, where the typed text starts, and the icon's size |
+| `headerButtons.size`, `.pitch`, `.toggleX` | 24–36, 28–40, 60–120 | 30, 35, 97.75 | the sidebar header's buttons: their size, the distance between them and where the sidebar button sits |
+| `headerButtons.glyph` | 10–20 | 15 | the size of the symbols in the sidebar header's buttons |
+| `headerButtons.trailing` | 12–40 | the sidebar inset + 1 + half a button | how far the reload button's centre sits from the sidebar's trailing edge; back and forward follow at the pitch |
+| `profileDock.width`, `.height`, `.pitch`, `.glyph` | 24–48, 24–40, 24–48, 10–18 | none: the profile dots | each profile's cell in the profile dock at the foot of the sidebar, and the glyph inside it |
+| `profileDock.newGlyph` | 10–20 | 14 | the size of the plus in the new-space button at the foot of the sidebar |
+| `profileDock.emoji` | 8–18 | `profileDock.glyph` | the size of an emoji space icon in the profile dock; when set, an emoji in an inactive cell is drawn in grey at 50 % (35 % on a dark sidebar) |
+| `peek.inset` | 0.02–0.2 | none: 16 points or 0.055 of the window, whichever is larger | the peek panel's inset, as a share of the window |
+| `peek.insetX`, `.insetY` | 0–240, 0–48 | none: `peek.inset` decides | the peek panel's inset from the window's sides and from its top and bottom, in points |
+| `peek.radius` | 0–28 | none: `radius.floating` | the peek panel's corners |
+| `peek.shadowOpacity`, `.shadowBlur`, `.shadowY` | 0–1, 0–40, 0–24 | none: today's peek shadow; blur and offset 0 once the opacity is set | the peek panel's shadow |
+| `peek.openResponse`, `.openDamping` | 0.08–0.6 s, 0.8–1 | 0.26 s, 1 | the spring that opens a peek |
+| `peek.closeResponse`, `.closeDamping` | 0.08–0.6 s, 0.8–1 | 0.2 s, 1 | the spring that closes it |
+| `splitView.dividerHit` | 4–32 | none: the divider's width plus 2 points each side | how wide the area is that grabs a split view's divider |
+| `splitView.handleFade` | 0–0.4 s | none: no fade | how long a split view's divider handle takes to fade in and out |
+| `tooltip.delay`, `.fade` | 0–2 s, 0–0.4 s | none: the system's delay; 0 | how long the pointer rests before a tooltip shows, and how long it takes to fade in |
+| `tooltip.text`, `.maxWidth` | 10–16, 120–640 | 11; none: one line | a tooltip's text size, and the width it wraps at |
+| `tooltip.radius`, `.padding` | 0–16, 2–16 | 5, 6 | a tooltip's corners and the space around its text |
+| `tooltip.paddingY`, `.pointerRadius` | 0–16, 0–16 | half the padding; the radius | the space above and below a card tooltip's text, and the corner nearest the pointer |
+| `findBar.height`, `.radius` | 24–48, 0–16 | 40, 12 | the find bar's height and corners |
+| `smallWindow.width`, `.height` | 300–2400, 300–1600 | 900, 640 | the size Little Ardia opens at before you resize it |
+| `smallWindow.minWidth`, `.minHeight` | 200–900, 200–900 | 420, 300 | the smallest Little Ardia can get |
+| `hoverCard.delay` | 0–2 s | 0.8 s | how long the pointer rests on a tab before its hover card shows |
+| `tabSwitcher.card`, `.cardHeight` | 100–240, 80–200 | 168; the card's width ÷ 1.6 | the size of each card in the Ctrl-Tab switcher |
+| `tabSwitcher.radius`, `.gap` | 0–20, 0–24 | 12, 4 | the switcher cards' corners and the space between them |
+| `sidebarText.row`, `.field`, `.spaceTitle` | 11–18 each | 13, 13, 13 | the text size of tab titles in the sidebar, of the sidebar address field, and of the space's name above its tabs; the Sidebar text size setting still scales them |
+
+`commandBar`, `headerButtons`, `profileDock`, `peek`, `splitView`, `tooltip`, `findBar`, `smallWindow`, `hoverCard`,
+`tabSwitcher` and `sidebarText` must be objects; a key they don't have is reported and left out.
 
 ### layout
 
@@ -319,12 +450,55 @@ Sizes and corner radii, in points.
 | `hide` | a list of parts (below) | `[]` | hides those parts of the sidebar |
 | `addressField` | `"top"` or `"bottom"` | `"top"` | where the sidebar address field sits, when the address bar is in the sidebar. At the bottom (or hidden), ⌘L and a click on the field open the command bar centred |
 | `newTab` | `"top"` or `"bottom"` | none: Settings › Tabs decides | the New Tab row at the top or bottom of the tab list; set, it wins over Settings › Tabs while the theme is active |
+| `profileSwitcher` | `"dots"` or `"icons"` | none: whichever fits | how the profile dock at the foot of the sidebar shows each profile |
+| `footerNewButton` | `true` or `false` | `false` | a New button in the sidebar footer |
+| `profileTitle` | `"header"` or `"list"` | `"header"` | where the profile's name sits: in the sidebar header or above the tab list |
+| `fieldControls` | `"hover"` or `"always"` | `"hover"` | whether the sidebar address field's page and site buttons show only on hover or all the time |
+| `closeButton` | `"hover"` or `"selected"` | `"hover"` | whether a tab's close button shows on hover, or also stays on the selected tab |
+| `searchGlyph` | `true` or `false` | `false` | a magnifier at the start of the sidebar address field when it's empty |
+| `navGlyph` | `"chevron"` or `"arrow"` | `"chevron"` | whether the sidebar's back and forward buttons draw chevrons or arrows |
+| `pinnedRows` | `"fill"` or `"balanced"` | `"fill"` | whether the pinned grid fills each row before the next, or spreads tiles evenly over its rows |
+| `commandBarHint` | `"row"` or `"field"` | `"row"` | whether the command bar's "Search … Tab" hint sits on the first result or at the end of its field |
+| `openTabLabel` | `"action"` or `"host"` | `"action"` | whether an open tab's result reads "Switch to Tab" or the page's host; choosing it still switches to the tab |
+| `pointerCursor` | `true` or `false` | `true` | `false` shows the arrow instead of the pointing hand over buttons; text and resize cursors are unchanged |
+| `fieldHost` | `"strong"` or `"quiet"` | `"strong"` | whether the sidebar address field's host is medium weight in the text colour, or regular in the secondary colour |
+| `spaceDivider` | `"dashed"` or `"solid"` | `"dashed"` | the line under the space's name: dashed, or one solid hairline in the `divider` colour |
+| `spaceIcon` | `"muted"` or `"vivid"` | `"muted"` | the space's icon or initial beside its name and in the space switcher: the name colour, or the space's hue at full strength |
+| `darkChrome` | `"dark"` or `"tinted"` | `"dark"` | `"tinted"`: the sidebar side (sidebar, field, tiles, tab rows, footer, sidebar entry points) is dark-on-light or light-on-dark by the space alone, whatever the system appearance: a Light or Dark space mode forces it, and Auto (or any space while spaces follow the appearance) picks whichever title colour has more WCAG contrast on the space colour, a tie taking light text. Light-content spaces in dark appearance keep the light roles over the space colour 0.216 lower per sRGB channel (same hue), unless `spaceTint` is `"full"`; dark-content spaces in light appearance take the dark roles and backdrop. The page card, web content, menus, Command Bar panel and floating overlays always follow the system |
+| `spacePalette` | `"stock"` or `"derived"` | `"stock"` | `"derived"`: each space's palette comes from its base colour. Four tones are found by moving HSL lightness in Display P3 by 0.01 until the WCAG luminance lands inside a band: tinted light 0.85 to 0.95, mid tone 0.3 to 0.5, shaded up to 0.5 and shaded dark up to 0.1. The Command Bar's selected and hover rows then take the shaded dark tone at 50 % and 20 % over white in light appearance, and at 65 % over 45 % white and 35 % over 20 % white in dark. Space icons keep their usual colour |
+| `windowMaterial` | `"hud"` or `"vibrant"` | `"hud"` | The macOS material behind the window's tint. `"hud"` is the grey HUD material (the dark material in dark appearance). `"vibrant"` uses the older vibrant light and vibrant dark materials, which let more of the desktop's colour through, so a space colour reads stronger |
+| `spaceTint` | `"stock"` or `"full"` | `"stock"` | How strongly a space colour covers the window. `"stock"` lays the colour at 0.2 + 0.55 x intensity over a light underlay. `"full"` lays it at its intensity straight over the window material with no underlay, so a space shows at its own colour with the material just showing through, and with `darkChrome` `"tinted"` a light-content space keeps that colour in dark appearance with no 0.216 shift |
+| `tabTooltip` | `"address"` or `"rename"` | `"address"` | What the second line of a sidebar tab's tooltip says when Show tab hover menu is off: the site's host, or "Double-click to rename" on rows that rename on a double-click (top apps keep the host). The tooltip is a card plate with the title at medium weight and the second line dimmer; with `spacePalette` `"derived"` every plain tooltip takes the space's background and primary text inks and this line its secondary ink |
+| `migrationBanner` | `true`, `false` or a `"YYYY-MM-DD"` date | `false` | Reserves a red strip at the bottom of the page card that reads "You have N days left to migrate Arf data." with a Move to Ardia button that opens Import. With a date, N counts down the whole local days left until that date and stops at 0; `true` alone always shows 0 |
 
 The parts `hide` takes, all in the sidebar: `pinned` (the top apps grid, with its drop slots: tabs can't be dragged
 into a hidden grid), `newTab` (the New Tab row, inline or docked), `addressField` (the sidebar address field, when the
 address bar is in the sidebar), `navButtons` and `sidebarButton` (back, forward, reload and the Hide Tabs button in the
 sidebar header, when the address bar is in the sidebar; the toolbar's own buttons stay), `downloads` (the sidebar's
-downloads button) and `profile` (the profile name in the sidebar header and the profile dots at the bottom).
+downloads button), `profile` (the profile name in the sidebar header and the profile dots at the bottom) and
+`scrollBar` (the tab list's scroll bar). One part is outside the sidebar: `emptyCard`, which, when a space shows no
+page, keeps the content card's place and corners but draws only a faint wash over the window's backdrop, with no
+shadow.
+
+### spacePresets
+
+A list of up to 24 swatches that replaces the built-in colours in the space colour picker (Settings → Profiles) while the theme is active:
+
+```json
+"spacePresets": [{ "name": "Pink", "color": "#F29BBB", "intensity": 0.83, "grain": 0 }]
+```
+
+`name` is 1 to 24 characters and `color` is `#RGB` or `#RRGGBB`. `intensity` and `grain` are optional numbers from 0 to 1. When they're missing, the space keeps the defaults a new custom colour starts with (see `spaceDefaults`). Picking a swatch gives the space that exact colour. Spaces that already store a colour keep it. Entries past the 24th, bad entries and unknown keys are reported and left out.
+
+### spaceDefaults
+
+Where a new space's own look starts while the theme is active:
+
+```json
+"spaceDefaults": { "intensity": 0.8, "grain": 0 }
+```
+
+`intensity` and `grain` are optional numbers from 0 to 1. When the key is set, a new space gets a look of its own in its stock colour at these values, and a custom colour picked in the editor, or a swatch without its own values, starts at them too. A value that's missing keeps today's start (intensity 0.6, grain 0). Without the key a new space keeps the stock look. Spaces that already exist keep theirs. Bad values and unknown keys are reported and left out.
 
 ### icons
 
@@ -340,7 +514,11 @@ and in Ardia's context menus. A name macOS doesn't have draws nothing.
   `layout` and `icons`, and names that aren't roles or look keys, are reported (the schema has
   `additionalProperties: false`).
 - A file that doesn't parse keeps the last good version of that theme.
-- `theme: null`, no `theme` key, a missing theme file or no `config.json` means Ardia's own palette and look.
+- `theme: null`, a missing theme file, or no `theme` key with no plugin offering a default theme, means Ardia's own
+  palette and look.
+- A plugin's theme can come with options (`contributes.options` in spec/plugins-v3.md): each option that is on merges
+  its partial theme over the plugin's theme before it is read, and each option's on or off lives in
+  `<data>/PluginsV3/grants.json`, set from the plugin's card in Settings › Plugins.
 - Saving the active theme's file, or switching themes, restyles every window at once: no restart, and no page
   reloads. The effective base palette carries a revision, and every cache and snapshot built from roles or the look
   depends on it.

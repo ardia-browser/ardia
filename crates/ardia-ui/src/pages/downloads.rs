@@ -9,7 +9,6 @@ use ardia_engine::DownloadCommand;
 use ardia_state::downloads::{Download, DownloadList, DownloadState, FileIdentity, TrashRequest};
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserState, DownloadId, TabId, WindowId};
-use ardia_theme::layout::panel;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, IntoElement, MouseButton,
     ObjectFit, ParentElement, Pixels, Point, RenderOnce, SharedString, Styled, Window, anchored,
@@ -767,7 +766,7 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
         .items_center()
         .gap(px(CARD_GAP))
         .p(px(CARD_PAD))
-        .rounded(px(panel::RADIUS))
+        .rounded(px(crate::pages::shell::page_card_radius()))
         .bg(p.group_box)
         .border(px(0.5))
         .border_color(p.group_stroke)

@@ -150,6 +150,8 @@ pub fn measured_panel(measured: Option<Bounds<Pixels>>, origin: [f32; 2], width:
 
 pub const DARK_BACKDROP_MATERIAL: i64 = 29;
 pub const LIGHT_BACKDROP_MATERIAL: i64 = 13;
+pub const VIBRANT_DARK_MATERIAL: i64 = 2;
+pub const VIBRANT_LIGHT_MATERIAL: i64 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PeekBackdrop {
@@ -183,10 +185,11 @@ pub fn peek_backdrop(
     } else {
         window_gradients
     };
-    let material = if treatment.dark {
-        DARK_BACKDROP_MATERIAL
-    } else {
-        LIGHT_BACKDROP_MATERIAL
+    let material = match (treatment.dark, spec.vibrant) {
+        (true, false) => DARK_BACKDROP_MATERIAL,
+        (false, false) => LIGHT_BACKDROP_MATERIAL,
+        (true, true) => VIBRANT_DARK_MATERIAL,
+        (false, true) => VIBRANT_LIGHT_MATERIAL,
     };
     PeekBackdrop {
         material: VisualEffectMaterial::Raw(material),

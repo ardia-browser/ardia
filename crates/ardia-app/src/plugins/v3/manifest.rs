@@ -21,6 +21,30 @@ pub const MAX_SLOTS: usize = SlotId::ALL.len();
 pub const MAX_SHORTCUTS: usize = 64;
 pub const MAX_COMMANDS: usize = 64;
 pub const ENTRY_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx", "mjs"];
+pub const THEME_EXTENSIONS: &[&str] = &["json"];
+pub const MAX_THEMES: usize = 8;
+pub const MAX_THEME_ID_BYTES: usize = 40;
+pub const MAX_THEME_TITLE_BYTES: usize = 80;
+pub const MAX_SETTINGS: usize = 16;
+pub const MAX_SETTING_VALUE_BYTES: usize = 4096;
+pub const MAX_OPTIONS: usize = 24;
+pub const MAX_OPTION_ID_BYTES: usize = 40;
+pub const MAX_OPTION_TITLE_BYTES: usize = 80;
+pub const MAX_OPTION_DESCRIPTION_BYTES: usize = 160;
+pub const SETTING_KEYS: &[&str] = &[
+    "tabLayout",
+    "addressBar",
+    "sidebarWidth",
+    "pageFrame",
+    "elementOutlines",
+    "interfaceStyle",
+    "selectedTopApp",
+    "newTabOpens",
+    "commandBarPlacement",
+    "sidebarLibrary",
+    "chromeMotion",
+    "showTabHoverMenu",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DockDecl {
@@ -55,6 +79,30 @@ pub struct CommandDecl {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThemeDecl {
+    pub id: String,
+    pub title: String,
+    pub path: String,
+    pub default: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingDecl {
+    pub key: String,
+    pub value: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OptionDecl {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub default: bool,
+    pub theme: Option<String>,
+    pub settings: Vec<SettingDecl>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ManifestV3 {
     pub id: String,
     pub name: String,
@@ -71,6 +119,9 @@ pub struct ManifestV3 {
     pub official: bool,
     pub always_on: bool,
     pub telemetry: Option<TelemetryDisclosure>,
+    pub themes: Vec<ThemeDecl>,
+    pub settings: Vec<SettingDecl>,
+    pub options: Vec<OptionDecl>,
 }
 
 impl ManifestV3 {
@@ -130,8 +181,71 @@ impl ManifestV3 {
             let telemetry = serde_json::to_string(&self.telemetry).unwrap_or_default();
             feed(&mut hasher, &telemetry);
         }
+        if !self.themes.is_empty() {
+            feed(&mut hasher, "themes");
+            hasher.update((self.themes.len() as u64).to_le_bytes());
+            for theme in &self.themes {
+                feed(&mut hasher, &theme.id);
+                feed(&mut hasher, &theme.title);
+                feed(&mut hasher, &theme.path);
+                hasher.update([u8::from(theme.default)]);
+            }
+        }
+        if !self.settings.is_empty() {
+            feed(&mut hasher, "settings");
+            hasher.update((self.settings.len() as u64).to_le_bytes());
+            for setting in &self.settings {
+                feed(&mut hasher, &setting.key);
+                feed(&mut hasher, &setting.value.to_string());
+            }
+        }
+        if !self.options.is_empty() {
+            feed(&mut hasher, "options");
+            hasher.update((self.options.len() as u64).to_le_bytes());
+            for option in &self.options {
+                feed(&mut hasher, &option.id);
+                feed(&mut hasher, &option.title);
+                feed(&mut hasher, &option.description);
+                hasher.update([u8::from(option.default)]);
+                match &option.theme {
+                    Some(path) => {
+                        hasher.update([1]);
+                        feed(&mut hasher, path);
+                    }
+                    None => hasher.update([0]),
+                }
+                hasher.update((option.settings.len() as u64).to_le_bytes());
+                for setting in &option.settings {
+                    feed(&mut hasher, &setting.key);
+                    feed(&mut hasher, &setting.value.to_string());
+                }
+            }
+        }
         let digest = hasher.finalize();
         digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    pub fn runs_code(&self) -> bool {
+        self.main.is_some()
+            || !self.docks.is_empty()
+            || !self.slots.is_empty()
+            || self.contributions != Contributions::default()
+    }
+
+    pub fn default_theme(&self) -> Option<&ThemeDecl> {
+        self.themes.iter().find(|theme| theme.default)
+    }
+
+    pub fn option(&self, id: &str) -> Option<&OptionDecl> {
+        self.options.iter().find(|option| option.id == id)
+    }
+
+    pub fn declares_settings(&self) -> bool {
+        !self.settings.is_empty()
+            || self
+                .options
+                .iter()
+                .any(|option| !option.settings.is_empty())
     }
 
     pub fn needs_ui_overrides(&self) -> bool {
@@ -154,9 +268,17 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 pub fn valid_entry(path: &str) -> bool {
+    valid_relative(path, ENTRY_EXTENSIONS)
+}
+
+pub fn valid_theme_path(path: &str) -> bool {
+    valid_relative(path, THEME_EXTENSIONS)
+}
+
+fn valid_relative(path: &str, extensions: &[&str]) -> bool {
     let extension_ok = path
         .rsplit_once('.')
-        .is_some_and(|(_, extension)| ENTRY_EXTENSIONS.contains(&extension));
+        .is_some_and(|(_, extension)| extensions.contains(&extension));
     !path.is_empty()
         && path.len() <= MAX_ENTRY_BYTES
         && extension_ok
@@ -408,6 +530,257 @@ fn read_shortcuts(
         .collect()
 }
 
+fn split_theme_files(contributes: &Map<String, Value>) -> (Map<String, Value>, Map<String, Value>) {
+    let mut contributed = contributes.clone();
+    let mut files = Map::new();
+    if let Some(Value::Array(items)) = contributes.get("themes") {
+        let (theme_files, overlays): (Vec<Value>, Vec<Value>) = items
+            .iter()
+            .cloned()
+            .partition(|item| item.get("path").is_some());
+        if !theme_files.is_empty() {
+            files.insert("themes".into(), Value::Array(theme_files));
+            if overlays.is_empty() {
+                contributed.remove("themes");
+            } else {
+                contributed.insert("themes".into(), Value::Array(overlays));
+            }
+        }
+    }
+    (contributed, files)
+}
+
+fn valid_theme_id(id: &str) -> bool {
+    id.len() <= MAX_THEME_ID_BYTES && valid_id(id)
+}
+
+fn read_themes(contributes: &Map<String, Value>, problems: &mut Vec<String>) -> Vec<ThemeDecl> {
+    let themes: Vec<ThemeDecl> = object_list(contributes, "themes", MAX_THEMES, problems)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let at = format!("contributes.themes[{index}]");
+            let before = problems.len();
+            for key in item.keys() {
+                if !["id", "title", "path", "default"].contains(&key.as_str()) {
+                    problems.push(format!("{at}.{key} isn't a theme field"));
+                }
+            }
+            let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+            if !valid_theme_id(id) {
+                problems.push(format!(
+                    "{at}.id must be 1 to {MAX_THEME_ID_BYTES} lowercase letters, digits and dashes"
+                ));
+            }
+            let title = item
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if title.is_empty() || !clean_text(title, MAX_THEME_TITLE_BYTES) {
+                problems.push(format!(
+                    "{at}.title must be 1 to {MAX_THEME_TITLE_BYTES} bytes"
+                ));
+            }
+            let path = item.get("path").and_then(Value::as_str).unwrap_or_default();
+            if !valid_theme_path(path) {
+                problems.push(format!(
+                    "{at}.path must be a relative .json path inside the plugin, like themes/dusk.json"
+                ));
+            }
+            let default = match item.get("default") {
+                None | Some(Value::Bool(false)) => false,
+                Some(Value::Bool(true)) => true,
+                Some(_) => {
+                    problems.push(format!("{at}.default must be true or false"));
+                    false
+                }
+            };
+            (problems.len() == before).then(|| ThemeDecl {
+                id: id.to_owned(),
+                title: title.to_owned(),
+                path: path.to_owned(),
+                default,
+            })
+        })
+        .collect();
+    if themes.iter().filter(|theme| theme.default).count() > 1 {
+        problems.push("only one of contributes.themes may be the default".into());
+    }
+    let mut ids: Vec<&str> = themes.iter().map(|theme| theme.id.as_str()).collect();
+    ids.sort_unstable();
+    if ids.windows(2).any(|pair| pair[0] == pair[1]) {
+        problems.push("contributes.themes ids must be different".into());
+    }
+    themes
+}
+
+fn read_settings(contributes: &Map<String, Value>, problems: &mut Vec<String>) -> Vec<SettingDecl> {
+    read_setting_map(
+        contributes.get("settings"),
+        "contributes.settings",
+        problems,
+    )
+}
+
+fn read_setting_map(
+    given: Option<&Value>,
+    at: &str,
+    problems: &mut Vec<String>,
+) -> Vec<SettingDecl> {
+    let given = match given {
+        None => return Vec::new(),
+        Some(Value::Object(given)) if given.len() <= MAX_SETTINGS => given,
+        Some(_) => {
+            problems.push(format!(
+                "{at} must be an object of at most {MAX_SETTINGS} Ardia settings"
+            ));
+            return Vec::new();
+        }
+    };
+    let mut probe = ardia_state::settings::Settings::default();
+    given
+        .iter()
+        .filter_map(|(key, value)| {
+            if !SETTING_KEYS.contains(&key.as_str()) {
+                problems.push(format!(
+                    "{at}.{key} isn't a setting a plugin may change ({})",
+                    SETTING_KEYS.join(", ")
+                ));
+                return None;
+            }
+            let sized = value.to_string().len() <= MAX_SETTING_VALUE_BYTES;
+            if !sized || probe.set(key, value).is_err() {
+                problems.push(format!("{at}.{key} isn't a value Ardia accepts for it"));
+                return None;
+            }
+            Some(SettingDecl {
+                key: key.clone(),
+                value: value.clone(),
+            })
+        })
+        .collect()
+}
+
+pub fn valid_option_id(id: &str) -> bool {
+    id.len() <= MAX_OPTION_ID_BYTES && valid_id(id)
+}
+
+const OPTION_FIELDS: [&str; 6] = ["id", "title", "description", "default", "theme", "settings"];
+
+fn read_option(
+    at: &str,
+    item: &Map<String, Value>,
+    has_themes: bool,
+    problems: &mut Vec<String>,
+) -> Option<OptionDecl> {
+    let before = problems.len();
+    for key in item.keys() {
+        if !OPTION_FIELDS.contains(&key.as_str()) {
+            problems.push(format!("{at}.{key} isn't an option field"));
+        }
+    }
+    let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+    if !valid_option_id(id) {
+        problems.push(format!(
+            "{at}.id must be 1 to {MAX_OPTION_ID_BYTES} lowercase letters, digits and dashes"
+        ));
+    }
+    let title = item
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if title.is_empty() || !clean_text(title, MAX_OPTION_TITLE_BYTES) {
+        problems.push(format!(
+            "{at}.title must be 1 to {MAX_OPTION_TITLE_BYTES} bytes"
+        ));
+    }
+    let description = match item.get("description") {
+        None => "",
+        Some(Value::String(text)) if clean_text(text, MAX_OPTION_DESCRIPTION_BYTES) => text,
+        Some(_) => {
+            problems.push(format!(
+                "{at}.description must be at most {MAX_OPTION_DESCRIPTION_BYTES} bytes on one line"
+            ));
+            ""
+        }
+    };
+    let default = match item.get("default") {
+        None | Some(Value::Bool(true)) => true,
+        Some(Value::Bool(false)) => false,
+        Some(_) => {
+            problems.push(format!("{at}.default must be true or false"));
+            true
+        }
+    };
+    let theme = match item.get("theme") {
+        None => None,
+        Some(Value::String(path)) if valid_theme_path(path) => Some(path.clone()),
+        Some(_) => {
+            problems.push(format!(
+                "{at}.theme must be a relative .json path inside the plugin, like themes/compact.json"
+            ));
+            None
+        }
+    };
+    if theme.is_some() && !has_themes {
+        problems.push(format!(
+            "{at}.theme needs a theme in contributes.themes to change"
+        ));
+    }
+    let settings = read_setting_map(item.get("settings"), &format!("{at}.settings"), problems);
+    if !item.contains_key("theme") && !item.contains_key("settings") {
+        problems.push(format!("{at} needs a theme or settings"));
+    }
+    (problems.len() == before).then(|| OptionDecl {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        description: description.to_owned(),
+        default,
+        theme,
+        settings,
+    })
+}
+
+fn read_options(
+    contributes: &Map<String, Value>,
+    themes: &[ThemeDecl],
+    settings: &[SettingDecl],
+    problems: &mut Vec<String>,
+) -> Vec<OptionDecl> {
+    let options: Vec<OptionDecl> = object_list(contributes, "options", MAX_OPTIONS, problems)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            read_option(
+                &format!("contributes.options[{index}]"),
+                item,
+                !themes.is_empty(),
+                problems,
+            )
+        })
+        .collect();
+    let mut ids: Vec<&str> = options.iter().map(|option| option.id.as_str()).collect();
+    ids.sort_unstable();
+    if ids.windows(2).any(|pair| pair[0] == pair[1]) {
+        problems.push("contributes.options ids must be different".into());
+    }
+    let mut keys: Vec<&str> = settings
+        .iter()
+        .chain(options.iter().flat_map(|option| option.settings.iter()))
+        .map(|setting| setting.key.as_str())
+        .collect();
+    keys.sort_unstable();
+    keys.dedup_by(|later, earlier| {
+        if later == earlier {
+            problems.push(format!(
+                "contributes.settings and contributes.options may each set {earlier} only once"
+            ));
+        }
+        later == earlier
+    });
+    options
+}
+
 fn read_commands(contributes: &Map<String, Value>, problems: &mut Vec<String>) -> Vec<CommandDecl> {
     object_list(contributes, "commands", MAX_COMMANDS, problems)
         .into_iter()
@@ -503,7 +876,11 @@ pub fn parse(text: &str) -> Result<ManifestV3, Vec<String>> {
     }
     let shortcuts = read_shortcuts(contributes, &mut problems);
     let commands = read_commands(contributes, &mut problems);
-    let contributions = contributions::read(contributes, &mut problems);
+    let (contributed, theme_files) = split_theme_files(contributes);
+    let contributions = contributions::read(&contributed, &mut problems);
+    let themes = read_themes(&theme_files, &mut problems);
+    let settings = read_settings(contributes, &mut problems);
+    let options = read_options(contributes, &themes, &settings, &mut problems);
     program_decls::check(
         &id,
         &metadata,
@@ -539,12 +916,23 @@ pub fn parse(text: &str) -> Result<ManifestV3, Vec<String>> {
     {
         problems.push("wrap and replace slots need capabilities.uiOverrides".into());
     }
-    if main.is_none()
-        && docks.is_empty()
-        && slots.is_empty()
-        && contributions == Contributions::default()
-    {
-        problems.push("a plugin needs main, a dock, a slot or a contribution".into());
+    let runs_code = main.is_some()
+        || !docks.is_empty()
+        || !slots.is_empty()
+        || contributions != Contributions::default();
+    if !runs_code && themes.is_empty() && settings.is_empty() && options.is_empty() {
+        problems.push(
+            "a plugin needs main, a dock, a slot, a theme, settings, options or a contribution"
+                .into(),
+        );
+    }
+    let asks_for_access =
+        capabilities != Capabilities::default() || !shortcuts.is_empty() || !commands.is_empty();
+    if !runs_code && asks_for_access {
+        problems.push(
+            "a plugin with no main, dock, slot or contribution runs no code, so it can't ask for capabilities, shortcuts or commands"
+                .into(),
+        );
     }
     if !problems.is_empty() {
         return Err(problems
@@ -568,6 +956,9 @@ pub fn parse(text: &str) -> Result<ManifestV3, Vec<String>> {
         official: metadata.official,
         always_on: metadata.always_on,
         telemetry: metadata.telemetry,
+        themes,
+        settings,
+        options,
     })
 }
 

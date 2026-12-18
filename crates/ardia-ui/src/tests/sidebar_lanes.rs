@@ -78,7 +78,10 @@ fn frames(browser: &Browser, cx: &mut TestAppContext, for_ms: u64) {
         cx.executor().advance_clock(Duration::from_millis(16));
         browser
             .handle
-            .update(cx, |_, window, _| window.refresh())
+            .update(cx, |_, window, cx| {
+                window.refresh();
+                window.simulate_next_frame(cx);
+            })
             .expect("open");
         VisualTestContext::from_window(browser.handle.into(), cx).run_until_parked();
     }
@@ -174,7 +177,10 @@ fn wait_out_paging(browser: &Browser, cx: &mut TestAppContext) {
         cx.executor().advance_clock(Duration::from_millis(16));
         browser
             .handle
-            .update(cx, |_, window, _| window.refresh())
+            .update(cx, |_, window, cx| {
+                window.refresh();
+                window.simulate_next_frame(cx);
+            })
             .expect("open");
         VisualTestContext::from_window(browser.handle.into(), cx).run_until_parked();
     }

@@ -181,7 +181,7 @@ pub(crate) fn row_frame(id: ElementId, indent: f32) -> gpui::Stateful<gpui::Div>
         .rounded(px(row_look::chrome_radius()))
         .flex()
         .items_center()
-        .gap(px(TITLE_GAP))
+        .gap(px(sidebar::row_title_gap()))
 }
 
 pub(crate) fn row_title_label(
@@ -419,12 +419,12 @@ fn title_element_with(
                 height,
                 dim_title: marks.dim_title,
                 max_width: (c.layout.sidebar_width
-                    - 2.0 * sidebar::INSET
+                    - 2.0 * sidebar::inset()
                     - sidebar::ROW_CONTENT_LEFT
                     - sidebar::ROW_TRAILING
                     - row_look::icon_size(c)
-                    - TITLE_GAP)
-                    .max(0.0),
+                    - sidebar::row_title_gap())
+                .max(0.0),
             },
         );
     }
@@ -542,7 +542,7 @@ fn pip_button(c: &Chrome, tab: &Tab) -> Option<AnyElement> {
             .id(row_id("pip", tab.id.as_str()))
             .a11y_button("Exit Picture in Picture")
             .flex_none()
-            .ml(px(-TITLE_GAP + STATUS_GAP * frame.presence))
+            .ml(px(-sidebar::row_title_gap() + STATUS_GAP * frame.presence))
             .w(px(c.points(w) * frame.presence))
             .h(px(c.look.icon_points(h)))
             .overflow_hidden()
@@ -720,7 +720,7 @@ fn speaker(c: &Chrome, tab: &Tab) -> Option<AnyElement> {
     Some(
         div()
             .flex_none()
-            .ml(px(-TITLE_GAP + STATUS_GAP * frame.presence))
+            .ml(px(-sidebar::row_title_gap() + STATUS_GAP * frame.presence))
             .w(px(slot_w * frame.presence))
             .h(px(slot_h))
             .when(!shown, |this| this.overflow_hidden())
@@ -786,7 +786,12 @@ fn close_slot(c: &Chrome, tab: &Tab, active: bool, renaming: bool, hovered: bool
     } else {
         c.p.text_tab
     };
-    let status = loading_frame.visible() || unread_frame.visible();
+    let pinned_close = crate::sidebar::space_look::close_at_rest(
+        active,
+        renaming,
+        crate::sidebar::space_look::selected_row_close(),
+    );
+    let status = (loading_frame.visible() || unread_frame.visible()) && !pinned_close;
     div()
         .flex_none()
         .relative()
@@ -794,7 +799,7 @@ fn close_slot(c: &Chrome, tab: &Tab, active: bool, renaming: bool, hovered: bool
         .flex()
         .items_center()
         .justify_end()
-        .when(!renaming && hovered, |this| {
+        .when((!renaming && hovered) || pinned_close, |this| {
             this.min_w(px(row_look::CLOSE_BOX))
         })
         .when(status, |this| {
@@ -857,7 +862,7 @@ fn close_slot(c: &Chrome, tab: &Tab, active: bool, renaming: bool, hovered: bool
                     }),
             )
         })
-        .when(!renaming && hovered, |this| {
+        .when((!renaming && hovered) || pinned_close, |this| {
             this.child(
                 div()
                     .debug_selector(|| "row-close".into())
@@ -866,8 +871,10 @@ fn close_slot(c: &Chrome, tab: &Tab, active: bool, renaming: bool, hovered: bool
                     .top_0()
                     .bottom_0()
                     .flex()
-                    .opacity(0.)
-                    .group_hover(ROW_GROUP, |style| style.opacity(1.))
+                    .when(!pinned_close, |d| {
+                        d.opacity(0.)
+                            .group_hover(ROW_GROUP, |style| style.opacity(1.))
+                    })
                     .items_center()
                     .child(close_button(c, tab)),
             )
@@ -1129,7 +1136,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
         .rounded(px(row_look::chrome_radius()))
         .flex()
         .items_center()
-        .gap(px(TITLE_GAP));
+        .gap(px(sidebar::row_title_gap()));
     let (fade, fading) = row_look::hover_fade(c.window.id.as_str(), tab.id.as_str());
     let defer_pick =
         c.layout.peek.is_some() || holds_selection(c, &tab.id) || shows_another_split(c, &tab.id);
@@ -1183,7 +1190,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
         row.child(group_drop_ring(c, shown))
             .when(moving, |d| d.child(frame_pump()))
     });
-    let row = hover_card::attach(row, c, tab).map(|this| match split_half {
+    let row = hover_card::attach(row, c, tab, true).map(|this| match split_half {
         None => this
             .child(icon_slot(c, tab, active, &favicon, marks, lift))
             .children(pip_button(c, tab))
@@ -1198,7 +1205,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
                     .h_full()
                     .flex()
                     .items_center()
-                    .gap(px(TITLE_GAP))
+                    .gap(px(sidebar::row_title_gap()))
                     .opacity(1.0 - look.shown)
                     .child(icon_slot(c, tab, active, &favicon, marks, lift))
                     .children(pip_button(c, tab))
@@ -2141,6 +2148,88 @@ pub fn list_end_gap(c: &Chrome) -> Option<AnyElement> {
     })
 }
 
+pub const DRAWN_PLUS_STROKE: f32 = 1.5;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlusShape {
+    pub length: f32,
+    pub stroke: f32,
+}
+
+pub fn drawn_plus_shape(quiet: bool) -> Option<PlusShape> {
+    if quiet {
+        return None;
+    }
+    let length = ardia_theme::layout::sidebar::new_tab_glyph()?;
+    let stroke = ardia_theme::layout::sidebar::new_tab_stroke_or(DRAWN_PLUS_STROKE).min(length);
+    Some(PlusShape { length, stroke })
+}
+
+pub fn plus_bars(slot: f32, shape: PlusShape) -> [(f32, f32, f32, f32); 3] {
+    let start = (slot - shape.length) / 2.0;
+    let across = (slot - shape.stroke) / 2.0;
+    let arm = (shape.length - shape.stroke) / 2.0;
+    [
+        (start, across, shape.length, shape.stroke),
+        (across, start, shape.stroke, arm),
+        (across, across + shape.stroke, shape.stroke, arm),
+    ]
+}
+
+fn new_tab_plus(c: &Chrome, shape: Option<PlusShape>, stock: f32, ink: gpui::Hsla) -> AnyElement {
+    let Some(shape) = shape else {
+        return icon(Icon::Plus, stock, ink).into_any_element();
+    };
+    let shape = PlusShape {
+        length: c.points(shape.length),
+        stroke: c.points(shape.stroke),
+    };
+    let drawn = gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let slot = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
+            let left = bounds.origin.x + (bounds.size.width - gpui::px(slot)) / 2.0;
+            let top = bounds.origin.y + (bounds.size.height - gpui::px(slot)) / 2.0;
+            let round = gpui::px(shape.stroke / 2.0);
+            let flat = gpui::px(0.0);
+            let ends = [
+                (round, round, round, round),
+                (round, round, flat, flat),
+                (flat, flat, round, round),
+            ];
+            for ((x, y, w, h), (tl, tr, br, bl)) in plus_bars(slot, shape).into_iter().zip(ends) {
+                window.paint_quad(
+                    gpui::fill(
+                        gpui::Bounds::new(
+                            gpui::point(left + gpui::px(x), top + gpui::px(y)),
+                            gpui::size(gpui::px(w), gpui::px(h)),
+                        ),
+                        ink,
+                    )
+                    .corner_radii(gpui::Corners {
+                        top_left: tl,
+                        top_right: tr,
+                        bottom_right: br,
+                        bottom_left: bl,
+                    }),
+                );
+            }
+        },
+    )
+    .size_full();
+    div()
+        .debug_selector(|| "new-tab-drawn-plus".into())
+        .size_full()
+        .child(drawn)
+        .into_any_element()
+}
+
+pub fn themed_new_tab_ink(c: &Chrome) -> Option<gpui::Hsla> {
+    let roles = &c.look.theme.roles;
+    ardia_theme::theme_file::themed_role_for("newTabText", roles.dark)
+        .then(|| crate::primitives::theme_bridge::hsla(roles.new_tab_text))
+}
+
 pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
     let p = *c.p;
     let tokens = row_look::tokens_of(c);
@@ -2156,25 +2245,31 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
     } else {
         p.tab_pressed
     };
+    let themed_ink = themed_new_tab_ink(c);
     let label_ink = if quiet {
         p.text_tab.alpha(tokens.quiet_faint_text)
     } else {
-        tokens.new_tab_label
+        themed_ink.unwrap_or(tokens.new_tab_label)
     };
     let hover_ink = if quiet {
         p.text_tab.alpha(tokens.quiet_text)
     } else {
-        tokens.new_tab_label
+        themed_ink.unwrap_or(tokens.new_tab_label)
     };
+    let drawn_plus = drawn_plus_shape(quiet);
     let plus_ink = if quiet {
         label_ink
+    } else if drawn_plus.is_some() {
+        p.icon
     } else {
-        tokens.new_tab_icon
+        themed_ink.unwrap_or(tokens.new_tab_icon)
     };
     let plus_hover = if quiet {
         hover_ink
+    } else if drawn_plus.is_some() {
+        p.icon
     } else {
-        tokens.new_tab_icon
+        themed_ink.unwrap_or(tokens.new_tab_icon)
     };
     let show_tab_menu_button = c.state.settings.show_tab_menu_button;
     let end_sidebar = c.layout.sidebar.or(c.layout.peek).map(|r| (r.x, r.w));
@@ -2287,7 +2382,7 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
                         .rounded(px(row_look::chrome_radius()))
                         .flex()
                         .items_center()
-                        .gap(px(TITLE_GAP))
+                        .gap(px(sidebar::row_title_gap()))
                         .when(new_tab_fade > 0.0, |d| d.bg(hover.opacity(new_tab_fade)))
                         .when(new_tab_fading, |d| d.child(frame_pump()))
                         .active(move |style| style.bg(pressed))
@@ -2327,7 +2422,7 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
                                         .items_center()
                                         .justify_center()
                                         .group_hover("new-tab-row", |s| s.opacity(0.))
-                                        .child(icon(Icon::Plus, plus, plus_ink)),
+                                        .child(new_tab_plus(c, drawn_plus, plus, plus_ink)),
                                 )
                                 .child(
                                     div()
@@ -2338,7 +2433,7 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
                                         .justify_center()
                                         .opacity(0.)
                                         .group_hover("new-tab-row", |s| s.opacity(1.))
-                                        .child(icon(Icon::Plus, plus, plus_hover)),
+                                        .child(new_tab_plus(c, drawn_plus, plus, plus_hover)),
                                 ),
                         )
                         .child(
@@ -2363,9 +2458,14 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
                         .when(show_tab_menu_button, |this| {
                             this.child(
                                 div()
-                                    .when(quiet, |d| {
-                                        d.opacity(0.).group_hover("new-tab-row", |s| s.opacity(1.))
-                                    })
+                                    .when(
+                                        quiet
+                                            || crate::sidebar::space_look::new_tab_menu_on_hover_follows_space_title(),
+                                        |d| {
+                                            d.opacity(0.)
+                                                .group_hover("new-tab-row", |s| s.opacity(1.))
+                                        },
+                                    )
                                     .child(
                                         IconButton::new("new-tab-overflow", Icon::ChevronDown, c.p)
                                             .glyph(10.)
@@ -2540,5 +2640,92 @@ mod close_button_tests {
         browser.redraw(cx);
         assert!(browser.bounds(cx, "rename-input").is_some());
         assert!(browser.bounds(cx, "row-close").is_none());
+    }
+}
+
+#[cfg(test)]
+mod new_tab_plus_tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::tests::support::Browser;
+
+    struct ThreadLook;
+
+    impl Drop for ThreadLook {
+        fn drop(&mut self) {
+            ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        }
+    }
+
+    fn wear(doc: serde_json::Value) -> ThreadLook {
+        let mut problems = Vec::new();
+        let look = ardia_theme::theme_look::parse_look(
+            "t.json",
+            doc.as_object().expect("an object"),
+            &mut problems,
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(look),
+        );
+        ThreadLook
+    }
+
+    #[test]
+    fn the_bars_cross_at_the_centre_of_the_slot() {
+        let shape = PlusShape {
+            length: 12.0,
+            stroke: 1.75,
+        };
+        assert_eq!(
+            plus_bars(18.0, shape),
+            [
+                (3.0, 8.125, 12.0, 1.75),
+                (8.125, 3.0, 1.75, 5.125),
+                (8.125, 9.875, 1.75, 5.125)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_plus_is_drawn_only_when_a_theme_sizes_it() {
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        let unset = drawn_plus_shape(false);
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!(unset, None);
+        let _look = wear(serde_json::json!({"metrics": {"newTabGlyph": 12}}));
+        assert_eq!(
+            drawn_plus_shape(false),
+            Some(PlusShape {
+                length: 12.0,
+                stroke: DRAWN_PLUS_STROKE
+            })
+        );
+        assert_eq!(drawn_plus_shape(true), None);
+        let _look = wear(serde_json::json!({"metrics": {"newTabGlyph": 6, "newTabStroke": 4}}));
+        assert_eq!(
+            drawn_plus_shape(false),
+            Some(PlusShape {
+                length: 6.0,
+                stroke: 4.0
+            })
+        );
+    }
+
+    #[gpui::test]
+    fn the_new_tab_row_keeps_its_icon_until_a_theme_sizes_the_plus(cx: &mut TestAppContext) {
+        let browser = Browser::open(cx);
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "new-tab-row").is_some());
+        assert!(browser.bounds(cx, "new-tab-drawn-plus").is_none());
+        let _look = wear(serde_json::json!({
+            "metrics": {"newTabGlyph": 12, "newTabStroke": 1.75}
+        }));
+        browser.redraw(cx);
+        let drawn = browser
+            .bounds(cx, "new-tab-drawn-plus")
+            .expect("the drawn plus");
+        assert!(f32::from(drawn.size.width) >= 12.0);
     }
 }

@@ -57,11 +57,14 @@ fn near(a: f64, b: f64, within: f64) -> bool {
 pub fn preset_starting_theme(swatch: RgbaColor) -> ProfileTheme {
     let color = ThemeColor::from_rgba(swatch);
     let (x, y) = pad_position(color);
+    let defaults = ardia_theme::theme_look::space_defaults().unwrap_or_default();
     ProfileTheme {
         look: ThemeLook {
             stops: vec![ThemeStop { color, x, y }],
-            intensity: 0.6,
-            grain: 0.0,
+            intensity: defaults
+                .intensity
+                .unwrap_or(ardia_theme::profile_theme::STARTING_INTENSITY),
+            grain: defaults.grain.unwrap_or(0.0),
             texture: ThemeTexture::Grain,
             translucency: 1.0,
             angle: None,
@@ -962,6 +965,35 @@ mod tests {
         );
         assert_eq!(snap_to_start(0.61, 0.6, 100.0), 0.61);
         assert_eq!(snap_to_start(0.604, 0.6, 100.0), 0.6);
+    }
+
+    #[test]
+    fn a_custom_colour_starts_at_the_theme_space_defaults_and_otherwise_at_today_s() {
+        let swatch = ardia_theme::ProfileColor::Pink.spec().swatch;
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        let today = preset_starting_theme(swatch);
+        assert_eq!(
+            (today.look.intensity, today.look.grain),
+            (ardia_theme::profile_theme::STARTING_INTENSITY, 0.0)
+        );
+        let mut problems = Vec::new();
+        let look = ardia_theme::theme_look::parse_look(
+            "t.json",
+            serde_json::json!({"spaceDefaults": {"intensity": 0.8, "grain": 0}})
+                .as_object()
+                .expect("an object"),
+            &mut problems,
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(look),
+        );
+        let started = preset_starting_theme(swatch);
+        let original = ardia_theme::ProfileTheme::starting(swatch);
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!((started.look.intensity, started.look.grain), (0.8, 0.0));
+        assert_eq!((original.look.intensity, original.look.grain), (0.8, 0.0));
+        assert!(is_untouched(&started, &started));
     }
 
     #[test]

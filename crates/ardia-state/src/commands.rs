@@ -32,6 +32,7 @@ string_enum!(Command {
     SetTabLayout = "setTabLayout",
     ToggleSidebarSide = "toggleSidebarSide",
     ToggleSidebar = "toggleSidebar",
+    ToggleLibrary = "toggleLibrary",
     ToggleCompactToolbar = "toggleCompactToolbar",
     TogglePinnedFold = "togglePinnedFold",
     OpenSplitPane = "openSplitPane",
@@ -498,6 +499,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         .symbol("sidebar.left")
         .keys(&["⌘S", "⇧⌘L", "⇧⌘F"])
         .window_off(),
+    spec(Command::ToggleLibrary, "Show Library")
+        .symbol("archivebox")
+        .window_off(),
     spec(Command::ToggleCompactToolbar, "Compact Toolbar")
         .symbol("rectangle.compress.vertical")
         .toggles("compactToolbar")
@@ -934,6 +938,20 @@ mod tests {
             Command::ToggleMinimalism.spec().toggles,
             Some("minimalismMode")
         );
+    }
+
+    #[test]
+    fn the_library_toggle_is_per_window_state_not_a_setting() {
+        let spec = Command::ToggleLibrary.spec();
+        assert_eq!(
+            Command::parse_id("toggleLibrary"),
+            Some((Command::ToggleLibrary, None))
+        );
+        assert_eq!(spec.title, "Show Library");
+        assert_eq!(spec.toggles, None);
+        assert_eq!(spec.scope, Scope::Window);
+        assert!(!Command::ToggleLibrary.allowed_in_little_ardia());
+        assert!(spec.keys.is_empty());
     }
 
     #[test]

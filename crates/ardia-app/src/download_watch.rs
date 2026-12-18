@@ -56,6 +56,7 @@ pub fn downloads_panel_opens_for(
     state: &BrowserState,
     before: Option<&Download>,
     incoming: &Download,
+    library_shows_files: impl Fn(&str) -> bool,
 ) -> Option<(WindowId, bool)> {
     let listed = state.downloads.get(incoming.id.as_str())?;
     let held = ardia_ui::popovers::downloads::awaits_keep(incoming)
@@ -66,6 +67,7 @@ pub fn downloads_panel_opens_for(
     let window = state.focus_order.first()?;
     let chrome = &state.window(window.as_str())?.chrome;
     if chrome.popover.is_some()
+        || library_shows_files(window.as_str())
         || !ardia_state::downloads::download_visible_in(state, listed, window)
     {
         return None;
@@ -163,7 +165,9 @@ impl AppCoordinator {
 
     pub(crate) fn open_downloads_panel_for(&self, before: Option<&Download>, incoming: &Download) {
         let state = self.store().snapshot();
-        let Some((window, held)) = downloads_panel_opens_for(&state, before, incoming) else {
+        let Some((window, held)) =
+            downloads_panel_opens_for(&state, before, incoming, ardia_ui::library::shows_files)
+        else {
             return;
         };
         let consent = crate::counted::token();
@@ -407,6 +411,26 @@ mod tests {
     }
 
     #[test]
+    fn the_panel_stays_shut_while_the_library_shows_downloads_or_media() {
+        let (app, window, profile) = panel_app();
+        let incoming = row("one", &profile, json!({}));
+        app.dispatch_action(Action::UpsertDownload {
+            download: Box::new(incoming.clone()),
+        })
+        .expect("listed");
+        let state = app.store().snapshot();
+        let showing = window.as_str().to_owned();
+        assert_eq!(
+            downloads_panel_opens_for(&state, None, &incoming, |shown| shown == showing),
+            None
+        );
+        assert_eq!(
+            downloads_panel_opens_for(&state, None, &incoming, |_| false),
+            Some((window, false))
+        );
+    }
+
+    #[test]
     fn the_panel_waits_behind_another_popover_and_other_profiles_downloads() {
         let (app, window, profile) = panel_app();
         set_popover(&app, &window, Some(Popover::Zoom));
@@ -422,7 +446,7 @@ mod tests {
         let state = app.store().snapshot();
         let fresh = row("fresh", &profile, json!({}));
         assert_eq!(
-            downloads_panel_opens_for(&state, None, &fresh),
+            downloads_panel_opens_for(&state, None, &fresh, |_| false),
             None,
             "nothing opens for a download the list didn't take"
         );

@@ -821,6 +821,8 @@ pub(crate) struct MacWindowState {
     traffic_light_requests: traffic_lights::TrafficLightRequests,
     films_while_hidden: bool,
     unpresented_frames: u32,
+    drawn_frames: u64,
+    tick_frame_log: Option<crate::display_link::FrameLog>,
     layouts_held_for_present: u64,
     deferred_presents:
         deferred_presents::DeferredPresents<renderer::DeferredPresent, native_views::Layout>,
@@ -1273,7 +1275,8 @@ impl MacWindowState {
                 let main_thread =
                     crate::main_thread_marker().expect("macOS windows require the main thread");
                 let window_state = Rc::downgrade(window_state);
-                let source = MetalFrameSource::new(layer, main_thread, move |update| {
+                let display_hz = window_display_hz(self.native_window);
+                let source = MetalFrameSource::new(layer, main_thread, display_hz, move |update| {
                     if let Some(window_state) = window_state.upgrade() {
                         metal_frame(&window_state, update);
                     }
@@ -1282,6 +1285,7 @@ impl MacWindowState {
                     metal_frames.abandon_gesture_mode();
                     self.renderer.set_presents_with_transaction(false);
                     metal_frames.replace(Some(source));
+                    metal_frames.follow_display(display_hz);
                     self.renderer.set_display_link_attached(true);
                 }
             }
@@ -1833,6 +1837,11 @@ impl MacWindow {
                 traffic_light_requests: traffic_lights::TrafficLightRequests::default(),
                 films_while_hidden,
                 unpresented_frames: 0,
+                drawn_frames: 0,
+                tick_frame_log: metal_frames
+                    .is_none()
+                    .then(crate::display_link::FrameLog::from_env)
+                    .flatten(),
                 layouts_held_for_present: 0,
                 deferred_presents: Default::default(),
                 deferred_present_delivery: None,
@@ -2253,6 +2262,7 @@ impl MacWindow {
         if drew {
             crate::fast::anchored_popup::drawn(&this);
             this.unpresented_frames = 0;
+            this.drawn_frames = this.drawn_frames.wrapping_add(1);
             let needs_idle_park = this.note_idle_park_activity();
             if let Some(present) = this.renderer.take_deferred_present() {
                 this.last_present_deferred = true;
@@ -5234,6 +5244,7 @@ extern "C" fn window_did_change_screen(this: &AnyObject, _: Sel, _: *mut AnyObje
     };
     if let Some(metal_frames) = in_gesture {
         metal_frames.set_refresh_interval(gesture_present::refresh_interval(&lock));
+        metal_frames.follow_display(window_display_hz(lock.native_window));
     } else {
         lock.start_display_link(&window_state);
     }
@@ -5735,6 +5746,11 @@ extern "C" fn step(view: *mut c_void) {
         |(at, source)| (Some(at), source),
     );
     crate::fast::composition::present_for_native_views(&mut lock);
+    let drawn_before = lock.drawn_frames;
+    let began = lock
+        .tick_frame_log
+        .is_some()
+        .then(crate::display_link::host_time_seconds);
     drop(lock);
     callback(RequestFrameOptions {
         signal_at,
@@ -5744,6 +5760,18 @@ extern "C" fn step(view: *mut c_void) {
     });
     let mut lock = window_state.lock();
     lock.request_frame_callback = Some(callback);
+    if let Some(began) = began {
+        let drew = lock.drawn_frames != drawn_before;
+        let display_hz = window_display_hz(lock.native_window);
+        if let Some(log) = &lock.tick_frame_log {
+            log.tick(
+                began,
+                crate::display_link::host_time_seconds(),
+                drew,
+                display_hz,
+            );
+        }
+    }
     let idle = !lock.frame_demand.pending();
     if idle && let FrameSource::DisplayLink(Some(source)) = &mut lock.frame_source {
         source.pause();
@@ -5826,6 +5854,20 @@ fn schedule_idle_park(window_state: &Rc<Mutex<MacWindowState>>) {
         .detach();
 }
 
+fn window_display_hz(native_window: *mut AnyObject) -> f64 {
+    let screen: *mut AnyObject = unsafe { msg_send![native_window, screen] };
+    if screen.is_null() {
+        return 0.0;
+    }
+    let responds: bool =
+        unsafe { msg_send![screen, respondsToSelector: sel!(maximumFramesPerSecond)] };
+    if !responds {
+        return 0.0;
+    }
+    let hz: NSInteger = unsafe { msg_send![screen, maximumFramesPerSecond] };
+    hz as f64
+}
+
 fn metal_frame(
     window_state: &Rc<Mutex<MacWindowState>>,
     update: &objc2_quartz_core::CAMetalDisplayLinkUpdate,
@@ -5854,6 +5896,7 @@ fn metal_frame(
     };
     let requested = lock.commit_request.take();
     metal_frames.watch_presentation(update);
+    metal_frames.log_frame_began(update.targetPresentationTimestamp());
     lock.in_frame_callback = true;
     lock.frame_drawable_discarded = false;
     lock.renderer.set_frame_drawable(Some(update.drawable()));

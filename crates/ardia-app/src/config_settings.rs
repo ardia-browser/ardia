@@ -29,6 +29,12 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("tabLayout", "must be sidebar or top"),
     ("autoHideTabs", "must be true or false"),
     ("sidebarSide", "must be left or right"),
+    ("sidebarLibrary", "must be true or false"),
+    (
+        "sidebarLibraryViews",
+        "must be an object of media, downloads and history, each list or cards",
+    ),
+    ("sidebarLibraryAllProfiles", "must be true or false"),
     ("hideToolbarWhileScrolling", "must be true or false"),
     ("newTabPosition", "must be top, bottom or nextToCurrent"),
     ("newTabButtonPosition", "must be top or bottom"),
@@ -157,6 +163,19 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("launchActions", "must be a list of strings"),
     ("commandBarStart", "must be an object"),
     ("pressMotion", "must be still or bounce"),
+    (
+        "chromeMotion",
+        "must be an object of springs: response 0.08 to 0.6 s, damping 0.8 to 1; pageSettle 0.15 to 0.6 s; peekEdge zone 2 to 12, openDelay 0 to 400 ms, closeDelay 0 to 600 ms",
+    ),
+    (
+        "dragEdgeSwitch",
+        "must be an object: band 12 to 40, hold 150 to 1000 ms, restartAfter 0 to 8",
+    ),
+    (
+        "sidebarSnap",
+        "must be empty or give both width 160 to 400 and zone 0 to 16",
+    ),
+    ("swipePastLastCreates", "must be true or false"),
     ("folderStyle", "must be profile or neutral"),
     ("liveFolderIcon", "must be folder or service"),
     (

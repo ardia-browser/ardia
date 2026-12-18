@@ -124,7 +124,7 @@ pub fn split_frame(
     let tokens = row_look::tokens_of(c);
     let quiet = row_look::quiet(c);
     let glass = c.look.glass && !quiet;
-    let radius = sidebar::PINNED_TILE_RADIUS;
+    let radius = ardia_theme::tokens::radius::pinned();
     let height = sidebar::pinned_tile_height();
     let setting = c.state.settings.shown_selected_top_app();
     let bare = split_bare(c, members);

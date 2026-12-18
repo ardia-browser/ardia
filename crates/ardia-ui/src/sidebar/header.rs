@@ -50,14 +50,58 @@ pub const TOOLS_TOGGLE_X: f32 = 70.75 + 32.0;
 pub const NAV_LEFT_WITHOUT_TOGGLE: f32 = 70.75 + 27.0 - TOOLS_PITCH;
 pub const FULL_SCREEN_TOGGLE_X: f32 = 29.0;
 
+fn themed_tool(metric: ardia_theme::theme_look::Metric, stock: f32) -> f32 {
+    ardia_theme::theme_look::metric(metric).unwrap_or(stock)
+}
+
+pub fn tools_pitch() -> f32 {
+    themed_tool(
+        ardia_theme::theme_look::Metric::HeaderButtonPitch,
+        TOOLS_PITCH,
+    )
+}
+
+pub fn tools_button() -> f32 {
+    themed_tool(
+        ardia_theme::theme_look::Metric::HeaderButtonSize,
+        TOOLS_BUTTON,
+    )
+}
+
+pub fn tools_toggle_x() -> f32 {
+    themed_tool(
+        ardia_theme::theme_look::Metric::HeaderToggleX,
+        TOOLS_TOGGLE_X,
+    )
+}
+
+pub fn tools_edge() -> f32 {
+    sidebar::inset() + 1.0
+}
+
+pub fn nav_trailing() -> f32 {
+    themed_tool(
+        ardia_theme::theme_look::Metric::HeaderButtonTrailing,
+        tools_edge() + tools_button() / 2.0,
+    )
+}
+
+pub fn nav_arrows() -> bool {
+    ardia_theme::theme_look::layout_options().nav_arrows
+}
+
 pub fn toggle_x(window_full_screen: bool) -> f32 {
     if window_full_screen {
         FULL_SCREEN_TOGGLE_X
     } else {
-        TOOLS_TOGGLE_X
+        tools_toggle_x()
     }
 }
 pub const TOOLS_RADIUS: f32 = 10.0;
+
+pub fn tools_glyph() -> f32 {
+    ardia_theme::layout::sidebar_text::header_glyph_or(TOOLS_GLYPH)
+}
 
 pub fn footer_downloads_inset() -> f32 {
     FOOTER_BAND_BOTTOM + (sidebar::FOOTER_HEIGHT - FOOTER_BAND_BOTTOM - DOWNLOADS_SIZE) / 2.0
@@ -103,7 +147,7 @@ fn header_actions_crowded(c: &Chrome) -> bool {
         return false;
     }
     let update = crate::sidebar::update_button::width(c, crate::sidebar::update_button::Fit::Icon);
-    let downloads = if has_downloads(c) {
+    let downloads = if downloads_slot(c) {
         DOWNLOADS_SIZE
     } else {
         0.0
@@ -119,6 +163,18 @@ fn header_actions_crowded(c: &Chrome) -> bool {
 
 pub fn minimal_parts_hidden(c: &Chrome) -> bool {
     crate::sidebar::row_look::quiet(c)
+}
+
+pub fn downloads_slot(c: &Chrome) -> bool {
+    crate::library::footer_button::shown_here(c) || has_downloads(c)
+}
+
+pub fn downloads_slot_button(c: &Chrome) -> AnyElement {
+    if crate::library::footer_button::shown_here(c) {
+        crate::library::footer_button::library_button(c)
+    } else {
+        downloads_button(c)
+    }
 }
 
 pub fn has_downloads(c: &Chrome) -> bool {
@@ -161,11 +217,11 @@ pub(crate) fn mac_lights_end() -> f32 {
 }
 
 fn mac_toggle_x() -> f32 {
-    TOOLS_TOGGLE_X.max(mac_lights_end() + TOOLS_PLATE / 2.0)
+    tools_toggle_x().max(mac_lights_end() + TOOLS_PLATE / 2.0)
 }
 
 pub(crate) fn needs_lights_row(width: f32) -> bool {
-    width - TOOLS_EDGE < mac_toggle_x() + TOOLS_PLATE / 2.0 + 3.0 * TOOLS_PLATE
+    width - tools_edge() < mac_toggle_x() + TOOLS_PLATE / 2.0 + 3.0 * TOOLS_PLATE
 }
 
 fn dia_leading_overhang(c: &Chrome) -> f32 {
@@ -188,7 +244,7 @@ fn menu_in_caption_row(c: &Chrome) -> bool {
 
 fn nav_width(c: &Chrome) -> f32 {
     let menu_in_nav = header_menu(c) && !menu_in_caption_row(c);
-    c.layout.sidebar_width - if menu_in_nav { TOOLS_PITCH } else { 0.0 }
+    c.layout.sidebar_width - if menu_in_nav { tools_pitch() } else { 0.0 }
 }
 
 fn header_menu_button(c: &Chrome, center: [f32; 2]) -> Option<AnyElement> {
@@ -201,7 +257,7 @@ fn header_menu_button(c: &Chrome, center: [f32; 2]) -> Option<AnyElement> {
                 size: TOOLS_PLATE,
                 height: TOOLS_PLATE,
                 radius: TOOLS_RADIUS,
-                glyph: TOOLS_GLYPH,
+                glyph: tools_glyph(),
             },
             center,
             origin: [c.layout.sidebar.map_or(0.0, |rect| rect.x), 0.0],
@@ -618,7 +674,7 @@ pub enum HeaderButton {
 fn nav_left_bound(toggle: bool, window_full_screen: bool) -> f32 {
     match (toggle, window_full_screen) {
         (true, _) => toggle_x(window_full_screen),
-        (false, true) => FULL_SCREEN_TOGGLE_X - TOOLS_PITCH,
+        (false, true) => FULL_SCREEN_TOGGLE_X - tools_pitch(),
         (false, false) => NAV_LEFT_WITHOUT_TOGGLE,
     }
 }
@@ -641,12 +697,14 @@ pub fn nav_buttons_fitting(
     toggle: bool,
     window_full_screen: bool,
 ) -> (Vec<HeaderButton>, f32) {
-    let span = width - TOOLS_EDGE - TOOLS_BUTTON / 2.0 - nav_left_bound(toggle, window_full_screen);
-    let count = (span / TOOLS_BUTTON).floor().clamp(0.0, 3.0) as usize;
+    let pitch = tools_pitch();
+    let button = tools_button();
+    let span = width - nav_trailing() - nav_left_bound(toggle, window_full_screen);
+    let count = (span / button).floor().clamp(0.0, 3.0) as usize;
     let step = if count > 0 {
-        TOOLS_PITCH.min(span / count as f32)
+        pitch.min(span / count as f32)
     } else {
-        TOOLS_PITCH
+        pitch
     };
     (nav_buttons_for_count(count), step)
 }
@@ -676,7 +734,7 @@ pub fn nav_plate(step: f32, first_from_toggle: Option<f32>) -> f32 {
 }
 
 fn nav_last_center(width: f32) -> f32 {
-    width - TOOLS_EDGE - TOOLS_BUTTON / 2.0
+    width - nav_trailing()
 }
 
 struct ArcNav {
@@ -696,12 +754,12 @@ fn arc_incognito_left(toggle: bool, at: f32) -> f32 {
 }
 
 fn nav_buttons_fitting_from(width: f32, left_bound: f32) -> (Vec<HeaderButton>, f32) {
-    let span = (width - TOOLS_EDGE - left_bound).max(0.0);
+    let span = (width - tools_edge() - left_bound).max(0.0);
     let count = (span / TOOLS_PLATE).floor().clamp(0.0, 3.0) as usize;
     let step = if count > 1 {
-        TOOLS_PITCH.min((span - TOOLS_PLATE) / (count - 1) as f32)
+        tools_pitch().min((span - TOOLS_PLATE) / (count - 1) as f32)
     } else {
-        TOOLS_PITCH
+        tools_pitch()
     };
     (nav_buttons_for_count(count), step)
 }
@@ -759,7 +817,7 @@ fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
         top: y - plate / 2.0,
         button: plate,
         radius: TOOLS_RADIUS,
-        glyph: TOOLS_GLYPH,
+        glyph: tools_glyph(),
     };
     let menu_y = if menu_in_caption_row(c) {
         lights::ARC_CENTER[1]
@@ -788,7 +846,7 @@ fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
                         p,
                     )
                     .square(TOOLS_PLATE, TOOLS_RADIUS)
-                    .glyph(TOOLS_GLYPH)
+                    .glyph(tools_glyph())
                     .tooltip(
                         with_shortcut("Hide Tabs", hint(c.state, "toggleSidebar")),
                         p,
@@ -830,6 +888,7 @@ fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
                     host: Arc::clone(c.host),
                     back: back.clone(),
                     focus: None,
+                    arrows: nav_arrows(),
                 }
                 .into_any_element()
             }
@@ -854,13 +913,13 @@ fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
 
 pub fn header(c: &Chrome) -> AnyElement {
     let arc = c.layout.sidebar_shows_address();
-    let downloads_here = has_downloads(c) && !downloads_in_footer(c);
+    let downloads_here = downloads_slot(c) && !downloads_in_footer(c);
     let base = window_drag(div())
         .id("sidebar-header")
         .debug_selector(|| "sidebar-header".into())
         .flex_none()
         .relative()
-        .mx(px(-sidebar::INSET))
+        .mx(px(-sidebar::inset()))
         .h(px(c.layout.header))
         .on_mouse_down(MouseButton::Right, {
             let emit = c.emit.clone();
@@ -872,7 +931,7 @@ pub fn header(c: &Chrome) -> AnyElement {
                 )
             }
         });
-    if c.layout.header <= sidebar::INSET {
+    if c.layout.header <= sidebar::inset() {
         return base.into_any_element();
     }
     if arc {
@@ -978,7 +1037,7 @@ pub fn header(c: &Chrome) -> AnyElement {
                     .child(update),
             )
         })
-        .when(downloads_here, |this| this.child(downloads_button(c)))
+        .when(downloads_here, |this| this.child(downloads_slot_button(c)))
         .when(header_menu(c), |this| {
             this.child(
                 div()
@@ -1125,6 +1184,87 @@ mod tests {
         let (_, step) = nav_buttons_fitting(190.0, true, false);
         let back = nav_last_center(190.0) - step;
         assert_eq!(nav_plate(step, Some(back - TOOLS_TOGGLE_X)), 30.25);
+    }
+
+    #[test]
+    fn with_no_theme_the_nav_buttons_keep_their_trailing_edge_and_chevrons() {
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        let seen = (nav_trailing(), nav_arrows());
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!(seen, (tools_edge() + TOOLS_BUTTON / 2.0, false));
+    }
+
+    mod in_window {
+        use gpui::TestAppContext;
+
+        use crate::tests::support::Browser;
+
+        struct ThreadLook;
+
+        impl Drop for ThreadLook {
+            fn drop(&mut self) {
+                ardia_theme::theme_look::set_thread_look(
+                    ardia_theme::theme_look::ThreadLook::Inherit,
+                );
+            }
+        }
+
+        fn wear(doc: serde_json::Value) -> ThreadLook {
+            let mut problems = Vec::new();
+            let look = ardia_theme::theme_look::parse_look(
+                "t.json",
+                doc.as_object().expect("an object"),
+                &mut problems,
+            );
+            assert!(problems.is_empty(), "{problems:?}");
+            ardia_theme::theme_look::set_thread_look(
+                ardia_theme::theme_look::ThreadLook::from_override(look),
+            );
+            ThreadLook
+        }
+
+        fn centres_from_right(cx: &mut TestAppContext) -> Vec<f32> {
+            let browser = Browser::open(cx);
+            browser.act(
+                cx,
+                ardia_state::Action::UpdateSettings {
+                    patch: ardia_state::settings::SettingsPatch::new()
+                        .set("addressBar", "sidebar")
+                        .set("sidebarWidth", 240),
+                    from_sync: false,
+                },
+            );
+            browser.new_tab(cx, "https://a.test/");
+            browser.redraw(cx);
+            let header = browser.bounds(cx, "sidebar-header").expect("the header");
+            ["arc-back", "arc-forward", "arc-reload"]
+                .iter()
+                .map(|id| {
+                    let button = browser.bounds(cx, id).expect("a nav button");
+                    f32::from(header.right() - button.center().x)
+                })
+                .collect()
+        }
+
+        #[gpui::test]
+        fn with_no_theme_the_nav_buttons_keep_todays_places(cx: &mut TestAppContext) {
+            let last = super::super::tools_edge() + super::super::TOOLS_BUTTON / 2.0;
+            let pitch = super::super::TOOLS_PITCH;
+            assert_eq!(
+                centres_from_right(cx),
+                vec![last + 2.0 * pitch, last + pitch, last]
+            );
+        }
+
+        #[gpui::test]
+        fn a_themed_trailing_edge_places_reload_and_the_arrows_follow_at_the_pitch(
+            cx: &mut TestAppContext,
+        ) {
+            let _look = wear(serde_json::json!({"metrics": {
+                "headerButtons": {"size": 32, "pitch": 34, "trailing": 22}
+            }}));
+            assert_eq!(centres_from_right(cx), vec![90.0, 56.0, 22.0]);
+        }
     }
 
     #[test]

@@ -16,7 +16,7 @@ use super::super::manifest::{MANIFEST_FILE, valid_id};
 use super::super::pillars::Pillars;
 use super::super::ui::{DockMount, ShortcutBind, SlotMount, UiOp, ViewMount};
 use super::{
-    Manager, PushedPalette, Running, SHUTDOWN_BUDGET, STALE_REVIEW, STOP_TIMEOUT, WorkGuard,
+    Live, Manager, PushedPalette, Running, SHUTDOWN_BUDGET, STALE_REVIEW, STOP_TIMEOUT, WorkGuard,
 };
 
 impl Manager {
@@ -180,6 +180,7 @@ impl Manager {
             return Err(format!("{id:?} isn't a plugin id"));
         }
         self.disable_locked(id);
+        self.retire_declared(id);
         self.unlink_programs(id, true);
         let installed = self.roots()[0].0.join(id);
         if installed.is_dir() {
@@ -229,7 +230,7 @@ impl Manager {
             .filter_map(|entry| entry.running.take())
             .collect();
         let count = all.len();
-        for Running { ctx, runtime, .. } in all {
+        for Live { ctx, runtime, .. } in all.into_iter().filter_map(|running| running.live) {
             let ui = Arc::clone(&self.ui);
             let stopped = stopped.clone();
             let started = crate::counted::thread_under(
@@ -286,7 +287,8 @@ impl Manager {
             .lock()
             .values()
             .filter_map(|entry| entry.running.as_ref())
-            .flat_map(|running| super::super::commands::listed(&running.ctx.manifest))
+            .filter(|running| running.live.is_some())
+            .flat_map(|running| super::super::commands::listed(&running.manifest))
             .collect()
     }
 
@@ -331,7 +333,8 @@ impl Manager {
                 entry
                     .running
                     .as_ref()
-                    .map(|running| (Arc::clone(&running.ctx), running.runtime.clone()))
+                    .and_then(|running| running.live.as_ref())
+                    .map(|live| (Arc::clone(&live.ctx), live.runtime.clone()))
             })
             .collect();
         for (ctx, runtime) in running {
@@ -342,10 +345,12 @@ impl Manager {
     }
 
     pub fn has_running(&self) -> bool {
-        self.plugins
-            .lock()
-            .values()
-            .any(|entry| entry.running.is_some())
+        self.plugins.lock().values().any(|entry| {
+            entry
+                .running
+                .as_ref()
+                .is_some_and(|running| running.live.is_some())
+        })
     }
 
     pub fn disclosures(&self) -> Vec<AccessDisclosure> {
@@ -367,6 +372,11 @@ impl Manager {
                             || grants::needs_review(manifest, book.get(&manifest.id)),
                         problems: entry.problems(),
                         capability_hash: manifest.capability_hash(),
+                        code_free: !manifest.runs_code(),
+                        options: super::option_switches(
+                            manifest,
+                            book.option_choices(&manifest.id),
+                        ),
                     },
                     Err(problems) => AccessDisclosure {
                         id: entry.found.id.clone(),
@@ -559,7 +569,8 @@ impl Manager {
             .lock()
             .get(id)
             .and_then(|entry| entry.running.as_ref())
-            .and_then(|running| running.pillars.clone())
+            .and_then(|running| running.live.as_ref())
+            .and_then(|live| live.pillars.clone())
     }
 
     pub(super) fn discovered(&self) -> Vec<super::super::discovery::Found> {

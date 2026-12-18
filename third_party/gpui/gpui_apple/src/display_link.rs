@@ -8,7 +8,8 @@ use objc2_foundation::{
     NSObject, NSObjectProtocol, NSOperationQueue, NSProcessInfo, NSRunLoop, NSRunLoopCommonModes,
 };
 use objc2_quartz_core::{
-    CAMetalDisplayLink, CAMetalDisplayLinkDelegate, CAMetalDisplayLinkUpdate, CAMetalLayer,
+    CAFrameRateRange, CAMetalDisplayLink, CAMetalDisplayLinkDelegate, CAMetalDisplayLinkUpdate,
+    CAMetalLayer,
 };
 use std::{cell::Cell, sync::OnceLock};
 
@@ -147,6 +148,14 @@ impl MetalFrameSource {
 
     pub fn is_paused(&self) -> bool {
         self.link.isPaused()
+    }
+
+    pub fn set_preferred_frame_rate_range(&self, range: CAFrameRateRange) {
+        self.link.setPreferredFrameRateRange(range);
+    }
+
+    pub fn preferred_frame_rate_range(&self) -> CAFrameRateRange {
+        self.link.preferredFrameRateRange()
     }
 }
 

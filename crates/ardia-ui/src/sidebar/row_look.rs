@@ -354,7 +354,32 @@ impl Hairline {
 }
 
 pub fn row_fill(c: &Chrome, active: bool, selected: bool) -> RowFill {
-    row_fill_for(c.look, quiet(c), active, selected)
+    row_fill_in_window(c.look, quiet(c), active, selected, c.ui.window_inactive)
+}
+
+pub fn row_fill_in_window(
+    look: &Look,
+    quiet: bool,
+    active: bool,
+    selected: bool,
+    window_inactive: bool,
+) -> RowFill {
+    let fill = row_fill_for(look, quiet, active, selected);
+    if !active || quiet {
+        return fill;
+    }
+    match crate::window::chrome::inactive_window_fill(
+        window_inactive,
+        "tabSelectedInactive",
+        look.p.dark,
+        look.theme.roles.tab_selected_inactive,
+    ) {
+        Some(rest) => RowFill {
+            rest: Some(rest),
+            ..fill
+        },
+        None => fill,
+    }
 }
 
 pub fn row_fill_for(look: &Look, quiet: bool, active: bool, selected: bool) -> RowFill {
@@ -523,7 +548,11 @@ pub fn title_size(c: &Chrome) -> f32 {
 }
 
 pub fn title_size_for(look: &Look, quiet: bool) -> f32 {
-    look.points(if quiet { 12.0 } else { 13.0 })
+    look.points(if quiet {
+        12.0
+    } else {
+        ardia_theme::layout::sidebar_text::row_or(13.0)
+    })
 }
 
 pub fn title_line_height_for(look: &Look, quiet: bool) -> f32 {
@@ -535,7 +564,7 @@ pub fn icon_size(c: &Chrome) -> f32 {
 }
 
 pub fn icon_size_for(look: &Look, quiet: bool) -> f32 {
-    look.icon_points(if quiet { 14.0 } else { sidebar::ROW_FAVICON })
+    look.icon_points(if quiet { 14.0 } else { sidebar::row_favicon() })
 }
 
 pub fn plain_tooltip(tab: &Tab) -> String {

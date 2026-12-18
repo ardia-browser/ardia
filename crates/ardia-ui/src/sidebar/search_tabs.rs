@@ -36,6 +36,10 @@ pub const TITLE_LEAD: f32 = 2.0;
 pub const CLOSED_SHOWN: usize = 8;
 pub const PANEL_RADIUS: f32 = 16.0;
 pub const ROW_RADIUS: f32 = 8.0;
+
+pub fn panel_radius() -> f32 {
+    ardia_theme::theme_look::themed_radius("panel").unwrap_or(PANEL_RADIUS)
+}
 pub const ROW_PAD: f32 = 8.0;
 pub fn title_size() -> f32 {
     crate::primitives::tokens::type_size::title()
@@ -989,46 +993,51 @@ pub fn panel(c: &Chrome) -> Option<AnyElement> {
                 window.refresh();
             })
             .child(
-                crate::primitives::controls::glass_panel("search-tabs", p.glass, PANEL_RADIUS, c.p)
-                    .debug_selector(|| "search-tabs".into())
-                    .absolute()
-                    .top(px(TOP))
-                    .left(px(EDGE.max((width - WIDTH) / 2.0)))
-                    .w(px(WIDTH.min(width - 2.0 * EDGE)))
-                    .pb(px(SECTION_PAD))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .h(px(FIELD_ROW))
-                            .px(px(FIELD_PAD))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .size(px(16.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon(Icon::Search, 13.0, p.text_secondary)),
-                            )
-                            .child(div().flex_1().min_w_0().child(input)),
-                    )
-                    .child(div().h(px(0.5)).bg(p.divider))
-                    .child(
-                        div()
-                            .id("search-tabs-results")
-                            .debug_selector(|| "search-tabs-results".into())
-                            .max_h(px(VIEWPORT_HEIGHT))
-                            .overflow_y_scroll()
-                            .track_scroll(&scroll)
-                            .child(
-                                div()
-                                    .when(total > 0, |this| this.px(px(SECTION_PAD)))
-                                    .child(list),
-                            ),
-                    ),
+                crate::primitives::controls::glass_panel(
+                    "search-tabs",
+                    p.glass,
+                    panel_radius(),
+                    c.p,
+                )
+                .debug_selector(|| "search-tabs".into())
+                .absolute()
+                .top(px(TOP))
+                .left(px(EDGE.max((width - WIDTH) / 2.0)))
+                .w(px(WIDTH.min(width - 2.0 * EDGE)))
+                .pb(px(SECTION_PAD))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .h(px(FIELD_ROW))
+                        .px(px(FIELD_PAD))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(px(16.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon(Icon::Search, 13.0, p.text_secondary)),
+                        )
+                        .child(div().flex_1().min_w_0().child(input)),
+                )
+                .child(div().h(px(0.5)).bg(p.divider))
+                .child(
+                    div()
+                        .id("search-tabs-results")
+                        .debug_selector(|| "search-tabs-results".into())
+                        .max_h(px(VIEWPORT_HEIGHT))
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll)
+                        .child(
+                            div()
+                                .when(total > 0, |this| this.px(px(SECTION_PAD)))
+                                .child(list),
+                        ),
+                ),
             )
             .into_any_element(),
     )
@@ -1038,6 +1047,12 @@ pub fn panel(c: &Chrome) -> Option<AnyElement> {
 mod tests {
     use super::*;
     use ardia_state::ids::IdGen;
+
+    #[test]
+    fn with_no_theme_the_panel_keeps_its_radius() {
+        let _base = ardia_theme::theme_file::base_theme_here(None);
+        assert_eq!(panel_radius(), PANEL_RADIUS);
+    }
 
     fn row(title: &str, url: &str) -> Row {
         Row {

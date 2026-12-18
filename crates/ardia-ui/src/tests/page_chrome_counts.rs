@@ -84,7 +84,9 @@ fn use_address_bar(browser: &Browser, cx: &mut TestAppContext, place: &str) {
     browser.act(
         cx,
         Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", place),
+            patch: ardia_state::settings::SettingsPatch::new()
+                .set("addressBar", place)
+                .set("swipeBetweenTabs", true),
             from_sync: false,
         },
     );

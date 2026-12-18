@@ -9,6 +9,15 @@ use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{InputStyle, TextInput};
 
 pub const SEARCH_MAX_WIDTH: f32 = 480.0;
+pub const SEARCH_RADIUS: f32 = 7.0;
+
+pub fn page_card_radius() -> f32 {
+    ardia_theme::tokens::radius::panel()
+}
+
+pub fn page_search_radius() -> f32 {
+    ardia_theme::theme_look::themed_radius("toolbar").unwrap_or(SEARCH_RADIUS)
+}
 
 pub fn search_field(
     key: impl Into<SharedString>,
@@ -104,7 +113,7 @@ pub fn page_header(
                         .max_w(px(SEARCH_MAX_WIDTH))
                         .h(px(28.))
                         .px(px(8.))
-                        .rounded(px(7.))
+                        .rounded(px(page_search_radius()))
                         .bg(p.field)
                         .border(px(0.5))
                         .border_color(p.field_border)
@@ -147,4 +156,15 @@ pub fn page_frame_with(
         .child(div().flex_1().min_h_0().relative().child(body))
         .children(overlay)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unthemed_pages_keep_todays_radii() {
+        assert_eq!(page_card_radius(), ardia_theme::layout::panel::RADIUS);
+        assert_eq!(page_search_radius(), SEARCH_RADIUS);
+    }
 }

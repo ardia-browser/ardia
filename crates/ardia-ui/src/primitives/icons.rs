@@ -44,7 +44,7 @@ icons! {
     Copy => "doc.on.doc", "<rect x=\"5.25\" y=\"5.25\" width=\"8.5\" height=\"8.5\" rx=\"1.75\"/><path d=\"M10.75 5.25v-1.5a1.5 1.5 0 0 0-1.5-1.5h-5.5a1.5 1.5 0 0 0-1.5 1.5v5.5a1.5 1.5 0 0 0 1.5 1.5h1.5\"/>";
     Folder => "folder", "<path d=\"M1.75 4.25a1.5 1.5 0 0 1 1.5-1.5h3l1.5 1.75h5a1.5 1.5 0 0 1 1.5 1.5v6.25a1.5 1.5 0 0 1-1.5 1.5h-9.5a1.5 1.5 0 0 1-1.5-1.5Z\"/>";
     Star => "star", "<path d=\"M8 1.75l1.9 3.9 4.3.6-3.1 3 .75 4.25L8 11.5l-3.85 2 .75-4.25-3.1-3 4.3-.6Z\"/>";
-    History => "clock.arrow.circlepath", "<path d=\"M2.25 8a5.75 5.75 0 1 0 1.7-4.1L1.9 5.95\"/><path d=\"M1.9 2.25v3.7h3.7M8 5v3.25l2.25 1.5\"/>";
+    History => "clock.arrow.circlepath", "<path d=\"M2.25 8a5.75 5.75 0 1 0 1.7-4.1L1.9 5.95\"/><path d=\"M1.9 2.25v3.7h3.7\"/><path d=\"M8 5v3.25l2.25 1.5\"/>";
     Puzzle => "puzzlepiece", "<path d=\"M2.75 5.25H5.5a1.5 1.5 0 1 1 3 0h2.25V7.5a1.5 1.5 0 1 1 0 3v2.75h-8Z\"/>";
     Sync => "arrow.triangle.2.circlepath", "<path d=\"M13.25 6.5A5.5 5.5 0 0 0 3.1 5.25M2.75 9.5a5.5 5.5 0 0 0 10.15 1.25M3.1 2.25v3h3M12.9 13.75v-3h-3\"/>";
     Check => "checkmark", "<path d=\"M3.25 8.25 6.5 11.5l6.25-7\"/>";
@@ -141,6 +141,7 @@ icons! {
     FolderBadgePlus => "folder.badge.plus", "<path d=\"M9 13.25H3.25a1.5 1.5 0 0 1-1.5-1.5v-7.5a1.5 1.5 0 0 1 1.5-1.5h3l1.5 1.75h5a1.5 1.5 0 0 1 1.5 1.5V8.5M12.5 10.5v4M10.5 12.5h4\"/>";
     PlusSquareOnSquare => "plus.square.on.square", "<rect x=\"3.75\" y=\"4.75\" width=\"10.5\" height=\"9\" rx=\"1.75\"/><path d=\"M1.75 11V3.75A1.75 1.75 0 0 1 3.5 2h7.25M9 6.75v5M6.5 9.25h5\"/>";
     ArrowRight => "arrow.right", "<path d=\"M3 8h9.75M8.5 3.75 12.75 8 8.5 12.25\"/>";
+    ArrowLeft => "arrow.left", "<path d=\"M13 8H3.25M7.5 3.75 3.25 8 7.5 12.25\"/>";
     ArrowUpRight => "arrow.up.right", "<path d=\"M4.5 11.5 11.5 4.5M5.75 4.5h5.75v5.75\"/>";
     EqualCircle => "equal.circle", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><path d=\"M5.5 6.75h5M5.5 9.25h5\"/>";
     Doc => "doc", "<path d=\"M4.25 1.75h4.75l2.75 2.75v9.75h-7.5Z\"/><path d=\"M9 1.75V4.5h2.75\"/>";
@@ -156,6 +157,11 @@ icons! {
     PlayTv => "play.tv", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"9\" rx=\"2\"/><path d=\"M5.5 14h5M6.75 5.25v4l3.25-2Z\"/>";
     RecordCircle => "record.circle", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><circle cx=\"8\" cy=\"8\" r=\"3.25\" fill=\"#000\"/>";
     Terminal => "terminal", "<path d=\"M3.25 4.75 6.75 8l-3.5 3.25M8.25 11.25h4.5\"/>";
+    PhotoStack => "photo.on.rectangle", "<path d=\"M4.25 2.25h8a1.75 1.75 0 0 1 1.75 1.75v6.5\"/><rect x=\"1.75\" y=\"4.75\" width=\"10.25\" height=\"9\" rx=\"1.75\"/><circle cx=\"4.9\" cy=\"7.6\" r=\".95\"/><path d=\"M1.9 12.4l3-2.6 2 1.6 2.25-2.1 2.7 2.4\"/>";
+    CardStack => "square.stack", "<rect x=\"1.75\" y=\"6\" width=\"12.5\" height=\"8.25\" rx=\"1.75\"/><path d=\"M3.5 3.75h9M5.25 1.75h5.5\"/>";
+    ArchiveBox => "archivebox.fill", "<rect x=\"1.25\" y=\"1.75\" width=\"13.5\" height=\"2.5\" rx=\".9\" fill=\"#000\" stroke=\"none\"/><path d=\"M2.25 5.6h11.5v6.65a1.75 1.75 0 0 1-1.75 1.75H4a1.75 1.75 0 0 1-1.75-1.75ZM6.6 7.2a.7.7 0 0 0 0 1.4h2.8a.7.7 0 0 0 0-1.4Z\" fill=\"#000\" fill-rule=\"evenodd\" stroke=\"none\"/>";
+    FilterCircle => "line.3.horizontal.decrease.circle", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><path d=\"M4.75 6h6.5M5.75 8.25h4.5M6.9 10.5h2.2\"/>";
+    Waveform => "waveform", "<path d=\"M2 7v2M4.4 5v6M6.8 2.75v10.5M9.2 5.5v5M11.6 4v8M14 7v2\"/>";
     HouseFill => "house.fill", "<path d=\"M8 2 1.75 7.75H3.5v5.75h3.25v-3.75h2.5v3.75h3.25V7.75h1.75Z\" fill=\"#000\" stroke-width=\"1\"/>";
     BriefcaseFill => "briefcase.fill", "<path d=\"M5.75 4.5V3.25a1 1 0 0 1 1-1h2.5a1 1 0 0 1 1 1V4.5\" stroke-width=\"1.3\"/><path d=\"M3 4.5h10a1.75 1.75 0 0 1 1.75 1.75v1.9H1.25v-1.9A1.75 1.75 0 0 1 3 4.5ZM1.25 9.15h13.5V12A1.75 1.75 0 0 1 13 13.75H3A1.75 1.75 0 0 1 1.25 12Z\" fill=\"#000\" stroke=\"none\"/>";
     GraduationcapFill => "graduationcap.fill", "<path d=\"M8 2.25.75 5.75 8 9.25l7.25-3.5Z\" fill=\"#000\" stroke-width=\"1\"/><path d=\"M3.5 8.1v3.15c0 1.2 2 2.5 4.5 2.5s4.5-1.3 4.5-2.5V8.1L8 10.3Z\" fill=\"#000\" stroke=\"none\"/><path d=\"M14.25 6.5v4.25\" stroke-width=\"1.1\"/>";

@@ -56,6 +56,18 @@ struct OnboardingInk {
 }
 
 fn onboarding_ink(dark: bool) -> OnboardingInk {
+    let roles = crate::primitives::controls::overlay_roles(dark);
+    let base = base_onboarding_ink(dark);
+    OnboardingInk {
+        title: roles.ntp_text.unwrap_or(base.title),
+        subtitle: roles.ntp_secondary_text.unwrap_or(base.subtitle),
+        tile: roles.ntp_card.unwrap_or(base.tile),
+        tile_border: roles.ntp_card_border.unwrap_or(base.tile_border),
+        ..base
+    }
+}
+
+fn base_onboarding_ink(dark: bool) -> OnboardingInk {
     let c = |value: u32| Hsla::from(rgba(value));
     if dark {
         OnboardingInk {

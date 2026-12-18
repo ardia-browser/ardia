@@ -15,6 +15,19 @@ pub const STOP_HEIGHT: f32 = 24.0;
 pub const DOT: f32 = 8.0;
 pub const PAD: f32 = 8.0;
 
+pub const FILL: gpui::Hsla = gpui::Hsla {
+    h: 0.,
+    s: 0.,
+    l: 0.,
+    a: 0.82,
+};
+
+pub fn pill_fill(dark: bool) -> gpui::Hsla {
+    crate::primitives::controls::overlay_roles(dark)
+        .report_pill
+        .unwrap_or(FILL)
+}
+
 pub fn pill_seconds(recording: &RecordingState) -> f64 {
     match recording {
         RecordingState::Recording { seconds, .. } => *seconds,
@@ -33,13 +46,14 @@ impl RecordingPillView {
 }
 
 impl Render for RecordingPillView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let seconds = self
             .host
             .report()
             .map_or(0.0, |view| pill_seconds(&view.recording));
         let host = Arc::clone(&self.host);
         let white = hsla(0., 0., 1., 1.);
+        let fill = pill_fill(crate::look::system_dark(window.appearance()));
         div()
             .debug_selector(|| "report-recording-pill".into())
             .size_full()
@@ -55,7 +69,7 @@ impl Render for RecordingPillView {
                     .items_center()
                     .gap(px(10.))
                     .rounded_full()
-                    .bg(hsla(0., 0., 0., 0.82))
+                    .bg(fill)
                     .border(px(0.5))
                     .border_color(hsla(0., 0., 1., 0.12))
                     .text_size(px(crate::primitives::tokens::type_size::body()))
@@ -102,5 +116,17 @@ impl Render for RecordingPillView {
                     ),
             )
             .p(px(PAD))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unthemed_pill_keeps_its_dark_glass() {
+        let _base = ardia_theme::theme_file::base_theme_here(None);
+        assert_eq!(pill_fill(true), hsla(0., 0., 0., 0.82));
+        assert_eq!(pill_fill(false), hsla(0., 0., 0., 0.82));
     }
 }

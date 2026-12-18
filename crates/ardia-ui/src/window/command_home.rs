@@ -52,6 +52,7 @@ pub fn home(command: Command) -> CommandHome {
         | SetTabLayout
         | ToggleSidebarSide
         | ToggleSidebar
+        | ToggleLibrary
         | ToggleCompactToolbar
         | TogglePinnedFold
         | OpenSplitPane

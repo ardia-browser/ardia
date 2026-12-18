@@ -846,7 +846,7 @@ fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> 
             &ctx.profile,
         ),
     };
-    let radius = panel::RADIUS;
+    let radius = crate::pages::shell::page_card_radius();
     let fill = if selected {
         row_selected_fill(&p)
     } else if highlighted || hovered {

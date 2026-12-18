@@ -52,6 +52,7 @@ pub struct MediaTokens {
     pub hover_fill: Hsla,
     pub art_placeholder: Hsla,
     pub background: Hsla,
+    pub control: Option<Hsla>,
 }
 
 pub fn media_tokens(c: &Chrome) -> MediaTokens {
@@ -71,6 +72,7 @@ pub fn media_tokens(c: &Chrome) -> MediaTokens {
         hover_fill: shade(if dark { 0.8 } else { 0.6 }),
         art_placeholder: shade(if dark { 0.08 } else { 0.06 }),
         background: hsla(c.look.theme.roles.panel),
+        control: crate::primitives::controls::overlay_roles(c.p.surface_dark).media_control,
     }
 }
 
@@ -566,7 +568,7 @@ fn transport(
             size,
             side,
             SymbolWeight::Regular,
-            tokens.label,
+            tokens.control.unwrap_or(tokens.label),
         )))
         .into_any_element()
 }

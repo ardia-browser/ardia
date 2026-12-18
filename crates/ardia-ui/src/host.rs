@@ -1325,6 +1325,10 @@ pub trait UiHost: Send + Sync + 'static {
         let _ = change;
     }
 
+    fn set_plugin_option(&self, change: crate::plugins::disclosure::OptionChange) {
+        let _ = change;
+    }
+
     fn plugin_folder(&self) -> Option<String> {
         None
     }
@@ -1349,6 +1353,35 @@ pub trait UiHost: Send + Sync + 'static {
     fn download_settings(&self, profile: &ProfileId) -> Option<DownloadSettings> {
         let _ = profile;
         None
+    }
+
+    fn list_folder_media(&self, folder: &std::path::Path) -> Option<Arc<FolderListing>> {
+        let _ = folder;
+        None
+    }
+
+    fn watch_folder(&self, folder: &std::path::Path) -> Option<FolderWatchToken> {
+        let _ = folder;
+        None
+    }
+
+    fn stop_folder_watch(&self, token: FolderWatchToken) {
+        let _ = token;
+    }
+
+    fn file_thumbnail(&self, path: &std::path::Path, pixels: u32, ephemeral: bool) -> ThumbAsk {
+        let _ = (path, pixels, ephemeral);
+        ThumbAsk::Unsupported
+    }
+
+    fn forget_thumbnails(&self, paths: Option<&[std::path::PathBuf]>) {
+        let _ = paths;
+    }
+
+    fn forget_ephemeral_thumbnails(&self) {}
+
+    fn open_folder_file(&self, path: &std::path::Path) {
+        let _ = path;
     }
 
     fn set_download_settings(
@@ -1464,6 +1497,61 @@ pub struct DownloadSettings {
     pub folder: String,
     pub ask_where_to_save: bool,
     pub managed: bool,
+}
+
+pub const FOLDER_MEDIA_LIMIT: usize = 500;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FileMediaKind {
+    Image,
+    Video,
+    Audio,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderStatus {
+    Ok,
+    Denied,
+    Missing,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FolderFile {
+    pub path: std::path::PathBuf,
+    pub name: String,
+    pub size: u64,
+    pub added_ms: i64,
+    pub modified_ms: i64,
+    pub kind: FileMediaKind,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FolderListing {
+    pub status: FolderStatus,
+    pub files: Vec<FolderFile>,
+    pub truncated: bool,
+}
+
+impl FolderListing {
+    pub fn with_status(status: FolderStatus) -> FolderListing {
+        FolderListing {
+            status,
+            files: Vec::new(),
+            truncated: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FolderWatchToken(pub u64);
+
+#[derive(Clone, Debug)]
+pub enum ThumbAsk {
+    Unsupported,
+    Pending,
+    Ready(Arc<gpui::RenderImage>),
+    Failed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1742,6 +1830,7 @@ impl UtilityWindowKind {
 }
 
 pub fn bind_global_keybindings(cx: &mut App) {
+    gpui::set_cursor_style_filter(crate::primitives::controls::shown_cursor);
     crate::keybindings::follow_platform_shift_layer(cx);
     crate::keybindings::bind_defaults(cx);
 }

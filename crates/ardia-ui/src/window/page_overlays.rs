@@ -1254,10 +1254,14 @@ fn status_bubble(
 
 fn pane_corners(div: gpui::Div, c: &Chrome) -> gpui::Div {
     let corner = px(c.layout.frame.radius);
+    let bottom = px(c.layout.page_bottom_radius());
     if c.layout.toolbar > 0.0 {
-        div.rounded_bl(corner).rounded_br(corner)
+        div.rounded_bl(bottom).rounded_br(bottom)
     } else {
-        div.rounded(corner)
+        div.rounded_tl(corner)
+            .rounded_tr(corner)
+            .rounded_bl(bottom)
+            .rounded_br(bottom)
     }
 }
 
@@ -1943,6 +1947,9 @@ pub fn tab_swipe_handler(
         let ScrollDelta::Pixels(delta) = event.delta else {
             return;
         };
+        if delta.x.abs() >= delta.y.abs() {
+            cx.stop_propagation();
+        }
         emit.send(
             Msg::PaneOverlay(PaneOverlayMsg::Swipe {
                 surface,

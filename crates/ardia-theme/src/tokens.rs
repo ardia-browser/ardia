@@ -111,6 +111,62 @@ pub struct ColorRoles {
     pub chip_fill: RgbaColor,
     pub progress_track: RgbaColor,
     pub toast_fill: RgbaColor,
+    pub page_card_shadow: RgbaColor,
+    pub page_card_shadow_blur: f32,
+    pub page_card_shadow_y: f32,
+    pub command_bar_panel: RgbaColor,
+    pub command_bar_border: RgbaColor,
+    pub command_bar_divider: RgbaColor,
+    pub command_bar_text: RgbaColor,
+    pub command_bar_secondary_text: RgbaColor,
+    pub command_bar_placeholder: RgbaColor,
+    pub command_bar_shadow_blur: f32,
+    pub command_bar_shadow_y: f32,
+    pub command_bar_selected_opacity: f32,
+    pub command_bar_selected_text: RgbaColor,
+    pub command_bar_selected_secondary_text: RgbaColor,
+    pub command_bar_icon_tile: RgbaColor,
+    pub command_bar_material_tint: RgbaColor,
+    pub command_bar_hint_key: RgbaColor,
+    pub pinned_selected_shadow: RgbaColor,
+    pub pinned_selected_shadow_blur: f32,
+    pub pinned_selected_shadow_y: f32,
+    pub tab_selected_inactive: RgbaColor,
+    pub pinned_selected_fill_inactive: RgbaColor,
+    pub window_controls_dimmed: RgbaColor,
+    pub new_tab_text: RgbaColor,
+    pub row_child: RgbaColor,
+    pub group_title: RgbaColor,
+    pub popover_shadow: RgbaColor,
+    pub tooltip_plain_fill: RgbaColor,
+    pub tooltip_plain_text: RgbaColor,
+    pub loading_indicator: RgbaColor,
+    pub hover_card_tile: RgbaColor,
+    pub drag_shadow: RgbaColor,
+    pub drag_shadow_blur: f32,
+    pub peek_scrim: RgbaColor,
+    pub peek_scrim_border: RgbaColor,
+    pub small_window_field: RgbaColor,
+    pub small_window_field_hover: RgbaColor,
+    pub split_empty_fill: RgbaColor,
+    pub switcher_fill: RgbaColor,
+    pub switcher_text: RgbaColor,
+    pub switcher_card: RgbaColor,
+    pub download_row_hover: RgbaColor,
+    pub focus_ring: RgbaColor,
+    pub media_control: RgbaColor,
+    pub ntp_card: RgbaColor,
+    pub ntp_card_border: RgbaColor,
+    pub ntp_text: RgbaColor,
+    pub ntp_secondary_text: RgbaColor,
+    pub selected_pill_fill: RgbaColor,
+    pub selected_pill_stroke: RgbaColor,
+    pub report_pill: RgbaColor,
+    pub extension_popup_border: RgbaColor,
+    pub library_item: RgbaColor,
+    pub library_item_hover: RgbaColor,
+    pub library_item_outline: RgbaColor,
+    pub space_title: RgbaColor,
 }
 
 pub const DARK: ColorRoles = ColorRoles {
@@ -202,6 +258,62 @@ pub const DARK: ColorRoles = ColorRoles {
     chip_fill: white(0.1),
     progress_track: hex(0x717782),
     toast_fill: rgba(44, 42, 43, 0.9),
+    page_card_shadow: RgbaColor::TRANSPARENT,
+    page_card_shadow_blur: 0.0,
+    page_card_shadow_y: 0.0,
+    command_bar_panel: DIA_DARK.command_bar_panel_background,
+    command_bar_border: DIA_DARK.command_bar_border,
+    command_bar_divider: RgbaColor::TRANSPARENT,
+    command_bar_text: DIA_DARK.command_bar_primary_text,
+    command_bar_secondary_text: DIA_DARK.command_bar_secondary_text,
+    command_bar_placeholder: DIA_DARK.command_bar_placeholder,
+    command_bar_shadow_blur: 24.0,
+    command_bar_shadow_y: 10.0,
+    command_bar_selected_opacity: 0.56,
+    command_bar_selected_text: RgbaColor::TRANSPARENT,
+    command_bar_selected_secondary_text: RgbaColor::TRANSPARENT,
+    command_bar_icon_tile: RgbaColor::TRANSPARENT,
+    command_bar_material_tint: RgbaColor::TRANSPARENT,
+    command_bar_hint_key: RgbaColor::TRANSPARENT,
+    pinned_selected_shadow: RgbaColor::TRANSPARENT,
+    pinned_selected_shadow_blur: 0.0,
+    pinned_selected_shadow_y: 0.0,
+    tab_selected_inactive: rgba(18, 18, 18, 0.5),
+    pinned_selected_fill_inactive: white(0.25),
+    window_controls_dimmed: RgbaColor::TRANSPARENT,
+    new_tab_text: white(0x8C as f32 / 255.0),
+    row_child: RgbaColor::TRANSPARENT,
+    group_title: RgbaColor::WHITE,
+    popover_shadow: black(0.45),
+    tooltip_plain_fill: hex(0x4A4A49),
+    tooltip_plain_text: hex(0xEDEDEC),
+    loading_indicator: RgbaColor::TRANSPARENT,
+    hover_card_tile: white(0.07),
+    drag_shadow: black(0.45),
+    drag_shadow_blur: 10.0,
+    peek_scrim: black(0.45),
+    peek_scrim_border: RgbaColor::TRANSPARENT,
+    small_window_field: RgbaColor::TRANSPARENT,
+    small_window_field_hover: white(0.1),
+    split_empty_fill: rgba(34, 32, 33, 0.92),
+    switcher_fill: hexa(0x1C1C1EF2),
+    switcher_text: RgbaColor::WHITE,
+    switcher_card: hex(0x3A3A3C),
+    download_row_hover: DIA_DARK.menu_item_background_hovered,
+    focus_ring: hex(0x0A84FF).with_alpha(0.5),
+    media_control: white(0.5),
+    ntp_card: hexa(0xFFFFFF17),
+    ntp_card_border: hexa(0xFFFFFF0A),
+    ntp_text: hexa(0xFFFFFFCC),
+    ntp_secondary_text: hexa(0xFFFFFF99),
+    selected_pill_fill: hex(0x141617),
+    selected_pill_stroke: white(0.1),
+    report_pill: black(0.82),
+    extension_popup_border: hexa(0xFFFFFF29),
+    library_item: white(0.1),
+    library_item_hover: white(0.16),
+    library_item_outline: white(0.14),
+    space_title: hexa(0xFFFFFF80),
 };
 
 pub const LIGHT: ColorRoles = ColorRoles {
@@ -293,6 +405,62 @@ pub const LIGHT: ColorRoles = ColorRoles {
     chip_fill: black(0.06),
     progress_track: hex(0xCED7E7),
     toast_fill: white(0.92),
+    page_card_shadow: RgbaColor::TRANSPARENT,
+    page_card_shadow_blur: 0.0,
+    page_card_shadow_y: 0.0,
+    command_bar_panel: DIA_LIGHT.command_bar_panel_background,
+    command_bar_border: DIA_LIGHT.command_bar_border,
+    command_bar_divider: RgbaColor::TRANSPARENT,
+    command_bar_text: DIA_LIGHT.command_bar_primary_text,
+    command_bar_secondary_text: DIA_LIGHT.command_bar_secondary_text,
+    command_bar_placeholder: DIA_LIGHT.command_bar_placeholder,
+    command_bar_shadow_blur: 24.0,
+    command_bar_shadow_y: 10.0,
+    command_bar_selected_opacity: 0.3,
+    command_bar_selected_text: RgbaColor::TRANSPARENT,
+    command_bar_selected_secondary_text: RgbaColor::TRANSPARENT,
+    command_bar_icon_tile: RgbaColor::TRANSPARENT,
+    command_bar_material_tint: RgbaColor::TRANSPARENT,
+    command_bar_hint_key: RgbaColor::TRANSPARENT,
+    pinned_selected_shadow: RgbaColor::TRANSPARENT,
+    pinned_selected_shadow_blur: 0.0,
+    pinned_selected_shadow_y: 0.0,
+    tab_selected_inactive: white(0.7),
+    pinned_selected_fill_inactive: white(0.7),
+    window_controls_dimmed: RgbaColor::TRANSPARENT,
+    new_tab_text: black(0x80 as f32 / 255.0),
+    row_child: RgbaColor::TRANSPARENT,
+    group_title: hexa(0x000000D9),
+    popover_shadow: black(0.16),
+    tooltip_plain_fill: hex(0xE7E7E6),
+    tooltip_plain_text: hex(0x464645),
+    loading_indicator: RgbaColor::TRANSPARENT,
+    hover_card_tile: black(0.0525),
+    drag_shadow: black(0.18),
+    drag_shadow_blur: 10.0,
+    peek_scrim: black(0.25),
+    peek_scrim_border: RgbaColor::TRANSPARENT,
+    small_window_field: RgbaColor::TRANSPARENT,
+    small_window_field_hover: black(0.06),
+    split_empty_fill: white(0.92),
+    switcher_fill: hexa(0xF2F2F7F2),
+    switcher_text: hexa(0x000000D9),
+    switcher_card: hex(0xD1D1D6),
+    download_row_hover: DIA_LIGHT.menu_item_background_hovered,
+    focus_ring: hex(0x007AFF).with_alpha(0.5),
+    media_control: black(0.35),
+    ntp_card: hexa(0xFFFFFF80),
+    ntp_card_border: hexa(0x00000014),
+    ntp_text: hexa(0x000000CC),
+    ntp_secondary_text: hexa(0x00000087),
+    selected_pill_fill: RgbaColor::WHITE,
+    selected_pill_stroke: black(0.1),
+    report_pill: black(0.82),
+    extension_popup_border: hexa(0x00000024),
+    library_item: black(0.05),
+    library_item_hover: white(0.55),
+    library_item_outline: black(0.2),
+    space_title: hexa(0x00000080),
 };
 
 pub const fn roles(dark: bool) -> &'static ColorRoles {
@@ -962,9 +1130,39 @@ pub mod shadow {
         radius: 18.0,
         offset: [0.0, 8.0],
     };
-    pub const DIALOG: ShadowLevel = panel_share(1.0, 24.0, [0.0, 10.0]);
-    pub const CARD: ShadowLevel = panel_share(0.8, 16.0, [0.0, 6.0]);
-    pub const SHEET: ShadowLevel = panel_share(1.0, 20.0, [0.0, 8.0]);
+    const DIALOG_SHARE: f32 = 1.0;
+    const CARD_SHARE: f32 = 0.8;
+    const SHEET_SHARE: f32 = 1.0;
+    const PEEK_SHARE: f32 = 1.0;
+
+    pub const DIALOG: ShadowLevel = panel_share(DIALOG_SHARE, 24.0, [0.0, 10.0]);
+    pub const CARD: ShadowLevel = panel_share(CARD_SHARE, 16.0, [0.0, 6.0]);
+    pub const SHEET: ShadowLevel = panel_share(SHEET_SHARE, 20.0, [0.0, 8.0]);
+    pub const PEEK: ShadowLevel = panel_share(PEEK_SHARE, 20.0, [0.0, 6.0]);
+
+    fn live_share(share: f32, level: ShadowLevel) -> ShadowLevel {
+        ShadowLevel {
+            opacity_dark: crate::theme_file::panel_shadow_opacity(true) * share,
+            opacity_light: crate::theme_file::panel_shadow_opacity(false) * share,
+            ..level
+        }
+    }
+
+    pub fn dialog() -> ShadowLevel {
+        live_share(DIALOG_SHARE, DIALOG)
+    }
+
+    pub fn card() -> ShadowLevel {
+        live_share(CARD_SHARE, CARD)
+    }
+
+    pub fn sheet() -> ShadowLevel {
+        live_share(SHEET_SHARE, SHEET)
+    }
+
+    pub fn peek() -> ShadowLevel {
+        live_share(PEEK_SHARE, PEEK)
+    }
 }
 
 pub mod hairline {
@@ -1062,6 +1260,74 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_new_role_defaults_match_what_the_chrome_draws_today() {
+        for (dark, roles) in [(true, &DARK), (false, &LIGHT)] {
+            let dia = dia(dark);
+            assert_eq!(roles.command_bar_text, dia.command_bar_primary_text);
+            assert_eq!(
+                roles.command_bar_secondary_text,
+                dia.command_bar_secondary_text
+            );
+            assert_eq!(roles.command_bar_placeholder, dia.command_bar_placeholder);
+            assert_eq!(roles.download_row_hover, dia.menu_item_background_hovered);
+            assert_eq!(roles.popover_shadow.a, shadow::POPOVER.opacity(dark));
+            assert_eq!(roles.command_bar_shadow_blur, shadow::DIALOG.radius);
+            assert_eq!(roles.command_bar_shadow_y, shadow::DIALOG.offset[1]);
+            assert_eq!(roles.drag_shadow_blur, 10.0);
+            assert_eq!(roles.report_pill, RgbaColor::BLACK.with_alpha(0.82));
+            for unset in [
+                roles.command_bar_divider,
+                roles.command_bar_selected_text,
+                roles.command_bar_selected_secondary_text,
+                roles.command_bar_icon_tile,
+                roles.command_bar_material_tint,
+                roles.command_bar_hint_key,
+                roles.pinned_selected_shadow,
+                roles.window_controls_dimmed,
+                roles.row_child,
+                roles.loading_indicator,
+                roles.peek_scrim_border,
+                roles.small_window_field,
+            ] {
+                assert_eq!(unset, RgbaColor::TRANSPARENT);
+            }
+        }
+        assert_eq!(DARK.drag_shadow.a, 0.45);
+        assert_eq!(LIGHT.drag_shadow.a, 0.18);
+        assert_eq!(DARK.peek_scrim.a, 0.45);
+        assert_eq!(LIGHT.peek_scrim.a, 0.25);
+        assert_eq!(DARK.tooltip_plain_fill.to_hex(), "#4A4A49");
+        assert_eq!(LIGHT.tooltip_plain_text.to_hex(), "#464645");
+        assert_eq!(DARK.focus_ring.to_hex(), "#0A84FF80");
+        assert_eq!(LIGHT.focus_ring.to_hex(), "#007AFF80");
+    }
+
+    #[test]
+    fn panel_shadows_without_a_theme_are_the_fixed_levels() {
+        let _none = crate::theme_file::base_theme_here(None);
+        assert_eq!(shadow::dialog(), shadow::DIALOG);
+        assert_eq!(shadow::card(), shadow::CARD);
+        assert_eq!(shadow::sheet(), shadow::SHEET);
+        assert_eq!(shadow::peek(), shadow::PEEK);
+    }
+
+    #[test]
+    fn panel_shadows_follow_a_themed_panel_shadow_opacity() {
+        let theme = crate::theme_file::parse_theme_file(
+            "t.json",
+            r#"{"dark":{"panelShadowOpacity":0.5},"light":{"panelShadowOpacity":0.25}}"#,
+        )
+        .roles;
+        let _themed = crate::theme_file::base_theme_here(theme);
+        assert_eq!(shadow::dialog().opacity(true), 0.5);
+        assert_eq!(shadow::dialog().opacity(false), 0.25);
+        assert_eq!(shadow::card().opacity(true), 0.5 * 0.8);
+        assert_eq!(shadow::card().radius, shadow::CARD.radius);
+        assert_eq!(shadow::sheet().offset, shadow::SHEET.offset);
+        assert_eq!(shadow::peek().opacity(false), 0.25);
+    }
+
+    #[test]
     fn dark_and_light_roles_mirror_the_shell_tokens() {
         assert_eq!(DARK.text_tab.to_hex(), "#FFFFFFC7");
         assert_eq!(LIGHT.text_tab.to_hex(), "#000000AD");
@@ -1141,5 +1407,25 @@ mod tests {
         assert!((shadow::DIALOG.opacity(false) - 0.18).abs() < 1e-6);
         assert_eq!(concentric(12.0, 6.0), 6.0);
         assert_eq!(concentric(4.0, 6.0), 0.0);
+    }
+
+    #[test]
+    fn the_page_card_shadow_roles_default_to_no_shadow() {
+        for roles in [&DARK, &LIGHT] {
+            assert_eq!(roles.page_card_shadow, RgbaColor::TRANSPARENT);
+            assert_eq!(roles.page_card_shadow_blur, 0.0);
+            assert_eq!(roles.page_card_shadow_y, 0.0);
+        }
+    }
+
+    #[test]
+    fn the_command_bar_roles_default_to_the_dia_tokens() {
+        for dark in [true, false] {
+            assert_eq!(
+                roles(dark).command_bar_panel,
+                dia(dark).command_bar_panel_background
+            );
+            assert_eq!(roles(dark).command_bar_border, dia(dark).command_bar_border);
+        }
     }
 }

@@ -165,6 +165,7 @@ pub fn backdrop_spec_sized(
         display_p3,
         active_opacity: 1.0,
         inactive_opacity: 1.0,
+        vibrant: ardia_theme::theme_look::layout_options().vibrant_material,
     }
 }
 
@@ -567,6 +568,7 @@ pub fn blend_backdrops(
         display_p3: to.display_p3,
         active_opacity: lerp(from.active_opacity, to.active_opacity, t),
         inactive_opacity: lerp(from.inactive_opacity, to.inactive_opacity, t),
+        vibrant: settled.vibrant,
     }
 }
 

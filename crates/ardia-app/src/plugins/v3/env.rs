@@ -80,6 +80,8 @@ pub trait V3Env: Send + Sync {
 
     fn toast(&self, title: &str, message: &str);
 
+    fn themes_changed(&self) {}
+
     fn engine_call(&self, _profile: &str, _service: &str, _args: Value, done: Done) {
         done(Err(NO_ENGINE.into()));
     }
@@ -415,6 +417,10 @@ impl V3Env for CoordinatorV3Env {
             c.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
             c.wake();
         });
+    }
+
+    fn themes_changed(&self) {
+        self.with(|c| crate::config_theme::plugins_changed(c));
     }
 
     fn theme_stale(&self) {

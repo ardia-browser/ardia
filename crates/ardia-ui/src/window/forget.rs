@@ -207,6 +207,7 @@ pub(crate) fn kept_for(window: &WindowId, cx: &App) -> Vec<(&'static str, usize)
     [
         kept_registered(key),
         crate::sidebar::tab_switcher::kept_for(key),
+        crate::library::thumbs::kept_for(key),
         crate::sidebar::dock_drag::kept_for(key),
         crate::sidebar::strip_drag::kept_for(window),
         crate::sidebar::folders::kept_for(window),

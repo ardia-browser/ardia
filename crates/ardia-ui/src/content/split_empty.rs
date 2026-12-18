@@ -98,6 +98,9 @@ pub struct SplitEmptyPanes {
 }
 
 pub fn empty_state_fill(dark: bool) -> Hsla {
+    if let Some(themed) = crate::primitives::controls::overlay_roles(dark).split_empty_fill {
+        return themed;
+    }
     if dark {
         gpui::Rgba {
             r: 34.0 / 255.0,

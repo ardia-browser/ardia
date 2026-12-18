@@ -177,13 +177,87 @@ pub fn pane_rects(split: &SplitView, width: f32, height: f32, gap: f32) -> Vec<(
     split_geometry(split, width, height, gap).0
 }
 
+pub fn handle_slop(thickness: f32) -> f32 {
+    let hit = ardia_theme::layout::split_view::divider_hit_or(thickness + 2.0 * HANDLE_SLOP);
+    ((hit - thickness) / 2.0).max(0.0)
+}
+
 pub fn handle_rect(divider: &Divider) -> Rect {
     let r = divider.rect;
     if divider.vertical {
-        Rect::new(r.x - HANDLE_SLOP, r.y, r.w + 2.0 * HANDLE_SLOP, r.h)
+        let slop = handle_slop(r.w);
+        Rect::new(r.x - slop, r.y, r.w + 2.0 * slop, r.h)
     } else {
-        Rect::new(r.x, r.y - HANDLE_SLOP, r.w, r.h + 2.0 * HANDLE_SLOP)
+        let slop = handle_slop(r.h);
+        Rect::new(r.x, r.y - slop, r.w, r.h + 2.0 * slop)
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HandleHover {
+    pub hovered: bool,
+    pub from: f32,
+    pub turn: u32,
+    pub animate: bool,
+}
+
+impl HandleHover {
+    pub fn target(&self) -> f32 {
+        if self.hovered {
+            HANDLE_HOVER_OPACITY
+        } else {
+            0.0
+        }
+    }
+
+    pub fn turned(self, hovered: bool, animate: bool) -> HandleHover {
+        if hovered == self.hovered {
+            return self;
+        }
+        HandleHover {
+            hovered,
+            from: self.target(),
+            turn: self.turn.wrapping_add(1),
+            animate,
+        }
+    }
+
+    pub fn opacity_at(&self, progress: f32) -> f32 {
+        let t = progress.clamp(0.0, 1.0);
+        self.from + (self.target() - self.from) * t
+    }
+}
+
+thread_local! {
+    static HANDLE_HOVERS: std::cell::RefCell<Vec<(SplitId, usize, HandleHover)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn handle_hover(split: &SplitId, key: usize) -> HandleHover {
+    HANDLE_HOVERS.with_borrow(|hovers| {
+        hovers
+            .iter()
+            .find(|(id, k, _)| id == split && *k == key)
+            .map(|(_, _, hover)| *hover)
+            .unwrap_or_default()
+    })
+}
+
+fn note_handle_hover(split: &SplitId, key: usize, hovered: bool, animate: bool) {
+    HANDLE_HOVERS.with_borrow_mut(|hovers| {
+        match hovers
+            .iter_mut()
+            .find(|(id, k, _)| id == split && *k == key)
+        {
+            Some((_, _, hover)) => *hover = hover.turned(hovered, animate),
+            None if hovered => hovers.push((
+                split.clone(),
+                key,
+                HandleHover::default().turned(true, animate),
+            )),
+            None => {}
+        }
+    });
 }
 
 pub fn separator_dots(raster: Raster) -> f32 {
@@ -1381,17 +1455,29 @@ pub fn card_fill(
         ),
         toolbar,
     );
-    card.children(panes.into_iter().map(|(tab, pane)| {
-        div()
-            .id(SharedString::from(format!("pane-card:{tab}")))
-            .absolute()
-            .left(px(pane.x))
-            .top(px(pane.y))
-            .w(px(pane.w))
-            .h(px(pane.h))
-            .rounded(px(radius))
-            .bg(fill)
-    }))
+    let shadows = crate::window::panes::page_card_shadows(c);
+    let pane_shadows = shadows.into_iter().flat_map(|shadows| {
+        panes.iter().map(move |(tab, pane)| {
+            crate::window::panes::card_shadow(
+                format!("pane-card-shadow:{tab}").into(),
+                *pane,
+                radius,
+                Rc::clone(&shadows),
+            )
+        })
+    });
+    card.children(pane_shadows)
+        .children(panes.iter().map(|(tab, pane)| {
+            div()
+                .id(SharedString::from(format!("pane-card:{tab}")))
+                .absolute()
+                .left(px(pane.x))
+                .top(px(pane.y))
+                .w(px(pane.w))
+                .h(px(pane.h))
+                .rounded(px(radius))
+                .bg(fill)
+        }))
 }
 
 fn handle_drag_start(split: &SplitId, divider: DividerKind, sizes: Vec<f64>, pointer: f32) {
@@ -1436,6 +1522,50 @@ pub fn cancel_divider_drag(
     Some(restore)
 }
 
+fn handle_mark(
+    key: usize,
+    vertical: bool,
+    mark: Hsla,
+    group: SharedString,
+    fade: Option<(Duration, HandleHover)>,
+) -> AnyElement {
+    let base = div()
+        .id(("split-handle-mark", key))
+        .w(px(if vertical {
+            HANDLE_THICKNESS
+        } else {
+            HANDLE_LENGTH
+        }))
+        .h(px(if vertical {
+            HANDLE_LENGTH
+        } else {
+            HANDLE_THICKNESS
+        }))
+        .rounded_full()
+        .bg(mark);
+    let Some((fade, hover)) = fade else {
+        return base
+            .opacity(0.0)
+            .group_hover(group.clone(), |style| style.opacity(HANDLE_HOVER_OPACITY))
+            .group_active(group, |style| style.opacity(HANDLE_DRAG_OPACITY))
+            .into_any_element();
+    };
+    let base = base.group_active(group, |style| style.opacity(HANDLE_DRAG_OPACITY));
+    if !hover.animate || fade.is_zero() {
+        return base.opacity(hover.target()).into_any_element();
+    }
+    gpui::AnimationExt::with_animation(
+        base,
+        gpui::ElementId::NamedInteger(
+            "split-handle-fade".into(),
+            ((key as u64) << 32) | u64::from(hover.turn),
+        ),
+        gpui::Animation::new(fade),
+        move |this, progress| this.opacity(hover.opacity_at(progress)),
+    )
+    .into_any_element()
+}
+
 fn divider_handle(
     c: &Chrome,
     split: &SplitView,
@@ -1468,6 +1598,7 @@ fn divider_handle(
         page.y + rect.y
     };
     let total = if vertical { page.w } else { page.h };
+    let fade = ardia_theme::layout::split_view::handle_fade();
     div()
         .id(("split-handle", key))
         .debug_selector(move || match kind {
@@ -1488,9 +1619,23 @@ fn divider_handle(
         } else {
             CursorStyle::ResizeUpDown
         })
-        .child(super::slots::divider_mark(
-            c, &split.id, divider, key, group, mark,
-        ))
+        .child(match fade {
+            Some(fade) => handle_mark(
+                key,
+                vertical,
+                mark,
+                group,
+                Some((fade, handle_hover(&split.id, key))),
+            ),
+            None => super::slots::divider_mark(c, &split.id, divider, key, group, mark),
+        })
+        .when(fade.is_some(), |this| {
+            let hover_split = split.id.clone();
+            this.on_hover(move |hovered, window, cx| {
+                note_handle_hover(&hover_split, key, *hovered, !cx.reduce_motion());
+                window.refresh();
+            })
+        })
         .on_click(move |event, window, cx| {
             let target = format!("split-handle:{}:{key}", even_split.id.as_str());
             if crate::click_chain::click(&target, event, window) != 2 {
@@ -1653,6 +1798,51 @@ mod tests {
     use super::*;
     use ardia_state::WindowId;
     use ardia_state::splits::even_slots;
+
+    #[test]
+    fn unthemed_split_handles_keep_todays_hit_band_and_snap() {
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        let slop = handle_slop(4.0);
+        let fade = ardia_theme::layout::split_view::handle_fade();
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!(slop, HANDLE_SLOP);
+        assert_eq!(fade, None);
+    }
+
+    #[test]
+    fn a_themed_divider_hit_widens_the_band_around_the_gap() {
+        let parsed = ardia_theme::theme_file::parse_theme_file(
+            "t.json",
+            r#"{"metrics": {"splitView": {"dividerHit": 24, "handleFade": 0.16}}}"#,
+        );
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(parsed.look),
+        );
+        let slop = handle_slop(4.0);
+        let fade = ardia_theme::layout::split_view::handle_fade();
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!(slop, 10.0);
+        assert!(fade.is_some_and(|d| (d.as_secs_f32() - 0.16).abs() < 1e-6));
+    }
+
+    #[test]
+    fn a_handle_fades_from_where_it_was_to_where_it_is_going() {
+        let rest = HandleHover::default();
+        let shown = rest.turned(true, true);
+        assert_eq!(
+            (shown.from, shown.target(), shown.turn),
+            (0.0, HANDLE_HOVER_OPACITY, 1)
+        );
+        assert_eq!(shown.opacity_at(0.0), 0.0);
+        assert_eq!(shown.opacity_at(1.0), HANDLE_HOVER_OPACITY);
+        assert_eq!(shown.turned(true, true), shown);
+        let hidden = shown.turned(false, false);
+        assert_eq!(
+            (hidden.from, hidden.target(), hidden.animate),
+            (HANDLE_HOVER_OPACITY, 0.0, false)
+        );
+    }
 
     fn two() -> SplitView {
         SplitView::new(

@@ -53,6 +53,11 @@ pub fn anchor_probe(window: &WindowId, slot: &str) -> AnyElement {
 }
 
 fn border(c: &Chrome) -> Hsla {
+    if let Some(themed) =
+        crate::primitives::controls::overlay_roles(c.look.dark).extension_popup_border
+    {
+        return themed;
+    }
     if c.look.dark {
         rgba(0xFFFFFF29).into()
     } else {
@@ -76,7 +81,7 @@ pub fn popup_size(popup: &ExtensionPopupView) -> (f32, f32) {
 }
 
 pub fn popup_corners() -> Corners<Pixels> {
-    Corners::all(px(panel::RADIUS))
+    Corners::all(px(ardia_theme::tokens::radius::panel()))
 }
 
 pub fn popup_origin(anchor: (f32, f32, f32, f32), width: f32, window_width: f32) -> (f32, f32) {
@@ -136,14 +141,14 @@ pub fn extension_popup(
         .h(px(height))
         .occlude()
         .opacity(if popup.sized { 1.0 } else { 0.0 })
-        .rounded(px(panel::RADIUS))
+        .rounded(px(ardia_theme::tokens::radius::panel()))
         .border(px(0.5))
         .border_color(border(c))
         .shadow(card_shadow(c.p))
         .child(
             div()
                 .size_full()
-                .rounded(px(panel::RADIUS))
+                .rounded(px(ardia_theme::tokens::radius::panel()))
                 .overflow_hidden()
                 .bg(c.p.card)
                 .children(body),
@@ -151,7 +156,7 @@ pub fn extension_popup(
     let card = if sized {
         crate::primitives::appear::rise(
             "extension-popup-in",
-            crate::content::web_slot::page_hole_shell(card, panel::RADIUS),
+            crate::content::web_slot::page_hole_shell(card, ardia_theme::tokens::radius::panel()),
             crate::primitives::appear::Rise::lift(false),
         )
     } else {

@@ -337,8 +337,8 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | presets | `presets.describe {code}` | `presets.apply {code, window?}` |
 | airTraffic | `airTraffic.rules`, `airTraffic.test {url, from?}` | `airTraffic.addRule`, `airTraffic.updateRule {id, …}`, `airTraffic.removeRule {id}`, `airTraffic.moveRule {id, index}`, `airTraffic.setFallback {open, profile?, group?}` |
 
-`settings.set` takes the same keys and values `config.json` does (`state/settings/configAllowlist.ts`, checked by
-`checkedSettings`), applied with `updateSettings`, so a value the Settings UI can choose is a value the command can set.
+`settings.set` takes the same keys and values `config.json` does (`CONFIG_SETTING_KEYS` in
+`crates/ardia-app/src/plugins/defaults.rs`, checked by `config_settings::checked`), applied with `updateSettings`, so a value the Settings UI can choose is a value the command can set.
 The keys `config.json` can't set stay off `settings.set` and have their own methods where it makes sense:
 `defaultProfileId` is `profiles.setDefault`, `customSearchEngines` is `search.*`. `cliControl` stays refused (the
 command can't switch control itself on or off), and so does `allowJavaScriptFromAppleEvents` (it would let any

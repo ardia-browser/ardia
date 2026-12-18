@@ -184,6 +184,19 @@ fn can_hide_elements(state: &BrowserState, tab: &Tab) -> bool {
         && ardia_state::engines::tab_engine(state, tab.id.as_str()) != PageEngine::Webkit
 }
 
+fn library_marks(state: &BrowserState, window: Option<&WindowId>, marks: &mut MenuMarks) {
+    let Some(window) = window else {
+        marks.disable([Command::ToggleLibrary.id()]);
+        return;
+    };
+    if !ardia_ui::library::available(state, window.as_str()) {
+        marks.disable([Command::ToggleLibrary.id()]);
+    }
+    if ardia_ui::sidebar::pager::library_heading(window.as_str()) {
+        marks.retitle(Command::ToggleLibrary.id(), "Hide Library");
+    }
+}
+
 fn setting_checks(state: &BrowserState, marks: &mut MenuMarks) {
     for spec in COMMANDS {
         let id = spec.command.id();
@@ -247,6 +260,7 @@ pub fn menu_marks(
     if settings.minimalism_mode {
         marks.disable(["toggleAddressBar"]);
     }
+    library_marks(state, window.as_ref(), &mut marks);
     if settings.minimalism_mode || (in_sidebar && settings.address_bar == AddressBar::Sidebar) {
         marks.disable(["toggleCompactToolbar"]);
     }

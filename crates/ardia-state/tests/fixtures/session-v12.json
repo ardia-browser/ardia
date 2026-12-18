@@ -839,6 +839,17 @@
   "commandBarStart": {},
   "commandScrollZoom": true,
   "defaultPageZoom": 1,
+  "chromeMotion": {},
+  "dragEdgeSwitch": {},
+  "sidebarLibrary": false,
+  "sidebarLibraryAllProfiles": true,
+  "sidebarLibraryViews": {
+   "downloads": "list",
+   "history": "list",
+   "media": "cards"
+  },
+  "sidebarSnap": {},
+  "swipePastLastCreates": false,
   "compactToolbar": false,
   "customSearchEngines": [],
   "customSearchUrl": "",
@@ -936,7 +947,7 @@
   "splitLinkModifier": "altShift",
   "strikeSleepingTabs": false,
   "suggestCleanUp": true,
-  "swipeBetweenTabs": true,
+  "swipeBetweenTabs": false,
   "tabCornerRadius": 9,
   "tabHold": "group",
   "tabLayout": "sidebar",
@@ -999,7 +1010,8 @@
   "inferred": [
    "hideToolbarWhileScrolling:offByDefault",
    "cmdClickCreatesTabGroup:offByDefault",
-   "tabSwitcherOrder:fromShortcuts"
+   "tabSwitcherOrder:fromShortcuts",
+   "swipeBetweenTabs:offByDefault"
   ]
  },
  "splits": [],

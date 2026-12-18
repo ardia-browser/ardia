@@ -1338,7 +1338,7 @@ fn action_button(
 pub fn sidebar_field_row() -> toolbar::ToolbarRow {
     let radius = crate::sidebar::row_look::concentric(
         crate::sidebar::row_look::chrome_radius(),
-        crate::sidebar::FIELD_CONTROL_INSET,
+        crate::sidebar::field_control_inset(),
     );
     toolbar::ToolbarRow {
         button_radius: radius,
@@ -1520,6 +1520,11 @@ pub fn tabs_toggle_icon(state: &ardia_state::BrowserState, window: &str) -> Icon
 }
 
 pub fn field_load_color(c: &Chrome) -> Hsla {
+    if let Some(themed) =
+        crate::primitives::controls::overlay_roles(c.p.surface_dark).loading_indicator
+    {
+        return themed;
+    }
     if c.look.theme.custom.is_some()
         && let Some(color) = c.look.theme.power_up_color
     {
@@ -1888,6 +1893,7 @@ fn stock_pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed, offset: f32) ->
                     host: Arc::clone(c.host),
                     back: back.clone(),
                     focus: focus.clone(),
+                    arrows: false,
                 });
             }
         }
@@ -1976,11 +1982,23 @@ fn stock_pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed, offset: f32) ->
     div()
         .id(SharedString::from(format!("toolbar:{key}")))
         .debug_selector(|| "toolbar".into())
-        .on_scroll(crate::window::page_overlays::tab_swipe_handler(
-            c.emit,
-            c.state.settings.swipe_between_tabs,
-            crate::window::page_overlays::SwipeSurface::Toolbar,
-        ))
+        .on_scroll({
+            let tabs = c.state.settings.swipe_between_tabs;
+            let tab_swipe = crate::window::page_overlays::tab_swipe_handler(
+                c.emit,
+                tabs,
+                crate::window::page_overlays::SwipeSurface::Toolbar,
+            );
+            let space_swipe = crate::sidebar::swipe_handler(c, c.layout.sidebar_width);
+            move |event: &gpui::ScrollEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
+                if tabs {
+                    tab_swipe(event, window, cx);
+                } else {
+                    space_swipe(event, window, cx);
+                    cx.stop_propagation();
+                }
+            }
+        })
         .absolute()
         .left(px(offset))
         .top_0()

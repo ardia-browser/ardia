@@ -485,6 +485,60 @@ fn shortcuts_list_and_conflicts_follow_the_active_keyboard_layout(cx: &mut TestA
     assert_eq!(entry(&s, "downloads").conflicts, [search_tabs]);
 }
 
+struct WornLook;
+
+impl Drop for WornLook {
+    fn drop(&mut self) {
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+    }
+}
+
+fn wear_look(doc: serde_json::Value) -> WornLook {
+    let mut problems = Vec::new();
+    let look = ardia_theme::theme_look::parse_look(
+        "t.json",
+        doc.as_object().expect("an object"),
+        &mut problems,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::from_override(
+        look,
+    ));
+    WornLook
+}
+
+#[gpui::test]
+fn a_themes_space_presets_replace_the_stock_swatches_and_set_the_exact_colour(
+    cx: &mut TestAppContext,
+) {
+    let mut s = Win::settings(cx);
+    s.click("settings-pane:Profiles");
+    assert!(s.has("preset:green") && !s.has("space-preset:0"));
+    let presets: Vec<serde_json::Value> = (0..24)
+        .map(|i| serde_json::json!({"name": format!("Colour {i}"), "color": format!("#{:02X}9BBB", 0x10 + i * 9)}))
+        .collect();
+    let mut presets = presets;
+    presets[1] = serde_json::json!({"name": "Pink", "color": "#F29BBB", "intensity": 0.83});
+    let _worn = wear_look(serde_json::json!({ "spacePresets": presets }));
+    let mut s = Win::settings(s.cx);
+    s.click("settings-pane:Profiles");
+    assert!(!s.has("preset:green"));
+    assert!(s.has("space-preset:0") && s.has("space-preset:23"));
+    let first = s.bounds("space-preset:0").expect("first");
+    let last = s.bounds("space-preset:23").expect("last");
+    assert_eq!(first.size, last.size);
+    assert!(
+        last.right() <= first.left() + px(600.),
+        "24 swatches wrap inside the pane"
+    );
+    s.click("space-preset:1");
+    let profile = s.first_profile();
+    let theme = profile.theme.as_ref().expect("a theme");
+    assert_eq!(theme.look.stops.len(), 1);
+    assert_eq!(theme.look.stops[0].color.to_rgba().to_hex_rgb(), "#F29BBB");
+    assert!((theme.look.intensity - 0.83).abs() < 1e-9);
+}
+
 #[gpui::test]
 fn shortcut_conflict_notes_keep_profile_names_verbatim_in_simplified_chinese(
     cx: &mut TestAppContext,

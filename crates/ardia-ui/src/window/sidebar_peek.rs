@@ -14,6 +14,7 @@ use crate::sidebar::edge_peek::{
 };
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::layout::ChromeLayout;
+use crate::window::motion::peek_timing;
 
 pub(crate) struct SidebarEdge {
     pub(crate) peek: EdgePeek,
@@ -493,7 +494,8 @@ impl BrowserWindowView {
             let reduce = self.reduce_motion(cx);
             let arc =
                 self.state.effective_layout(self.window_id.as_str()) == EffectiveLayout::ArcSidebar;
-            let (duration, curve) = crate::window::motion::peek_move(wanted, arc);
+            let (duration, curve) =
+                peek_timing(wanted, arc, reduce, &self.state.settings.chrome_motion);
             if !reduce {
                 window.hold_interactive_motion();
             }
@@ -512,12 +514,8 @@ impl BrowserWindowView {
                     self.look.treatment.custom.is_some(),
                 );
             }
-            self.peek.go(
-                if wanted { 1.0 } else { 0.0 },
-                if reduce { Duration::ZERO } else { duration },
-                curve,
-                now,
-            );
+            self.peek
+                .go(if wanted { 1.0 } else { 0.0 }, duration, curve, now);
             self.note_peek_turned(wanted, window, now);
             self.host.dispatch(Action::SetSidebarPeeking {
                 window: self.window_id.clone(),

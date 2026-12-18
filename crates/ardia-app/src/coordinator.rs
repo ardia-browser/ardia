@@ -5674,6 +5674,12 @@ impl UiHost for AppCoordinator {
             .collect()
     }
 
+    fn set_plugin_option(&self, change: ardia_ui::plugins::disclosure::OptionChange) {
+        if let Some(manager) = self.plugins_v3() {
+            manager.set_option(&change.plugin, &change.option, change.on);
+        }
+    }
+
     fn turn_plugin_off(&self, name: String) {
         let controls = self.is_control_plugin(&name);
         let v3 = self.plugins_v3();
@@ -5913,6 +5919,43 @@ impl UiHost for AppCoordinator {
 
     fn file_icon(&self, path: &str, points: f32) -> Option<Arc<gpui::Image>> {
         self.cached_file_icon(path, points)
+    }
+
+    fn list_folder_media(
+        &self,
+        folder: &std::path::Path,
+    ) -> Option<Arc<ardia_ui::host::FolderListing>> {
+        crate::folder_media::FolderMedia::shared().listing(folder, || self.files_changed_notice())
+    }
+
+    fn watch_folder(&self, folder: &std::path::Path) -> Option<ardia_ui::host::FolderWatchToken> {
+        crate::folder_media::FolderMedia::shared().watch(folder, self.files_changed_notice())
+    }
+
+    fn stop_folder_watch(&self, token: ardia_ui::host::FolderWatchToken) {
+        crate::folder_media::FolderMedia::shared().stop_watch(token);
+    }
+
+    fn file_thumbnail(
+        &self,
+        path: &std::path::Path,
+        pixels: u32,
+        ephemeral: bool,
+    ) -> ardia_ui::host::ThumbAsk {
+        crate::file_thumbnails::FileThumbnails::shared()
+            .ask(path, pixels, ephemeral, || self.files_changed_notice())
+    }
+
+    fn forget_thumbnails(&self, paths: Option<&[std::path::PathBuf]>) {
+        crate::file_thumbnails::FileThumbnails::shared().forget(paths);
+    }
+
+    fn forget_ephemeral_thumbnails(&self) {
+        crate::file_thumbnails::FileThumbnails::shared().forget_ephemeral();
+    }
+
+    fn open_folder_file(&self, path: &std::path::Path) {
+        self.open_folder_media_file(path);
     }
 
     fn move_to_trash(

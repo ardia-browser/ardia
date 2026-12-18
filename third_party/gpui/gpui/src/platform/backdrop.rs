@@ -71,6 +71,7 @@ pub struct BackdropLayerSpec {
     pub display_p3: bool,
     pub active_opacity: f32,
     pub inactive_opacity: f32,
+    pub vibrant: bool,
 }
 
 impl Default for BackdropLayerSpec {
@@ -119,6 +120,7 @@ impl BackdropLayerSpec {
             display_p3: true,
             active_opacity: 1.,
             inactive_opacity: 1.,
+            vibrant: false,
         }
     }
 

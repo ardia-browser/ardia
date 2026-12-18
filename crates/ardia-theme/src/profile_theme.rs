@@ -12,6 +12,7 @@ pub const PAD_LIGHTNESS: f64 = 0.6;
 pub const DEFAULT_THEME_ANGLE: f64 = 135.0;
 pub const DARKENED_LOOK_KEEP: f64 = 0.4;
 pub const STARTING_NOISE: f64 = 0.5;
+pub const STARTING_INTENSITY: f64 = 0.6;
 pub const GRADIENT_LIGHTNESS_DELTA: f32 = 0.25;
 pub const TINT_ALPHA: f32 = 0.36;
 pub const NEUTRAL_TINT_ALPHA: f32 = 0.12;
@@ -262,10 +263,18 @@ impl ThemeLook {
     }
 
     pub fn layer_alpha(&self) -> f64 {
-        1.0 - clamp01(self.translucency) * (1.0 - arc_layer_alpha(self.intensity))
+        let alpha = if crate::theme_look::layout_options().full_space_tint {
+            full_layer_alpha(self.intensity)
+        } else {
+            arc_layer_alpha(self.intensity)
+        };
+        1.0 - clamp01(self.translucency) * (1.0 - alpha)
     }
 
     pub fn underlay_alpha(&self, dark: bool) -> f64 {
+        if crate::theme_look::layout_options().full_space_tint {
+            return 0.0;
+        }
         let arc = arc_layer_alpha(self.intensity).min(0.5);
         clamp01(self.translucency) * if dark { 0.35 * arc } else { arc }
     }
@@ -486,6 +495,10 @@ pub fn arc_layer_alpha(intensity: f64) -> f64 {
     0.2 + 0.55 * clamp01(intensity)
 }
 
+pub fn full_layer_alpha(intensity: f64) -> f64 {
+    clamp01(intensity)
+}
+
 pub fn backdrop_under_grey(underlay_alpha: f64, dark: bool) -> f64 {
     let u = clamp01(underlay_alpha);
     let blur = if dark { 0.16 } else { 0.92 };
@@ -567,11 +580,12 @@ impl ProfileTheme {
                 color: pad_color(x, y, PAD_LIGHTNESS),
             }
         };
+        let defaults = crate::theme_look::space_defaults().unwrap_or_default();
         ProfileTheme {
             look: ThemeLook {
                 stops: vec![stop(-0.45), stop(0.45)],
-                intensity: 0.6,
-                grain: 0.0,
+                intensity: defaults.intensity.unwrap_or(STARTING_INTENSITY),
+                grain: defaults.grain.unwrap_or(0.0),
                 texture: ThemeTexture::Grain,
                 translucency: 1.0,
                 angle: None,
@@ -579,6 +593,20 @@ impl ProfileTheme {
             mode: ThemeMode::Auto,
             dark: None,
         }
+    }
+
+    pub fn solid(color: RgbaColor, intensity: Option<f64>, grain: Option<f64>) -> Self {
+        let exact = ThemeColor::from_rgba(color.opaque());
+        let (x, y) = pad_position(exact);
+        let mut theme = ProfileTheme::starting(color);
+        theme.look.stops = vec![ThemeStop { color: exact, x, y }];
+        if let Some(intensity) = intensity.filter(|v| (0.0..=1.0).contains(v)) {
+            theme.look.intensity = intensity;
+        }
+        if let Some(grain) = grain.filter(|v| (0.0..=1.0).contains(v)) {
+            theme.look.grain = grain;
+        }
+        theme
     }
 
     pub fn wants_dark(&self, app_dark: bool) -> bool {
@@ -884,6 +912,43 @@ impl WindowTreatment {
         }
     }
 
+    pub fn shaded(&self, shift: f32) -> WindowTreatment {
+        let shift = if shift.is_finite() {
+            shift.clamp(0.0, MAX_CHROME_SHIFT)
+        } else {
+            0.0
+        };
+        let base_cover = self.base_tint.a.clamp(0.0, 1.0);
+        let layer_cover = match (&self.custom, self.gradient) {
+            (Some(custom), _) => custom.opacity.clamp(0.0, 1.0),
+            (None, Some([top, bottom])) => {
+                ((top.a + bottom.a) / 2.0 * self.gradient_opacity).clamp(0.0, 1.0)
+            }
+            (None, None) => 0.0,
+        };
+        let cover = layer_cover + (1.0 - layer_cover) * base_cover;
+        let step = if cover > 0.0 {
+            (shift / cover).min(1.0)
+        } else {
+            0.0
+        };
+        let down = |c: RgbaColor| RgbaColor {
+            r: (c.r - step).clamp(0.0, 1.0),
+            g: (c.g - step).clamp(0.0, 1.0),
+            b: (c.b - step).clamp(0.0, 1.0),
+            a: c.a,
+        };
+        WindowTreatment {
+            base_tint: down(self.base_tint),
+            gradient: self.gradient.map(|[top, bottom]| [down(top), down(bottom)]),
+            custom: self.custom.as_ref().map(|custom| CustomBackdrop {
+                colors: custom.colors.iter().copied().map(down).collect(),
+                ..custom.clone()
+            }),
+            ..self.clone()
+        }
+    }
+
     pub fn grain_opacity(&self, active: bool) -> f32 {
         let grain = self
             .custom
@@ -1156,11 +1221,57 @@ pub fn profile_accent(look: ProfileLook<'_>) -> RgbaColor {
         .map_or(look.color.spec().swatch, ProfileTheme::accent)
 }
 
-pub fn profile_name_color(look: ProfileLook<'_>, dark: bool) -> RgbaColor {
-    let base = match look.theme {
+pub const DARK_CHROME_SHIFT: f32 = 0.216;
+pub const MAX_CHROME_SHIFT: f32 = 0.5;
+pub const VIVID_ICON_SATURATION: f32 = 0.66;
+pub const VIVID_ICON_LIGHTNESS: [f32; 2] = [0.36, 0.7];
+pub const NEUTRAL_ICON_SATURATION: f32 = 0.08;
+
+pub fn profile_icon_color(look: ProfileLook<'_>, dark: bool, vivid: bool) -> RgbaColor {
+    let named = profile_name_color(look, dark);
+    if !vivid {
+        return named;
+    }
+    let base = profile_base_color(look, dark).to_hsl();
+    if !base.s.is_finite() || base.s < NEUTRAL_ICON_SATURATION {
+        return named;
+    }
+    RgbaColor::from_hsl(
+        crate::color::Hsl {
+            h: base.h,
+            s: base.s.clamp(VIVID_ICON_SATURATION, 1.0),
+            l: VIVID_ICON_LIGHTNESS[usize::from(dark)],
+        },
+        1.0,
+    )
+    .quantized()
+}
+
+pub fn content_dark(
+    mode: ThemeMode,
+    base: RgbaColor,
+    light_title: RgbaColor,
+    dark_title: RgbaColor,
+) -> bool {
+    match mode {
+        ThemeMode::Light => false,
+        ThemeMode::Dark => true,
+        ThemeMode::Auto => {
+            let base = base.opaque();
+            base.contrast_ratio(dark_title.opaque()) >= base.contrast_ratio(light_title.opaque())
+        }
+    }
+}
+
+pub fn profile_base_color(look: ProfileLook<'_>, dark: bool) -> RgbaColor {
+    match look.theme {
         Some(theme) => theme.resolved(dark).accent(),
         None => look.color.spec().action_color(),
-    };
+    }
+}
+
+pub fn profile_name_color(look: ProfileLook<'_>, dark: bool) -> RgbaColor {
+    let base = profile_base_color(look, dark);
     if dark {
         base.mix(RgbaColor::WHITE, 0.6).opaque().quantized()
     } else {
@@ -1225,7 +1336,17 @@ impl Theme {
         };
         let mut roles = preset.roles;
         look_go_button(&mut roles, &look_inks(accent, &power_up_palette));
-        let tab_selected = if base.dark {
+        let tab_selected = if crate::theme_file::themed_role_for("tabSelected", base.dark) {
+            visible_selection(
+                base.tab_selected,
+                if base.dark {
+                    RgbaColor::WHITE
+                } else {
+                    RgbaColor::BLACK
+                },
+                &window_tint,
+            )
+        } else if base.dark {
             tokens::ARC_SELECTED_FILL_DARK
         } else {
             visible_selection(
@@ -1615,6 +1736,150 @@ mod tests {
     }
 
     #[test]
+    fn shading_lowers_every_backdrop_point_by_the_shift_and_keeps_the_rest() {
+        let blur = RgbaColor::new(0.9, 0.9, 0.9, 1.0);
+        for color in ProfileColor::ALL {
+            let light = Theme::preset(ThemeFamily::Preset(color), false).treatment();
+            let shaded = light.shaded(DARK_CHROME_SHIFT);
+            assert_eq!(shaded.dark, light.dark);
+            assert_eq!(shaded.material, light.material);
+            assert_eq!(shaded.gradient_opacity, light.gradient_opacity);
+            for y in [0.0, 0.5, 1.0] {
+                let before = light.composite(0.5, y, blur);
+                let after = shaded.composite(0.5, y, blur);
+                for (b, a) in [
+                    (before.r, after.r),
+                    (before.g, after.g),
+                    (before.b, after.b),
+                ] {
+                    assert!(a <= b + 1e-4, "{color:?} never brightens");
+                    assert!(
+                        b - a <= DARK_CHROME_SHIFT + 0.02,
+                        "{color:?} at most the shift"
+                    );
+                    if b > 0.4 {
+                        assert!(
+                            (b - a - DARK_CHROME_SHIFT).abs() < 0.02,
+                            "{color:?} {b} {a}"
+                        );
+                    }
+                }
+            }
+            assert_eq!(light.shaded(DARK_CHROME_SHIFT), shaded, "deterministic");
+            assert_eq!(light.shaded(0.0), light);
+            assert_eq!(light.shaded(f32::NAN), light);
+            let most = light.shaded(9.0);
+            for c in most.gradient.expect("a gradient") {
+                assert!((0.0..=1.0).contains(&c.r) && (0.0..=1.0).contains(&c.g));
+            }
+        }
+    }
+
+    #[test]
+    fn content_follows_the_explicit_mode_or_the_title_with_more_contrast_on_the_space_colour() {
+        let light_title = RgbaColor::hex(0x34071A);
+        let dark_title = RgbaColor::hex(0xF3DCE6);
+        let pink = RgbaColor::hex(0xF29BBB);
+        let navy = RgbaColor::hex(0x1B2A4A);
+        for base in [pink, navy] {
+            assert!(!content_dark(
+                ThemeMode::Light,
+                base,
+                light_title,
+                dark_title
+            ));
+            assert!(content_dark(ThemeMode::Dark, base, light_title, dark_title));
+        }
+        assert!(!content_dark(
+            ThemeMode::Auto,
+            pink,
+            light_title,
+            dark_title
+        ));
+        assert!(content_dark(ThemeMode::Auto, navy, light_title, dark_title));
+        let grey = RgbaColor::hex(0x777777);
+        assert!(
+            content_dark(ThemeMode::Auto, grey, grey, grey),
+            "a tie takes light text"
+        );
+        assert!(!content_dark(
+            ThemeMode::Auto,
+            pink.with_alpha(0.0),
+            light_title,
+            dark_title
+        ));
+    }
+
+    #[test]
+    fn a_muted_space_icon_is_the_name_colour_and_a_vivid_one_keeps_the_hue_at_full_strength() {
+        for color in ProfileColor::ALL {
+            for dark in [false, true] {
+                let look = ProfileLook { color, theme: None };
+                let named = profile_name_color(look, dark);
+                assert_eq!(profile_icon_color(look, dark, false), named);
+                let vivid = profile_icon_color(look, dark, true);
+                let base = color.spec().action_color().to_hsl();
+                if base.s < NEUTRAL_ICON_SATURATION {
+                    assert_eq!(vivid, named);
+                    continue;
+                }
+                let shown = vivid.to_hsl();
+                assert!((shown.l - VIVID_ICON_LIGHTNESS[usize::from(dark)]).abs() < 0.02);
+                assert!(shown.s >= VIVID_ICON_SATURATION - 0.02);
+                assert_eq!(vivid.a, 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn the_measured_space_colour_gives_the_measured_sidebar_tint_and_icon() {
+        let theme = ProfileTheme::solid(RgbaColor::hex(0xF29BBB), Some(0.83), Some(0.0));
+        let close = |got: RgbaColor, want: u32, within: i32| {
+            let [r, g, b] = [want >> 16, (want >> 8) & 0xFF, want & 0xFF].map(|v| v as i32);
+            let got = got.to_hex_rgb();
+            let channel = |at: usize| i32::from_str_radix(&got[at..at + 2], 16).expect("hex");
+            let off = [channel(1) - r, channel(3) - g, channel(5) - b];
+            assert!(
+                off.iter().all(|d| d.abs() <= within),
+                "{got} is off #{want:06X} by {off:?}"
+            );
+        };
+        for tint in theme.look.opaque_tint(false) {
+            close(tint, 0xF4BAD0, 2);
+        }
+        let look = ProfileLook {
+            color: ProfileColor::Pink,
+            theme: Some(&theme),
+        };
+        let mut problems = Vec::new();
+        let worn = crate::theme_look::parse_look(
+            "t.json",
+            serde_json::json!({"layout": {"spacePalette": "derived"}})
+                .as_object()
+                .expect("an object"),
+            &mut problems,
+        );
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::from_override(worn));
+        let derived = profile_icon_color(look, false, true);
+        crate::theme_look::set_thread_look(crate::theme_look::ThreadLook::Inherit);
+        assert_eq!(derived, profile_icon_color(look, false, true));
+        close(derived, 0x9E1A4E, 6);
+    }
+
+    #[test]
+    fn a_solid_theme_keeps_the_exact_colour_and_bounded_strengths() {
+        let pink = RgbaColor::hex(0xF29BBB);
+        let theme = ProfileTheme::solid(pink, Some(0.83), Some(0.0));
+        assert_eq!(theme.look.stops.len(), 1);
+        assert_eq!(theme.look.stops[0].color.to_rgba().to_hex_rgb(), "#F29BBB");
+        assert_eq!((theme.look.intensity, theme.look.grain), (0.83, 0.0));
+        let plain = ProfileTheme::solid(pink, Some(7.0), None);
+        let start = ProfileTheme::starting(pink);
+        assert_eq!(plain.look.intensity, start.look.intensity);
+        assert_eq!(plain.look.grain, start.look.grain);
+    }
+
+    #[test]
     fn with_stop_color_keeps_the_exact_colour_and_moves_the_knob_onto_it() {
         let look = ProfileTheme::starting(RgbaColor::hex(0x3B82F6))
             .look
@@ -1858,6 +2123,140 @@ mod tests {
         assert_eq!(
             custom.roles.go_button.to_hex_rgb().to_uppercase(),
             "#22AA44"
+        );
+    }
+
+    fn pink_theme() -> Arc<ProfileTheme> {
+        Arc::new(
+            ProfileTheme::sanitize(&json!({
+                "stops": [{"x": 0.5, "y": 0.5, "color": {"r": 0.949, "g": 0.608, "b": 0.733, "a": 1}}],
+                "intensity": 0.83, "mode": "auto"
+            }))
+            .unwrap(),
+        )
+    }
+
+    fn custom_in(theme: &Arc<ProfileTheme>, dark: bool) -> Theme {
+        Theme::custom(theme, ProfileColor::Plum, dark, LookSource::App, true)
+    }
+
+    #[test]
+    fn with_no_theme_file_a_custom_look_keeps_the_stock_selected_fill() {
+        let _here = crate::theme_file::base_theme_here(None);
+        for look in [pink_theme(), blue_black_theme()] {
+            let dark = custom_in(&look, true);
+            assert_eq!(dark.roles.tab_selected, tokens::ARC_SELECTED_FILL_DARK);
+            let light = custom_in(&look, false);
+            assert_eq!(
+                light.roles.tab_selected,
+                visible_selection(
+                    tokens::ARC_SELECTED_FILL_LIGHT,
+                    RgbaColor::BLACK,
+                    &light.window_tint
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_theme_files_selected_fill_survives_a_custom_look() {
+        let file = crate::theme_file::parse_theme_file(
+            "t.json",
+            r##"{"light":{"tabSelected":"#FFFFFFD9"},"dark":{"tabSelected":"#FAFBFF33"}}"##,
+        )
+        .roles;
+        let _here = crate::theme_file::base_theme_here(file);
+        assert_eq!(
+            crate::theme_file::base_roles(false).tab_selected.to_u8(),
+            [255, 255, 255, 217]
+        );
+        for look in [pink_theme(), blue_black_theme()] {
+            let light = custom_in(&look, false);
+            assert_eq!(
+                light.roles.tab_selected,
+                visible_selection(
+                    crate::theme_file::base_roles(false).tab_selected,
+                    RgbaColor::BLACK,
+                    &light.window_tint
+                )
+            );
+            let dark = custom_in(&look, true);
+            assert_eq!(
+                dark.roles.tab_selected,
+                visible_selection(
+                    crate::theme_file::base_roles(true).tab_selected,
+                    RgbaColor::WHITE,
+                    &dark.window_tint
+                )
+            );
+            assert_ne!(dark.roles.tab_selected, tokens::ARC_SELECTED_FILL_DARK);
+        }
+        assert_eq!(
+            custom_in(&pink_theme(), false).roles.tab_selected,
+            crate::theme_file::base_roles(false).tab_selected,
+            "an 85% white plate is visible on a pink look, so it is kept as written"
+        );
+    }
+
+    #[test]
+    fn a_theme_that_leaves_the_selected_fill_alone_keeps_the_stock_one() {
+        let file = crate::theme_file::parse_theme_file(
+            "t.json",
+            r##"{"light":{"tabHover":"#0E0F101A"},"dark":{"tabHover":"#FAFBFF26"}}"##,
+        )
+        .roles;
+        let _here = crate::theme_file::base_theme_here(file);
+        assert_eq!(
+            custom_in(&pink_theme(), true).roles.tab_selected,
+            tokens::ARC_SELECTED_FILL_DARK
+        );
+    }
+
+    #[test]
+    fn a_selected_fill_themed_in_one_appearance_leaves_the_other_stock() {
+        let file = crate::theme_file::parse_theme_file(
+            "t.json",
+            r##"{"light":{"tabSelected":"#FFFFFFD9"}}"##,
+        )
+        .roles;
+        let _here = crate::theme_file::base_theme_here(file);
+        for look in [pink_theme(), blue_black_theme()] {
+            assert_eq!(
+                custom_in(&look, true).roles.tab_selected,
+                tokens::ARC_SELECTED_FILL_DARK
+            );
+            let light = custom_in(&look, false);
+            assert_eq!(
+                light.roles.tab_selected,
+                visible_selection(
+                    crate::theme_file::base_roles(false).tab_selected,
+                    RgbaColor::BLACK,
+                    &light.window_tint
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_selected_fill_themed_only_in_dark_leaves_light_stock() {
+        let file = crate::theme_file::parse_theme_file(
+            "t.json",
+            r##"{"dark":{"tabSelected":"#FAFBFF33"}}"##,
+        )
+        .roles;
+        let _here = crate::theme_file::base_theme_here(file);
+        let light = custom_in(&pink_theme(), false);
+        assert_eq!(
+            light.roles.tab_selected,
+            visible_selection(
+                tokens::ARC_SELECTED_FILL_LIGHT,
+                RgbaColor::BLACK,
+                &light.window_tint
+            )
+        );
+        assert_ne!(
+            custom_in(&pink_theme(), true).roles.tab_selected,
+            tokens::ARC_SELECTED_FILL_DARK
         );
     }
 

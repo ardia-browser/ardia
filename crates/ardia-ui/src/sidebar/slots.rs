@@ -125,22 +125,26 @@ pub(super) fn layout(
 }
 
 fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
+    drag::set_edge_tuning(&c.state.settings.drag_edge_switch);
+    resize::set_snap(&c.state.settings.sidebar_snap);
     let now = crate::sidebar::motion_clock::now();
     let arc = c.layout.sidebar_field;
     let index = paging_index(c);
     let window_key = c.window.id.as_str().to_owned();
     let (position, pager_moving) = with_pager(&window_key, |pager| {
-        let position = pager.sync(&c.window.profile_id, index, now);
-        (position, pager.animating())
+        pager.sync(&c.window.profile_id, index, now);
+        (pager.shown(now).page, pager.animating())
     });
+    let pager_moving = pager_moving || crate::library::layout::room_moving(c.ui.library.room, now);
     let field = if arc {
-        ARC_FIELD_ROW + ARC_FIELD_GAP
+        sidebar::field_height() + field_gap()
     } else {
         0.0
     };
     let page_height = (c.layout.height - c.layout.header - field - footer_height(c)).max(0.0);
     let frames = Frames::for_motion(pager_moving, footer_moving(&window_key, now));
     let swipe: SwipeHandler = std::rc::Rc::new(swipe_handler(c, c.layout.sidebar_width));
+    let morphing = c.ui.library.morph.lead > 0.0;
     let surface = c;
     let ink = c.ink();
     let c = &ink;
@@ -148,11 +152,11 @@ fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
         .size_full()
         .flex()
         .flex_col()
-        .px(px(sidebar::INSET))
+        .px(px(sidebar::inset()))
         .text_color(c.p.text)
-        .on_scroll({
+        .when(!morphing, |this| {
             let swipe = swipe.clone();
-            move |event, window, cx| swipe(event, window, cx)
+            this.on_scroll(move |event, window, cx| swipe(event, window, cx))
         })
         .can_drop({
             let key = window_key.clone();
@@ -165,7 +169,9 @@ fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
             }
         })
         .child(list_motion::pass_probe(&window_key))
-        .child(stray_gestures(window_key, swipe))
+        .when(!morphing, |this| {
+            this.child(stray_gestures(window_key, swipe))
+        })
         .map(|this| {
             if shown_in(SlotId::SidebarLayout, c.window.id.as_str())
                 || crate::chrome_slots::inspection::inspecting(SlotId::SidebarLayout)

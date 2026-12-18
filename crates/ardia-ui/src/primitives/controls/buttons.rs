@@ -1499,7 +1499,7 @@ impl PushButton {
             .when(!enabled, |this| this.opacity(DISABLED_OPACITY))
             .child(press_scaled(body, shown.scale))
             .when(ring, |this| {
-                this.child(focus_ring(self.p.form_accent, corner, link))
+                this.child(focus_ring_for(&self.p, corner, link))
             })
     }
 }
@@ -1536,7 +1536,33 @@ pub(crate) fn keyboard_only(element: Stateful<Div>, focus: &gpui::FocusHandle) -
         })
 }
 
+fn arrow_over_buttons() -> bool {
+    ardia_theme::theme_look::layout_options().arrow_cursor
+}
+
+pub fn shown_cursor(style: gpui::CursorStyle) -> gpui::CursorStyle {
+    if style == gpui::CursorStyle::PointingHand && arrow_over_buttons() {
+        gpui::CursorStyle::Arrow
+    } else {
+        style
+    }
+}
+
+pub fn focus_ring_color(p: &Palette) -> Hsla {
+    overlay_roles(p.surface_dark)
+        .focus_ring
+        .unwrap_or_else(|| p.form_accent.opacity(FOCUS_RING_ALPHA))
+}
+
+pub(crate) fn focus_ring_for(p: &Palette, corner: f32, link: bool) -> Div {
+    ring_around(focus_ring_color(p), corner, link)
+}
+
 pub(crate) fn focus_ring(accent: Hsla, corner: f32, link: bool) -> Div {
+    ring_around(accent.opacity(FOCUS_RING_ALPHA), corner, link)
+}
+
+fn ring_around(ring: Hsla, corner: f32, link: bool) -> Div {
     let outset = if link { 0.0 } else { FOCUS_RING_WIDTH };
     div()
         .debug_selector(|| "focus-ring".into())
@@ -1547,7 +1573,7 @@ pub(crate) fn focus_ring(accent: Hsla, corner: f32, link: bool) -> Div {
         .bottom(px(-outset))
         .rounded(px(corner + outset))
         .border(px(FOCUS_RING_WIDTH))
-        .border_color(accent.opacity(FOCUS_RING_ALPHA))
+        .border_color(ring)
 }
 
 pub const KEY_CAP_HEIGHT: f32 = 24.0;
@@ -1668,6 +1694,70 @@ pub fn keycap(text: impl Into<SharedString>, p: &Palette) -> AnyElement {
 mod tests {
     use super::*;
     use crate::look::Palette;
+
+    const CURSORS: [gpui::CursorStyle; 5] = [
+        gpui::CursorStyle::PointingHand,
+        gpui::CursorStyle::Arrow,
+        gpui::CursorStyle::IBeam,
+        gpui::CursorStyle::ResizeLeftRight,
+        gpui::CursorStyle::ResizeUpDown,
+    ];
+
+    fn shown_cursors(theme: Option<&str>) -> Vec<gpui::CursorStyle> {
+        let look = theme.map(|text| {
+            let parsed = ardia_theme::theme_file::parse_theme_file("t.json", text);
+            assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+            parsed.look
+        });
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(look.flatten()),
+        );
+        let shown = CURSORS
+            .iter()
+            .map(|style| gpui::shown_cursor_style(*style))
+            .collect();
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        shown
+    }
+
+    #[gpui::test]
+    fn without_a_theme_every_cursor_is_shown_as_asked(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::bind_global_keybindings);
+        assert_eq!(shown_cursors(None), CURSORS.to_vec());
+        assert_eq!(shown_cursors(Some("{}")), CURSORS.to_vec());
+    }
+
+    #[gpui::test]
+    fn a_theme_without_the_pointer_cursor_shows_the_arrow_over_buttons_only(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::bind_global_keybindings);
+        assert_eq!(
+            shown_cursors(Some(r#"{"layout": {"pointerCursor": false}}"#)),
+            vec![
+                gpui::CursorStyle::Arrow,
+                gpui::CursorStyle::Arrow,
+                gpui::CursorStyle::IBeam,
+                gpui::CursorStyle::ResizeLeftRight,
+                gpui::CursorStyle::ResizeUpDown,
+            ]
+        );
+        assert_eq!(
+            shown_cursors(Some(r#"{"layout": {"pointerCursor": true}}"#)),
+            CURSORS.to_vec()
+        );
+    }
+
+    #[test]
+    fn an_unthemed_focus_ring_is_the_half_strength_accent() {
+        let _base = ardia_theme::theme_file::base_theme_here(None);
+        for p in palettes() {
+            assert_eq!(
+                focus_ring_color(&p),
+                p.form_accent.opacity(FOCUS_RING_ALPHA)
+            );
+        }
+    }
 
     fn palettes() -> [Palette; 2] {
         let state = ardia_state::BrowserState::from_session(

@@ -70,6 +70,19 @@ impl BrowserWindowView {
         order.get(next).cloned()
     }
 
+    fn close_library_onto(&mut self, profile: &ProfileId) {
+        if !self.library_open() {
+            return;
+        }
+        let Some(index) = self.state.profile_order.iter().position(|id| id == profile) else {
+            return;
+        };
+        let now = crate::sidebar::motion_clock::now();
+        crate::sidebar::pager::with_pager(self.window_id.as_str(), |pager| {
+            pager.page_to(profile, index, now, true)
+        });
+    }
+
     fn switch_profile(&mut self, profile: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
         let incognito = self
             .state
@@ -298,6 +311,9 @@ impl BrowserWindowView {
                         && settings.address_bar == AddressBar::Sidebar)
             }
             Command::OpenProfileMenu => incognito,
+            Command::ToggleLibrary => {
+                !crate::library::available(&self.state, self.window_id.as_str())
+            }
             _ => false,
         }
     }
@@ -1225,11 +1241,13 @@ impl BrowserWindowView {
             }
             Command::NextProfile => {
                 if let Some(profile) = self.profile_step(1) {
+                    self.close_library_onto(&profile);
                     self.switch_profile(profile, window, cx);
                 }
             }
             Command::PreviousProfile => {
                 if let Some(profile) = self.profile_step(-1) {
+                    self.close_library_onto(&profile);
                     self.switch_profile(profile, window, cx);
                 }
             }
@@ -1325,6 +1343,12 @@ impl BrowserWindowView {
                 );
             }
             Command::SetTabLayout => self.set_layout(arg.unwrap_or_default(), window, cx),
+            Command::ToggleLibrary => self.toggle_library(
+                crate::library::EntryCause::Command,
+                crate::library::ExitCause::Command,
+                window,
+                cx,
+            ),
             Command::ToggleSidebarSide => {
                 let side = match self.state.settings.sidebar_side {
                     SidebarSide::Left => SidebarSide::Right,

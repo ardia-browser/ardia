@@ -97,6 +97,23 @@ use crate::util::{
 };
 pub use prompts::*;
 
+static CURSOR_STYLE_FILTER: std::sync::OnceLock<fn(CursorStyle) -> CursorStyle> =
+    std::sync::OnceLock::new();
+
+/// Sets the function every cursor style passes through before it reaches the platform, so an
+/// app can swap one style for another in one place. Only the first call takes effect; until
+/// then every style is shown as requested.
+pub fn set_cursor_style_filter(filter: fn(CursorStyle) -> CursorStyle) {
+    let _ = CURSOR_STYLE_FILTER.set(filter);
+}
+
+/// The cursor style the platform is given for a requested one.
+pub fn shown_cursor_style(style: CursorStyle) -> CursorStyle {
+    CURSOR_STYLE_FILTER
+        .get()
+        .map_or(style, |filter| filter(style))
+}
+
 /// Default window size used when no explicit size is provided.
 pub const DEFAULT_WINDOW_SIZE: Size<Pixels> = size(px(1536.), px(1095.));
 
@@ -2533,6 +2550,7 @@ pub struct Window {
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
+    pub(crate) grayscale_emoji: bool,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
@@ -3911,6 +3929,7 @@ impl Window {
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
+            grayscale_emoji: false,
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
@@ -8067,6 +8086,23 @@ impl Window {
         result
     }
 
+    #[allow(missing_docs)]
+    pub fn with_grayscale_emoji<R>(
+        &mut self,
+        grayscale: bool,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let previous = std::mem::replace(&mut self.grayscale_emoji, grayscale);
+        let result = f(self);
+        self.grayscale_emoji = previous;
+        result
+    }
+
+    #[allow(missing_docs)]
+    pub fn grayscale_emoji(&self) -> bool {
+        self.grayscale_emoji
+    }
+
     /// Perform prepaint on child elements in a "retryable" manner, so that any side effects
     /// of prepaints can be discarded before prepainting again. This is used to support autoscroll
     /// where we need to prepaint children to detect the autoscroll bounds, then adjust the
@@ -8946,7 +8982,7 @@ impl Window {
             self.next_frame.scene.insert_primitive(PolychromeSprite {
                 order: 0,
                 pad: 0,
-                grayscale: false.into(),
+                grayscale: self.grayscale_emoji.into(),
                 bounds,
                 corner_radii: Default::default(),
                 content_mask,
@@ -9897,7 +9933,7 @@ impl Window {
                 .active_drag_cursor_style()
                 .or_else(|| self.rendered_frame.cursor_style(self))
                 .unwrap_or(CursorStyle::Arrow);
-            cx.platform.set_cursor_style(style);
+            cx.platform.set_cursor_style(shown_cursor_style(style));
         }
     }
 

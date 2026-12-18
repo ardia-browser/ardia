@@ -7,11 +7,13 @@ use crate::coordinator::{AppCoordinator, ShellEffect};
 pub fn install(cx: &mut App, coordinator: &Arc<AppCoordinator>) {
     let weak = Arc::downgrade(coordinator);
     observe(move || {
+        ardia_ui::omnibox::view::set_reduce_transparency(reduce_transparency());
         if let Some(coordinator) = weak.upgrade() {
             coordinator.effect(ShellEffect::SystemContrast(increase_contrast()));
             coordinator.effect(ShellEffect::SystemReduceMotion(reduce_motion()));
         }
     });
+    ardia_ui::omnibox::view::set_reduce_transparency(reduce_transparency());
     ardia_ui::look::set_system_increase_contrast(increase_contrast(), cx);
     cx.set_reduce_motion(reduce_motion());
 }
@@ -39,6 +41,19 @@ fn reduce_motion() -> bool {
 
 #[cfg(not(target_os = "macos"))]
 fn reduce_motion() -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn reduce_transparency() -> bool {
+    use objc2::msg_send;
+    use objc2_app_kit::NSWorkspace;
+    let workspace = NSWorkspace::sharedWorkspace();
+    unsafe { msg_send![&*workspace, accessibilityDisplayShouldReduceTransparency] }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn reduce_transparency() -> bool {
     false
 }
 

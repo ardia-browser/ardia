@@ -458,3 +458,140 @@ fn a_swipe_over_a_strip_that_can_still_scroll_scrolls_it_first(cx: &mut TestAppC
         "the old swipe yields while the content under it can scroll that way (NativeContentScrolls)"
     );
 }
+
+fn detents_heard(pager: &mut crate::sidebar::pager::Pager, steps: &[f32], width: f32) -> usize {
+    use crate::sidebar::pager::Phase;
+    let start = std::time::Instant::now();
+    let mut heard = 0;
+    let at = |i: usize| start + std::time::Duration::from_millis(8 * i as u64);
+    heard += usize::from(
+        pager
+            .swipe(Phase::Started, 0.0, 0.0, width, 3, at(0))
+            .detent,
+    );
+    for (i, dx) in steps.iter().enumerate() {
+        heard += usize::from(
+            pager
+                .swipe(Phase::Moved, *dx, 0.0, width, 3, at(i + 1))
+                .detent,
+        );
+    }
+    heard += usize::from(
+        pager
+            .swipe(Phase::Ended, 0.0, 0.0, width, 3, at(steps.len() + 1))
+            .detent,
+    );
+    heard
+}
+
+#[test]
+fn the_alignment_haptic_fires_once_per_detent_crossed() {
+    let width = 200.0;
+    let profile = ProfileId::new("a");
+    let crossing = |steps: &[f32]| {
+        let mut pager = crate::sidebar::pager::Pager::default();
+        pager.sync(&profile, Some(1), std::time::Instant::now());
+        detents_heard(&mut pager, steps, width)
+    };
+    assert_eq!(
+        crossing(&[-10.0; 8]),
+        0,
+        "a swipe that stays near its page is silent"
+    );
+    assert_eq!(
+        crossing(&[-60.0; 8]),
+        1,
+        "crossing the half-page detent fires once"
+    );
+    assert_eq!(
+        crossing(&[-60.0, -60.0, -60.0, -60.0, 60.0, 60.0, 60.0, 60.0]),
+        2,
+        "crossing out and back again fires once each way"
+    );
+    assert_eq!(
+        crossing(&[-60.0; 40]),
+        1,
+        "rubber-banding past the next page adds no detent"
+    );
+}
+
+#[gpui::test]
+fn turning_tab_reorder_haptics_off_still_silences_reorder_ticks(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tick = |cx: &mut TestAppContext| {
+        browser.redraw(cx);
+        let before = crate::primitives::haptics::reorder_ticks();
+        crate::primitives::haptics::reorder_tick();
+        crate::primitives::haptics::reorder_ticks() - before
+    };
+    assert_eq!(tick(cx), 1);
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("tabReorderHaptics", false),
+            from_sync: false,
+        },
+    );
+    assert_eq!(
+        tick(cx),
+        0,
+        "the reorder haptic stays gated by tabReorderHaptics"
+    );
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("tabReorderHaptics", true),
+            from_sync: false,
+        },
+    );
+    assert_eq!(tick(cx), 1);
+}
+
+#[gpui::test]
+fn the_page_settle_setting_reaches_the_space_pager(cx: &mut TestAppContext) {
+    use crate::swipe_pager::{critically_damped_at, settle_omega_for};
+    let s = two_profiles(cx);
+    let window = s.browser.window.as_str().to_owned();
+    let state = s.browser.state();
+    let home = state
+        .window(window.as_str())
+        .expect("window")
+        .profile_id
+        .clone();
+    assert_eq!(state.profile_order.first(), Some(&home));
+    let work = state.profile_order.get(1).cloned().expect("work");
+    let after_a_tenth = |cx: &mut TestAppContext| {
+        s.browser.redraw(cx);
+        crate::sidebar::pager::with_pager(&window, |pager| {
+            let start = std::time::Instant::now();
+            pager.page_to(&work, 1, start, true);
+            let at = pager.position(start + std::time::Duration::from_millis(100));
+            pager.page_to(&work, 0, start, false);
+            at
+        })
+    };
+    let expected =
+        |response: f32| critically_damped_at(settle_omega_for(response), 0.0, 1.0, 0.0, 0.1).0;
+    let default = after_a_tenth(cx);
+    assert!((default - expected(0.25)).abs() < 1e-4, "{default}");
+    s.browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new()
+                .set("chromeMotion", serde_json::json!({"pageSettle": 0.4})),
+            from_sync: false,
+        },
+    );
+    let slower = after_a_tenth(cx);
+    assert!((slower - expected(0.4)).abs() < 1e-4, "{slower}");
+    s.browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new()
+                .set("chromeMotion", serde_json::json!({})),
+            from_sync: false,
+        },
+    );
+    let back = after_a_tenth(cx);
+    assert!((back - expected(0.25)).abs() < 1e-4, "{back}");
+}

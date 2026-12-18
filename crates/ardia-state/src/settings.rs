@@ -1,3 +1,4 @@
+use crate::chrome_motion::{self, ChromeMotion, DragEdgeSwitch, SidebarSnap};
 use crate::ids::DEFAULT_PROFILE_ID;
 use crate::json::Fields;
 use crate::macros::string_enum;
@@ -51,6 +52,50 @@ string_enum!(EngineMode { Automatic = "automatic", Chromium = "chromium", Webkit
 string_enum!(ReaderTextSize { Small = "small", Medium = "medium", Large = "large", Larger = "larger", Largest = "largest" } default Medium);
 string_enum!(ReaderFont { Serif = "serif", Sans = "sans" } default Serif);
 string_enum!(Language { System = "system", English = "en", SimplifiedChinese = "zh-Hans" } default System);
+string_enum!(LibraryView { List = "list", Cards = "cards" } default List);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "serde_json::Map<String, Value>")]
+pub struct SidebarLibraryViews {
+    pub media: LibraryView,
+    pub downloads: LibraryView,
+    pub history: LibraryView,
+}
+
+impl Default for SidebarLibraryViews {
+    fn default() -> Self {
+        SidebarLibraryViews {
+            media: LibraryView::Cards,
+            downloads: LibraryView::List,
+            history: LibraryView::List,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LibraryViewFields {
+    #[serde(default)]
+    media: Option<LibraryView>,
+    #[serde(default)]
+    downloads: Option<LibraryView>,
+    #[serde(default)]
+    history: Option<LibraryView>,
+}
+
+impl TryFrom<serde_json::Map<String, Value>> for SidebarLibraryViews {
+    type Error = serde_json::Error;
+
+    fn try_from(fields: serde_json::Map<String, Value>) -> Result<Self, Self::Error> {
+        let given: LibraryViewFields = serde_json::from_value(Value::Object(fields))?;
+        let stock = SidebarLibraryViews::default();
+        Ok(SidebarLibraryViews {
+            media: given.media.unwrap_or(stock.media),
+            downloads: given.downloads.unwrap_or(stock.downloads),
+            history: given.history.unwrap_or(stock.history),
+        })
+    }
+}
 
 impl SelectedTabGlowSetting {
     pub const fn glow(self) -> ardia_theme::SelectedTabGlow {
@@ -381,6 +426,9 @@ settings! {
     show_selection_search: "showSelectionSearch" => bool = true, any, true;
     tab_layout: "tabLayout" => TabLayout = TabLayout::Sidebar, any, true;
     sidebar_side: "sidebarSide" => SidebarSide = SidebarSide::Left, any, true;
+    sidebar_library: "sidebarLibrary" => bool = false, any, true;
+    sidebar_library_views: "sidebarLibraryViews" => SidebarLibraryViews = SidebarLibraryViews::default(), any, true;
+    sidebar_library_all_profiles: "sidebarLibraryAllProfiles" => bool = true, any, true;
     auto_hide_tabs: "autoHideTabs" => bool = false, any, true;
     hide_toolbar_while_scrolling: "hideToolbarWhileScrolling" => bool = false, any, true;
     new_tab_position: "newTabPosition" => NewTabPosition = NewTabPosition::Bottom, any, true;
@@ -396,7 +444,7 @@ settings! {
     tab_switcher_view: "tabSwitcherView" => TabSwitcherView = TabSwitcherView::Thumbnails, any, true;
     pinned_tabs_reopen_at_pinned_url: "pinnedTabsReopenAtPinnedUrl" => bool = true, any, true;
     tab_reorder_haptics: "tabReorderHaptics" => bool = true, any, true;
-    swipe_between_tabs: "swipeBetweenTabs" => bool = true, any, true;
+    swipe_between_tabs: "swipeBetweenTabs" => bool = false, any, true;
     undo_reopens_closed_tab: "undoReopensClosedTab" => bool = false, any, true;
     warn_before_moving_tabs_to_profile: "warnBeforeMovingTabsToProfile" => bool = true, any, true;
     share_tabs_across_windows: "shareTabsAcrossWindows" => bool = false, any, false;
@@ -485,6 +533,10 @@ settings! {
     command_bar_placement: "commandBarPlacement" => CommandBarPlacement = CommandBarPlacement::Field, any, true;
     command_bar_start: "commandBarStart" => Value = empty_object(), command_bar_start, false;
     press_motion: "pressMotion" => PressMotion = PressMotion::Still, any, false;
+    chrome_motion: "chromeMotion" => ChromeMotion = ChromeMotion::default(), chrome_motion::valid, false;
+    drag_edge_switch: "dragEdgeSwitch" => DragEdgeSwitch = DragEdgeSwitch::default(), chrome_motion::valid_drag_edge_switch, false;
+    sidebar_snap: "sidebarSnap" => SidebarSnap = SidebarSnap::default(), chrome_motion::valid_sidebar_snap, false;
+    swipe_past_last_creates: "swipePastLastCreates" => bool = false, any, true;
     folder_style: "folderStyle" => FolderStyle = FolderStyle::Profile, any, false;
     live_folder_icon: "liveFolderIcon" => LiveFolderIcon = LiveFolderIcon::Folder, any, false;
     spaces_follow_appearance: "spacesFollowAppearance" => bool = true, any, false;
@@ -863,7 +915,7 @@ pub struct RetiredDefault {
     pub waits_for_sync: bool,
 }
 
-pub const RETIRED_DEFAULTS: [RetiredDefault; 2] = [
+pub const RETIRED_DEFAULTS: [RetiredDefault; 3] = [
     RetiredDefault {
         key: "hideToolbarWhileScrolling",
         old: true,
@@ -874,6 +926,12 @@ pub const RETIRED_DEFAULTS: [RetiredDefault; 2] = [
         key: "cmdClickCreatesTabGroup",
         old: true,
         applied: "cmdClickCreatesTabGroup:offByDefault",
+        waits_for_sync: true,
+    },
+    RetiredDefault {
+        key: "swipeBetweenTabs",
+        old: true,
+        applied: "swipeBetweenTabs:offByDefault",
         waits_for_sync: true,
     },
 ];
@@ -922,7 +980,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 147);
+        assert_eq!(SETTINGS.len(), 154);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
     }
 
@@ -1433,6 +1491,32 @@ mod tests {
     }
 
     #[test]
+    fn swiping_between_tabs_is_off_by_default_and_a_chosen_on_survives() {
+        assert!(!Settings::default().swipe_between_tabs);
+        let saved = || {
+            json!({"swipeBetweenTabs": true})
+                .as_object()
+                .unwrap()
+                .clone()
+        };
+        let mut untouched = saved();
+        let mut fresh = SettingsMeta::default();
+        assert!(with_retired_defaults(&mut untouched, &mut fresh, false));
+        assert!(!Settings::from_value(Some(&Value::Object(untouched))).swipe_between_tabs);
+        let mut chosen = saved();
+        let mut meta = SettingsMeta {
+            chosen: vec!["swipeBetweenTabs".into()],
+            inferred: vec![],
+            chosen_at: IndexMap::new(),
+        };
+        with_retired_defaults(&mut chosen, &mut meta, false);
+        assert!(Settings::from_value(Some(&Value::Object(chosen))).swipe_between_tabs);
+        let mut waiting = saved();
+        with_retired_defaults(&mut waiting, &mut SettingsMeta::default(), true);
+        assert!(waiting.contains_key("swipeBetweenTabs"));
+    }
+
+    #[test]
     fn config_file_keeps_engine_and_control_keys_out() {
         assert!(!Settings::info("cliControl").unwrap().config_file);
         assert!(!Settings::info("websiteEngines").unwrap().config_file);
@@ -1440,5 +1524,124 @@ mod tests {
         assert!(Settings::info("tabLayout").unwrap().synced);
         assert!(!Settings::info("sidebarWidth").unwrap().synced);
         assert_eq!(Settings::info("nope"), None);
+    }
+
+    #[test]
+    fn the_new_chrome_settings_default_to_todays_behaviour() {
+        let defaults = Settings::default();
+        assert!(!defaults.sidebar_library);
+        assert!(defaults.chrome_motion.is_empty());
+        assert_eq!(defaults.get("sidebarLibrary"), Some(json!(false)));
+        assert_eq!(defaults.get("chromeMotion"), Some(json!({})));
+    }
+
+    #[test]
+    fn the_new_chrome_settings_say_where_they_sync() {
+        assert!(Settings::info("sidebarLibrary").unwrap().synced);
+        assert!(!Settings::info("chromeMotion").unwrap().synced);
+        assert!(Settings::info("chromeMotion").unwrap().config_file);
+    }
+
+    #[test]
+    fn chrome_motion_takes_only_values_within_its_bounds() {
+        let mut settings = Settings::default();
+        let good = json!({"pageSettle": 0.4, "sidebarShow": {"response": 0.3, "damping": 1}});
+        assert!(settings.set("chromeMotion", &good).is_ok());
+        assert_eq!(settings.chrome_motion.page_settle, Some(0.4));
+        assert_eq!(settings.get("chromeMotion"), Some(good));
+        for bad in [
+            json!({"pageSettle": 0.1}),
+            json!({"sidebarShow": {"response": 0.3, "damping": 0.79}}),
+            json!({"peekEdge": {"zone": 20}}),
+            json!({"spin": 1}),
+        ] {
+            assert!(settings.set("chromeMotion", &bad).is_err(), "{bad}");
+        }
+        assert_eq!(settings.chrome_motion.page_settle, Some(0.4));
+    }
+
+    #[test]
+    fn the_g_settings_default_to_todays_behaviour() {
+        let defaults = Settings::default();
+        let table = [
+            ("dragEdgeSwitch", json!({})),
+            ("sidebarSnap", json!({})),
+            ("swipePastLastCreates", json!(false)),
+            (
+                "sidebarLibraryViews",
+                json!({"media": "cards", "downloads": "list", "history": "list"}),
+            ),
+            ("sidebarLibraryAllProfiles", json!(true)),
+        ];
+        for (key, value) in table {
+            assert_eq!(defaults.get(key), Some(value), "{key}");
+        }
+        assert!(defaults.drag_edge_switch.is_empty());
+        assert!(defaults.sidebar_snap.is_off());
+        assert_eq!(defaults.chrome_motion.peek_edge, None);
+    }
+
+    #[test]
+    fn the_g_settings_say_where_they_sync() {
+        let synced = |key: &str| Settings::info(key).map(|i| (i.synced, i.config_file));
+        assert_eq!(synced("dragEdgeSwitch"), Some((false, true)));
+        assert_eq!(synced("sidebarSnap"), Some((false, true)));
+        assert_eq!(synced("swipePastLastCreates"), Some((true, true)));
+        assert_eq!(synced("sidebarLibraryViews"), Some((true, true)));
+        assert_eq!(synced("sidebarLibraryAllProfiles"), Some((true, true)));
+    }
+
+    #[test]
+    fn the_g_settings_take_only_values_within_their_bounds() {
+        let mut settings = Settings::default();
+        let good = [
+            (
+                "dragEdgeSwitch",
+                json!({"band": 20, "hold": 500, "restartAfter": 3}),
+            ),
+            ("sidebarSnap", json!({"width": 228, "zone": 8})),
+            ("swipePastLastCreates", json!(true)),
+            ("sidebarLibraryAllProfiles", json!(false)),
+            (
+                "chromeMotion",
+                json!({"peekEdge": {"zone": 8, "openDelay": 100, "closeDelay": 300}}),
+            ),
+        ];
+        for (key, value) in good {
+            assert!(settings.set(key, &value).is_ok(), "{key}");
+            assert_eq!(settings.get(key), Some(value), "{key}");
+        }
+        let bad = [
+            ("dragEdgeSwitch", json!({"band": 50})),
+            ("dragEdgeSwitch", json!({"speed": 1})),
+            ("sidebarSnap", json!({"width": 228})),
+            ("sidebarSnap", json!({"width": 500, "zone": 8})),
+            ("swipePastLastCreates", json!("yes")),
+            ("sidebarLibraryViews", json!({"media": "grid"})),
+            ("sidebarLibraryViews", json!({"photos": "list"})),
+            ("sidebarLibraryViews", json!(["list"])),
+        ];
+        for (key, value) in bad {
+            assert!(settings.set(key, &value).is_err(), "{key} {value}");
+        }
+        assert_eq!(settings.sidebar_snap.target(), Some((228.0, 8.0)));
+    }
+
+    #[test]
+    fn library_views_fill_missing_sections_with_their_defaults() {
+        let mut settings = Settings::default();
+        assert!(
+            settings
+                .set("sidebarLibraryViews", &json!({"downloads": "cards"}))
+                .is_ok()
+        );
+        assert_eq!(
+            settings.sidebar_library_views,
+            SidebarLibraryViews {
+                media: LibraryView::Cards,
+                downloads: LibraryView::Cards,
+                history: LibraryView::List,
+            }
+        );
     }
 }

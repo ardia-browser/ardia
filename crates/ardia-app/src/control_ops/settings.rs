@@ -946,4 +946,28 @@ mod tests {
             assert_eq!(row["synced"], info.synced, "{key} synced");
         }
     }
+
+    #[test]
+    fn the_chrome_and_library_settings_list_todays_defaults_and_sync_rules() {
+        let defaults = Settings::default();
+        let rows = [
+            ("sidebarLibrary", true),
+            ("sidebarLibraryViews", true),
+            ("sidebarLibraryAllProfiles", true),
+            ("chromeMotion", false),
+            ("dragEdgeSwitch", false),
+            ("sidebarSnap", false),
+            ("swipePastLastCreates", true),
+        ];
+        for (key, synced) in rows {
+            let row = setting_row(key).expect("a schema row");
+            assert_eq!(row["default"], value_of(&defaults, key), "{key} default");
+            assert_eq!(row["synced"], synced, "{key} synced");
+            assert_eq!(row["writable"], true, "{key} writable");
+            assert!(CONFIG_SETTING_KEYS.contains(&key), "{key} in config.json");
+            let mut settings = Settings::default();
+            assert!(settings.set(key, &row["default"]).is_ok(), "{key}");
+            assert_eq!(settings, defaults, "{key} round-trips its default");
+        }
+    }
 }

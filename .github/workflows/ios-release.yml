@@ -412,7 +412,10 @@ jobs:
       - if: inputs.app == 'native'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: .ci/spm-iphone
+          path: |
+            .ci/ardia-ui
+            .ci/spm-runtime
+            .ci/spm-iphone
           key: mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.swift', 'apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.swift', 'packages/mobile-core/Package.resolved') }}-${{ github.sha }}
           restore-keys: |
             mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.swift', 'apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.swift', 'packages/mobile-core/Package.resolved') }}-

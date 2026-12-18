@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    IconPosted, NotificationResponse, Notifier, PostDone, PostFailure, PostReport, Responder,
+    RichNotification, Silent,
+};
 
 #[path = "desktop.rs"]
 mod desktop;

@@ -630,6 +630,38 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   };
 }
 
+test("link focus reports only a trusted, non-editable keyboard target and clears on blur or navigation", () => {
+  const env = loadPageScript();
+  const { Event, HTMLElement, HTMLAnchorElement } = env.sandbox;
+  const focus = (target, type = "focusin", isTrusted = true) =>
+    env.sandbox.dispatchEvent(new Event(type, { target, isTrusted, path: [target, env.document, env.sandbox] }));
+  const link = env.createHtmlLink({ href: "/next" });
+  const reports = () => env.messages.filter((m) => m.kind === "linkFocus").map((m) => m.data);
+  focus(link, "focusin", false);
+  focus(env.createHtmlLink());
+  focus(new HTMLElement({ localName: "input" }));
+  focus(new HTMLElement({ localName: "textarea" }));
+  focus(new HTMLAnchorElement({ attrs: { href: "/edit" }, isContentEditable: true }));
+  focus(new HTMLAnchorElement({ attrs: { href: "/edit", role: "textbox" } }));
+  assert.deepEqual(reports(), []);
+  focus(link);
+  focus(link, "focusout", false);
+  assert.deepEqual(reports(), [true]);
+  focus(link, "focusout");
+  focus(link);
+  focus(link, "pagehide");
+  assert.deepEqual(reports(), [true, false, true, false]);
+});
+
+test("an SVG link with only xlink:href reports keyboard focus and blur", () => {
+  const env = loadPageScript();
+  const target = env.createSvgLink({ xlinkHref: "/next" });
+  for (const type of ["focusin", "focusout"]) {
+    env.sandbox.dispatchEvent(new env.sandbox.Event(type, { target, path: [target, env.document, env.sandbox] }));
+  }
+  assert.deepEqual(env.messages.filter((m) => m.kind === "linkFocus").map((m) => m.data), [true, false]);
+});
+
 test("SVG link href and xlink:href resist a page overriding URL.prototype.href", () => {
   const env = loadPageScript();
   env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
@@ -1821,9 +1853,12 @@ const EYE_PAGE = `
   eye;
 `;
 
+const fieldEvent = (env, target, type) =>
+  env.dispatchAlong([env.sandbox, env.document, target], new env.sandbox.Event(type, { target }));
+
 const typeIntoFocused = (env, input, value) => {
   input.value = value;
-  env.document.dispatchEvent(new env.sandbox.Event("input", { target: input }));
+  fieldEvent(env, input, "input");
 };
 
 test("a focused text field that turns into a password field still gets the reveal eye once typed into", () => {
@@ -1831,11 +1866,70 @@ test("a focused text field that turns into a password field still gets the revea
   const eye = vm.runInContext(EYE_PAGE, env.context);
   const input = vm.runInContext("new HTMLInputElement()", env.context);
   env.document.activeElement = input;
-  env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: input }));
+  fieldEvent(env, input, "focusin");
   input.type = "password";
   typeIntoFocused(env, input, "hunter2");
   assert.ok(eye.host, "the eye was created");
   assert.equal(eye.host.style.display, "block");
+});
+
+test("a page stopping focusin during window capture still gets the reveal eye once typed into", () => {
+  const env = loadPageScript();
+  const eye = vm.runInContext(EYE_PAGE, env.context);
+  vm.runInContext('addEventListener("focusin", (e) => e.stopImmediatePropagation(), true);', env.context);
+  const input = vm.runInContext("new HTMLInputElement()", env.context);
+  input.type = "password";
+  env.document.activeElement = input;
+  fieldEvent(env, input, "focusin");
+  typeIntoFocused(env, input, "hunter2");
+  assert.ok(eye.host, "the eye was created despite window focusin suppression");
+  assert.equal(eye.host.style.display, "block");
+});
+
+test("synthetic clicks use one window listener and leave the password input listener idle", () => {
+  const env = loadPageScript();
+  vm.runInContext(EYE_PAGE, env.context);
+  const input = vm.runInContext("new HTMLInputElement()", env.context);
+  input.type = "checkbox";
+  const inputCount = () => [env.sandbox, env.document].flatMap(env.listenerTypes).filter((type) => type === "input").length;
+  assert.equal(env.listenerTypes(env.sandbox).filter((type) => type === "click").length, 1);
+  assert.equal(inputCount(), 0);
+  let clicks = 0;
+  input.addEventListener("click", () => clicks++);
+  input.click();
+  assert.equal(clicks, 1);
+  assert.equal(inputCount(), 0);
+  env.document.activeElement = input;
+  fieldEvent(env, input, "focusin");
+  assert.equal(inputCount(), 1);
+  env.document.activeElement = null;
+  fieldEvent(env, input, "input");
+  assert.equal(inputCount(), 0, "an unfocused input clears the listener after a silent detach");
+});
+
+test("stopping document input or window focusout cannot break reveal or pin its input listener", () => {
+  const env = loadPageScript();
+  const eye = vm.runInContext(EYE_PAGE, env.context);
+  vm.runInContext(
+    `
+      document.addEventListener("input", (e) => e.stopImmediatePropagation(), true);
+      addEventListener("focusout", (e) => e.stopImmediatePropagation(), true);
+    `,
+    env.context,
+  );
+  const input = vm.runInContext("new HTMLInputElement()", env.context);
+  input.type = "password";
+  env.document.activeElement = input;
+  fieldEvent(env, input, "focusin");
+  typeIntoFocused(env, input, "hunter2");
+  assert.equal(eye.host.style.display, "block");
+  eye.button.handlers.click({ preventDefault() {}, stopPropagation() {} });
+  assert.equal(input.type, "text");
+  env.document.activeElement = null;
+  fieldEvent(env, input, "focusout");
+  env.flushTimers();
+  assert.equal(input.type, "password");
+  assert.equal(env.listenerTypes(env.sandbox).includes("input"), false);
 });
 
 const PAGE_LISTENER_OVERRIDES = {
@@ -1860,7 +1954,7 @@ for (const [style, windowOverride] of Object.entries(PAGE_LISTENER_OVERRIDES))
     const input = vm.runInContext("new HTMLInputElement()", env.context);
     input.type = "password";
     env.document.activeElement = input;
-    env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: input }));
+    fieldEvent(env, input, "focusin");
     typeIntoFocused(env, input, "hunter2");
     eye.button.handlers.click({ preventDefault() {}, stopPropagation() {} });
     assert.equal(input.type, "text", "the eye revealed the password");
@@ -1873,7 +1967,7 @@ for (const [style, windowOverride] of Object.entries(PAGE_LISTENER_OVERRIDES))
     assert.equal(input.type, "password", "leaving the page hides it again");
     eye.button.handlers.click({ preventDefault() {}, stopPropagation() {} });
     env.document.activeElement = null;
-    env.document.dispatchEvent(new env.sandbox.Event("focusout", { target: input }));
+    fieldEvent(env, input, "focusout");
     env.flushTimers();
     assert.equal(input.type, "password", "focus leaving the field hides it again");
   });
@@ -1887,9 +1981,9 @@ test("an eye shown for a field the page swapped back to a password while focus m
   q.type = "password";
   const focus = (el) => {
     env.document.activeElement = el;
-    env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: el }));
+    fieldEvent(env, el, "focusin");
   };
-  const blur = (el) => env.document.dispatchEvent(new env.sandbox.Event("focusout", { target: el }));
+  const blur = (el) => fieldEvent(env, el, "focusout");
   focus(p);
   typeIntoFocused(env, p, "secret");
   blur(p);
@@ -1956,7 +2050,7 @@ test("a page's own capture listeners stopping submit or pagehide can't keep a re
   const input = vm.runInContext("new HTMLInputElement()", env.context);
   input.type = "password";
   env.document.activeElement = input;
-  env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: input }));
+  fieldEvent(env, input, "focusin");
   typeIntoFocused(env, input, "hunter2");
   eye.button.handlers.click({ preventDefault() {}, stopPropagation() {} });
   assert.equal(input.type, "text", "the eye revealed the password");

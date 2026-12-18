@@ -253,7 +253,37 @@ test("desktop packaging plans even for foreign OS sources so skipped builds can 
       assert.ok(matched(triggers, path), path);
     }
     assert.match(text, /sparse-checkout: \|\n +version.env\n +scripts\/ci\/gpui-plan.py/);
-    assert.ok(text.includes('"--package", "' + name.split(".")[0] + '", "--base", process.env.BASE'));
+    if (name === "linux.yml") {
+      const depth = YAML.parse(text).jobs.identity.steps.find((step) => step.id === "depth").with.script;
+      assert.ok(depth.includes('["rev-parse", "--verify", "HEAD^2"]'));
+      assert.ok(depth.includes("head !== context.payload.pull_request.head.sha"));
+      assert.ok(depth.includes('"--package", "linux", "--base", "HEAD^1"'));
+      assert.doesNotMatch(depth, /process\.env\.BASE/);
+    } else {
+      assert.ok(text.includes('"--package", "windows", "--base", process.env.BASE'));
+    }
+  }
+});
+
+test("desktop workflows explicitly filter blobs for every sparse checkout", () => {
+  for (const name of ["gpui.yml", "linux.yml", "windows.yml"]) {
+    const { jobs } = YAML.parse(workflow(name));
+    for (const [id, job] of Object.entries(jobs)) {
+      for (const step of job.steps ?? []) {
+        if (!step.uses?.startsWith("actions/checkout@") || !step.with?.["sparse-checkout"]) continue;
+        assert.equal(step.with.filter, "blob:none", `${name} ${id}`);
+      }
+    }
+  }
+});
+
+test("GPUI builds, test shards and planner tests check out the same sources", () => {
+  const { jobs } = YAML.parse(workflow("gpui.yml"));
+  const sources = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with["sparse-checkout"];
+  const paths = sources("macos");
+  assert.ok(paths);
+  for (const id of ["planner-tests", "linux", "linux-test", "bundle", "windows-lint", "windows-build", "windows"]) {
+    assert.equal(sources(id), paths, id);
   }
 });
 
@@ -297,6 +327,8 @@ test("gpui.yml builds GPUI Linux once on an 8-vCPU Blacksmith runner with mold a
   const linuxTest = text.match(/^  linux-test:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.ok(linuxTest, "gpui.yml has a linux-test shard job");
   assert.match(linuxTest, /^    runs-on: ubuntu-24\.04$/m);
+  assert.match(linuxTest, /^        shard: \$\{\{ fromJSON\(needs\.plan\.outputs\.linux_shards\) \}\}$/m);
+  assert.match(linuxTest, /^          SHARD: \$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}$/m);
   assert.match(linuxTest, /^          name: gpui-report-linux-\$\{\{ matrix\.shard \}\}$/m);
   const lint = text.match(/^  lint:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.match(lint, /^    runs-on: blacksmith-4vcpu-ubuntu-2404$/m);
@@ -365,6 +397,15 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
   assert.match(text, /^      windows_tests: \$\{\{ steps\.draft\.outputs\.macos == 'true' && steps\.scope\.outputs\.windows_tests \|\| 'none' \}\}$/m);
   for (const output of ["windows_test_crates_csv", "windows_shards"]) {
     assert.match(text, new RegExp(`^      ${output}: \\$\\{\\{ steps\\.scope\\.outputs\\.${output} \\}\\}$`, "m"));
+  }
+});
+
+test("GPUI desktop test builds leave ardia-ui at opt-level zero", () => {
+  const { jobs } = YAML.parse(workflow("gpui.yml"));
+  for (const name of ["linux", "macos", "windows-build"]) {
+    const { env } = jobs[name];
+    assert.equal(env.CARGO_PROFILE_TEST_OPT_LEVEL, "0", name);
+    assert.doesNotMatch(env.GPUI_TEST_EXTRA_CONFIG ?? "", /profile\.test\.package\.ardia-ui\.opt-level/, name);
   }
 });
 
@@ -536,6 +577,89 @@ test("Linux GPUI consumers wait only for their own architecture's build", () => 
   }
 });
 
+test("Linux verification joins both displays and reports failures in X11 then Wayland order", (t) => {
+  const { steps } = YAML.parse(workflow("linux.yml")).jobs["gpui-verify"];
+  const smoke = steps.find((step) => step.id === "smoke").run;
+  const dir = mkdtempSync(join(tmpdir(), "linux-smoke-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const summary = join(dir, "summary");
+  const mock = `
+    mkfifo "$RUNNER_TEMP/ready"
+    exec 3<>"$RUNNER_TEMP/ready"
+    timeout() {
+      echo "$HOME $XDG_RUNTIME_DIR"
+      if [[ "$*" == *--wayland* ]]; then
+        echo ready >&3
+        return 42
+      fi
+      read -r -t 5 <&3 || return 99
+      return 41
+    }
+  `;
+  const result = spawnSync("bash", ["-c", mock + smoke], {
+    encoding: "utf8", timeout: 10000,
+    env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, VERSION: "test", CPU: "x64", HAS_LOADER: "true", HAS_WAYLAND: "true", ENGINE_EXACT: "true", DRM_CHECK: "false" },
+  });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /::group::x11\n.*x11-home .*x11-runtime\n::endgroup::[\s\S]+::group::wayland\n.*wayland-home .*wayland-runtime\n::endgroup::/);
+  assert.match(readFileSync(summary, "utf8"), /\| x11 \| \d+ \| 41 \|\n\| wayland \| \d+ \| 42 \|/);
+});
+
+test("Windows sparse checkouts keep build inputs separate from packaging and smoke inputs", (t) => {
+  const { jobs } = YAML.parse(workflow("windows.yml"));
+  const dir = mkdtempSync(join(tmpdir(), "windows-checkout-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checkout = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+  const selected = (id, paths) => {
+    const rules = join(dir, id);
+    assert.equal(checkout(id)["sparse-checkout-cone-mode"], false);
+    writeFileSync(rules, checkout(id)["sparse-checkout"]);
+    const result = spawnSync("git", ["sparse-checkout", "check-rules", "--no-cone", "--rules-file", rules], {
+      cwd: REPO, input: paths.join("\n") + "\n", encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim().split("\n");
+  };
+  assert.deepEqual(checkout("gpui-arm64-build"), checkout("gpui-x64-build"));
+  for (const id of ["gpui-arm64", "gpui-x64-smoke"]) assert.deepEqual(checkout(id), checkout("gpui-x64"));
+  const build = [
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "packages/core-rs/Cargo.toml", "third_party/gpui/gpui/Cargo.toml",
+    "scripts/ci/rustup.sh", "scripts/ci/gpui-cache-times.py", "scripts/windows/vc-runtime.ps1",
+    "scripts/windows/pe-imports.ps1", "scripts/windows/update-verify.ps1", "apps/browser/official-plugins.json",
+    "packages/core/src/tlds.ts", "packages/core/src/bangList.json", "crates/ardia-app-host/resources/app-host.rc",
+    "crates/ardia-app/resources/app-icons/daylight.png", "crates/ardia-app/resources/AppIcon.appiconset/icon_128x128_2x.png",
+    "engine/chromium/src/chrome/browser/ardia/subdir/service.cc", "engine/ardiacore/src/ardia/core/service.mm",
+  ];
+  const packaging = [
+    "scripts/windows/installer/Ardia.iss", "scripts/windows/engine/inputs/Ardia.ico", "scripts/windows/engine/prebuilt.json",
+    "scripts/windows/installer-check.ps1", "scripts/lib/pid.mjs", "scripts/lib/launchEnv.mjs",
+    "scripts/windows/windows-update.pem", "scripts/verify-packaged-features.mjs", "scripts/lib/instance.mjs",
+    "crates/ardia-app/resources/ubo.sh", "crates/ardia-app/resources/extensions/ublock-lite-settings/manifest.json",
+  ];
+  assert.deepEqual(selected("gpui-x64-build", [...build, ...packaging, "apps/browser/src/probe.ts"]), build);
+  assert.deepEqual(selected("gpui-x64", [...packaging, "crates/ardia-app/src/main.rs", "scripts/ci/gpui-plan.py"]), packaging);
+});
+
+test("Windows skips installer compression only for unversioned runs", () => {
+  const { jobs } = YAML.parse(workflow("windows.yml"));
+  for (const cpu of ["x64", "arm64"]) {
+    const installer = jobs[`gpui-${cpu}`].steps.find((step) => step.id === "installer");
+    assert.equal(installer.env.RELEASE_VERSION, "${{ inputs.version }}");
+    assert.deepEqual(installer.run.split("\n").filter((line) => line.includes("FastCompression")), [
+      "if (-not $env:RELEASE_VERSION) { $installerParams.FastCompression = $true }",
+    ]);
+  }
+  const make = repoFile("scripts/windows/make-installer.ps1");
+  assert.deepEqual(make.split("\n").filter((line) => /\/D(CompressionLevel|SolidCompressionMode|NoLzmaThreads)/.test(line)), [
+    '  if ($FastCompression) { $isccArgs += @("/DCompressionLevel=none", "/DSolidCompressionMode=no", "/DNoLzmaThreads") }',
+  ]);
+  const template = repoFile("scripts/windows/installer/Ardia.iss");
+  assert.match(template, /^#define CompressionLevel "lzma2\/max"$/m);
+  assert.match(template, /^#define SolidCompressionMode "yes"$/m);
+  assert.match(template, /^Compression=\{#CompressionLevel\}$/m);
+  assert.match(template, /^SolidCompression=\{#SolidCompressionMode\}$/m);
+});
+
 test("linux.yml and windows.yml skip the package build of a regular pull request on a free runner and keep the job green", () => {
   for (const [name, jobs] of [
     ["linux.yml", [["gpui-x64", "package_build", "blacksmith-8vcpu-ubuntu-2404"], ["gpui-arm64", "package_build", "blacksmith-16vcpu-ubuntu-2404-arm"]]],
@@ -657,6 +781,27 @@ test("the path globs these tests use read like GitHub's", () => {
   const repo = changeFilters(workflow("checks.yml")).repo;
   for (const path of ["apps/phone/android/app/src/test/java/com/ardia/browser/android/ShareSheetTest.kt", "apps/phone/test/release/a.test.sh", "engine/x/tests/test_a.py", "packages/sync/tests/ATests.swift"]) assert.ok(matched(repo, path), `a change to ${path} runs the repository job`);
   assert.equal(relative(REPO, dirname(fileURLToPath(import.meta.url))), "scripts/ci");
+});
+
+test("the Linux update helper sparse checkout includes its actions, verifier and package inputs", () => {
+  const { steps } = YAML.parse(workflow("rust.yml")).jobs["linux-update-helper"];
+  const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+  assert.equal(checkout.filter, "blob:none");
+  const folders = checkout["sparse-checkout"].trim().split("\n");
+  const actions = steps.filter((step) => step.uses?.startsWith("./")).map((step) => step.uses.slice(2) + "/action.yml");
+  for (const file of [
+    ...actions,
+    "scripts/ci/tune-runner.sh",
+    "scripts/ci/rustup.sh",
+    "scripts/linux/update-helper-test.sh",
+    "scripts/linux/arch/PKGBUILD",
+    "scripts/linux/linux_formats_test.py",
+    "packages/core-rs/Cargo.lock",
+    "packages/core-rs/crates/ardia-update-verify/src/main.rs",
+    "engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png",
+  ]) {
+    assert.ok(folders.some((folder) => file.startsWith(folder + "/")), file);
+  }
 });
 
 test("Rust workflow scopes update helper files deeply and honors the fork vouch gate", () => {

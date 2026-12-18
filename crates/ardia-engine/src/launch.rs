@@ -1,4 +1,5 @@
 mod js_flags;
+mod renderer;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -13,7 +14,8 @@ pub const TAB_FREEZING: &str = "InfiniteTabsFreezing";
 pub const FROZEN_TAB_MEMORY_POLL: &str = "MemoryMeasurementInFreezingPolicy";
 const DISABLED_FEATURES: &str = "MacAppCodeSignClone,DevToolsAcceptDebuggingConnections,AutofillAiWalletPrivatePasses,SettingsGlowupJourneys,AsyncLiveResize,MemoryMeasurementInFreezingPolicy,\
 OptimizationGuideModelDownloading,OptimizationGuideOnDeviceModel,OptimizationHints,OptimizationTargetPrediction,HistoryEmbeddings,SegmentationPlatform,\
-LensOverlay,Compose,TabOrganization,ShoppingList,BrowsingTopics,InterestGroupStorage,AttributionReportingCrossAppWeb,ScalableFrameEviction,TabHoverCardImages";
+LensOverlay,Compose,TabOrganization,ShoppingList,BrowsingTopics,InterestGroupStorage,AttributionReportingCrossAppWeb,ScalableFrameEviction,TabHoverCardImages,\
+PartitionAllocLargeEmptySlotSpanRing,PartitionAllocLargeThreadCacheSize,PartitionAllocAdjustSizeWhenInForeground";
 const ENABLED_FEATURES: &str = "WebContentsDiscard,BrowserInitiatedAutomaticPictureInPicture,MacOcclusionForceShutoff,HoldCompositorWhileOccluded:hold_for/120s,V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,\
 ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true,CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s,\
 LazyKeyedServiceInstantiation,DeferSpellcheckInitialization";
@@ -118,7 +120,7 @@ impl LaunchOptions {
             disk_cache_size_switch(),
         ];
         if cfg!(target_os = "macos") {
-            args.push("--enable-features=AlignWakeUps,TimerSlackMac".into());
+            args.push("--enable-features=AlignWakeUps,TimerSlackMac,Canvas2dDeferredFlush".into());
             args.push(format!("--disable-features={PWA_NAVIGATION_CAPTURING}"));
         }
         if self.native_share_picker {
@@ -179,6 +181,7 @@ impl LaunchOptions {
             args = keep_feature_enabled(args, UNFOCUSED_FULL_SCREEN_REFUSAL);
         }
         args = drop_malformed_enables(args);
+        renderer::apply_default(&mut args);
         js_flags::merge(&mut args);
         let mut full = vec![self.program.clone()];
         full.extend(merge_feature_lists(&args));
@@ -734,6 +737,18 @@ mod tests {
     }
 
     #[test]
+    fn macos_defers_canvas_flush_unless_disabled() {
+        let mut options = hidden_test_launch();
+        let feature = "Canvas2dDeferredFlush".to_owned();
+        let enabled = enabled_features(&options.to_args());
+        assert_eq!(enabled.contains(&feature), cfg!(target_os = "macos"));
+        options.passthrough = strings(&["--disable-features=Canvas2dDeferredFlush"]);
+        let args = options.to_args();
+        assert!(!enabled_features(&args).contains(&feature));
+        assert!(disabled_features(&args).contains(&feature));
+    }
+
+    #[test]
     fn a_vertical_tab_reads_as_chromium_reads_it() {
         let mut options = hidden_test_launch();
         options.passthrough = strings(&[
@@ -1075,4 +1090,5 @@ mod tests {
 
     mod freezing;
     mod middle_click_autoscroll;
+    mod renderer;
 }

@@ -39,6 +39,8 @@ pub const BROWSER_CONTEXT: &str = "BrowserWindow";
 pub const SWITCHER_CONTEXT: &str = "TabSwitcher";
 pub const SWITCHER_KEYS: [&str; 6] = ["escape", "enter", "left", "right", "cmd-w", "ctrl-w"];
 pub const LITTLE_CONTEXT: &str = "LittleArdia";
+pub const COMMAND_BAR_CONTEXT: &str = "CommandBar";
+const COMMAND_BAR_INPUT: &str = "(CommandBar || LittleArdiaSearch) > TextInput";
 pub const SETTINGS_CONTEXT: &str = "SettingsWindow";
 pub const DEVTOOLS_CONTEXT: &str = "DockedDevTools";
 pub const PAGE_FULL_SCREEN_CONTEXT: &str = "PageFullScreen";
@@ -660,6 +662,8 @@ pub fn fixed_bindings_for(platform: Platform) -> Vec<KeyBinding> {
         KeyBinding::new("escape", Dismiss, Some(LITTLE_CONTEXT)),
         KeyBinding::new("escape", Dismiss, Some(APP_CONTEXT)),
         KeyBinding::new(find, RunCommand::new("findInPage"), Some(SETTINGS_CONTEXT)),
+        KeyBinding::new("ctrl-j", text_input::MoveDown, Some(COMMAND_BAR_INPUT)),
+        KeyBinding::new("ctrl-k", text_input::MoveUp, Some(COMMAND_BAR_INPUT)),
     ]);
     for k in SWITCHER_KEYS {
         let act = RunReservedCommand { id: key_id.clone() };

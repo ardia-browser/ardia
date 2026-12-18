@@ -1,9 +1,10 @@
-use gpui::{AnyWindowHandle, KeyDownEvent, Keystroke, TestAppContext};
+use gpui::{AnyWindowHandle, KeyDownEvent, Keystroke, TestAppContext, VisualTestContext};
 use state::Action;
 use state::platform::Platform;
 use state::shortcuts::Shortcut;
 
 use super::support::Browser;
+use crate::little_search::LittleSearchView;
 use crate::mock::HostCall;
 
 fn bar(cx: &mut TestAppContext, platform: Platform) -> (Browser, AnyWindowHandle) {
@@ -86,5 +87,28 @@ fn no_other_shortcut_runs_in_the_search_bar(cx: &mut TestAppContext) {
     for keys in ["ctrl-,", "ctrl-t", "ctrl-n", "k"] {
         press(cx, bar, keys, false);
         assert_eq!(ran(&browser), [""; 0], "{keys}");
+    }
+}
+
+#[gpui::test]
+fn control_j_and_k_walk_the_search_bar_suggestions(cx: &mut TestAppContext) {
+    for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
+        let (browser, bar) = bar(cx, platform);
+        for index in 0..3 {
+            browser.new_tab(cx, &format!("https://sample-{index}.example/"));
+        }
+        let mut visual = VisualTestContext::from_window(bar, cx);
+        visual.simulate_input("sample");
+        visual.run_until_parked();
+        let view = bar.downcast::<LittleSearchView>().expect("the search bar");
+        let selected = |cx: &mut TestAppContext| {
+            view.read_with(cx, |view, _| view.panel().selected_index())
+                .expect("the bar is open")
+        };
+        let first = selected(cx);
+        for (keys, expected) in [("ctrl-j", first + 1), ("ctrl-k", first)] {
+            press(cx, bar, keys, false);
+            assert_eq!(selected(cx), expected, "{platform:?} {keys}");
+        }
     }
 }

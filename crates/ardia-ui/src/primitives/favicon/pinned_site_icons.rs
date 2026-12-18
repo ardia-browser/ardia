@@ -22,7 +22,7 @@ thread_local! {
 pub struct PinnedFace {
     pub favicon: Favicon,
     pub page: String,
-    pub icon: String,
+    pub icon: Option<String>,
 }
 
 fn keep_pinned_site_icon(tab: &ardia_state::TabId, known: PinnedSiteIcon) {
@@ -30,7 +30,7 @@ fn keep_pinned_site_icon(tab: &ardia_state::TabId, known: PinnedSiteIcon) {
         + tab.as_str().len()
         + std::mem::size_of::<PinnedFavicon>()
         + known.pinned.host.len()
-        + known.pinned.icon.len()
+        + known.pinned.icon.as_ref().map_or(0, String::len)
         + known.left_on.as_ref().map_or(0, String::len);
     PINNED_SITE_ICONS.with(|memo| {
         memo.borrow_mut().insert_sized(tab.clone(), known, bytes);
@@ -66,7 +66,7 @@ pub fn pinned_tile_face(tab: &ardia_state::tabs::Tab) -> Option<PinnedFace> {
             .is_none_or(|last| last.pinned != *known || last.left_on.as_deref() != left_on)
     });
     if changed {
-        if left_on.is_some_and(|icon| icon != known.icon) {
+        if left_on.is_some() && known.icon.is_some() && left_on != known.icon.as_deref() {
             ardia_telemetry::counts::count("top_app_pinned_icons_kept");
         }
         keep_pinned_site_icon(
@@ -77,8 +77,13 @@ pub fn pinned_tile_face(tab: &ardia_state::tabs::Tab) -> Option<PinnedFace> {
             },
         );
     }
-    (away || shown != Some(known.icon.as_str())).then(|| PinnedFace {
-        favicon: favicon_of(pinned, Some(&known.icon), tab.custom_icon.as_deref(), ""),
+    (away || shown.is_none() || shown != known.icon.as_deref()).then(|| PinnedFace {
+        favicon: favicon_of(
+            pinned,
+            known.icon.as_deref(),
+            tab.custom_icon.as_deref(),
+            "",
+        ),
         page: pinned.to_owned(),
         icon: known.icon.clone(),
     })
@@ -100,11 +105,12 @@ pub(crate) fn pinned_site_mark(
         let memo = memo.borrow();
         let known = &memo.entries.get(tab)?.value.pinned;
         if known.host != home
-            || (shown == Some(known.icon.as_str())
+            || (shown.is_some()
+                && shown == known.icon.as_deref()
                 && ardia_state::omnibox::url::host_of(url) == home)
         {
             return None;
         }
-        Some(favicon_of(pinned, Some(&known.icon), custom_icon, ""))
+        Some(favicon_of(pinned, known.icon.as_deref(), custom_icon, ""))
     })
 }

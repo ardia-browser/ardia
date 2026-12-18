@@ -776,6 +776,7 @@ impl Tx<'_> {
             }
             if let Some(favicon) = update.favicon {
                 t.favicon = favicon;
+                t.live.favicon_navigation = update.favicon_navigation;
                 t.remember_pinned_favicon();
             }
             let live = &mut t.live;

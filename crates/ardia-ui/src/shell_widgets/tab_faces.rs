@@ -561,7 +561,7 @@ mod tests {
         drawn.pinned_favicon = Some(
             ardia_state::tabs::PinnedFavicon {
                 host: ardia_state::omnibox::url::host_of(notion),
-                icon: notion_icon.to_owned(),
+                icon: Some(notion_icon.to_owned()),
             }
             .into(),
         );

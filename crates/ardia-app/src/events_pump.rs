@@ -278,6 +278,7 @@ fn merge_update(into: &mut PageUpdate, from: PageUpdate) {
         url,
         title,
         favicon,
+        favicon_navigation,
         loading,
         progress,
         can_go_back,
@@ -293,6 +294,9 @@ fn merge_update(into: &mut PageUpdate, from: PageUpdate) {
         fullscreen,
         requested,
     } = from;
+    if favicon.is_some() {
+        into.favicon_navigation = favicon_navigation;
+    }
     macro_rules! take {
         ($($field:ident),+) => {$(
             if $field.is_some() {
@@ -1008,6 +1012,7 @@ impl AppCoordinator {
             EngineEvent::QuitCancelled => self.quit_cancelled_by_engine(),
             EngineEvent::EventsDropped { count, resync } => {
                 log::warn!("the engine dropped {count} events");
+                self.invalidate_autoplay();
                 if resync {
                     self.resync();
                 }
@@ -1401,7 +1406,11 @@ impl AppCoordinator {
             EngineEvent::Download(DownloadEvent::Removed { id, .. }) => {
                 self.engine_download_removed(id);
             }
-            EngineEvent::OpenUrls { urls, sender } => {
+            EngineEvent::OpenUrls {
+                urls,
+                sender,
+                mut activation,
+            } => {
                 if let Some(sender) = sender {
                     crate::link_sources::remember(
                         &urls,
@@ -1419,6 +1428,7 @@ impl AppCoordinator {
                         url,
                         crate::links::Batch { index, len, id },
                         front_incognito.clone(),
+                        activation.take_for_link(),
                     );
                 }
             }
@@ -1494,6 +1504,7 @@ impl AppCoordinator {
                 }
             }
             EngineEvent::Service(service) => match service.topic_kind() {
+                _ if service.topic == "siteSettings.changed" => self.invalidate_autoplay(),
                 _ if service.is_tab_strip() => self.chromium_strip_changed(service),
                 ardia_engine::ServiceTopic::ExtensionsChanged => {
                     self.password_app_extension_changed(&service);
@@ -2973,46 +2984,30 @@ impl AppCoordinator {
     }
 
     pub(crate) fn favicon_for_tab(&self, state_tab: TabId, url: Option<String>) {
-        let page = self
-            .store
-            .snapshot()
-            .tab(state_tab.as_str())
-            .map(|listed| listed.url.clone())
-            .unwrap_or_default();
-        self.bridge
-            .lock()
-            .tab_icons
-            .entry(state_tab.clone())
-            .or_default()
-            .page = Some(page);
+        let url = url.filter(|url| !url.trim().is_empty());
+        let Some(tab) = self.store.snapshot().tab(state_tab.as_str()).cloned() else {
+            return;
+        };
+        let previous_theme = {
+            let mut bridge = self.bridge.lock();
+            let entry = bridge.tab_icons.entry(state_tab.clone()).or_default();
+            entry.page = Some(tab.url.clone());
+            entry.url = url.clone();
+            entry.theme
+        };
         self.dispatch_quietly(Action::UpdatePage {
             tab: state_tab.clone(),
             update: PageUpdate {
                 favicon: Some(url.clone()),
+                favicon_navigation: tab.page.navigation_seq(),
                 ..PageUpdate::default()
             },
         });
-        let Some(url) = url.filter(|url| !url.is_empty()) else {
-            if let Some(icon) = self.bridge.lock().tab_icons.get_mut(&state_tab) {
-                icon.url = None;
-            }
+        let Some(url) = url else {
             self.set_icon_theme(&state_tab, None);
             return;
         };
         self.recheck_missing_page_icon(&state_tab, None);
-        let already = {
-            let mut bridge = self.bridge.lock();
-            let entry = bridge.tab_icons.entry(state_tab.clone()).or_default();
-            if entry.url.as_deref() == Some(url.as_str()) {
-                true
-            } else {
-                entry.url = Some(url.clone());
-                false
-            }
-        };
-        if already {
-            return;
-        }
         if url.starts_with("data:") {
             let theme = ardia_ui::primitives::favicon::cached_data_uri(&url)
                 .is_some()
@@ -3024,36 +3019,17 @@ impl AppCoordinator {
             self.set_icon_theme(&state_tab, Some(ardia_theme::IconTheme::Default));
             return;
         }
-        if let Some(theme) = self.cached_icon_theme(&url) {
-            self.set_icon_theme(&state_tab, Some(theme));
-            return;
+        let cached = self.cached_icon_theme(&url);
+        if tab.live.icon_theme != cached || previous_theme != cached {
+            self.set_icon_theme(&state_tab, cached);
         }
-        let stale = self.bridge.lock().tab_icon_theme(&state_tab).is_some()
-            || self
-                .store
-                .snapshot()
-                .tab(state_tab.as_str())
-                .is_some_and(|listed| listed.live.icon_theme.is_some());
-        if stale {
-            self.set_icon_theme(&state_tab, None);
-        }
-        let profile = self
-            .store
-            .snapshot()
-            .tab(state_tab.as_str())
-            .map(|listed| listed.profile_id.clone());
-        let request = match profile {
-            Some(profile) => self.request_icon(&profile, &url),
-            None => favicons::IconRequest::FailedRecently,
+        let request = if tab.favicon_reported() {
+            self.refresh_icon(&tab.profile_id, &url)
+        } else {
+            self.request_icon(&tab.profile_id, &url)
         };
-        if request == favicons::IconRequest::FailedRecently {
-            let fallback = self
-                .store
-                .snapshot()
-                .tab(state_tab.as_str())
-                .and_then(|listed| self.page_icon_theme(&listed.profile_id, &listed.url))
-                .unwrap_or(ardia_theme::IconTheme::Default);
-            self.set_icon_theme(&state_tab, Some(fallback));
+        if cached.is_none() && request == favicons::IconRequest::FailedRecently {
+            self.apply_settled_icon_theme(&state_tab, None);
         }
     }
 
@@ -3401,7 +3377,7 @@ impl AppCoordinator {
         if let Some(destination) =
             ardia_ui::settings::SettingsDestination::from_app_url(url, profile)
         {
-            self.effect(ShellEffect::OpenSettings(destination));
+            self.effect(ShellEffect::open_settings(destination));
             return true;
         }
         let Some(kind) = ardia_ui::UtilityWindowKind::from_app_url(url) else {

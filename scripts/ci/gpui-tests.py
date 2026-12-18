@@ -167,7 +167,7 @@ HASHED_EXECUTABLE = re.compile(r"^(.+)-([0-9a-f]{16})(\.exe)?$")
 GPUI_WINDOWS_CHECKS = (
     ("window icon", "window_icon::", (), 7),
     ("foreign window shade", "foreign_window_shade::", ("--test-threads=1",), 11),
-    ("window frame", "window_frame::", ("--test-threads=1",), 8),
+    ("window frame", "window_frame::", ("--test-threads=1",), 9),
     ("taskbar icon", "taskbar_icon::", ("--test-threads=1",), 7),
     ("file dialogs", "dialog::tests::", ("--include-ignored", "--test-threads=1"), 13),
     ("shadow knockout", "fast::layers::tests::a_knocked_out_shadow", (), 1),
@@ -205,8 +205,8 @@ def invoke(command):
     subprocess.run(command, check=True, timeout=COMMAND_TIMEOUT)
 
 
-def capture(command, show=False):
-    result = subprocess.run(command, text=True, stdout=subprocess.PIPE, timeout=COMMAND_TIMEOUT)
+def capture(command, show=False, *, env=None):
+    result = subprocess.run(command, text=True, stdout=subprocess.PIPE, timeout=COMMAND_TIMEOUT, env=env)
     if show or result.returncode:
         print(result.stdout, end="", flush=True)
     result.check_returncode()
@@ -335,7 +335,7 @@ def cargo_units(directory, active):
             yield unit, key, fingerprint, dependencies, selected
 
 
-def stale_cargo_units(directories, active):
+def stale_cargo_units(directories, active, unused_lib_tests=()):
     units = {}
     current = set()
     replaced = set()
@@ -351,7 +351,9 @@ def stale_cargo_units(directories, active):
     candidates = {}
     needed = []
     for unit, (key, fingerprint, dependencies) in units.items():
-        if key in replaced and unit not in current:
+        _, package, target, _, _ = key
+        unused = package in unused_lib_tests and target.startswith("test-lib-")
+        if (key in replaced or unused) and unit not in current:
             candidates.setdefault(fingerprint, []).append(unit)
         else:
             needed.extend(dependencies)
@@ -361,12 +363,12 @@ def stale_cargo_units(directories, active):
     return {unit for group in candidates.values() for unit in group}
 
 
-def prune_stale_artifacts(active, directories=None):
+def prune_stale_artifacts(active, directories=None, *, unused_lib_tests=()):
     if not active:
         return
     debug = target_root() / "debug"
     try:
-        stale = stale_cargo_units(directories or [debug], active)
+        stale = stale_cargo_units(directories or [debug], active, unused_lib_tests)
         legacy = {}
         for unit in stale:
             if unit.parent.name == ".fingerprint":
@@ -394,6 +396,31 @@ def prune_stale_artifacts(active, directories=None):
         print(f"==> stopped Cargo cache pruning: {error}", flush=True)
 
 
+def prune_windows_compiler_outputs(debug):
+    sizes = {suffix: 0 for suffix in (".exe", ".dll", ".rlib", ".rmeta", "other")}
+    reclaimed = 0
+    for folder in (debug / "deps", *debug.glob("build/*/*/out")):
+        if not folder.is_dir() or folder.resolve() != folder:
+            continue
+        if folder.name == "out" and (
+            not (folder.parent / "fingerprint").is_dir() or (folder.parent / "run").exists()
+        ):
+            continue
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                size = entry.stat().st_size
+                if entry.name.endswith((".d", ".rcgu.o", ".rcgu.obj")):
+                    os.unlink(entry.path)
+                    reclaimed += size
+                else:
+                    suffix = os.path.splitext(entry.name)[1]
+                    sizes[suffix if suffix in sizes else "other"] += size
+    retained = ", ".join(f"{suffix} {size / 2**20:.1f} MiB" for suffix, size in sizes.items())
+    print(f"==> Windows compiler outputs: pruned {reclaimed / 2**20:.1f} MiB, retained {retained}", flush=True)
+
+
 def collect_artifacts(message, active):
     if message.get("reason") == "compiler-artifact":
         active.update(Path(name) for name in message.get("filenames", ()))
@@ -417,6 +444,10 @@ def prune_package(messages, target, profile):
     raise ValueError("missing successful Cargo build")
 
 
+def cargo_test_command(flags, *options):
+    return ["cargo", "test", "--locked", *options, *cargo_profile_flags(), *flags]
+
+
 def build_all_tests(
     flags,
     expected_harnesses=(),
@@ -430,10 +461,7 @@ def build_all_tests(
     manifest_names=None,
 ):
     command = [
-        "cargo", "test", "--locked", "--no-run",
-        *cargo_profile_flags(),
-        "--message-format=json-render-diagnostics",
-        *flags, *target_flags,
+        *cargo_test_command(flags, "--no-run", "--message-format=json-render-diagnostics"), *target_flags,
     ]
     print("+", *(str(part) for part in command[:14]), flush=True)
     raw = capture(command)
@@ -831,12 +859,57 @@ def text_has_platform_cfg(text, platform):
     return False
 
 
+def preceding_outer_attrs(text, pos):
+    cursor = pos
+    while cursor > 0:
+        end = cursor
+        while end > 0 and text[end - 1].isspace():
+            end -= 1
+        if end == 0 or text[end - 1] != "]":
+            break
+        depth = 0
+        idx = end - 1
+        while idx >= 0:
+            ch = text[idx]
+            if ch == "]":
+                depth += 1
+            elif ch == "[":
+                depth -= 1
+                if depth == 0:
+                    break
+            idx -= 1
+        if depth != 0 or idx == 0 or text[idx - 1] != "#":
+            break
+        cursor = idx - 1
+    return text[cursor:pos]
+
+
+def windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
+    sources = list(inline)
+    starts = tuple(prefixes)
+    for path, bases in mod_prefixes.items():
+        for base in bases:
+            if (base + "::").startswith(starts):
+                sources.append((base, path.read_text(encoding="utf-8")))
+    resolved = {base + "::" for base, _ in sources}
+    if not prefixes <= resolved:
+        return True
+    for base, text in sources:
+        if re.search(r"!|#(?!\[(?:cfg\(|path\s*=))", text):
+            return True
+        for child in re.findall(r"\bmod\s+(\w+)\s*;", text):
+            if f"{base}::{child}::" not in resolved:
+                return True
+    return False
+
+
 def scan_source_tree(root, platform):
     planner = planner_cfg_helpers()
     cfg_attr = re.compile(r'#(!?)\[cfg(_attr)?\(([^\]]+)\)\]')
     mod_after = re.compile(r'\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]')
     prefixes = set()
     direct_tests = set()
+    inline = []
     if not root.exists():
         return prefixes, direct_tests
     files = [root] if root.is_file() else sorted(root.rglob("*.rs"))
@@ -858,7 +931,8 @@ def scan_source_tree(root, platform):
                 attrs, name = match.groups()
                 if "cfg_attr" not in attrs:
                     continue
-                if any(targets != planner.ALL_OS and selects_platform(targets, platform) for _, targets in planner.module_paths(attrs)):
+                paths = planner.module_paths(attrs, test_only=platform == "windows")
+                if any(targets != planner.ALL_OS and selects_platform(targets, platform) for _, targets in paths):
                     prefixes.update(f"{owner}::" for owner in owners(match.start(), name))
         for match in cfg_attr.finditer(text):
             inner, conditional, condition = match.groups()
@@ -868,12 +942,17 @@ def scan_source_tree(root, platform):
                 condition = planner.first_arg(condition)
             if not selects_platform(planner.cfg_platforms(condition), platform):
                 continue
+            if platform == "windows" and "test" in condition and ("windows", True) not in planner.cfg_builds(condition):
+                continue
             if inner:
                 prefixes.update(f"{base}::" if base else "" for base in bases)
                 break
             followed = mod_after.match(text, match.end())
             if followed:
-                prefixes.update(f"{owner}::" for owner in owners(match.start(), followed.group(1)))
+                for owner in owners(match.start(), followed.group(1)):
+                    prefixes.add(f"{owner}::")
+                    if platform == "windows" and followed[0].endswith("{"):
+                        inline.append((owner, preceding_outer_attrs(text, match.start()) + followed[0][:-1] + brace_body(text, followed.end() - 1)))
         if "macro_rules!" in text and f'cfg!(target_os = "{platform}")' in text:
             prefixes.update(f"{base}::" if base else "" for base in bases)
         for match in TEST_FN.finditer(text):
@@ -887,6 +966,9 @@ def scan_source_tree(root, platform):
             body = brace_body(text, open_pos) if open_pos != -1 else ""
             if text_has_platform_cfg(body, platform) or (platform == "windows" and re.search(r'include_str!\("[^"]*scripts/(windows/|release/windows-)', body)):
                 direct_tests.update((owner, fn_name) for owner in owners(match.start()))
+    if platform == "windows" and root.name == "src" and prefixes and "" not in prefixes and not direct_tests:
+        if not windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
+            prefixes.clear()
     return prefixes, direct_tests
 
 
@@ -1065,20 +1147,30 @@ def package_has_doctests(package, root=REPO):
             return False
     elif re.search(r"^\s*doctest\s*=\s*false\b", text, re.MULTILINE):
         return False
-    src_dir = crate_dir / "src"
-    if not src_dir.is_dir():
-        return False
-    for path in src_dir.rglob("*.rs"):
-        if re.search(r"^\s*//[/!].*```", path.read_text(encoding="utf-8", errors="replace"), re.MULTILINE):
-            return True
-    return False
+    return (crate_dir / "src" / "lib.rs").is_file() or bool(re.search(r"^\s*\[lib\]", text, re.MULTILINE))
 
 
-def run_doctests(pkg_flags):
-    pkgs = [pkg_flags[i + 1] for i in range(len(pkg_flags) - 1) if pkg_flags[i] == "-p"]
-    if pkgs and not any(package_has_doctests(pkg) for pkg in pkgs):
+def run_doctests(pkg_flags, packages, *, root=REPO):
+    selected = {pkg for pkg in packages if package_has_doctests(pkg, root)}
+    if not selected:
         return 0, 0
-    doc_log = capture(["cargo", "test", "--locked", "--no-fail-fast", *cargo_profile_flags(), *pkg_flags, "--doc"], show=True)
+    built = {pkg_flags[i + 1] for i, arg in enumerate(pkg_flags) if arg == "-p"}
+    if not selected <= built:
+        raise ValueError(f"doctest packages missing from the library build: {sorted(selected - built)}")
+    command = [*cargo_test_command(pkg_flags, "--no-fail-fast"), "--doc"]
+    if selected == built:
+        doc_log = capture(command, show=True)
+    else:
+        with tempfile.TemporaryDirectory(prefix="gpui-rustdoc-") as tmp:
+            wrapper = Path(tmp) / ("rustdoc-filter.exe" if os.name == "nt" else "rustdoc-filter")
+            invoke(["rustc", "--edition=2021", Path(__file__).with_name("gpui-rustdoc.rs"), "-o", wrapper])
+            env = {
+                **os.environ,
+                "GPUI_RUSTDOC": os.environ.get("RUSTDOC") or "rustdoc",
+                "RUSTDOC": str(wrapper),
+                "GPUI_DOCTEST_PACKAGES": ",".join(sorted(selected)),
+            }
+            doc_log = capture(command, show=True, env=env)
     doc_results = [tuple(map(int, match)) for match in SUMMARY.findall(doc_log)]
     return sum(row[0] for row in doc_results), sum(row[2] for row in doc_results)
 
@@ -1154,7 +1246,7 @@ def run_portable(
         )
     if passed != expected:
         raise ValueError(f"{platform}: missing {sorted(expected - passed)}, unexpected {sorted(passed - expected)}")
-    return package_flags(packages, harnesses), executables, expected, ignored, passed, listed
+    return pkg_flags, executables, expected, ignored, passed, listed
 
 
 def libtest_test_weight(name, package=""):
@@ -1501,7 +1593,7 @@ def build_linux_tests(
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / LINUX_TESTS_ARCHIVE
     print(pack_linux_tests(files, archive, target_base), end="", flush=True)
-    doctests = run_doctests(package_flags(packages, harnesses))
+    doctests = run_doctests(pkg_flags, packages, root=root)
     manifest = linux_tests_manifest(
         packages,
         harnesses,
@@ -1596,7 +1688,7 @@ def run_linux(
         ]
         doctests, ignored_doctests = 0, 0
         if first:
-            doctests, ignored_doctests = run_lanes(lanes, beside=lambda: run_doctests(pkg_flags))
+            doctests, ignored_doctests = run_lanes(lanes, beside=lambda: run_doctests(pkg_flags, packages))
         else:
             run_lanes(lanes)
     extra = {"shard": [index, count], "listed": sorted(listed)}
@@ -1834,11 +1926,14 @@ def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), porta
     standard = []
     executables = {}
     allowed = set(packages)
+    library_flags = []
     runtime = options.get("runtime")
     for batch, targets, expected in focused_test_batches(
         workspace, packages, harnesses, selectors, platform="windows", root=root,
     ):
         flags = package_flags(batch, [pair for pair in WINDOWS_HARNESSES if pair[0] in batch])
+        if "--lib" in targets:
+            library_flags = flags
         built, entries = build_all_tests(
             flags, expected, target_flags=targets, manifest_names=manifest_names, **options,
         )
@@ -1851,16 +1946,21 @@ def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), porta
                 standard.append(entry)
             elif runtime is not None:
                 runtime.discard(exe)
-    return executables, standard
+    return executables, standard, library_flags
 
 
-def windows_test_scope(packages, run_harnesses, portable_packages):
+def windows_test_scope(packages, run_harnesses, portable_packages, root=REPO):
     if run_harnesses == "mixed":
         if not portable_packages or not set(portable_packages) < (set(packages) - {"gpui_windows"}):
             raise ValueError("mixed Windows tests require a nonempty subset of portable crates")
     elif portable_packages:
         raise ValueError("only mixed Windows tests accept portable crates")
-    return run_harnesses in ("focused", "mixed"), run_harnesses != "focused"
+    if run_harnesses in ("focused", "mixed"):
+        docs = set(portable_packages)
+        if "gpui_windows" in packages and package_has_doctests("gpui_windows", root):
+            docs.add("gpui_windows")
+        return True, docs
+    return False, set(packages)
 
 
 def build_windows_tests(
@@ -1873,7 +1973,7 @@ def build_windows_tests(
     prune_stale=False,
     portable_packages=(),
 ):
-    focused, run_docs = windows_test_scope(packages, run_harnesses, portable_packages)
+    focused, doc_packages = windows_test_scope(packages, run_harnesses, portable_packages, root)
     harnesses = windows_harnesses(run_harnesses, packages)
     allowed = set(packages)
     extra_packages = set(unify_packages or ()) - allowed
@@ -1887,10 +1987,9 @@ def build_windows_tests(
         active_artifacts=active,
     )
     if focused:
-        executables, standard = build_focused_windows_tests(
+        executables, standard, pkg_flags = build_focused_windows_tests(
             packages, harnesses, unify_packages=extra_packages, portable_packages=portable_packages, root=root, **options,
         )
-        pkg_flags = package_flags(portable_packages)
     else:
         build_harnesses = windows_harnesses("all") if extra_packages else harnesses
         pkg_flags = package_flags(allowed | extra_packages, build_harnesses)
@@ -1911,10 +2010,15 @@ def build_windows_tests(
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / WINDOWS_TESTS_ARCHIVE
     print(pack_windows_tests(files, archive, root), end="", flush=True)
-    doctests = run_doctests(pkg_flags) if run_docs else (0, 0)
+    doctests = run_doctests(pkg_flags, doc_packages, root=root) if doc_packages else (0, 0)
     if prune_stale:
-        prune_stale_artifacts(active)
-    manifest = windows_tests_manifest(packages, harnesses, executables, standard, doctests, root, doctests_ran=run_docs)
+        unused = allowed - {entry[0] for entry in standard} if run_harnesses == "focused" else set()
+        prune_stale_artifacts(active, unused_lib_tests=unused)
+        try:
+            prune_windows_compiler_outputs(target_root(root) / "debug")
+        except OSError as error:
+            print(f"==> stopped Windows compiler output pruning: {error}", flush=True)
+    manifest = windows_tests_manifest(packages, harnesses, executables, standard, doctests, root, doctests_ran=bool(doc_packages))
     manifest["portable_packages"] = sorted(portable_packages)
     (out_dir / WINDOWS_TESTS_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     print(
@@ -2002,18 +2106,18 @@ def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1), archive=
                 portable_packages=()):
     index, count = shard
     first = index == 1
-    focused, run_docs = windows_test_scope(packages, run_harnesses, portable_packages)
+    focused, doc_packages = windows_test_scope(packages, run_harnesses, portable_packages)
     harnesses = windows_harnesses(run_harnesses, packages)
-    if archive is None and focused:
-        executables, standard = build_focused_windows_tests(packages, harnesses, portable_packages=portable_packages)
-        doctests = lambda: run_doctests(package_flags(portable_packages))
-    elif archive is None:
-        pkg_flags = package_flags(packages, harnesses)
-        executables, standard = build_all_tests(pkg_flags, harnesses)
-        doctests = lambda: run_doctests(pkg_flags)
+    if archive is None:
+        if focused:
+            executables, standard, pkg_flags = build_focused_windows_tests(packages, harnesses, portable_packages=portable_packages)
+        else:
+            pkg_flags = package_flags(packages, harnesses)
+            executables, standard = build_all_tests(pkg_flags, harnesses)
+        doctests = lambda: run_doctests(pkg_flags, doc_packages)
     else:
         executables, standard, counted = load_windows_tests(
-            archive, packages, harnesses, require_doctests=run_docs, portable_packages=portable_packages,
+            archive, packages, harnesses, require_doctests=bool(doc_packages), portable_packages=portable_packages,
         )
         doctests = lambda: counted
     every_job, every_test, ignored = windows_libtest_jobs(
@@ -2034,7 +2138,7 @@ def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1), archive=
     run_here = windows_shard_harnesses(harnesses, index, count)
     lanes = [[harness_job(executables, pair) for pair in run_here]]
     doctest_count, ignored_doctests = 0, 0
-    if first and run_docs:
+    if first and doc_packages:
         doctest_count, ignored_doctests = run_lanes(lanes, beside=doctests)
     else:
         run_lanes(lanes)

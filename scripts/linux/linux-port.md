@@ -1457,20 +1457,17 @@ longer reached from the GPUI app.
     With the address bar in a left sidebar and both groups, the right group sits at the sidebar's right end of the row
     atop it (`windowControlsInset`). A change wakes every window-settings hook (`onWindowChromeChange`). Traffic
     lights and Hidden ignore the layout.
-  - **Who draws the title bar.** In the GPUI app the browser, Settings and Little Ardia windows ask for client-side
-    decorations while Settings › Appearance › Window buttons is Native or Traffic lights, so Ardia draws the whole
-    frame, and server-side while it is From the desktop (`hidden`), so the desktop's own title bar and buttons take
-    over (`crates/ardia-ui/src/window/client_frame.rs`, `wanted_decorations`). A change of the setting asks again for
-    every open window (`follow_decorations`). The desktop has the last word, and each window follows its answer
-    (`WindowFrame` in `crates/ardia-ui/src/window/caption_buttons.rs`, from GPUI's `window_decorations()`): where it
-    decorates the window anyway (GPUI reports `Decorations::Server`: Hyprland, a tiled Sway window or a KWin
-    "no titlebar" rule, which draw no buttons, and on X11 a session with no compositor), Ardia draws no minimize,
-    maximize or close, as with Hidden, and the `…` stays where Hidden puts it, so a window never shows two rows of
-    controls (#8768, #7352). GNOME on Wayland has no xdg-decoration, so Ardia always draws the frame there, and From
-    the desktop shows no buttons at all. There is no list of desktop names: the old web UI's `XDG_CURRENT_DESKTOP`
-    tiling list and its `window_buttons_tiling_desktop` snapshot field are gone. Each window redraws when the
-    compositor's answer changes (the decoration configure fires GPUI's appearance callback). On Wayland, GPUI reports
-    the requested mode until the compositor's first answer arrives.
+  - **Who draws the title bar.** The browser, Settings and Little Ardia ask for client decorations for Native and
+    Traffic lights and server decorations for From the desktop (`hidden`). A setting change updates every open window
+    (`wanted_decorations` and `follow_decorations` in `crates/ardia-ui/src/window/client_frame.rs`). From the desktop
+    leaves the buttons entirely to the desktop. KDE Plasma can then draw one title bar, while GNOME on Wayland
+    without xdg-decoration shows no buttons (#8768, #7352).
+    On Wayland, xdg-decoration reports who owns the frame. Hyprland can answer `Server` without drawing any buttons.
+    Ardia keeps Native or Traffic lights in that case (#11507). A compositor that forces its own visible title bar
+    despite a client request can show two sets. Choose From the desktop there. On X11 without a compositor, GPUI
+    falls back to a window manager frame and Ardia suppresses its own buttons. `WindowFrame` in
+    `crates/ardia-ui/src/window/caption_buttons.rs` keeps layout and drawing in agreement. Resize edges and corner
+    radii always follow the actual decorations. A decoration configure fires GPUI's appearance callback to redraw.
   - **Resize edges.** A window that draws its own frame, isn't maximized or full screen and can be resized gets
     resize edges: 5 pt along each side and 10 pt squares at the corners, inside the window, skipping any edge the
     compositor reports as tiled (`resize_edges`). A press starts the compositor's own resize
@@ -2195,11 +2192,15 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
   - A newer request cancels the older one.
   - `ProbeReauth()` reports why authentication is unavailable without prompting: `notPermitted`, `policyMissing`,
     `noPolkit` or `background`.
+  - Showing, copying or saving the sync recovery phrase asks through the same reauth, login-password fallback included:
+    the app calls `ac_sync_owner_confirm` (`ac_sync_owner.cc`) for the last active profile, with no grant window
+    of its own (the app keeps a 60 s one). Only an engine without that service makes the app ask polkit itself.
 - **Login password when polkit can't ask.** Where `dev.ardia.linux.reauthenticate` isn't installed (an AppImage, an
   extracted tarball) or polkit isn't running, reauth asks for the login password instead (from #1998): a native
   window-modal dialog over the profile's last active window (`ac_linux_password_prompt.cc`) whose password goes to
   the system's `unix_chkpwd` on stdin, never on a command line and never through a renderer
-  (`ac_linux_password_check.cc`).
+  (`ac_linux_password_check.cc`). Under the GPUI app the dialog is its own top-level window instead: the profile's
+  Chromium browser windows are parked page hosts there, never the window the user sees.
   - The helper must be a root-owned executable no one else can write, in root-owned folders no one else can write,
     at `/usr/sbin`, `/sbin`, `/usr/bin` or NixOS's `/run/wrappers/bin`; without one, reauth stays unavailable.
   - The helper runs with an empty environment and is killed after 15 s.
@@ -2546,6 +2547,12 @@ Mac leaves `source` out too when it doesn't know.
   two places Chromium turns command-line arguments into tabs: `StartupBrowserCreator::Start` (the launch that starts
   Ardia) and `ProcessCommandLineWithProfile` (a second launch, handed to the running process through the process
   singleton). The URLs are the ones Chromium itself would open (`StartupTabProviderImpl::GetCommandLineTabs`).
+- **Wayland activation for external links.** Chromium forwards `XDG_ACTIVATION_TOKEN` or the fallback
+  `DESKTOP_STARTUP_ID` on its singleton command line. Keep the token with that launch through the inbox and
+  `openUrls` event. The fallback socket captures it before Chromium consumes the environment and carries it in
+  the request envelope so older builds can still read the same URL parameters. Only the first link receives
+  the token. Use the routed window’s surface for activation. A token minted by the unfocused browser may
+  convey no permission to switch workspaces. Background launches request no activation.
 - **What the shell takes** (`ShellTakesLaunch` in `ac_linux_open_urls.cc`, no Chromium in it): 1 to 64 valid `http`,
   `https` or `file` URLs of at most 32 KiB each. Anything else stays with Chromium, which opens it as before and the
   window adopts the tab (`unclaimedTabs.ts`): another scheme, a launch with `--incognito`, `--new-window`, `--app`,

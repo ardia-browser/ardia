@@ -1464,16 +1464,25 @@ mod tests {
             .clone();
         let icon = |s: &BrowserState| s.tabs[&copy].pinned_favicon.clone().unwrap();
         assert_eq!(s.tabs[&copy].url, "https://login.example/");
-        assert_eq!(icon(&s).icon, "https://cdn.example/mail.png");
+        assert_eq!(
+            icon(&s).icon.as_deref(),
+            Some("https://cdn.example/mail.png")
+        );
         s.apply(update(home, "https://cdn.example/unread.png"), 4, &ids)
             .unwrap();
-        assert_eq!(icon(&s).icon, "https://cdn.example/unread.png");
+        assert_eq!(
+            icon(&s).icon.as_deref(),
+            Some("https://cdn.example/unread.png")
+        );
         s.apply(Action::ActivateTab { tab: copy.clone() }, 5, &ids)
             .unwrap();
         assert!(matches!(s.tabs[&copy].page.kind, PageKind::Frozen { .. }));
         s.apply(update(home, "https://cdn.example/read.png"), 6, &ids)
             .unwrap();
-        assert_eq!(icon(&s).icon, "https://cdn.example/read.png");
+        assert_eq!(
+            icon(&s).icon.as_deref(),
+            Some("https://cdn.example/read.png")
+        );
     }
 
     #[test]

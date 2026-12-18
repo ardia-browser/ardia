@@ -349,8 +349,8 @@ impl UiHost for AppCoordinator {
         if let Some(theme) = self.resting_icon_theme(tab, face.as_ref()) {
             return Some(theme);
         }
-        if face.is_some() {
-            return Some(IconTheme::Default);
+        if let Some(face) = face {
+            return face.icon.map(|_| IconTheme::Default);
         }
         let cached = self.bridge.lock().tab_icon_theme(&tab_id);
         cached.or(tab.live.icon_theme)
@@ -359,7 +359,7 @@ impl UiHost for AppCoordinator {
     fn toast_command(&self, command: &str) -> bool {
         if command == ardia_ui::popovers::toast::ENGINE_VIDEO_SETTINGS_ACTION {
             crate::webkit::telemetry::note_engine_mode_video_notice(true);
-            self.effect(ShellEffect::OpenSettings(Some(
+            self.effect(ShellEffect::open_settings(Some(
                 ardia_ui::settings::SettingsDestination::pane(
                     ardia_ui::settings::rows::Pane::General,
                 ),

@@ -596,8 +596,14 @@ fn check_parked_home_icon(split: bool) {
     let personal = ProfileId::default_profile();
     let parked = &h.s().persisted.parked_pins[&personal].tabs[0];
     assert_eq!(
-        parked.snapshot.pinned_favicon.as_ref().unwrap().icon,
-        "https://mail.test/old.ico"
+        parked
+            .snapshot
+            .pinned_favicon
+            .as_ref()
+            .unwrap()
+            .icon
+            .as_deref(),
+        Some("https://mail.test/old.ico")
     );
     if split {
         let chat = h.htab("chat.test");
@@ -607,7 +613,7 @@ fn check_parked_home_icon(split: bool) {
     }
     h.w.act(update("https://mail.test/new.ico"));
     let latest = h.s().tabs[&tile].pinned_favicon.clone().unwrap();
-    assert_eq!(latest.icon, "https://mail.test/new.ico");
+    assert_eq!(latest.icon.as_deref(), Some("https://mail.test/new.ico"));
     let parked = &h.s().persisted.parked_pins[&personal].tabs;
     let mail = parked
         .iter()

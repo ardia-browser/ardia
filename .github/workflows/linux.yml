@@ -1540,7 +1540,14 @@ jobs:
             >"$RUNNER_TEMP/flatpak-build.log" 2>&1; then
             rm -rf "$repo"
           fi
-          python3 -I -c 'import json, pathlib, sys; m = pathlib.Path(sys.argv[1]) / "manifest.json"; d = json.loads(m.read_text()) if m.is_file() else {}; print(f"engine_key={d.get(\"engine_key\") or \"unknown\"}\nengine_commit={d.get(\"source_commit\") or \"unknown\"}\nchromium={d.get(\"chromium_version\") or \"unknown\"}")' "$ENGINE_DIR" >"$RUNNER_TEMP/flatpak-engine.txt"
+          python3 -I - "$ENGINE_DIR" >"$RUNNER_TEMP/flatpak-engine.txt" <<'PY'
+          import json, pathlib, sys
+          manifest = pathlib.Path(sys.argv[1]) / "manifest.json"
+          data = json.loads(manifest.read_text()) if manifest.is_file() else {}
+          print(f"engine_key={data.get('engine_key') or 'unknown'}")
+          print(f"engine_commit={data.get('source_commit') or 'unknown'}")
+          print(f"chromium={data.get('chromium_version') or 'unknown'}")
+          PY
           cat "$RUNNER_TEMP/flatpak-build.log"
           if [ "$CPU" = arm64 ] && [ -d "$repo" ]; then
             tar -cf "$RUNNER_TEMP/flatpak-repo.tar" -C "$repo" .
@@ -1605,6 +1612,7 @@ jobs:
           filter: blob:none
           sparse-checkout: scripts/linux
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        continue-on-error: true
         with:
           name: linux-flatpak-export-arm64
           path: ${{ runner.temp }}/export

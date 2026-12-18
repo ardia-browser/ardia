@@ -681,6 +681,19 @@ test("Linux release assembly preserves package checksums and replaces deferred F
   assert.match(uploads.get("linux-manifest${{ env.SUFFIX }}"), /\*\.sha256[\s\S]*provenance.txt/);
   const dir = mkdtempSync(join(tmpdir(), "linux-release-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const exportRun = jobs["release-flatpak-x64"].steps.find((step) => step.name === "Export the native Flatpak repository").run;
+  const extractEngine = exportRun.match(/python3 -I - "\$ENGINE_DIR" >"\$RUNNER_TEMP\/flatpak-engine\.txt" <<'PY'\n[\s\S]+?\nPY/)?.[0];
+  assert.ok(extractEngine, "Flatpak export records its resolved engine identity");
+  const engineDir = join(dir, "engine");
+  mkdirSync(engineDir);
+  writeFileSync(join(engineDir, "manifest.json"), JSON.stringify({ engine_key: "k123", source_commit: "c456", chromium_version: "136.0.0.1" }));
+  const recorded = spawnSync("bash", ["-euo", "pipefail", "-c", extractEngine], {
+    cwd: dir,
+    env: { ...process.env, ENGINE_DIR: engineDir, RUNNER_TEMP: dir },
+  });
+  assert.equal(recorded.status, 0, recorded.stderr.toString());
+  const matchingEngine = readFileSync(join(dir, "flatpak-engine.txt"), "utf8");
+  assert.equal(matchingEngine, "engine_key=k123\nengine_commit=c456\nchromium=136.0.0.1\n");
   const finalize = steps.find((step) => step.name === "Finalize Flatpak provenance").run;
   const baseProvenance = [
     "engine key k123 (exact, this commit's k123), from /tmp/eng",
@@ -691,7 +704,6 @@ test("Linux release assembly preserves package checksums and replaces deferred F
     "cli ghi  cli",
     "",
   ].join("\n");
-  const matchingEngine = "engine_key=k123\nengine_commit=c456\nchromium=136.0.0.1\n";
   for (const line of ["flatpak abc  Ardia-1.0.0-linux-x64.flatpak", "flatpak dropped: build failed"]) {
     writeFileSync(join(dir, "provenance.txt"), baseProvenance);
     writeFileSync(join(dir, "flatpak-provenance.txt"), line + "\n");

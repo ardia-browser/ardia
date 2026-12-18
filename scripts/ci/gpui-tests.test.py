@@ -3496,14 +3496,30 @@ class WindowsArchiveTest(unittest.TestCase):
         current = self.cargo_unit("core", 1, legacy=True)
         old = self.cargo_unit("core", 2, legacy=True)
         other = self.cargo_unit("untouched", 3, legacy=True)
+        self.cargo_unit("core", 4, "build-script-build", legacy=True)
+        current_script = self.put(self.target / "build/core-0000000000000004/build-script-build")
+        self.cargo_unit("core", 5, "build-script-build", legacy=True)
+        old_script = self.put(self.target / "build/core-0000000000000005/build-script-build")
         sidecars = [self.put(old.parent / name) for name in (
             "libcore-0000000000000002.rmeta", "core-0000000000000002.d", "core-0000000000000002.0.rcgu.o",
         )]
         with patch.object(gpui, "target_root", return_value=self.target.parent):
-            gpui.prune_stale_artifacts({current})
-        for path in [old, *sidecars, self.target / ".fingerprint/core-0000000000000002"]:
+            gpui.prune_stale_artifacts({current, current_script})
+        for path in [
+            old,
+            *sidecars,
+            old_script.parent,
+            self.target / ".fingerprint/core-0000000000000002",
+            self.target / ".fingerprint/core-0000000000000005",
+        ]:
             self.assertFalse(path.exists(), path)
-        for path in [current, other, self.target / ".fingerprint/core-0000000000000001"]:
+        for path in [
+            current,
+            current_script,
+            other,
+            self.target / ".fingerprint/core-0000000000000001",
+            self.target / ".fingerprint/core-0000000000000004",
+        ]:
             self.assertTrue(path.exists(), path)
 
     def test_incomplete_fingerprint_skips_pruning_before_deleting_anything(self):

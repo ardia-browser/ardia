@@ -273,7 +273,11 @@ def stale_cargo_units(debug, active):
             else:
                 unit = folder
                 package, _, digest = folder.name.rpartition("-")
-                selected = digest in deps or debug / "build" / folder.name / "out" in outputs
+                selected = (
+                    digest in deps
+                    or debug / "build" / folder.name in outputs
+                    or debug / "build" / folder.name / "out" in outputs
+                )
             if not package or not re.fullmatch("[0-9a-f]{16}", digest):
                 continue
             if unit in units or path.resolve() != path:

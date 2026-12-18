@@ -141,8 +141,9 @@ UI update still happens.
   that pages finished loading. With `more: true`, pass the returned `continuation` in the next request on
   the same connection with the same private flag. This single-use token appends to the original window.
   If the window switches profiles, the reply includes `stopped: "profile_changed"` and the positions
-  already accepted in that batch. If the window closes after accepting links in the current batch,
-  the reply preserves their positions with `stopped: "window_closed"`. Neither reply has a continuation.
+  already accepted in that batch. If the window closes between batches or during a batch,
+  the reply includes `stopped: "window_closed"` and the positions accepted in the current batch.
+  That list can be empty. Neither reply has a continuation.
   The launcher stops without retrying and reports skipped positions across the whole launch,
   including links it has yet to send.
   Older launchers can read the accepted positions but may report a missing continuation on a

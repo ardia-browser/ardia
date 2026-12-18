@@ -140,13 +140,15 @@ pub(crate) const PROFILE_CHANGED: &str = "profile_changed";
 pub(crate) const WINDOW_CLOSED: &str = "window_closed";
 
 impl LaunchProgress {
-    fn check_profile(&self, app: &AppCoordinator) -> Result<(), ControlError> {
+    fn check_destination(&self, app: &AppCoordinator) -> Result<(), ControlError> {
         if let Some(id) = &self.window {
             let state = app.store().snapshot();
             let window = state
                 .window(id.as_str())
                 .ok_or_else(|| ControlError::new("no_window", "The launch window closed."))?;
-            if Some(&window.profile_id) != self.profile.as_ref() {
+            if window.kind != WindowKind::Incognito
+                && Some(&window.profile_id) != self.profile.as_ref()
+            {
                 return Err(ControlError::new(PROFILE_CHANGED, NewTab::PROFILE_MOVED));
             }
         }
@@ -251,7 +253,7 @@ impl LaunchProgress {
         let (send, receive) = futures::channel::oneshot::channel();
         let require_profile = {
             let app = app()?;
-            self.check_profile(&app)?;
+            self.check_destination(&app)?;
             let ask = OpeningAsk {
                 url: url.clone(),
                 via: if self.window.is_some() {
@@ -272,7 +274,7 @@ impl LaunchProgress {
         let verdict = receive
             .await
             .map_err(|_| ControlError::new("failed", QUITTING))?;
-        self.check_profile(app()?.as_ref())?;
+        self.check_destination(app()?.as_ref())?;
         if let Some(url) = admitted_link(url, verdict) {
             let settings = matches!(
                 crate::links::app_link_action(&url),
@@ -280,7 +282,7 @@ impl LaunchProgress {
             );
             let allowed = settings || handoff::allows_link(app()?.as_ref(), &url).await?;
             let app = app()?;
-            self.check_profile(&app)?;
+            self.check_destination(&app)?;
             if allowed {
                 self.open_decided(&app, false, Some(url), require_profile, counter)?;
             }
@@ -1542,7 +1544,7 @@ mod tests {
     #[test]
     fn a_veto_after_a_destination_change_keeps_earlier_opens() {
         use ardia_state::actions::Action;
-        for legacy in [true, false] {
+        for (legacy, continued) in [(true, false), (false, false), (false, true)] {
             let _scope = crate::control_scope::ControlScope::isolated();
             let dir = tempfile::tempdir().unwrap();
             let hooks = json!({"hooks":[{"name":"Ask","on":"tab.opening","match":["*://b.test/*"],"run":["/bin/cat"]}]});
@@ -1555,6 +1557,15 @@ mod tests {
                 app.open_launch_window_then(&params, done);
             } else {
                 params["more"] = json!(false);
+                if continued {
+                    let first = forwarded(
+                        &app,
+                        json!({"private":false,"more":true,"urls":["https://a.test/"]}),
+                    )
+                    .unwrap();
+                    params["continuation"] = first["continuation"].clone();
+                    params["urls"] = json!(["https://b.test/"]);
+                }
                 super::handoff::receive(&app, 0, params, Box::new(done));
             }
             settle(&app);
@@ -1587,6 +1598,8 @@ mod tests {
             runner.answer(&app, "https://b.test/", json!({"cancel":true}));
             let expected = if legacy {
                 json!({"opened":true,"links":1})
+            } else if continued {
+                json!({"accepted":[],"stopped":"window_closed"})
             } else {
                 json!({"accepted":[0],"stopped":"window_closed"})
             };
@@ -1638,20 +1651,25 @@ mod tests {
 
     #[test]
     fn closing_a_launch_window_does_not_redirect_the_continuation() {
-        let _scope = crate::control_scope::ControlScope::isolated();
-        let app = app(links_first());
-        let first = forwarded(
-            &app,
-            json!({"private":true,"more":true,"urls":["https://a.test/"]}),
-        )
-        .unwrap();
-        let window = app.store().snapshot().window_order.last().unwrap().clone();
-        app.dispatch_action(ardia_state::actions::Action::CloseWindow { window })
+        for private in [false, true] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let app = app(links_first());
+            let first = forwarded(
+                &app,
+                json!({"private":private,"more":true,"urls":["https://a.test/"]}),
+            )
             .unwrap();
-        settle(&app);
-        let next = json!({"private":true,"more":false,"continuation":first["continuation"],"urls":["https://b.test/"]});
-        assert_eq!(forwarded(&app, next).unwrap_err().code, "no_window");
-        assert!(incognito_urls(&app).is_empty());
-        assert!(!main_urls(&app).contains(&"https://b.test/".to_owned()));
+            let window = app.store().snapshot().window_order.last().unwrap().clone();
+            app.dispatch_action(ardia_state::actions::Action::CloseWindow { window })
+                .unwrap();
+            settle(&app);
+            let next = json!({"private":private,"more":false,"continuation":first["continuation"],"urls":["https://b.test/"]});
+            assert_eq!(
+                forwarded(&app, next).unwrap(),
+                json!({"accepted":[],"stopped":"window_closed"})
+            );
+            assert!(incognito_urls(&app).is_empty());
+            assert!(!main_urls(&app).contains(&"https://b.test/".to_owned()));
+        }
     }
 }

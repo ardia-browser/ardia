@@ -12,6 +12,7 @@
 
 #include "ardia/core/ac_hooks.h"
 #include "ardia/core/ac_launch_switches.h"
+#include "ardia/desktop/ac_desktop_launch_policy.h"
 #include "ardia/desktop/ac_desktop_memory_policy.h"
 #include "chrome/browser/ardia/ac_cli_console_ring.h"
 #include "chrome/browser/ardia/ac_cli_lean_mode.h"
@@ -334,7 +335,7 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
   command_line->AppendSwitch(switches::kHideCrashRestoreBubble);
   command_line->AppendSwitch("keep-old-history");
   AddFeatures(command_line, switches::kDisableFeatures,
-              "CalculateNativeWinOcclusion,SettingsGlowupJourneys");
+              "CalculateNativeWinOcclusion");
   AddDefaultDisabledFeatures(command_line,
                              ardia_win::launch_features::kFrozenTabMemoryPoll);
   AddFeatures(command_line, switches::kEnableFeatures, "WebContentsDiscard");
@@ -343,6 +344,8 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
               ardia_win::launch_features::kV8HighPriorityThreads);
   AddDefaultEnabledFeatures(command_line,
                             ardia_win::launch_features::kCanvas2dDeferredFlush);
+  ardia::desktop_launch::Apply(command_line, AddDefaultDisabledFeatures,
+                               AddDefaultEnabledFeatures);
   ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   std::wstring data_dir = Environment(L"ARDIA_DATA_DIR");
   while (!data_dir.empty() &&
@@ -878,6 +881,8 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
               ardia_win::launch_features::kV8HighPriorityThreads);
   AddDefaultEnabledFeatures(command_line,
                             ardia_win::launch_features::kCanvas2dDeferredFlush);
+  ardia::desktop_launch::Apply(command_line, AddDefaultDisabledFeatures,
+                               AddDefaultEnabledFeatures);
   ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   if (IsBackgroundLaunch()) {
     command_line->AppendSwitch(ardiacore::kBackgroundSwitch);

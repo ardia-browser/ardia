@@ -16,4 +16,12 @@ public nonisolated enum SpaceSwatch {
   public static func color(for name: String?) -> Color {
     Color(systemHex: hex(for: name))
   }
+
+  public static func label(for name: String?) -> Color {
+    RGBA(ink(for: name).label).color
+  }
+
+  public static func ink(for name: String?) -> SwatchInk {
+    SwatchInk(swatch: hex(for: name))
+  }
 }

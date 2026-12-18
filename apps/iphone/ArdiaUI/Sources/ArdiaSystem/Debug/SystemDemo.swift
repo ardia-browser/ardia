@@ -13,6 +13,11 @@ public nonisolated enum SystemDemo {
     CheckedLink(url: "https://en.wikipedia.org/wiki/Lisbon", host: "en.wikipedia.org"),
   ]))
 
+  public static let longPage = SharedItem(
+    content: .page(CheckedLink(url: "https://www.example-long-publication-name.co.uk/2026/12/13/story", host: "example-long-publication-name.co.uk")),
+    title: "The Remarkable and Very Long Story of How a Small Team Rebuilt Their Entire Browser From Scratch, One Gesture at a Time"
+  )
+
   static let threeSpaces = [
     SystemSpace(id: "personal", name: "Personal", color: "plum", isDefault: true, isSelected: true, receivers: ["mac-1", "mac-2"]),
     SystemSpace(id: "work", name: "Work", color: "#7676F0", icon: "briefcase", receivers: ["mac-1", "mac-2"]),
@@ -31,8 +36,16 @@ public nonisolated enum SystemDemo {
   ]
 
   public static let snapshot = SystemSnapshot(isSyncEnabled: true, macs: [macBook], spaces: threeSpaces)
+  public static let longSpaceSnapshot = SystemSnapshot(
+    isSyncEnabled: true,
+    macs: [SystemMac(id: "mac-1", name: "Studio MacBook Pro with a Long Name")],
+    spaces: [
+      SystemSpace(id: "long", name: "Research for the Spring Conference Talk", color: "green", icon: "🌱", receivers: ["mac-1"]),
+      SystemSpace(id: "personal", name: "Personal", color: "yellow", receivers: ["mac-1"]),
+    ]
+  )
   public static let manySnapshot = SystemSnapshot(isSyncEnabled: true, macs: [macBook, studio], spaces: threeSpaces + moreSpaces)
-  public static let spacelessSnapshot = SystemSnapshot(isSyncEnabled: true, macs: [SystemMac(id: "mac-3", name: "Luke’s iMac")])
+  public static let spacelessSnapshot = SystemSnapshot(isSyncEnabled: true, macs: [SystemMac(id: "mac-3", name: "iMac")])
 
   public static let macTabs = SystemSnapshot(
     isSyncEnabled: true,

@@ -32,7 +32,7 @@ struct ShareTargetsTests {
 
   @Test(arguments: [
     ("MacBook Pro", "MacBook Pro"),
-    ("Luke’s MacBook Pro (Work, 2026)", "Luke’s MacBo…Work, 2026)"),
+    ("Studio MacBook Pro (Work, 2026)", "Studio MacBo…Work, 2026)"),
     (String(repeating: "a", count: 24), String(repeating: "a", count: 24)),
   ])
   func titleNamesTruncateInTheMiddle(name: String, expected: String) {
@@ -90,5 +90,29 @@ struct ShareTargetsTests {
     #expect(SpaceSwatch.hex(for: "#12345") == SpaceSwatch.fallback)
     #expect(SpaceSwatch.hex(for: "#7676F0") == 0x7676F0)
     #expect(SpaceSwatch.hex(for: nil) == SpaceSwatch.fallback)
+  }
+
+  @Test(arguments: SpacePreset.allCases)
+  func sendLabelsStayLegibleOnEverySpaceColor(preset: SpacePreset) {
+    let ink = SpaceSwatch.ink(for: preset.rawValue)
+    #expect(ink.fill.contrast(with: ink.label) >= 4.5)
+  }
+
+  @Test(arguments: ["#FFFFFF", "#FFFF00", "#00FF00", "#777777", "#000000", "#00C7BE", "#FF2D55", "#5856D6"])
+  func sendLabelsStayLegibleOnCustomSpaceColors(hex: String) {
+    let ink = SpaceSwatch.ink(for: hex)
+    #expect(ink.fill.contrast(with: ink.label) >= 4.5)
+    #expect(ink.fill.contrast(with: RGB(hex: SpaceSwatch.hex(for: hex))) < 2.5)
+  }
+
+  @Test(arguments: [
+    ("briefcase", "Work", ShareTargets.Glyph.symbol("briefcase")),
+    ("🌱", "Garden", .emoji("🌱")),
+    ("🌱🌱", "Garden", .initial("G")),
+    ("  ", "Garden", .initial("G")),
+    ("", "  ", .symbol("square.stack")),
+  ])
+  func spaceGlyphsFollowTheMacsIcon(icon: String, name: String, expected: ShareTargets.Glyph) {
+    #expect(ShareTargets.glyph(for: SystemSpace(id: "s", name: name, icon: icon)) == expected)
   }
 }

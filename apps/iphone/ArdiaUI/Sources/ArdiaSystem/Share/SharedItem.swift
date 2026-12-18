@@ -17,6 +17,7 @@ public nonisolated struct SharedItem: Hashable, Sendable {
   }
 
   public static let loading = SharedItem(content: .nothing)
+  public static let placeholder = SharedItem(content: .page(CheckedLink(url: "https://example.com/", host: "example.com")), title: "Page Title Placeholder")
 
   public var link: CheckedLink? {
     if case .page(let link) = content { return link }

@@ -9,6 +9,8 @@
     case shareOffline = "share-offline"
     case shareLinks = "share-links"
     case shareRefused = "share-refused"
+    case shareLong = "share-long"
+    case shareSent = "share-sent"
     case action
     case widgets
     case lockScreen = "lock-screen"
@@ -36,6 +38,7 @@
       case .shareNotPaired: model.show(SystemDemo.lisbon, snapshot: .empty)
       case .shareLinks: model.show(SystemDemo.links, snapshot: SystemDemo.snapshot)
       case .shareRefused: model.show(SharedItem(content: .refused(scheme: "javascript")), snapshot: SystemDemo.snapshot)
+      case .shareLong: model.show(SystemDemo.longPage, snapshot: SystemDemo.longSpaceSnapshot)
       case .shareOffline:
         model.show(SystemDemo.lisbon, snapshot: SystemDemo.snapshot)
         model.setOffline(true)
@@ -61,8 +64,13 @@
         Color(uiColor: .systemGray3)
           .ignoresSafeArea()
           .sheet(isPresented: $showsSheet) {
-            ShareSheetView(model: model, icon: DemoFavicon.image)
+            ShareSheetView(model: model, icon: route == .shareLong ? nil : DemoFavicon.image)
               .interactiveDismissDisabled()
+              .task {
+                guard route == .shareSent else { return }
+                try? await Task.sleep(for: .seconds(1))
+                await model.send()
+              }
           }
       }
     }

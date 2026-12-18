@@ -21,10 +21,16 @@
             ToolbarItem(placement: .cancellationAction) {
               Button(role: .close, action: model.cancel)
             }
+            if model.phase == .ready, model.hasPage {
+              ToolbarItem(placement: .primaryAction) {
+                ShareMoreMenu(model: model)
+              }
+            }
           }
       }
       .sensoryFeedback(.success, trigger: model.completions)
       .sensoryFeedback(.error, trigger: model.failures)
+      .sensoryFeedback(.selection, trigger: model.selections)
     }
 
     private var titleText: Text {
@@ -39,108 +45,96 @@
     private var content: some View {
       switch model.phase {
       case .loading:
-        ProgressView()
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-      case .ready:
-        if model.isSearchable {
-          list.searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Spaces"))
-        } else {
-          list
+        List {
+          Section { SharePageHeader(item: .placeholder, icon: nil).redacted(reason: .placeholder) }
         }
+      case .ready:
+        if model.hasPage {
+          ready
+            .scrollEdgeEffectStyle(.soft, for: .bottom)
+            .safeAreaBar(edge: .bottom) { ShareActionBar(model: model) }
+        } else {
+          unavailable
+        }
+      }
+    }
+
+    @ViewBuilder
+    private var ready: some View {
+      if model.isSearchable {
+        list.searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Text("Spaces"))
+      } else {
+        list
       }
     }
 
     private var list: some View {
       List {
-        switch model.item.content {
-        case .page:
-          Section {
+        Section {
+          if model.links.count > 1 {
+            ForEach(model.links, id: \.self) { link in
+              ShareLinkRow(link: link, isSelected: model.item.link == link) { model.choose(link) }
+            }
+          } else {
             SharePageHeader(item: model.item, icon: icon)
-              .listRowInsets(EdgeInsets())
           }
-          if let note = model.saveNote { Section { ShareNoteRow(note: note) } }
-          if let status = model.status { Section { ShareNoteRow(note: ShareNote(status)) } }
-          macSection
-          phoneSection
-        case .links(let links):
+        }
+        if model.status == .notPaired {
           Section {
-            ForEach(links, id: \.self) { link in
-              Button {
-                model.choose(link)
-              } label: {
-                ShareLinkRow(link: link)
+            Button {
+              Task { await model.pairMac() }
+            } label: {
+              Label("Pair a Mac", systemImage: "laptopcomputer")
+            }
+          } footer: {
+            noteFooter
+          }
+        } else if let mac = model.mac {
+          Section {
+            if model.spaces.isEmpty {
+              ShareSpaceRow(name: mac.name, color: "neutral", isSelected: true) {
+                Image(systemName: mac.symbol)
+              } select: {}
+            } else {
+              ForEach(model.visibleSpaces) { space in
+                ShareSpaceRow(name: space.name, color: space.color, isSelected: space.id == model.spaceId) {
+                  ShareSpaceGlyph(space: space)
+                } select: {
+                  model.select(space)
+                }
               }
             }
           } header: {
-            Text("Choose a Link")
+            if !model.spaces.isEmpty { Text("Spaces") }
+          } footer: {
+            noteFooter
           }
-        case .refused:
-          Section { ShareNoteRow(note: .refused) }
-        case .nothing:
-          Section { ShareNoteRow(note: .unsupported) }
         }
       }
-      .listStyle(.insetGrouped)
-      .listSectionSpacing(Spacing.page)
+      .listSectionSpacing(.compact)
       .contentMargins(.top, Spacing.tight, for: .scrollContent)
-      .allowsHitTesting(!model.isFinished)
-      .animation(Motion.handoff.animation, value: model.done)
+      .allowsHitTesting(!model.isBusy)
     }
 
     @ViewBuilder
-    private var macSection: some View {
-      if let mac = model.mac {
-        Section {
-          if model.spaces.isEmpty {
-            Button {
-              model.send(to: nil)
-            } label: {
-              ShareTargetRow(title: Text(verbatim: mac.name), done: model.done == .mac(mac.id)) {
-                Image(systemName: mac.symbol)
-              }
-            }
-          } else {
-            ForEach(model.visibleSpaces) { space in
-              Button {
-                model.send(to: space)
-              } label: {
-                ShareTargetRow(title: Text(verbatim: space.name), done: model.done == .space(space.id)) {
-                  ShareSpaceMark(space: space)
-                }
-              }
-              .accessibilityHint(Text("Sends to \(mac.name)"))
-            }
-          }
-        }
+    private var noteFooter: some View {
+      if let note = model.saveNote {
+        Text(note.detail).foregroundStyle(.red)
+      } else if let status = model.status, status != .notPaired {
+        Text(ShareNote(status).detail)
       }
     }
 
-    private var phoneSection: some View {
-      Section {
-        if model.phoneSpaces.count > 1 {
-          Menu {
-            ForEach(model.phoneSpaces) { space in
-              Button(space.name) { model.addToPhone(space) }
-            }
-          } label: {
-            ShareTargetRow(title: Text("Add to iPhone"), done: model.done == .phone) { Image(systemName: "iphone") }
-          }
-        } else {
-          Button {
-            model.addToPhone(model.phoneSpaces.first)
-          } label: {
-            ShareTargetRow(title: Text("Add to iPhone"), done: model.done == .phone) { Image(systemName: "iphone") }
-          }
+    private var unavailable: some View {
+      let note: ShareNote = if case .refused = model.item.content { .refused } else { .unsupported }
+      return ContentUnavailableView {
+        Label {
+          Text(note.title)
+        } icon: {
+          Image(systemName: note.symbol)
         }
-        Button {
-          Task { await model.openInArdia() }
-        } label: {
-          ShareTargetRow(title: Text("Open in Ardia"), done: model.done == .open && model.opensLater) {
-            Image(systemName: "arrow.up.forward.app")
-          }
-        }
-      } footer: {
-        if model.opensLater { Text("Opens when you open Ardia.") }
+      } description: {
+        Text(note.detail)
       }
     }
   }

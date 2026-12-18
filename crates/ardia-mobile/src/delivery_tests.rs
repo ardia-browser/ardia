@@ -110,6 +110,7 @@ impl Rig {
             entries
                 .filter_map(Result::ok)
                 .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
                 .count()
         })
     }
@@ -315,15 +316,15 @@ async fn a_crash_after_the_handoff_never_sends_twice() {
 async fn duplicate_items_and_racing_drains_deliver_once() {
     let rig = Rig::new().await;
     let (session, profile) = rig.paired().await;
-    rig.enqueue(save_bookmark("https://twice.example/"));
-    rig.enqueue(save_bookmark("https://twice.example/"));
+    let first = rig.enqueue(save_bookmark("https://twice.example/"));
+    assert_eq!(rig.enqueue(save_bookmark("https://twice.example/")), first);
     for n in 0..6 {
         rig.enqueue(send_to_mac(&format!("https://race.example/{n}")));
     }
 
     let (a, b) = tokio::join!(rig.core.ingest_outbox(), rig.core.ingest_outbox());
     let (a, b) = (a.unwrap(), b.unwrap());
-    assert_eq!(a.delivered + b.delivered, 2);
+    assert_eq!(a.delivered + b.delivered, 1);
     assert_eq!(rig.queued(), 6);
 
     session.cycle(phone_browsing(), false, None).await.unwrap();

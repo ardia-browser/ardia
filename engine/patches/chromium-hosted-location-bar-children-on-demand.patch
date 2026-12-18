@@ -134,3 +134,13 @@
    SetTooltipText(content_setting_image_model_->get_tooltip());
  
    if (!content_setting_image_model_->is_visible()) {
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -167,6 +167,7 @@
+       "//chrome/browser/ui/webui:webui_util",
+       "//chrome/browser/ui/webui/cr_components/composebox",
+       "//chrome/browser/ui/webui/omnibox_popup",
++      "//chrome/browser/ui/window_feature_controller",
+       "//chrome/browser/ui/window_metadata",
+       "//chrome/browser/web_applications",
+       "//chrome/browser/web_applications:features",

@@ -683,8 +683,10 @@ int main() {
                 'chrome/browser/ui/views/location_bar/location_bar_view.cc',
                 'chrome/browser/ui/views/location_bar/content_setting_image_view.h',
                 'chrome/browser/ui/views/location_bar/content_setting_image_view.cc',
+                'chrome/browser/ui/views/location_bar/BUILD.gn',
             ],
         )
+        self.assertIn('+      "//chrome/browser/ui/window_feature_controller",', patch)
         self.assertFalse(
             [line for line in patch.splitlines() if line[:1] in '+-' and 'page_action_container' in line],
             'page actions bind to the tab controller and stay built in Init',

@@ -1,5 +1,5 @@
 use super::paths::{Root, paths_touch};
-use super::streams::StreamWatch;
+use super::streams::{StreamWatch, WatchMode};
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask};
 use notify::event::{CreateKind, Flag, MetadataKind, ModifyKind, RemoveKind, RenameMode};
 use notify::{Event, EventKind};
@@ -47,12 +47,14 @@ impl Ancestors {
         plan: Vec<StreamWatch>,
         on_event: impl Fn(notify::Result<Event>) + Send + 'static,
     ) -> (Option<Ancestors>, Vec<StreamWatch>) {
-        let (roots, quiet): (Vec<_>, Vec<_>) = plan.into_iter().partition(|watch| watch.is_root);
+        let (recursive, quiet): (Vec<_>, Vec<_>) = plan
+            .into_iter()
+            .partition(|watch| watch.mode == WatchMode::Recursive);
         let (relay, mut rest) = Self::start(&quiet, on_event).unwrap_or_else(|problem| {
             log::warn!("[watch] folder ancestors share the folders' own watcher: {problem}");
             (None, quiet)
         });
-        rest.extend(roots);
+        rest.extend(recursive);
         (relay, rest)
     }
 

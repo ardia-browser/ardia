@@ -14,7 +14,6 @@ struct State {
     #[cfg(not(windows))]
     ancestors: Option<super::linux::Ancestors>,
     streams: Vec<PathBuf>,
-    root_streams: usize,
     gaps: usize,
     roots: Vec<Root>,
     backoff: super::backoff::Backoff,
@@ -229,7 +228,6 @@ impl FolderWatcher {
                 #[cfg(not(windows))]
                 ancestors: None,
                 streams: Vec::new(),
-                root_streams: 0,
                 gaps: 0,
                 roots: Vec::new(),
                 backoff: Default::default(),
@@ -288,7 +286,6 @@ impl FolderWatcher {
             }
         }
         state.streams.clear();
-        state.root_streams = 0;
         state.gaps = 0;
         state.watcher = None;
         #[cfg(not(windows))]
@@ -304,37 +301,36 @@ impl FolderWatcher {
             return;
         }
         let plan = super::streams::watches(&state.roots);
-        state.gaps = plan.len();
         let weak = Arc::downgrade(shared);
         let noticing = move |event: notify::Result<notify::Event>| {
             if let Some(shared) = weak.upgrade() {
                 noticed(&shared, event);
             }
         };
-        #[cfg(not(windows))]
-        let relay_notice = noticing.clone();
-        let made = notify::recommended_watcher(noticing);
-        let mut watcher = match made {
-            Ok(watcher) => watcher,
-            Err(problem) => {
-                log::warn!("[watch] folders can't be watched: {problem}");
-                return;
-            }
-        };
+        let start = || notify::recommended_watcher(noticing.clone());
+        let mut primary = plan
+            .iter()
+            .any(|watch| watch.mode == WatchMode::Recursive)
+            .then(start);
         #[cfg(not(windows))]
         let plan = {
-            let planned = plan.len();
-            let (relay, plan) = super::linux::Ancestors::watch(plan, relay_notice);
-            state.gaps -= planned - plan.len();
+            let (relay, plan) = super::linux::Ancestors::watch(plan, noticing.clone());
             state.ancestors = relay;
             plan
         };
+        state.gaps = plan.len();
         for watch in plan {
+            let watcher = match primary.get_or_insert_with(start) {
+                Ok(watcher) => watcher,
+                Err(problem) => {
+                    log::warn!("[watch] folders can't be watched: {problem}");
+                    return;
+                }
+            };
             match watcher.watch(&watch.path, recursive_mode(watch.mode)) {
                 Ok(()) => {
                     state.gaps -= 1;
                     state.streams.push(watch.path);
-                    state.root_streams += usize::from(watch.is_root);
                 }
                 Err(problem) => {
                     let denied = matches!(
@@ -349,7 +345,7 @@ impl FolderWatcher {
             }
         }
         if !state.streams.is_empty() {
-            state.watcher = Some(watcher);
+            state.watcher = primary.and_then(Result::ok);
         }
         let moved_on = state
             .roots
@@ -444,7 +440,7 @@ impl FolderWatcher {
                 .delivery_alive
                 .load(std::sync::atomic::Ordering::Acquire);
         let state = self.shared.state.lock();
-        delivering && state.root_streams != 0 && state.covered()
+        delivering && !state.roots.is_empty() && state.covered()
     }
 }
 

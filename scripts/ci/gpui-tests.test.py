@@ -4444,6 +4444,17 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertTrue(stopped.is_set())
         self.assertEqual(ran, ["first"])
 
+    def test_scan_source_tree_keeps_windows_inline_mod_with_preceding_macro_attr(self):
+        src = self.root / "src"
+        src.mkdir(parents=True, exist_ok=True)
+        (src / "lib.rs").write_text(
+            "#[custom_test_gen]\n#[cfg(windows)]\nmod generated {\n    fn helper() {}\n}\n",
+            encoding="utf-8",
+        )
+        prefixes, direct = gpui.scan_source_tree(src, "windows")
+        self.assertEqual(prefixes, {"generated::"})
+        self.assertEqual(direct, set())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -859,6 +859,31 @@ def text_has_platform_cfg(text, platform):
     return False
 
 
+def preceding_outer_attrs(text, pos):
+    cursor = pos
+    while cursor > 0:
+        end = cursor
+        while end > 0 and text[end - 1].isspace():
+            end -= 1
+        if end == 0 or text[end - 1] != "]":
+            break
+        depth = 0
+        idx = end - 1
+        while idx >= 0:
+            ch = text[idx]
+            if ch == "]":
+                depth += 1
+            elif ch == "[":
+                depth -= 1
+                if depth == 0:
+                    break
+            idx -= 1
+        if depth != 0 or idx == 0 or text[idx - 1] != "#":
+            break
+        cursor = idx - 1
+    return text[cursor:pos]
+
+
 def windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
     sources = list(inline)
     starts = tuple(prefixes)
@@ -927,7 +952,7 @@ def scan_source_tree(root, platform):
                 for owner in owners(match.start(), followed.group(1)):
                     prefixes.add(f"{owner}::")
                     if platform == "windows" and followed[0].endswith("{"):
-                        inline.append((owner, followed[0][:-1] + brace_body(text, followed.end() - 1)))
+                        inline.append((owner, preceding_outer_attrs(text, match.start()) + followed[0][:-1] + brace_body(text, followed.end() - 1)))
         if "macro_rules!" in text and f'cfg!(target_os = "{platform}")' in text:
             prefixes.update(f"{base}::" if base else "" for base in bases)
         for match in TEST_FN.finditer(text):

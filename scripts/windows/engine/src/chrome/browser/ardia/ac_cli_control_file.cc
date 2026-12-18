@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -68,12 +69,12 @@ struct RenameInfo {
 static_assert(offsetof(RenameInfo, root) == sizeof(void*));
 static_assert(offsetof(RenameInfo, name) == sizeof(void*) * 2 + sizeof(ULONG));
 
-base::Lock& PublishLock() {
+base::Lock& FolderLock() {
   static base::NoDestructor<base::Lock> lock;
   return *lock;
 }
 
-uint64_t g_live_generation = 0;
+std::atomic<uint64_t> g_live_generation{0};
 
 base::win::ScopedHandle& PublishedFolder() {
   static base::NoDestructor<base::win::ScopedHandle> folder;
@@ -123,8 +124,9 @@ std::wstring TokenSid(HANDLE token, TOKEN_INFORMATION_CLASS what) {
 }
 
 std::optional<policy::Identity> ProcessIdentity() {
+  static base::NoDestructor<base::Lock> lock;
   static base::NoDestructor<std::optional<policy::Identity>> cached;
-  base::AutoLock hold(PublishLock());
+  base::AutoLock hold(*lock);
   if (!cached->has_value()) {
     HANDLE raw = nullptr;
     if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &raw)) {
@@ -280,14 +282,53 @@ bool RenameInto(HANDLE folder, HANDLE file, const std::wstring& name) {
       set(file, &io, &info, sizeof(info), kFileRenameInformation));
 }
 
+constexpr ULONG kObjCaseInsensitive = 0x00000040;
+constexpr ULONG kFileCreate = 0x00000002;
+constexpr ULONG kFileNonDirectoryFile = 0x00000040;
+constexpr ULONG kFileSynchronousIoNonalert = 0x00000020;
+constexpr ULONG kFileOpenReparsePoint = 0x00200000;
+
+base::win::ScopedHandle CreateChild(HANDLE folder,
+                                    std::wstring name,
+                                    PSECURITY_DESCRIPTOR security) {
+  static const auto create = NtCall<LONG(NTAPI*)(
+      HANDLE*, ACCESS_MASK, OBJECT_ATTRIBUTES*, IO_STATUS_BLOCK*,
+      LARGE_INTEGER*, ULONG, ULONG, ULONG, ULONG, void*, ULONG)>(
+      "NtCreateFile");
+  if (!create || name.empty() || name.size() > MAX_PATH ||
+      name.find_first_of(L"\\/") != std::wstring::npos) {
+    ::SetLastError(ERROR_INVALID_NAME);
+    return base::win::ScopedHandle();
+  }
+  const USHORT bytes = static_cast<USHORT>(name.size() * sizeof(wchar_t));
+  UNICODE_STRING leaf{bytes, bytes, name.data()};
+  OBJECT_ATTRIBUTES attributes;
+  InitializeObjectAttributes(&attributes, &leaf, kObjCaseInsensitive, folder,
+                             security);
+  IO_STATUS_BLOCK io{};
+  HANDLE file = nullptr;
+  if (!NtSucceeded(create(
+          &file,
+          FILE_GENERIC_WRITE | DELETE | READ_CONTROL | FILE_READ_ATTRIBUTES |
+              SYNCHRONIZE,
+          &attributes, &io, nullptr, FILE_ATTRIBUTE_NORMAL, 0, kFileCreate,
+          kFileOpenReparsePoint | kFileNonDirectoryFile |
+              kFileSynchronousIoNonalert,
+          nullptr, 0))) {
+    return base::win::ScopedHandle();
+  }
+  return base::win::ScopedHandle(file);
+}
+
 base::win::ScopedHandle OpenChild(HANDLE folder, std::wstring name) {
-  constexpr ULONG kObjCaseInsensitive = 0x00000040;
-  constexpr ULONG kFileNonDirectoryFile = 0x00000040;
-  constexpr ULONG kFileSynchronousIoNonalert = 0x00000020;
-  constexpr ULONG kFileOpenReparsePoint = 0x00200000;
   static const auto open =
       NtCall<LONG(NTAPI*)(HANDLE*, ACCESS_MASK, OBJECT_ATTRIBUTES*,
                           IO_STATUS_BLOCK*, ULONG, ULONG)>("NtOpenFile");
+  if (!open || name.empty() || name.size() > MAX_PATH ||
+      name.find_first_of(L"\\/") != std::wstring::npos) {
+    ::SetLastError(ERROR_INVALID_NAME);
+    return base::win::ScopedHandle();
+  }
   const USHORT bytes = static_cast<USHORT>(name.size() * sizeof(wchar_t));
   UNICODE_STRING leaf{bytes, bytes, name.data()};
   OBJECT_ATTRIBUTES attributes;
@@ -295,10 +336,6 @@ base::win::ScopedHandle OpenChild(HANDLE folder, std::wstring name) {
                              nullptr);
   IO_STATUS_BLOCK io{};
   HANDLE file = nullptr;
-  if (!open || name.empty() || name.size() > MAX_PATH) {
-    ::SetLastError(ERROR_INVALID_NAME);
-    return base::win::ScopedHandle();
-  }
   if (!NtSucceeded(open(&file, DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
                         &attributes, &io, kShareAll,
                         kFileOpenReparsePoint | kFileNonDirectoryFile |
@@ -335,8 +372,7 @@ base::FilePath ControlFilePath() {
 }
 
 void SetLiveGeneration(uint64_t generation) {
-  base::AutoLock hold(PublishLock());
-  g_live_generation = generation;
+  g_live_generation.store(generation, std::memory_order_seq_cst);
 }
 
 std::string WriteControlFile(const base::FilePath& path,
@@ -376,17 +412,11 @@ std::string WriteControlFile(const base::FilePath& path,
     return failed + LastErrorText();
   }
   const Local owner_only(raw);
-  SECURITY_ATTRIBUTES attributes{sizeof(attributes), raw, FALSE};
   const std::wstring name = path.BaseName().value();
-  const std::wstring temp = policy::ChildPath(
-      folder->final_path,
+  const std::wstring temp =
       L"." + name + L"." +
-          base::ASCIIToWide(base::HexEncode(base::RandBytesAsVector(8))));
-  const base::win::ScopedHandle file(::CreateFileW(
-      temp.c_str(),
-      GENERIC_WRITE | DELETE | READ_CONTROL | FILE_READ_ATTRIBUTES, 0,
-      &attributes, CREATE_NEW,
-      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+      base::ASCIIToWide(base::HexEncode(base::RandBytesAsVector(8)));
+  const base::win::ScopedHandle file = CreateChild(dir.get(), temp, raw);
   if (!file.is_valid()) {
     return failed + LastErrorText();
   }
@@ -398,17 +428,25 @@ std::string WriteControlFile(const base::FilePath& path,
     error = "it couldn't be made readable only by you";
   } else if (!WriteAll(file.get(), contents)) {
     error = LastErrorText();
-  } else {
-    base::AutoLock hold(PublishLock());
-    if (!policy::Publishes(g_live_generation, generation)) {
-      Dispose(file.get());
-      return "The control server stopped.";
-    }
-    if (RenameInto(dir.get(), file.get(), name)) {
-      PublishedFolder() = std::move(dir);
-      return std::string();
-    }
+  } else if (!policy::Publishes(
+                 g_live_generation.load(std::memory_order_seq_cst),
+                 generation)) {
+    Dispose(file.get());
+    return "The control server stopped.";
+  } else if (!RenameInto(dir.get(), file.get(), name)) {
     error = LastErrorText();
+  } else if (!policy::Publishes(
+                 g_live_generation.load(std::memory_order_seq_cst),
+                 generation)) {
+    if (!Dispose(file.get())) {
+      base::AutoLock hold(FolderLock());
+      PublishedFolder() = std::move(dir);
+    }
+    return "The control server stopped.";
+  } else {
+    base::AutoLock hold(FolderLock());
+    PublishedFolder() = std::move(dir);
+    return std::string();
   }
   Dispose(file.get());
   return failed + error;
@@ -428,7 +466,7 @@ void DeleteStaleControlFile(const base::FilePath& path) {
 void DeleteControlFile(const base::FilePath& path) {
   base::win::ScopedHandle published;
   {
-    base::AutoLock hold(PublishLock());
+    base::AutoLock hold(FolderLock());
     published = std::move(PublishedFolder());
   }
   if (path.empty() || !published.is_valid()) {

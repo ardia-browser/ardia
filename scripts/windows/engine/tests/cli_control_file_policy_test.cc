@@ -80,11 +80,6 @@ void TestLocalDrivePaths() {
   assert(!IsLocalDrivePath(L""));
 }
 
-void TestChildPaths() {
-  assert(ChildPath(L"\\\\?\\C:\\Ardia", L"a.json") == L"\\\\?\\C:\\Ardia\\a.json");
-  assert(ChildPath(L"\\\\?\\C:\\", L"a.json") == L"\\\\?\\C:\\a.json");
-}
-
 void TestSids() {
   assert(ValidSid(kUser));
   assert(ValidSid(kLocalSystem));
@@ -303,7 +298,6 @@ void TestGenerations() {
 
 int main() {
   TestLocalDrivePaths();
-  TestChildPaths();
   TestSids();
   TestOwnerOnlySddl();
   TestFolderShape();

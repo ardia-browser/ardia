@@ -83,12 +83,6 @@ inline bool IsLocalDrivePath(std::wstring_view path) {
          ((drive >= L'A' && drive <= L'Z') || (drive >= L'a' && drive <= L'z'));
 }
 
-inline std::wstring ChildPath(std::wstring_view folder,
-                              std::wstring_view leaf) {
-  return std::wstring(folder) + (folder.ends_with(L'\\') ? L"" : L"\\") +
-         std::wstring(leaf);
-}
-
 inline bool Owns(const Identity& who, std::wstring_view sid) {
   return ValidSid(sid) && (sid == who.user || sid == who.owner);
 }

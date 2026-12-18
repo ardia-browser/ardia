@@ -115,7 +115,6 @@ struct SearchStage: View {
     #if canImport(UIKit)
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
       if let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect { raisedKeyboard.top = end.minY }
-      Task { launchOpen() }
     }
     #endif
     .onChange(of: query.scope) { was, now in
@@ -161,17 +160,17 @@ struct SearchStage: View {
 
   private func phonePanel(container: CGSize, field: CGRect, safeTop: CGFloat) -> some View {
     let top = safeTop + Spacing.page
-    let width = max(container.width - 2 * SearchGeometry.panelInset, 0)
-    let bottom = max(field.minY - SearchGeometry.fieldGap, 0)
-    let radius = field.height / 2 + SearchGeometry.fieldGap
-    let panel = UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius, style: .continuous)
+    let width = container.width
+    let contentBottom = max(field.minY - SearchGeometry.fieldGap, 0)
+    let tuck = SearchGeometry.keyboardTuck
+    let panel = RoundedRectangle(cornerRadius: SearchGeometry.keyboardCornerRadius, style: .continuous)
     return companion(width: width)
       .frame(width: width)
-      .padding(.bottom, container.height - bottom + BackdropTiming.overhang)
+      .padding(.bottom, max(container.height - contentBottom, 0) + tuck)
       .clipShape(panel)
       .glassEffect(panelGlass, in: panel)
-      .padding(.bottom, -BackdropTiming.overhang)
-      .modifier(MorphOpacity(progress: reduceMotion ? 1 : morph, from: SearchMorph.companionStart, to: 1))
+      .padding(.bottom, -tuck)
+      .modifier(MorphOpacity(progress: reduceMotion ? 1 : morph, from: machine.isFolding ? SearchMorph.companionFoldEnd : SearchMorph.companionStart, to: 1))
       .opacity((reduceMotion ? crossfade : 1) * companionOpacity(height: container.height))
       .allowsHitTesting(machine.isLive)
       .frame(height: max(container.height - top, 0), alignment: .bottom)
@@ -202,8 +201,7 @@ struct SearchStage: View {
         shown: backdropShown,
         incognito: incognito,
         reduceMotion: reduceMotion,
-        dimmed: usesSearchTint,
-        blurs: !usesSearchTint || BackdropMaterial.forClarity(searchClarity) == .frosted
+        dimmed: usesSearchTint
       )
       .opacity(backdropOpacity)
       Color.clear
@@ -239,10 +237,11 @@ struct SearchStage: View {
   private func fieldGlass(progress: Double) -> Glass {
     let search = usesSearchTint ? GlassTokens.searchFieldTint.resolved(for: fieldScheme).color : nil
     let fade = SearchMorph.anchorTint(progress)
-    guard !incognito, let anchor = session.anchor, let tint = model.searchAnchors[anchor]?.tint, fade > 0 else {
+    guard !incognito, let anchor = session.anchor, fade > 0 else {
       return search.map { Glass.regular.tint($0) } ?? .regular
     }
-    return .regular.tint(tint.color.mix(with: search ?? .clear, by: 1 - fade))
+    let resting = model.searchAnchors[anchor]?.tint?.color ?? .clear
+    return .regular.tint(resting.mix(with: search ?? .clear, by: 1 - fade))
   }
 
   private var anchorGlyph: SearchAnchorGlyph? {
@@ -405,6 +404,7 @@ struct SearchStage: View {
   }
 
   private func open() {
+    guard model.shell.search == session else { return }
     restingAnchor = liveAnchor
     if !session.query.isEmpty {
       query.update(session.query)
@@ -420,7 +420,6 @@ struct SearchStage: View {
     }
     crossfade = 1
     Task {
-      try? await Task.sleep(for: SearchMorph.keyboardWait)
       if generation == machine.generation { launchOpen() }
     }
   }
@@ -434,7 +433,7 @@ struct SearchStage: View {
     let generation = machine.generation
     let target = CGFloat(machine.target)
     backdropShown = target == 1
-    withAnimation(animation ?? SearchMorph.travel.animation) {
+    withAnimation(animation ?? SearchMorph.travel.animation, completionCriteria: target == 0 ? .removed : .logicallyComplete) {
       morph = target
       if target == 0 { drag = 0 }
     } completion: {
@@ -443,7 +442,17 @@ struct SearchStage: View {
   }
 
   private func settle(_ generation: Int) {
-    guard machine.settled(generation) == .handBack, let closeEpoch else { return }
+    let wasOpening = machine.phase == .opening
+    let effect = machine.settled(generation)
+    if SearchMorph.reselectsOnLanding(
+      landed: wasOpening && machine.phase == .open,
+      editsPage: query.context.currentPage != nil,
+      opened: session.query,
+      typed: query.text
+    ) {
+      selectAllToken += 1
+    }
+    guard effect == .handBack, let closeEpoch else { return }
     var transaction = Transaction()
     transaction.disablesAnimations = true
     withTransaction(transaction) { model.finishSearchClose(closeEpoch) }

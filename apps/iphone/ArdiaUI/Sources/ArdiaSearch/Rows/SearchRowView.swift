@@ -2,10 +2,12 @@ import ArdiaDesign
 import SwiftUI
 
 nonisolated enum RowMetrics {
-  static let minHeight = HitTarget.control
-  static let tile = Spacing.section
-  static let leadingInset = Spacing.small
-  static let trailingInset: CGFloat = 10
+  static let minHeight = HitTarget.minimum
+  static let verticalInset: CGFloat = 10
+  static let favicon: CGFloat = 28
+  static let tile = favicon
+  static let leadingInset = SearchGeometry.fieldLeading
+  static let trailingInset = SearchGeometry.fieldLeading
 }
 
 nonisolated enum SymbolSlot {
@@ -70,8 +72,7 @@ struct SearchRowView: View, Equatable {
     let detail = supportingText
     return HStack(spacing: Spacing.small) {
       leading
-        .frame(width: RowMetrics.tile, height: RowMetrics.tile)
-        .background(ink(.field), in: .rect(cornerRadius: Radius.control, style: .continuous))
+        .frame(width: RowMetrics.tile)
       VStack(alignment: .leading, spacing: Spacing.scale[2]) {
         titleText
           .textRole(row.queryText == nil ? .label : .body)
@@ -90,7 +91,7 @@ struct SearchRowView: View, Equatable {
     }
     .padding(.leading, RowMetrics.leadingInset)
     .padding(.trailing, RowMetrics.trailingInset)
-    .padding(.vertical, Spacing.hairline)
+    .padding(.vertical, RowMetrics.verticalInset)
     .frame(minHeight: RowMetrics.minHeight)
     .contentShape(.rect)
     .accessibilityElement(children: .combine)
@@ -106,7 +107,7 @@ struct SearchRowView: View, Equatable {
         .foregroundStyle(ink(.supporting))
         .accessibilityHidden(true)
     } else {
-      Favicon(image: nil, pageURL: row.pageURL, size: FaviconSize.row)
+      Favicon(image: nil, pageURL: row.pageURL, size: RowMetrics.favicon)
     }
   }
 
@@ -134,8 +135,9 @@ struct SearchRowView: View, Equatable {
     case .page(let url, let title, nil), .currentPage(let url, let title):
       guard !title.isEmpty, let host = Monogram.host(of: url), host != title else { return nil }
       return host
-    case .macTab(_, _, let device):
-      return device.isEmpty ? nil : device
+    case .macTab(let url, let title, _):
+      guard let host = Monogram.host(of: url), host != title else { return nil }
+      return host
     default:
       return row.detail
     }

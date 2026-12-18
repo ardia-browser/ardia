@@ -81,6 +81,7 @@ struct SearchCompanion: View {
         SearchPinsRow(
           pins: query.idle.pins,
           width: width,
+          columnLimit: rowsBelowField ? .max : PinMetrics.phoneColumns,
           showsTitles: fontScale < LargeTextThreshold.hidesPinTitles,
           menusLive: menusLive,
           open: pinActions.open,

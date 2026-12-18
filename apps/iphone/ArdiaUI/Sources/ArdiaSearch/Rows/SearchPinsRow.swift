@@ -7,16 +7,29 @@ nonisolated enum PinMetrics {
   static let corner: CGFloat = Radius.control
   static let column: CGFloat = 80
   static let spacing: CGFloat = Spacing.page
-  static let side: CGFloat = Spacing.page
+  static let side: CGFloat = SearchGeometry.fieldGap + SearchGeometry.fieldLeading - (column - face) / 2
+  static let phoneColumns = 4
 
-  static func columns(width: CGFloat) -> Int {
-    max(Int(((width - 2 * side + spacing) / column).rounded(.down)), 1)
+  static func columns(width: CGFloat, limit: Int = .max) -> Int {
+    min(max(Int(((width - 2 * side + spacing) / column).rounded(.down)), 1), max(limit, 1))
+  }
+
+  static func slot(width: CGFloat, limit: Int = .max) -> CGFloat {
+    let count = CGFloat(columns(width: width, limit: limit))
+    return max(min(column, (width - 2 * side - spacing * (count - 1)) / count), face)
+  }
+
+  static func gap(width: CGFloat, limit: Int = .max) -> CGFloat {
+    let count = CGFloat(columns(width: width, limit: limit))
+    guard count > 1 else { return 0 }
+    return max((width - 2 * side - slot(width: width, limit: limit) * count) / (count - 1), 0)
   }
 }
 
 struct SearchPinsRow: View {
   let pins: [OmniboxPin]
   let width: CGFloat
+  let columnLimit: Int
   let showsTitles: Bool
   let menusLive: Bool
   let open: (PinnedLink) -> Void
@@ -24,13 +37,14 @@ struct SearchPinsRow: View {
   let share: (String) -> Void
 
   var body: some View {
-    let shown = Array(pins.prefix(PinMetrics.columns(width: width)))
-    HStack(spacing: PinMetrics.spacing) {
+    let shown = Array(pins.prefix(PinMetrics.columns(width: width, limit: columnLimit)))
+    HStack(spacing: PinMetrics.gap(width: width, limit: columnLimit)) {
       ForEach(shown) { pin in
         tile(pin)
-          .frame(maxWidth: .infinity)
+          .frame(width: PinMetrics.slot(width: width, limit: columnLimit))
       }
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, PinMetrics.side)
     .padding(.top, Spacing.hairline)
     .padding(.bottom, Spacing.tight)
@@ -77,7 +91,7 @@ struct SearchPinsRow: View {
           Favicon(image: nil, pageURL: url, size: PinMetrics.face)
         case .folder:
           RoundedRectangle(cornerRadius: PinMetrics.corner, style: .continuous)
-            .fill(.primary.opacity(0.08))
+            .fill(.fill)
             .overlay {
               Image(systemName: "folder.fill")
                 .font(.system(size: 22))

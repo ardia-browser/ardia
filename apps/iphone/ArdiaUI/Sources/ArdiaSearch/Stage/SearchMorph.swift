@@ -7,9 +7,13 @@ nonisolated enum SearchMorph {
   static let contentFadeEnd = 0.85
   static let glyphShrink = 0.72
   static let companionStart = 0.55
+  static let companionFoldEnd = 0.15
   static let tintFadeEnd = 0.6
   static let travel = Motion.snap
-  static let keyboardWait: Duration = .milliseconds(300)
+
+  static func reselectsOnLanding(landed: Bool, editsPage: Bool, opened: String, typed: String) -> Bool {
+    landed && editsPage && !opened.isEmpty && typed == opened
+  }
 
   static func ramp(_ progress: Double, from start: Double, to end: Double) -> Double {
     guard end > start else { return progress >= end ? 1 : 0 }

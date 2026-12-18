@@ -87,14 +87,11 @@ nonisolated public enum ClearDataCopy {
       : String(localized: "Open tabs stay open, and you stay signed in to websites.")
   }
 
-  public static func footer(_ choice: ClearChoice, range: ClearRange, syncs: Bool) -> String {
+  public static func footer(_ choice: ClearChoice, range: ClearRange, syncs: Bool) -> String? {
     let choice = choice.effective(for: range)
-    if choice.isEmpty { return String(localized: "Choose what to clear.") }
     var lines: [String] = []
-    if choice.history {
-      lines.append(syncs ? String(localized: "History clears from this iPhone. Your Mac’s history stays on your Mac.") : String(localized: "History clears from this iPhone."))
-    }
-    lines.append(choice.cookies ? String(localized: "Clearing cookies signs you out of websites.") : String(localized: "You’ll stay signed in to websites."))
-    return lines.joined(separator: " ")
+    if choice.history, syncs { lines.append(String(localized: "Your Mac keeps its history.")) }
+    if choice.cookies { lines.append(String(localized: "You’ll be signed out of websites.")) }
+    return lines.isEmpty ? nil : lines.joined(separator: " ")
   }
 }

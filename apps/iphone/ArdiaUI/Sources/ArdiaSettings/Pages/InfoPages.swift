@@ -10,14 +10,9 @@ struct DefaultBrowserPage: View {
     let isDefault = services.offers.isDefaultBrowser
     ScrollView {
       VStack(spacing: Spacing.large) {
-        VStack(spacing: Spacing.tight) {
-          Text(isDefault ? String(localized: "Ardia Is Your Default Browser") : String(localized: "Make Ardia Your Default Browser"))
-            .font(.title2.bold())
-            .multilineTextAlignment(.center)
-          Text(isDefault ? String(localized: "Links from other apps open in Ardia.") : String(localized: "Links from other apps will open in Ardia."))
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-        }
+        Text(isDefault ? String(localized: "Ardia Is Your Default Browser") : String(localized: "Make Ardia Your Default Browser"))
+          .font(.title2.bold())
+          .multilineTextAlignment(.center)
         if !isDefault {
           VStack(spacing: 0) {
             step(String(localized: "1. Open Ardia in Settings")) { SettingsIconTile(systemImage: "gearshape.fill", tint: SettingsTint.neutral) }
@@ -79,7 +74,7 @@ struct PasswordsPage: View {
               Button(String(localized: "Clear Never-Saved Sites")) { actions.run(.clearNeverSaved) }
             }
           } footer: {
-            Text(SettingsCopy.offerToSaveFooter(neverSaved: state.neverSaved))
+            Text(SettingsCopy.offerToSaveFooter)
           }
         }
       }
@@ -108,8 +103,6 @@ struct AboutPage: View {
         ExternalLinkRow(title: "ardia.dev") { actions.run(.openInNewTab("https://ardia.dev")) }
         ExternalLinkRow(title: String(localized: "Release Notes")) { actions.run(.openInNewTab("https://ardia.dev/release-notes")) }
         ExternalLinkRow(title: String(localized: "Source Code")) { actions.run(.openInNewTab("https://github.com/ardia-browser/ardia")) }
-      } footer: {
-        Text("No accounts. Your data stays on your devices and in your iCloud Drive.")
       }
       Section {
         NavigationLink(SettingsPage.licenses.title, value: SettingsPage.licenses)

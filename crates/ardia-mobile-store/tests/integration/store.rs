@@ -68,8 +68,22 @@ fn tabs_and_settings_survive_a_reopen() {
 }
 
 #[test]
-fn archive_inactive_tabs_defaults_to_one_day() {
+fn archive_inactive_tabs_defaults_to_never_and_keeps_an_explicit_day() {
     let dir = tempfile::tempdir().unwrap();
+    {
+        let store = open_store(dir.path());
+        assert_eq!(
+            store.setting(SettingKey::AutoArchiveInterval),
+            SettingValue::Text("never".into())
+        );
+        store
+            .set_setting(
+                SettingKey::AutoArchiveInterval,
+                &SettingValue::Text("day".into()),
+            )
+            .unwrap();
+        store.close().unwrap();
+    }
     let store = open_store(dir.path());
     assert_eq!(
         store.setting(SettingKey::AutoArchiveInterval),

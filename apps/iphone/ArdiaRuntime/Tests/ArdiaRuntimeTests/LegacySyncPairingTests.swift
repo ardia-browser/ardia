@@ -24,7 +24,7 @@ struct LegacySyncPairingTests {
     let subfolderField = subfolder.map { "\"subfolder\":\"\($0)\"," } ?? ""
     let retiringField = retiring.map { ",\"retiringDeviceId\":\"\($0)\"" } ?? ""
     return """
-      {"deviceId":"\(Self.deviceId)","deviceName":"Luke’s iPhone","folder":{"bookmark":"\(bookmark)",\(subfolderField)"name":"Ardia Sync"},\
+      {"deviceId":"\(Self.deviceId)","deviceName":"iPhone","folder":{"bookmark":"\(bookmark)",\(subfolderField)"name":"Ardia Sync"},\
       "enabled":\(enabled),"setupAt":786543210.123,"lastSyncedAt":786549999.5,"selectedProfileId":"p1","outOfSync":\(outOfSync),\
       "visitsSyncedThrough":786540000,"chainSeen":true,"loginsAwaitFolderRead":false\(retiringField)}
       """
@@ -53,7 +53,7 @@ struct LegacySyncPairingTests {
     }
     #expect(asked == [Self.deviceId])
     #expect(pairing.deviceId == Self.deviceId)
-    #expect(pairing.deviceName == "Luke’s iPhone")
+    #expect(pairing.deviceName == "iPhone")
     #expect(pairing.chainSeen)
     #expect(pairing.folderSubfolder == "Ardia Sync")
     #expect(pairing.folderName == "Ardia Sync")

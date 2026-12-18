@@ -22,7 +22,7 @@ struct BookmarksList: View {
           } else if parent != nil {
             ContentUnavailableView("Empty Folder", systemImage: "folder")
           } else if syncOn {
-            ContentUnavailableView("No Bookmarks", systemImage: "book", description: Text("Bookmarks you save on your Mac show up here."))
+            ContentUnavailableView("No Bookmarks", systemImage: "book")
           } else {
             ContentUnavailableView {
               Label("No Bookmarks", systemImage: "book")

@@ -12,12 +12,12 @@ import Testing
     let choice = ClearChoice(history: false, cache: false, cookies: false, archive: true)
     #expect(choice.effective(for: .today).isEmpty)
     #expect(ClearDataCopy.title(choice, range: .allTime) == "Clear Archived Tabs from all time?")
-    #expect(ClearDataCopy.footer(choice, range: .today, syncs: false) == "Choose what to clear.")
+    #expect(ClearDataCopy.footer(choice, range: .today, syncs: true) == nil)
   }
 
-  @Test func footerWarnsAboutSigningOut() {
-    let footer = ClearDataCopy.footer(ClearChoice(history: true, cache: false, cookies: true), range: .today, syncs: true)
-    #expect(footer == "History clears from this iPhone. Your Mac’s history stays on your Mac. Clearing cookies signs you out of websites.")
+  @Test func footerSaysOnlyWhatChangesBeyondThisIPhone() {
+    #expect(ClearDataCopy.footer(ClearChoice(history: true, cache: false, cookies: true), range: .today, syncs: true) == "Your Mac keeps its history. You’ll be signed out of websites.")
+    #expect(ClearDataCopy.footer(ClearChoice(history: true, cache: true, cookies: false), range: .today, syncs: false) == nil)
     #expect(ClearDataCopy.message(ClearChoice()) == "Open tabs stay open, and you stay signed in to websites.")
   }
 
@@ -38,7 +38,8 @@ import Testing
 
 @Suite struct StatusWordsTests {
   @Test func syncRowWordsPerState() {
-    #expect(SettingsCopy.syncRow(.off) == StatusLine("Every tab, anywhere."))
+    #expect(SettingsCopy.syncRow(.off) == StatusLine("Off"))
+    #expect(SettingsCopy.syncHero(.off) == nil)
     #expect(SettingsCopy.syncRow(SyncSummary(isEnabled: true, attention: .folder)) == StatusLine("Choose Your Sync Folder Again", isWarning: true))
     #expect(SettingsCopy.syncRow(SyncSummary(isEnabled: true, attention: .phrase)).text == "Enter Recovery Phrase")
     #expect(SettingsCopy.syncRow(SyncSummary(isEnabled: true, attention: .reset)).text == "Out of Sync")
@@ -58,20 +59,15 @@ import Testing
   }
 
   @Test func passwordsFootersAreBrief() {
-    #expect(SettingsCopy.passwordsFillFooter == "Only in Ardia, including private tabs. Requires Face ID or your passcode.")
-    #expect(SettingsCopy.offerToSaveFooter(neverSaved: 0) == "Saved passwords sync to your Mac. No prompts in private tabs.")
-    #expect(SettingsCopy.offerToSaveFooter(neverSaved: 1) == "Saved passwords sync to your Mac. No prompts in private tabs. 1 site is never offered.")
-    #expect(SettingsCopy.offerToSaveFooter(neverSaved: 1200) == "Saved passwords sync to your Mac. No prompts in private tabs. 1,200 sites are never offered.")
+    #expect(SettingsCopy.passwordsFillFooter == "Asks for Face ID or your passcode. Off in Incognito.")
+    #expect(SettingsCopy.offerToSaveFooter == "Saved passwords sync to your Mac.")
   }
 
-  @Test func filterCountsOnlyEnabledLists() {
-    let lists = [
-      FilterListRow(id: "a", title: "A", group: "Ads", isOn: true, rules: 1000),
-      FilterListRow(id: "b", title: "B", group: "Ads", isOn: false, rules: 50),
-      FilterListRow(id: "c", title: "C", group: "Privacy", isOn: true, rules: 1),
-    ]
-    #expect(SettingsCopy.filterSummary(lists) == "2 lists · 1,001 rules")
-    #expect(SettingsCopy.filterSummary([lists[0]]) == "1 list · 1,000 rules")
+  @Test func filterRowsReportStateNotRuleCounts() {
+    #expect(SettingsCopy.filterListStatus(FilterListRow(id: "a", title: "A", group: "Ads", isOn: true, rules: 1000)) == nil)
+    #expect(SettingsCopy.filterListStatus(FilterListRow(id: "b", title: "B", group: "Ads", isOn: false, rules: 50)) == nil)
+    #expect(SettingsCopy.filterListStatus(FilterListRow(id: "c", title: "C", group: "Ads", isOn: true, status: .failed("Offline"))) == StatusLine("Couldn’t Update", isWarning: true))
+    #expect(SettingsCopy.filterListStatus(FilterListRow(id: "d", title: "D", group: "Ads", isOn: true, status: .updating)) == StatusLine("Updating…"))
     #expect(SettingsCopy.trustedValue([]) == "None")
     #expect(SettingsCopy.trustedValue(["a.com", "b.com"]) == "2")
     #expect(SettingsCopy.myFiltersValue("! comment\n||ads.example.com^\n\nexample.com##.x") == "2")

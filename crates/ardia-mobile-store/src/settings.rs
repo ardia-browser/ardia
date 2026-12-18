@@ -155,7 +155,7 @@ fn language_code(raw: &str) -> bool {
 }
 
 settings! {
-    AutoArchiveInterval = "tabs.autoArchiveInterval", Kind::Choice(AUTO_ARCHIVE), SettingValue::Text("day".into());
+    AutoArchiveInterval = "tabs.autoArchiveInterval", Kind::Choice(AUTO_ARCHIVE), SettingValue::Text("never".into());
     NightShade = "browsing.nightShade", Kind::Choice(NIGHT_SHADE), SettingValue::Text("disabled".into());
     AdaptiveDarkSites = "browsing.adaptiveDarkSites", Kind::Pattern(adaptive_dark_sites), SettingValue::Text("{}".into());
     SwipeNavigation = "browsing.swipeNavigation", Kind::Choice(SWIPE), SettingValue::Text("screenEdges".into());
@@ -396,10 +396,10 @@ mod tests {
     }
 
     #[test]
-    fn auto_archive_defaults_to_one_day() {
+    fn auto_archive_defaults_to_never() {
         assert_eq!(
             Settings::default().get(SettingKey::AutoArchiveInterval),
-            SettingValue::Text("day".into())
+            SettingValue::Text("never".into())
         );
     }
 

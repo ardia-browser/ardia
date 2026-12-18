@@ -18,8 +18,9 @@ struct AppearancePage: View {
     let editedPreset = services.text(.color).flatMap(SpacePreset.init(rawValue:)).flatMap { services.editedPreset($0) == nil ? nil : $0 }
     Form {
       Section {
-        AppearancePreview(look: look, style: style, clarity: clarity, matchesPage: services.bool(.barMatchesPage))
-          .padding(.vertical, Spacing.hairline)
+        AppearancePreview(look: look, clarity: clarity)
+          .listRowInsets(EdgeInsets())
+          .listRowBackground(Color.clear)
       }
       Section(String(localized: "Color")) {
         SwatchGrid(services: services, selected: services.selectedSwatch(shown: look)) { choice in
@@ -366,91 +367,100 @@ struct StyleThumb: View {
 
 struct AppearancePreview: View {
   let look: SpaceLook
-  let style: InterfaceStyle
   let clarity: GlassClarity
-  let matchesPage: Bool
+  var trailingSymbol = "plus"
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+  private static let height: CGFloat = 196
+  private static let corner: CGFloat = 26
+  private static let inset: CGFloat = 10
 
   var body: some View {
-    let pageDark = colorScheme == .light
-    let page = pageDark ? ColorRoles.previewDarkPage.color : Color.white
-    let ink = pageDark ? Color.white : Color.black
-    VStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: 10) {
-        Capsule().fill(ink.opacity(0.85)).frame(width: 170, height: 13)
-        Rectangle().fill(ink.opacity(0.14)).frame(height: 1)
-        Capsule().fill(ink.opacity(0.16)).frame(width: 270, height: 8)
-        Capsule().fill(RGBA(look.swatch).color.opacity(0.45)).frame(width: 290, height: 8)
-        Capsule().fill(ink.opacity(0.16)).frame(width: 215, height: 8)
-      }
-      .padding(Spacing.page)
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      .background(page)
-      MiniBar(style: style, clarity: clarity, tint: RGBA(look.swatch).color, dark: matchesPage ? pageDark : colorScheme == .dark)
-        .padding(Spacing.small)
-        .frame(height: 72)
-        .frame(maxWidth: .infinity)
-        .background(RGBA(look.swatch).color)
+    let accent = RGBA(look.swatch).color
+    ZStack(alignment: .bottom) {
+      PreviewPage(accent: accent)
+      MiniBar(clarity: clarity.chrome(reduceTransparency: reduceTransparency), trailingSymbol: trailingSymbol)
+        .padding(Self.inset)
     }
-    .frame(height: 184)
-    .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
+    .frame(height: Self.height)
+    .background(Color(.systemBackground))
+    .clipShape(.rect(cornerRadius: Self.corner, style: .continuous))
+    .overlay {
+      RoundedRectangle(cornerRadius: Self.corner, style: .continuous).strokeBorder(.separator, lineWidth: 0.5)
+    }
     .accessibilityElement()
-    .accessibilityLabel(Text(label))
+    .accessibilityLabel(Text("Preview"))
+    .accessibilityValue(Text(String(localized: "Glass Clarity \(clarity.title())")))
     .accessibilityAddTraits(.isImage)
   }
+}
 
-  private var label: String {
-    var parts = [String(localized: "Preview"), style.title]
-    if style == .glass { parts.append(String(localized: "Clarity \(clarity.title())")) }
-    parts.append(matchesPage ? String(localized: "Match Bar to Page on") : String(localized: "Match Bar to Page off"))
-    return parts.joined(separator: ", ")
+private struct PreviewPage: View {
+  let accent: Color
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 9) {
+      RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+        .fill(LinearGradient(colors: [accent, accent.mix(with: .black, by: 0.35)], startPoint: .topLeading, endPoint: .bottomTrailing))
+        .frame(height: 74)
+      Capsule().fill(.primary.opacity(0.8)).frame(width: 150, height: 10)
+      Capsule().fill(.primary.opacity(0.14)).frame(height: 7)
+      Capsule().fill(.primary.opacity(0.14)).frame(width: 230, height: 7)
+      Capsule().fill(.primary.opacity(0.14)).frame(width: 190, height: 7)
+      Capsule().fill(.primary.opacity(0.14)).frame(width: 250, height: 7)
+    }
+    .padding(14)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .accessibilityHidden(true)
   }
 }
 
 struct MiniBar: View {
-  let style: InterfaceStyle
   let clarity: GlassClarity
-  let tint: Color
-  let dark: Bool
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  let trailingSymbol: String
+
+  private static let control: CGFloat = 40
+  private static let count = FixedFont(size: 10, weight: .semibold, cap: 1)
+  private static let small = FixedFont(size: 13, weight: .medium, cap: 1)
+  private static let host = FixedFont(size: 14, weight: .medium, cap: 1)
+  private static let glyph = FixedFont(size: 15, weight: .medium, cap: 1)
 
   var body: some View {
-    HStack(spacing: Spacing.tight) {
-      circle("chevron.left")
-      HStack(spacing: 6) {
-        Image(systemName: "lock.fill").font(.system(size: 10))
-        Text(verbatim: "ardia.dev").font(.system(size: 17))
-        Spacer(minLength: 0)
-        Image(systemName: "ellipsis").font(.system(size: 13))
-      }
-      .padding(.horizontal, Spacing.small)
-      .frame(height: 46)
-      .background { surface(Capsule()) }
-      circle("plus")
-    }
-    .foregroundStyle(dark ? .white : .black)
-    .environment(\.colorScheme, dark ? .dark : .light)
-  }
-
-  private func circle(_ systemImage: String) -> some View {
-    Image(systemName: systemImage)
-      .font(.system(size: 14, weight: .medium))
-      .frame(width: 46, height: 46)
-      .background { surface(Circle()) }
-  }
-
-  @ViewBuilder
-  private func surface(_ shape: some Shape) -> some View {
-    switch style {
-    case .glass:
-      Color.clear
-        .glassEffect(clarity.glass.tint(tint.opacity(0.35)), in: shape)
-        .overlay {
-          if !reduceTransparency { shape.fill(clarity.veilColor(dark: dark)) }
+    let glass = GlassTokens.glass(clarity: clarity, interactive: false, tint: nil, incognito: false)
+    GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
+      HStack(spacing: Spacing.tight) {
+        Text(verbatim: "3")
+          .fixedFont(Self.count)
+          .monospacedDigit()
+          .frame(width: 17, height: 17)
+          .overlay { RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(lineWidth: 1.5) }
+          .frame(width: Self.control, height: Self.control)
+          .materializedGlass(true, glass, in: .circle, clarity: clarity)
+        HStack(spacing: 0) {
+          Image(systemName: "magnifyingglass")
+            .fixedFont(Self.small)
+            .frame(width: Self.control)
+          Spacer(minLength: 0)
+          HStack(spacing: 5) {
+            Circle().fill(.tint).frame(width: 11, height: 11)
+            Text(verbatim: "ardia.dev").fixedFont(Self.host)
+          }
+          Spacer(minLength: 0)
+          Image(systemName: "ellipsis")
+            .fixedFont(Self.glyph)
+            .frame(width: Self.control)
         }
-    case .classic:
-      shape.fill(ColorRoles.classicBarSurface.resolved(for: dark ? .dark : .light).color)
+        .frame(height: Self.control)
+        .materializedGlass(true, glass, in: .capsule, clarity: clarity)
+        Image(systemName: trailingSymbol)
+          .fixedFont(Self.glyph)
+          .frame(width: Self.control, height: Self.control)
+          .materializedGlass(true, glass, in: .circle, clarity: clarity)
+      }
     }
+    .foregroundStyle(.primary)
+    .accessibilityHidden(true)
   }
 }
 

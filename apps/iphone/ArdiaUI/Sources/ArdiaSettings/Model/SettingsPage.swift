@@ -77,7 +77,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
     case .trustedSites: String(localized: "Trusted Sites")
     case .myFilters: String(localized: "My Filters")
     case .clearData: String(localized: "Clear Browsing Data")
-    case .sync: String(localized: "Sync")
+    case .sync: String(localized: "Sync With Mac")
     case .syncConnect: String(localized: "Connect to Your Mac")
     case .syncWords: String(localized: "Recovery Phrase")
     case .defaultBrowser: String(localized: "Default Browser")

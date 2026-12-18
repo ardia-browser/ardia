@@ -42,7 +42,7 @@ public struct SettingsRoot: View {
             SettingsHome(services: services)
           }
         }
-        .toolbar { doneButton }
+        .toolbar { closeButton }
         .navigationDestination(for: SettingsPage.self) { page in
           SettingsPageView(page: page, services: services, path: $path)
         }
@@ -55,15 +55,6 @@ public struct SettingsRoot: View {
     ToolbarItem(placement: .topBarTrailing) {
       Button(role: .close) { model.send(.dismissSheet) }
     }
-  }
-
-  private var doneButton: some ToolbarContent {
-    ToolbarItem(placement: .confirmationAction) {
-      Button(String(localized: "Done")) { model.send(.dismissSheet) }
-        .fontWeight(.semibold)
-        .tint(SemanticColor.accent.color)
-    }
-    .sharedBackgroundVisibility(.hidden)
   }
 }
 
@@ -114,7 +105,7 @@ struct SettingsPageView: View {
     case .appIcon: AppIconPage(services: services)
     case .theme: ThemePage(services: services)
     case .siteSettings: SiteSettingsRootPage(services: services)
-    case .filterLists: FilterListsPage(services: services)
+    case .filterLists: FilterListsPage(services: services, path: $path)
     case .filterList(let id): FilterListPage(services: services, id: id)
     case .trustedSites: TrustedSitesPage(services: services)
     case .myFilters: MyFiltersPage(services: services)

@@ -12,9 +12,8 @@ nonisolated public struct StatusLine: Hashable, Sendable {
 }
 
 nonisolated public enum SettingsCopy {
-  public static let linksFooter = String(localized: "Links to apps you have, like YouTube or Maps.")
-  public static let clearOnExitDetail = String(localized: "Clear Data on Exit closes every tab and clears history, archived tabs, cookies and cached files when you leave Ardia.")
-  public static let syncOffSubtitle = String(localized: "Every tab, anywhere.")
+  public static let clearOnExitDetail = String(localized: "Closes every tab and clears history, archived tabs, cookies and cache when you leave Ardia.")
+  public static let syncOff = String(localized: "Off")
   public static let enterRecoveryPhrase = String(localized: "Enter Recovery Phrase")
 
   public static func syncRow(_ sync: SyncSummary) -> StatusLine {
@@ -23,13 +22,15 @@ nonisolated public enum SettingsCopy {
     case .phrase: StatusLine(enterRecoveryPhrase, isWarning: true)
     case .reset: StatusLine(String(localized: "Out of Sync"), isWarning: true)
     case .stalled: StatusLine(sync.statusText, isWarning: true)
-    case .none: sync.isEnabled ? StatusLine(sync.statusText, isWarning: sync.hasOversized) : StatusLine(syncOffSubtitle)
+    case .none: sync.isEnabled ? StatusLine(sync.statusText, isWarning: sync.hasOversized) : StatusLine(syncOff)
     }
   }
 
-  public static func syncHero(_ sync: SyncSummary) -> StatusLine {
-    sync.isEnabled || sync.attention != .none ? syncRow(sync) : StatusLine(String(localized: "Your Mac’s tabs here, and this iPhone’s on your Mac."))
+  public static func syncHero(_ sync: SyncSummary) -> StatusLine? {
+    sync.isEnabled || sync.attention != .none ? syncRow(sync) : nil
   }
+
+  public static let syncEncryption = String(localized: "Encrypted on your devices with a key only you have.")
 
   public static func passwordsReady(_ state: PasswordsState) -> String {
     if state.leftOnPhone { return String(localized: "Passwords are still on this iPhone. Remove them in Sync settings.") }
@@ -39,21 +40,15 @@ nonisolated public enum SettingsCopy {
     return ""
   }
 
-  public static let passwordsFillFooter = String(localized: "Only in Ardia, including private tabs. Requires Face ID or your passcode.")
+  public static let passwordsFillFooter = String(localized: "Asks for Face ID or your passcode. Off in Incognito.")
+  public static let offerToSaveFooter = String(localized: "Saved passwords sync to your Mac.")
 
-  public static func offerToSaveFooter(neverSaved: Int) -> String {
-    let base = String(localized: "Saved passwords sync to your Mac. No prompts in private tabs.")
-    guard neverSaved > 0 else { return base }
-    let sites = neverSaved == 1 ? String(localized: "1 site is never offered.") : String(localized: "\(neverSaved.formatted()) sites are never offered.")
-    return base + " " + sites
-  }
-
-  public static func filterSummary(_ lists: [FilterListRow]) -> String {
-    let on = lists.filter(\.isOn)
-    let rules = on.reduce(0) { $0 + $1.rules }
-    let listWords = on.count == 1 ? String(localized: "1 list") : String(localized: "\(on.count.formatted()) lists")
-    let ruleWords = rules == 1 ? String(localized: "1 rule") : String(localized: "\(rules.formatted()) rules")
-    return "\(listWords) · \(ruleWords)"
+  public static func filterListStatus(_ list: FilterListRow) -> StatusLine? {
+    switch list.status {
+    case .updating: StatusLine(String(localized: "Updating…"))
+    case .failed: StatusLine(String(localized: "Couldn’t Update"), isWarning: true)
+    case .ready: nil
+    }
   }
 
   public static func trustedValue(_ hosts: [String]) -> String {

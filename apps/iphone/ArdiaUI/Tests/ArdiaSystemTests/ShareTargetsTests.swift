@@ -32,7 +32,7 @@ struct ShareTargetsTests {
 
   @Test(arguments: [
     ("MacBook Pro", "MacBook Pro"),
-    ("Luke’s MacBook Pro (Work, 2026)", "Luke’s MacBo…Work, 2026)"),
+    ("Studio MacBook Pro (Work, 2026)", "Studio MacBo…Work, 2026)"),
     (String(repeating: "a", count: 24), String(repeating: "a", count: 24)),
   ])
   func titleNamesTruncateInTheMiddle(name: String, expected: String) {

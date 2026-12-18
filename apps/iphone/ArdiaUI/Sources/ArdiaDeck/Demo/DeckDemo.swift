@@ -18,7 +18,7 @@ public enum DeckDemo {
       return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
     let spaces = plan.spaces ? demoSpaces : []
-    let source = ShellDeckSource(model: app, spaces: spaces, syncOn: plan.spaces, devices: plan.spaces ? ["Luke’s MacBook Pro"] : [])
+    let source = ShellDeckSource(model: app, spaces: spaces, syncOn: plan.spaces, devices: plan.spaces ? ["MacBook Pro"] : [])
     let controller = DeckController(app: app, source: source, thumbnails: thumbnails)
     seed(plan, app: app, source: source, folder: folder, files: files)
     if plan.grid { controller.deck.layout = .grid }
@@ -50,7 +50,7 @@ public enum DeckDemo {
         let space = index % 5 == 3 ? "work" : (index % 7 == 5 ? "reading" : "home")
         source.assign(id, to: space)
       }
-      if plan.received, index == count - 2 { source.markReceived(id, from: "Luke’s MacBook Pro") }
+      if plan.received, index == count - 2 { source.markReceived(id, from: "MacBook Pro") }
       if plan.snapshots { files.assign(id, render(site, key: "site-\(index % DeckDemoSites.all.count)", into: folder)) }
       lastNormal = id
     }

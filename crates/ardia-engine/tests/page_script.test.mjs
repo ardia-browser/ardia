@@ -653,6 +653,15 @@ test("link focus reports only a trusted, non-editable keyboard target and clears
   assert.deepEqual(reports(), [true, false, true, false]);
 });
 
+test("an SVG link with only xlink:href reports keyboard focus and blur", () => {
+  const env = loadPageScript();
+  const target = env.createSvgLink({ xlinkHref: "/next" });
+  for (const type of ["focusin", "focusout"]) {
+    env.sandbox.dispatchEvent(new env.sandbox.Event(type, { target, path: [target, env.document, env.sandbox] }));
+  }
+  assert.deepEqual(env.messages.filter((m) => m.kind === "linkFocus").map((m) => m.data), [true, false]);
+});
+
 test("SVG link href and xlink:href resist a page overriding URL.prototype.href", () => {
   const env = loadPageScript();
   env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));

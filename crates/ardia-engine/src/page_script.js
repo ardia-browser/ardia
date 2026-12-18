@@ -1718,11 +1718,12 @@
     const selectionOf = Document.prototype.getSelection;
     const collapsed = getter(Selection.prototype, "isCollapsed");
     const now = () => apply(dateNow, Date, []);
+    const svgHref = (el) => apply(getAttribute, el, ["href"]) ?? apply(getAttributeNS, el, ["http://www.w3.org/1999/xlink", "href"]);
     const linkUrl = (el) => {
       const name = localName(el);
       if (name !== "a" && name !== "area") return null;
       if (namespace(el) === SVG) {
-        const raw = apply(getAttribute, el, ["href"]) ?? apply(getAttributeNS, el, ["http://www.w3.org/1999/xlink", "href"]);
+        const raw = svgHref(el);
         return raw === null ? "" : urlHref(new URLCtor(raw, baseURI(el)));
       }
       if (!apply(hasAttribute, el, ["href"])) return "";
@@ -1758,7 +1759,8 @@
       if (event.type === "focusin") {
         const target = apply(composedPath, event, [])[0];
         if (target && nodeType(target) === 1 && (localName(target) === "a" || localName(target) === "area")) {
-          focused = apply(hasAttribute, target, ["href"]) && !(namespace(target) === XHTML && isContentEditable(target))
+          const hasHref = namespace(target) === SVG ? svgHref(target) !== null : apply(hasAttribute, target, ["href"]);
+          focused = hasHref && !(namespace(target) === XHTML && isContentEditable(target))
             && !apply(test, /^(textbox|searchbox)$/i, [apply(getAttribute, target, ["role"])]);
         }
       }

@@ -78,6 +78,7 @@ pub enum UpdateCommand {
     SetAutomatic(bool),
     SetChannel(UpdateChannel),
     Check,
+    PrepareInstall,
     Install,
 }
 
@@ -603,21 +604,23 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
-    fn page_full_screen_takes_window(&self, tab_id: &TabId) -> bool {
-        let _ = tab_id;
+    fn page_full_screen_takes_window(&self, _tab_id: &TabId) -> bool {
         true
     }
 
-    fn act_window_full_screen(&self, window_id: WindowId, on: bool) {
-        let _ = (window_id, on);
-    }
+    fn act_window_full_screen(&self, _window_id: WindowId, _on: bool) {}
 
     fn move_window_to_display(&self, window_id: WindowId, display: String) {
         let _ = (window_id, display);
     }
 
-    fn window_transitions(&self, window_id: &WindowId) -> u64 {
-        let _ = window_id;
+    fn can_exit_page_full_screen(&self, _window: &gpui::Window) -> bool {
+        true
+    }
+
+    fn will_exit_page_full_screen(&self) {}
+
+    fn window_transitions(&self, _window_id: &WindowId) -> u64 {
         0
     }
 
@@ -1146,9 +1149,7 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn update_command(&self, command: UpdateCommand) {
-        let _ = command;
-    }
+    fn update_command(&self, _command: UpdateCommand) {}
 
     fn pending_update(&self) -> Option<PendingUpdate> {
         None

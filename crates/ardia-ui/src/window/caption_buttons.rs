@@ -3,14 +3,14 @@ use std::cell::Cell;
 use ardia_state::settings::WindowButtons;
 use ardia_state::shortcuts::Platform;
 use gpui::{
-    AnyElement, App, Decorations, Hsla, IntoElement, KeyDownEvent, MouseButton, ParentElement,
-    Rgba, Styled, Window, WindowButton, WindowButtonLayout, WindowControlArea, div,
-    linear_color_stop, linear_gradient, prelude::*, rgb,
+    AnyElement, App, Decorations, Hsla, IntoElement, MouseButton, ParentElement, Rgba, Styled,
+    Window, WindowButton, WindowButtonLayout, WindowControlArea, div, linear_color_stop,
+    linear_gradient, prelude::*,
 };
 
 use crate::look::Palette;
-use crate::msg::{MenuTarget, Msg};
-use crate::primitives::controls::{IconButton, keyboard_focus, presses_focused_button};
+use crate::msg::Msg;
+use crate::primitives::controls::{IconButton, keyboard_focus};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::{a11y::Accessible, theme_bridge::hsla};
 use crate::scale::px;
@@ -22,8 +22,6 @@ pub const BUTTON: f32 = 16.0;
 pub const PITCH: f32 = 18.0;
 pub const GLYPH: f32 = 10.0;
 pub const LEAD: f32 = 7.0;
-pub const CLOSE_HOVER: u32 = 0xC42B1C;
-pub const CLOSE_PRESSED: u32 = 0xA8251A;
 pub const LIGHT: f32 = 14.0;
 pub const LIGHT_PITCH: f32 = 23.0;
 pub const LIGHT_RIM: f32 = 0.5;
@@ -265,15 +263,19 @@ impl Spot {
         if layout.strip.is_some() {
             Spot::Strip
         } else if layout.controls.is_none() {
-            if layout.layout == EffectiveLayout::ArcSidebar {
-                Spot::Bare
-            } else {
-                Spot::BareToolbar
-            }
+            Self::without_tabs(layout)
         } else if layout.layout == EffectiveLayout::ArcSidebar {
             Spot::ArcSidebar
         } else {
             Spot::DiaSidebar
+        }
+    }
+
+    fn without_tabs(layout: &crate::window::layout::ChromeLayout) -> Spot {
+        if layout.layout == ardia_state::model::EffectiveLayout::ArcSidebar {
+            Spot::Bare
+        } else {
+            Spot::BareToolbar
         }
     }
 
@@ -517,11 +519,11 @@ pub fn control_center(first_light: [f32; 2], index: usize, frame: WindowFrame) -
 }
 
 pub fn close_hover_fill() -> Hsla {
-    rgb(CLOSE_HOVER).into()
+    hsla(ardia_theme::tokens::system::WINDOWS_CLOSE_HOVER)
 }
 
 pub fn close_pressed_fill() -> Hsla {
-    rgb(CLOSE_PRESSED).into()
+    hsla(ardia_theme::tokens::system::WINDOWS_CLOSE_PRESSED)
 }
 
 fn placed_sized(selector: &'static str, center: [f32; 2], width: f32, height: f32) -> gpui::Div {
@@ -848,21 +850,35 @@ pub fn toolbar_corner_room(
     platform: Platform,
     pane_right: f32,
 ) -> f32 {
-    if layout.caption_corner.is_none()
-        || corner_in_strip(layout)
+    if platform == Platform::Mac
+        || layout.window_frame.full_screen
+        || layout.page_full_screen
         || pane_right < layout.card.w - 0.5
     {
         return 0.0;
     }
-    corner_room(
-        corner_controls_in(
-            layout,
-            platform,
-            false,
-            layout.window_frame.with_full_screen(false),
+    let room = |spot| {
+        corner_room(
+            placement(platform, spot, false, layout.window_frame)
+                .corner
+                .len(),
         )
-        .len(),
-    )
+    };
+    let spot = Spot::of(layout);
+    let current = if layout.caption_corner.is_some() && !corner_in_strip(layout) {
+        room(spot)
+    } else {
+        0.0
+    };
+    if spot.bare() {
+        return current;
+    }
+    let hidden = layout.toolbar_corner_share();
+    if hidden <= 0.0 {
+        return current;
+    }
+    let bare = room(Spot::without_tabs(layout));
+    current + (bare - current).max(0.0) * hidden
 }
 
 pub fn corner_in_strip(layout: &crate::window::layout::ChromeLayout) -> bool {
@@ -1220,23 +1236,11 @@ fn menu_element(
 ) -> gpui::Stateful<gpui::Div> {
     let id: gpui::ElementId = "app-menu-key".into();
     let focus = keyboard_focus(&id, true, window, cx);
-    let opens = emit.clone();
     let laid_out = sized_menu_anchor(center, origin, look.size, look.height);
     let drawn: std::rc::Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>> = std::rc::Rc::default();
     let measured = std::rc::Rc::clone(&drawn);
-    let hover = p.toolbar_hover;
     placed_sized(Control::Menu.selector(), center, look.size, look.height)
         .id(id)
-        .track_focus(&focus)
-        .rounded(px(look.radius))
-        .focus(move |style| style.bg(hover))
-        .on_key_down(move |event: &KeyDownEvent, window, cx| {
-            if presses_focused_button(&event.keystroke) {
-                cx.stop_propagation();
-                let anchor = drawn.get().map_or(laid_out, |b| b.bottom_left());
-                opens.send(Msg::Menu(Some((MenuTarget::App, anchor))), window, cx);
-            }
-        })
         .child(
             gpui::canvas(
                 move |bounds, _, _| measured.set(Some(bounds)),
@@ -1248,14 +1252,18 @@ fn menu_element(
         .flex()
         .items_center()
         .justify_center()
-        .child(crate::sidebar::app_menu::button(
-            emit,
-            p,
-            look.icon,
-            look.size.min(look.height),
-            look.radius,
-            look.glyph,
-        ))
+        .child(
+            crate::sidebar::app_menu::button(
+                emit,
+                p,
+                look.icon,
+                look.size.min(look.height),
+                look.radius,
+                look.glyph,
+                move || drawn.get().map_or(laid_out, |b| b.bottom_left()),
+            )
+            .keyboard(focus, p),
+        )
 }
 
 #[derive(IntoElement)]
@@ -2294,6 +2302,12 @@ mod tests {
             let peeking = hidden_layout(kind, 0.0, 1.0, true);
             assert!(peeking.controls.is_some(), "{kind:?}");
             assert_eq!(peeking.caption_corner, None, "{kind:?}: peeking sidebar");
+            let hidden = hidden_layout(kind, 0.0, 0.0, true);
+            assert_eq!(
+                toolbar_corner_room(&peeking, Platform::Windows, peeking.card.w),
+                toolbar_corner_room(&hidden, Platform::Windows, hidden.card.w),
+                "{kind:?}: a floating sidebar leaves the toolbar in place"
+            );
             let sliding = hidden_layout(kind, 0.5, 0.0, true);
             assert!(
                 sliding.controls.is_some() != sliding.caption_corner.is_some(),
@@ -2871,28 +2885,17 @@ mod tests {
                     .update(cx, |view, window, cx| window.focus(&view.focus, cx))
                     .expect("the window is open");
                 cx.run_until_parked();
-                let mut reached = false;
-                for _ in 0..32 {
-                    browser.keys(cx, keys);
-                    browser.keys(cx, "enter");
-                    let menu = browser.view(cx, |view| view.ui.menu.clone());
-                    if matches!(menu, Some((MenuTarget::App, _))) {
-                        reached = true;
-                        break;
-                    }
-                    if menu.is_some() {
-                        browser
-                            .handle
-                            .update(cx, |view, window, cx| {
-                                view.handle(Msg::Menu(None), window, cx)
-                            })
-                            .expect("the window is open");
-                        browser.redraw(cx);
-                    }
-                }
                 assert!(
-                    reached,
-                    "{platform:?}: {keys} then Enter reaches the menu button"
+                    browser.tab_to_app_menu(cx, keys),
+                    "{platform:?}: {keys} reaches the menu"
+                );
+                browser.press_and_release(cx, "enter");
+                assert!(
+                    matches!(
+                        browser.view(cx, |view| view.ui.menu.clone()),
+                        Some((MenuTarget::App, _))
+                    ),
+                    "{platform:?}: Enter opens the menu"
                 );
                 browser
                     .handle

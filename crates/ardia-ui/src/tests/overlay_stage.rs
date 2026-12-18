@@ -1,11 +1,12 @@
+use ardia_state::model::Orientation;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::tabs::FindState;
 use ardia_state::{Action, NewTab, TabId};
 use gpui::{Bounds, Pixels, TestAppContext};
 
 use super::a11y_scenes::frames;
-use super::support::Browser;
 use super::support::send_and_park as send;
+use super::support::{Browser, SteppedClock};
 use crate::host::UiHost;
 use crate::msg::Msg;
 use crate::window::page_overlays::{ControlCaller, HandoffCard, PageOverlay, ProgramControl};
@@ -64,6 +65,7 @@ fn assert_apart(name: &str, a: Bounds<Pixels>, b: Bounds<Pixels>) {
 
 #[gpui::test]
 fn the_zoom_bubble_stacks_under_the_find_bar_instead_of_covering_it(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     for address_bar in ["toolbar", "sidebar"] {
         let (browser, tab) = web_in(cx, address_bar);
         open_find(&browser, cx, &tab);
@@ -83,6 +85,7 @@ fn the_zoom_bubble_stacks_under_the_find_bar_instead_of_covering_it(cx: &mut Tes
 
 #[gpui::test]
 fn the_handoff_pill_stacks_under_find_and_zoom(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, tab) = web_in(cx, "toolbar");
     open_find(&browser, cx, &tab);
     send(&browser, cx, Msg::command("zoomIn"));
@@ -98,6 +101,7 @@ fn the_handoff_pill_stacks_under_find_and_zoom(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn overlays_slide_back_up_once_the_find_bar_closes(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, tab) = web_in(cx, "toolbar");
     handoff_pill(&browser, &tab);
     frames(&browser, cx, 400);
@@ -115,6 +119,92 @@ fn overlays_slide_back_up_once_the_find_bar_closes(cx: &mut TestAppContext) {
     );
     frames(&browser, cx, 400);
     assert_eq!(browser.drawn(cx, "handoff-pill").top(), resting);
+}
+
+fn split_pair(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
+    let (browser, left) = web_in(cx, "toolbar");
+    let right = browser.new_tab(cx, "https://second.example/story");
+    browser.split_tabs(
+        cx,
+        vec![left.clone(), right.clone()],
+        Orientation::Horizontal,
+    );
+    browser.activate_tab(cx, &left);
+    browser.settle_split_motion(cx);
+    (browser, left, right)
+}
+
+fn pane_find(browser: &Browser, cx: &mut TestAppContext) -> Bounds<Pixels> {
+    browser
+        .bounds(cx, "find-bar")
+        .or_else(|| browser.bounds(cx, "find-bar-pane"))
+        .expect("a find bar is drawn")
+}
+
+fn pill_tops_while(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    focus: &TabId,
+    for_ms: u64,
+) -> Vec<Pixels> {
+    browser.activate_tab(cx, focus);
+    (0..for_ms / 16)
+        .map(|_| {
+            frames(browser, cx, 16);
+            browser.drawn(cx, "handoff-pill").top()
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn a_handoff_in_the_other_pane_stacks_under_that_panes_find_bar(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, left, right) = split_pair(cx);
+    open_find(&browser, cx, &right);
+    handoff_pill(&browser, &right);
+    browser.activate_tab(cx, &left);
+    frames(&browser, cx, 400);
+    let find = pane_find(&browser, cx);
+    let pill = browser.drawn(cx, "handoff-pill");
+    assert_apart("find and pill", find, pill);
+    assert!(pill.top() >= find.bottom(), "{pill:?} under {find:?}");
+}
+
+#[gpui::test]
+fn switching_panes_keeps_the_stacked_handoff_in_place(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, left, right) = split_pair(cx);
+    open_find(&browser, cx, &right);
+    handoff_pill(&browser, &right);
+    frames(&browser, cx, 400);
+    let stacked = browser.drawn(cx, "handoff-pill").top();
+    for focus in [&right, &left, &right] {
+        for top in pill_tops_while(&browser, cx, focus, 400) {
+            assert_eq!(
+                top, stacked,
+                "focusing {focus} keeps the pill at {stacked:?}"
+            );
+        }
+    }
+    assert!(stacked >= pane_find(&browser, cx).bottom());
+}
+
+#[gpui::test]
+fn a_find_bar_in_one_pane_leaves_the_other_panes_handoff_alone(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, left, right) = split_pair(cx);
+    handoff_pill(&browser, &right);
+    frames(&browser, cx, 400);
+    let resting = browser.drawn(cx, "handoff-pill").top();
+    open_find(&browser, cx, &left);
+    for focus in [&left, &right, &left] {
+        for top in pill_tops_while(&browser, cx, focus, 400) {
+            assert_eq!(
+                top, resting,
+                "focusing {focus} leaves the pill at {resting:?}"
+            );
+        }
+    }
 }
 
 fn window_with_alert(cx: &mut TestAppContext) -> (Browser, TabId) {
@@ -166,6 +256,7 @@ fn a_measured_handoff_restacks_the_alert_with_motion_disabled(cx: &mut TestAppCo
 
 #[gpui::test]
 fn a_meeting_alert_in_the_page_corner_stacks_under_the_find_bar(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, tab) = window_with_alert(cx);
     open_find(&browser, cx, &tab);
     frames(&browser, cx, 600);
@@ -177,6 +268,7 @@ fn a_meeting_alert_in_the_page_corner_stacks_under_the_find_bar(cx: &mut TestApp
 
 #[gpui::test]
 fn the_new_tab_toast_centres_on_the_window_beside_an_open_sidebar(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, _) = web_in(cx, "sidebar");
     let sidebar = browser.drawn(cx, "sidebar");
     let opened = browser
@@ -197,7 +289,10 @@ fn the_new_tab_toast_centres_on_the_window_beside_an_open_sidebar(cx: &mut TestA
         cx,
         Action::PushToast {
             window: browser.window.clone(),
-            toast: crate::popovers::toast::new_tab_toast(&opened, ardia_state::store::now_ms()),
+            toast: crate::popovers::toast::new_tab_toast(
+                &opened,
+                crate::sidebar::motion_clock::now_ms(),
+            ),
         },
     );
     frames(&browser, cx, 600);
@@ -214,6 +309,7 @@ fn the_new_tab_toast_centres_on_the_window_beside_an_open_sidebar(cx: &mut TestA
 
 #[gpui::test]
 fn the_agent_pill_centres_on_the_window_beside_an_open_sidebar(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open_with(cx, |host| {
         host.stage(|staged| {
             staged.program_control = Some(ProgramControl {

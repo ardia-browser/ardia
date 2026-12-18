@@ -68,6 +68,13 @@ echo "PASS  $deltas Sparkle delta(s) join the release"
 if [ "${PUBLISH_PACKAGES_CHECKED:-0}" != 1 ]; then
   "$root/scripts/release/check-packages.sh" "$dist" "$version" || die "the update zip or the DMG isn't laid out as installs expect (scripts/release/check-packages.sh)"
 fi
+if [ "${PUBLISH_HISTORY_CHECKED:-0}" != 1 ]; then
+  history_args=()
+  [ -z "${OFFICIAL_PLUGINS_HISTORY:-}" ] || history_args=(--history "$OFFICIAL_PLUGINS_HISTORY")
+  python3 -I "$root/scripts/release/official-plugins.py" ${history_args[@]+"${history_args[@]}"} history-check --tag "v$version" >/dev/null \
+    || die "apps/browser/official-plugins-history.json has no matching v$version entry for the pinned official plugins (scripts/release/official-plugins.py history-check --tag v$version)"
+  echo "PASS  v$version is recorded in official-plugins-history.json"
+fi
 new_repodata=()
 arm_repodata=()
 if [ "$arch" != arm64 ]; then

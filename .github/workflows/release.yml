@@ -1906,6 +1906,7 @@ jobs:
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           PUBLISH_PACKAGES_CHECKED: "1"
+          PUBLISH_HISTORY_CHECKED: "1"
         run: |
           export RELEASE_DIST="$GITHUB_WORKSPACE/dist/$VERSION"
           git config --global user.name "github-actions[bot]"
@@ -1943,6 +1944,7 @@ jobs:
           ARDIA_ARCH: x86_64
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           PUBLISH_PACKAGES_CHECKED: "1"
+          PUBLISH_HISTORY_CHECKED: "1"
         run: |
           export RELEASE_DIST="$GITHUB_WORKSPACE/dist/$VERSION-x86_64"
           if [ -z "$TAP_TOKEN" ]; then export PUBLISH_TAP=0; fi

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -244,6 +244,20 @@ test("a history missing a pinned release fails the check, and a malformed one is
   assert.match(run(["--history", join(dir, "short.json"), "history-check"], { ok: false }), /behind the release tags/);
   writeFileSync(join(dir, "bad.json"), JSON.stringify({ version: 1, plugins: { cli: [{ release: "v0.0.1", version: "0.0.1", artifact: "nope" }] } }));
   assert.match(run(["--history", join(dir, "bad.json"), "signed-pin"], { ok: false }), /artifact must be a SHA-256/);
+});
+
+test("history-check --tag validates one release tag against the current pin without reading git tags", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ac-history-tag-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cli = realPin.plugins.find((p) => p.name === "cli");
+  const sha = cli.artifacts["macos-arm64"].sha256;
+  const good = join(dir, "good.json");
+  writeFileSync(good, JSON.stringify({ version: 1, plugins: { cli: [{ release: "v9.9.9", version: cli.version, artifact: sha }] } }));
+  assert.match(run(["--history", good, "history-check", "--tag", "v9.9.9"]), /v9\.9\.9 covers every pinned official plugin/);
+  assert.match(run(["--history", good, "history-check", "--tag", "v9.9.8"], { ok: false }), /v9\.9\.8: no history entry for cli/);
+  const wrong = join(dir, "wrong.json");
+  writeFileSync(wrong, JSON.stringify({ version: 1, plugins: { cli: [{ release: "v9.9.9", version: cli.version, artifact: "0".repeat(64) }] } }));
+  assert.match(run(["--history", wrong, "history-check", "--tag", "v9.9.9"], { ok: false }), /v9\.9\.9: cli's entry says/);
 });
 
 test("arm64 Linux requires its own standalone command pin", () => {

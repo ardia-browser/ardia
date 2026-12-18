@@ -63,9 +63,9 @@ one, a plugin folder that isn't <name>/ with its plugin.json, and a standalone c
   signed-pin                    prints the pin as export-sign.sh puts it in Info.plist (ArdiaOfficialPlugins): the
                                 file itself, less artifacts that aren't published yet, with each plugin's "trusted"
                                 artifacts and bundled payload digests from earlier releases (official-plugins-history.json)
-  history-check                 checks official-plugins-history.json against every v* tag: each tag that pinned a
-                                macOS artifact of a plugin still in the pin has its entry, and a tag from before fetched official plugins has the
-                                payload digest of the copy it bundled
+  history-check [--tag <tag>]   checks official-plugins-history.json against every v* tag (or one release tag against
+                                the current pin): each tag that pinned a macOS artifact of a plugin still in the pin has its entry, and a tag
+                                from before fetched official plugins has the payload digest of the copy it bundled
   registry                      prints the program registry (reserved names, legacy installs) the pin implies, the
                                 JSON export-sign.sh puts in Info.plist as ArdiaProgramRegistry
   verify-registry <json>        checks a recorded registry against the pin
@@ -396,12 +396,36 @@ def git(*args):
     return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True)
 
 
-def history_check(pin, history):
+def check_tag_entries(tag, pinned, known, allowed_names=None, check_bundled=False, fetched_era=True):
+    problems = []
+    for plugin in pinned.get("plugins", []):
+        sha = ((plugin.get("artifacts") or {}).get("macos-arm64") or {}).get("sha256")
+        if not sha or (allowed_names is not None and plugin.get("name") not in allowed_names):
+            continue
+        entry = next((e for e in known.get(plugin["name"], []) if e["release"] == tag), None)
+        if entry is None:
+            problems.append(f"{tag}: no history entry for {plugin['name']} {plugin.get('version')} ({sha})")
+        elif entry["artifact"] != sha or entry["version"] != plugin.get("version"):
+            problems.append(f"{tag}: {plugin['name']}'s entry says {entry['version']} {entry['artifact']}, the tag pins {plugin.get('version')} {sha}")
+        elif check_bundled and not fetched_era and "bundledDigest" not in entry:
+            problems.append(f"{tag}: bundled {plugin['name']} {plugin.get('version')}, so its entry needs the bundled copy's payload digest (plugin-digest.py on the shipped app's Contents/Resources/Plugins/{plugin['name']})")
+    return problems
+
+
+def history_check(pin, history, tag=None):
+    known = history["plugins"]
+    if tag is not None:
+        if not tag:
+            fail("--tag must not be empty")
+        problems = check_tag_entries(tag, pin, known)
+        if problems:
+            fail("official-plugins-history.json is behind the release tag:\n  " + "\n  ".join(problems))
+        print(f"history: {tag} covers every pinned official plugin")
+        return
     tags = [t for t in git("tag", "-l", "v*").stdout.split() if t]
     if not tags:
         fail("no v* tags here (a shallow clone?); fetch tags to check the history")
     problems = []
-    known = history["plugins"]
     current = {plugin["name"] for plugin in pin["plugins"]}
     for tag in tags:
         shown = git("show", f"{tag}:apps/browser/official-plugins.json")
@@ -416,17 +440,7 @@ def history_check(pin, history):
             git("cat-file", "-e", f"{tag}:{FETCHED_ERA_MARKER}").returncode == 0
             or git("grep", "-q", "-F", '"$stages/gpui-archive.sh"', tag, "--", "scripts/release.sh").returncode == 0
         )
-        for plugin in pinned.get("plugins", []):
-            sha = ((plugin.get("artifacts") or {}).get("macos-arm64") or {}).get("sha256")
-            if not sha or plugin.get("name") not in current:
-                continue
-            entry = next((e for e in known.get(plugin["name"], []) if e["release"] == tag), None)
-            if entry is None:
-                problems.append(f"{tag}: no history entry for {plugin['name']} {plugin.get('version')} ({sha})")
-            elif entry["artifact"] != sha or entry["version"] != plugin.get("version"):
-                problems.append(f"{tag}: {plugin['name']}'s entry says {entry['version']} {entry['artifact']}, the tag pins {plugin.get('version')} {sha}")
-            elif not fetched_era and "bundledDigest" not in entry:
-                problems.append(f"{tag}: bundled {plugin['name']} {plugin.get('version')}, so its entry needs the bundled copy's payload digest (plugin-digest.py on the shipped app's Contents/Resources/Plugins/{plugin['name']})")
+        problems.extend(check_tag_entries(tag, pinned, known, allowed_names=current, check_bundled=True, fetched_era=fetched_era))
     if problems:
         fail("official-plugins-history.json is behind the release tags:\n  " + "\n  ".join(problems))
     print(f"history: {sum(len(v) for v in known.values())} entries cover every pinned release tag")
@@ -646,7 +660,8 @@ def main():
     every = commands.add_parser("fixtures")
     every.add_argument("out")
     commands.add_parser("signed-pin")
-    commands.add_parser("history-check")
+    checking_history = commands.add_parser("history-check")
+    checking_history.add_argument("--tag", help="check this single release tag against the current pin instead of scanning git tags")
     commands.add_parser("registry")
     verifying = commands.add_parser("verify-registry")
     verifying.add_argument("recorded")
@@ -684,7 +699,7 @@ def main():
     if args.command == "signed-pin":
         return print(json.dumps(signed_pin(pin, load_history(args.history)), separators=(",", ":"), ensure_ascii=False))
     if args.command == "history-check":
-        return history_check(pin, load_history(args.history))
+        return history_check(pin, load_history(args.history), args.tag)
     if args.command == "linux-cli":
         return linux_cli(pin, args.app_version, args.out, args.origin, args.cpu)
     fixtures(pin, args.out, args.origin)

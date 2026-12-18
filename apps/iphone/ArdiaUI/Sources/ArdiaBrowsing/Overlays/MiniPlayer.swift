@@ -108,12 +108,12 @@ struct MiniPlayer: View {
         }
         let exit = MiniPlayerSwipe.exit(offset: offset, velocity: velocity, width: width)
         if reduceMotion {
-          tab.closeMiniPlayer()
-          swipe.set(0)
+          withAnimation(Motion.fade) { tab.closeMiniPlayer() }
         } else {
           swipe.animate(to: exit, velocity: velocity, token: Motion.handoff) {
-            tab.closeMiniPlayer()
-            swipe.set(0)
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { tab.closeMiniPlayer() }
           }
         }
       }

@@ -202,10 +202,11 @@ public struct BrowsingRoot: View {
   }
 
   private func pageStack(tab: WebTab, line: [CoreTab], index: Int, geometry: BarGeometry, safeTop: CGFloat, bottomInset: CGFloat) -> some View {
-    PageStrip(pager: pager, line: line, index: index, corner: geometry.insets.displayCorner?.radius ?? 0) { core, isCurrent in
+    PageStrip(pager: pager, line: line, index: index, corner: geometry.insets.displayCorner?.radius ?? 0,
+      deckIdle: deckTransition == nil || deckTransition?.phase == .idle, sheetOpen: model.shell.sheet != nil) { core, isCurrent, isLive in
       let slotTab = isCurrent ? tab : session.existingTab(core.id)
       ZStack {
-        PageSlot(core: core, tab: slotTab, isCurrent: isCurrent, snapshots: session.snapshots, topInset: safeTop, bottomInset: bottomInset)
+        PageSlot(core: core, tab: slotTab, isCurrent: isCurrent, isLive: isLive, snapshots: session.snapshots, topInset: safeTop, bottomInset: bottomInset)
         if #unavailable(iOS 26), let slotTab {
           PageStatusBand(page: slotTab.state, height: safeTop)
         }

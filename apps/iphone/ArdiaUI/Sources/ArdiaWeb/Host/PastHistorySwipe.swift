@@ -1,5 +1,6 @@
 #if canImport(UIKit) && canImport(WebKit)
 import ArdiaDesign
+import SwiftUI
 import UIKit
 import WebKit
 
@@ -9,6 +10,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
   private let recognizer = UIScreenEdgePanGestureRecognizer()
   private let catcher = UIPanGestureRecognizer()
   private let shade = UIView()
+  private let landing = SwipeLandingView()
   private var threshold = HapticThreshold()
   private var settle: UIViewPropertyAnimator?
   private var start: CGFloat = 0
@@ -36,7 +38,17 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
     settle = nil
     view?.removeGestureRecognizer(recognizer)
     view?.removeGestureRecognizer(catcher)
+    restore()
+  }
+
+  func restore() {
     shade.removeFromSuperview()
+    landing.removeFromSuperview()
+    view?.transform = .identity
+    view?.scrollView.isUserInteractionEnabled = true
+    view?.alpha = 1
+    view?.layer.shadowOpacity = 0
+    view?.layer.shadowPath = nil
   }
 
   func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -82,11 +94,15 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
       start = view.transform.tx
     } else {
       start = 0
+      landing.frame = container.bounds
+      if let tab, let session = tab.session { landing.show(session.swipeLanding(for: tab)) }
+      container.insertSubview(landing, belowSubview: view)
       shade.frame = container.bounds
       shade.alpha = 0
       container.insertSubview(shade, belowSubview: view)
     }
     catcher.isEnabled = false
+    view.scrollView.isUserInteractionEnabled = false
     view.alpha = 1
     view.layer.shadowColor = UIColor.black.cgColor
     view.layer.shadowOpacity = 0.18
@@ -101,6 +117,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
   private func track(view: WKWebView, distance: Double, width: Double) {
     tab?.session?.haptics?.track(&threshold, armed: PastHistorySwipeRules.isArmed(distance: distance, wasArmed: threshold.isArmed))
     view.transform = CGAffineTransform(translationX: distance, y: 0)
+    landing.transform = CGAffineTransform(translationX: PastHistorySwipeRules.landingOffset(distance: distance, width: width), y: 0)
     shade.alpha = CGFloat(PastHistorySwipeRules.shade * (1 - PastHistorySwipeRules.progress(distance: distance, width: width)))
   }
 
@@ -117,23 +134,25 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
     animator.addAnimations { [weak self] in
       if reduced && commits {
         view.alpha = 0
+        self?.landing.transform = .identity
       } else {
         view.transform = commits ? CGAffineTransform(translationX: width, y: 0) : .identity
+        self?.landing.transform = commits ? .identity : CGAffineTransform(translationX: PastHistorySwipeRules.landingOffset(distance: 0, width: Double(width)), y: 0)
       }
       self?.shade.alpha = 0
     }
-    animator.addCompletion { [weak self, weak view] position in
-      guard position == .end else { return }
-      self?.catcher.isEnabled = false
-      self?.settle = nil
-      self?.shade.removeFromSuperview()
-      view?.layer.shadowOpacity = 0
-      view?.layer.shadowPath = nil
-      if commits {
-        self?.tab?.closeFromSwipe()
+    animator.addCompletion { [weak self] position in
+      guard position == .end, let self else { return }
+      self.catcher.isEnabled = false
+      self.settle = nil
+      guard commits else {
+        self.restore()
+        return
       }
-      view?.transform = .identity
-      view?.alpha = 1
+      self.shade.removeFromSuperview()
+      var transaction = Transaction()
+      transaction.disablesAnimations = true
+      withTransaction(transaction) { self.tab?.closeFromSwipe() }
     }
     settle = animator
     catcher.isEnabled = !commits

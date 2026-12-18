@@ -222,6 +222,10 @@ public final class DeckModel {
     }
     liftedID = nil
     liftOffset.set(0)
+    flyAway(id, from: lift, velocity: velocity, geometry: geometry, reduceMotion: reduceMotion)
+  }
+
+  public func flyAway(_ id: String, from lift: CGFloat = 0, velocity: CGFloat = 0, geometry: DeckGeometry, reduceMotion: Bool) {
     guard !reduceMotion, let index = tabs.firstIndex(where: { $0.id == id }) else {
       withAnimation(Motion.fade) { close(id) }
       return
@@ -251,7 +255,6 @@ public final class DeckModel {
     draggingID = id
     dragOrder = tabs.map(\.id)
     dragLanded = false
-    app.haptics.play(.commit)
   }
 
   @discardableResult
@@ -348,6 +351,7 @@ public final class DeckModel {
     if let target, let index = tabs.firstIndex(where: { $0.id == target }) {
       scroll.set(Double(index))
     }
+    app.haptics.play(.snap)
   }
 
   public func reopenClosed(_ tab: DeckTab) {
@@ -467,12 +471,14 @@ public final class DeckModel {
     if target != index {
       if aimed != target { app.haptics.play(.selection) }
       let shift = CGFloat(spaceShift.stop())
-      selectSpace(snapshot.spaces[target])
       guard !reduceMotion else {
-        spaceShift.set(0)
-        isSpacePaging = false
+        withAnimation(Motion.fade) { selectSpace(snapshot.spaces[target]) }
+        spaceShift.ease(to: 0, duration: Motion.fadeDuration) { [weak self] in
+          self?.isSpacePaging = false
+        }
         return
       }
+      selectSpace(snapshot.spaces[target])
       spaceShift.set(Double(shift + (target > index ? width : -width)))
     }
     spaceShift.land(to: 0, velocity: Double(velocity), token: Motion.snap, reduceMotion: reduceMotion) { [weak self] in

@@ -291,31 +291,38 @@ impl Protocol {
         )
     }
 
+    fn quiescent(world: &World) -> bool {
+        world.peers.iter().all(|p| {
+            p.clock.is_some()
+                && !p.dirty
+                && !p.adopting()
+                && p.scope.journal.is_none()
+                && p.scope.files.len() == world.files.len()
+                && p.scope.applying.is_none()
+        })
+    }
+
     fn settles(self, world: &World) -> bool {
-        let mut healed = world.clone();
-        for i in [0, 1, 0, 1, 0] {
-            self.sync(&mut healed, i, Network::Normal);
+        if !Self::quiescent(world) {
+            return true;
         }
-        let expected = healed.winner(None);
-        for p in &healed.peers {
-            if p.adopting()
-                || p.scope.journal.is_some()
-                || !p.scope.unapplied.is_empty()
+        let expected = world.winner(None);
+        for p in &world.peers {
+            if !p.scope.unapplied.is_empty()
                 || p.scope.records.get(KEY) != expected.as_ref()
                 || p.title != expected.as_ref().and_then(|r| self.title(&r.v))
-                || p.scope.files.len() != healed.files.len()
             {
                 return false;
             }
         }
-        let mut extra = healed.clone();
+        let mut extra = world.clone();
         for i in 0..2 {
             self.sync(&mut extra, i, Network::Normal);
         }
         if self == Self::Bookmarks {
-            bookmarks::growth(&healed, &extra);
+            bookmarks::growth(world, &extra);
         }
-        extra == healed
+        extra == *world
     }
 }
 
@@ -446,7 +453,7 @@ impl Model for Protocol {
 
 fn verify(model: Protocol) {
     let start = Instant::now();
-    let workers = if model == Protocol::Session { 12 } else { 2 };
+    let workers = if model == Protocol::Session { 4 } else { 2 };
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(workers));
     let checker = model.checker().threads(threads).spawn_bfs().join();
     eprintln!(

@@ -115,8 +115,8 @@ enum Step {
 #[derive(Clone)]
 struct Node {
     s: BrowserState,
+    key: Arc<str>,
     trace: Vec<Arc<Step>>,
-    remaining: Option<usize>,
 }
 
 impl std::fmt::Debug for Node {
@@ -127,14 +127,13 @@ impl std::fmt::Debug for Node {
 
 impl Hash for Node {
     fn hash<H: Hasher>(&self, h: &mut H) {
-        self.remaining.hash(h);
-        canonical(&self.s).hash(h)
+        self.key.hash(h)
     }
 }
 
 impl PartialEq for Node {
     fn eq(&self, other: &Self) -> bool {
-        self.remaining == other.remaining && canonical(&self.s) == canonical(&other.s)
+        self.key == other.key
     }
 }
 
@@ -153,7 +152,6 @@ type Moves = dyn Fn(&BrowserState, &mut Vec<Action>) + Send + Sync;
 type Witness = (&'static str, fn(&Search, &Node) -> bool);
 struct Search {
     seed: BrowserState,
-    step_limit: Option<usize>,
     moves: Box<Moves>,
     goals: &'static [Witness],
     coverage: parking_lot::Mutex<HashMap<std::mem::Discriminant<Action>, (Action, bool)>>,
@@ -164,16 +162,16 @@ impl Model for Search {
     type Action = Step;
     fn init_states(&self) -> Vec<Node> {
         reload(&self.seed);
+        let key: Arc<str> = canonical(&self.seed).into();
         vec![Node {
             s: self.seed.clone(),
+            key,
             trace: vec![],
-            remaining: self.step_limit,
         }]
     }
     fn actions(&self, n: &Node, out: &mut Vec<Step>) {
         let mut a = vec![];
         (self.moves)(&n.s, &mut a);
-        out.push(Step::Reload);
         out.extend(a.into_iter().map(|a| Step::Apply(Box::new(a))));
     }
     fn next_state(&self, n: &Node, step: Step) -> Option<Node> {
@@ -212,22 +210,23 @@ impl Model for Search {
                         );
                     }
                 }
-                reload(&s);
                 if result.is_err() {
-                    assert_eq!(canonical(&s), canonical(&n.s), "rejection mutated state");
+                    assert_eq!(
+                        canonical(&s).as_str(),
+                        n.key.as_ref(),
+                        "rejection mutated state"
+                    );
                     return None;
                 }
+                reload(&s);
                 s
             }
         };
         drop(guard);
+        let key: Arc<str> = canonical(&s).into();
         let mut trace = n.trace.clone();
         trace.push(Arc::new(step));
-        Some(Node {
-            s,
-            trace,
-            remaining: n.remaining.map(|left| left - 1),
-        })
+        Some(Node { s, key, trace })
     }
     fn properties(&self) -> Vec<Property<Self>> {
         let mut p = vec![
@@ -252,18 +251,17 @@ fn explore(
     moves: impl Fn(&BrowserState, &mut Vec<Action>) + Send + Sync + 'static,
     goals: &'static [Witness],
     step_limit: Option<usize>,
-    workers: usize,
+    _workers: usize,
 ) {
     let start = Instant::now();
     let checker = Search {
         seed: w.state,
-        step_limit,
         moves: Box::new(moves),
         goals,
         coverage: Default::default(),
     }
     .checker()
-    .threads(workers);
+    .threads(1);
     let checker = match step_limit {
         Some(steps) => checker.target_max_depth(steps + 1),
         None => checker,

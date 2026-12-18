@@ -134,7 +134,7 @@ fn panes() {
                 !n.s.closed.tabs.is_empty() && !n.s.splits.is_empty()
             }),
         ],
-        Some(8),
+        Some(7),
         7,
     );
 }

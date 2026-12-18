@@ -181,16 +181,20 @@ hook like dobreprogramy.pl's `RegExp.prototype.test` one never runs there. Andro
 its network and hiding rules still ignore `!#if`. On Android the table is part of each list's compiled cache
 (`CompiledListFile` format 7, checked again on read), merged by the category switches in `FilterEngine.scriptlets`,
 and registered with `addDocumentStartJavaScript` for all frames before each navigation (`PageScriptlets`, from
-`WebViewPage.prepareNavigation`, before a popup's WebView is handed over, and from the main-frame request for
-navigations that skip `shouldOverrideUrlLoading`, such as a form POST or a redirect). That request waits at most 500 ms
-for the main thread, which works out the script from the settings and lists of that moment and skips it after a newer
-navigation; when the main thread is busier than that, the page starts under the previous registration and the change
-reaches the frames and navigations that follow (logged as "main thread busy"). The request path is best effort:
-WebView gives a request no navigation identity, so a request from a navigation that was just replaced can arrive after
-the newer one was prepared and can't be told apart from it; the newer page can then start under the older request's
-registration, and `onPageStarted` registers again for the page's own address and retires every request asked before
-it, so frames and navigations after that are right. A request asked just before a page start is retired with the
-rest, and its own page is put right by its own `onPageStarted`. Every live page registers again
+`WebViewPage.prepareNavigation`, before a popup's WebView is handed over, and via `androidx.webkit`'s
+`NavigationListener` when `WebViewFeature.NAVIGATION_LISTENER` is supported — Android System WebView 144 and newer).
+On WebViews with `NavigationListener`, `onNavigationStarted`, `onNavigationRedirected` and `onNavigationCompleted` run
+inline on the main thread and key registration by `Navigation` identity, so form POSTs and server redirects update
+synchronously without waiting on the request thread, stale callbacks from superseded navigations are ignored, aborted
+navigations restore the committed page's policy, and same-document navigations leave registration alone. Below System
+WebView 144, navigations that skip `shouldOverrideUrlLoading` (a form POST or redirect) fall back to the main-frame
+request path (`PageScriptlets.beforeRequest`), which waits at most 500 ms for the main thread to work out the script
+from the settings and lists of that moment and skips it after a newer navigation; when the main thread is busier than
+that, the page starts under the previous registration and the change reaches the frames and navigations that follow
+(logged as "main thread busy"). On that fallback path, WebView gives a request no navigation identity, so a request
+from a navigation that was just replaced can arrive after the newer one was prepared and can't be told apart from it;
+`onPageStarted` registers again for the page's own address and retires every request asked before it, so frames and
+navigations after that are right. Every live page registers again
 when a switch, a trusted site (Incognito's own included) or the compiled lists change, so frames created after that
 follow the new setting. A page bound for a trusted site gets it removed, a WebView without document-start scripts runs
 none, and only a page that had it installed is counted. The first is `trusted-replace-argument`: allrecipes.com and the other People Inc sites

@@ -115,16 +115,21 @@ fn send(app: &mut RunningArdia, private: bool, urls: &[String]) -> Result<(), St
         accepted += indices.len();
         offset += count;
         if let Some(reason) = reply.get("stopped") {
-            if reason != crate::launch_open::PROFILE_CHANGED || reply.get("continuation").is_some()
-            {
-                return Err(format!(
-                    "Invalid stop response. Ardia confirmed {accepted} of {} links.",
-                    urls.len()
-                ));
-            }
+            let message = match (reason.as_str(), reply.get("continuation")) {
+                (Some(crate::launch_open::PROFILE_CHANGED), None) => {
+                    "The window switched profiles."
+                }
+                (Some(crate::launch_open::WINDOW_CLOSED), None) => "The launch window closed.",
+                _ => {
+                    return Err(format!(
+                        "Invalid stop response. Ardia confirmed {accepted} of {} links.",
+                        urls.len()
+                    ));
+                }
+            };
             skipped.extend(offset + 1..=urls.len());
             return Err(format!(
-                "The window switched profiles. Ardia confirmed {accepted} of {} links. Skipped positions: {skipped:?}",
+                "{message} Ardia confirmed {accepted} of {} links. Skipped positions: {skipped:?}",
                 urls.len()
             ));
         }

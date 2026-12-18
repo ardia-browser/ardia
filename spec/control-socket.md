@@ -141,8 +141,13 @@ UI update still happens.
   that pages finished loading. With `more: true`, pass the returned `continuation` in the next request on
   the same connection with the same private flag. This single-use token appends to the original window.
   If the window switches profiles, the reply includes `stopped: "profile_changed"` and the positions
-  already accepted in that batch. It has no continuation. The launcher stops without retrying and
-  reports skipped positions across the whole launch, including links it has yet to send.
+  already accepted in that batch. If the window closes after accepting links in the current batch,
+  the reply preserves their positions with `stopped: "window_closed"`. Neither reply has a continuation.
+  The launcher stops without retrying and reports skipped positions across the whole launch,
+  including links it has yet to send.
+  Older launchers can read the accepted positions but may report a missing continuation on a
+  nonfinal batch. Use matching builds for the stop reason and skipped positions.
+  Legacy requests without `more` keep the count of links already opened when the destination changes.
   If every link so far was skipped or opened Settings, the first accepted page creates the window.
   Disconnecting invalidates the token and leaves the window open. The original form without `more`
   keeps its `{opened, links}` reply and waits for decisions before reporting the count. Regular links

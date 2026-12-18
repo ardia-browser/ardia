@@ -137,6 +137,7 @@ struct LaunchProgress {
 }
 
 pub(crate) const PROFILE_CHANGED: &str = "profile_changed";
+pub(crate) const WINDOW_CLOSED: &str = "window_closed";
 
 impl LaunchProgress {
     fn check_profile(&self, app: &AppCoordinator) -> Result<(), ControlError> {
@@ -299,9 +300,12 @@ impl LaunchProgress {
         };
         let mut progress = Self::default();
         for url in targets {
-            progress
-                .decide_link(&weak, private, url, counter, 0)
-                .await?;
+            if let Err(error) = progress.decide_link(&weak, private, url, counter, 0).await {
+                if progress.links > 0 && matches!(error.code, PROFILE_CHANGED | "no_window") {
+                    break;
+                }
+                return Err(error);
+            }
         }
         if private && progress.window.is_none() {
             progress.open_decided(app()?.as_ref(), true, None, None, counter)?;
@@ -1435,6 +1439,15 @@ mod tests {
 
     #[test]
     fn launch_handoff_rejects_a_profile_switch_between_batches() {
+        switched_batch("https://b.test/");
+    }
+
+    #[test]
+    fn an_empty_link_cannot_extend_a_launch_after_a_profile_switch() {
+        switched_batch("");
+    }
+
+    fn switched_batch(input: &str) {
         use ardia_state::actions::Action;
         let _scope = crate::control_scope::ControlScope::isolated();
         let app = app(links_first());
@@ -1460,7 +1473,7 @@ mod tests {
         .unwrap();
         let reply = forwarded(
             &app,
-            json!({"private":false,"more":false,"continuation":first["continuation"],"urls":["https://b.test/"]}),
+            json!({"private":false,"more":true,"continuation":first["continuation"],"urls":[input]}),
         );
         assert_eq!(
             reply.unwrap(),
@@ -1524,6 +1537,61 @@ mod tests {
         );
         assert!(!main_urls(&app).contains(&"https://b.test/".to_owned()));
         assert!(!main_urls(&app).contains(&"https://later.test/".to_owned()));
+    }
+
+    #[test]
+    fn a_veto_after_a_destination_change_keeps_earlier_opens() {
+        use ardia_state::actions::Action;
+        for legacy in [true, false] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let dir = tempfile::tempdir().unwrap();
+            let hooks = json!({"hooks":[{"name":"Ask","on":"tab.opening","match":["*://b.test/*"],"run":["/bin/cat"]}]});
+            let app = app_with_hooks(dir.path(), hooks.clone());
+            let runner = Runner::serve(&app, &hooks, 9389006);
+            let mut params = json!({"private":false,"urls":["https://a.test/","https://b.test/"]});
+            let (tx, rx) = std::sync::mpsc::channel();
+            let done = move |reply| tx.send(reply).unwrap();
+            if legacy {
+                app.open_launch_window_then(&params, done);
+            } else {
+                params["more"] = json!(false);
+                super::handoff::receive(&app, 0, params, Box::new(done));
+            }
+            settle(&app);
+            runner.asked("https://b.test/");
+            let window = app.store().snapshot().window_order.last().unwrap().clone();
+            let change = if legacy {
+                let profile = app
+                    .dispatch_action(Action::CreateProfile {
+                        name: "Work".into(),
+                        color: None,
+                        icon: None,
+                    })
+                    .unwrap()
+                    .profile
+                    .unwrap();
+                Action::SwitchProfile {
+                    window: window.clone(),
+                    profile,
+                }
+            } else {
+                Action::CloseWindow {
+                    window: window.clone(),
+                }
+            };
+            app.dispatch_action(change).unwrap();
+            settle(&app);
+            if !legacy {
+                assert!(app.store().snapshot().window(window.as_str()).is_none());
+            }
+            runner.answer(&app, "https://b.test/", json!({"cancel":true}));
+            let expected = if legacy {
+                json!({"opened":true,"links":1})
+            } else {
+                json!({"accepted":[0],"stopped":"window_closed"})
+            };
+            assert_eq!(rx.try_recv().unwrap().unwrap(), expected);
+        }
     }
 
     #[test]

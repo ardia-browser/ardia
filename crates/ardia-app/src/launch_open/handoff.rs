@@ -114,6 +114,14 @@ impl Destination {
             return Err(ControlError::new("failed", QUITTING));
         }
         app.control_admits(connection, OPEN_WINDOW)?;
+        if !self.private
+            && let Err(error) = self.progress.check_profile(app)
+        {
+            if error.code == PROFILE_CHANGED {
+                return Ok(json!({"accepted": [], "stopped": PROFILE_CHANGED}));
+            }
+            return Err(error);
+        }
         if urls.is_empty() {
             if self.private {
                 self.progress
@@ -133,10 +141,12 @@ impl Destination {
                 .decide_link(&app.weak(), self.private, url, WINDOWS_OPENED, connection)
                 .await
             {
-                if error.code == PROFILE_CHANGED {
-                    return Ok(json!({"accepted": accepted, "stopped": PROFILE_CHANGED}));
-                }
-                return Err(error);
+                let reason = match error.code {
+                    PROFILE_CHANGED => PROFILE_CHANGED,
+                    "no_window" if !accepted.is_empty() => WINDOW_CLOSED,
+                    _ => return Err(error),
+                };
+                return Ok(json!({"accepted": accepted, "stopped": reason}));
             }
             if self.progress.links > before {
                 accepted.push(index);

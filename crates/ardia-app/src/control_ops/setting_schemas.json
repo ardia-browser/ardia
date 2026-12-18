@@ -1092,7 +1092,7 @@
     "24h"
    ]
   },
-  "default": "never",
+  "default": "4h",
   "writable": true,
   "synced": false
  },

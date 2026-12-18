@@ -72,6 +72,7 @@ source /install-test-deps.sh flatpak
 mkdir -p /run/dbus /tmp/.X11-unix
 chmod 1777 /tmp/.X11-unix
 dbus-daemon --system --fork
+flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 useradd -m tester
 export DISPLAY=:99
 unset WAYLAND_DISPLAY

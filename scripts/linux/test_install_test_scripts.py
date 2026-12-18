@@ -179,6 +179,10 @@ class InstallTestScriptTests(unittest.TestCase):
             self.assertIn('flatpak ', provenance)
             self.assertFalse((out_arm64 / 'flatpak-repo.tar').exists())
 
+    def test_the_flatpak_test_initializes_the_system_repo_for_fedora(self):
+        script = (HERE / 'flatpak-install-test.sh').read_text()
+        self.assertIn('flatpak remote-add --system --if-not-exists flathub', script)
+
     def test_the_flatpak_test_installs_a_bundle_or_an_exported_repo(self):
         for package, repo, guest, absent in (('ardia.flatpak', False, '/pkg/ardia.flatpak', '/pkg/ardia-repo'),
                                              ('flatpak-repo', True, '/pkg/ardia-repo', '/pkg/ardia.flatpak')):

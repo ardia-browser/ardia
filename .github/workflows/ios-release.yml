@@ -347,11 +347,6 @@ jobs:
       DEFAULT_BROWSER: ${{ inputs.default_browser }}
       LAB: ${{ inputs.lab }}
       RELEASE_VERSION: ${{ inputs.version }}
-      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-      CARGO_NET_RETRY: "5"
-      CARGO_HTTP_TIMEOUT: "30"
-      GIT_HTTP_LOW_SPEED_LIMIT: "1000"
-      GIT_HTTP_LOW_SPEED_TIME: "30"
     steps:
       - if: inputs.mode == 'device'
         name: Mask the UDID

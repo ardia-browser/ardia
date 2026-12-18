@@ -44,6 +44,13 @@ impl SettingsDestination {
         }
     }
 
+    pub fn workspace(profile: ProfileId, spaces: bool) -> Self {
+        Self {
+            pane: Pane::workspace(spaces),
+            ..Self::profile(profile)
+        }
+    }
+
     fn profiles_with(profile: Option<ProfileId>) -> Self {
         match profile {
             Some(profile) => Self::profile(profile),
@@ -275,7 +282,7 @@ impl SettingsDestination {
             (None, _) if self.profile.is_some() => "settings_opens_to_profile",
             _ => match self.pane {
                 Pane::General => "settings_opens_to_general",
-                Pane::Profiles => "settings_opens_to_profiles",
+                Pane::Profiles | Pane::Spaces => "settings_opens_to_profiles",
                 Pane::Tabs => "settings_opens_to_tabs",
                 Pane::Appearance => "settings_opens_to_appearance",
                 Pane::Automations => "settings_opens_to_automations",

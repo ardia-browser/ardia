@@ -28,7 +28,7 @@ use crate::primitives::tokens::{radius, space};
 use crate::primitives::virtual_list::{VirtualItem, virtual_list};
 use crate::settings::SettingsWindowView;
 use crate::settings::memo::{Listed, Memos, Same, SameArc, group_piece, wrapped};
-use crate::settings::rows::{self, Act, Control, Custom, Pane, Row, rows_for};
+use crate::settings::rows::{self, Act, Control, Custom, Pane, Row};
 use crate::settings::shortcut_rows::{command_rows, expanded_rows, menu_anchor};
 
 mod shortcut_names;
@@ -522,6 +522,11 @@ fn custom_ctrl_tab_note(view: &SettingsWindowView) -> Option<AnyElement> {
 pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString> {
     let settings = &view.state.settings;
     let dynamic: Option<String> = match row.id {
+        "profiles.showProfileDots" if view.state.settings.spaces_enabled => Some("A dot or icon for each Space.".to_owned()),
+        "profiles.spacesFollowAppearance" if view.state.settings.spaces_enabled => Some("Applies to every Space.".to_owned()),
+        "profiles.shareTopApps" if view.state.settings.spaces_enabled => Some("Use the same Top Apps in Spaces with the same profile.".to_owned()),
+        "profiles.syncThisProfile" if view.state.settings.spaces_enabled => Some("Sync tabs for this Space.".to_owned()),
+        "profiles.clearBrowsingData" if view.state.settings.spaces_enabled => Some("Clears history, cookies and cached files for every Space in this profile.".to_owned()),
         "profiles.passwordManager" => {
             let profile = selected_profile(view).unwrap_or_else(|| default_profile(view));
             return crate::settings::extras::password_manager_description(view, &profile)
@@ -659,6 +664,30 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
 
 pub fn title_of(view: &SettingsWindowView, row: &Row) -> SharedString {
     match row.id {
+        "profiles.spacesFollowAppearance" if view.state.settings.spaces_enabled => {
+            "Space colours follow the theme".into()
+        }
+        "profiles.mouseButtonsSwitchProfiles" if view.state.settings.spaces_enabled => {
+            "Switch Spaces with the mouse’s back and forward buttons".into()
+        }
+        "profiles.localName" => selected_profile(view)
+            .and_then(|id| ardia_state::profile_circles::data_of(&view.state, &id))
+            .map(|owner| {
+                SharedString::from(format!(
+                    "Profile · {}",
+                    ardia_state::profile_circles::local_name(&view.state, &owner)
+                ))
+            })
+            .unwrap_or_else(|| rows::shown_keys(row.title)),
+        "profiles.name" if view.state.settings.spaces_enabled => "Space name".into(),
+        "profiles.defaultProfile" if view.state.settings.spaces_enabled => "Default Space".into(),
+        "profiles.deleteProfile" if view.state.settings.spaces_enabled => "Delete Space".into(),
+        "profiles.syncThisProfile" if view.state.settings.spaces_enabled => {
+            "Sync this Space".into()
+        }
+        "profiles.showProfileDots" if view.state.settings.spaces_enabled => {
+            "Show the Space switcher in the sidebar".into()
+        }
         "general.version" => crate::settings::updates::version_title(view),
         _ => rows::shown_keys(row.title),
     }
@@ -3129,7 +3158,18 @@ pub fn rename_sheet(view: &SettingsWindowView) -> AnyElement {
         .on_dismiss(view.emit.dismiss(Msg::Command(SharedString::new_static(
             "settings:sheetClose",
         ))))
-        .child(dialog_title("Rename Profile", None, None, &p))
+        .child(dialog_title(
+            if view.creating_identity.is_some() {
+                "New Profile"
+            } else if view.rename_owner.is_none() && view.state.settings.spaces_enabled {
+                "Rename Space"
+            } else {
+                "Rename Profile"
+            },
+            None,
+            None,
+            &p,
+        ))
         .child(
             crate::primitives::controls::text_field(&view.rename_input, &p, false)
                 .debug_selector(|| "rename-field".into())
@@ -3147,11 +3187,19 @@ pub fn rename_sheet(view: &SettingsWindowView) -> AnyElement {
                 div()
                     .debug_selector(|| "rename-save".into())
                     .child(
-                        PushButton::new("rename-save", "Rename", &p)
-                            .kind(ButtonKind::Primary)
-                            .on_click(view.emit.click(Msg::Command(SharedString::new_static(
-                                "settings:renameSave",
-                            )))),
+                        PushButton::new(
+                            "rename-save",
+                            if view.creating_identity.is_some() {
+                                "Create"
+                            } else {
+                                "Rename"
+                            },
+                            &p,
+                        )
+                        .kind(ButtonKind::Primary)
+                        .on_click(view.emit.click(Msg::Command(SharedString::new_static(
+                            "settings:renameSave",
+                        )))),
                     )
                     .into_any_element(),
             ],
@@ -3260,7 +3308,12 @@ fn inline_row(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
         }
         Control::Button(label, action) => {
             let destructive = matches!(action, Act::DeleteProfile);
-            let disabled = destructive && view.state.profile_order.len() <= 1;
+            let disabled = destructive
+                && (view.state.profile_order.len() <= 1
+                    || (view.state.settings.spaces_enabled
+                        && selected_profile(view).is_some_and(|id| {
+                            ardia_state::profile_circles::owns_shared_data(&view.state, &id)
+                        })));
             let button = div()
                 .debug_selector(move || format!("button:{}", row.id))
                 .child(
@@ -3448,7 +3501,9 @@ fn draws_own_header(row: &Row) -> bool {
 }
 
 pub fn shown_rows(view: &SettingsWindowView, pane: Pane) -> Vec<&'static Row> {
-    rows_for(pane)
+    rows::ROWS
+        .iter()
+        .filter(|row| row.pane_for(&view.state.settings) == pane)
         .filter(|row| row.shown_in(&view.state.settings, &view.system))
         .collect()
 }
@@ -3475,9 +3530,11 @@ fn page_plan(
                 *after_header = false;
             }
         };
-    for row in
-        rows_for(pane).filter(|row| row.shown_in(settings, system) && !row.inside_sync_section())
-    {
+    for row in rows::ROWS.iter().filter(|row| {
+        row.pane_for(settings) == pane
+            && row.shown_in(settings, system)
+            && !row.inside_sync_section()
+    }) {
         let destination = Preferences::for_row(row);
         if destination != page {
             if page.is_none()
@@ -3509,7 +3566,16 @@ fn page_plan(
                 && !draws_own_header(row)
                 && page.is_none_or(|target| target.title() != row.section)
             {
-                out.push(Planned::Header(row.section));
+                out.push(Planned::Header(if pane == Pane::Spaces {
+                    match row.section {
+                        "This profile" => "This Space",
+                        "All profiles" => "All Spaces",
+                        "Profiles" => "Spaces",
+                        other => other,
+                    }
+                } else {
+                    row.section
+                }));
                 after_header = true;
             }
         }
@@ -3671,6 +3737,12 @@ pub(super) fn page_blocks(
                                     shown.push(crate::settings::extras::setup_code_row(view));
                                 }
                                 match row.id {
+                                    "profiles.localName" => {
+                                        shown.extend(crate::settings::profiles::identity_rows(view))
+                                    }
+                                    "profiles.icon" if pane == Pane::Spaces => {
+                                        shown.extend(crate::settings::profiles::space_rows(view))
+                                    }
                                     "profiles.icon" => shown
                                         .extend(crate::settings::profiles::shared_data_rows(view)),
                                     "profiles.syncThisProfile" => {

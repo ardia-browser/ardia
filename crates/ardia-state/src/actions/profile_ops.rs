@@ -1,6 +1,53 @@
 use super::*;
 
 impl Tx<'_> {
+    pub(super) fn update_local_profile_names(&mut self) {
+        if !self.s.settings.spaces_enabled {
+            return;
+        }
+        let mut names = self.s.settings.local_profile_names.clone();
+        let owners: std::collections::BTreeSet<_> = self
+            .s
+            .profiles
+            .values()
+            .map(|p| p.data_id.as_deref().unwrap_or(p.id.as_str()))
+            .collect();
+        names.retain(|id, _| owners.contains(id.as_str()));
+        let mut next = 1;
+        for id in self.s.profile_order.iter() {
+            let Some(owner) = crate::profile_circles::data_of(self.s, id) else {
+                continue;
+            };
+            if names.contains_key(&owner) {
+                continue;
+            }
+            loop {
+                let name = format!("Unnamed Profile {next}");
+                next += 1;
+                if !names.values().any(|n| n == &name) {
+                    names.insert(owner, name);
+                    break;
+                }
+            }
+        }
+        if self
+            .s
+            .settings
+            .local_profile_icons
+            .keys()
+            .any(|id| !owners.contains(id.as_str()))
+        {
+            Arc::make_mut(&mut self.s.settings)
+                .local_profile_icons
+                .retain(|id, _| owners.contains(id.as_str()));
+            self.out.changes.note(Topics::SETTINGS, false);
+        }
+        if names != self.s.settings.local_profile_names {
+            Arc::make_mut(&mut self.s.settings).local_profile_names = names;
+            self.out.changes.note(Topics::SETTINGS, false);
+        }
+    }
+
     pub(super) fn create_profile(
         &mut self,
         name: &str,
@@ -34,6 +81,7 @@ impl Tx<'_> {
         Arc::make_mut(&mut self.s.profile_order).push(id.clone());
         self.out.changes.note(Topics::PROFILES, false);
         push_unique(&mut self.out.changes.profiles, &id);
+        self.update_local_profile_names();
         self.out.profile = Some(id.clone());
         Ok(id)
     }
@@ -95,6 +143,15 @@ impl Tx<'_> {
         }
         if let Some(share) = patch.share_top_apps {
             profile.share_top_apps = share;
+            if share {
+                profile.global_top_apps = false;
+            }
+        }
+        if let Some(global) = patch.global_top_apps {
+            profile.global_top_apps = global;
+            if global {
+                profile.share_top_apps = false;
+            }
         }
         if let Some(sync_tabs) = patch.sync_tabs {
             profile.sync_tabs = sync_tabs;
@@ -200,6 +257,7 @@ impl Tx<'_> {
         }
         Arc::make_mut(&mut self.s.profiles).shift_remove(id);
         self.s.profile_order = Arc::new(order);
+        self.update_local_profile_names();
         let stale: Vec<WindowId> = self
             .s
             .windows
@@ -314,6 +372,9 @@ impl Tx<'_> {
 
     pub(super) fn update_settings(&mut self, patch: &SettingsPatch, from_sync: bool) {
         self.write_settings(patch, from_sync, false);
+        if patch.0.iter().any(|(key, _)| key == "spacesEnabled") {
+            self.update_local_profile_names();
+        }
     }
 
     pub(super) fn write_settings(
@@ -367,7 +428,12 @@ impl Tx<'_> {
                 ));
             }
             let (was_zoom, page_zoom) = (self.s.settings.page_zoom(), settings.page_zoom());
+            let enabling = settings.spaces_enabled && !self.s.settings.spaces_enabled;
             self.s.settings = Arc::new(settings);
+            if enabling {
+                self.update_local_profile_names();
+                self.join_container_lists();
+            }
             self.s.settings_meta = Arc::new(meta);
             self.out.changes.note(Topics::SETTINGS, false);
             if was_zoom.to_bits() != page_zoom.to_bits() {
@@ -471,7 +537,7 @@ impl Tx<'_> {
             .data_id
             .clone()
             .unwrap_or_else(|| source.id.as_str().to_owned());
-        if id == with {
+        if id == with || crate::profile_circles::data_of(self.s, id).as_ref() == Some(&data_id) {
             return Ok(());
         }
         let profiles = Arc::make_mut(&mut self.s.profiles);
@@ -479,7 +545,11 @@ impl Tx<'_> {
             .get_mut(id)
             .map(Arc::make_mut)
             .ok_or_else(|| ActionError::NoProfile(id.to_string()))?;
-        profile.data_id = Some(data_id);
+        profile.data_id = (data_id != id.as_str()).then_some(data_id);
+        if self.s.settings.spaces_enabled {
+            self.adopt_containers(id, with);
+        }
+        self.update_local_profile_names();
         self.out.changes.note(Topics::PROFILES, false);
         push_unique(&mut self.out.changes.profiles, id);
         Ok(())

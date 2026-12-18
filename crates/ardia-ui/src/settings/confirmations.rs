@@ -40,7 +40,16 @@ impl SettingsWindowView {
         if self.state.profile_order.len() <= 1 {
             return;
         }
-        let question = delete_profile_question_on(crate::platform::current(cx), &name);
+        let mut question = delete_profile_question_on(crate::platform::current(cx), &name);
+        if self.state.settings.spaces_enabled {
+            if ardia_state::profile_circles::owns_shared_data(&self.state, &profile) {
+                return;
+            }
+            question.confirm = "Delete Space".to_owned();
+            question.message = if ardia_state::profile_circles::sharing_profiles(&self.state, &profile).is_empty() {
+                "This is the last Space in this profile. Its tabs and browsing data will be deleted."
+            } else { "This removes the Space and its tabs. Shared browsing data stays." }.to_owned();
+        }
         let answer = self.host.confirm_attached(window, cx, question);
         let host = self.host.clone();
         cx.spawn(async move |_, _| {

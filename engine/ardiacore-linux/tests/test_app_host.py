@@ -671,6 +671,69 @@ int main() {
         )
         self.assertNotIn('DeprecatedLayoutImmediately', added, 'no second layout per pass')
 
+    def test_a_hosted_window_builds_its_location_bar_trailing_views_on_demand(self):
+        name = 'chromium-hosted-location-bar-children-on-demand.patch'
+        patch = (REPO / 'engine/patches' / name).read_text()
+        self.assertIn(f'chromium {name} linux,win\n', (REPO / 'engine/patches/series').read_text())
+        self.assertIn(f'{name}\n', (REPO / 'scripts/windows/engine/accepted-patches.txt').read_text())
+        self.assertEqual(
+            re.findall(r'(?m)^\+\+\+ b/(\S+)', patch),
+            [
+                'chrome/browser/ui/views/location_bar/location_bar_view.h',
+                'chrome/browser/ui/views/location_bar/location_bar_view.cc',
+            ],
+            'the toolbar, the omnibox and the permission chips stay as Chromium builds them',
+        )
+        after = '\n'.join(
+            line[1:] for line in patch.splitlines() if line[:1] in ('+', ' ') and not line.startswith('+++')
+        )
+        self.assertNotIn('g_ardia_', after, 'Linux and Windows share one rule')
+        self.assertIn(
+            '         browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&\n'
+            '         !WindowFeatureController::From(browser_.get())\n'
+            '              ->CanSupportWindowFeature(\n'
+            '                  WindowFeatureController::WindowFeature::kFeatureLocationBar);',
+            after,
+            'only a normal window that can never show its location bar waits',
+        )
+        self.assertIn(
+            '  if (!BuildsTrailingViewsOnDemand()) {\n'
+            '    BuildContentSettingViews();\n'
+            '    BuildPageActionContainer();\n'
+            '  }',
+            after,
+            'every other window builds both in Init',
+        )
+        self.assertIn(
+            '  if (!page_action_container_ && is_initialized_) {\n'
+            '    BuildPageActionContainer();\n'
+            '    page_action_container_->SetController(GetPageActionController());\n'
+            '  }',
+            after,
+            'a bubble anchor gets the real view, bound to the tab on show',
+        )
+        self.assertIn(
+            '      model->Update(contents);\n'
+            '      if (model->is_visible()) {\n'
+            '        BuildContentSettingViews();\n'
+            '        break;\n'
+            '      }',
+            after,
+            'the icons appear with the first setting that has something to show',
+        )
+        self.assertIn(
+            'GetPermissionDashboardController()->Update(model.get())',
+            after,
+            'camera, microphone and sensor indicators need no icon',
+        )
+        self.assertIn('GetIndexOf(selected_keyword_view_.get()).value() + 1', after)
+        self.assertIn('GetIndexOf(clear_all_button_.get()).value()', after)
+        self.assertLess(
+            patch.index('unbuilt_content_setting_models_;'),
+            patch.index('permission_dashboard_controller_;'),
+            'the models outlive the dashboard controller that points at one',
+        )
+
     def test_app_host_wires_v2_api_never_dlcloses_and_hooks_lifecycle(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         self.assertIn('dlopen(library_path.value().c_str(), RTLD_NOW | RTLD_LOCAL)', host)

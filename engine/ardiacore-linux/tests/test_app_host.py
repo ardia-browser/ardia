@@ -390,6 +390,17 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertLess(early_return, guard_close)
         self.assertLess(guard_close, first_work)
 
+    def test_navigation_hold_ops_reach_the_app_owned_hold_before_the_desktop_layer(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        dispatch = host[host.index('void DispatchProfileOp('):host.index('void DispatchWindowOp(')]
+        for op in ('holdNavigationsUntilRulesetsOf', 'releaseNavigationHold', 'releaseNavigationHoldReady'):
+            self.assertIn(f'op == "{op}"', dispatch)
+        self.assertLess(dispatch.index('ardia::RunNavigationHoldOp('), dispatch.index('DispatchDesktopProfileOp('))
+        hold = (LINUX / 'ac_linux_navigation_hold.cc').read_text()
+        self.assertIn('Place(profile, Owner::kApp, kAppHoldDeadline);', hold)
+        self.assertIn('Lift(profile, Owner::kApp,', hold)
+        self.assertIn('if (!owners_.erase(owner) || !owners_.empty()) return;', hold)
+
     def test_container_profile_ops_reach_the_container_engine_services(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         dispatch = host[host.index('void DispatchProfileOp('):host.index('void DispatchWindowOp(')]

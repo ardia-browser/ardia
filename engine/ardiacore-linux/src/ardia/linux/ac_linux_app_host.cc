@@ -41,6 +41,7 @@
 #include "ardia/linux/ac_linux_launch_config.h"
 #include "ardia/linux/ac_linux_launch_urls.h"
 #include "ardia/linux/ac_linux_main_world_evaluation.h"
+#include "ardia/linux/ac_linux_navigation_hold.h"
 #include "ardia/linux/ac_linux_page_holes.h"
 #include "ardia/linux/ac_linux_page_media.h"
 #include "ardia/linux/ac_linux_page_shortcuts.h"
@@ -2704,6 +2705,19 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   void DispatchProfileOp(const base::DictValue& args, AppReply reply) {
+    const std::string op = StringArg(args, "op");
+    if (op == "holdNavigationsUntilRulesetsOf" ||
+        op == "releaseNavigationHold" || op == "releaseNavigationHoldReady") {
+      if (ardia::RunNavigationHoldOp(
+              ardia::desktop::FindLoadedDesktopProfile(
+                  StringArg(args, "profile")),
+              op, args)) {
+        reply.SendDict(OkDict());
+      } else {
+        reply.SendError("profile not loaded");
+      }
+      return;
+    }
     auto shared_reply = std::make_shared<AppReply>(std::move(reply));
     ardia::desktop::DesktopProfileOpOptions options;
     options.bundled_folder = base::BindOnce(&BundledExtensionsFolder);

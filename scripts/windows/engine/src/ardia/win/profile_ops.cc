@@ -20,15 +20,12 @@
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/path_service.h"
-#include "base/time/time.h"
 #include "base/win/scoped_handle.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 
 namespace ardia_win {
 
 namespace {
-
-constexpr base::TimeDelta kNavigationHoldDeadline = base::Seconds(10);
 
 std::optional<std::wstring> FinalPath(const base::FilePath& path) {
   base::win::ScopedHandle handle(::CreateFileW(
@@ -80,23 +77,6 @@ void ProfileServiceReplied(void* context, const char* json) {
   std::move(*reply).Run(result ? std::move(*result) : Error("bad reply"));
 }
 
-base::DictValue NavigationHoldOp(const std::string& op,
-                                 const base::DictValue& args) {
-  const std::string* name = args.FindString("profile");
-  Profile* profile = name ? FindLoadedProfile(*name) : nullptr;
-  if (!profile) {
-    return Error("profile not loaded");
-  }
-  if (op == "holdNavigationsUntilRulesetsOf") {
-    ardia::InstallLinuxNavigationHold();
-    ardia::HoldLinuxNavigations(profile, kNavigationHoldDeadline);
-  } else {
-    const std::string* reason = args.FindString("reason");
-    ardia::ReleaseLinuxNavigations(profile, reason ? *reason : std::string());
-  }
-  return base::DictValue().Set("ok", true);
-}
-
 }
 
 void RunProfileOp(base::DictValue args, Reply reply) {
@@ -105,7 +85,12 @@ void RunProfileOp(base::DictValue args, Reply reply) {
   if (op && (*op == "holdNavigationsUntilRulesetsOf" ||
              *op == "releaseNavigationHold" ||
              *op == "releaseNavigationHoldReady")) {
-    std::move(reply).Run(NavigationHoldOp(*op, args));
+    const std::string* name = args.FindString("profile");
+    std::move(reply).Run(
+        ardia::RunNavigationHoldOp(name ? FindLoadedProfile(*name) : nullptr,
+                                   *op, args)
+            ? base::DictValue().Set("ok", true)
+            : Error("profile not loaded"));
     return;
   }
   auto shared_reply = std::make_shared<Reply>(std::move(reply));

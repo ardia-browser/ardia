@@ -409,8 +409,8 @@
       "guard": "Ardia caps site icons at 512 KiB. On Linux and Windows, web_image checks ICO offsets and lengths and applies the directory dimensions and allocation budget before decoding embedded PNGs. Lossy WebP frame dimensions must match the canvas or the bounded animation frame before pixel decoding.",
       "detected": false,
       "checks": [
-        "crates/ardia-ui/src/primitives/web_image.rs#fn embedded_png_must_fit_the_ico_directory_entry",
-        "crates/ardia-ui/src/primitives/web_image.rs#fn lossy_webp_headers_must_fit_their_canvas_and_animation_frame",
+        "crates/ardia-ui/src/primitives/web_image/platform.rs#fn embedded_png_must_fit_the_ico_directory_entry",
+        "crates/ardia-ui/src/primitives/web_image/webp.rs#fn lossy_webp_headers_must_fit_their_canvas_and_animation_frame",
         "crates/ardia-app/src/favicons.rs#fn garbage_svg_and_bombs_fall_back_to_the_default_look"
       ]
     },
@@ -1776,7 +1776,7 @@
       "guard": "route_message hands service kinds to webkit::services::route, then takes only a main-frame body of at most 64 KiB (message_json) that page_message parses as the icons kind (http and https links, at most 16) or the theme kind (an uppercase #RRGGBB colour with a meta, header or background source, else the reported theme is cleared), and a theme never from a document committed as an error page; everything else is dropped",
       "checks": [
         "crates/ardia-webkit/src/page/macos/mod.rs#fn route_message",
-        "crates/ardia-webkit/src/page.rs#pub fn page_message"
+        "crates/ardia-webkit/src/page/mod.rs#pub fn page_message"
       ],
       "count": 1
     },
@@ -2691,8 +2691,8 @@
         "crates/ardia-app/src/ipc.rs#pub(crate) fn control_admits",
         "crates/ardia-app/src/control_ops/table.rs#pub fn checked",
         "crates/ardia-app/src/control_ops/dev.rs#pub fn refusal",
-        "crates/ardia-app/src/dev_hot_tokens.rs#pub fn allowed",
-        "crates/ardia-app/src/dev_hot_tokens_tests.rs#fn dev_tokens_methods_are_refused_without_the_hot_reload_switch",
+        "crates/ardia-app/src/dev_hot_tokens/mod.rs#pub fn allowed",
+        "crates/ardia-app/src/dev_hot_tokens/tests.rs#fn dev_tokens_methods_are_refused_without_the_hot_reload_switch",
         "crates/ardia-app/tests/dev_hot_tokens.rs#fn dev_tokens_set_applies_and_reloads_windows_within_the_ceiling"
       ],
       "count": 3

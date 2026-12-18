@@ -424,6 +424,11 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["blocker_engines_installed", "blocker_regex_rules_over_budget"],
       },
       {
+        text: "In the same daily counts, on Android: how often the content blocker couldn’t build its rule engine and kept the last working rules instead. Counts only, never which lists, rules or sites",
+        fields: ["blocker_engine_builds_failed"],
+        os: "android",
+      },
+      {
         text: "In the same daily counts: how often you retried a failed download, cancelled one in Downloads, opened Downloads from the download ring or check in the address bar, or opened it from the warning a failed download leaves there, never while browsing privately or for a private download. Counts only, never which file or site",
         fields: ["downloads_retried", "downloads_cancelled", "download_indicator_opened", "download_warning_opened"],
       },

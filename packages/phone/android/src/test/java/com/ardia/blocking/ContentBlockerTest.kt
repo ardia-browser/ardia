@@ -1,5 +1,8 @@
 package com.ardia.blocking
 
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -139,6 +142,186 @@ class ContentBlockerTest {
             assertEquals(2, counter.count.value)
             counter.reset()
             assertEquals(0, counter.count.value)
+        }
+    }
+
+    @Test
+    fun aFailedBuildFromCachedListsKeepsSeedsDiscardsCacheReportsFailureAndRecoversOnRetry() = runBlocking {
+        Fixture(catalog).use { fixture ->
+            fixture.serveSamples()
+            ContentBlocker(BlockingSettings(fixture.store), fixture.lists(), fixture.scope).refreshIfDue(fixture.clock.now)
+            val lists = fixture.lists()
+            assertTrue(lists.sourceFile("easylist").isFile)
+            assertTrue(lists.compiledFile("easylist").isFile)
+            val failNext = AtomicBoolean(true)
+            val failures = AtomicInteger(0)
+            val installed = AtomicInteger(0)
+            val blocker = ContentBlocker(
+                BlockingSettings(fixture.store),
+                lists,
+                fixture.scope,
+                onEngineInstalled = { installed.incrementAndGet() },
+                onEngineBuildFailed = { failures.incrementAndGet() },
+                engineBuilder = { sources ->
+                    if (sources.any { it.list.id == "easylist" } && failNext.getAndSet(false)) {
+                        throw IllegalStateException("corrupt cached engine build")
+                    }
+                    FilterEngine.build(sources)
+                },
+            )
+            blocker.prepare()
+            assertEquals(1, failures.get())
+            assertEquals(0, installed.get())
+            assertTrue(blocker.state.value is ContentBlockerState.Failed)
+            assertTrue(blocker.blocks("https://securepubads.g.doubleclick.net/gpt.js", "https://news.test/", false))
+            assertFalse(lists.sourceFile("easylist").exists())
+            assertFalse(lists.compiledFile("easylist").exists())
+
+            val downloadsBefore = fixture.downloader.calls.get()
+            blocker.refreshIfDue(fixture.clock.now)
+            assertTrue(fixture.downloader.calls.get() > downloadsBefore)
+            assertTrue(blocker.state.value is ContentBlockerState.Ready)
+            assertEquals(1, installed.get())
+            assertTrue(blocker.blocks("https://000491b06a.com/x", "https://news.test/", false))
+        }
+    }
+
+    @Test
+    fun aPersistentlyFailingListStopsRetryingAtTheBoundSoColdStartsDoNotLoop() = runBlocking {
+        Fixture(catalog).use { fixture ->
+            fixture.serveSamples()
+            ContentBlocker(BlockingSettings(fixture.store), fixture.lists(), fixture.scope).refreshIfDue(fixture.clock.now)
+
+            val firstAttempts = AtomicInteger(0)
+            val firstFailures = AtomicInteger(0)
+            val firstBlocker = ContentBlocker(
+                BlockingSettings(fixture.store),
+                fixture.lists(),
+                fixture.scope,
+                onEngineBuildFailed = { firstFailures.incrementAndGet() },
+                engineBuilder = { sources ->
+                    if (sources.any { it.list.id == "easylist" }) {
+                        firstAttempts.incrementAndGet()
+                        throw StackOverflowError("bad list")
+                    }
+                    FilterEngine.build(sources)
+                },
+            )
+            firstBlocker.prepare()
+            firstBlocker.refreshIfDue(fixture.clock.now)
+            assertEquals(FilterLists.MAX_BUILD_RETRIES, firstAttempts.get())
+            assertEquals(FilterLists.MAX_BUILD_RETRIES, firstFailures.get())
+            assertTrue(firstBlocker.state.value is ContentBlockerState.Failed)
+            assertTrue(firstBlocker.blocks("https://securepubads.g.doubleclick.net/gpt.js", "https://news.test/", false))
+
+            val downloadsAfterExhaustion = fixture.downloader.calls.get()
+            val secondAttempts = AtomicInteger(0)
+            val secondFailures = AtomicInteger(0)
+            val secondBlocker = ContentBlocker(
+                BlockingSettings(fixture.store),
+                fixture.lists(),
+                fixture.scope,
+                onEngineBuildFailed = { secondFailures.incrementAndGet() },
+                engineBuilder = { sources ->
+                    if (sources.any { it.list.id == "easylist" }) {
+                        secondAttempts.incrementAndGet()
+                        throw StackOverflowError("bad list")
+                    }
+                    FilterEngine.build(sources)
+                },
+            )
+            secondBlocker.prepare()
+            secondBlocker.refreshIfDue(fixture.clock.now)
+            assertEquals(0, secondAttempts.get())
+            assertEquals(0, secondFailures.get())
+            assertEquals(downloadsAfterExhaustion, fixture.downloader.calls.get())
+            assertTrue(secondBlocker.state.value is ContentBlockerState.Failed)
+            assertTrue(secondBlocker.blocks("https://securepubads.g.doubleclick.net/gpt.js", "https://news.test/", false))
+
+            val recovered = AtomicInteger(0)
+            val manualBlocker = ContentBlocker(
+                BlockingSettings(fixture.store),
+                fixture.lists(),
+                fixture.scope,
+                onEngineInstalled = { recovered.incrementAndGet() },
+            )
+            manualBlocker.refreshIfDue(fixture.clock.now, force = true)
+            assertTrue(manualBlocker.state.value is ContentBlockerState.Ready)
+            assertTrue(recovered.get() >= 1)
+            assertTrue(manualBlocker.blocks("https://000491b06a.com/x", "https://news.test/", false))
+        }
+    }
+
+    @Test
+    fun aFailedUpdateKeepsThePreviousEngineBlockingUntilALaterBuildSucceeds() = runBlocking {
+        Fixture(catalog).use { fixture ->
+            fixture.serveSamples()
+            val shouldFail = AtomicBoolean(false)
+            val failures = AtomicInteger(0)
+            val blocker = ContentBlocker(
+                BlockingSettings(fixture.store),
+                fixture.lists(),
+                fixture.scope,
+                onEngineBuildFailed = { failures.incrementAndGet() },
+                engineBuilder = { sources ->
+                    if (shouldFail.get() && sources.any { it.list.id == "easylist" }) {
+                        throw RuntimeException("broken update")
+                    }
+                    FilterEngine.build(sources)
+                },
+            )
+            blocker.refreshIfDue(fixture.clock.now)
+            assertTrue(blocker.blocks("https://000491b06a.com/x", "https://news.test/", false))
+
+            shouldFail.set(true)
+            fixture.downloader.serve("https://lists.test/easylist.txt", resource("easylist-sample.txt") + "\n||fresh-ad.example^\n")
+            blocker.refreshIfDue(fixture.clock.now, force = true)
+            assertEquals(1, failures.get())
+            assertTrue(blocker.state.value is ContentBlockerState.Failed)
+            assertTrue(blocker.blocks("https://000491b06a.com/x", "https://news.test/", false))
+            assertFalse(blocker.blocks("https://fresh-ad.example/ad.js", "https://news.test/", false))
+
+            shouldFail.set(false)
+            blocker.refreshIfDue(fixture.clock.now, force = true)
+            assertTrue(blocker.state.value is ContentBlockerState.Ready)
+            assertTrue(blocker.blocks("https://fresh-ad.example/ad.js", "https://news.test/", false))
+        }
+    }
+
+    @Test
+    fun cancellationDuringBuildPropagatesWithoutCountingFailureOrDiscardingCache() = runBlocking {
+        Fixture(catalog).use { fixture ->
+            fixture.serveSamples()
+            ContentBlocker(BlockingSettings(fixture.store), fixture.lists(), fixture.scope).refreshIfDue(fixture.clock.now)
+            val lists = fixture.lists()
+            val failures = AtomicInteger(0)
+            val cancelOnce = AtomicBoolean(true)
+            val blocker = ContentBlocker(
+                BlockingSettings(fixture.store),
+                lists,
+                fixture.scope,
+                onEngineBuildFailed = { failures.incrementAndGet() },
+                engineBuilder = { sources ->
+                    if (sources.any { it.list.id == "easylist" } && cancelOnce.getAndSet(false)) {
+                        throw CancellationException("caller cancelled")
+                    }
+                    FilterEngine.build(sources)
+                },
+            )
+            var caught: Throwable? = null
+            try {
+                blocker.prepare()
+            } catch (error: Throwable) {
+                caught = error
+            }
+            assertTrue(caught is CancellationException)
+            assertEquals(0, failures.get())
+            assertTrue(lists.sourceFile("easylist").isFile)
+            assertTrue(lists.compiledFile("easylist").isFile)
+
+            blocker.prepare()
+            assertTrue(blocker.state.value is ContentBlockerState.Ready)
+            assertTrue(blocker.blocks("https://000491b06a.com/x", "https://news.test/", false))
         }
     }
 }

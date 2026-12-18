@@ -165,3 +165,12 @@ test("What’s Sent discloses Bar Tint, Tint New Tab Menu and legacy pre-upgrade
   assert.match(item.text, /Tint New Tab Button/);
   assert.match(item.text, /never while browsing privately/);
 });
+
+test("What’s Sent discloses Android content blocker engine build failures only on Android without list, rule or site details", () => {
+  const item = PHONE_WHATS_SENT.flatMap((section) => section.items).find((entry) => entry.fields.includes("blocker_engine_builds_failed"))!;
+  assert.deepEqual(item.fields, ["blocker_engine_builds_failed"]);
+  assert.equal(item.os, "android");
+  assert.match(item.text, /on Android/);
+  assert.match(item.text, /content blocker couldn’t build its rule engine/);
+  assert.match(item.text, /never which lists, rules or sites/);
+});

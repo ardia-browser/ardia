@@ -5,6 +5,10 @@ import com.ardia.blocking.BlockingCategory
 import com.ardia.blocking.BlockingSettings
 import com.ardia.blocking.ContentBlocker
 import com.ardia.blocking.ContentBlockerState
+import com.ardia.blocking.EngineSource
+import com.ardia.blocking.FilterEngine
+import com.ardia.blocking.FilterListCatalog
+import com.ardia.blocking.FilterListDownloader
 import com.ardia.blocking.FilterListState
 import com.ardia.blocking.FilterLists
 import com.ardia.blocking.FilterListsState
@@ -12,8 +16,10 @@ import com.ardia.blocking.HttpFilterListDownloader
 import com.ardia.blocking.SharedPreferencesBlockingStore
 import com.ardia.browser.PageFilter
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,20 +27,42 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
-class PhoneBlocking(context: Context) {
+class PhoneBlocking internal constructor(
+    context: Context,
+    downloader: FilterListDownloader,
+    catalog: FilterListCatalog,
+    directory: File,
+    private val scope: CoroutineScope,
+    private val clock: () -> Long,
+    engineBuilder: (List<EngineSource>) -> FilterEngine,
+    writeCount: (() -> Unit) -> Unit,
+) {
+    constructor(context: Context) : this(
+        context = context,
+        downloader = HttpFilterListDownloader(),
+        catalog = FilterListCatalog.bundled,
+        directory = File(File(context.applicationContext.cacheDir, FOLDER), "Filters"),
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        clock = System::currentTimeMillis,
+        engineBuilder = FilterEngine::build,
+        writeCount = { work -> kotlin.concurrent.thread(name = "ardia-glass-count") { work() } },
+    )
+
     private val app = context.applicationContext
     private val preferences = app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     private val store = SharedPreferencesBlockingStore(preferences)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mutableEnabled = MutableStateFlow(preferences.getBoolean(KEY_ENABLED, true))
 
     val settings = BlockingSettings(store)
-    val lists = FilterLists(File(File(app.cacheDir, FOLDER), "Filters"), store, HttpFilterListDownloader())
+    val lists = FilterLists(directory, store, downloader, catalog = catalog, clock = clock, scope = scope)
     val blocker = ContentBlocker(
         settings,
         lists,
-        onEngineInstalled = PendingCounts.blockerEnginesInstalled(app),
-        onRegexRulesOverBudget = PendingCounts.blockerRegexRulesOverBudget(app),
+        scope = scope,
+        onEngineInstalled = PendingCounts.blockerEnginesInstalled(app, writeCount),
+        onRegexRulesOverBudget = PendingCounts.blockerRegexRulesOverBudget(app, writeCount),
+        onEngineBuildFailed = PendingCounts.blockerEngineBuildsFailed(app, writeCount),
+        engineBuilder = engineBuilder,
     )
     val isEnabled: StateFlow<Boolean> = mutableEnabled.asStateFlow()
 
@@ -45,18 +73,29 @@ class PhoneBlocking(context: Context) {
     @Volatile
     private var enabled = mutableEnabled.value
 
+    internal fun startJob(): Job = scope.launch {
+        runSafe { blocker.prepare() }
+        runSafe { blocker.refreshIfDue(now = clock()) }
+    }
+
     fun start() {
-        scope.launch {
-            blocker.prepare()
-            runCatching { blocker.refreshIfDue() }
-        }
+        startJob()
     }
 
     fun refreshIfDue() {
-        scope.launch { runCatching { blocker.refreshIfDue() } }
+        scope.launch { runSafe { blocker.refreshIfDue(now = clock()) } }
     }
 
-    suspend fun updateNow() = blocker.refreshIfDue(force = true)
+    private inline fun runSafe(block: () -> Unit) {
+        try {
+            block()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+        }
+    }
+
+    suspend fun updateNow() = blocker.refreshIfDue(now = clock(), force = true)
 
     fun setEnabled(value: Boolean) {
         enabled = value

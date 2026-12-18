@@ -1,6 +1,7 @@
 #ifndef ARDIA_WIN_PAGE_LINKS_H_
 #define ARDIA_WIN_PAGE_LINKS_H_
 
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -78,7 +79,7 @@ class PageLinks : public content::WebContentsObserver,
                          const std::string& url,
                          const std::string& outcome);
   void PushConfig();
-  void SyncAllFrames();
+  void SyncAllFrames(bool rebind = false);
   std::string SnapshotConfig();
   bool ConfigCurrent();
   std::string ConfigJson();
@@ -99,10 +100,11 @@ class PageLinks : public content::WebContentsObserver,
   void OpenWindow(base::DictValue payload);
   gfx::PointF ClampedToPage(gfx::PointF point);
 
-  content::RenderFrameHostReceiverSet<mojom::PageLinksHost> receivers_;
+  std::unique_ptr<content::RenderFrameHostReceiverSet<mojom::PageLinksHost>> receivers_;
   std::set<content::GlobalRenderFrameHostId> frames_;
   int last_pushed_config_ = -1;
   std::string last_pushed_key_;
+  bool awaiting_reattach_ = false;
   bool theme_resample_pending_ = false;
   std::vector<NewTabLink> new_tab_links_;
   std::vector<base::DictValue> reports_for_test_;

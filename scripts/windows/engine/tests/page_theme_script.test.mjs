@@ -317,6 +317,19 @@ test("a theme-color in a head that replaced the first one is still followed", ()
   ]);
 });
 
+test("resend sends the cached colour again when a tab is adopted", () => {
+  const env = page({ headerColor: "rgb(26, 43, 60)" });
+  env.run();
+  env.flush();
+  assert.deepEqual(env.themes(), [{ color: "#1A2B3C", source: "header" }]);
+  env.api().resend();
+  env.flush();
+  assert.deepEqual(env.themes(), [
+    { color: "#1A2B3C", source: "header" },
+    { color: "#1A2B3C", source: "header" },
+  ]);
+});
+
 test("the Windows renderer installs links in web frames and samples only the outermost page without DevTools", () => {
   assert.doesNotMatch(linkSession, /DevToolsAgentHost|Page\.enable|Runtime\.enable|Runtime\.addBinding|Page\.addScriptToEvaluateOnNewDocument|Runtime\.evaluate/);
   assert.match(pageAgent, /FromUtf8\(kLinkScript\)[\s\S]*?ExecuteScriptInIsolatedWorldAndReturnValue\(\s*ISOLATED_WORLD_ID_ARDIA_PAGE/);
@@ -325,6 +338,11 @@ test("the Windows renderer installs links in web frames and samples only the out
   assert.equal(pageAgent.match(/kThemeScript/g)?.length, 1);
   assert.match(pageAgent, /Utf8Length\(isolate\) > links::kLongestMessage[\s\S]*?return;[\s\S]*?gin::V8ToString/);
   assert.match(pageAgent, /json->size\(\) > links::kLongestMessage[\s\S]*?v8::JSON::Parse/);
+  assert.match(pageAgent, /IsPrerendering\(\)[\s\S]*?AddPostPrerenderingActivationStep/);
+  assert.match(pageAgent, /void SendFromJS\(gin::Arguments\* args\) \{\n\s+if \(Prerendering\(\)\) return;/);
+  assert.match(pageAgent, /if \(had_context && !resend_fn_\.IsEmpty\(\) && !Prerendering\(\)\) \{\n\s+Call\(resend_fn_, nullptr\);/);
+  assert.match(linkSession, /void PageLinks::ReattachForTest\(\) \{[\s\S]*?receivers_ = std::make_unique[\s\S]*?awaiting_reattach_ = true;[\s\S]*?SyncAllFrames\(true\);/);
+  assert.doesNotMatch(linkSession, /void PageLinks::ReattachForTest\(\) \{[\s\S]*?Note\("links attached"\)/);
 });
 
 test("the link host caps messages before parsing and hands main-frame samples to the tab", () => {

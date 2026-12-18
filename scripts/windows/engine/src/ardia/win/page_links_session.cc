@@ -43,14 +43,18 @@ void PageLinks::BindWinPageHost(
     mojo::PendingAssociatedReceiver<mojom::PageLinksHost> receiver) {
   content::WebContents* contents = content::WebContents::FromRenderFrameHost(frame);
   if (PageLinks* links = contents ? FromWebContents(contents) : nullptr) {
-    links->receivers_.Bind(frame, std::move(receiver));
+    links->receivers_->Bind(frame, std::move(receiver));
   }
 }
 
 void PageLinks::Ready(bool need_config) {
-  content::RenderFrameHost* frame = &receivers_.CurrentTargetFrame();
+  content::RenderFrameHost* frame = &receivers_->CurrentTargetFrame();
   if (!ScriptableDocument(frame)) return;
   frames_.insert(frame->GetGlobalId());
+  if (awaiting_reattach_) {
+    awaiting_reattach_ = false;
+    Note("links attached");
+  }
   if (!ConfigCurrent()) {
     PushConfig();
   } else if (need_config) {
@@ -59,7 +63,7 @@ void PageLinks::Ready(bool need_config) {
 }
 
 void PageLinks::Send(const std::string& payload) {
-  Heard(&receivers_.CurrentTargetFrame(), payload);
+  Heard(&receivers_->CurrentTargetFrame(), payload);
 }
 
 bool PageLinks::ConfigCurrent() {
@@ -79,10 +83,10 @@ void PageLinks::PushConfig() {
   });
 }
 
-void PageLinks::SyncAllFrames() {
+void PageLinks::SyncAllFrames(bool rebind) {
   const std::string json = SnapshotConfig();
-  GetWebContents().ForEachRenderFrameHost([&json](content::RenderFrameHost* frame) {
-    if (auto agent = AgentFor(frame)) agent->Sync(json);
+  GetWebContents().ForEachRenderFrameHost([&json, rebind](content::RenderFrameHost* frame) {
+    if (auto agent = AgentFor(frame)) agent->Sync(json, rebind);
   });
 }
 
@@ -129,8 +133,11 @@ void PageLinks::ResampleThemeNow() {
 void PageLinks::ReattachForTest() {
   Note("links session closed");
   frames_.clear();
-  SyncAllFrames();
-  Note("links attached");
+  receivers_ = std::make_unique<
+      content::RenderFrameHostReceiverSet<mojom::PageLinksHost>>(
+      &GetWebContents(), this);
+  awaiting_reattach_ = true;
+  SyncAllFrames(true);
 }
 
 void PageLinks::Note(std::string_view what) {

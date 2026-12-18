@@ -7,7 +7,7 @@ interface PageLinksHost {
 
 interface PageLinksAgent {
   Configure(string json);
-  Sync(string json);
+  Sync(string json, bool rebind);
   ResampleTheme();
   Refuse(string json);
 };

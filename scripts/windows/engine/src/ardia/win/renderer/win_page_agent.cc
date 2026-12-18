@@ -105,15 +105,21 @@ class WinPageAgent : public content::RenderFrameObserver,
 
   void Configure(const std::string& json) override { Call(config_fn_, &json); }
 
-  void Sync(const std::string& json) override {
+  void Sync(const std::string& json, bool rebind) override {
     auto alive = weak_factory_.GetWeakPtr();
-    if (!IsInstalledForCurrentContext()) {
+    const bool had_context = IsInstalledForCurrentContext();
+    if (!had_context) {
       if (!Scriptable()) return;
       Install(false);
       if (!alive || context_.IsEmpty()) return;
     }
+    if (rebind) host_.reset();
     Configure(json);
-    if (alive && !context_.IsEmpty()) GetHost()->Ready(false);
+    if (!alive || context_.IsEmpty()) return;
+    NotifyReady(false);
+    if (had_context && !resend_fn_.IsEmpty() && !Prerendering()) {
+      Call(resend_fn_, nullptr);
+    }
   }
 
   void ResampleTheme() override { Call(resample_fn_, nullptr); }
@@ -138,6 +144,24 @@ class WinPageAgent : public content::RenderFrameObserver,
     return host_.get();
   }
 
+  bool Prerendering() {
+    blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+    return !frame || frame->GetDocument().IsPrerendering();
+  }
+
+  void NotifyReady(bool need_config) {
+    if (context_.IsEmpty()) return;
+    blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+    if (!frame) return;
+    blink::WebDocument document = frame->GetDocument();
+    if (document.IsPrerendering()) {
+      document.AddPostPrerenderingActivationStep(base::BindOnce(
+          &WinPageAgent::NotifyReady, post_weak_factory_.GetWeakPtr(), need_config));
+      return;
+    }
+    GetHost()->Ready(need_config);
+  }
+
   bool Scriptable() {
     const GURL url = render_frame()->GetWebFrame()->GetDocument().Url();
     return url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile();
@@ -147,6 +171,7 @@ class WinPageAgent : public content::RenderFrameObserver,
     config_fn_.Reset();
     refused_fn_.Reset();
     resample_fn_.Reset();
+    resend_fn_.Reset();
     context_.Reset();
     post_weak_factory_.InvalidateWeakPtrs();
   }
@@ -203,6 +228,7 @@ class WinPageAgent : public content::RenderFrameObserver,
         return;
       }
       resample_fn_.Reset(isolate, Lookup(isolate, context, "ardiaTheme", "resample"));
+      resend_fn_.Reset(isolate, Lookup(isolate, context, "ardiaTheme", "resend"));
     }
     v8::Local<v8::Function> config = Lookup(isolate, context, "ardiaPeek", "config");
     v8::Local<v8::Function> refused = Lookup(isolate, context, "ardiaPeek", "refused");
@@ -213,7 +239,7 @@ class WinPageAgent : public content::RenderFrameObserver,
     config_fn_.Reset(isolate, config);
     refused_fn_.Reset(isolate, refused);
     context_.Reset(isolate, context);
-    if (notify_ready) GetHost()->Ready(true);
+    if (notify_ready) NotifyReady(true);
   }
 
   void Call(const v8::Global<v8::Function>& function, const std::string* json) {
@@ -237,6 +263,7 @@ class WinPageAgent : public content::RenderFrameObserver,
   }
 
   void SendFromJS(gin::Arguments* args) {
+    if (Prerendering()) return;
     v8::Isolate* isolate = args->isolate();
     v8::Local<v8::Value> value;
     if (!args->GetNext(&value) || !value->IsString()) return;
@@ -253,6 +280,7 @@ class WinPageAgent : public content::RenderFrameObserver,
   v8::Global<v8::Function> config_fn_;
   v8::Global<v8::Function> refused_fn_;
   v8::Global<v8::Function> resample_fn_;
+  v8::Global<v8::Function> resend_fn_;
   v8::Global<v8::Context> context_;
   raw_ptr<content::RenderFrame> registered_frame_;
   base::WeakPtrFactory<WinPageAgent> post_weak_factory_{this};

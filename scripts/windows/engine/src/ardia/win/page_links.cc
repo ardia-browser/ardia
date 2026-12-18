@@ -157,7 +157,9 @@ base::DictValue PointValue(gfx::PointF point) {
 PageLinks::PageLinks(content::WebContents* contents)
     : content::WebContentsObserver(contents),
       content::WebContentsUserData<PageLinks>(*contents),
-      receivers_(contents, this) {
+      receivers_(std::make_unique<
+                 content::RenderFrameHostReceiverSet<mojom::PageLinksHost>>(
+          contents, this)) {
   Live().insert(this);
 }
 

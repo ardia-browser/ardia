@@ -241,7 +241,15 @@ as addresses only Chromium can read, so `SystemDownloads` used to refuse them. A
 back from the page: `PageBlobs.script`, a document-start script in every frame, says `ardiaBlob:hello` over the
 `ardiaPage` listener, remembers the `Blob` behind each `URL.createObjectURL` (kept 60 s after the page revokes it, so
 `a.click(); URL.revokeObjectURL(url)` still saves; the newest revoked blob always, older ones only up to 64 MiB and 16
-blobs) and reports an `<a download>` name when the link is clicked. For a
+blobs) and reports an `<a download>` name when the link is clicked. A blob whose download is waiting is not on that
+clock: `PageBlobs.sourceFor` sends `keep <token> <url>` to the frames of the blob's origin, which pins the blob (at most
+16 pins, outside the 60 s timer and the caps, dropped at `pagehide`; a 17th at once is not pinned and keeps only the
+60 s), and the source lets the pin go with `let <token>`, which restarts the 60 s for a revoked blob once its last pin
+goes. A pin lasts only while nobody holds the blob but the page's `made` map: it ends when `open()` has the page's
+answer (the page then holds the blob for the transfer itself, so a running download keeps no pin), when the person
+declines the download prompt, when Incognito's waiting downloads are forgotten, when `PendingDownloads` refuses an
+offer, and when `SystemDownloads` ends a job that never reached `open()` (a download confirmed behind the 3 running
+ones is still pinned while it waits for a slot). For a
 blob, native sends `fetch <token> <url>` to the frames of the blob's own origin (never to an opaque one); the first
 frame that answers `start` with the size, type and name is bound, and native pulls 192 KiB base64 chunks one at a time
 (`next`/`chunk`), writing them through the same MediaStore entry as a web download. Every frame asked hears `cancel`

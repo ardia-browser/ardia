@@ -37,11 +37,12 @@ struct MenuRow: View {
   let confirmTranslate: () -> Void
   let openSite: () -> Void
   @ScaledMetric(relativeTo: .body) private var iconColumn: CGFloat = MenuRow.iconColumn
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   var body: some View {
     switch row {
     case .contentBlockers(let isOn, let blocked):
-      label(trailing: {
+      label(stacksTrailing: true, trailing: {
         HStack(spacing: Spacing.tight) {
           if isOn, blocked > 0 {
             Text(blocked.formatted())
@@ -105,19 +106,24 @@ struct MenuRow: View {
     }
   }
 
-  private func label(@ViewBuilder trailing: () -> some View) -> some View {
+  private func label(stacksTrailing: Bool = false, @ViewBuilder trailing: () -> some View) -> some View {
     HStack(spacing: Self.iconGap) {
       Image(systemName: row.systemImage)
         .font(.title3)
         .foregroundStyle(.primary)
         .frame(width: iconColumn)
         .accessibilityHidden(true)
-      Text(row.title)
-        .font(.body)
-        .foregroundStyle(.primary)
-        .padding(.vertical, Spacing.tight)
-      Spacer(minLength: Spacing.tight)
-      trailing()
+      let stacked = stacksTrailing && dynamicTypeSize.isAccessibilitySize
+      let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: Spacing.tight))
+      layout {
+        Text(row.title)
+          .font(.body)
+          .foregroundStyle(.primary)
+          .padding(.vertical, Spacing.tight)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        trailing()
+          .padding(.bottom, stacked ? Spacing.tight : 0)
+      }
     }
     .padding(.horizontal, Spacing.page)
     .frame(minHeight: 52)

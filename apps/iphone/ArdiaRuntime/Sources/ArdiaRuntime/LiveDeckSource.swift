@@ -195,6 +195,7 @@ public final class LiveDeckSource: DeckSource {
       }
       guard let model else { return }
       if added {
+        model.haptics.play(.success)
         model.refreshTabs()
       } else {
         model.toasts.show(Toast(key: "pin-failed", title: String(localized: "Couldn’t Pin to Your Mac"), tone: .warning, outcome: .error))

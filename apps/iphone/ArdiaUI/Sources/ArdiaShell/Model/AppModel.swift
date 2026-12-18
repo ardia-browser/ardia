@@ -96,11 +96,13 @@ public final class AppModel {
   public var selectedTab: CoreTab? { tabs.selected }
 
   public func present(_ route: SheetRoute, from source: PresentationSourceID) {
+    haptics.play(.commit)
     presentationOrigin = PresentationOrigin(presentation: .sheet(route), source: source)
     send(.present(route))
   }
 
   public func present(_ route: CoverRoute, from source: PresentationSourceID) {
+    haptics.play(.commit)
     presentationOrigin = PresentationOrigin(presentation: .cover(route), source: source)
     send(.presentCover(route))
   }

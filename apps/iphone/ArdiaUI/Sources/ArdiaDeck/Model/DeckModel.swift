@@ -180,6 +180,7 @@ public final class DeckModel {
   @discardableResult
   public func open(_ tab: DeckTab) -> Bool {
     guard source.perform(.select(id: tab.id)) else { return false }
+    app.haptics.play(.commit)
     lastFocusedID = tab.id
     return true
   }
@@ -241,8 +242,7 @@ public final class DeckModel {
     app.toasts.show(Toast(
       key: "deckPin:" + tab.id,
       title: pinned ? DeckCopy.pinnedToMac : DeckCopy.unpinnedFromMac,
-      systemImage: pinned ? "star.fill" : "star",
-      outcome: .success
+      systemImage: pinned ? "star.fill" : "star"
     ))
   }
 

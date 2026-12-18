@@ -226,6 +226,7 @@ struct SwatchGrid: View {
   let services: any SettingsServices
   let selected: String?
   let pick: (String) -> Void
+  @State private var picks = 0
 
   private static let rainbow = stride(from: 0.0, through: 1.0, by: 1.0 / 6).map { HSL(hue: $0.truncatingRemainder(dividingBy: 1), saturation: 0.7, lightness: 0.6).rgb }
 
@@ -241,7 +242,7 @@ struct SwatchGrid: View {
       }
     }
     .padding(.vertical, Spacing.hairline)
-    .sensoryFeedback(.selection, trigger: selected)
+    .sensoryFeedback(.selection, trigger: picks)
   }
 
   private func swatch(_ preset: SpacePreset) -> some View {
@@ -263,7 +264,10 @@ struct SwatchGrid: View {
   }
 
   private func choice(_ id: String, fill: AnyShapeStyle, ring: Color, label: String) -> some View {
-    Button { pick(id) } label: {
+    Button {
+      if selected != id { picks += 1 }
+      pick(id)
+    } label: {
       Swatch(fill: fill, ring: ring, isSelected: selected == id)
         .frame(maxWidth: .infinity)
     }
@@ -296,11 +300,15 @@ struct StylePictures: View {
   let selected: InterfaceStyle
   let look: SpaceLook
   let pick: (InterfaceStyle) -> Void
+  @State private var picks = 0
 
   var body: some View {
     HStack(spacing: Spacing.page) {
       ForEach(InterfaceStyle.allCases) { style in
-        Button { pick(style) } label: {
+        Button {
+          if selected != style { picks += 1 }
+          pick(style)
+        } label: {
           VStack(spacing: Spacing.tight) {
             StyleThumb(style: style, look: look)
               .frame(height: 96)
@@ -334,7 +342,7 @@ struct StylePictures: View {
       }
     }
     .padding(.vertical, Spacing.tight)
-    .sensoryFeedback(.selection, trigger: selected)
+    .sensoryFeedback(.selection, trigger: picks)
   }
 }
 
@@ -460,6 +468,7 @@ struct AppIconPage: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State private var style: AppIcon.Style?
   @State private var chosen: AppIcon?
+  @State private var picks = 0
 
   var body: some View {
     let current = chosen ?? services.appIcon
@@ -484,12 +493,13 @@ struct AppIconPage: View {
         .padding(.vertical, Spacing.small)
       }
     }
-    .sensoryFeedback(.selection, trigger: current)
+    .sensoryFeedback(.selection, trigger: picks)
     .settingsChrome(SettingsPage.appIcon.title)
   }
 
   private func choose(_ icon: AppIcon) {
     guard icon != (chosen ?? services.appIcon) else { return }
+    picks += 1
     let previous = chosen
     chosen = icon
     Task {

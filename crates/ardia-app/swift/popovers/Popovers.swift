@@ -27,7 +27,7 @@ private func onMain(_ work: @escaping () -> Void) {
 final class PopoverHost: NSObject {
   static let shared = PopoverHost()
 
-  private var popover: NSPopover?
+  private(set) var popover: NSPopover?
   private var context: UnsafeMutableRawPointer?
   private var event: ArdiaPopoverEvent?
   private var kind = ""
@@ -62,7 +62,7 @@ final class PopoverHost: NSObject {
     popover.behavior = .applicationDefined
     popover.animates = true
     popover.appearance = NSAppearance(named: header.dark ? .darkAqua : .aqua)
-    popover.contentViewController = controller
+    PopoverContent.apply(controller, to: popover, glass: header.glass)
     popover.delegate = self
     self.popover = popover
     popover.show(
@@ -98,8 +98,7 @@ final class PopoverHost: NSObject {
     }
     if let controller = makeController(header, data: data) {
       glass = PopoverContent.usesGlass(header.glass)
-      popover.contentViewController = controller
-      popover.contentSize = controller.preferredContentSize
+      PopoverContent.apply(controller, to: popover, glass: header.glass)
     }
   }
 

@@ -9,7 +9,7 @@ final class PopoverTestApp: NSApplication {
   lazy var anchor = AnchorWindow(
     contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
     styleMask: [.titled], backing: .buffered, defer: false)
-  lazy var selected: NSWindow? = anchor
+  var selected: NSWindow?
   override var keyWindow: NSWindow? { selected }
   var events: [String] = []
 }
@@ -167,6 +167,121 @@ struct NativePopoverProbe {
       precondition(app.events == ["closed"], "\(kind) must close on deactivation")
       precondition(app.anchor.keyRequests == 0, "\(kind) must not take focus back from another window")
       app.anchor.orderOut(nil)
+    }
+    checkClassicArrowAndSizing(app, context: context)
+  }
+
+  static func downloadsBodyJson(count: Int) -> String {
+    let items = (0..<count).map { i in
+      """
+      {"id":"\(i)","name":"Download-\(i).pdf","status":"1.2 MB","path":"","paused":false,"blocked":false,"done":true,"exists":true,"downloading":false}
+      """
+    }.joined(separator: ",")
+    return """
+    {"items":[\(items)],"clearable":\(count > 0 ? "true" : "false"),"clear":"Clear","all":"Show All"}
+    """
+  }
+
+  static func checkClassicArrowAndSizing(_ app: PopoverTestApp, context: UnsafeMutableRawPointer) {
+    if let screen = NSScreen.main {
+      let visible = screen.visibleFrame
+      let size = app.anchor.frame.size
+      app.anchor.setFrameOrigin(
+        NSPoint(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2))
+    }
+    let anchorHeight = Int(app.anchor.contentView?.bounds.height ?? 600)
+    app.anchor.level = NSWindow.Level(rawValue: -1000000)
+    app.anchor.alphaValue = 0
+    app.anchor.orderBack(nil)
+    defer {
+      ardiaPopoverClose()
+      app.anchor.orderOut(nil)
+    }
+    let siteBody = #"{"actions":[{"id":"copy","symbol":"link","title":"Copy","on":false}],"extensions":[],"manage":"Manage","rows":[{"id":"cam","symbol":"video.fill","title":"Camera","value":"Ask","on":false,"clickable":true}],"chip":{"id":"a","symbol":"lock.fill","title":"Secure","tone":"normal"},"more":"More"}"#
+    let cases: [(String, String, String, Int)] = [
+      ("site", siteBody, "below", 20),
+      ("downloads", downloadsBodyJson(count: 0), "below", 20),
+      ("downloads", downloadsBodyJson(count: 20), "below", 20),
+      ("downloads", downloadsBodyJson(count: 3), "above", anchorHeight - 44),
+    ]
+    for (kind, body, edge, y) in cases {
+      func payload(glass: Bool, dark: Bool, body overrideBody: String = body) -> String {
+        """
+        {"kind":"\(kind)","body":\(overrideBody),"anchor":[435,\(y),30,24],"edge":"\(edge)","dark":\(dark ? "true" : "false"),"glass":\(glass ? "true" : "false")}
+        """
+      }
+      app.events = []
+      app.selected = app.anchor
+      ardiaPopoverShow(payload(glass: false, dark: true), context, nil) { context, text in
+        let app = Unmanaged<PopoverTestApp>.fromOpaque(context!).takeUnretainedValue()
+        app.events.append(String(cString: text!))
+      }
+      let popover = PopoverHost.shared.popover!
+      let controller = popover.contentViewController!
+      let host = controller.view as! FilledView
+      host.window!.layoutIfNeeded()
+      let initialOriginX = host.window!.frame.origin.x
+      precondition(host.fill.alphaComponent == 1, "\(kind) Classic host must be opaque")
+      precondition(
+        host.layer?.backgroundColor?.alpha == 1,
+        "\(kind) Classic host layer background must be opaque")
+      if #available(macOS 14.0, *) {
+        precondition(popover.hasFullSizeContent, "\(kind) Classic must extend into the arrow")
+        precondition(
+          host.bounds.height > host.safeAreaRect.height,
+          "\(kind) Classic host must extend beyond safeAreaRect into the arrow")
+        let edgeInset = edge == "below" ? host.safeAreaInsets.top : host.safeAreaInsets.bottom
+        precondition(edgeInset > 0, "\(kind) \(edge) Classic safeAreaInsets must reserve arrow space")
+        precondition(
+          abs(host.safeAreaRect.width - PopoverContent.width) < 0.5,
+          "\(kind) Classic safeAreaRect width must match popover width")
+        precondition(
+          abs(host.safeAreaRect.height - controller.preferredContentSize.height) < 1.0,
+          "\(kind) Classic safeAreaRect height \(host.safeAreaRect.height) must match preferred \(controller.preferredContentSize.height)")
+      }
+      ardiaPopoverUpdate(payload(glass: true, dark: true))
+      let glassController = popover.contentViewController!
+      let glassHost = glassController.view as! FilledView
+      glassHost.window!.layoutIfNeeded()
+      let usesGlass = PopoverContent.usesGlass(true)
+      precondition(glassHost.fill.alphaComponent == (usesGlass ? 0 : 1))
+      precondition(glassHost.layer?.backgroundColor?.alpha == (usesGlass ? 0 : 1))
+      if #available(macOS 14.0, *) {
+        precondition(popover.hasFullSizeContent == !usesGlass)
+      }
+      precondition(
+        abs(glassHost.window!.frame.origin.x - initialOriginX) < 0.5,
+        "\(kind) \(edge) toggling to glass shifted popover origin X")
+      let nextBody = kind == "downloads" ? downloadsBodyJson(count: 1) : body
+      ardiaPopoverUpdate(payload(glass: false, dark: false, body: nextBody))
+      let lightController = popover.contentViewController!
+      let lightHost = lightController.view as! FilledView
+      lightHost.window!.layoutIfNeeded()
+      precondition(lightHost.fill.alphaComponent == 1)
+      precondition(lightHost.layer?.backgroundColor?.alpha == 1)
+      if #available(macOS 14.0, *) {
+        precondition(popover.hasFullSizeContent)
+        precondition(
+          abs(lightHost.safeAreaRect.height - lightController.preferredContentSize.height) < 1.0,
+          "\(kind) updated Classic safeAreaRect height must match preferred height")
+      }
+      precondition(
+        abs(lightHost.window!.frame.origin.x - initialOriginX) < 0.5,
+        "\(kind) \(edge) updating in Classic shifted popover origin X")
+      let resizedBody = kind == "downloads" ? downloadsBodyJson(count: 20) : body
+      ardiaPopoverUpdate(payload(glass: false, dark: true, body: resizedBody))
+      let resizedController = popover.contentViewController!
+      let resizedHost = resizedController.view as! FilledView
+      resizedHost.window!.layoutIfNeeded()
+      if #available(macOS 14.0, *) {
+        precondition(
+          abs(resizedHost.safeAreaRect.height - resizedController.preferredContentSize.height) < 1.0,
+          "\(kind) resized Classic safeAreaRect height \(resizedHost.safeAreaRect.height) must match preferred \(resizedController.preferredContentSize.height)")
+      }
+      precondition(
+        abs(resizedHost.window!.frame.origin.x - initialOriginX) < 0.5,
+        "\(kind) \(edge) resizing in Classic shifted popover origin X")
+      ardiaPopoverClose()
     }
   }
 }

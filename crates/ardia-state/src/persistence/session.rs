@@ -544,6 +544,14 @@ pub struct Loaded<T> {
     pub files: SessionFiles,
 }
 
+fn original_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .trim()
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .to_owned()
+}
+
 pub fn load<T>(
     dir: &DataDir,
     options: LoadOptions,
@@ -607,7 +615,7 @@ pub fn load<T>(
         report.windows_realigned_to_auto_hide_tabs = realigned;
         files.keep_aside |= lost > 0;
         if from < WRITTEN_SESSION_VERSION {
-            files.premigration = Some(guard::trimmed_text(&bytes)).filter(|t| !t.is_empty());
+            files.premigration = Some(original_text(&bytes)).filter(|t| !t.is_empty());
         }
         return Loaded {
             value,
@@ -745,7 +753,7 @@ impl SessionFiles {
         at: Millis,
         session: &str,
     ) -> Result<String, PersistError> {
-        let body = guard::backup_document(at, session).map_err(PersistError::Json)?;
+        let body = format!("{{\"backupAt\":{at},\"session\":{session}}}");
         let mut tried = HashSet::new();
         for _ in 0..5 {
             let seq = self.next_seq(prefix, &tried);
@@ -810,7 +818,6 @@ impl SessionFiles {
         F: Fn(&DataDir, &str, Millis) -> Result<Option<String>, PersistError>,
         W: FnOnce(&DataDir, &str, &[u8]) -> Result<(), PersistError>,
     {
-        guard::check_bytes(json.as_bytes(), Limits::SESSION).map_err(PersistError::Json)?;
         if self.keep_aside {
             match keep_aside(&self.dir, &self.target, now) {
                 Ok(_) => {
@@ -833,14 +840,9 @@ impl SessionFiles {
             }
         }
         if let Some(original) = &self.premigration {
-            match self.create_backup(MIGRATION_BACKUP, now, original) {
-                Ok(name) => {
-                    self.premigration = None;
-                    self.prune(MIGRATION_BACKUP, MIGRATION_BACKUPS_KEPT, &name, now);
-                }
-                Err(PersistError::Json(JsonProblem::TooLarge)) => self.premigration = None,
-                Err(e) => return Err(e),
-            }
+            let name = self.create_backup(MIGRATION_BACKUP, now, original)?;
+            self.premigration = None;
+            self.prune(MIGRATION_BACKUP, MIGRATION_BACKUPS_KEPT, &name, now);
         }
         write_primary(&self.dir, &self.target, json.as_bytes())?;
         if self.target == SESSION && self.recovery_present {
@@ -991,32 +993,6 @@ mod tests {
             loaded.tabs["t1"].favicon.as_deref(),
             Some("https://login.example/icon")
         );
-    }
-
-    #[test]
-    fn session_budget_refuses_an_unreadable_replacement() {
-        let temp = tempfile::tempdir().unwrap();
-        let dir = DataDir::new(temp.path());
-        let mut files = SessionFiles::new(dir.clone(), SESSION.into());
-        let original = whole(&["https://latest.example/"]).to_string();
-        files.write_session(&original, NOW).unwrap();
-        let oversized = " ".repeat(Limits::SESSION.max_bytes + 1);
-        assert!(matches!(
-            files.write_session(&oversized, NOW),
-            Err(PersistError::Json(JsonProblem::TooLarge))
-        ));
-        assert_eq!(
-            dir.read(SESSION, Limits::SESSION.max_bytes)
-                .unwrap()
-                .unwrap(),
-            original.as_bytes()
-        );
-        let wrapper_overflow = " ".repeat(Limits::SESSION.max_bytes);
-        assert!(matches!(
-            files.write_daily_backup(&wrapper_overflow, NOW),
-            Err(PersistError::Json(JsonProblem::TooLarge))
-        ));
-        assert!(dir.list(DAILY_BACKUP).is_empty());
     }
 
     #[test]

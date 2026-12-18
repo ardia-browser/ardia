@@ -77,10 +77,13 @@ impl Serialize for Session<'_> {
     }
 }
 
+const SESSION_BUDGET_BYTES: usize = crate::persistence::Limits::SESSION.max_bytes
+    - r#"{"backupAt":-9223372036854775808,"session":}"#.len();
+
 impl BrowserState {
     pub fn session_json(&self) -> String {
         let json = serde_json::to_string(&Session(self)).unwrap_or_else(|_| "{}".to_owned());
-        if json.len() <= crate::persistence::guard::SESSION_BUDGET_BYTES {
+        if json.len() <= SESSION_BUDGET_BYTES {
             return json;
         }
         drop(json);

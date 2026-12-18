@@ -4,6 +4,7 @@ use std::sync::Arc;
 use ardia_state::closed::{ParkedGroup, ParkedPins, ParkedTab};
 use ardia_state::groups::{self, Groups, TabGroup};
 use ardia_state::model::{TabPage, TabPin};
+use ardia_state::sync_engine::canon::utf16_order;
 use ardia_state::sync_engine::scope::ApplyRecords;
 use ardia_state::sync_engine::{IndexMap, IndexSet};
 use ardia_state::tabs::Tab;
@@ -70,10 +71,6 @@ struct Slot {
     pos: String,
 }
 
-fn by_slot(a: &Slot, z: &Slot) -> std::cmp::Ordering {
-    a.pos.cmp(&z.pos).then(a.id.cmp(&z.id))
-}
-
 struct Ids {
     tab_of_key: HashMap<String, String>,
     group_of_key: HashMap<String, String>,
@@ -106,11 +103,8 @@ impl Ids {
         id
     }
 
-    fn key_of(&self, id: &str) -> String {
-        self.key_of_local
-            .get(id)
-            .cloned()
-            .unwrap_or_else(|| id.to_owned())
+    fn key_of<'a>(&'a self, id: &'a str) -> &'a str {
+        self.key_of_local.get(id).map_or(id, String::as_str)
     }
 }
 
@@ -421,6 +415,11 @@ pub fn pinned_state(
                 .or_insert_with(|| g.id.to_string());
         }
     }
+    for (key, id) in ids.tab_of_key.iter().chain(&ids.group_of_key) {
+        if id != key {
+            ids.key_of_local.insert(id.clone(), key.clone());
+        }
+    }
     let mut pins: IndexMap<String, PinValue> = IndexMap::new();
     let mut group_values: IndexMap<String, Look> = IndexMap::new();
     let mut nest_values: IndexMap<String, Look> = IndexMap::new();
@@ -516,7 +515,7 @@ pub fn pinned_state(
             }
             if let Some(&loop_at) = on_path.get(&cur) {
                 let mut cycle: Vec<String> = path[loop_at..].to_vec();
-                cycle.sort_by_key(|id| ids.key_of(id));
+                cycle.sort_by(|a, b| ids.key_of(a).cmp(ids.key_of(b)));
                 parent_group.insert(cycle[0].clone(), None);
                 break;
             }
@@ -605,6 +604,11 @@ pub fn pinned_state(
                 .unwrap_or_else(|| format!("\u{ffff}{}", ids.key_of(id))),
         }
     }));
+    let by_slot = |a: &Slot, z: &Slot| {
+        a.pos
+            .cmp(&z.pos)
+            .then_with(|| utf16_order(ids.key_of(&a.id), ids.key_of(&z.id)))
+    };
     area_slots.sort_by(by_slot);
     let mut kids: HashMap<String, Vec<Slot>> = HashMap::new();
     let mut placed_groups: HashSet<String> = HashSet::new();
@@ -765,9 +769,7 @@ pub fn pinned_state(
     for id in &group_order {
         let Some(v) = look_of(id) else { continue };
         let old = s.groups.get(id.as_str()).cloned();
-        let look_key = old
-            .as_ref()
-            .map_or_else(|| ids.key_of(id), |o| o.pin_key().to_owned());
+        let look_key = ids.key_of(id);
         let color = looked_color(
             v.c.as_ref(),
             base(&format!("{GROUP_LOOK}{look_key}")).as_ref(),
@@ -887,16 +889,16 @@ pub fn pinned_state(
         tab.pin = if group.is_some() {
             None
         } else {
-            Some(if marked(&key) {
+            Some(if marked(key) {
                 TabPin::Row
             } else {
-                marked_tile(&base, &key)
+                marked_tile(&base, key)
             })
         };
         tab.custom_title = v.t.clone();
         tab.custom_icon = v.i.clone();
         if key != *id {
-            tab.pin_key = Some(key.clone());
+            tab.pin_key = Some(key.to_owned());
         }
         let home_synced = if group.is_some() {
             synced_home(base(&format!("{PIN_HOME_KEY}{key}")).as_ref())
@@ -905,7 +907,7 @@ pub fn pinned_state(
         };
         tab.pinned_url = home_synced.or_else(|| Some(v.u.clone()).filter(|u| !u.is_empty()));
         tab.page = TabPage::ASLEEP;
-        note(&key, id);
+        note(key, id);
         Arc::make_mut(&mut s.tabs).insert(TabId::new(id.as_str()), Arc::new(tab));
         if let Some(w) = Arc::make_mut(&mut s.windows).get_mut(&window_id) {
             Arc::make_mut(w).tab_ids.push(TabId::new(id.as_str()));

@@ -8,7 +8,6 @@ use ardia_engine::{
     SecurityLevel, Services,
 };
 use ardia_state::TabId;
-use ardia_state::windows::Popover;
 use ardia_ui::host_data::HostTopics;
 use ardia_ui::site::model::{
     self, AutofillAsk, AutofillChange, BlockedPopupItem, CertificateView, DeviceAsk,
@@ -705,52 +704,6 @@ impl AppCoordinator {
         self.signal.emit(HostTopics::SITE);
     }
 
-    pub(crate) fn popup_was_blocked(&self, tab: &TabId, origin: &str, first: bool) {
-        self.signal.emit(HostTopics::SITE);
-        if !first {
-            return;
-        }
-        let Some(window) = self.window_of(tab) else {
-            return;
-        };
-        let (Some(engine), Some(dir)) = (
-            self.engine(),
-            self.store
-                .snapshot()
-                .tab(tab.as_str())
-                .and_then(|t| self.service_profile_dir(&t.profile_id)),
-        ) else {
-            return;
-        };
-        let reply = Services::new(engine.as_ref(), &dir)
-            .sites()
-            .settings(origin);
-        let me = self.weak();
-        let tab = tab.clone();
-        self.spawn(async move {
-            let ask = reply.await.map_or(true, |value| {
-                value
-                    .get("popups")
-                    .and_then(|popups| popups.get("isDefault"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true)
-            });
-            let Some(me) = me.upgrade() else {
-                return;
-            };
-            let state = me.store.snapshot();
-            let active = state
-                .window(window.as_str())
-                .is_some_and(|w| w.active_tab() == Some(&tab) && w.chrome.popover.is_none());
-            if ask && active {
-                me.dispatch_quietly(ardia_state::Action::SetPopover {
-                    window,
-                    popover: Some(Popover::BlockedPopups),
-                });
-            }
-        });
-    }
-
     pub(crate) fn note_page_selection(&self, tab: &TabId, json: &str) {
         let selection = parse_selection(json);
         let changed = {
@@ -1064,6 +1017,7 @@ impl AppCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardia_state::windows::Popover;
     use serde_json::json;
 
     fn auto_pip_everywhere(world: &crate::tab_lifecycle::tests::World) -> bool {
@@ -1362,6 +1316,116 @@ mod tests {
                 })),
             "the engine received a decline for the left document's ask"
         );
+    }
+
+    #[test]
+    fn blocked_pop_ups_leave_when_their_tab_commits_another_document() {
+        use ardia_engine::BlockedPopup;
+        let world = crate::tab_lifecycle::tests::World::new(1);
+        let tab = world.front.clone();
+        let page = world.engine_tab(&tab);
+        let window = world.app.window_of(&tab).expect("window");
+        let settle = || {
+            for _ in 0..5 {
+                world.pump();
+                world.app.poll_parked();
+            }
+        };
+        let block = |id: &str, origin: &str| {
+            world.engine.emit(EngineEvent::PopupBlocked {
+                tab: page,
+                popup: BlockedPopup {
+                    id: id.into(),
+                    url: format!("{origin}/ad"),
+                    origin: origin.into(),
+                },
+            });
+            settle();
+        };
+        let held = || {
+            world
+                .app
+                .blocked_popups(&tab)
+                .into_iter()
+                .map(|popup| popup.id)
+                .collect::<Vec<_>>()
+        };
+        let popover = || {
+            world
+                .app
+                .store()
+                .snapshot()
+                .window(window.as_str())
+                .and_then(|w| w.chrome.popover.clone())
+        };
+        block("left-1", "https://left.example");
+        block("left-2", "https://left.example");
+        assert_eq!(held(), ["left-1", "left-2"]);
+        assert_eq!(popover(), Some(Popover::BlockedPopups));
+        world
+            .engine
+            .emit(EngineEvent::DocumentCommitted { tab: page });
+        settle();
+        assert!(
+            held().is_empty(),
+            "the next document in the same tab doesn't inherit the left document's pop-ups"
+        );
+        assert_eq!(
+            popover(),
+            None,
+            "the pop-up list of the left document isn't left open with nothing in it"
+        );
+        block("here", "https://here.example");
+        assert_eq!(held(), ["here"]);
+        let shown = world.app.site_page_for(&tab).expect("a site page").popups;
+        assert_eq!(
+            shown.first().map(|popup| popup.origin.as_str()),
+            Some("https://here.example"),
+            "the prompt names the site the tab is on now"
+        );
+        assert_eq!(
+            popover(),
+            Some(Popover::BlockedPopups),
+            "a pop-up blocked on the new document opens the prompt as the first one"
+        );
+        world
+            .engine
+            .emit(EngineEvent::DocumentCommitted { tab: page });
+        settle();
+        world.engine.gate().hold_services(&["ac_site_settings_get"]);
+        block("late", "https://here.example");
+        world
+            .engine
+            .emit(EngineEvent::DocumentCommitted { tab: page });
+        settle();
+        world.engine.gate().stop_holding();
+        world.engine.gate().release_all();
+        settle();
+        assert!(held().is_empty());
+        assert_eq!(
+            popover(),
+            None,
+            "a settings reply that lands after the page moved on opens no empty list"
+        );
+        block("only", "https://here.example");
+        assert_eq!(popover(), Some(Popover::BlockedPopups));
+        world.app.open_blocked_popup(&tab, "only", false);
+        assert!(held().is_empty());
+        assert_eq!(popover(), Some(Popover::BlockedPopups));
+        world
+            .engine
+            .emit(EngineEvent::DocumentCommitted { tab: page });
+        settle();
+        assert_eq!(
+            popover(),
+            None,
+            "a list whose last row was opened one by one closes with its page"
+        );
+        block("wk", "https://here.example");
+        assert_eq!(held(), ["wk"]);
+        world.app.drop_prompts_of_left_document(Some(&tab), None);
+        assert!(held().is_empty());
+        assert_eq!(popover(), None);
     }
 
     #[test]

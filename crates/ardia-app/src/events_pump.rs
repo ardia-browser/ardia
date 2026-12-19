@@ -1617,7 +1617,7 @@ impl AppCoordinator {
                 self.page_committed_in_waiting_window(page);
                 self.note_document_committed_for_file_arms();
                 let tab = self.state_tab(page);
-                self.drop_app_link_asks_of_left_document(tab.as_ref(), Some(page));
+                self.drop_prompts_of_left_document(tab.as_ref(), Some(page));
                 if let Some(tab) = tab {
                     self.clear_recorded_visit(&tab);
                     self.mark_page_theme_stale(&tab);

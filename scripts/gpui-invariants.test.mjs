@@ -1537,6 +1537,34 @@ test("the site letter rule rejects the raw address reads it targets", () => {
   assert.deepEqual(siteLetterCallers("fn f() {\n    let note = \"tile_letter_of(&tab.url)\";\n}\n#[cfg(test)]\nmod tests {\n    fn t() { tile_letter_of(\"\", \"\"); }\n}"), []);
 });
 
+const appLinkDropCallers = (source) => {
+  const code = maskLiterals(production(source));
+  const fns = fnBodies(code);
+  return [...code.matchAll(/(?<!\bfn\s+)\bdrop_app_link_asks_of_left_document\s*\(/g)]
+    .map((match) => enclosingFn(fns, match.index))
+    .filter((name, at, all) => all.indexOf(name) === at);
+};
+const appLinkDropOwners = {
+  [`${app}/site_popups.rs`]: ["drop_prompts_of_left_document"],
+};
+
+test("a tab drops the prompts of the document it leaves through drop_prompts_of_left_document, never the app-link drop alone", () => {
+  const offenders = rust(app).flatMap((path) =>
+    appLinkDropCallers(read(path))
+      .filter((name) => !(appLinkDropOwners[path] ?? []).includes(name))
+      .map((name) => `${path}::${name}`));
+  assert.deepEqual(offenders, [], "call drop_prompts_of_left_document on a commit so the tab's blocked pop-ups leave with its app-link asks (#9887)");
+  assert.deepEqual(Object.entries(appLinkDropOwners).flatMap(([path, names]) =>
+    names.filter((name) => !appLinkDropCallers(read(path)).includes(name)).map((name) => `${path}::${name}`)), [], "remove unused app-link drop owners");
+});
+
+test("the left-document prompt rule rejects a commit handler that drops only app-link asks", () => {
+  assert.deepEqual(appLinkDropCallers("fn committed(&self) {\n    self.drop_app_link_asks_of_left_document(tab, None);\n}"), ["committed"]);
+  assert.deepEqual(appLinkDropCallers("pub(crate) fn drop_app_link_asks_of_left_document(&self, tab: Option<&TabId>) {\n}"), []);
+  assert.deepEqual(appLinkDropCallers("fn committed(&self) {\n    self.drop_prompts_of_left_document(tab, None);\n}"), []);
+  assert.deepEqual(appLinkDropCallers("fn f() {\n    let note = \"drop_app_link_asks_of_left_document(\";\n}\n#[cfg(test)]\nmod tests {\n    fn t() { app.drop_app_link_asks_of_left_document(tab, None); }\n}"), []);
+});
+
 const rawPageTop = /\b(?:page|pane|viewport)\.y\s*\+\s*(?:(?:\w+::)*[A-Z][A-Z\d_]*\b|\d)/g;
 const rawPageTopLines = (source) => {
   const code = production(source);

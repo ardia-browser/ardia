@@ -319,6 +319,12 @@ impl PromptBook {
         self.popups.get(tab).map_or(&[], Vec::as_slice)
     }
 
+    pub fn forget_popups(&mut self, tab: &TabId) -> bool {
+        self.popups
+            .remove(tab)
+            .is_some_and(|popups| !popups.is_empty())
+    }
+
     pub fn take_popup(&mut self, tab: &TabId, popup_id: &str) -> Option<BlockedPopup> {
         let popups = self.popups.get_mut(tab)?;
         let at = popups.iter().position(|popup| popup.id == popup_id)?;
@@ -552,6 +558,26 @@ mod tests {
         ));
         assert!(book.clear_password(&tab()));
         assert!(book.site_prompts(&tab()).is_empty());
+    }
+
+    #[test]
+    fn a_tab_forgets_its_blocked_popups_and_only_its_own() {
+        let mut book = PromptBook::default();
+        let other = TabId::new("other");
+        for (owner, id) in [(tab(), "b1"), (tab(), "b2"), (other.clone(), "b3")] {
+            book.block_popup(
+                &owner,
+                BlockedPopup {
+                    id: id.into(),
+                    url: "https://ad".into(),
+                    origin: "https://a".into(),
+                },
+            );
+        }
+        assert!(book.forget_popups(&tab()));
+        assert!(book.blocked_popups(&tab()).is_empty());
+        assert!(!book.forget_popups(&tab()), "nothing is left to forget");
+        assert_eq!(book.blocked_popups(&other).len(), 1);
     }
 
     #[test]

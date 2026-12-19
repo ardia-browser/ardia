@@ -214,6 +214,7 @@ pub mod shell;
 pub mod shutdown_watchdog;
 pub mod sidebar_edge;
 pub mod site;
+mod site_popups;
 #[cfg(test)]
 pub(crate) use ardia_fs::sparse_files;
 pub mod spawn;

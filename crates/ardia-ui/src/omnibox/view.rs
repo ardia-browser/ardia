@@ -271,6 +271,8 @@ pub fn panel_frame(c: &Chrome, variant: Variant, has_results: bool) -> Frame {
             );
             let reach = if caption_room > 0.0 {
                 c.layout.card.right() - caption_room + crate::omnibox::frame::WINDOW_MARGIN
+            } else if c.layout.trailing && c.layout.sidebar.is_some() {
+                c.layout.card.right() + crate::omnibox::frame::WINDOW_MARGIN
             } else {
                 width
             };

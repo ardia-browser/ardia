@@ -1,6 +1,14 @@
 use super::*;
 
 impl LittleArdiaWindowView {
+    pub(super) fn clear_page_swipes(&mut self) -> bool {
+        self.swipe_closing = false;
+        let interrupted = self.swipe.interrupt();
+        self.history_swipe
+            .clear(self.host.as_ref(), &self.window_id)
+            || interrupted
+    }
+
     pub(super) fn on_page_swipes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for swipe in self.host.take_page_swipes(&self.window_id) {
             let can_go_back = self

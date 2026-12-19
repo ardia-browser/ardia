@@ -177,11 +177,7 @@ impl LittleArdiaWindowView {
                 crate::scale::sync(&this.state, cx);
             }),
             cx.observe_window_activation(window, |this, window, cx| {
-                if !window.is_window_active()
-                    && this
-                        .history_swipe
-                        .clear(this.host.as_ref(), &this.window_id)
-                {
+                if !window.is_window_active() && this.clear_page_swipes() {
                     cx.notify();
                 }
                 this.sync(Topics::ALL, window, cx)
@@ -295,8 +291,7 @@ impl LittleArdiaWindowView {
         }
         let next = self.host.store().snapshot();
         if crate::window::swipe_overlay::context_changed(&self.state, &next, &self.window_id) {
-            self.history_swipe
-                .clear(self.host.as_ref(), &self.window_id);
+            self.clear_page_swipes();
         }
         self.state = next;
         crate::scale::sync(&self.state, cx);
@@ -735,9 +730,7 @@ impl LittleArdiaWindowView {
                 | PaneOverlayMsg::ShowFullHistory),
             ) => self.history(msg, cx),
             Msg::CloseOverlays => {
-                if self
-                    .history_swipe
-                    .clear(self.host.as_ref(), &self.window_id)
+                if self.clear_page_swipes()
                     || self.history_menu.close_history()
                     || self.menu.take().is_some()
                     || self.close_extension_popup()

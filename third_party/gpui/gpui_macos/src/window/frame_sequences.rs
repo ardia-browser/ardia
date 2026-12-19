@@ -73,10 +73,11 @@ pub(super) fn check(events: [u8; 4]) {
 
 #[test]
 fn all_frame_sequences() {
-    for mut code in 0..13usize.pow(4) {
+    const EVENTS: usize = 13;
+    for mut code in 0..EVENTS.pow(4) {
         check(std::array::from_fn(|_| {
-            let event = (code % 11) as u8;
-            code /= 11;
+            let event = (code % EVENTS) as u8;
+            code /= EVENTS;
             event
         }));
     }
@@ -91,7 +92,9 @@ pub(super) fn acquisition(resize: bool, driver: bool, pending: bool, failures: u
     assert_eq!(commit.take_for_layer(pending), !pending);
     assert_eq!(commit.is_pending(), pending);
     assert_eq!(commit.requested(), pending);
-    commit.take();
+    assert_eq!(commit.hand_off_to_next_frame(), pending);
+    assert!(!commit.is_pending());
+    assert_eq!(commit.take(), pending);
     commit.retry_after_acquisition(pending, failures);
     assert_eq!(commit.requested(), pending && failures < PRESENT_RETRIES);
 }

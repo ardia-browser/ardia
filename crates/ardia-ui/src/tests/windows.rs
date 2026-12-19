@@ -766,8 +766,12 @@ fn compact_new_tab_is_configurable_entirely_from_appearance(cx: &mut TestAppCont
     settings.reveal("appearance.commandBarShowPinned");
     settings.click("toggle:commandBarShowPinned");
     assert_eq!(settings.cfg().command_bar_show_pinned, Some(true));
+    settings.click("toggle:commandBarShowPinned");
+    assert_eq!(settings.cfg().command_bar_show_pinned, Some(false));
 
     settings.click("card:appearance.newTabCommandBar:expanded");
+    assert_eq!(settings.cfg().command_bar_show_pinned, None);
+    assert!(settings.cfg().command_bar_shows_pinned());
     assert!(settings.bounds("toggle:commandBarShowPinned").is_none());
     settings.click("card:appearance.newTabCommandBar:compact");
     settings.host.set_menu_pick(Some(Some("page".into())));

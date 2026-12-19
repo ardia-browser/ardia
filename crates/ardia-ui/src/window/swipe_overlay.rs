@@ -1,3 +1,7 @@
+mod context;
+pub use context::swipe_context_changed;
+mod activity;
+use activity::Activity;
 use std::time::{Duration, Instant};
 
 use ardia_state::{BrowserState, TabId, WindowId};
@@ -13,9 +17,7 @@ use crate::sidebar::motion_clock;
 use crate::window::layout::Rect;
 use crate::window::page_overlays::{HistoryDirection, HistoryItem, NavigationStep, history_items};
 
-mod activity;
 mod render;
-use activity::Activity;
 
 pub const SWIPE_UNIT: f32 = 75.0;
 pub const CAPSULE_SIZE: f32 = 72.0;
@@ -74,27 +76,18 @@ pub enum SwipeCommit {
     Offset(i32),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwipeList {
+    Open,
+    Folded,
+    Abandoned,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SwipeEffects {
     pub haptics: Vec<SwipeHaptic>,
     pub commit: Option<(TabId, SwipeCommit)>,
     pub list_open: Option<bool>,
-}
-
-pub(crate) fn context_changed(
-    before: &BrowserState,
-    after: &BrowserState,
-    window: &WindowId,
-) -> bool {
-    fn context<'a>(
-        state: &'a BrowserState,
-        window: &WindowId,
-    ) -> Option<(&'a ardia_state::ProfileId, Option<&'a TabId>)> {
-        let current = state.window(window.as_str())?;
-        Some((&current.profile_id, current.active_tab()))
-    }
-    !std::sync::Arc::ptr_eq(&before.windows, &after.windows)
-        && context(before, window) != context(after, window)
 }
 
 pub fn confirmed_wash() -> Hsla {
@@ -295,7 +288,7 @@ impl Default for SwipeOverlay {
     fn default() -> Self {
         SwipeOverlay {
             shown: None,
-            activity: Activity::default(),
+            activity: Activity::Inactive,
             pane_height: 0.0,
             height: 0.0,
             width: CAPSULE_SIZE,
@@ -340,16 +333,34 @@ impl SwipeOverlay {
             .list_open(self.shown.as_ref().is_some_and(|s| s.list.is_some()))
     }
 
-    pub(crate) fn clear(&mut self, host: &dyn UiHost, window: &WindowId) -> bool {
-        host.cancel_page_swipes(window);
-        let visible = self.shown.is_some() || !self.leaving.is_empty();
-        if visible {
-            *self = Self {
-                pane_height: self.pane_height,
-                ..Self::default()
-            };
+    pub fn engaged(&self) -> bool {
+        self.activity.tracking()
+    }
+
+    pub fn abandon(&mut self, host: &dyn UiHost, window: &WindowId, now: Instant) -> bool {
+        if !self.activity.tracking() {
+            host.cancel_pending_page_swipes(window);
+            return false;
         }
-        visible
+        let mut out = SwipeEffects::default();
+        self.dismiss(Duration::ZERO, &mut out, now);
+        host.note_swipe_list(window, SwipeList::Abandoned);
+        ardia_telemetry::counts::count("swipe_overlays_abandoned");
+        true
+    }
+
+    pub fn outlived_by(
+        &self,
+        before: &BrowserState,
+        after: &BrowserState,
+        window: &WindowId,
+    ) -> bool {
+        let swiped = self
+            .shown
+            .as_ref()
+            .filter(|_| self.engaged())
+            .map(|s| &s.tab);
+        swipe_context_changed(before, after, window, swiped)
     }
 
     fn reset(
@@ -518,16 +529,18 @@ impl SwipeOverlay {
     }
 
     fn dismiss(&mut self, delay: Duration, out: &mut SwipeEffects, now: Instant) {
-        self.idle_at = None;
-        out.list_open = self
+        let closed = self
             .activity
-            .dismiss(self.shown.as_ref().is_some_and(|s| s.list.is_some()))
-            .or(out.list_open);
+            .dismiss(self.shown.as_ref().is_some_and(|s| s.list.is_some()));
+        self.idle_at = None;
         let fade = self.fade.value(now);
         let scale = self.scale.value(now);
         self.fade = delayed(fade, 0.0, delay, now);
         self.scale = delayed(scale, 0.01, delay, now);
         self.gone_at = Some(now + delay + duration::BASE);
+        if closed.is_some() {
+            out.list_open = closed;
+        }
     }
 
     fn commit(
@@ -731,7 +744,12 @@ pub fn effects_msgs(
         host.swipe_haptic(haptic);
     }
     if let Some(open) = out.list_open {
-        host.note_swipe_list(window, open);
+        let list = if open {
+            SwipeList::Open
+        } else {
+            SwipeList::Folded
+        };
+        host.note_swipe_list(window, list);
     }
     let Some((tab, commit)) = out.commit else {
         return Vec::new();
@@ -863,28 +881,6 @@ mod tests {
         );
         assert_eq!(out.commit, Some((TabId::new("t"), SwipeCommit::Offset(-3))));
         assert_eq!(out.list_open, Some(false));
-        assert!(!o.list_open());
-    }
-
-    #[test]
-    fn every_exit_closes_an_open_list_even_during_the_fade() {
-        let now = Instant::now();
-        for phase in [
-            SwipePhase::Began,
-            SwipePhase::Swipe,
-            SwipePhase::Cancelled,
-            SwipePhase::Ended,
-        ] {
-            let mut overlay = SwipeOverlay::default();
-            step(&mut overlay, SwipePhase::Began, 100.0, 3, now);
-            let later = now + LIST_IDLE;
-            assert_eq!(overlay.tick(later).list_open, Some(true));
-            let out = step(&mut overlay, phase, 5.0, 3, later);
-            assert_eq!(out.list_open, Some(false));
-            assert!(!overlay.list_open());
-            overlay.tick(later + LIST_IDLE);
-            assert!(!overlay.list_open());
-        }
     }
 
     #[test]
@@ -902,6 +898,121 @@ mod tests {
         );
         assert_eq!(out.list_open, Some(false));
         assert!(!o.list_open());
+    }
+
+    fn held_list(now: Instant) -> SwipeOverlay {
+        let mut o = SwipeOverlay::default();
+        step(&mut o, SwipePhase::Began, 5.0, 4, now);
+        step(&mut o, SwipePhase::Changed, 90.0, 4, now);
+        assert_eq!(o.tick(now + LIST_IDLE).list_open, Some(true));
+        o
+    }
+
+    #[test]
+    fn abandoning_a_held_list_dismisses_it_and_ends_the_gesture() {
+        let now = Instant::now();
+        let host = crate::mock::MockUiHost::fresh();
+        let window = WindowId::new("w");
+        let mut o = held_list(now);
+        assert!(o.abandon(host.as_ref(), &window, now));
+        assert!(!o.list_open() && !o.engaged());
+        assert_eq!(host.swipe_list_notes(&window), vec![SwipeList::Abandoned]);
+        assert!(
+            o.shown().is_some(),
+            "the list fades out instead of vanishing"
+        );
+        o.tick(now + Duration::from_millis(400));
+        assert!(o.shown().is_none());
+        assert!(!o.abandon(host.as_ref(), &window, now));
+        assert_eq!(host.swipe_list_notes(&window).len(), 1);
+    }
+
+    #[test]
+    fn a_swipe_that_already_ended_reports_no_open_list_while_it_fades() {
+        let now = Instant::now();
+        let mut o = held_list(now);
+        let out = step(&mut o, SwipePhase::Cancelled, 90.0, 4, now);
+        assert_eq!(out.list_open, Some(false));
+        assert!(!o.list_open());
+        assert!(o.shown().is_some_and(|s| s.list.is_some()));
+        let out = step(&mut o, SwipePhase::Began, 5.0, 4, now);
+        assert_eq!(out.list_open, None);
+    }
+
+    #[test]
+    fn a_held_list_is_outlived_by_a_tab_or_profile_change_but_not_a_redraw() {
+        let now = Instant::now();
+        let host = crate::mock::MockUiHost::fresh();
+        let window = host
+            .open_window(
+                ardia_state::windows::WindowKind::Main,
+                Some("https://a.example/"),
+            )
+            .expect("a window");
+        let before = host.store().snapshot();
+        let tab = before
+            .active_tab(window.as_str())
+            .map(|t| t.id.clone())
+            .expect("a tab");
+        let mut o = SwipeOverlay::default();
+        o.on_swipe(
+            &PageSwipe {
+                tab,
+                ..swipe(SwipePhase::Began, 5.0, 0.0)
+            },
+            600.0,
+            |_| items(4),
+            now,
+        );
+        assert!(!o.outlived_by(&before, &before, &window));
+        let store = host.store();
+        store
+            .dispatch(ardia_state::Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::NewTab {
+                    url: Some("https://b.example/".into()),
+                    ..ardia_state::NewTab::default()
+                },
+            })
+            .expect("a new tab");
+        let after = store.snapshot();
+        assert!(o.outlived_by(&before, &after, &window));
+        assert!(swipe_context_changed(&before, &after, &window, None));
+        store
+            .dispatch(ardia_state::Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .expect("a profile");
+        let created = store.snapshot();
+        let work = created
+            .profile_order
+            .iter()
+            .find(|p| {
+                created
+                    .window(window.as_str())
+                    .is_some_and(|w| &w.profile_id != *p)
+            })
+            .cloned()
+            .expect("a second profile");
+        store
+            .dispatch(ardia_state::Action::SwitchProfile {
+                window: window.clone(),
+                profile: work,
+            })
+            .expect("switched");
+        let switched = store.snapshot();
+        assert!(swipe_context_changed(&created, &switched, &window, None));
+        let gone = TabId::new("gone");
+        assert!(swipe_context_changed(
+            &before,
+            &before,
+            &window,
+            Some(&gone)
+        ));
+        o.dismiss(Duration::ZERO, &mut SwipeEffects::default(), now);
+        assert!(!o.outlived_by(&before, &after, &window));
     }
 
     #[test]

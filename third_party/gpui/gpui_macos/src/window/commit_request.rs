@@ -1,12 +1,16 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(kani)]
+use std::time::Duration as Instant;
+#[cfg(not(kani))]
+use std::time::Instant;
 
 #[derive(Debug, Default)]
 pub(super) struct CommitRequest {
     require_presentation: bool,
     pending: bool,
     observing: bool,
-    waiting_for_link: bool,
     yield_until: Option<Instant>,
+    link_deadline: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,15 +68,6 @@ impl CommitRequest {
         requested
     }
 
-    pub(super) fn defer_to_link(&mut self) -> bool {
-        if self.waiting_for_link {
-            return false;
-        }
-        self.waiting_for_link = true;
-        self.display();
-        true
-    }
-
     pub(super) fn require_next_frame(&mut self) {
         self.require_presentation = true;
     }
@@ -87,20 +82,24 @@ impl CommitRequest {
         !std::mem::replace(&mut self.observing, true)
     }
 
-    pub(super) fn link_deadline(&self) -> Option<Instant> {
-        if self.waiting_for_link {
-            self.yield_until
-        } else {
-            None
+    pub(super) fn yield_until(&mut self, until: Instant) {
+        if self.require_presentation && self.link_deadline.is_none() {
+            self.yield_until = Some(until);
         }
     }
 
-    pub(super) fn yield_until(&mut self, until: Instant) {
-        if (self.require_presentation && !self.waiting_for_link)
-            || (self.waiting_for_link && self.yield_until.is_none())
-        {
-            self.yield_until = Some(until);
-        }
+    pub(super) fn link_deadline(&self) -> Option<Instant> {
+        self.link_deadline
+    }
+
+    pub(super) fn yield_to_link(&mut self, now: Instant, interval: f64) {
+        let refresh = if (0.001..=0.1).contains(&interval) {
+            interval
+        } else {
+            1. / 60.
+        };
+        self.link_deadline
+            .get_or_insert_with(|| now + Duration::from_secs_f64(refresh * 2.));
     }
 
     pub(super) fn retry_after_acquisition(&mut self, pending: bool, failures: u32) {
@@ -114,11 +113,11 @@ impl CommitRequest {
     }
 
     pub(super) fn take(&mut self) -> bool {
-        self.waiting_for_link = false;
         let requested = std::mem::take(&mut self.require_presentation);
         if std::mem::take(&mut self.pending) {
             self.observing = false;
             self.yield_until = None;
+            self.link_deadline = None;
         }
         requested
     }
@@ -127,12 +126,13 @@ impl CommitRequest {
         if closed || !self.pending {
             self.observing = false;
             self.yield_until = None;
+            self.link_deadline = None;
             return BeforeWaiting::Idle;
         }
         if super::layout_writes::in_layout_or_display_callback() {
             return BeforeWaiting::AfterCallback;
         }
-        match self.yield_until {
+        match self.link_deadline.or(self.yield_until) {
             Some(until) if until > now => BeforeWaiting::YieldFor(until - now),
             _ => {
                 self.yield_until = None;
@@ -151,43 +151,6 @@ impl CommitRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_stalled_link_gets_one_interval_then_the_layer_takes_over() {
-        let now = Instant::now();
-        let mut commit = CommitRequest::default();
-        commit.request();
-        assert_eq!(commit.before_waiting(false, now), BeforeWaiting::Commit);
-        assert!(commit.defer_to_link());
-        commit.yield_until(now + YIELD);
-        commit.yield_until(now + YIELD * 2);
-        assert_eq!(
-            commit.before_waiting(false, now),
-            BeforeWaiting::YieldFor(YIELD)
-        );
-        assert_eq!(
-            commit.before_waiting(false, now + YIELD),
-            BeforeWaiting::Commit
-        );
-        assert!(!commit.defer_to_link());
-        assert!(commit.take_for_layer(false));
-        assert!(!commit.is_pending());
-    }
-
-    #[test]
-    fn a_delayed_observer_cannot_rearm_after_a_link_tick() {
-        let now = Instant::now();
-        let mut commit = CommitRequest::default();
-        commit.display();
-        assert_eq!(commit.before_waiting(false, now), BeforeWaiting::Commit);
-        assert!(commit.defer_to_link());
-        commit.yield_until(now + YIELD);
-        let stale = commit.link_deadline();
-        assert_eq!(stale, Some(now + YIELD));
-        assert!(!commit.take());
-        commit.request();
-        assert_ne!(commit.link_deadline(), stale);
-    }
 
     const YIELD: Duration = Duration::from_millis(7);
 
@@ -284,6 +247,31 @@ mod tests {
         assert!(!commit.display());
         assert!(commit.take());
         assert_eq!(commit.before_waiting(false, now), BeforeWaiting::Idle);
+    }
+
+    #[test]
+    fn an_animation_can_take_a_commit_but_cannot_postpone_it_forever() {
+        let now = Instant::now();
+        let mut commit = CommitRequest::default();
+        for _ in 0..120 {
+            assert!(commit.request());
+            commit.yield_to_link(now, 0.008);
+            assert_eq!(
+                commit.before_waiting(false, now),
+                BeforeWaiting::YieldFor(Duration::from_millis(16))
+            );
+            assert!(commit.take());
+            assert!(commit.link_deadline().is_none());
+            assert_eq!(commit.before_waiting(false, now), BeforeWaiting::Idle);
+        }
+        assert!(commit.request());
+        commit.yield_to_link(now, 0.008);
+        let late = now + Duration::from_millis(16);
+        commit.yield_to_link(late, 0.008);
+        commit.yield_until(late + YIELD);
+        assert_eq!(commit.before_waiting(false, late), BeforeWaiting::Commit);
+        assert!(commit.take());
+        assert!(!commit.take());
     }
 
     #[test]

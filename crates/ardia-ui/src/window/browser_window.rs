@@ -66,10 +66,10 @@ mod hot_reload;
 mod menu_focus;
 mod overlay_catcher;
 mod overlay_claims;
-mod page_swipes;
 #[cfg(test)]
 mod quiet_bar_tests;
 mod store_draw;
+mod swipes;
 mod switch_redraw;
 
 use store_draw::{StoreDiff, StoreDraw};
@@ -174,7 +174,7 @@ pub struct BrowserWindowView {
     pub(crate) layout: Option<ChromeLayout>,
     app_appearance: Option<ardia_state::settings::Appearance>,
     pub(crate) overlays: PaneOverlays,
-    swipe: crate::window::swipe_overlay::SwipeOverlay,
+    pub(crate) swipe: crate::window::swipe_overlay::SwipeOverlay,
     pub(crate) pager: ProfilePager,
     focus_tab: Option<TabId>,
     new_tab_linger: crate::window::new_tab_linger::NewTabLinger,
@@ -467,12 +467,10 @@ impl BrowserWindowView {
                     ardia_telemetry::counts::count("tab_switcher_dismissed_by_leaving");
                     cx.notify();
                 }
-                if !window.is_window_active()
-                    && this.swipe.clear(this.host.as_ref(), &this.window_id)
-                {
-                    cx.notify();
-                }
                 this.window_left_key(window, cx);
+                if !window.is_window_active() {
+                    this.abandon_swipe(cx);
+                }
                 if !window.is_window_active()
                     && this.keeps_calendar_alert_with_pip()
                     && this
@@ -850,7 +848,7 @@ impl BrowserWindowView {
     fn on_host_data(&mut self, topics: HostTopics, window: &mut Window, cx: &mut Context<Self>) {
         if topics.contains(HostTopics::PAGE_PRESSED)
             && self.host.take_page_press(&self.window_id)
-            && self.overlay_state.occludes_page
+            && (self.overlay_state.occludes_page || self.swipe.engaged())
             && !self.removed
         {
             ardia_telemetry::counts::count("overlays_closed_by_page_press");
@@ -1003,11 +1001,6 @@ impl BrowserWindowView {
         {
             crate::primitives::haptics::space_switch_tick();
         }
-        if crate::window::swipe_overlay::context_changed(&self.state, &next, &self.window_id)
-            && self.swipe.clear(self.host.as_ref(), &self.window_id)
-        {
-            cx.notify();
-        }
         let previous_page = self
             .state
             .active_tab(self.window_id.as_str())
@@ -1026,7 +1019,11 @@ impl BrowserWindowView {
             || shown_before
                 .as_ref()
                 .is_none_or(|shown| !super::card_change::same_page_tabs(&self.state, &next, shown));
+        let swipe_outlived = self.swipe.outlived_by(&self.state, &next, &self.window_id);
         self.state = next;
+        if swipe_outlived {
+            self.abandon_swipe(cx);
+        }
         if changed
             && topics.intersects(
                 Topics::HISTORY | Topics::BOOKMARKS | Topics::TYPED_REDIRECTS | Topics::WINDOWS,
@@ -1048,17 +1045,11 @@ impl BrowserWindowView {
             if before != shown_now {
                 ardia_telemetry::counts::count("window_pages_shown_this_turn");
                 window.redraw_this_turn();
-                let one_page_swap = before.len() == 1 && shown_now.len() == 1;
                 self.switch_hold = self.begin_switch_hold(before, &shown_now, window, cx);
                 self.schedule_switch_redraw(window, cx);
                 let woken = self.wake_switch_hold_page(window, cx);
                 match &self.switch_hold {
-                    None => {
-                        if one_page_swap {
-                            self.reveal_page_at_once(&shown_now[0], window, cx);
-                        }
-                        self.finish_active_tab_switch();
-                    }
+                    None => self.finish_active_tab_switch(),
                     Some(hold) if hold.outgoing.is_none() => {
                         ardia_telemetry::counts::count("tab_switch_pages_held_over_no_page");
                         self.release_tab_switch();
@@ -2948,8 +2939,8 @@ impl BrowserWindowView {
     }
 
     pub(crate) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.swipe.clear(self.host.as_ref(), &self.window_id) {
-            cx.notify();
+        if self.abandon_swipe(cx) {
+            return;
         }
         if crate::content::pane_drag::cancel(window, cx) {
             cx.notify();
@@ -4554,11 +4545,7 @@ impl BrowserWindowView {
         woken
     }
 
-    fn settle_switch_hold(
-        &mut self,
-        window: &mut Window,
-        cx: &App,
-    ) -> Option<(Option<TabId>, TabId)> {
+    fn settle_switch_hold(&mut self, window: &mut Window) -> Option<(Option<TabId>, TabId)> {
         use crate::window::switch_hold::Settled;
         let hold = self.switch_hold.as_ref()?;
         if self.shown_page_ids().as_slice() != [hold.incoming.clone()] {
@@ -4588,7 +4575,6 @@ impl BrowserWindowView {
                 return Some(held);
             }
             Settled::Drawn => {
-                self.reveal_page_at_once(&hold.incoming, window, cx);
                 ardia_telemetry::counts::count("tab_switch_pages_held_until_drawn");
                 ardia_telemetry::perf::sample(
                     "tab_switch_page_first_frame",
@@ -4816,7 +4802,7 @@ impl BrowserWindowView {
         self.natives.release_retired(self.gpui_window, cx);
         self.forget_page_watches_without_a_view();
         self.drop_switch_hold_that_lost_its_outgoing(cx);
-        let held = self.settle_switch_hold(window, cx);
+        let held = self.settle_switch_hold(window);
         let mut out = HashMap::new();
         let background = self.look.page_background();
         let radius = layout.frame.radius;

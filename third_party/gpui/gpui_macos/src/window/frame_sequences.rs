@@ -1,7 +1,13 @@
-use super::commit_request::CommitRequest;
+use super::commit_request::{BeforeWaiting, CommitRequest};
 use crate::display_link::FrameDemand;
+use std::time::Duration;
 
 pub(super) fn check(events: [u8; 4]) {
+    #[cfg(kani)]
+    let now = Duration::ZERO;
+    #[cfg(not(kani))]
+    let now = std::time::Instant::now();
+    let wait = Duration::from_micros(31_250);
     let demand = FrameDemand::default();
     let mut commit = CommitRequest::default();
     let mut attached = true;
@@ -20,10 +26,22 @@ pub(super) fn check(events: [u8; 4]) {
                 }
             }
             1 if visible && !parked && commit.is_pending() => {
-                if attached && demand.has_follow_up(paused) && !resize && commit.defer_to_link() {
+                if attached && demand.has_follow_up(paused) && !resize {
                     assert!(!paused);
-                    assert!(!commit.defer_to_link());
+                    commit.yield_to_link(now, 1.0 / 64.0);
+                    assert_eq!(
+                        commit.before_waiting(false, now),
+                        BeforeWaiting::YieldFor(wait)
+                    );
                     assert!(commit.is_pending());
+                    commit.yield_to_link(now + wait, 1.0 / 64.0);
+                    assert_eq!(
+                        commit.before_waiting(false, now + wait),
+                        BeforeWaiting::Commit
+                    );
+                    assert_eq!(commit.take_for_layer(false), owed);
+                    assert!(commit.link_deadline().is_none());
+                    owed = false;
                 } else {
                     assert_eq!(commit.take_for_layer(false), owed);
                     owed = false;

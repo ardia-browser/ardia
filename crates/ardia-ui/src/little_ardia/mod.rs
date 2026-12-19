@@ -36,9 +36,9 @@ pub mod find;
 pub mod gestures;
 pub mod keep_on_top;
 mod page_focus;
-mod page_swipes;
 mod panel;
 pub mod small_chrome;
+mod swipes;
 
 pub use extensions::field_anchor;
 use extensions::{bar_profile, field_trailing};
@@ -122,7 +122,7 @@ pub struct LittleArdiaWindowView {
     pinch: crate::primitives::pinch::PinchTracker,
     zoom: gestures::LittleZoom,
     swipe: gestures::LittleSwipe,
-    history_swipe: crate::window::swipe_overlay::SwipeOverlay,
+    pub(crate) history_swipe: crate::window::swipe_overlay::SwipeOverlay,
     history_menu: PaneOverlays,
     swipe_closing: bool,
     leaving: bool,
@@ -177,8 +177,8 @@ impl LittleArdiaWindowView {
                 crate::scale::sync(&this.state, cx);
             }),
             cx.observe_window_activation(window, |this, window, cx| {
-                if !window.is_window_active() && this.clear_page_swipes() {
-                    cx.notify();
+                if !window.is_window_active() {
+                    this.abandon_history_swipe(cx);
                 }
                 this.sync(Topics::ALL, window, cx)
             }),
@@ -194,6 +194,7 @@ impl LittleArdiaWindowView {
         let host_link = crate::host_data::HostLink::new(
             host.host_signal(),
             crate::host_data::HostTopics::PAGE
+                | crate::host_data::HostTopics::PAGE_PRESSED
                 | crate::host_data::HostTopics::SITE
                 | crate::host_data::HostTopics::MENU_CLOSED
                 | crate::host_data::HostTopics::EXTENSIONS,
@@ -290,10 +291,13 @@ impl LittleArdiaWindowView {
             return;
         }
         let next = self.host.store().snapshot();
-        if crate::window::swipe_overlay::context_changed(&self.state, &next, &self.window_id) {
-            self.clear_page_swipes();
-        }
+        let swipe_outlived = self
+            .history_swipe
+            .outlived_by(&self.state, &next, &self.window_id);
         self.state = next;
+        if swipe_outlived {
+            self.abandon_history_swipe(cx);
+        }
         crate::scale::sync(&self.state, cx);
         crate::window::client_frame::follow_decorations(
             self.state.settings.window_buttons,
@@ -707,7 +711,7 @@ impl LittleArdiaWindowView {
         self.run_panel_outcome(outcome, window, cx);
     }
 
-    fn handle(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn handle(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
         let Some(msg) = msg.deliver(&*self.host, Some(&self.window_id), cx) else {
             self.menu = None;
             self.sync(Topics::ALL, window, cx);
@@ -730,7 +734,7 @@ impl LittleArdiaWindowView {
                 | PaneOverlayMsg::ShowFullHistory),
             ) => self.history(msg, cx),
             Msg::CloseOverlays => {
-                if self.clear_page_swipes()
+                if self.abandon_history_swipe(cx)
                     || self.history_menu.close_history()
                     || self.menu.take().is_some()
                     || self.close_extension_popup()
@@ -1106,6 +1110,11 @@ impl LittleArdiaWindowView {
     ) {
         if topics.contains(crate::host_data::HostTopics::MENU_CLOSED) && self.page_focus_parked {
             cx.notify();
+        }
+        if topics.contains(crate::host_data::HostTopics::PAGE_PRESSED)
+            && self.host.take_page_press(&self.window_id)
+        {
+            self.abandon_history_swipe(cx);
         }
         if topics.contains(crate::host_data::HostTopics::PAGE) {
             self.on_page_swipes(window, cx);

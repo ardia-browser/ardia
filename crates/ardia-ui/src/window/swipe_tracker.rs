@@ -160,42 +160,43 @@ pub struct SwipeTracker {
     momentum: Option<OwnedMomentum>,
     released: f32,
     outcome: Option<Outcome>,
+    dropped: Option<(WindowId, PageSwipe)>,
 }
 
 impl SwipeTracker {
-    pub fn window(&self) -> Option<&WindowId> {
-        self.begin.as_ref().map(|begin| &begin.window)
-    }
-
-    pub fn interrupt(&mut self) -> Option<(WindowId, PageSwipe)> {
-        let previous = std::mem::take(self);
-        if !previous.tracking() {
-            return None;
-        }
-        let begin = previous.begin?;
-        Some((
-            begin.window,
-            PageSwipe {
-                tab: begin.tab,
-                phase: SwipePhase::Cancelled,
-                direction: if previous.direction > 0 {
-                    HistoryDirection::Back
-                } else {
-                    HistoryDirection::Forward
-                },
-                distance: 0.0,
-                dy: 0.0,
-                velocity: 0.0,
-            },
-        ))
-    }
-
     pub fn tracking(&self) -> bool {
         self.state == State::Tracking
     }
 
     pub fn take_outcome(&mut self) -> Option<Outcome> {
         self.outcome.take()
+    }
+
+    pub fn take_dropped(&mut self) -> Option<(WindowId, PageSwipe)> {
+        self.dropped.take()
+    }
+
+    pub fn forget(&mut self, window: &WindowId) -> bool {
+        let live = matches!(
+            self.state,
+            State::Pending | State::Tracking | State::Releasing
+        );
+        if !live || self.begin.as_ref().is_none_or(|b| &b.window != window) {
+            return false;
+        }
+        self.state = State::Ignored;
+        self.momentum = None;
+        true
+    }
+
+    fn outlives_gesture(input: ScrollInput) -> bool {
+        !matches!(
+            input.phase,
+            ScrollPhase::Changed
+                | ScrollPhase::Stationary
+                | ScrollPhase::Ended
+                | ScrollPhase::Cancelled
+        )
     }
 
     pub fn settle(&mut self, lookup: &mut impl SwipeLookup) -> Vec<(WindowId, PageSwipe)> {
@@ -256,6 +257,12 @@ impl SwipeTracker {
     }
 
     pub fn scroll(&mut self, input: ScrollInput, lookup: &mut impl SwipeLookup) -> Handled {
+        if self.state == State::Tracking && Self::outlives_gesture(input) {
+            self.dropped = self.emit(SwipePhase::Cancelled, 0.0, lookup);
+            self.state = State::Idle;
+            #[cfg(not(kani))]
+            ardia_telemetry::counts::count("page_swipe_ends_dropped");
+        }
         let same_flick_momentum = input.phase == ScrollPhase::None
             && input.momentum != ScrollPhase::None
             && input.precise;
@@ -380,6 +387,10 @@ impl SwipeTracker {
         }) {
             return None;
         }
+        if self.tracking() {
+            self.dropped = self.emit(SwipePhase::Cancelled, 0.0, lookup);
+        }
+        self.state = State::Idle;
         Some((
             begin.window,
             PageSwipe {
@@ -398,7 +409,11 @@ impl SwipeTracker {
     }
 
     fn start(&mut self, lookup: &mut impl SwipeLookup) {
-        *self = SwipeTracker::default();
+        let dropped = self.dropped.take();
+        *self = SwipeTracker {
+            dropped,
+            ..SwipeTracker::default()
+        };
         let Some(begin) = lookup.begin() else {
             self.state = State::Ignored;
             return;
@@ -650,6 +665,165 @@ mod tests {
         let ended = tracker.scroll(step(ScrollPhase::Ended, 0.0, 0.0, 0.03), &mut lookup);
         assert!(!ended.swallow);
         assert_eq!(ended.emitted.unwrap().1.phase, SwipePhase::Ended);
+    }
+
+    fn tracked(lookup: &mut Lookup) -> SwipeTracker {
+        let mut tracker = SwipeTracker::default();
+        tracker.scroll(step(ScrollPhase::Began, 2.0, 0.0, 0.0), lookup);
+        tracker.scroll(step(ScrollPhase::Changed, 3.0, 0.0, 0.01), lookup);
+        tracker.scroll(step(ScrollPhase::Changed, 90.0, 0.0, 0.02), lookup);
+        assert!(tracker.tracking());
+        tracker
+    }
+
+    #[test]
+    fn input_after_a_dropped_end_cancels_the_stale_swipe_first() {
+        let wheel = ScrollInput {
+            precise: false,
+            ..step(ScrollPhase::None, 0.0, 3.0, 0.5)
+        };
+        let fresh = [
+            step(ScrollPhase::Began, 0.0, 4.0, 0.5),
+            step(ScrollPhase::MayBegin, 0.0, 0.0, 0.5),
+            wheel,
+            momentum(ScrollPhase::Began, 0.5),
+        ];
+        for input in fresh {
+            let mut lookup = Lookup::page(None);
+            let mut tracker = tracked(&mut lookup);
+            tracker.scroll(input, &mut lookup);
+            let (window, swipe) = tracker
+                .take_dropped()
+                .unwrap_or_else(|| panic!("{input:?} ends the stale swipe"));
+            assert_eq!(window, WindowId::new("w"));
+            assert_eq!(swipe.phase, SwipePhase::Cancelled);
+            assert!(!tracker.tracking());
+            assert!(tracker.take_dropped().is_none());
+        }
+        let mut lookup = Lookup::page(None);
+        let mut tracker = tracked(&mut lookup);
+        tracker.scroll(step(ScrollPhase::Changed, 4.0, 0.0, 0.03), &mut lookup);
+        tracker.scroll(step(ScrollPhase::Ended, 0.0, 0.0, 0.04), &mut lookup);
+        assert!(
+            tracker.take_dropped().is_none(),
+            "a gesture that ends normally drops nothing"
+        );
+    }
+
+    #[test]
+    fn discrete_swipe_replaces_a_drag_with_one_cancellation() {
+        let mut lookup = Lookup::page(None);
+        let mut tracker = tracked(&mut lookup);
+        let mut next = Lookup::page(None);
+        assert!(tracker.discrete(100.0, &mut next).is_some());
+        assert_eq!(
+            tracker.take_dropped().unwrap().1.phase,
+            SwipePhase::Cancelled
+        );
+        assert!(tracker.take_dropped().is_none());
+        assert!(!tracker.tracking());
+    }
+
+    #[test]
+    fn a_new_swipe_after_a_dropped_end_still_tracks() {
+        let mut lookup = Lookup::page(None);
+        let mut tracker = tracked(&mut lookup);
+        tracker.scroll(step(ScrollPhase::Began, 2.0, 0.0, 1.0), &mut lookup);
+        let again = tracker.scroll(step(ScrollPhase::Changed, 3.0, 0.0, 1.01), &mut lookup);
+        assert_eq!(
+            tracker.take_dropped().map(|(_, swipe)| swipe.phase),
+            Some(SwipePhase::Cancelled)
+        );
+        assert_eq!(
+            again.emitted.map(|(_, swipe)| swipe.phase),
+            Some(SwipePhase::Began)
+        );
+    }
+
+    #[test]
+    fn pausing_with_fingers_down_keeps_the_history_list_and_the_release_commits() {
+        use crate::window::swipe_overlay::{LIST_IDLE, SwipeCommit, SwipeItem, SwipeOverlay};
+        fn history(_: HistoryDirection) -> Vec<SwipeItem> {
+            (1..=4)
+                .map(|i| SwipeItem {
+                    title: format!("Page {i}"),
+                    url: format!("https://e.com/{i}"),
+                    offset: Some(-i),
+                })
+                .collect()
+        }
+        let now = std::time::Instant::now();
+        let mut lookup = Lookup::page(None);
+        let mut tracker = SwipeTracker::default();
+        let mut overlay = SwipeOverlay::default();
+        let mut feed = |tracker: &mut SwipeTracker,
+                        overlay: &mut SwipeOverlay,
+                        input: ScrollInput,
+                        at: std::time::Instant| {
+            let handled = tracker.scroll(input, &mut lookup);
+            assert!(tracker.take_dropped().is_none(), "{input:?} ends nothing");
+            handled
+                .emitted
+                .map(|(_, swipe)| overlay.on_swipe(&swipe, 600.0, history, at))
+        };
+        feed(
+            &mut tracker,
+            &mut overlay,
+            step(ScrollPhase::Began, 2.0, 0.0, 0.0),
+            now,
+        );
+        feed(
+            &mut tracker,
+            &mut overlay,
+            step(ScrollPhase::Changed, 3.0, 0.0, 0.01),
+            now,
+        );
+        feed(
+            &mut tracker,
+            &mut overlay,
+            step(ScrollPhase::Changed, 90.0, 0.0, 0.02),
+            now,
+        );
+        let held = now + LIST_IDLE;
+        assert_eq!(overlay.tick(held).list_open, Some(true));
+        for time in [0.5, 0.6, 0.7] {
+            let paused = step(ScrollPhase::Stationary, 0.0, 0.0, time);
+            feed(&mut tracker, &mut overlay, paused, held);
+            assert!(tracker.tracking(), "a pause keeps the gesture");
+            assert!(overlay.list_open(), "a pause keeps the history list");
+        }
+        feed(
+            &mut tracker,
+            &mut overlay,
+            step(ScrollPhase::Changed, 0.0, 80.0, 0.8),
+            held,
+        );
+        assert_eq!(overlay.shown().map(|s| s.selected), Some(1));
+        let released = feed(
+            &mut tracker,
+            &mut overlay,
+            step(ScrollPhase::Ended, 0.0, 0.0, 0.9),
+            held,
+        )
+        .expect("the release reaches the overlay");
+        assert_eq!(
+            released.commit,
+            Some((TabId::new("t"), SwipeCommit::Offset(-2)))
+        );
+    }
+
+    #[test]
+    fn forgetting_a_window_hands_the_rest_of_its_gesture_to_the_page() {
+        let mut lookup = Lookup::page(None);
+        let mut tracker = tracked(&mut lookup);
+        assert!(!tracker.forget(&WindowId::new("other")));
+        assert!(tracker.tracking());
+        assert!(tracker.forget(&WindowId::new("w")));
+        let rest = tracker.scroll(step(ScrollPhase::Changed, 20.0, 0.0, 0.03), &mut lookup);
+        assert_eq!(rest, Handled::pass());
+        let end = tracker.scroll(step(ScrollPhase::Ended, 0.0, 0.0, 0.04), &mut lookup);
+        assert_eq!(end, Handled::pass());
+        assert!(!tracker.forget(&WindowId::new("w")));
     }
 
     #[test]

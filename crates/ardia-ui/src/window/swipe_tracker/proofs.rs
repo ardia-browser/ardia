@@ -54,7 +54,7 @@ fn flick(consumed: bool, allowed: bool, early: bool, interrupt: u8, forward: boo
             tracker.scroll(input(ScrollPhase::Cancelled, 0.0), &mut Page);
         }
         5 => {
-            tracker.interrupt();
+            assert!(tracker.forget(&WindowId::default()));
         }
         _ => {
             tracker.scroll(input(ScrollPhase::None, 1.0), &mut Page);
@@ -129,15 +129,15 @@ fn interrupted(dx: f32, dy: f32) {
     tracker.renderer_overscrolled(7, true);
     assert!(tracker.settle(&mut Page).is_empty());
     let movement = tracker.scroll(input(ScrollPhase::Changed, dx, dy), &mut Page);
-    let cancelled = tracker.interrupt();
+    tracker.scroll(input(ScrollPhase::MayBegin, 0.0, 0.0), &mut Page);
+    let cancelled = tracker.take_dropped();
     assert_eq!(movement.emitted.is_some(), cancelled.is_some());
     if let Some((window, swipe)) = cancelled {
         assert_eq!(swipe.phase, SwipePhase::Cancelled);
         assert_eq!(window, WindowId::default());
     }
     assert!(!tracker.tracking());
-    assert!(tracker.window().is_none());
-    assert!(tracker.interrupt().is_none());
+    assert!(tracker.take_dropped().is_none());
     assert!(tracker.settle(&mut Page).is_empty());
 }
 

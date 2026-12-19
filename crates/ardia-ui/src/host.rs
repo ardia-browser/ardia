@@ -1,3 +1,4 @@
+use crate::window::swipe_overlay::{PageSwipe, SwipeHaptic, SwipeList};
 use std::sync::Arc;
 
 use ardia_engine::{
@@ -11,7 +12,6 @@ use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image, Window};
 
 pub use crate::onboarding::OnboardingRecord;
 use crate::pages::reader::ReaderStatus;
-use crate::window::swipe_overlay::PageSwipe;
 pub use dispatched_new_tab::DispatchedNewTab;
 
 mod dispatched_new_tab;
@@ -955,9 +955,9 @@ pub trait UiHost: Send + Sync + 'static {
         Vec::new()
     }
 
-    fn cancel_page_swipes(&self, _window: &WindowId) {}
+    fn cancel_pending_page_swipes(&self, _: &WindowId) {}
 
-    fn note_swipe_list(&self, _window_id: &WindowId, _open: bool) {}
+    fn note_swipe_list(&self, _: &WindowId, _: SwipeList) {}
 
     fn take_user_zooms(&self, _window_id: &WindowId) -> Vec<TabId> {
         Vec::new()
@@ -972,7 +972,7 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
-    fn swipe_haptic(&self, _haptic: crate::window::swipe_overlay::SwipeHaptic) {}
+    fn swipe_haptic(&self, _haptic: SwipeHaptic) {}
 
     fn frozen_picture(&self, _window_id: &WindowId) -> Option<Arc<Image>> {
         None

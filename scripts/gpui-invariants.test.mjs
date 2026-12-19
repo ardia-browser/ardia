@@ -186,14 +186,23 @@ test("macOS key activation queues drawing outside the native callback", () => {
 
 test("macOS display notifications cannot interrupt a pending Metal frame", () => {
   const window = maskLiterals(production(read("third_party/gpui/gpui_macos/src/window.rs")));
-  const commit = rustFns(window).find((fn) => fn.name === "present_commit_frame").body.split(/\.stop_display_link\s*\(/)[0];
-  assert.match(commit, /frames\.is_attached\(\)\s*&& frames\.has_follow_up\(\)\s*&& !lock\.native_window\(\)\.inLiveResize\(\)\s*&& lock\.commit_request\.defer_to_link\(\)\s*\{[\s\S]*?\.yield_until\([\s\S]*?schedule_commit_display\(window_state\);/);
+  const before = rustFns(window).find((fn) => fn.name === "commit_display_before_waiting").body;
+  assert.match(before, /frames\.is_attached\(\)\s*&& frames\.has_follow_up\(\)\s*&& !lock\.native_window\(\)\.inLiveResize\(\)[\s\S]*?yield_to_link\(now, interval\)[\s\S]*?before_waiting\(closed, now\)/);
+  const commit = rustFns(window).find((fn) => fn.name === "present_commit_frame").body;
+  assert.doesNotMatch(commit, /has_follow_up/, "a missed link deadline must reach the direct presenter");
 });
 
 test("macOS link frames already bound to chrome surfaces keep their display driver", () => {
   const window = maskLiterals(production(read("third_party/gpui/gpui_macos/src/window.rs")));
   const draw = rustFns(window).find((fn) => fn.name === "draw_scene").body;
   assert.match(draw, /set_chrome_transaction\(chrome_transaction\)[\s\S]*?let presents_material_changes = [^;]*&& !\(link_callback && this\.renderer\.uses_chrome_surfaces\(\)\);/);
+});
+
+test("visible IOSurface frames keep their cadence budget without a drawable ID", () => {
+  const profile = maskLiterals(production(read("crates/ardia-ui/src/profiled.rs")));
+  const watch = rustFns(profile).find((fn) => fn.name === "watch_window_with").body;
+  assert.match(watch, /let refresh = if window\.is_visible\(\) \{\s*frame_budget\(window\.refresh_interval\(cx\), event\.minimum_interval\)/);
+  assert.doesNotMatch(watch, /drawable\.is_(?:some|none)\(\)/);
 });
 
 test("macOS chrome moves only with its rendered scene and ready drawable", () => {
@@ -203,6 +212,9 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
     return fn.body;
   };
   const mac = "third_party/gpui/gpui_macos/src/window";
+  for (const path of rust(ui)) {
+    assert.doesNotMatch(maskLiterals(production(read(path))), /\.reveal_native_view_immediately\s*\(/, path + " must reveal pages with their scene");
+  }
   const sync = body(`${ui}/window/browser_window.rs`, "sync_platform");
   assert.doesNotMatch(sync, /\b(?:set_traffic_light_\w+|place_lights)\s*\(/, "render cannot move AppKit buttons ahead of the scene");
   assert.match(sync, /place_frame_lights\(origin, alpha, window\)/);
@@ -218,7 +230,7 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   assert.match(draw, /let chrome_transaction = material_changes\s*&& presentation == first_frame::Presentation::Normal\s*&& \(scene\.traffic_lights\.is_some\(\)\s*\|\| \(!link_callback && native_view_layout\.changes_composited_groups\(&this\)\)\);\s*this\.renderer\.set_chrome_transaction\(chrome_transaction\)[\s\S]*?frame_drawable::next_drawable/, "group placement and withdrawal must bind fresh pixels even without traffic lights");
   assert.match(draw, /if onset && !chrome_transaction \{\s*composited_groups::Prepared::none\(\)\s*\} else \{\s*self\.prepare_composited/);
   assert.match(draw, /if draws_into_link_drawable\s*&& !chrome_transaction\s*&& composited_groups::moves_groups/);
-  assert.match(draw, /let present = \|\| self\.present_and_place\([\s\S]*?if chrome_transaction \{\s*liquid_glass::with_disabled_actions\(present\)/);
+  assert.match(draw, /let present = \|\| self\.present_and_place\([\s\S]*?if uses_chrome_surfaces \{\s*liquid_glass::with_disabled_actions\(present\)/);
   assert.doesNotMatch(draw, /native_views::apply_layout/, "a parked or skipped drawable cannot advance the native panel");
   const present = body(`${mac}.rs`, "present_and_place");
   assert.match(present, /if drew \{[\s\S]*?take_deferred_present\(\)[\s\S]*?push\(present, native_view_layout\)[\s\S]*?return true;[\s\S]*?native_views::apply_layout/);
@@ -229,21 +241,27 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   assert.doesNotMatch(delivery("present_ready_frame"), /\bpresent_ready\(/, "GPU notifications cannot present midway through a run-loop turn");
   assert.match(delivery("schedule_ready"), /if delivery\.observing_commit[\s\S]*?schedule_before_ca_commit\(window_state, present_before_waiting\)/);
   assert.match(body(`${mac}.rs`, "schedule_before_ca_commit"), /kCFRunLoopBeforeWaiting,\s*0,\s*BEFORE_CA_COMMIT_ORDER/);
+  assert.match(delivery("present_ready"), /needs_replacement\(\)[\s\S]*?!lock\.keeps_drawables_parked\(\)[\s\S]*?lock\.commit_request\.request\(\)[\s\S]*?schedule_commit_display\(window_state\)/);
   assert.match(delivery("present_ready"), /take_ready\(\)[\s\S]*?set_presents_with_transaction\(true\)[\s\S]*?with_disabled_actions\(\|\| \{\s*present\.present\(\);\s*native_views::apply_layout\(window_state, layout\)/);
   const metal = "third_party/gpui/gpui_apple/src/metal_renderer.rs";
   assert.match(body(metal, "transaction_enabled"), /self\.presents_with_transaction \|\| self\.chrome_transaction/);
   assert.match(body(metal, "sync_transaction_mode"), /self\.transaction_enabled\(\)[\s\S]*?setPresentsWithTransaction\(transaction\)/);
   assert.match(body(metal, "draw"), /let transactional = self\.transaction_enabled\(\)[\s\S]*?if transactional \{\s*let frame = if chrome \{\s*TransactionFrame::Chrome\(images\)[\s\S]*?self\.present_in_transaction\(&command_buffer, frame,/);
   const submit = body(metal, "present_in_transaction");
-  assert.doesNotMatch(submit, /\b(?:addCompletedHandler|presentDrawable)\b/, "chrome cannot wait another run-loop turn for GPU completion");
-  assert.match(submit, /command_buffer\.addScheduledHandler\([\s\S]*?command_buffer\.commit\(\);[\s\S]*?if handoff\.wait_for_schedule\(wait\) \{\s*if self\.chrome_transaction \{\s*command_buffer\.waitUntilScheduled\(\);\s*\}\s*set_layer_opacity\([^;]*;\s*self\.chrome_surfaces\.present_frame\(frame\);/);
+  assert.match(submit, /buffer\.as_ref\(\) \}\.status\(\);[\s\S]*?handoff\.mark_ready\(status\)/);
+  assert.match(body(metal, "mark_ready"), /MTLCommandBufferStatus::Error[\s\S]*?HandoffState::Failed/);
+  assert.match(body(metal, "is_stale"), /self\.handoff\.failed\(\)/, "failed GPU writes must discard the image and carry its layout");
+  assert.doesNotMatch(submit, /\b(?:waitUntilCompleted|waitUntilScheduled|presentDrawable)\b/, "never block the main thread on a stalled GPU");
+  assert.match(body(metal, "transaction_enabled"), /\|\| self\.chrome_surfaces\.is_bound\(\)/);
+  assert.match(body(metal, "uses_chrome_surfaces"), /\(self\.chrome_transaction \|\| self\.chrome_surfaces\.is_bound\(\)\)\s*&& self\.deferred_present_ready\.is_some\(\)/);
+  assert.match(submit, /if self\.uses_chrome_surfaces\(\) \{\s*command_buffer\.addCompletedHandler\([\s\S]*?else \{\s*command_buffer\.addScheduledHandler\([\s\S]*?command_buffer\.commit\(\);[\s\S]*?if handoff\.wait_for_ready\(wait\) \{\s*set_layer_opacity\([^;]*;\s*self\.chrome_surfaces\.present_frame\(frame\);/);
   assert.match(submit, /DeferredPresent \{\s*chrome_surfaces: self\.chrome_surfaces\.clone\(\),\s*frame,/);
   assert.match(body(metal, "present"), /self\.chrome_surfaces\.present_frame\(self\.frame\)/);
   assert.match(body(metal, "allocate"), /IOSurfaceRef::new\([\s\S]*?newTextureWithDescriptor_iosurface_plane\(/);
   assert.match(body(metal, "target"), /frame\.spares[\s\S]*?!surface\.is_in_use\(\)[\s\S]*?swap_remove/);
   assert.match(body(metal, "draw"), /if chrome \{\s*texture = self\s*\.chrome_surfaces\s*\.target\([\s\S]*?target\.texture = self\.chrome_surfaces\.target\([\s\S]*?render_frame_inner\(/, "base and overlay must render directly into independent textures");
   const frame = body(metal, "present_frame");
-  assert.match(frame, /TransactionFrame::Queued[\s\S]*?restore_queues\(\);[\s\S]*?drawable\.present\(\);/);
+  assert.doesNotMatch(frame, /restore_queues/, "steady frames must not re-expose a pre-motion drawable");
   const surfaces = frame.split("TransactionFrame::Chrome(images) => images,")[1];
   assert.match(surfaces, /image\.texture\.iosurface\(\)[\s\S]*?layer\.setContents\(Some\([\s\S]*?current\.push\(frame\)/);
   assert.doesNotMatch(surfaces, /\.(?:present|presentDrawable)\(/, "chrome must bypass the image queue during native motion");
@@ -251,7 +269,7 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
     const fields = block(production(read(metal)), new RegExp("\\bstruct " + name + " \\{([^}]+)\\}"), name);
     assert.doesNotMatch(fields, /Drawable/, "the displayed surface must not pin a pooled drawable");
   }
-  assert.match(body(metal, "draw"), /chrome_surfaces\.restore_queues\(\);\s*command_buffer\.presentDrawable/);
+  assert.doesNotMatch(body(metal, "draw"), /restore_queues|setContents/, "direct submits must never expose the previous queue");
   assert.doesNotMatch(body(metal, "set_purgeable_volatile"), /restore_queues/, "idle parking must retain the visible IOSurface");
   assert.match(body(metal, "set_drawable_size"), /if clear_layers \{\s*self\.chrome_surfaces\.restore_queues\(\);\s*\}\s*self\.set_purgeable_volatile\(\)/);
   assert.match(body(metal, "observable_drawable"), /TransactionFrame::Chrome\(_\) => None/);
@@ -4142,4 +4160,37 @@ test("product strings reuse the resource bundle result for unchanged text", () =
   const source = read("engine/ardiacore/src/ardia/core/ac_strings.cc");
   const lookup = block(source, /bool GetLocalizedString\([^{]*\{([\s\S]*?)\n  \}/, "localized strings");
   assert.match(lookup, /RenameProduct\(\*value\);\s*return true;/);
+});
+
+test("every SwipeOverlay owner dismisses a stuck history list on Escape, page press, tab or profile change and window blur", () => {
+  const holds = /^\s*(?:pub(?:\([a-z]+\))?\s+)?\w+:\s*(?:crate::window::swipe_overlay::)?SwipeOverlay,$/m;
+  const owners = {
+    "crates/ardia-ui/src/window/browser_window.rs": {
+      abandon: "abandon_swipe",
+      escape: /pub\(crate\) fn dismiss\(&mut self, window: &mut Window, cx: &mut Context<Self>\) \{\s*if self\.abandon_swipe\(cx\) \{\s*return;/,
+      press: /take_page_press\(&self\.window_id\)\s*&& \(self\.overlay_state\.occludes_page \|\| self\.swipe\.engaged\(\)\)/,
+    },
+    "crates/ardia-ui/src/little_ardia/mod.rs": {
+      abandon: "abandon_history_swipe",
+      escape: /Msg::CloseOverlays => \{\s*if self\.abandon_history_swipe\(cx\)/,
+      press: /HostTopics::PAGE_PRESSED\)\s*&& self\.host\.take_page_press\(&self\.window_id\)\s*\{\s*self\.abandon_history_swipe\(cx\);/,
+    },
+  };
+  const holders = files("crates/ardia-ui/src", (path) => path.endsWith(".rs") && !path.endsWith("swipe_overlay.rs"))
+    .filter((path) => holds.test(withoutComments(read(path))));
+  assert.deepEqual(holders, Object.keys(owners).sort(), "every view holding a SwipeOverlay is checked for dismissal");
+  for (const [path, { abandon, escape, press }] of Object.entries(owners)) {
+    const swipes = path.replace(/(?:\/mod)?\.rs$/, "/swipes.rs");
+    const text = withoutComments(read(path)) + withoutComments(read(swipes));
+    assert.match(text, new RegExp(`fn ${abandon}\\(&mut self, cx: &mut Context<Self>\\) -> bool \\{[^}]*?\\.abandon\\(`), `${path} abandons through SwipeOverlay::abandon`);
+    assert.match(text, escape, `${path} dismisses the swipe on Escape`);
+    assert.match(text, press, `${path} dismisses the swipe on a page press`);
+    const activation = block(text, /observe_window_activation\(window, \|this, window, cx\| \{([\s\S]*?)\n            \}\),/, `${path} activation observer`);
+    assert.match(activation, new RegExp(`if !window\\.is_window_active\\(\\) \\{\\s*this\\.${abandon}\\(cx\\);`), `${path} dismisses the swipe when the window resigns key`);
+    assert.match(text, new RegExp(`let swipe_outlived = self\\s*\\.(?:history_)?swipe\\s*\\.outlived_by\\(&self\\.state, &next, &self\\.window_id\\);\\s*self\\.state = next;\\s*if swipe_outlived \\{\\s*self\\.${abandon}\\(cx\\);`), `${path} dismisses the swipe when the tab or profile changes`);
+  }
+  const tracker = withoutComments(read("crates/ardia-ui/src/window/swipe_tracker.rs"));
+  assert.match(tracker, /pub fn scroll\([^)]*\) -> Handled \{\s*if self\.state == State::Tracking && Self::outlives_gesture\(input\) \{\s*self\.dropped = self\.emit\(SwipePhase::Cancelled/, "a dropped Ended or Cancelled is replaced by a Cancelled on the next input");
+  const pageSwipe = withoutComments(read("crates/ardia-app/src/page_swipe/mod.rs"));
+  assert.match(pageSwipe, /let dropped = dropped\.map\([^\n]*\n\s*let emitted = emitted\.map/, "the stale Cancelled is queued ahead of the new gesture");
 });

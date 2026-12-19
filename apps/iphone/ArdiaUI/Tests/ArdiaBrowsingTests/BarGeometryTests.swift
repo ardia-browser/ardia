@@ -213,6 +213,25 @@ import Testing
     #expect(pager.origin == 0)
   }
 
+  @Test func `a pull that catches a settling swipe releases the pager so taps reach the page again`() {
+    var time = 0.0
+    let pager = BarPager(now: { time })
+    pager.configure(stride: 414, before: 0, after: 3)
+    pager.begin()
+    pager.drag(-250)
+    #expect(pager.end(velocity: 0) == 1)
+    pager.hold()
+    #expect(!pager.offset.isAnimating && pager.isMoving)
+    #expect(pager.isStranded(by: .deckPull) && !pager.isStranded(by: .pager))
+    #expect(pager.end(velocity: 0) == 0)
+    for frame in 1...120 {
+      time = Double(frame) / 60
+      pager.offset.tick()
+    }
+    #expect(!pager.isMoving && !pager.isHeld && pager.value == 0)
+    #expect(!pager.isStranded(by: .deckPull))
+  }
+
   @Test func `a swipe that does not commit settles back on the same tab`() {
     let pager = BarPager(now: { 0 })
     pager.configure(stride: 414, before: 1, after: 1)

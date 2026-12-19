@@ -41,6 +41,10 @@ public final class BarPager {
     refresh()
   }
 
+  public func isStranded(by kind: BarGestureKind) -> Bool {
+    isHeld && kind != .pager
+  }
+
   public func begin() {
     base = CGFloat(offset.stop())
     isHeld = true

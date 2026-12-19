@@ -268,6 +268,7 @@ public struct BrowsingRoot: View {
     case .began(let kind, let slop):
       drag.kind = kind
       drag.slop = slop
+      if pager.isStranded(by: kind) { settlePager(velocity: 0, line: line, index: index) }
       switch kind {
       case .pager: pager.begin()
       case .deckPull: beginPull(core: core, geometry: geometry)

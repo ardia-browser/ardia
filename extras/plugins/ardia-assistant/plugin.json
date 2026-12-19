@@ -1,0 +1,36 @@
+{
+  "manifest": 3,
+  "id": "ardia-assistant",
+  "name": "Ardia Assistant",
+  "version": "1.0.0",
+  "description": "A chat assistant in a side panel that knows which tab you're on.",
+  "capabilities": {
+    "net": true,
+    "storage": true,
+    "theme": true,
+    "tabs": true,
+    "browser": true,
+    "cdp": true,
+    "secrets": true,
+    "shortcuts": true,
+    "chrome": true
+  },
+  "contributes": {
+    "docks": [
+      {
+        "id": "ardia-assistant.chat",
+        "title": "Assistant",
+        "edge": "right",
+        "view": "src/panel.tsx"
+      }
+    ],
+    "commands": [
+      { "id": "ardia-assistant.new", "title": "New Assistant Chat" },
+      { "id": "ardia-assistant.stop", "title": "Stop the Assistant" }
+    ],
+    "shortcuts": [
+      { "command": "ardia-assistant.new", "keys": "mod-alt-shift-n" },
+      { "command": "ardia-assistant.stop", "keys": "mod-alt-shift-k" }
+    ]
+  }
+}

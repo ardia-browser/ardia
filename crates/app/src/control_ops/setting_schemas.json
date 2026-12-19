@@ -948,7 +948,8 @@
    "enum": [
     "system",
     "en",
-    "zh-Hans"
+    "zh-Hans",
+    "zh-Hant"
    ]
   },
   "default": "system",

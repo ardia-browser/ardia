@@ -866,6 +866,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     let next_emit = c.emit.clone();
     let previous_emit = c.emit.clone();
     let copy_emit = c.emit.clone();
+    let popup_emit = c.emit.clone();
     let leaves_scope = panel.scope.is_some() && panel.typed().is_empty();
     let look = super::motion::look();
     let live = look.as_ref().is_none_or(|look| look.live);
@@ -904,7 +905,12 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
         .when_some(clip, |this, clip| this.h(px(clip.h)).overflow_hidden())
         .when(live, |this| {
             this.occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    if variant.hero() {
+                        popup_emit.send(Msg::CloseExtensionPopup, window, cx);
+                    }
+                })
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 .capture_action(move |_: &AcceptCompletion, window, cx| {
                     cx.stop_propagation();

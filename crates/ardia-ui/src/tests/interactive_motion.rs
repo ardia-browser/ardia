@@ -36,6 +36,7 @@ fn holds_interactive_motion(browser: &Browser, cx: &mut TestAppContext) -> bool 
 
 #[gpui::test]
 fn a_profile_switch_from_the_keyboard_slides_on_interactive_frames(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, _, work) = with_work_profile(cx);
     end_input_hold(&browser, cx);
     browser.switch_profile(cx, &work);
@@ -48,6 +49,7 @@ fn a_profile_switch_from_the_keyboard_slides_on_interactive_frames(cx: &mut Test
 
 #[gpui::test]
 fn a_released_partial_sidebar_swipe_settles_on_interactive_frames(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, home, _) = with_work_profile(cx);
     let at = browser.drawn(cx, "sidebar").center();
     let mut visual = browser.visual(cx);
@@ -75,9 +77,8 @@ fn a_released_partial_sidebar_swipe_settles_on_interactive_frames(cx: &mut TestA
         home,
         "a slow partial swipe springs back to the page it started on"
     );
-    let window = browser.window.as_str().to_owned();
     assert!(
-        crate::sidebar::pager::with_pager(&window, |pager| pager.animating()),
+        crate::sidebar::pager::settling(browser.window.as_str()),
         "the released swipe springs back"
     );
     end_input_hold(&browser, cx);
@@ -88,14 +89,179 @@ fn a_released_partial_sidebar_swipe_settles_on_interactive_frames(cx: &mut TestA
     );
 }
 
-fn assert_page_follows_the_card(page_x: f32, visible_x: f32) {
-    if crate::content::held_viewport::HELD_PAGES_FOLLOW_THE_CARD {
-        assert_eq!(page_x, visible_x, "the page isn't glued to the card edge");
+#[gpui::test]
+fn five_profiles_with_121_tabs_follow_every_120hz_swipe_frame(cx: &mut TestAppContext) {
+    assert_swipe_frames(cx, true);
+}
+
+#[gpui::test]
+fn five_profiles_with_121_tabs_follow_every_120hz_swipe_frame_with_fallback_backdrop(
+    cx: &mut TestAppContext,
+) {
+    assert_swipe_frames(cx, false);
+}
+
+fn assert_swipe_frames(cx: &mut TestAppContext, native_backdrop: bool) {
+    use super::support::{MacGlass, row_selector, swipe_event};
+    use crate::UiHost;
+    use crate::sidebar::{motion_clock, tab_row::rows_built};
+    use std::time::Duration;
+
+    let _clock = SteppedClock::start();
+    let browser = Browser::open_with(cx, |host| {
+        let store = host.store();
+        for name in ["Work", "Travel", "Projects", "School"] {
+            store
+                .dispatch(Action::CreateProfile {
+                    name: name.into(),
+                    color: None,
+                    icon: None,
+                })
+                .unwrap();
+        }
+        let state = store.snapshot();
+        let window = &state.window_order[0];
+        for profile in state.profile_order.iter() {
+            for index in 0..24 {
+                store
+                    .dispatch(Action::NewTab {
+                        window: window.clone(),
+                        tab: ardia_state::NewTab {
+                            profile: Some(profile.clone()),
+                            url: Some(format!("https://site{index}.test/")),
+                            background: true,
+                            ..Default::default()
+                        },
+                    })
+                    .unwrap();
+            }
+        }
+        for profile in state.profile_order[..2].iter().rev() {
+            let tab = store.snapshot().view_tabs(window.as_str(), Some(profile))[0]
+                .id
+                .clone();
+            store.dispatch(Action::ActivateTab { tab }).unwrap();
+        }
+    });
+    let mut visual = browser.visual(cx);
+    if native_backdrop {
+        visual.composite_mac_glass(true);
     } else {
+        visual.set_composites_visual_effects(false);
+    }
+    browser.settle_rows(cx);
+    let state = browser.state();
+    assert_eq!(state.tabs.len(), 121);
+    let work = &state.profile_order[1];
+    let row = row_selector(&state.windows[&browser.window].active_tab_ids[work]);
+    let sidebar = browser.drawn(cx, "sidebar");
+    let at = sidebar.center();
+    let dx = -f32::from(sidebar.size.width) / 10.0;
+    let tick = Duration::from_secs_f64(1.0 / 120.0);
+    visual.simulate_mouse_move(at, None, Modifiers::none());
+    visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Began));
+    let first_raster = browser.view(cx, |view| view.backdrop().fallback_image().cloned());
+    assert_eq!(first_raster.is_some(), !native_backdrop);
+    let mut last_x = f32::INFINITY;
+    let mut built = Vec::new();
+    let mut epochs = Vec::new();
+    for frame in 0..20 {
+        let before = rows_built();
+        if frame == 12 {
+            visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Ended));
+        }
+        motion_clock::advance(tick);
+        cx.executor().advance_clock(tick);
+        if frame < 12 {
+            visual.simulate_event(swipe_event(at, dx, gpui::ScrollPhase::Changed));
+        }
+        cx.simulate_display_frame(browser.handle.into());
+        cx.run_until_parked();
+        let x = f32::from(browser.drawn(cx, row).left());
+        built.push(rows_built() - before);
+        epochs.push(visual.update(|window, _| window.scene_snapshot_epoch()));
         assert!(
-            page_x <= visible_x,
-            "the page left the window: {page_x} {visible_x}"
+            x < last_x,
+            "frame {frame} stalled at {x} after {last_x}, rows rebuilt: {built:?}"
         );
+        last_x = x;
+    }
+    assert_eq!(&browser.profile(), work);
+    if std::env::var_os("ARDIA_MOTION_DUMP").is_some() {
+        eprintln!(
+            "120Hz swipe native_backdrop={native_backdrop} rows rebuilt per frame: {built:?}, snapshot epochs: {epochs:?}"
+        );
+    }
+    assert!(
+        built[3..12]
+            .iter()
+            .chain(&built[15..])
+            .all(|&rows| rows == 0),
+        "steady tracking and spring frames should reuse both pages: {built:?}, epochs: {epochs:?}"
+    );
+    if let Some(first) = first_raster {
+        browser.update(cx, |view, window, _| {
+            assert!(window.has_image_atlas_entry(&first));
+            let latest = view.backdrop().fallback_image().expect("sliding raster");
+            assert!(first.as_bytes(0) != latest.as_bytes(0), "the tint changed");
+            assert!(window.has_image_atlas_entry(latest));
+        });
+        browser.settle_rows(cx);
+        cx.simulate_display_frame(browser.handle.into());
+        browser.update(cx, |view, window, _| {
+            assert!(!window.has_image_atlas_entry(&first));
+            let current = view.backdrop().fallback_image().expect("settled raster");
+            assert!(window.has_image_atlas_entry(current));
+        });
+    }
+}
+
+#[gpui::test]
+fn long_swipes_retire_rasters_in_batches_and_release_the_last_batch_on_exit(
+    cx: &mut TestAppContext,
+) {
+    use super::support::swipe_event;
+    use gpui::ScrollPhase;
+    use std::sync::Arc;
+
+    let _clock = SteppedClock::start();
+    for native in [false, true] {
+        let (browser, _, _) = with_work_profile(cx);
+        let mut visual = browser.visual(cx);
+        visual.set_composites_visual_effects(false);
+        let at = browser.drawn(cx, "sidebar").center();
+        let raster = |cx: &mut TestAppContext| {
+            browser.view(cx, |view| {
+                Arc::downgrade(view.backdrop().fallback_image().expect("fallback raster"))
+            })
+        };
+        let first = raster(cx);
+        visual.simulate_mouse_move(at, None, Modifiers::none());
+        visual.simulate_event(swipe_event(at, 0.0, ScrollPhase::Began));
+        let mut step = |cx: &mut TestAppContext| {
+            let tick = std::time::Duration::from_secs_f64(1.0 / 120.0);
+            crate::sidebar::motion_clock::advance(tick);
+            cx.executor().advance_clock(tick);
+            visual.simulate_event(swipe_event(at, -7.0, ScrollPhase::Changed));
+            cx.simulate_display_frame(browser.handle.into());
+            cx.run_until_parked();
+        };
+        for _ in 0..36 {
+            step(cx);
+        }
+        assert!(first.upgrade().is_none(), "the first batch was released");
+        let recent = raster(cx);
+        step(cx);
+        assert!(recent.upgrade().is_some());
+        assert!(!recent.ptr_eq(&raster(cx)), "the previous tint was retired");
+        if native {
+            visual.set_composites_visual_effects(true);
+            browser.redraw(cx);
+            cx.simulate_display_frame(browser.handle.into());
+            assert!(recent.upgrade().is_none(), "native effects took over");
+        }
+        browser.remove_window(cx);
+        assert!(recent.upgrade().is_none(), "closed mid-swipe");
     }
 }
 
@@ -106,12 +272,29 @@ fn dock_slide_holds_the_native_page_width_and_glues_it_to_the_card(cx: &mut Test
     use std::time::Duration;
 
     let _clock = SteppedClock::start();
-    for side in [SidebarSide::Left, SidebarSide::Right] {
+    for (side, frame) in [
+        (SidebarSide::Left, None),
+        (SidebarSide::Right, None),
+        (SidebarSide::Left, Some(0)),
+        (SidebarSide::Left, Some(8)),
+    ] {
+        let _linux = frame
+            .map(|_| super::support::DrawnPlatform::on(cx, ardia_state::platform::Platform::Linux));
         let browser = Browser::open(cx);
         browser.patch(
             cx,
             ardia_state::settings::SettingsPatch::new().set("sidebarSide", side),
         );
+        if let Some(frame) = frame {
+            browser.patch(cx, Patch::new().set("pageFrame", frame));
+            cx.simulate_window_scale_factor_change(browser.handle.into(), 1.5);
+            cx.simulate_window_decorations_change(
+                browser.handle.into(),
+                gpui::Decorations::Client {
+                    tiling: gpui::Tiling::default(),
+                },
+            );
+        }
         browser.host.set_native_views(
             browser.active(),
             Some(ardia_engine::NativeViewHandle(
@@ -125,12 +308,23 @@ fn dock_slide_holds_the_native_page_width_and_glues_it_to_the_card(cx: &mut Test
                 let scene = window.rendered_scene().flatten_groups();
                 let page = scene.attached_native_views().next().expect("native page");
                 let visible = page.bounds.intersect(&page.content_mask.bounds);
-                (
-                    page.layout_size.width.0,
-                    visible.size.width.0,
-                    page.bounds.origin.x.0,
-                    visible.origin.x.0,
-                )
+                assert_eq!(
+                    page.bounds.left(),
+                    visible.left(),
+                    "the page must follow the card edge"
+                );
+                if frame.is_some() {
+                    let area = window.native_view_area().expect("rounded client frame");
+                    let card = window.debug_bounds("page").expect("drawn page card");
+                    let scale = window.scale_factor();
+                    assert_eq!(
+                        page.bounds.left().0,
+                        snap_dev(card.left().max(area.left()), scale),
+                        "the native page must track the drawn card inside the client frame"
+                    );
+                    assert!(visible.right() <= window.pixel_snap(area.right()).scale(scale));
+                }
+                (page.layout_size.width.0, visible.size.width.0)
             })
         };
         let docked = render(cx);
@@ -142,10 +336,9 @@ fn dock_slide_holds_the_native_page_width_and_glues_it_to_the_card(cx: &mut Test
         let mut last_visible = first.1;
         for _ in 0..6 {
             motion_clock::advance(Duration::from_millis(16));
-            let (width, visible, page_x, visible_x) = render(cx);
+            let (width, visible) = render(cx);
             assert_eq!(width, held, "the undocking page is resized mid-slide");
             assert!(visible >= last_visible, "the card shrank while undocking");
-            assert_page_follows_the_card(page_x, visible_x);
             last_visible = visible;
         }
         assert!(last_visible > docked.1);
@@ -172,17 +365,21 @@ fn dock_slide_holds_the_native_page_width_and_glues_it_to_the_card(cx: &mut Test
         );
         for _ in 0..6 {
             motion_clock::advance(Duration::from_millis(16));
-            let (width, _, page_x, visible_x) = render(cx);
+            let (width, _) = render(cx);
             assert_eq!(width, held, "the docking page is resized mid-slide");
-            assert_page_follows_the_card(page_x, visible_x);
         }
         motion_clock::advance(Duration::from_millis(500));
         let settled = render(cx);
-        assert_eq!((settled.0, settled.1), (docked.0, docked.1));
+        assert_eq!(settled, docked);
         browser.toggle_sidebar(cx);
         motion_clock::advance(Duration::from_millis(500));
         let expanded = render(cx);
-        assert_eq!((expanded.0, expanded.1), (held, held));
+        assert_eq!(expanded, (held, held));
+        browser.toggle_sidebar(cx);
+        for _ in 0..8 {
+            motion_clock::advance(Duration::from_millis(16));
+            assert_eq!(render(cx).0, held);
+        }
         browser.update(cx, |_, window, _| window.remove_window());
     }
 }
@@ -303,6 +500,7 @@ fn dock_slide_holds_split_viewports_and_follows_live_window_resize(cx: &mut Test
         );
     }
     browser.split_tabs(cx, vec![first, second], Orientation::Horizontal);
+    browser.settle_split_motion(cx);
     let visual = browser.visual(cx);
     visual.simulate_resize(gpui::size(px(1150.0), px(820.0)));
     visual.simulate_scale_factor_change(1.5);
@@ -488,6 +686,7 @@ fn dock_slide_holds_slow_split_panes_at_their_undocked_widths(cx: &mut TestAppCo
         .host
         .set_resize_ack_latency(second.clone(), Some(Duration::from_millis(600)));
     browser.split_tabs(cx, vec![first, second], Orientation::Horizontal);
+    browser.settle_split_motion(cx);
     let widths = |cx: &mut TestAppContext| {
         browser.redraw(cx);
         let pages = browser.update(cx, |_, window, _| {
@@ -754,6 +953,7 @@ pub(crate) fn with_split_browser(
     }
     let dock = rail.map(|s| open_dock(&b, DockEdge::Left, "t.split", s, cx));
     set_win(&b, Some(win_w), Some(sc), cx);
+    b.settle_split_motion(cx);
     body(&b, &t0, &t1, cx);
     if let Some(h) = dock {
         cx.update(|cx| h.dispose(cx));
@@ -1006,10 +1206,8 @@ fn check_devtools_docking(p: &mut PanelProbe<'_>, t: &TabId, bar: &str, cx: &mut
         set_dt(b, t, 2, 120.0, psize(cx));
         toggle(cx);
         let (f0, f1) = (p.step(40, cx)[0], p.step(110, cx)[0]);
-        let follows = crate::content::held_viewport::HELD_PAGES_FOLLOW_THE_CARD;
-        let landed = if follows { f1.5 == f0.5 } else { f1.5[3] > 0. };
         assert!(
-            f0.4 && f0.5[3] == 0. && f0.5[2] > 0. && f1.4 && landed,
+            f0.4 && f0.5[3] == 0. && f0.5[2] > 0. && f1.4 && f1.5 == f0.5,
             "{f0:?} {f1:?}"
         );
         p.hit_edge(cx, false, false, "left-dt");

@@ -32,10 +32,6 @@ func makeLabel(
   return field
 }
 
-final class FlippedView: NSView {
-  override var isFlipped: Bool { true }
-}
-
 final class FilledView: NSView {
   var fill: NSColor
   init(fill: NSColor, radius: CGFloat) {
@@ -152,7 +148,7 @@ final class ClosureButton: NSButton {
   @objc func fire() { onPress?() }
 }
 
-final class HoverRow: NSView {
+class HoverRow: NSView {
   let radius: CGFloat
   let highlights: Bool
   var onClick: (() -> Void)?

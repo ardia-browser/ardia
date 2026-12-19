@@ -9,18 +9,14 @@ so test instances never read the owner's files. On macOS no other environment va
 never sees the shell's `XDG_CONFIG_HOME`, so honouring it would make the app and the CLI disagree). The app resolves it
 in `ArdiaLaunchConfig`; the CLI resolves it the same way from `--data-dir` / `$ARDIA_DATA_DIR`.
 
-Linux is the exception, because there the folder hangs off Chromium's own user data dir, and Chromium already picks
-that from `XDG_CONFIG_HOME` (and the engine from `ARDIA_CONFIG_HOME`). The CLI has to follow the same variables just to
-find `ArdiaControl.json`, so honouring them for the config folder adds no new way for the two to disagree.
-`~/.config/ardia` is that data dir (`Local State`, `Default/`, `ArdiaControl.json`…), so the config folder is always
-`<data dir>/config`: `${XDG_CONFIG_HOME:-~/.config}/ardia/config` by default
-(`$ARDIA_CONFIG_HOME/ardia/config` when that's set, as the engine does), `<user data dir>/config` for an instance
-started with `--user-data-dir`, and `<data dir>/config` for the CLI's `--data-dir` / `$ARDIA_DATA_DIR`. Keeping it a
-folder of its own lets a dotfiles repo own it (one symlink) without Chromium's files landing in the repo, and it is
-the same rule a macOS test instance follows. The schemas go to `<data dir>/config-schema/` beside it.
+On Linux, GPUI reads `${XDG_CONFIG_HOME:-~/.config}/ardia/` (an absolute `XDG_CONFIG_HOME` only).
+The WebUI and CLI 0.11.0 use the nested `config/` folder under that root, or `$ARDIA_CONFIG_HOME/ardia/config/`
+when an absolute override is set. If the GPUI config omits `theme`, an installed Linux app also reads and watches
+the CLI theme choice and its sibling `themes/` folder. An explicit GPUI choice, including `null`, takes precedence.
+This fallback applies only to themes. An explicit data directory keeps its own `config/` folder.
 
 ```
-~/.config/ardia/            (Linux: ~/.config/ardia/config/)
+~/.config/ardia/
   config.json          settings and the theme choice
   hooks.json           automation hooks (spec/automation.md)
   themes/<name>.json   colour overrides
@@ -85,7 +81,7 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   profile's theme color and follows profile switches. Off, it stays the neutral icon that ships with Ardia across
   every profile, and turning it back on re-tints it at once. Other icons, Tinted and Clear icon styles, and dev
   builds never tint.
-- `slidingTabHighlight` (`false`) slides the selected tab's highlight to the tab you switch to, in the sidebar and in
+- `slidingTabHighlight` (`true`) slides the selected tab's highlight to the tab you switch to, in the sidebar and in
   tabs across the top. Off, it appears there at once. Reduce Motion always turns it off.
 - `mouseGestures` (`false`) turns on Edge-style mouse gestures on the Mac: hold the right button over a page and draw
   (← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← Previous Tab, ↑→ Next Tab). A
@@ -335,7 +331,7 @@ Sizes and corner radii, in points.
 | `radius.pinned` | 0–24 | 10 | pinned tiles |
 | `radius.tile` | 0–24 | 8 | list and menu rows, fields, cards, icon tiles |
 | `radius.control` | 0–12 | 4 | small controls: steppers, chips, keys |
-| `radius.toolbar` | 0–24 | 7 | toolbar button plates |
+| `radius.toolbar` | 0–24 | 8 | toolbar button plates |
 | `radius.panel` | 0–28 | 12 | popovers, menus and panels |
 | `radius.sheet` | 0–32 | 16 | sheets, the tab switcher, search and other large panels |
 

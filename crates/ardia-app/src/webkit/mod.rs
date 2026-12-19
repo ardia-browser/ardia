@@ -1,4 +1,7 @@
 mod host;
+pub(crate) use host::{post_plugin_frame, post_plugin_scripts};
+#[cfg_attr(target_os = "macos", path = "suggestions/macos.rs")]
+mod suggestions;
 
 #[cfg(target_os = "macos")]
 pub use ardia_webkit::plugin_scripts;

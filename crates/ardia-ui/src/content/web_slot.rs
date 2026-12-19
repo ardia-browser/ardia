@@ -9,7 +9,7 @@ use ardia_state::omnibox::url::display_url;
 use ardia_state::tabs::Tab;
 use ardia_state::{TabId, WindowId};
 use gpui::{
-    AnyElement, App, Bounds, DevicePixels, FontWeight, ForeignWindowShade, IntoElement, NativeView,
+    AnyElement, App, Bounds, DevicePixels, ForeignWindowShade, IntoElement, NativeView,
     ParentElement, Pixels, SharedString, Styled, Window, canvas, div, prelude::*, relative,
 };
 
@@ -849,11 +849,10 @@ pub fn placeholder(c: &Chrome, tab: &Tab, corners: SlotCorners) -> AnyElement {
         })
         .child(render_favicon(&c.favicon(tab), 32., p))
         .child(
-            div()
+            crate::primitives::tokens::typography::TextRole::Title
+                .apply(div())
                 .max_w(px(520.))
                 .px(px(space::XXXL))
-                .text_size(px(crate::primitives::tokens::type_size::title()))
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text)
                 .truncate()
                 .child(tab_title(tab)),
@@ -949,22 +948,24 @@ pub(crate) fn web_slot(
             page
         };
     };
+    let frame = div()
+        .size_full()
+        .rounded_t(px(corners.top))
+        .rounded_b(px(corners.bottom))
+        .overflow_hidden();
     if let (Some(devtools), Some(layout)) = (&devtools, devtools_layout)
         && layout.devtools.width > 0.0
         && layout.devtools.height > 0.0
     {
         let dt = layout.devtools;
         let pg = layout.page;
-        return div()
-            .size_full()
+        return frame
             .relative()
-            .rounded_t(px(corners.top))
-            .rounded_b(px(corners.bottom))
-            .overflow_hidden()
             .child(
                 div()
                     .id(SharedString::from(format!("devtools-pane:{}", tab.id)))
                     .debug_selector(|| "devtools-pane".into())
+                    .key_context(crate::keybindings::DEVTOOLS_CONTEXT)
                     .absolute()
                     .left(gpui::px(dt.x as f32))
                     .top(gpui::px(dt.y as f32))
@@ -986,12 +987,8 @@ pub(crate) fn web_slot(
             )
             .into_any_element();
     }
-    div()
-        .size_full()
+    frame
         .flex()
-        .rounded_t(px(corners.top))
-        .rounded_b(px(corners.bottom))
-        .overflow_hidden()
         .child(
             div()
                 .flex_1()
@@ -1005,6 +1002,7 @@ pub(crate) fn web_slot(
             this.child(
                 div()
                     .flex_none()
+                    .key_context(crate::keybindings::DEVTOOLS_CONTEXT)
                     .w(relative(DOCKED_DEVTOOLS_SHARE))
                     .h_full()
                     .border_l(px(1.))
@@ -1438,12 +1436,7 @@ mod tests {
             .p;
             let case = self.case;
             let shell = match case.shell {
-                ProbeShell::Popover => crate::primitives::controls::glass_panel(
-                    "bordered-panel",
-                    false,
-                    10.0,
-                    &palette,
-                ),
+                ProbeShell::Popover => palette.solid_panel("bordered-panel", 10.0),
                 ProbeShell::AsymmetricBorder => page_hole_shell(
                     div()
                         .id("bordered-panel")

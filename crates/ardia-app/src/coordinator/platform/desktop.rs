@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ardia_engine::{NativeView, NativeWindow};
+use ardia_engine::{EngineTabId, NativeView, NativeWindow};
 use ardia_state::WindowId;
 use ardia_ui::{UiHost, UtilityWindowKind};
 use parking_lot::Mutex;
 
 use super::{AppCoordinator, ShellEffect};
+use crate::shell::PlatformEffect;
 
 type SyncFolderReply = crate::counted::Counted<std::sync::mpsc::SyncSender<Option<String>>>;
 
@@ -16,6 +17,23 @@ pub(super) struct State {
 }
 
 impl AppCoordinator {
+    pub(crate) const USES_PAGE_SCRIPT_TINT: bool = false;
+    pub(crate) const SUPPORTS_APP_SHIMS: bool = false;
+    pub(crate) const SUPPORTS_PIP_GLASS: bool = false;
+    pub(crate) const CAN_WAKE_HIDDEN_PAGE: bool = false;
+    pub(crate) const PRELOAD_MENU_EXTENSIONS: bool = false;
+    pub(crate) const SUPPORTS_WEBKIT: bool = false;
+
+    pub(crate) fn prepare_little_window(&self, _: &WindowId, native: &NativeWindow) {
+        crate::acted_full_screen::join_full_screen_spaces(native.handle());
+    }
+
+    pub(crate) fn cancel_scroll_for_engine_tab(&self, _: EngineTabId) {}
+
+    pub(crate) fn docked_devtools_focused(&self, _: ardia_engine::EngineWindowId) -> bool {
+        false
+    }
+
     pub(crate) fn choose_sync_folder(
         &self,
         prompt: &'static str,
@@ -31,7 +49,10 @@ impl AppCoordinator {
         }
         pickers.insert(id, crate::counted::Counted::new(sender));
         drop(pickers);
-        self.effect(ShellEffect::ChooseSyncFolder { id, prompt });
+        self.effect(ShellEffect::Platform(PlatformEffect::ChooseSyncFolder {
+            id,
+            prompt,
+        }));
         Some((id, receiver))
     }
 
@@ -58,7 +79,7 @@ impl AppCoordinator {
         let me = self.weak();
         crate::app_icon_choice::load(self.config.data_dir.clone(), move |changed| {
             if changed && let Some(coordinator) = me.upgrade() {
-                coordinator.effect(ShellEffect::ApplyAppIcon);
+                coordinator.effect(ShellEffect::Platform(PlatformEffect::ApplyAppIcon));
                 coordinator
                     .signal
                     .emit(ardia_ui::host_data::HostTopics::SYNC);
@@ -67,7 +88,7 @@ impl AppCoordinator {
     }
 
     pub(super) fn apply_app_icon(&self) {
-        self.effect(ShellEffect::ApplyAppIcon);
+        self.effect(ShellEffect::Platform(PlatformEffect::ApplyAppIcon));
     }
 
     pub(super) fn open_meadow_view(
@@ -111,24 +132,34 @@ pub(super) fn app_active() -> bool {
     true
 }
 
-#[cfg(any(target_os = "linux", windows))]
-pub(super) use crate::system_setup::background::{
-    apply as apply_onboarding_system, probed as onboarding_system,
-};
+cfg_select! {
+    any(target_os = "linux", windows) => {
+        pub(super) use crate::system_setup::background::{
+            apply as apply_onboarding_system, probed as onboarding_system,
+        };
+    }
+    _ => {
+        pub(super) fn onboarding_system() -> ardia_ui::OnboardingSystem {
+            ardia_ui::OnboardingSystem::default()
+        }
 
-#[cfg(not(any(target_os = "linux", windows)))]
-pub(super) fn onboarding_system() -> ardia_ui::OnboardingSystem {
-    ardia_ui::OnboardingSystem::default()
-}
-
-#[cfg(not(any(target_os = "linux", windows)))]
-pub(super) fn apply_onboarding_system(
-    _: ardia_ui::OnboardingSystemChoice,
-    _: bool,
-    _: Option<std::path::PathBuf>,
-) {
+        pub(super) fn apply_onboarding_system(
+            _: ardia_ui::OnboardingSystemChoice,
+            _: bool,
+            _: Option<std::path::PathBuf>,
+        ) {
+        }
+    }
 }
 
 pub(super) fn safari_access() -> bool {
     false
 }
+
+pub(super) fn can_exit_page_full_screen(_: &AppCoordinator, _: &gpui::Window) -> bool {
+    true
+}
+
+pub(super) fn will_exit_page_full_screen(_: &AppCoordinator) {}
+
+pub(super) fn settings_pane_shown(_: Option<&'static str>) {}

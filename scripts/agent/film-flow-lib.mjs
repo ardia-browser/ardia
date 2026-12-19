@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import { INJECTION_ENTITLEMENTS, markAppCopyForgotten, prepareApp } from "../lib/app-copy.mjs";
 import { installedCopy } from "../lib/launchservices.mjs";
+import { appStatus, resolveSha } from "./warm-main-lib.mjs";
 
 export const DEFAULT_FPS = 60;
 export const CONTROL_PROTOCOL = 4;
@@ -18,6 +19,24 @@ export const MODES = ["dark", "light", "both"];
 export const LAUNCHSERVICES_HELPER = fileURLToPath(new URL("../lib/launchservices.sh", import.meta.url));
 
 const INSTALLED_ROOTS = [/^\/applications(\/|$)/i, /^\/system(\/|$)/i];
+
+const swipeAt = { x: 700, y: 420 };
+const swipeStep = (phase, dx) => ({ type: "scroll", native: true, ...swipeAt, dx, phase });
+const holdSwipeBack = (label) => [
+  {
+    type: "rpc",
+    method: "input",
+    params: { actions: [swipeStep("mayBegin", 0), swipeStep("began", 6), ...Array.from({ length: 4 }, () => swipeStep("changed", 8))] },
+    label: `${label}-touch`,
+  },
+  { type: "wait", ms: 120, label: `${label}-track` },
+  {
+    type: "rpc",
+    method: "input",
+    params: { actions: Array.from({ length: 10 }, () => swipeStep("changed", 8)) },
+    label: `${label}-pull`,
+  },
+];
 
 export const SCENARIOS = Object.freeze({
   omnibox: {
@@ -59,9 +78,9 @@ export const SCENARIOS = Object.freeze({
     },
     actions: [
       { type: "wait", ms: 350, label: "settle-open" },
-      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "cmd-s" }] }, label: "collapse-sidebar" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "cmd-s" }] }, label: "collapse-sidebar", motionMs: 150 },
       { type: "wait", ms: 500, label: "settle-collapsed" },
-      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "cmd-s" }] }, label: "expand-sidebar" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "cmd-s" }] }, label: "expand-sidebar", motionMs: 150 },
       { type: "wait", ms: 500, label: "settle-expanded" },
     ],
     keyframes: [
@@ -251,6 +270,43 @@ export const SCENARIOS = Object.freeze({
       { label: "resized", atSec: 1.2 },
     ],
   },
+  "swipe-history": {
+    name: "swipe-history",
+    description: "Hold a two-finger swipe back until the history list opens and never lift, as when macOS drops the gesture's end, then press Escape; hold it open again and switch tabs",
+    route: "https://example.com/",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar", addressBar: "toolbar" },
+      env: {},
+    },
+    actions: [
+      { type: "wait", ms: 1500, label: "settle-start" },
+      { type: "rpc", method: "new_tab", params: { url: "https://example.com/", background: true }, saveAs: "other", label: "open-other-tab" },
+      { type: "rpc", method: "new_tab", params: { url: "https://example.com/" }, saveAs: "swiped", label: "open-swiped-tab" },
+      { type: "wait", ms: 1200, label: "settle-first-page" },
+      { type: "rpc", method: "navigate", params: { tab: "$swiped.tab", url: "https://example.org/" }, label: "visit-second-page" },
+      { type: "wait", ms: 1500, label: "settle-second-page" },
+      { type: "rpc", method: "navigate", params: { tab: "$swiped.tab", url: "https://example.net/" }, label: "visit-third-page" },
+      { type: "wait", ms: 2000, label: "settle-history", capture: "page" },
+      ...holdSwipeBack("first-swipe"),
+      { type: "wait", ms: 1200, label: "settle-list", capture: "list-held" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "escape" }] }, label: "press-escape" },
+      { type: "wait", ms: 1200, label: "settle-escape", capture: "after-escape" },
+      ...holdSwipeBack("second-swipe"),
+      { type: "wait", ms: 1200, label: "settle-list-again", capture: "list-held-again" },
+      { type: "rpc", method: "activate_tab", params: { tab: "$other.tab" }, label: "switch-tab" },
+      { type: "wait", ms: 1200, label: "settle-switch", capture: "after-tab-switch" },
+    ],
+    keyframes: [
+      { label: "page", atSec: 6.0 },
+      { label: "list-held", atSec: 7.4 },
+      { label: "after-escape", atSec: 8.6 },
+      { label: "list-held-again", atSec: 9.95 },
+      { label: "after-tab-switch", atSec: 11.15 },
+    ],
+  },
   "page-overlays": {
     name: "page-overlays",
     description: "Open Find (Cmd+F) and zoom in (Cmd+=) on a page with the sidebar open and the address in the toolbar, then open a background tab so its toast arrives",
@@ -406,6 +462,7 @@ export function parseArgs(argv) {
     list: false,
     scenario: null,
     before: null,
+    base: "origin/main",
     after: null,
     out: null,
     mode: "dark",
@@ -427,6 +484,7 @@ export function parseArgs(argv) {
     else if (flag === "--list") options.list = true;
     else if (flag === "--scenario") options.scenario = nextValue();
     else if (flag === "--before") options.before = nextValue();
+    else if (flag === "--base") options.base = nextValue();
     else if (flag === "--after") options.after = nextValue();
     else if (flag === "--out") options.out = nextValue();
     else if (flag === "--mode") options.mode = nextValue();
@@ -450,10 +508,30 @@ export function parseArgs(argv) {
   if (!MODES.includes(options.mode)) {
     throw new UsageError(`--mode must be one of ${MODES.join("|")}, got "${options.mode}"`);
   }
+  if (options.before === WARM_MAIN_BEFORE) options.before = resolveWarmBefore(options.base);
   options.before = checkAppPath(options.before, { requireExists: !options.dryRun });
   options.after = checkAppPath(options.after, { requireExists: !options.dryRun });
   options.out = resolve(options.out);
   return options;
+}
+
+export const WARM_MAIN_BEFORE = "main";
+
+export function resolveWarmBefore(base = "origin/main", { env = process.env, home = homedir(), cwd = process.cwd() } = {}) {
+  const sha = resolveSha(base, { cwd });
+  if (!sha) throw new UsageError(`--base ${base} isn't a commit here; fetch it or pass --before <app-path>`);
+  const status = appStatus({ env, home, sha });
+  if (!status.matches) {
+    const found = status.present ? `is stamped ${status.sha ?? "with nothing"}` : "doesn't exist";
+    throw new UsageError(`--before main needs the prebuilt ${status.path} built from ${sha}, but it ${found}; run scripts/agent/warm-main --sync --app or pass --before <app-path>`);
+  }
+  return status.path;
+}
+
+export function clampKeyframeSec(atSec, lastFrameSec) {
+  const rounded = Math.round(Math.max(0, atSec) * 1000) / 1000;
+  if (typeof lastFrameSec !== "number" || !Number.isFinite(lastFrameSec) || lastFrameSec < 0) return rounded;
+  return Math.min(rounded, Math.floor(lastFrameSec * 1000) / 1000);
 }
 
 export function resolveModes(mode) {
@@ -519,6 +597,55 @@ export function parseLastFrameTimestampMs(framesText) {
     if (match) return Number(match[1]);
   }
   return null;
+}
+
+function probeFrameTimes(videoPath) {
+  const result = spawnSync("ffprobe", [
+    "-v", "error", "-threads", "1", "-select_streams", "v:0",
+    "-show_entries", "frame=best_effort_timestamp_time", "-of", "json", videoPath,
+  ], { encoding: "utf8", timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
+  if (result.status !== 0) throw new Error(`ffprobe failed for ${videoPath}: ${result.error?.message ?? result.stderr?.trim() ?? result.signal}`);
+  const { frames = [] } = JSON.parse(result.stdout);
+  const timestamps = frames.map((frame) => Number(frame.best_effort_timestamp_time)).filter(Number.isFinite);
+  return timestamps.map((time) => time - timestamps[0]);
+}
+
+function minimumMotionFrames(durationSec, fps) {
+  return Math.max(2, Math.floor(durationSec * fps / 2 + 1e-6));
+}
+
+export function assertMotionCoverage(videoPath, intervals, { fps = DEFAULT_FPS, probe = probeFrameTimes } = {}) {
+  if (!Array.isArray(intervals)) throw new Error("expected motion intervals");
+  if (!intervals.length) return [];
+  if (!Number.isFinite(fps) || fps <= 0) throw new Error("expected positive motion fps");
+  function check(source, times) {
+    const distinct = [...new Set(times)].sort((a, b) => a - b);
+    return intervals.map(({ startSec, endSec, label = "motion" }) => {
+      if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || startSec < 0 || endSec <= startSec) {
+        throw new Error(`invalid motion interval for ${label}: ${startSec}–${endSec}s`);
+      }
+      const frames = distinct.filter((time) => time >= startSec && time < endSec);
+      const minimum = minimumMotionFrames(endSec - startSec, fps);
+      let previous = startSec;
+      let maxGapSec = 0;
+      for (const time of [...frames, endSec]) {
+        maxGapSec = Math.max(maxGapSec, time - previous);
+        previous = time;
+      }
+      if (frames.length < minimum || maxGapSec > Math.max(0.1, 3 / fps) + 1e-6) {
+        throw new Error(
+          `Sparse motion in ${source} during ${label} (${startSec.toFixed(3)}–${endSec.toFixed(3)}s): ` +
+          `${frames.length} frames (minimum ${minimum}), longest gap ${Math.round(maxGapSec * 1000)}ms. Recapture before combining.`,
+        );
+      }
+      return { label, frames: frames.length, maxGapSec };
+    });
+  }
+  const coverage = check(videoPath, probe(videoPath));
+  const log = videoPath.replace(/\.mp4$/i, ".frames.txt");
+  if (log === videoPath || !existsSync(log)) return coverage;
+  const slots = readFileSync(log, "utf8").matchAll(/^\d+(?:\.\d+)?\s+slot\s+(\d+)/gm);
+  return check(log, Array.from(slots, (match) => Number(match[1]) / DEFAULT_FPS));
 }
 
 export function computeSyncOffsets({ beforeAnchorSec = 0, afterAnchorSec = 0, leadInSec = 0 } = {}) {
@@ -1170,6 +1297,24 @@ export function defaultDeps() {
       }
     },
     pickTapVideo,
+    lastFrameSec: (videoPath) => {
+      try {
+        return probeFrameTimes(videoPath).at(-1) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    checkFrameProbe: () => {
+      const result = spawnSync("ffprobe", ["-version"], { encoding: "utf8", timeout: 5000 });
+      if (result.status !== 0) throw new Error(`Motion checks require ffprobe before recording: ${result.error?.message ?? result.stderr?.trim() ?? result.signal}`);
+    },
+    prefersReducedMotion: () => {
+      if (process.platform !== "darwin") return false;
+      const script = 'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion';
+      const result = spawnSync("osascript", ["-l", "JavaScript", "-e", script], { encoding: "utf8", timeout: 5000 });
+      return result.status === 0 && result.stdout.trim() === "true";
+    },
+    assertMotionCoverage,
   };
 }
 
@@ -1188,7 +1333,12 @@ function measureAnchorOffsetSec({ videoPath, launchMs, anchorWallMs, deps }) {
   const framesLogPath = videoPath.replace(/\.mp4$/, ".frames.txt");
   if (deps.pathExists(framesLogPath)) {
     try {
-      const lastSinceStartMs = parseLastFrameTimestampMs(deps.readFile(framesLogPath));
+      const frames = deps.readFile(framesLogPath);
+      const firstCaptureMs = Number(/^0(?:\.0+)? slot 0 dropped \d+ capture_unix_ms (\d+)\b/.exec(frames)?.[1]);
+      if (Number.isSafeInteger(firstCaptureMs) && firstCaptureMs > 0) {
+        return Math.max(0, anchorWallMs - firstCaptureMs) / 1000;
+      }
+      const lastSinceStartMs = parseLastFrameTimestampMs(frames);
       const mtimeMs = deps.statMtimeMs(framesLogPath);
       if (lastSinceStartMs !== null && Number.isFinite(mtimeMs)) {
         const videoStartWallMs = mtimeMs - lastSinceStartMs;
@@ -1253,7 +1403,37 @@ async function waitForExit(pids, timeoutMs, deps) {
   for (const pid of pids.filter((item) => deps.isAlive(item))) deps.killPid(pid, "SIGKILL");
 }
 
-async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, createdCopies, deps }) {
+export function motionIntervals(frames, motions, leadInSec, finishedMs) {
+  const rows = Array.from(frames.matchAll(/^\d+(?:\.\d+)? slot (\d+) dropped \d+(?: capture_unix_ms (\d+))?$/gm),
+    ([, slot, stamp]) => ({ sec: Number(slot) / DEFAULT_FPS, at: Number(stamp) }));
+  const inferred = rows.every(({ at }) => !Number.isFinite(at));
+  let starts;
+  if (inferred) {
+    const slots = [...new Set(rows.map(({ sec }) => sec))];
+    starts = slots.filter((sec, i) => sec >= leadInSec && sec - slots[i - 1] > 0.1 && slots[i + 1] - sec <= 0.1);
+    if (motions.length && starts.length !== motions.length) {
+      const minimum = motions.reduce((sum, motion) => sum + minimumMotionFrames(motion.durationMs / 1000, DEFAULT_FPS), 0);
+      if (slots.length < minimum) throw new Error("Ambiguous legacy motion with too few source frames. Recapture before combining.");
+      const elapsed = Number.isFinite(finishedMs) ? (finishedMs - motions[0].startMs) / 1000 : slots.at(-1);
+      const anchor = Math.max(leadInSec, slots.at(-1) - elapsed);
+      return motions.map(({ label, startMs }) => ({
+        label, startSec: null, endSec: null, firstCaptureAfterRequestMs: null, inferred,
+        estimatedStartSec: anchor + (startMs - motions[0].startMs) / 1000,
+      }));
+    }
+  }
+  return motions.map(({ label, startMs, durationMs }, index) => {
+    const first = rows.find(({ at }) => at >= startMs);
+    const firstCaptureAfterRequestMs = inferred ? null : first?.at - startMs;
+    if (!inferred && (!first || firstCaptureAfterRequestMs > durationMs)) {
+      throw new Error(`No captured frame within ${durationMs}ms of ${label}. Recapture before combining.`);
+    }
+    const startSec = inferred ? starts[index] : first.sec;
+    return { label, startSec, endSec: startSec + durationMs / 1000, firstCaptureAfterRequestMs, inferred };
+  });
+}
+
+async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, createdCopies, checkMotion, deps }) {
   seedDataDir(side, deps);
   const copy = deps.prepareAppCopy(side.sourceApp, side.appCopyDir);
   createdCopies.add(copy);
@@ -1281,6 +1461,7 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
     launchedPids = deps.listPids(copy).filter((pid) => !beforePids.has(pid));
     const saved = {};
     const captures = new Map();
+    const motions = [];
     let anchorWallMs = deps.now();
     for (let index = 0; index < actions.length; index += 1) {
       const action = actions[index];
@@ -1291,18 +1472,32 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
         if (action.capture) captures.set(action.capture, { start, end: deps.now() - anchorWallMs });
       } else if (action.type === "rpc") {
         const params = resolveActionParams(action.params ?? {}, saved);
+        if (checkMotion && action.motionMs) {
+          motions.push({ label: action.label, startMs: deps.now(), durationMs: action.motionMs });
+        }
         const result = await client.request(seq++, action.method, params);
         if (action.saveAs) saved[action.saveAs] = result;
       }
     }
+    const finishedMs = deps.now();
     await client.request(seq++, "quit", {});
     client.close();
     client = null;
     await waitForExit(launchedPids, 15_000, deps);
     launchedPids = [];
     const videoPath = deps.pickTapVideo(side.frameTapDir, windowKind);
-    const anchorSec = measureAnchorOffsetSec({ videoPath, launchMs, anchorWallMs, deps });
-    return { videoPath, anchorSec, captures };
+    const intervals = motions.length
+      ? motionIntervals(deps.readFile(videoPath.replace(/\.mp4$/, ".frames.txt")), motions, syncAnchor.leadInSec, finishedMs)
+      : [];
+    const coverage = intervals[0]?.startSec === null ? "unverified" : intervals[0]?.inferred ? "inferred" : "verified";
+    if (intervals.length && coverage !== "unverified") deps.assertMotionCoverage(videoPath, intervals);
+    if (intervals[0]?.inferred) {
+      console.warn(`The ${side.side} capture lacks timestamps. Motion coverage is ${coverage}. Check alignment and motion manually.`);
+    }
+    const anchor = intervals.find((interval) => interval.label === syncAnchor.label);
+    const anchorSec = anchor?.startSec ?? anchor?.estimatedStartSec
+      ?? measureAnchorOffsetSec({ videoPath, launchMs, anchorWallMs, deps });
+    return { videoPath, anchorSec, captures, intervals: intervals.map((interval) => ({ ...interval, coverage })) };
   } finally {
     if (client) {
       try {
@@ -1326,6 +1521,8 @@ export async function executePlan(plan, customDeps = {}) {
   const helperPath = plan.cleanup?.launchServices?.helperPath ?? plan.cleanup?.launchServices?.args?.[0] ?? LAUNCHSERVICES_HELPER;
   const plannedOutputs = collectPlanOutputPaths(plan);
   assertOutputsOutsideDir(plannedOutputs, plan.scratchRoot, "scratch run directory");
+  const checkMotion = plan.passes.some((pass) => pass.actions.some((action) => action.motionMs)) && !deps.prefersReducedMotion();
+  if (checkMotion) deps.checkFrameProbe();
 
   const createdCopies = new Set();
   const runtimeAppCopies = [];
@@ -1355,6 +1552,7 @@ export async function executePlan(plan, customDeps = {}) {
       const syncAnchor = pass.syncAnchor ?? findSyncAnchor(pass.actions);
       const beforeRun = await runSide({
         side: pass.before,
+        checkMotion,
         actions: pass.actions,
         syncAnchor,
         windowKind: plan.scenario.window,
@@ -1364,6 +1562,7 @@ export async function executePlan(plan, customDeps = {}) {
       });
       const afterRun = await runSide({
         side: pass.after,
+        checkMotion,
         actions: pass.actions,
         syncAnchor,
         windowKind: plan.scenario.window,
@@ -1393,8 +1592,10 @@ export async function executePlan(plan, customDeps = {}) {
         mode: pass.mode,
         path: pass.sideBySide.outPath,
         sync: { anchorAction: syncAnchor.label, ...sync },
+        ...(checkMotion ? { motion: { before: beforeRun.intervals, after: afterRun.intervals } } : {}),
       });
       const leadShiftSec = Math.max(0, syncAnchor.leadInSec - sync.anchorOutputSec);
+      const lastFrameSec = deps.lastFrameSec(pass.sideBySide.outPath);
       for (const kf of pass.keyframes) {
         const before = beforeRun.captures.get(kf.label);
         const after = afterRun.captures.get(kf.label);
@@ -1405,8 +1606,9 @@ export async function executePlan(plan, customDeps = {}) {
           if (end <= start) throw new Error(`No shared capture interval for ${kf.label}`);
           time = sync.anchorOutputSec + (start + (end - start) * 0.75) / 1000;
         }
-        const atSec = Math.round(Math.max(0, time) * 1000) / 1000;
+        const atSec = clampKeyframeSec(time, lastFrameSec);
         deps.runFfmpeg(buildKeyframeArgs({ videoPath: pass.sideBySide.outPath, atSec, outPath: kf.outPath }));
+        if (!deps.pathExists(kf.outPath)) throw new Error(`ffmpeg wrote no ${kf.label} keyframe at ${atSec}s of ${pass.sideBySide.outPath}`);
         outputs.keyframes.push({ mode: pass.mode, label: kf.label, atSec, path: kf.outPath });
       }
     }

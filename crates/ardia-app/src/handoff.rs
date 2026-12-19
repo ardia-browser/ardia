@@ -415,7 +415,7 @@ impl AppCoordinator {
             return false;
         };
         let keyed = self.platform_window() == Some(window);
-        keyed && (!cfg!(target_os = "macos") || self.web_notifier().app_active())
+        keyed && (!ardia_platform::OsKind::current().is_mac() || self.web_notifier().app_active())
     }
 
     fn post_handoff_notice(&self, tab: &TabId, id: &str, asked: u64) {
@@ -843,6 +843,7 @@ mod tests {
                 in_memory: false,
                 page_details_only: false,
                 progress_only: false,
+                download_change: ardia_state::actions::DownloadChange::Rows,
             }),
             state: before_the_tab,
             stamp: None,

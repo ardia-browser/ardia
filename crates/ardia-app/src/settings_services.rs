@@ -234,6 +234,10 @@ impl AppCoordinator {
                 SettingsQuery::Zooms(_) => services.sites().zoom_levels().await,
                 SettingsQuery::Extensions(_) => match services.extensions().list().await {
                     Ok(listed) => {
+                        let listed = crate::extension_package::localized_listing(
+                            listed,
+                            std::path::Path::new(&dir),
+                        );
                         let ids = enabled_extension_ids(&listed);
                         let grants = if ids.is_empty() {
                             None
@@ -823,14 +827,20 @@ impl AppCoordinator {
                     kind,
                     value,
                     ..
-                } => services
-                    .sites()
-                    .set_setting(&origin, &kind, &value)
-                    .await
-                    .map_err(shown_error),
-                SettingsCall::ResetSite { origin, .. } => {
-                    services.sites().reset(&origin).await.map_err(shown_error)
-                }
+                } => match me.upgrade() {
+                    Some(me) => me
+                        .write_site_setting(services, &origin, Some((&kind, &value)))
+                        .await
+                        .map_err(shown_error),
+                    None => Err("the profile isn't open".to_owned()),
+                },
+                SettingsCall::ResetSite { origin, .. } => match me.upgrade() {
+                    Some(me) => me
+                        .write_site_setting(services, &origin, None)
+                        .await
+                        .map_err(shown_error),
+                    None => Err("the profile isn't open".to_owned()),
+                },
                 SettingsCall::ClearSiteData { origin, .. } => match me.upgrade() {
                     Some(me) => me
                         .clear_one_site(

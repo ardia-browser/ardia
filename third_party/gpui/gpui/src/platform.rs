@@ -69,6 +69,7 @@ use std::io::Cursor;
 use std::ops;
 use std::time::Duration;
 use std::{
+    cell::Cell,
     ffi::OsString,
     fmt::{self, Debug},
     ops::Range,
@@ -1422,6 +1423,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     }
     #[allow(missing_docs)]
     fn begin_material_motion(&self) {}
+    #[allow(missing_docs)]
+    fn continue_gesture_motion(&self) {}
 
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
         None
@@ -1529,6 +1532,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// while the application is inactive, if it was the key or main window.
     fn set_keeps_key_appearance(&self, _keeps: bool) {}
     fn set_traffic_light_origin(&self, _origin: Point<Pixels>) {}
+    #[allow(missing_docs)]
+    fn set_traffic_light_alpha(&self, _alpha: f32) {}
     fn set_native_view_corner_radius(&self, _id: crate::NativeViewId, _radii: Corners<Pixels>) {}
     #[allow(missing_docs)]
     fn native_view_frame_shown(&self, _id: crate::NativeViewId) -> Option<bool> {
@@ -1715,6 +1720,14 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// system. Zero on platforms without such regions.
     fn insets(&self) -> WindowInsets {
         WindowInsets::default()
+    }
+
+    #[allow(missing_docs)]
+    fn on_display_time(
+        &self,
+        _callback: Arc<dyn Fn(usize, Duration) + Send + Sync>,
+    ) -> Option<Rc<Cell<Option<usize>>>> {
+        None
     }
 
     /// Sets the callback that receives this window's input latency samples on

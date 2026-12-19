@@ -5,41 +5,39 @@ use std::sync::Arc;
 
 use ardia_state::WindowId;
 use ardia_state::windows::WindowKind;
+use ardia_theme::tokens::{self, space};
+use ardia_ui::look::system_dark;
+use ardia_ui::primitives::theme_bridge::hsla;
+use ardia_ui::primitives::tokens::typography::TextRole;
 use ardia_ui::{OpenWindowTarget, UiHost, UtilityWindowKind};
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, ExternalWindowHandle, IntoElement,
     ParentElement, Render, SharedString, Styled, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, px, rgb, size,
+    WindowOptions, div, px, size,
 };
 
 use crate::coordinator::{AppCoordinator, HostedWindow, ShellEffect};
 
 mod backend;
-#[cfg(not(target_os = "macos"))]
-mod desktop;
 mod dock;
 mod downloads;
 mod effects;
 mod images;
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-mod menu;
+#[cfg_attr(target_os = "macos", path = "shell/macos.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "shell/desktop.rs")]
+mod platform;
 mod pump;
 mod utility;
-#[cfg(target_os = "windows")]
-mod windows;
 
 use backend::ShellBackend;
 pub use dock::{FLOATING_WINDOW_LEVEL, ShownWindow, floats_over_the_app};
 use downloads::DownloadsChoice;
 pub use downloads::DownloadsQuestion;
 pub(crate) use images::{ImageFetchLimiter, MAX_GPUI_IMAGE_BYTES, check_decoded_image_dimensions};
+pub use platform::PlatformEffect;
 #[cfg(target_os = "macos")]
-pub use menu::{gpui_dock_menu, gpui_menus, localize_menus};
+pub use platform::{gpui_dock_menu, gpui_menus, localize_menus};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellMode {
@@ -61,18 +59,21 @@ pub struct PlaceholderView {
 }
 
 impl Render for PlaceholderView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let state = self.coordinator.store().snapshot();
-        let mut column = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_4()
-            .bg(rgb(0x1a1a1f))
-            .text_color(rgb(0xe9e9ef))
-            .text_sm()
-            .child(div().text_lg().child(self.title.clone()));
+        let roles = tokens::roles(system_dark(window.appearance()));
+        let mut column = TextRole::Body
+            .apply(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::XS))
+                    .p(px(space::XL))
+                    .bg(hsla(roles.panel))
+                    .text_color(hsla(roles.text_primary)),
+            )
+            .child(TextRole::Heading.apply(div()).child(self.title.clone()));
         if let Some(window) = self
             .window
             .as_ref()
@@ -108,6 +109,22 @@ pub fn open_placeholder(
     title: &str,
     host: Option<ExternalWindowHandle>,
 ) -> anyhow::Result<AnyWindowHandle> {
+    let focus = window
+        .as_ref()
+        .map_or(!coordinator.config().background, |id| {
+            coordinator.should_focus_browser_window(id)
+        });
+    open_placeholder_with_focus(cx, coordinator, window, title, host, focus)
+}
+
+fn open_placeholder_with_focus(
+    cx: &mut App,
+    coordinator: &Arc<AppCoordinator>,
+    window: Option<WindowId>,
+    title: &str,
+    host: Option<ExternalWindowHandle>,
+    focus: bool,
+) -> anyhow::Result<AnyWindowHandle> {
     let bounds = host
         .is_none()
         .then(|| WindowBounds::Windowed(Bounds::centered(None, size(px(1100.), px(740.)), cx)));
@@ -117,7 +134,7 @@ pub fn open_placeholder(
             title: Some(SharedString::from(title.to_owned())),
             ..TitlebarOptions::default()
         }),
-        focus: !coordinator.config().background,
+        focus,
         show: true,
         host_window: host,
         app_id: Some(ardia_ui::window::WindowClass::Main.app_id()),
@@ -161,16 +178,16 @@ pub struct Shell {
     mode: ShellMode,
     utility: HashMap<UtilityWindowKind, AnyWindowHandle>,
     little_search: Option<AnyWindowHandle>,
-    #[cfg(target_os = "macos")]
-    menus: menu::MenuState,
+    menus: platform::MenuState,
     presented_browser: bool,
     opened_browser: bool,
     onboarding_waits: Option<UtilityWindowKind>,
-    pending_focus: Option<WindowId>,
+    pending_focus: Option<(WindowId, Option<String>)>,
     interface_scale: f32,
 }
 
-pub(crate) const INPUT_WINDOWS: [&str; 4] = [
+pub(crate) const INPUT_WINDOWS: [&str; 5] = [
+    crate::synthetic_input::IMPORT_WINDOW,
     crate::synthetic_input::SETTINGS_WINDOW,
     crate::synthetic_input::ONBOARDING_WINDOW,
     crate::synthetic_input::RECORDING_PILL_WINDOW,
@@ -186,8 +203,7 @@ impl Shell {
             mode,
             utility: HashMap::new(),
             little_search: None,
-            #[cfg(target_os = "macos")]
-            menus: menu::MenuState::default(),
+            menus: platform::MenuState::default(),
             presented_browser: false,
             opened_browser: false,
             onboarding_waits: None,
@@ -310,8 +326,7 @@ impl Shell {
             log::debug!("{window}'s engine window closed before it could show");
             return;
         }
-        let background = self.coordinator.config().background
-            || (host.is_none() && !self.coordinator.should_focus_browser_window(&window));
+        let background = !self.coordinator.should_focus_browser_window(&window);
         let target = OpenWindowTarget {
             window_id: window.clone(),
             host_window: external(host),
@@ -373,9 +388,10 @@ impl Shell {
             }
             opening
         });
-        if self.pending_focus.as_ref() == Some(&window) {
-            self.pending_focus = None;
-            Self::focus_window(handle, cx);
+        if let Some((_, token)) = self.pending_focus.take_if(|(id, _)| id == &window) {
+            if !background {
+                Self::focus_window(handle, token.as_deref(), cx);
+            }
         } else if host.is_some() {
             self.present(&window, handle, opening.as_ref(), cx);
         }
@@ -426,6 +442,9 @@ pub fn install(
         crate::symbols::warm_from_last_launch(dir);
     }
     coordinator.after_first_windows(|_| crate::symbols::first_windows_shown());
+    let _ = coordinator
+        .background_executor
+        .set(cx.background_executor().clone());
     let executor = cx.foreground_executor().clone();
     coordinator.attach_spawner(move |task| executor.spawn(task).detach());
     crate::dev_hot_tokens::install(cx, coordinator.config().data_dir.as_deref());
@@ -486,8 +505,7 @@ pub fn install(
 fn bind_launch_shortcuts(coordinator: &AppCoordinator, cx: &mut App) {
     let state = coordinator.store().snapshot();
     let _settled = cx.new(|cx: &mut Context<()>| {
-        #[cfg(target_os = "macos")]
-        ardia_ui::keybindings::set_shift_layer(crate::global_hotkey::live_shift_layer(), cx);
+        platform::install_shift_layer(cx);
         ardia_ui::keybindings::sync(&state, cx);
     });
 }
@@ -538,7 +556,5 @@ impl AppCoordinator {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
-mod macos_tests;
 #[cfg(test)]
 mod tests;

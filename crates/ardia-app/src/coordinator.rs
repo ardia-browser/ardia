@@ -80,6 +80,7 @@ pub struct CoordinatorConfig {
     pub release_notes_page: Option<String>,
     pub app_version: Option<String>,
     pub safe_mode: bool,
+    pub relaunch_flags: crate::relaunch::RelaunchFlags,
 }
 
 impl Default for CoordinatorConfig {
@@ -102,6 +103,7 @@ impl Default for CoordinatorConfig {
             release_notes_page: None,
             app_version: None,
             safe_mode: false,
+            relaunch_flags: Default::default(),
         }
     }
 }
@@ -143,6 +145,7 @@ pub struct AppCoordinator {
     pub(crate) store: Arc<BrowserStore>,
     backend: EngineBackend,
     pub(crate) config: CoordinatorConfig,
+    pub(crate) background_executor: OnceLock<gpui::BackgroundExecutor>,
     pub(crate) auto_clean_up: OnceLock<crate::auto_clean_up::AutoCleanUp>,
     pub(crate) web_notifier: OnceLock<Arc<dyn crate::notifications::Notifier>>,
     side: MainThread<RefCell<EngineSide>>,
@@ -154,10 +157,11 @@ pub struct AppCoordinator {
     pub(crate) feed: Arc<EngineFeed>,
     waker: Mutex<Option<Waker>>,
     touched: Mutex<HashMap<WindowId, bool>>,
-    cli_active_tab_due: AtomicBool,
     spare_renderer_due: Mutex<Option<EngineProfileId>>,
     pub(crate) launch_spare_after_present: Mutex<Option<WindowId>>,
     dirty: AtomicBool,
+    pub(crate) cli_active_tab_owed: Mutex<Option<crate::cli_active_tab::PendingActiveTab>>,
+    pub(crate) app_icon_stale: AtomicBool,
     menu_revision: AtomicU64,
     pub(crate) reconcile_runs: AtomicU64,
     pub(crate) windows_waiting_to_show: AtomicBool,
@@ -241,6 +245,7 @@ impl AppCoordinator {
             store,
             backend,
             config,
+            background_executor: OnceLock::new(),
             auto_clean_up: OnceLock::new(),
             web_notifier: OnceLock::new(),
             side: MainThread::new(RefCell::new(EngineSide {
@@ -259,10 +264,11 @@ impl AppCoordinator {
             feed,
             waker: Mutex::new(None),
             touched: Mutex::new(HashMap::new()),
-            cli_active_tab_due: AtomicBool::new(false),
             spare_renderer_due: Mutex::new(None),
             launch_spare_after_present: Mutex::new(None),
             dirty: AtomicBool::new(true),
+            cli_active_tab_owed: Mutex::new(None),
+            app_icon_stale: AtomicBool::new(false),
             menu_revision: AtomicU64::new(1),
             reconcile_runs: AtomicU64::new(0),
             windows_waiting_to_show: AtomicBool::new(false),

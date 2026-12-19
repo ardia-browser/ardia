@@ -10,8 +10,8 @@ use ardia_state::windows::CommandBarPlacementState;
 use ardia_state::{Action, BrowserState, TabId};
 use ardia_theme::FieldSurface;
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, SharedString,
-    Styled, Subscription, Window, div, prelude::*,
+    AnyElement, Context, Hsla, IntoElement, MouseButton, ParentElement, SharedString, Styled,
+    Subscription, Window, div, prelude::*,
 };
 
 use crate::content::toolbar::empty_pane_height;
@@ -28,8 +28,6 @@ use crate::window::layout::Rect;
 
 pub const EMPTY_STATE_WIDTH: f32 = 420.0;
 pub const SPLIT_ROW_HEIGHT: f32 = 36.0;
-pub const SPLIT_ROW_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
-pub const EMPTY_STATE_RADIUS: f32 = ardia_theme::tokens::radius::CARD;
 pub const PANE_PADDING: f32 = ardia_theme::tokens::space::XL;
 pub const PANEL_PADDING_Y: f32 = 10.0;
 pub const HEADER_HEIGHT: f32 = 4.0 + 16.0 + 10.0 + SPLIT_ROW_HEIGHT;
@@ -96,20 +94,6 @@ impl SplitEmptyPane {
 #[derive(Default)]
 pub struct SplitEmptyPanes {
     pub panes: HashMap<TabId, SplitEmptyPane>,
-}
-
-pub fn empty_state_fill(dark: bool) -> Hsla {
-    if dark {
-        gpui::Rgba {
-            r: 34.0 / 255.0,
-            g: 32.0 / 255.0,
-            b: 33.0 / 255.0,
-            a: 0.92,
-        }
-        .into()
-    } else {
-        crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SPECULAR).opacity(0.92)
-    }
 }
 
 pub fn split_suggestions(state: &BrowserState, tab: &TabId) -> Vec<TabId> {
@@ -575,62 +559,56 @@ fn row(c: &Chrome, spec: RowSpec) -> AnyElement {
         press,
     } = spec;
     let p = c.p;
-    let (hover_fill, pressed_fill) = (p.row_hover, p.row_selected);
     let hover_emit = c.emit.clone();
-    let row = crate::primitives::list::ListRow::surface(
+    crate::primitives::list::ListRow::highlight_surface(
         id.clone(),
         label.clone(),
-        SPLIT_ROW_RADIUS,
+        highlighted,
+        hover.is_none(),
+        p,
         c.emit.click(press),
-    );
-    row.debug_selector(move || id.to_string())
-        .h(px(SPLIT_ROW_HEIGHT))
-        .mx(px(space::S))
-        .px(px(space::ML))
-        .gap(px(space::M))
-        .when(highlighted, |this| this.bg(hover_fill))
-        .when(hover.is_none(), |this| {
-            this.hover(move |s| s.bg(hover_fill))
+    )
+    .debug_selector(move || id.to_string())
+    .h(px(SPLIT_ROW_HEIGHT))
+    .mx(px(space::S))
+    .when_some(hover, |this, msg| {
+        this.on_hover(move |hovered, window, cx| {
+            if *hovered {
+                hover_emit.send(msg.clone(), window, cx);
+            }
         })
-        .active(move |s| s.bg(pressed_fill))
-        .when_some(hover, |this, msg| {
-            this.on_hover(move |hovered, window, cx| {
-                if *hovered {
-                    hover_emit.send(msg.clone(), window, cx);
-                }
-            })
-        })
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(leading)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_size(px(crate::primitives::tokens::type_size::body()))
-                .child(
+    })
+    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    .child(leading)
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_size(px(crate::primitives::tokens::type_size::body()))
+            .child(
+                div()
+                    .flex_none()
+                    .max_w_full()
+                    .truncate()
+                    .text_color(if secondary { p.text_secondary } else { p.text })
+                    .child(label),
+            )
+            .when_some(detail, |this, detail| {
+                this.child(
                     div()
-                        .flex_none()
-                        .max_w_full()
+                        .flex_1()
+                        .min_w_0()
                         .truncate()
-                        .text_color(if secondary { p.text_secondary } else { p.text })
-                        .child(label),
+                        .text_color(p.text_tertiary)
+                        .child(format!("\u{a0}\u{a0}{detail}")),
                 )
-                .when_some(detail, |this, detail| {
-                    this.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(p.text_tertiary)
-                            .child(format!("\u{a0}\u{a0}{detail}")),
-                    )
-                }),
-        )
-        .into_any_element()
+            }),
+    )
+    .into_any_element()
 }
 
 fn glyph_box(glyph: Icon, size: f32, tint: Hsla) -> AnyElement {
@@ -683,7 +661,7 @@ pub fn split_empty_state(
             .h(px(SPLIT_ROW_HEIGHT))
             .mx(px(space::S))
             .px(px(space::ML))
-            .rounded(px(SPLIT_ROW_RADIUS))
+            .rounded(px(ardia_theme::tokens::radius::control()))
             .bg(p.row_hover)
             .flex()
             .items_center()
@@ -756,6 +734,7 @@ pub fn split_empty_state(
             .collect()
     };
     let has_rows = !list.is_empty();
+    let radius = ardia_theme::tokens::radius::card();
     div()
         .id(SharedString::from(format!("split-empty:{}", tab.id)))
         .debug_selector(|| "split-empty".into())
@@ -765,26 +744,29 @@ pub fn split_empty_state(
         .justify_center()
         .p(px(PANE_PADDING))
         .child(
-            div()
-                .id("split-empty-panel")
+            p.command_panel("split-empty-panel", radius)
+                .debug_selector(|| "split-empty-panel".into())
                 .w_full()
                 .max_w(px(EMPTY_STATE_WIDTH))
+                .when(p.glass, |panel| {
+                    panel.child(crate::primitives::glass_glow::glass_glow(
+                        radius,
+                        crate::primitives::tokens::HAIRLINE,
+                        p.dark,
+                        None,
+                        Default::default(),
+                    ))
+                })
                 .py(px(PANEL_PADDING_Y))
-                .rounded(px(EMPTY_STATE_RADIUS))
-                .bg(empty_state_fill(p.dark))
-                .border(px(0.5))
-                .border_color(p.ntp_bar_border)
-                .shadow(vec![crate::primitives::controls::shadow(p.shadow, 6., 16.)])
                 .text_color(p.text)
                 .flex()
                 .flex_col()
                 .child(
-                    div()
+                    crate::primitives::tokens::typography::TextRole::Label
+                        .apply(div())
                         .px(px(space::XL))
                         .pt(px(space::XS))
                         .pb(px(space::ML))
-                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .font_weight(FontWeight::SEMIBOLD)
                         .child(TITLE),
                 )
                 .child(search)

@@ -3,24 +3,23 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::primitives::a11y::Accessible;
-use crate::primitives::tokens::Curve;
+use crate::primitives::list;
+use crate::primitives::tokens::typography::TextRole;
+use crate::primitives::tokens::{Curve, duration, opacity};
 use crate::scale::px;
 use ardia_engine::DownloadCommand;
-use ardia_state::downloads::{Download, DownloadState};
+use ardia_state::downloads::{Download, DownloadFailureReason, DownloadState};
 use ardia_state::windows::Popover;
 use ardia_state::{Action, WindowId};
 use ardia_theme::layout::panel;
 use gpui::{
-    AnyElement, FontWeight, IntoElement, ParentElement, Pixels, Point, SharedString, Styled, div,
-    prelude::*,
+    AnyElement, IntoElement, ParentElement, Pixels, Point, SharedString, Styled, div, prelude::*,
 };
-use gpui::{PathBuilder, canvas};
 
 use crate::msg::{MenuTarget, Msg};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, sections};
 use crate::primitives::controls::{
-    ButtonKind, IconButton, PushButton, panel_triangle_glass, popover, popover_triangle_material,
-    progress_bar, separator,
+    ButtonKind, IconButton, PushButton, pointed_popover, popover_arrow_x, progress_bar, separator,
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
@@ -134,8 +133,24 @@ pub fn status_line(download: &Download, exists: bool) -> String {
             download.received
         }),
         DownloadState::Finished => "Deleted".to_owned(),
-        DownloadState::Failed => "Failed to Download".to_owned(),
-        DownloadState::Cancelled => "Cancelled".to_owned(),
+        DownloadState::Failed => {
+            use DownloadFailureReason::*;
+            match download.failure_reason {
+                Some(AccessDenied) => "Failed — Permission denied",
+                Some(DiskFull) => "Failed — Disk full",
+                Some(PathTooLong) => "Failed — Path too long",
+                Some(InvalidPath) => "Failed — Invalid path",
+                Some(FileTooLarge) => "Failed — File too large",
+                Some(File) => "Failed — File error",
+                Some(Blocked) => "Failed — Blocked",
+                Some(Network) => "Failed — Network error",
+                Some(Server) => "Failed — Server error",
+                Some(Transient) => "Failed — Try again",
+                None => "Failed to Download",
+            }
+            .to_owned()
+        }
+        DownloadState::Cancelled => "Canceled".to_owned(),
         DownloadState::Downloading if awaits_keep(download) => {
             danger_warning(download, false).to_owned()
         }
@@ -231,20 +246,16 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
     let group = SharedString::from(format!("download-row:{id}"));
     let reveal = crate::platform_copy::SHOW_IN_FILE_MANAGER;
     let id_element = SharedString::from(format!("download:{id}"));
-    crate::primitives::list::ListRow::base(id_element, panel::row_radius())
+    crate::primitives::list::ListRow::new(id_element, p)
         .a11y(crate::primitives::a11y::Role::Group, name.clone())
         .debug_selector({
             let id = id.clone();
             move || format!("download-row-{id}")
         })
-        .group(group.clone())
-        .h(px(ROW))
-        .px(px(panel::ROW_PADDING))
+        .group(group)
+        .height(ROW)
+        .padding(panel::ROW_PADDING, 0.)
         .gap(px(panel::ICON_GAP))
-        .hover(move |style| style.bg(p.menu_hover))
-        .when(done, |this| {
-            this.active(move |style| style.bg(p.popover_row_pressed))
-        })
         .when(done, |this| {
             this.on_click(c.emit.click(Msg::OpenDownload(download.path.clone())))
         })
@@ -315,9 +326,8 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
                 .flex()
                 .flex_col()
                 .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .line_height(px(crate::primitives::tokens::line_height::body()))
+                    TextRole::Body
+                        .apply(div())
                         .text_color(if exists { p.text } else { p.text_secondary })
                         .when(!exists, |this| this.line_through())
                         .truncate()
@@ -330,7 +340,7 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
                             .mb(px(space::XXS))
                             .child(progress_bar(
                                 progress.max(PROGRESS_MIN),
-                                p.progress_track.opacity(0.4),
+                                p.progress_track.opacity(opacity::DIMMED),
                                 if download.paused {
                                     p.text_tertiary
                                 } else {
@@ -340,9 +350,8 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
                     )
                 })
                 .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::caption()))
-                        .line_height(px(crate::primitives::tokens::line_height::caption()))
+                    TextRole::Caption
+                        .apply(div())
                         .font_features(crate::primitives::fade_label::tabular_digits())
                         .text_color(if blocked {
                             p.destructive
@@ -417,13 +426,10 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
             )
         })
         .when(done, |this| {
-            this.child(
+            this.hover_accessory(
                 div()
-                    .flex_none()
                     .w(px(ROW_BUTTON))
                     .mr(px(-(ROW_BUTTON - panel::ICON_SIZE) / 2.0))
-                    .opacity(0.0)
-                    .group_hover(group, |style| style.opacity(1.0))
                     .child(row_button(
                         c,
                         format!("download-reveal:{id}"),
@@ -437,7 +443,7 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
 }
 
 pub const MARGIN: f32 = ardia_theme::tokens::space::M;
-pub const ARROW_HEIGHT: f32 = 9.0;
+pub use crate::primitives::controls::{ARROW_HEIGHT, ARROW_WIDTH};
 pub const ARROW_GAP: f32 = 1.0;
 pub(super) const FALLBACK_TOP: f32 = 44.0;
 pub const FALLBACK_SIDEBAR_LEFT: f32 = 10.0;
@@ -511,12 +517,38 @@ pub fn place(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonSpot {
+    Strip,
+    Header,
+    Footer,
+}
+
+impl ButtonSpot {
+    pub fn of(layout: &crate::window::layout::ChromeLayout, footer: bool) -> ButtonSpot {
+        if layout.strip.is_some() || layout.strip_hidden() {
+            ButtonSpot::Strip
+        } else if footer {
+            ButtonSpot::Footer
+        } else {
+            ButtonSpot::Header
+        }
+    }
+
+    pub fn anchor(self) -> &'static str {
+        match self {
+            ButtonSpot::Strip => "downloads-button:strip",
+            ButtonSpot::Header => "downloads-button:header",
+            ButtonSpot::Footer => "downloads-button:footer",
+        }
+    }
+}
+
 pub(super) fn button_rect(c: &Chrome) -> Option<Rect> {
-    button_rect_in(
-        c.layout,
-        crate::sidebar::header::downloads_in_footer(c),
-        c.state.settings.compact_toolbar,
-    )
+    let footer = crate::sidebar::header::downloads_in_footer(c);
+    let laid_out = button_rect_in(c.layout, footer, c.state.settings.compact_toolbar)?;
+    let spot = ButtonSpot::of(c.layout, footer);
+    Some(super::drawn_anchor::rect(&c.window.id, spot.anchor()).unwrap_or(laid_out))
 }
 
 pub(crate) fn button_rect_in(
@@ -526,8 +558,15 @@ pub(crate) fn button_rect_in(
 ) -> Option<Rect> {
     use crate::sidebar::header::{DOWNLOADS_SIZE, HEADER_RIGHT, footer_downloads_inset};
     let size = DOWNLOADS_SIZE;
-    if let Some(strip) = layout.strip {
-        let x = strip.x + strip.w - 8.0 - size;
+    let peeked = layout
+        .strip_hidden()
+        .then(|| crate::window::layout::strip_rect(layout.width));
+    if let Some(strip) = layout.strip.or(peeked) {
+        let corner_room = crate::window::caption_buttons::strip_corner_room(
+            layout,
+            crate::window::caption_buttons::platform(),
+        );
+        let x = strip.right() - crate::sidebar::strip_layout::CONTROLS_INSET - corner_room - size;
         return Some(Rect::new(
             x,
             strip.y + strip.h / 2.0 - size / 2.0,
@@ -563,28 +602,36 @@ pub fn arrow_clearance(has_arrow: bool) -> f32 {
 }
 
 pub fn placement_for(c: &Chrome) -> Placement {
+    let button = button_rect(c);
     clear_of_corner_plate(
         place(
             (c.layout.width, c.layout.height),
-            button_rect(c),
+            button,
             c.layout.strip.is_some(),
             c.state.sidebar_side(c.window.id.as_str()) == ardia_state::model::SidebarSide::Right,
             c.layout.strip.is_none() && crate::sidebar::header::downloads_in_footer(c),
         ),
         crate::window::caption_buttons::page_corner_plate(c.layout),
+        arrow_clearance(button.is_some()),
     )
 }
 
-pub fn clear_of_corner_plate(placed: Placement, plate: Option<Rect>) -> Placement {
+pub fn clear_of_corner_plate(placed: Placement, plate: Option<Rect>, arrow: f32) -> Placement {
     let Some(top) = placed.top else {
         return placed;
+    };
+    let gap = if arrow > 0.0 {
+        0.0
+    } else {
+        FALLBACK_SIDEBAR_LEFT
     };
     let lowered = crate::window::caption_buttons::top_below_corner_plate(
         plate,
         placed.left,
         placed.width,
-        top - FALLBACK_SIDEBAR_LEFT,
-    ) + FALLBACK_SIDEBAR_LEFT;
+        top + arrow - gap,
+    ) + gap
+        - arrow;
     Placement {
         top: Some(lowered),
         room: placed.room - (lowered - top),
@@ -597,10 +644,10 @@ pub fn anchor(c: &Chrome) -> (f32, f32) {
     (placed.left, placed.top.unwrap_or(c.layout.header))
 }
 
-pub const OPEN_MS: f32 = 150.0;
-pub const CLOSE_MS: f32 = 100.0;
-pub const FLIGHT_MS: f32 = 400.0;
-pub const ARROW_WIDTH: f32 = 20.0;
+pub const OPEN_MS: f32 = duration::ms(duration::BASE);
+pub const CLOSE_MS: f32 = duration::ms(duration::FAST);
+pub const FLIGHT_MS: f32 = duration::ms(duration::LONG);
+
 const FLIGHT_ICON: f32 = 44.0;
 const FLIGHT_ARC: f32 = 90.0;
 const FLIGHT_START_SHARE: f32 = 0.45;
@@ -780,93 +827,6 @@ pub fn flight(c: &Chrome, motion: &Motion, now: Instant) -> Option<AnyElement> {
     )
 }
 
-pub const ARROW_OVERLAP: f32 = 0.5;
-pub const ARROW_GLASS_PAD: f32 = ardia_theme::tokens::space::S;
-
-pub fn arrow_corners(up: bool) -> [[f32; 2]; 3] {
-    let (tip, base) = if up { (0.0, 1.0) } else { (1.0, 0.0) };
-    [[0.0, base], [0.5, tip], [1.0, base]]
-}
-
-pub fn padded_arrow_corners(up: bool) -> [[f32; 2]; 3] {
-    let (width, height, pad) = (ARROW_WIDTH, ARROW_HEIGHT + ARROW_OVERLAP, ARROW_GLASS_PAD);
-    arrow_corners(up).map(|[u, v]| {
-        [
-            (pad + u * width) / (width + 2.0 * pad),
-            (pad + v * height) / (height + 2.0 * pad),
-        ]
-    })
-}
-
-fn triangle_paint(
-    corners: [[f32; 2]; 3],
-    fill: gpui::Hsla,
-    rim: Option<gpui::Hsla>,
-) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let at = |[u, v]: [f32; 2]| {
-                gpui::point(
-                    bounds.origin.x + bounds.size.width * u,
-                    bounds.origin.y + bounds.size.height * v,
-                )
-            };
-            let mut builder = PathBuilder::fill();
-            builder.move_to(at(corners[0]));
-            builder.line_to(at(corners[1]));
-            builder.line_to(at(corners[2]));
-            builder.close();
-            if let Ok(path) = builder.build() {
-                window.paint_path(path, fill);
-            }
-            let Some(rim) = rim else {
-                return;
-            };
-            let mut edge = PathBuilder::stroke(px(0.5));
-            edge.move_to(at(corners[0]));
-            edge.line_to(at(corners[1]));
-            edge.line_to(at(corners[2]));
-            if let Ok(path) = edge.build() {
-                window.paint_path(path, rim);
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
-}
-
-fn arrow(glass: bool, p: &crate::look::Palette, up: bool, x: f32) -> impl IntoElement {
-    let corners = arrow_corners(up);
-    div()
-        .absolute()
-        .left(px(x - ARROW_WIDTH / 2.0))
-        .when(up, |this| this.top(px(-ARROW_HEIGHT)))
-        .when(!up, |this| this.bottom(px(-ARROW_HEIGHT)))
-        .w(px(ARROW_WIDTH))
-        .h(px(ARROW_HEIGHT + ARROW_OVERLAP))
-        .when(glass, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .left(px(-ARROW_GLASS_PAD))
-                    .top(px(-ARROW_GLASS_PAD))
-                    .w(px(ARROW_WIDTH + 2.0 * ARROW_GLASS_PAD))
-                    .h(px(ARROW_HEIGHT + ARROW_OVERLAP + 2.0 * ARROW_GLASS_PAD))
-                    .child(panel_triangle_glass(padded_arrow_corners(up), p)),
-            )
-        })
-        .when(!glass, |this| {
-            this.child(triangle_paint(corners, p.theme_panel, None))
-                .child(popover_triangle_material(corners, p))
-                .child(triangle_paint(
-                    corners,
-                    gpui::transparent_black(),
-                    Some(p.popover_border),
-                ))
-        })
-}
-
 pub const SHRUNK: f32 = crate::primitives::appear::SHRUNK;
 
 pub fn appear_scale(appear: f32) -> f32 {
@@ -884,8 +844,11 @@ pub fn downloads(c: &Chrome, appear: f32, closes_on_outside_press: bool) -> AnyE
     let p = c.p;
     let placed = placement_for(c);
     let upward = placed.bottom.is_some();
-    let arrow_x = button_rect(c).map_or(placed.width / 2.0, |b| b.x + b.w / 2.0 - placed.left);
-    let clearance = arrow_clearance(button_rect(c).is_some());
+    let button = button_rect(c);
+    let arrow_x = button.map_or(placed.width / 2.0, |b| {
+        popover_arrow_x(b.x + b.w / 2.0 - placed.left, placed.width, ARROW_WIDTH)
+    });
+    let clearance = arrow_clearance(button.is_some());
     let shift = if upward { SHIFT } else { -SHIFT } * (1.0 - appear);
     let shown = crate::pages::downloads::shown_downloads(c.state, &c.window.id);
     let (items, keys, revision) = (shown.items, shown.keys, shown.revision);
@@ -915,7 +878,12 @@ pub fn downloads(c: &Chrome, appear: f32, closes_on_outside_press: bool) -> AnyE
     let panel = closes_on_press_away(
         c,
         closes_on_outside_press,
-        popover("downloads-popover", c.look.glass, placed.width, p),
+        pointed_popover(
+            "downloads-popover",
+            p,
+            placed.width,
+            button.map(|_| (arrow_x, !upward)),
+        ),
     );
     let panel = panel
         .debug_selector(|| "downloads-popover".into())
@@ -929,9 +897,6 @@ pub fn downloads(c: &Chrome, appear: f32, closes_on_outside_press: bool) -> AnyE
         .when_some(placed.bottom, |this, bottom| {
             this.bottom(px(bottom + clearance - shift - dy))
         })
-        .when(button_rect(c).is_some(), |this| {
-            this.child(arrow(c.look.glass, p, !upward, arrow_x))
-        })
         .py(px(0.))
         .pt(px(PAD_TOP))
         .pb(px(PAD_BOTTOM));
@@ -942,10 +907,9 @@ pub fn downloads(c: &Chrome, appear: f32, closes_on_outside_press: bool) -> AnyE
         .flex()
         .items_center()
         .child(
-            div()
+            TextRole::CaptionStrong
+                .apply(div())
                 .flex_1()
-                .text_size(px(crate::primitives::tokens::type_size::caption()))
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text_secondary)
                 .child(crate::i18n::t("RECENT DOWNLOADS")),
         )
@@ -964,15 +928,7 @@ pub fn downloads(c: &Chrome, appear: f32, closes_on_outside_press: bool) -> AnyE
             ))
         });
     let list = if items.is_empty() {
-        div()
-            .h(px(panel::ROW_HEIGHT))
-            .px(px(panel::INSET))
-            .flex()
-            .items_center()
-            .text_size(px(crate::primitives::tokens::type_size::body()))
-            .text_color(p.text_secondary)
-            .child(crate::i18n::t("No downloads yet"))
-            .into_any_element()
+        list::empty_line("No downloads yet", p).into_any_element()
     } else {
         let key = list_key(&c.window.id);
         let handle = virtual_list::scroll_handle(key.clone());
@@ -1026,39 +982,36 @@ fn view_all(c: &Chrome) -> AnyElement {
     div()
         .px(px(panel::ROW_INSET))
         .child(
-            crate::primitives::list::ListRow::surface(
-                "downloads-view-all",
-                "View all downloads",
-                panel::row_radius(),
-                move |_, window, cx| {
+            crate::primitives::list::ListRow::new("downloads-view-all", &p)
+                .a11y_button("View all downloads")
+                .on_click(move |_, window, cx| {
                     emit.send(Msg::TogglePopover(Popover::Downloads), window, cx);
                     emit.send(open.clone(), window, cx);
-                },
-            )
-            .debug_selector(|| "downloads-view-all".into())
-            .group("downloads-view-all")
-            .h(px(panel::ROW_HEIGHT))
-            .px(px(panel::ROW_PADDING))
-            .cursor_pointer()
-            .hover(move |style| style.bg(p.menu_hover))
-            .active(move |style| style.bg(p.popover_row_pressed))
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(crate::primitives::tokens::type_size::body()))
-                    .text_color(p.text_secondary)
-                    .group_hover("downloads-view-all", move |style| style.text_color(p.text))
-                    .child(crate::i18n::t("View all downloads")),
-            )
-            .child(
-                div()
-                    .size(px(12.))
-                    .mr(px(-3.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(Icon::ChevronRight, 9., p.text_tertiary)),
-            ),
+                })
+                .debug_selector(|| "downloads-view-all".into())
+                .group("downloads-view-all")
+                .flex_none()
+                .height(panel::ROW_HEIGHT)
+                .padding(panel::ROW_PADDING, 0.)
+                .gap(px(0.))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(crate::primitives::tokens::type_size::body()))
+                        .text_color(p.text_secondary)
+                        .group_hover("downloads-view-all", move |style| style.text_color(p.text))
+                        .child(crate::i18n::t("View all downloads")),
+                )
+                .child(
+                    div()
+                        .size(px(12.))
+                        .mr(px(-space::XXS))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(Icon::ChevronRight, 9., p.text_tertiary)),
+                ),
         )
         .into_any_element()
 }
@@ -1206,6 +1159,21 @@ mod tests {
             "total": 3_000_000.0,
         }))
         .expect("download")
+    }
+
+    #[test]
+    fn failed_downloads_explain_the_cause() {
+        use DownloadFailureReason::*;
+        let mut d = download(DownloadState::Failed);
+        for (reason, label) in [
+            (AccessDenied, "Failed — Permission denied"),
+            (DiskFull, "Failed — Disk full"),
+            (Network, "Failed — Network error"),
+            (Blocked, "Failed — Blocked"),
+        ] {
+            d.failure_reason = Some(reason);
+            assert_eq!(status_line(&d, false), label);
+        }
     }
 
     #[test]
@@ -1401,6 +1369,20 @@ mod tests {
             motion.appear(closing + std::time::Duration::from_millis(100)),
             0.0
         );
+    }
+
+    #[test]
+    fn pointers_clear_both_corners_without_moving_interior_targets() {
+        let width = 300.0;
+        let inset = ardia_theme::tokens::radius::card() + ARROW_WIDTH / 2.0;
+        for target in [14.0, 150.0, 286.0] {
+            let x = popover_arrow_x(target, width, ARROW_WIDTH);
+            assert!((inset..=width - inset).contains(&x));
+            if target == 150.0 {
+                assert_eq!(x, target);
+            }
+        }
+        assert_eq!(popover_arrow_x(0.0, 32.0, ARROW_WIDTH), 16.0);
     }
 
     #[test]

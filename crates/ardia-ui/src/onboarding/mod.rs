@@ -27,6 +27,7 @@ use ardia_state::actions::ProfilePatch;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, BrowserState, Interest, ProfileId, Topics, WindowId};
 use ardia_theme::layout::lights;
+use ardia_theme::motion::{duration, ease};
 use ardia_theme::{ProfileColor, ProfileTheme};
 use gpui::{
     AnyElement, App, ClickEvent, Context, FocusHandle, Focusable, FontWeight, IntoElement,
@@ -45,7 +46,6 @@ use crate::scale::px;
 use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
 
-use crate::swipe_pager::Phase;
 use flow::{Context as FlowContext, Effect, Flow, QuestionId, Source};
 use parts::{
     BAR_HEIGHT, COLUMN, COLUMN_PAD, Click, Ink, PEEK_OPACITY, PREVIEW_BELOW, SECTION_GAP, TITLE_BAR,
@@ -59,7 +59,7 @@ pub const ONBOARDING_SIZE: [f32; 2] = [1360.0, 860.0];
 
 pub const SECTION_EDGE: f32 = 32.0;
 
-pub const LEAVE: std::time::Duration = std::time::Duration::from_millis(400);
+pub const LEAVE: std::time::Duration = duration::LONG;
 
 pub mod intro {
     pub const ICON: f32 = 96.0;
@@ -77,7 +77,7 @@ pub mod intro {
     pub const ICON_AT: f32 = 0.25;
     pub const LETTERS_AT: f32 = 1.15;
     pub const LETTER_STEP: f32 = 0.055;
-    pub const SKIP_MS: f32 = 250.0;
+    pub const SKIP_MS: f32 = ardia_theme::motion::duration::ms(ardia_theme::motion::duration::SLOW);
 
     pub fn tagline_at() -> f32 {
         LETTERS_AT + (WORDMARK.len() as f32 - 1.0) * LETTER_STEP + LETTER + 0.15
@@ -514,7 +514,8 @@ impl OnboardingWindowView {
     }
 
     pub(crate) fn theme_editor_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let profile = self.state.profile(self.profile().as_str())?.clone();
+        let subject = self.profile();
+        let profile = self.state.profile(subject.as_str())?;
         let original =
             crate::theme_editor::preset_starting_theme(profile.color.preset().spec().swatch);
         let editing = profile
@@ -525,8 +526,10 @@ impl OnboardingWindowView {
         let started = *self
             .editor_shown
             .get_or_insert_with(crate::sidebar::motion_clock::now);
-        let t = ease_out_cubic(
-            (crate::sidebar::motion_clock::since(started).as_secs_f32() / 0.15).min(1.0),
+        let t = ease::out_cubic(
+            (crate::sidebar::motion_clock::since(started).as_secs_f32()
+                / duration::BASE.as_secs_f32())
+            .min(1.0),
         );
         let weak = cx.weak_entity();
         let start = original.clone();
@@ -568,26 +571,28 @@ impl OnboardingWindowView {
             }) as crate::theme_editor::Action
         });
         let weak = cx.weak_entity();
-        let host = self.host.clone();
-        let current = editing.clone();
-        let on_texture_menu: crate::theme_editor::Action = Rc::new(move |window, cx| {
-            let Some(reply) = host.show_menu(crate::theme_editor::texture_menu_items(
-                current.look.texture,
-            )) else {
-                return;
-            };
-            let weak = weak.clone();
-            let current = current.clone();
-            window
-                .spawn(cx, async move |cx| {
-                    if let Ok(Some(id)) = reply.await
-                        && let Some(texture) = ardia_theme::ThemeTexture::from_key(&id)
-                    {
-                        let next = crate::theme_editor::with_texture(&current, texture);
-                        let _ = weak.update(cx, |this, cx| this.preview_theme(Some(next), cx));
+        let on_texture: crate::theme_editor::TexturePick = Rc::new(move |texture, _, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.refresh_state();
+                if this.profile() != subject {
+                    return;
+                }
+                let Some(live) = this.state.profile(subject.as_str()) else {
+                    return;
+                };
+                let preset;
+                let current = match live.theme.as_deref() {
+                    Some(theme) => theme,
+                    None => {
+                        preset = crate::theme_editor::preset_starting_theme(
+                            live.color.preset().spec().swatch,
+                        );
+                        &preset
                     }
-                })
-                .detach();
+                };
+                let next = crate::theme_editor::with_texture(current, texture);
+                this.preview_theme(Some(next), cx);
+            });
         });
         if t < 1.0 {
             self.wants_frame = true;
@@ -604,7 +609,8 @@ impl OnboardingWindowView {
             on_change,
             on_select,
             on_reset,
-            on_texture_menu,
+            host: self.host.clone(),
+            on_texture,
             native_form: false,
         }
         .render();
@@ -988,21 +994,7 @@ impl OnboardingWindowView {
             cx.notify();
             return;
         }
-        let phase = match event.gesture_phase {
-            gpui::ScrollPhase::MayBegin => Some(Phase::Prepare),
-            gpui::ScrollPhase::Began => Some(Phase::Started),
-            gpui::ScrollPhase::Changed | gpui::ScrollPhase::Stationary => Some(Phase::Moved),
-            gpui::ScrollPhase::Ended => Some(Phase::Ended),
-            gpui::ScrollPhase::Cancelled => Some(Phase::Cancelled),
-            gpui::ScrollPhase::None => match (event.delta, event.touch_phase) {
-                (gpui::ScrollDelta::Pixels(_), gpui::TouchPhase::Started) => Some(Phase::Started),
-                (gpui::ScrollDelta::Pixels(_), gpui::TouchPhase::Ended) => Some(Phase::Ended),
-                (gpui::ScrollDelta::Pixels(_), gpui::TouchPhase::Moved) if self.pager.engaged() => {
-                    Some(Phase::Moved)
-                }
-                _ => None,
-            },
-        };
+        let phase = crate::swipe_pager::gesture_phase(event, || self.pager.engaged());
         let turn = match phase {
             Some(phase) => self
                 .pager
@@ -1083,13 +1075,13 @@ impl OnboardingWindowView {
             .intro_skipped
             .map(|at| now.duration_since(at).as_secs_f32() * 1000.0 / intro::SKIP_MS);
         let exit = match skip_fade {
-            Some(fade) => ease_out_cubic(fade.min(1.0)),
-            None => ease_in_out_quad(((elapsed - intro::exit_at()) / intro::EXIT).clamp(0.0, 1.0)),
+            Some(fade) => ease::out_cubic(fade.min(1.0)),
+            None => ease::in_out_quad(((elapsed - intro::exit_at()) / intro::EXIT).clamp(0.0, 1.0)),
         };
         window.request_animation_frame();
         let ink = self.ink();
         let fade =
-            |start: f32, length: f32| ease_out_cubic(((elapsed - start) / length).clamp(0.0, 1.0));
+            |start: f32, length: f32| ease::out_cubic(((elapsed - start) / length).clamp(0.0, 1.0));
         let icon_t = fade(intro::ICON_AT, 0.45);
         let tagline_t = fade(intro::tagline_at(), intro::TAGLINE_IN);
         let opacity = if skip_fade.is_some() {
@@ -1188,7 +1180,7 @@ impl OnboardingWindowView {
                         div()
                             .mt(px(intro::LETTER_RISE * (1.0 - t)))
                             .opacity(t)
-                            .text_size(px(64. * scale))
+                            .text_size(px(crate::primitives::tokens::type_size::wordmark() * scale))
                             .font_weight(FontWeight::EXTRA_LIGHT)
                             .text_color(ink.title)
                             .child(SharedString::from(ch.to_string()))
@@ -1198,7 +1190,7 @@ impl OnboardingWindowView {
                 div()
                     .mt(px(intro::TAGLINE_RISE * (1.0 - tagline_t)))
                     .opacity(tagline_t)
-                    .text_size(px(17. * scale))
+                    .text_size(px(crate::primitives::tokens::type_size::large() * scale))
                     .font_weight(FontWeight::LIGHT)
                     .text_color(ink.subtitle)
                     .child(intro::TAGLINE),
@@ -1424,18 +1416,6 @@ impl OnboardingWindowView {
                     .children(after),
             )
             .into_any_element()
-    }
-}
-
-pub fn ease_out_cubic(t: f32) -> f32 {
-    1.0 - (1.0 - t).powi(3)
-}
-
-pub fn ease_in_out_quad(t: f32) -> f32 {
-    if t < 0.5 {
-        2.0 * t * t
-    } else {
-        1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
     }
 }
 

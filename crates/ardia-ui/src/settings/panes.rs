@@ -1,3 +1,4 @@
+use crate::primitives::tokens::typography::TextRole;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -10,7 +11,7 @@ use ardia_state::settings::{DEFAULT_PAGE_ZOOM_STOPS, OnLaunch, Settings, Setting
 use ardia_state::shortcuts::Platform;
 use ardia_state::{Action, ProfileId};
 use ardia_theme::SidebarTextSize;
-use gpui::{AnyElement, Hsla, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
+use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 use serde_json::Value;
 
 use crate::look::Palette;
@@ -22,6 +23,7 @@ use crate::primitives::controls::{
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::list::{Row as FormRow, row_description, row_metrics};
 use crate::primitives::pop_up_menu::{self, PopUpChoice};
+use crate::primitives::reveal_highlight::{RevealFit, reveal_highlight};
 use crate::primitives::tokens::{radius, space};
 use crate::primitives::virtual_list::{VirtualItem, virtual_list};
 use crate::settings::SettingsWindowView;
@@ -44,7 +46,7 @@ pub const COLUMN_PAD_X: f32 = space::XXXL;
 pub const PANE_BOTTOM: f32 = 40.;
 pub const PICTURE_LARGE: f32 = 104.0;
 pub const PICTURE_MEDIUM: f32 = 84.0;
-pub const PICTURE_PRESS_SCALE: f32 = 0.985;
+pub const PICTURE_PRESS_SCALE: f32 = crate::primitives::tokens::press_scale::CONTROL;
 pub const PILL_HEIGHT: f32 = crate::primitives::controls::PUSH_HEIGHT;
 
 pub fn bool_value(settings: &Settings, key: &str) -> bool {
@@ -133,23 +135,19 @@ pub fn update_settings(patch: SettingsPatch) -> Action {
     }
 }
 
-fn text_style(size: f32, line: f32) -> gpui::Div {
-    div().text_size(px(size)).line_height(px(line))
-}
-
 pub fn body_text() -> gpui::Div {
-    use crate::primitives::tokens::{line_height, type_size};
-    text_style(type_size::body(), line_height::body())
+    TextRole::Body.apply(div())
 }
 
 pub fn caption_text() -> gpui::Div {
-    use crate::primitives::tokens::{line_height, type_size};
-    text_style(type_size::caption(), line_height::caption())
+    TextRole::Caption.apply(div())
 }
 
 pub fn small_text() -> gpui::Div {
     use crate::primitives::tokens::{line_height, type_size};
-    text_style(type_size::small(), line_height::body())
+    div()
+        .text_size(px(type_size::small()))
+        .line_height(px(line_height::body()))
 }
 
 pub fn snap(value: f64, min: f64, max: f64, step: f64) -> f64 {
@@ -159,10 +157,6 @@ pub fn snap(value: f64, min: f64, max: f64, step: f64) -> f64 {
         value
     };
     (stepped.clamp(min, max) * 1000.0).round() / 1000.0
-}
-
-pub(super) fn search_flash(p: &Palette) -> Hsla {
-    p.form_accent.opacity(if p.dark { 0.22 } else { 0.16 })
 }
 
 pub fn selected_profile(view: &SettingsWindowView) -> Option<ProfileId> {
@@ -496,11 +490,9 @@ fn custom_ctrl_tab_note(view: &SettingsWindowView) -> Option<AnyElement> {
             .items_center()
             .gap(px(space::S))
             .child(
-                div()
+                TextRole::Caption.apply(div())
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(crate::primitives::tokens::type_size::caption()))
-                    .line_height(px(crate::primitives::tokens::line_height::caption()))
                     .text_color(p.text_secondary)
                     .child(format!(
                         "{switch_key} is set to something else in Shortcuts, so these apply to the Tab Switcher's own keys."
@@ -685,14 +677,15 @@ fn version_details(view: &SettingsWindowView) -> AnyElement {
         .map(|about| about.app_version)
         .unwrap_or_default();
     let link = |id: &'static str, label: &'static str, msg: Msg| {
-        crate::primitives::controls::PushButton::link(
+        crate::primitives::controls::PushButton::sized_link(
             id,
             crate::i18n::t(label),
+            ardia_theme::tokens::TypeSize::Caption,
+            crate::primitives::controls::LinkTone::Form,
+            &p,
             view.emit.click(msg),
         )
         .debug_selector(move || id.into())
-        .text_size(px(crate::primitives::tokens::type_size::caption()))
-        .text_color(p.form_accent)
     };
     div()
         .flex()
@@ -740,9 +733,7 @@ fn row_shell(
     let detail = description.is_some() || below.is_some();
     let body = FormRow::new(id, &p)
         .title(title_of(view, row))
-        .when(view.flashing(row.id), |this| {
-            this.highlight(search_flash(&p).opacity(view.flash_glow(row.id)))
-        })
+        .reveal(view.flash_glow(row.id))
         .when_some(link, |this, msg| this.on_click(view.emit.click(msg)))
         .when(detail, |this| {
             this.description_element(
@@ -750,7 +741,7 @@ fn row_shell(
                     .when_some(description, |this, text| {
                         this.child(
                             row_description(text, &p).when(description_warns(view, row), |note| {
-                                note.text_color(p.warning)
+                                note.text_color(p.panel_text.warning)
                             }),
                         )
                     })
@@ -787,16 +778,31 @@ fn section_header(
 
 fn form_field(view: &SettingsWindowView, row: &'static Row, body: AnyElement) -> AnyElement {
     let p = view.look.p;
-    div()
-        .id(SharedString::from(format!("setting:{}", row.id)))
-        .debug_selector(move || format!("setting:{}", row.id))
-        .rounded(px(radius::card()))
-        .when(view.flashing(row.id), |this| {
-            this.bg(search_flash(&p).opacity(view.flash_glow(row.id)))
-        })
-        .child(crate::primitives::sheets::sheet_label(&p).child(rows::shown_keys(row.title)))
-        .child(body)
-        .into_any_element()
+    revealed_block(
+        view,
+        row,
+        div()
+            .child(crate::primitives::sheets::sheet_label(&p).child(rows::shown_keys(row.title)))
+            .child(body),
+    )
+}
+
+pub(crate) fn revealed_block(
+    view: &SettingsWindowView,
+    row: &'static Row,
+    block: gpui::Div,
+) -> AnyElement {
+    reveal_highlight(
+        block
+            .id(SharedString::from(format!("setting:{}", row.id)))
+            .debug_selector(move || format!("setting:{}", row.id)),
+        RevealFit::Around {
+            corner: radius::card(),
+        },
+        view.flash_glow(row.id),
+        &view.look.p,
+    )
+    .into_any_element()
 }
 
 pub struct PopupItem {
@@ -877,8 +883,33 @@ pub(super) fn popup_sized(
         trigger.label(title),
         min_width,
         disabled,
-        move || items,
+        move || pop_up_choices(&items),
     )
+}
+
+pub(super) fn profile_popup(
+    view: &SettingsWindowView,
+    id: &str,
+    title: &'static str,
+    current: &str,
+    min_width: f32,
+    pick: impl Fn(&str) -> Msg,
+) -> AnyElement {
+    let items: Vec<_> = pop_up_menu::profile_menu_rows(&view.state)
+        .map(|row| row.choice(row.id.as_str() == current, vec![pick(row.id.as_str())]))
+        .collect();
+    let label = items
+        .iter()
+        .find(|item| item.checked)
+        .map(|item| item.title.clone())
+        .unwrap_or_default();
+    let trigger = crate::primitives::controls::PopUp::raw(
+        SharedString::from(format!("popup:{id}")),
+        label,
+        &view.look.p,
+    )
+    .label(title);
+    popup_control(view, id, trigger, min_width, false, move || items)
 }
 
 fn popup_control(
@@ -887,7 +918,7 @@ fn popup_control(
     trigger: crate::primitives::controls::PopUp,
     min_width: f32,
     disabled: bool,
-    build: impl FnOnce() -> Vec<PopupItem> + 'static,
+    build: impl FnOnce() -> Vec<PopUpChoice> + 'static,
 ) -> AnyElement {
     let open = view.menu.as_deref() == Some(id) && !disabled;
     let items = std::cell::LazyCell::new(build);
@@ -901,9 +932,10 @@ fn popup_control(
             .enumerate()
             .map(|(index, item)| FittedItem {
                 id: SharedString::from(format!("popup-item:{id}:{index}")),
-                label: item.label.clone(),
+                label: item.title.clone(),
                 checked: item.checked,
-                verbatim: item.verbatim,
+                verbatim: true,
+                swatch: item.swatch,
                 msgs: item.msgs.clone(),
                 ..FittedItem::default()
             })
@@ -923,7 +955,7 @@ fn popup_control(
                             Some(bounds),
                             &host,
                             &emit,
-                            &pop_up_choices(&items),
+                            &items,
                             window,
                             cx,
                         ) {
@@ -1092,12 +1124,13 @@ fn static_choice_popup(
     popup_control(view, row.id, trigger, min_width, disabled, move || {
         options
             .iter()
-            .map(|&(value, title)| PopupItem {
-                value: Some(SharedString::new_static(value)),
-                label: rows::shown_keys(title),
-                checked: selected.is_some_and(|(selected, _)| *selected == value),
-                verbatim: false,
-                msgs: pick(value),
+            .map(|&(value, title)| {
+                PopUpChoice::new(
+                    rows::shown_keys(title),
+                    selected.is_some_and(|(selected, _)| *selected == value),
+                    pick(value),
+                )
+                .value(SharedString::new_static(value))
             })
             .collect()
     })
@@ -1124,7 +1157,7 @@ fn toggle(
     on: bool,
     msg: impl Fn(bool) -> Msg + 'static,
 ) -> AnyElement {
-    toggle_in(view, key, on, false, msg)
+    toggle_in(view, key, on, false, None, msg)
 }
 
 pub fn toggle_label(key: &str) -> SharedString {
@@ -1145,6 +1178,7 @@ fn toggle_in(
     key: &'static str,
     on: bool,
     disabled: bool,
+    observed_control: Option<u16>,
     msg: impl Fn(bool) -> Msg + 'static,
 ) -> AnyElement {
     let emit = view.emit.clone();
@@ -1157,6 +1191,7 @@ fn toggle_in(
                 &view.look.p,
             )
             .label(toggle_label(key))
+            .observed_control(observed_control)
             .disabled(disabled)
             .on_toggle(move |value, window, cx| emit.send(msg(value), window, cx)),
         )
@@ -1165,7 +1200,14 @@ fn toggle_in(
 
 pub(crate) fn setting_toggle(view: &SettingsWindowView, key: &'static str) -> AnyElement {
     let on = bool_value(&view.state.settings, key);
-    toggle_in(view, key, on, false, move |value| set(key, value))
+    toggle_in(
+        view,
+        key,
+        on,
+        false,
+        Some(crate::press_telemetry::dead_click::SETTINGS_TOGGLE),
+        move |value| set(key, value),
+    )
 }
 
 fn checklist(view: &SettingsWindowView, row: &'static Row, items: rows::Options) -> AnyElement {
@@ -1212,7 +1254,6 @@ fn checklist(view: &SettingsWindowView, row: &'static Row, items: rows::Options)
 }
 
 struct Card {
-    glass: bool,
     id: SharedString,
     title: &'static str,
     caption: SharedString,
@@ -1224,9 +1265,7 @@ struct Card {
 }
 
 fn picture_card(view: &SettingsWindowView, card: Card) -> AnyElement {
-    let hover_fill = view.look.p.row_hover;
     let Card {
-        glass,
         id,
         title,
         caption,
@@ -1261,29 +1300,9 @@ fn picture_card(view: &SettingsWindowView, card: Card) -> AnyElement {
                 .debug_selector(move || format!("{picture_selector}:picture"))
                 .w_full()
                 .h(px(height))
-                .when(glass, |face| {
-                    crate::primitives::glass::glass_surface_on(
-                        face,
-                        crate::primitives::glass::GlassRole::Control,
-                        p.glass_panel_tint,
-                    )
-                })
-                .rounded(px(radius::card()))
-                .overflow_hidden()
                 .flex()
-                .border(px(if selected { 2. } else { 1. }))
-                .border_color(if selected {
-                    p.form_accent
-                } else {
-                    p.group_stroke
-                })
-                .when(!selected, |this| {
-                    this.group_hover(group_name.clone(), move |style| style.bg(hover_fill))
-                })
-                .when(!crate::sidebar::motion_clock::still(), |this| {
-                    this.group_active(group_name, |style| style.scale(PICTURE_PRESS_SCALE))
-                })
-                .child(picture),
+                .child(picture)
+                .map(|face| PushButton::picture_frame(face, group_name, selected, &p)),
         )
         .child(
             div()
@@ -1300,9 +1319,8 @@ fn picture_card(view: &SettingsWindowView, card: Card) -> AnyElement {
                             this.child(icon(Icon::CheckCircleFill, 12., p.form_accent))
                         })
                         .child(
-                            div()
-                                .text_size(px(crate::primitives::tokens::type_size::small()))
-                                .line_height(px(crate::primitives::tokens::line_height::small()))
+                            TextRole::Supporting
+                                .apply(div())
                                 .text_color(if selected { p.text } else { p.text_secondary })
                                 .child(title),
                         ),
@@ -1396,8 +1414,6 @@ fn cards(
             picture_card(
                 view,
                 Card {
-                    glass: view.look.glass
-                        && !matches!(row.id, "appearance.theme" | "appearance.interfaceStyle"),
                     id: SharedString::from(format!("card:{}:{value}", row.id)),
                     title,
                     caption: SharedString::new_static(caption),
@@ -1427,15 +1443,7 @@ fn cards(
     if labelled {
         form_field(view, row, body)
     } else {
-        div()
-            .id(SharedString::from(format!("setting:{}", row.id)))
-            .debug_selector(move || format!("setting:{}", row.id))
-            .rounded(px(radius::card()))
-            .when(view.flashing(row.id), |this| {
-                this.bg(search_flash(&view.look.p).opacity(view.flash_glow(row.id)))
-            })
-            .child(body)
-            .into_any_element()
+        revealed_block(view, row, div().child(body))
     }
 }
 
@@ -1463,9 +1471,7 @@ fn profile_colour(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
             FormRow::new(SharedString::from(format!("setting:{}", row.id)), &p)
                 .title(rows::shown_keys(row.title))
                 .description(detail)
-                .when(view.flashing(row.id), |this| {
-                    this.highlight(search_flash(&p).opacity(view.flash_glow(row.id)))
-                })
+                .reveal(view.flash_glow(row.id))
                 .child(te::swatches(&view.emit, &profile_id, chosen, edited)),
         )
         .into_any_element();
@@ -1481,24 +1487,8 @@ fn profile_colour(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
         .into_any_element();
     div()
         .child(
-            crate::primitives::list::group_header(&p, "Theme", None).child(
-                div().flex_none().child({
-                    let emit = view.emit.clone();
-                    let host = view.host.clone();
-                    let profile = profile_id;
-                    PushButton::new("theme-import-arc", "Import from Arc…", &p).on_click(
-                        move |_, window, cx| {
-                            te::import_from_arc(
-                                emit.clone(),
-                                host.clone(),
-                                profile.clone(),
-                                window,
-                                cx,
-                            )
-                        },
-                    )
-                }),
-            ),
+            crate::primitives::list::group_header(&p, "Theme", None)
+                .child(te::arc_button(view, profile_id)),
         )
         .child(group(&p, vec![swatch_row, editor]))
         .into_any_element()
@@ -1654,7 +1644,6 @@ fn tab_strip_mode(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
                 picture_card(
                     view,
                     Card {
-                        glass: view.look.glass,
                         id: SharedString::from(format!("card:{}:{value}", row.id)),
                         title,
                         caption: caption.into(),
@@ -1698,7 +1687,6 @@ fn tab_indicator(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
                     picture_card(
                         view,
                         Card {
-                            glass: false,
                             id: SharedString::from(format!("card:{}:{value}", row.id)),
                             title,
                             caption: caption.into(),
@@ -1773,8 +1761,9 @@ fn amount_slider(
                 .on_click(view.emit.click(msg))
         }))
         .child(
-            div().w(px(160.)).px(px(7.)).child(
+            crate::primitives::controls::slider_well(id).child(
                 Slider::new(SharedString::from(format!("slider:{id}")), fraction, &p)
+                    .contained()
                     .keyboard(title_of(view, row), label.clone())
                     .on_change(move |fraction, window, cx| emit.send(change(fraction), window, cx)),
             ),
@@ -2381,12 +2370,20 @@ pub(super) fn shortcut_override_count(settings: &Settings) -> usize {
     settings.shortcuts.len() + settings.mouse_shortcuts.len()
 }
 
-fn shortcut_list(view: &SettingsWindowView) -> AnyElement {
-    let p = view.look.p;
-    let mut group = p;
-    if !view.look.high_contrast {
-        group.divider = p.divider.opacity(0.6);
+fn shortcut_divider(divider: gpui::Hsla, high_contrast: bool) -> gpui::Hsla {
+    if high_contrast {
+        divider
+    } else {
+        divider.opacity(ardia_theme::tokens::opacity::MUTED)
     }
+}
+
+fn shortcut_list(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
+    let p = view.look.p;
+    let group = Palette {
+        divider: shortcut_divider(p.divider, view.look.high_contrast),
+        ..p
+    };
     let (resolved, shown) = shortcut_state(view);
     let customized = shortcut_override_count(&view.state.settings);
     let filter_label = ShortcutFilter::ALL
@@ -2458,25 +2455,21 @@ fn shortcut_list(view: &SettingsWindowView) -> AnyElement {
                         )))),
                 ),
             );
+    let fit = RevealFit::Around {
+        corner: radius::card(),
+    };
     div()
         .debug_selector(|| "setting:shortcuts.menuCommands".into())
-        .child(toolbar)
+        .child(reveal_highlight(toolbar, fit, view.flash_glow(row.id), &p))
         .when(shown.indices.is_empty(), |this| {
-            this.child(
-                div()
-                    .mt(px(space::HUGE))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(space::S))
-                    .text_color(p.text_secondary)
-                    .child(icon(Icon::Search, 22., p.text_tertiary))
-                    .child(
-                        div()
-                            .text_size(px(crate::primitives::tokens::type_size::body()))
-                            .child(crate::i18n::t("No matching commands")),
-                    ),
-            )
+            this.child(div().mt(px(space::HUGE)).flex().child(
+                crate::primitives::list::empty_state(
+                    Icon::Search,
+                    crate::i18n::t("No matching commands"),
+                    None,
+                    &p,
+                ),
+            ))
         })
         .child(
             virtual_list("settings:shortcuts", &view.scroll)
@@ -2500,9 +2493,7 @@ fn shortcut_list(view: &SettingsWindowView) -> AnyElement {
 fn plugin_list(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
     let p = view.look.p;
     let rows = crate::settings::extras::plugin_list_rows(view);
-    div()
-        .id(SharedString::from(format!("setting:{}", row.id)))
-        .debug_selector(move || format!("setting:{}", row.id))
+    let list = div()
         .child(
             crate::primitives::list::group_header(&p, row.section, None).child(
                 PushButton::new(
@@ -2517,8 +2508,8 @@ fn plugin_list(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
             ),
         )
         .child(group(&p, rows))
-        .children(crate::settings::extras::inspector_link(view))
-        .into_any_element()
+        .children(crate::settings::extras::inspector_link(view));
+    revealed_block(view, row, list)
 }
 
 pub(crate) const OPEN_URL_COMMAND: &str = "settings:openUrl:";
@@ -2541,25 +2532,17 @@ pub const APP_ICON_COLUMN: f32 = 72.0;
 fn app_icon_picker(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
     let p = view.look.p;
     let current = view.host.current_app_icon();
-    let hover_fill = p.row_hover;
-    let grid = div()
-        .flex()
-        .flex_wrap()
-        .gap_x(px(space::S))
-        .gap_y(px(space::ML))
-        .children(view.app_icons().iter().map(|choice| {
-            let selected = current.as_deref() == Some(choice.id.as_str());
-            let label = SharedString::from(if choice.flat {
-                format!("{}, painted", choice.name)
-            } else {
-                choice.name.clone()
-            });
-            let id = choice.id.clone();
-            crate::primitives::controls::PushButton::choice(
-                SharedString::from(format!("app-icon:{id}")),
-                label.clone(),
-                selected,
-            )
+    let card = |choice: &crate::host::AppIconChoice| {
+        let selected = current.as_deref() == Some(choice.id.as_str());
+        let label = SharedString::from(if choice.flat {
+            format!("{}, painted", choice.name)
+        } else {
+            choice.name.clone()
+        });
+        let id = choice.id.clone();
+        let group_name = SharedString::from(format!("app-icon:{id}"));
+        crate::primitives::controls::PushButton::choice(group_name.clone(), label.clone(), selected)
+            .group(group_name.clone())
             .debug_selector({
                 let id = id.clone();
                 move || format!("app-icon:{id}")
@@ -2575,26 +2558,18 @@ fn app_icon_picker(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
             )))))
             .child(
                 div()
+                    .id("picture")
                     .size(px(APP_ICON_CARD))
-                    .rounded(px(radius::sheet()))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .border(px(if selected { 2. } else { 1. }))
-                    .border_color(if selected {
-                        p.form_accent
-                    } else {
-                        p.group_stroke
-                    })
-                    .when(!selected, |this| {
-                        this.hover(move |style| style.bg(hover_fill))
-                    })
                     .children(
                         choice
                             .preview
                             .clone()
                             .map(|image| gpui::img(image).size(px(APP_ICON_SIZE))),
-                    ),
+                    )
+                    .map(|face| PushButton::picture_frame(face, group_name, selected, &p)),
             )
             .child(
                 div()
@@ -2612,7 +2587,34 @@ fn app_icon_picker(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
                             .child(choice.name.clone()),
                     ),
             )
-        }));
+    };
+    let choices = view.app_icons();
+    let both = choices.iter().any(|c| c.flat) && choices.iter().any(|c| !c.flat);
+    let grid = div().flex().flex_col().gap(px(space::ML)).children(
+        [
+            (false, "glass", "Liquid Glass"),
+            (true, "painted", "Painted"),
+        ]
+        .into_iter()
+        .filter(|(flat, ..)| choices.iter().any(|c| c.flat == *flat))
+        .map(|(flat, key, title)| {
+            div()
+                .debug_selector(move || format!("app-icon-style:{key}"))
+                .children(both.then(|| {
+                    crate::primitives::controls::section_label(title, &p)
+                        .inset(0.)
+                        .spacing(0., space::S)
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x(px(space::S))
+                        .gap_y(px(space::ML))
+                        .children(choices.iter().filter(|c| c.flat == flat).map(&card)),
+                )
+        }),
+    );
     let picker = div()
         .flex()
         .flex_col()
@@ -2706,7 +2708,7 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                 .as_ref()
                 .is_some_and(|current| current.ask_where_to_save);
             let locked = current.is_none_or(|current| current.managed);
-            toggle_in(view, "askWhereToSave", on, locked, |on| {
+            toggle_in(view, "askWhereToSave", on, locked, None, |on| {
                 Msg::Command(SharedString::from(format!("settings:askWhereToSave:{on}")))
             })
         }
@@ -2808,19 +2810,14 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                 vec![set("searchEngine", value.to_owned())]
             })
         }
-        Custom::DefaultProfile => {
-            let current = settings.default_profile_id.clone();
-            let options = view
-                .state
-                .profile_order
-                .iter()
-                .filter_map(|id| view.state.profile(id.as_str()))
-                .map(|profile| (profile.id.to_string(), profile.name.clone()))
-                .collect();
-            raw_choice_popup(view, row, &current, options, 160., false, |value| {
-                vec![set("defaultProfileId", value.to_owned())]
-            })
-        }
+        Custom::DefaultProfile => profile_popup(
+            view,
+            row.id,
+            row.title,
+            &settings.default_profile_id,
+            160.,
+            |value| set("defaultProfileId", value.to_owned()),
+        ),
         Custom::Badges => {
             let on = settings.show_unread_counts || settings.show_top_app_badges;
             toggle(view, "badges", on, |on| {
@@ -3110,18 +3107,10 @@ pub fn kept_site_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
         .into_iter()
         .map(|site| {
             let label = site.clone();
-            div()
-                .min_h(px(ROW_MIN_HEIGHT))
-                .px(px(ROW_PAD_X))
-                .py(px(ROW_PAD_Y))
-                .flex()
-                .items_center()
-                .gap(px(space::L))
-                .child(icon(Icon::Globe, 14., p.icon))
-                .child(
+            crate::primitives::list::Row::new(SharedString::from(format!("kept-site:{site}")), &p)
+                .icon(icon(Icon::Globe, 14., p.icon))
+                .title_element(
                     div()
-                        .flex_1()
-                        .min_w_0()
                         .truncate()
                         .text_size(px(crate::primitives::tokens::type_size::body()))
                         .child(label),
@@ -3138,7 +3127,7 @@ pub fn kept_site_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
                                 Icon::Trash,
                                 &p,
                             )
-                            .size(ardia_theme::tokens::icon_button::S)
+                            .size(ardia_theme::tokens::icon_button::M)
                             .tooltip("Remove", &p)
                             .label(crate::i18n::tf("Remove {site}", &[("site", &site)]))
                             .on_click(view.emit.click(Msg::Command(SharedString::from(format!(
@@ -3359,7 +3348,9 @@ fn standalone(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
             .mt(px(SECTION_TOP))
             .child(sync_section(view))
             .into_any_element(),
-        Control::Custom(Custom::ProfileBar) => profile_bar(view),
+        Control::Custom(Custom::ProfileBar) => {
+            revealed_block(view, row, div().child(profile_bar(view)))
+        }
         Control::Custom(Custom::ProfileColour) => profile_colour(view, row),
         Control::Custom(Custom::Containers) => crate::settings::containers::section(view, row),
         Control::Custom(Custom::TabIndicator) => tab_indicator(view, row),
@@ -3367,7 +3358,7 @@ fn standalone(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
         Control::Custom(Custom::AfterClosing) => after_closing(view, row),
         Control::Custom(Custom::TabStripMode) => tab_strip_mode(view, row),
         Control::Custom(Custom::CommandBarPlacement) => command_bar_placement(view, row),
-        Control::Custom(Custom::ShortcutList) => shortcut_list(view),
+        Control::Custom(Custom::ShortcutList) => shortcut_list(view, row),
         Control::Custom(Custom::PluginList) => plugin_list(view, row),
         Control::Custom(Custom::AppIcon) => app_icon_picker(view, row),
         _ => inline_row(view, row),
@@ -3679,13 +3670,8 @@ pub(super) fn page_blocks(
                                     );
                                 }
                                 if row.id == "profiles.shareTopApps" {
-                                    let entries =
-                                        crate::settings::profiles::share_top_apps_rows(view);
-                                    if entries.is_empty() {
-                                        return entries;
-                                    }
                                     return std::iter::once(inline_row(view, row))
-                                        .chain(entries)
+                                        .chain(crate::settings::profiles::share_top_apps_rows(view))
                                         .collect();
                                 }
                                 let mut shown = vec![inline_row(view, row)];
@@ -3950,7 +3936,7 @@ fn interface_size(view: &SettingsWindowView) -> AnyElement {
                             crate::primitives::icons::Icon::Undo,
                             &p,
                         )
-                        .size(ardia_theme::tokens::icon_button::M)
+                        .size(ardia_theme::tokens::icon_button::S)
                         .tooltip("Back to 100%", &p)
                         .on_click(view.emit.click(set("interfaceScale", 1.0))),
                     ),
@@ -4062,18 +4048,19 @@ fn sidebar_text_size(view: &SettingsWindowView, row: &'static Row) -> AnyElement
         .child(
             div()
                 .debug_selector(|| "slider:sidebarTextSize".into())
-                .w(px(120.))
-                .px(px(7.))
                 .child(
-                    Slider::new("slider:sidebarTextSize", size.fraction(), &p)
-                        .steps(steps)
-                        .keyboard("Sidebar text size", format!("{} pt", size.pt()))
-                        .on_change(move |fraction, window, cx| {
-                            let next = SidebarTextSize::at_fraction(fraction);
-                            if next != size {
-                                emit.send(set_sidebar_text_size(next), window, cx);
-                            }
-                        }),
+                    crate::primitives::controls::slider_well("sidebarTextSize").child(
+                        Slider::new("slider:sidebarTextSize", size.fraction(), &p)
+                            .contained()
+                            .steps(steps)
+                            .keyboard("Sidebar text size", format!("{} pt", size.pt()))
+                            .on_change(move |fraction, window, cx| {
+                                let next = SidebarTextSize::at_fraction(fraction);
+                                if next != size {
+                                    emit.send(set_sidebar_text_size(next), window, cx);
+                                }
+                            }),
+                    ),
                 ),
         )
         .child(popup_sized(
@@ -4094,6 +4081,16 @@ pub fn sync_section(view: &SettingsWindowView) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shortcut_dividers_keep_their_full_alpha_in_high_contrast() {
+        let divider = gpui::black().opacity(ardia_theme::tokens::opacity::HALF);
+        assert_eq!(super::shortcut_divider(divider, true), divider);
+        assert_eq!(
+            super::shortcut_divider(divider, false),
+            divider.opacity(ardia_theme::tokens::opacity::MUTED)
+        );
+    }
+
     #[test]
     fn a_switch_names_its_shortcut_the_way_its_platform_writes_it() {
         use ardia_state::shortcuts::Platform;

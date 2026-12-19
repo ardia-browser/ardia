@@ -4,17 +4,10 @@ use std::path::Path;
 #[cfg(unix)]
 mod unix;
 
-#[cfg(target_os = "macos")]
-#[path = "os_fs/macos.rs"]
-mod platform;
-#[cfg(all(unix, not(target_os = "macos")))]
-#[path = "os_fs/procfs.rs"]
-mod platform;
-#[cfg(windows)]
-#[path = "os_fs/windows.rs"]
-mod platform;
-#[cfg(not(any(unix, windows)))]
-#[path = "os_fs/unsupported.rs"]
+#[cfg_attr(target_os = "macos", path = "os_fs/macos.rs")]
+#[cfg_attr(all(unix, not(target_os = "macos")), path = "os_fs/procfs.rs")]
+#[cfg_attr(windows, path = "os_fs/windows.rs")]
+#[cfg_attr(not(any(unix, windows)), path = "os_fs/unsupported.rs")]
 mod platform;
 
 #[cfg(windows)]
@@ -108,8 +101,17 @@ pub fn parse_holder(text: &str) -> Option<(u32, Option<&str>)> {
     fields.next().is_none().then_some((pid, token))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Swapped {
+    Done,
+    Changed,
+    Failed,
+}
+
 pub mod pointer {
     pub use super::platform::pointer::{read, remove, swap};
+    #[cfg(unix)]
+    pub use super::unix::pointer::replace_at;
 
     pub const LIMIT: usize = 4096;
 }

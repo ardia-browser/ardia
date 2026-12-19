@@ -1,4 +1,6 @@
 pub mod hex;
+mod texture_picker;
+use texture_picker::TexturePicker;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -17,7 +19,7 @@ use gpui::{
 
 use crate::look::Palette;
 
-use crate::primitives::controls::{EmptyDrag, PopUp};
+use crate::primitives::controls::EmptyDrag;
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::space;
 use crate::scale::px;
@@ -36,6 +38,7 @@ const SAME_VALUE: f64 = 1e-9;
 const SAME_COLOUR: f64 = 0.002;
 const SAME_ANGLE: f64 = 0.5;
 
+pub type TexturePick = Rc<dyn Fn(ThemeTexture, &mut Window, &mut App)>;
 pub type Change = Rc<dyn Fn(ProfileTheme, bool, &mut Window, &mut App)>;
 pub type Pick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub type Action = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -220,7 +223,8 @@ pub struct ThemeEditor {
     pub on_change: Change,
     pub on_select: Pick,
     pub on_reset: Option<Action>,
-    pub on_texture_menu: Action,
+    pub host: Arc<dyn crate::host::UiHost>,
+    pub on_texture: TexturePick,
     pub native_form: bool,
 }
 
@@ -274,68 +278,72 @@ fn track(
     let down_bounds = Rc::clone(&bounds);
     let up_bounds = Rc::clone(&bounds);
     let debug_id = id.clone();
-    crate::primitives::controls::Slider::custom_track(id, title, format!("{:.0}%", value * 100.0))
-        .debug_selector(move || debug_id.to_string())
-        .px(px(THUMB / 2.))
-        .child(
-            div()
-                .relative()
-                .h(px(20.))
-                .flex()
-                .items_center()
-                .child(
-                    canvas(move |b, _, _| recorded.set(b), |_, _, _, _| {})
-                        .absolute()
-                        .size_full(),
-                )
-                .child(div().w_full().child(bar))
-                .child(
-                    div()
-                        .absolute()
-                        .left(gpui::relative(value))
-                        .ml(px(-THUMB / 2.))
-                        .size(px(THUMB))
-                        .rounded_full()
-                        .bg(thumb.unwrap_or(hsla(ardia_theme::tokens::system::KNOB_FILL)))
-                        .border(px(if thumb.is_some() { 2.0 } else { 1.0 }))
-                        .border_color(if thumb.is_some() {
-                            hsla(ardia_theme::tokens::system::KNOB_FILL)
-                        } else {
-                            hsla(ardia_theme::tokens::system::THUMB_BORDER)
-                        })
-                        .when(thumb.is_some(), |this| {
-                            this.child(
-                                div()
-                                    .absolute()
-                                    .inset(px(-5.))
-                                    .rounded_full()
-                                    .border(px(1.))
-                                    .border_color(hsla(ardia_theme::tokens::system::KNOB_OUTLINE)),
-                            )
-                        }),
-                ),
-        )
-        .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
-            cx.stop_propagation();
-            if let Some(v) = value_at(e.position.x, down_bounds.get()) {
-                down(v, false, window, cx);
-            }
-        })
-        .on_mouse_up(MouseButton::Left, move |e: &MouseUpEvent, window, cx| {
-            if let Some(v) = value_at(e.position.x, up_bounds.get()) {
-                up(v, true, window, cx);
-            }
-        })
-        .on_drag(TrackDrag(drag_key), |_, _, _, cx| cx.new(|_| EmptyDrag))
-        .on_drag_move(move |e: &DragMoveEvent<TrackDrag>, window, cx| {
-            if e.drag(cx).0 != drag_key {
-                return;
-            }
-            if let Some(v) = value_at(e.event.position.x, bounds.get()) {
-                moved(v, false, window, cx);
-            }
-        })
-        .into_any_element()
+    crate::primitives::controls::Slider::inset_track(
+        id,
+        title,
+        format!("{:.0}%", value * 100.0),
+        THUMB,
+    )
+    .debug_selector(move || debug_id.to_string())
+    .child(
+        div()
+            .relative()
+            .h(px(20.))
+            .flex()
+            .items_center()
+            .child(
+                canvas(move |b, _, _| recorded.set(b), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .child(div().w_full().child(bar))
+            .child(
+                div()
+                    .absolute()
+                    .left(gpui::relative(value))
+                    .ml(px(-THUMB / 2.))
+                    .size(px(THUMB))
+                    .rounded_full()
+                    .bg(thumb.unwrap_or(hsla(ardia_theme::tokens::system::KNOB_FILL)))
+                    .border(px(if thumb.is_some() { 2.0 } else { 1.0 }))
+                    .border_color(if thumb.is_some() {
+                        hsla(ardia_theme::tokens::system::KNOB_FILL)
+                    } else {
+                        hsla(ardia_theme::tokens::system::THUMB_BORDER)
+                    })
+                    .when(thumb.is_some(), |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .inset(px(-5.))
+                                .rounded_full()
+                                .border(px(1.))
+                                .border_color(hsla(ardia_theme::tokens::system::KNOB_OUTLINE)),
+                        )
+                    }),
+            ),
+    )
+    .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
+        cx.stop_propagation();
+        if let Some(v) = value_at(e.position.x, down_bounds.get()) {
+            down(v, false, window, cx);
+        }
+    })
+    .on_mouse_up(MouseButton::Left, move |e: &MouseUpEvent, window, cx| {
+        if let Some(v) = value_at(e.position.x, up_bounds.get()) {
+            up(v, true, window, cx);
+        }
+    })
+    .on_drag(TrackDrag(drag_key), |_, _, _, cx| cx.new(|_| EmptyDrag))
+    .on_drag_move(move |e: &DragMoveEvent<TrackDrag>, window, cx| {
+        if e.drag(cx).0 != drag_key {
+            return;
+        }
+        if let Some(v) = value_at(e.event.position.x, bounds.get()) {
+            moved(v, false, window, cx);
+        }
+    })
+    .into_any_element()
 }
 
 fn amount_bar(value: f32, p: &Palette) -> AnyElement {
@@ -832,18 +840,15 @@ impl ThemeEditor {
         let full = preview.is_some();
         let look = &self.theme.look;
         let start = self.start.as_ref().map(|s| s.look.clone());
-        let menu = self.on_texture_menu.clone();
-        let texture_id = SharedString::from(format!("{}-texture", self.id));
-        let texture_debug = texture_id.clone();
-        let noise_pop = div()
-            .debug_selector(move || texture_debug.to_string())
-            .child(
-                PopUp::new(texture_id, texture_name(look.texture), &self.p)
-                    .min_width(78.)
-                    .native(self.native_form)
-                    .on_click(move |_, window, cx| menu(window, cx)),
-            )
-            .into_any_element();
+        let noise_pop = TexturePicker {
+            id: format!("{}-texture", self.id).into(),
+            host: self.host.clone(),
+            texture: look.texture,
+            pick: self.on_texture.clone(),
+            p: self.p,
+            native: self.native_form,
+        }
+        .into_any_element();
         let stops = div()
             .when(full, |this| this.flex_none())
             .flex()

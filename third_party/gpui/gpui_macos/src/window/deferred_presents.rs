@@ -34,6 +34,7 @@ impl Pending for DeferredPresent {
 pub(super) struct DeferredPresents<P, L> {
     pending: VecDeque<(P, L)>,
     carried: Option<L>,
+    requested_replacement: bool,
     presented: u64,
     superseded: u64,
 }
@@ -43,6 +44,7 @@ impl<P, L> Default for DeferredPresents<P, L> {
         Self {
             pending: VecDeque::new(),
             carried: None,
+            requested_replacement: false,
             presented: 0,
             superseded: 0,
         }
@@ -93,7 +95,14 @@ impl<P: Pending, L: Supersedes> DeferredPresents<P, L> {
         });
     }
 
+    fn needs_replacement(&mut self) -> bool {
+        self.pending.is_empty()
+            && self.carried.is_some()
+            && !mem::replace(&mut self.requested_replacement, true)
+    }
+
     fn with_carried(&mut self, layout: L) -> L {
+        self.requested_replacement = false;
         match self.carried.take() {
             Some(older) => layout.over(older),
             None => layout,
@@ -135,24 +144,14 @@ impl<P: Pending, L: Supersedes> DeferredPresents<P, L> {
     }
 
     pub(super) fn supersede_all(&mut self, layout: L) -> L {
-        let mut older: Option<L> = self.carried.take();
-        for (present, pending_layout) in self.pending.drain(..) {
-            drop(present);
-            older = Some(match older {
-                Some(older) => pending_layout.over(older),
-                None => pending_layout,
-            });
-            self.superseded += 1;
-        }
-        match older {
-            Some(older) => layout.over(older),
-            None => layout,
-        }
+        self.invalidate_geometry();
+        self.with_carried(layout)
     }
 
     pub(super) fn clear(&mut self) {
         self.pending.clear();
         self.carried = None;
+        self.requested_replacement = false;
     }
 }
 
@@ -167,6 +166,7 @@ impl DeferredPresents<DeferredPresent, native_views::Layout> {
 
 pub(super) struct DeferredPresentDelivery {
     source: DispatchRetained<DispatchSource>,
+    observing_commit: bool,
 }
 
 impl DeferredPresentDelivery {
@@ -185,7 +185,10 @@ impl DeferredPresentDelivery {
             source.resume();
             source
         };
-        Self { source }
+        Self {
+            source,
+            observing_commit: false,
+        }
     }
 
     pub(super) fn ready(&self) -> DeferredPresentReady {
@@ -205,20 +208,55 @@ extern "C" fn release_delivery_context(context: *mut c_void) {
 }
 
 extern "C" fn present_ready_frame(context: *mut c_void) {
-    let window_state =
-        mem::ManuallyDrop::new(unsafe { Weak::from_raw(context as *const Mutex<MacWindowState>) });
-    if let Some(window_state) = window_state.upgrade() {
+    if let Some(window_state) = super::observed_window(context) {
+        schedule_ready(&window_state);
+    }
+}
+
+fn schedule_ready(window_state: &Rc<Mutex<MacWindowState>>) {
+    let mut lock = window_state.lock();
+    let Some(delivery) = &mut lock.deferred_present_delivery else {
+        return;
+    };
+    if delivery.observing_commit {
+        return;
+    }
+    delivery.observing_commit =
+        super::schedule_before_ca_commit(window_state, present_before_waiting);
+    if !delivery.observing_commit {
+        drop(lock);
+        super::after_window_callbacks(window_state, present_ready);
+    }
+}
+
+extern "C" fn present_before_waiting(
+    _observer: super::CFRunLoopObserverRef,
+    _activity: super::CFRunLoopActivity,
+    info: *mut c_void,
+) {
+    if let Some(window_state) = super::observed_window(info) {
+        if let Some(delivery) = &mut window_state.lock().deferred_present_delivery {
+            delivery.observing_commit = false;
+        }
         present_ready(&window_state);
     }
 }
 
 fn present_ready(window_state: &Rc<Mutex<MacWindowState>>) {
     if layout_writes::in_layout_or_display_callback() {
-        super::after_window_callbacks(window_state, present_ready);
+        super::after_window_callbacks(window_state, schedule_ready);
         return;
     }
     let mut lock = window_state.lock();
     let Some((present, mut layout)) = lock.deferred_presents.take_ready() else {
+        if lock.deferred_presents.needs_replacement()
+            && !lock.closed.load(std::sync::atomic::Ordering::Acquire)
+            && !lock.keeps_drawables_parked()
+            && lock.commit_request.request()
+        {
+            drop(lock);
+            super::schedule_commit_display(window_state);
+        }
         return;
     };
     if let Some(crate::DeferredInput {
@@ -227,15 +265,18 @@ fn present_ready(window_state: &Rc<Mutex<MacWindowState>>) {
     }) = layout.deferred_input
         && let FrameSource::Metal(frames) = &lock.frame_source
         && let Some(log) = &*frames.latency_log()
+        && let Some(drawable) = present.observable_drawable()
     {
-        log.watch_input(present.drawable(), input, frame);
+        log.watch_input(drawable, input, frame);
     }
     let deferred_gesture = layout.deferred_gesture.take();
     let presented_with_transaction = lock.renderer.presents_with_transaction();
     lock.renderer.set_presents_with_transaction(true);
     drop(lock);
-    present.present();
-    native_views::apply_layout(window_state, layout);
+    super::liquid_glass::with_disabled_actions(|| {
+        present.present();
+        native_views::apply_layout(window_state, layout);
+    });
     let (metal_frames, in_gesture, wake_non_gesture) = {
         let mut lock = window_state.lock();
         let metal_frames = match &lock.frame_source {
@@ -450,6 +491,23 @@ mod tests {
         assert!(!queue.holds_layouts());
         assert_eq!(presented.take(), vec![2]);
         assert_eq!((queue.presented(), queue.superseded()), (1, 1));
+    }
+
+    #[test]
+    fn a_failed_last_frame_requests_one_replacement_until_a_frame_presents() {
+        let (frames, _, _) = frames(3);
+        let mut queue = DeferredPresents::default();
+        for (index, frame) in frames.into_iter().enumerate() {
+            frame.stale.set(true);
+            queue.push(frame, Placements(vec![]));
+            assert!(!queue.needs_replacement());
+            assert!(queue.take_ready().is_none());
+            assert_eq!(queue.needs_replacement(), index != 1);
+            assert!(!queue.needs_replacement());
+            if index == 1 {
+                queue.supersede_all(Placements(vec![]));
+            }
+        }
     }
 
     #[test]

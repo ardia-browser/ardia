@@ -130,6 +130,35 @@ fn downloads_open_as_a_native_popover(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn downloads_wait_for_their_owner_while_little_ardia_is_key(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.host.set_native_popovers(true);
+    let little = browser
+        .host
+        .open_window(
+            ardia_state::windows::WindowKind::LittleArdia,
+            Some("https://example.com/"),
+        )
+        .expect("Little Ardia");
+    browser.visual(cx).deactivate_window();
+    browser.act(cx, ardia_state::Action::FocusWindow { window: little });
+    browser.set_popover(cx, Some(Popover::Downloads));
+    browser.redraw(cx);
+    assert!(shown(&browser).is_empty());
+    assert_eq!(popover(&browser), Some(Popover::Downloads));
+
+    browser.update(cx, |_, window, _| window.activate_window());
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(shown(&browser).len(), 1);
+    browser.visual(cx).deactivate_window();
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(closes(&browser), 0);
+    assert_eq!(shown(&browser).len(), 1);
+}
+
+#[gpui::test]
 fn the_built_in_panels_stay_when_the_host_has_no_native_popovers(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.new_tab(cx, "https://example.com/");
@@ -271,6 +300,7 @@ fn the_native_downloads_popover_opens_without_waiting_for_the_disk_and_updates_w
     std::fs::create_dir_all(&dir).expect("dir");
     let path = dir.join("report.pdf");
     std::fs::write(&path, b"x").expect("the file");
+    let identity = ardia_state::downloads::FileIdentity::of(path.to_str().unwrap()).unwrap();
     let browser = Browser::open(cx);
     browser.host.set_native_popovers(true);
     browser.upsert_download(
@@ -281,6 +311,7 @@ fn the_native_downloads_popover_opens_without_waiting_for_the_disk_and_updates_w
             filename: "report.pdf".into(),
             path: path.to_string_lossy().into_owned(),
             state: ardia_state::downloads::DownloadState::Finished,
+            failure_reason: None,
             paused: false,
             dangerous: None,
             received: 10.0,
@@ -291,7 +322,7 @@ fn the_native_downloads_popover_opens_without_waiting_for_the_disk_and_updates_w
             off_the_record: None,
             staging: None,
             start_time: Some(1_000.0),
-            file: None,
+            file: Some(identity),
             extra: Default::default(),
         },
     );
@@ -301,6 +332,11 @@ fn the_native_downloads_popover_opens_without_waiting_for_the_disk_and_updates_w
     browser.redraw(cx);
     let opened = shown(&browser);
     assert_eq!(opened.len(), 1);
+    assert_eq!(
+        opened[0]["body"]["items"][0]["identity"],
+        serde_json::to_string(&identity).unwrap(),
+        "the native drag must recheck the file recorded at download time"
+    );
     assert_eq!(
         popover_rows(&opened[0]),
         [("report".to_owned(), true)],

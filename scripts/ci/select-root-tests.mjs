@@ -1,10 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import { appendFileSync, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 
-const FULL_RUN_SHARDS = [1, 2];
+const FULL_RUN_SHARDS = [1, 2, 3, 4];
 const SMALL_SUBSET_FILE_LIMIT = 20;
 const HEAVY_WEIGHT_THRESHOLD = 160;
 const SHARD_ONE_BASE_PENALTY = 12;
@@ -12,21 +12,40 @@ const SHARD_ONE_DOCS_PENALTY = 36;
 const SHARD_ONE_PIN_PENALTY = 28;
 
 const HEAVY_SECONDS = {
-  "scripts/agent/run.test.mjs": 55,
+  "scripts/agent/run.test.mjs": 59,
   "scripts/linux/smoke-gpui-wayland.test.mjs": 45,
-  "scripts/agent/guard-git.test.mjs": 38,
-  "scripts/agent/guard-git-stack.test.mjs": 37,
-  "scripts/agent/guard-git-stack-rebase.test.mjs": 37,
-  "scripts/agent/guard-git-checks.test.mjs": 37,
-  "scripts/agent/guard-git-ci.test.mjs": 32,
-  "scripts/linux/smoke-gpui-wayland-input.test.mjs": 32,
-  "scripts/symbolicate-crash.test.mjs": 31,
-  "scripts/linux/smoke-gpui.test.mjs": 27,
+  "scripts/linux/smoke-gpui-wayland-input.test.mjs": 43,
+  "scripts/agent/guard-git.test.mjs": 37,
+  "scripts/symbolicate-crash.test.mjs": 37,
+  "scripts/agent/guard-git-stack.test.mjs": 29,
+  "scripts/linux/smoke-gpui.test.mjs": 29,
+  "scripts/agent/guard-git-stack-rebase.test.mjs": 28,
+  "scripts/agent/guard-git-ci.test.mjs": 27,
   "scripts/release/appcast.test.mjs": 27,
-  "engine/engine-key.test.mjs": 21,
-  "scripts/agent/locked.test.mjs": 17,
-  "packages/ardiacore/tests/engine-match.test.mjs": 17,
-  "scripts/agent/guard-git-main.test.mjs": 15,
+  "scripts/agent/guard-git-checks.test.mjs": 27,
+  "scripts/ci/workflow-paths.test.mjs": 25,
+  "scripts/agent/locked.test.mjs": 16,
+  "packages/ardiacore/tests/ubo-hiding-cleanup.test.mjs": 14,
+  "engine/engine-key.test.mjs": 13,
+  "scripts/gpui-checks.test.mjs": 13,
+  "scripts/agent/deadline.test.mjs": 12,
+  "scripts/ci/linux-fixture-scope.test.mjs": 12,
+  "scripts/linux/smoke-gpui-record.test.mjs": 11,
+  "scripts/benchmarks/desktop/processes.test.mjs": 10,
+  "scripts/linux/drm-check.test.mjs": 10,
+  "scripts/release/smoke-harness.test.mjs": 9,
+  "scripts/agent/guard-git-main.test.mjs": 9,
+  "apps/browser/src/boundaries.test.mjs": 8,
+  "scripts/build-gpui-macos-engine-fallback.test.mjs": 8,
+  "packages/ardiacore/tests/ubo-ad-shield.test.mjs": 8,
+  "packages/ardiacore/tests/mac-crash-guards-wiring.test.mjs": 8,
+  "scripts/verify-packaged-features.test.mjs": 7,
+  "scripts/release/artifact-entry-fetch.test.mjs": 7,
+  "scripts/linux/release-assets.test.mjs": 7,
+  "scripts/lib/worktree-deps.test.mjs": 6,
+  "scripts/release/publish.test.mjs": 6,
+  "packages/ardiacore/tests/engine-match.test.mjs": 6,
+  "scripts/release/official-plugins.test.mjs": 6,
 };
 
 const FULL_RUN_FILES = new Set([
@@ -61,7 +80,7 @@ export function globToRegExp(glob) {
     .replace(/\*/g, "[^/]*")
     .replace(/\u0000/g, ".*")
     .replace(/\u0001/g, "(?:.*/)?");
-  return new RegExp(`^${escaped}$`);
+  return new RegExp(`^${escaped}$`, "s");
 }
 
 export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
@@ -115,12 +134,14 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
     } else if (file.startsWith("apps/site/") || file.startsWith("infra/site/") || file === "scripts/benchmarks/perf/vs-browsers.md") {
       selected.add("apps/site/src/**/*.test.ts");
       selected.add("scripts/release-notes-paths.test.mjs");
+      selected.add("apps/docs/scripts/cli-examples.test.mjs");
     } else if (file.startsWith("apps/docs/") || file.startsWith("infra/docs/") || file.startsWith("infra/hexclave-cli/")) {
       selected.add("apps/docs/scripts/*.test.mjs");
     } else if (file.startsWith("apps/vault/") || file.startsWith("infra/vault/")) {
       selected.add("scripts/ci/parity-tests.test.mjs");
       selected.add("scripts/ci/promises.test.mjs");
     } else if (file.startsWith("apps/browser/")) {
+      if (file === "apps/browser/official-plugins.json") selected.add("apps/docs/scripts/cli-examples.test.mjs");
       selected.add("apps/browser/src/boundaries.test.mjs");
       selected.add("packages/ardiacore/tests/*.test.mjs");
       selected.add("scripts/release/official-plugins.test.mjs");
@@ -128,9 +149,6 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
       selected.add("scripts/gpui-invariants.test.mjs");
       selected.add("scripts/ci/workflow-paths.test.mjs");
     } else if (MOBILE_OR_CLI_PATTERN.test(file)) {
-      selected.add("scripts/ci/ios-changes.test.mjs");
-      selected.add("scripts/ci/pod-install.test.mjs");
-      selected.add("scripts/ci/voice-pack-android.test.mjs");
       selected.add("scripts/ci/parity-tests.test.mjs");
       selected.add("scripts/ci/promises.test.mjs");
       selected.add("scripts/ci/workflow-paths.test.mjs");
@@ -179,9 +197,38 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
 }
 
 function readChangedFiles() {
-  const diff = spawnSync("git", ["diff", "--name-only", "HEAD^1", "HEAD"], { encoding: "utf8" });
-  if (diff.status !== 0) return null;
-  return diff.stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+  let event;
+  try {
+    event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+  } catch {
+    return null;
+  }
+  const git = (...args) => spawnSync("git", args, {
+    encoding: "utf8", env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
+  });
+  let base;
+  if (process.env.GITHUB_EVENT_NAME === "pull_request") {
+    if (event.pull_request?.changed_files >= 3000) return null;
+    const head = git("rev-parse", "--verify", "HEAD^2");
+    if (head.status !== 0 || head.stdout.trim() !== event.pull_request?.head?.sha) return null;
+    base = "HEAD^1";
+  } else if (process.env.GITHUB_EVENT_NAME === "push" && !event.forced && /^[0-9a-f]{40}$/.test(event.before)) {
+    base = event.before;
+  } else {
+    return null;
+  }
+  const diff = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--");
+  return diff.status === 0 && diff.stdout ? diff.stdout.split("\0").filter(Boolean) : null;
+}
+
+function runScope() {
+  const files = readChangedFiles();
+  const filters = JSON.parse(process.env.FILTERS);
+  for (const [name, globs] of Object.entries(filters)) {
+    const patterns = globs.map(globToRegExp);
+    const run = !files || files.some((file) => patterns.some((pattern) => pattern.test(file)));
+    appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${run}\n`);
+  }
 }
 
 function expandFromGitTree(globs) {
@@ -206,25 +253,24 @@ function expandFromDisk(globs) {
 }
 
 export function chooseShards({ full, files }) {
-  if (full || !files || files.length > SMALL_SUBSET_FILE_LIMIT) {
-    return FULL_RUN_SHARDS;
-  }
-  const weight = files.reduce((sum, file) => sum + (HEAVY_SECONDS[file] ?? 1), 0);
-  return weight >= HEAVY_WEIGHT_THRESHOLD ? FULL_RUN_SHARDS : [1];
+  if (full || !files) return FULL_RUN_SHARDS;
+  const weight = files.reduce((sum, file) => sum + fileWeight(file), 0);
+  return files.length > SMALL_SUBSET_FILE_LIMIT || weight >= HEAVY_WEIGHT_THRESHOLD ? [1, 2] : [1];
 }
 
 export function fileWeight(file) {
-  if (HEAVY_SECONDS[file] !== undefined) return HEAVY_SECONDS[file];
-  try {
-    return Math.max(1, Math.round(statSync(file).size / 4096));
-  } catch {
-    return 1;
-  }
+  return HEAVY_SECONDS[file] ?? 1;
 }
 
-export function partitionFiles(files, totalShards, shardOnePenalty = 0) {
+export function shardOnePenalty({ RUN_DOCS, RUN_PIN }) {
+  return SHARD_ONE_BASE_PENALTY
+    + (RUN_DOCS === "true" ? SHARD_ONE_DOCS_PENALTY : 0)
+    + (RUN_PIN === "true" ? SHARD_ONE_PIN_PENALTY : 0);
+}
+
+export function partitionFiles(files, totalShards, penalty = 0) {
   const buckets = Array.from({ length: totalShards }, (_, index) => ({
-    weight: index === 0 ? shardOnePenalty : 0,
+    weight: index === 0 ? penalty : 0,
     files: [],
   }));
   const ranked = [...files].sort((a, b) => fileWeight(b) - fileWeight(a) || a.localeCompare(b));
@@ -312,12 +358,8 @@ async function runTests() {
   const shard = Math.max(1, Number.parseInt(process.env.SHARD ?? "1", 10) || 1);
   const totalShards = Math.max(1, Number.parseInt(process.env.SHARDS ?? "1", 10) || 1);
   const concurrency = Math.max(1, Number.parseInt(process.env.TEST_CONCURRENCY ?? "", 10) || availableParallelism());
-  const shardOnePenalty = totalShards > 1
-    ? SHARD_ONE_BASE_PENALTY
-      + (process.env.RUN_DOCS === "true" ? SHARD_ONE_DOCS_PENALTY : 0)
-      + (process.env.RUN_PIN === "true" ? SHARD_ONE_PIN_PENALTY : 0)
-    : 0;
-  const buckets = partitionFiles(files, totalShards, shardOnePenalty);
+  const penalty = totalShards > 1 ? shardOnePenalty(process.env) : 0;
+  const buckets = partitionFiles(files, totalShards, penalty);
   const assigned = buckets[shard - 1]?.files ?? [];
   console.log(`Shard ${shard}/${totalShards}: running ${assigned.length}/${files.length} test files (full=${full}, concurrency=${concurrency})`);
   if (!assigned.length) {
@@ -339,12 +381,14 @@ async function runTests() {
 
 const isMain = process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
 if (isMain) {
-  if (process.argv.includes("--plan")) {
+  if (process.argv.includes("--scope")) {
+    runScope();
+  } else if (process.argv.includes("--plan")) {
     runPlan();
   } else if (process.argv.includes("--run")) {
     await runTests();
   } else {
-    console.error("Usage: node scripts/ci/select-root-tests.mjs <--plan|--run>");
+    console.error("Usage: node scripts/ci/select-root-tests.mjs <--scope|--plan|--run>");
     process.exit(64);
   }
 }

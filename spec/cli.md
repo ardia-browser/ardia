@@ -47,7 +47,8 @@ Older versions saved Off as the default. When a verified, approved Command Line 
 and no recorded choice, Ardia saves On. A legacy approval without control does not restore it.
 If the engine fails to start or stops listening, Ardia records its own Off separately. Installing Command Line,
 updating an approved copy (automatically or in Settings) or migrating a legacy approval that included control
-restores that automatic Off to On.
+restores that automatic Off to On. Once per install, the first launch of a build that turns plugins on after a
+browser update turns an installed Command Line and its control on even when either was off; a later Off is kept.
 Ardia counts the cause in `usage_counts.cli_control_self_stop_<cause>` (`policy`, `listen`, `deadline`, `stopped`, `other`).
 
 An install you approved moves to the version this Ardia pins by itself when the new version asks
@@ -69,9 +70,12 @@ managed link. An isolated `cliBinDir` links directly to its own CLI. Both PATH o
 A different system program named `ardia` still blocks linking. Systems without Ardia's launcher keep a direct CLI link.
 
 Bare launches, URLs, files, `--incognito` and `--new-window` open the browser. A command such as `ardia tabs`
-runs the executable at `${ARDIA_CLI_HOME:-$XDG_DATA_HOME/ardia/cli}/current/bin/ardia` when available. Adoption
-points that old install at the plugin. On fresh installs the launcher falls back to
-`${ARDIA_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/ardia-gpui}/ProgramsV3/cli/current/bin/ardia`.
+checks `$ARDIA_CLI_HOME/current/bin/ardia` first when `ARDIA_CLI_HOME` is set, then
+`$ARDIA_DATA_DIR/ProgramsV3/cli/current/bin/ardia` when `ARDIA_DATA_DIR` is set, then the legacy
+`${XDG_DATA_HOME:-$HOME/.local/share}/ardia/cli/current/bin/ardia` (when `ARDIA_CLI_HOME` is unset), and finally
+the Command Line plugin's default store at
+`${XDG_DATA_HOME:-$HOME/.local/share}/ardia-gpui/ProgramsV3/cli/current/bin/ardia`. Adoption points the old install
+at the plugin, and disabling or withdrawing the plugin clears `current` so the launcher never runs a disabled copy.
 `usage_counts.plugin_programs_left_to_ardia_launcher` counts links written to the browser launcher.
 
 While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, `spec/control-socket.md`):

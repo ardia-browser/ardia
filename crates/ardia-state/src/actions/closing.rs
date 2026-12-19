@@ -429,6 +429,7 @@ impl Tx<'_> {
                 e.url = kept.url.clone();
                 e.title = kept.title.clone();
                 e.favicon = kept.favicon.clone();
+                e.pinned_favicon = kept.pinned_favicon.clone();
                 if matches!(
                     e.page.kind,
                     PageKind::Idle | PageKind::Asleep | PageKind::Frozen { .. }
@@ -597,7 +598,6 @@ impl Tx<'_> {
                 } else {
                     win.tab_ids.retain(|t| !gone.contains(t));
                 }
-                win.chrome.selection.retain(|t| !gone.contains(t));
                 for (profile, source) in returned {
                     win.chrome.strip_detours.shift_remove(&profile);
                     win.chrome.strip_returns.insert(profile, source);
@@ -662,6 +662,19 @@ impl Tx<'_> {
             self.closed_mut().push_tabs(closed.iter().cloned());
         }
         closed
+    }
+
+    pub(super) fn replacement_tab(
+        &mut self,
+        window: &WindowId,
+        spec: NewTab,
+    ) -> Result<TabId, ActionError> {
+        let shown = !spec.background;
+        let tab = self.new_tab(window, spec)?;
+        if shown {
+            self.out.replacement_tabs.push(tab.clone());
+        }
+        Ok(tab)
     }
 
     pub(super) fn close_tabs(&mut self, ids: &[TabId], last_closes_window: bool) {
@@ -817,7 +830,7 @@ impl Tx<'_> {
                     self.close_window(&window, false);
                 }
                 (false, _) => {
-                    let _ = self.new_tab(&window, NewTab::default());
+                    let _ = self.replacement_tab(&window, NewTab::default());
                 }
             }
         }
@@ -1184,7 +1197,7 @@ impl Tx<'_> {
         for (window, profile, shown, replacement) in planned {
             let replacement = match replacement {
                 Some(tab) => tab,
-                None => match self.new_tab(
+                None => match self.replacement_tab(
                     &window,
                     NewTab {
                         profile: Some(profile.clone()),

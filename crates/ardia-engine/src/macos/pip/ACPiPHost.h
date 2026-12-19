@@ -30,6 +30,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)seekPictureInPictureBy:(double)seconds;
 - (void)noteMediaFrame:(NSString *)frame main:(BOOL)main;
 - (void)setHostShown:(BOOL)shown;
+- (BOOL)raisePictureInPicture;
 - (void)keepBrowserKeyOnEntry:(NSWindow *)pip;
 - (void)setInPictureInPicture:(BOOL)active;
 - (void)reconsiderSight;
@@ -57,6 +58,7 @@ namespace ardia_host {
 
 BOOL Background();
 void ChromeAppWindowFrom(NSWindow *_Nullable opener);
+void PreparePagePopup(NSWindow *_Nonnull popup, NSWindow *_Nullable opener);
 void NotePointer(NSEvent *_Nullable event, NSString *_Nonnull why);
 void LogActivation(NSString *_Nonnull what);
 void ReconsiderSight(NSWindow *_Nullable window);

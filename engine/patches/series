@@ -118,6 +118,7 @@ chromium chromium-linux-page-status.patch linux,win
 chromium chromium-linux-wheel-zoom.patch linux,win
 chromium chromium-linux-private-links.patch linux,win
 chromium chromium-linux-devtools-open-tab.patch linux,win
+chromium chromium-desktop-devtools-lifecycle.patch linux,win
 chromium chromium-media-session-main-frame-handler.patch
 chromium chromium-pip-user-agent-ignores-page-opt-out.patch
 chromium chromium-widevine-without-cdm.patch
@@ -175,6 +176,10 @@ chromium chromium-extension-tab-opener.patch
 chromium chromium-hidden-window-navigate.patch
 chromium chromium-hosted-link-preview.patch linux
 chromium chromium-idle-timers-off.patch mac,linux
+chromium chromium-isolated-world-trusted-events.patch linux,win
+chromium chromium-lazy-subframe-input-hook.patch linux,win
+chromium chromium-blink-memory-monitor-off.patch
+chromium chromium-selector-token-collector-fast-path.patch
 
 layer engine/chromium
 layer engine/ardiacore mac

@@ -76,6 +76,10 @@ pub trait V3Env: Send + Sync {
         Err("Command Line control is unavailable".into())
     }
 
+    fn turn_on_control(&self) -> Result<(), String> {
+        Err("Command Line control is unavailable".into())
+    }
+
     fn theme_stale(&self) {}
 
     fn official_updated(&self, _name: &str) {}
@@ -412,6 +416,24 @@ impl V3Env for CoordinatorV3Env {
             .unwrap_or_else(|| Err("Ardia is closing".into()))
     }
 
+    fn turn_on_control(&self) -> Result<(), String> {
+        self.with(|c| {
+            let on = ardia_state::settings::SettingsPatch::new()
+                .set(crate::program_control::CONTROL_KEY, true);
+            c.store()
+                .dispatch_if(
+                    Action::UpdateSettings {
+                        patch: on,
+                        from_sync: false,
+                    },
+                    |state| !state.settings.cli_control,
+                )
+                .map_err(|problem| problem.to_string())?;
+            c.restore_migrated_control()
+        })
+        .unwrap_or_else(|| Err("Ardia is closing".into()))
+    }
+
     fn changed(&self) {
         self.with(|c| {
             c.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
@@ -489,29 +511,11 @@ impl V3Env for CoordinatorV3Env {
     }
 
     fn webkit_scripts(&self, owner: &str, plan: super::webkit_bridge::WebKitPlan) {
-        #[cfg(target_os = "macos")]
-        {
-            let owner = owner.to_owned();
-            self.with(|c| c.post(move |_| crate::webkit::plugin_scripts::set(&owner, plan)));
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (owner, plan);
-        }
+        crate::webkit::post_plugin_scripts(&self.coordinator, owner, plan);
     }
 
     fn webkit_bridge(&self, owner: &str, frame: Value) {
-        #[cfg(target_os = "macos")]
-        {
-            let owner = owner.to_owned();
-            self.with(|c| {
-                c.post(move |_| crate::webkit::plugin_scripts::bridge_frame(&owner, &frame))
-            });
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (owner, frame);
-        }
+        crate::webkit::post_plugin_frame(&self.coordinator, owner, frame);
     }
 
     fn toast(&self, title: &str, message: &str) {

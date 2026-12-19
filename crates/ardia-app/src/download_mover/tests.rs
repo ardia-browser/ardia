@@ -239,8 +239,14 @@ fn moving_a_download_preserves_its_quarantine_attribute() {
     let (f, m) = Fixture::start();
     let path = f.finished(&m, "report.pdf", "first");
     assert!(quarantine(&path, true));
-    let result = m.move_download(&path, "~/Downloads/Sorted/2026");
-    assert!(quarantine(result.landed().expect("moved"), false));
+    let moved = f.at("Downloads/Sorted/2026/report.pdf");
+    let MoveResult::Moved { path: landed, .. } = m.move_download(&path, "~/Downloads/Sorted/2026")
+    else {
+        panic!("expected moved download");
+    };
+    assert_eq!(landed, moved);
+    assert!(!exists(&path));
+    assert!(quarantine(&landed, false));
 }
 
 fn pause_at(

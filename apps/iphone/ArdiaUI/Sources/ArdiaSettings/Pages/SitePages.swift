@@ -29,6 +29,16 @@ struct SiteSettingsRootPage: View {
           .contentShape(.rect)
         }
         .buttonStyle(.ardiaRow)
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+          if case .saved(let host) = target {
+            Button(role: .destructive) {
+              if selection == target { selection = nil }
+              Task { await services.deleteSavedSite(host) }
+            } label: {
+              Label(String(localized: "Delete"), systemImage: "trash")
+            }
+          }
+        }
       }
     }
     .overlay {
@@ -432,6 +442,7 @@ private struct SavedSiteControls: View {
   let services: any SettingsServices
   let host: String
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.dismiss) private var dismiss
 
   var body: some View {
     let blockers = SiteBlockers(host: host, trustedHosts: services.trustedHosts)
@@ -440,6 +451,14 @@ private struct SavedSiteControls: View {
       blockersOn: blockers.enabled, inherited: blockers.inherited
     ) {
       services.performSavedSiteAction($0, host: host)
+    }
+    Section {
+      SettingsActionRow(title: String(localized: "Delete Site Settings"), systemImage: "trash", role: .destructive) {
+        Task {
+          await services.deleteSavedSite(host)
+          dismiss()
+        }
+      }
     }
   }
 }

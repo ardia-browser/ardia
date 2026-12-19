@@ -32,4 +32,26 @@ import Testing
     services.performSavedSiteAction(.setZoom(percent: 100), host: "example.com")
     #expect(services.siteEntries["example.com"] == SiteEntry(desktopSite: true, nightShade: .always))
   }
+
+  @Test func deletingSavedSiteClearsSettingsTrustAndPermissions() async {
+    let services = DemoSettingsServices()
+    services.siteEntries = [
+      "example.com": SiteEntry(pageZoom: 1.25, desktopSite: true, nightShade: .always),
+      "keep.test": SiteEntry(pageZoom: 1.5),
+    ]
+    services.trustedHosts = ["www.example.com", "keep.test"]
+    services.sitePermissions = [
+      SitePermissionRow(host: "www.example.com", kinds: ["camera", "location"]),
+      SitePermissionRow(host: "keep.test", kinds: ["microphone"]),
+    ]
+
+    await services.deleteSavedSite("example.com")
+
+    #expect(services.siteEntries["example.com"] == nil)
+    #expect(services.siteEntries["keep.test"] == SiteEntry(pageZoom: 1.5))
+    #expect(services.trustedHosts == ["keep.test"])
+    #expect(services.sitePermissions == [SitePermissionRow(host: "keep.test", kinds: ["microphone"])])
+    #expect(services.siteTargets(current: nil, matching: "") == [.saved("keep.test")])
+    #expect(services.commands == [.revoke(host: "example.com", kind: nil)])
+  }
 }

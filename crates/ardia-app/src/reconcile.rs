@@ -4764,9 +4764,9 @@ mod little_frame_tests {
         );
         assert!(
             app.dispatch_action(Action::OpenInContainer {
-                profile: home.clone(),
+                profile: home,
                 container: Some(container.clone()),
-                window: Some(window.clone()),
+                window: Some(window),
                 url: None,
                 new_window: false,
             })

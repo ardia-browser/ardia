@@ -5,8 +5,8 @@ set -euo pipefail
 usage="usage: run-linux.sh [--host HOST] (--release TAG | --package FILE) [--modes x11,wayland] [--out DIR]
                     [--expected-version V] [--timeout-seconds N] [--require-ubo] [--provision]
   Smoke-tests a Linux GPUI x64 package (.tar.xz, .deb, .AppImage, .rpm) in the Tart Ubuntu VM on a lab Mac: syncs this
-  checkout's scripts/test-lab and scripts/linux and the package there, boots the VM, runs scripts/linux/smoke-gpui.mjs
-  on X11 (Xvfb) and native Wayland (headless sway) in the guest, and pulls back results.json, smoke-gpui.md, logs and
+  checkout's scripts/test-lab, scripts/lib, scripts/linux and scripts/verify-packaged-features.mjs there with the package,
+  boots the VM, runs scripts/linux/smoke-gpui.mjs on X11 (Xvfb) and native Wayland (headless sway) in the guest, and pulls back results.json, smoke-gpui.md, logs and
   screenshots (x11/x11-page.png, wayland/wayland-*.png).
   --host HOST        ssh alias of the lab Mac (default ARDIA_LAB_HOST, or this Mac when unset or 'local')
   --release TAG      download Ardia-<version>-linux-x64.tar.xz from that GitHub release on the lab Mac (sha256-checked)
@@ -62,7 +62,7 @@ if [ "$host" != local ]; then
   remote="$lab_remote_root/runs/$run_id"
   note "syncing scripts to $host:$remote"
   remote_sh "$host" 'cd ~ && mkdir -p "$1/repo" "$1/out"' "$remote"
-  tar -C "$repo_root" -cf - scripts/test-lab scripts/lib/launchservices.sh scripts/linux | remote_sh "$host" 'cd ~ && tar -C "$1/repo" -xf -' "$remote"
+  tar -C "$repo_root" -cf - scripts/test-lab scripts/lib scripts/linux scripts/verify-packaged-features.mjs | remote_sh "$host" 'cd ~ && tar -C "$1/repo" -xf -' "$remote"
   if [ -n "$package" ]; then
     note "copying $(basename "$package") to $host"
     remote_sh "$host" 'cd ~ && cat >"$1"' "$remote/package.$package_kind" <"$package"
@@ -71,7 +71,7 @@ if [ "$host" != local ]; then
     forward+=(--release "$tag")
   fi
   status=0
-  remote_sh "$host" 'cd ~ && script="$1/repo/scripts/test-lab/run-linux.sh" && shift && "$script" "$@"' "$remote" --out "$remote/out" "${forward[@]}" || status=$?
+  remote_sh "$host" 'cd ~ && script="$1/repo/scripts/test-lab/run-linux.sh" && linux_vm="$2" && shift 2 && ARDIA_LAB_LINUX_VM="$linux_vm" "$script" "$@"' "$remote" "$linux_vm" --out "$remote/out" "${forward[@]}" || status=$?
   mkdir -p "$out"
   remote_sh "$host" 'cd ~ && tar -C "$1/out" -cf - .' "$remote" | tar -C "$out" -xf -
   [ -z "$package" ] || remote_sh "$host" 'cd ~ && rm -f "$1"' "$remote/package.$package_kind"
@@ -95,12 +95,12 @@ guest="/tmp/ardia-lab/$run_id"
 guest_package="$guest/package.$package_kind"
 quoted_guest="$(printf '%q' "$guest")"
 note "copying $(basename "$package") and the smoke scripts into the guest"
-"$vm" ssh "mkdir -p /tmp/ardia-lab && mkdir -m 700 $quoted_guest && mkdir $quoted_guest/smoke $quoted_guest/out"
+"$vm" ssh "mkdir -p /tmp/ardia-lab && mkdir -m 700 $quoted_guest && mkdir $quoted_guest/out"
 trap '"$vm" ssh "rm -rf $quoted_guest" >/dev/null 2>&1 || true' EXIT
 "$vm" put "$package" "$guest_package"
-tar -C "$repo_root/scripts/linux" -cf - . | "$vm" ssh "tar -C $quoted_guest/smoke -xf -"
+tar -C "$repo_root" -cf - scripts/linux scripts/lib scripts/verify-packaged-features.mjs | "$vm" ssh "tar -C $quoted_guest -xf -"
 "$vm" put "$test_lab_dir/linux-guest-smoke.sh" "$guest/linux-guest-smoke.sh"
-guest_args=(--package "$guest_package" --smoke "$guest/smoke" --out "$guest/out" --modes "$modes" --timeout-seconds "$timeout")
+guest_args=(--package "$guest_package" --smoke "$guest/scripts/linux" --out "$guest/out" --modes "$modes" --timeout-seconds "$timeout")
 [ -z "$expected" ] || guest_args+=(--expected-version "$expected")
 [ "$require_ubo" = 0 ] || guest_args+=(--require-ubo)
 status=0

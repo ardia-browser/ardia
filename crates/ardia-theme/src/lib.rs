@@ -11,6 +11,7 @@ pub mod motion;
 pub mod plugin_overlay;
 pub mod plugin_style;
 pub mod profile_theme;
+pub mod space_palette;
 pub mod theme_file;
 mod theme_hue;
 pub mod theme_look;
@@ -28,12 +29,13 @@ pub use icon_theme::{
 pub use layout::{FrameRules, PageFrame, PeekFrame, SidebarTextSize};
 pub use motion::{CubicBezier, Spring};
 pub use profile_theme::{
-    Backdrop, BackdropTint, BlurFill, CustomBackdrop, FieldSurface, Glow, INACTIVE_FILL,
-    LookSource, NEUTRAL_FILL, ProfileLook, ProfileTheme, SelectedTabGlow, ShownLook, Theme,
-    ThemeColor, ThemeFamily, ThemeLook, ThemeMode, ThemeStop, ThemeTexture, VibrancyMaterial,
-    WindowTreatment, ink_on, nearest_preset, profile_accent, profile_name_color, visible_line,
-    visible_selection,
+    Backdrop, BackdropTint, BlurFill, CustomBackdrop, DARK_CHROME_SHIFT, FieldSurface, Glow,
+    INACTIVE_FILL, LookSource, NEUTRAL_FILL, ProfileLook, ProfileTheme, SelectedTabGlow, ShownLook,
+    Theme, ThemeColor, ThemeFamily, ThemeLook, ThemeMode, ThemeStop, ThemeTexture,
+    VibrancyMaterial, WindowTreatment, content_dark, ink_on, nearest_preset, profile_accent,
+    profile_base_color, profile_icon_color, profile_name_color, visible_line, visible_selection,
 };
+pub use space_palette::{SpaceInks, SpacePalette, Tones};
 pub use tokens::{
     AreaLightPalette, ColorRoles, DARK, DiaTokens, LIGHT, ProfileColor, ProfileColorSpec,
 };

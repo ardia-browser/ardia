@@ -51,12 +51,12 @@ pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App)
     let toolbar_row = spec.toolbar_row;
     let bookmarks_bar = spec.bookmarks_bar;
     let share_bar = spec.share_bar;
-    div()
+    let card_view = div()
         .id("content-card")
         .debug_selector(|| "content-card".into())
         .place_at(card)
         .rounded(px(c.layout.frame.radius))
-        .map(|this| crate::content::split_view::card_fill(this, c, card, c.p.card))
+        .map(|this| super::card_surface(this, c, card))
         .when(toolbar_row > 0.0 && !spec.collapsed_toolbar, |this| {
             this.child(match c.active {
                 Some(tab) if spec.developer_bar => {
@@ -104,6 +104,6 @@ pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App)
                         }),
                     ),
             )
-        })
-        .into_any_element()
+        });
+    super::with_card_shadow(c, card, card_view)
 }

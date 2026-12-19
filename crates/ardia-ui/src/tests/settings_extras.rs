@@ -758,6 +758,37 @@ fn the_plugins_pane_has_no_second_access_switch_but_keeps_the_inspector(cx: &mut
 }
 
 #[gpui::test]
+fn a_plugins_declared_options_switch_from_its_settings_page(cx: &mut TestAppContext) {
+    let (host, handle) = plugins_pane(cx);
+    host.set_access_disclosures(vec![crate::plugins::disclosure::AccessDisclosure {
+        id: "cli".into(),
+        title: "Command Line".into(),
+        options: vec![crate::plugins::disclosure::OptionSwitch {
+            id: "compact".into(),
+            title: "Compact rows".into(),
+            description: "Tighter rows".into(),
+            on: false,
+        }],
+        ..Default::default()
+    }]);
+    click(cx, handle.into(), "official:cli");
+    assert!(shown(cx, handle.into(), "plugin-option:cli:compact"));
+    host.take_calls();
+    click(cx, handle.into(), "toggle:plugin-option:cli:compact");
+    assert!(
+        host.calls().contains(&HostCall::SetPluginOption(
+            crate::plugins::disclosure::OptionChange {
+                plugin: "cli".into(),
+                option: "compact".into(),
+                on: true,
+            }
+        )),
+        "{:?}",
+        host.calls()
+    );
+}
+
+#[gpui::test]
 fn what_it_gets_always_lists_the_plugins_access(cx: &mut TestAppContext) {
     let (host, handle) = plugins_pane(cx);
     click(cx, handle.into(), "official:cli");

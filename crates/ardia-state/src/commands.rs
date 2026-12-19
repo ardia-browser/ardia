@@ -1,3 +1,7 @@
+mod desktop_keys;
+
+pub use desktop_keys::DESKTOP_KEYS;
+
 use crate::macros::string_enum;
 
 string_enum!(Command {
@@ -33,6 +37,7 @@ string_enum!(Command {
     SetTabLayout = "setTabLayout",
     ToggleSidebarSide = "toggleSidebarSide",
     ToggleSidebar = "toggleSidebar",
+    ToggleLibrary = "toggleLibrary",
     ToggleCompactToolbar = "toggleCompactToolbar",
     TogglePinnedFold = "togglePinnedFold",
     OpenSplitPane = "openSplitPane",
@@ -500,6 +505,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         .symbol("sidebar.left")
         .keys(&["⌘S", "⇧⌘L", "⇧⌘F"])
         .window_off(),
+    spec(Command::ToggleLibrary, "Show Library")
+        .symbol("archivebox")
+        .window_off(),
     spec(Command::ToggleCompactToolbar, "Compact Toolbar")
         .symbol("rectangle.compress.vertical")
         .toggles("compactToolbar")
@@ -801,45 +809,6 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec(Command::ArrangeInFront, "Arrange in Front"),
 ];
 
-pub const DESKTOP_KEYS: &[(&str, &[&str])] = &[
-    ("focusCommandBar", &["⌘L", "F6", "⌥D"]),
-    ("reload", &["⌘R", "F5"]),
-    ("forceReload", &["⇧⌘R", "⇧F5"]),
-    ("devTools", &["⇧⌘I", "⌥⌘I"]),
-    ("emailPageLocation", &[]),
-    ("showHistory", &["⌘H"]),
-    ("viewSource", &["⌘U"]),
-    ("clearBrowsingData", &["⇧⌘⌦"]),
-    ("manageBookmarks", &["⇧⌘O"]),
-    ("findNext", &["⌘G", "F3"]),
-    ("findPrevious", &["⇧⌘G", "⇧F3"]),
-    ("jumpToSelection", &[]),
-    ("downloads", &["⌘J", "⌥⌘L"]),
-    ("javaScriptConsole", &["⇧⌘J", "⌥⌘J"]),
-    ("zoomIn", &["⌘=", "⇧⌘=", "⌘+"]),
-    ("openSplitPane", &["⌘\\"]),
-    ("back", &["⌘[", "⌥←"]),
-    ("forward", &["⌘]", "⌥→"]),
-    ("nextTab", &["⇧⌘]", "⌘⇟", "⌥⌘↓"]),
-    ("previousTab", &["⇧⌘[", "⌘⇞", "⌥⌘↑"]),
-    ("openSplitPaneBelow", &["⇧⌘\\"]),
-    ("moveSplitPaneLeft", &["⌥⇧←"]),
-    ("moveSplitPaneRight", &["⌥⇧→"]),
-    ("moveSplitPaneUp", &["⌥⇧↑"]),
-    ("moveSplitPaneDown", &["⌥⇧↓"]),
-    ("moveTabDown", &["⇧⌘⇟"]),
-    ("moveTabUp", &["⇧⌘⇞"]),
-    ("tabSwitcher:forward", &["⌘⇥"]),
-    ("tabSwitcher:backward", &["⇧⌘⇥"]),
-    ("std:quit:", &["⇧⌘Q"]),
-    ("std:toggleFullScreen:", &["F11"]),
-    ("std:hide:", &[]),
-    ("std:hideOtherApplications:", &[]),
-    ("std:unhideAllApplications:", &[]),
-    ("std:performMiniaturize:", &[]),
-    ("std:miniaturizeAll:", &[]),
-];
-
 impl Command {
     pub fn spec(self) -> &'static CommandSpec {
         &COMMANDS[self as usize]
@@ -944,6 +913,20 @@ mod tests {
             Command::ToggleMinimalism.spec().toggles,
             Some("minimalismMode")
         );
+    }
+
+    #[test]
+    fn the_library_toggle_is_per_window_state_not_a_setting() {
+        let spec = Command::ToggleLibrary.spec();
+        assert_eq!(
+            Command::parse_id("toggleLibrary"),
+            Some((Command::ToggleLibrary, None))
+        );
+        assert_eq!(spec.title, "Show Library");
+        assert_eq!(spec.toggles, None);
+        assert_eq!(spec.scope, Scope::Window);
+        assert!(!Command::ToggleLibrary.allowed_in_little_ardia());
+        assert!(spec.keys.is_empty());
     }
 
     #[test]

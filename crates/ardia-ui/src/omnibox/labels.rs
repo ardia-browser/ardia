@@ -1,6 +1,6 @@
 use ardia_state::omnibox::providers::ExtensionOpen;
 use ardia_state::omnibox::suggest::Suggestion;
-use ardia_state::omnibox::url::display_url;
+use ardia_state::omnibox::url::{breadcrumb_host, display_url};
 
 pub const MAX_ROW_TEXT: usize = 300;
 
@@ -14,7 +14,26 @@ pub fn clip_row_text(text: &str) -> String {
 }
 
 pub fn suggestion_labels(s: &Suggestion) -> (String, Option<String>) {
+    row_labels(s, false)
+}
+
+pub fn row_labels(s: &Suggestion, open_tab_host: bool) -> (String, Option<String>) {
     match s {
+        Suggestion::Page {
+            url,
+            title,
+            tab_id: Some(_),
+            ..
+        } if open_tab_host => {
+            let host = breadcrumb_host(url);
+            if title.trim().is_empty() {
+                (clip_row_text(&display_url(url)), None)
+            } else if host.is_empty() {
+                (clip_row_text(title), Some("Switch to Tab".to_owned()))
+            } else {
+                (clip_row_text(title), Some(clip_row_text(&host)))
+            }
+        }
         Suggestion::Page {
             url,
             title,
@@ -194,6 +213,41 @@ mod tests {
         assert_eq!(destination_label(Some(&calc)), "Copy");
         assert_eq!(destination_label(Some(&bang)), "YouTube");
         assert_eq!(destination_label(None), "Go");
+    }
+
+    #[test]
+    fn open_tabs_can_name_their_host_and_other_rows_keep_their_labels() {
+        let open = |url: &str, title: &str| Suggestion::Page {
+            url: url.into(),
+            title: title.into(),
+            favicon: None,
+            tab_id: Some(TabId::new("t1")),
+            bookmarked: false,
+            visited: false,
+        };
+        assert_eq!(
+            row_labels(&open("https://www.google.com/", "Google"), true),
+            ("Google".into(), Some("google.com".into()))
+        );
+        assert_eq!(
+            row_labels(&page("Ardia", Some("t1"), false), true),
+            ("Ardia".into(), Some("github.com".into()))
+        );
+        assert_eq!(
+            row_labels(&page("  ", Some("t1"), false), true),
+            ("github.com/ardia".into(), None)
+        );
+        assert_eq!(
+            row_labels(&open("about:blank", "Blank"), true),
+            ("Blank".into(), Some("Switch to Tab".into()))
+        );
+        for row in [page("Ardia", None, true), page("", None, false)] {
+            assert_eq!(row_labels(&row, true), suggestion_labels(&row));
+        }
+        assert_eq!(
+            row_labels(&page("Ardia", Some("t1"), false), false),
+            suggestion_labels(&page("Ardia", Some("t1"), false))
+        );
     }
 
     #[test]

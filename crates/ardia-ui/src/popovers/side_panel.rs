@@ -103,48 +103,54 @@ pub fn appear(
     APPEARS.with(|appears| {
         let mut appears = appears.borrow_mut();
         let shown = panel.is_some();
-        let state = appears.entry(window.to_owned()).or_insert_with(|| Appear {
-            shown,
-            wanted,
-            tab: tab.cloned(),
-            from: if shown { 1.0 } else { 0.0 },
-            to: if shown { 1.0 } else { 0.0 },
-            started: now,
-            span_ms: 0.0,
-            card: panel.clone(),
-        });
-        if state.shown != shown {
-            let tab_changed = tab.is_some() && tab != state.tab.as_ref();
-            let instant = instant_switch(state.wanted, wanted, tab_changed);
-            let (at, _) = state.at(now);
-            state.from = if instant {
-                if shown { 1.0 } else { 0.0 }
-            } else {
-                at
-            };
-            state.to = if shown { 1.0 } else { 0.0 };
-            state.started = now;
-            state.span_ms = if instant { 0.0 } else { APPEAR_MS };
-            state.shown = shown;
-            if instant {
-                state.card = None;
-            }
-        }
-        state.wanted = wanted;
-        state.tab = tab.cloned();
-        if let Some(panel) = &panel {
-            state.card = Some(panel.clone());
-        }
-        let (value, moving) = state.at(now);
-        if !shown && !moving {
-            state.card = None;
-        }
-        Shown {
-            appear: value,
-            moving,
-            panel: panel.clone().or_else(|| state.card.clone()),
-            current: shown,
-        }
+        crate::primitives::keyed::with_slot_or(
+            &mut appears,
+            window,
+            || Appear {
+                shown,
+                wanted,
+                tab: tab.cloned(),
+                from: if shown { 1.0 } else { 0.0 },
+                to: if shown { 1.0 } else { 0.0 },
+                started: now,
+                span_ms: 0.0,
+                card: panel.clone(),
+            },
+            |state| {
+                if state.shown != shown {
+                    let tab_changed = tab.is_some() && tab != state.tab.as_ref();
+                    let instant = instant_switch(state.wanted, wanted, tab_changed);
+                    let (at, _) = state.at(now);
+                    state.from = if instant {
+                        if shown { 1.0 } else { 0.0 }
+                    } else {
+                        at
+                    };
+                    state.to = if shown { 1.0 } else { 0.0 };
+                    state.started = now;
+                    state.span_ms = if instant { 0.0 } else { APPEAR_MS };
+                    state.shown = shown;
+                    if instant {
+                        state.card = None;
+                    }
+                }
+                state.wanted = wanted;
+                state.tab = tab.cloned();
+                if let Some(panel) = &panel {
+                    state.card = Some(panel.clone());
+                }
+                let (value, moving) = state.at(now);
+                if !shown && !moving {
+                    state.card = None;
+                }
+                Shown {
+                    appear: value,
+                    moving,
+                    panel: panel.clone().or_else(|| state.card.clone()),
+                    current: shown,
+                }
+            },
+        )
     })
 }
 

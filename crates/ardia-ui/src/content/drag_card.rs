@@ -175,6 +175,18 @@ pub fn card_frame(pill: CardFrame, grab: [f32; 2], progress: f32) -> CardFrame {
     }
 }
 
+pub fn card_shadow(dark: bool) -> (Hsla, f32, f32) {
+    let (alpha, blur, y) = CARD_SHADOW;
+    let roles = crate::primitives::controls::overlay_roles(dark);
+    (
+        roles.drag_shadow.unwrap_or_else(|| {
+            crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SHADE).opacity(alpha)
+        }),
+        y,
+        roles.drag_shadow_blur.unwrap_or(blur),
+    )
+}
+
 pub fn drag_card(card: &DragCard, frame: CardFrame) -> gpui::Div {
     let fit = card_fit(card.window);
     let ink = card.p.text_secondary;
@@ -232,7 +244,7 @@ pub fn drag_card(card: &DragCard, frame: CardFrame) -> gpui::Div {
     } else {
         0.0
     };
-    let (alpha, blur, y) = CARD_SHADOW;
+    let (color, y, blur) = card_shadow(card.p.surface_dark);
     div()
         .absolute()
         .left(px(frame.x))
@@ -240,11 +252,7 @@ pub fn drag_card(card: &DragCard, frame: CardFrame) -> gpui::Div {
         .w(px(frame.w))
         .h(px(frame.h))
         .rounded(px(CARD_RADIUS))
-        .shadow(vec![shadow(
-            crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SHADE).opacity(alpha),
-            y,
-            blur,
-        )])
+        .shadow(vec![shadow(color, y, blur)])
         .child(
             div()
                 .size_full()
@@ -272,6 +280,19 @@ pub fn drag_card(card: &DragCard, frame: CardFrame) -> gpui::Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unthemed_card_keeps_its_shadow() {
+        let _base = ardia_theme::theme_file::base_theme_here(None);
+        assert_eq!(
+            card_shadow(true),
+            (
+                crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SHADE).opacity(0.35),
+                6.0,
+                16.0
+            )
+        );
+    }
 
     #[test]
     fn the_card_fills_its_frame_with_the_window_from_the_top_left() {

@@ -214,7 +214,7 @@ impl Manager {
                 Some(running) => Some(Tracked {
                     id: id.clone(),
                     dir: running.dir.clone(),
-                    manifest: Some(running.ctx.manifest.clone()),
+                    manifest: Some(running.manifest.clone()),
                 }),
                 None => {
                     let grants = book.get(id)?;
@@ -271,7 +271,8 @@ impl Manager {
                 ctx: entry
                     .running
                     .as_ref()
-                    .map(|running| Arc::clone(&running.ctx)),
+                    .and_then(|running| running.live.as_ref())
+                    .map(|live| Arc::clone(&live.ctx)),
             })
             .collect()
     }

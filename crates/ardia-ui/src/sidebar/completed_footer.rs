@@ -75,14 +75,14 @@ pub fn is_open(key: &str, now: Instant) -> bool {
 
 fn set_hover(key: &str, hovered: bool) {
     HOVER.with(|h| {
-        let mut h = h.borrow_mut();
-        let state = h.entry(key.to_owned()).or_default();
-        if hovered {
-            state.open = true;
-            state.left_at = None;
-        } else if state.open {
-            state.left_at = Some(motion_clock::now());
-        }
+        crate::primitives::keyed::with_slot(&mut h.borrow_mut(), key, |state| {
+            if hovered {
+                state.open = true;
+                state.left_at = None;
+            } else if state.open {
+                state.left_at = Some(motion_clock::now());
+            }
+        })
     });
 }
 

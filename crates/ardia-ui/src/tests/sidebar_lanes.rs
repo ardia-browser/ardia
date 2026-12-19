@@ -62,6 +62,18 @@ fn advance(cx: &mut TestAppContext, by: Duration) {
     cx.executor().advance_clock(by);
 }
 
+fn next_frame(browser: &Browser, cx: &mut TestAppContext) {
+    advance(cx, FRAME);
+    browser
+        .handle
+        .update(cx, |_, window, cx| {
+            window.refresh();
+            window.simulate_next_frame(cx);
+        })
+        .expect("open");
+    browser.redraw(cx);
+}
+
 fn lift_at(visual: &mut VisualTestContext, from: gpui::Point<gpui::Pixels>) {
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(
@@ -136,13 +148,11 @@ fn wait_out_paging(browser: &Browser, cx: &mut TestAppContext) {
     let deadline = motion_clock::now() + Duration::from_secs(3);
     while crate::sidebar::pager::paging(browser.window.as_str()) {
         assert!(motion_clock::now() < deadline, "pager never came to rest");
-        advance(cx, FRAME);
-        browser.redraw(cx);
+        next_frame(browser, cx);
     }
     let until = motion_clock::now() + Duration::from_millis(100);
     while motion_clock::now() < until {
-        advance(cx, FRAME);
-        browser.redraw(cx);
+        next_frame(browser, cx);
     }
 }
 

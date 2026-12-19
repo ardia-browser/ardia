@@ -8,3 +8,7 @@ pub(super) fn render(_request: &SymbolRequest<'_>) -> Option<Vec<u8>> {
 pub(super) fn mask(_raster: &SymbolRaster<'_>, _fit: f32) -> Option<SymbolMask> {
     None
 }
+
+pub(super) fn layer_mask(_raster: &SymbolRaster<'_>, _layer: u8) -> Option<SymbolMask> {
+    None
+}

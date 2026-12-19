@@ -15,14 +15,19 @@ pub fn settle_target(state: &BrowserState, window: &str) -> Option<(u64, TabId)>
     let loading = tab.live.loading;
     let seen = (tab.id.clone(), tab.url.clone(), loading);
     PICTURE_WATCH.with(|m| {
-        let mut m = m.borrow_mut();
-        let entry = m.entry(window.to_owned()).or_insert((None, 0));
-        if entry.0.as_ref() == Some(&seen) {
-            return None;
-        }
-        entry.0 = Some(seen);
-        entry.1 += 1;
-        (!loading).then(|| (entry.1, tab.id.clone()))
+        crate::primitives::keyed::with_slot_or(
+            &mut m.borrow_mut(),
+            window,
+            || (None, 0),
+            |entry| {
+                if entry.0.as_ref() == Some(&seen) {
+                    return None;
+                }
+                entry.0 = Some(seen);
+                entry.1 += 1;
+                (!loading).then(|| (entry.1, tab.id.clone()))
+            },
+        )
     })
 }
 

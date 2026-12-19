@@ -22,6 +22,7 @@ use crate::maps::ProfileOwner;
 
 mod bridge;
 mod closing;
+mod command_routes;
 #[cfg(any(unix, windows))]
 mod control_socket;
 #[cfg(not(any(unix, windows)))]

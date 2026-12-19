@@ -205,7 +205,10 @@ fn layout_card(
     p: &Palette,
 ) -> AnyElement {
     let emit = emit.clone();
-    crate::primitives::controls::PushButton::card_tile(id, title, selected, p)
+    let roles = crate::primitives::controls::overlay_roles(p.dark);
+    let title_ink = roles.ntp_text.unwrap_or(p.text);
+    let subtitle_ink = roles.ntp_secondary_text.unwrap_or(p.text_secondary);
+    crate::primitives::controls::PushButton::themed_card_tile(id, title, selected, p)
         .debug_selector(move || id.into())
         .flex_1()
         .gap(px(space::ML))
@@ -238,13 +241,13 @@ fn layout_card(
                         .child(
                             TextRole::SupportingEmphasis
                                 .apply(div())
-                                .text_color(p.text)
+                                .text_color(title_ink)
                                 .child(title),
                         )
                         .child(
                             div()
                                 .text_size(px(crate::primitives::tokens::type_size::caption()))
-                                .text_color(p.text_secondary)
+                                .text_color(subtitle_ink)
                                 .child(subtitle),
                         ),
                 ),

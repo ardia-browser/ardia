@@ -71,6 +71,7 @@ const AUTOMATION: &[(&str, Decision)] = &[
     ("toggleTabLayout", Decision::Run),
     ("setTabLayout", Decision::Run),
     ("toggleSidebar", Decision::Run),
+    ("toggleLibrary", Decision::Run),
     ("toggleSidebarSide", Decision::Run),
     ("toggleCompactToolbar", Decision::Run),
     ("togglePinnedFold", Decision::Run),

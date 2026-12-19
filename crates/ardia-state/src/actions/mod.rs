@@ -38,6 +38,7 @@ mod layout_restore;
 mod library;
 mod move_tabs;
 mod peek;
+mod pin_expand;
 mod pin_homes;
 mod pin_mirror;
 mod placement;

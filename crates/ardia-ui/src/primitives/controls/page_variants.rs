@@ -47,6 +47,21 @@ impl super::PushButton {
         Self::card(id, label, selected, p).p(px(space::ML))
     }
 
+    pub(crate) fn themed_card_tile(
+        id: impl Into<gpui::ElementId>,
+        label: impl Into<SharedString>,
+        selected: bool,
+        p: &Palette,
+    ) -> Stateful<Div> {
+        let roles = super::overlay_roles(p.dark);
+        Self::card_tile(id, label, selected, p).when(!selected, |card| {
+            card.when_some(roles.ntp_card, |card, fill| card.bg(fill))
+                .when_some(roles.ntp_card_border, |card, border| {
+                    card.border_color(border)
+                })
+        })
+    }
+
     pub(crate) fn picture_frame(
         face: Stateful<Div>,
         group: SharedString,

@@ -182,7 +182,7 @@ crate::window::forget::window_state! {
 }
 
 pub fn with<R>(window: &str, f: impl FnOnce(&mut StripHover) -> R) -> R {
-    HOVERS.with(|h| f(h.borrow_mut().entry(window.to_owned()).or_default()))
+    HOVERS.with(|h| crate::primitives::keyed::with_slot(&mut h.borrow_mut(), window, f))
 }
 
 pub fn shown_tab(window: &str) -> Option<TabId> {

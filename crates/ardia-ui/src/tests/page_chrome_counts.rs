@@ -63,7 +63,9 @@ pub(crate) fn taken(sharing: &Sharing) -> impl Fn(&str) -> u64 {
 fn use_address_bar(browser: &Browser, cx: &mut TestAppContext, place: &str) {
     browser.patch(
         cx,
-        ardia_state::settings::SettingsPatch::new().set("addressBar", place),
+        ardia_state::settings::SettingsPatch::new()
+            .set("addressBar", place)
+            .set("swipeBetweenTabs", true),
     );
     browser.redraw(cx);
 }

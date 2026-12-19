@@ -116,13 +116,12 @@ fn edge_of(key: &str, window: &str) -> bool {
 }
 
 pub fn handle(key: &str) -> ScrollHandle {
-    HANDLES.with_borrow_mut(|handles| {
-        if let Some(handle) = handles.get(key) {
-            return handle.clone();
-        }
-        let handle = ScrollHandle::default();
-        handles.insert(key.to_owned(), handle.clone());
-        handle
+    HANDLES.with(|handles| {
+        crate::primitives::keyed::with_slot(
+            &mut handles.borrow_mut(),
+            key,
+            |handle: &mut ScrollHandle| handle.clone(),
+        )
     })
 }
 
@@ -169,8 +168,8 @@ pub(super) fn edge_slot(line: Option<AnyElement>, top: f32) -> AnyElement {
         .children(line.map(|line| {
             div()
                 .absolute()
-                .left(px(-sidebar::INSET))
-                .right(px(-sidebar::INSET))
+                .left(px(-sidebar::inset()))
+                .right(px(-sidebar::inset()))
                 .top(px(top))
                 .child(line)
         }))

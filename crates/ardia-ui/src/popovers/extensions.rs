@@ -162,6 +162,10 @@ pub fn extension_popup(
         .h(px(height))
         .occlude()
         .opacity(if popup.sized { 1.0 } else { 0.0 })
+        .when_some(
+            crate::primitives::controls::overlay_roles(c.look.dark).extension_popup_border,
+            |card, border| card.border_color(border),
+        )
         .rounded(px(radius::card()))
         .child(
             div()

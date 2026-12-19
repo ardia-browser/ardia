@@ -8,8 +8,8 @@ scroll and momentum phases a real trackpad sends, without moving the pointer or 
 responsive scrolling tracks these like a finger, so a list really scrolls, coasts and rubber-bands. ArdiaSwipe's
 devSimulate hands events straight to NSApp instead: a scroll view only shows the elastic part of those.
 
-  scripts/agent/trackpad <pid> <window-number> <x> <y> <dy-per-step> <steps> [end|hold|continue|momentum]
-  scripts/agent/trackpad <pid> <window-number> <x> <y> <dy-per-step> <steps> retouch <x2> <y2> <dy2> <steps2> [gap-ms]
+  scripts/agent/trackpad [--horizontal] <pid> <window-number> <x> <y> <dy-per-step> <steps> [end|hold|continue|momentum]
+  scripts/agent/trackpad [--horizontal] <pid> <window-number> <x> <y> <dy-per-step> <steps> retouch <x2> <y2> <dy2> <steps2> [gap-ms]
 
 Deltas are at most 10000 points a step and steps at most 10000; anything else, or a value that isn't a number, is a
 usage error. <window-number> is the CGWindowID (CGWindowListCopyWindowInfo, or cua-driver's list_windows), <x> <y> are points
@@ -20,9 +20,14 @@ retouch lifts the fingers and puts them straight back down at <x2> <y2> for a se
 event frame later, as a quick second flick does (or <gap-ms>, 0 to 1000, after that frame): `0 0 retouch …` lifts
 fingers held by an earlier hold. retouch prints one JSON line with the CLOCK_UPTIME_RAW times, in nanoseconds, at
 which it posted the lift and the second touch's MayBegin and Began.
+--horizontal sends every delta on the horizontal axis instead, as a sideways two-finger swipe does: a positive delta
+moves the fingers right (content follows them), a negative one left. Phases, momentum and retouch work the same way.
 """
 
-let args = CommandLine.arguments
+let horizontal = CommandLine.arguments.dropFirst().first == "--horizontal"
+let args = horizontal
+  ? [CommandLine.arguments[0]] + Array(CommandLine.arguments.dropFirst(2))
+  : CommandLine.arguments
 if args.count < 7 || args.contains("-h") || args.contains("--help") {
   print(usage)
   exit(args.count < 7 && !args.contains("-h") && !args.contains("--help") ? 2 : 0)
@@ -78,13 +83,17 @@ let setWindowLocation = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGEventS
 
 @discardableResult
 func post(_ dy: Double, phase: CGScrollPhase?, momentum: CGMomentumScrollPhase?) -> UInt64 {
-  guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(dy.rounded()), wheel2: 0, wheel3: 0) else {
+  let vertical = horizontal ? 0 : dy
+  let sideways = horizontal ? dy : 0
+  guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(vertical.rounded()), wheel2: Int32(sideways.rounded()), wheel3: 0) else {
     FileHandle.standardError.write("trackpad: could not create a scroll event\n".data(using: .utf8)!)
     exit(1)
   }
   event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-  event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: dy)
-  event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(dy.rounded()))
+  event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: vertical)
+  event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(vertical.rounded()))
+  event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: sideways)
+  event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(sideways.rounded()))
   if let phase { event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue)) }
   if let momentum { event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue)) }
   event.location = CGPoint(x: originX + localPoint.x, y: originY + localPoint.y)

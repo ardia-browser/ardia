@@ -1,0 +1,11 @@
+{
+  "light": {
+    "peekScrim": "#0000004D"
+  },
+  "metrics": {
+    "peek": {
+      "insetX": 146,
+      "insetY": 12
+    }
+  }
+}

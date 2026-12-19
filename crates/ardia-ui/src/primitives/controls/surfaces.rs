@@ -12,6 +12,94 @@ use super::BORDER_WIDTH;
 use crate::look::Palette;
 use crate::primitives::glass::GlassRole;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OverlayRoles {
+    pub popover_shadow: Option<Hsla>,
+    pub tooltip_fill: Option<Hsla>,
+    pub tooltip_text: Option<Hsla>,
+    pub loading_indicator: Option<Hsla>,
+    pub hover_card_tile: Option<Hsla>,
+    pub drag_shadow: Option<Hsla>,
+    pub drag_shadow_blur: Option<f32>,
+    pub peek_scrim: Option<Hsla>,
+    pub peek_scrim_border: Option<Hsla>,
+    pub small_window_field: Option<Hsla>,
+    pub small_window_field_hover: Option<Hsla>,
+    pub split_empty_fill: Option<Hsla>,
+    pub switcher_text: Option<Hsla>,
+    pub switcher_card: Option<Hsla>,
+    pub download_row_hover: Option<Hsla>,
+    pub focus_ring: Option<Hsla>,
+    pub media_control: Option<Hsla>,
+    pub ntp_card: Option<Hsla>,
+    pub ntp_card_border: Option<Hsla>,
+    pub ntp_text: Option<Hsla>,
+    pub ntp_secondary_text: Option<Hsla>,
+    pub selected_pill_fill: Option<Hsla>,
+    pub selected_pill_stroke: Option<Hsla>,
+    pub report_pill: Option<Hsla>,
+    pub extension_popup_border: Option<Hsla>,
+}
+
+impl OverlayRoles {
+    pub fn read(dark: bool) -> Self {
+        use ardia_theme::theme_file::themed_role_for;
+        let roles = ardia_theme::theme_file::base_roles(dark);
+        let pick = |name: &str, color: ardia_theme::RgbaColor| {
+            themed_role_for(name, dark).then(|| crate::primitives::theme_bridge::hsla(color))
+        };
+        OverlayRoles {
+            popover_shadow: pick("popoverShadow", roles.popover_shadow),
+            tooltip_fill: pick("tooltipPlainFill", roles.tooltip_plain_fill),
+            tooltip_text: pick("tooltipPlainText", roles.tooltip_plain_text),
+            loading_indicator: pick("loadingIndicator", roles.loading_indicator),
+            hover_card_tile: pick("hoverCardTile", roles.hover_card_tile),
+            drag_shadow: pick("dragShadow", roles.drag_shadow),
+            drag_shadow_blur: themed_role_for("dragShadowBlur", dark)
+                .then_some(roles.drag_shadow_blur),
+            peek_scrim: pick("peekScrim", roles.peek_scrim),
+            peek_scrim_border: pick("peekScrimBorder", roles.peek_scrim_border),
+            small_window_field: pick("smallWindowField", roles.small_window_field),
+            small_window_field_hover: pick("smallWindowFieldHover", roles.small_window_field_hover),
+            split_empty_fill: pick("splitEmptyFill", roles.split_empty_fill),
+            switcher_text: pick("switcherText", roles.switcher_text),
+            switcher_card: pick("switcherCard", roles.switcher_card),
+            download_row_hover: pick("downloadRowHover", roles.download_row_hover),
+            focus_ring: pick("focusRing", roles.focus_ring),
+            media_control: pick("mediaControl", roles.media_control),
+            ntp_card: pick("ntpCard", roles.ntp_card),
+            ntp_card_border: pick("ntpCardBorder", roles.ntp_card_border),
+            ntp_text: pick("ntpText", roles.ntp_text),
+            ntp_secondary_text: pick("ntpSecondaryText", roles.ntp_secondary_text),
+            selected_pill_fill: pick("selectedPillFill", roles.selected_pill_fill),
+            selected_pill_stroke: pick("selectedPillStroke", roles.selected_pill_stroke),
+            report_pill: pick("reportPill", roles.report_pill),
+            extension_popup_border: pick("extensionPopupBorder", roles.extension_popup_border),
+        }
+    }
+}
+
+thread_local! {
+    static OVERLAY_ROLES: std::cell::Cell<[Option<(u64, OverlayRoles)>; 2]> = const { std::cell::Cell::new([None, None]) };
+}
+
+pub fn overlay_roles(dark: bool) -> OverlayRoles {
+    let revision = ardia_theme::theme_file::revision();
+    OVERLAY_ROLES.with(|kept| {
+        let mut slots = kept.get();
+        let slot = &mut slots[usize::from(dark)];
+        match slot {
+            Some((seen, roles)) if *seen == revision => *roles,
+            _ => {
+                let roles = OverlayRoles::read(dark);
+                *slot = Some((revision, roles));
+                kept.set(slots);
+                roles
+            }
+        }
+    })
+}
+
 pub fn shadow(color: Hsla, y: f32, blur: f32) -> BoxShadow {
     BoxShadow {
         color,
@@ -37,7 +125,12 @@ pub fn tinted_shadows(color: Hsla, level: &ShadowLevel, dark: bool) -> Vec<BoxSh
 }
 
 pub fn panel_shadows(p: &Palette) -> Vec<BoxShadow> {
-    vec![level_shadow(p.popover_shadow, &shadow::POPOVER)]
+    vec![level_shadow(
+        overlay_roles(p.surface_dark)
+            .popover_shadow
+            .unwrap_or(p.popover_shadow),
+        &shadow::POPOVER,
+    )]
 }
 
 pub fn card_shadows(p: &Palette) -> Vec<BoxShadow> {
@@ -522,6 +615,13 @@ pub(crate) fn theme_panel_fill(treatment: &ardia_theme::WindowTreatment) -> gpui
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unthemed_overlay_roles_are_all_unset() {
+        let _base = ardia_theme::theme_file::base_theme_here(None);
+        assert_eq!(overlay_roles(false), OverlayRoles::default());
+        assert_eq!(overlay_roles(true), OverlayRoles::default());
+    }
 
     #[test]
     fn tinted_shadows_scale_the_tint_by_the_level_for_each_appearance() {

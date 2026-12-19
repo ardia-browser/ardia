@@ -14,6 +14,14 @@ use crate::pages::reader::ReaderStatus;
 pub use dispatched_new_tab::DispatchedNewTab;
 
 mod dispatched_new_tab;
+mod folder_media;
+pub use folder_media::{
+    FOLDER_MEDIA_LIMIT, FileMediaKind, FolderFile, FolderListing, FolderStatus, FolderWatchToken,
+    ThumbAsk,
+};
+
+mod extension_commands;
+pub use extension_commands::{ExtensionCommand, ScreenShareCommand};
 
 pub const SETTINGS_WINDOW_ID: &str = "settings";
 
@@ -109,77 +117,6 @@ pub enum ImportCommand {
         urls: Vec<String>,
     },
     NoteStorePagesOpened,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ExtensionCommand {
-    ExecuteAction {
-        tab: TabId,
-        extension_id: String,
-    },
-    SetPinned {
-        window: WindowId,
-        extension_id: String,
-        pinned: bool,
-    },
-    ClosePopup(WindowId),
-    Remove {
-        window: WindowId,
-        extension_id: String,
-    },
-    Move {
-        window: WindowId,
-        extension_id: String,
-        to: usize,
-    },
-    ToggleSidePanel {
-        window: WindowId,
-        extension_id: String,
-    },
-    CloseSidePanel(WindowId),
-    ResolveInstall {
-        request_id: String,
-        accepted: bool,
-    },
-    SetPinDialog {
-        window: WindowId,
-        open: bool,
-    },
-    InstallCrx {
-        window: WindowId,
-        path: String,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ScreenShareCommand {
-    AnswerRequest {
-        tab: TabId,
-        request: String,
-        source: Option<String>,
-        audio: bool,
-    },
-    ShareTabWith {
-        tab: TabId,
-        request: String,
-        shared: TabId,
-        audio: bool,
-    },
-    RequestRecording,
-    StopSharing {
-        capturer: TabId,
-        share: crate::media::share::TabShare,
-    },
-    ShareInstead {
-        capturer: TabId,
-        share: crate::media::share::TabShare,
-        tab: TabId,
-    },
-    DismissBar {
-        capturer: TabId,
-        share: crate::media::share::TabShare,
-        tab: TabId,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1367,6 +1304,10 @@ pub trait UiHost: Send + Sync + 'static {
         let _ = change;
     }
 
+    fn set_plugin_option(&self, change: crate::plugins::disclosure::OptionChange) {
+        let _ = change;
+    }
+
     fn plugin_folder(&self) -> Option<String> {
         None
     }
@@ -1391,6 +1332,35 @@ pub trait UiHost: Send + Sync + 'static {
     fn download_settings(&self, profile: &ProfileId) -> Option<DownloadSettings> {
         let _ = profile;
         None
+    }
+
+    fn list_folder_media(&self, folder: &std::path::Path) -> Option<Arc<FolderListing>> {
+        let _ = folder;
+        None
+    }
+
+    fn watch_folder(&self, folder: &std::path::Path) -> Option<FolderWatchToken> {
+        let _ = folder;
+        None
+    }
+
+    fn stop_folder_watch(&self, token: FolderWatchToken) {
+        let _ = token;
+    }
+
+    fn file_thumbnail(&self, path: &std::path::Path, pixels: u32, ephemeral: bool) -> ThumbAsk {
+        let _ = (path, pixels, ephemeral);
+        ThumbAsk::Unsupported
+    }
+
+    fn forget_thumbnails(&self, paths: Option<&[std::path::PathBuf]>) {
+        let _ = paths;
+    }
+
+    fn forget_ephemeral_thumbnails(&self) {}
+
+    fn open_folder_file(&self, path: &std::path::Path) {
+        let _ = path;
     }
 
     fn set_download_settings(
@@ -1791,6 +1761,7 @@ impl UtilityWindowKind {
 }
 
 pub fn bind_global_keybindings(cx: &mut App) {
+    gpui::set_cursor_style_filter(crate::primitives::controls::shown_cursor);
     crate::keybindings::follow_platform_shift_layer(cx);
     crate::keybindings::bind_defaults(cx);
 }

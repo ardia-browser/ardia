@@ -39,6 +39,8 @@ const MAX_GRAIN_PIXELS: f64 = 4096.;
 const SIZABLE_LAYER: u32 = (1 << 1) | (1 << 4);
 const DARK_MATERIAL: isize = 29;
 const LIGHT_MATERIAL: isize = 13;
+const VIBRANT_LIGHT_MATERIAL: isize = 1;
+const VIBRANT_DARK_MATERIAL: isize = 2;
 const DARK_INACTIVE_FILL: Rgba = Rgba {
     r: 30. / 255.,
     g: 30. / 255.,
@@ -47,7 +49,7 @@ const DARK_INACTIVE_FILL: Rgba = Rgba {
 };
 
 pub(super) fn may_need_backing(material: isize) -> bool {
-    material == DARK_MATERIAL
+    material == DARK_MATERIAL || material == VIBRANT_DARK_MATERIAL
 }
 
 pub(super) fn inactive_backing(material: isize, dark: bool) -> Option<Rgba> {
@@ -76,10 +78,12 @@ pub(super) fn effect_backing(effect: &NSVisualEffectView) -> Option<Rgba> {
     inactive_backing(effect.material().0, renders_dark(effect))
 }
 
-fn backdrop_material(appearance: BackdropAppearance) -> isize {
-    match appearance {
-        BackdropAppearance::Dark | BackdropAppearance::System => DARK_MATERIAL,
-        BackdropAppearance::Light => LIGHT_MATERIAL,
+fn backdrop_material(appearance: BackdropAppearance, vibrant: bool) -> isize {
+    match (appearance, vibrant) {
+        (BackdropAppearance::Dark | BackdropAppearance::System, false) => DARK_MATERIAL,
+        (BackdropAppearance::Light, false) => LIGHT_MATERIAL,
+        (BackdropAppearance::Dark | BackdropAppearance::System, true) => VIBRANT_DARK_MATERIAL,
+        (BackdropAppearance::Light, true) => VIBRANT_LIGHT_MATERIAL,
     }
 }
 
@@ -377,7 +381,7 @@ impl Backdrop {
 fn configure_blur(blur: &NSVisualEffectView, spec: Option<&BackdropLayerSpec>) {
     let (material, emphasized, target_appearance) = match spec {
         Some(spec) => (
-            NSVisualEffectMaterial(backdrop_material(spec.appearance)),
+            NSVisualEffectMaterial(backdrop_material(spec.appearance, spec.vibrant)),
             true,
             appearance(Some(spec.appearance)),
         ),
@@ -945,6 +949,30 @@ mod tests {
         assert!(!shows_inactive_look(follows, true));
         assert!(shows_inactive_look(NSVisualEffectState::Inactive, true));
         assert!(!shows_inactive_look(NSVisualEffectState::Active, false));
+    }
+
+    #[test]
+    fn the_vibrant_flag_picks_the_light_and_dark_vibrant_materials() {
+        assert_eq!(
+            backdrop_material(BackdropAppearance::Light, false),
+            LIGHT_MATERIAL
+        );
+        assert_eq!(
+            backdrop_material(BackdropAppearance::Dark, false),
+            DARK_MATERIAL
+        );
+        assert_eq!(
+            backdrop_material(BackdropAppearance::System, false),
+            DARK_MATERIAL
+        );
+        assert_eq!(backdrop_material(BackdropAppearance::Light, true), 1);
+        assert_eq!(backdrop_material(BackdropAppearance::Dark, true), 2);
+        assert_eq!(
+            inactive_backing(VIBRANT_DARK_MATERIAL, true),
+            Some(DARK_INACTIVE_FILL)
+        );
+        assert_eq!(inactive_backing(VIBRANT_LIGHT_MATERIAL, true), None);
+        assert!(!BackdropLayerSpec::default().vibrant);
     }
 
     #[test]

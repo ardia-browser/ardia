@@ -345,6 +345,13 @@ fn crowded_trailing_actions_scroll_without_swiping_tabs_or_covering_leading_cont
 ) {
     let _clock = crate::common::SteppedClock::start();
     let browser = open(cx);
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            from_sync: false,
+            patch: SettingsPatch::new().set("swipeBetweenTabs", true),
+        },
+    );
     browser.new_tab(cx, "https://example.org/");
     let order = ardia_ui::sidebar::model::sections(&browser.state(), browser.window.as_str())
         .ordered_tabs();

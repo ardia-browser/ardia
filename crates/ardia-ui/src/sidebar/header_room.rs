@@ -1,6 +1,6 @@
 use super::{
-    FIELD_BORDER, FIELD_CONTROL_BOX, FIELD_CONTROL_INSET, FIELD_EMPTY_LEFT, FIELD_INCOGNITO_ICON,
-    FIELD_INCOGNITO_MARGIN, FIELD_TEXT_ALONE, FIELD_TEXT_GAP, FieldButtons, field_load_width,
+    FIELD_BORDER, FIELD_CONTROL_BOX, FIELD_EMPTY_LEFT, FIELD_INCOGNITO_ICON, FIELD_TEXT_GAP,
+    FieldButtons, field_control_inset, field_incognito_margin, field_load_width, space_look,
 };
 use crate::primitives::tokens::{Curve, Tween, duration};
 use crate::sidebar::header::{
@@ -73,26 +73,26 @@ pub(super) fn field_accessory_room(
     requested: f32,
 ) -> f32 {
     let chrome = match buttons {
-        None if incognito => FIELD_TEXT_GAP + FIELD_CONTROL_INSET,
-        None => FIELD_EMPTY_LEFT + FIELD_CONTROL_INSET,
+        None if incognito => FIELD_TEXT_GAP + field_control_inset(),
+        None => FIELD_EMPTY_LEFT + field_control_inset() + space_look::search_glyph_room(),
         Some(buttons) => {
             let text = if buttons.leading {
-                FIELD_CONTROL_INSET + FIELD_TEXT_GAP
+                field_control_inset() + FIELD_TEXT_GAP
             } else if incognito {
                 FIELD_TEXT_GAP
             } else {
-                FIELD_TEXT_ALONE
+                space_look::field_text_left()
             };
             let controls = [buttons.leading, buttons.page, buttons.site_controls]
                 .into_iter()
                 .filter(|shown| *shown)
                 .count();
-            FIELD_CONTROL_INSET + text + controls as f32 * FIELD_CONTROL_BOX
+            field_control_inset() + text + controls as f32 * FIELD_CONTROL_BOX
         }
     };
     let field_width = field_load_width(sidebar_width);
     let cue = if incognito {
-        FIELD_INCOGNITO_MARGIN + FIELD_INCOGNITO_ICON
+        field_incognito_margin() + FIELD_INCOGNITO_ICON
     } else {
         0.0
     };

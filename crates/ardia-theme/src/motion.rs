@@ -313,6 +313,7 @@ impl Spring {
     pub const PROFILE_SETTLE: Self = Self::new(0.25, 1.0);
     pub const SPLIT_SIZE: Self = Self::new(0.2, 0.9);
     pub const SNAPPY: Self = Self::new(0.18, 1.0);
+    pub const LIBRARY_FILTER: Self = Self::new(0.2, 0.9);
     pub const SMOOTH: Self = Self::new(0.4, 0.85);
     pub const PILL: Self = Self::new(0.27, 0.9);
 
@@ -443,6 +444,10 @@ impl SpringCurve {
         STEP
     }
 }
+
+pub const LIBRARY_FROM: f32 = 0.25;
+pub const LIBRARY_CURVE: CubicBezier = CubicBezier::EMIL_EASE_OUT;
+pub const LIBRARY_ROOM: Spring = Spring::PROFILE_SETTLE;
 
 pub const SPLIT_MOVE_MS: u64 = 300;
 pub const SPLIT_MOVE: CubicBezier = CubicBezier::EASE_OUT_CUBIC;
@@ -702,5 +707,13 @@ mod tests {
                 "{spring:?} eps={eps}"
             );
         }
+    }
+
+    #[test]
+    fn the_library_curve_ends_at_one() {
+        assert_eq!(LIBRARY_CURVE.ease(0.0), 0.0);
+        assert_eq!(LIBRARY_CURVE.ease(1.0), 1.0);
+        const { assert!(Spring::LIBRARY_FILTER.damping_ratio >= 0.9) };
+        assert_eq!(LIBRARY_ROOM, Spring::PROFILE_SETTLE);
     }
 }

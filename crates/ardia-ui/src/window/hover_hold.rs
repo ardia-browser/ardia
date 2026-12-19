@@ -77,10 +77,11 @@ thread_local! {
 
 pub fn record_sidebar_field(window: &str, bounds: Bounds<Pixels>) {
     FIELD_BOUNDS.with(|map| {
-        map.borrow_mut()
-            .entry(window.to_owned())
-            .or_default()
-            .sidebar = Some(bounds);
+        crate::primitives::keyed::with_slot(
+            &mut map.borrow_mut(),
+            window,
+            |fields: &mut FieldBounds| fields.sidebar = Some(bounds),
+        );
     });
 }
 
@@ -95,11 +96,11 @@ pub fn record_sidebar_field_actions(window: &str, bounds: Bounds<Pixels>) {
 
 pub fn record_toolbar_field(window: &str, tab: TabId, bounds: Bounds<Pixels>) {
     FIELD_BOUNDS.with(|map| {
-        map.borrow_mut()
-            .entry(window.to_owned())
-            .or_default()
-            .toolbar
-            .insert(tab, bounds);
+        crate::primitives::keyed::with_slot(
+            &mut map.borrow_mut(),
+            window,
+            |fields: &mut FieldBounds| fields.toolbar.insert(tab, bounds),
+        );
     });
 }
 
@@ -251,11 +252,11 @@ pub fn address_field_held(c: &Chrome) -> bool {
 }
 
 pub fn address_field_hovered(c: &Chrome) -> bool {
-    c.ui.url_hover || address_field_held(c)
+    c.ui.url.field || address_field_held(c)
 }
 
 pub fn address_field_buttons_hovered(c: &Chrome) -> bool {
-    c.ui.url_buttons_hover || address_field_buttons_held(c)
+    c.ui.url.buttons || address_field_buttons_held(c)
 }
 
 fn native_menu_opened() {
@@ -344,24 +345,29 @@ pub fn note_slides(
     now: Instant,
 ) {
     SLIDES.with(|slides| {
-        let mut slides = slides.borrow_mut();
-        let entry = slides.entry(window.to_owned()).or_default();
-        entry.dock_until = dock.ends_at().filter(|_| dock.running(now));
-        let peek_shown = peek.target() > 0.5;
-        entry.peek_leaving_until = peek.ends_at().filter(|_| !peek_shown && peek.running(now));
-        if !peek_shown {
-            entry.peek_arrived_at = None;
-        }
+        crate::primitives::keyed::with_slot(
+            &mut slides.borrow_mut(),
+            window,
+            |entry: &mut Slides| {
+                entry.dock_until = dock.ends_at().filter(|_| dock.running(now));
+                let peek_shown = peek.target() > 0.5;
+                entry.peek_leaving_until =
+                    peek.ends_at().filter(|_| !peek_shown && peek.running(now));
+                if !peek_shown {
+                    entry.peek_arrived_at = None;
+                }
+            },
+        )
     });
 }
 
 pub fn note_peek_arrived(window: &str, at: Instant) {
     SLIDES.with(|slides| {
-        slides
-            .borrow_mut()
-            .entry(window.to_owned())
-            .or_default()
-            .peek_arrived_at = Some(at);
+        crate::primitives::keyed::with_slot(
+            &mut slides.borrow_mut(),
+            window,
+            |entry: &mut Slides| entry.peek_arrived_at = Some(at),
+        );
     });
 }
 

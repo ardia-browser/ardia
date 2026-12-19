@@ -73,6 +73,26 @@ pub const PAGE_TILT: f32 = -1.0;
 pub const PAGE_CLOSE_SECONDS: f32 = 0.25;
 pub const STAMP_TILT: f32 = -14.0;
 
+#[derive(Clone, Copy)]
+struct NtpInk {
+    card: Palette,
+    title: Hsla,
+    body: Hsla,
+}
+
+fn ntp_ink(p: &Palette, dark: bool) -> NtpInk {
+    let roles = crate::primitives::controls::overlay_roles(dark);
+    NtpInk {
+        card: Palette {
+            panel: roles.ntp_card.unwrap_or(p.panel),
+            panel_border: roles.ntp_card_border.unwrap_or(p.panel_border),
+            ..*p
+        },
+        title: roles.ntp_text.unwrap_or(p.text),
+        body: roles.ntp_secondary_text.unwrap_or(p.text_secondary),
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PeekOverlaps {
     pub left: f32,
@@ -291,12 +311,13 @@ fn check_in(
     });
     let click_ui = ui.clone();
     let close_ui = ui.clone();
+    let ink = ntp_ink(&layer.p, layer.dark);
     let card = ActionTile::card(
         "ntp-check-in",
         format!("{CHECK_IN_TITLE} {CHECK_IN_ACTION}"),
         HoverCardLayout::Row,
         (CHECK_IN_WIDTH, CHECK_IN_HEIGHT),
-        &layer.p,
+        &ink.card,
     )
     .selector("ntp-check-in")
     .lift(CARD_LIFT)
@@ -322,7 +343,7 @@ fn check_in(
                 TextRole::BodyEmphasis
                     .apply(div())
                     .truncate()
-                    .text_color(layer.p.text)
+                    .text_color(ink.title)
                     .child(CHECK_IN_TITLE),
             )
             .child(
@@ -333,7 +354,7 @@ fn check_in(
                     .child(
                         div()
                             .text_size(px(crate::primitives::tokens::type_size::small()))
-                            .text_color(layer.p.text_secondary)
+                            .text_color(ink.body)
                             .child(CHECK_IN_ACTION),
                     )
                     .child(
@@ -342,7 +363,7 @@ fn check_in(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(icon(Icon::ArrowUpRight, 11., layer.p.text_secondary)),
+                            .child(icon(Icon::ArrowUpRight, 11., ink.body)),
                     ),
             ),
     )
@@ -388,7 +409,8 @@ fn telemetry_ask(
     let share_ui = ui.clone();
     let not_now_ui = ui.clone();
     let close_ui = ui.clone();
-    let card = animated_hover_card(&layer.p, HoverCardLayout::Column, scale, opacity)
+    let ink = ntp_ink(&layer.p, layer.dark);
+    let card = animated_hover_card(&ink.card, HoverCardLayout::Column, scale, opacity)
         .id("ntp-telemetry-ask")
         .debug_selector(|| "ntp-telemetry-ask".into())
         .group(group)
@@ -411,13 +433,13 @@ fn telemetry_ask(
                         .child(
                             TextRole::BodyEmphasis
                                 .apply(div())
-                                .text_color(layer.p.text)
+                                .text_color(ink.title)
                                 .child(ASK_TITLE),
                         )
                         .child(
                             TextRole::Caption
                                 .apply(div())
-                                .text_color(layer.p.text_secondary)
+                                .text_color(ink.body)
                                 .child(ask_body_with_link(emit)),
                         ),
                 ),

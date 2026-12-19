@@ -806,10 +806,10 @@ fn hovering_a_single_field_action_keeps_its_target(cx: &mut TestAppContext) {
             pane_button(&b, cx, &tab, label).unwrap_or_else(|| panic!("missing {label}"))
         };
         let before = bounds(cx);
-        assert!(!b.view(cx, |view| view.ui().url_hover));
+        assert!(!b.view(cx, |view| view.ui().url.field));
         let at = before.center();
         move_to(&b, cx, at, None);
-        assert!(b.view(cx, |view| view.ui().url_hover));
+        assert!(b.view(cx, |view| view.ui().url.field));
         assert_eq!(bounds(cx), before, "{label} moved on hover");
         check_toolbar(&b, cx);
         b.host.take_calls();
@@ -871,7 +871,7 @@ fn site_controls_stay_reachable_as_a_translated_pane_expands_and_folds(cx: &mut 
             resize(&b, cx, width, 500.);
             let original = pane_button(&b, cx, tab, "Show Original").unwrap();
             move_to(&b, cx, original.center(), None);
-            assert!(b.view(cx, |view| view.ui().url_hover));
+            assert!(b.view(cx, |view| view.ui().url.field));
             assert_eq!(pane_button(&b, cx, tab, "Show Original"), Some(original));
             assert_eq!(on_screen(&b, cx, "toolbar-pane-close", tab), width >= full);
             check_toolbar(&b, cx);

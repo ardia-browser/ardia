@@ -1,4 +1,5 @@
 use crate::window::layout::Rect;
+use ardia_theme::theme_look::Metric;
 
 pub const PANEL_TEXT_LEFT: f32 = 48.0;
 pub const RIGHT_OF_URL: f32 = 40.0;
@@ -21,6 +22,18 @@ pub enum Variant {
 impl Variant {
     pub fn hero(self) -> bool {
         self == Variant::Hero
+    }
+
+    pub fn overlay(self) -> bool {
+        matches!(self, Variant::Panel | Variant::Floating)
+    }
+
+    pub fn tuned(self, metric: Metric) -> Option<f32> {
+        if self.overlay() {
+            ardia_theme::theme_look::metric(metric)
+        } else {
+            None
+        }
     }
 }
 
@@ -101,9 +114,25 @@ pub fn centred_bar_left(card: Rect, width: f32, window_width: f32) -> f32 {
 }
 
 pub fn centred_frame(card: Rect, window_width: f32) -> Frame {
-    let width = bar_width(card.w);
+    centred_frame_shaped(card, window_width, bar_width(card.w), CENTRED_TOP_SHARE)
+}
+
+pub fn floating_frame(card: Rect, window_width: f32) -> Frame {
+    let width = Variant::Floating
+        .tuned(Metric::CommandBarWidth)
+        .map_or_else(
+            || bar_width(card.w),
+            |wanted| wanted.min(card.w - 28.0).max(0.0),
+        );
+    let share = Variant::Floating
+        .tuned(Metric::CommandBarTop)
+        .unwrap_or(CENTRED_TOP_SHARE);
+    centred_frame_shaped(card, window_width, width, share)
+}
+
+fn centred_frame_shaped(card: Rect, window_width: f32, width: f32, share: f32) -> Frame {
     let left = centred_bar_left(card, width, window_width);
-    let top = card.y + WINDOW_MARGIN.max((card.h * CENTRED_TOP_SHARE).round());
+    let top = card.y + WINDOW_MARGIN.max((card.h * share).round());
     Frame { left, top, width }
 }
 
@@ -205,6 +234,66 @@ mod tests {
         let tight = centred_frame(Rect::new(900.0, 6.0, 700.0, 50.0), 1000.0);
         assert_eq!(tight.left, 900.0);
         assert_eq!(tight.top, 18.0);
+    }
+
+    fn tuned_bar(width: Option<f32>, top: Option<f32>) -> TunedLook {
+        use ardia_theme::theme_look::{ThemeLook, set_thread_look};
+        let mut look = ThemeLook::default();
+        look.tuned[Metric::CommandBarWidth as usize] = width;
+        look.tuned[Metric::CommandBarTop as usize] = top;
+        set_thread_look(ardia_theme::theme_look::ThreadLook::Override(Box::new(
+            look,
+        )));
+        TunedLook
+    }
+
+    struct TunedLook;
+
+    impl Drop for TunedLook {
+        fn drop(&mut self) {
+            ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        }
+    }
+
+    #[test]
+    fn an_untuned_floating_bar_sits_exactly_where_the_centred_bar_does() {
+        let _look = tuned_bar(None, None);
+        for card in [
+            Rect::new(310.0, 6.0, 1196.0, 900.0),
+            Rect::new(900.0, 6.0, 700.0, 50.0),
+            Rect::new(238.0, 10.0, 1480.0, 1003.0),
+        ] {
+            assert_eq!(floating_frame(card, 1512.0), centred_frame(card, 1512.0));
+        }
+    }
+
+    #[test]
+    fn a_tuned_floating_bar_takes_the_theme_width_and_top() {
+        let _look = tuned_bar(Some(765.0), Some(0.33));
+        let card = Rect::new(238.0, 10.0, 1480.0, 1003.0);
+        let frame = floating_frame(card, 1728.0);
+        assert_eq!(frame.width, 765.0);
+        assert_eq!(frame.top, 10.0 + 331.0);
+        assert_eq!(frame.left, 864.0 - 382.5);
+    }
+
+    #[test]
+    fn a_tuned_floating_bar_never_outgrows_a_narrow_card() {
+        let _look = tuned_bar(Some(900.0), None);
+        let card = Rect::new(238.0, 10.0, 600.0, 700.0);
+        let frame = floating_frame(card, 848.0);
+        assert_eq!(frame.width, 572.0);
+        assert!(frame.left >= card.x && frame.left + frame.width <= card.right());
+    }
+
+    #[test]
+    fn the_tuned_width_leaves_the_dropdown_fallback_and_hero_alone() {
+        let _look = tuned_bar(Some(765.0), Some(0.33));
+        let card = Rect::new(310.0, 6.0, 1196.0, 900.0);
+        assert_eq!(centred_frame(card, 1512.0).width, 652.0);
+        assert_eq!(Variant::Hero.tuned(Metric::CommandBarWidth), None);
+        assert_eq!(Variant::Dropdown.tuned(Metric::CommandBarWidth), None);
+        assert_eq!(Variant::Panel.tuned(Metric::CommandBarWidth), Some(765.0));
     }
 
     #[test]

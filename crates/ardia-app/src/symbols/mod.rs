@@ -273,8 +273,13 @@ pub fn fitted_symbol_mask(raster: &SymbolRaster<'_>, fit: f32) -> Option<SymbolM
     platform::mask(raster, fit)
 }
 
+pub fn symbol_layer_mask(raster: &SymbolRaster<'_>, layer: u8) -> Option<SymbolMask> {
+    platform::layer_mask(raster, layer)
+}
+
 pub fn register_icon_symbols() {
     ardia_ui::primitives::symbol_glyphs::set_symbol_renderer(fitted_symbol_mask);
+    ardia_ui::primitives::symbol_glyphs::set_symbol_layer_renderer(symbol_layer_mask);
 }
 
 const WARM_DOC: &str = "symbol-warm.json";

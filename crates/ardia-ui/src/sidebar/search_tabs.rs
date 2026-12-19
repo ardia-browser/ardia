@@ -36,6 +36,10 @@ pub const URL_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const TITLE_LEAD: f32 = space::XXS;
 pub const CLOSED_SHOWN: usize = 8;
 pub const PANEL_RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
+
+pub fn panel_radius() -> f32 {
+    ardia_theme::theme_look::themed_radius("panel").unwrap_or(PANEL_RADIUS)
+}
 pub fn title_size() -> f32 {
     crate::primitives::tokens::type_size::title()
 }
@@ -975,7 +979,7 @@ pub fn panel(c: &Chrome) -> Option<AnyElement> {
                 window.refresh();
             })
             .child(
-                c.p.command_panel("search-tabs", PANEL_RADIUS)
+                c.p.command_panel("search-tabs", panel_radius())
                     .debug_selector(|| "search-tabs".into())
                     .absolute()
                     .top(px(TOP))
@@ -1024,6 +1028,12 @@ pub fn panel(c: &Chrome) -> Option<AnyElement> {
 mod tests {
     use super::*;
     use ardia_state::ids::IdGen;
+
+    #[test]
+    fn with_no_theme_the_panel_keeps_its_radius() {
+        let _base = ardia_theme::theme_file::base_theme_here(None);
+        assert_eq!(panel_radius(), PANEL_RADIUS);
+    }
 
     fn row(title: &str, url: &str) -> Row {
         Row {

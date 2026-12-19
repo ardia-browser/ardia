@@ -27,6 +27,7 @@ impl Gallery {
                 TextRole::Display => "Settings",
                 TextRole::Heading => "Privacy and security",
                 TextRole::Title => "Site permissions",
+                TextRole::TitleEmphasis => "No Downloads",
                 TextRole::Label => "Location",
                 TextRole::BodyEmphasis => "Open links in new tabs",
                 TextRole::Body => "Ask before sharing your location",

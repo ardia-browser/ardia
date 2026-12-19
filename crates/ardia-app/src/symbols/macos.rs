@@ -71,7 +71,53 @@ pub(super) fn render(request: &SymbolRequest<'_>) -> Option<Vec<u8>> {
 }
 
 pub(super) fn mask(raster: &SymbolRaster<'_>, fit: f32) -> Option<SymbolMask> {
-    autoreleasepool(|_| unsafe { draw_mask(raster, fit) })
+    autoreleasepool(|_| unsafe { draw_mask(raster, fit, None) })
+}
+
+pub(super) fn layer_mask(raster: &SymbolRaster<'_>, layer: u8) -> Option<SymbolMask> {
+    if layer > ardia_ui::primitives::symbol_glyphs::MAX_SYMBOL_LAYER {
+        return None;
+    }
+    autoreleasepool(|_| unsafe { draw_mask(raster, 1.0, Some(layer)) })
+}
+
+unsafe fn layer_only(image: *mut AnyObject, layer: u8) -> *mut AnyObject {
+    unsafe {
+        let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+        let white: *mut AnyObject = msg_send![class!(NSColor), whiteColor];
+        let count = usize::from(ardia_ui::primitives::symbol_glyphs::MAX_SYMBOL_LAYER) + 1;
+        let colors: Vec<*mut AnyObject> = (0..count)
+            .map(|index| {
+                if index == usize::from(layer) {
+                    white
+                } else {
+                    clear
+                }
+            })
+            .collect();
+        let array: *mut AnyObject = msg_send![
+            class!(NSArray),
+            arrayWithObjects: colors.as_ptr(),
+            count: colors.len()
+        ];
+        if array.is_null() {
+            return null_mut();
+        }
+        let palette: *mut AnyObject = msg_send![
+            class!(NSImageSymbolConfiguration),
+            configurationWithPaletteColors: array
+        ];
+        if palette.is_null() {
+            return null_mut();
+        }
+        let current: *mut AnyObject = msg_send![image, symbolConfiguration];
+        let config: *mut AnyObject = if current.is_null() {
+            palette
+        } else {
+            msg_send![current, configurationByApplyingConfiguration: palette]
+        };
+        msg_send![image, imageWithSymbolConfiguration: config]
+    }
 }
 
 unsafe fn configured_symbol(name: &str, point_size: f32, weight: SymbolWeight) -> *mut AnyObject {
@@ -101,9 +147,13 @@ unsafe fn configured_symbol(name: &str, point_size: f32, weight: SymbolWeight) -
     }
 }
 
-unsafe fn draw_mask(raster: &SymbolRaster<'_>, fit: f32) -> Option<SymbolMask> {
+unsafe fn draw_mask(raster: &SymbolRaster<'_>, fit: f32, layer: Option<u8>) -> Option<SymbolMask> {
     unsafe {
         let image = configured_symbol(raster.name, raster.point_size, raster.weight);
+        let image = match layer {
+            Some(layer) if !image.is_null() => layer_only(image, layer),
+            _ => image,
+        };
         if image.is_null() {
             return None;
         }
@@ -370,12 +420,37 @@ unsafe fn draw(request: &SymbolRequest<'_>) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::image_view_ink_width;
+    use super::{image_view_ink_width, layer_mask, mask};
     use crate::symbols::{
         fitted_symbol_mask, ink_width, symbol_image, symbol_mask, tests::request,
     };
     use ardia_ui::icon_picker::symbols::SymbolWeight;
-    use ardia_ui::primitives::symbol_glyphs::SymbolRaster;
+    use ardia_ui::primitives::symbol_glyphs::{SymbolMask, SymbolRaster};
+
+    #[test]
+    fn a_layered_symbol_draws_one_layer_at_a_time_in_the_whole_frame() {
+        let raster = SymbolRaster {
+            name: "arrow.down.circle",
+            point_size: 19.0,
+            weight: SymbolWeight::Regular,
+            scale: 2.0,
+        };
+        let whole = mask(&raster, 1.0).expect("the whole symbol draws");
+        let ink = |mask: &SymbolMask| mask.alpha.iter().filter(|value| **value > 127).count();
+        let arrow = layer_mask(&raster, 0).expect("the arrow layer draws");
+        let circle = layer_mask(&raster, 1).expect("the circle layer draws");
+        for layer in [&arrow, &circle] {
+            assert_eq!(
+                (layer.pixels_wide, layer.pixels_high),
+                (whole.pixels_wide, whole.pixels_high)
+            );
+            assert!(ink(layer) > 0 && ink(layer) < ink(&whole));
+        }
+        assert!(ink(&arrow) < ink(&circle));
+        let empty = layer_mask(&raster, 3).expect("a missing layer draws clear");
+        assert_eq!(ink(&empty), 0);
+        assert!(layer_mask(&raster, 9).is_none());
+    }
 
     #[test]
     fn renders_system_symbols_as_png() {

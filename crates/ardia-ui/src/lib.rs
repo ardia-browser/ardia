@@ -14,6 +14,7 @@ pub mod icon_picker;
 pub mod import;
 pub mod keybindings;
 pub mod launch_frames;
+pub mod library;
 pub mod little_ardia;
 pub mod little_search;
 pub mod live;
@@ -94,9 +95,12 @@ pub fn open_browser_window(
         window::saved_frame::place_like_last(&host, &state, &mut browser);
     }
     let inset = state.page_frame_inset_in(target.window_id.as_str(), browser.is_full_screen());
-    let lights = primitives::theme_bridge::traffic_light_origin(
-        ardia_theme::layout::lights::center(inset, state.settings.compact_toolbar),
+    let opening_lights = window::layout::opening_lights_center(
+        state.effective_layout(target.window_id.as_str()),
+        inset,
+        state.settings.compact_toolbar,
     );
+    let lights = primitives::theme_bridge::traffic_light_origin(opening_lights);
     let bounds = window::frame_bounds(browser.frame.as_ref(), window::DEFAULT_SIZE, cx);
     let mut options = window::window_options(window::WindowSpec {
         bounds,
@@ -179,10 +183,10 @@ pub fn open_little_ardia_window(
         lights: primitives::theme_bridge::traffic_light_origin(
             ardia_theme::layout::lights::LITTLE_ARDIA_CENTER,
         ),
-        min: size(
-            px(ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE[0]),
-            px(ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE[1]),
-        ),
+        min: {
+            let [width, height] = ardia_theme::layout::little_ardia_min_size();
+            size(px(width), px(height))
+        },
         background: target.background,
         host_window: target.host_window,
         resizable: true,

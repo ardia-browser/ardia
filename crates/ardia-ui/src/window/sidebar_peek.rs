@@ -14,6 +14,7 @@ use crate::sidebar::edge_peek::{
 };
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::layout::ChromeLayout;
+use crate::window::motion::peek_timing;
 
 pub(crate) struct SidebarEdge {
     pub(crate) peek: EdgePeek,
@@ -325,8 +326,8 @@ impl BrowserWindowView {
         }
         if outcome.crossed {
             self.ui.edge = false;
-            self.ui.url_hover = false;
-            self.ui.url_buttons_hover = false;
+            self.ui.url.field = false;
+            self.ui.url.buttons = false;
         }
         self.apply_sidebar_edge(outcome, window, cx);
     }
@@ -395,8 +396,8 @@ impl BrowserWindowView {
             .peek
             .due(crate::sidebar::motion_clock::now(), held)
         {
-            self.ui.url_hover = false;
-            self.ui.url_buttons_hover = false;
+            self.ui.url.field = false;
+            self.ui.url.buttons = false;
             self.update_peek(window, cx);
         }
     }
@@ -412,8 +413,8 @@ impl BrowserWindowView {
         }
         self.sidebar_edge.timer = None;
         self.sidebar_edge.peek.disable();
-        self.ui.url_hover = false;
-        self.ui.url_buttons_hover = false;
+        self.ui.url.field = false;
+        self.ui.url.buttons = false;
         ardia_telemetry::counts::count("sidebar_full_screen_peek_dismissals");
         self.update_peek(window, cx);
         true
@@ -523,7 +524,7 @@ impl BrowserWindowView {
                 crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
             }
             let reduce = self.reduce_motion(cx);
-            let (duration, curve) = crate::window::motion::PEEK_MOVE;
+            let (duration, curve) = peek_timing(wanted, reduce, &self.state.settings.chrome_motion);
             if !reduce {
                 crate::window::motion::begin_chrome_motion(window);
             }
@@ -542,12 +543,8 @@ impl BrowserWindowView {
                     self.look.treatment.custom.is_some(),
                 );
             }
-            self.peek.go(
-                if wanted { 1.0 } else { 0.0 },
-                if reduce { Duration::ZERO } else { duration },
-                curve,
-                now,
-            );
+            self.peek
+                .go(if wanted { 1.0 } else { 0.0 }, duration, curve, now);
             self.note_peek_turned(wanted, window, now);
             self.host.dispatch(Action::SetSidebarPeeking {
                 window: self.window_id.clone(),

@@ -6,7 +6,8 @@ use crate::scale::px;
 use ardia_state::TabId;
 use ardia_state::model::SidebarSide;
 use ardia_state::tabs::Tab;
-use ardia_theme::motion::{CubicBezier, HOVER_CARD_DELAY_MS, HOVER_CARD_FADE_MS};
+use ardia_theme::motion::{CubicBezier, HOVER_CARD_FADE_MS};
+use ardia_theme::theme_look::{TabTooltip, layout_options};
 use ardia_theme::tokens::radius;
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Bounds, IntoElement, MouseButton, ParentElement, Pixels,
@@ -160,7 +161,7 @@ pub(crate) fn has_overlay(window: &str) -> bool {
 }
 
 fn with_state<R>(window: &str, f: impl FnOnce(&mut CardState) -> R) -> R {
-    CARDS.with(|cards| f(cards.borrow_mut().entry(window.to_owned()).or_default()))
+    CARDS.with(|cards| crate::primitives::keyed::with_slot(&mut cards.borrow_mut(), window, f))
 }
 
 pub fn pointer_on_card(window: &str, pointer: Point<Pixels>) -> bool {
@@ -528,7 +529,7 @@ fn row_hovered(
         refresh_after(
             window,
             cx,
-            Duration::from_millis(HOVER_CARD_DELAY_MS),
+            ardia_theme::layout::hover_card::delay(),
             move |cx| {
                 let held = blocked(&key);
                 let now = crate::sidebar::motion_clock::now_in(cx);
@@ -917,6 +918,31 @@ pub fn anchor_probe(window_key: &str, tab: &TabId) -> AnyElement {
     .into_any_element()
 }
 
+pub const RENAME_HINT: &str = "Double-click to rename";
+
+type TooltipBuilder = Box<dyn Fn(&mut Window, &mut App) -> gpui::AnyView>;
+
+fn plain_row_tooltip(
+    c: &Chrome,
+    tab: &Tab,
+    renames_on_double_click: bool,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    let rename_hint = renames_on_double_click && layout_options().tab_tooltip == TabTooltip::Rename;
+    let shown: TooltipBuilder = if rename_hint {
+        Box::new(crate::primitives::controls::tooltip_with_detail(
+            tab.display_title().into(),
+            RENAME_HINT.into(),
+            c.p,
+        ))
+    } else {
+        Box::new(crate::primitives::controls::tooltip(
+            row_look::plain_tooltip(tab).into(),
+            c.p,
+        ))
+    };
+    move |window, cx| shown(window, cx)
+}
+
 pub fn frame_of(c: &Chrome) -> Frame {
     let side = c.state.settings.sidebar_side;
     let scale = crate::scale::current();
@@ -938,6 +964,7 @@ pub fn attach(
     row: gpui::Stateful<gpui::Div>,
     c: &Chrome,
     tab: &Arc<Tab>,
+    renames_on_double_click: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let key = c.window.id.as_str().to_owned();
     let id = tab.id.clone();
@@ -956,10 +983,7 @@ pub fn attach(
                     row_look::set_hovered(&key, id.as_str(), *hovered, redraw, window, cx)
                 },
             ))
-            .tooltip(crate::primitives::controls::tooltip(
-                row_look::plain_tooltip(tab).into(),
-                c.p,
-            ));
+            .tooltip(plain_row_tooltip(c, tab, renames_on_double_click));
     }
     let side = c.state.settings.sidebar_side;
     let calendar_preview = crate::live::views::calendar_tab(tab)
@@ -1166,8 +1190,28 @@ pub(crate) fn action_face(
     ActionTile::new(id, label, p).stacked()
 }
 
+fn card_tile_palette(c: &Chrome) -> crate::look::Palette {
+    themed_tile_palette(
+        *c.p,
+        crate::primitives::controls::overlay_roles(c.p.dark).hover_card_tile,
+    )
+}
+
+fn themed_tile_palette(
+    stock: crate::look::Palette,
+    tile: Option<gpui::Hsla>,
+) -> crate::look::Palette {
+    match tile {
+        Some(prompt_fill) => crate::look::Palette {
+            prompt_fill,
+            ..stock
+        },
+        None => stock,
+    }
+}
+
 fn chrome_action_face(c: &Chrome, key: &'static str, label: &'static str) -> ActionTile {
-    let face = action_face(key, c.p, label);
+    let face = action_face(key, &card_tile_palette(c), label);
     if row_look::quiet(c) {
         face
     } else {
@@ -1353,6 +1397,43 @@ mod tests {
             window_width: 1200.,
             sidebar_edge,
         }
+    }
+
+    #[test]
+    fn with_no_theme_the_card_waits_todays_delay() {
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        let delay = ardia_theme::layout::hover_card::delay();
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!(
+            delay,
+            Duration::from_millis(ardia_theme::motion::HOVER_CARD_DELAY_MS)
+        );
+    }
+
+    #[test]
+    fn with_no_theme_the_card_keeps_its_radius() {
+        let _base = ardia_theme::theme_file::base_theme_here(None);
+        assert_eq!(radius::card(), radius::CARD);
+    }
+
+    #[test]
+    fn a_themed_tile_role_replaces_only_the_rest_fill() {
+        let state = ardia_state::BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(
+                ardia_state::persistence::session::LoadOptions::default(),
+            ),
+            0,
+        );
+        let stock = crate::look::Look::new(&state, "missing", gpui::WindowAppearance::Light).p;
+        let tile = gpui::hsla(0.5, 0.2, 0.9, 1.0);
+        let themed = themed_tile_palette(stock, Some(tile));
+        assert_eq!(themed.prompt_fill, tile);
+        assert_eq!(themed.prompt_fill_hover, stock.prompt_fill_hover);
+        assert_eq!(themed.prompt_fill_pressed, stock.prompt_fill_pressed);
+        assert_eq!(
+            themed_tile_palette(stock, None).prompt_fill,
+            stock.prompt_fill
+        );
     }
 
     #[test]

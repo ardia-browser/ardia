@@ -15,8 +15,9 @@ use crate::HostCommand;
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::media::marquee::marquee;
 use crate::media::mini_player::{
-    animating, artwork, end_seek, mute_title, muted, next_elapsed_tick_ms, next_remaining_tick_ms,
-    now_ms, pip_control, seek_dragging, tabular_label, ticker, time_bar, toggle_mute,
+    animating, artwork, end_seek, media_control_color, mute_title, muted, next_elapsed_tick_ms,
+    next_remaining_tick_ms, now_ms, pip_control, seek_dragging, tabular_label, ticker, time_bar,
+    toggle_mute,
 };
 use crate::media::session::{MediaAction, Session, format_time, transport_icons};
 use crate::media::volume::{
@@ -887,6 +888,9 @@ fn icon_button(
         .disabled_color(c.p.icon)
         .shrinks_on_press()
         .tooltip(tip, c.p)
+        .when_some(media_control_color(c.p), |button, color| {
+            button.color(color)
+        })
         .on_click(move |_, window, cx| run(window, cx));
     keyboard_button(c, element_id, button, enabled, holds)
 }

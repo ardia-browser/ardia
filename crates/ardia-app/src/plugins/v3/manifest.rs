@@ -7,6 +7,14 @@ use super::capabilities::read_capabilities;
 pub use super::capabilities::{Capabilities, Capability, CapabilitySet};
 use super::contributions::{self, Contributions};
 use super::program_decls::{self, TelemetryDisclosure};
+pub use decls::valid_option_id;
+use decls::{
+    read_commands, read_docks, read_options, read_settings, read_shortcuts, read_slots,
+    read_themes, split_theme_files,
+};
+
+#[path = "manifest_decls.rs"]
+mod decls;
 
 pub const MANIFEST_VERSION: i64 = 3;
 pub const HOST_API_VERSION: u32 = 1;
@@ -21,6 +29,30 @@ pub const MAX_SLOTS: usize = SlotId::ALL.len();
 pub const MAX_SHORTCUTS: usize = 64;
 pub const MAX_COMMANDS: usize = 64;
 pub const ENTRY_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx", "mjs"];
+pub const THEME_EXTENSIONS: &[&str] = &["json"];
+pub const MAX_THEMES: usize = 8;
+pub const MAX_THEME_ID_BYTES: usize = 40;
+pub const MAX_THEME_TITLE_BYTES: usize = 80;
+pub const MAX_SETTINGS: usize = 16;
+pub const MAX_SETTING_VALUE_BYTES: usize = 4096;
+pub const MAX_OPTIONS: usize = 24;
+pub const MAX_OPTION_ID_BYTES: usize = 40;
+pub const MAX_OPTION_TITLE_BYTES: usize = 80;
+pub const MAX_OPTION_DESCRIPTION_BYTES: usize = 160;
+pub const SETTING_KEYS: &[&str] = &[
+    "tabLayout",
+    "addressBar",
+    "sidebarWidth",
+    "pageFrame",
+    "elementOutlines",
+    "interfaceStyle",
+    "selectedTopApp",
+    "newTabOpens",
+    "commandBarPlacement",
+    "sidebarLibrary",
+    "chromeMotion",
+    "showTabHoverMenu",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DockDecl {
@@ -55,6 +87,30 @@ pub struct CommandDecl {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThemeDecl {
+    pub id: String,
+    pub title: String,
+    pub path: String,
+    pub default: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingDecl {
+    pub key: String,
+    pub value: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OptionDecl {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub default: bool,
+    pub theme: Option<String>,
+    pub settings: Vec<SettingDecl>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ManifestV3 {
     pub id: String,
     pub name: String,
@@ -71,6 +127,9 @@ pub struct ManifestV3 {
     pub official: bool,
     pub always_on: bool,
     pub telemetry: Option<TelemetryDisclosure>,
+    pub themes: Vec<ThemeDecl>,
+    pub settings: Vec<SettingDecl>,
+    pub options: Vec<OptionDecl>,
 }
 
 impl ManifestV3 {
@@ -130,8 +189,71 @@ impl ManifestV3 {
             let telemetry = serde_json::to_string(&self.telemetry).unwrap_or_default();
             feed(&mut hasher, &telemetry);
         }
+        if !self.themes.is_empty() {
+            feed(&mut hasher, "themes");
+            hasher.update((self.themes.len() as u64).to_le_bytes());
+            for theme in &self.themes {
+                feed(&mut hasher, &theme.id);
+                feed(&mut hasher, &theme.title);
+                feed(&mut hasher, &theme.path);
+                hasher.update([u8::from(theme.default)]);
+            }
+        }
+        if !self.settings.is_empty() {
+            feed(&mut hasher, "settings");
+            hasher.update((self.settings.len() as u64).to_le_bytes());
+            for setting in &self.settings {
+                feed(&mut hasher, &setting.key);
+                feed(&mut hasher, &setting.value.to_string());
+            }
+        }
+        if !self.options.is_empty() {
+            feed(&mut hasher, "options");
+            hasher.update((self.options.len() as u64).to_le_bytes());
+            for option in &self.options {
+                feed(&mut hasher, &option.id);
+                feed(&mut hasher, &option.title);
+                feed(&mut hasher, &option.description);
+                hasher.update([u8::from(option.default)]);
+                match &option.theme {
+                    Some(path) => {
+                        hasher.update([1]);
+                        feed(&mut hasher, path);
+                    }
+                    None => hasher.update([0]),
+                }
+                hasher.update((option.settings.len() as u64).to_le_bytes());
+                for setting in &option.settings {
+                    feed(&mut hasher, &setting.key);
+                    feed(&mut hasher, &setting.value.to_string());
+                }
+            }
+        }
         let digest = hasher.finalize();
         digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    pub fn runs_code(&self) -> bool {
+        self.main.is_some()
+            || !self.docks.is_empty()
+            || !self.slots.is_empty()
+            || self.contributions != Contributions::default()
+    }
+
+    pub fn default_theme(&self) -> Option<&ThemeDecl> {
+        self.themes.iter().find(|theme| theme.default)
+    }
+
+    pub fn option(&self, id: &str) -> Option<&OptionDecl> {
+        self.options.iter().find(|option| option.id == id)
+    }
+
+    pub fn declares_settings(&self) -> bool {
+        !self.settings.is_empty()
+            || self
+                .options
+                .iter()
+                .any(|option| !option.settings.is_empty())
     }
 
     pub fn needs_ui_overrides(&self) -> bool {
@@ -154,9 +276,17 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 pub fn valid_entry(path: &str) -> bool {
+    valid_relative(path, ENTRY_EXTENSIONS)
+}
+
+pub fn valid_theme_path(path: &str) -> bool {
+    valid_relative(path, THEME_EXTENSIONS)
+}
+
+fn valid_relative(path: &str, extensions: &[&str]) -> bool {
     let extension_ok = path
         .rsplit_once('.')
-        .is_some_and(|(_, extension)| ENTRY_EXTENSIONS.contains(&extension));
+        .is_some_and(|(_, extension)| extensions.contains(&extension));
     !path.is_empty()
         && path.len() <= MAX_ENTRY_BYTES
         && extension_ok
@@ -239,199 +369,6 @@ pub(super) fn object_list<'a>(
     }
 }
 
-fn entry_field(
-    item: &Map<String, Value>,
-    key: &str,
-    where_: &str,
-    problems: &mut Vec<String>,
-) -> String {
-    match item.get(key).and_then(Value::as_str) {
-        Some(path) if valid_entry(path) => path.to_owned(),
-        _ => {
-            problems.push(format!(
-                "{where_}.{key} must be a relative .ts, .tsx, .js or .jsx path inside the plugin"
-            ));
-            String::new()
-        }
-    }
-}
-
-fn export_field(item: &Map<String, Value>, where_: &str, problems: &mut Vec<String>) -> String {
-    match item.get("export") {
-        None => "default".into(),
-        Some(Value::String(name))
-            if ardia_shell::host_module::is_identifier(name) || name == "default" =>
-        {
-            name.clone()
-        }
-        Some(_) => {
-            problems.push(format!("{where_}.export must be a JavaScript export name"));
-            "default".into()
-        }
-    }
-}
-
-fn read_docks(contributes: &Map<String, Value>, problems: &mut Vec<String>) -> Vec<DockDecl> {
-    object_list(contributes, "docks", MAX_DOCKS, problems)
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, item)| {
-            let at = format!("contributes.docks[{index}]");
-            let before = problems.len();
-            let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
-            if !valid_panel_id(id) {
-                problems.push(format!("{at}.id must be 1 to 128 bytes with no spaces"));
-            }
-            let title = item
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if title.is_empty() || !clean_text(title, MAX_PANEL_TITLE_BYTES) {
-                problems.push(format!("{at}.title must be 1 to 256 bytes"));
-            }
-            let edge = item
-                .get("edge")
-                .and_then(Value::as_str)
-                .and_then(DockEdge::parse);
-            if edge.is_none() {
-                problems.push(format!("{at}.edge must be left, right, top or bottom"));
-            }
-            let view = entry_field(item, "view", &at, problems);
-            let export = export_field(item, &at, problems);
-            (problems.len() == before).then(|| DockDecl {
-                id: id.to_owned(),
-                title: title.to_owned(),
-                edge: edge.unwrap_or(DockEdge::Right),
-                view,
-                export,
-            })
-        })
-        .collect()
-}
-
-fn read_slots(contributes: &Map<String, Value>, problems: &mut Vec<String>) -> Vec<SlotDecl> {
-    object_list(contributes, "slots", MAX_SLOTS, problems)
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, item)| {
-            let at = format!("contributes.slots[{index}]");
-            let before = problems.len();
-            let slot = item
-                .get("slot")
-                .and_then(Value::as_str)
-                .and_then(SlotId::parse);
-            if slot.is_none() {
-                problems.push(format!(
-                    "{at}.slot must name a chrome slot like sidebar.footer"
-                ));
-            }
-            let key = match slot_key(slot, item.get("key")) {
-                Ok(key) => key,
-                Err(error) => {
-                    problems.push(format!("{at}.{error}"));
-                    None
-                }
-            };
-            let mode = match item.get("mode") {
-                None => Some(Composition::Append),
-                Some(value) => value.as_str().and_then(Composition::parse),
-            };
-            if mode.is_none() {
-                problems.push(format!(
-                    "{at}.mode must be prepend, append, wrap or replace"
-                ));
-            }
-            let priority = match item.get("priority") {
-                None => Some(0),
-                Some(value) => value
-                    .as_i64()
-                    .filter(|n| (-1000..=1000).contains(n))
-                    .map(|n| n as i32),
-            };
-            if priority.is_none() {
-                problems.push(format!(
-                    "{at}.priority must be a whole number from -1000 to 1000"
-                ));
-            }
-            let view = entry_field(item, "view", &at, problems);
-            let export = export_field(item, &at, problems);
-            (problems.len() == before).then(|| SlotDecl {
-                key,
-                slot: slot.unwrap_or(SlotId::SidebarFooter),
-                mode: mode.unwrap_or(Composition::Append),
-                view,
-                export,
-                priority: priority.unwrap_or(0),
-            })
-        })
-        .collect()
-}
-
-fn read_shortcuts(
-    contributes: &Map<String, Value>,
-    problems: &mut Vec<String>,
-) -> Vec<ShortcutDecl> {
-    object_list(contributes, "shortcuts", MAX_SHORTCUTS, problems)
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, item)| {
-            let at = format!("contributes.shortcuts[{index}]");
-            let command = item.get("command").and_then(Value::as_str).unwrap_or_default();
-            let keys = item.get("keys").and_then(Value::as_str).unwrap_or_default();
-            if !valid_command(command) {
-                problems.push(format!("{at}.command must be a command id"));
-                return None;
-            }
-            match ardia_ui::keybindings::plugins::parse_sequence(keys) {
-                Ok(strokes) if ardia_ui::keybindings::plugins::chord_starts_with_modifier(&strokes) => {}
-                _ => {
-                    problems.push(format!(
-                        "{at}.keys must be a key chord starting with Cmd, Ctrl, Alt or a function key"
-                    ));
-                    return None;
-                }
-            }
-            let when = match item.get("when") {
-                None => None,
-                Some(Value::String(when)) if clean_text(when, 1024) => Some(when.clone()),
-                Some(_) => {
-                    problems.push(format!("{at}.when must be a when-clause"));
-                    return None;
-                }
-            };
-            Some(ShortcutDecl {
-                command: command.to_owned(),
-                keys: keys.to_owned(),
-                when,
-            })
-        })
-        .collect()
-}
-
-fn read_commands(contributes: &Map<String, Value>, problems: &mut Vec<String>) -> Vec<CommandDecl> {
-    object_list(contributes, "commands", MAX_COMMANDS, problems)
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, item)| {
-            let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
-            let title = item
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if !valid_command(id) || title.is_empty() || !clean_text(title, 128) {
-                problems.push(format!(
-                    "contributes.commands[{index}] needs an id and a title of at most 128 bytes"
-                ));
-                return None;
-            }
-            Some(CommandDecl {
-                id: id.to_owned(),
-                title: title.to_owned(),
-            })
-        })
-        .collect()
-}
-
 pub fn parse(text: &str) -> Result<ManifestV3, Vec<String>> {
     if text.len() as u64 > MAX_MANIFEST_BYTES {
         return Err(vec![format!(
@@ -503,7 +440,11 @@ pub fn parse(text: &str) -> Result<ManifestV3, Vec<String>> {
     }
     let shortcuts = read_shortcuts(contributes, &mut problems);
     let commands = read_commands(contributes, &mut problems);
-    let contributions = contributions::read(contributes, &mut problems);
+    let (contributed, theme_files) = split_theme_files(contributes);
+    let contributions = contributions::read(&contributed, &mut problems);
+    let themes = read_themes(&theme_files, &mut problems);
+    let settings = read_settings(contributes, &mut problems);
+    let options = read_options(contributes, &themes, &settings, &mut problems);
     program_decls::check(
         &id,
         &metadata,
@@ -541,12 +482,23 @@ pub fn parse(text: &str) -> Result<ManifestV3, Vec<String>> {
     {
         problems.push("wrap and replace slots need capabilities.uiOverrides".into());
     }
-    if main.is_none()
-        && docks.is_empty()
-        && slots.is_empty()
-        && contributions == Contributions::default()
-    {
-        problems.push("a plugin needs main, a dock, a slot or a contribution".into());
+    let runs_code = main.is_some()
+        || !docks.is_empty()
+        || !slots.is_empty()
+        || contributions != Contributions::default();
+    if !runs_code && themes.is_empty() && settings.is_empty() && options.is_empty() {
+        problems.push(
+            "a plugin needs main, a dock, a slot, a theme, settings, options or a contribution"
+                .into(),
+        );
+    }
+    let asks_for_access =
+        capabilities != Capabilities::default() || !shortcuts.is_empty() || !commands.is_empty();
+    if !runs_code && asks_for_access {
+        problems.push(
+            "a plugin with no main, dock, slot or contribution runs no code, so it can't ask for capabilities, shortcuts or commands"
+                .into(),
+        );
     }
     if !problems.is_empty() {
         return Err(problems
@@ -570,6 +522,9 @@ pub fn parse(text: &str) -> Result<ManifestV3, Vec<String>> {
         official: metadata.official,
         always_on: metadata.always_on,
         telemetry: metadata.telemetry,
+        themes,
+        settings,
+        options,
     })
 }
 

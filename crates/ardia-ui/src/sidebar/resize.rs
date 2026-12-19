@@ -38,6 +38,40 @@ pub fn unstretch(width: f32, min: f32, max: f32) -> f32 {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Snap {
+    pub width: f32,
+    pub zone: f32,
+}
+
+impl Snap {
+    pub fn from_setting(snap: &ardia_state::chrome_motion::SidebarSnap) -> Option<Snap> {
+        snap.target().map(|(width, zone)| Snap {
+            width: width as f32,
+            zone: zone as f32,
+        })
+    }
+}
+
+pub fn snapped(width: f32, snap: Option<Snap>) -> f32 {
+    match snap {
+        Some(snap) if (width - snap.width).abs() <= snap.zone => snap.width,
+        _ => width,
+    }
+}
+
+thread_local! {
+    static SNAP: std::cell::Cell<Option<Snap>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn set_snap(snap: &ardia_state::chrome_motion::SidebarSnap) {
+    SNAP.with(|cell| cell.set(Snap::from_setting(snap)));
+}
+
+fn current_snap() -> Option<Snap> {
+    SNAP.with(std::cell::Cell::get)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Grab {
     from_edge: f32,
@@ -119,7 +153,11 @@ pub fn resize_handle(emit: &Emit, spec: HandleSpec) -> AnyElement {
                 } else {
                     x - sidebar_x - grab.from_edge
                 };
-                move_emit.send(Msg::SidebarWidth(width.max(0.0)), window, cx);
+                move_emit.send(
+                    Msg::SidebarWidth(snapped(width.max(0.0), current_snap())),
+                    window,
+                    cx,
+                );
             },
         )
         .on_mouse_up(MouseButton::Left, move |_, window, cx| {
@@ -148,5 +186,55 @@ mod tests {
     fn unstretch_undoes_the_band() {
         let stretched = rubber_band(450.0, 160.0, 400.0);
         assert!((unstretch(stretched, 160.0, 400.0) - 450.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn with_no_snap_the_dragged_width_is_kept() {
+        let off = Snap::from_setting(&ardia_state::chrome_motion::SidebarSnap::default());
+        assert_eq!(off, None);
+        assert_eq!(snapped(233.0, off), 233.0);
+    }
+
+    #[test]
+    fn a_width_inside_the_zone_snaps_to_the_target() {
+        let snap = Some(Snap {
+            width: 228.0,
+            zone: 8.0,
+        });
+        assert_eq!(snapped(220.0, snap), 228.0);
+        assert_eq!(snapped(236.0, snap), 228.0);
+        assert_eq!(snapped(219.5, snap), 219.5);
+        assert_eq!(snapped(236.5, snap), 236.5);
+    }
+
+    #[test]
+    fn a_snap_setting_needs_both_width_and_zone() {
+        use ardia_state::chrome_motion::SidebarSnap;
+        let both = SidebarSnap {
+            width: Some(228.0),
+            zone: Some(8.0),
+        };
+        assert_eq!(
+            Snap::from_setting(&both),
+            Some(Snap {
+                width: 228.0,
+                zone: 8.0
+            })
+        );
+        let half = SidebarSnap {
+            width: Some(228.0),
+            zone: None,
+        };
+        assert_eq!(Snap::from_setting(&half), None);
+    }
+
+    #[test]
+    fn a_zero_zone_snaps_only_the_exact_width() {
+        let snap = Some(Snap {
+            width: 240.0,
+            zone: 0.0,
+        });
+        assert_eq!(snapped(240.0, snap), 240.0);
+        assert_eq!(snapped(240.5, snap), 240.5);
     }
 }

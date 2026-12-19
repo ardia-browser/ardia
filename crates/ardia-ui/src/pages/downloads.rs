@@ -659,7 +659,7 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
     };
     let row = ListRow::new(SharedString::from(format!("download-card:{id}")), &p)
         .padding(CARD_PAD, CARD_PAD)
-        .corner(ardia_theme::tokens::radius::card())
+        .corner(crate::pages::shell::page_card_radius())
         .a11y(crate::primitives::a11y::Role::Group, name)
         .debug_selector(|| "download-card".into())
         .when(done, |this| {

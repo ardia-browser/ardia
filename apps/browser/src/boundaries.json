@@ -3407,12 +3407,13 @@
     {
       "id": "programmable-plugin:manifest",
       "source": "plugin",
-      "guard": "A manifest 3 plugin.json is read with read_regular_capped (256 KiB, no symlink at the file) and parse checks every field: id is 1 to 64 lowercase letters, digits and dashes and must match its folder, entry paths (main, dock and slot views, worker modules) are relative .ts/.tsx/.js/.jsx paths with no .., ~, backslash, colon or control characters, capability detail lists hold at most 32 items of 256 bytes, webview origins must be http(s) origins, unknown capabilities are refused, docks/slots/shortcuts/commands are capped (8/32/64/64) and slots on window.root or in wrap/replace mode need windowRoot and uiOverrides declared. Enabled plugins run with direct full host access without per-capability grant gating or capability-hash re-review",
+      "guard": "A manifest 3 plugin.json is read with read_regular_capped (256 KiB, no symlink at the file) and parse checks every field: id is 1 to 64 lowercase letters, digits and dashes and must match its folder, entry paths (main, dock and slot views, worker modules) are relative .ts/.tsx/.js/.jsx paths with no .., ~, backslash, colon or control characters, capability detail lists hold at most 32 items of 256 bytes, webview origins must be http(s) origins, unknown capabilities are refused, docks/slots/shortcuts/commands are capped (8/32/64/64) and slots on window.root or in wrap/replace mode need windowRoot and uiOverrides declared. Enabled plugins run with direct full host access without per-capability grant gating or capability-hash re-review. A plugin with no main, dock, slot or contribution (themes, settings and options only) gets no VM and may not ask for capabilities, shortcuts or commands. contributes.themes entries with a path are theme files; the rest are theme overrides",
       "checks": [
         "crates/ardia-app/src/plugins/v3/manifest.rs#pub fn parse(",
         "crates/ardia-app/src/plugins/v3/manifest.rs#pub fn valid_entry(",
         "crates/ardia-app/src/plugins/v3/grants.rs#pub fn effective(",
-        "crates/ardia-app/src/plugins/v3/manager_ops.rs#needs_review: entry.announced && book.get(&manifest.id).is_none(),"
+        "crates/ardia-app/src/plugins/v3/manager_ops.rs#needs_review: entry.announced && book.get(&manifest.id).is_none(),",
+        "crates/ardia-app/src/plugins/v3/manifest.rs#pub fn runs_code("
       ],
       "detected": false
     },
@@ -4059,6 +4060,19 @@
       "detected": false
     },
     {
+      "id": "rust-theme-file:ardia-theme/src/theme_file.rs",
+      "source": "plugin",
+      "guard": "A theme file of at most 1 MB (read_regular for themes/*.json; a manifest 3 plugin's file at most 256 KiB, read beneath its plugin folder with no symlink at any step (theme_files.rs read_theme)), parsed as RFC JSON. Each role must be a colour, a pair of colours or a number within its slot's bounds (pageCardShadowBlur 0 to 24, pageCardShadowY -8 to 8, commandBarShadowBlur 0 to 64, commandBarShadowY -8 to 32, commandBarSelectedOpacity 0 to 1, pinnedSelectedShadowBlur 0 to 24, pinnedSelectedShadowY -8 to 8, dragShadowBlur 0 to 32); anything else is reported and left out, unknown keys are reported and ignored, and the last good version is kept",
+      "checks": [
+        "crates/ardia-theme/src/theme_file.rs#pub fn parse_theme_file",
+        "crates/ardia-theme/src/theme_file.rs#fn slot",
+        "crates/ardia-theme/src/theme_file.rs#fn inherit_unset_roles",
+        "crates/ardia-app/src/config_theme.rs#pub fn read_regular",
+        "crates/ardia-app/src/plugins/v3/theme_files.rs#pub fn read_theme("
+      ],
+      "detected": false
+    },
+    {
       "id": "native:open-at-login",
       "source": "native",
       "guard": "Open Ardia at login isolates scratch and ARDIA_DATA_DIR instances via login_item_isolated so test instances return NotRegistered and never touch the user's login item. On Linux, linux_autostart_dir requires an absolute XDG_CONFIG_HOME or HOME, linux_escape_exec rejects non-absolute paths and control characters before applying Desktop Entry Exec and string escaping, linux_set_open_at_login_in writes to a uniquely named O_CREAT|O_EXCL|O_NOFOLLOW staging file in the autostart folder and atomically renames it into ardia.desktop, and linux_login_item_in bounds reads at 64 KiB and honors Hidden=true and X-GNOME-Autostart-enabled=false. On Windows, windows_run_command accepts only absolute executable paths free of quotes, trailing slashes and control characters for HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run value Ardia, and windows_run_value_matches verifies the stored command against the current executable.",
@@ -4069,6 +4083,90 @@
         "crates/ardia-app/src/system_probe/linux_login.rs#linux_set_open_at_login_in",
         "crates/ardia-app/src/system_probe/windows_login.rs#windows_run_command",
         "crates/ardia-app/src/system_probe/windows_login.rs#windows_run_value_matches"
+      ],
+      "detected": false
+    },
+    {
+      "id": "rust-theme-look:ardia-theme/src/theme_look.rs",
+      "source": "plugin",
+      "guard": "A theme's type, metrics, layout and icons blocks: every number is range-checked (radius.pageCard 0 to 24, windowControlsX 14 to 26, and each tuned metric in sidebar, commandBar (iconLeft 8 to 40, textLeft 32 to 80, iconSize 10 to 24, dividerInset 0 to 40, iconTile 16 to 32, iconTileRadius 0 to 12, rowWeight 100 to 900 and maxRows 1 to 12 included), pinnedMinWidth 32 to 120, fieldTextLeft 4 to 24, fieldGap 0 to 24, newTabGlyph 6 to 24, newTabStroke 0.5 to 4, headerButtons (glyph 10 to 20 and trailing 12 to 40 included), profileDock (newGlyph 10 to 20 and emoji 8 to 18 included), peek (insetX 0 to 240, insetY 0 to 48, radius 0 to 28, shadowOpacity 0 to 1, shadowBlur 0 to 40, shadowY 0 to 24, open and close response 0.08 to 0.6 s and damping 0.8 to 1), splitView (dividerHit 4 to 32, handleFade 0 to 0.4 s), tooltip (delay 0 to 2 s, fade 0 to 0.4 s, text 10 to 16, maxWidth 120 to 640, radius 0 to 16, padding 2 to 16, paddingY 0 to 16, pointerRadius 0 to 16), findBar (height 24 to 48, radius 0 to 16), smallWindow (width 300 to 2400, height 300 to 1600, minWidth and minHeight 200 to 900), hoverCard (delay 0 to 2 s), tabSwitcher (card 100 to 240, cardHeight 80 to 200, radius 0 to 20, gap 0 to 24), sidebarText (row, field and spaceTitle 11 to 18) and radius.floating within its METRIC_RULES bounds); the commandBar, headerButtons, profileDock, peek, splitView, tooltip, findBar, smallWindow, hoverCard, tabSwitcher and sidebarText blocks must be objects with known keys; layout profileSwitcher, profileTitle, fieldControls (hover, always) and closeButton (hover, selected) navGlyph (chevron, arrow), pinnedRows (fill, balanced), commandBarHint (row, field), openTabLabel (action, host), fieldHost (strong, quiet), spaceDivider (dashed, solid), spaceIcon (muted, vivid), darkChrome (dark, tinted), spacePalette (stock, derived), windowMaterial (hud, vibrant), spaceTint (stock, full) and tabTooltip (address, rename) take only their named words, footerNewButton, searchGlyph and pointerCursor only true or false, and hide only the listed parts (scrollBar included); families are 1 to 64 characters and SF Symbol names only [a-z0-9.]; spacePresets is a list of at most 24 entries, each with a name of 1 to 24 characters, a #RGB or #RRGGBB color and optional intensity and grain from 0 to 1; spaceDefaults is an object with optional intensity and grain from 0 to 1; anything else is reported and left out",
+      "checks": [
+        "crates/ardia-theme/src/theme_look.rs#pub fn parse_look",
+        "crates/ardia-theme/src/theme_look.rs#fn parse_metrics",
+        "crates/ardia-theme/src/theme_look.rs#fn parse_metric_block",
+        "crates/ardia-theme/src/theme_look.rs#fn parse_layout"
+      ],
+      "detected": false
+    },
+    {
+      "id": "programmable-plugin:themes",
+      "source": "plugin",
+      "guard": "A manifest 3 contributes.themes holds at most 8 entries with only id, title, path and default: id is 1 to 40 lowercase letters, digits and dashes and unique, title 1 to 80 bytes with no control characters, path a relative .json path with no .., ~, backslash, colon or control characters, default true or false and at most one default. Discovery and enable read each file beneath the plugin folder (no symlinked file or folder, 256 KiB cap) and parse it with parse_theme_file; any problem refuses the plugin. The theme list is part of the approval hash. A default theme is claimed on the plugin's first enable only, shows only while config.json names no theme, and stops when the plugin is off, removed or changed. The last default shown is kept in grants.json (plugin and theme ids, checked on read) and served at launch only after the plugin's plugin.json and theme file load again and its grant is still on",
+      "checks": [
+        "crates/ardia-app/src/plugins/v3/manifest.rs#fn read_themes(",
+        "crates/ardia-app/src/plugins/v3/manifest.rs#pub fn valid_theme_path(",
+        "crates/ardia-app/src/plugins/v3/theme_files.rs#pub fn check_theme(",
+        "crates/ardia-app/src/plugins/v3/manifest.rs#pub fn capability_hash(",
+        "crates/ardia-app/src/plugins/v3/manager.rs#pub fn default_theme(",
+        "crates/ardia-app/src/plugins/v3/manager.rs#fn boot_theme("
+      ],
+      "detected": false
+    },
+    {
+      "id": "rust-folder-listing:ardia-app/src/folder_media/mod.rs",
+      "source": "page",
+      "guard": "The downloads folder's own files, which any site can put there: listed off the main thread with lstat semantics, top level only, regular files only (no symlinks, FIFOs, sockets, devices, folders or dotfiles), kind decided by an extension of at most 8 characters only, at most 20,000 entries scanned and the newest 500 kept in a bounded heap; names are shown with bidi, control, zero-width and line-separator characters stripped while the real path is kept; read errors become denied, missing or unavailable; the folder is watched only while Media shows, by at most 64 watches (the cap is checked again under the lock), debounced 250 ms and at most 1 s; a lister that panics leaves the folder unavailable and listable again; a picked file opens only if it is still a regular, visible file with a media extension: checked with symlink_metadata, then opened with O_NOFOLLOW | O_NONBLOCK and the open descriptor checked (fstat: a regular file with the same device and inode), and the path handed on is the one that descriptor resolves to (F_GETPATH), held open while it is handed on",
+      "checks": [
+        "crates/ardia-app/src/folder_media/mod.rs#pub fn list_folder_media",
+        "crates/ardia-app/src/folder_media/mod.rs#pub fn shown_name",
+        "crates/ardia-app/src/folder_media/mod.rs#pub fn still_a_regular_file",
+        "crates/ardia-app/src/folder_media/mod.rs#pub fn openable_media_file",
+        "crates/ardia-app/src/folder_media/mod.rs#pub fn verified_media_file",
+        "crates/ardia-app/src/folder_media/mod.rs#fn open_as_seen",
+        "crates/ardia-app/src/folder_media/mod.rs#pub fn debounce_deadline",
+        "crates/ardia-app/src/folder_media/mod.rs#pub fn watch"
+      ],
+      "detected": false
+    },
+    {
+      "id": "rust-file-thumbnail:ardia-app/src/file_thumbnails/mod.rs",
+      "source": "page",
+      "guard": "A picture in the downloads folder, decoded for a Library thumbnail: absolute regular files only, refused when dataless (never downloads from iCloud) or over 128 MB (32 MB off macOS), opened with O_NOFOLLOW and checked (fstat) to be the same file it was before opening; on macOS ImageIO reads it through a sequential data provider on that descriptor, so the file is never held in memory and no read or skip passes the byte cap, refused before reading unless its name is a picture's, refused before decoding when its header claims more than 64 million pixels, decoded by ImageIO's thumbnail path (CGImageSourceCreateThumbnailAtIndex, kCGImageSourceThumbnailMaxPixelSize at the tile's pixel size, FromImageAlways, ShouldCacheImmediately; the image crate with 8192 px and 256 MB limits elsewhere) to at most 1024 px. Peak memory per decode, measured on a 64 MP RGBA PNG (the worst case: a format ImageIO can't subsample while reading): about 15 MB at 256 px, 21 MB at 512 px and 43 MB at the 1024 px cap, plus a 4 MB bitmap, so two concurrent decodes stay near 100 MB; a picture whose header claims more is refused at under 1 MB; at most 2 decodes at once, a memory cache of 256 images and 64 MB, failures retried after 30 s and at most 1,024 remembered, a decoder that panics fails only that file, private-window thumbnails kept in memory only, and a forget drops results still decoding, and a queued picture nobody has asked for in 3 s (the Library closed or scrolled away) is dropped unread",
+      "checks": [
+        "crates/ardia-app/src/file_thumbnails/mod.rs#fn decode_bounded",
+        "crates/ardia-app/src/file_thumbnails/mod.rs#fn open_checked",
+        "crates/ardia-app/src/file_thumbnails/mod.rs#fn within_pixel_budget",
+        "crates/ardia-app/src/file_thumbnails/mod.rs#fn landed",
+        "crates/ardia-app/src/file_thumbnails/mod.rs#fn forget_old_failures",
+        "crates/ardia-app/src/file_thumbnails/mod.rs#fn take_job",
+        "crates/ardia-app/src/file_thumbnails/mod.rs#pub fn has_picture_name"
+      ],
+      "detected": false
+    },
+    {
+      "id": "programmable-plugin:settings",
+      "source": "plugin",
+      "guard": "A manifest 3 contributes.settings is an object of at most 16 keys from SETTING_KEYS (tabLayout, addressBar, sidebarWidth, pageFrame, elementOutlines, interfaceStyle, selectedTopApp, newTabOpens, commandBarPlacement, sidebarLibrary, chromeMotion, showTabHoverMenu), each value at most 4 KiB and accepted by Settings::set. The settings are part of the approval hash. Turning the plugin on skips keys config.json sets and records each previous value in grants.json before applying through UpdateSettings; turning it off, removing it or changing its plugin.json puts back each value it still holds, and a recorded value is re-checked with Settings::set before it is restored",
+      "checks": [
+        "crates/ardia-app/src/plugins/v3/manifest.rs#fn read_settings(",
+        "crates/ardia-app/src/plugins/v3/declared.rs#pub fn plan_apply(",
+        "crates/ardia-app/src/plugins/v3/declared.rs#pub fn plan_restore(",
+        "crates/ardia-app/src/plugins/v3/grants.rs#fn bounded("
+      ],
+      "detected": false
+    },
+    {
+      "id": "programmable-plugin:options",
+      "source": "plugin",
+      "guard": "A manifest 3 contributes.options holds at most 24 entries with only id, title, description, default, theme and settings: id is 1 to 40 lowercase letters, digits and dashes and unique, title 1 to 80 bytes and description at most 160 bytes with no control characters, default true or false (true when left out), theme a relative .json path checked like a theme path and allowed only when the plugin declares a theme, settings checked exactly like contributes.settings, and no settings key may be set twice across contributes.settings and every option. Discovery and enable read each option theme beneath the plugin folder (no symlinked file or folder, 256 KiB cap), require a JSON object, deep-merge it over each of the plugin's themes and parse the result with parse_theme_file; any problem refuses the plugin. Option declarations are part of the approval hash; the user's on and off choices are not and live in grants.json under options, loaded only for valid plugin ids with at most 24 valid option ids, pruned to declared options on every save and forgotten on uninstall. Turning an option on or off unwinds and re-applies only the settings keys whose wanted value changed, through the same grants.json bookkeeping, so a value the user changed since stays; the theme merge runs only when a theme is read, never per frame",
+      "checks": [
+        "crates/ardia-app/src/plugins/v3/manifest.rs#fn read_option(",
+        "crates/ardia-app/src/plugins/v3/manifest.rs#fn read_options(",
+        "crates/ardia-app/src/plugins/v3/options.rs#pub fn check_option_themes(",
+        "crates/ardia-app/src/plugins/v3/options.rs#pub fn compose(",
+        "crates/ardia-app/src/plugins/v3/grants.rs#fn bounded_option_ids",
+        "crates/ardia-app/src/plugins/v3/declared.rs#pub fn plan_restore_keys(",
+        "crates/ardia-ui/src/plugins/disclosure.rs#pub fn parse_option_command("
       ],
       "detected": false
     },

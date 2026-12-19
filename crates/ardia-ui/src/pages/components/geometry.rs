@@ -1,6 +1,8 @@
 use super::foundations::metric;
 use super::*;
-use crate::primitives::controls::{POPOVER_BORDER, field_box, focus_ring, tinted_shadows};
+use crate::primitives::controls::{
+    POPOVER_BORDER, field_box, focus_ring, focus_ring_for, tinted_shadows,
+};
 use crate::primitives::tokens::{border, shadow, shadows, sheet_width};
 use ardia_theme::layout::{panel, sidebar};
 use ardia_theme::tokens::popover_width;
@@ -151,7 +153,12 @@ impl Gallery {
                 .child(
                     field_box(p)
                         .when(invalid, |b| b.border_color(ink))
-                        .when(focus, |b| b.child(focus_ring(ink, radius::field(), false)))
+                        .when(focus && invalid, |b| {
+                            b.child(focus_ring(ink, radius::field(), false))
+                        })
+                        .when(focus && !invalid, |b| {
+                            b.child(focus_ring_for(p, radius::field(), false))
+                        })
                         .child(if invalid { "example" } else { "ardia.dev" }),
                 )
         }));

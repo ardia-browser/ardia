@@ -26,6 +26,9 @@ use crate::primitives::tokens::ease;
 use crate::window::layout::Rect;
 use crate::window::page_overlays::{HistoryDirection, PaneOverlayMsg, history_items};
 
+mod history_glyph;
+pub use history_glyph::history_glyph;
+
 pub const STATE_IN: Duration = duration::BASE;
 pub const STATE_OUT: Duration = duration::SLOW;
 pub const BREATHE_PERIOD: Duration = Duration::from_millis(1420);
@@ -326,6 +329,7 @@ pub struct HistoryButton {
     pub host: Arc<dyn UiHost>,
     pub back: Vec<Msg>,
     pub focus: Option<Msg>,
+    pub arrows: bool,
 }
 
 impl HistoryButton {
@@ -381,10 +385,7 @@ impl RenderOnce for HistoryButton {
         if handoff.is_some() {
             window.request_animation_frame();
         }
-        let icon = match self.direction {
-            HistoryDirection::Back => Icon::ChevronLeft,
-            HistoryDirection::Forward => Icon::ChevronRight,
-        };
+        let icon = history_glyph(self.direction, self.arrows);
         let color = if enabled {
             self.ink.icon
         } else {
@@ -769,6 +770,28 @@ mod tests {
             "https://a.test/",
             0,
         )
+    }
+
+    #[test]
+    fn history_buttons_draw_chevrons_unless_asked_for_arrows() {
+        assert_eq!(
+            history_glyph(HistoryDirection::Back, false),
+            Icon::ChevronLeft
+        );
+        assert_eq!(
+            history_glyph(HistoryDirection::Forward, false),
+            Icon::ChevronRight
+        );
+        assert_eq!(history_glyph(HistoryDirection::Back, true), Icon::ArrowLeft);
+        assert_eq!(
+            history_glyph(HistoryDirection::Forward, true),
+            Icon::ArrowRight
+        );
+        assert_eq!(Icon::ArrowLeft.symbol_name(), "arrow.left");
+        assert_eq!(
+            navigation_weight(Icon::ArrowLeft),
+            navigation_weight(Icon::ChevronLeft)
+        );
     }
 
     #[test]

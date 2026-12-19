@@ -496,7 +496,7 @@ impl StripMotion {
         still: bool,
     ) -> (f32, f32) {
         let open = if expanded { 1.0 } else { 0.0 };
-        let entry = self.groups.entry(key.to_owned()).or_insert((
+        let rest = (
             expanded,
             Toggle {
                 from: open,
@@ -508,39 +508,34 @@ impl StripMotion {
                 to: width,
                 start: now,
             },
-        ));
-        if still {
-            *entry = (
-                expanded,
-                Toggle {
-                    from: open,
-                    to: open,
-                    start: now,
-                },
-                Toggle {
-                    from: width,
-                    to: width,
-                    start: now,
-                },
-            );
-        } else {
-            if entry.0 != expanded || (entry.1.to - open).abs() > f32::EPSILON {
-                entry.1 = Toggle {
-                    from: entry.1.value(now),
-                    to: open,
-                    start: now,
-                };
-                entry.0 = expanded;
-            }
-            if (entry.2.to - width).abs() > 0.25 {
-                entry.2 = Toggle {
-                    from: entry.2.value(now),
-                    to: width,
-                    start: now,
-                };
-            }
-        }
-        (entry.1.value(now), entry.2.value(now))
+        );
+        crate::primitives::keyed::with_slot_or(
+            &mut self.groups,
+            key,
+            || rest,
+            |entry| {
+                if still {
+                    *entry = rest;
+                } else {
+                    if entry.0 != expanded || (entry.1.to - open).abs() > f32::EPSILON {
+                        entry.1 = Toggle {
+                            from: entry.1.value(now),
+                            to: open,
+                            start: now,
+                        };
+                        entry.0 = expanded;
+                    }
+                    if (entry.2.to - width).abs() > 0.25 {
+                        entry.2 = Toggle {
+                            from: entry.2.value(now),
+                            to: width,
+                            start: now,
+                        };
+                    }
+                }
+                (entry.1.value(now), entry.2.value(now))
+            },
+        )
     }
 
     pub fn hold(&mut self, count: usize) -> Option<Held> {

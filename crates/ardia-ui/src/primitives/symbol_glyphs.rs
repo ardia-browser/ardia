@@ -17,6 +17,11 @@ use parking_lot::{Mutex, RwLock};
 use crate::icon_picker::symbols::{SymbolWeight, packed_rgba};
 use crate::scale::px;
 
+mod layers;
+pub use layers::{
+    MAX_SYMBOL_LAYER, SymbolLayerRenderer, cached_symbol_layer_mask, set_symbol_layer_renderer,
+};
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SymbolRaster<'a> {
     pub name: &'a str,

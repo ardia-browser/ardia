@@ -7,6 +7,9 @@ use crate::content::peek_overlay::peek_geometry;
 use crate::sidebar::motion_clock;
 use crate::window::layout::Rect;
 
+mod spring;
+pub use spring::{PeekSpring, close_spring, open_spring};
+
 pub const OPEN_AT: f64 = 0.3;
 pub const CLOSE_AT: f64 = -0.25;
 pub const SPREAD_TO_TAB: f64 = 0.4;
@@ -19,58 +22,10 @@ pub const CLOSE_RESPONSE: f64 = 0.2;
 pub const PROMOTE_RESPONSE: f64 = 0.22;
 pub const SETTLE_RESPONSE: f64 = 0.2;
 pub const START_SCALE: f64 = 0.12;
+
 pub const SMALLEST_SCALE: f64 = 0.5;
 pub const SOURCE_WIDTH: f32 = 28.0;
 pub const SOURCE_HEIGHT: f32 = 18.0;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PeekSpring {
-    pub value: f64,
-    pub velocity: f64,
-    pub target: f64,
-    pub response: f64,
-}
-
-impl PeekSpring {
-    pub const fn new(value: f64, response: f64) -> Self {
-        PeekSpring {
-            value,
-            velocity: 0.0,
-            target: value,
-            response,
-        }
-    }
-
-    pub fn aim(&mut self, target: f64, response: Option<f64>) {
-        self.target = target;
-        if let Some(response) = response {
-            self.response = response;
-        }
-    }
-
-    pub fn jump(&mut self, value: f64) {
-        self.value = value;
-        self.target = value;
-        self.velocity = 0.0;
-    }
-
-    pub fn step(&mut self, dt: f64) {
-        if dt <= 0.0 || self.response <= 0.0 {
-            return;
-        }
-        let w = 2.0 * std::f64::consts::PI / ardia_theme::plugin_style::response(self.response);
-        let d0 = self.value - self.target;
-        let v0 = self.velocity;
-        let decay = (-w * dt).exp();
-        let d = (d0 + (v0 + w * d0) * dt) * decay;
-        self.velocity = (v0 - w * (v0 + w * d0) * dt) * decay;
-        self.value = self.target + d;
-    }
-
-    pub fn settled(&self, tolerance: f64) -> bool {
-        (self.value - self.target).abs() <= tolerance && self.velocity.abs() <= tolerance * 20.0
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Affine {
@@ -183,7 +138,7 @@ fn clamp_low_first(v: f32, lo: f32, hi: f32) -> f32 {
 pub fn concentric_with_card(radius: f32, inset: f32) -> f32 {
     radius
         .max(0.0)
-        .max(crate::little_ardia::small_chrome::SMALL_WINDOW_RADIUS - inset.max(0.0))
+        .max(crate::content::peek_overlay::peek_card_radius() - inset.max(0.0))
 }
 
 pub fn stage_geometry(o: StageInput) -> StageGeometry {
@@ -485,8 +440,9 @@ impl PeekMotion {
                 start: now,
             };
         } else {
-            self.presence.aim(0.0, Some(CLOSE_RESPONSE));
-            self.m.aim(self.m.value.min(0.0), Some(CLOSE_RESPONSE));
+            let (response, damping) = close_spring();
+            self.presence.aim_spring(0.0, response, damping);
+            self.m.aim_spring(self.m.value.min(0.0), response, damping);
         }
         true
     }
@@ -734,7 +690,8 @@ impl PeekMotion {
         } else {
             self.entrance = PeekEntrance::Affine;
             self.presence.jump(0.0);
-            self.presence.aim(1.0, Some(SCRIM_RESPONSE));
+            let (response, damping) = open_spring();
+            self.presence.aim_spring(1.0, response, damping);
         }
     }
 
@@ -998,6 +955,66 @@ mod tests {
     }
 
     #[test]
+    fn an_underdamped_spring_arrives_sooner_and_never_passes_its_target() {
+        let mut soft = PeekSpring::new(0.0, 0.245);
+        let mut critical = PeekSpring::new(0.0, 0.245);
+        soft.aim_spring(1.0, 0.245, 0.865);
+        critical.aim(1.0, None);
+        let mut soft_at = None;
+        for n in 1..=240 {
+            soft.step(1.0 / 120.0);
+            critical.step(1.0 / 120.0);
+            assert!(soft.value <= 1.0, "frame {n}: {}", soft.value);
+            assert!(soft.value >= critical.value - 1e-9, "frame {n}");
+            if soft_at.is_none() && soft.settled(1e-3) {
+                soft_at = Some(n);
+            }
+        }
+        assert_eq!((soft.value, soft.velocity), (1.0, 0.0));
+        assert!(soft_at.is_some_and(|n| n < 120), "{soft_at:?}");
+    }
+
+    #[test]
+    fn a_spring_that_closes_never_dips_below_its_target() {
+        let mut s = PeekSpring::new(1.0, 0.225);
+        s.aim_spring(0.0, 0.225, 0.895);
+        for _ in 0..240 {
+            s.step(1.0 / 60.0);
+            assert!(s.value >= 0.0, "{}", s.value);
+        }
+        assert_eq!(s.value, 0.0);
+    }
+
+    #[test]
+    fn a_plain_aim_goes_back_to_critical_damping() {
+        let mut s = PeekSpring::new(0.0, 0.2);
+        s.aim_spring(1.0, 0.245, 0.865);
+        s.aim(0.0, Some(0.2));
+        assert_eq!(s.damping, 1.0);
+        s.aim(1.0, None);
+        assert_eq!(s.damping, 1.0);
+    }
+
+    #[test]
+    fn unthemed_peek_springs_are_todays_and_a_theme_tunes_them() {
+        let parsed = ardia_theme::theme_file::parse_theme_file(
+            "t.json",
+            r#"{"metrics": {"peek": {"openResponse": 0.245, "openDamping": 0.865, "closeResponse": 0.225, "closeDamping": 0.895}}}"#,
+        );
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        let stock = (open_spring(), close_spring());
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(parsed.look),
+        );
+        let (open, close) = (open_spring(), close_spring());
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!(stock, ((SCRIM_RESPONSE, 1.0), (CLOSE_RESPONSE, 1.0)));
+        assert!((open.0 - 0.245).abs() < 1e-6 && (open.1 - 0.865).abs() < 1e-6);
+        assert!((close.0 - 0.225).abs() < 1e-6 && (close.1 - 0.895).abs() < 1e-6);
+    }
+
+    #[test]
     fn a_peek_waits_then_zooms_from_the_link_and_settles_open() {
         let mut m = PeekMotion::default();
         m.begin(0.0, true);
@@ -1160,5 +1177,23 @@ mod tests {
         assert_eq!(d.motion().phase(), PeekPhase::Waiting);
         d.drive(input(None), now);
         assert!(!d.motion().animating());
+    }
+
+    #[test]
+    fn the_page_corner_stays_concentric_with_a_themed_floating_radius() {
+        let mut look = ardia_theme::theme_look::ThemeLook::default();
+        look.tuned[ardia_theme::theme_look::Metric::FloatingRadius as usize] = Some(8.0);
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Override(
+            Box::new(look),
+        ));
+        let themed = concentric_with_card(0.0, 2.0);
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        let stock = concentric_with_card(0.0, 2.0);
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!(themed, 6.0);
+        assert_eq!(
+            stock,
+            crate::little_ardia::small_chrome::SMALL_WINDOW_RADIUS - 2.0
+        );
     }
 }

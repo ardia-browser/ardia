@@ -18,6 +18,9 @@ const TOUCHPAD_LINE_THRESHOLD: f32 = 0.5;
 pub const LINE_CROSS_INTENT: f32 = 0.15;
 pub const REST: f32 = 0.0005;
 
+mod wheel_burst;
+pub use wheel_burst::WheelBurst;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Prepare,
@@ -74,18 +77,39 @@ pub fn release_target(position: f32, velocity: f32, began: usize, pages: usize) 
 }
 
 pub fn settle_omega() -> f32 {
+    profile_omega_for(SETTLE_RESPONSE)
+}
+
+pub fn settle_omega_for(response: f32) -> f32 {
+    std::f32::consts::TAU / response.max(f32::EPSILON)
+}
+
+pub fn profile_omega_for(response: f32) -> f32 {
     const PROFILE_SETTLE_SPAN: f32 = 11.0;
-    PROFILE_SETTLE_SPAN / SETTLE_RESPONSE
+    PROFILE_SETTLE_SPAN / response.max(f32::EPSILON)
+}
+
+pub fn restart_response(response: f32) -> f32 {
+    response.min(SETTLE_RESPONSE)
 }
 
 pub fn critically_damped(from: f32, to: f32, velocity: f32, elapsed: f32) -> (f32, f32) {
-    let omega = settle_omega();
-    let limit = omega * (to - from);
-    let velocity = velocity.clamp(limit.min(0.0), limit.max(0.0));
-    spring_sample(from, to, velocity, elapsed, omega)
+    clamped_damped_at(settle_omega(), from, to, velocity, elapsed)
 }
 
-fn spring_sample(from: f32, to: f32, velocity: f32, elapsed: f32, omega: f32) -> (f32, f32) {
+fn clamped_damped_at(omega: f32, from: f32, to: f32, velocity: f32, elapsed: f32) -> (f32, f32) {
+    let limit = omega * (to - from);
+    let velocity = velocity.clamp(limit.min(0.0), limit.max(0.0));
+    critically_damped_at(omega, from, to, velocity, elapsed)
+}
+
+pub fn critically_damped_at(
+    omega: f32,
+    from: f32,
+    to: f32,
+    velocity: f32,
+    elapsed: f32,
+) -> (f32, f32) {
     let x0 = from - to;
     let b = velocity + omega * x0;
     let decay = (-omega * elapsed).exp();
@@ -150,6 +174,7 @@ struct Settle {
     to: f32,
     velocity: f32,
     start: Instant,
+    omega: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -159,20 +184,25 @@ enum Motion {
 }
 
 impl Motion {
+    fn omega_for(self, response: f32) -> f32 {
+        match self {
+            Self::Free => settle_omega_for(response),
+            Self::Profile => profile_omega_for(response),
+        }
+    }
+
     fn sample(self, settle: Settle, now: Instant) -> (f32, f32) {
         let elapsed = now.saturating_duration_since(settle.start).as_secs_f32();
         let Settle {
-            from, to, velocity, ..
+            from,
+            to,
+            velocity,
+            omega,
+            ..
         } = settle;
         match self {
-            Self::Free => spring_sample(
-                from,
-                to,
-                velocity,
-                elapsed,
-                std::f32::consts::TAU / SETTLE_RESPONSE,
-            ),
-            Self::Profile => critically_damped(from, to, velocity, elapsed),
+            Self::Free => critically_damped_at(omega, from, to, velocity, elapsed),
+            Self::Profile => clamped_damped_at(omega, from, to, velocity, elapsed),
         }
     }
 }
@@ -212,6 +242,13 @@ pub struct SwipePager {
     holding: bool,
     ignoring_momentum: bool,
     swallowing: bool,
+    settle_style: SettleStyle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SettleStyle {
+    response: f32,
+    still: bool,
 }
 
 impl SwipePager {
@@ -225,6 +262,27 @@ impl SwipePager {
             holding: false,
             ignoring_momentum: false,
             swallowing: false,
+            settle_style: SettleStyle {
+                response: SETTLE_RESPONSE,
+                still: false,
+            },
+        }
+    }
+
+    pub fn set_settle_response(&mut self, response: f32) {
+        if response.is_finite() && response > 0.0 {
+            self.settle_style.response = response;
+        }
+    }
+
+    pub fn settle_response(&self) -> f32 {
+        self.settle_style.response
+    }
+
+    pub fn set_still(&mut self, still: bool) {
+        self.settle_style.still = still;
+        if still && let Some(settle) = self.settle.take() {
+            self.position = settle.to;
         }
     }
 
@@ -324,11 +382,21 @@ impl SwipePager {
 
     pub fn settle_to(&mut self, to: f32, velocity: f32, now: Instant) {
         self.holding = false;
+        if self.settle_style.still {
+            self.place(to);
+            return;
+        }
+        let response = if self.settle.is_some() {
+            restart_response(self.settle_style.response)
+        } else {
+            self.settle_style.response
+        };
         self.settle = Some(Settle {
             from: self.position,
             to,
             velocity,
             start: now,
+            omega: self.motion.omega_for(response),
         });
     }
 
@@ -457,177 +525,6 @@ impl SwipePager {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum WheelUnit {
-    #[default]
-    Pixels,
-    Lines,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct WheelBurst {
-    sum: f32,
-    cross: f32,
-    unit: WheelUnit,
-    last: Option<Instant>,
-    trigger: Option<Instant>,
-    hold_until_quiet: Option<Duration>,
-    held: bool,
-}
-
-impl WheelBurst {
-    pub fn held_until_quiet(quiet: Duration) -> Self {
-        WheelBurst {
-            hold_until_quiet: Some(quiet),
-            ..WheelBurst::default()
-        }
-    }
-
-    fn holding(&mut self, now: Instant) -> bool {
-        let Some(quiet) = self.hold_until_quiet.filter(|_| self.held) else {
-            return false;
-        };
-        let streaming = self
-            .last
-            .is_some_and(|at| now.saturating_duration_since(at) <= quiet);
-        if streaming {
-            self.last = Some(now);
-        } else {
-            self.held = false;
-            self.sum = 0.0;
-            self.cross = 0.0;
-        }
-        streaming
-    }
-
-    pub fn read_axis(
-        &mut self,
-        along: f32,
-        across: f32,
-        lines: bool,
-        pixel_threshold: f32,
-        now: Instant,
-        accept: impl FnOnce(i32) -> bool,
-    ) -> Option<i32> {
-        if !along.is_finite() || !across.is_finite() {
-            return None;
-        }
-        let Some(quiet) = self.hold_until_quiet else {
-            if along.abs() <= across.abs() * START_DOMINANCE {
-                return None;
-            }
-            return if lines {
-                self.read_line_toward(along, now, accept)
-            } else {
-                self.read_toward(along, pixel_threshold, now, accept)
-            };
-        };
-        if self.holding(now) || self.cooling(now) {
-            return None;
-        }
-        let unit = if lines {
-            WheelUnit::Lines
-        } else {
-            WheelUnit::Pixels
-        };
-        if self
-            .last
-            .is_none_or(|at| now.saturating_duration_since(at) > quiet)
-            || self.unit != unit
-        {
-            self.sum = 0.0;
-            self.cross = 0.0;
-            self.unit = unit;
-        }
-        self.last = Some(now);
-        self.cross += across.abs();
-        self.sum += along;
-        let (threshold, cross_lock) = if lines {
-            (TOUCHPAD_LINE_THRESHOLD, LINE_CROSS_INTENT)
-        } else {
-            (TOUCHPAD_PIXEL_THRESHOLD, CROSS_INTENT)
-        };
-        if self.cross >= cross_lock && self.sum.abs() <= self.cross * START_DOMINANCE {
-            self.sum = 0.0;
-            self.cross = 0.0;
-            self.held = true;
-            return None;
-        }
-        if self.sum.abs() <= threshold || self.sum.abs() <= self.cross * START_DOMINANCE {
-            return None;
-        }
-        let step = if self.sum > 0.0 { -1 } else { 1 };
-        self.sum = 0.0;
-        self.cross = 0.0;
-        self.trigger = Some(now);
-        if !accept(step) {
-            return None;
-        }
-        self.held = true;
-        Some(step)
-    }
-
-    pub fn read(&mut self, delta: f32, threshold: f32, now: Instant) -> Option<i32> {
-        self.read_toward(delta, threshold, now, |_| true)
-    }
-
-    pub fn read_toward(
-        &mut self,
-        delta: f32,
-        threshold: f32,
-        now: Instant,
-        accept: impl FnOnce(i32) -> bool,
-    ) -> Option<i32> {
-        if self.holding(now) {
-            return None;
-        }
-        if self
-            .trigger
-            .is_some_and(|at| now.saturating_duration_since(at) <= WHEEL_COOLDOWN)
-        {
-            return None;
-        }
-        if self
-            .last
-            .is_none_or(|at| now.saturating_duration_since(at) > WHEEL_BURST)
-        {
-            self.sum = 0.0;
-        }
-        self.last = Some(now);
-        self.sum += delta;
-        if self.sum.abs() <= threshold {
-            return None;
-        }
-        let step = if self.sum > 0.0 { -1 } else { 1 };
-        self.sum = 0.0;
-        self.trigger = Some(now);
-        if !accept(step) {
-            return None;
-        }
-        self.held = self.hold_until_quiet.is_some();
-        Some(step)
-    }
-
-    pub fn read_line(&mut self, delta: f32, now: Instant) -> Option<i32> {
-        self.read_line_toward(delta, now, |_| true)
-    }
-
-    pub fn read_line_toward(
-        &mut self,
-        delta: f32,
-        now: Instant,
-        accept: impl FnOnce(i32) -> bool,
-    ) -> Option<i32> {
-        self.sum = 0.0;
-        self.read_toward(delta, 0.0, now, accept)
-    }
-
-    pub fn cooling(&self, now: Instant) -> bool {
-        self.trigger
-            .is_some_and(|at| now.saturating_duration_since(at) <= WHEEL_COOLDOWN)
-    }
-}
-
 pub fn stray_phase(gesture: gpui::ScrollPhase, touch: gpui::TouchPhase) -> Option<Phase> {
     match gesture {
         gpui::ScrollPhase::MayBegin | gpui::ScrollPhase::Began => Some(Phase::Cancelled),
@@ -693,6 +590,117 @@ mod tests {
             wheel.read(3.0, 1.0, now + Duration::from_millis(400)),
             Some(-1)
         );
+    }
+
+    fn settled_by(pager: &mut SwipePager, start: Instant, limit: Duration) -> Option<Duration> {
+        let frame = Duration::from_micros(8_333);
+        let mut elapsed = Duration::ZERO;
+        while elapsed <= limit {
+            pager.position(start + elapsed);
+            if !pager.animating() {
+                return Some(elapsed);
+            }
+            elapsed += frame;
+        }
+        None
+    }
+
+    #[test]
+    fn the_default_settle_is_a_quarter_second_critically_damped_spring() {
+        assert_eq!(settle_omega(), 11.0 / 0.25);
+        assert_eq!(profile_omega_for(SETTLE_RESPONSE), settle_omega());
+        assert_eq!(
+            settle_omega_for(SETTLE_RESPONSE),
+            std::f32::consts::TAU / 0.25
+        );
+        let pager = SwipePager::new(1.0, 0.0);
+        assert_eq!(pager.settle_response(), 0.25);
+        for elapsed in [0.0, 0.016, 0.05, 0.1, 0.25, 0.4] {
+            assert_eq!(
+                critically_damped_at(settle_omega(), 0.0, 1.0, 3.0, elapsed),
+                critically_damped(0.0, 1.0, 3.0, elapsed)
+            );
+        }
+    }
+
+    #[test]
+    fn a_slower_settle_response_lands_within_its_settling_time() {
+        let start = Instant::now();
+        let mut quick = SwipePager::new(1.0, 0.0);
+        let mut slow = SwipePager::new(1.0, 0.0);
+        slow.set_settle_response(0.4);
+        quick.settle_to(1.0, 0.0, start);
+        slow.settle_to(1.0, 0.0, start);
+        let quick_rest = settled_by(&mut quick, start, Duration::from_secs(2)).expect("rests");
+        let slow_rest = settled_by(&mut slow, start, Duration::from_secs(2)).expect("rests");
+        let settle = ardia_theme::motion::Spring::new(0.4, 1.0).settling_time(f64::from(REST));
+        assert!(slow_rest > quick_rest, "{slow_rest:?} vs {quick_rest:?}");
+        assert!(
+            slow_rest.as_secs_f64() <= settle + 0.017,
+            "{slow_rest:?} vs {settle}"
+        );
+        assert_eq!(slow.last_position(), 1.0);
+    }
+
+    #[test]
+    fn a_settle_restarted_mid_flight_uses_at_most_a_quarter_second() {
+        let start = Instant::now();
+        let mut pager = SwipePager::new(1.0, 0.0);
+        pager.set_settle_response(0.4);
+        pager.settle_to(1.0, 0.0, start);
+        let mid = start + Duration::from_millis(80);
+        let from = pager.position(mid);
+        let velocity = pager.settle_velocity(mid);
+        pager.settle_to(2.0, velocity, mid);
+        let later = mid + Duration::from_millis(50);
+        let expected = critically_damped_at(settle_omega_for(0.25), from, 2.0, velocity, 0.05).0;
+        assert!((pager.position(later) - expected).abs() < 1e-5);
+        assert_eq!(restart_response(0.15), 0.15);
+        assert_eq!(restart_response(0.6), 0.25);
+        pager.place(2.0);
+        pager.settle_to(3.0, 0.0, later);
+        let fresh = critically_damped_at(settle_omega_for(0.4), 2.0, 3.0, 0.0, 0.05).0;
+        assert!((pager.position(later + Duration::from_millis(50)) - fresh).abs() < 1e-5);
+    }
+
+    #[test]
+    fn bad_settle_responses_are_ignored() {
+        let mut pager = SwipePager::new(1.0, 0.0);
+        for bad in [0.0, -0.3, f32::NAN, f32::INFINITY] {
+            pager.set_settle_response(bad);
+            assert_eq!(pager.settle_response(), SETTLE_RESPONSE);
+        }
+    }
+
+    #[test]
+    fn a_still_pager_lands_at_once() {
+        let now = Instant::now();
+        let mut pager = SwipePager::new(1.0, 0.0);
+        pager.set_still(true);
+        pager.begin(-1.0, 1.0, now, None);
+        for i in 1..=6 {
+            pager.step(-40.0, 0.0, 100.0, now + Duration::from_millis(8 * i), None);
+        }
+        let release = pager
+            .end(0.0, 0.0, 100.0, 0.0, now + Duration::from_millis(56))
+            .expect("a decided swipe releases");
+        pager.land(1.0, release, 100.0, now + Duration::from_millis(56));
+        assert!(!pager.animating());
+        assert_eq!(pager.position(now + Duration::from_millis(56)), 1.0);
+        pager.settle_to(0.0, 0.0, now);
+        assert_eq!(pager.last_position(), 0.0);
+        assert!(pager.idle());
+    }
+
+    #[test]
+    fn going_still_mid_settle_rests_at_the_target() {
+        let now = Instant::now();
+        let mut pager = SwipePager::new(1.0, 0.0);
+        pager.settle_to(1.0, 0.0, now);
+        assert!(pager.position(now + Duration::from_millis(30)) < 1.0);
+        pager.set_still(true);
+        assert!(!pager.animating());
+        assert_eq!(pager.position(now + Duration::from_millis(31)), 1.0);
     }
 
     #[test]

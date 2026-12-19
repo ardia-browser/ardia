@@ -16,7 +16,9 @@ use ardia_state::omnibox::suggest::Suggestion;
 use ardia_state::tabs::SecurityState;
 use ardia_state::windows::WindowKind;
 use ardia_theme::FieldSurface;
+use ardia_theme::RgbaColor;
 use ardia_theme::layout::{sidebar, toolbar};
+use ardia_theme::theme_look::Metric;
 use ardia_theme::tokens::{icon_button, pill_height};
 use gpui::{
     Animation, AnimationExt, AnyElement, FontWeight, Hsla, IntoElement, KeyDownEvent, MouseButton,
@@ -26,9 +28,11 @@ use gpui::{
 use crate::look::Look;
 use crate::msg::Msg;
 use crate::omnibox::frame::{
-    Frame, UrlAnchor, Variant, centred_frame, dropdown_frame, field_frame_for,
+    Frame, UrlAnchor, Variant, centred_frame, dropdown_frame, field_frame_for, floating_frame,
 };
-use crate::omnibox::labels::{destination_label, removable_url, row_hint, suggestion_labels};
+use crate::omnibox::labels::{
+    destination_label, removable_url, row_hint, row_labels, suggestion_labels,
+};
 use crate::omnibox::pulse::{
     FILL_DARK, FILL_LIGHT, REST, RING_DARK, RING_LIGHT, RING_WIDTH, RISE_MS, SETTLE_MS, pulse_ink,
     scope_brand_color,
@@ -45,7 +49,18 @@ use crate::primitives::text_input::{
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::{ease, space};
 use crate::window::chrome::Chrome;
-use crate::window::layout::{ARC_FIELD_GAP, ARC_FIELD_ROW, Rect};
+use crate::window::layout::{Rect, field_gap};
+
+mod command_look;
+use command_look::{
+    command_divider, command_secondary_text, command_selected_text, command_text, selected_fill,
+    themed_overlay_role,
+};
+pub use command_look::{
+    divider_inset, hint_in_field, icon_tile, list_x, material_tint, open_tab_host, panel_radius,
+    reduce_transparency, row_font, row_gap_y, row_height, row_pitch, row_radius, row_weight,
+    selected_alpha, set_reduce_transparency,
+};
 
 pub const ICON_SLOT: f32 = 18.0;
 pub const LEADING_ICON: f32 = 18.0;
@@ -65,6 +80,7 @@ pub const SITE_CONTROLS_BOX: f32 = icon_button::L.box_size;
 pub const FOOTER_EDGE: f32 = 14.0;
 pub const FOOTER_ABOVE: f32 = 10.0;
 pub const FOOTER_HERO_ABOVE: f32 = 5.5;
+pub const FOOTERLESS_BELOW: f32 = 9.5;
 pub const GO_BEFORE: f32 = 8.0;
 const COMPACT_PAD: f32 = 3.0;
 pub const GO_MIN_WIDTH: f32 = 99.0;
@@ -74,12 +90,21 @@ pub const LIST_BELOW: f32 = 2.0;
 pub const DROPDOWN_LIST_BELOW: f32 = 6.0;
 pub const ROW_HEIGHT: f32 = 36.0;
 pub const ROW_GAP_Y: f32 = space::XXS;
+#[cfg(test)]
 const ROW_PITCH: f32 = ROW_HEIGHT + 2.0 * ROW_GAP_Y;
 pub const ROW_PAD_X: f32 = 13.0;
 pub const ROW_GAP: f32 = 11.0;
 pub const ROW_ICON: f32 = 13.0;
 pub const ROW_CALC_ICON: f32 = 14.0;
 pub const ROW_ICON_BOX: f32 = 16.0;
+pub const ICON_TILE: f32 = 24.0;
+pub const ICON_TILE_RADIUS: f32 = 5.0;
+pub const HINT_KEY_HEIGHT: f32 = 24.0;
+pub const HINT_KEY_PAD_X: f32 = 6.0;
+pub const HINT_KEY_RADIUS: f32 = 5.0;
+pub const HINT_GAP: f32 = 8.0;
+pub const SELECTED_ALPHA_DARK: f32 = ardia_theme::tokens::COMMAND_BAR_POWER_UP_ALPHA_DARK;
+pub const SELECTED_ALPHA_LIGHT: f32 = ardia_theme::tokens::COMMAND_BAR_POWER_UP_ALPHA_LIGHT;
 pub const SCOPE_HEIGHT: f32 = 26.0;
 pub const SCOPE_HERO_HEIGHT: f32 = 28.0;
 pub const SCOPE_LEFT: f32 = 7.0;
@@ -89,6 +114,7 @@ pub const SCOPE_FAVICON: f32 = 14.0;
 pub const SCOPE_MAX_WIDTH: f32 = 220.0;
 pub const HERO_RADIUS: f32 = ardia_theme::layout::command_bar::NTP_RADIUS;
 pub const HAIRLINE: f32 = crate::primitives::tokens::HAIRLINE;
+pub const DIVIDER: f32 = 1.0;
 pub const HERO_INSET: f32 = 0.5;
 pub fn font_panel() -> f32 {
     crate::primitives::tokens::type_size::body()
@@ -121,6 +147,9 @@ pub fn footer_height(hero: bool) -> f32 {
 }
 
 pub fn field_font(variant: Variant) -> f32 {
+    if let Some(size) = variant.tuned(Metric::CommandBarInputText) {
+        return size;
+    }
     match variant {
         Variant::Hero => font_hero(),
         Variant::Floating | Variant::Dropdown => font_title(),
@@ -137,13 +166,18 @@ pub fn field_lift(variant: Variant) -> f32 {
 }
 
 pub fn field_style(look: &Look, variant: Variant) -> InputStyle {
+    let themed = InputStyle::themed(look, FieldSurface::NtpBarSolid);
     InputStyle {
+        text: command_text(&look.theme.roles, variant, themed.text),
         font_size: field_font(variant),
-        ..InputStyle::themed(look, FieldSurface::NtpBarSolid)
+        ..themed
     }
 }
 
 pub fn field_row_height(variant: Variant, compact: bool) -> f32 {
+    if let Some(height) = variant.tuned(Metric::CommandBarInputHeight) {
+        return height;
+    }
     match variant {
         Variant::Hero => HERO_ROW,
         Variant::Dropdown => DROPDOWN_ROW,
@@ -204,14 +238,6 @@ pub fn url_field_shape(c: &Chrome) -> Option<(Rect, f32)> {
     })
 }
 
-pub fn panel_radius(variant: Variant) -> f32 {
-    if variant == Variant::Dropdown {
-        ardia_theme::tokens::radius::card()
-    } else {
-        HERO_RADIUS
-    }
-}
-
 pub fn sidebar_field_anchor(c: &Chrome) -> Option<UrlAnchor> {
     if ardia_theme::theme_look::hides("addressField")
         || ardia_theme::theme_look::address_field_bottom()
@@ -220,9 +246,9 @@ pub fn sidebar_field_anchor(c: &Chrome) -> Option<UrlAnchor> {
     }
     let shown = c.layout.shown_sidebar()?;
     Some(UrlAnchor {
-        left: shown.x + sidebar::INSET,
-        top: shown.y + c.layout.first_row_top - ARC_FIELD_GAP - ARC_FIELD_ROW,
-        width: (shown.w - 2.0 * sidebar::INSET).max(0.0),
+        left: shown.x + sidebar::inset(),
+        top: shown.y + c.layout.first_row_top - field_gap() - sidebar::field_height(),
+        width: (shown.w - 2.0 * sidebar::inset()).max(0.0),
     })
 }
 
@@ -237,7 +263,7 @@ pub fn dropdown_field_row(c: &Chrome) -> f32 {
     if c.window.kind == WindowKind::LittleArdia {
         crate::little_ardia::small_chrome::SMALL_FIELD_HEIGHT
     } else {
-        ARC_FIELD_ROW
+        sidebar::field_height()
     }
 }
 
@@ -252,7 +278,7 @@ pub fn panel_frame(c: &Chrome, variant: Variant, has_results: bool) -> Frame {
                 width: bar.w,
             }
         }
-        Variant::Floating => centred_frame(c.layout.card, width),
+        Variant::Floating => floating_frame(c.layout.card, width),
         Variant::Dropdown => match dropdown_anchor(c) {
             Some(anchor) => dropdown_frame(anchor, c.layout.trailing, width),
             None => centred_frame(c.layout.card, width),
@@ -351,6 +377,57 @@ pub fn suggestion_icon(c: &Chrome, s: &Suggestion, tint: Hsla) -> AnyElement {
     }
 }
 
+fn favicon_row(s: &Suggestion) -> bool {
+    matches!(
+        s,
+        Suggestion::Page { .. } | Suggestion::Provider { .. } | Suggestion::Extension { .. }
+    )
+}
+
+fn row_icon(c: &Chrome, s: &Suggestion, variant: Variant, selected: bool) -> AnyElement {
+    let glyph = suggestion_icon(c, s, c.p.text_secondary);
+    match icon_tile(&c.look.theme.roles, variant).filter(|_| selected && favicon_row(s)) {
+        Some((fill, size, radius)) => {
+            let out = (size - ROW_ICON_BOX) / 2.0;
+            div()
+                .debug_selector(|| "suggestion-icon-tile".into())
+                .flex_none()
+                .relative()
+                .size(px(ROW_ICON_BOX))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(-out))
+                        .top(px(-out))
+                        .size(px(size))
+                        .rounded(px(radius))
+                        .bg(fill),
+                )
+                .child(div().relative().size(px(ROW_ICON_BOX)).child(glyph))
+                .into_any_element()
+        }
+        None => glyph,
+    }
+}
+
+pub fn leading_icon_size(variant: Variant) -> f32 {
+    variant
+        .tuned(Metric::CommandBarIconSize)
+        .unwrap_or(LEADING_ICON)
+}
+
+pub fn field_row_insets(variant: Variant) -> (f32, f32, f32) {
+    let (left, right, gap) = match variant {
+        Variant::Dropdown => (DROPDOWN_LEFT, DROPDOWN_RIGHT, DROPDOWN_GAP),
+        _ => (PANEL_ICON_LEFT, FIELD_RIGHT, PANEL_GAP),
+    };
+    let left = variant.tuned(Metric::CommandBarIconLeft).unwrap_or(left);
+    let gap = variant
+        .tuned(Metric::CommandBarTextLeft)
+        .map_or(gap, |text| (text - left - ICON_SLOT).max(0.0));
+    (left, right, gap)
+}
+
 fn leading_icon(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> AnyElement {
     let current = panel.and_then(|p| p.chosen());
     let typed = panel.is_some_and(|p| !p.typed().is_empty() || p.scope.is_some());
@@ -385,7 +462,7 @@ fn leading_icon(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> A
                 c.p.text
             };
             slot.h(px(ICON_SLOT))
-                .child(icon(glyph, LEADING_ICON, tint))
+                .child(icon(glyph, leading_icon_size(variant), tint))
                 .into_any_element()
         }
     }
@@ -493,23 +570,40 @@ fn static_field(c: &Chrome, variant: Variant) -> AnyElement {
         .into_any_element()
 }
 
-fn row_title(c: &Chrome, index: usize, s: &Suggestion) -> AnyElement {
-    let (title, accessory) = suggestion_labels(s);
+fn row_title(
+    c: &Chrome,
+    index: usize,
+    s: &Suggestion,
+    variant: Variant,
+    selected: bool,
+) -> AnyElement {
+    let (title, accessory) = row_labels(s, open_tab_host(variant));
+    let roles = &c.look.theme.roles;
+    let (text, secondary) = selected
+        .then(|| command_selected_text(roles, variant))
+        .flatten()
+        .unwrap_or_else(|| {
+            (
+                command_text(roles, variant, c.p.text),
+                command_secondary_text(roles, variant, c.p.text_secondary),
+            )
+        });
     div()
         .debug_selector(move || format!("suggestion-title-{index}"))
+        .when_some(row_weight(variant), |this, weight| this.font_weight(weight))
         .flex_shrink(1.)
         .min_w_0()
         .overflow_hidden()
         .flex()
         .items_center()
         .whitespace_nowrap()
-        .text_size(px(font_title()))
+        .text_size(px(row_font(variant)))
         .child(
             div()
                 .flex_shrink(0.)
                 .max_w_full()
                 .truncate()
-                .text_color(c.p.text)
+                .text_color(text)
                 .child(SharedString::from(title)),
         )
         .when_some(accessory, |this, accessory| {
@@ -518,8 +612,57 @@ fn row_title(c: &Chrome, index: usize, s: &Suggestion) -> AnyElement {
                     .flex_shrink(1.)
                     .min_w_0()
                     .truncate()
-                    .text_color(c.p.text_secondary)
+                    .text_color(secondary)
                     .child(SharedString::from(format!(" — {accessory}"))),
+            )
+        })
+        .into_any_element()
+}
+
+pub fn split_tab_hint(hint: String) -> (String, bool) {
+    match hint
+        .strip_suffix("  \u{21e5}")
+        .or_else(|| hint.strip_suffix('\u{21e5}'))
+    {
+        Some(prefix) => (prefix.trim_end().to_owned(), true),
+        None => (hint, false),
+    }
+}
+
+fn field_hint(c: &Chrome, variant: Variant, hint: String) -> AnyElement {
+    let (label, tab) = split_tab_hint(hint);
+    let roles = &c.look.theme.roles;
+    let key_fill = if themed_overlay_role(variant, "commandBarHintKey", roles.dark) {
+        hsla(roles.command_bar_hint_key)
+    } else {
+        c.p.command_hover
+    };
+    div()
+        .debug_selector(|| "command-field-hint".into())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(HINT_GAP))
+        .whitespace_nowrap()
+        .text_size(px(row_font(variant)))
+        .child(
+            div()
+                .text_color(command_secondary_text(roles, variant, c.p.text_tertiary))
+                .child(SharedString::from(label)),
+        )
+        .when(tab, |this| {
+            this.child(
+                div()
+                    .debug_selector(|| "command-field-hint-key".into())
+                    .flex_none()
+                    .h(px(HINT_KEY_HEIGHT))
+                    .px(px(HINT_KEY_PAD_X))
+                    .rounded(px(HINT_KEY_RADIUS))
+                    .bg(key_fill)
+                    .flex()
+                    .items_center()
+                    .text_color(command_text(roles, variant, c.p.text_secondary))
+                    .child(SharedString::new_static("Tab")),
             )
         })
         .into_any_element()
@@ -527,16 +670,18 @@ fn row_title(c: &Chrome, index: usize, s: &Suggestion) -> AnyElement {
 
 fn suggestion_row(
     c: &Chrome,
+    variant: Variant,
     index: usize,
     s: &Suggestion,
     selected: bool,
     trailing: Option<String>,
     live: bool,
 ) -> AnyElement {
+    let moved = trailing.is_some() && hint_in_field(variant);
     let hint = trailing.or_else(|| row_hint(s));
     let removable = live && removable_url(Some(s)).is_some();
     let group = SharedString::from(format!("suggestion-row-{index}"));
-    let selected_fill = hsla(c.look.theme.command_bar_selected());
+    let row_fill = hsla(selected_fill(&c.look.theme, variant));
     let pick = c.emit.clone();
     let remove = c.emit.clone();
     let remove_shown = removable;
@@ -544,26 +689,19 @@ fn suggestion_row(
         (title, Some(accessory)) => format!("{title} \u{2014} {accessory}"),
         (title, None) => title,
     };
-    let parsed_hint = hint.map(|hint| {
-        match hint
-            .strip_suffix("  \u{21e5}")
-            .or_else(|| hint.strip_suffix('\u{21e5}'))
-        {
-            Some(prefix) => (prefix.trim_end().to_owned(), true),
-            None => (hint, false),
-        }
-    });
+    let parsed_hint = hint.map(split_tab_hint);
     let spoken = match &parsed_hint {
         Some((label, true)) => format!("{spoken} \u{2014} {label}, Press Tab"),
         Some((label, false)) => format!("{spoken} \u{2014} {label}"),
         None => spoken,
     };
+    let parsed_hint = parsed_hint.filter(|_| !moved);
     ListRow::command_option_with(
         ("suggestion", index),
         crate::i18n::shared(spoken.into()),
         selected,
         CommandOptionLook {
-            fill: selected_fill,
+            fill: row_fill,
             hover: c.p.command_hover,
             inset: ROW_PAD_X,
             gap: ROW_GAP,
@@ -571,8 +709,9 @@ fn suggestion_row(
     )
     .debug_selector(move || format!("suggestion-{index}"))
     .group(group.clone())
-    .h(px(ROW_HEIGHT))
-    .my(px(ROW_GAP_Y))
+    .h(px(row_height(variant)))
+    .my(px(row_gap_y(variant)))
+    .rounded(px(row_radius(variant)))
     .when(live, |this| {
         this.on_click(move |_, window, cx| pick.send(Msg::Panel(PanelMsg::Pick(index)), window, cx))
     })
@@ -580,9 +719,9 @@ fn suggestion_row(
         div()
             .flex_none()
             .debug_selector(move || format!("suggestion-icon-{index}"))
-            .child(suggestion_icon(c, s, c.p.text_secondary)),
+            .child(row_icon(c, s, variant, selected)),
     )
-    .child(row_title(c, index, s))
+    .child(row_title(c, index, s, variant, selected))
     .child(div().flex_1())
     .when_some(parsed_hint, |this, (label, has_tab)| {
         this.child(
@@ -647,7 +786,25 @@ pub fn list_height(c: &Chrome, variant: Variant, rows: usize) -> f32 {
     if rows == 0 {
         0.0
     } else {
-        rows as f32 * snap(c, ROW_PITCH) + snap(c, list_below(variant))
+        rows as f32 * snap(c, row_pitch(variant)) + snap(c, list_below(variant))
+    }
+}
+
+pub fn footer_shown(variant: Variant) -> bool {
+    match variant {
+        Variant::Dropdown => false,
+        Variant::Hero => true,
+        Variant::Panel | Variant::Floating => !ardia_theme::theme_look::hides("commandBarFooter"),
+    }
+}
+
+pub fn bottom_height(variant: Variant, list: f32) -> f32 {
+    match variant {
+        Variant::Dropdown => 0.0,
+        Variant::Hero => footer_height(true),
+        _ if footer_shown(variant) => footer_height(false),
+        _ if list > 0.0 => FOOTERLESS_BELOW,
+        _ => 0.0,
     }
 }
 
@@ -655,7 +812,7 @@ pub fn panel_height(c: &Chrome, variant: Variant, list: f32) -> f32 {
     let bottom = match variant {
         Variant::Dropdown => 0.0,
         Variant::Hero => snap(c, footer_height(true)),
-        _ => snap(c, footer_height(false)),
+        _ => snap(c, bottom_height(variant, list)),
     };
     field_height(c, variant) + list + bottom
 }
@@ -759,10 +916,7 @@ fn body(
         None => static_field(c, variant),
     };
     let scope = panel.and_then(|p| p.scope.as_ref());
-    let (left, right, gap) = match variant {
-        Variant::Dropdown => (DROPDOWN_LEFT, DROPDOWN_RIGHT, DROPDOWN_GAP),
-        _ => (PANEL_ICON_LEFT, FIELD_RIGHT, PANEL_GAP),
-    };
+    let (left, right, gap) = field_row_insets(variant);
     let field_row = div()
         .flex_none()
         .flex()
@@ -774,6 +928,12 @@ fn body(
         .child(leading_icon(c, variant, panel))
         .when_some(scope, |this, scope| this.child(scope_chip(c, scope, hero)))
         .child(field)
+        .when_some(
+            panel
+                .filter(|_| hint_in_field(variant))
+                .and_then(|p| p.tab_scope_hint()),
+            |this, hint| this.child(field_hint(c, variant, hint)),
+        )
         .when(
             dropdown
                 && c.window.kind != WindowKind::LittleArdia
@@ -794,10 +954,52 @@ fn body(
             panel.and_then(|p| suggestion_list(c, p, variant)),
             |this, list| this.child(list),
         )
-        .when(!dropdown, |this| {
+        .when(footer_shown(variant), |this| {
             this.child(layout::footer(c, hero, width, panel))
+        })
+        .when(!dropdown && !footer_shown(variant), |this| {
+            this.pb(px(FOOTERLESS_BELOW))
         });
+    let divider = command_divider(&c.look.theme.roles, variant)
+        .filter(|_| panel.is_some_and(|p| p.list_shown() && !p.result.items.is_empty()));
+    let field_row = field_row.when_some(divider, |this, line| {
+        this.relative().child(
+            div()
+                .debug_selector(|| "command-divider".into())
+                .absolute()
+                .left(px(divider_inset(variant)))
+                .right(px(divider_inset(variant)))
+                .bottom_0()
+                .h(px(DIVIDER))
+                .bg(line),
+        )
+    });
     div().flex().flex_col().child(field_row).child(rows)
+}
+
+fn surface_colors(p: &crate::look::Palette, variant: Variant) -> (gpui::Hsla, gpui::Hsla) {
+    let themed = |name| !variant.hero() && ardia_theme::theme_file::themed_role_for(name, p.dark);
+    (
+        if themed("commandBarPanel") {
+            p.command_panel
+        } else {
+            p.ntp_bar
+        },
+        if themed("commandBarBorder") {
+            p.command_border
+        } else {
+            p.ntp_bar_border
+        },
+    )
+}
+
+fn dialog_shadow(roles: &ardia_theme::ColorRoles, variant: Variant) -> (f32, f32) {
+    let dialog = ardia_theme::tokens::shadow::DIALOG;
+    if variant.overlay() {
+        (roles.command_bar_shadow_y, roles.command_bar_shadow_blur)
+    } else {
+        (dialog.offset[1], dialog.radius)
+    }
 }
 
 pub fn surface_shadows(p: &crate::look::Palette, variant: Variant) -> Vec<gpui::BoxShadow> {
@@ -814,17 +1016,35 @@ pub fn surface_shadows(p: &crate::look::Palette, variant: Variant) -> Vec<gpui::
     }
 }
 
+fn command_shadows(c: &Chrome, variant: Variant) -> Vec<gpui::BoxShadow> {
+    if variant.hero() {
+        return surface_shadows(c.p, variant);
+    }
+    let dialog = ardia_theme::tokens::shadow::DIALOG;
+    let (y, blur) = dialog_shadow(&c.look.theme.roles, variant);
+    vec![level_shadow(
+        c.p.panel_shadow,
+        &ardia_theme::tokens::ShadowLevel {
+            radius: blur,
+            offset: [dialog.offset[0], y],
+            ..dialog
+        },
+    )]
+}
+
 fn surface(c: &Chrome, variant: Variant, radius: f32) -> gpui::Div {
     let p = c.p;
+    let (fill, edge) = surface_colors(p, variant);
+    let material = material_tint(&c.look.theme.roles, variant, reduce_transparency()).is_some();
     let base = div()
         .rounded(px(radius))
-        .bg(p.ntp_bar)
+        .when(!material, |this| this.bg(fill))
         .border(px(HAIRLINE))
-        .border_color(p.ntp_bar_border);
+        .border_color(edge);
     if variant.hero() {
         base.p(px(HERO_INSET)).shadow(surface_shadows(p, variant))
     } else {
-        base.shadow(surface_shadows(p, variant))
+        base.shadow(command_shadows(c, variant))
     }
 }
 
@@ -879,6 +1099,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
         None => (frame.left, frame.top, frame.width),
     };
     let clip = pose.as_ref().and_then(|pose| pose.clip);
+    let material = material_tint(&c.look.theme.roles, variant, reduce_transparency());
     let outline = pose.as_ref().map_or(radius, |pose| pose.radius);
     let inset = layout::panel_inset(c, variant.hero());
     let shell = if c.p.glass {
@@ -937,6 +1158,19 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
                         keys.send(Msg::Panel(PanelMsg::Key(key)), window, cx);
                     }
                 })
+        })
+        .when_some(material, |this, tint| {
+            this.child(crate::primitives::controls::theme_backdrop_layer(
+                outline, HAIRLINE, c.p,
+            ))
+            .child(
+                div()
+                    .debug_selector(|| "command-panel-material".into())
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(ardia_theme::tokens::concentric(outline, HAIRLINE)))
+                    .bg(tint),
+            )
         })
         .child(
             div()
@@ -1067,5 +1301,556 @@ mod tests {
         assert!((PANEL_ICON_LEFT + ICON_SLOT + PANEL_GAP - ROW_TEXT_LEFT).abs() < 1e-4);
         assert_eq!((ROW_ICON_CENTER, ROW_TEXT_LEFT), (29.0, 48.0));
         assert!((HERO_INSET * 2.0 + HERO_ROW + footer_height(true) - 112.0).abs() < 1e-4);
+    }
+
+    fn palettes() -> Vec<crate::look::Palette> {
+        [false, true]
+            .into_iter()
+            .map(|dark| {
+                let theme = ardia_theme::Theme::preset(
+                    ardia_theme::ThemeFamily::Preset(ardia_theme::ProfileColor::Plum),
+                    dark,
+                );
+                crate::look::Palette::new(&theme, &theme.treatment(), ardia_theme::RgbaColor::WHITE)
+            })
+            .collect()
+    }
+
+    const DIALOG_SHADOW: (f32, f32) = (
+        ardia_theme::tokens::shadow::DIALOG.offset[1],
+        ardia_theme::tokens::shadow::DIALOG.radius,
+    );
+
+    const EVERY_VARIANT: [Variant; 4] = [
+        Variant::Panel,
+        Variant::Floating,
+        Variant::Hero,
+        Variant::Dropdown,
+    ];
+
+    const OVERLAY_VARIANTS: [Variant; 3] = [Variant::Panel, Variant::Floating, Variant::Dropdown];
+
+    fn command_bar_theme() -> ardia_theme::theme_file::ParsedTheme {
+        let file = ardia_theme::theme_file::parse_theme_file(
+            "t.json",
+            r##"{"light":{"commandBarPanel":"#F9F9F9","commandBarBorder":"#00000026"},
+                "dark":{"commandBarPanel":"#161616","commandBarBorder":"#FFFFFF1A"}}"##,
+        );
+        assert!(file.problems.is_empty(), "{:?}", file.problems);
+        file
+    }
+
+    #[test]
+    fn with_no_theme_every_surface_keeps_the_bar_colours() {
+        let _here = ardia_theme::theme_file::base_theme_here(None);
+        for p in palettes() {
+            for variant in EVERY_VARIANT {
+                assert_eq!(surface_colors(&p, variant), (p.ntp_bar, p.ntp_bar_border));
+            }
+        }
+    }
+
+    #[test]
+    fn a_theme_that_sets_other_roles_keeps_the_bar_colours() {
+        let file = ardia_theme::theme_file::parse_theme_file(
+            "t.json",
+            r##"{"light":{"tabHover":"#0E0F101A"},"dark":{"tabHover":"#FAFBFF26"}}"##,
+        );
+        let _here = ardia_theme::theme_file::base_theme_here(file.roles);
+        for p in palettes() {
+            for variant in EVERY_VARIANT {
+                assert_eq!(surface_colors(&p, variant), (p.ntp_bar, p.ntp_bar_border));
+            }
+        }
+    }
+
+    #[test]
+    fn themed_command_bar_colours_reach_the_command_bar_overlay() {
+        let _here = ardia_theme::theme_file::base_theme_here(command_bar_theme().roles);
+        for (p, dark) in palettes().into_iter().zip([false, true]) {
+            let roles = ardia_theme::theme_file::base_roles(dark);
+            for variant in OVERLAY_VARIANTS {
+                assert_eq!(
+                    surface_colors(&p, variant),
+                    (
+                        crate::primitives::theme_bridge::hsla(roles.command_bar_panel),
+                        crate::primitives::theme_bridge::hsla(roles.command_bar_border)
+                    )
+                );
+                assert_ne!(surface_colors(&p, variant).0, p.ntp_bar);
+            }
+        }
+    }
+
+    #[test]
+    fn themed_command_bar_colours_leave_the_new_tab_search_bar_alone() {
+        let _here = ardia_theme::theme_file::base_theme_here(command_bar_theme().roles);
+        for p in palettes() {
+            assert_eq!(
+                surface_colors(&p, Variant::Hero),
+                (p.ntp_bar, p.ntp_bar_border)
+            );
+        }
+    }
+
+    #[test]
+    fn a_command_bar_colour_themed_in_one_appearance_leaves_the_other_stock() {
+        let file = ardia_theme::theme_file::parse_theme_file(
+            "t.json",
+            r##"{"dark":{"commandBarPanel":"#161616","commandBarBorder":"#FFFFFF1A"}}"##,
+        );
+        let _here = ardia_theme::theme_file::base_theme_here(file.roles);
+        let palettes = palettes();
+        let (light, dark) = (&palettes[0], &palettes[1]);
+        assert_eq!(
+            surface_colors(light, Variant::Panel),
+            (light.ntp_bar, light.ntp_bar_border)
+        );
+        assert_eq!(
+            surface_colors(dark, Variant::Panel),
+            (dark.command_panel, dark.command_border)
+        );
+    }
+
+    #[test]
+    fn a_theme_may_set_only_the_command_bar_border() {
+        let file = ardia_theme::theme_file::parse_theme_file(
+            "t.json",
+            r##"{"light":{"commandBarBorder":"#00000026"},"dark":{"commandBarBorder":"#FFFFFF1A"}}"##,
+        );
+        let _here = ardia_theme::theme_file::base_theme_here(file.roles);
+        for p in palettes() {
+            let (fill, edge) = surface_colors(&p, Variant::Panel);
+            assert_eq!(fill, p.ntp_bar);
+            assert_eq!(edge, p.command_border);
+        }
+    }
+
+    struct TunedLook;
+
+    impl Drop for TunedLook {
+        fn drop(&mut self) {
+            ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        }
+    }
+
+    fn tuned(metrics: &[(Metric, f32)]) -> TunedLook {
+        let mut look = ardia_theme::theme_look::ThemeLook::default();
+        for (metric, value) in metrics {
+            look.tuned[*metric as usize] = Some(*value);
+        }
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Override(
+            Box::new(look),
+        ));
+        TunedLook
+    }
+
+    fn untuned() -> TunedLook {
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        TunedLook
+    }
+
+    const COMMAND_BAR_LOOK: [(Metric, f32); 8] = [
+        (Metric::CommandBarInputHeight, 64.0),
+        (Metric::CommandBarRowHeight, 46.0),
+        (Metric::CommandBarRowGap, 4.0),
+        (Metric::CommandBarRowRadius, 7.0),
+        (Metric::CommandBarRadius, 14.0),
+        (Metric::CommandBarRowInset, 9.5),
+        (Metric::CommandBarInputText, 20.0),
+        (Metric::CommandBarRowText, 14.0),
+    ];
+
+    #[test]
+    fn an_untuned_command_bar_keeps_every_measure() {
+        let _look = untuned();
+        for variant in EVERY_VARIANT {
+            assert_eq!(row_height(variant), ROW_HEIGHT);
+            assert_eq!(row_gap_y(variant), ROW_GAP_Y);
+            assert_eq!(row_radius(variant), ardia_theme::tokens::radius::control());
+            assert_eq!(row_font(variant), font_title());
+            assert_eq!(row_pitch(variant), ROW_PITCH);
+        }
+        assert_eq!(
+            panel_radius(Variant::Dropdown),
+            ardia_theme::tokens::radius::card()
+        );
+        assert_eq!(list_x(Variant::Dropdown), DROPDOWN_LIST_X);
+        for variant in [Variant::Panel, Variant::Floating, Variant::Hero] {
+            assert_eq!(panel_radius(variant), HERO_RADIUS);
+            assert_eq!(list_x(variant), LIST_X);
+        }
+        assert_eq!(field_row_height(Variant::Floating, false), PANEL_ROW);
+        assert_eq!(field_font(Variant::Floating), 15.0);
+    }
+
+    #[test]
+    fn a_tuned_command_bar_reshapes_the_overlay() {
+        let _look = tuned(&COMMAND_BAR_LOOK);
+        for variant in OVERLAY_VARIANTS.into_iter().filter(|v| v.overlay()) {
+            assert_eq!(field_row_height(variant, false), 64.0);
+            assert_eq!(field_row_height(variant, true), 64.0);
+            assert_eq!(row_height(variant), 46.0);
+            assert_eq!(row_gap_y(variant), 2.0);
+            assert_eq!(row_radius(variant), 7.0);
+            assert_eq!(panel_radius(variant), 14.0);
+            assert_eq!(list_x(variant), 9.5);
+            assert_eq!(field_font(variant), 20.0);
+            assert_eq!(row_font(variant), 14.0);
+            assert_eq!(row_pitch(variant), 50.0);
+        }
+    }
+
+    #[test]
+    fn an_untuned_field_row_keeps_its_icon_and_text_where_they_were() {
+        let _look = untuned();
+        assert_eq!(
+            field_row_insets(Variant::Panel),
+            (PANEL_ICON_LEFT, FIELD_RIGHT, PANEL_GAP)
+        );
+        assert_eq!(
+            field_row_insets(Variant::Floating),
+            (PANEL_ICON_LEFT, FIELD_RIGHT, PANEL_GAP)
+        );
+        assert_eq!(
+            field_row_insets(Variant::Hero),
+            (PANEL_ICON_LEFT, FIELD_RIGHT, PANEL_GAP)
+        );
+        assert_eq!(
+            field_row_insets(Variant::Dropdown),
+            (DROPDOWN_LEFT, DROPDOWN_RIGHT, DROPDOWN_GAP)
+        );
+        for variant in EVERY_VARIANT {
+            assert_eq!(leading_icon_size(variant), LEADING_ICON);
+        }
+    }
+
+    #[test]
+    fn a_tuned_field_row_moves_the_overlay_icon_and_text_only() {
+        let _look = tuned(&[
+            (Metric::CommandBarIconLeft, 23.0),
+            (Metric::CommandBarTextLeft, 53.0),
+            (Metric::CommandBarIconSize, 13.0),
+        ]);
+        for variant in [Variant::Panel, Variant::Floating] {
+            let (left, _, gap) = field_row_insets(variant);
+            assert_eq!(left, 23.0);
+            assert!((left + ICON_SLOT + gap - 53.0).abs() < 1e-4);
+            assert_eq!(leading_icon_size(variant), 13.0);
+        }
+        assert_eq!(
+            field_row_insets(Variant::Hero),
+            (PANEL_ICON_LEFT, FIELD_RIGHT, PANEL_GAP)
+        );
+        assert_eq!(
+            field_row_insets(Variant::Dropdown),
+            (DROPDOWN_LEFT, DROPDOWN_RIGHT, DROPDOWN_GAP)
+        );
+        assert_eq!(leading_icon_size(Variant::Hero), LEADING_ICON);
+        assert_eq!(leading_icon_size(Variant::Dropdown), LEADING_ICON);
+    }
+
+    #[test]
+    fn a_text_edge_inside_the_icon_never_makes_a_negative_gap() {
+        let _look = tuned(&[
+            (Metric::CommandBarIconLeft, 40.0),
+            (Metric::CommandBarTextLeft, 32.0),
+        ]);
+        assert_eq!(field_row_insets(Variant::Floating).2, 0.0);
+    }
+
+    #[test]
+    fn a_tuned_command_bar_leaves_the_new_tab_bar_and_sidebar_dropdown_alone() {
+        let _look = tuned(&COMMAND_BAR_LOOK);
+        assert_eq!(field_row_height(Variant::Hero, false), 60.0);
+        assert_eq!(field_row_height(Variant::Dropdown, false), 44.0);
+        assert_eq!(field_font(Variant::Hero), 17.0);
+        assert_eq!(field_font(Variant::Dropdown), 15.0);
+        for variant in [Variant::Hero, Variant::Dropdown] {
+            assert_eq!(row_height(variant), ROW_HEIGHT);
+            assert_eq!(row_radius(variant), ardia_theme::tokens::radius::control());
+            assert_eq!(row_font(variant), font_title());
+        }
+        assert_eq!(panel_radius(Variant::Hero), HERO_RADIUS);
+        assert_eq!(
+            panel_radius(Variant::Dropdown),
+            ardia_theme::tokens::radius::card()
+        );
+    }
+
+    #[test]
+    fn the_default_command_bar_shadow_and_divider_are_todays() {
+        let _here = ardia_theme::theme_file::base_theme_here(None);
+        for dark in [false, true] {
+            let roles = ardia_theme::theme_file::base_roles(dark);
+            for variant in EVERY_VARIANT {
+                assert_eq!(dialog_shadow(&roles, variant), DIALOG_SHADOW);
+                assert_eq!(command_divider(&roles, variant), None);
+                let stock = gpui::red();
+                assert_eq!(command_text(&roles, variant, stock), stock);
+                assert_eq!(command_secondary_text(&roles, variant, stock), stock);
+            }
+        }
+    }
+
+    #[test]
+    fn themed_command_bar_shadow_divider_and_text_reach_only_the_overlay() {
+        let file = ardia_theme::theme_file::parse_theme_file(
+            "t.json",
+            r##"{"light":{"commandBarDivider":"#0000001A","commandBarText":"#000000CC",
+                "commandBarSecondaryText":"#00000054","commandBarShadowBlur":16,"commandBarShadowY":16},
+                "dark":{"commandBarDivider":"#FFFFFF1A","commandBarText":"#FFFFFFCC",
+                "commandBarSecondaryText":"#FFFFFF54","commandBarShadowBlur":16,"commandBarShadowY":16}}"##,
+        );
+        assert!(file.problems.is_empty(), "{:?}", file.problems);
+        let _here = ardia_theme::theme_file::base_theme_here(file.roles);
+        let stock = gpui::red();
+        for dark in [false, true] {
+            let roles = ardia_theme::theme_file::base_roles(dark);
+            for variant in OVERLAY_VARIANTS.into_iter().filter(|v| v.overlay()) {
+                assert_eq!(dialog_shadow(&roles, variant), (16.0, 16.0));
+                assert_eq!(
+                    command_divider(&roles, variant),
+                    Some(hsla(roles.command_bar_divider))
+                );
+                assert_eq!(
+                    command_text(&roles, variant, stock),
+                    hsla(roles.command_bar_text)
+                );
+                assert_eq!(
+                    command_secondary_text(&roles, variant, stock),
+                    hsla(roles.command_bar_secondary_text)
+                );
+            }
+            for variant in [Variant::Hero, Variant::Dropdown] {
+                assert_eq!(dialog_shadow(&roles, variant), DIALOG_SHADOW);
+                assert_eq!(command_divider(&roles, variant), None);
+                assert_eq!(command_text(&roles, variant, stock), stock);
+            }
+        }
+    }
+
+    #[test]
+    fn the_default_selection_hint_and_material_are_todays() {
+        let _here = ardia_theme::theme_file::base_theme_here(None);
+        let _look = untuned();
+        for dark in [false, true] {
+            let roles = ardia_theme::theme_file::base_roles(dark);
+            let alpha = if dark {
+                SELECTED_ALPHA_DARK
+            } else {
+                SELECTED_ALPHA_LIGHT
+            };
+            for variant in EVERY_VARIANT {
+                assert_eq!(selected_alpha(&roles, variant), alpha);
+                assert_eq!(command_selected_text(&roles, variant), None);
+                assert_eq!(icon_tile(&roles, variant), None);
+                assert_eq!(row_weight(variant), None);
+                assert_eq!(divider_inset(variant), 0.0);
+                assert!(!hint_in_field(variant));
+                assert!(!open_tab_host(variant));
+                assert_eq!(material_tint(&roles, variant, false), None);
+                assert_eq!(
+                    crate::omnibox::suggestion_limit(variant),
+                    crate::omnibox::SUGGESTION_LIMIT
+                );
+            }
+        }
+    }
+
+    fn selection_theme() -> ardia_theme::theme_file::ParsedTheme {
+        let file = ardia_theme::theme_file::parse_theme_file(
+            "t.json",
+            r##"{"light":{"commandBarSelectedOpacity":0.62,"commandBarSelectedText":"#FFFFFF",
+                "commandBarSelectedSecondaryText":"#FFFFFF99","commandBarIconTile":"#FFFFFF",
+                "commandBarMaterialTint":"#F9F9F9D9","commandBarHintKey":"#0000000D"},
+                "dark":{"commandBarSelectedOpacity":0.8,"commandBarSelectedText":"#FFFFFF",
+                "commandBarIconTile":"#FFFFFF","commandBarMaterialTint":"#161616D9",
+                "commandBarHintKey":"#FFFFFF14"}}"##,
+        );
+        assert!(file.problems.is_empty(), "{:?}", file.problems);
+        file
+    }
+
+    #[test]
+    fn themed_selection_and_material_reach_only_the_overlay() {
+        let _here = ardia_theme::theme_file::base_theme_here(selection_theme().roles);
+        let _look = untuned();
+        for dark in [false, true] {
+            let roles = ardia_theme::theme_file::base_roles(dark);
+            let stock = if dark {
+                SELECTED_ALPHA_DARK
+            } else {
+                SELECTED_ALPHA_LIGHT
+            };
+            for variant in OVERLAY_VARIANTS.into_iter().filter(|v| v.overlay()) {
+                assert_eq!(
+                    selected_alpha(&roles, variant),
+                    if dark { 0.8 } else { 0.62 }
+                );
+                let white = hsla(RgbaColor::WHITE);
+                let secondary = if dark {
+                    white
+                } else {
+                    hsla(roles.command_bar_selected_secondary_text)
+                };
+                assert_eq!(
+                    command_selected_text(&roles, variant),
+                    Some((white, secondary))
+                );
+                assert_eq!(
+                    icon_tile(&roles, variant),
+                    Some((white, ICON_TILE, ICON_TILE_RADIUS))
+                );
+                assert_eq!(
+                    material_tint(&roles, variant, false),
+                    Some(hsla(roles.command_bar_material_tint))
+                );
+                assert_eq!(material_tint(&roles, variant, true), None);
+            }
+            for variant in [Variant::Hero, Variant::Dropdown] {
+                assert_eq!(selected_alpha(&roles, variant), stock);
+                assert_eq!(command_selected_text(&roles, variant), None);
+                assert_eq!(icon_tile(&roles, variant), None);
+                assert_eq!(material_tint(&roles, variant, false), None);
+            }
+        }
+    }
+
+    #[test]
+    fn a_derived_selected_role_beats_the_power_up_tint_under_a_themed_opacity() {
+        let _here = ardia_theme::theme_file::base_theme_here(selection_theme().roles);
+        let _look = untuned();
+        let power_up = RgbaColor::rgba8(0xF2, 0x9B, 0xBB, 1.0);
+        let focus = RgbaColor::rgba8(0xD6, 0x8B, 0xAB, 1.0);
+        for dark in [false, true] {
+            let mut theme = ardia_theme::Theme::preset(
+                ardia_theme::ThemeFamily::Preset(ardia_theme::ProfileColor::Pink),
+                dark,
+            );
+            theme.power_up_color = Some(power_up);
+            let stock = ardia_theme::tokens::roles(dark).command_bar_selected;
+            for variant in [Variant::Panel, Variant::Floating] {
+                theme.roles.command_bar_selected = focus;
+                assert_eq!(selected_fill(&theme, variant), focus);
+                theme.roles.command_bar_selected = stock;
+                assert_eq!(
+                    selected_fill(&theme, variant),
+                    power_up.with_alpha(selected_alpha(&theme.roles, variant))
+                );
+            }
+            theme.roles.command_bar_selected = stock;
+            assert_eq!(
+                selected_fill(&theme, Variant::Hero),
+                theme.command_bar_selected()
+            );
+        }
+    }
+
+    #[test]
+    fn reduce_transparency_is_off_until_the_system_turns_it_on() {
+        assert!(!reduce_transparency());
+        set_reduce_transparency(true);
+        let on = reduce_transparency();
+        set_reduce_transparency(false);
+        assert!(on);
+        assert!(!reduce_transparency());
+    }
+
+    #[test]
+    fn tuned_row_extras_and_layout_keys_reach_only_the_overlay() {
+        let mut problems = Vec::new();
+        let mut doc = serde_json::Map::new();
+        doc.insert(
+            "layout".to_owned(),
+            serde_json::json!({"commandBarHint": "field", "openTabLabel": "host"}),
+        );
+        doc.insert(
+            "metrics".to_owned(),
+            serde_json::json!({"commandBar": {"dividerInset": 9.5, "iconTile": 26,
+                "iconTileRadius": 6, "rowWeight": 520, "maxRows": 5}}),
+        );
+        let look = ardia_theme::theme_look::parse_look("t.json", &doc, &mut problems);
+        assert!(problems.is_empty(), "{problems:?}");
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(look),
+        );
+        let _look = TunedLook;
+        let _here = ardia_theme::theme_file::base_theme_here(selection_theme().roles);
+        let roles = ardia_theme::theme_file::base_roles(true);
+        for variant in [Variant::Panel, Variant::Floating] {
+            assert!(hint_in_field(variant));
+            assert!(open_tab_host(variant));
+            assert_eq!(divider_inset(variant), 9.5);
+            assert_eq!(row_weight(variant), Some(FontWeight(500.0)));
+            assert_eq!(crate::omnibox::suggestion_limit(variant), 5);
+            assert_eq!(
+                icon_tile(&roles, variant),
+                Some((hsla(RgbaColor::WHITE), 26.0, 6.0))
+            );
+        }
+        for variant in [Variant::Hero, Variant::Dropdown] {
+            assert!(!hint_in_field(variant));
+            assert!(!open_tab_host(variant));
+            assert_eq!(divider_inset(variant), 0.0);
+            assert_eq!(row_weight(variant), None);
+            assert_eq!(
+                crate::omnibox::suggestion_limit(variant),
+                crate::omnibox::SUGGESTION_LIMIT
+            );
+        }
+    }
+
+    #[test]
+    fn a_tab_hint_splits_into_its_label_and_key() {
+        assert_eq!(
+            split_tab_hint("Search Google  \u{21e5}".to_owned()),
+            ("Search Google".to_owned(), true)
+        );
+        assert_eq!(
+            split_tab_hint("Search Google\u{21e5}".to_owned()),
+            ("Search Google".to_owned(), true)
+        );
+        assert_eq!(
+            split_tab_hint("GitHub".to_owned()),
+            ("GitHub".to_owned(), false)
+        );
+    }
+
+    #[test]
+    fn the_command_bar_footer_shows_unless_the_theme_hides_it() {
+        let _look = untuned();
+        assert!(footer_shown(Variant::Panel));
+        assert!(footer_shown(Variant::Floating));
+        assert!(footer_shown(Variant::Hero));
+        assert!(!footer_shown(Variant::Dropdown));
+        assert_eq!(bottom_height(Variant::Floating, 0.0), footer_height(false));
+        assert_eq!(
+            bottom_height(Variant::Floating, 200.0),
+            footer_height(false)
+        );
+        assert_eq!(bottom_height(Variant::Dropdown, 200.0), 0.0);
+    }
+
+    #[test]
+    fn a_hidden_footer_leaves_only_the_padding_under_the_rows() {
+        let mut problems = Vec::new();
+        let mut doc = serde_json::Map::new();
+        doc.insert(
+            "layout".to_owned(),
+            serde_json::json!({"hide": ["commandBarFooter"]}),
+        );
+        let look = ardia_theme::theme_look::parse_look("t.json", &doc, &mut problems);
+        assert!(problems.is_empty(), "{problems:?}");
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(look),
+        );
+        let _look = TunedLook;
+        assert!(!footer_shown(Variant::Floating));
+        assert!(!footer_shown(Variant::Panel));
+        assert!(footer_shown(Variant::Hero));
+        assert_eq!(bottom_height(Variant::Floating, 0.0), 0.0);
+        assert_eq!(bottom_height(Variant::Floating, 250.0), FOOTERLESS_BELOW);
+        assert_eq!(bottom_height(Variant::Hero, 250.0), footer_height(true));
     }
 }

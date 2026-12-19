@@ -19,6 +19,12 @@ pub const STOP_HEIGHT: f32 = pill_height::CHIP;
 pub const DOT: f32 = 8.0;
 pub const PAD: f32 = ardia_theme::tokens::space::M;
 
+pub fn pill_fill(dark: bool) -> gpui::Hsla {
+    crate::primitives::controls::overlay_roles(dark)
+        .report_pill
+        .unwrap_or_else(|| hsla(media::HUD))
+}
+
 pub fn pill_seconds(recording: &RecordingState) -> f64 {
     match recording {
         RecordingState::Recording { seconds, .. } => *seconds,
@@ -37,13 +43,14 @@ impl RecordingPillView {
 }
 
 impl Render for RecordingPillView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let seconds = self
             .host
             .report()
             .map_or(0.0, |view| pill_seconds(&view.recording));
         let host = Arc::clone(&self.host);
         let white = hsla(media::FOREGROUND);
+        let fill = pill_fill(crate::look::system_dark(window.appearance()));
         div()
             .debug_selector(|| "report-recording-pill".into())
             .size_full()
@@ -60,7 +67,7 @@ impl Render for RecordingPillView {
                     .items_center()
                     .gap(px(space::ML))
                     .rounded_full()
-                    .bg(hsla(media::HUD))
+                    .bg(fill)
                     .border(px(crate::primitives::tokens::HAIRLINE))
                     .border_color(hsla(media::HUD_BORDER))
                     .text_color(white)
@@ -103,5 +110,17 @@ impl Render for RecordingPillView {
                     ),
             )
             .p(px(PAD))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unthemed_pill_keeps_its_dark_glass() {
+        let _base = ardia_theme::theme_file::base_theme_here(None);
+        assert_eq!(pill_fill(true), hsla(media::HUD));
+        assert_eq!(pill_fill(false), hsla(media::HUD));
     }
 }

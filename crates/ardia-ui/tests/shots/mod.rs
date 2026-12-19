@@ -11,6 +11,7 @@ mod link_drop;
 mod little_ardia;
 mod media_pill;
 mod overlay_stage;
+mod overlays;
 mod plugin_tabs;
 mod plugins;
 mod settings;
@@ -280,6 +281,8 @@ pub fn main() {
         return;
     }
     let films: &[(&str, fn())] = &[
+        ("overlays", overlays::shoot_the_overlays),
+        ("page-card", overlays::shoot_the_page_card_shadow),
         (
             "favicon-contrast",
             favicons::shoot_favicon_contrast_on_dark_and_tinted_sidebars,

@@ -114,7 +114,11 @@ impl Manager {
 
     pub fn reconcile(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let _serial = self.lifecycle.lock();
-        self.reconcile_locked(id)
+        let reconciled = self.reconcile_locked(id);
+        if !self.is_running(id) && !self.parks(id) {
+            self.retire_declared(id);
+        }
+        reconciled
     }
 
     fn reconcile_locked(self: &Arc<Self>, id: &str) -> Result<(), String> {
@@ -125,9 +129,9 @@ impl Manager {
         if wanted.is_none() {
             self.forget_failure(id);
         }
-        match (wanted, self.running(id)) {
-            (Some((effective, manifest)), Some(ctx)) => {
-                if ctx.effective == effective && ctx.manifest == manifest {
+        match (wanted, self.active(id)) {
+            (Some((effective, manifest)), Some((running, granted))) => {
+                if granted == effective && running == manifest {
                     return Ok(());
                 }
                 self.stop_locked(id, false);
@@ -174,6 +178,9 @@ impl Manager {
         self.discover_locked();
         telemetry::note(Event::Reloaded);
         let started = self.start_or_retire(id);
+        if !self.is_running(id) && !self.parks(id) {
+            self.retire_declared(id);
+        }
         self.env.changed();
         started
     }

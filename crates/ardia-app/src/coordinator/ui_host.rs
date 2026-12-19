@@ -6,8 +6,7 @@ use ardia_state::actions::Action;
 use ardia_state::{BrowserStore, ProfileId, TabId, WindowId};
 use ardia_theme::IconTheme;
 use ardia_ui::host_data::{
-    CastPanel, ExtensionList, ExtensionPopupView, HostSignal, HostTopics, ImportProgress,
-    SyncStatus,
+    CastPanel, ExtensionList, ExtensionPopupView, HostSignal, ImportProgress, SyncStatus,
 };
 use ardia_ui::{HostCommand, HostTabView, UiHost, UtilityWindowKind};
 use gpui::AnyWindowHandle;
@@ -21,6 +20,49 @@ fn plugin_route(
 }
 
 impl UiHost for AppCoordinator {
+    fn set_plugin_option(&self, change: ardia_ui::plugins::disclosure::OptionChange) {
+        if let Some(manager) = self.plugins_v3() {
+            manager.set_option(&change.plugin, &change.option, change.on);
+        }
+    }
+
+    fn list_folder_media(
+        &self,
+        folder: &std::path::Path,
+    ) -> Option<Arc<ardia_ui::host::FolderListing>> {
+        crate::folder_media::FolderMedia::shared().listing(folder, || self.files_changed_notice())
+    }
+
+    fn watch_folder(&self, folder: &std::path::Path) -> Option<ardia_ui::host::FolderWatchToken> {
+        crate::folder_media::FolderMedia::shared().watch(folder, self.files_changed_notice())
+    }
+
+    fn stop_folder_watch(&self, token: ardia_ui::host::FolderWatchToken) {
+        crate::folder_media::FolderMedia::shared().stop_watch(token);
+    }
+
+    fn file_thumbnail(
+        &self,
+        path: &std::path::Path,
+        pixels: u32,
+        ephemeral: bool,
+    ) -> ardia_ui::host::ThumbAsk {
+        crate::file_thumbnails::FileThumbnails::shared()
+            .ask(path, pixels, ephemeral, || self.files_changed_notice())
+    }
+
+    fn forget_thumbnails(&self, paths: Option<&[std::path::PathBuf]>) {
+        crate::file_thumbnails::FileThumbnails::shared().forget(paths);
+    }
+
+    fn forget_ephemeral_thumbnails(&self) {
+        crate::file_thumbnails::FileThumbnails::shared().forget_ephemeral();
+    }
+
+    fn open_folder_file(&self, path: &std::path::Path) {
+        self.open_folder_media_file(path);
+    }
+
     fn store(&self) -> &Arc<BrowserStore> {
         &self.store
     }
@@ -393,52 +435,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn extension_command(&self, command: ardia_ui::host::ExtensionCommand) {
-        use ardia_ui::host::ExtensionCommand;
-        match command {
-            ExtensionCommand::ExecuteAction { tab, extension_id } => {
-                self.run_extension_action(&tab, &extension_id);
-            }
-            ExtensionCommand::SetPinned {
-                window,
-                extension_id,
-                pinned,
-            } => self.pin_extension(&window, &extension_id, pinned),
-            ExtensionCommand::ClosePopup(window) => self.close_popup(&window),
-            ExtensionCommand::Remove {
-                window,
-                extension_id,
-            } => self.uninstall_extension(&window, &extension_id),
-            ExtensionCommand::Move {
-                window,
-                extension_id,
-                to,
-            } => self.reorder_extension(&window, &extension_id, to),
-            ExtensionCommand::ToggleSidePanel {
-                window,
-                extension_id,
-            } => self.flip_side_panel(&window, &extension_id),
-            ExtensionCommand::CloseSidePanel(window) => self.close_side_panel_on_tab(&window),
-            ExtensionCommand::ResolveInstall {
-                request_id,
-                accepted,
-            } => self.answer_install(&request_id, accepted),
-            ExtensionCommand::SetPinDialog { window, open } => {
-                let changed = {
-                    let mut bridge = self.bridge.lock();
-                    if open {
-                        bridge.pin_dialogs.insert(window)
-                    } else {
-                        bridge.pin_dialogs.remove(&window)
-                    }
-                };
-                if changed {
-                    self.signal.emit(HostTopics::EXTENSIONS);
-                }
-            }
-            ExtensionCommand::InstallCrx { window, path } => {
-                self.install_dropped_crx(&window, &path);
-            }
-        }
+        self.route_extension_command(command);
     }
 
     fn open_little_ardia_in_main(&self, window_id: WindowId) {
@@ -1636,29 +1633,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn cast_command(&self, command: ardia_ui::host::CastCommand) {
-        use ardia_ui::host::CastCommand;
-        match command {
-            CastCommand::Show(tab) => {
-                self.with_engine_tab(&tab, "cast", |engine, id| {
-                    engine.show_cast_dialog(id).map(|_| ())
-                });
-            }
-            CastCommand::Start { tab, device } => self.cast_to(&tab, &device),
-            CastCommand::Stop { tab, device } => self.stop_cast(&tab, &device),
-            CastCommand::Source { tab, screen } => self.choose_cast_source(&tab, screen),
-            CastCommand::StopRoute(route_id) => {
-                let Some(engine) = self.engine() else {
-                    return;
-                };
-                if let Err(problem) =
-                    engine.global(ardia_engine::GlobalCommand::TerminateCastRoute {
-                        route_id: route_id.clone(),
-                    })
-                {
-                    log::warn!("casting to {route_id} didn't stop: {problem}");
-                }
-            }
-        }
+        self.route_cast_command(command);
     }
 
     fn cast_routes(&self, _window_id: &WindowId) -> Vec<ardia_ui::host_data::CastRouteInfo> {

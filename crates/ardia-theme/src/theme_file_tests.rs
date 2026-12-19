@@ -112,7 +112,7 @@ fn a_theme_file_keeps_what_is_valid_and_names_each_problem() {
     assert_eq!(
         parsed.problems,
         vec![
-            "themes/nord.json: colors isn't a theme key (dark, light, type, metrics, layout, icons)".to_owned(),
+            "themes/nord.json: colors isn't a theme key (dark, light, type, metrics, layout, icons, spacePresets, spaceDefaults)".to_owned(),
             format!("themes/nord.json: dark.textPrimary must be {COLOR_RULE}"),
             "themes/nord.json: dark.grain must be a number from 0 to 1".to_owned(),
             "themes/nord.json: dark.glow isn't a colour role".to_owned(),

@@ -48,6 +48,9 @@ use crate::sidebar::tab_row::{drag_payload, row_id, row_key};
 use crate::sidebar::tile_transition::{self, Surface, cell_key};
 use crate::window::chrome::{Chrome, TabDrag};
 
+mod grid_fit;
+pub use grid_fit::{DeviceScale, GridFit, GridRule, fitted_grid, pin_grid, pin_grid_with};
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileLook {
     pub fill: Hsla,
@@ -110,92 +113,6 @@ pub const MIN_TILE: f32 = 50.0;
 pub const BALANCED_MAX_COLUMNS: usize = 4;
 pub const QUIET_LETTER_SCALE: f32 = 12.0 / 34.0;
 pub const ASLEEP_LETTER: f32 = 0.45;
-
-pub fn pin_grid(count: usize, inner_width: f32, balanced: bool) -> (usize, f32) {
-    let gap = sidebar::PINNED_TILE_GAP;
-    let fit = (((inner_width + gap) / (MIN_TILE + gap)).floor() as usize).max(1);
-    let count = count.max(1);
-    let columns = if balanced {
-        let rows = count.div_ceil(BALANCED_MAX_COLUMNS.min(fit));
-        count.div_ceil(rows)
-    } else {
-        count.min(fit)
-    };
-    let width = ((inner_width - gap * (columns as f32 - 1.0)) / columns as f32 * 2.0).floor() / 2.0;
-    (columns, width.max(0.0))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DeviceScale {
-    pub interface: f32,
-    pub backing: f32,
-}
-
-impl DeviceScale {
-    pub fn of(c: &Chrome) -> Self {
-        DeviceScale {
-            interface: crate::scale::current(),
-            backing: f32::from_bits(c.ui.scale_bits),
-        }
-    }
-
-    pub fn bits(self) -> u64 {
-        (u64::from(self.interface.to_bits()) << 32) | u64::from(self.backing.to_bits())
-    }
-
-    fn usable(self) -> bool {
-        [self.interface, self.backing]
-            .iter()
-            .all(|v| v.is_finite() && *v > 0.0)
-    }
-
-    pub fn drawn_pixels(self, points: f32) -> f32 {
-        let pixels = points * self.interface * self.backing;
-        (pixels.abs() - 0.5).ceil().copysign(pixels)
-    }
-
-    fn points_of(self, pixels: f32) -> f32 {
-        pixels / self.backing / self.interface
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct GridFit {
-    pub columns: usize,
-    pub width: f32,
-    pub gap: f32,
-    pub height: f32,
-}
-
-impl GridFit {
-    pub fn span(&self, count: usize) -> f32 {
-        let rows = count.div_ceil(self.columns.max(1)) as f32;
-        (rows * self.height + (rows - 1.0) * self.gap).max(0.0)
-    }
-}
-
-pub fn fitted_grid(count: usize, inner_width: f32, balanced: bool, scale: DeviceScale) -> GridFit {
-    let (columns, width) = pin_grid(count, inner_width, balanced);
-    let gap = sidebar::PINNED_TILE_GAP;
-    let height = sidebar::pinned_tile_height();
-    if !scale.usable() {
-        return GridFit {
-            columns,
-            width,
-            gap,
-            height,
-        };
-    }
-    let gap_pixels = scale.drawn_pixels(gap);
-    let room = scale.drawn_pixels(inner_width) - gap_pixels * (columns - 1) as f32;
-    let fitting = (room / columns as f32).floor().max(0.0);
-    GridFit {
-        columns,
-        width: scale.points_of(scale.drawn_pixels(width).min(fitting)),
-        gap: scale.points_of(gap_pixels),
-        height: scale.points_of(scale.drawn_pixels(height)),
-    }
-}
 
 pub(crate) fn top_app_look(
     look: TileLook,
@@ -463,9 +380,9 @@ pub(crate) fn tile_glyph(
         white.chip_fill = Hsla::transparent_black();
         white.favicon_tile = Hsla::transparent_black();
         white.text_secondary = hsla(SPECULAR);
-        return crate::primitives::favicon::letter_tile(*letter, 16., &white);
+        return crate::primitives::favicon::letter_tile(*letter, sidebar::pinned_favicon(), &white);
     }
-    let side = look.icon_points(16.);
+    let side = look.icon_points(sidebar::pinned_favicon());
     let tab = glyph.tab;
     let white = white_selection
         .filter(|_| !glyph.custom_icon)
@@ -527,7 +444,29 @@ impl TileStyle {
 }
 
 pub(crate) fn selected_face(theme: IconTheme, look: &Look, mode: SelectedTopApp) -> TileLook {
-    let face = top_app_look(selected_tile_look(theme, look), mode, &look.p);
+    selected_face_with(theme, look, mode, None)
+}
+
+pub(crate) fn inactive_selected_fill(c: &Chrome) -> Option<Hsla> {
+    c.inactive_window_fill(
+        "pinnedSelectedFillInactive",
+        c.look.theme.roles.pinned_selected_fill_inactive,
+    )
+}
+
+pub(crate) fn selected_face_with(
+    theme: IconTheme,
+    look: &Look,
+    mode: SelectedTopApp,
+    inactive_fill: Option<Hsla>,
+) -> TileLook {
+    let mut selected = selected_tile_look(theme, look);
+    if let Some(fill) = inactive_fill
+        && matches!(theme, IconTheme::Template { .. } | IconTheme::Default)
+    {
+        selected.fill = fill;
+    }
+    let face = top_app_look(selected, mode, &look.p);
     if look.glass {
         glass_ring(glass_selection(face), theme)
     } else {
@@ -609,6 +548,9 @@ pub(crate) fn tile_face(
     let glass = look.glass;
     let ink = style.ink(p);
     let (hover, pressed) = (ink.hover, ink.pressed);
+    let themed_glow = crate::sidebar::space_look::tile_shadow(
+        crate::sidebar::space_look::selected_tile_shadow(&look.theme.roles),
+    );
     let rest = if joined {
         None
     } else if quiet && active && fx.is_none() {
@@ -670,7 +612,17 @@ pub(crate) fn tile_face(
         .when_some(selection, |this, face| {
             let hued = glass && style.mode != SelectedTopApp::Outline;
             let hue = hued.then(|| glass_hue(state.theme, width, radius, p.dark));
-            this.children(tile_transition::settled(
+            this.when_some(themed_glow, |this, glow| {
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(radius))
+                        .continuous_corners()
+                        .shadow(vec![glow]),
+                )
+            })
+            .children(tile_transition::settled(
                 face,
                 p.mark,
                 p.dark,
@@ -718,7 +670,8 @@ fn tile(
     let selected = pinned_split::draws_selected(c.is_selected(&tab.id), active, joined);
     let bare = row_look::closed_top_app(c.state, tab);
     let theme = icon_theme(c, tab);
-    let selection = (active && !quiet && !joined).then(|| selected_face(theme, c.look, style.mode));
+    let selection = (active && !quiet && !joined)
+        .then(|| selected_face_with(theme, c.look, style.mode, inactive_selected_fill(c)));
     let fx = tile_transition::tile_effect(c, tab, folder.map(|(folder, _)| folder));
     let favicon = c.tile_favicon(tab);
     if !active
@@ -749,7 +702,7 @@ fn tile(
             tab.page.is_asleep(),
         )
     } else {
-        let side = c.look.icon_points(16.);
+        let side = c.look.icon_points(sidebar::pinned_favicon());
         let glyph = |white: bool, primary: bool| {
             tile_glyph(
                 c.look,
@@ -954,7 +907,7 @@ fn tile(
     )
     .on_drop(move |drag: &TabDrag, window, cx| drop_ctx.drop(drag, window, cx));
     let capture = crate::media::tab_badges::capture_frame(c, tab);
-    hover_card::attach(row, c, tab)
+    hover_card::attach(row, c, tab, false)
         .when(
             crate::sidebar::tile_letters::open_tab(c.window.id.as_str()).as_ref() == Some(&tab.id),
             |this| {
@@ -967,7 +920,7 @@ fn tile(
         .child(crate::media::tab_badges::with_capture_frame(
             c,
             tab,
-            c.look.icon_points(16.),
+            c.look.icon_points(sidebar::pinned_favicon()),
             div()
                 .relative()
                 .child(glyph)
@@ -1020,7 +973,7 @@ fn grid_row(cells: Vec<AnyElement>) -> AnyElement {
     div()
         .flex()
         .flex_none()
-        .gap(px(sidebar::PINNED_TILE_GAP))
+        .gap(px(sidebar::pinned_gap()))
         .children(cells)
         .into_any_element()
 }
@@ -1559,7 +1512,7 @@ pub fn pinned_grid(
         .relative()
         .flex()
         .flex_col()
-        .gap(px(sidebar::PINNED_TILE_GAP))
+        .gap(px(sidebar::pinned_gap()))
         .w(px(inner_width))
         .on_drag_move::<TabDrag>(move |event, window, cx| target.moved(event, window, cx))
         .child(resting)
@@ -1705,6 +1658,104 @@ mod tests {
         assert_eq!(pin_grid(5, 400., true).0, 3);
         assert_eq!(pin_grid(8, 400., true).0, 4);
         assert_eq!(pin_grid(3, 178., false).1, 55.0);
+    }
+
+    fn todays_grid(count: usize, inner_width: f32, balanced: bool) -> (usize, f32) {
+        let gap = sidebar::PINNED_TILE_GAP;
+        let fit = (((inner_width + gap) / (50.0 + gap)).floor() as usize).max(1);
+        let count = count.max(1);
+        let columns = if balanced {
+            let rows = count.div_ceil(4.min(fit));
+            count.div_ceil(rows)
+        } else {
+            count.min(fit)
+        };
+        let width =
+            ((inner_width - gap * (columns as f32 - 1.0)) / columns as f32 * 2.0).floor() / 2.0;
+        (columns, width.max(0.0))
+    }
+
+    #[test]
+    fn with_no_theme_the_grid_matches_todays_rule_for_every_count_and_width() {
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        let mut differ = Vec::new();
+        for count in 1..=12 {
+            for quarter in 400..=1600 {
+                let inner = quarter as f32 / 4.0;
+                for balanced in [false, true] {
+                    let seen = pin_grid(count, inner, balanced);
+                    if seen != todays_grid(count, inner, balanced) {
+                        differ.push((count, inner, balanced, seen));
+                    }
+                }
+            }
+        }
+        assert_eq!(GridRule::themed(), GridRule::STOCK);
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert!(differ.is_empty(), "{:?}", differ.first());
+    }
+
+    const LISTED: GridRule = GridRule {
+        min_width: 47.0,
+        balanced_rows: true,
+    };
+
+    fn with_listed_gap<R>(f: impl FnOnce() -> R) -> R {
+        let mut problems = Vec::new();
+        let look = ardia_theme::theme_look::parse_look(
+            "t.json",
+            serde_json::json!({"metrics": {"pinnedGap": 8}})
+                .as_object()
+                .expect("an object"),
+            &mut problems,
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(look),
+        );
+        let seen = f();
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        seen
+    }
+
+    fn listed(count: usize) -> (usize, f32) {
+        with_listed_gap(|| pin_grid_with(count, 212.0, false, LISTED))
+    }
+
+    #[test]
+    fn the_listed_rule_packs_four_tiles_into_one_row_at_the_minimum_width() {
+        assert_eq!(listed(4), (4, 47.0));
+        assert_eq!(listed(2), (2, 102.0));
+        assert_eq!(listed(1), (1, 212.0));
+    }
+
+    #[test]
+    fn the_listed_rule_balances_rows_once_tiles_would_shrink_past_the_minimum() {
+        let columns: Vec<usize> = (1..=12).map(|count| listed(count).0).collect();
+        assert_eq!(columns, vec![1, 2, 3, 4, 3, 3, 4, 4, 3, 4, 4, 4]);
+        for count in 1..=12 {
+            assert!(
+                listed(count).1 >= 47.0,
+                "{count} tiles shrink past the minimum"
+            );
+        }
+    }
+
+    #[test]
+    fn the_listed_rule_wraps_sooner_in_a_narrower_sidebar() {
+        let narrow = with_listed_gap(|| pin_grid_with(4, 160.0, false, LISTED));
+        assert_eq!(narrow.0, 2);
+    }
+
+    #[test]
+    fn a_balanced_setting_keeps_its_rows_under_the_listed_rule() {
+        let (both, rows_only) = with_listed_gap(|| {
+            (
+                pin_grid_with(5, 212.0, true, LISTED),
+                pin_grid_with(5, 212.0, false, LISTED),
+            )
+        });
+        assert_eq!(both, rows_only);
     }
 
     fn gpui_pixels(points: f32, scale: DeviceScale) -> f32 {
@@ -1864,5 +1915,122 @@ mod tests {
         assert!(!look.white_glyph);
         assert!(look.inner.is_some());
         assert_eq!(look.fill, hsla(tokens::DARK.pinned_selected_fill));
+    }
+
+    mod in_window {
+        use std::time::Duration;
+
+        use ardia_state::model::TabPin;
+        use ardia_state::{Action, TabId};
+        use gpui::TestAppContext;
+
+        use crate::sidebar::motion_clock;
+        use crate::tests::support::Browser;
+
+        fn tile(tab: &TabId) -> &'static str {
+            Box::leak(format!("tile:{}", tab.as_str()).into_boxed_str())
+        }
+
+        fn pin(browser: &Browser, cx: &mut TestAppContext, n: usize) -> TabId {
+            let tab = browser.new_tab(cx, &format!("https://tile-{n}.test/"));
+            browser.act(
+                cx,
+                Action::SetPin {
+                    tab: tab.clone(),
+                    pin: Some(TabPin::Tile { folder: None }),
+                },
+            );
+            tab
+        }
+
+        fn rows_and_width(
+            browser: &Browser,
+            cx: &mut TestAppContext,
+            tiles: &[TabId],
+        ) -> (usize, f32) {
+            let bounds: Vec<_> = tiles
+                .iter()
+                .map(|tab| browser.bounds(cx, tile(tab)).expect("a tile"))
+                .collect();
+            let mut tops: Vec<f32> = bounds.iter().map(|b| f32::from(b.origin.y)).collect();
+            tops.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+            (tops.len(), f32::from(bounds[0].size.width))
+        }
+
+        #[gpui::test]
+        fn with_no_theme_every_count_lays_out_todays_grid(cx: &mut TestAppContext) {
+            let browser = Browser::open(cx);
+            let mut tiles = Vec::new();
+            for n in 0..12 {
+                tiles.push(pin(&browser, cx, n));
+                browser.settle_rows(cx);
+                let grid = browser.bounds(cx, "pinned-grid").expect("the grid");
+                let inner = f32::from(grid.size.width);
+                let (columns, width) = super::todays_grid(tiles.len(), inner, false);
+                let (rows, seen) = rows_and_width(&browser, cx, &tiles);
+                assert_eq!(rows, tiles.len().div_ceil(columns), "{} tiles", tiles.len());
+                assert!(
+                    (seen - width).abs() <= 0.5,
+                    "{} tiles: {seen} wide, today {width}",
+                    tiles.len()
+                );
+            }
+        }
+
+        #[gpui::test]
+        fn removing_a_tile_widens_the_rest_over_real_time_without_overshoot(
+            cx: &mut TestAppContext,
+        ) {
+            let browser = Browser::open(cx);
+            let tiles: Vec<TabId> = (0..3).map(|n| pin(&browser, cx, n)).collect();
+            browser.settle_rows(cx);
+            let (_, before) = rows_and_width(&browser, cx, &tiles);
+            motion_clock::step_by_hand();
+            browser.act(
+                cx,
+                Action::SetPin {
+                    tab: tiles[2].clone(),
+                    pin: None,
+                },
+            );
+            browser.redraw(cx);
+            let kept = &tiles[..2];
+            let (_, first) = rows_and_width(&browser, cx, kept);
+            let grid = browser.bounds(cx, "pinned-grid").expect("the grid");
+            let (_, target) = super::todays_grid(2, f32::from(grid.size.width), false);
+            assert!(first < target - 1.0, "{first} jumped to {target}");
+            assert!(first >= before - 0.5);
+            let mut last = first;
+            for _ in 0..60 {
+                motion_clock::advance(Duration::from_millis(8));
+                browser.redraw(cx);
+                let (_, now) = rows_and_width(&browser, cx, kept);
+                assert!(now >= last - 0.01 && now <= target + 0.01, "{now}");
+                last = now;
+            }
+            assert!((last - target).abs() <= 0.5, "{last} settles at {target}");
+            motion_clock::run_freely();
+        }
+
+        #[gpui::test]
+        fn reduce_motion_lands_a_removal_on_the_first_frame(cx: &mut TestAppContext) {
+            let browser = Browser::open(cx);
+            let tiles: Vec<TabId> = (0..3).map(|n| pin(&browser, cx, n)).collect();
+            browser.settle_rows(cx);
+            cx.update(|cx| cx.set_reduce_motion(true));
+            browser.act(
+                cx,
+                Action::SetPin {
+                    tab: tiles[2].clone(),
+                    pin: None,
+                },
+            );
+            browser.redraw(cx);
+            let grid = browser.bounds(cx, "pinned-grid").expect("the grid");
+            let (_, target) = super::todays_grid(2, f32::from(grid.size.width), false);
+            let (_, seen) = rows_and_width(&browser, cx, &tiles[..2]);
+            cx.update(|cx| cx.set_reduce_motion(false));
+            assert!((seen - target).abs() <= 0.5, "{seen} vs {target}");
+        }
     }
 }

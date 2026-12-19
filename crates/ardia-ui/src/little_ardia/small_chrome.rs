@@ -19,6 +19,20 @@ pub const SMALL_FIELD_HEIGHT: f32 = crate::primitives::controls::field_metrics::
 pub const SMALL_BUTTON_GLYPH: f32 = crate::primitives::controls::ROW_GLYPH;
 pub const SMALL_INSET: f32 = ardia_theme::layout::CARD_INSET;
 pub const SMALL_WINDOW_RADIUS: f32 = 16.0;
+
+pub fn small_window_radius() -> f32 {
+    ardia_theme::theme_look::metric(ardia_theme::theme_look::Metric::FloatingRadius)
+        .unwrap_or(SMALL_WINDOW_RADIUS)
+}
+
+pub fn small_card_radius(inset: f32, window_radius: f32) -> f32 {
+    use ardia_theme::layout::PageFrame;
+    match ardia_theme::theme_look::metric(ardia_theme::theme_look::Metric::FloatingRadius) {
+        Some(floating) => PageFrame::with_radius(inset, floating).radius,
+        None => PageFrame::concentric(inset, window_radius).radius,
+    }
+}
+
 pub const TRAFFIC_LIGHT_PITCH: f32 = crate::window::caption_buttons::LIGHT_PITCH;
 pub const NAV_CENTER_PAST_ZOOM: f32 = 27.0;
 pub const PAGE_ICON_BOX: f32 = 16.0;
@@ -102,6 +116,15 @@ fn weighted_small_button(
                 .on_click(c.emit.click(button.msg)),
         )
         .into_any_element()
+}
+
+pub fn field_fill(p: &Palette, hovered: bool) -> Option<gpui::Hsla> {
+    let roles = crate::primitives::controls::overlay_roles(p.surface_dark);
+    if hovered {
+        Some(roles.small_window_field_hover.unwrap_or(p.toolbar_hover))
+    } else {
+        roles.small_window_field
+    }
 }
 
 pub fn page_label(c: &Chrome, tab: &Tab, hovered: bool) -> AnyElement {
@@ -191,7 +214,10 @@ pub fn page_label(c: &Chrome, tab: &Tab, hovered: bool) -> AnyElement {
         .gap(px(space::M))
         .px(px(space::M))
         .rounded(px(ardia_theme::tokens::radius::field()))
-        .when(hovered, |this| this.bg(p.toolbar_hover))
+        .map(|this| match field_fill(p, hovered) {
+            Some(fill) => this.bg(fill),
+            None => this,
+        })
         .child(leading)
         .child(body)
         .into_any_element()
@@ -200,6 +226,43 @@ pub fn page_label(c: &Chrome, tab: &Tab, hovered: bool) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unthemed_field_only_fills_on_hover() {
+        let _base = ardia_theme::theme_file::base_theme_here(None);
+        let theme = ardia_theme::Theme::preset(
+            ardia_theme::ThemeFamily::Preset(ardia_theme::ProfileColor::Plum),
+            false,
+        );
+        let p = Palette::new(&theme, &theme.treatment(), ardia_theme::RgbaColor::WHITE);
+        assert_eq!(field_fill(&p, false), None);
+        assert_eq!(field_fill(&p, true), Some(p.toolbar_hover));
+        assert_eq!(small_window_radius(), SMALL_WINDOW_RADIUS);
+    }
+
+    #[test]
+    fn the_small_window_card_follows_the_worn_floating_radius_and_nothing_else() {
+        let parsed = ardia_theme::theme_file::parse_theme_file(
+            "t.json",
+            r#"{"metrics": {"radius": {"floating": 8}}}"#,
+        );
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        let bare = [0.0, 4.0, 10.0].map(|inset| small_card_radius(inset, 16.0));
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(parsed.look),
+        );
+        let worn = (small_card_radius(10.0, 16.0), small_window_radius());
+        let flush = small_card_radius(0.0, 16.0);
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!(flush, 0.0);
+        assert_eq!(
+            bare,
+            [0.0, 4.0, 10.0]
+                .map(|inset| ardia_theme::layout::PageFrame::concentric(inset, 16.0).radius)
+        );
+        assert_eq!(worn, (8.0, 8.0));
+    }
 
     #[test]
     fn small_bar_buttons_sit_two_points_apart() {

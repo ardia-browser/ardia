@@ -145,6 +145,10 @@ fn fit_origin(start: f64, extent: f64, side: f64) -> f64 {
         .clamp(start, start.max(start + extent - side))
 }
 
+pub fn little_minimum() -> [f64; 2] {
+    ardia_theme::layout::little_ardia_min_size().map(f64::from)
+}
+
 pub fn little_frame(visible: Rect, wanted: [f64; 2], minimum: [f64; 2]) -> Rect {
     let w = fit_side(wanted[0], minimum[0], visible.w);
     let h = fit_side(wanted[1], minimum[1], visible.h);
@@ -176,6 +180,38 @@ mod tests {
 
     fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
         Rect { x, y, w, h }
+    }
+
+    fn wear_small_window(metrics: serde_json::Value) {
+        let mut problems = Vec::new();
+        let doc = serde_json::json!({ "metrics": { "smallWindow": metrics } });
+        let look = ardia_theme::theme_look::parse_look(
+            "t.json",
+            doc.as_object().expect("an object"),
+            &mut problems,
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(look),
+        );
+    }
+
+    #[test]
+    fn little_ardia_keeps_todays_minimum_without_a_theme() {
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        let minimum = little_minimum();
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!(minimum, [420.0, 300.0]);
+    }
+
+    #[test]
+    fn little_ardia_takes_its_minimum_from_the_theme() {
+        wear_small_window(serde_json::json!({ "minWidth": 300, "minHeight": 360 }));
+        let minimum = little_minimum();
+        let placed = little_frame(rect(0.0, 0.0, 1440.0, 900.0), [200.0, 200.0], minimum);
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!(minimum, [300.0, 360.0]);
+        assert_eq!((placed.w, placed.h), (300.0, 360.0));
     }
 
     #[test]

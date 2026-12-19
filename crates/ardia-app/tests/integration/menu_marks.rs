@@ -552,7 +552,7 @@ mod bar {
     fn show_onboarding_is_only_in_debug_builds() {
         let h = Harness::new("menu-marks");
         let context = native::menu_context(&h.state(), &[]);
-        assert_eq!(context.show_onboarding, cfg!(debug_assertions));
+        assert_eq!(context.help.onboarding, cfg!(debug_assertions));
     }
 }
 
@@ -653,4 +653,22 @@ fn menu_reopens_a_window_beyond_the_recent_history_limit() {
             .values()
             .any(|tab| tab.url == "https://closed-window.example/")
     );
+}
+
+#[test]
+fn show_library_stays_greyed_until_the_library_is_turned_on() {
+    let h = Harness::new("menu-marks");
+    assert!(!h.state().settings.sidebar_library);
+    let marks = h.app.menu_marks(&h.state());
+    assert!(marks.disabled.contains("toggleLibrary"));
+    assert!(!marks.titles.iter().any(|(id, _)| id == "toggleLibrary"));
+    assert!(!h.app.command_enabled("toggleLibrary", None));
+
+    h.settings(SettingsPatch::new().set("sidebarLibrary", true));
+    let marks = h.app.menu_marks(&h.state());
+    assert!(!marks.disabled.contains("toggleLibrary"));
+
+    h.settings(SettingsPatch::new().set("tabLayout", "top"));
+    let marks = h.app.menu_marks(&h.state());
+    assert!(marks.disabled.contains("toggleLibrary"));
 }

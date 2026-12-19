@@ -148,18 +148,13 @@ pub fn ghost_face(
     settled: f32,
 ) -> gpui::Div {
     use crate::sidebar::tile_transition::mix;
-    let (dark_alpha, light_alpha, blur, y) = DRAG_GHOST_SHADOW;
-    let alpha = if ghost.p.dark {
-        dark_alpha
-    } else {
-        light_alpha
-    };
+    let ghost_shadow = super::ghost_shadow(ghost.p.dark);
     let settled = settled.clamp(0.0, 1.0);
     let raised = 1.0 - settled;
     let lift_shadow = vec![shadow(
-        Hsla::black().opacity(alpha * lifted * raised),
-        y,
-        blur,
+        ghost_shadow.color.opacity(lifted * raised),
+        ghost_shadow.y,
+        ghost_shadow.blur,
     )];
     let rest = &ghost.rest;
     let fill = mix(

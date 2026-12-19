@@ -1,0 +1,50 @@
+{
+  "manifest": 3,
+  "id": "options-sample",
+  "name": "Options Sample",
+  "version": "1.0.0",
+  "description": "A theme, settings and options that run no code.",
+  "contributes": {
+    "themes": [
+      {
+        "id": "options-sample",
+        "title": "Options Sample",
+        "path": "themes/base.json",
+        "default": true
+      }
+    ],
+    "settings": {
+      "tabLayout": "sidebar",
+      "sidebarWidth": 228
+    },
+    "options": [
+      {
+        "id": "cursor",
+        "title": "Arrow cursor",
+        "description": "Links keep the arrow cursor.",
+        "theme": "themes/options/cursor.json"
+      },
+      {
+        "id": "peek",
+        "title": "Peek",
+        "description": "A darker peek scrim with a smaller inset.",
+        "theme": "themes/options/peek.json"
+      },
+      {
+        "id": "library",
+        "title": "Library in the sidebar",
+        "description": "Swipe past your first profile to reach it.",
+        "settings": {
+          "sidebarLibrary": true
+        }
+      },
+      {
+        "id": "rounder",
+        "title": "Rounder peek",
+        "description": "Peek cards get rounder corners.",
+        "default": false,
+        "theme": "themes/options/rounder.json"
+      }
+    ]
+  }
+}

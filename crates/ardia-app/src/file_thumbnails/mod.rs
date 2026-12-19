@@ -1,0 +1,1082 @@
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "stub.rs")]
+mod platform;
+
+pub use platform::MAX_SOURCE_BYTES;
+use source::{Identity, identity_of, open_checked};
+
+mod source;
+
+use ardia_ui::host::ThumbAsk;
+use gpui::RenderImage;
+use parking_lot::Mutex;
+
+pub const MAX_THUMBNAIL_PIXELS: u32 = 1024;
+pub const MAX_DECODES: usize = 2;
+pub const KEPT_IMAGES: usize = 256;
+pub const KEPT_BYTES: usize = 64 * 1024 * 1024;
+pub const RETRY_AFTER: Duration = Duration::from_secs(30);
+pub const MAX_SOURCE_PIXELS: u64 = 64_000_000;
+const MAX_WAITING: usize = 64;
+pub const KEPT_FAILURES: usize = 1024;
+const RECHECK_AFTER: Duration = Duration::from_secs(1);
+pub const UNASKED_AFTER: Duration = Duration::from_secs(3);
+
+pub type Notify = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThumbFailure {
+    NotARegularFile,
+    NotDownloaded,
+    TooLarge,
+    Unreadable,
+    Undecodable,
+}
+
+pub struct Thumbnail {
+    pub width: u32,
+    pub height: u32,
+    pub image: Arc<RenderImage>,
+}
+
+impl Thumbnail {
+    fn bytes(&self) -> usize {
+        (self.width as usize)
+            .saturating_mul(self.height as usize)
+            .saturating_mul(4)
+    }
+}
+
+fn within_pixel_budget((width, height): (u64, u64)) -> Result<(), ThumbFailure> {
+    match width.checked_mul(height) {
+        Some(0) => Err(ThumbFailure::Undecodable),
+        Some(area) if area <= MAX_SOURCE_PIXELS => Ok(()),
+        _ => Err(ThumbFailure::TooLarge),
+    }
+}
+
+fn decode_bounded(path: &Path, pixels: u32) -> Result<(Thumbnail, Identity), ThumbFailure> {
+    let longest = pixels.clamp(1, MAX_THUMBNAIL_PIXELS);
+    let (file, identity) = open_checked(path)?;
+    let bgra = platform::decode_bgra(file, identity.size, longest)?;
+    let (width, height) = (bgra.width(), bgra.height());
+    if width == 0 || height == 0 || width.max(height) > MAX_THUMBNAIL_PIXELS {
+        return Err(ThumbFailure::Undecodable);
+    }
+    let image = Arc::new(RenderImage::new([image::Frame::new(bgra)]));
+    Ok((
+        Thumbnail {
+            width,
+            height,
+            image,
+        },
+        identity,
+    ))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Key {
+    path: PathBuf,
+    pixels: u32,
+}
+
+enum Slot {
+    Waiting {
+        generation: u64,
+        asked: Instant,
+    },
+    Ready {
+        image: Arc<RenderImage>,
+        bytes: usize,
+        identity: Identity,
+        checked: Instant,
+        used: u64,
+    },
+    Failed {
+        at: Instant,
+    },
+    Unsupported {
+        at: Instant,
+    },
+}
+
+impl Slot {
+    fn ready(&self) -> bool {
+        matches!(self, Slot::Ready { .. })
+    }
+
+    fn failed_at(&self) -> Option<Instant> {
+        match self {
+            Slot::Failed { at } | Slot::Unsupported { at } => Some(*at),
+            _ => None,
+        }
+    }
+}
+
+struct Entry {
+    slot: Slot,
+    ephemeral: bool,
+}
+
+struct Job {
+    key: Key,
+    generation: u64,
+}
+
+type Sizes = HashMap<u32, Entry>;
+
+#[derive(Default)]
+struct Shelf {
+    files: HashMap<PathBuf, Sizes>,
+    waiting: VecDeque<Job>,
+    decoding: usize,
+    generation: u64,
+    uses: u64,
+    kept_bytes: usize,
+    notify: Option<Notify>,
+}
+
+impl Shelf {
+    fn next_generation(&mut self) -> u64 {
+        self.generation += 1;
+        self.generation
+    }
+
+    fn touch(&mut self) -> u64 {
+        self.uses += 1;
+        self.uses
+    }
+
+    fn entry(&self, path: &Path, pixels: u32) -> Option<&Entry> {
+        self.files.get(path)?.get(&pixels)
+    }
+
+    fn entry_mut(&mut self, path: &Path, pixels: u32) -> Option<&mut Entry> {
+        self.files.get_mut(path)?.get_mut(&pixels)
+    }
+
+    fn entries(&self) -> impl Iterator<Item = (&PathBuf, u32, &Entry)> {
+        self.files.iter().flat_map(|(path, sizes)| {
+            sizes
+                .iter()
+                .map(move |(pixels, entry)| (path, *pixels, entry))
+        })
+    }
+
+    fn insert(&mut self, key: Key, entry: Entry) {
+        self.remove(&key.path, key.pixels);
+        self.files
+            .entry(key.path)
+            .or_default()
+            .insert(key.pixels, entry);
+    }
+
+    fn remove(&mut self, path: &Path, pixels: u32) {
+        let Some(sizes) = self.files.get_mut(path) else {
+            return;
+        };
+        if let Some(Entry {
+            slot: Slot::Ready { bytes, .. },
+            ..
+        }) = sizes.remove(&pixels)
+        {
+            self.kept_bytes = self.kept_bytes.saturating_sub(bytes);
+        }
+        if sizes.is_empty() {
+            self.files.remove(path);
+        }
+    }
+
+    fn remove_file(&mut self, path: &Path) {
+        if let Some(sizes) = self.files.remove(path) {
+            let freed: usize = sizes
+                .values()
+                .filter_map(|entry| match entry.slot {
+                    Slot::Ready { bytes, .. } => Some(bytes),
+                    _ => None,
+                })
+                .sum();
+            self.kept_bytes = self.kept_bytes.saturating_sub(freed);
+        }
+    }
+
+    fn larger_ready(&mut self, path: &Path, pixels: u32) -> Option<Arc<RenderImage>> {
+        let used = self.uses + 1;
+        let sizes = self.files.get_mut(path)?;
+        let (_, entry) = sizes
+            .iter_mut()
+            .filter(|(other, entry)| **other > pixels && entry.slot.ready())
+            .min_by_key(|(other, _)| **other)?;
+        let Slot::Ready {
+            image, used: last, ..
+        } = &mut entry.slot
+        else {
+            return None;
+        };
+        *last = used;
+        let image = Arc::clone(image);
+        self.uses = used;
+        Some(image)
+    }
+
+    fn ready_count(&self) -> usize {
+        self.entries()
+            .filter(|(_, _, entry)| entry.slot.ready())
+            .count()
+    }
+
+    fn trim(&mut self) {
+        while self.ready_count() > KEPT_IMAGES || self.kept_bytes > KEPT_BYTES {
+            let oldest = self
+                .entries()
+                .filter_map(|(path, pixels, entry)| match entry.slot {
+                    Slot::Ready { used, .. } => Some((used, path.clone(), pixels)),
+                    _ => None,
+                })
+                .min_by_key(|(used, _, _)| *used);
+            match oldest {
+                Some((_, path, pixels)) => self.remove(&path, pixels),
+                None => return,
+            }
+        }
+        self.forget_old_failures();
+    }
+
+    fn failed_count(&self) -> usize {
+        self.entries()
+            .filter(|(_, _, entry)| entry.slot.failed_at().is_some())
+            .count()
+    }
+
+    fn forget_old_failures(&mut self) {
+        if self.failed_count() <= KEPT_FAILURES {
+            return;
+        }
+        let now = Instant::now();
+        for sizes in self.files.values_mut() {
+            sizes.retain(|_, entry| {
+                entry
+                    .slot
+                    .failed_at()
+                    .is_none_or(|at| now.saturating_duration_since(at) < RETRY_AFTER)
+            });
+        }
+        self.files.retain(|_, sizes| !sizes.is_empty());
+        let mut failures: Vec<(Instant, PathBuf, u32)> = self
+            .entries()
+            .filter_map(|(path, pixels, entry)| {
+                entry.slot.failed_at().map(|at| (at, path.clone(), pixels))
+            })
+            .collect();
+        let excess = failures.len().saturating_sub(KEPT_FAILURES);
+        if excess == 0 {
+            return;
+        }
+        failures.select_nth_unstable_by_key(excess - 1, |(at, _, _)| *at);
+        for (_, path, pixels) in failures.into_iter().take(excess) {
+            self.remove(&path, pixels);
+        }
+    }
+
+    fn refuse(&mut self, key: Key, ephemeral: bool, now: Instant) {
+        self.insert(
+            key,
+            Entry {
+                slot: Slot::Unsupported { at: now },
+                ephemeral,
+            },
+        );
+        self.forget_old_failures();
+    }
+
+    fn queue(&mut self, key: Key, ephemeral: bool, now: Instant) -> bool {
+        let generation = self.next_generation();
+        self.insert(
+            key.clone(),
+            Entry {
+                slot: Slot::Waiting {
+                    generation,
+                    asked: now,
+                },
+                ephemeral,
+            },
+        );
+        self.waiting.push_back(Job { key, generation });
+        while self.waiting.len() > MAX_WAITING {
+            if let Some(old) = self.waiting.pop_front()
+                && self.waits_for(&old)
+            {
+                self.remove(&old.key.path, old.key.pixels);
+            }
+        }
+        if self.decoding < MAX_DECODES {
+            self.decoding += 1;
+            return true;
+        }
+        false
+    }
+
+    fn take_job(&mut self, now: Instant) -> Option<Job> {
+        while let Some(job) = self.waiting.pop_front() {
+            match self
+                .entry(&job.key.path, job.key.pixels)
+                .map(|entry| &entry.slot)
+            {
+                Some(Slot::Waiting { generation, asked }) if *generation == job.generation => {
+                    if now.saturating_duration_since(*asked) < UNASKED_AFTER {
+                        return Some(job);
+                    }
+                    self.remove(&job.key.path, job.key.pixels);
+                }
+                _ => {}
+            }
+        }
+        self.decoding = self.decoding.saturating_sub(1);
+        None
+    }
+
+    fn waits_for(&self, job: &Job) -> bool {
+        matches!(
+            self.entry(&job.key.path, job.key.pixels).map(|entry| &entry.slot),
+            Some(Slot::Waiting { generation, .. }) if *generation == job.generation
+        )
+    }
+
+    fn landed(&mut self, job: &Job, result: Result<(Thumbnail, Identity), ThumbFailure>) -> bool {
+        if !self.waits_for(job) {
+            return false;
+        }
+        let ephemeral = self
+            .entry(&job.key.path, job.key.pixels)
+            .is_some_and(|entry| entry.ephemeral);
+        let slot = match result {
+            Ok((thumbnail, identity)) => {
+                let bytes = thumbnail.bytes();
+                self.kept_bytes = self.kept_bytes.saturating_add(bytes);
+                Slot::Ready {
+                    image: thumbnail.image,
+                    bytes,
+                    identity,
+                    checked: Instant::now(),
+                    used: self.touch(),
+                }
+            }
+            Err(_) => Slot::Failed { at: Instant::now() },
+        };
+        if let Some(entry) = self.entry_mut(&job.key.path, job.key.pixels) {
+            *entry = Entry { slot, ephemeral };
+        }
+        self.trim();
+        true
+    }
+}
+
+type Decoder = Arc<dyn Fn(&Path, u32) -> Result<(Thumbnail, Identity), ThumbFailure> + Send + Sync>;
+
+#[derive(Clone)]
+pub struct FileThumbnails {
+    shelf: Arc<Mutex<Shelf>>,
+    decode: Decoder,
+}
+
+impl Default for FileThumbnails {
+    fn default() -> FileThumbnails {
+        FileThumbnails::new()
+    }
+}
+
+enum Look {
+    Answer(ThumbAsk),
+    Recheck(Identity),
+    Queue,
+}
+
+pub fn has_picture_name(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        crate::folder_media::media_kind_of_name(name) == Some(ardia_ui::host::FileMediaKind::Image)
+    })
+}
+
+impl FileThumbnails {
+    pub fn new() -> FileThumbnails {
+        FileThumbnails::with_decoder(Arc::new(decode_bounded))
+    }
+
+    fn with_decoder(decode: Decoder) -> FileThumbnails {
+        FileThumbnails {
+            shelf: Arc::new(Mutex::new(Shelf::default())),
+            decode,
+        }
+    }
+
+    pub fn shared() -> &'static FileThumbnails {
+        static SHARED: OnceLock<FileThumbnails> = OnceLock::new();
+        SHARED.get_or_init(FileThumbnails::new)
+    }
+
+    fn look(&self, path: &Path, pixels: u32, now: Instant) -> Look {
+        let mut shelf = self.shelf.lock();
+        let uses = shelf.uses + 1;
+        match shelf.entry_mut(path, pixels).map(|entry| &mut entry.slot) {
+            Some(Slot::Ready {
+                image,
+                identity,
+                checked,
+                used,
+                ..
+            }) => {
+                if now.saturating_duration_since(*checked) >= RECHECK_AFTER {
+                    return Look::Recheck(*identity);
+                }
+                *used = uses;
+                let image = Arc::clone(image);
+                shelf.uses = uses;
+                Look::Answer(ThumbAsk::Ready(image))
+            }
+            Some(Slot::Waiting { asked, .. }) => {
+                *asked = now;
+                Look::Answer(
+                    shelf
+                        .larger_ready(path, pixels)
+                        .map_or(ThumbAsk::Pending, ThumbAsk::Ready),
+                )
+            }
+            Some(Slot::Unsupported { at }) if now.saturating_duration_since(*at) < RETRY_AFTER => {
+                Look::Answer(ThumbAsk::Unsupported)
+            }
+            Some(Slot::Failed { at }) if now.saturating_duration_since(*at) < RETRY_AFTER => {
+                Look::Answer(ThumbAsk::Failed)
+            }
+            _ => match shelf.larger_ready(path, pixels) {
+                Some(image) => Look::Answer(ThumbAsk::Ready(image)),
+                None => Look::Queue,
+            },
+        }
+    }
+
+    pub fn ask(
+        &self,
+        path: &Path,
+        pixels: u32,
+        ephemeral: bool,
+        notify: impl FnOnce() -> Notify,
+    ) -> ThumbAsk {
+        if pixels == 0 || !path.is_absolute() {
+            return ThumbAsk::Failed;
+        }
+        let pixels = pixels.min(MAX_THUMBNAIL_PIXELS);
+        let now = Instant::now();
+        match self.look(path, pixels, now) {
+            Look::Answer(answer) => return answer,
+            Look::Recheck(identity) => {
+                let same = std::fs::symlink_metadata(path)
+                    .is_ok_and(|meta| meta.file_type().is_file() && identity_of(&meta) == identity);
+                let mut shelf = self.shelf.lock();
+                if same {
+                    let uses = shelf.touch();
+                    if let Some(Entry {
+                        slot:
+                            Slot::Ready {
+                                image,
+                                checked,
+                                used,
+                                ..
+                            },
+                        ..
+                    }) = shelf.entry_mut(path, pixels)
+                    {
+                        *checked = now;
+                        *used = uses;
+                        return ThumbAsk::Ready(Arc::clone(image));
+                    }
+                } else {
+                    shelf.remove(path, pixels);
+                }
+            }
+            Look::Queue => {}
+        }
+        let key = Key {
+            path: path.to_path_buf(),
+            pixels,
+        };
+        if !has_picture_name(path) {
+            self.shelf.lock().refuse(key, ephemeral, now);
+            return ThumbAsk::Unsupported;
+        }
+        let start = {
+            let mut shelf = self.shelf.lock();
+            if shelf.notify.is_none() {
+                shelf.notify = Some(notify());
+            }
+            shelf.queue(key, ephemeral, now)
+        };
+        if start {
+            self.start_decoding();
+        }
+        ThumbAsk::Pending
+    }
+
+    fn start_decoding(&self) {
+        let me = self.clone();
+        let started = crate::counted::thread_under(
+            "ardia-file-thumbnail",
+            crate::counted::token(),
+            move || me.decode_waiting(),
+        );
+        if let Err(problem) = started {
+            log::debug!("file thumbnails couldn't be drawn: {problem}");
+            let mut shelf = self.shelf.lock();
+            shelf.decoding = shelf.decoding.saturating_sub(1);
+        }
+    }
+
+    fn decode_waiting(&self) {
+        loop {
+            let Some(job) = self.shelf.lock().take_job(Instant::now()) else {
+                return;
+            };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                (self.decode)(&job.key.path, job.key.pixels)
+            }))
+            .unwrap_or(Err(ThumbFailure::Undecodable));
+            let failed = result.is_err();
+            let (landed, notify) = {
+                let mut shelf = self.shelf.lock();
+                (shelf.landed(&job, result), shelf.notify.clone())
+            };
+            if landed && failed {
+                ardia_telemetry::counts::add("library_thumbnail_failures", 1);
+            }
+            if landed && let Some(notify) = notify {
+                notify();
+            }
+        }
+    }
+
+    pub fn forget(&self, paths: Option<&[PathBuf]>) {
+        let mut shelf = self.shelf.lock();
+        shelf.generation += 1;
+        match paths {
+            None => {
+                shelf.files.clear();
+                shelf.waiting.clear();
+                shelf.kept_bytes = 0;
+            }
+            Some(paths) => {
+                for path in paths {
+                    shelf.remove_file(path);
+                }
+            }
+        }
+    }
+
+    pub fn forget_ephemeral(&self) {
+        let mut shelf = self.shelf.lock();
+        shelf.generation += 1;
+        let gone: Vec<(PathBuf, u32)> = shelf
+            .entries()
+            .filter(|(_, _, entry)| entry.ephemeral)
+            .map(|(path, pixels, _)| (path.clone(), pixels))
+            .collect();
+        for (path, pixels) in gone {
+            shelf.remove(&path, pixels);
+        }
+    }
+
+    pub fn kept(&self) -> (usize, usize) {
+        let shelf = self.shelf.lock();
+        (shelf.ready_count(), shelf.kept_bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
+    fn scratch() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("ardia-thumbnails-")
+            .tempdir()
+            .expect("a scratch folder under TMPDIR")
+    }
+
+    fn quiet() -> Notify {
+        Arc::new(|| {})
+    }
+
+    fn settle_until(done: impl Fn() -> bool) -> bool {
+        let until = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < until {
+            if done() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        done()
+    }
+
+    fn png_chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
+        out.extend_from_slice(&u32::try_from(data.len()).expect("chunk size").to_be_bytes());
+        out.extend_from_slice(&kind);
+        out.extend_from_slice(data);
+        let mut crc = flate2::Crc::new();
+        crc.update(&kind);
+        crc.update(data);
+        out.extend_from_slice(&crc.sum().to_be_bytes());
+    }
+
+    fn blank_png(side: u32) -> Vec<u8> {
+        use std::io::Write as _;
+
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut header = Vec::new();
+        header.extend_from_slice(&side.to_be_bytes());
+        header.extend_from_slice(&side.to_be_bytes());
+        header.extend_from_slice(&[1, 0, 0, 0, 0]);
+        png_chunk(&mut out, *b"IHDR", &header);
+        let row = vec![0u8; 1 + side.div_ceil(8) as usize];
+        let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        for _ in 0..side {
+            packed.write_all(&row).expect("compressed row");
+        }
+        png_chunk(
+            &mut out,
+            *b"IDAT",
+            &packed.finish().expect("compressed image"),
+        );
+        png_chunk(&mut out, *b"IEND", &[]);
+        out
+    }
+
+    fn fake(side: u32) -> Thumbnail {
+        Thumbnail {
+            width: side,
+            height: side,
+            image: Arc::new(RenderImage::new([image::Frame::new(
+                image::RgbaImage::new(1, 1),
+            )])),
+        }
+    }
+
+    fn fake_identity() -> Identity {
+        Identity {
+            device: 0,
+            inode: 0,
+            size: 1,
+            modified: None,
+        }
+    }
+
+    #[test]
+    fn a_large_picture_gives_a_small_thumbnail() {
+        let dir = scratch();
+        let path = dir.path().join("large.png");
+        std::fs::write(&path, blank_png(8_000)).expect("a large picture");
+        let started = Instant::now();
+        let (thumbnail, _) = decode_bounded(&path, 4096).expect("a thumbnail");
+        assert!(thumbnail.width.max(thumbnail.height) <= MAX_THUMBNAIL_PIXELS);
+        assert_eq!(thumbnail.width, MAX_THUMBNAIL_PIXELS);
+        let (small, _) = decode_bounded(&path, 256).expect("a small thumbnail");
+        assert_eq!((small.width, small.height), (256, 256));
+        assert!(started.elapsed() < Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_small_file_that_claims_too_many_pixels_is_never_decoded() {
+        let dir = scratch();
+        let path = dir.path().join("bomb.png");
+        let bomb = blank_png(20_000);
+        assert!(bomb.len() < 1024 * 1024, "{} bytes", bomb.len());
+        std::fs::write(&path, bomb).expect("a picture that claims 400 million pixels");
+        assert!(matches!(
+            decode_bounded(&path, 256),
+            Err(ThumbFailure::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn the_pixel_budget_refuses_empty_huge_and_overflowing_sizes() {
+        assert_eq!(within_pixel_budget((8_000, 8_000)), Ok(()));
+        assert_eq!(
+            within_pixel_budget((8_000, 8_001)),
+            Err(ThumbFailure::TooLarge)
+        );
+        assert_eq!(
+            within_pixel_budget((u64::MAX, 2)),
+            Err(ThumbFailure::TooLarge)
+        );
+        assert_eq!(
+            within_pixel_budget((0, 512)),
+            Err(ThumbFailure::Undecodable)
+        );
+    }
+
+    #[test]
+    fn a_corrupt_picture_fails_and_is_not_retried_soon() {
+        let dir = scratch();
+        let path = dir.path().join("broken.png");
+        let mut truncated = blank_png(64);
+        truncated.truncate(truncated.len() / 2);
+        std::fs::write(&path, truncated).expect("a broken picture");
+        let tries = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&tries);
+        let thumbnails = FileThumbnails::with_decoder(Arc::new(move |path, pixels| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            decode_bounded(path, pixels)
+        }));
+        assert!(matches!(
+            thumbnails.ask(&path, 128, false, quiet),
+            ThumbAsk::Pending
+        ));
+        assert!(settle_until(|| matches!(
+            thumbnails.ask(&path, 128, false, quiet),
+            ThumbAsk::Failed
+        )));
+        for _ in 0..5 {
+            assert!(matches!(
+                thumbnails.ask(&path, 128, false, quiet),
+                ThumbAsk::Failed
+            ));
+        }
+        assert_eq!(tries.load(Ordering::SeqCst), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_or_special_file_is_refused() {
+        let dir = scratch();
+        let real = dir.path().join("real.png");
+        std::fs::write(&real, blank_png(16)).expect("a picture");
+        let link = dir.path().join("link.png");
+        std::os::unix::fs::symlink(&real, &link).expect("a symlink");
+        assert!(matches!(
+            decode_bounded(&link, 64),
+            Err(ThumbFailure::NotARegularFile)
+        ));
+        assert!(matches!(
+            decode_bounded(dir.path(), 64),
+            Err(ThumbFailure::NotARegularFile)
+        ));
+        assert!(matches!(
+            decode_bounded(Path::new("relative.png"), 64),
+            Err(ThumbFailure::NotARegularFile)
+        ));
+        assert!(decode_bounded(&real, 64).is_ok());
+    }
+
+    #[test]
+    fn a_private_thumbnail_stays_in_memory_and_goes_when_the_session_ends() {
+        let dir = scratch();
+        let path = dir.path().join("private.png");
+        std::fs::write(&path, blank_png(32)).expect("a picture");
+        let thumbnails = FileThumbnails::new();
+        assert!(matches!(
+            thumbnails.ask(&path, 32, true, quiet),
+            ThumbAsk::Pending
+        ));
+        assert!(settle_until(|| matches!(
+            thumbnails.ask(&path, 32, true, quiet),
+            ThumbAsk::Ready(_)
+        )));
+        let beside: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("the folder")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect();
+        assert_eq!(beside, [std::ffi::OsString::from("private.png")]);
+        assert_eq!(thumbnails.kept().0, 1);
+        thumbnails.forget_ephemeral();
+        assert_eq!(thumbnails.kept(), (0, 0));
+    }
+
+    #[test]
+    fn a_forget_during_a_decode_drops_the_late_result() {
+        let (release, held) = mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let thumbnails = FileThumbnails::with_decoder(Arc::new(move |_, side| {
+            let _ = held.lock().recv();
+            Ok((fake(side), fake_identity()))
+        }));
+        let path = Path::new("/nowhere/late.png");
+        assert!(matches!(
+            thumbnails.ask(path, 64, false, quiet),
+            ThumbAsk::Pending
+        ));
+        thumbnails.forget(None);
+        release.send(()).expect("released");
+        assert!(settle_until(|| thumbnails.shelf.lock().decoding == 0));
+        assert_eq!(thumbnails.kept(), (0, 0));
+    }
+
+    #[test]
+    fn at_most_two_decodes_run_at_once() {
+        let running = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let (now, peak) = (Arc::clone(&running), Arc::clone(&most));
+        let thumbnails = FileThumbnails::with_decoder(Arc::new(move |_, side| {
+            let at = now.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(at, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(15));
+            now.fetch_sub(1, Ordering::SeqCst);
+            Ok((fake(side), fake_identity()))
+        }));
+        for index in 0..12 {
+            thumbnails.ask(Path::new(&format!("/nowhere/{index}.png")), 8, false, quiet);
+        }
+        assert!(settle_until(|| thumbnails.kept().0 == 12));
+        assert!(most.load(Ordering::SeqCst) <= MAX_DECODES);
+    }
+
+    #[test]
+    fn the_cache_keeps_at_most_its_count_and_bytes() {
+        let thumbnails =
+            FileThumbnails::with_decoder(Arc::new(|_, side| Ok((fake(side), fake_identity()))));
+        for index in 0..(KEPT_IMAGES + 40) {
+            let path = PathBuf::from(format!("/nowhere/{index}.png"));
+            thumbnails.ask(&path, 8, false, quiet);
+            assert!(settle_until(|| !matches!(
+                thumbnails.ask(&path, 8, false, quiet),
+                ThumbAsk::Pending
+            )));
+        }
+        assert_eq!(thumbnails.kept().0, KEPT_IMAGES);
+        for index in 0..8 {
+            let path = PathBuf::from(format!("/nowhere/big-{index}.png"));
+            thumbnails.ask(&path, MAX_THUMBNAIL_PIXELS, false, quiet);
+            assert!(settle_until(|| !matches!(
+                thumbnails.ask(&path, MAX_THUMBNAIL_PIXELS, false, quiet),
+                ThumbAsk::Pending
+            )));
+        }
+        let (_, bytes) = thumbnails.kept();
+        assert!(bytes <= KEPT_BYTES, "{bytes} bytes kept");
+    }
+
+    #[test]
+    fn a_decoder_that_panics_fails_that_file_and_keeps_decoding_others() {
+        let thumbnails = FileThumbnails::with_decoder(Arc::new(|path, side| {
+            if path.ends_with("panics.png") {
+                panic!("a decoder broke");
+            }
+            Ok((fake(side), fake_identity()))
+        }));
+        for _ in 0..MAX_DECODES + 1 {
+            let path = Path::new("/nowhere/panics.png");
+            thumbnails.forget(Some(&[path.to_path_buf()]));
+            thumbnails.ask(path, 8, false, quiet);
+            assert!(settle_until(|| matches!(
+                thumbnails.ask(path, 8, false, quiet),
+                ThumbAsk::Failed
+            )));
+        }
+        let fine = Path::new("/nowhere/fine.png");
+        thumbnails.ask(fine, 8, false, quiet);
+        assert!(settle_until(|| matches!(
+            thumbnails.ask(fine, 8, false, quiet),
+            ThumbAsk::Ready(_)
+        )));
+        assert!(settle_until(|| thumbnails.shelf.lock().decoding == 0));
+    }
+
+    #[test]
+    fn failed_files_are_remembered_only_up_to_a_bound() {
+        let mut shelf = Shelf::default();
+        let key_of = |index: usize| Key {
+            path: PathBuf::from(format!("/nowhere/{index}.png")),
+            pixels: 8,
+        };
+        for index in 0..(KEPT_FAILURES + 50) {
+            shelf.queue(key_of(index), false, Instant::now());
+            let job = shelf.take_job(Instant::now()).expect("the job just queued");
+            assert!(shelf.landed(&job, Err(ThumbFailure::Undecodable)));
+        }
+        assert_eq!(shelf.failed_count(), KEPT_FAILURES);
+        let first = key_of(0);
+        assert!(shelf.entry(&first.path, first.pixels).is_none());
+        let last = key_of(KEPT_FAILURES + 49);
+        assert!(matches!(
+            shelf
+                .entry(&last.path, last.pixels)
+                .map(|entry| &entry.slot),
+            Some(Slot::Failed { .. })
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_picture_that_cannot_be_opened_is_unreadable() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = scratch();
+        let path = dir.path().join("locked.png");
+        std::fs::write(&path, blank_png(16)).expect("a picture");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
+        let result = decode_bounded(&path, 64).map(|_| ());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .expect("chmod back");
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        assert_eq!(result, Err(ThumbFailure::Unreadable));
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_picture_is_never_read() {
+        let tries = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&tries);
+        let thumbnails = FileThumbnails::with_decoder(Arc::new(move |_, side| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok((fake(side), fake_identity()))
+        }));
+        for name in [
+            "clip.mov",
+            "song.mp3",
+            "setup.dmg",
+            "noextension",
+            ".hidden.png",
+        ] {
+            let path = PathBuf::from("/nowhere").join(name);
+            for _ in 0..3 {
+                assert!(matches!(
+                    thumbnails.ask(&path, 64, false, quiet),
+                    ThumbAsk::Unsupported
+                ));
+            }
+        }
+        assert_eq!(tries.load(Ordering::SeqCst), 0);
+        assert_eq!(thumbnails.kept(), (0, 0));
+        assert_eq!(thumbnails.shelf.lock().decoding, 0);
+    }
+
+    #[test]
+    fn a_file_over_the_byte_cap_is_refused_before_it_is_read() {
+        let dir = scratch();
+        let path = dir.path().join("huge.png");
+        let file = std::fs::File::create(&path).expect("a file");
+        file.set_len(MAX_SOURCE_BYTES + 1).expect("a sparse file");
+        assert!(matches!(
+            decode_bounded(&path, 64),
+            Err(ThumbFailure::TooLarge)
+        ));
+        std::fs::write(&path, b"").expect("emptied");
+        assert!(matches!(
+            decode_bounded(&path, 64),
+            Err(ThumbFailure::Undecodable)
+        ));
+    }
+
+    #[test]
+    fn a_queued_thumbnail_no_one_asks_for_again_is_dropped_unread() {
+        let mut shelf = Shelf::default();
+        let started = Instant::now();
+        let key = |name: &str| Key {
+            path: PathBuf::from("/nowhere").join(name),
+            pixels: 8,
+        };
+        assert!(shelf.queue(key("kept.png"), false, started));
+        assert!(shelf.queue(key("left.png"), false, started));
+        assert!(!shelf.queue(key("wanted.png"), false, started));
+        let later = started + UNASKED_AFTER;
+        if let Some(Entry {
+            slot: Slot::Waiting { asked, .. },
+            ..
+        }) = shelf.entry_mut(Path::new("/nowhere/wanted.png"), 8)
+        {
+            *asked = later;
+        }
+        let job = shelf.take_job(later).expect("the job asked for again");
+        assert_eq!(job.key, key("wanted.png"));
+        assert!(shelf.entry(Path::new("/nowhere/kept.png"), 8).is_none());
+        assert!(shelf.entry(Path::new("/nowhere/left.png"), 8).is_none());
+        assert!(shelf.take_job(later).is_none());
+        assert_eq!(shelf.decoding, 1);
+        assert!(shelf.take_job(later).is_none());
+        assert_eq!(shelf.decoding, 0);
+    }
+
+    #[test]
+    fn closing_the_library_drops_the_queue_and_its_threads_end() {
+        let tries = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&tries);
+        let (release, held) = mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let thumbnails = FileThumbnails::with_decoder(Arc::new(move |_, side| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let _ = held.lock().recv();
+            Ok((fake(side), fake_identity()))
+        }));
+        for index in 0..40 {
+            thumbnails.ask(
+                Path::new(&format!("/nowhere/queued-{index}.png")),
+                8,
+                false,
+                quiet,
+            );
+        }
+        thumbnails.forget(None);
+        drop(release);
+        assert!(settle_until(|| thumbnails.shelf.lock().decoding == 0));
+        assert!(tries.load(Ordering::SeqCst) <= MAX_DECODES);
+        assert_eq!(thumbnails.kept(), (0, 0));
+        assert!(settle_until(|| Arc::strong_count(&thumbnails.shelf) == 1));
+    }
+
+    #[test]
+    fn the_notice_is_made_once_not_on_every_ask() {
+        let thumbnails =
+            FileThumbnails::with_decoder(Arc::new(|_, side| Ok((fake(side), fake_identity()))));
+        let made = Arc::new(AtomicUsize::new(0));
+        for index in 0..6 {
+            let made = Arc::clone(&made);
+            thumbnails.ask(
+                Path::new(&format!("/nowhere/notice-{index}.png")),
+                8,
+                false,
+                move || {
+                    made.fetch_add(1, Ordering::SeqCst);
+                    quiet()
+                },
+            );
+        }
+        assert_eq!(made.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_file_that_only_claims_to_be_a_picture_fails_cleanly() {
+        let dir = scratch();
+        let path = dir.path().join("fake.png");
+        std::fs::write(&path, b"<html>not a picture</html>").expect("a file");
+        assert!(matches!(
+            decode_bounded(&path, 64),
+            Err(ThumbFailure::Undecodable)
+        ));
+        let header_only = dir.path().join("header.png");
+        let mut png = blank_png(64);
+        png.truncate(33);
+        std::fs::write(&header_only, png).expect("a header with no pixels");
+        assert!(decode_bounded(&header_only, 64).is_err());
+    }
+
+    #[test]
+    fn a_larger_thumbnail_of_the_same_file_stands_in() {
+        let thumbnails =
+            FileThumbnails::with_decoder(Arc::new(|_, side| Ok((fake(side), fake_identity()))));
+        let path = Path::new("/nowhere/shared.png");
+        thumbnails.ask(path, 512, false, quiet);
+        assert!(settle_until(|| thumbnails.kept().0 == 1));
+        assert!(matches!(
+            thumbnails.ask(path, 128, false, quiet),
+            ThumbAsk::Ready(_)
+        ));
+        assert!(matches!(
+            thumbnails.ask(path, 0, false, quiet),
+            ThumbAsk::Failed
+        ));
+    }
+}

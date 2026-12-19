@@ -1,6 +1,6 @@
 use super::{
-    Chrome, CommandPanel, DROPDOWN_LIST_X, LIST_X, ROW_PITCH, Variant, list_below, list_height,
-    list_room, suggestion_row,
+    Chrome, CommandPanel, Variant, list_below, list_height, list_room, list_x, row_pitch,
+    suggestion_row,
 };
 use crate::chrome_slots::{self, SlotId};
 use crate::primitives::a11y::Role;
@@ -16,7 +16,6 @@ pub(super) fn suggestion_list(
     if !panel.list_shown() && look.as_ref().is_none_or(|l| l.height <= 0.0) {
         return None;
     }
-    let dropdown = variant == Variant::Dropdown;
     let selected = panel.selected_index();
     let trailing = panel.tab_scope_hint();
     let live = crate::omnibox::motion::live();
@@ -32,7 +31,7 @@ pub(super) fn suggestion_list(
     if live && (panel.scroll.bounds().size.height - px(height)).abs() > gpui::px(0.01) {
         panel.scroll.scroll_to_item(selected);
     }
-    let slot = |row: AnyElement| div().flex_none().h(px(ROW_PITCH)).child(row);
+    let slot = |row: AnyElement| div().flex_none().h(px(row_pitch(variant))).child(row);
     let list = div()
         .id("command-suggestions")
         .debug_selector(|| "command-suggestions-viewport".into())
@@ -44,11 +43,12 @@ pub(super) fn suggestion_list(
         .overflow_hidden()
         .when(live, |this| this.overflow_y_scroll())
         .track_scroll(&panel.scroll)
-        .px(px(if dropdown { DROPDOWN_LIST_X } else { LIST_X }))
+        .px(px(list_x(variant)))
         .pb(px(list_below(variant)))
         .children(panel.result.items.iter().enumerate().map(|(index, s)| {
             let row = suggestion_row(
                 c,
+                variant,
                 index,
                 s,
                 index == selected,
@@ -72,7 +72,16 @@ pub(super) fn suggestion_list(
         }))
         .when_some(look.as_ref(), |this, look| {
             this.children(look.rows_out.iter().enumerate().map(|(at, s)| {
-                slot(suggestion_row(c, shown + at, s, false, None, false)).opacity(look.out_alpha)
+                slot(suggestion_row(
+                    c,
+                    variant,
+                    shown + at,
+                    s,
+                    false,
+                    None,
+                    false,
+                ))
+                .opacity(look.out_alpha)
             }))
         });
     Some(list.into_any_element())

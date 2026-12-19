@@ -62,6 +62,7 @@ pub enum Msg {
         msg: crate::content::split_empty::SplitEmptyMsg,
     },
     Command(SharedString),
+    Library(crate::library::LibraryMsg),
     Navigate {
         tab: TabId,
         input: String,

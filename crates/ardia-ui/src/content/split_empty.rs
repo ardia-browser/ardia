@@ -748,6 +748,10 @@ pub fn split_empty_state(
                 .debug_selector(|| "split-empty-panel".into())
                 .w_full()
                 .max_w(px(EMPTY_STATE_WIDTH))
+                .when_some(
+                    crate::primitives::controls::overlay_roles(p.dark).split_empty_fill,
+                    |panel, fill| panel.bg(fill),
+                )
                 .when(p.glass, |panel| {
                     panel.child(crate::primitives::glass_glow::glass_glow(
                         radius,

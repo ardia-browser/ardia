@@ -92,12 +92,8 @@ unsafe fn place_small(
             return None;
         }
         let visible: NSRect = msg_send![screen, visibleFrame];
-        let minimum = ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE;
-        let placed = window_frames::little_frame(
-            rect(visible),
-            size,
-            [f64::from(minimum[0]), f64::from(minimum[1])],
-        );
+        let placed =
+            window_frames::little_frame(rect(visible), size, window_frames::little_minimum());
         let _: () = msg_send![window, setFrame: ns(placed), display: false];
         let now: NSRect = msg_send![window, frame];
         Some([now.size.width, now.size.height])

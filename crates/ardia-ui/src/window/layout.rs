@@ -11,8 +11,19 @@ use ardia_theme::layout::{PageFrame, lights, sidebar, tab_strip, toolbar};
 
 pub use ardia_theme::layout::DEFAULT_WINDOW_CORNER_RADIUS as WINDOW_CORNER_RADIUS;
 
+mod caption;
+mod themed_frame;
+use caption::{caption_corner, wants_corner};
+pub use caption::{caption_row_height, window_corner_in};
+pub use themed_frame::opening_lights_center;
+use themed_frame::{card_frame, sidebar_lights_center};
+
 pub const ARC_FIELD_ROW: f32 = 34.0;
 pub const ARC_FIELD_GAP: f32 = ardia_theme::tokens::space::S;
+
+pub fn field_gap() -> f32 {
+    sidebar::field_gap_or(ARC_FIELD_GAP)
+}
 pub const PEEK_OVERRUN: f32 = 12.0;
 pub const RESIZE_HANDLE: f32 = 8.0;
 pub const STRIP_PEEK_PAD: f32 = ardia_theme::tokens::space::M;
@@ -100,12 +111,28 @@ pub struct ChromeLayout {
 pub const DOCK_ROOM_SHARE: f32 = 0.6;
 
 impl ChromeLayout {
+    pub fn migration_banner(&self) -> Option<Rect> {
+        crate::window::migration_banner::banner_rect(
+            self,
+            ardia_theme::theme_look::layout_options().migration_banner,
+        )
+    }
+
+    pub fn page_bottom_radius(&self) -> f32 {
+        if self.migration_banner().is_some() {
+            0.0
+        } else {
+            self.frame.radius
+        }
+    }
+
     pub fn page(&self) -> Rect {
+        let banner = self.migration_banner().map_or(0.0, |banner| banner.h);
         Rect::new(
             self.card.x,
             self.card.y + self.toolbar,
             self.card.w,
-            (self.card.h - self.toolbar).max(0.0),
+            (self.card.h - self.toolbar - banner).max(0.0),
         )
     }
 
@@ -297,36 +324,6 @@ fn resting_peek(
     Rect::new(x, gap.top, sidebar_width, height - gap.top - gap.bottom)
 }
 
-pub fn window_corner_in(measured: Option<crate::host::WindowCorner>) -> crate::host::WindowCorner {
-    let plausible = |radius: f32| radius.is_finite() && radius >= 0.0;
-    let corner = measured
-        .filter(|corner| plausible(corner.current) && plausible(corner.windowed))
-        .unwrap_or(crate::host::WindowCorner::same(WINDOW_CORNER_RADIUS));
-    let scale = crate::scale::current();
-    crate::host::WindowCorner {
-        current: corner.current / scale,
-        windowed: corner.windowed / scale,
-    }
-}
-
-fn wants_corner(spot: crate::window::caption_buttons::Spot, frame: WindowFrame) -> bool {
-    let platform = crate::window::caption_buttons::platform();
-    crate::window::caption_buttons::wants_corner(platform, spot, frame)
-}
-
-pub fn caption_row_height(arc: bool, frame: WindowFrame) -> f32 {
-    use crate::window::caption_buttons::{CAPTION_ROW_HEIGHT, Spot, caption_row, platform};
-    if arc && caption_row(platform(), Spot::ArcSidebar, frame) {
-        CAPTION_ROW_HEIGHT
-    } else {
-        0.0
-    }
-}
-
-fn caption_corner(card: Rect, row: &toolbar::ToolbarRow, full_screen: bool) -> Option<[f32; 2]> {
-    (!full_screen).then(|| [card.right(), card.y + row.center])
-}
-
 fn ease(value: f32) -> f32 {
     value.clamp(0.0, 1.0)
 }
@@ -401,7 +398,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
     let height = input.height.max(1.0);
     let window_radius = input.window_radius.max(0.0);
     let window_edge_radius = input.window_edge_radius.max(0.0);
-    let frame = PageFrame::concentric(input.inset, window_radius);
+    let frame = card_frame(input.inset, window_radius);
     let inset = frame.inset;
     let row = toolbar::row(input.compact);
     let sidebar_width = input.sidebar_width.max(0.0);
@@ -420,7 +417,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
     };
     let first_row_top = caption_row
         + if sidebar_field {
-            sidebar::first_row_top(true, lights_y) + ARC_FIELD_ROW + ARC_FIELD_GAP
+            sidebar::first_row_top(true, lights_y) + sidebar::field_height() + field_gap()
                 - (sidebar::PINNED_TOP - sidebar::HEADER)
         } else if arc {
             sidebar::first_row_top(true, lights_y)
@@ -504,11 +501,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         (card_right - card_x).max(0.0),
         height - 2.0 * inset,
     );
-    let lights_center = if arc {
-        lights::ARC_CENTER
-    } else {
-        lights::center(inset, input.compact)
-    };
+    let lights_center = sidebar_lights_center(arc, inset, input.compact);
     let docked_sidebar::Placed {
         sidebar: sidebar_rect,
         clip: sidebar_clip,
@@ -1535,5 +1528,367 @@ mod tests {
             assert!(!rects_overlap(strip.rect, card));
         }
         assert!(little_ardia_frame_drag_rects(900.0, 640.0, card, true).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod themed_tests {
+    use super::*;
+    use ardia_theme::theme_look::{ThemeLook, ThreadLook, set_thread_look};
+
+    struct WornLook;
+
+    impl Drop for WornLook {
+        fn drop(&mut self) {
+            set_thread_look(ThreadLook::Inherit);
+        }
+    }
+
+    fn wear(look: Option<ThemeLook>) -> WornLook {
+        set_thread_look(ThreadLook::from_override(look));
+        WornLook
+    }
+
+    fn themed(page_card_radius: Option<f32>, window_controls_x: Option<f32>) -> WornLook {
+        wear(Some(ThemeLook {
+            page_card_radius,
+            window_controls_x,
+            ..ThemeLook::default()
+        }))
+    }
+
+    fn input(layout: EffectiveLayout, inset: f32) -> LayoutInput {
+        LayoutInput {
+            width: 1512.0,
+            height: 949.0,
+            layout,
+            inset,
+            sidebar_width: 190.0,
+            trailing: false,
+            dock: 1.0,
+            peek: 0.0,
+            compact: false,
+            full_screen: false,
+            titled_by_desktop: false,
+            page_full_screen: false,
+            has_sidebar: true,
+            field_hidden: false,
+            window_radius: WINDOW_CORNER_RADIUS,
+            window_edge_radius: WINDOW_CORNER_RADIUS,
+        }
+    }
+
+    const LAYOUTS: [EffectiveLayout; 3] = [
+        EffectiveLayout::Sidebar,
+        EffectiveLayout::ArcSidebar,
+        EffectiveLayout::TopStrip,
+    ];
+
+    fn every_input() -> Vec<LayoutInput> {
+        let mut all = Vec::new();
+        for layout in LAYOUTS {
+            for inset in 0..=12 {
+                for (dock, peek) in [(1.0, 0.0), (0.0, 1.0), (0.0, 0.5), (0.5, 0.0), (0.0, 0.0)] {
+                    for trailing in [false, true] {
+                        for compact in [false, true] {
+                            for full_screen in [false, true] {
+                                for page_full_screen in [false, true] {
+                                    all.push(LayoutInput {
+                                        dock,
+                                        peek,
+                                        trailing,
+                                        compact,
+                                        full_screen,
+                                        page_full_screen,
+                                        ..input(layout, inset as f32)
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        all
+    }
+
+    fn fingerprint(layouts: impl Iterator<Item = ChromeLayout>) -> u64 {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for layout in layouts {
+            for byte in format!("{layout:?}").bytes() {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        hash
+    }
+
+    const STOCK_FINGERPRINT: u64 = 0x7e37_1823_e390_8ebe;
+
+    #[test]
+    fn with_no_theme_every_layout_is_the_stock_one() {
+        let _look = wear(None);
+        let now = fingerprint(every_input().into_iter().map(chrome_layout));
+        assert_eq!(now, STOCK_FINGERPRINT, "{now:#x}");
+    }
+
+    const STOCK_FRAMES: [(f32, f32, f32, f32, f32); 13] = [
+        (0.0, 0.0, 15.0, 2.0, 0.0),
+        (1.0, 15.0, 15.0, 2.0, 0.0),
+        (2.0, 14.0, 14.0, 2.0, 0.0),
+        (3.0, 13.0, 13.0, 3.0, 0.0),
+        (4.0, 12.0, 12.0, 4.0, 0.0),
+        (5.0, 11.0, 11.0, 5.0, 0.0),
+        (6.0, 10.0, 10.0, 6.0, 0.0),
+        (7.0, 9.0, 9.0, 7.0, 0.0),
+        (8.0, 8.0, 8.0, 8.0, 0.0),
+        (9.0, 7.0, 7.0, 9.0, 0.0),
+        (10.0, 6.0, 6.0, 10.0, 1.0),
+        (11.0, 5.0, 5.0, 11.0, 2.0),
+        (12.0, 4.0, 4.0, 12.0, 3.0),
+    ];
+
+    #[test]
+    fn with_no_theme_the_card_frame_matches_the_stock_table() {
+        let _look = wear(None);
+        for layout in LAYOUTS {
+            for (inset, radius, peek_radius, split_gap, dock_gap) in STOCK_FRAMES {
+                let frame = chrome_layout(input(layout, inset)).frame;
+                assert_eq!(
+                    (
+                        frame.inset,
+                        frame.radius,
+                        frame.peek.radius,
+                        frame.split_gap,
+                        frame.dock_gap
+                    ),
+                    (inset, radius, peek_radius, split_gap, dock_gap),
+                    "{layout:?} at {inset}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_theme_without_card_or_controls_metrics_changes_no_layout() {
+        let _look = themed(None, None);
+        let now = fingerprint(every_input().into_iter().map(chrome_layout));
+        assert_eq!(now, STOCK_FINGERPRINT, "{now:#x}");
+    }
+
+    #[test]
+    fn a_themed_card_radius_rounds_the_card_in_every_layout() {
+        let _look = themed(Some(6.0), None);
+        for layout in LAYOUTS {
+            for has_sidebar in [true, false] {
+                let out = chrome_layout(LayoutInput {
+                    has_sidebar,
+                    ..input(layout, 10.0)
+                });
+                assert_eq!(out.frame.radius, 6.0, "{layout:?}");
+                assert_eq!(out.frame.peek.radius, 6.0, "{layout:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_themed_card_radius_leaves_the_card_rect_and_gaps_alone() {
+        let plain = {
+            let _look = wear(None);
+            chrome_layout(input(EffectiveLayout::ArcSidebar, 10.0))
+        };
+        let _look = themed(Some(6.0), None);
+        let rounded = chrome_layout(input(EffectiveLayout::ArcSidebar, 10.0));
+        assert_eq!(rounded.card, plain.card);
+        assert_eq!(rounded.frame.split_gap, plain.frame.split_gap);
+        assert_eq!(rounded.frame.dock_gap, plain.frame.dock_gap);
+        assert_eq!(rounded.lights, plain.lights);
+    }
+
+    #[test]
+    fn a_themed_card_radius_stays_square_without_an_inset() {
+        let _look = themed(Some(6.0), None);
+        for layout in LAYOUTS {
+            assert_eq!(chrome_layout(input(layout, 0.0)).frame.radius, 0.0);
+            let page = chrome_layout(LayoutInput {
+                page_full_screen: true,
+                ..input(layout, 10.0)
+            });
+            assert_eq!(page.frame.radius, 0.0, "{layout:?} page full screen");
+            assert_eq!(page.frame.inset, 0.0);
+        }
+    }
+
+    #[test]
+    fn themed_window_controls_move_the_lights_in_the_docked_sidebars() {
+        let _look = themed(None, Some(20.0));
+        let arc = chrome_layout(input(EffectiveLayout::ArcSidebar, 10.0));
+        assert_eq!(arc.lights, Some([20.0, lights::ARC_CENTER[1]]));
+        assert_eq!(arc.controls, arc.lights);
+        let docked = chrome_layout(input(EffectiveLayout::Sidebar, 9.0));
+        assert_eq!(docked.lights, Some([20.0, 30.0]));
+        let trailing = chrome_layout(LayoutInput {
+            trailing: true,
+            ..input(EffectiveLayout::ArcSidebar, 10.0)
+        });
+        let sidebar = trailing.sidebar.expect("a trailing sidebar");
+        assert_eq!(
+            trailing.lights,
+            Some([sidebar.x + 20.0, lights::ARC_CENTER[1]])
+        );
+    }
+
+    #[test]
+    fn themed_window_controls_ride_inside_the_floating_peek() {
+        let _look = themed(None, Some(20.0));
+        let floating = chrome_layout(LayoutInput {
+            dock: 0.0,
+            peek: 1.0,
+            ..input(EffectiveLayout::ArcSidebar, 10.0)
+        });
+        let peek = floating.peek.expect("the sidebar peeks");
+        assert_eq!(
+            floating.lights,
+            Some([peek.x + 20.0, peek.y + lights::ARC_CENTER[1]])
+        );
+    }
+
+    #[test]
+    fn themed_window_controls_leave_the_top_strip_and_little_ardia_alone() {
+        let _look = themed(None, Some(20.0));
+        let strip = chrome_layout(input(EffectiveLayout::TopStrip, 9.0));
+        assert_eq!(strip.lights, Some(lights::TOP_STRIP_CENTER));
+        assert_eq!(strip.controls, Some(lights::TOP_STRIP_CENTER));
+        assert_eq!(
+            little_ardia_layout(900.0, 640.0, 9.0).1,
+            lights::LITTLE_ARDIA_CENTER
+        );
+    }
+
+    #[test]
+    fn the_rightmost_themed_window_controls_clear_the_sidebar_toggle_and_profile() {
+        use crate::primitives::theme_bridge::TRAFFIC_LIGHT_BUTTON;
+        use crate::sidebar::header::{INDICATOR_X, TOOLS_PLATE, TOOLS_TOGGLE_X};
+        use crate::window::caption_buttons::{BUTTON, control_center};
+        let _look = themed(None, Some(30.0));
+        let toggle_left = TOOLS_TOGGLE_X - TOOLS_PLATE / 2.0;
+        for (layout, clear_of) in [
+            (EffectiveLayout::ArcSidebar, toggle_left),
+            (EffectiveLayout::Sidebar, INDICATOR_X),
+        ] {
+            let first = chrome_layout(input(layout, 9.0))
+                .lights
+                .expect("the lights show");
+            assert!(first[0] <= 30.0 && first[0] > lights::X, "{first:?}");
+            let last_light = first[0] + 2.0 * lights::SPACING + TRAFFIC_LIGHT_BUTTON / 2.0;
+            assert!(
+                last_light <= clear_of,
+                "{layout:?}: {last_light} > {clear_of}"
+            );
+            let last_control =
+                control_center(first, 3, crate::window::caption_buttons::WindowFrame::OWN)[0]
+                    + BUTTON / 2.0;
+            assert!(
+                last_control <= clear_of,
+                "{layout:?}: {last_control} > {clear_of}"
+            );
+        }
+    }
+
+    #[test]
+    fn unthemed_windows_open_with_the_lights_where_they_always_did() {
+        let _look = wear(None);
+        for layout in [
+            EffectiveLayout::Sidebar,
+            EffectiveLayout::ArcSidebar,
+            EffectiveLayout::TopStrip,
+        ] {
+            for inset in [0.0, 4.0, 9.0, 12.0] {
+                for compact in [false, true] {
+                    assert_eq!(
+                        opening_lights_center(layout, inset, compact),
+                        lights::center(inset, compact),
+                        "{layout:?} {inset} {compact}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn themed_windows_open_with_the_lights_at_the_themed_x() {
+        let _look = themed(None, Some(20.0));
+        for layout in [EffectiveLayout::Sidebar, EffectiveLayout::ArcSidebar] {
+            let opening = opening_lights_center(layout, 10.0, false);
+            assert_eq!(opening, [20.0, lights::center(10.0, false)[1]]);
+            let laid_out = chrome_layout(input(layout, 10.0))
+                .lights
+                .expect("the lights show");
+            assert_eq!(
+                opening[0], laid_out[0],
+                "{layout:?} opens where layout puts it"
+            );
+        }
+    }
+
+    #[test]
+    fn themed_windows_in_the_top_strip_open_with_the_stock_lights() {
+        let _look = themed(None, Some(20.0));
+        assert_eq!(
+            opening_lights_center(EffectiveLayout::TopStrip, 9.0, false),
+            lights::center(9.0, false)
+        );
+    }
+
+    #[test]
+    fn a_themed_opening_x_is_held_clear_of_the_sidebar_toggle() {
+        let _look = themed(None, Some(100.0));
+        assert_eq!(
+            opening_lights_center(EffectiveLayout::ArcSidebar, 10.0, false)[0],
+            themed_frame::window_controls_x_max()
+        );
+    }
+
+    #[test]
+    fn an_unthemed_sidebar_field_keeps_the_rows_where_they_were() {
+        let _look = wear(None);
+        let arc = chrome_layout(input(EffectiveLayout::ArcSidebar, 10.0));
+        let caption_row = caption_row_height(
+            true,
+            WindowFrame {
+                full_screen: false,
+                titled_by_desktop: false,
+            },
+        );
+        assert_eq!(
+            arc.first_row_top,
+            caption_row
+                + sidebar::first_row_top(true, lights::center(10.0, false)[1])
+                + ARC_FIELD_ROW
+                + ARC_FIELD_GAP
+                - (sidebar::PINNED_TOP - sidebar::HEADER)
+        );
+    }
+
+    #[test]
+    fn a_themed_field_height_moves_the_rows_by_the_difference() {
+        let stock = {
+            let _look = wear(None);
+            chrome_layout(input(EffectiveLayout::ArcSidebar, 10.0)).first_row_top
+        };
+        let mut look = ThemeLook::default();
+        look.tuned[ardia_theme::theme_look::Metric::FieldHeight as usize] = Some(36.0);
+        let _look = wear(Some(look));
+        let tuned = chrome_layout(input(EffectiveLayout::ArcSidebar, 10.0)).first_row_top;
+        assert_eq!(tuned - stock, 36.0 - ARC_FIELD_ROW);
+    }
+
+    #[test]
+    fn themed_window_controls_within_reach_are_used_exactly() {
+        for x in [14.0, 20.0, 25.0, themed_frame::window_controls_x_max()] {
+            let _look = themed(None, Some(x));
+            let arc = chrome_layout(input(EffectiveLayout::ArcSidebar, 10.0));
+            assert_eq!(arc.lights.map(|l| l[0]), Some(x));
+        }
     }
 }

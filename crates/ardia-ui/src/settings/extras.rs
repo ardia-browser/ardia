@@ -31,6 +31,9 @@ use crate::settings::rows::Pane;
 use crate::settings::subpages::{self, Detail};
 use crate::sidebar::motion_clock;
 
+mod plugin_rows;
+use plugin_rows::{option_rows, plugin_row, plugin_toggle};
+
 pub const COMMAND: &str = "settings:extras:";
 pub const SETUP_CODE_HINT: &str = "Paste the code from the demo on ardia.dev to bring over the layout, look and pinned apps you picked there.";
 pub const FULL_CONTROL_SUMMARY: &str = "Can fully control Ardia";
@@ -734,80 +737,6 @@ pub fn user_plugin_names(view: &SettingsWindowView) -> Vec<String> {
 mod status;
 pub use status::*;
 
-fn plugin_toggle(view: &SettingsWindowView, detail: &PluginDetail) -> AnyElement {
-    let emit = view.emit.clone();
-    let name = detail.name.clone();
-    let reviewed = detail.access_hash.clone();
-    let selector = format!("toggle:plugin:{name}");
-    div()
-        .debug_selector(move || selector)
-        .child(
-            Toggle::new(
-                SharedString::from(format!("toggle:plugin:{name}")),
-                detail.enabled,
-                &view.look.p,
-            )
-            .label(if detail.title.is_empty() {
-                detail.name.clone()
-            } else {
-                detail.title.clone()
-            })
-            .disabled(!detail.loads && !detail.enabled)
-            .asks_first(!detail.enabled)
-            .on_toggle(move |on, window, cx| {
-                let command = if on {
-                    format!("on:{reviewed}:{name}")
-                } else {
-                    format!("off:{name}")
-                };
-                emit.send(cmd(command), window, cx)
-            }),
-        )
-        .into_any_element()
-}
-
-fn plugin_row(view: &SettingsWindowView, name: &str) -> AnyElement {
-    let p = view.look.p;
-    let detail = view
-        .host
-        .plugin_detail(name)
-        .unwrap_or_else(|| PluginDetail {
-            name: name.to_owned(),
-            title: name.to_owned(),
-            ..PluginDetail::default()
-        });
-    let title = match &detail.version {
-        Some(version) if detail.loads => format!("{} {version}", detail.title),
-        _ => detail.title.clone(),
-    };
-    let emit = view.emit.clone();
-    let open = name.to_owned();
-    tagged(
-        format!("plugin:{name}"),
-        row(format!("plugin:{name}"), &p)
-            .title(title)
-            .description(plugin_row_line(&detail))
-            .icon(
-                div()
-                    .size(px(PLUGIN_ICON_BOX))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(symbol_icon(
-                        detail
-                            .icon
-                            .clone()
-                            .unwrap_or_else(|| "puzzlepiece".to_owned()),
-                        Icon::Puzzle,
-                        PLUGIN_ICON,
-                        p.icon,
-                    )),
-            )
-            .on_click(move |_, window, cx| emit.send(cmd(format!("open:{open}")), window, cx))
-            .child(plugin_toggle(view, &detail)),
-    )
-}
-
 fn removed_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
     let p = view.look.p;
     let mut notes: Vec<(&String, &RemovalNote)> = view
@@ -1031,6 +960,11 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
         ));
     }
     blocks.push(rows_group(&p, top));
+    let options = option_rows(view, name);
+    if !options.is_empty() {
+        blocks.push(section(&p, crate::plugins::disclosure::OPTIONS_HEADING));
+        blocks.push(rows_group(&p, options));
+    }
     if !detail.problems.is_empty() {
         blocks.push(section(&p, "Problems"));
         let lines = detail
@@ -1805,6 +1739,11 @@ pub fn run(
             }
         }
         "off" => view.host.turn_plugin_off(argument.to_owned()),
+        "option" => {
+            if let Some(change) = crate::plugins::disclosure::parse_option_command(argument) {
+                view.host.set_plugin_option(change);
+            }
+        }
         "log" => view.host.plugin_command(argument, PluginCommand::ShowLog),
         "restart" => view.host.plugin_command(argument, PluginCommand::Restart),
         "remove" => remove_plugin(view, argument.to_owned(), window, cx),

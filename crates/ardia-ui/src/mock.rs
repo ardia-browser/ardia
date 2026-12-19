@@ -27,45 +27,10 @@ use crate::host_data::{
 use crate::pages::reader::ReaderStatus;
 
 mod find;
+mod folder_media;
+mod navigation;
 mod new_tab;
-
-pub const ZOOM_LEVELS: [f64; 17] = [
-    0.25,
-    1.0 / 3.0,
-    0.5,
-    2.0 / 3.0,
-    0.75,
-    0.8,
-    0.9,
-    1.0,
-    1.1,
-    1.25,
-    1.5,
-    1.75,
-    2.0,
-    2.5,
-    3.0,
-    4.0,
-    5.0,
-];
-
-pub fn zoom_after(current: f64, direction: i32) -> f64 {
-    let at = ZOOM_LEVELS
-        .iter()
-        .position(|level| (level - current).abs() < 0.005)
-        .unwrap_or_else(|| {
-            ZOOM_LEVELS
-                .iter()
-                .position(|level| *level > current)
-                .unwrap_or(ZOOM_LEVELS.len() - 1)
-        });
-    let next = match direction.signum() {
-        1 => (at + 1).min(ZOOM_LEVELS.len() - 1),
-        -1 => at.saturating_sub(1),
-        _ => return 1.0,
-    };
-    ZOOM_LEVELS[next]
-}
+pub use navigation::{ZOOM_LEVELS, zoom_after};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostCall {
@@ -79,6 +44,7 @@ pub enum HostCall {
     Update(UpdateCommand),
     PluginCommand(String, crate::host::PluginCommand),
     TurnPluginOff(String),
+    SetPluginOption(crate::plugins::disclosure::OptionChange),
     TurnPluginOn(String),
     RefreshSitePanel(TabId),
     Replace {
@@ -325,6 +291,8 @@ pub struct Staged {
     pub app_icons: Vec<crate::host::AppIconChoice>,
     pub app_icon_note: Option<&'static str>,
     pub file_icons: HashMap<String, Arc<gpui::Image>>,
+    pub folder_media: HashMap<std::path::PathBuf, Arc<crate::host::FolderListing>>,
+    pub thumbnails: HashMap<std::path::PathBuf, Arc<gpui::RenderImage>>,
     pub calendar: Option<Arc<crate::live::CalendarView>>,
     pub frozen_picture: Option<Arc<gpui::Image>>,
     pub frozen_tab_pictures: HashMap<TabId, Arc<gpui::Image>>,
@@ -446,6 +414,12 @@ struct Recorded {
     approves_automation: bool,
     suggestion_asks: Vec<SuggestionAsk>,
     downloads: Option<crate::host::DownloadSettings>,
+    folder_watches: Vec<(crate::host::FolderWatchToken, std::path::PathBuf)>,
+    folder_watches_made: u64,
+    folder_files_opened: Vec<std::path::PathBuf>,
+    thumbnail_asks: Vec<(std::path::PathBuf, u32, bool)>,
+    thumbnails_forgotten: Vec<Option<Vec<std::path::PathBuf>>>,
+    ephemeral_thumbnails_forgotten: usize,
     capture_shown: Option<crate::window::capture::CaptureShown>,
     #[cfg(test)]
     scrolled_down: std::collections::HashSet<TabId>,
@@ -1288,69 +1262,6 @@ impl MockUiHost {
     }
 }
 
-impl MockUiHost {
-    fn navigate(&self, window: WindowId, tab: TabId, input: String) {
-        self.record(HostCall::Navigate {
-            window,
-            tab: tab.clone(),
-            input: input.clone(),
-        });
-        self.act(Action::Navigate {
-            tab: tab.clone(),
-            input,
-        });
-        let pending = self.store.read(|state| {
-            state
-                .tab(tab.as_str())
-                .and_then(|t| t.live.navigation.clone())
-        });
-        if let Some(url) = pending {
-            self.act(Action::UpdatePage {
-                tab,
-                update: PageUpdate {
-                    url: Some(url),
-                    loading: Some(false),
-                    progress: Some(1.0),
-                    ..PageUpdate::default()
-                },
-            });
-        }
-    }
-
-    fn zoom_step(&self, tab: TabId, direction: i32) {
-        self.record(HostCall::ZoomStep {
-            tab: tab.clone(),
-            direction,
-        });
-        let (current, default) = self.store.read(|state| {
-            (
-                state.tab(tab.as_str()).map_or(1.0, |t| t.zoom),
-                state.settings.page_zoom(),
-            )
-        });
-        let zoom = if direction == 0 {
-            default
-        } else {
-            zoom_after(current, direction)
-        };
-        self.act(Action::SetZoom { tab, zoom });
-    }
-
-    fn toggle_open_when_done(&self, download_id: String) {
-        self.record(HostCall::OpenWhenDone(download_id.clone()));
-        let mut recorded = self.recorded.lock();
-        if let Some(at) = recorded
-            .open_when_done
-            .iter()
-            .position(|id| *id == download_id)
-        {
-            recorded.open_when_done.remove(at);
-        } else {
-            recorded.open_when_done.push(download_id);
-        }
-    }
-}
-
 impl UiHost for MockUiHost {
     fn watch_sidebar_edge(
         &self,
@@ -1447,6 +1358,67 @@ impl UiHost for MockUiHost {
 
     fn file_icon(&self, path: &str, _points: f32) -> Option<Arc<gpui::Image>> {
         self.staged().file_icons.get(path).cloned()
+    }
+
+    fn list_folder_media(
+        &self,
+        folder: &std::path::Path,
+    ) -> Option<Arc<crate::host::FolderListing>> {
+        self.recorded
+            .lock()
+            .staged
+            .folder_media
+            .get(folder)
+            .cloned()
+    }
+
+    fn watch_folder(&self, folder: &std::path::Path) -> Option<crate::host::FolderWatchToken> {
+        let mut recorded = self.recorded.lock();
+        recorded.folder_watches_made += 1;
+        let token = crate::host::FolderWatchToken(recorded.folder_watches_made);
+        recorded.folder_watches.push((token, folder.to_path_buf()));
+        Some(token)
+    }
+
+    fn stop_folder_watch(&self, token: crate::host::FolderWatchToken) {
+        self.recorded
+            .lock()
+            .folder_watches
+            .retain(|(watching, _)| *watching != token);
+    }
+
+    fn file_thumbnail(
+        &self,
+        path: &std::path::Path,
+        pixels: u32,
+        ephemeral: bool,
+    ) -> crate::host::ThumbAsk {
+        let mut recorded = self.recorded.lock();
+        recorded
+            .thumbnail_asks
+            .push((path.to_path_buf(), pixels, ephemeral));
+        match recorded.staged.thumbnails.get(path) {
+            Some(picture) => crate::host::ThumbAsk::Ready(Arc::clone(picture)),
+            None => crate::host::ThumbAsk::Pending,
+        }
+    }
+
+    fn forget_thumbnails(&self, paths: Option<&[std::path::PathBuf]>) {
+        self.recorded
+            .lock()
+            .thumbnails_forgotten
+            .push(paths.map(<[std::path::PathBuf]>::to_vec));
+    }
+
+    fn forget_ephemeral_thumbnails(&self) {
+        self.recorded.lock().ephemeral_thumbnails_forgotten += 1;
+    }
+
+    fn open_folder_file(&self, path: &std::path::Path) {
+        self.recorded
+            .lock()
+            .folder_files_opened
+            .push(path.to_path_buf());
     }
 
     fn open_at_login(&self) -> Option<crate::host::LoginItemState> {
@@ -1639,6 +1611,13 @@ impl UiHost for MockUiHost {
             .lock()
             .calls
             .push(HostCall::PluginCommand(name.to_owned(), command));
+    }
+
+    fn set_plugin_option(&self, change: crate::plugins::disclosure::OptionChange) {
+        self.recorded
+            .lock()
+            .calls
+            .push(HostCall::SetPluginOption(change));
     }
 
     fn turn_plugin_off(&self, name: String) {

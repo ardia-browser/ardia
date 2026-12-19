@@ -734,6 +734,17 @@
   "commandBarStart": {},
   "commandScrollZoom": true,
   "defaultPageZoom": 1,
+  "chromeMotion": {},
+  "dragEdgeSwitch": {},
+  "sidebarLibrary": false,
+  "sidebarLibraryAllProfiles": true,
+  "sidebarLibraryViews": {
+    "downloads": "list",
+    "history": "list",
+    "media": "cards"
+  },
+  "sidebarSnap": {},
+  "swipePastLastCreates": false,
   "compactCliPill": true,
   "compactToolbar": false,
   "customSearchEngines": [],

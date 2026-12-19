@@ -25,7 +25,7 @@ pub(crate) fn folder_or_icon_ajar(
     open: bool,
     ajar: bool,
 ) -> AnyElement {
-    let side = c.look.icon_points(sidebar::ROW_FAVICON);
+    let side = c.look.icon_points(sidebar::row_favicon());
     if let Some(icon) = icon.filter(|i| has_own_icon(Some(i))) {
         let favicon = c.resolve_favicon(favicon_of("", None, Some(icon), ""), &c.window.profile_id);
         return render_favicon(&favicon, side, c.p);
@@ -67,7 +67,7 @@ fn sidebar_folder_ajar(
         style,
         &theme.window_tint,
     );
-    folder_art(id, open, look.icon_points(sidebar::ROW_FAVICON), palette)
+    folder_art(id, open, look.icon_points(sidebar::row_favicon()), palette)
         .ajar(ajar)
         .into_any_element()
 }
@@ -83,7 +83,7 @@ pub(super) fn ghost_folder_art(
     let profile_tint = theme.power_up_hue();
     Some(crate::sidebar::drag::GhostArt::Folder {
         id: SharedString::from(format!("ghost-folder:{}", group.id)),
-        side: c.look.icon_points(sidebar::ROW_FAVICON),
+        side: c.look.icon_points(sidebar::row_favicon()),
         palette: folder_art::cached_palette(
             group_tint(group.color),
             c.look.dark,

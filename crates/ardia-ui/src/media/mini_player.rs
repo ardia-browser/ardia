@@ -44,6 +44,10 @@ const SEEK_GAP: f32 = ardia_theme::tokens::space::XS;
 const SMALL_BUTTON: f32 = icon_button::XS.box_size;
 const SMALL_GLYPH: f32 = icon_button::M.glyph;
 
+pub fn media_control_color(p: &Palette) -> Option<Hsla> {
+    crate::primitives::controls::overlay_roles(p.surface_dark).media_control
+}
+
 pub fn now_ms() -> f64 {
     motion_clock::now_ms() as f64
 }
@@ -521,6 +525,9 @@ fn transport(
                 .shrinks_on_press()
                 .selector(id)
                 .tooltip(tip, c.p)
+                .when_some(media_control_color(c.p), |button, color| {
+                    button.color(color)
+                })
                 .on_click(move |_, window, cx| run(window, cx)),
         )
         .into_any_element()

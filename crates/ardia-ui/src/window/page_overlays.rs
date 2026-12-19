@@ -11,6 +11,9 @@ use gpui::{
     ScrollEvent, SharedString, Styled, TouchPhase, Window, div, prelude::*,
 };
 
+mod pane_corners;
+use pane_corners::pane_corners;
+
 use crate::content::load_fill::{LoadFill, LoadFrame};
 use crate::host::{HostCommand, UiHost};
 use crate::icon_picker::symbols::SymbolWeight;
@@ -1258,15 +1261,6 @@ fn status_bubble(
         .into_any_element()
 }
 
-fn pane_corners(div: gpui::Div, c: &Chrome) -> gpui::Div {
-    let corner = px(c.layout.frame.radius);
-    if c.layout.toolbar > 0.0 {
-        div.rounded_bl(corner).rounded_br(corner)
-    } else {
-        div.rounded(corner)
-    }
-}
-
 fn crashed_page(c: &Chrome, page: Rect, tab: &TabId, gone: PageGone) -> AnyElement {
     let p = c.p;
     let (selector, title, body, retry) = match gone {
@@ -1984,6 +1978,9 @@ pub fn tab_swipe_handler(
         let ScrollDelta::Pixels(delta) = event.delta else {
             return;
         };
+        if delta.x.abs() >= delta.y.abs() {
+            cx.stop_propagation();
+        }
         emit.send(
             Msg::PaneOverlay(PaneOverlayMsg::Swipe {
                 surface,

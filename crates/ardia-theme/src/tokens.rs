@@ -112,6 +112,61 @@ pub struct ColorRoles {
     pub chip_fill: RgbaColor,
     pub progress_track: RgbaColor,
     pub toast_fill: RgbaColor,
+    pub page_card_shadow: RgbaColor,
+    pub page_card_shadow_blur: f32,
+    pub page_card_shadow_y: f32,
+    pub command_bar_panel: RgbaColor,
+    pub command_bar_border: RgbaColor,
+    pub command_bar_divider: RgbaColor,
+    pub command_bar_text: RgbaColor,
+    pub command_bar_secondary_text: RgbaColor,
+    pub command_bar_placeholder: RgbaColor,
+    pub command_bar_shadow_blur: f32,
+    pub command_bar_shadow_y: f32,
+    pub command_bar_selected_opacity: f32,
+    pub command_bar_selected_text: RgbaColor,
+    pub command_bar_selected_secondary_text: RgbaColor,
+    pub command_bar_icon_tile: RgbaColor,
+    pub command_bar_material_tint: RgbaColor,
+    pub command_bar_hint_key: RgbaColor,
+    pub pinned_selected_shadow: RgbaColor,
+    pub pinned_selected_shadow_blur: f32,
+    pub pinned_selected_shadow_y: f32,
+    pub tab_selected_inactive: RgbaColor,
+    pub pinned_selected_fill_inactive: RgbaColor,
+    pub window_controls_dimmed: RgbaColor,
+    pub new_tab_text: RgbaColor,
+    pub row_child: RgbaColor,
+    pub group_title: RgbaColor,
+    pub popover_shadow: RgbaColor,
+    pub tooltip_plain_fill: RgbaColor,
+    pub tooltip_plain_text: RgbaColor,
+    pub loading_indicator: RgbaColor,
+    pub hover_card_tile: RgbaColor,
+    pub drag_shadow: RgbaColor,
+    pub drag_shadow_blur: f32,
+    pub peek_scrim: RgbaColor,
+    pub peek_scrim_border: RgbaColor,
+    pub small_window_field: RgbaColor,
+    pub small_window_field_hover: RgbaColor,
+    pub split_empty_fill: RgbaColor,
+    pub switcher_text: RgbaColor,
+    pub switcher_card: RgbaColor,
+    pub download_row_hover: RgbaColor,
+    pub focus_ring: RgbaColor,
+    pub media_control: RgbaColor,
+    pub ntp_card: RgbaColor,
+    pub ntp_card_border: RgbaColor,
+    pub ntp_text: RgbaColor,
+    pub ntp_secondary_text: RgbaColor,
+    pub selected_pill_fill: RgbaColor,
+    pub selected_pill_stroke: RgbaColor,
+    pub report_pill: RgbaColor,
+    pub extension_popup_border: RgbaColor,
+    pub library_item: RgbaColor,
+    pub library_item_hover: RgbaColor,
+    pub library_item_outline: RgbaColor,
+    pub space_title: RgbaColor,
 }
 
 struct Neutral {
@@ -234,6 +289,61 @@ pub const DARK: ColorRoles = ColorRoles {
     chip_fill: DARK_BASE.fill,
     progress_track: hex(0x717782),
     toast_fill: rgba(44, 42, 43, 0.9),
+    page_card_shadow: RgbaColor::TRANSPARENT,
+    page_card_shadow_blur: 0.0,
+    page_card_shadow_y: 0.0,
+    command_bar_panel: DIA_DARK.command_bar_panel_background,
+    command_bar_border: DIA_DARK.command_bar_border,
+    command_bar_divider: RgbaColor::TRANSPARENT,
+    command_bar_text: DIA_DARK.command_bar_primary_text,
+    command_bar_secondary_text: DIA_DARK.command_bar_secondary_text,
+    command_bar_placeholder: DIA_DARK.command_bar_placeholder,
+    command_bar_shadow_blur: 24.0,
+    command_bar_shadow_y: 10.0,
+    command_bar_selected_opacity: 0.56,
+    command_bar_selected_text: RgbaColor::TRANSPARENT,
+    command_bar_selected_secondary_text: RgbaColor::TRANSPARENT,
+    command_bar_icon_tile: RgbaColor::TRANSPARENT,
+    command_bar_material_tint: RgbaColor::TRANSPARENT,
+    command_bar_hint_key: RgbaColor::TRANSPARENT,
+    pinned_selected_shadow: RgbaColor::TRANSPARENT,
+    pinned_selected_shadow_blur: 0.0,
+    pinned_selected_shadow_y: 0.0,
+    tab_selected_inactive: rgba(18, 18, 18, 0.5),
+    pinned_selected_fill_inactive: white(0.25),
+    window_controls_dimmed: RgbaColor::TRANSPARENT,
+    new_tab_text: white(0x8C as f32 / 255.0),
+    row_child: RgbaColor::TRANSPARENT,
+    group_title: RgbaColor::WHITE,
+    popover_shadow: black(0.45),
+    tooltip_plain_fill: hex(0x4A4A49),
+    tooltip_plain_text: hex(0xEDEDEC),
+    loading_indicator: RgbaColor::TRANSPARENT,
+    hover_card_tile: white(0.07),
+    drag_shadow: black(0.45),
+    drag_shadow_blur: 10.0,
+    peek_scrim: black(0.45),
+    peek_scrim_border: RgbaColor::TRANSPARENT,
+    small_window_field: RgbaColor::TRANSPARENT,
+    small_window_field_hover: white(0.1),
+    split_empty_fill: rgba(34, 32, 33, 0.92),
+    switcher_text: RgbaColor::WHITE,
+    switcher_card: hex(0x3A3A3C),
+    download_row_hover: DIA_DARK.menu_item_background_hovered,
+    focus_ring: hex(0x0A84FF).with_alpha(0.5),
+    media_control: white(0.5),
+    ntp_card: hexa(0xFFFFFF17),
+    ntp_card_border: hexa(0xFFFFFF0A),
+    ntp_text: hexa(0xFFFFFFCC),
+    ntp_secondary_text: hexa(0xFFFFFF99),
+    selected_pill_fill: hex(0x141617),
+    selected_pill_stroke: white(0.1),
+    report_pill: black(0.82),
+    extension_popup_border: hexa(0xFFFFFF29),
+    library_item: white(0.1),
+    library_item_hover: white(0.16),
+    library_item_outline: white(0.14),
+    space_title: hexa(0xFFFFFF80),
 };
 
 pub const LIGHT: ColorRoles = ColorRoles {
@@ -326,6 +436,61 @@ pub const LIGHT: ColorRoles = ColorRoles {
     chip_fill: LIGHT_BASE.fill,
     progress_track: hex(0xCED7E7),
     toast_fill: white(0.92),
+    page_card_shadow: RgbaColor::TRANSPARENT,
+    page_card_shadow_blur: 0.0,
+    page_card_shadow_y: 0.0,
+    command_bar_panel: DIA_LIGHT.command_bar_panel_background,
+    command_bar_border: DIA_LIGHT.command_bar_border,
+    command_bar_divider: RgbaColor::TRANSPARENT,
+    command_bar_text: DIA_LIGHT.command_bar_primary_text,
+    command_bar_secondary_text: DIA_LIGHT.command_bar_secondary_text,
+    command_bar_placeholder: DIA_LIGHT.command_bar_placeholder,
+    command_bar_shadow_blur: 24.0,
+    command_bar_shadow_y: 10.0,
+    command_bar_selected_opacity: 0.3,
+    command_bar_selected_text: RgbaColor::TRANSPARENT,
+    command_bar_selected_secondary_text: RgbaColor::TRANSPARENT,
+    command_bar_icon_tile: RgbaColor::TRANSPARENT,
+    command_bar_material_tint: RgbaColor::TRANSPARENT,
+    command_bar_hint_key: RgbaColor::TRANSPARENT,
+    pinned_selected_shadow: RgbaColor::TRANSPARENT,
+    pinned_selected_shadow_blur: 0.0,
+    pinned_selected_shadow_y: 0.0,
+    tab_selected_inactive: white(0.7),
+    pinned_selected_fill_inactive: white(0.7),
+    window_controls_dimmed: RgbaColor::TRANSPARENT,
+    new_tab_text: black(0x80 as f32 / 255.0),
+    row_child: RgbaColor::TRANSPARENT,
+    group_title: hexa(0x000000D9),
+    popover_shadow: black(0.16),
+    tooltip_plain_fill: hex(0xE7E7E6),
+    tooltip_plain_text: hex(0x464645),
+    loading_indicator: RgbaColor::TRANSPARENT,
+    hover_card_tile: black(0.0525),
+    drag_shadow: black(0.18),
+    drag_shadow_blur: 10.0,
+    peek_scrim: black(0.25),
+    peek_scrim_border: RgbaColor::TRANSPARENT,
+    small_window_field: RgbaColor::TRANSPARENT,
+    small_window_field_hover: black(0.06),
+    split_empty_fill: white(0.92),
+    switcher_text: hexa(0x000000D9),
+    switcher_card: hex(0xD1D1D6),
+    download_row_hover: DIA_LIGHT.menu_item_background_hovered,
+    focus_ring: hex(0x007AFF).with_alpha(0.5),
+    media_control: black(0.35),
+    ntp_card: hexa(0xFFFFFF80),
+    ntp_card_border: hexa(0x00000014),
+    ntp_text: hexa(0x000000CC),
+    ntp_secondary_text: hexa(0x00000087),
+    selected_pill_fill: RgbaColor::WHITE,
+    selected_pill_stroke: black(0.1),
+    report_pill: black(0.82),
+    extension_popup_border: hexa(0x00000024),
+    library_item: black(0.05),
+    library_item_hover: white(0.55),
+    library_item_outline: black(0.2),
+    space_title: hexa(0x00000080),
 };
 
 pub const fn roles(dark: bool) -> &'static ColorRoles {
@@ -731,108 +896,6 @@ const GREEN: ProfileColorSpec = spec(
 );
 const NEUTRAL: ProfileColorSpec = spec(ProfileColor::Neutral, "Neutral", 0x8E8E93, None);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SiteToolbarRoles {
-    pub text: RgbaColor,
-    pub secondary: RgbaColor,
-    pub icon: RgbaColor,
-    pub icon_disabled: RgbaColor,
-    pub hover: RgbaColor,
-    pub pressed: RgbaColor,
-    pub pill: RgbaColor,
-    pub divider: RgbaColor,
-}
-
-pub const SITE_TOOLBAR_ON_LIGHT: SiteToolbarRoles = SiteToolbarRoles {
-    text: black(0.8),
-    secondary: black(0.55),
-    icon: black(0.8),
-    icon_disabled: black(0.4),
-    hover: black(0.05),
-    pressed: black(0.1),
-    pill: black(0.05),
-    divider: black(0.05),
-};
-
-pub const SITE_TOOLBAR_ON_DARK: SiteToolbarRoles = SiteToolbarRoles {
-    text: white(0.8),
-    secondary: white(0.5),
-    icon: white(0.8),
-    icon_disabled: white(0.4),
-    hover: white(0.1),
-    pressed: white(0.15),
-    pill: white(0.1),
-    divider: white(0.1),
-};
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SiteInkAlphas {
-    pub primary: f32,
-    pub secondary: f32,
-    pub disabled: f32,
-    pub hover: f32,
-    pub pressed: f32,
-    pub divider: f32,
-}
-
-pub const SITE_TINTED_ALPHAS: SiteInkAlphas = SiteInkAlphas {
-    primary: 0.7,
-    secondary: 0.25,
-    disabled: 0.35,
-    hover: 0.5,
-    pressed: 0.75,
-    divider: 0.3,
-};
-
-pub const SITE_TINTED_LIGHTNESS: std::ops::RangeInclusive<f32> = 0.05..=0.97;
-pub const SITE_INK_LIGHTNESS_SHIFT: f32 = 0.75;
-pub const SITE_EDGE_LIGHTNESS_SHIFT: f32 = 0.1;
-pub const SITE_DARK_CONTRAST_HEADROOM: f32 = 10.5;
-pub const SITE_SECONDARY_CONTRAST: f32 = 4.5;
-pub const SITE_SECONDARY_BELOW_PRIMARY: f32 = 0.1;
-
-fn site_secondary(ink: RgbaColor, site: RgbaColor, alphas: SiteInkAlphas) -> RgbaColor {
-    let most = alphas.primary - SITE_SECONDARY_BELOW_PRIMARY;
-    (0..=32)
-        .map(|step| {
-            ink.with_alpha(alphas.secondary + (most - alphas.secondary) * step as f32 / 32.0)
-        })
-        .find(|shown| shown.over(site).contrast_ratio(site) >= SITE_SECONDARY_CONTRAST)
-        .unwrap_or(ink.with_alpha(most))
-}
-
-pub fn site_toolbar_is_dark(site_color: RgbaColor) -> bool {
-    let site = site_color.opaque();
-    site.contrast_ratio(RgbaColor::WHITE) + SITE_DARK_CONTRAST_HEADROOM
-        >= site.contrast_ratio(RgbaColor::BLACK)
-}
-
-pub fn site_toolbar_roles(site_color: RgbaColor) -> SiteToolbarRoles {
-    let site = site_color.opaque();
-    let dark = site_toolbar_is_dark(site);
-    if !SITE_TINTED_LIGHTNESS.contains(&site.to_hsl().l) {
-        return if dark {
-            SITE_TOOLBAR_ON_DARK
-        } else {
-            SITE_TOOLBAR_ON_LIGHT
-        };
-    }
-    let toward_ink = if dark { 1.0 } else { -1.0 };
-    let ink = site.lightened(toward_ink * SITE_INK_LIGHTNESS_SHIFT);
-    let edge = site.lightened(toward_ink * SITE_EDGE_LIGHTNESS_SHIFT);
-    let alphas = SITE_TINTED_ALPHAS;
-    SiteToolbarRoles {
-        text: ink.with_alpha(alphas.primary),
-        secondary: site_secondary(ink, site, alphas),
-        icon: ink.with_alpha(alphas.primary),
-        icon_disabled: ink.with_alpha(alphas.disabled),
-        hover: edge.with_alpha(alphas.hover),
-        pressed: edge.with_alpha(alphas.pressed),
-        pill: edge.with_alpha(alphas.hover),
-        divider: edge.with_alpha(alphas.divider),
-    }
-}
-
 pub const SWIPE_CONFIRMED_WASH: RgbaColor = SPECULAR.with_alpha(0.4);
 
 pub const COMMAND_BAR_POWER_UP_ALPHA_DARK: f32 = 0.56;
@@ -855,6 +918,8 @@ pub use type_scale::{DISPLAY_POINTS, HERO_POINTS, display_points, hero_points};
 pub mod system;
 pub use glyphs::{IconButtonSize, icon_button, icon_size};
 pub use groups::*;
+mod site_toolbar;
+pub use site_toolbar::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TypeSize {
@@ -925,37 +990,7 @@ impl ShadowLevel {
     }
 }
 
-pub mod shadow {
-    use super::{DARK, LIGHT, ShadowLevel};
-
-    const fn panel_share(share: f32, radius: f32, offset: [f32; 2]) -> ShadowLevel {
-        ShadowLevel {
-            opacity_dark: DARK.panel_shadow_opacity * share,
-            opacity_light: LIGHT.panel_shadow_opacity * share,
-            radius,
-            offset,
-        }
-    }
-
-    const fn level(opacity_dark: f32, opacity_light: f32, radius: f32, y: f32) -> ShadowLevel {
-        ShadowLevel {
-            opacity_dark,
-            opacity_light,
-            radius,
-            offset: [0.0, y],
-        }
-    }
-
-    pub const POPOVER: ShadowLevel = level(0.45, 0.16, 18.0, 8.0);
-    pub const DIALOG: ShadowLevel = panel_share(1.0, 24.0, [0.0, 10.0]);
-    pub const SHEET: ShadowLevel = DIALOG;
-    pub const FLOATING_SIDEBAR: ShadowLevel = panel_share(1.0, 20.0, [0.0, 6.0]);
-    pub const HUD: ShadowLevel = level(0.3, 0.1, 12.0, 2.0);
-    pub const CONTACT: ShadowLevel = level(0.15, 0.08, 4.0, 1.0);
-    pub const TILE_GLOW: ShadowLevel = level(0.15, 0.12, 3.0, 0.5);
-    pub const RESTING_LIFT: [ShadowLevel; 2] =
-        [level(0.08, 0.08, 2.0, 0.5), level(0.04, 0.04, 1.0, 2.0)];
-}
+pub mod shadow;
 
 pub mod hairline {
     pub const PANEL: f32 = 0.5;
@@ -983,30 +1018,11 @@ pub mod pill_height {
     pub const CHIP: f32 = 24.0;
 }
 
-pub mod sheet_width {
-    pub const XS: f32 = 320.0;
-    pub const S: f32 = 420.0;
-    pub const M: f32 = 440.0;
-    pub const L: f32 = 480.0;
-    pub const XL: f32 = 560.0;
-}
+pub mod sheet_width;
 
-pub mod popover_width {
-    pub const S: f32 = 300.0;
-    pub const M: f32 = 340.0;
-    pub const L: f32 = 360.0;
-}
+pub mod popover_width;
 
-pub mod toast_layout {
-    pub const EDGE: f32 = super::space::L;
-    pub const CAPSULE_HEIGHT: f32 = 32.0;
-    pub const CAPSULE_PAD: f32 = super::space::L;
-    pub const CAPSULE_ICON_INSET: f32 = super::space::ML;
-    pub const CAPSULE_GAP: f32 = super::space::S;
-    pub const STACK_GAP: f32 = super::space::S;
-    pub const MAX_WIDTH: f32 = 420.0;
-    pub const TWO_ACTION_MAX_WIDTH: f32 = 600.0;
-}
+pub mod toast_layout;
 
 pub const fn concentric(outer: f32, inset: f32) -> f32 {
     let r = outer - inset;
@@ -1020,6 +1036,72 @@ pub const fn capsule(height: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_new_role_defaults_match_what_the_chrome_draws_today() {
+        for (dark, roles) in [(true, &DARK), (false, &LIGHT)] {
+            let dia = dia(dark);
+            assert_eq!(roles.command_bar_text, dia.command_bar_primary_text);
+            assert_eq!(
+                roles.command_bar_secondary_text,
+                dia.command_bar_secondary_text
+            );
+            assert_eq!(roles.command_bar_placeholder, dia.command_bar_placeholder);
+            assert_eq!(roles.download_row_hover, dia.menu_item_background_hovered);
+            assert_eq!(roles.popover_shadow.a, shadow::POPOVER.opacity(dark));
+            assert_eq!(roles.command_bar_shadow_blur, shadow::DIALOG.radius);
+            assert_eq!(roles.command_bar_shadow_y, shadow::DIALOG.offset[1]);
+            assert_eq!(roles.drag_shadow_blur, 10.0);
+            assert_eq!(roles.report_pill, RgbaColor::BLACK.with_alpha(0.82));
+            for unset in [
+                roles.command_bar_divider,
+                roles.command_bar_selected_text,
+                roles.command_bar_selected_secondary_text,
+                roles.command_bar_icon_tile,
+                roles.command_bar_material_tint,
+                roles.command_bar_hint_key,
+                roles.pinned_selected_shadow,
+                roles.window_controls_dimmed,
+                roles.row_child,
+                roles.loading_indicator,
+                roles.peek_scrim_border,
+                roles.small_window_field,
+            ] {
+                assert_eq!(unset, RgbaColor::TRANSPARENT);
+            }
+        }
+        assert_eq!(DARK.drag_shadow.a, 0.45);
+        assert_eq!(LIGHT.drag_shadow.a, 0.18);
+        assert_eq!(DARK.peek_scrim.a, 0.45);
+        assert_eq!(LIGHT.peek_scrim.a, 0.25);
+        assert_eq!(DARK.tooltip_plain_fill.to_hex(), "#4A4A49");
+        assert_eq!(LIGHT.tooltip_plain_text.to_hex(), "#464645");
+        assert_eq!(DARK.focus_ring.to_hex(), "#0A84FF80");
+        assert_eq!(LIGHT.focus_ring.to_hex(), "#007AFF80");
+    }
+
+    #[test]
+    fn panel_shadows_without_a_theme_are_the_fixed_levels() {
+        let _none = crate::theme_file::base_theme_here(None);
+        assert_eq!(shadow::dialog(), shadow::DIALOG);
+        assert_eq!(shadow::sheet(), shadow::SHEET);
+        assert_eq!(shadow::peek(), shadow::PEEK);
+    }
+
+    #[test]
+    fn panel_shadows_follow_a_themed_panel_shadow_opacity() {
+        let theme = crate::theme_file::parse_theme_file(
+            "t.json",
+            r#"{"dark":{"panelShadowOpacity":0.5},"light":{"panelShadowOpacity":0.25}}"#,
+        )
+        .roles;
+        let _themed = crate::theme_file::base_theme_here(theme);
+        assert_eq!(shadow::dialog().opacity(true), 0.5);
+        assert_eq!(shadow::dialog().opacity(false), 0.25);
+        assert_eq!(shadow::peek().radius, shadow::PEEK.radius);
+        assert_eq!(shadow::sheet().offset, shadow::SHEET.offset);
+        assert_eq!(shadow::peek().opacity(false), 0.25);
+    }
 
     #[test]
     fn dark_and_light_roles_mirror_the_shell_tokens() {
@@ -1122,5 +1204,25 @@ mod tests {
         assert!((shadow::DIALOG.opacity(false) - 0.18).abs() < 1e-6);
         assert_eq!(concentric(12.0, 6.0), 6.0);
         assert_eq!(concentric(4.0, 6.0), 0.0);
+    }
+
+    #[test]
+    fn the_page_card_shadow_roles_default_to_no_shadow() {
+        for roles in [&DARK, &LIGHT] {
+            assert_eq!(roles.page_card_shadow, RgbaColor::TRANSPARENT);
+            assert_eq!(roles.page_card_shadow_blur, 0.0);
+            assert_eq!(roles.page_card_shadow_y, 0.0);
+        }
+    }
+
+    #[test]
+    fn the_command_bar_roles_default_to_the_dia_tokens() {
+        for dark in [true, false] {
+            assert_eq!(
+                roles(dark).command_bar_panel,
+                dia(dark).command_bar_panel_background
+            );
+            assert_eq!(roles(dark).command_bar_border, dia(dark).command_bar_border);
+        }
     }
 }

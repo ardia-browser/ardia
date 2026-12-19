@@ -678,3 +678,46 @@ fn duplicate_menu_rows_share_one_hidden_alias_per_key() {
         Some("ctrl-cmd-b")
     );
 }
+
+#[test]
+fn turning_the_library_on_or_off_rebuilds_the_menu_with_show_library_shown_or_hidden() {
+    use ardia_engine::macos::menu::MenuItem;
+
+    fn show_library(items: &[MenuItem]) -> Option<bool> {
+        items.iter().find_map(|item| match item {
+            MenuItem::Command(command) if command.command == "toggleLibrary" => {
+                Some(command.hidden)
+            }
+            MenuItem::Submenu(menu) => show_library(&menu.items),
+            _ => None,
+        })
+    }
+    let mut state = BrowserState::from_session(
+        ardia_state::persistence::session::SessionData::fresh(Default::default()),
+        1_795_000_000_000,
+    );
+    assert!(!state.settings.sidebar_library);
+    let off = native::menu_context(&state, &[]);
+    assert!(!off.library_shown);
+    let bar = native::menu_bar(&off);
+    assert_eq!(
+        bar.menus.iter().find_map(|menu| show_library(&menu.items)),
+        Some(true)
+    );
+
+    std::sync::Arc::make_mut(&mut state.settings).sidebar_library = true;
+    let on = native::menu_context(&state, &[]);
+    assert!(on.library_shown);
+    assert_ne!(native::signature(&off), native::signature(&on));
+    let bar = native::menu_bar(&on);
+    assert_eq!(
+        bar.menus.iter().find_map(|menu| show_library(&menu.items)),
+        Some(false)
+    );
+
+    std::sync::Arc::make_mut(&mut state.settings).sidebar_library = false;
+    assert_eq!(
+        native::signature(&native::menu_context(&state, &[])),
+        native::signature(&off)
+    );
+}

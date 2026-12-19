@@ -319,7 +319,13 @@ impl NativeWidget for TabRowWidget {
         let quiet = kit.minimalism;
         let depth = finite(cx.prop_f64("depth"), 0.0, MAX_FACE_DEPTH, 0.0).floor();
         let selected = face.selected && !face.active;
-        let fill = row_look::row_fill_for(look, quiet, face.active, selected);
+        let fill = row_look::row_fill_in_window(
+            look,
+            quiet,
+            face.active,
+            selected,
+            !window.is_window_active(),
+        );
         let glow = if fill.glow {
             row_look::selected_glow_for(look, &kit.settings, quiet)
         } else {
@@ -362,7 +368,7 @@ impl NativeWidget for TabRowWidget {
             let (w, h) = tab_row::STATUS_GLYPH_FRAME;
             div()
                 .flex_none()
-                .ml(px(-tab_row::TITLE_GAP + tab_row::STATUS_GAP))
+                .ml(px(-sidebar::row_title_gap() + tab_row::STATUS_GAP))
                 .w(px(look.points(w)))
                 .h(px(look.icon_points(h)))
                 .flex()

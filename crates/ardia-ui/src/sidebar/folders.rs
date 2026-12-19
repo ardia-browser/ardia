@@ -442,7 +442,7 @@ fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
                     c,
                     tab,
                     marks,
-                    c.look.icon_points(sidebar::ROW_FAVICON),
+                    c.look.icon_points(sidebar::row_favicon()),
                 )),
         )
         .child(fade_label(
@@ -522,7 +522,7 @@ pub fn panel_top(index: usize, count: usize, inner: f32, balanced: bool, grid_to
     let row = index / columns.max(1);
     grid_top
         + (row + 1) as f32 * sidebar::pinned_tile_height()
-        + row as f32 * sidebar::PINNED_TILE_GAP
+        + row as f32 * sidebar::pinned_gap()
         + PANEL_GAP
 }
 
@@ -537,7 +537,7 @@ pub struct FolderPanelSlot {
 }
 
 pub fn folder_panel(c: &Chrome, tiles: &[Arc<Tab>], grid_top: f32) -> FolderPanelSlot {
-    let inner = (c.layout.sidebar_width - 2.0 * sidebar::INSET).max(0.0);
+    let inner = (c.layout.sidebar_width - 2.0 * sidebar::inset()).max(0.0);
     let insets = c
         .layout
         .sidebar
@@ -580,7 +580,7 @@ pub fn folder_panel(c: &Chrome, tiles: &[Arc<Tab>], grid_top: f32) -> FolderPane
         panels,
         insets,
         away,
-        left: sidebar::INSET,
+        left: sidebar::inset(),
     }
 }
 

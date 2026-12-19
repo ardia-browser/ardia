@@ -249,7 +249,7 @@ pub fn open(
         height: crate::scale::points(viewport.height),
     };
     let mouse = window.mouse_position();
-    let inset = ardia_theme::layout::sidebar::INSET;
+    let inset = ardia_theme::layout::sidebar::inset();
     let anchor = Some(Anchor {
         x: if trailing {
             room.width - sidebar_width + inset

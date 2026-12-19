@@ -923,7 +923,7 @@ pub const ROWS: &[Row] = &[
         .keys("haptic haptics trackpad force touch tick vibration feedback drag reorder move tabs")
         .when(When::Haptics, ""),
     row("tabs.swipeBetweenTabs", Tabs, "Tabs and Top Apps", "Swipe between tabs", Toggle("swipeBetweenTabs"))
-        .says("Swipe with two fingers on the address bar to change tabs.")
+        .says("Swipe with two fingers on the address bar to change tabs instead of spaces.")
         .keys("swipe gesture trackpad two fingers next tab previous tab toolbar address bar scroll left right"),
     row("tabs.showTabHoverMenu", Tabs, "Tabs and Top Apps", "Show tab hover menu", Toggle("showTabHoverMenu"))
         .says("Rest on a tab to see its address and quick actions.")

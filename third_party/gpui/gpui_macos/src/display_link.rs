@@ -50,12 +50,14 @@
 //! is a std implementation detail, not a guarantee; if it changes, the cost
 //! is added latency under contention, not incorrectness.)
 
+mod frame_log;
 mod gesture_mode;
 mod gesture_timer;
 mod input_latency;
 mod metal_frame_source;
 mod vsync_clock;
 
+pub use frame_log::{Burst, FrameLog};
 pub use gesture_mode::{GesturePhase, GesturePresenter, GestureTransition};
 pub use input_latency::{
     DeferredInput, FrameTimes, InputKind, InputLatencyLog, LatencySink, PendingInput,
@@ -350,6 +352,8 @@ pub struct MetalFrames {
     dispatch_invalidated: Cell<bool>,
     latency_log: RefCell<Option<InputLatencyLog>>,
     gesture: Option<GestureFrames>,
+    frame_log: Option<FrameLog>,
+    display_hz: Cell<f64>,
 }
 
 pub struct DeferredGesture {
@@ -452,6 +456,7 @@ impl MetalFrames {
         Self {
             latency_log: RefCell::new(InputLatencyLog::from_env()),
             gesture: gesture_frames_for(gesture_present.as_deref()),
+            frame_log: FrameLog::from_env(),
             ..Self::default()
         }
     }
@@ -812,6 +817,9 @@ impl MetalFrames {
 
     pub fn wake(&self) {
         let resume = self.demand.request();
+        if let Some(log) = &self.frame_log {
+            log.woke(host_time_seconds());
+        }
         if let Some(gesture) = &self.gesture {
             gesture.wanted.set(true);
         }
@@ -829,6 +837,34 @@ impl MetalFrames {
 
     /// Logs when this update's drawable presents, if the latency log is open
     /// and an input is waiting for it.
+    pub fn follow_display(&self, display_hz: f64) {
+        self.display_hz.set(display_hz);
+        if let Ok(source) = self.source.try_borrow()
+            && let Some(source) = source.as_ref()
+        {
+            source.follow_display(display_hz);
+        }
+    }
+
+    pub fn log_frame_began(&self, target: f64) {
+        if let Some(log) = &self.frame_log {
+            log.begin(target, host_time_seconds());
+        }
+    }
+
+    fn flush_frame_log(&self, log: &FrameLog) {
+        let rate = self.source.try_borrow().ok().and_then(|source| {
+            source.as_ref().map(|source| {
+                let rate = source.frame_rate();
+                (rate.minimum, rate.maximum, rate.preferred)
+            })
+        });
+        log.flush(Burst {
+            display_hz: self.display_hz.get(),
+            rate,
+        });
+    }
+
     pub fn watch_presentation(&self, update: &CAMetalDisplayLinkUpdate) {
         if let Some(log) = &*self.latency_log.borrow() {
             let frame = FrameTimes {
@@ -874,6 +910,18 @@ impl MetalFrames {
             "attached": self.is_attached(),
             "paused": paused,
             "frame_latency": frame_latency,
+            "display_hz": self.display_hz.get(),
+            "frame_rate_range": self
+                .source
+                .try_borrow()
+                .ok()
+                .and_then(|source| source.as_ref().map(MetalFrameSource::frame_rate))
+                .map(|rate| serde_json::json!({
+                    "minimum": rate.minimum,
+                    "maximum": rate.maximum,
+                    "preferred": rate.preferred,
+                })),
+            "frame_log": self.frame_log.is_some(),
             "latency_log": self
                 .latency_log
                 .try_borrow()
@@ -890,6 +938,12 @@ impl MetalFrames {
 
     pub fn end_update(&self, used_drawable: bool, retry: bool) -> bool {
         let pause = !self.demand.pending();
+        if let Some(log) = &self.frame_log {
+            log.end(host_time_seconds(), used_drawable);
+            if pause {
+                self.flush_frame_log(log);
+            }
+        }
         self.follow_up.set(used_drawable && !pause);
         if pause && let Some(source) = self.source.borrow().as_ref() {
             source.set_paused(true);
@@ -901,7 +955,7 @@ impl MetalFrames {
     }
 }
 
-fn host_time_seconds() -> f64 {
+pub fn host_time_seconds() -> f64 {
     CACurrentMediaTime()
 }
 

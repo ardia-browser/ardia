@@ -34,6 +34,11 @@ use crate::sidebar::pinned_grid::{DeviceScale, GridFit, fitted_grid};
 use crate::sidebar::row_look::{self, SidebarTokens};
 use crate::window::chrome::{Chrome, TabDrag};
 
+mod ghost_shadow;
+pub use ghost_shadow::{
+    GhostShadow, ghost_clip_room, ghost_shadow, stock_ghost_shadow, themed_ghost_shadow,
+};
+
 pub const PIN_ZONE_HYSTERESIS: f32 = 6.0;
 pub const INTO_GROUP_HYSTERESIS: f32 = 1.0;
 pub const PIN_ZONE_SLOP: f32 = 6.0;
@@ -48,7 +53,6 @@ pub const EDGE_REACH: f32 = 32.0;
 pub const EDGE_SLOP: f32 = 10.0;
 pub const EDGE_HOLD_DEBOUNCE_MS: u64 = 320;
 pub const EDGE_GLOW_WIDTH: f32 = 36.0;
-const FRAME_TICK: Duration = Duration::from_micros(8_333);
 pub const GHOST_OPACITY: f32 = ardia_theme::tokens::opacity::NEAR_OPAQUE;
 pub const GHOST_STEP_DEEPER: f64 = 0.07;
 pub const GHOST_STEP_LIGHTER: f64 = 0.015;
@@ -56,6 +60,7 @@ pub const TILE_GHOST_POINTER: f32 = 0.37;
 pub const DRAG_GHOST_SHADOW: (f32, f32, f32, f32) = (0.45, 0.18, 10.0, 4.0);
 const DRAG_GHOST_BORDER: f32 = 0.5;
 pub const GHOST_CLIP_ROOM: f32 = DRAG_GHOST_SHADOW.2 * 3.0 + DRAG_GHOST_SHADOW.3 * 2.0;
+
 pub const SPLIT_ROW_PREFIX: &str = "~split:";
 pub const GHOST_BADGE_OFFSET: (f32, f32) = (-6.0, -4.0);
 
@@ -504,6 +509,8 @@ pub struct DragProfiles {
     pub dot: Option<ProfileDot>,
     pub hop: Option<ProfileHop>,
     pub edge: EdgeHold,
+    edge_pointer: f32,
+    edge_spent_at: Option<f32>,
 }
 
 #[derive(Clone, Debug)]
@@ -528,6 +535,8 @@ impl DragProfiles {
             dot: None,
             hop: None,
             edge: EdgeHold::Idle,
+            edge_pointer: 0.0,
+            edge_spent_at: None,
         }
     }
 
@@ -963,11 +972,12 @@ pub fn note_press(window: &str, at: Point<Pixels>) {
 
 pub fn press_picks_whole_split(window: &str) -> Rc<std::cell::Cell<bool>> {
     WHOLE_SPLIT_PRESSES.with(|presses| {
-        presses
-            .borrow_mut()
-            .entry(window.to_owned())
-            .or_insert_with(|| Rc::new(std::cell::Cell::new(false)))
-            .clone()
+        crate::primitives::keyed::with_slot_or(
+            &mut presses.borrow_mut(),
+            window,
+            || Rc::new(std::cell::Cell::new(false)),
+            |press| press.clone(),
+        )
     })
 }
 
@@ -1384,7 +1394,7 @@ impl ActiveDrag {
     }
 }
 
-fn auto_scroll(window: &str, win: &mut Window, cx: &mut App) {
+fn auto_scroll(window: &str, win: &mut Window) {
     let start = with_drag(window, |s| {
         let go = s.grip.lift.is_lifted()
             && !s.scrolling
@@ -1397,46 +1407,46 @@ fn auto_scroll(window: &str, win: &mut Window, cx: &mut App) {
     if !start {
         return;
     }
-    let key = window.to_owned();
-    win.spawn(cx, async move |cx| {
-        let mut last = crate::sidebar::motion_clock::now();
-        loop {
-            cx.background_executor().timer(FRAME_TICK).await;
-            let now = crate::sidebar::motion_clock::now();
-            let scale = (now.saturating_duration_since(last).as_secs_f32() * 60.0).clamp(0.1, 4.0);
-            last = now;
-            let more = cx
-                .update(|window, cx| {
-                    let moved = with_drag(&key, |s| {
-                        let speed = s.grip.pointer.map_or(0.0, |p| s.edge_speed(p));
-                        if speed == 0.0 {
-                            s.scrolling = false;
-                            return None;
-                        }
-                        let handle = &s.scroll;
-                        let offset = handle.offset();
-                        let floor = -f32::from(handle.max_offset().y);
-                        let next = (f32::from(offset.y) - speed * scale).clamp(floor.min(0.0), 0.0);
-                        if (next - f32::from(offset.y)).abs() < f32::EPSILON {
-                            s.scrolling = false;
-                            return None;
-                        }
-                        handle.set_offset(point(offset.x, gpui::px(next)));
-                        Some(())
-                    });
-                    if moved.is_some() {
-                        after_autoscroll(&key, window, cx);
-                        window.refresh();
-                    }
-                    moved.is_some()
-                })
-                .unwrap_or(false);
-            if !more {
-                break;
-            }
+    let key: Rc<str> = Rc::from(window);
+    let now = crate::sidebar::motion_clock::now();
+    win.on_next_frame(move |window, cx| edge_scroll_frame(key, now, window, cx));
+}
+
+const LONGEST_EDGE_STEP: Duration = Duration::from_millis(48);
+const EDGE_SPEED_UNIT: Duration = Duration::from_micros(16_667);
+
+pub fn edge_scroll_by(speed: f32, elapsed: Duration) -> f32 {
+    speed * elapsed.min(LONGEST_EDGE_STEP).as_secs_f32() / EDGE_SPEED_UNIT.as_secs_f32()
+}
+
+fn edge_scroll_frame(key: Rc<str>, last: std::time::Instant, window: &mut Window, cx: &mut App) {
+    let now = crate::sidebar::motion_clock::now();
+    let elapsed = now.saturating_duration_since(last);
+    let moved = with_drag(&key, |s| {
+        let speed = s.grip.pointer.map_or(0.0, |p| s.edge_speed(p));
+        if speed == 0.0 {
+            s.scrolling = false;
+            return None;
         }
-    })
-    .detach();
+        let handle = &s.scroll;
+        let offset = handle.offset();
+        let floor = -f32::from(handle.max_offset().y);
+        let next =
+            (f32::from(offset.y) - edge_scroll_by(speed, elapsed)).clamp(floor.min(0.0), 0.0);
+        if (next - f32::from(offset.y)).abs() >= f32::EPSILON {
+            handle.set_offset(point(offset.x, gpui::px(next)));
+        } else if elapsed > Duration::ZERO {
+            s.scrolling = false;
+            return None;
+        }
+        Some(())
+    });
+    if moved.is_none() {
+        return;
+    }
+    after_autoscroll(&key, window, cx);
+    window.refresh();
+    window.on_next_frame(move |window, cx| edge_scroll_frame(key, now, window, cx));
 }
 
 pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
@@ -1773,7 +1783,7 @@ pub fn point_moved(window: &str, pointer: Point<Pixels>, win: &mut Window, cx: &
         win.refresh();
     }
     if fresh {
-        auto_scroll(window, win, cx);
+        auto_scroll(window, win);
     }
 }
 
@@ -1822,8 +1832,61 @@ pub struct EdgeZone {
     pub scale: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EdgeTuning {
+    pub band: f32,
+    pub hold: Duration,
+    pub restart_after: Option<f32>,
+}
+
+impl EdgeTuning {
+    pub const STOCK: EdgeTuning = EdgeTuning {
+        band: EDGE_BAND,
+        hold: Duration::from_millis(EDGE_HOLD_DEBOUNCE_MS),
+        restart_after: None,
+    };
+
+    pub fn from_setting(switch: &ardia_state::chrome_motion::DragEdgeSwitch) -> EdgeTuning {
+        EdgeTuning {
+            band: switch.band.map_or(EDGE_BAND, |band| band as f32),
+            hold: switch
+                .hold
+                .map_or(Self::STOCK.hold, |ms| Duration::from_secs_f64(ms / 1000.0)),
+            restart_after: switch.restart_after.map(|points| points as f32),
+        }
+    }
+}
+
+thread_local! {
+    static EDGE_TUNING: std::cell::Cell<EdgeTuning> = const { std::cell::Cell::new(EdgeTuning::STOCK) };
+}
+
+pub fn set_edge_tuning(switch: &ardia_state::chrome_motion::DragEdgeSwitch) {
+    EDGE_TUNING.with(|tuning| tuning.set(EdgeTuning::from_setting(switch)));
+}
+
+pub fn edge_tuning() -> EdgeTuning {
+    EDGE_TUNING.with(std::cell::Cell::get)
+}
+
+pub fn edge_rearms(
+    spent_at: Option<f32>,
+    pointer_x: f32,
+    restart_after: Option<f32>,
+    scale: f32,
+) -> bool {
+    match (spent_at, restart_after) {
+        (Some(at), Some(points)) => (pointer_x - at).abs() >= points * scale,
+        _ => false,
+    }
+}
+
 pub fn edge_at(zone: EdgeZone, x: f32, armed: Option<Edge>) -> Option<Edge> {
-    let band = EDGE_BAND * zone.scale;
+    edge_in_band(zone, x, armed, EDGE_BAND)
+}
+
+pub fn edge_in_band(zone: EdgeZone, x: f32, armed: Option<Edge>, band: f32) -> Option<Edge> {
+    let band = band * zone.scale;
     if zone.width < band * 3.0 {
         return None;
     }
@@ -1915,8 +1978,22 @@ pub(crate) fn aim_edge(
         scale,
     };
     let pointer_x = f32::from(pointer.x);
+    let tuning = edge_tuning();
     let start = with_drag(c_window, |s| {
-        let edge = edge_at(zone, pointer_x, s.profiles.edge.edge()).filter(|_| edge_may_hop(s));
+        s.profiles.edge_pointer = pointer_x;
+        let edge = edge_in_band(zone, pointer_x, s.profiles.edge.edge(), tuning.band)
+            .filter(|_| edge_may_hop(s));
+        if s.profiles.edge == EdgeHold::Spent
+            && edge.is_some()
+            && edge_rearms(
+                s.profiles.edge_spent_at,
+                pointer_x,
+                tuning.restart_after,
+                scale,
+            )
+        {
+            s.profiles.edge = EdgeHold::Idle;
+        }
         match (s.profiles.edge, edge) {
             (EdgeHold::Spent, None) => {
                 s.profiles.edge = EdgeHold::Idle;
@@ -1948,9 +2025,7 @@ pub(crate) fn aim_edge(
     let key = c_window.to_owned();
     let emit = emit.clone();
     win.spawn(cx, async move |cx| {
-        cx.background_executor()
-            .timer(Duration::from_millis(EDGE_HOLD_DEBOUNCE_MS))
-            .await;
+        cx.background_executor().timer(tuning.hold).await;
         let _ = cx.update(|window, cx| {
             let fire = with_drag(&key, |s| {
                 let held = matches!(
@@ -1958,11 +2033,11 @@ pub(crate) fn aim_edge(
                     EdgeHold::Armed { edge: cur, since }
                         if cur == edge
                             && edge_may_hop(s)
-                            && crate::sidebar::motion_clock::since(since)
-                                >= Duration::from_millis(EDGE_HOLD_DEBOUNCE_MS)
+                            && crate::sidebar::motion_clock::since(since) >= tuning.hold
                 );
                 if held {
                     s.profiles.edge = EdgeHold::Spent;
+                    s.profiles.edge_spent_at = Some(s.profiles.edge_pointer);
                     s.profiles.hop = Some(ProfileHop::Edge);
                 }
                 held
@@ -4327,7 +4402,7 @@ pub fn ghost_tile_face(
     !into && (over_tiles || tile_kind && !row_spot)
 }
 
-fn retarget_after_relift(key: &str, win: &mut Window, cx: &mut App) {
+fn retarget_after_relift(key: &str, win: &mut Window) {
     let start = with_drag(key, |s| {
         if let LiftPhase::ReliftPending { queued } = &mut s.grip.lift
             && !*queued
@@ -4341,37 +4416,31 @@ fn retarget_after_relift(key: &str, win: &mut Window, cx: &mut App) {
     if !start {
         return;
     }
-    let key = key.to_owned();
-    win.spawn(cx, async move |cx| {
-        loop {
-            cx.background_executor().timer(FRAME_TICK).await;
-            let more = cx
-                .update(|window, cx| {
-                    if retarget(&key, window, cx) {
-                        window.refresh();
-                    }
-                    with_drag(&key, |s| s.grip.lift.needs_relift())
-                })
-                .unwrap_or(false);
-            if !more {
-                break;
-            }
-        }
+    let key: Rc<str> = Rc::from(key);
+    win.on_next_frame(move |window, cx| relift_frame(key, window, cx));
+}
+
+fn relift_frame(key: Rc<str>, window: &mut Window, cx: &mut App) {
+    if retarget(&key, window, cx) {
+        window.refresh();
+    }
+    if with_drag(&key, |s| s.grip.lift.needs_relift()) {
+        window.on_next_frame(move |window, cx| relift_frame(key, window, cx));
+    } else {
         with_drag(&key, |s| {
             if let LiftPhase::ReliftPending { queued } = &mut s.grip.lift {
                 *queued = false;
             }
         });
-    })
-    .detach();
+    }
 }
 
 impl Render for GhostView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let now = crate::sidebar::motion_clock::now();
         let ghost = &self.ghost;
         let m = Metrics::now();
-        retarget_after_relift(&ghost.window, window, cx);
+        retarget_after_relift(&ghost.window, window);
         let state = with_window(&ghost.window, |window| {
             let DragState::Active(s) = &window.phase else {
                 return Default::default();
@@ -4571,7 +4640,7 @@ impl Render for GhostView {
         }
         let face = div()
             .absolute()
-            .top(px(GHOST_CLIP_ROOM + look.shift_y.value(now)))
+            .top(px(ghost_clip_room() + look.shift_y.value(now)))
             .opacity(
                 (1.0 - pane_shown)
                     * if over_profiles {
@@ -4597,18 +4666,18 @@ impl Render for GhostView {
             _ => None,
         };
         let (clip_left, clip_width) = clip.unwrap_or((
-            look.shift_x.value(now).min(0.0) - GHOST_CLIP_ROOM,
-            look.w.value(now) + look.shift_x.value(now).abs() + 2.0 * GHOST_CLIP_ROOM,
+            look.shift_x.value(now).min(0.0) - ghost_clip_room(),
+            look.w.value(now) + look.shift_x.value(now).abs() + 2.0 * ghost_clip_room(),
         ));
         div()
             .when(hidden, |d| d.invisible())
             .relative()
             .left(px(clip_left))
-            .top(px(-GHOST_CLIP_ROOM))
+            .top(px(-ghost_clip_room()))
             .w(px(clip_width.max(0.0)))
             .h(px(look.h.value(now)
                 + look.shift_y.value(now).abs()
-                + 2.0 * GHOST_CLIP_ROOM))
+                + 2.0 * ghost_clip_room()))
             .overflow_hidden()
             .child(face.left(px(look.shift_x.value(now) - clip_left)))
     }
@@ -4719,7 +4788,7 @@ fn pin_zone_moved(
 }
 
 pub fn pin_slot_pitch() -> f32 {
-    sidebar::pinned_tile_height() + sidebar::PINNED_TILE_GAP
+    sidebar::pinned_tile_height() + sidebar::pinned_gap()
 }
 
 fn pin_slot_shown(c: &Chrome) -> bool {
@@ -4776,8 +4845,8 @@ pub fn pin_slot_overlay(c: &Chrome) -> Option<AnyElement> {
         div()
             .absolute()
             .top_0()
-            .left(px(sidebar::INSET))
-            .right(px(sidebar::INSET))
+            .left(px(sidebar::inset()))
+            .right(px(sidebar::inset()))
             .child(
                 div()
                     .id("pin-slot-region")
@@ -4824,7 +4893,7 @@ pub fn pin_slot_overlay(c: &Chrome) -> Option<AnyElement> {
 }
 
 pub fn row_ghost_width(c: &Chrome) -> f32 {
-    (c.layout.sidebar_width - 2.0 * sidebar::INSET).max(0.0)
+    (c.layout.sidebar_width - 2.0 * sidebar::inset()).max(0.0)
 }
 
 pub fn order(c: &Chrome) -> Rc<Vec<TabId>> {
@@ -4834,6 +4903,19 @@ pub fn order(c: &Chrome) -> Rc<Vec<TabId>> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    #[test]
+    fn edge_scroll_moves_by_elapsed_time_not_by_frames() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert!(near(edge_scroll_by(6.0, EDGE_SPEED_UNIT), 6.0));
+        assert!(near(edge_scroll_by(6.0, EDGE_SPEED_UNIT / 2), 3.0));
+        assert_eq!(edge_scroll_by(6.0, Duration::ZERO), 0.0);
+        assert!(near(
+            edge_scroll_by(6.0, Duration::from_secs(1)),
+            6.0 * LONGEST_EDGE_STEP.as_secs_f32() / EDGE_SPEED_UNIT.as_secs_f32()
+        ));
+    }
+
     use gpui::size;
 
     fn id(s: &str) -> TabId {
@@ -5467,6 +5549,85 @@ pub(super) mod tests {
         assert!(drop_on(&incognito, DropSpot::RowsEnd).is_empty());
         assert!(drop_on(&work, DropSpot::Tile(0)).is_empty());
         assert!(drop_on(&home, DropSpot::RowsEnd).is_empty());
+    }
+
+    #[test]
+    fn an_empty_edge_switch_setting_keeps_todays_band_and_hold() {
+        let stock =
+            EdgeTuning::from_setting(&ardia_state::chrome_motion::DragEdgeSwitch::default());
+        assert_eq!(stock, EdgeTuning::STOCK);
+        let zone = edge_zone(0., 300., 1000., 1.0);
+        for x in [0., 23., 24., 150., 276., 277., 300.] {
+            assert_eq!(
+                edge_in_band(zone, x, None, stock.band),
+                edge_at(zone, x, None),
+                "{x}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tuned_edge_switch_widens_the_band_and_lengthens_the_hold() {
+        let tuning = EdgeTuning::from_setting(&ardia_state::chrome_motion::DragEdgeSwitch {
+            band: Some(36.0),
+            hold: Some(500.0),
+            restart_after: Some(4.0),
+        });
+        assert_eq!(tuning.hold, Duration::from_millis(500));
+        let zone = edge_zone(0., 300., 1000., 1.0);
+        assert_eq!(edge_in_band(zone, 30., None, tuning.band), Some(Edge::Left));
+        assert_eq!(edge_at(zone, 30., None), None);
+        assert_eq!(
+            edge_in_band(zone, 266., None, tuning.band),
+            Some(Edge::Right)
+        );
+    }
+
+    #[test]
+    fn with_no_theme_the_ghost_keeps_its_shadow_and_clip_room() {
+        for dark in [false, true] {
+            assert_eq!(ghost_shadow(dark), stock_ghost_shadow(dark));
+        }
+        assert_eq!(stock_ghost_shadow(true).color, Hsla::black().opacity(0.45));
+        assert_eq!(stock_ghost_shadow(false).color, Hsla::black().opacity(0.18));
+        assert_eq!(stock_ghost_shadow(false).blur, 10.0);
+        assert_eq!(ghost_clip_room(), GHOST_CLIP_ROOM);
+    }
+
+    #[test]
+    fn themed_drag_shadow_roles_set_colour_and_blur() {
+        let stock = stock_ghost_shadow(false);
+        let color = gpui::hsla(0.7, 0.4, 0.3, 0.25);
+        let themed = themed_ghost_shadow(stock, Some(color), Some(16.0));
+        assert_eq!(
+            themed,
+            GhostShadow {
+                color,
+                blur: 16.0,
+                y: stock.y
+            }
+        );
+        assert_eq!(themed_ghost_shadow(stock, None, None), stock);
+    }
+
+    #[test]
+    fn a_spent_edge_rearms_only_after_the_pointer_moves() {
+        assert!(!edge_rearms(Some(10.), 40., None, 1.0));
+        assert!(!edge_rearms(None, 40., Some(4.), 1.0));
+        assert!(!edge_rearms(Some(10.), 13., Some(4.), 1.0));
+        assert!(edge_rearms(Some(10.), 14., Some(4.), 1.0));
+        assert!(edge_rearms(Some(10.), 6., Some(4.), 1.0));
+        assert!(!edge_rearms(Some(10.), 15., Some(4.), 2.0));
+        assert!(edge_rearms(Some(10.), 10., Some(0.), 1.0));
+    }
+
+    fn edge_zone(left: f32, width: f32, window_width: f32, scale: f32) -> EdgeZone {
+        EdgeZone {
+            left,
+            width,
+            window_width,
+            scale,
+        }
     }
 
     #[test]

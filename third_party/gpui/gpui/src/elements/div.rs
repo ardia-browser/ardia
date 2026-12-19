@@ -62,6 +62,22 @@ type StackSafe<T> = T;
 
 pub(crate) const DRAG_THRESHOLD: f64 = 2.;
 const DEFAULT_TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(500);
+static TOOLTIP_SHOW_DELAY_SOURCE: std::sync::OnceLock<fn() -> Duration> =
+    std::sync::OnceLock::new();
+
+/// Sets the function that gives the show delay of every tooltip that doesn't set its own with
+/// [`Interactivity::tooltip_show_delay`]. Only the first call takes effect; until then the
+/// delay is 500 ms.
+pub fn set_tooltip_show_delay_source(source: fn() -> Duration) {
+    let _ = TOOLTIP_SHOW_DELAY_SOURCE.set(source);
+}
+
+/// The show delay of a tooltip that doesn't set its own.
+pub fn default_tooltip_show_delay() -> Duration {
+    TOOLTIP_SHOW_DELAY_SOURCE
+        .get()
+        .map_or(DEFAULT_TOOLTIP_SHOW_DELAY, |source| source())
+}
 const HOVERABLE_TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(500);
 
 /// The styling information for a given group.
@@ -7105,7 +7121,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
     window: &mut Window,
 ) {
     let current_view = window.current_view();
-    let show_delay = show_delay.unwrap_or(DEFAULT_TOOLTIP_SHOW_DELAY);
+    let show_delay = show_delay.unwrap_or_else(default_tooltip_show_delay);
 
     window.on_mouse_event({
         let active_tooltip = active_tooltip.clone();

@@ -362,7 +362,7 @@ impl RenderOnce for Dialog {
         let key_dismiss = dismiss.clone();
         let submit = self.on_submit.filter(|_| !leaving);
         let key_focus = focus.clone();
-        let surface = panel_surface(&p, radius::sheet(), shadow::DIALOG)
+        let surface = panel_surface(&p, radius::sheet(), shadow::dialog())
             .id(ElementId::NamedChild(
                 std::sync::Arc::new(self.id.clone()),
                 "surface".into(),

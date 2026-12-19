@@ -6,15 +6,16 @@ use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
 use ardia_state::{BrowserState, ProfileId, TabId};
 use gpui::{
-    AnyElement, App, Bounds, Context, Element, Entity, EntityId, FocusHandle, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Render, StyleRefinement,
-    Styled, Window, div, prelude::*,
+    AnyElement, App, Bounds, BoxShadow, Context, Element, Entity, EntityId, FocusHandle,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Render,
+    StyleRefinement, Styled, Window, div, prelude::*,
 };
 
 use crate::host::UiHost;
 use crate::look::Look;
 use crate::msg::Emit;
 use crate::primitives::text_input::TextInput;
+use crate::scale::px;
 use crate::sidebar::model::{Sections, shared_sections_for};
 use crate::window::chrome::{Chrome, ChromeUi};
 use crate::window::layout::{ChromeLayout, Rect};
@@ -23,6 +24,16 @@ use crate::window::parts::PaneParts;
 mod draws;
 
 pub use draws::{TabStripSpec, draw_card, draw_sidebar, draw_tab_strip};
+
+mod card_shadows;
+pub use card_shadows::{
+    EMPTY_SPACE_PART, EMPTY_SPACE_WASH_DARK, EMPTY_SPACE_WASH_LIGHT, shows_empty_space,
+};
+#[cfg(test)]
+use card_shadows::{ShadowRoles, cached_shadows};
+pub(crate) use card_shadows::{card_shadow, card_surface, page_card_shadows, with_card_shadow};
+mod page_details;
+pub(crate) use page_details::page_details_only;
 
 pub struct ChromeProps {
     state: Arc<BrowserState>,
@@ -42,33 +53,6 @@ pub(crate) struct DragSource {
     profile: Option<ProfileId>,
     rename_input: Entity<TextInput>,
     toast_focus: Option<[FocusHandle; 2]>,
-}
-
-type PageDetailsVerdict = (Weak<BrowserState>, Weak<BrowserState>, bool);
-
-thread_local! {
-    static PAGE_DETAILS_ONLY: RefCell<Option<PageDetailsVerdict>> = const { RefCell::new(None) };
-}
-
-pub(crate) fn page_details_only(before: &Arc<BrowserState>, after: &Arc<BrowserState>) -> bool {
-    if Arc::ptr_eq(before, after) {
-        return true;
-    }
-    let known = PAGE_DETAILS_ONLY.with_borrow(|verdict| {
-        verdict.as_ref().and_then(|(old, new, same)| {
-            (old.as_ptr() == Arc::as_ptr(before) && new.as_ptr() == Arc::as_ptr(after))
-                .then_some(*same)
-        })
-    });
-    if let Some(same) = known {
-        return same;
-    }
-    let same = before.same_apart_from_library_and_tabs(after)
-        && before.tabs_differ_only_in_page_details(after);
-    PAGE_DETAILS_ONLY.with_borrow_mut(|verdict| {
-        *verdict = Some((Arc::downgrade(before), Arc::downgrade(after), same));
-    });
-    same
 }
 
 impl Chrome<'_> {
@@ -695,5 +679,266 @@ mod hole_tests {
             take_holed(pane),
             "a hole drawn later, in the deferred pass, still marks the pane it was built in"
         );
+    }
+}
+
+#[cfg(test)]
+mod card_shadow_tests {
+    use ardia_state::Action;
+    use ardia_state::settings::SettingsPatch;
+    use gpui::TestAppContext;
+
+    use crate::tests::support::Browser;
+
+    const SHADOWED: &str = r##"{
+        "light": {"pageCardShadow": "#00000026", "pageCardShadowBlur": 3, "pageCardShadowY": 1},
+        "dark": {"pageCardShadow": "#00000040", "pageCardShadowBlur": 3, "pageCardShadowY": 1}
+    }"##;
+
+    fn base_theme(text: &str) -> ardia_theme::theme_file::BaseThemeHere {
+        let parsed = ardia_theme::theme_file::parse_theme_file("t.json", text);
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+        ardia_theme::theme_file::base_theme_here(parsed.roles)
+    }
+
+    fn page_frame(browser: &Browser, cx: &mut TestAppContext, frame: u32) {
+        browser.act(
+            cx,
+            Action::UpdateSettings {
+                patch: SettingsPatch::new().set("pageFrame", frame),
+                from_sync: false,
+            },
+        );
+        browser.redraw(cx);
+    }
+
+    #[gpui::test]
+    fn the_default_roles_draw_no_card_shadow(cx: &mut TestAppContext) {
+        let _base = ardia_theme::theme_file::base_theme_here(None);
+        let browser = Browser::open(cx);
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "content-card").is_some());
+        assert!(browser.bounds(cx, "content-card-shadow").is_none());
+    }
+
+    #[gpui::test]
+    fn an_invisible_themed_shadow_draws_nothing(cx: &mut TestAppContext) {
+        let _base = base_theme(
+            r##"{"light": {"pageCardShadow": "#00000026", "pageCardShadowBlur": 0},
+                 "dark": {"pageCardShadow": "#00000000", "pageCardShadowBlur": 3}}"##,
+        );
+        let browser = Browser::open(cx);
+        for appearance in ["light", "dark"] {
+            browser.act(
+                cx,
+                Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("appearance", appearance),
+                    from_sync: false,
+                },
+            );
+            browser.redraw(cx);
+            assert!(
+                browser.bounds(cx, "content-card-shadow").is_none(),
+                "{appearance}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_themed_shadow_sits_behind_the_card_on_its_exact_rect(cx: &mut TestAppContext) {
+        let _base = base_theme(SHADOWED);
+        let browser = Browser::open(cx);
+        browser.redraw(cx);
+        let card = browser.bounds(cx, "content-card").expect("a card");
+        let shadow = browser
+            .bounds(cx, "content-card-shadow")
+            .expect("a card shadow");
+        assert_eq!(shadow, card);
+    }
+
+    struct HiddenParts;
+
+    impl Drop for HiddenParts {
+        fn drop(&mut self) {
+            ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        }
+    }
+
+    fn hiding(parts: &[&str]) -> HiddenParts {
+        let doc = serde_json::json!({"layout": {"hide": parts}});
+        let mut problems = Vec::new();
+        let look = ardia_theme::theme_look::parse_look(
+            "t.json",
+            doc.as_object().expect("an object"),
+            &mut problems,
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(look.is_some(), "the theme hides {parts:?}");
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(look),
+        );
+        HiddenParts
+    }
+
+    fn card_fill(browser: &Browser, cx: &mut TestAppContext) -> Option<gpui::Hsla> {
+        let card = browser.bounds(cx, "content-card").expect("a card");
+        let (quads, scale) = browser
+            .handle
+            .update(cx, |_, window, _| {
+                (window.painted_quads(), window.scale_factor())
+            })
+            .expect("open");
+        let near =
+            |a: gpui::ScaledPixels, b: gpui::Pixels| (a.0 / scale - f32::from(b)).abs() < 0.75;
+        quads
+            .iter()
+            .rev()
+            .find(|quad| {
+                near(quad.bounds.origin.x, card.origin.x)
+                    && near(quad.bounds.origin.y, card.origin.y)
+                    && near(quad.bounds.size.width, card.size.width)
+                    && near(quad.bounds.size.height, card.size.height)
+            })
+            .and_then(|quad| quad.background.as_solid())
+    }
+
+    fn close_every_tab(browser: &Browser, cx: &mut TestAppContext) {
+        let tabs = browser
+            .state()
+            .window(browser.window.as_str())
+            .expect("the window")
+            .tab_ids
+            .clone();
+        browser.act(
+            cx,
+            Action::CloseTabs {
+                tabs,
+                last_closes_window: false,
+            },
+        );
+        browser.redraw(cx);
+    }
+
+    #[gpui::test]
+    fn an_empty_space_keeps_the_card_unless_the_theme_hides_it(cx: &mut TestAppContext) {
+        let _base = base_theme(SHADOWED);
+        let browser = Browser::open(cx);
+        browser.redraw(cx);
+        let stock = card_fill(&browser, cx).expect("the card is filled");
+        close_every_tab(&browser, cx);
+        assert_eq!(
+            card_fill(&browser, cx),
+            Some(stock),
+            "today an empty space keeps the card"
+        );
+        assert!(browser.bounds(cx, "content-card-shadow").is_some());
+        let _hidden = hiding(&[super::EMPTY_SPACE_PART]);
+        let browser = Browser::open(cx);
+        browser.redraw(cx);
+        assert_eq!(
+            card_fill(&browser, cx),
+            Some(stock),
+            "a space with a tab keeps the card"
+        );
+        close_every_tab(&browser, cx);
+        let wash = card_fill(&browser, cx).expect("the wash is drawn");
+        assert!(
+            (wash.a - super::EMPTY_SPACE_WASH_LIGHT).abs() < 1e-3,
+            "the backdrop shows through a light wash: {wash:?}"
+        );
+        assert!(browser.bounds(cx, "content-card-shadow").is_none());
+    }
+
+    #[gpui::test]
+    fn an_empty_space_keeps_its_card_while_the_library_is_open(cx: &mut TestAppContext) {
+        let _base = base_theme(SHADOWED);
+        let _hidden = hiding(&[super::EMPTY_SPACE_PART]);
+        let browser = Browser::open(cx);
+        browser.redraw(cx);
+        let stock = card_fill(&browser, cx).expect("the card is filled");
+        close_every_tab(&browser, cx);
+        browser.act(
+            cx,
+            Action::UpdateSettings {
+                patch: SettingsPatch::new().set("sidebarLibrary", true),
+                from_sync: false,
+            },
+        );
+        browser
+            .handle
+            .update(cx, |view, window, cx| {
+                view.run_command("toggleLibrary", window, cx)
+            })
+            .expect("the window is open");
+        crate::sidebar::motion_clock::step_by_hand();
+        for _ in 0..90 {
+            crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(16));
+            browser.redraw(cx);
+        }
+        crate::sidebar::motion_clock::run_freely();
+        assert!(crate::library::open(browser.window.as_str()));
+        assert_eq!(
+            card_fill(&browser, cx),
+            Some(stock),
+            "the page card stays while the sidebar grows into the library"
+        );
+    }
+
+    #[gpui::test]
+    fn a_frameless_card_has_no_shadow(cx: &mut TestAppContext) {
+        let _base = base_theme(SHADOWED);
+        let browser = Browser::open(cx);
+        page_frame(&browser, cx, 0);
+        assert!(browser.bounds(cx, "content-card").is_some());
+        assert!(browser.bounds(cx, "content-card-shadow").is_none());
+        page_frame(&browser, cx, 10);
+        assert!(browser.bounds(cx, "content-card-shadow").is_some());
+    }
+
+    #[gpui::test]
+    fn split_panes_each_carry_the_shadow_and_the_outer_card_none(cx: &mut TestAppContext) {
+        let _base = base_theme(SHADOWED);
+        let browser = Browser::open(cx);
+        let first = browser.new_tab(cx, "https://one.example/");
+        let second = browser.new_tab(cx, "https://two.example/");
+        browser.act(
+            cx,
+            Action::SplitTabs {
+                tabs: vec![first.clone(), second.clone()],
+                orientation: ardia_state::model::Orientation::Horizontal,
+            },
+        );
+        browser.act(cx, Action::ActivateTab { tab: first.clone() });
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "content-card-shadow").is_none());
+        for tab in [&first, &second] {
+            let selector: &'static str =
+                Box::leak(format!("pane-card-shadow:{tab}").into_boxed_str());
+            assert!(browser.bounds(cx, selector).is_some(), "{tab}");
+        }
+    }
+
+    #[test]
+    fn the_shadow_list_is_built_once_per_palette() {
+        let roles = super::ShadowRoles {
+            color: ardia_theme::RgbaColor::black(0.15),
+            blur: 3.0,
+            y: 1.0,
+        };
+        let first = super::cached_shadows(roles);
+        let again = super::cached_shadows(roles);
+        assert!(std::rc::Rc::ptr_eq(&first, &again));
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].blur_radius, crate::scale::px(3.0));
+        assert_eq!(first[0].offset.y, crate::scale::px(1.0));
+        let other = super::cached_shadows(super::ShadowRoles { y: 2.0, ..roles });
+        assert!(!std::rc::Rc::ptr_eq(&first, &other));
+    }
+
+    #[test]
+    fn the_stock_roles_ask_for_no_shadow() {
+        for dark in [false, true] {
+            assert!(super::ShadowRoles::of(ardia_theme::tokens::roles(dark)).is_none());
+        }
     }
 }

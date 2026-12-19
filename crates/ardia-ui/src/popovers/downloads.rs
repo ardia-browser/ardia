@@ -228,6 +228,7 @@ fn row_button(
 
 fn row(c: &Chrome, download: &Download) -> AnyElement {
     let p = c.p;
+    let row_palette = download_row_palette(p);
     let id = download.id.to_string();
     let exists = file_exists(download);
     let done = download.state == DownloadState::Finished && exists;
@@ -246,7 +247,7 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
     let group = SharedString::from(format!("download-row:{id}"));
     let reveal = crate::platform_copy::SHOW_IN_FILE_MANAGER;
     let id_element = SharedString::from(format!("download:{id}"));
-    crate::primitives::list::ListRow::new(id_element, p)
+    crate::primitives::list::ListRow::new(id_element, &row_palette)
         .a11y(crate::primitives::a11y::Role::Group, name.clone())
         .debug_selector({
             let id = id.clone();
@@ -982,7 +983,7 @@ fn view_all(c: &Chrome) -> AnyElement {
     div()
         .px(px(panel::ROW_INSET))
         .child(
-            crate::primitives::list::ListRow::new("downloads-view-all", &p)
+            crate::primitives::list::ListRow::new("downloads-view-all", &download_row_palette(&p))
                 .a11y_button("View all downloads")
                 .on_click(move |_, window, cx| {
                     emit.send(Msg::TogglePopover(Popover::Downloads), window, cx);
@@ -1142,6 +1143,19 @@ pub fn placement(c: &Chrome) -> Rect {
         placed.width,
         0.0,
     )
+}
+
+pub fn download_row_hover(p: &crate::look::Palette) -> gpui::Hsla {
+    crate::primitives::controls::overlay_roles(p.surface_dark)
+        .download_row_hover
+        .unwrap_or(p.row_hover)
+}
+
+fn download_row_palette(p: &crate::look::Palette) -> crate::look::Palette {
+    crate::look::Palette {
+        row_hover: download_row_hover(p),
+        ..*p
+    }
 }
 
 #[cfg(test)]

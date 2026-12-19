@@ -14,6 +14,16 @@ use crate::primitives::glass::{GlassLook, panel_glass_tint};
 use crate::primitives::theme_bridge::{backdrop_spec, backdrop_spec_sized, hsla};
 use crate::primitives::tokens::typography::PanelText;
 
+mod space_tint;
+pub use space_tint::{SELECTED_TAB_TEXT_SHADE, space_tooltip_detail};
+use space_tint::{SpaceChrome, space_tooltip, tinted_chrome, with_space_palette, with_space_text};
+mod display_options;
+use display_options::DISPLAY_OPTIONS;
+pub use display_options::{DisplayOptions, glass_permitted, system_increase_contrast};
+mod page_css;
+pub use page_css::page_css;
+use page_css::register_page_css;
+
 pub const UI_FONT: &str = ".SystemUIFont";
 
 pub fn ui_font() -> gpui::SharedString {
@@ -37,66 +47,12 @@ pub fn clear_dev_caches() {
     PAGE_CSS.with(|kept| kept.borrow_mut().clear());
 }
 
-const KEPT_PAGE_CSS: usize = 32;
-
-fn register_page_css(roles: &ColorRoles) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let css = ardia_theme::theme_file::plugin_page_css(roles);
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    css.hash(&mut hasher);
-    let key = hasher.finish();
-    PAGE_CSS.with(|kept| {
-        let mut kept = kept.borrow_mut();
-        if !kept.contains_key(&key) {
-            if kept.len() >= KEPT_PAGE_CSS {
-                kept.clear();
-            }
-            kept.insert(key, Rc::from(css));
-        }
-    });
-    key
-}
-
-pub fn page_css(key: u64) -> Option<Rc<str>> {
-    PAGE_CSS.with(|kept| kept.borrow().get(&key).cloned())
-}
-
 pub fn note_liquid_glass_available(available: bool) {
     LIQUID_GLASS_AVAILABLE.with(|cell| cell.set(available));
 }
 
 pub fn note_window_glass(window: &gpui::Window) {
     note_liquid_glass_available(window.liquid_glass_available());
-}
-
-thread_local! {
-    static DISPLAY_OPTIONS: std::cell::Cell<DisplayOptions> = const { std::cell::Cell::new(DisplayOptions {increase_contrast: false, reduce_transparency: false}) };
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DisplayOptions {
-    pub increase_contrast: bool,
-    pub reduce_transparency: bool,
-}
-
-impl gpui::Global for DisplayOptions {}
-
-impl DisplayOptions {
-    pub fn apply(self, cx: &mut gpui::App) {
-        if DISPLAY_OPTIONS.replace(self) != self || !cx.has_global::<Self>() {
-            cx.set_global(self);
-            cx.refresh_windows();
-        }
-    }
-}
-
-pub fn system_increase_contrast() -> bool {
-    DISPLAY_OPTIONS.get().increase_contrast
-}
-
-pub fn glass_permitted() -> bool {
-    let options = DISPLAY_OPTIONS.get();
-    !options.increase_contrast && !options.reduce_transparency
 }
 
 pub fn liquid_glass_available() -> bool {
@@ -144,6 +100,8 @@ pub struct Palette {
     pub menu_hover: Hsla,
     pub row_hover: Hsla,
     pub row_selected: Hsla,
+    pub command_panel: Hsla,
+    pub command_border: Hsla,
     pub command_selected: Hsla,
     pub command_hover: Hsla,
     pub command_text: Hsla,
@@ -214,6 +172,7 @@ pub struct Palette {
     pub glass: bool,
     pub theme_panel: Hsla,
     pub theme_backdrop: crate::sidebar::peek_backdrop::PeekBackdrop,
+    pub space_tooltip: Option<crate::primitives::controls::PlainTooltipInks>,
 }
 
 impl Palette {
@@ -279,6 +238,8 @@ impl Palette {
             menu_hover: c(themed(|r| r.row_hover, dia.menu_item_background_hovered)),
             row_hover: c(roles.row_hover),
             row_selected: c(roles.row_selected),
+            command_panel: c(roles.command_bar_panel),
+            command_border: c(roles.command_bar_border),
             command_selected: c(roles.command_bar_selected),
             command_hover: c(roles.command_bar_hover),
             command_text: c(themed(|r| r.text_primary, dia.command_bar_primary_text)),
@@ -361,6 +322,7 @@ impl Palette {
                     crate::window::layout::Rect::new(0.0, 0.0, nominal[0], nominal[1]),
                 )
             },
+            space_tooltip: None,
         }
     }
 }
@@ -373,6 +335,7 @@ struct LookKey {
     system_dark: bool,
     display: DisplayOptions,
     base_palette: u64,
+    browser: bool,
 }
 
 impl LookKey {
@@ -386,6 +349,7 @@ impl LookKey {
             system_dark: system_dark(appearance),
             display: DISPLAY_OPTIONS.get(),
             base_palette: ardia_theme::theme_file::revision(),
+            browser: state.window(window).is_some(),
         }
     }
 
@@ -401,6 +365,7 @@ impl LookKey {
             && self.system_dark == other.system_dark
             && self.display == other.display
             && self.base_palette == other.base_palette
+            && self.browser == other.browser
     }
 }
 
@@ -506,6 +471,7 @@ impl Look {
             system_dark: self.key.system_dark,
             display: self.key.display,
             base_palette: ardia_theme::theme_file::revision(),
+            browser: self.key.browser,
         };
         PROFILE_LOOKS.with(|cell| {
             let mut looks = cell.borrow_mut();
@@ -526,18 +492,44 @@ impl Look {
     }
 
     fn with_theme(state: &BrowserState, key: LookKey, theme: Theme, counted: bool) -> Self {
-        let ink = theme.sidebar_ink();
+        let theme = with_space_palette(&key, theme);
+        let chrome = tinted_chrome(&key, &theme).map(|chrome| SpaceChrome {
+            ink: with_space_palette(&key, chrome.ink),
+            ..chrome
+        });
+        let ink = with_space_text(
+            &key,
+            chrome
+                .as_ref()
+                .map_or_else(|| theme.sidebar_ink(), |chrome| chrome.ink.sidebar_ink()),
+        );
+        let shade = chrome.as_ref().map(|chrome| {
+            let treatment = chrome.ink.treatment();
+            if chrome.darkens() {
+                treatment.shaded(ardia_theme::DARK_CHROME_SHIFT)
+            } else {
+                treatment
+            }
+        });
         let mut look = Look::painted(state, key.clone(), theme);
-        if counted && ink.dark() != look.dark {
+        if let Some(shade) = &shade {
+            look.treatment = shade.clone();
+        }
+        look.p.space_tooltip = space_tooltip(&key, look.p.surface_dark);
+        if counted && shade.is_none() && ink.dark() != look.dark {
             ardia_telemetry::counts::count("sidebar_ink_flips");
         }
         if ink != look.theme {
             let mut tinted = Look::painted(state, key, ink);
+            if let Some(shade) = shade {
+                tinted.treatment = shade;
+            }
             tinted.p.surface_dark = look.p.surface_dark;
             tinted.p.tooltip_fill = look.p.tooltip_fill;
             tinted.p.tooltip_text = look.p.tooltip_text;
             tinted.p.tooltip_ring = look.p.tooltip_ring;
             tinted.p.glass_panel_tint = look.p.glass_panel_tint;
+            tinted.p.space_tooltip = look.p.space_tooltip;
             tinted.surface = Some(Rc::new(look.clone()));
             look.ink = Some(Rc::new(tinted));
         }
@@ -688,6 +680,7 @@ mod tests {
 
     #[test]
     fn the_look_follows_the_window_appearance_and_caches_by_identity() {
+        let _revision = ardia_theme::theme_file::pin_revision_here();
         let state = state();
         let dark = Look::new(&state, "missing", WindowAppearance::Dark);
         assert!(dark.dark);
@@ -973,6 +966,466 @@ mod tests {
         let look = Look::new(&state, "missing", WindowAppearance::Dark);
         assert_eq!(look.p.card, hsla(look.treatment.content_fill));
         assert!((look.p.card.a - 0.5).abs() < 0.01);
+    }
+
+    fn command_bar_of(theme: &Theme) -> (Hsla, Hsla) {
+        let p = Palette::new(theme, &theme.treatment(), RgbaColor::WHITE);
+        (p.command_panel, p.command_border)
+    }
+
+    fn themes() -> Vec<Theme> {
+        let mut all = Vec::new();
+        for dark in [false, true] {
+            for color in [
+                ardia_theme::ProfileColor::Plum,
+                ardia_theme::ProfileColor::Blue,
+            ] {
+                all.push(Theme::preset(ardia_theme::ThemeFamily::Preset(color), dark));
+            }
+        }
+        all.push(Theme::incognito());
+        all
+    }
+
+    #[test]
+    fn with_no_theme_the_command_bar_keeps_the_dia_panel_and_border() {
+        let _here = ardia_theme::theme_file::base_theme_here(None);
+        for theme in themes() {
+            let dia = tokens::dia(theme.roles.dark);
+            assert_eq!(
+                command_bar_of(&theme),
+                (
+                    hsla(dia.command_bar_panel_background),
+                    hsla(dia.command_bar_border)
+                ),
+                "{:?}",
+                theme.family
+            );
+        }
+    }
+
+    #[test]
+    fn a_theme_files_command_bar_colours_reach_the_palette() {
+        let file = ardia_theme::theme_file::parse_theme_file(
+            "t.json",
+            r##"{"light":{"commandBarPanel":"#F9F9F9","commandBarBorder":"#00000026"},
+                "dark":{"commandBarPanel":"#161616","commandBarBorder":"#FFFFFF1A"}}"##,
+        );
+        assert!(file.problems.is_empty(), "{:?}", file.problems);
+        let _here = ardia_theme::theme_file::base_theme_here(file.roles);
+        for theme in themes() {
+            let roles = ardia_theme::theme_file::base_roles(theme.roles.dark);
+            let (panel, border) = command_bar_of(&theme);
+            assert_eq!(panel, hsla(roles.command_bar_panel));
+            assert_eq!(border, hsla(roles.command_bar_border));
+        }
+        let light = Theme::preset(
+            ardia_theme::ThemeFamily::Preset(ardia_theme::ProfileColor::Plum),
+            false,
+        );
+        assert_eq!(
+            light.roles.command_bar_panel.to_u8(),
+            [0xF9, 0xF9, 0xF9, 255]
+        );
+        let dark = Theme::preset(
+            ardia_theme::ThemeFamily::Preset(ardia_theme::ProfileColor::Plum),
+            true,
+        );
+        assert_eq!(
+            dark.roles.command_bar_panel.to_u8(),
+            [0x16, 0x16, 0x16, 255]
+        );
+    }
+
+    struct ThreadLook;
+
+    impl Drop for ThreadLook {
+        fn drop(&mut self) {
+            ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        }
+    }
+
+    fn wear(doc: serde_json::Value) -> ThreadLook {
+        let mut problems = Vec::new();
+        let look = ardia_theme::theme_look::parse_look(
+            "t.json",
+            doc.as_object().expect("an object"),
+            &mut problems,
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        ardia_theme::theme_look::set_thread_look(
+            ardia_theme::theme_look::ThreadLook::from_override(look),
+        );
+        ThreadLook
+    }
+
+    fn window_with(color: ardia_theme::ProfileColor) -> (Arc<crate::mock::MockUiHost>, String) {
+        use crate::UiHost as _;
+        use ardia_state::Action;
+        use ardia_state::actions::ProfilePatch;
+        let host = crate::mock::MockUiHost::fresh();
+        let window = host
+            .open_window(ardia_state::windows::WindowKind::Main, None)
+            .expect("a window");
+        for profile in host.store().snapshot().profile_order.iter() {
+            host.dispatch(Action::UpdateProfile {
+                profile: profile.clone(),
+                patch: ProfilePatch {
+                    color: Some(color),
+                    ..Default::default()
+                },
+            });
+        }
+        (host, window.as_str().to_string())
+    }
+
+    fn sample(look: &Look) -> (WindowTreatment, Palette, Palette, bool, bool) {
+        (
+            look.treatment.clone(),
+            look.p,
+            look.ink().p,
+            look.dark,
+            look.ink().dark,
+        )
+    }
+
+    #[test]
+    fn with_no_dark_chrome_key_every_preset_keeps_todays_look_in_both_appearances() {
+        use crate::UiHost as _;
+        for color in ardia_theme::ProfileColor::ALL {
+            let (host, window) = window_with(color);
+            let state = host.store().snapshot();
+            for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+                let today = sample(&Look::new(&state, &window, appearance));
+                let key = LookKey::of(&state, &window, appearance);
+                let theme = state.theme(&window, key.system_dark, key.display.increase_contrast);
+                assert!(tinted_chrome(&key, &theme).is_none(), "{color:?}");
+                assert_eq!(today.0, theme.treatment(), "{color:?} {appearance:?}");
+                assert_eq!(today.3, system_dark(appearance), "{color:?}");
+                let _dark = wear(serde_json::json!({"layout": {"darkChrome": "dark"}}));
+                assert_eq!(
+                    sample(&Look::new(&state, &window, appearance)),
+                    today,
+                    "{color:?} {appearance:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tinted_chrome_picks_the_sidebar_side_by_contrast_with_the_space_colour_in_either_appearance()
+    {
+        use crate::UiHost as _;
+        let mut seen = [false, false];
+        for color in ardia_theme::ProfileColor::ALL {
+            let (host, window) = window_with(color);
+            let state = host.store().snapshot();
+            let light = Look::new(&state, &window, WindowAppearance::Light);
+            let dark = Look::new(&state, &window, WindowAppearance::Dark);
+            let base = ardia_theme::profile_base_color(
+                ardia_theme::ProfileLook { color, theme: None },
+                false,
+            );
+            let content_dark = base.contrast_ratio(dark.theme.roles.text_primary)
+                >= base.contrast_ratio(light.theme.roles.text_primary);
+            seen[usize::from(content_dark)] = true;
+            let _tinted = wear(serde_json::json!({"layout": {"darkChrome": "tinted"}}));
+            let shown_light = Look::new(&state, &window, WindowAppearance::Light);
+            let shown_dark = Look::new(&state, &window, WindowAppearance::Dark);
+            assert!(
+                !shown_light.dark && shown_dark.dark,
+                "{color:?} the window keeps the system"
+            );
+            assert_eq!(
+                shown_light.p, light.p,
+                "{color:?} the page side keeps the system"
+            );
+            assert_eq!(
+                shown_dark.p, dark.p,
+                "{color:?} the page side keeps the system"
+            );
+            for shown in [&shown_light, &shown_dark] {
+                assert_eq!(shown.ink().dark, content_dark, "{color:?}");
+                assert_eq!(shown.ink().surface().p, shown.p, "{color:?}");
+            }
+            if content_dark {
+                assert_eq!(sample(&shown_dark), sample(&dark), "{color:?}");
+                assert_eq!(shown_light.treatment, dark.treatment, "{color:?}");
+                assert_eq!(shown_light.ink().p.text, dark.ink().p.text, "{color:?}");
+            } else {
+                assert_eq!(sample(&shown_light), sample(&light), "{color:?}");
+                let shaded = light.treatment.shaded(ardia_theme::DARK_CHROME_SHIFT);
+                assert_eq!(shown_dark.treatment, shaded, "{color:?}");
+                assert_eq!(shown_dark.ink().treatment, shaded, "{color:?}");
+                assert_eq!(shown_dark.ink().p.text, light.ink().p.text, "{color:?}");
+                assert_eq!(shown_dark.ink().p.icon, light.ink().p.icon, "{color:?}");
+            }
+            assert_eq!(
+                sample(&Look::new(&state, &window, WindowAppearance::Dark)),
+                sample(&shown_dark),
+                "{color:?} deterministic"
+            );
+        }
+        assert!(seen[0], "a preset with light content");
+    }
+
+    #[test]
+    fn the_vibrant_window_material_is_used_only_when_the_theme_asks_for_it() {
+        let (host, window) = window_with(ardia_theme::ProfileColor::Pink);
+        let state = crate::UiHost::store(&*host).snapshot();
+        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+            let look = Look::new(&state, &window, appearance);
+            let today = look.backdrop(true);
+            assert!(!today.vibrant);
+            let _hud = wear(serde_json::json!({"layout": {"windowMaterial": "hud"}}));
+            assert_eq!(look.backdrop(true), today);
+            let _vibrant = wear(serde_json::json!({"layout": {"windowMaterial": "vibrant"}}));
+            let vibrant = look.backdrop(true);
+            assert!(vibrant.vibrant);
+            assert_eq!(
+                gpui::BackdropLayerSpec {
+                    vibrant: false,
+                    ..vibrant
+                },
+                today
+            );
+            let panel = crate::window::layout::Rect::new(4.0, 4.0, 233.0, 941.0);
+            let peek = crate::sidebar::peek_backdrop::peek_backdrop(
+                &look.treatment,
+                true,
+                [1512.0, 949.0],
+                panel,
+            );
+            let raw = if look.dark { 2 } else { 1 };
+            assert_eq!(peek.material, gpui::VisualEffectMaterial::Raw(raw));
+        }
+    }
+
+    #[test]
+    fn the_derived_space_palette_sets_the_command_bar_selection_and_hover_only_when_asked() {
+        use crate::UiHost as _;
+        for color in ardia_theme::ProfileColor::ALL {
+            let (host, window) = window_with(color);
+            let state = host.store().snapshot();
+            for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+                let today = Look::new(&state, &window, appearance);
+                let _stock = wear(serde_json::json!({"layout": {"spacePalette": "stock"}}));
+                assert_eq!(
+                    sample(&Look::new(&state, &window, appearance)),
+                    sample(&today)
+                );
+                let _derived = wear(serde_json::json!({"layout": {"spacePalette": "derived"}}));
+                let look = Look::new(&state, &window, appearance);
+                let base = ardia_theme::profile_base_color(
+                    ardia_theme::ProfileLook { color, theme: None },
+                    false,
+                );
+                let inks = *ardia_theme::SpacePalette::derive(base)
+                    .shown_as_display_p3()
+                    .inks(look.dark);
+                assert_eq!(
+                    look.theme.roles.command_bar_selected, inks.focus,
+                    "{color:?}"
+                );
+                assert_eq!(look.theme.roles.command_bar_hover, inks.hover, "{color:?}");
+                assert_eq!(look.p.text, today.p.text, "{color:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_derived_space_palette_tints_plain_tooltips_and_keeps_them_readable() {
+        use crate::UiHost as _;
+        for color in ardia_theme::ProfileColor::ALL {
+            let (host, window) = window_with(color);
+            let state = host.store().snapshot();
+            for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+                let _stock = wear(serde_json::json!({"layout": {"spacePalette": "stock"}}));
+                let stock = Look::new(&state, &window, appearance);
+                assert_eq!(stock.p.space_tooltip, None, "{color:?}");
+                assert_eq!(stock.ink().p.space_tooltip, None, "{color:?}");
+                let _derived = wear(serde_json::json!({"layout": {"spacePalette": "derived"}}));
+                let look = Look::new(&state, &window, appearance);
+                let base = ardia_theme::profile_base_color(
+                    ardia_theme::ProfileLook { color, theme: None },
+                    false,
+                );
+                let palette = ardia_theme::SpacePalette::derive(base).shown_as_display_p3();
+                let surface = *palette.inks(look.p.surface_dark);
+                let expected = crate::primitives::controls::PlainTooltipInks {
+                    fill: hsla(surface.background),
+                    text: hsla(surface.title),
+                    detail: hsla(space_tooltip_detail(&surface)),
+                };
+                assert_eq!(look.p.space_tooltip, Some(expected), "{color:?}");
+                assert_eq!(look.ink().p.space_tooltip, Some(expected), "{color:?}");
+                let inks = palette.inks(look.dark);
+                assert_eq!(look.theme.roles.tooltip_plain_fill, inks.background);
+                assert_eq!(look.theme.roles.tooltip_plain_text, inks.title);
+                for dark in [false, true] {
+                    let inks = palette.inks(dark);
+                    let text = inks.title.contrast_ratio(inks.background);
+                    let detail = space_tooltip_detail(inks).contrast_ratio(inks.background);
+                    assert!(text >= 7.0, "{color:?} dark {dark}: title {text}");
+                    assert!(detail >= 3.0, "{color:?} dark {dark}: detail {detail}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_derived_space_palette_writes_tab_titles_in_the_spaces_title_ink() {
+        use crate::UiHost as _;
+        let (host, window) = window_with(ardia_theme::ProfileColor::ALL[0]);
+        let state = host.store().snapshot();
+        let _derived = wear(
+            serde_json::json!({"layout": {"spacePalette": "derived", "darkChrome": "tinted"}}),
+        );
+        let look = Look::new(&state, &window, WindowAppearance::Light);
+        let ink = look.ink();
+        let base = ardia_theme::profile_base_color(
+            ardia_theme::ProfileLook {
+                color: ardia_theme::ProfileColor::ALL[0],
+                theme: None,
+            },
+            false,
+        );
+        let title = ardia_theme::SpacePalette::derive(base)
+            .shown_as_display_p3()
+            .inks(ink.theme.dark())
+            .title;
+        assert_eq!(ink.theme.roles.text_tab, title);
+        assert!(ink.theme.roles.tab_selected_text.luminance() <= title.luminance());
+        assert_eq!(
+            ink.theme.row_selected_text,
+            ink.theme.roles.tab_selected_text
+        );
+        let _stock = wear(serde_json::json!({"layout": {"spacePalette": "stock"}}));
+        let stock = Look::new(&state, &window, WindowAppearance::Light);
+        assert_ne!(stock.ink().theme.roles.text_tab, title);
+    }
+
+    #[test]
+    fn tinted_chrome_leaves_settings_and_other_utility_windows_on_the_system() {
+        use crate::UiHost as _;
+        let (host, _window) = window_with(ardia_theme::ProfileColor::Blue);
+        let state = host.store().snapshot();
+        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+            let today = sample(&Look::new(&state, "", appearance));
+            let _tinted = wear(serde_json::json!({"layout": {"darkChrome": "tinted"}}));
+            let look = Look::new(&state, "", appearance);
+            assert_eq!(sample(&look), today, "{appearance:?}");
+            assert_eq!(look.ink().dark, system_dark(appearance));
+        }
+    }
+
+    #[test]
+    fn tinted_dark_chrome_leaves_an_explicit_dark_space_and_incognito_alone() {
+        use crate::UiHost as _;
+        use ardia_state::Action;
+        use ardia_state::actions::ProfilePatch;
+        use ardia_state::settings::SettingsPatch;
+        let (host, window) = window_with(ardia_theme::ProfileColor::Blue);
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("spacesFollowAppearance", false),
+            from_sync: false,
+        });
+        let blue = serde_json::json!({"a": 1, "r": 0.3, "g": 0.5, "b": 0.9});
+        let theme: ardia_theme::ProfileTheme = serde_json::from_value(serde_json::json!({
+            "intensity": 1, "translucency": 0, "mode": "dark",
+            "stops": [{"color": blue, "x": 0.3, "y": 0.3}, {"color": blue, "x": 0.7, "y": 0.7}]
+        }))
+        .expect("a theme");
+        for profile in host.store().snapshot().profile_order.iter() {
+            host.dispatch(Action::UpdateProfile {
+                profile: profile.clone(),
+                patch: ProfilePatch {
+                    theme: Some(Some(Arc::new(theme.clone()))),
+                    ..Default::default()
+                },
+            });
+        }
+        let state = host.store().snapshot();
+        let today = sample(&Look::new(&state, &window, WindowAppearance::Dark));
+        let _tinted = wear(serde_json::json!({"layout": {"darkChrome": "tinted"}}));
+        let look = Look::new(&state, &window, WindowAppearance::Dark);
+        assert!(look.dark);
+        assert_eq!(sample(&look), today, "an explicit dark space stays dark");
+        let incognito = Theme::incognito();
+        let key = LookKey::of(&state, &window, WindowAppearance::Dark);
+        let key = LookKey {
+            incognito: true,
+            ..key
+        };
+        assert!(tinted_chrome(&key, &incognito).is_none());
+    }
+
+    fn plum_space(intensity: f64) -> (Arc<crate::mock::MockUiHost>, String) {
+        use crate::UiHost as _;
+        let (host, window) = window_with(ardia_theme::ProfileColor::Plum);
+        let plum = ardia_theme::RgbaColor::new(166.0 / 255.0, 114.0 / 255.0, 157.0 / 255.0, 1.0);
+        for profile in host.store().snapshot().profile_order.iter() {
+            host.dispatch(ardia_state::Action::UpdateProfile {
+                profile: profile.clone(),
+                patch: ardia_state::actions::ProfilePatch {
+                    theme: Some(Some(Arc::new(ardia_theme::ProfileTheme::solid(
+                        plum,
+                        Some(intensity),
+                        Some(0.0),
+                    )))),
+                    ..Default::default()
+                },
+            });
+        }
+        (host, window)
+    }
+
+    #[test]
+    fn a_full_tint_lays_a_light_space_at_its_intensity_straight_over_the_material() {
+        use crate::UiHost as _;
+        let (host, window) = plum_space(0.8);
+        let state = host.store().snapshot();
+        let shown = |tint: &str| {
+            let _look = wear(serde_json::json!({"layout": {
+                "darkChrome": "tinted", "windowMaterial": "vibrant", "spaceTint": tint
+            }}));
+            [WindowAppearance::Light, WindowAppearance::Dark].map(|appearance| {
+                let look = Look::new(&state, &window, appearance);
+                let spec = crate::primitives::theme_bridge::backdrop_spec(&look.treatment, true);
+                (look.treatment, spec.mid, spec.appearance)
+            })
+        };
+        let [stock_light, stock_dark] = shown("stock");
+        assert!(stock_light.1.a < 0.7, "stock keeps today's layered tint");
+        assert!(
+            stock_dark.1.r < stock_light.1.r - 0.2,
+            "stock keeps today's dark shift"
+        );
+        let [light, dark] = shown("full");
+        assert_eq!(light, dark, "no dark-appearance shift");
+        assert_eq!(
+            dark.2,
+            gpui::BackdropAppearance::Light,
+            "the light vibrant material"
+        );
+        let mid = dark.1;
+        assert!((mid.a - 0.8).abs() < 1e-3, "{mid:?}");
+        let custom = dark.0.custom.as_ref().expect("a space backdrop");
+        assert_eq!(
+            custom.base_alpha, 0.0,
+            "no underlay between the colour and the material"
+        );
+        for (shown, want) in [(mid.r, 166.0), (mid.g, 114.0), (mid.b, 157.0)] {
+            assert!((shown * 255.0 - want).abs() <= 1.0, "{mid:?}");
+        }
+        let (host, window) = plum_space(0.4);
+        let state = host.store().snapshot();
+        let _look = wear(serde_json::json!({"layout": {"spaceTint": "full"}}));
+        let thin = crate::primitives::theme_bridge::backdrop_spec(
+            &Look::new(&state, &window, WindowAppearance::Light).treatment,
+            true,
+        );
+        assert!((thin.mid.a - 0.4).abs() < 1e-3, "{thin:?}");
     }
 
     #[test]

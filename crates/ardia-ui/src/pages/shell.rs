@@ -12,6 +12,14 @@ use crate::primitives::tokens::space;
 pub const SEARCH_MAX_WIDTH: f32 = 480.0;
 pub const SEARCH_MIN_WIDTH: f32 = 160.0;
 
+pub fn page_card_radius() -> f32 {
+    ardia_theme::tokens::radius::card()
+}
+
+pub fn page_search_radius() -> Option<f32> {
+    ardia_theme::theme_look::themed_radius("toolbar")
+}
+
 pub fn search_field(
     key: impl Into<SharedString>,
     placeholder: &'static str,
@@ -73,7 +81,10 @@ pub fn page_header(
                         search
                             .debug_selector(|| "page-search".into())
                             .w_full()
-                            .max_w(px(SEARCH_MAX_WIDTH)),
+                            .max_w(px(SEARCH_MAX_WIDTH))
+                            .when_some(page_search_radius(), |search, radius| {
+                                search.rounded(px(radius))
+                            }),
                     )
                 }),
         )
@@ -107,4 +118,15 @@ pub fn page_frame_with(
         .child(div().flex_1().min_h_0().relative().child(body))
         .children(overlay)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unthemed_pages_keep_todays_radii() {
+        assert_eq!(page_card_radius(), ardia_theme::layout::panel::RADIUS);
+        assert_eq!(page_search_radius(), None);
+    }
 }

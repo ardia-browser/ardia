@@ -16,12 +16,28 @@ use crate::msg::{MenuTarget, Msg};
 use crate::popovers::downloads::ButtonSpot;
 use crate::primitives::controls::EmptyDrag;
 use crate::sidebar::header::{
-    DOWNLOADS_SIZE, downloads_button, downloads_in_footer, footer_downloads_inset, has_downloads,
-    reserve_downloads_space, window_drag,
+    DOWNLOADS_SIZE, downloads_in_footer, downloads_slot, downloads_slot_button,
+    footer_downloads_inset, reserve_downloads_slot, window_drag,
 };
 use crate::sidebar::pager::with_pager;
+use crate::sidebar::profile_dock;
 use crate::sidebar::update_button;
 use crate::window::chrome::Chrome;
+
+mod switcher_geometry;
+pub use switcher_geometry::{
+    SwitcherLevels, dot_size, dots_row_left_inset, dots_row_room, fitted_cells, on_pixel_grid,
+    switcher_band_top, switcher_cell, switcher_icons, switcher_levels, within_row,
+};
+
+mod footer_slot;
+pub use footer_slot::{
+    FooterSlot, LISTED_SLOT_RISE, LISTED_SLOT_SHIFT, LISTED_SLOT_SIZE, footer_slot,
+    listed_footer_slot, side_room_beside_downloads, stock_footer_slot,
+};
+
+mod dot_drag;
+pub use dot_drag::{DotDrag, dot_drag, dot_shifts, moved_order};
 
 pub const SWITCHER_ICON_CELL: f32 = 26.0;
 pub const SWITCHER_ICON: f32 = 11.0;
@@ -32,189 +48,6 @@ pub const DOT_DRAG_START: f32 = 4.0;
 pub const DOT_SETTLE: Duration = ardia_theme::motion::duration::BASE;
 pub const SQUEEZED_DOT_GAP: f32 = ardia_theme::tokens::space::XXS;
 pub const SQUEEZED_CELL_MIN: f32 = 4.0;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SwitcherLevels {
-    pub selected: f32,
-    pub hovered: f32,
-    pub idle: f32,
-}
-
-impl SwitcherLevels {
-    pub fn of(self, selected: bool) -> f32 {
-        if selected { self.selected } else { self.idle }
-    }
-
-    pub fn at(self, distance: f32, rest: f32) -> f32 {
-        let near = (1.0 - distance.abs()).clamp(0.0, 1.0);
-        rest + (self.selected - rest) * near
-    }
-}
-
-pub fn switcher_levels(icon: bool) -> SwitcherLevels {
-    if icon {
-        SwitcherLevels {
-            selected: 1.0,
-            hovered: 0.7,
-            idle: 0.42,
-        }
-    } else {
-        SwitcherLevels {
-            selected: sidebar::SWITCHER_ALPHA_SELECTED,
-            hovered: sidebar::SWITCHER_ALPHA_HOVERED,
-            idle: sidebar::SWITCHER_ALPHA_REST,
-        }
-    }
-}
-
-pub fn switcher_cell(icon: bool) -> f32 {
-    if icon {
-        SWITCHER_ICON_CELL
-    } else {
-        sidebar::SWITCHER_ITEM
-    }
-}
-
-pub fn switcher_band_top() -> f32 {
-    (sidebar::FOOTER_HEIGHT - FOOTER_BOTTOM_GAP - sidebar::SWITCHER_BAND_HEIGHT) / 2.0
-}
-
-pub fn on_pixel_grid(width: f32, pixel: f32) -> f32 {
-    (width / pixel).ceil() * pixel
-}
-
-pub fn switcher_icons(
-    icons: Vec<Option<String>>,
-    active: Option<usize>,
-    room: f32,
-    pixel: f32,
-) -> Vec<Option<String>> {
-    let fits = |marks: &[Option<String>]| -> bool {
-        marks
-            .iter()
-            .map(|i| on_pixel_grid(switcher_cell(i.is_some()), pixel))
-            .sum::<f32>()
-            <= room
-    };
-    if fits(&icons) {
-        return icons;
-    }
-    let only_active: Vec<Option<String>> = icons
-        .into_iter()
-        .enumerate()
-        .map(|(index, icon)| if Some(index) == active { icon } else { None })
-        .collect();
-    if fits(&only_active) {
-        only_active
-    } else {
-        only_active.iter().map(|_| None).collect()
-    }
-}
-
-pub fn dots_row_room(width: f32, side_room: f32) -> f32 {
-    if side_room > sidebar::INSET {
-        width - side_room
-    } else {
-        width - 2.0 * sidebar::INSET
-    }
-}
-
-pub fn fitted_cells(icons: &[Option<String>], room: f32, pixel: f32) -> Option<Vec<f32>> {
-    let natural: Vec<f32> = icons
-        .iter()
-        .map(|i| on_pixel_grid(switcher_cell(i.is_some()), pixel))
-        .collect();
-    if natural.iter().sum::<f32>() <= room || icons.iter().any(Option::is_some) {
-        return Some(natural);
-    }
-    let share = room.max(0.0) / icons.len() as f32;
-    let cell = (share / pixel).floor() * pixel;
-    (cell >= SQUEEZED_CELL_MIN).then(|| vec![cell; icons.len()])
-}
-
-pub fn within_row(widths: &[f32], index: usize, offset: f32) -> f32 {
-    let start: f32 = widths.iter().take(index).sum();
-    let end: f32 = widths.iter().sum::<f32>() - widths.get(index).copied().unwrap_or(0.0);
-    offset.clamp(-start, (end - start).max(-start))
-}
-
-pub fn dot_size(cell: f32) -> f32 {
-    sidebar::SWITCHER_DOT
-        .min(cell - SQUEEZED_DOT_GAP)
-        .max(cell / 2.0)
-}
-
-pub fn dots_row_left_inset(width: f32, row: f32, side_room: f32) -> f32 {
-    (row + 2.0 * side_room - width).clamp(0.0, side_room.max(0.0))
-}
-
-pub fn side_room_beside_downloads() -> f32 {
-    footer_downloads_inset() + DOWNLOADS_SIZE + 4.0
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DotDrag {
-    pub shift: f32,
-    pub to: usize,
-}
-
-pub fn dot_drag(widths: &[f32], from: usize, dx: f32) -> DotDrag {
-    let starts: Vec<f32> = widths
-        .iter()
-        .scan(0.0, |sum, w| {
-            let start = *sum;
-            *sum += w;
-            Some(start)
-        })
-        .collect();
-    let width = widths.get(from).copied().unwrap_or(0.0);
-    let start = starts.get(from).copied().unwrap_or(0.0);
-    let total: f32 = widths.iter().sum();
-    let shift = dx.max(-start).min(total - start - width);
-    let center = start + width / 2.0 + shift;
-    let to = widths
-        .iter()
-        .enumerate()
-        .filter(|(j, w)| {
-            *j != from && {
-                let mid = starts[*j] + *w / 2.0;
-                if *j < from {
-                    mid < center
-                } else {
-                    mid <= center
-                }
-            }
-        })
-        .count();
-    DotDrag { shift, to }
-}
-
-pub fn dot_shifts(widths: &[f32], from: usize, to: usize) -> Vec<f32> {
-    let gap = widths.get(from).copied().unwrap_or(0.0);
-    (0..widths.len())
-        .map(|j| {
-            if j == from {
-                0.0
-            } else if from < j && j <= to {
-                -gap
-            } else if to <= j && j < from {
-                gap
-            } else {
-                0.0
-            }
-        })
-        .collect()
-}
-
-pub fn moved_order(ids: &[ProfileId], from: usize, to: usize) -> Vec<ProfileId> {
-    let mut out = ids.to_vec();
-    if from >= out.len() || from == to {
-        return out;
-    }
-    let id = out.remove(from);
-    out.insert(to.min(out.len()), id);
-    out
-}
 
 #[derive(Clone, Debug)]
 struct Reorder {
@@ -259,7 +92,8 @@ crate::window::forget::window_state! {
 }
 
 fn with_footer<R>(window: &str, f: impl FnOnce(&mut FooterState) -> R) -> R {
-    FOOTERS.with(|footers| f(footers.borrow_mut().entry(window.to_owned()).or_default()))
+    FOOTERS
+        .with(|footers| crate::primitives::keyed::with_slot(&mut footers.borrow_mut(), window, f))
 }
 
 pub fn footer_moving(window: &str, now: Instant) -> bool {
@@ -288,14 +122,14 @@ fn shifted(state: &mut FooterState, id: &ProfileId, target: f32, now: Instant) -
     state.tweens.get(id).map_or(target, |t| t.value(now))
 }
 
-fn tooltip_above(c: &Chrome, name: SharedString, cell: f32, key: String) -> AnyElement {
+fn tooltip_above(c: &Chrome, name: SharedString, cell: f32, band: f32, key: String) -> AnyElement {
     let p = *c.surface().p;
     deferred(
         div()
             .absolute()
             .left(px(cell / 2.0 - 140.0))
             .w(px(280.0))
-            .bottom(px(sidebar::SWITCHER_BAND_HEIGHT / 2.0 + DOT_TOOLTIP_LIFT))
+            .bottom(px(band / 2.0 + DOT_TOOLTIP_LIFT))
             .flex()
             .justify_center()
             .child(
@@ -364,8 +198,20 @@ pub fn dots_shown(c: &Chrome) -> bool {
     c.state.settings.show_profile_dots
         && !crate::sidebar::header::minimal_parts_hidden(c)
         && !ardia_theme::theme_look::hides("profile")
-        && c.state.profile_order.len() > 1
+        && (c.state.profile_order.len() > 1
+            || (profile_dock::dock_wanted() && !c.state.profile_order.is_empty()))
         && c.window.kind != WindowKind::Incognito
+}
+
+pub fn new_button_shown(c: &Chrome) -> bool {
+    profile_dock::new_button_wanted()
+        && !crate::sidebar::header::minimal_parts_hidden(c)
+        && c.window.kind != WindowKind::Incognito
+}
+
+fn dock_band(metrics: profile_dock::DockMetrics) -> (f32, f32) {
+    let centre = footer_slot().centre_from_top();
+    ((centre - metrics.height / 2.0).max(0.0), metrics.height)
 }
 
 pub fn footer_update_fit(c: &Chrome) -> update_button::Fit {
@@ -384,14 +230,14 @@ pub fn footer_side_room(c: &Chrome) -> f32 {
 }
 
 fn footer_side_room_for(c: &Chrome, fit: update_button::Fit) -> f32 {
-    let downloads = downloads_in_footer(c) && reserve_downloads_space(c);
+    let downloads = downloads_in_footer(c) && reserve_downloads_slot(c);
     let update = if in_footer_update(c) {
         update_button::slot(c, fit)
     } else {
         0.0
     };
     match (downloads, update > 0.0) {
-        (false, false) => sidebar::INSET,
+        (false, false) => sidebar::inset(),
         (true, false) => side_room_beside_downloads(),
         (false, true) => footer_downloads_inset() + update,
         (true, true) => side_room_beside_downloads() + update,
@@ -418,9 +264,33 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
         .collect();
     let pixel = 1.0 / crate::scale::current();
     let active = ids.iter().position(|id| *id == c.window.profile_id);
+    let dock = profile_dock::dock_wanted().then(profile_dock::DockMetrics::themed);
+    let trailing_room = profile_dock::new_button_room(c).max(sidebar::inset());
+    let fit = dock.map(|metrics| {
+        profile_dock::dock_fit_following(
+            ids.len(),
+            active,
+            position,
+            width - side_room - trailing_room,
+            metrics,
+            pixel,
+        )
+    });
     let room = dots_row_room(width, side_room);
-    let icons = switcher_icons(saved, active, room, pixel);
-    let Some(widths) = fitted_cells(&icons, room, pixel) else {
+    let icons = if dock.is_some() {
+        saved
+    } else if profile_dock::dots_forced() {
+        vec![None; saved.len()]
+    } else {
+        switcher_icons(saved, active, room, pixel)
+    };
+    let fitted = match fit {
+        Some(fit) => Some(vec![fit.pitch; fit.shown]),
+        None => fitted_cells(&icons, room, pixel),
+    };
+    let (first, shown) = fit.map_or((0, ids.len()), |fit| (fit.first, fit.shown));
+    let reorderable = first == 0 && shown == ids.len();
+    let Some(widths) = fitted else {
         with_footer(&key, |s| s.reorder = None);
         crate::sidebar::drag::with_drag(&key, |s| {
             s.profiles.dot = None;
@@ -428,6 +298,11 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
         return div().id("profile-switcher").into_any_element();
     };
     let row: f32 = widths.iter().sum();
+    let (band_top, band) = dock.map_or(
+        (switcher_band_top(), sidebar::SWITCHER_BAND_HEIGHT),
+        dock_band,
+    );
+    let inks = dock.map(|_| profile_dock::dock_inks(c));
     let now = crate::sidebar::motion_clock::now();
     let (reorder, hovered, pressed) = with_footer(&key, |s| {
         (s.reorder.clone(), s.hovered.clone(), s.pressed.clone())
@@ -454,7 +329,9 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
             .map(|(j, offset)| within_row(&widths, j, offset))
             .collect()
     });
-    let left = if side_room > sidebar::INSET {
+    let left = if dock.is_some() {
+        profile_dock::dock_left(width, row, side_room, trailing_room)
+    } else if side_room > sidebar::inset() {
         dots_row_left_inset(width, row, side_room)
     } else {
         0.0
@@ -503,7 +380,7 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
                     return;
                 };
                 let dx = x - down;
-                if !reorder.started && dx.abs() <= DOT_DRAG_START {
+                if !reorderable || (!reorder.started && dx.abs() <= DOT_DRAG_START) {
                     return;
                 }
                 reorder.started = true;
@@ -516,49 +393,57 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
             window.refresh();
         }
     };
-    let cells = ids.iter().enumerate().filter_map(|(index, id)| {
-        let profile = c.state.profile(id.as_str())?;
-        let icon = icons.get(index).cloned().flatten();
-        let levels = switcher_levels(icon.is_some());
-        let is_hovered = hovered.as_ref().is_some_and(|(h, _)| h == id);
-        let rest = if is_hovered {
-            levels.hovered
-        } else {
-            levels.idle
-        };
-        let opacity = levels.at(index as f32 - position, rest);
-        let cell = widths.get(index).copied().unwrap_or(0.0);
-        let name = SharedString::from(profile.name.clone());
-        let lifted = reorder.as_ref().is_some_and(|r| r.started && r.id == *id);
-        let pressed_here = reorder.as_ref().is_some_and(|r| !r.started && r.id == *id);
-        let held = crate::sidebar::drag_profiles::holding(&key, id);
-        let dot_target = crate::sidebar::drag_profiles::DotTarget {
-            window: window_id.clone(),
-            profile: id.clone(),
-            shown: c.window.profile_id.clone(),
-            index,
-            emit: c.emit.clone(),
-        };
-        let dot_drop = dot_target.clone();
-        let show_tip = is_hovered && !reordering && !tab_dragging && pressed.as_ref() != Some(id);
-        let tip_key = hovered
-            .as_ref()
-            .map(|(_, at)| format!("dot-tip:{key}:{id}:{at:?}"))
-            .unwrap_or_default();
-        let hover_key = key.clone();
-        let down_key = key.clone();
-        let click_key = key.clone();
-        let hover_id = id.clone();
-        let down_id = id.clone();
-        let click_id = id.clone();
-        let emit = c.emit.clone();
-        let window_for_click = window_id.clone();
-        let has_icon = icon.is_some();
-        Some(
-            crate::primitives::controls::TabControl::action(
-                SharedString::from(format!("profile-dot:{id}")),
+    let count = ids.len();
+    let cells = ids
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(shown)
+        .filter_map(|(index, id)| {
+            let profile = c.state.profile(id.as_str())?;
+            let icon = icons.get(index).cloned().flatten();
+            let slot = index - first;
+            let levels = switcher_levels(icon.is_some());
+            let is_hovered = hovered.as_ref().is_some_and(|(h, _)| h == id);
+            let rest = if is_hovered {
+                levels.hovered
+            } else {
+                levels.idle
+            };
+            let opacity = levels.at(index as f32 - position, rest);
+            let cell = widths.get(slot).copied().unwrap_or(0.0);
+            let name = SharedString::from(profile.name.clone());
+            let lifted = reorder.as_ref().is_some_and(|r| r.started && r.id == *id);
+            let pressed_here = reorder.as_ref().is_some_and(|r| !r.started && r.id == *id);
+            let held = crate::sidebar::drag_profiles::holding(&key, id);
+            let dot_target = crate::sidebar::drag_profiles::DotTarget {
+                window: window_id.clone(),
+                profile: id.clone(),
+                shown: c.window.profile_id.clone(),
+                index,
+                emit: c.emit.clone(),
+            };
+            let dot_drop = dot_target.clone();
+            let show_tip =
+                is_hovered && !reordering && !tab_dragging && pressed.as_ref() != Some(id);
+            let tip_key = hovered
+                .as_ref()
+                .map(|(_, at)| format!("dot-tip:{key}:{id}:{at:?}"))
+                .unwrap_or_default();
+            let hover_key = key.clone();
+            let down_key = key.clone();
+            let click_key = key.clone();
+            let hover_id = id.clone();
+            let down_id = id.clone();
+            let click_id = id.clone();
+            let emit = c.emit.clone();
+            let window_for_click = window_id.clone();
+            let has_icon = icon.is_some();
+            let element_id = SharedString::from(format!("profile-dot:{id}"));
+            let body = crate::primitives::controls::TabControl::action(
+                element_id.clone(),
                 name.clone(),
-                sidebar::SWITCHER_BAND_HEIGHT,
+                band,
                 0.,
             )
             .a11y_toggled(c.window.profile_id == *id)
@@ -635,28 +520,97 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
                 page_to_profile(&window_for_click, &click_id, index, &emit, window, cx);
             })
             .when(show_tip, |this| {
-                this.child(tooltip_above(c, name.clone(), cell, tip_key))
+                this.child(tooltip_above(c, name.clone(), cell, band, tip_key))
             })
-            .when(lifted || held, |this| {
+            .when(dock.is_none() && (lifted || held), |this| {
                 this.child(crate::profiles::hold_plate(icon.is_some(), cell, &p))
-            })
-            .child(
+            });
+            let Some((metrics, inks)) = dock.zip(inks.as_ref()) else {
+                return Some(
+                    body.child(
+                        div()
+                            .debug_selector(|| "profile-dot-mark".into())
+                            .when(pressed_here, |this| {
+                                this.scale(crate::primitives::tokens::press_scale::ICON)
+                            })
+                            .child(mark(
+                                c.host.as_ref(),
+                                icon.as_deref(),
+                                cell,
+                                p.mark,
+                                opacity,
+                            )),
+                    )
+                    .into_any_element(),
+                );
+            };
+            let plate_fill = if pressed_here || lifted || held {
+                Some(inks.pressed)
+            } else if is_hovered {
+                Some(inks.hover)
+            } else {
+                None
+            };
+            let fit = fit.unwrap_or(profile_dock::DockFit {
+                pitch: cell,
+                first,
+                shown,
+            });
+            let edge = profile_dock::edge_opacity(index, fit, count);
+            let share = profile_dock::active_glyph_share(index, position);
+            let idle_emoji = profile_dock::idle_emoji_opacity(icon.as_deref(), p.dark);
+            let glyph = |color| {
+                profile_dock::dock_glyph(
+                    c.host.as_ref(),
+                    icon.as_deref(),
+                    &profile.name,
+                    metrics,
+                    color,
+                    profile_dock::dock_emoji(),
+                )
+            };
+            let layer = || {
                 div()
-                    .debug_selector(|| "profile-dot-mark".into())
-                    .when(pressed_here, |this| {
-                        this.scale(crate::primitives::tokens::press_scale::ICON)
-                    })
-                    .child(mark(
-                        c.host.as_ref(),
-                        icon.as_deref(),
-                        cell,
-                        p.mark,
-                        opacity,
-                    )),
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+            };
+            let cell_body = body
+                .when_some(plate_fill, |this, fill| {
+                    this.child(profile_dock::plate(fill, metrics, cell))
+                })
+                .child(
+                    div()
+                        .debug_selector(|| "profile-dock-mark".into())
+                        .absolute()
+                        .inset_0()
+                        .when(pressed_here, |this| {
+                            this.scale(crate::primitives::tokens::press_scale::ICON)
+                        })
+                        .when(share < 1.0, |this| {
+                            this.child(layer().opacity((1.0 - share) * edge * idle_emoji).child(
+                                crate::primitives::grayscale_emoji::grayscale_emoji(
+                                    idle_emoji < 1.0,
+                                    glyph(inks.idle),
+                                ),
+                            ))
+                        })
+                        .when(share > 0.0, |this| {
+                            this.child(layer().opacity(share * edge).child(glyph(inks.active)))
+                        }),
+                );
+            Some(
+                profile_dock::KeyboardCell::new(
+                    ElementId::Name(element_id),
+                    cell_body,
+                    p.form_accent,
+                    profile_dock::DOCK_RADIUS,
+                )
+                .into_any_element(),
             )
-            .into_any_element(),
-        )
-    });
+        });
     div()
         .id("profile-switcher")
         .debug_selector(|| "profile-switcher".into())
@@ -664,12 +618,12 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
         .h(px(sidebar::FOOTER_HEIGHT))
         .flex()
         .flex_col()
-        .items_center()
+        .when(dock.is_none(), |this| this.items_center())
         .pl(px(left))
         .child(
             div()
-                .mt(px(switcher_band_top()))
-                .h(px(sidebar::SWITCHER_BAND_HEIGHT))
+                .mt(px(band_top))
+                .h(px(band))
                 .flex()
                 .flex_row()
                 .on_drag_move(drag_move)
@@ -719,14 +673,18 @@ pub fn bottom_field(c: &Chrome) -> bool {
 
 fn bottom_field_band(c: &Chrome) -> f32 {
     if bottom_field(c) {
-        BOTTOM_FIELD_ABOVE + crate::window::layout::ARC_FIELD_ROW + BOTTOM_FIELD_BELOW
+        BOTTOM_FIELD_ABOVE + sidebar::field_height() + BOTTOM_FIELD_BELOW
     } else {
         0.0
     }
 }
 
 fn dots_band(c: &Chrome) -> f32 {
-    if dots_shown(c) || (has_downloads(c) && downloads_in_footer(c)) || in_footer_update(c) {
+    if dots_shown(c)
+        || (downloads_slot(c) && downloads_in_footer(c))
+        || in_footer_update(c)
+        || new_button_shown(c)
+    {
         sidebar::FOOTER_HEIGHT
     } else {
         0.0
@@ -763,8 +721,8 @@ pub fn footer(c: &Chrome, position: f32) -> Option<AnyElement> {
             .flex_none()
             .flex()
             .flex_col()
-            .mx(px(-sidebar::INSET))
-            .px(px(sidebar::INSET))
+            .mx(px(-sidebar::inset()))
+            .px(px(sidebar::inset()))
             .h(px(stock_height(c) + band))
             .overflow_hidden()
             .child(crate::chrome_slots::compose(
@@ -782,9 +740,10 @@ fn stock_footer(c: &Chrome, position: f32) -> Option<AnyElement> {
     if height <= 0.0 {
         return None;
     }
-    let footer_downloads = has_downloads(c) && downloads_in_footer(c);
+    let footer_downloads = downloads_slot(c) && downloads_in_footer(c);
     let footer_update = in_footer_update(c);
     let side_room = footer_side_room(c);
+    let slot = footer_slot();
     let emit = c.emit.clone();
     Some(
         window_drag(div())
@@ -792,7 +751,7 @@ fn stock_footer(c: &Chrome, position: f32) -> Option<AnyElement> {
             .debug_selector(|| "sidebar-footer".into())
             .flex_none()
             .relative()
-            .mx(px(-sidebar::INSET))
+            .mx(px(-sidebar::inset()))
             .h(px(height))
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 emit.send(
@@ -805,8 +764,8 @@ fn stock_footer(c: &Chrome, position: f32) -> Option<AnyElement> {
                 this.child(
                     div()
                         .absolute()
-                        .left(px(sidebar::INSET))
-                        .right(px(sidebar::INSET))
+                        .left(px(sidebar::inset()))
+                        .right(px(sidebar::inset()))
                         .top(px(BOTTOM_FIELD_ABOVE))
                         .child(crate::sidebar::sidebar_address_field(c)),
                 )
@@ -821,18 +780,30 @@ fn stock_footer(c: &Chrome, position: f32) -> Option<AnyElement> {
                         .child(dots(c, side_room, position)),
                 )
             })
+            .when(new_button_shown(c), |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .right(px(sidebar::inset()))
+                        .bottom(px(
+                            slot.bottom + (slot.size - profile_dock::NEW_BUTTON) / 2.0
+                        ))
+                        .child(profile_dock::new_button(c)),
+                )
+            })
             .when(footer_downloads || footer_update, |this| {
                 this.child(
                     div()
                         .absolute()
-                        .left(px(footer_downloads_inset()))
-                        .bottom(px(footer_downloads_inset()))
-                        .h(px(DOWNLOADS_SIZE))
+                        .debug_selector(|| "footer-slot".into())
+                        .left(px(slot.left))
+                        .bottom(px(slot.bottom))
+                        .h(px(slot.size))
                         .flex()
                         .items_center()
                         .gap(px(update_button::GAP))
                         .when(footer_downloads, |this| {
-                            this.child(downloads_button(c, ButtonSpot::Footer))
+                            this.child(downloads_slot_button(c, ButtonSpot::Footer))
                         })
                         .when(footer_update, |this| {
                             this.children(update_button::update_button(c, footer_update_fit(c)))
@@ -846,6 +817,39 @@ fn stock_footer(c: &Chrome, position: f32) -> Option<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_no_theme_the_footer_slot_keeps_todays_box() {
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Clear);
+        let slot = footer_slot();
+        ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        assert_eq!(slot, stock_footer_slot());
+        assert_eq!(
+            slot,
+            FooterSlot {
+                left: footer_downloads_inset(),
+                bottom: footer_downloads_inset(),
+                size: DOWNLOADS_SIZE
+            }
+        );
+        assert_eq!(
+            side_room_beside_downloads(),
+            footer_downloads_inset() + DOWNLOADS_SIZE + 4.0
+        );
+    }
+
+    #[test]
+    fn the_listed_footer_slot_is_smaller_further_in_and_higher() {
+        let stock = stock_footer_slot();
+        let listed = listed_footer_slot();
+        assert_eq!(listed.size, 32.0);
+        assert_eq!(listed.left - stock.left, 1.75);
+        assert_eq!(
+            (stock.bottom + stock.size / 2.0) + 3.25,
+            listed.bottom + listed.size / 2.0
+        );
+        assert_eq!(stock.centre_from_top() - listed.centre_from_top(), 3.25);
+    }
 
     #[test]
     fn the_switcher_band_sits_above_the_footer_gap() {

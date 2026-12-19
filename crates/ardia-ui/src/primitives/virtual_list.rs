@@ -874,6 +874,39 @@ fn sync_items(
         (None, None) => (!m.items.is_empty()).then(Vec::new),
     };
     if let Some(items) = fresh {
+        if same_keys(&m.items, &items) {
+            for ((old, new), measured) in m.items.iter().zip(&items).zip(m.measured.iter_mut()) {
+                if (old.height - new.height).abs() > SETTLE_SLOP {
+                    *measured = None;
+                }
+            }
+            m.items = items;
+            m.plan_stale = true;
+        } else {
+            rebuild_index(m, items);
+        }
+    }
+    if m.shape != Some(shape) {
+        m.shape = Some(shape);
+        m.plan_stale = true;
+    }
+    if m.plan_stale {
+        let items = &m.items;
+        let measured = &m.measured;
+        m.plan = Plan::build(items, shape, |ix| match measured[ix] {
+            Some((estimate, real)) if (estimate - items[ix].height).abs() <= SETTLE_SLOP => real,
+            _ => items[ix].height,
+        });
+        m.plan_stale = false;
+    }
+}
+
+fn same_keys(old: &[VirtualItem], new: &[VirtualItem]) -> bool {
+    old.len() == new.len() && old.iter().zip(new).all(|(a, b)| a.key == b.key)
+}
+
+fn rebuild_index(m: &mut Memory, items: Vec<VirtualItem>) {
+    {
         let old_index = std::mem::take(&mut m.index);
         let old_measured = std::mem::take(&mut m.measured);
         m.index = items
@@ -893,19 +926,6 @@ fn sync_items(
         m.items = items;
         m.plan_stale = true;
     }
-    if m.shape != Some(shape) {
-        m.shape = Some(shape);
-        m.plan_stale = true;
-    }
-    if m.plan_stale {
-        let items = &m.items;
-        let measured = &m.measured;
-        m.plan = Plan::build(items, shape, |ix| match measured[ix] {
-            Some((estimate, real)) if (estimate - items[ix].height).abs() <= SETTLE_SLOP => real,
-            _ => items[ix].height,
-        });
-        m.plan_stale = false;
-    }
 }
 
 enum Piece {
@@ -924,6 +944,48 @@ struct Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn row_items(height: f32) -> Vec<VirtualItem> {
+        (0..5)
+            .map(|at| VirtualItem::new(format!("k{at}"), height))
+            .collect()
+    }
+
+    #[test]
+    fn same_keys_at_new_heights_take_the_new_heights_and_keep_the_index() {
+        let shape = Shape::List { gap: 0.0 };
+        let mut memory = Memory::default();
+        let tall = row_items(150.0);
+        sync_items(
+            &mut memory,
+            None,
+            Some((1, 5, Box::new(|at| tall[at].clone()))),
+            shape,
+        );
+        memory.measured[2] = Some((150.0, 152.0));
+        let short = row_items(32.0);
+        sync_items(
+            &mut memory,
+            None,
+            Some((2, 5, Box::new(|at| short[at].clone()))),
+            shape,
+        );
+        assert!(memory.items.iter().all(|item| item.height == 32.0));
+        assert!(memory.measured.iter().all(Option::is_none));
+        assert_eq!(memory.index.get("k3"), Some(&3));
+        assert_eq!(memory.plan.total, 5.0 * 32.0);
+        let moved: Vec<VirtualItem> = (0..5)
+            .rev()
+            .map(|at| VirtualItem::new(format!("k{at}"), 32.0))
+            .collect();
+        sync_items(
+            &mut memory,
+            None,
+            Some((3, 5, Box::new(|at| moved[at].clone()))),
+            shape,
+        );
+        assert_eq!(memory.index.get("k4"), Some(&0));
+    }
 
     fn rows(n: usize, h: f32) -> Vec<VirtualItem> {
         (0..n)

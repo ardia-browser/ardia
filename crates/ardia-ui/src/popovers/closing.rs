@@ -187,11 +187,9 @@ pub fn site_panels(
     let shown = popover.filter(|p| crate::site::render::fades_when_closed(p));
     let still = crate::sidebar::motion_clock::still();
     let frame = SITE_PANELS.with(|panels| {
-        panels
-            .borrow_mut()
-            .entry(window_key.to_owned())
-            .or_default()
-            .update(shown, now, still)
+        crate::primitives::keyed::with_slot(&mut panels.borrow_mut(), window_key, |panel| {
+            panel.update(shown, now, still)
+        })
     });
     if frame.running {
         window.request_animation_frame();

@@ -2,7 +2,8 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use ardia_engine::macos::menu::{
-    MenuBar, MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, ProfileEntry, dia_menu_bar,
+    HelpExtras, MenuBar, MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, ProfileEntry,
+    dia_menu_bar,
 };
 use ardia_state::BrowserState;
 
@@ -162,8 +163,11 @@ pub fn menu_context(
             MenuBookmarks::default()
         },
         bookmarks_hidden: !state.settings.show_bookmarks,
-        show_onboarding: cfg!(debug_assertions),
-        video_tour: crate::app_commands::video_tour_url().is_some(),
+        library_shown: state.settings.sidebar_library,
+        help: HelpExtras {
+            onboarding: cfg!(debug_assertions),
+            video_tour: crate::app_commands::video_tour_url().is_some(),
+        },
     }
 }
 
@@ -176,6 +180,7 @@ pub fn signature(context: &MenuContext) -> u64 {
     context.extensions.hash(&mut hasher);
     context.bookmarks.hash(&mut hasher);
     context.bookmarks_hidden.hash(&mut hasher);
+    context.library_shown.hash(&mut hasher);
     hasher.finish()
 }
 

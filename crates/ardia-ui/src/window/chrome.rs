@@ -23,8 +23,7 @@ pub struct ChromeUi {
     pub live_feed: Option<Arc<crate::sidebar::live_folders::LiveFeed>>,
     pub menu: Option<(MenuTarget, Point<Pixels>)>,
     pub rename: Option<RenameTarget>,
-    pub url_hover: bool,
-    pub url_buttons_hover: bool,
+    pub url: UrlHover,
     pub zoom_bubble: bool,
     pub overlay_closed_epoch: u64,
     pub edge: bool,
@@ -36,9 +35,17 @@ pub struct ChromeUi {
     pub snapshot_epoch: (u64, u64),
     pub a11y_active: bool,
     pub middle_tab: Option<TabId>,
+    pub library: crate::library::LibraryUi,
+    pub window_inactive: bool,
     pub address_press: crate::sidebar::header::PressToDrag,
     pub native_page: Option<crate::window::layout::Rect>,
     pub keep_on_top: crate::little_ardia::KeepOnTopButton,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UrlHover {
+    pub field: bool,
+    pub buttons: bool,
 }
 
 impl ChromeUi {
@@ -54,6 +61,16 @@ impl ChromeUi {
         };
         without_page(self) == without_page(other)
     }
+}
+
+pub fn inactive_window_fill(
+    window_inactive: bool,
+    role: &str,
+    dark: bool,
+    color: ardia_theme::RgbaColor,
+) -> Option<Hsla> {
+    (window_inactive && ardia_theme::theme_file::themed_role_for(role, dark))
+        .then(|| crate::primitives::theme_bridge::hsla(color))
 }
 
 pub struct Chrome<'a> {
@@ -91,6 +108,10 @@ impl<'a> Chrome<'a> {
             p: &look.p,
             ..*self
         }
+    }
+
+    pub fn inactive_window_fill(&self, role: &str, color: ardia_theme::RgbaColor) -> Option<Hsla> {
+        inactive_window_fill(self.ui.window_inactive, role, self.p.dark, color)
     }
 
     pub fn is_active(&self, tab: &TabId) -> bool {
@@ -365,7 +386,7 @@ impl TabHoverCard {
                     .h(px(HEADER))
                     .flex()
                     .items_center()
-                    .gap(px(crate::sidebar::tab_row::TITLE_GAP))
+                    .gap(px(ardia_theme::layout::sidebar::row_title_gap()))
                     .child(favicon)
                     .child(match &self.away {
                         Some(away) => crate::sidebar::away_title::away_label(
@@ -442,6 +463,61 @@ impl TabHoverCard {
                         ),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod inactive_fill_tests {
+    use super::*;
+    use ardia_theme::RgbaColor;
+    use ardia_theme::theme_file::{base_theme_here, parse_theme_file};
+
+    const ROLES: [&str; 2] = ["tabSelectedInactive", "pinnedSelectedFillInactive"];
+
+    fn worn(json: &str) -> Option<ardia_theme::theme_file::ThemeRoles> {
+        let file = parse_theme_file("t.json", json);
+        assert!(file.problems.is_empty(), "{:?}", file.problems);
+        file.roles
+    }
+
+    #[test]
+    fn with_no_theme_every_window_keeps_the_selected_fills() {
+        let _here = base_theme_here(None);
+        for role in ROLES {
+            for (inactive, dark) in [(false, false), (true, false), (true, true)] {
+                assert_eq!(
+                    inactive_window_fill(inactive, role, dark, RgbaColor::WHITE),
+                    None
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_theme_without_the_inactive_roles_keeps_the_selected_fills() {
+        let _here = base_theme_here(worn(r##"{"light":{"tabSelected":"#FFFFFFD9"}}"##));
+        for role in ROLES {
+            assert_eq!(
+                inactive_window_fill(true, role, false, RgbaColor::WHITE),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn an_inactive_window_takes_the_themed_inactive_fills() {
+        let _here = base_theme_here(worn(
+            r##"{"light":{"tabSelectedInactive":"#FFFFFF61","pinnedSelectedFillInactive":"#FFFFFF61"}}"##,
+        ));
+        let color = RgbaColor::white(0.38);
+        for role in ROLES {
+            assert_eq!(
+                inactive_window_fill(true, role, false, color),
+                Some(crate::primitives::theme_bridge::hsla(color))
+            );
+            assert_eq!(inactive_window_fill(false, role, false, color), None);
+            assert_eq!(inactive_window_fill(true, role, true, color), None);
+        }
     }
 }
 

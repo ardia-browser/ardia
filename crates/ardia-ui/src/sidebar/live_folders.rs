@@ -29,7 +29,7 @@ use crate::scale::px;
 use crate::sidebar::group_list::motion::group_ui;
 use crate::sidebar::group_list::{
     FoldMember, GROUP_INNER_RADIUS, GroupBlock, TITLE_GAP, TITLE_TRAILING, folder_or_icon,
-    group_surface, group_title_color,
+    group_surface, group_title_ink, neutral_group_surface,
 };
 use crate::sidebar::motion_clock;
 use crate::sidebar::row_look;
@@ -143,15 +143,62 @@ pub fn live_folder_icon(c: &Chrome, folder: &Folder, open: bool) -> AnyElement {
         site,
         &c.window.profile_id,
     );
-    render_favicon(&favicon, c.look.icon_points(sidebar::ROW_FAVICON), c.p)
+    render_favicon(&favicon, c.look.icon_points(sidebar::row_favicon()), c.p)
 }
 
 #[derive(Default)]
 struct LiveClock {
-    first_seen: HashMap<(String, String), Instant>,
+    first_seen: HashMap<u64, Instant>,
 }
 
 impl Global for LiveClock {}
+
+const LIVE_CLOCK_KEPT: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, Hash)]
+enum LiveMotion {
+    Fold,
+    Pop,
+}
+
+fn live_key(motion: LiveMotion, folder: &str, item: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (motion, folder, item).hash(&mut hasher);
+    hasher.finish()
+}
+
+impl LiveClock {
+    fn started(&mut self, key: u64, now: Instant) -> Instant {
+        if let Some(at) = self.first_seen.get(&key) {
+            return *at;
+        }
+        self.first_seen
+            .retain(|_, at| now.saturating_duration_since(*at) < LIVE_CLOCK_KEPT);
+        *self.first_seen.entry(key).or_insert(now)
+    }
+}
+
+fn completing_fold(elapsed: Duration, still: bool) -> f32 {
+    let delay = rows::COMPLETION_WINDOW.saturating_sub(LIVE_FOLD + LIVE_FOLD_FINISH_GUARD);
+    if elapsed <= delay {
+        1.0
+    } else if still {
+        0.0
+    } else {
+        let t = (elapsed - delay).as_secs_f64() / LIVE_FOLD.as_secs_f64();
+        1.0 - ease_out_cubic(t) as f32
+    }
+}
+
+fn popping_scale(elapsed: Duration, still: bool) -> (f32, bool) {
+    if still {
+        return (1.0, false);
+    }
+    let t = elapsed.as_secs_f64() / ICON_POP.as_secs_f64();
+    let scale = 0.3 + 0.7 * CubicBezier::EASE_OUT_CUBIC.ease(t.clamp(0.0, 1.0)) as f32;
+    (scale, t < 1.0)
+}
 
 #[derive(IntoElement)]
 pub(crate) struct HoverSwap {
@@ -194,25 +241,15 @@ impl RenderOnce for HoverSwap {
 
 #[derive(IntoElement)]
 struct CompletingRow {
-    key: (String, String),
+    key: u64,
     row: AnyElement,
 }
 
 impl RenderOnce for CompletingRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let start = *cx
-            .default_global::<LiveClock>()
-            .first_seen
-            .entry(self.key)
-            .or_insert_with(motion_clock::now);
-        let delay = rows::COMPLETION_WINDOW.saturating_sub(LIVE_FOLD + LIVE_FOLD_FINISH_GUARD);
-        let elapsed = motion_clock::since(start);
-        let fold = if elapsed <= delay {
-            1.0
-        } else {
-            let t = (elapsed - delay).as_secs_f64() / LIVE_FOLD.as_secs_f64();
-            1.0 - ease_out_cubic(t) as f32
-        };
+        let now = motion_clock::now();
+        let start = cx.default_global::<LiveClock>().started(self.key, now);
+        let fold = completing_fold(now.saturating_duration_since(start), motion_clock::still());
         if fold > 0.0 {
             window.request_animation_frame();
         }
@@ -227,22 +264,19 @@ impl RenderOnce for CompletingRow {
 
 #[derive(IntoElement)]
 struct PoppingIcon {
-    key: (String, String),
+    key: u64,
     icon: AnyElement,
 }
 
 impl RenderOnce for PoppingIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let start = *cx
-            .default_global::<LiveClock>()
-            .first_seen
-            .entry((format!("pop:{}", self.key.0), self.key.1))
-            .or_insert_with(motion_clock::now);
-        let t = motion_clock::since(start).as_secs_f64() / ICON_POP.as_secs_f64();
-        if t < 1.0 {
+        let now = motion_clock::now();
+        let start = cx.default_global::<LiveClock>().started(self.key, now);
+        let (scale, moving) =
+            popping_scale(now.saturating_duration_since(start), motion_clock::still());
+        if moving {
             window.request_animation_frame();
         }
-        let scale = 0.3 + 0.7 * CubicBezier::EASE_OUT_CUBIC.ease(t.clamp(0.0, 1.0)) as f32;
         div()
             .flex_none()
             .size(px(16.))
@@ -293,7 +327,7 @@ fn item_icon(x: &Ctx, item: &Item, completion: Option<Completion>) -> AnyElement
     if let Some(state) = completion {
         let (data, color) = completion_glyph(state, &x.colors);
         return PoppingIcon {
-            key: (x.folder.id.clone(), item.id.clone()),
+            key: live_key(LiveMotion::Pop, &x.folder.id, &item.id),
             icon: glyph(data, 14., 16., color, SymbolWeight::Semibold),
         }
         .into_any_element();
@@ -325,7 +359,11 @@ fn item_icon(x: &Ctx, item: &Item, completion: Option<Completion>) -> AnyElement
             x.c.resolve_page_favicon(favicon_of(url, None, own, ""), url, profile)
         }
     };
-    render_favicon(&favicon, x.c.look.icon_points(sidebar::ROW_FAVICON), x.c.p)
+    render_favicon(
+        &favicon,
+        x.c.look.icon_points(sidebar::row_favicon()),
+        x.c.p,
+    )
 }
 
 fn trailing(x: &Ctx, item: &Item, completion: Option<Completion>) -> Option<AnyElement> {
@@ -576,7 +614,7 @@ fn live_item_row(x: &Ctx, item: &Item, in_stack: bool) -> AnyElement {
     if completion.is_some() {
         let held_key = format!("live|{folder}|{}", item.id);
         return CompletingRow {
-            key: (folder, item.id.clone()),
+            key: live_key(LiveMotion::Fold, &folder, &item.id),
             row: row
                 .on_hover(crate::sidebar::scroll_hold::held_hover(
                     c.window.id.as_str().to_owned(),
@@ -1049,7 +1087,7 @@ fn header(x: &Ctx) -> AnyElement {
                         .child(
                             fade_label(
                                 SharedString::from(folder.name.clone()),
-                                group_title_color(c.look.dark, c.look.high_contrast),
+                                group_title_ink(c),
                                 c.points(type_size::body()),
                             )
                             .weight(FontWeight::MEDIUM)
@@ -1161,7 +1199,7 @@ pub fn live_folder_block(
     ) {
         push("completed".into(), footer, COMPLETED_HEIGHT);
     }
-    let (fill, stroke, at_rest) = group_surface(folder.color, (c.p.group_box, c.p.group_stroke));
+    let (fill, stroke, at_rest) = group_surface(folder.color, neutral_group_surface(c));
     GroupBlock {
         window_key: c.window.id.as_str().to_owned(),
         id: GroupId::new(format!("livefolder|{}", folder.id)),
@@ -1355,6 +1393,40 @@ mod ui_tests {
     use super::*;
     use crate::tests::support::Browser;
     use gpui::TestAppContext;
+
+    #[test]
+    fn a_completing_row_folds_away_after_its_hold_and_jumps_under_reduce_motion() {
+        let hold = rows::COMPLETION_WINDOW.saturating_sub(LIVE_FOLD + LIVE_FOLD_FINISH_GUARD);
+        assert_eq!(completing_fold(hold, false), 1.0);
+        let midway = completing_fold(hold + LIVE_FOLD / 2, false);
+        assert!(midway > 0.0 && midway < 1.0);
+        assert_eq!(completing_fold(hold + LIVE_FOLD, false), 0.0);
+        assert_eq!(completing_fold(hold + Duration::from_millis(1), true), 0.0);
+    }
+
+    #[test]
+    fn a_popping_icon_stops_asking_for_frames_once_grown_and_is_whole_under_reduce_motion() {
+        assert_eq!(popping_scale(Duration::ZERO, false), (0.3, true));
+        assert_eq!(popping_scale(ICON_POP, false), (1.0, false));
+        assert_eq!(popping_scale(Duration::ZERO, true), (1.0, false));
+    }
+
+    #[test]
+    fn the_live_clock_keeps_a_start_per_motion_and_forgets_old_ones() {
+        let mut clock = LiveClock::default();
+        let start = Instant::now();
+        let fold = live_key(LiveMotion::Fold, "f", "a");
+        let pop = live_key(LiveMotion::Pop, "f", "a");
+        assert_ne!(fold, pop);
+        assert_eq!(clock.started(fold, start), start);
+        let later = start + Duration::from_millis(100);
+        assert_eq!(clock.started(fold, later), start);
+        assert_eq!(clock.started(pop, later), later);
+        let much_later = start + LIVE_CLOCK_KEPT + Duration::from_secs(1);
+        let other = live_key(LiveMotion::Fold, "f", "b");
+        clock.started(other, much_later);
+        assert_eq!(clock.first_seen.len(), 1);
+    }
 
     #[test]
     fn badge_and_completion_colours_follow_the_live_tokens() {

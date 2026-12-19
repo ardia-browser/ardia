@@ -7,8 +7,8 @@ use ardia_state::TabId;
 use ardia_theme::layout::sidebar;
 use ardia_theme::motion::duration;
 use gpui::{
-    AnyElement, ElementId, IntoElement, MouseButton, ParentElement, Pixels, SharedString, Styled,
-    div, point, prelude::*,
+    AnyElement, ElementId, Hsla, IntoElement, MouseButton, ParentElement, Pixels, SharedString,
+    Styled, div, point, prelude::*,
 };
 
 use crate::primitives::controls::pill_surface;
@@ -453,14 +453,14 @@ fn pill_face_with_id(
 ) -> gpui::Stateful<gpui::Div> {
     let p = &look.p;
     let radius = capsule(HEIGHT);
-    let fill = if look.glass {
-        p.tab_selected
-    } else {
-        p.theme_panel
-    };
-    let lift = row_look::favicon_lift_on(look, favicon, row_look::surfaces_under(look, &[fill]));
+    let inks = pill_inks(look.glass, p);
+    let lift =
+        row_look::favicon_lift_on(look, favicon, row_look::surfaces_under(look, &[inks.fill]));
     let arrow_ink = if look.glass { p.text } else { p.icon };
     pill_surface(element_id, look.glass, HEIGHT, PAD_LEFT, PAD_RIGHT, p)
+        .when(!look.glass, |this| {
+            this.bg(inks.fill).border_color(inks.stroke)
+        })
         .a11y_button(match side {
             Side::Below => "Scroll down to the selected tab",
             Side::Above => "Scroll up to the selected tab",
@@ -546,9 +546,69 @@ pub(crate) fn reveal(handle: &gpui::ScrollHandle, window_key: &str, tab: &TabId)
     handle.set_offset(point(handle.offset().x, Pixels::from(clamped)));
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PillInks {
+    pub fill: Hsla,
+    pub stroke: Hsla,
+}
+
+pub fn stock_pill_inks(glass: bool, p: &crate::look::Palette) -> PillInks {
+    PillInks {
+        fill: if glass { p.tab_selected } else { p.theme_panel },
+        stroke: p.popover_border,
+    }
+}
+
+pub fn themed_pill_inks(stock: PillInks, fill: Option<Hsla>, stroke: Option<Hsla>) -> PillInks {
+    PillInks {
+        fill: fill.unwrap_or(stock.fill),
+        stroke: stroke.unwrap_or(stock.stroke),
+    }
+}
+
+pub fn pill_inks(glass: bool, p: &crate::look::Palette) -> PillInks {
+    let roles = crate::primitives::controls::overlay_roles(p.dark);
+    themed_pill_inks(
+        stock_pill_inks(glass, p),
+        roles.selected_pill_fill,
+        roles.selected_pill_stroke,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_no_theme_the_pill_keeps_its_fill_and_stroke() {
+        let state = ardia_state::BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(
+                ardia_state::persistence::session::LoadOptions::default(),
+            ),
+            0,
+        );
+        for appearance in [gpui::WindowAppearance::Dark, gpui::WindowAppearance::Light] {
+            let look = crate::look::Look::new(&state, "missing", appearance);
+            for glass in [false, true] {
+                assert_eq!(pill_inks(glass, &look.p), stock_pill_inks(glass, &look.p));
+            }
+        }
+    }
+
+    #[test]
+    fn themed_pill_roles_replace_fill_and_stroke() {
+        let stock = PillInks {
+            fill: Hsla::white(),
+            stroke: Hsla::black().opacity(0.1),
+        };
+        let fill = gpui::hsla(0.6, 0.3, 0.2, 1.0);
+        let stroke = gpui::hsla(0.0, 0.0, 1.0, 0.2);
+        assert_eq!(
+            themed_pill_inks(stock, Some(fill), Some(stroke)),
+            PillInks { fill, stroke }
+        );
+        assert_eq!(themed_pill_inks(stock, None, None), stock);
+    }
 
     #[test]
     fn a_row_is_away_only_when_wholly_outside_the_viewport() {

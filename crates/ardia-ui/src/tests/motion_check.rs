@@ -498,8 +498,11 @@ fn capture_paced(stage: &Stage, cx: &mut Cx, n: usize, pace: Pace) -> Option<Fra
         .collect();
     let mut v = visual(b, cx);
     let sidebar = v.debug_bounds("sidebar").map(|sidebar| {
-        v.debug_bounds("sidebar-clip")
-            .map_or(sidebar, |clip| sidebar.intersect(&clip))
+        let sidebar = v
+            .debug_bounds("sidebar-clip")
+            .map_or(sidebar, |clip| sidebar.intersect(&clip));
+        v.debug_bounds("sidebar-morphing")
+            .map_or(sidebar, |sliding| sidebar.intersect(&sliding))
     });
     let mut all = view_tab_ids(b);
     all.extend_from_slice(&stage.tabs);
@@ -1274,6 +1277,7 @@ pub enum Setup {
     NextNew,
     TopNew,
     TwoProfiles,
+    Library,
     Group(usize, usize, usize, bool),
     Glass,
     PinnedFolder,
@@ -1338,6 +1342,13 @@ impl Setup {
                 b.new_tab(cx, "https://work-active.test/");
                 switch(home, cx);
                 s.settle(cx);
+                s
+            }
+            Setup::Library => {
+                let s = Setup::TwoProfiles.build(cx);
+                let patch = SettingsPatch::new().set("sidebarLibrary", true);
+                update_settings(&s.browser, cx, patch);
+                s.browser.redraw(cx);
                 s
             }
             Setup::Group(count, end, active_ix, collapsed) => {
@@ -1456,6 +1467,7 @@ pub enum Act {
     CloseTab,
     ReorderDrag,
     ProfileSwipe,
+    LibrarySwipe,
     Scroll,
     StripHover,
     Hold(f32, bool),
@@ -1497,6 +1509,10 @@ impl Act {
             Act::ProfileSwipe => {
                 let at = s.center(cx, "sidebar");
                 swipe_at(&s.browser, cx, at, (12, -24.0), None, true);
+            }
+            Act::LibrarySwipe => {
+                let at = s.center(cx, "sidebar");
+                swipe_at(&s.browser, cx, at, (12, 24.0), None, true);
             }
             Act::Scroll => {
                 let at = s.center(cx, "sidebar-list");
@@ -1643,6 +1659,7 @@ pub const CASES: &[Case] = {
         open("unfold a group holding the active tab at the bottom", 3),
         open("unfold a group with the active tab outside", 5),
         c("profile swipe", TwoProfiles, ProfileSwipe, 30),
+        c("library swipe", Library, LibrarySwipe, 30),
         c("scroll", Many(40), Scroll, 10),
         c("sidebar close", Mid, SIDE, 24),
         c("sidebar open", SidebarOpen, SIDE, 24),
@@ -1761,6 +1778,7 @@ motion_cases! {
     unfolding_a_group_holding_the_active_tab_at_the_bottom_moves_cleanly => "unfold a group holding the active tab at the bottom",
     unfolding_a_group_with_the_active_tab_outside_moves_cleanly => "unfold a group with the active tab outside",
     a_profile_swipe_moves_cleanly => "profile swipe",
+    a_library_swipe_moves_cleanly => "library swipe",
     scrolling_moves_cleanly => "scroll",
     closing_the_sidebar_moves_cleanly => "sidebar close",
     opening_the_sidebar_moves_cleanly => "sidebar open",

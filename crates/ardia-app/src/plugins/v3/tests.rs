@@ -28,6 +28,7 @@ struct StoreEnv {
     stalled: AtomicBool,
     held_until: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     held_change: AtomicBool,
+    themes_changed: AtomicUsize,
 }
 
 impl StoreEnv {
@@ -108,6 +109,10 @@ impl V3Env for StoreEnv {
     fn toast(&self, title: &str, _message: &str) {
         self.toasts.lock().push(title.to_owned());
     }
+
+    fn themes_changed(&self) {
+        self.themes_changed.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 #[derive(Default)]
@@ -170,6 +175,7 @@ impl World {
             stalled: AtomicBool::new(false),
             held_until: Mutex::new(None),
             held_change: AtomicBool::new(false),
+            themes_changed: AtomicUsize::new(0),
         });
         let sink = Arc::new(Recorded::default());
         let data = tempfile::tempdir().unwrap();
@@ -1676,6 +1682,847 @@ fn opencode_side_chat_streams_follows_the_active_tab_and_leaves_no_process_behin
     assert_eq!(state.borrow().registrations("plugin:opencode-sidechat"), 0);
     assert!(!ardia_ui::chrome_slots::has_dock_panels());
     drop(world.config);
+}
+
+const LOOK: &str = r##"{"dark":{"toastFill":"#112233"},"light":{"toastFill":"#445566"},"metrics":{"rowHeight":36}}"##;
+
+fn skin(id: &str, default: bool, settings: Value) -> Value {
+    json!({
+        "manifest": 3,
+        "id": id,
+        "name": id,
+        "contributes": {
+            "themes": [{ "id": "look", "title": "Look", "path": "themes/look.json", "default": default }],
+            "settings": settings
+        }
+    })
+}
+
+impl World {
+    fn settings(&self) -> ardia_state::settings::Settings {
+        (*self.host.store().snapshot().settings).clone()
+    }
+
+    fn turn_off(&self, id: &str) {
+        assert_eq!(
+            self.manager.set_grant(id, AccessToggle::Enabled, false),
+            Ok(true)
+        );
+        self.manager.reconcile(id).expect("it settles");
+    }
+
+    fn set(&self, key: &str, value: Value) {
+        self.host
+            .store()
+            .dispatch(Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch(vec![(key.to_owned(), value)]),
+                from_sync: false,
+            })
+            .expect("the setting changes");
+    }
+
+    fn card(&self, id: &str) -> ardia_ui::plugins::disclosure::AccessDisclosure {
+        self.manager
+            .disclosures()
+            .into_iter()
+            .find(|card| card.id == id)
+            .expect("a card for the plugin")
+    }
+}
+
+#[test]
+fn a_theme_only_plugin_turns_on_without_a_runtime_and_off_without_a_trace() {
+    let world = World::new();
+    let before = world.settings();
+    world.plugin(
+        "skin",
+        skin(
+            "skin",
+            true,
+            json!({ "tabLayout": "sidebar", "sidebarWidth": 228, "pageFrame": 10, "sidebarLibrary": true }),
+        ),
+        &[("themes/look.json", LOOK)],
+    );
+    let card = world.card("skin");
+    assert!(card.code_free, "the card says it runs no code");
+    assert!(card.problems.is_empty(), "{:?}", card.problems);
+    assert!(
+        card.items
+            .iter()
+            .all(|item| item.blast == ardia_ui::plugins::disclosure::Blast::Appearance),
+        "{:?}",
+        card.items
+    );
+    assert_eq!(
+        card.toggles
+            .iter()
+            .filter(|state| state.available)
+            .map(|state| state.toggle)
+            .collect::<Vec<_>>(),
+        vec![AccessToggle::Enabled]
+    );
+    assert_eq!(
+        world.manager.default_theme(),
+        None,
+        "nothing before approval"
+    );
+
+    world.approve("skin");
+    assert!(world.manager.is_running("skin"));
+    assert!(
+        world.manager.running("skin").is_none(),
+        "a theme-only plugin gets no VM"
+    );
+    assert!(!world.manager.has_running());
+    assert!(world.sink.take().is_empty(), "it mounts nothing");
+    assert_eq!(world.card("skin").status(), "On");
+    let on = world.settings();
+    assert!(on.sidebar_library);
+    assert_eq!(on.sidebar_width, 228.0);
+    assert_eq!(on.page_frame, 10.0);
+    assert_eq!(
+        world.manager.default_theme(),
+        Some(("skin".to_owned(), "look".to_owned()))
+    );
+    let (file, text) = world
+        .manager
+        .theme_text("skin", "look")
+        .expect("an active theme")
+        .expect("a readable theme");
+    assert_eq!(file, "skin/themes/look.json");
+    assert_eq!(text, LOOK);
+    assert!(world.manager.theme_mark("skin", "look").is_some());
+    assert!(world.manager.theme_mark("skin", "other").is_none());
+    assert!(world.env.themes_changed.load(Ordering::Acquire) >= 1);
+
+    world.turn_off("skin");
+    assert!(!world.manager.is_running("skin"));
+    assert_eq!(world.settings(), before, "every setting comes back");
+    assert_eq!(world.manager.default_theme(), None);
+    assert!(world.manager.theme_text("skin", "look").is_none());
+    assert!(world.env.themes_changed.load(Ordering::Acquire) >= 2);
+}
+
+#[test]
+fn turning_a_theme_plugin_off_keeps_what_the_user_changed_and_config_json_wins() {
+    let world = World::new();
+    std::fs::write(
+        world.config.path().join("config.json"),
+        r#"{"settings":{"pageFrame":4}}"#,
+    )
+    .unwrap();
+    world.plugin(
+        "skin",
+        skin(
+            "skin",
+            false,
+            json!({ "pageFrame": 10, "sidebarWidth": 228, "elementOutlines": false }),
+        ),
+        &[("themes/look.json", LOOK)],
+    );
+    let before = world.settings();
+    world.approve("skin");
+    assert_eq!(
+        world.settings().page_frame,
+        before.page_frame,
+        "config.json names pageFrame, so the plugin leaves it"
+    );
+    assert!(!world.settings().element_outlines);
+    world.set("sidebarWidth", json!(300));
+    world.turn_off("skin");
+    let after = world.settings();
+    assert_eq!(after.sidebar_width, 300.0, "the user's later change stays");
+    assert_eq!(after.element_outlines, before.element_outlines);
+    assert_eq!(
+        world.manager.default_theme(),
+        None,
+        "no theme is the default"
+    );
+}
+
+#[test]
+fn restarting_an_enabled_theme_plugin_does_not_record_its_own_values_as_previous() {
+    let world = World::new();
+    let before = world.settings();
+    world.plugin(
+        "skin",
+        skin("skin", true, json!({ "pageFrame": 10 })),
+        &[("themes/look.json", LOOK)],
+    );
+    world.approve("skin");
+    assert!(world.manager.disable("skin"));
+    world.manager.start();
+    assert!(world.manager.is_running("skin"), "start turns it back on");
+    assert_eq!(world.settings().page_frame, 10.0);
+    world.turn_off("skin");
+    assert_eq!(world.settings(), before);
+    world.manager.shutdown();
+}
+
+#[test]
+fn the_default_theme_is_claimed_on_first_enable_only() {
+    let world = World::new();
+    for id in ["first", "second"] {
+        world.plugin(id, skin(id, true, json!({})), &[("themes/look.json", LOOK)]);
+    }
+    world.approve("first");
+    assert_eq!(
+        world.manager.default_theme(),
+        Some(("first".to_owned(), "look".to_owned()))
+    );
+    world.approve("second");
+    assert_eq!(
+        world.manager.default_theme(),
+        Some(("second".to_owned(), "look".to_owned()))
+    );
+    world.turn_off("first");
+    world.approve("first");
+    assert_eq!(
+        world.manager.default_theme(),
+        Some(("second".to_owned(), "look".to_owned())),
+        "turning first off and on again doesn't take the default back"
+    );
+    world.turn_off("second");
+    assert_eq!(
+        world.manager.default_theme(),
+        Some(("first".to_owned(), "look".to_owned()))
+    );
+    world.manager.uninstall("first").unwrap();
+    assert_eq!(world.manager.default_theme(), None);
+}
+
+#[test]
+fn two_theme_plugins_on_one_setting_unwind_in_either_order() {
+    for first_off in ["low", "high"] {
+        let world = World::new();
+        let before = world.settings();
+        world.plugin(
+            "low",
+            skin("low", false, json!({ "sidebarWidth": 228 })),
+            &[("themes/look.json", LOOK)],
+        );
+        world.plugin(
+            "high",
+            skin("high", false, json!({ "sidebarWidth": 260 })),
+            &[("themes/look.json", LOOK)],
+        );
+        world.approve("low");
+        world.approve("high");
+        assert_eq!(world.settings().sidebar_width, 260.0);
+        let second_off = if first_off == "low" { "high" } else { "low" };
+        world.turn_off(first_off);
+        world.turn_off(second_off);
+        assert_eq!(world.settings(), before, "{first_off} off first");
+    }
+}
+
+#[test]
+fn uninstalling_a_theme_plugin_puts_settings_back() {
+    let world = World::new();
+    let before = world.settings();
+    world.plugin(
+        "skin",
+        skin("skin", true, json!({ "addressBar": "sidebar" })),
+        &[("themes/look.json", LOOK)],
+    );
+    world.approve("skin");
+    assert_ne!(world.settings(), before);
+    world.manager.uninstall("skin").unwrap();
+    assert_eq!(world.settings(), before);
+    assert!(world.manager.ids().is_empty());
+}
+
+#[test]
+fn broken_oversized_and_escaping_theme_files_are_refused() {
+    let world = World::new();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("look.json"), LOOK).unwrap();
+    let oversized = format!(
+        r#"{{"dark":{{}},"pad":"{}"}}"#,
+        "x".repeat(super::theme_files::MAX_THEME_BYTES)
+    );
+    let cases: Vec<(&str, String, &str)> = vec![
+        ("broken", "{ not json".to_owned(), "isn't valid JSON"),
+        ("big", oversized, "is over 256 KB"),
+        (
+            "wrong",
+            r##"{"dark":{"toastFill":"blue"}}"##.to_owned(),
+            "toastFill",
+        ),
+        ("empty", String::new(), "isn't valid JSON"),
+    ];
+    for (id, text, expected) in &cases {
+        world.plugin(
+            id,
+            skin(id, true, json!({})),
+            &[("themes/look.json", text.as_str())],
+        );
+        let problems = world.card(id).problems.join("\n");
+        assert!(problems.contains(expected), "{id}: {problems}");
+        assert_eq!(
+            world.manager.set_grant(id, AccessToggle::Enabled, true),
+            Ok(false),
+            "{id} can't be approved"
+        );
+        assert!(world.manager.enable(id).is_err(), "{id}");
+    }
+    world.plugin("missing", skin("missing", true, json!({})), &[]);
+    assert!(
+        world
+            .card("missing")
+            .problems
+            .join("\n")
+            .contains("is missing")
+    );
+
+    #[cfg(unix)]
+    {
+        let linked = world.plugin("linked", skin("linked", true, json!({})), &[]);
+        std::fs::create_dir_all(linked.join("themes")).unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("look.json"),
+            linked.join("themes/look.json"),
+        )
+        .unwrap();
+        let linked_folder =
+            world.plugin("linked-folder", skin("linked-folder", true, json!({})), &[]);
+        std::os::unix::fs::symlink(outside.path(), linked_folder.join("themes")).unwrap();
+        world.manager.discover();
+        for id in ["linked", "linked-folder"] {
+            let problems = world.card(id).problems.join("\n");
+            assert!(problems.contains("not a link"), "{id}: {problems}");
+            assert!(world.manager.theme_text(id, "look").is_none());
+        }
+    }
+    assert_eq!(world.manager.default_theme(), None);
+}
+
+#[test]
+fn a_theme_only_plugin_in_the_user_folder_is_found_and_a_manifest_2_one_is_not() {
+    let data = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let user = config.path().join("plugins");
+    std::fs::create_dir_all(user.join("skin/themes")).unwrap();
+    std::fs::write(
+        user.join("skin/plugin.json"),
+        skin("skin", true, json!({ "pageFrame": 10 })).to_string(),
+    )
+    .unwrap();
+    std::fs::write(user.join("skin/themes/look.json"), LOOK).unwrap();
+    std::fs::create_dir_all(user.join("old-skin/themes")).unwrap();
+    std::fs::write(
+        user.join("old-skin/plugin.json"),
+        r#"{"manifest":2,"name":"old-skin","title":"Old Skin","contributes":{"themes":[{"id":"look","title":"Look","file":"themes/look.json"}]}}"#,
+    )
+    .unwrap();
+    std::fs::write(user.join("old-skin/themes/look.json"), LOOK).unwrap();
+    let v3 = super::discovery::discover(&super::discovery::roots(data.path(), config.path()));
+    assert_eq!(
+        v3.iter().map(|found| found.id.as_str()).collect::<Vec<_>>(),
+        vec!["skin"]
+    );
+    assert!(
+        v3[0]
+            .manifest
+            .as_ref()
+            .is_ok_and(|manifest| !manifest.runs_code())
+    );
+}
+
+fn persistent(world: &World) -> Arc<Manager> {
+    Manager::new(
+        ManagerConfig {
+            data_dir: world.data.path().to_path_buf(),
+            config_dir: world.config.path().to_path_buf(),
+            isolated: true,
+            persist_grants: true,
+        },
+        world.env.clone(),
+        world.sink.clone(),
+    )
+}
+
+#[test]
+fn the_last_default_theme_is_served_before_plugins_start_and_only_while_it_is_still_on() {
+    let world = World::new();
+    world.plugin(
+        "skin",
+        skin("skin", true, json!({})),
+        &[("themes/look.json", LOOK)],
+    );
+    let first = persistent(&world);
+    first.discover();
+    assert_eq!(
+        first.set_grant("skin", AccessToggle::Enabled, true),
+        Ok(true)
+    );
+    first.enable("skin").expect("it turns on");
+    first.shutdown();
+
+    let relaunched = persistent(&world);
+    let expected = Some(("skin".to_owned(), "look".to_owned()));
+    assert_eq!(
+        relaunched.default_theme(),
+        expected,
+        "served before discovery so the first frame has it"
+    );
+    let (_, text) = relaunched
+        .theme_text("skin", "look")
+        .expect("the remembered theme")
+        .expect("it reads");
+    assert_eq!(text, LOOK);
+    assert!(relaunched.theme_mark("skin", "look").is_some());
+    relaunched.start();
+    assert_eq!(
+        relaunched.default_theme(),
+        expected,
+        "and still after start"
+    );
+    relaunched.shutdown();
+
+    std::fs::write(
+        world.data.path().join("Plugins/skin/themes/look.json"),
+        "{ broken",
+    )
+    .unwrap();
+    assert_eq!(
+        persistent(&world).default_theme(),
+        None,
+        "a theme file that no longer loads falls back to Ardia's own"
+    );
+    std::fs::write(
+        world.data.path().join("Plugins/skin/themes/look.json"),
+        LOOK,
+    )
+    .unwrap();
+    assert_eq!(persistent(&world).default_theme(), expected);
+
+    let turning_off = persistent(&world);
+    turning_off.start();
+    assert_eq!(
+        turning_off.set_grant("skin", AccessToggle::Enabled, false),
+        Ok(true)
+    );
+    turning_off.reconcile("skin").expect("it turns off");
+    turning_off.shutdown();
+    assert_eq!(
+        persistent(&world).default_theme(),
+        None,
+        "a plugin turned off shows Ardia's own colours at launch"
+    );
+
+    let back_on = persistent(&world);
+    back_on.start();
+    assert_eq!(
+        back_on.set_grant("skin", AccessToggle::Enabled, true),
+        Ok(true)
+    );
+    back_on.reconcile("skin").expect("it turns on");
+    back_on.shutdown();
+    std::fs::remove_dir_all(world.data.path().join("Plugins/skin")).unwrap();
+    assert_eq!(
+        persistent(&world).default_theme(),
+        None,
+        "a plugin that is gone shows Ardia's own colours at launch"
+    );
+}
+
+fn optioned_skin() -> Value {
+    json!({
+        "manifest": 3,
+        "id": "skin",
+        "name": "Skin",
+        "contributes": {
+            "themes": [{ "id": "look", "title": "Look", "path": "themes/look.json", "default": true }],
+            "settings": { "pageFrame": 10 },
+            "options": [
+                { "id": "compact", "title": "Compact rows", "description": "Shorter rows.", "theme": "themes/compact.json", "settings": { "sidebarWidth": 228 } },
+                { "id": "library", "title": "Library in the sidebar", "settings": { "sidebarLibrary": true } },
+                { "id": "toast", "title": "Toasts", "default": false, "theme": "themes/toast.json" }
+            ]
+        }
+    })
+}
+
+const COMPACT: &str = r#"{"metrics":{"rowHeight":30}}"#;
+const TOAST: &str = r##"{"light":{"toastFill":"#ABCDEF"}}"##;
+
+impl World {
+    fn optioned(&self) {
+        self.plugin(
+            "skin",
+            optioned_skin(),
+            &[
+                ("themes/look.json", LOOK),
+                ("themes/compact.json", COMPACT),
+                ("themes/toast.json", TOAST),
+            ],
+        );
+    }
+
+    fn look(&self) -> Value {
+        let (_, text) = self
+            .manager
+            .theme_text("skin", "look")
+            .expect("an active theme")
+            .expect("a readable theme");
+        serde_json::from_str(&text).expect("the composed theme is JSON")
+    }
+
+    fn choose(&self, option: &str, on: bool) {
+        let seen = self.env.changed.load(Ordering::Acquire);
+        assert!(self.manager.set_option("skin", option, on), "{option} {on}");
+        self.wait_for_changes(seen + 1);
+    }
+
+    fn switches(&self) -> Vec<(String, bool)> {
+        self.card("skin")
+            .options
+            .into_iter()
+            .map(|switch| (switch.id, switch.on))
+            .collect()
+    }
+}
+
+#[test]
+fn options_start_as_declared_and_toggle_their_theme_and_settings_live() {
+    let world = World::new();
+    let before = world.settings();
+    world.optioned();
+    assert_eq!(
+        world.switches(),
+        [
+            ("compact".to_owned(), true),
+            ("library".to_owned(), true),
+            ("toast".to_owned(), false)
+        ]
+    );
+    let card = world.card("skin");
+    assert_eq!(card.options[0].title, "Compact rows");
+    assert_eq!(card.options[0].description, "Shorter rows.");
+    assert!(card.options[1].description.is_empty());
+
+    world.approve("skin");
+    let on = world.settings();
+    assert_eq!(on.page_frame, 10.0);
+    assert_eq!(on.sidebar_width, 228.0);
+    assert!(on.sidebar_library);
+    assert_eq!(world.look()["metrics"]["rowHeight"], json!(30));
+    assert_eq!(world.look()["light"]["toastFill"], json!("#445566"));
+    let mark = world.manager.theme_mark("skin", "look");
+
+    let restyled = world.env.themes_changed.load(Ordering::Acquire);
+    world.choose("compact", false);
+    assert!(world.env.themes_changed.load(Ordering::Acquire) > restyled);
+    assert_ne!(world.manager.theme_mark("skin", "look"), mark);
+    assert_eq!(
+        world.look()["metrics"]["rowHeight"],
+        json!(36),
+        "the base theme's value is back"
+    );
+    let off = world.settings();
+    assert_eq!(
+        off.sidebar_width, before.sidebar_width,
+        "its setting is put back"
+    );
+    assert_eq!(off.page_frame, 10.0, "the plugin's own setting stays");
+    assert!(off.sidebar_library, "other options stay");
+
+    world.choose("toast", true);
+    assert_eq!(world.look()["light"]["toastFill"], json!("#ABCDEF"));
+    world.choose("library", false);
+    assert_eq!(world.settings().sidebar_library, before.sidebar_library);
+    assert_eq!(world.look()["light"]["toastFill"], json!("#ABCDEF"));
+
+    world.choose("compact", true);
+    assert_eq!(world.settings().sidebar_width, 228.0);
+    assert!(world.manager.theme_mark("skin", "look").is_some());
+    assert_eq!(
+        world.switches(),
+        [
+            ("compact".to_owned(), true),
+            ("library".to_owned(), false),
+            ("toast".to_owned(), true)
+        ]
+    );
+
+    world.turn_off("skin");
+    assert_eq!(
+        world.settings(),
+        before,
+        "plugin off puts every setting back"
+    );
+    assert!(world.manager.theme_text("skin", "look").is_none());
+}
+
+#[test]
+fn turning_an_option_off_leaves_a_value_the_user_changed_since() {
+    let world = World::new();
+    let before = world.settings();
+    world.optioned();
+    world.approve("skin");
+    world.set("sidebarWidth", json!(300));
+    world.choose("compact", false);
+    assert_eq!(
+        world.settings().sidebar_width,
+        300.0,
+        "the user's change stays"
+    );
+    world.set("pageFrame", json!(6));
+    world.choose("compact", true);
+    assert_eq!(
+        world.settings().sidebar_width,
+        228.0,
+        "turning it on applies it again"
+    );
+    assert_eq!(
+        world.settings().page_frame,
+        6.0,
+        "toggling an option leaves keys it doesn't own alone"
+    );
+    world.turn_off("skin");
+    let after = world.settings();
+    assert_eq!(
+        after.sidebar_width, 300.0,
+        "the value the user had when the option came back on is what returns"
+    );
+    assert_eq!(
+        after.page_frame, 6.0,
+        "the user's change to the plugin's own key stays"
+    );
+    assert_eq!(after.sidebar_library, before.sidebar_library);
+}
+
+#[test]
+fn options_chosen_while_the_plugin_is_off_change_nothing_until_it_is_on() {
+    let world = World::new();
+    let before = world.settings();
+    world.optioned();
+    let restyled = world.env.themes_changed.load(Ordering::Acquire);
+    assert!(world.manager.set_option("skin", "compact", false));
+    assert!(world.manager.set_option("skin", "toast", true));
+    assert!(
+        !world.manager.set_option("skin", "toast", true),
+        "no change, no work"
+    );
+    assert!(!world.manager.set_option("skin", "missing", true));
+    assert!(!world.manager.set_option("other", "compact", true));
+    let deadline = Instant::now() + WAIT;
+    while !world.manager.settled() {
+        assert!(
+            Instant::now() < deadline,
+            "the option changes never settled"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(world.settings(), before, "an off plugin changes no setting");
+    assert!(world.manager.theme_text("skin", "look").is_none());
+    assert_eq!(world.manager.default_theme(), None);
+    assert_eq!(world.env.themes_changed.load(Ordering::Acquire), restyled);
+
+    world.approve("skin");
+    let on = world.settings();
+    assert_eq!(on.sidebar_width, before.sidebar_width, "compact stays off");
+    assert!(on.sidebar_library);
+    assert_eq!(world.look()["metrics"]["rowHeight"], json!(36));
+    assert_eq!(world.look()["light"]["toastFill"], json!("#ABCDEF"));
+    world.turn_off("skin");
+    assert_eq!(world.settings(), before);
+}
+
+#[test]
+fn a_broken_option_theme_keeps_the_plugin_off() {
+    let world = World::new();
+    world.plugin(
+        "skin",
+        optioned_skin(),
+        &[
+            ("themes/look.json", LOOK),
+            ("themes/compact.json", r#"{"metrics":{"rowHeight":"tall"}}"#),
+            ("themes/toast.json", TOAST),
+        ],
+    );
+    let card = world.card("skin");
+    assert!(!card.problems.is_empty(), "the card names the broken file");
+    assert!(
+        card.problems.join("\n").contains("compact.json"),
+        "{:?}",
+        card.problems
+    );
+    assert!(
+        world
+            .manager
+            .set_grant("skin", AccessToggle::Enabled, true)
+            .is_ok()
+    );
+    assert!(world.manager.enable("skin").is_err());
+    assert!(!world.manager.is_running("skin"));
+}
+
+fn motion_skin(with_motion: bool) -> Value {
+    let mut options = vec![
+        json!({ "id": "library", "title": "Library", "settings": { "sidebarLibrary": true } }),
+    ];
+    if with_motion {
+        options.push(json!({
+            "id": "motion",
+            "title": "Quicker sidebar motion",
+            "settings": { "chromeMotion": { "pageSettle": 0.4 } }
+        }));
+    }
+    json!({
+        "manifest": 3,
+        "id": "skin",
+        "name": "Skin",
+        "contributes": {
+            "themes": [{ "id": "look", "title": "Look", "path": "themes/look.json", "default": true }],
+            "options": options
+        }
+    })
+}
+
+#[test]
+fn an_update_that_declares_nothing_puts_every_setting_back_live() {
+    let world = World::new();
+    let before = world.settings();
+    let manager = persistent(&world);
+    let dir = world.data.path().join("Plugins").join("skin");
+    std::fs::create_dir_all(dir.join("themes")).unwrap();
+    std::fs::write(dir.join("themes/look.json"), LOOK).unwrap();
+    std::fs::write(dir.join("plugin.json"), motion_skin(true).to_string()).unwrap();
+    manager.discover();
+    assert_eq!(
+        manager.set_grant("skin", AccessToggle::Enabled, true),
+        Ok(true)
+    );
+    manager.enable("skin").expect("the old version starts");
+    assert_ne!(
+        world.settings().get("chromeMotion"),
+        before.get("chromeMotion")
+    );
+    let bare = json!({
+        "manifest": 3,
+        "id": "skin",
+        "name": "Skin",
+        "contributes": {
+            "themes": [{ "id": "look", "title": "Look", "path": "themes/look.json" }]
+        }
+    });
+    std::fs::write(dir.join("plugin.json"), bare.to_string()).unwrap();
+    manager.discover();
+    assert!(manager.is_running("skin"));
+    let now = world.settings();
+    assert_eq!(now.get("chromeMotion"), before.get("chromeMotion"));
+    assert_eq!(now.sidebar_library, before.sidebar_library);
+    manager.shutdown();
+}
+
+#[test]
+fn an_option_removed_in_an_update_puts_its_settings_back_live_and_after_a_restart() {
+    for restart in [false, true] {
+        for user_changed in [false, true] {
+            let world = World::new();
+            let before = world.settings();
+            let manager = persistent(&world);
+            let dir = world.data.path().join("Plugins").join("skin");
+            std::fs::create_dir_all(dir.join("themes")).unwrap();
+            std::fs::write(dir.join("themes/look.json"), LOOK).unwrap();
+            std::fs::write(dir.join("plugin.json"), motion_skin(true).to_string()).unwrap();
+            manager.discover();
+            assert_eq!(
+                manager.set_grant("skin", AccessToggle::Enabled, true),
+                Ok(true)
+            );
+            manager.enable("skin").expect("the old version starts");
+            let applied = world.settings().get("chromeMotion");
+            assert_ne!(
+                applied,
+                before.get("chromeMotion"),
+                "the old motion option applied"
+            );
+            for on in [false, true] {
+                assert!(manager.set_option("skin", "motion", on));
+                let deadline = Instant::now() + WAIT;
+                while !manager.settled() {
+                    assert!(Instant::now() < deadline, "the option change never settled");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            assert_eq!(
+                world.settings().get("chromeMotion"),
+                applied,
+                "a stored choice of on"
+            );
+            if user_changed {
+                world.set("chromeMotion", json!({ "pageSettle": 0.3 }));
+            }
+
+            std::fs::write(dir.join("plugin.json"), motion_skin(false).to_string()).unwrap();
+            let updated = if restart {
+                manager.shutdown();
+                let fresh = persistent(&world);
+                fresh.start();
+                fresh
+            } else {
+                manager.discover();
+                manager
+            };
+            let label = format!("restart {restart}, user changed {user_changed}");
+            assert!(
+                updated.is_running("skin"),
+                "the update keeps running without a fresh review ({label})"
+            );
+            let card = updated
+                .disclosures()
+                .into_iter()
+                .find(|card| card.id == "skin")
+                .expect("a card");
+            assert!(!card.needs_review, "{label}");
+            assert_eq!(
+                card.options
+                    .iter()
+                    .map(|switch| switch.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["library"],
+                "the stale motion choice shows nowhere ({label})"
+            );
+            let now = world.settings();
+            if user_changed {
+                let kept: Value = serde_json::from_value(now.get("chromeMotion").unwrap()).unwrap();
+                assert_eq!(kept["pageSettle"], json!(0.3), "{label}");
+            } else {
+                assert_eq!(
+                    now.get("chromeMotion"),
+                    before.get("chromeMotion"),
+                    "the motion setting is back ({label})"
+                );
+            }
+            assert!(now.sidebar_library, "{label}");
+            assert!(
+                !updated.set_option("skin", "motion", true),
+                "the stale motion choice can't be turned on ({label})"
+            );
+            assert_eq!(
+                world.settings().get("chromeMotion"),
+                now.get("chromeMotion"),
+                "the stale motion choice applies nothing ({label})"
+            );
+            for on in [false, true] {
+                assert!(updated.set_option("skin", "library", on), "{label}");
+                let deadline = Instant::now() + WAIT;
+                while !updated.settled() {
+                    assert!(Instant::now() < deadline, "the option change never settled");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert_eq!(
+                    world.settings().get("chromeMotion"),
+                    now.get("chromeMotion"),
+                    "turning a remaining option {on} leaves the removed one gone ({label})"
+                );
+            }
+            updated.shutdown();
+        }
+    }
 }
 
 #[test]

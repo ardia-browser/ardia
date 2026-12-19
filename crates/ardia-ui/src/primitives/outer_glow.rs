@@ -31,6 +31,24 @@ fn supports_native_knockout(shadows: &[BoxShadow], scale_factor: f32) -> bool {
     })
 }
 
+pub fn paint_outer_glow_corners(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    corners: Corners<Pixels>,
+    shadows: &[BoxShadow],
+) {
+    if supports_native_knockout(shadows, window.scale_factor()) {
+        window.paint_drop_shadows_outside(bounds, corners, shadows);
+        return;
+    }
+    let widest = corners
+        .top_left
+        .max(corners.top_right)
+        .max(corners.bottom_left)
+        .max(corners.bottom_right);
+    paint_outer_glow(window, bounds, widest, shadows);
+}
+
 pub fn paint_outer_glow(
     window: &mut Window,
     bounds: Bounds<Pixels>,

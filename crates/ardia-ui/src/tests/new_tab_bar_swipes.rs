@@ -67,7 +67,9 @@ fn a_tab_swipe_on_the_address_field_goes_through_the_new_tab_bar(cx: &mut TestAp
         settings(
             &browser,
             cx,
-            SettingsPatch::new().set("addressBar", placement),
+            SettingsPatch::new()
+                .set("addressBar", placement)
+                .set("swipeBetweenTabs", true),
         );
         open_new_tab_bar(&browser, cx);
         assert_ne!(browser.active(), previous);

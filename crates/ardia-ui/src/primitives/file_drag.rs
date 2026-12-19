@@ -203,7 +203,101 @@ fn arm<E: StatefulInteractiveElement, T: 'static>(
         .external_file_drag_payload::<T>(move |_, _, _| outbound(&path))
 }
 
+pub const NATIVE_DRAG_START: f32 = 2.0;
+
+thread_local! {
+    static PRESSES: std::cell::RefCell<Option<Press>> = const { std::cell::RefCell::new(None) };
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Press {
+    path: String,
+    at: gpui::Point<gpui::Pixels>,
+    armed: bool,
+}
+
+pub fn armed(path: &str) -> bool {
+    PRESSES.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|press| press.armed && press.path == path)
+    })
+}
+
+pub fn moved_past(
+    from: gpui::Point<gpui::Pixels>,
+    to: gpui::Point<gpui::Pixels>,
+    start: f32,
+) -> bool {
+    let dx = f32::from(to.x - from.x);
+    let dy = f32::from(to.y - from.y);
+    dx.hypot(dy) > start
+}
+
 pub fn drags_file<E: StatefulInteractiveElement>(
+    element: E,
+    path: &str,
+    recorded: Option<FileIdentity>,
+    icon: Option<Arc<Image>>,
+) -> E {
+    drags_file_past(element, path, recorded, icon, NATIVE_DRAG_START)
+}
+
+pub fn drags_file_past<E: StatefulInteractiveElement>(
+    element: E,
+    path: &str,
+    recorded: Option<FileIdentity>,
+    icon: Option<Arc<Image>>,
+    start: f32,
+) -> E {
+    if start <= NATIVE_DRAG_START {
+        return drag_now(element, path, recorded, icon);
+    }
+    let pressed = path.to_owned();
+    let moving = path.to_owned();
+    let element = element
+        .on_mouse_down(gpui::MouseButton::Left, move |event, _, _| {
+            PRESSES.with(|cell| {
+                *cell.borrow_mut() = Some(Press {
+                    path: pressed.clone(),
+                    at: event.position,
+                    armed: false,
+                })
+            });
+        })
+        .on_mouse_move(move |event, window, _| {
+            if event.pressed_button != Some(gpui::MouseButton::Left) {
+                return;
+            }
+            let armed_now = PRESSES.with(|cell| {
+                let mut press = cell.borrow_mut();
+                match press.as_mut() {
+                    Some(press)
+                        if press.path == moving
+                            && !press.armed
+                            && moved_past(press.at, event.position, start) =>
+                    {
+                        press.armed = true;
+                        true
+                    }
+                    _ => false,
+                }
+            });
+            if armed_now {
+                window.refresh();
+            }
+        })
+        .on_mouse_up(gpui::MouseButton::Left, |_, _, _| {
+            PRESSES.with(|cell| cell.borrow_mut().take());
+        });
+    if armed(path) {
+        drag_now(element, path, recorded, icon)
+    } else {
+        element
+    }
+}
+
+fn drag_now<E: StatefulInteractiveElement>(
     element: E,
     path: &str,
     recorded: Option<FileIdentity>,
@@ -231,6 +325,15 @@ pub fn drags_file_privately<E: StatefulInteractiveElement>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drag_waits_for_the_pointer_to_pass_the_start_distance() {
+        let at = |x: f32, y: f32| gpui::point(gpui::px(x), gpui::px(y));
+        assert!(!moved_past(at(0.0, 0.0), at(3.0, 2.0), 4.0));
+        assert!(moved_past(at(0.0, 0.0), at(3.0, 3.0), 4.0));
+        assert!(moved_past(at(0.0, 0.0), at(2.5, 0.0), NATIVE_DRAG_START));
+        assert!(!armed("/nowhere/file.pdf"));
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir =

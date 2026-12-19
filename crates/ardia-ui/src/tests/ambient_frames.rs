@@ -348,14 +348,12 @@ impl Hosted {
     }
 
     pub(crate) fn views_built(&self, cx: &mut TestAppContext) -> u64 {
-        let stats = cx
-            .update_window(self.0.into(), |_, window, _| {
-                let built = window.layout_stats().views_built;
-                window.reset_layout_stats();
-                built
-            })
-            .expect("the window is open");
-        stats
+        cx.update_window(self.0.into(), |_, window, _| {
+            let built = window.layout_stats().views_built;
+            window.reset_layout_stats();
+            built
+        })
+        .expect("the window is open")
     }
 }
 

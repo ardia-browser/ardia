@@ -77,7 +77,7 @@ fn list(c: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError> {
             let name = groups.first().map_or_else(
                 || {
                     st.path
-                        .split('/')
+                        .split(['/', '\\'])
                         .rfind(|p| !p.is_empty())
                         .unwrap_or_default()
                         .to_owned()

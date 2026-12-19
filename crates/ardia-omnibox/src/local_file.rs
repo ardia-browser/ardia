@@ -94,6 +94,10 @@ pub fn file_url_of_path(raw: &str) -> Option<String> {
         .or_else(|| posix_file_url(raw))
 }
 
+pub fn directory_file_url_of_path(raw: &str) -> Option<String> {
+    file_url_of_path(raw).map(|url| if url.ends_with('/') { url } else { url + "/" })
+}
+
 pub fn is_local_file_url(url: &str) -> bool {
     url.get(..8)
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:///"))
@@ -179,6 +183,33 @@ mod tests {
             file_url_of_path(r"\\?\UNC\fileserver\share\index.html").as_deref(),
             Some("file://fileserver/share/index.html")
         );
+    }
+
+    #[test]
+    fn directory_paths_become_file_urls_ending_in_one_slash() {
+        for (raw, url) in [
+            ("/Users/me/My Projects", "file:///Users/me/My%20Projects/"),
+            ("/", "file:///"),
+            ("/tmp/folder/", "file:///tmp/folder/"),
+            ("/tmp/a#b?c%20d", "file:///tmp/a%23b%3Fc%2520d/"),
+            (r"C:\Users\me\Projects", "file:///C:/Users/me/Projects/"),
+            (r"C:\", "file:///C:/"),
+            (r"C:\Users\me\Projects\", "file:///C:/Users/me/Projects/"),
+            (r"\\?\C:\Users\me\Projects", "file:///C:/Users/me/Projects/"),
+            (r"\\server\share", "file://server/share/"),
+            (r"\\server\share\dir", "file://server/share/dir/"),
+            (r"\\server\share\dir\", "file://server/share/dir/"),
+            (r"\\?\UNC\server\share\dir", "file://server/share/dir/"),
+        ] {
+            assert_eq!(
+                directory_file_url_of_path(raw).as_deref(),
+                Some(url),
+                "{raw:?}"
+            );
+        }
+        for raw in ["", "relative/dir", "C:", r"\\server", "//double/slash"] {
+            assert_eq!(directory_file_url_of_path(raw), None, "{raw:?}");
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -223,10 +223,19 @@ fn merge_delta(
     Some(built)
 }
 
-async fn history_worker<T: Send + 'static>(
+pub(crate) async fn history_worker<T: Send + 'static>(
     app: &AppCoordinator,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> EngineResult<T> {
+    if let Some(executor) = app.background_executor.get() {
+        let scope = ardia_telemetry::scope::Carried::here();
+        let token = crate::counted::token();
+        return Ok(executor
+            .spawn(
+                async move { scope.run(|| ardia_telemetry::counts::counting_under(token, work)) },
+            )
+            .await);
+    }
     let (send, receive) = futures::channel::oneshot::channel();
     let wake = app.weak();
     crate::counted::thread_under("ardia-history", crate::counted::token(), move || {
@@ -358,6 +367,48 @@ impl HistoryLoad {
 }
 
 impl AppCoordinator {
+    pub(crate) fn carry_alias_history(
+        &self,
+        state: &BrowserState,
+        profile: &ProfileId,
+        previous: Arc<History>,
+    ) {
+        let Some(load) = HistoryLoad::begin(self, state, profile) else {
+            return;
+        };
+        let expected = state.history_of(profile).cloned();
+        let weak = self.weak();
+        self.spawn(async move {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let result = load
+                .apply(
+                    &app,
+                    move |base| {
+                        let Some(base) = base.filter(|h| !h.is_empty()) else {
+                            return Ok(previous);
+                        };
+                        Ok(Arc::new(History::from_entries(merged_history(
+                            previous.entries().cloned().collect(),
+                            base.entries(),
+                        ))))
+                    },
+                    expected,
+                )
+                .await;
+            if let Err(problem) = result {
+                log::warn!("couldn't carry shared history: {problem}");
+            }
+            let mut bridge = app.bridge.lock();
+            if load.owns_ticket(&bridge) {
+                bridge.history_loaded.remove(&load.profile);
+                drop(bridge);
+                app.wake();
+            }
+        });
+    }
+
     pub(crate) fn load_engine_history(&self) {
         let state = self.store.snapshot();
         for profile in state.profile_order.iter() {
@@ -403,54 +454,56 @@ impl AppCoordinator {
     }
 
     pub(crate) fn engine_history_changed(&self, event: &ServiceEvent) {
-        let state = self.store.snapshot();
-        let event_folder = event_profile_folder(event);
-        let owners = owners_of(&state, event_folder);
-        if owners.is_empty() {
-            return;
-        }
         let Some(changes) = event.payload.get("changes").and_then(Value::as_array) else {
             return;
         };
-        let mut distinct_owners: Vec<ProfileId> = Vec::new();
-        let mut seen_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
-        for profile in &owners {
-            if seen_keys.insert(state.engine_profile(profile)) {
-                distinct_owners.push(profile.clone());
-            }
-        }
+        let mut reload = false;
+        let mut urls = HashSet::<&str>::new();
         for change in changes {
             if change.get("kind").and_then(Value::as_str) != Some("deleted") {
                 continue;
             }
             if change.get("all").and_then(Value::as_bool) == Some(true) {
-                let mut bridge = self.bridge.lock();
-                for profile in &owners {
+                reload = true;
+            } else if let Some(rows) = change.get("urls").and_then(Value::as_array) {
+                urls.extend(rows.iter().filter_map(Value::as_str));
+            }
+        }
+        if !reload && urls.is_empty() {
+            return;
+        }
+        let state = self.store.snapshot();
+        let owners = owners_of(&state, event_profile_folder(event));
+        if owners.is_empty() {
+            return;
+        }
+        {
+            let mut bridge = self.bridge.lock();
+            for profile in &owners {
+                if reload
+                    || matches!(
+                        bridge.history_loaded.get(profile),
+                        Some(HistoryLoadState::Pending(_))
+                    )
+                {
                     bridge.history_loaded.remove(profile);
                 }
-                continue;
             }
-            let urls: Vec<String> = change
-                .get("urls")
-                .and_then(Value::as_array)
-                .map(|urls| {
-                    urls.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
-            if !urls.is_empty() {
-                self.bridge.lock().history_loaded.retain(|profile, state| {
-                    !owners.contains(profile) || !matches!(state, HistoryLoadState::Pending(_))
-                });
-                for profile in &distinct_owners {
-                    self.dispatch_quietly(Action::RemoveHistoryPages {
-                        profile: profile.clone(),
-                        urls: urls.clone(),
-                    });
-                }
-            }
+        }
+        if urls.is_empty() {
+            return;
+        }
+        let mut engines = HashSet::new();
+        let actions = owners
+            .into_iter()
+            .filter(|profile| engines.insert(state.engine_profile(profile)))
+            .map(|profile| Action::RemoveHistoryPages {
+                profile,
+                urls: urls.iter().copied().map(str::to_owned).collect(),
+            })
+            .collect();
+        if let Err(problem) = self.store.dispatch_batch(actions) {
+            log::warn!("couldn't remove deleted history pages: {problem}");
         }
     }
 }
@@ -565,6 +618,63 @@ mod tests {
         );
         app.attach_spawner(|_| unreachable!());
         (app, first, other)
+    }
+
+    #[test]
+    fn engine_deletions_publish_once_per_batch() {
+        let (app, profile, _) = history_app();
+        let load = HistoryLoad::begin(&app, &app.store.snapshot(), &profile).unwrap();
+        let revision = app.store.revision();
+        let event = ServiceEvent {
+            topic: "history.changed".into(),
+            profile: Some("Default".into()),
+            off_the_record: false,
+            payload: json!({
+                "changes": vec![json!({"kind":"deleted","urls":["https://gone.example/"]}); 2000]
+            }),
+        };
+        app.engine_history_changed(&event);
+        assert!(!load.current(&app));
+        assert_eq!(app.store.revision() - revision, 1);
+    }
+
+    #[test]
+    fn mixed_deletions_keep_other_profiles_and_invalidate_only_the_named_load() {
+        let (app, profile, other) = history_app();
+        let mut history = History::default();
+        for url in ["https://a.org/", "https://b.org/", "https://kept.org/"] {
+            history.record_visit(url, "", None, 10);
+        }
+        for owner in [&profile, &other] {
+            let load = HistoryLoad::begin(&app, &app.store.snapshot(), owner).unwrap();
+            let result = app.store.replace_history_if_current(
+                owner,
+                &load.engine,
+                None,
+                Arc::new(history.clone()),
+            );
+            load.finish(&app, Ok(result));
+        }
+        let revision = app.store.revision();
+        app.engine_history_changed(&ServiceEvent {
+            topic: "history.changed".into(),
+            profile: Some("Default".into()),
+            off_the_record: false,
+            payload: json!({"changes":[
+                {"kind":"deleted","urls":["https://a.org/",null]},
+                {"kind":"deleted","all":true},
+                {"kind":"modified","urls":["https://kept.org/"]},
+                {"kind":"deleted","urls":["https://b.org/","https://a.org/"]}
+            ]}),
+        });
+        let state = app.store.snapshot();
+        assert_eq!(app.store.revision() - revision, 1);
+        assert!(!app.history_ready(&profile));
+        assert!(app.history_ready(&other));
+        assert_eq!(state.history_of(&other).unwrap().len(), 3);
+        let kept = state.history_of(&profile).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert!(kept.get("https://kept.org/").is_some());
     }
 
     #[test]

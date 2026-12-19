@@ -1004,8 +1004,10 @@ jobs:
     steps:
       - *mac-parallel
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
+          filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/release/

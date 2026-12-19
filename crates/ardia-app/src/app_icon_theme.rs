@@ -309,6 +309,37 @@ mod tests {
     }
 
     #[test]
+    fn app_icon_artwork_matches_native_squircle() {
+        let native = silhouette(&shrink_premultiplied(
+            &decode_png(NATIVE_BUNDLE_ICON_1024),
+            512,
+        ));
+        for variant in crate::app_icon_choice::VARIANTS.iter() {
+            let Some(bytes) = variant.artwork else {
+                continue;
+            };
+            let icon = silhouette(&decode_png(bytes));
+            let check = |position: &str, actual: u32, expected: u32| {
+                assert!(
+                    actual.abs_diff(expected) <= 1,
+                    "{} {position} inset {actual}px differs from native {expected}px",
+                    variant.id
+                );
+            };
+            check("left", icon.left, native.left);
+            check("top", icon.top, native.top);
+            check("right", icon.right, native.right);
+            check("bottom", icon.bottom, native.bottom);
+            for (i, corner) in ["top left", "top right", "bottom right", "bottom left"]
+                .into_iter()
+                .enumerate()
+            {
+                check(corner, icon.diagonal_inset[i], native.diagonal_inset[i]);
+            }
+        }
+    }
+
+    #[test]
     fn themed_dock_icon_matches_native_bundle_icon_silhouette() {
         let native = silhouette(&decode_png(NATIVE_BUNDLE_ICON_1024));
         assert_eq!(

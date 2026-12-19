@@ -393,6 +393,14 @@ test("Settings and theme editors route native menus through the fitted fallback"
     "Use Popup::show so hosts without native menus still get a choice");
 });
 
+test("the vector app icon clips and rims its tile with the native macOS 27 squircle", () => {
+  const [squircle, ...extra] = matches(read("crates/ardia-theme/src/winter_icon.rs"), /pub const SQUIRCLE_PATH: &str = "([^"]+)";/g);
+  assert.ok(squircle && !extra.length, "winter_icon.rs defines one SQUIRCLE_PATH");
+  for (const svg of ["assets/brand/ardia/source/app-icon.svg", "apps/site/src/assets/app-icon.svg"]) {
+    assert.equal(read(svg).split(`d="${squircle}"`).length - 1, 3, `${svg} must clip and stroke its tile with SQUIRCLE_PATH`);
+  }
+});
+
 const settingsTargets = () => {
   const rows = read(`${ui}/settings/rows.rs`);
   const navigation = read(`${ui}/settings/navigation.rs`);

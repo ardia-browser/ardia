@@ -15,8 +15,11 @@ ignores:
   - crates/ardia-app/src/native_ui/shell/freedesktop.rs
 rule:
   all:
-    - kind: string_literal
-      regex: '^"file://'
+    - any:
+        - kind: string_literal
+          regex: '^"file://'
+        - kind: raw_string_literal
+          regex: '^r#*"file://'
     - any:
         - inside:
             kind: token_tree
@@ -24,14 +27,14 @@ rule:
               kind: macro_invocation
               has:
                 field: macro
-                regex: ^(format|write|writeln|concat)$
+                regex: (^|::)(format|format_args|write|writeln|concat)$
         - inside:
             kind: arguments
             inside:
               kind: call_expression
               has:
                 field: function
-                regex: (String::from|format_args)$
+                regex: (^|::)from$
         - inside:
             kind: arguments
             inside:

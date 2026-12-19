@@ -3,6 +3,8 @@ valid:
   - "fn f(p: &str) -> Option<String> { ardia_state::omnibox::local_file::directory_file_url_of_path(p) }"
   - "fn f(u: &str) -> bool { u.starts_with(\"file://\") }"
   - "fn f(u: &str) -> Option<&str> { u.strip_prefix(\"file://\") }"
+  - "fn f(u: &str) -> bool { u.starts_with(r\"file://\") }"
+  - "fn f(p: &str) -> String { std::format!(\"https://{p}/\") }"
   - "const BLANK: &str = \"file:///\";"
   - |
     #[cfg(test)]
@@ -16,3 +18,8 @@ invalid:
   - "fn f(p: &str) -> String { \"file://\".to_owned() + p }"
   - "fn f(p: &str) -> String { String::new() + \"file://\" + p }"
   - "fn f(o: &mut String, p: &str) { let _ = write!(o, \"file://{p}\"); }"
+  - "fn f(p: &str) -> String { format!(r\"file://{p}/\") }"
+  - "fn f(p: &str) -> String { format!(r#\"file://{p}/\"#) }"
+  - "fn f(p: &str) -> String { std::format!(\"file://{p}/\") }"
+  - "fn f(p: &str) -> String { alloc::fmt::format(format_args!(\"file://{p}/\")) }"
+  - "fn f(p: &str) -> String { String::from(r\"file://\") + p }"

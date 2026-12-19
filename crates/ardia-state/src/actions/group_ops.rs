@@ -351,8 +351,8 @@ impl Tx<'_> {
                 .iter()
                 .filter_map(|id| self.s.groups.get(id).cloned()),
         );
-        let tabs = g.tab_ids.clone();
-        for tab in &tabs {
+        self.clear_split_origins_for(&g.tab_ids);
+        for tab in &g.tab_ids {
             self.move_tab(tab, window, usize::MAX)?;
         }
         let groups = Arc::make_mut(&mut self.s.groups);
@@ -362,13 +362,13 @@ impl Tx<'_> {
             if moved.id == g.id {
                 moved.parent_id = None;
             }
-            moved.tab_ids.retain(|t| tabs.contains(t));
+            moved.tab_ids.retain(|t| g.tab_ids.contains(t));
             push_unique(&mut self.out.changes.groups, &moved.id);
             groups.insert(moved.id.clone(), Arc::new(moved));
         }
         self.out.changes.note(Topics::GROUPS, false);
         if let Some(w) = self.window_mut(window) {
-            w.tab_ids = groups::place_block(&w.tab_ids, &tabs);
+            w.tab_ids = groups::place_block(&w.tab_ids, &g.tab_ids);
         }
         self.reorder_window(window);
         Ok(())

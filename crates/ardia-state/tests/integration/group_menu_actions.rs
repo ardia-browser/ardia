@@ -1,6 +1,6 @@
 use crate::common::{World, check_invariants};
 use ardia_state::actions::Action;
-use ardia_state::model::{Orientation, TabPage};
+use ardia_state::model::{Orientation, TabPage, TabPin};
 
 fn grouped(w: &mut World) -> (ardia_state::WindowId, ardia_state::GroupId) {
     let win = w.open();
@@ -491,6 +491,41 @@ fn reopening_a_child_inherits_surviving_parents_current_pinned_state() {
         ],
         "reopening an unpinned parent's previously-pinned child must not drag the parent ahead of u1"
     );
+    check_invariants(&w.state);
+}
+
+#[test]
+fn moving_a_group_to_another_window_keeps_its_split_linked_tab_unpinned() {
+    let mut w = World::new();
+    let win = w.open();
+    let a = w.open_tab(&win, "https://a.com");
+    let b = w.open_tab(&win, "https://b.com");
+    w.open_tab(&win, "https://c.com");
+    w.act(Action::SetPin {
+        tab: a.clone(),
+        pin: Some(TabPin::Row),
+    });
+    let group = w
+        .act(Action::GroupTabs {
+            tabs: vec![b.clone()],
+            name: "G".into(),
+            pinned: false,
+        })
+        .group
+        .expect("group");
+    w.act(Action::SplitLinkTab {
+        tab: a.clone(),
+        page: b.clone(),
+    });
+    let other = w.open();
+    w.act(Action::MoveGroupToWindow {
+        group: group.clone(),
+        window: other.clone(),
+    });
+    assert_eq!(w.state.tabs[&a].window_id, other);
+    assert_eq!(w.state.tabs[&a].pin, None);
+    assert!(w.state.groups[&group].tab_ids.contains(&a));
+    assert!(w.state.groups[&group].tab_ids.contains(&b));
     check_invariants(&w.state);
 }
 

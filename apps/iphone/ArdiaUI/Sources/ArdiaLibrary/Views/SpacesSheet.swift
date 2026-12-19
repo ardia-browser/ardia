@@ -13,6 +13,7 @@ struct SpacesSheet: View {
   @Environment(\.colorScheme) private var scheme
   @State private var state: SpacesState?
   @State private var page: String?
+  @State private var deviceID: String?
 
   var body: some View {
     VStack(spacing: 0) {
@@ -59,17 +60,32 @@ struct SpacesSheet: View {
     currentSpace?.look ?? app.spaceLook
   }
 
+  private var currentDevices: [SpaceDevice] {
+    currentSpace?.activeDevices ?? []
+  }
+
+  private var selectedDevice: SpaceDevice? {
+    currentSpace?.selectedDevice(id: deviceID)
+  }
+
+  private var deviceSelection: Binding<String?> {
+    Binding(
+      get: { selectedDevice?.id },
+      set: { next in withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deviceID = next } }
+    )
+  }
+
   private var header: some View {
     HStack(spacing: Spacing.tight) {
       VStack(alignment: .leading, spacing: Spacing.scale[2]) {
-        SpacesTitle(pages: pages, current: currentSpace, selection: pageSelection)
+        HStack(spacing: Spacing.tight) {
+          if let device = selectedDevice {
+            SpacesDeviceBadge(devices: currentDevices, selected: device, selection: deviceSelection)
+          }
+          SpacesTitle(pages: pages, current: currentSpace, selection: pageSelection)
+        }
         if case .on(let attention?) = state?.sync {
           Label(attention.message, systemImage: attention.systemImage)
-            .textRole(.tiny)
-            .foregroundStyle(SemanticColor.supporting.scheme.style)
-            .lineLimit(1)
-        } else if let device = currentSpace?.devices.first(where: { !$0.links.isEmpty }) ?? currentSpace?.devices.first {
-          Label(device.name, systemImage: device.kind.systemImage)
             .textRole(.tiny)
             .foregroundStyle(SemanticColor.supporting.scheme.style)
             .lineLimit(1)
@@ -143,7 +159,7 @@ struct SpacesSheet: View {
         } else {
           TabView(selection: $page) {
             ForEach(state.pages) { space in
-              SpacePageView(space: space)
+              SpacePageView(space: space, device: space.selectedDevice(id: deviceID))
                 .tag(Optional(space.id))
             }
           }
@@ -153,6 +169,53 @@ struct SpacesSheet: View {
     } else {
       ProgressView()
         .frame(maxHeight: .infinity)
+    }
+  }
+}
+
+struct SpacesDeviceBadge: View {
+  let devices: [SpaceDevice]
+  let selected: SpaceDevice
+  let selection: Binding<String?>
+
+  @Environment(\.glassClarity) private var clarity
+
+  var body: some View {
+    if devices.count > 1 {
+      Menu {
+        ForEach(devices) { device in
+          let isCurrent = device.id == selected.id
+          Button {
+            selection.wrappedValue = device.id
+          } label: {
+            Label(device.menuTitle(now: .now), systemImage: isCurrent ? "checkmark" : device.kind.systemImage)
+          }
+        }
+      } label: {
+        HStack(spacing: Spacing.scale[2]) {
+          Image(systemName: selected.kind.systemImage)
+            .textRole(.supporting)
+          Image(systemName: "chevron.down")
+            .textRole(.tiny)
+            .fontWeight(.semibold)
+            .accessibilityHidden(true)
+        }
+        .foregroundStyle(SemanticColor.icon.scheme.style)
+        .padding(.horizontal, Spacing.small)
+        .frame(minHeight: HitTarget.minimum)
+        .contentShape(.capsule)
+        .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: .capsule)
+      }
+      .menuIndicator(.hidden)
+      .tint(SemanticColor.text.color)
+      .accessibilityLabel(Text("Device"))
+      .accessibilityValue(Text(selected.spokenTitle(showsName: false, now: .now)))
+      .accessibilityHint(Text("Switch to another device"))
+    } else {
+      Image(systemName: selected.kind.systemImage)
+        .textRole(.supporting)
+        .foregroundStyle(SemanticColor.icon.scheme.style)
+        .accessibilityLabel(Text(selected.spokenTitle(showsName: false, now: .now)))
     }
   }
 }
@@ -222,6 +285,7 @@ struct SpacesBackdrop: View {
 
 struct SpacePageView: View {
   let space: SpacePage
+  let device: SpaceDevice?
 
   @Environment(AppModel.self) private var app
   @Environment(LibraryStore.self) private var store
@@ -269,17 +333,14 @@ struct SpacePageView: View {
             }
           }
         }
-        let activeDevices = space.devices.filter { !$0.links.isEmpty }
-        ForEach(Array(activeDevices.enumerated()), id: \.element.id) { index, device in
-          VStack(alignment: .leading, spacing: Spacing.hairline) {
-            if activeDevices.count > 1 {
-              deviceDivider(device)
-            } else if index == 0, !space.pinned.isEmpty || !space.folders.isEmpty || !space.pinnedTabs.isEmpty {
+        let hasPinned = !space.pinned.isEmpty || !space.folders.isEmpty || !pinnedTree.isEmpty
+        if let device {
+          VStack(alignment: .leading, spacing: Spacing.small) {
+            if hasPinned {
               Rectangle()
                 .fill(SemanticColor.border.color)
                 .frame(height: 1)
                 .padding(.horizontal, Spacing.small)
-                .padding(.vertical, Spacing.hairline)
             }
             VStack(alignment: .leading, spacing: 0) {
               ForEach(device.links) { link in
@@ -368,30 +429,6 @@ struct SpacePageView: View {
     }
     .padding(.bottom, Spacing.hairline)
     .clarityGlass(clarity.glass, clarity: clarity, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-  }
-
-  private func deviceDivider(_ device: SpaceDevice) -> some View {
-    HStack(spacing: Spacing.small) {
-      Image(systemName: device.kind.systemImage)
-        .textRole(.caption)
-        .fontWeight(.semibold)
-        .foregroundStyle(SemanticColor.supporting.scheme.style)
-        .frame(width: FaviconSize.row)
-        .accessibilityHidden(true)
-      Text(device.name)
-        .textRole(.caption)
-        .fontWeight(.semibold)
-        .foregroundStyle(SemanticColor.supporting.scheme.style)
-        .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
-        .layoutPriority(1)
-        .accessibilityAddTraits(.isHeader)
-      Rectangle()
-        .fill(SemanticColor.border.color)
-        .frame(height: 1)
-    }
-    .padding(.horizontal, Spacing.small)
-    .padding(.top, Spacing.hairline)
   }
 
   private func indent(_ depth: Int) -> CGFloat {

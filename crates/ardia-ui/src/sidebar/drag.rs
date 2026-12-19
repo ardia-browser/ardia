@@ -53,7 +53,6 @@ pub const EDGE_REACH: f32 = 32.0;
 pub const EDGE_SLOP: f32 = 10.0;
 pub const EDGE_HOLD_DEBOUNCE_MS: u64 = 320;
 pub const EDGE_GLOW_WIDTH: f32 = 36.0;
-const FRAME_TICK: Duration = Duration::from_millis(16);
 pub const GHOST_OPACITY: f32 = ardia_theme::tokens::opacity::NEAR_OPAQUE;
 pub const GHOST_STEP_DEEPER: f64 = 0.07;
 pub const GHOST_STEP_LIGHTER: f64 = 0.015;
@@ -1414,9 +1413,10 @@ fn auto_scroll(window: &str, win: &mut Window) {
 }
 
 const LONGEST_EDGE_STEP: Duration = Duration::from_millis(48);
+const EDGE_SPEED_UNIT: Duration = Duration::from_micros(16_667);
 
 pub fn edge_scroll_by(speed: f32, elapsed: Duration) -> f32 {
-    speed * elapsed.min(LONGEST_EDGE_STEP).as_secs_f32() / FRAME_TICK.as_secs_f32()
+    speed * elapsed.min(LONGEST_EDGE_STEP).as_secs_f32() / EDGE_SPEED_UNIT.as_secs_f32()
 }
 
 fn edge_scroll_frame(key: Rc<str>, last: std::time::Instant, window: &mut Window, cx: &mut App) {
@@ -4907,10 +4907,13 @@ pub(super) mod tests {
     #[test]
     fn edge_scroll_moves_by_elapsed_time_not_by_frames() {
         let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
-        assert!(near(edge_scroll_by(6.0, FRAME_TICK), 6.0));
-        assert!(near(edge_scroll_by(6.0, Duration::from_millis(8)), 3.0));
+        assert!(near(edge_scroll_by(6.0, EDGE_SPEED_UNIT), 6.0));
+        assert!(near(edge_scroll_by(6.0, EDGE_SPEED_UNIT / 2), 3.0));
         assert_eq!(edge_scroll_by(6.0, Duration::ZERO), 0.0);
-        assert!(near(edge_scroll_by(6.0, Duration::from_secs(1)), 18.0));
+        assert!(near(
+            edge_scroll_by(6.0, Duration::from_secs(1)),
+            6.0 * LONGEST_EDGE_STEP.as_secs_f32() / EDGE_SPEED_UNIT.as_secs_f32()
+        ));
     }
 
     use gpui::size;

@@ -5,7 +5,7 @@ use ardia_engine::{EngineEvent, PageScrollAck, PageViewQuery};
 use ardia_state::windows::WindowKind;
 use ardia_state::{TabId, WindowId};
 use ardia_ui::host_data::HostTopics;
-use ardia_ui::window::swipe_overlay::PageSwipe;
+use ardia_ui::window::swipe_overlay::{PageSwipe, SwipeList};
 use ardia_ui::window::swipe_tracker::{
     Availability, Handled, Outcome, ScrollInput, SwipeBegin, SwipeLookup, SwipeTracker,
 };
@@ -214,6 +214,7 @@ impl AppCoordinator {
             begin,
         };
         let Handled { swallow, emitted } = tracker.scroll(input, &mut lookup);
+        let dropped = tracker.take_dropped();
         count_outcome(tracker);
         let settled = tracker.settle(&mut lookup);
         count_outcome(tracker);
@@ -227,13 +228,14 @@ impl AppCoordinator {
                 .as_ref()
                 .map(|(_, swipe)| (swipe.phase, swipe.distance))
         );
+        let dropped = dropped.map(|(window, swipe)| enqueue(queued, window, swipe));
         let emitted = emitted.map(|(window, swipe)| enqueue(queued, window, swipe));
         let settled = settled.into_iter().fold(false, |_, (window, swipe)| {
             enqueue(queued, window, swipe);
             true
         });
         drop(guard);
-        if emitted.is_some() || settled {
+        if dropped.is_some() || emitted.is_some() || settled {
             self.signal.emit(HostTopics::PAGE);
         }
         swallow
@@ -355,12 +357,22 @@ impl AppCoordinator {
         swipes().lock().queued.remove(window).unwrap_or_default()
     }
 
-    pub(crate) fn note_swipe_list_of(&self, window: &WindowId, open: bool) {
+    pub(crate) fn note_swipe_list_of(&self, window: &WindowId, list: SwipeList) {
         let mut guard = swipes().lock();
-        if open {
-            guard.lists.insert(window.clone());
-        } else {
-            guard.lists.remove(window);
+        match list {
+            SwipeList::Open => {
+                guard.lists.insert(window.clone());
+            }
+            SwipeList::Folded => {
+                guard.lists.remove(window);
+            }
+            SwipeList::Abandoned => {
+                if guard.tracker.forget(window) {
+                    ardia_telemetry::counts::count("page_swipes_forgotten");
+                }
+                guard.queued.remove(window);
+                guard.lists.remove(window);
+            }
         }
     }
 

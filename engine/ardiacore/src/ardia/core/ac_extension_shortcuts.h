@@ -45,6 +45,7 @@ class ExtensionShortcuts : public extensions::ExtensionKeybindingRegistry {
   bool suspended_ = false;
 };
 
+NSString* ShortcutCharacters(NSEvent* event);
 void InstallExtensionShortcutDispatcher(NSWindow* window);
 bool IsReservedGlobalAccelerator(const ui::Accelerator& accelerator);
 void ReservedShortcutsChanged();

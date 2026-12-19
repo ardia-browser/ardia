@@ -402,6 +402,10 @@ class LinuxGpuiPackageTests(unittest.TestCase):
             helper.write_bytes(x64)
             with self.assertRaisesRegex(ValueError, 'chrome-sandbox is not an ELF for arm64'):
                 package.pack_staged(staged, destination, cpu='arm64')
+            with mock.patch.object(linux_formats, 'build_rpm') as rpm:
+                with self.assertRaisesRegex(ValueError, 'chrome-sandbox is not an ELF for arm64'):
+                    linux_formats.from_dir(staged, '0.3.0', rpm=root / 'bad.rpm', cpu='arm64')
+                rpm.assert_not_called()
             self.assertFalse(destination.exists())
             helper.unlink()
             helper.write_bytes(arm64)

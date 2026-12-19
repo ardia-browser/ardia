@@ -33,13 +33,28 @@ public final class LibraryStore {
     }
   }
 
-  public func archiveSections(_ items: [ArchivedTab], searching: Bool) -> [DaySection<ArchivedTab>] {
-    if searching { return items.isEmpty ? [] : [DaySection(id: "results", title: "", items: items)] }
-    return DaySections.group(items, date: \.archivedAt, now: now(), calendar: calendar, locale: locale, style: .archive)
+  public func archive(query: String) async throws -> [DaySection<ArchivedTab>] {
+    let items = try await source.archived(query: query)
+    let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+    return await Self.archiveSections(items, searching: searching, now: now(), calendar: calendar, locale: locale)
   }
 
-  public func historySections(_ items: [HistoryVisit]) -> [DaySection<HistoryVisit>] {
-    DaySections.group(items, date: \.visitedAt, now: now(), calendar: calendar, locale: locale, style: .history)
+  public func history(query: String) async throws -> [DaySection<HistoryVisit>] {
+    let items = try await source.history(query: query)
+    return await Self.historySections(items, now: now(), calendar: calendar, locale: locale)
+  }
+
+  @concurrent
+  nonisolated static func archiveSections(_ items: [ArchivedTab], searching: Bool, now: Date, calendar: Calendar, locale: Locale) async
+    -> [DaySection<ArchivedTab>]
+  {
+    if searching { return items.isEmpty ? [] : [DaySection(id: "results", title: "", items: items)] }
+    return DaySections.group(items, date: \.archivedAt, now: now, calendar: calendar, locale: locale, style: .archive)
+  }
+
+  @concurrent
+  nonisolated static func historySections(_ items: [HistoryVisit], now: Date, calendar: Calendar, locale: Locale) async -> [DaySection<HistoryVisit>] {
+    DaySections.group(items, date: \.visitedAt, now: now, calendar: calendar, locale: locale, style: .history)
   }
 
   public func open(_ url: String, app: AppModel) {

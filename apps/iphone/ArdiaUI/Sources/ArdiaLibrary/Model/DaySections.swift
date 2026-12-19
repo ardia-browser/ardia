@@ -32,6 +32,14 @@ nonisolated public enum DaySections {
     }
   }
 
+  public static func removing<Item: Identifiable & Hashable & Sendable>(_ ids: Set<Item.ID>, from sections: [DaySection<Item>]) -> [DaySection<Item>]
+  where Item.ID: Sendable {
+    sections.compactMap { section in
+      let items = section.items.filter { !ids.contains($0.id) }
+      return items.isEmpty ? nil : DaySection(id: section.id, title: section.title, items: items)
+    }
+  }
+
   public static func title(for day: Date, now: Date, calendar: Calendar, locale: Locale, style: DayStyle) -> String {
     let today = calendar.startOfDay(for: now)
     let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: day), to: today).day ?? 0

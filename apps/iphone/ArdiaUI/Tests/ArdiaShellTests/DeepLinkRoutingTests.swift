@@ -143,21 +143,23 @@ struct DeepLinkRoutingTests {
     #expect(model.shell.surface == .browsing)
   }
 
-  @Test func `a tab link restores an archived tab`() throws {
-    var asked: [String] = []
+  @Test func `a tab link restores an archived tab`() async throws {
+    let asked = Mutex<[String]>([])
     let core = core
     model.restoreArchivedTab = { id in
-      asked.append(id)
+      asked.withLock { $0.append(id) }
       return (try? core.apply(.open(url: "https://restored.example/", isPrivate: false, fromAnotherApp: false), nowMs: 9)) != nil
     }
     try open("ardiarust://tab/archived-7")
-    #expect(asked == ["archived-7"])
+    await backgroundWorkFinished()
+    #expect(asked.withLock { $0 } == ["archived-7"])
     #expect(model.selectedTab?.url == "https://restored.example/")
     #expect(model.shell.surface == .browsing)
   }
 
-  @Test func `a tab link to a tab that is gone changes nothing`() throws {
+  @Test func `a tab link to a tab that is gone changes nothing`() async throws {
     try open("ardiarust://tab/gone-1")
+    await backgroundWorkFinished()
     #expect(model.shell.surface == .start)
     #expect(model.toasts.current == nil)
     #expect(model.tabs.tabs.count == 2)

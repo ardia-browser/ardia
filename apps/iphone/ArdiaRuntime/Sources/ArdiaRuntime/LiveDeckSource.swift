@@ -238,8 +238,9 @@ public final class LiveDeckSource: DeckSource {
     return closed.filter { !$0.isPrivate }.map { Self.tab($0, host: hosts[$0.url] ?? Self.host(of: $0.url)) }
   }
 
-  public func restoreClosed(id: String) -> Bool {
-    finish(run(.restoreArchived(id: id)))
+  public func restoreClosed(id: String) async -> Bool {
+    let restored = (try? await runtime.applyMobileInBackground(.restoreArchived(id: id), nowMs: wallClockMs())) != nil
+    return finish(restored)
   }
 
   @discardableResult

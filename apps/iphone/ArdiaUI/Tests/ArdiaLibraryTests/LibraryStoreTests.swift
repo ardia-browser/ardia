@@ -17,13 +17,22 @@ struct LibraryStoreTests {
     #expect(source.archiveInterval() == .week)
   }
 
-  @Test func `search results come back as one untitled section`() {
-    let store = LibraryStore(source: PreviewLibrarySource())
-    let tab = ArchivedTab(id: "a", url: "https://a.com", title: "A", host: "a.com", archivedAt: .now)
-    let sections = store.archiveSections([tab], searching: true)
-    #expect(sections.count == 1)
-    #expect(sections.first?.title == "")
-    #expect(store.archiveSections([], searching: true).isEmpty)
+  @Test func `archive search comes back as one untitled section and browsing groups by day`() async throws {
+    let now = Date(timeIntervalSince1970: 1_765_000_000)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    let source = PreviewLibrarySource(archived: [
+      ArchivedTab(id: "a", url: "https://a.com", title: "A", host: "a.com", archivedAt: now),
+      ArchivedTab(id: "b", url: "https://b.com", title: "B", host: "b.com", archivedAt: now.addingTimeInterval(-86_400)),
+    ])
+    let store = LibraryStore(source: source, now: { now }, calendar: calendar, locale: Locale(identifier: "en_US"))
+    let found = try await store.archive(query: "a.com")
+    #expect(found.map(\.title) == [""])
+    #expect(found.first?.items.map(\.id) == ["a"])
+    #expect(try await store.archive(query: "nothing").isEmpty)
+    let days = try await store.archive(query: "")
+    #expect(days.map(\.title) == ["Today", "Yesterday"])
+    #expect(DaySections.removing(["a"], from: days).map(\.title) == ["Yesterday"])
   }
 
   @Test func `archive search matches title or url and deletes stick`() async throws {

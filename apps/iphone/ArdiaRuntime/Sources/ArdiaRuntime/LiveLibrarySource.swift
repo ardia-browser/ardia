@@ -36,6 +36,7 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     return display.hostUnicode.isEmpty ? display.host : display.hostUnicode
   }
 
+  @concurrent
   public func archived(query: String) async throws -> [ArchivedTab] {
     let client = try await client()
     do {
@@ -48,6 +49,7 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     }
   }
 
+  @concurrent
   public func deleteArchived(ids: [String]) async throws {
     guard !ids.isEmpty else { return }
     _ = try await client()
@@ -58,6 +60,7 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     }
   }
 
+  @concurrent
   public func clearArchive() async throws {
     _ = try await client()
     do {
@@ -81,6 +84,7 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     }
   }
 
+  @concurrent
   public func history(query: String) async throws -> [HistoryVisit] {
     let client = try await client()
     var visits: [HistoryVisit] = []
@@ -108,6 +112,7 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     return Array(visits.prefix(Self.historyLimit))
   }
 
+  @concurrent
   public func recentHistory(limit: Int) async throws -> [HistoryVisit] {
     guard limit > 0 else { return [] }
     let client = try await client()
@@ -121,6 +126,7 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     }
   }
 
+  @concurrent
   public func deleteVisits(ids: [String]) async throws {
     let numbers = ids.compactMap(Int64.init)
     guard !numbers.isEmpty else { return }
@@ -153,8 +159,9 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     return nil
   }
 
+  @concurrent
   public func bookmarks(parent: String?) async throws -> [BookmarkNode] {
-    if let roots = actions.bookmarks() {
+    if let roots = await actions.bookmarks() {
       let items = parent.map { Self.children(roots, of: $0) ?? [] } ?? roots
       return items.map { Self.syncedNode($0, parent: parent) }
     }
@@ -166,10 +173,11 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     }
   }
 
+  @concurrent
   public func searchBookmarks(query: String) async throws -> [BookmarkNode] {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return [] }
-    if let roots = actions.bookmarks() {
+    if let roots = await actions.bookmarks() {
       let words = trimmed.lowercased().split(whereSeparator: \.isWhitespace)
       var matches: [BookmarkNode] = []
       func visit(_ items: [ViewBookmark], parent: String?) {
@@ -253,6 +261,7 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
       fileURL: file.flatMap { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) ? $0 : nil })
   }
 
+  @concurrent
   public func downloads() async throws -> [DownloadItem] {
     let client = try await client()
     do {
@@ -262,6 +271,7 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     }
   }
 
+  @concurrent
   public func removeDownloads(ids: [String]) async throws {
     guard !ids.isEmpty else { return }
     let client = try await client()
@@ -272,23 +282,27 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     }
   }
 
+  @concurrent
   public func cancelDownload(id: String) async throws {
-    actions.cancelDownload(id)
+    await actions.cancelDownload(id)
   }
 
+  @concurrent
   public func retryDownload(id: String) async throws {
     let client = try await client()
     let records = (try? await client.downloads.page(before: nil, limit: Self.pageLimit)) ?? []
     guard let record = records.first(where: { $0.id == id }), let url = URL(string: record.sourceUrl),
       url.scheme == "https" || url.scheme == "http"
     else { throw LibraryProblem.unavailable }
-    actions.retryDownload(url)
+    await actions.retryDownload(url)
   }
 
+  @concurrent
   public func spaces() async -> SpacesState {
-    actions.spaces()
+    await actions.spaces()
   }
 
+  @concurrent
   public func syncNow() async {
     await runtime.runSyncCycle()
   }

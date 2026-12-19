@@ -297,12 +297,22 @@ fn seek_bar(
     let drag_key = key.clone();
     let commit_host = Arc::clone(host);
     let commit_tab = tab.clone();
-    let slider = Slider::custom_track(
-        gpui::SharedString::from(format!("seek:{key}")),
-        "Playback position",
-        format_time(position),
-    );
+    let seek_host = Arc::clone(host);
+    let seek_tab = tab.clone();
+    let slider = Slider::new(format!("seek:{key}"), progress, palette)
+        .maximum(duration)
+        .steps((duration.round() as u32).max(1))
+        .keyboard("Playback position", format_time(position))
+        .when(duration > 0., |slider| {
+            slider.on_change(move |fraction, _, _| {
+                seek_host.send(HostCommand::Media(
+                    seek_tab.clone(),
+                    MediaAction::SeekTo(f64::from(fraction) * duration),
+                ));
+            })
+        });
     slider
+        .adjustable_track()
         .flex_1()
         .h(px(height))
         .child(

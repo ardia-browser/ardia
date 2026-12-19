@@ -38,7 +38,6 @@ pub const SIDE: &str = "Sidebar on the";
 struct PersonalizeUi {
     open: bool,
     selected: usize,
-    focus: gpui::FocusHandle,
 }
 
 struct OpenOnLaunch;
@@ -419,11 +418,13 @@ fn panel(
     selected: usize,
     ui: gpui::Entity<PersonalizeUi>,
     focus: gpui::FocusHandle,
-    close: impl Fn(&mut Window, &mut App) + 'static,
+    close: impl Fn(&mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
     let p = &corner.p;
     let side_on = corner.layout == TabLayout::Sidebar;
     let side_emit = corner.emit.clone();
+    let dismiss = close.clone();
+    let editor_dismiss = close.clone();
     let catcher = crate::primitives::controls::PushButton::press_target(
         "personalize-catcher",
         "Close Personalize",
@@ -444,6 +445,12 @@ fn panel(
         .w(px(PANEL_WIDTH))
         .occlude()
         .track_focus(&focus)
+        .on_action(move |_: &crate::keybindings::Dismiss, window, cx| dismiss(window, cx))
+        .on_action(
+            move |_: &crate::theme_editor::hex::DismissThemeEditor, window, cx| {
+                editor_dismiss(window, cx)
+            },
+        )
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             if !window.default_prevented() && focus.contains_focused(window, cx) {
                 window.focus(&focus, cx);
@@ -591,12 +598,10 @@ impl RenderOnce for PersonalizeCorner {
             |_, cx| PersonalizeUi {
                 open: cx.has_global::<OpenOnLaunch>(),
                 selected: 0,
-                focus: cx.focus_handle(),
             },
         );
         let open = state.read(cx).open;
         let selected = state.read(cx).selected;
-        let panel_focus = state.read(cx).focus.clone();
         let editor_ui = state.clone();
         let p = self.p;
         let toggle = state.clone();
@@ -606,6 +611,13 @@ impl RenderOnce for PersonalizeCorner {
             .absolute()
             .inset_0()
             .when(open, |this| {
+                let panel_focus = crate::primitives::sheets::sheet_focus(
+                    &"personalize-panel".into(),
+                    None,
+                    None,
+                    window,
+                    cx,
+                );
                 this.child(
                     gpui::deferred(panel(
                         &self,

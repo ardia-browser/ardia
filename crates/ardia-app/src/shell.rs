@@ -163,7 +163,7 @@ fn watch_closed_windows(coordinator: Arc<AppCoordinator>, cx: &mut App) {
         if let Some(window) = coordinator.state_window_for_gpui(closed) {
             coordinator.unregister_gpui_window(window);
         }
-        crate::window_roles::restack_utilities(&coordinator, cx);
+        crate::window_roles::settle_utilities_after_close(&coordinator, cx);
         if cx.windows().is_empty() {
             coordinator.effect(ShellEffect::WindowsRanOut);
         }
@@ -366,7 +366,9 @@ impl Shell {
                 }
             }
         };
-        crate::window_roles::mark_browser_window(handle, &window, kind, cx);
+        let opening =
+            (kind == WindowKind::LittleArdia).then(|| crate::little_handoff::take_opening(&window));
+        crate::window_roles::mark_browser_window(handle, &window, kind, opening.as_ref(), cx);
         self.coordinator
             .register_gpui_window(window.clone(), handle);
         self.observe_browser(&window, kind, handle, cx);
@@ -381,13 +383,11 @@ impl Shell {
         {
             self.coordinator.attach_app_window(&window, native, content);
         }
-        let opening = (kind == WindowKind::LittleArdia).then(|| {
-            let opening = crate::little_handoff::take_opening(&window);
-            if !opening.from_link || opening.return_to.is_some() {
-                crate::little_handoff::opened(&window, opening.return_to.as_ref());
-            }
-            opening
-        });
+        if let Some(opening) = &opening
+            && (!opening.from_link || opening.return_to.is_some())
+        {
+            crate::little_handoff::opened(&window, opening.return_to.as_ref());
+        }
         if let Some((_, token)) = self.pending_focus.take_if(|(id, _)| id == &window) {
             if !background {
                 Self::focus_window(handle, token.as_deref(), cx);

@@ -34,6 +34,7 @@ pub use keep_on_top::{KEEP_ON_TOP_COMMAND, KeepOnTopButton, keep_on_top_button};
 mod extensions;
 pub mod find;
 pub mod gestures;
+pub(crate) mod handoff;
 pub mod keep_on_top;
 mod page_focus;
 mod panel;
@@ -120,6 +121,7 @@ pub struct LittleArdiaWindowView {
     address_press: crate::sidebar::header::PressToDrag,
     pinch: crate::primitives::pinch::PinchTracker,
     zoom: gestures::LittleZoom,
+    spread_origin: Option<gpui::Bounds<gpui::Pixels>>,
     swipe: gestures::LittleSwipe,
     history_swipe: crate::window::swipe_overlay::SwipeOverlay,
     history_menu: PaneOverlays,
@@ -229,6 +231,7 @@ impl LittleArdiaWindowView {
             address_press: Default::default(),
             pinch: Default::default(),
             zoom: Default::default(),
+            spread_origin: None,
             swipe: Default::default(),
             history_swipe: Default::default(),
             history_menu: Default::default(),
@@ -1034,23 +1037,6 @@ impl LittleArdiaWindowView {
         cx.notify();
     }
 
-    fn on_pinch(&mut self, event: &gpui::PinchEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !window.is_fullscreen() {
-            cx.stop_propagation();
-        }
-        let mut motion = LittlePinch {
-            host: Arc::clone(&self.host),
-            window: self.window_id.clone(),
-            full_screen: window.is_fullscreen(),
-            reduce: cx.reduce_motion(),
-            leaving: &mut self.leaving,
-            zoom: &mut self.zoom,
-            now: motion_clock::now(),
-        };
-        self.pinch.step(event, &mut motion);
-        cx.notify();
-    }
-
     fn on_navigate_back(
         &mut self,
         event: &gpui::MouseDownEvent,
@@ -1286,6 +1272,7 @@ impl LittleArdiaWindowView {
         let radius = ardia_theme::layout::PageFrame::concentric(inset, window_radius).radius;
         let now = motion_clock::now();
         let zoom = self.zoom.value(now);
+        self.fit_spread(zoom, window, cx);
         let swipe_x = self.swipe.offset(now);
         if self.swipe.left(now) {
             self.leave_by_swipe();
@@ -1356,11 +1343,8 @@ impl LittleArdiaWindowView {
                 let gradients = self.backdrop.gradients();
                 gradients.opacity(gradients.opacity * swipe_alpha)
             }));
-        let headroom = LITTLE_ARDIA_BAR_HEIGHT.min(window_radius);
-        let corner = gestures::zoomed_corner(zoom, width, height, inset, radius, window_radius)
-            .unwrap_or(0.0);
-        let card_top_radius = radius.max(LITTLE_ARDIA_TOP_RADIUS).max(corner - headroom);
-        let card_bottom_radius = radius.max(corner);
+        let card_top_radius = radius.max(LITTLE_ARDIA_TOP_RADIUS);
+        let card_bottom_radius = radius;
         let base: ChromeLayout = chrome_layout(LayoutInput {
             width,
             height,
@@ -1637,7 +1621,7 @@ impl LittleArdiaWindowView {
                             .debug_selector(|| "little-ardia-zoom".into())
                             .absolute()
                             .inset_0()
-                            .when((zoom - 1.0).abs() > 1e-5, |this| this.scale(zoom))
+                            .when(zoom < 1.0, |this| this.scale(zoom))
                             .children(crate::sidebar::header::frame_drag_strips(
                                 crate::window::layout::little_ardia_frame_drag_rects(
                                     width,
@@ -1935,6 +1919,7 @@ pub struct LittlePinch<'a> {
     pub reduce: bool,
     pub leaving: &'a mut bool,
     pub zoom: &'a mut gestures::LittleZoom,
+    pub(crate) promote: bool,
     pub now: Instant,
 }
 
@@ -1961,8 +1946,7 @@ impl crate::primitives::pinch::PinchMotion for LittlePinch<'_> {
 
     fn open(&mut self) {
         ardia_telemetry::counts::count("little_ardia_pinch_opens");
-        self.host.open_little_ardia_in_main(self.window.clone());
-        self.zoom.settle(self.now);
+        self.promote = true;
     }
 
     fn close(&mut self) {

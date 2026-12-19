@@ -2,6 +2,7 @@ use crate::primitives::controls::TabControl;
 use ardia_theme::tokens::SHADE;
 mod drag_snapshot;
 mod insets;
+mod paging;
 mod peek;
 mod slots;
 use drag_snapshot::DragGeometry;
@@ -1231,7 +1232,7 @@ fn tab_chip(c: &Chrome, tab: &Tab, width: f32) -> AnyElement {
 fn tuck_target(c: &Chrome, group: &GroupId) -> Option<TabId> {
     let members: HashSet<&TabId> = c.state.group(group.as_str())?.tab_ids.iter().collect();
     c.state
-        .view_tabs(c.window.id.as_str(), None)
+        .view_tabs(c.window.id.as_str(), c.sections.profile.as_ref())
         .into_iter()
         .filter(|t| !members.contains(&t.id))
         .max_by_key(|t| t.last_active_at)
@@ -2532,7 +2533,12 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
     let width = dock_width(ids.len());
     let all_cells = dock_cells(c, ids);
     let ring = strip_ring_width(c.state.settings.shown_selected_top_app());
-    let sweeping = tile_transition::strip_step(c, ids, &all_cells, ring);
+    let sweeping = c
+        .sections
+        .profile
+        .as_ref()
+        .is_none_or(|p| p == &c.window.profile_id)
+        && tile_transition::strip_step(c, ids, &all_cells, ring);
     div()
         .flex_none()
         .mt(px(ITEM_TOP))
@@ -2602,7 +2608,7 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
             let fx = tile_transition::effect(
                 c.window.id.as_str(),
                 Surface::Strip,
-                c.window.profile_id.as_str(),
+                tab.profile_id.as_str(),
                 id.as_str(),
             );
             let capture = crate::media::tab_badges::capture_frame(c, tab);
@@ -2802,7 +2808,7 @@ pub const STRIP_MOSAIC_PAD: f32 = ardia_theme::tokens::space::XXS;
 
 pub fn folder_members(c: &Chrome, folder: &str) -> Vec<Arc<Tab>> {
     c.state
-        .view_tabs(c.window.id.as_str(), None)
+        .view_tabs(c.window.id.as_str(), c.sections.profile.as_ref())
         .into_iter()
         .filter(|t| {
             matches!(&t.pin, Some(ardia_state::model::TabPin::Tile { folder: Some(f) }) if f.id == folder)
@@ -3249,7 +3255,7 @@ pub(super) struct StripRows {
 
 impl StripRows {
     fn new(c: &Chrome) -> Self {
-        let entries = strip_entries(c.state, c.window.id.as_str());
+        let entries = strip_entries_for(c.state, c.window.id.as_str(), c.sections.profile.as_ref());
         let ids: Vec<TabId> = entries
             .iter()
             .flat_map(|e| match e {
@@ -3265,6 +3271,11 @@ impl StripRows {
 fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let now = crate::sidebar::motion_clock::now();
     let window_id = c.window.id.as_str();
+    let index = super::paging_index(c);
+    let position = super::pager::with_pager(window_id, |pager| {
+        pager.sync(&c.window.profile_id, index, now)
+    });
+    let paging = index.is_some_and(|index| position != index as f32);
     let rows = c.sections.strip.get_or_init(|| Arc::new(StripRows::new(c)));
     let entries = &rows.entries;
     let strip_ids = &rows.ids;
@@ -3506,7 +3517,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             });
         }
     });
-    let still = strip_still();
+    let still = strip_still() || paging;
     let landed = crate::sidebar::strip_drag::take_landed(&c.window.id);
     let glide_widths = seeded
         && !still
@@ -3993,10 +4004,6 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let end_out_store = end_store.clone();
     let p = *c.p;
     let ring = (left - 4.0, frame.right - 4.0);
-    let index = super::paging_index(c);
-    super::pager::with_pager(window_id, |pager| {
-        pager.sync(&c.window.profile_id, index, now)
-    });
     let swipe: crate::sidebar::SwipeHandler = std::rc::Rc::new(crate::sidebar::swipe_handler(
         c,
         page_width + flare * 2.0,
@@ -4028,7 +4035,9 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                     crate::sidebar::strip_hover::interrupt(snap_window.as_str(), window);
                     crate::sidebar::strip_counts::note_scrolled(&snap_window, motion_clock::now());
                 }
-                if strip_scrolls_toward(&strip, dx) {
+                if strip_scrolls_toward(&strip, dx)
+                    && !super::pager::with_pager(snap_window.as_str(), |pager| pager.tracking())
+                {
                     return;
                 }
                 swipe(event, window, cx);
@@ -4125,6 +4134,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
         ))
         .child(crate::sidebar::strip_motion::frame_driver(
             running
+                || super::pager::settling(window_id)
                 || scroll_gliding
                 || revealing
                 || local_moving
@@ -4205,6 +4215,13 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                                 }),
                             )),
                     )
+                })
+                .map(|clip| {
+                    if let Some(index) = index.filter(|_| paging) {
+                        paging::pages(c, frame, index, position, clip_shown, clip)
+                    } else {
+                        clip.into_any_element()
+                    }
                 }),
         )
         .children(edges.0.map(|tab| {

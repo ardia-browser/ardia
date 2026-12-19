@@ -35,16 +35,25 @@ impl Render for Probe {
             .child(
                 IconButton::new("icon", Icon::Plus, p)
                     .selector("probe-icon")
-                    .label("Add")
+                    .label(" ")
+                    .tooltip("Add", p)
+                    .toggled(None)
                     .on_click(logs(&self.presses, "icon")),
             )
             .child(IconButton::new("inert", Icon::Plus, p).label("Inert"))
             .child(
                 IconButton::new("off", Icon::Plus, p)
                     .label("Off")
+                    .toggled(Some(p.toolbar_pressed))
                     .disabled(true)
                     .on_click(logs(&self.presses, "off")),
             )
+            .child(
+                PushButton::new("waiting", "Waiting", p)
+                    .loading(true)
+                    .on_click(logs(&self.presses, "waiting")),
+            )
+            .child(ArtworkButton::disc("album", "Album", 24., p))
             .child(CloseButton::new("close", p).on_click(logs(&self.presses, "close")))
             .child(
                 StepperButton::new("stepper", Icon::Plus, "Increase", p)
@@ -52,7 +61,7 @@ impl Render for Probe {
             )
             .child(PillButton::new("pill", "Pill", p).on_click(logs(&self.presses, "pill")))
             .child(
-                PillButton::new("off-pill", "Off", p)
+                PillButton::new("off-pill", "Offline", p)
                     .disabled(true)
                     .on_click(logs(&self.presses, "off-pill")),
             )
@@ -176,4 +185,59 @@ fn pointer_presses_never_focus_a_shared_button_or_draw_its_ring(cx: &mut TestApp
         ["icon"],
         "a clicked button does not take keyboard focus"
     );
+}
+
+#[gpui::test]
+fn shared_buttons_only_offer_actions_they_can_perform(cx: &mut TestAppContext) {
+    use gpui::accesskit::{Action, Toggled};
+    let (mut visual, presses) = open(cx);
+    visual.update(|window, _| window.activate_a11y_for_tests());
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.refresh();
+        cx.refresh_windows();
+    });
+    visual.run_until_parked();
+    let tree = visual
+        .update(|window, _| window.a11y_tree_for_tests())
+        .expect("an accessibility tree");
+    let button = |name: &str| {
+        tree.nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Button && node.label() == Some(name))
+            .unwrap_or_else(|| panic!("missing button {name}"))
+    };
+    for name in ["Off", "Inert", "Waiting", "Offline", "Album"] {
+        let (_, node) = button(name);
+        assert!(node.is_disabled(), "{name}");
+        assert!(!node.supports_action(Action::Click), "{name}");
+        assert!(!node.supports_action(Action::Focus), "{name}");
+    }
+    assert!(button("Waiting").1.is_busy());
+    assert_eq!(button("Off").1.toggled(), Some(Toggled::True));
+    assert_eq!(button("Pill").1.toggled(), None);
+    let (id, add) = button("Add");
+    assert_eq!(add.toggled(), Some(Toggled::False));
+    assert_eq!(add.description(), None);
+    assert!(add.supports_action(Action::Focus));
+    assert!(add.supports_action(Action::Click));
+    visual.update(|window, cx| window.perform_a11y_action_for_tests(*id, Action::Click, cx));
+    visual.run_until_parked();
+    assert_eq!(presses.borrow().as_slice(), ["icon"]);
+}
+
+#[gpui::test]
+fn focus_ring_keeps_the_theme_accent_at_full_strength(cx: &mut TestAppContext) {
+    let (mut visual, _) = open(cx);
+    tab(&mut visual);
+    let accent = palette().form_accent;
+    visual.update(|window, _| {
+        assert!(
+            window
+                .rendered_scene()
+                .quads
+                .iter()
+                .any(|quad| quad.border_color == accent)
+        );
+    });
 }

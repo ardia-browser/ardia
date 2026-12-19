@@ -11,6 +11,8 @@ use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::tokens::space;
 use crate::scale::px;
 
+gpui::actions!(ardia_ui, [DismissThemeEditor]);
+
 pub type ApplyHex = Rc<dyn Fn(RgbaColor, bool, &mut Window, &mut App)>;
 
 pub const HEX_PLACEHOLDER: &str = "#RRGGBB";
@@ -126,6 +128,11 @@ impl HexField {
                 }
             }
             InputEvent::Submit(_) => self.commit(window, cx),
+            InputEvent::Cancel if self.shown() == Some(input.read(cx).text()) => {
+                if window.is_action_available(&DismissThemeEditor, cx) {
+                    window.dispatch_action(Box::new(DismissThemeEditor), cx);
+                }
+            }
             InputEvent::Cancel => self.revert(cx),
             _ => {}
         }

@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::ids::DEFAULT_PROFILE_ID;
 use crate::json::Fields;
 use crate::macros::string_enum;
@@ -242,6 +244,14 @@ pub fn valid_default_page_zoom(v: &f64) -> bool {
 )]
 fn page_frame(v: &f64) -> bool {
     v.fract() == 0.0 && (f64::from(PAGE_FRAME_MIN)..=f64::from(PAGE_FRAME_MAX)).contains(v)
+}
+
+pub fn restored_setting<'a>(key: &str, value: &'a Value) -> Cow<'a, Value> {
+    if key == "pageFrame" && matches!(value.as_f64(), Some(11.0 | 12.0)) {
+        Cow::Owned(Value::from(PAGE_FRAME_MAX))
+    } else {
+        Cow::Borrowed(value)
+    }
 }
 
 fn tab_corners(v: &Option<f64>) -> bool {
@@ -654,7 +664,7 @@ impl Settings {
             return settings;
         };
         for (key, value) in fields {
-            match settings.set_one(key, value) {
+            match settings.set_one(key, &restored_setting(key, value)) {
                 Ok(()) | Err(SettingError::Invalid(_)) => {}
                 Err(SettingError::Unknown(_)) => {
                     if !RETIRED_SETTING_KEYS.contains(&key.as_str()) {
@@ -1243,6 +1253,19 @@ mod tests {
         assert_eq!(settings.page_zoom_percent(), 67);
         assert!(settings.set("defaultPageZoom", &json!(3)).is_err());
         assert_eq!(settings.default_page_zoom, 0.67);
+    }
+
+    #[test]
+    fn restored_page_frames_keep_the_nearest_size_but_new_writes_stop_at_ten() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.page_frame(), 9);
+        settings.set("pageFrame", &json!(10)).unwrap();
+        for old in [json!(11), json!(12.0)] {
+            let restored = Settings::from_value(Some(&json!({"pageFrame": old})));
+            assert_eq!(restored.get("pageFrame"), Some(json!(10)));
+            assert!(settings.set("pageFrame", &old).is_err());
+        }
+        assert_eq!(settings.page_frame(), 10);
     }
 
     #[test]

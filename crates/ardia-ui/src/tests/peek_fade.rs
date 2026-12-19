@@ -96,6 +96,53 @@ fn peek_at(browser: &Browser, cx: &mut TestAppContext, shown: f32) -> Material {
 }
 
 #[gpui::test]
+fn floating_sidebar_backdrop_and_rim_match_the_page_corners_on_both_sides(cx: &mut TestAppContext) {
+    for (side, appearance) in [
+        ("left", "light"),
+        ("right", "light"),
+        ("left", "dark"),
+        ("right", "dark"),
+    ] {
+        let browser = Browser::open(cx);
+        browser.visual(cx).set_composites_visual_effects(true);
+        browser.patch(
+            cx,
+            SettingsPatch::new()
+                .set("appearance", appearance)
+                .set("sidebarSide", side)
+                .set("pageFrame", 10),
+        );
+        browser.keys(cx, "cmd-s");
+        browser.update(cx, |view, _, _| view.snap_dock(0.0));
+        browser.redraw(cx);
+        peek_at(&browser, cx, 1.0);
+        let panel = browser.drawn(cx, "peek-sidebar");
+        let frame = browser.view(cx, |view| view.chrome_layout().unwrap().frame);
+        cx.in_window(browser.handle.into(), |_, window, _| {
+            let scale = window.scale_factor();
+            let scene = window.rendered_scene().flatten_groups();
+            let backdrop = scene
+                .visual_effect_regions
+                .iter()
+                .find(|region| same_frame(region.bounds, scale, panel))
+                .expect("the sidebar backdrop");
+            let rim = scene
+                .quads
+                .iter()
+                .find(|quad| {
+                    same_frame(quad.bounds, scale, panel) && quad.border_widths.left.0 > 0.0
+                })
+                .expect("the sidebar rim");
+            let expected = gpui::Corners::all(gpui::ScaledPixels(frame.radius * scale));
+            assert_eq!(backdrop.corner_radii, expected, "{side} backdrop");
+            assert!(!backdrop.continuous, "{side} {appearance} backdrop");
+            assert_eq!(rim.corner_radii, expected, "{side} {appearance} rim");
+            assert_eq!(rim.border_style, gpui::BorderStyle::Solid);
+        });
+    }
+}
+
+#[gpui::test]
 fn the_hover_sidebar_fades_as_native_glass_and_rests_on_it(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.visual(cx).set_composites_visual_effects(true);

@@ -173,7 +173,7 @@ fn empty_bar_import_insets(cx: &mut TestAppContext) {
         cx,
         SettingsPatch::new()
             .set("addressBar", "sidebar")
-            .set("pageFrame", 12),
+            .set("pageFrame", ardia_theme::layout::PAGE_FRAME_MAX),
     );
     show_bar(&browser, cx);
     let bar = browser.drawn(cx, "bookmarks-bar");

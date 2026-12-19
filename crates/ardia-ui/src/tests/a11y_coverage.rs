@@ -67,6 +67,7 @@ enum Scene {
 #[derive(Clone, Copy, Debug)]
 enum Said {
     Exactly(&'static str),
+    Disabled(&'static str),
     Starting(&'static str),
     Ending(&'static str),
 }
@@ -74,7 +75,7 @@ enum Said {
 impl Said {
     fn matches(self, label: &str) -> bool {
         match self {
-            Said::Exactly(text) => label == text,
+            Said::Exactly(text) | Said::Disabled(text) => label == text,
             Said::Starting(text) => label.starts_with(text),
             Said::Ending(text) => label.ends_with(text),
         }
@@ -99,7 +100,7 @@ const fn old(file: &'static str, expr: &'static str, scene: Scene, role: Role, s
     }
 }
 
-use Said::{Ending, Exactly, Starting};
+use Said::{Disabled, Ending, Exactly, Starting};
 use Scene as S;
 
 const OLD: &[Old] = &[
@@ -192,7 +193,7 @@ const OLD: &[Old] = &[
         "{label}",
         S::Ntp,
         Role::Button,
-        Exactly("Go"),
+        Disabled("Go"),
     ),
     old(
         "onboarding/Personalize.tsx",
@@ -556,7 +557,7 @@ const OLD: &[Old] = &[
         "{title}",
         S::General,
         Role::Button,
-        Exactly("Turn On"),
+        Disabled("Turn On"),
     ),
     old(
         "ui/ButtonKinds.tsx",
@@ -570,7 +571,7 @@ const OLD: &[Old] = &[
         "{accessibilityLabel}",
         S::General,
         Role::Switch,
-        Exactly("Ask where to save each file"),
+        Disabled("Ask where to save each file"),
     ),
     old(
         "ui/Switch.tsx",
@@ -930,7 +931,10 @@ fn check(scene: Scene, cx: &mut TestAppContext) {
             !nodes.iter().any(|node| {
                 node.role == row.role
                     && row.said.matches(&node.label)
-                    && (node.presses || !crate::primitives::a11y::pressable(row.role))
+                    && match row.said {
+                        Disabled(_) => node.disabled && !node.presses,
+                        _ => node.presses || !crate::primitives::a11y::pressable(row.role),
+                    }
             })
         })
         .map(|row| format!("{} {} -> {:?} {:?}", row.file, row.expr, row.role, row.said))

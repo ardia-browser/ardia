@@ -25,6 +25,7 @@ pub struct SidebarBackdrop {
     panel: Rect,
     radius: f32,
     keep_active: bool,
+    page_corners: bool,
     painted: Option<PanelFallback>,
 }
 
@@ -39,11 +40,13 @@ impl SidebarBackdrop {
             panel,
             radius,
             keep_active: false,
+            page_corners: false,
             painted: None,
         }
     }
 
-    fn sidebar_tint(mut self, glass: bool) -> Self {
+    fn floating_sidebar(mut self, glass: bool) -> Self {
+        self.page_corners = true;
         if glass {
             self.treatment.base_tint.a = crate::primitives::glass::GlassRole::Sidebar.opacity();
         }
@@ -77,6 +80,10 @@ impl RenderOnce for SidebarBackdrop {
             backdrop.layers,
             fallback.under,
         )
+        .when(self.page_corners, |mut effect| {
+            Styled::style(&mut effect).border_style = Some(gpui::BorderStyle::Solid);
+            effect
+        })
         .children(self.painted.map(|painted| panel_element(painted, radius)))
     }
 }
@@ -95,7 +102,7 @@ fn raised_shadow(look: &Look, elevation: f32) -> Vec<BoxShadow> {
 }
 
 pub fn panel_rim(look: &Look, radius: f32) -> Div {
-    raised_rim(look, radius, 1.0)
+    raised_rim(look, radius, 1.0).continuous_corners()
 }
 
 fn raised_rim(look: &Look, radius: f32, elevation: f32) -> Div {
@@ -105,7 +112,6 @@ fn raised_rim(look: &Look, radius: f32, elevation: f32) -> Div {
         .absolute()
         .inset_0()
         .rounded(px(radius))
-        .continuous_corners()
         .border(px(PANEL_RIM))
         .border_color(colour)
 }
@@ -170,7 +176,7 @@ pub fn floating_card(
         .child(
             div().absolute().inset_0().opacity(elevation).child(
                 SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
-                    .sidebar_tint(look.glass)
+                    .floating_sidebar(look.glass)
                     .keep_active(keep_active)
                     .painted(painted),
             ),

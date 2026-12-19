@@ -62,7 +62,7 @@ fn to_record(name: &str, value: &Value) -> Value {
 
 fn from_record(name: &str, value: &Value) -> Option<Value> {
     if name != CLEAN_UP_KEY {
-        return Some(value.clone());
+        return Some(ardia_state::settings::restored_setting(name, value).into_owned());
     }
     if value.is_null() {
         return Some(Value::Null);
@@ -471,6 +471,7 @@ mod tests {
             ),
             ("set:sidebarWidth".to_owned(), json!({ "v": 400 })),
             ("set:appearance".to_owned(), json!({ "v": 7 })),
+            ("set:pageFrame".to_owned(), json!({ "v": 12 })),
             ("set:futureThing".to_owned(), json!({ "v": true })),
         ]
         .into_iter()
@@ -478,6 +479,7 @@ mod tests {
         let changed: Vec<String> = visible.keys().cloned().collect();
         let patch = settings_patch(&state, &visible, &changed);
         assert_eq!(patch.get(CLEAN_UP_KEY), Some(&json!(120)));
+        assert_eq!(patch.get("pageFrame"), Some(&json!(10)));
         assert!(
             !patch.contains("sidebarWidth")
                 && !patch.contains("appearance")

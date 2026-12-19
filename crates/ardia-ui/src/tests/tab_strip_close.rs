@@ -198,7 +198,7 @@ fn the_first_selected_strip_tab_lands_its_foot_past_the_cards_corner(cx: &mut Te
                 "the window didn't enter full screen"
             );
         }
-        for frame in [0, 4, 9, 12] {
+        for frame in [0, 4, 9, ardia_theme::layout::PAGE_FRAME_MAX] {
             for scale in [0.8, 1.0, 1.5] {
                 for minimalism in [false, true] {
                     for zero_in_full_screen in [false, true] {

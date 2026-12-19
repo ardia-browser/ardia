@@ -152,7 +152,7 @@ fn the_new_tab_search_glass_stays_behind_the_floating_sidebar(cx: &mut TestAppCo
             cx,
             Patch::new()
                 .set("interfaceStyle", "glass")
-                .set("pageFrame", 12),
+                .set("pageFrame", ardia_theme::layout::PAGE_FRAME_MAX),
         );
         browser.keys(cx, "cmd-t");
         peek_out(&browser, cx);

@@ -526,9 +526,7 @@ pub const EDGE_BAND_SHARE: f32 = 0.25;
 pub const EDGE_BAND_MIN: f32 = 48.0;
 pub const EDGE_BAND_MAX: f32 = 180.0;
 pub const HELD_SLACK: f32 = 16.0;
-pub const DROP_PREVIEW_INSET: f32 = ardia_theme::tokens::space::S;
 pub(super) const DROP_PREVIEW_PRIORITY: usize = 3;
-pub const DROP_PREVIEW_RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
 
 fn edge_band(length: f32) -> f32 {
     (length * EDGE_BAND_SHARE)
@@ -589,33 +587,14 @@ pub fn pane_drop_target(
 }
 
 pub fn drop_preview_rect(pane: Rect, side: PaneDropSide) -> Rect {
-    let inset = DROP_PREVIEW_INSET;
-    let whole = Rect::new(
-        pane.x + inset,
-        pane.y + inset,
-        pane.w - inset * 2.0,
-        pane.h - inset * 2.0,
-    );
+    let half_width = pane.w / 2.0;
+    let half_height = pane.h / 2.0;
     match side {
+        PaneDropSide::Left => Rect::new(pane.x, pane.y, half_width, pane.h),
+        PaneDropSide::Right => Rect::new(pane.x + half_width, pane.y, half_width, pane.h),
+        PaneDropSide::Top => Rect::new(pane.x, pane.y, pane.w, half_height),
+        PaneDropSide::Bottom => Rect::new(pane.x, pane.y + half_height, pane.w, half_height),
         PaneDropSide::Center | PaneDropSide::Replace => pane,
-        PaneDropSide::Top | PaneDropSide::Bottom => {
-            let h = pane.h / 2.0 - inset * 1.5;
-            let y = if side == PaneDropSide::Top {
-                whole.y
-            } else {
-                pane.bottom() - inset - h
-            };
-            Rect::new(whole.x, y, whole.w, h)
-        }
-        _ => {
-            let w = pane.w / 2.0 - inset * 1.5;
-            let x = if side == PaneDropSide::Left {
-                whole.x
-            } else {
-                pane.right() - inset - w
-            };
-            Rect::new(x, whole.y, w, whole.h)
-        }
     }
 }
 
@@ -1179,11 +1158,7 @@ pub(super) fn drop_preview(
     (rect, side, stacked): Landing,
     appear: f32,
 ) -> impl IntoElement {
-    let corners = if side.fills_pane() {
-        frame.corners(area, rect, 0.0)
-    } else {
-        gpui::Corners::all(DROP_PREVIEW_RADIUS)
-    };
+    let corners = frame.corners(area, rect, 0.0);
     let preview = div()
         .id("pane-drop-preview")
         .debug_selector(|| "pane-drop-preview".into())
@@ -2040,6 +2015,22 @@ mod tests {
                 ),
                 (0.0, r, 0.0, r)
             );
+        }
+    }
+
+    #[test]
+    fn split_drop_previews_share_the_swap_frame_on_every_outer_edge() {
+        let pane = pane_card_in_page(Rect::new(27.0, 0.0, 501.0, 717.0), 40.0);
+        let swap = drop_preview_rect(pane, PaneDropSide::Center);
+        assert_eq!(swap, pane);
+        assert_eq!(drop_preview_rect(pane, PaneDropSide::Replace), swap);
+        for (side, expected) in [
+            (PaneDropSide::Left, Rect::new(27.0, -40.0, 250.5, 757.0)),
+            (PaneDropSide::Right, Rect::new(277.5, -40.0, 250.5, 757.0)),
+            (PaneDropSide::Top, Rect::new(27.0, -40.0, 501.0, 378.5)),
+            (PaneDropSide::Bottom, Rect::new(27.0, 338.5, 501.0, 378.5)),
+        ] {
+            assert_eq!(drop_preview_rect(pane, side), expected, "{side:?}");
         }
     }
 

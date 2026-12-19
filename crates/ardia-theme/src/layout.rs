@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 pub const CARD_INSET: f32 = 9.0;
 pub const DEFAULT_WINDOW_CORNER_RADIUS: f32 = 16.0;
 pub const PAGE_FRAME_MIN: u8 = 0;
-pub const PAGE_FRAME_MAX: u8 = 12;
+pub const PAGE_FRAME_MAX: u8 = 10;
 pub const PAGE_FRAME_DEFAULT: u8 = 9;
 pub const SPLIT_MIN_GAP: f32 = 2.0;
 pub const MIN_PEEK_GAP: f32 = 1.0;
@@ -659,7 +659,7 @@ mod tests {
             ),
             0.0
         );
-        assert_eq!(page_frame_inset(40.0, off), 12.0);
+        assert_eq!(page_frame_inset(40.0, off), 10.0);
     }
 
     #[test]

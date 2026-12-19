@@ -88,7 +88,7 @@ fn rising(values: &[f32]) -> bool {
 
 #[gpui::test]
 fn the_top_strip_holds_still_while_the_card_uncovers_and_covers_it(cx: &mut TestAppContext) {
-    for frame in [0, 9, 12] {
+    for frame in [0, 9, ardia_theme::layout::PAGE_FRAME_MAX] {
         strip_holds_still_under_a_frame_of(cx, frame);
     }
 }

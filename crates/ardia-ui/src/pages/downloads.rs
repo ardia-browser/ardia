@@ -874,7 +874,8 @@ fn download_menu_popover(ctx: &Ctx, download: &Download, at: Point<Pixels>) -> A
         rows.push(row.into_any_element());
     }
     let dismiss = ctx.clone();
-    div()
+    let escape = ctx.clone();
+    let layer = div()
         .absolute()
         .top_0()
         .left_0()
@@ -901,7 +902,9 @@ fn download_menu_popover(ctx: &Ctx, download: &Download, at: Point<Pixels>) -> A
                     ),
             )
             .with_priority(2),
-        )
+        );
+    crate::primitives::sheets::SheetFocus::new("download-menu", layer)
+        .on_dismiss(move |_, cx| escape.close_menu(cx))
         .into_any_element()
 }
 

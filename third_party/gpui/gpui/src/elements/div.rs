@@ -6878,6 +6878,11 @@ impl Interactivity {
     }
 
     pub(crate) fn write_a11y_info(&self, node: &mut accesskit::Node) {
+        match node.role() {
+            accesskit::Role::Status => node.set_live(accesskit::Live::Polite),
+            accesskit::Role::Alert => node.set_live(accesskit::Live::Assertive),
+            _ => {}
+        }
         if let Some(id) = &self.aria.author_id {
             node.set_author_id(id.to_string());
         }

@@ -503,7 +503,7 @@ fn trailing_controls_stay_centered_in_the_top_strip(cx: &mut TestAppContext) {
                     browser
                         .host
                         .set_pending_update(if update { ready() } else { None });
-                    for (frame, compact) in [0, 8, 12]
+                    for (frame, compact) in [0, 8, ardia_theme::layout::PAGE_FRAME_MAX]
                         .into_iter()
                         .flat_map(|frame| [(frame, false), (frame, true)])
                     {

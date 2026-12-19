@@ -474,14 +474,8 @@ impl super::Slider {
     ) -> Stateful<Div> {
         Self::custom_track(id, label, value).opacity(reveal)
     }
-    pub(crate) fn dial(
-        id: gpui::SharedString,
-        label: &'static str,
-        value: String,
-        side: f32,
-        p: &Palette,
-    ) -> Stateful<Div> {
-        Self::custom_track(id, label, value)
+    pub(crate) fn dial(self, side: f32, p: &Palette) -> Stateful<Div> {
+        self.adjustable_track()
             .flex_none()
             .size(px(side))
             .rounded_full()

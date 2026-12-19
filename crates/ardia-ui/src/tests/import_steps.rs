@@ -147,6 +147,10 @@ fn import_target_keeps_profile_colors_beside_the_check_in_both_menus(cx: &mut Te
         let title = bounds(&mut visual, &format!("import-target:{id}:title"));
         assert!(check.right() <= dot.left() && dot.right() < title.left());
     }
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("import-target").is_some());
+    assert!(!handle.read_view(cx, |view, _| view.target_menu));
 }
 
 #[gpui::test]

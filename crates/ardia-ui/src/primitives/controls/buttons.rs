@@ -107,11 +107,12 @@ fn interactive(
     shown: impl FnOnce(bool, bool) -> bool,
     instant: bool,
 ) -> Pressable {
-    let focus = keyboard_focus(&id, activatable, window, cx);
-    let focused = activatable && focus.is_focused(window);
+    let focus = activatable.then(|| keyboard_focus(&id, true, window, cx));
+    let focused = focus.as_ref().is_some_and(|focus| focus.is_focused(window));
     let state = press_state(&id, window, cx);
     let shown = resolve_interaction(&state, press_scale, shown, instant, window, cx);
-    let element = keyboard_only(track_press(div().id(id), &state), &focus)
+    let element = track_press(div().id(id), &state)
+        .when_some(focus, |this, focus| keyboard_only(this, &focus))
         .child(crate::primitives::hover_fill::bounds_probe(&state));
     Pressable {
         element,
@@ -133,7 +134,9 @@ fn clicks(
     label: Option<SharedString>,
 ) -> Stateful<Div> {
     element
-        .a11y_maybe(Role::Button, label)
+        .role(Role::Button)
+        .aria_disabled(handler.is_none())
+        .when_some(label, |this, label| this.aria_label(label))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .when_some(handler, |this, handler| {
             this.on_click(move |event, window, cx| {
@@ -155,13 +158,16 @@ impl ButtonActivity {
     }
 
     fn accessibility(self, button: Stateful<Div>) -> Stateful<Div> {
-        button
-            .aria_disabled(!self.enabled())
-            .when(self.loading, |this| {
-                this.aria_busy(true)
-                    .aria_description(crate::i18n::t("Loading"))
-            })
+        button.when(self.loading, |this| {
+            this.aria_busy(true)
+                .aria_description(crate::i18n::t("Loading"))
+        })
     }
+}
+
+#[derive(Clone, Copy)]
+struct IconToggle {
+    fill: Option<Hsla>,
 }
 
 #[derive(IntoElement)]
@@ -177,7 +183,7 @@ pub struct IconButton {
     hover: Hsla,
     pressed: Hsla,
     rest: Option<Hsla>,
-    toggled: Option<Hsla>,
+    toggled: Option<IconToggle>,
     activity: ButtonActivity,
     disabled_color: Option<Hsla>,
     icon_disabled: Hsla,
@@ -405,7 +411,7 @@ impl IconButton {
     }
 
     pub fn toggled(mut self, fill: Option<Hsla>) -> Self {
-        self.toggled = fill;
+        self.toggled = Some(IconToggle { fill });
         self
     }
 
@@ -425,7 +431,8 @@ impl IconButton {
     }
 
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
-        self.label = Some(label.into());
+        let label = crate::i18n::shared(label.into());
+        self.label = (!label.trim().is_empty()).then_some(label);
         self
     }
 
@@ -466,11 +473,13 @@ impl IconButton {
     fn stock(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let enabled = self.activity.enabled();
         let ink = self.ink();
-        let toggled = self.toggled.filter(|_| !self.activity.disabled);
+        let fill = self.toggled.and_then(|toggle| toggle.fill);
+        let toggled = fill.filter(|_| !self.activity.disabled);
         let handler = self.on_click.filter(|_| enabled);
         let keyboard = self
             .keyboard
-            .map(|(focus, ring)| (focus.tab_stop(enabled), ring));
+            .filter(|_| handler.is_some())
+            .map(|(focus, ring)| (focus.tab_stop(true), ring));
         let Pressable {
             element,
             shown,
@@ -485,7 +494,7 @@ impl IconButton {
             self.bar_border.is_some() || toggled.is_some(),
         );
         let ring = match &keyboard {
-            Some((focus, ring)) => (enabled && focus.is_focused(window)).then_some(*ring),
+            Some((focus, ring)) => focus.is_focused(window).then_some(*ring),
             None => focused.then_some(self.ring),
         };
         let fill = match toggled {
@@ -495,15 +504,15 @@ impl IconButton {
         };
         let context_menu = self.on_context_menu.filter(|_| enabled);
         let tip = self.tip.as_ref().map(|(text, _)| text.clone());
-        let description = tip
-            .as_ref()
-            .filter(|text| self.label.as_ref().is_some_and(|label| label != *text))
-            .cloned();
-        let label = self.label.or(tip);
+        let label = self.label.or_else(|| tip.clone());
+        let description = tip.filter(|text| Some(text) != label.as_ref());
         let selector = self.selector;
         block_disabled_mouse(clicks(element, handler, label), enabled)
             .observe_control_click(self.observed_control)
             .when_some(keyboard, |this, (focus, _)| keyboard_only(this, &focus))
+            .when_some(self.toggled, |this, toggle| {
+                this.a11y_toggled(toggle.fill.is_some())
+            })
             .when_some(description, |this, text| this.aria_description(text))
             .when_some(selector, |this, name| {
                 this.debug_selector(move || name.to_string())
@@ -947,7 +956,6 @@ impl StepperButton {
         };
         let tip = self.tip;
         block_disabled_mouse(clicks(element, handler, Some(tip.clone())), enabled)
-            .aria_disabled(!enabled)
             .relative()
             .flex_none()
             .w(px(self.width))
@@ -990,7 +998,7 @@ impl CloseButton {
     pub fn new(id: impl Into<ElementId>, p: &Palette) -> Self {
         CloseButton {
             id: id.into(),
-            tip: "Dismiss".into(),
+            tip: crate::i18n::t("Dismiss").into(),
             p: *p,
             ink: None,
             on_click: None,
@@ -1327,7 +1335,8 @@ impl PushButton {
         label: impl Into<SharedString>,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Stateful<Div> {
-        clicks(div().id(id), Some(Rc::new(handler)), Some(label.into()))
+        let label = crate::i18n::shared(label.into());
+        clicks(div().id(id), Some(Rc::new(handler)), Some(label))
     }
 
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, p: &Palette) -> Self {
@@ -1499,7 +1508,6 @@ impl PushButton {
 }
 
 pub const FOCUS_RING_WIDTH: f32 = crate::primitives::tokens::border::FOCUS;
-pub const FOCUS_RING_ALPHA: f32 = 0.5;
 
 pub(crate) fn keyboard_focus(
     id: &ElementId,
@@ -1541,7 +1549,7 @@ pub(crate) fn focus_ring(accent: Hsla, corner: f32, link: bool) -> Div {
         .bottom(px(-outset))
         .rounded(px(corner + outset))
         .border(px(FOCUS_RING_WIDTH))
-        .border_color(accent.opacity(FOCUS_RING_ALPHA))
+        .border_color(accent)
 }
 
 pub const KEY_CAP_HEIGHT: f32 = 22.0;

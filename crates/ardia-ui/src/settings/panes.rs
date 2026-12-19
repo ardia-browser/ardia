@@ -1742,7 +1742,7 @@ fn amount_slider(
     view: &SettingsWindowView,
     row: &Row,
     id: &'static str,
-    fraction: f32,
+    (value, max): (f64, f64),
     label: String,
     reset: Option<Msg>,
     change: impl Fn(f32) -> Msg + 'static,
@@ -1762,8 +1762,9 @@ fn amount_slider(
         }))
         .child(
             crate::primitives::controls::slider_well(id).child(
-                Slider::new(SharedString::from(format!("slider:{id}")), fraction, &p)
+                Slider::new(format!("slider:{id}"), (value / max) as f32, &p)
                     .contained()
+                    .whole_range(0, max as u32)
                     .keyboard(title_of(view, row), label.clone())
                     .on_change(move |fraction, window, cx| emit.send(change(fraction), window, cx)),
             ),
@@ -1797,7 +1798,7 @@ fn page_frame(view: &SettingsWindowView, row: &Row) -> AnyElement {
         view,
         row,
         "pageFrame",
-        (shown / max) as f32,
+        (shown, max),
         label,
         None,
         move |fraction| {
@@ -1832,7 +1833,7 @@ fn glass_tint(view: &SettingsWindowView, row: &Row) -> AnyElement {
         view,
         row,
         "glassTint",
-        shown as f32,
+        (percent, 100.),
         label,
         None,
         |fraction| {
@@ -1860,7 +1861,7 @@ fn tab_corners(view: &SettingsWindowView, row: &Row) -> AnyElement {
         view,
         row,
         "tabCornerRadius",
-        (value / TAB_CORNERS_MAX).clamp(0.0, 1.0) as f32,
+        (value, TAB_CORNERS_MAX),
         format!("{value:.0} pt"),
         reset,
         |fraction| {
@@ -4016,7 +4017,6 @@ fn sidebar_text_size(view: &SettingsWindowView, row: &'static Row) -> AnyElement
     let p = view.look.p;
     let size = view.state.settings.sidebar_text_size;
     let emit = view.emit.clone();
-    let steps = u32::from(SidebarTextSize::MAX_POINTS - SidebarTextSize::MIN_POINTS);
     let items = SidebarTextSize::all()
         .map(|choice| PopupItem {
             value: Some(SharedString::from(choice.pt().to_string())),
@@ -4052,7 +4052,10 @@ fn sidebar_text_size(view: &SettingsWindowView, row: &'static Row) -> AnyElement
                     crate::primitives::controls::slider_well("sidebarTextSize").child(
                         Slider::new("slider:sidebarTextSize", size.fraction(), &p)
                             .contained()
-                            .steps(steps)
+                            .whole_range(
+                                SidebarTextSize::MIN_POINTS.into(),
+                                SidebarTextSize::MAX_POINTS.into(),
+                            )
                             .keyboard("Sidebar text size", format!("{} pt", size.pt()))
                             .on_change(move |fraction, window, cx| {
                                 let next = SidebarTextSize::at_fraction(fraction);

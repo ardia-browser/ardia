@@ -494,9 +494,18 @@ fn autofill_and_settings_commands_open_their_target_subpages(cx: &mut TestAppCon
 
 #[gpui::test]
 fn clicking_settings_toasts_routes_to_their_panes(cx: &mut TestAppContext) {
+    use super::support::SteppedClock;
+    use crate::sidebar::motion_clock;
+
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     let settings = open_settings_for(&browser.host, cx);
-    let now = ardia_state::store::now_ms();
+    let now = motion_clock::now_ms();
+    let settle = |cx: &mut TestAppContext| {
+        browser.redraw(cx);
+        super::toast_frames::settle(&browser, cx, crate::popovers::toast_motion::ARRIVE_MS);
+        assert!(browser.bounds(cx, "toast-leaving").is_none());
+    };
 
     let battery = Toast {
         id: 101,
@@ -514,7 +523,7 @@ fn clicking_settings_toasts_routes_to_their_panes(cx: &mut TestAppContext) {
             toast: battery,
         },
     );
-    browser.redraw(cx);
+    settle(cx);
     browser.click(cx, "toast-action");
     cx.run_until_parked();
     assert_eq!(
@@ -538,7 +547,7 @@ fn clicking_settings_toasts_routes_to_their_panes(cx: &mut TestAppContext) {
             toast: telemetry,
         },
     );
-    browser.redraw(cx);
+    settle(cx);
     browser.click(cx, "toast-action");
     cx.run_until_parked();
     assert_eq!(
@@ -562,7 +571,7 @@ fn clicking_settings_toasts_routes_to_their_panes(cx: &mut TestAppContext) {
             toast: video,
         },
     );
-    browser.redraw(cx);
+    settle(cx);
     assert!(browser.bounds(cx, "toast-action").is_some());
 }
 

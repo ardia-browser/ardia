@@ -795,8 +795,13 @@ impl ImportWindowView {
         self.handle(Msg::Command(action.id.clone()), window, cx);
     }
 
-    fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, _: &mut Context<Self>) {
-        window.remove_window();
+    fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if self.target_menu {
+            self.target_menu = false;
+            cx.notify();
+        } else {
+            window.remove_window();
+        }
     }
 }
 

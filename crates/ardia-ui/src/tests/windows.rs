@@ -589,7 +589,9 @@ fn settings_panes_controls_popups_and_history_work_end_to_end(cx: &mut TestAppCo
     s.click("toggle:elementOutlines");
     assert!(!s.cfg().element_outlines && !s.cfg().borderless_mode);
     s.reveal("appearance.pageFrame");
-    let slider = s.bounds("slider:pageFrame").expect("slider");
+    let slider = s.bounds("slider-well:pageFrame").expect("slider");
+    s.click_at(point(slider.right() - px(8.), slider.center().y));
+    assert_eq!(s.cfg().page_frame, 10.0);
     s.click_at(point(slider.left() + px(8.), slider.center().y));
     assert!(s.cfg().borderless_mode);
     s.reveal("appearance.theme");

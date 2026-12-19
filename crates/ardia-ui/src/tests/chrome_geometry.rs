@@ -18,7 +18,7 @@ const SIZES: [(f32, f32); 4] = [
     (1512.0, 949.0),
     (2560.0, 1440.0),
 ];
-const INSETS: [f32; 6] = [0.0, 1.0, 2.0, 4.0, 9.0, 12.0];
+const INSETS: [f32; 7] = [0.0, 1.0, 2.0, 4.0, 9.0, 10.0, 12.0];
 const WINDOW_RADII: [f32; 3] = [10.0, WINDOW_CORNER_RADIUS, 26.0];
 const STEPS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 const EXACT: f32 = 0.01;
@@ -136,7 +136,7 @@ fn every_floating_card_rests_one_even_inset_from_the_window_with_a_concentric_co
             "{case}: the floating corner {} is not concentric (want {want_radius})",
             gap.radius
         );
-        assert_eq!(laid.sidebar_peek_radius(), want_radius.max(8.0), "{case}");
+        assert_eq!(laid.sidebar_peek_radius(), want_radius, "{case}");
         let strip = laid.resting_strip_peek();
         assert_eq!(
             strip,
@@ -154,6 +154,9 @@ fn every_floating_card_rests_one_even_inset_from_the_window_with_a_concentric_co
         assert!(near(strip.h, STRIP_PEEK_HEIGHT), "{case}");
         if input.layout == EffectiveLayout::TopStrip {
             continue;
+        }
+        if laid.frame.inset == gap.left {
+            assert_eq!(laid.sidebar_peek_radius(), laid.frame.radius, "{case}");
         }
         let peek = laid.peek.expect("a sidebar peeks");
         assert_eq!(peek, laid.resting_peek(), "{case}");

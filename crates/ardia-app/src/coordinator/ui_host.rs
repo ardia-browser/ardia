@@ -441,6 +441,16 @@ impl UiHost for AppCoordinator {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn fit_little_ardia(
+        &self,
+        window: &mut gpui::Window,
+        frame: gpui::Bounds<gpui::Pixels>,
+        cx: &mut gpui::App,
+    ) {
+        crate::window_frames::fit_little_ardia(window, frame, cx);
+    }
+
     fn open_little_ardia_in_main(&self, window_id: WindowId) {
         self.dispatch(Action::PromoteLittleArdia { window: window_id });
     }

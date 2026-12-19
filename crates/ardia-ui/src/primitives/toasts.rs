@@ -98,7 +98,7 @@ pub const TOAST_PRESS_GROUP: &str = "toast-press";
 
 pub fn toast_capsule(
     p: &Palette,
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     glyph: Option<AnyElement>,
     room: Option<f32>,
     pressed_hover: Option<gpui::Hsla>,
@@ -137,7 +137,7 @@ pub fn toast_capsule(
                 .text_ellipsis()
                 .overflow_hidden()
                 .line_height(px(line_height::body()))
-                .child(title.into()),
+                .child(title),
         )
 }
 

@@ -81,12 +81,19 @@ struct Recover {
     created_at: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug)]
+pub(super) struct Completion {
+    pub previous: gpui::SharedString,
+    pub age: f32,
+}
+
+#[derive(Debug)]
 struct MotionClock {
     created_at: i64,
     painted_at: i64,
     age: i64,
     carried: i64,
+    completion: Option<Completion>,
 }
 
 pub const MAX_FRAME_STEP_MS: i64 = 34;
@@ -117,12 +124,32 @@ impl ToastStack {
             match self.clocks.get_mut(&toast.id) {
                 Some(clock) => {
                     let step = (now_ms - clock.painted_at).max(0);
-                    let paced = !still && clock.age < motion_span_ms(toast);
-                    clock.age += if paced {
+                    let previous = self.painted.iter().find(|previous| previous.id == toast.id);
+                    let paced = !still
+                        && (clock.completion.is_some()
+                            || clock.age < motion_span_ms(previous.unwrap_or(toast)));
+                    let elapsed = if paced {
                         step.min(MAX_FRAME_STEP_MS)
                     } else {
                         step
                     };
+                    if still || super::icon_motion(toast) != Some(toast_motion::IconMotion::Copied)
+                    {
+                        clock.completion = None;
+                    } else if let Some(change) = &mut clock.completion {
+                        change.age += elapsed as f32;
+                        if change.age >= toast_motion::COPIED_SETTLED {
+                            clock.completion = None;
+                        }
+                    } else if let Some(previous) =
+                        previous.filter(|p| p.icon.as_deref() == Some(super::SPINNER_ICON))
+                    {
+                        clock.completion = Some(Completion {
+                            previous: previous.message.clone().into(),
+                            age: 0.,
+                        });
+                    }
+                    clock.age += elapsed;
                     clock.painted_at = now_ms;
                 }
                 None => {
@@ -133,6 +160,7 @@ impl ToastStack {
                             painted_at: now_ms,
                             age: 0,
                             carried: 0,
+                            completion: None,
                         },
                     );
                     fresh.push(toast.id);
@@ -146,9 +174,11 @@ impl ToastStack {
 
     fn hand_over_or_depart(&mut self, shown: &[&Toast], now_ms: i64, still: bool) -> Vec<u64> {
         let vacated = std::mem::take(&mut self.vacated);
-        let gone: Vec<Toast> = std::mem::take(&mut self.painted)
-            .into_iter()
+        let gone: Vec<Toast> = self
+            .painted
+            .iter()
             .filter(|painted| shown.iter().all(|toast| toast.id != painted.id))
+            .cloned()
             .collect();
         let mut heirs = Vec::new();
         for toast in gone {
@@ -192,6 +222,7 @@ impl ToastStack {
                 painted_at: now_ms,
                 age: 0,
                 carried: arrived.min(toast_motion::ARRIVE_MS as i64),
+                completion: None,
             },
         );
         let leave = self.leaving_since(gone.id).map_or_else(
@@ -232,6 +263,10 @@ impl ToastStack {
             self.leaving_since(toast.id),
         );
         super::with_recovery(base, self.recovery_pose(toast, now_ms, false))
+    }
+
+    pub(super) fn completion(&self, toast: &Toast) -> Option<&Completion> {
+        self.clocks.get(&toast.id)?.completion.as_ref()
     }
 
     pub fn carried(&self, toast: &Toast) -> i64 {
@@ -358,15 +393,17 @@ impl ToastStack {
         !still
             && (sliding
                 || shown.iter().any(|toast| {
-                    toast_moving_late(
-                        toast,
-                        self.lateness(toast),
-                        now_ms,
-                        self.leaving_since(toast.id),
-                    ) || self.recovering.get(&toast.id).is_some_and(|recover| {
-                        recover.created_at == toast.created_at
-                            && now_ms < recover.started + toast_motion::LEAVE_MS
-                    })
+                    self.completion(toast).is_some()
+                        || toast_moving_late(
+                            toast,
+                            self.lateness(toast),
+                            now_ms,
+                            self.leaving_since(toast.id),
+                        )
+                        || self.recovering.get(&toast.id).is_some_and(|recover| {
+                            recover.created_at == toast.created_at
+                                && now_ms < recover.started + toast_motion::LEAVE_MS
+                        })
                 })
                 || self
                     .departures

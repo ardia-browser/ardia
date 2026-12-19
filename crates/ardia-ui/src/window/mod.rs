@@ -78,6 +78,7 @@ impl WindowRegistry {
     }
 
     pub fn remove(window: &WindowId, cx: &mut App) {
+        crate::little_ardia::handoff::cancel(window, cx);
         if let Some(registry) = cx.try_global::<WindowRegistry>()
             && registry.browsers.contains_key(window)
         {

@@ -275,7 +275,7 @@ fn a_toolbar_swap_highlights_the_entire_destination_card(cx: &mut TestAppContext
         cx,
         ardia_state::settings::SettingsPatch::new()
             .set("addressBar", "toolbar")
-            .set("pageFrame", 12),
+            .set("pageFrame", ardia_theme::layout::PAGE_FRAME_MAX),
     );
     browser.redraw(cx);
     assert!(browser.view(cx, |view| view.layout.unwrap().toolbar > 0.));

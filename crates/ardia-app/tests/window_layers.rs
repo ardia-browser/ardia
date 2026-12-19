@@ -390,6 +390,30 @@ mod macos {
             run.check("Little Ardia has a state window to close", false);
         }
 
+        let before = app_windows();
+        rig.coordinator.open_url("https://external.example/");
+        let link = rig.wait_for_new(&before);
+        run.check("an external link opens Little Ardia", link.is_some());
+        if let (Some(settings), Some(little)) = (settings.as_deref(), link.as_deref()) {
+            run.check(
+                "an external link floats only Little Ardia, leaving Settings behind the source app",
+                level(little) == FLOATING_LEVEL && level(settings) == NORMAL_LEVEL,
+            );
+            run.check(
+                "explicitly reopening Settings raises it to the floating level",
+                rig.reopen_settings() && level(settings) == FLOATING_LEVEL,
+            );
+            run.check(
+                "the external link window closes",
+                rig.little_ardia_id()
+                    .is_some_and(|id| rig.close_browser_window(id, little)),
+            );
+            run.check(
+                "Settings settles after the external link window closes",
+                rig.settle_until(|| level(settings) == NORMAL_LEVEL),
+            );
+        }
+
         let little_again = rig.open_little_ardia();
         run.check("Little Ardia opens again", little_again.is_some());
         if let (Some(settings), Some(little)) = (settings.as_deref(), little_again.as_deref()) {

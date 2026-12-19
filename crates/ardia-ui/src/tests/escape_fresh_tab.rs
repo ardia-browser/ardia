@@ -88,6 +88,62 @@ fn escape_right_after_new_tab_returns_to_the_previous_tab(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn escape_dismisses_personalize_before_the_new_tab(cx: &mut TestAppContext) {
+    for layout in LAYOUTS {
+        let browser = open_in(cx, layout);
+        let previous = browser.active();
+        let opened = press_new_tab(&browser, cx);
+        for key in [None, Some("tab")] {
+            browser.click(cx, "ntp-customize");
+            assert!(browser.bounds(cx, "personalize-panel").is_some());
+            if let Some(key) = key {
+                browser.keys(cx, key);
+            }
+            browser.keys(cx, "escape");
+            browser.redraw(cx);
+            assert!(browser.bounds(cx, "personalize-panel").is_none());
+            assert_eq!(browser.active(), opened);
+            assert!(browser.update(cx, |view, window, cx| {
+                view.panel.input.read(cx).is_focused(window)
+            }));
+        }
+        browser.keys(cx, "escape");
+        assert_eq!(browser.active(), previous);
+    }
+}
+
+#[gpui::test]
+fn escape_dismisses_release_notes_before_the_new_tab(cx: &mut TestAppContext) {
+    use super::a11y_scenes::frames;
+    use ardia_state::ntp_extras::{NtpExtras, RELEASE_NOTES};
+
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open_with(cx, |host| {
+        host.stage(|staged| {
+            staged.ntp_extras = Some(NtpExtras {
+                release_notes: RELEASE_NOTES.first(),
+                existing_user: true,
+                ..NtpExtras::default()
+            })
+        });
+    });
+    let opened = press_new_tab(&browser, cx);
+    frames(&browser, cx, 900);
+    super::a11y_scenes_browser::press(
+        cx,
+        browser.handle.into(),
+        gpui::accesskit::Role::Button,
+        "What's new in Ardia",
+    );
+    frames(&browser, cx, 800);
+    assert!(browser.bounds(cx, "ntp-notes-page").is_some());
+    browser.keys(cx, "escape");
+    frames(&browser, cx, 400);
+    assert!(browser.bounds(cx, "ntp-notes-page").is_none());
+    assert_eq!(browser.active(), opened);
+}
+
+#[gpui::test]
 fn escape_after_typing_clears_the_query_before_cancelling(cx: &mut TestAppContext) {
     for layout in LAYOUTS {
         let browser = open_in(cx, layout);

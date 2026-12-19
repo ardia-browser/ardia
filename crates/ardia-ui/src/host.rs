@@ -12,8 +12,10 @@ use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image, Window};
 pub use crate::onboarding::OnboardingRecord;
 use crate::pages::reader::ReaderStatus;
 pub use dispatched_new_tab::DispatchedNewTab;
+pub use window_corner::WindowCorner;
 
 mod dispatched_new_tab;
+mod window_corner;
 
 pub const SETTINGS_WINDOW_ID: &str = "settings";
 
@@ -26,21 +28,6 @@ pub struct HostTabView {
     pub tab_id: TabId,
     pub page_view: Option<NativeViewHandle>,
     pub devtools_view: Option<NativeViewHandle>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WindowCorner {
-    pub current: f32,
-    pub windowed: f32,
-}
-
-impl WindowCorner {
-    pub const fn same(radius: f32) -> Self {
-        WindowCorner {
-            current: radius,
-            windowed: radius,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -325,6 +312,15 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
     fn extension_command(&self, _command: ExtensionCommand) {}
+    fn fit_little_ardia(
+        &self,
+        window: &mut Window,
+        frame: gpui::Bounds<gpui::Pixels>,
+        _cx: &mut App,
+    ) {
+        window.resize(frame.size);
+    }
+
     fn open_little_ardia_in_main(&self, window_id: WindowId);
     fn open_utility_window(&self, kind: UtilityWindowKind);
     fn open_onboarding_picker(&self) {

@@ -44,9 +44,15 @@ fn open_little(
         })
         .expect("Little Ardia opens");
     cx.update(|cx| {
-        crate::window_roles::mark_browser_window(handle, window, WindowKind::LittleArdia, cx)
+        let opening = crate::little_handoff::take_opening(window);
+        crate::window_roles::mark_browser_window(
+            handle,
+            window,
+            WindowKind::LittleArdia,
+            Some(&opening),
+            cx,
+        )
     });
-    settle(app, cx);
     handle
 }
 
@@ -103,6 +109,7 @@ impl Desk {
             .window
             .expect("its id");
         let handle = open_little(&app, &little, cx);
+        settle(&app, cx);
         Desk {
             app,
             engine,
@@ -198,6 +205,39 @@ fn settings_rises_with_a_kept_on_top_little_ardia_and_settles_back_once_it_is_re
 }
 
 #[gpui::test]
+fn an_external_link_floats_only_little_ardia_until_settings_is_requested(cx: &mut TestAppContext) {
+    let desk = Desk::open(cx);
+    assert_eq!(toggle(&desk, cx), Some(false));
+    let settings = desk.open_settings(cx);
+    assert!(!kept_on_top(settings, cx));
+
+    let link = desk
+        .app
+        .dispatch_action(Action::OpenWindow {
+            kind: WindowKind::LittleArdia,
+            profile: None,
+            url: Some("https://link.example/".into()),
+            frame: None,
+        })
+        .expect("a link window")
+        .window
+        .expect("its id");
+    crate::little_handoff::link_opened(&link, None);
+    let little = open_little(&desk.app, &link, cx);
+    assert!(kept_on_top(little, cx));
+    assert!(!kept_on_top(settings, cx));
+    cx.update(|cx| crate::window_roles::settle_utilities_after_close(&desk.app, cx));
+    assert!(!kept_on_top(settings, cx));
+    cx.update(|cx| crate::window_roles::restack_utilities(&desk.app, cx));
+    assert!(kept_on_top(settings, cx));
+    cx.update(|cx| {
+        settings
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("Settings is open");
+    });
+}
+
+#[gpui::test]
 fn an_extension_popup_from_little_ardia_opens_as_its_dialog_in_front_of_it(
     cx: &mut TestAppContext,
 ) {
@@ -235,6 +275,7 @@ fn an_extension_popup_from_little_ardia_opens_as_its_dialog_in_front_of_it(
         "Little Ardia itself is a regular X11 window that Keep Window on Top pins"
     );
     let popup_handle = open_little(&desk.app, &popup, cx);
+    settle(&desk.app, cx);
     assert!(
         kept_on_top(popup_handle, cx),
         "the popup joins Little Ardia's kept-on-top layer instead of opening under it"

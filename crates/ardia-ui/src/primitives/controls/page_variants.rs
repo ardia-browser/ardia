@@ -115,13 +115,8 @@ impl super::Checkbox {
 }
 
 impl super::Slider {
-    pub(crate) fn inset_track(
-        id: SharedString,
-        label: &'static str,
-        value: String,
-        thumb: f32,
-    ) -> Stateful<Div> {
-        Self::custom_track(id, label, value).px(px(thumb / 2.))
+    pub(crate) fn inset_track(self, thumb: f32) -> Stateful<Div> {
+        self.adjustable_track().px(px(thumb / 2.))
     }
 }
 

@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::scale::px;
 use crate::sidebar::motion_clock;
+use gpui::accesskit::{Action as AccessibilityAction, ActionData};
 use gpui::{
     App, Bounds, DragMoveEvent, ElementId, Hsla, IntoElement, MouseButton, MouseDownEvent,
     ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, canvas, div, prelude::*,
@@ -230,6 +231,19 @@ impl Toggle {
 
 impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let enabled = self.on_toggle.is_some() && !self.disabled;
+        let focus = keyboard_focus(&self.id, enabled, window, cx);
+        let focused = enabled && focus.is_focused(window);
+        let control = |row: gpui::Div| {
+            row.id(self.id.clone())
+                .role(Role::Switch)
+                .when_some(self.label.clone(), |row, label| {
+                    row.aria_label(crate::i18n::shared(label))
+                })
+                .aria_disabled(!enabled)
+                .a11y_toggled(self.on)
+                .when(enabled, |row| keyboard_only(row, &focus))
+        };
         #[cfg(target_os = "macos")]
         if self.p.glass
             && let Some(handler) = self.on_toggle.clone()
@@ -247,8 +261,34 @@ impl RenderOnce for Toggle {
                     gpui::BackdropAppearance::Light
                 },
             };
-            if let Some(native) = self.look.glass_switch().element(spec, handler, window, cx) {
-                return native.into_any_element();
+            let switch = self.look.glass_switch();
+            if let Some(native) = switch.element(spec, handler.clone(), window, cx) {
+                let next = !self.on;
+                return control(native)
+                    .relative()
+                    .when(focused, |row| {
+                        row.child(focus_ring(
+                            self.p.form_accent,
+                            capsule(switch.dimensions().1),
+                            false,
+                        ))
+                    })
+                    .when(enabled, |row| {
+                        let keyboard = handler.clone();
+                        row.on_click(move |event, window, cx| {
+                            if event.is_keyboard() {
+                                cx.stop_propagation();
+                                keyboard(next, window, cx);
+                            }
+                        })
+                        .on_a11y_action(
+                            AccessibilityAction::Click,
+                            move |_, window, cx| {
+                                handler(next, window, cx);
+                            },
+                        )
+                    })
+                    .into_any_element();
             }
         }
         let now = motion_clock::now();
@@ -266,17 +306,12 @@ impl RenderOnce for Toggle {
         }
         let asks_first = self.asks_first;
         let handler = self.on_toggle.filter(|_| !self.disabled);
-        let focus = keyboard_focus(&self.id, handler.is_some(), window, cx);
-        let focused = handler.is_some() && focus.is_focused(window);
         let corner = capsule(m.height);
-        keyboard_only(div().id(self.id), &focus)
-            .a11y_maybe(Role::Switch, self.label)
+        control(div())
             .when_some(
                 self.observed_control.filter(|_| !asks_first),
                 |this, tag| this.observe_control_click(tag),
             )
-            .aria_disabled(self.disabled)
-            .a11y_toggled(on)
             .flex_none()
             .p(px(SWITCH_HIT_SLOP))
             .m(px(-SWITCH_HIT_SLOP))
@@ -390,12 +425,42 @@ pub fn slider_well(key: &'static str) -> gpui::Div {
         .px(px(SLIDER_THUMB_ROOM))
 }
 
+#[derive(Clone, Copy)]
+struct SliderRange {
+    min: f64,
+    max: f64,
+}
+
+impl SliderRange {
+    fn numeric_value(self, value: f32, steps: Option<u32>) -> f64 {
+        let fraction = match steps {
+            Some(n) if n > 0 => f64::from((value * n as f32).round()) / f64::from(n),
+            _ => f64::from(value),
+        };
+        self.min + fraction * (self.max - self.min)
+    }
+
+    fn requested_value(self, data: Option<&ActionData>, steps: Option<u32>) -> Option<f32> {
+        let requested = match data? {
+            ActionData::NumericValue(number) => *number,
+            ActionData::Value(text) => text.trim().parse::<f64>().ok()?,
+            _ => return None,
+        };
+        if !requested.is_finite() {
+            return None;
+        }
+        let value = ((requested - self.min) / (self.max - self.min)).clamp(0., 1.);
+        Some(snapped(value as f32, steps))
+    }
+}
+
 #[derive(IntoElement)]
 pub struct Slider {
     id: ElementId,
     key: u64,
     value: f32,
     steps: Option<u32>,
+    range: SliderRange,
     keyboard: Option<(SharedString, SharedString)>,
     contained: bool,
     p: Palette,
@@ -415,6 +480,7 @@ impl Slider {
             key,
             value: value.clamp(0.0, 1.0),
             steps: None,
+            range: SliderRange { min: 0., max: 100. },
             keyboard: None,
             contained: false,
             p: *p,
@@ -432,6 +498,17 @@ impl Slider {
         self
     }
 
+    pub fn whole_range(mut self, min: u32, max: u32) -> Self {
+        if min < max {
+            self.steps = Some(max - min);
+            self.range = SliderRange {
+                min: f64::from(min),
+                max: f64::from(max),
+            };
+        }
+        self
+    }
+
     pub fn keyboard(
         mut self,
         label: impl Into<SharedString>,
@@ -445,6 +522,79 @@ impl Slider {
         self.on_change = Some(Rc::new(handler));
         self
     }
+    pub(crate) fn maximum(mut self, max: f64) -> Self {
+        if max.is_finite() && max > self.range.min {
+            self.range.max = max;
+        }
+        self
+    }
+
+    fn control(self) -> gpui::Stateful<gpui::Div> {
+        let value = self.value;
+        let steps = self.steps;
+        let range = self.range;
+        let step = (range.max - range.min) / f64::from(steps.filter(|n| *n > 0).unwrap_or(10));
+        let numeric = range.numeric_value(value, steps);
+        let (label, shown) = self
+            .keyboard
+            .unwrap_or_else(|| ("Slider".into(), format!("{numeric:.0}%").into()));
+        let interactive = self.on_change.is_some();
+        div()
+            .id(self.id)
+            .a11y(Role::Slider, label)
+            .aria_value(shown)
+            .aria_disabled(!interactive)
+            .aria_numeric_value(numeric)
+            .aria_min_numeric_value(range.min)
+            .aria_max_numeric_value(range.max)
+            .aria_numeric_value_step(step)
+            .when_some(self.on_change, |this, handler| {
+                let nudge = |by: i32| {
+                    let handler = handler.clone();
+                    move |_: Option<&ActionData>, window: &mut Window, cx: &mut App| {
+                        handler(slider_nudged(value, steps, by), window, cx);
+                    }
+                };
+                let set = handler.clone();
+                this.cursor_pointer()
+                    .on_a11y_action(AccessibilityAction::Increment, nudge(1))
+                    .on_a11y_action(AccessibilityAction::Decrement, nudge(-1))
+                    .on_a11y_action(AccessibilityAction::SetValue, move |data, window, cx| {
+                        if let Some(next) = range.requested_value(data, steps) {
+                            set(next, window, cx);
+                        }
+                    })
+                    .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                        if let Some(next) = slider_key(&event.keystroke, value, steps) {
+                            cx.stop_propagation();
+                            handler(next, window, cx);
+                        }
+                    })
+            })
+            .relative()
+    }
+
+    pub(crate) fn adjustable_track(self) -> gpui::Stateful<gpui::Div> {
+        let interactive = self.on_change.is_some();
+        let accent = self.p.form_accent;
+        self.control()
+            .rounded_full()
+            .when(interactive, |this| keyboard_target(this, accent))
+    }
+}
+
+pub(super) fn keyboard_target(
+    row: gpui::Stateful<gpui::Div>,
+    accent: Hsla,
+) -> gpui::Stateful<gpui::Div> {
+    row.focusable()
+        .tab_stop(true)
+        .on_any_mouse_down(|_, window, _| window.prevent_default())
+        .focus(|style| {
+            style.shadow_outside_only().shadow(vec![
+                gpui::BoxShadow::new(px(0.), px(0.), accent).spread_radius(px(FOCUS_RING_WIDTH)),
+            ])
+        })
 }
 
 impl RenderOnce for Slider {
@@ -458,56 +608,17 @@ impl RenderOnce for Slider {
         let recorded = Rc::clone(&track);
         let drag_track = Rc::clone(&track);
         let pressed = self.on_change.clone();
-        let dragged = self.on_change.clone();
-        let keyed = self.on_change.clone();
-        let focus = self
-            .keyboard
-            .as_ref()
-            .map(|_| keyboard_focus(&self.id, true, window, cx));
-        let ring = focus.as_ref().is_some_and(|focus| focus.is_focused(window));
+        let interactive = pressed.is_some();
+        let focus = keyboard_focus(&self.id, interactive, window, cx);
+        let ring = interactive && focus.is_focused(window);
         let accent = self.p.form_accent;
-        let keyboard = focus.is_some();
-        div()
-            .id(self.id)
-            .when_some(self.keyboard, |this, (label, shown)| {
-                let nudge = |by: i32| {
-                    let handler = keyed.clone();
-                    move |_: Option<&gpui::accesskit::ActionData>,
-                          window: &mut Window,
-                          cx: &mut App| {
-                        if let Some(handler) = &handler {
-                            handler(slider_nudged(value, steps, by), window, cx);
-                        }
-                    }
-                };
-                this.a11y(Role::Slider, label)
-                    .aria_value(shown)
-                    .aria_numeric_value(f64::from(value))
-                    .aria_min_numeric_value(0.0)
-                    .aria_max_numeric_value(1.0)
-                    .on_a11y_action(gpui::accesskit::Action::Increment, nudge(1))
-                    .on_a11y_action(gpui::accesskit::Action::Decrement, nudge(-1))
-            })
-            .when_some(focus, |this, focus| {
-                let handler = keyed.clone();
-                this.track_focus(&focus).on_key_down(
-                    move |event: &gpui::KeyDownEvent, window, cx| {
-                        let Some(next) = slider_key(&event.keystroke, value, steps) else {
-                            return;
-                        };
-                        cx.stop_propagation();
-                        if let Some(handler) = &handler {
-                            handler(next, window, cx);
-                        }
-                    },
-                )
-            })
-            .relative()
+        let p = self.p;
+        self.control()
+            .when(interactive, |this| this.track_focus(&focus))
             .h(px(20.))
             .w_full()
             .flex()
             .items_center()
-            .cursor_pointer()
             .when(contained, |this| this.px(px(knob / 2.)))
             .child(
                 div()
@@ -521,70 +632,63 @@ impl RenderOnce for Slider {
                             .absolute()
                             .size_full(),
                     )
-                    .child(
-                        div()
-                            .h(px(4.))
-                            .w_full()
-                            .rounded_full()
-                            .bg(self.p.switch_off),
-                    )
+                    .child(div().h(px(4.)).w_full().rounded_full().bg(p.switch_off))
                     .child(
                         div()
                             .absolute()
                             .left_0()
                             .h(px(4.))
-                            .w(relative(self.value))
+                            .w(relative(value))
                             .rounded_full()
-                            .bg(self.p.form_accent),
+                            .bg(p.form_accent),
                     )
                     .child(
                         div()
                             .absolute()
-                            .left(relative(self.value))
+                            .left(relative(value))
                             .ml(px(-knob / 2.))
                             .size(px(knob))
                             .rounded_full()
-                            .bg(self.p.knob)
+                            .bg(p.knob)
                             .border(px(0.5))
-                            .border_color(self.p.knob_border)
-                            .shadow(vec![shadow(self.p.shadow.opacity(0.6), 1., 2.5)]),
+                            .border_color(p.knob_border)
+                            .shadow(vec![shadow(p.shadow.opacity(0.6), 1., 2.5)]),
                     ),
             )
             .when(ring, |this| this.child(focus_ring(accent, 10., false)))
-            .on_mouse_down(
-                MouseButton::Left,
-                move |event: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    if keyboard {
+            .when_some(pressed, |this, pressed| {
+                let dragged = pressed.clone();
+                this.on_mouse_down(
+                    MouseButton::Left,
+                    move |event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
                         window.prevent_default();
-                    }
-                    let bounds = track.get();
-                    if let Some(handler) = &pressed {
+                        let bounds = track.get();
                         let value = slider_value(
                             f32::from(event.position.x),
                             f32::from(bounds.left()),
                             f32::from(bounds.size.width),
                             steps,
                         );
-                        handler(value, window, cx);
-                    }
-                },
-            )
-            .on_drag(SliderDrag(key), |_, _, _, cx| cx.new(|_| EmptyDrag))
-            .on_drag_move(move |event: &DragMoveEvent<SliderDrag>, window, cx| {
-                if event.drag(cx).0 != key {
-                    return;
-                }
-                if let Some(handler) = &dragged {
-                    let bounds = drag_track.get();
-                    let value = slider_value(
-                        f32::from(event.event.position.x),
-                        f32::from(bounds.left()),
-                        f32::from(bounds.size.width),
-                        steps,
-                    );
-                    handler(value, window, cx);
-                }
+                        pressed(value, window, cx);
+                    },
+                )
+                .on_drag(SliderDrag(key), |_, _, _, cx| cx.new(|_| EmptyDrag))
+                .on_drag_move(
+                    move |event: &DragMoveEvent<SliderDrag>, window, cx| {
+                        if event.drag(cx).0 != key {
+                            return;
+                        }
+                        let bounds = drag_track.get();
+                        let value = slider_value(
+                            f32::from(event.event.position.x),
+                            f32::from(bounds.left()),
+                            f32::from(bounds.size.width),
+                            steps,
+                        );
+                        dragged(value, window, cx);
+                    },
+                )
             })
     }
 }
@@ -608,7 +712,7 @@ pub struct Checkbox {
     mixed: bool,
     disabled: bool,
     label: SharedString,
-    verbatim: bool,
+    accessibility_label: Option<SharedString>,
     p: Palette,
     on_toggle: Option<ValueHandler<bool>>,
 }
@@ -626,7 +730,7 @@ impl Checkbox {
             mixed: false,
             disabled: false,
             label: crate::i18n::shared(label.into()),
-            verbatim: false,
+            accessibility_label: None,
             p: *p,
             on_toggle: None,
         }
@@ -644,10 +748,15 @@ impl Checkbox {
             mixed: false,
             disabled: false,
             label: label.into(),
-            verbatim: true,
+            accessibility_label: None,
             p: *p,
             on_toggle: None,
         }
+    }
+
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(crate::i18n::shared(label.into()));
+        self
     }
 
     pub fn with_detail(self, detail: impl IntoElement) -> gpui::Div {
@@ -746,7 +855,7 @@ impl RenderOnce for Checkbox {
             window,
             cx,
         );
-        let row = keyboard_only(row, &focus);
+        let row = row.when(interactive, |row| keyboard_only(row, &focus));
         let face = div()
             .flex_none()
             .size(px(CHECK_BOX))
@@ -770,17 +879,15 @@ impl RenderOnce for Checkbox {
             }),
             pressed.scale,
         );
-        row.when(!label.is_empty(), |row| {
-            let row = if self.verbatim {
-                row.a11y_raw(Role::CheckBox, label.clone())
-            } else {
-                row.a11y(Role::CheckBox, label.clone())
-            };
-            row.aria_disabled(self.disabled)
-        })
-        .aria_toggled(match (self.mixed, checked) {
-            (true, _) => crate::primitives::a11y::Toggled::Mixed,
-            (false, on) => crate::primitives::a11y::toggled(on),
+        let name = self.accessibility_label.unwrap_or_else(|| label.clone());
+        row.when(!name.is_empty(), |row| {
+            row.role(Role::CheckBox)
+                .aria_label(name)
+                .aria_disabled(!interactive)
+                .aria_toggled(match (self.mixed, checked) {
+                    (true, _) => crate::primitives::a11y::Toggled::Mixed,
+                    (false, on) => crate::primitives::a11y::toggled(on),
+                })
         })
         .flex()
         .when(label.is_empty(), |row| row.items_center())
@@ -1194,6 +1301,9 @@ pub fn hover_fill_tween(tween: &mut Tween, shown: bool, instant: bool, now: Inst
         );
     }
 }
+
+#[cfg(test)]
+mod form_accessibility;
 
 #[cfg(test)]
 mod form_tests {

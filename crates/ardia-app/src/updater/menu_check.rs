@@ -1,23 +1,33 @@
-use std::cell::Cell;
+use std::cell::RefCell;
 
 use ardia_state::windows::ToastKind;
+use ardia_state::{Action, WindowId};
 use ardia_ui::host::{SwitchPhase, UpdaterState};
+use ardia_ui::popovers::toast;
 
 use crate::coordinator::AppCoordinator;
 
+enum MenuCheck {
+    Idle,
+    Requested,
+    Checking(WindowId, u64),
+}
+
 thread_local! {
-    static ASKED: Cell<bool> = const { Cell::new(false) };
-    static SHOWN: Cell<Option<SwitchPhase>> = const { Cell::new(None) };
+    static REQUEST: RefCell<MenuCheck> = const { RefCell::new(MenuCheck::Idle) };
 }
 
 pub(super) fn asked_from_menu(coordinator: &AppCoordinator) {
-    ASKED.with(|asked| asked.set(true));
-    SHOWN.with(|shown| shown.set(None));
+    REQUEST.with_borrow_mut(|request| {
+        if matches!(request, MenuCheck::Idle) {
+            *request = MenuCheck::Requested;
+        }
+    });
     answer(coordinator);
 }
 
 pub(super) fn answer(coordinator: &AppCoordinator) {
-    if !ASKED.with(Cell::get) {
+    if REQUEST.with_borrow(|request| matches!(request, MenuCheck::Idle)) {
         return;
     }
     let state = super::UPDATER.with(|cell| {
@@ -28,27 +38,18 @@ pub(super) fn answer(coordinator: &AppCoordinator) {
     let Some(state) = state else {
         return;
     };
-    let notice = notice(&state);
-    let shown = SHOWN.with(Cell::get);
-    match decide(shown, notice.as_ref().map(|notice| notice.2)) {
-        Step::Forget => ASKED.with(|asked| asked.set(false)),
-        Step::Wait => {}
-        Step::Show => {
-            let Some((message, kind, phase, settled)) = notice else {
-                return;
-            };
-            let store = coordinator.store();
-            let Some(window) = crate::menu_bridge::focused_window(&store.snapshot()) else {
-                return;
-            };
-            SHOWN.with(|shown| shown.set(Some(phase)));
-            if settled {
-                ASKED.with(|asked| asked.set(false));
-            }
-            let toast =
-                ardia_ui::popovers::toast::toast(message, kind, None, ardia_state::store::now_ms());
-            coordinator.dispatch_quietly(ardia_state::Action::PushToast { window, toast });
-            ardia_telemetry::counts::count(match phase {
+    let action = REQUEST.with_borrow_mut(|request| {
+        request.advance(
+            &state,
+            || coordinator.focused_window(),
+            ardia_state::store::now_ms(),
+        )
+    });
+    if let Some(action) = action {
+        if let Action::PushToast { .. } = &action
+            && let Some(report) = &state.switch_check
+        {
+            ardia_telemetry::counts::count(match report.phase {
                 SwitchPhase::Waiting | SwitchPhase::Checking => "update_menu_check_started",
                 SwitchPhase::UpToDate | SwitchPhase::NewerThanLatest => {
                     "update_menu_check_up_to_date"
@@ -57,44 +58,55 @@ pub(super) fn answer(coordinator: &AppCoordinator) {
                 _ => "update_menu_check_found",
             });
         }
+        coordinator.dispatch_quietly(action);
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Step {
-    Show,
-    Wait,
-    Forget,
-}
-
-fn in_progress(phase: SwitchPhase) -> bool {
-    matches!(phase, SwitchPhase::Waiting | SwitchPhase::Checking)
-}
-
-fn decide(shown: Option<SwitchPhase>, now: Option<SwitchPhase>) -> Step {
-    match (shown, now) {
-        (_, None) => Step::Forget,
-        (Some(shown), Some(now)) if shown == now || (in_progress(shown) && in_progress(now)) => {
-            Step::Wait
+impl MenuCheck {
+    fn advance(
+        &mut self,
+        state: &UpdaterState,
+        focused: impl FnOnce() -> Option<WindowId>,
+        now: i64,
+    ) -> Option<Action> {
+        let Some(report) = &state.switch_check else {
+            return match std::mem::replace(self, Self::Idle) {
+                Self::Checking(window, id) => Some(Action::DismissToast { window, id }),
+                _ => None,
+            };
+        };
+        let progress = matches!(report.phase, SwitchPhase::Waiting | SwitchPhase::Checking);
+        let window = match self {
+            Self::Idle => return None,
+            Self::Requested => focused()?,
+            Self::Checking(..) if progress => return None,
+            Self::Checking(window, _) => window.clone(),
+        };
+        let line = ardia_ui::settings::updates::switch_check_line(
+            Some(state),
+            ardia_ui::settings::updates::APP,
+        )?;
+        let mut toast = match report.phase {
+            SwitchPhase::Waiting | SwitchPhase::Checking => toast::checking(line, now),
+            SwitchPhase::UpToDate | SwitchPhase::NewerThanLatest => toast::copied(line, now),
+            SwitchPhase::Failed => toast::toast(
+                "Couldn't check for updates. Try again in a moment.",
+                ToastKind::Error,
+                None,
+                now,
+            ),
+            _ => toast::toast(line, ToastKind::Info, None, now),
+        };
+        if let Self::Checking(_, id) = self {
+            toast.id = *id;
         }
-        _ => Step::Show,
+        *self = if progress {
+            Self::Checking(window.clone(), toast.id)
+        } else {
+            Self::Idle
+        };
+        Some(Action::PushToast { window, toast })
     }
-}
-
-fn notice(state: &UpdaterState) -> Option<(String, ToastKind, SwitchPhase, bool)> {
-    let phase = state.switch_check.as_ref()?.phase;
-    let app = ardia_ui::settings::updates::APP;
-    let line = ardia_ui::settings::updates::switch_check_line(Some(state), app)?;
-    Some(match phase {
-        SwitchPhase::Waiting | SwitchPhase::Checking => (line, ToastKind::Info, phase, false),
-        SwitchPhase::Failed => (
-            "Couldn't check for updates. Try again in a moment.".to_owned(),
-            ToastKind::Error,
-            phase,
-            true,
-        ),
-        _ => (line, ToastKind::Info, phase, true),
-    })
 }
 
 #[cfg(test)]
@@ -122,42 +134,84 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_menu_check_says_it_is_checking_then_settles_on_the_answer() {
-        let checking = notice(&state(SwitchPhase::Checking, None)).expect("a notice");
-        assert_eq!(checking.0, "Checking Nightly…");
-        assert!(!checking.3);
-        let current = notice(&state(SwitchPhase::UpToDate, None)).expect("a notice");
-        assert_eq!(current.0, "You're up to date on Nightly.");
-        assert!(current.3);
-        let found = notice(&state(SwitchPhase::Found, Some("0.2.53 Nightly 1"))).expect("a notice");
-        assert_eq!(found.0, "Ardia 0.2.53 Nightly 1 is available on Nightly.");
-        assert!(found.3);
-        let failed = notice(&state(SwitchPhase::Failed, None)).expect("a notice");
-        assert_eq!(failed.1, ToastKind::Error);
-        assert!(failed.3);
+    fn show(
+        request: &mut MenuCheck,
+        state: &UpdaterState,
+        now: i64,
+    ) -> ardia_state::windows::Toast {
+        let Action::PushToast { window, toast } = request
+            .advance(state, || Some(WindowId::new("first")), now)
+            .expect("a notice")
+        else {
+            panic!("expected a toast");
+        };
+        assert_eq!(window, WindowId::new("first"));
+        toast
     }
 
     #[test]
-    fn progress_shows_once_and_the_answer_once() {
-        use SwitchPhase::{Checking, UpToDate, Waiting};
-        assert_eq!(decide(None, Some(Waiting)), Step::Show);
-        assert_eq!(decide(Some(Waiting), Some(Checking)), Step::Wait);
-        assert_eq!(decide(Some(Checking), Some(Checking)), Step::Wait);
-        assert_eq!(decide(Some(Checking), Some(UpToDate)), Step::Show);
-        assert_eq!(decide(None, Some(UpToDate)), Step::Show);
+    fn a_slow_menu_check_settles_in_the_same_window_and_slot() {
+        let mut request = MenuCheck::Requested;
+        let checking = show(&mut request, &state(SwitchPhase::Checking, None), 0);
+        assert_eq!(checking.message, "Checking Nightly…");
+        assert_eq!(checking.icon.as_deref(), Some(toast::SPINNER_ICON));
+        assert_eq!(checking.expires_at, None);
+        let at = toast::TOAST_MS * 2;
+        let current = state(SwitchPhase::UpToDate, None);
+        let Some(Action::PushToast { window, toast }) =
+            request.advance(&current, || Some(WindowId::new("second")), at)
+        else {
+            panic!("expected a result");
+        };
+        assert_eq!(window, WindowId::new("first"));
+        assert_eq!(toast.id, checking.id);
+        assert_eq!(toast.message, "You're up to date on Nightly.");
+        assert_eq!(toast.icon.as_deref(), Some(toast::COPIED_ICON));
+        assert_eq!(toast.expires_at, Some(at + toast::TOAST_MS));
+        assert!(request.advance(&current, || None, at).is_none());
     }
 
     #[test]
-    fn a_check_that_ends_without_an_answer_forgets_the_request() {
-        assert_eq!(decide(None, None), Step::Forget);
-        assert_eq!(decide(Some(SwitchPhase::Checking), None), Step::Forget);
+    fn only_current_versions_get_the_checkmark() {
+        let current = show(
+            &mut MenuCheck::Requested,
+            &state(SwitchPhase::NewerThanLatest, None),
+            0,
+        );
+        assert_eq!(current.icon.as_deref(), Some(toast::COPIED_ICON));
+        let found = show(
+            &mut MenuCheck::Requested,
+            &state(SwitchPhase::Found, Some("0.2.53 Nightly 1")),
+            0,
+        );
+        assert_eq!(
+            found.message,
+            "Ardia 0.2.53 Nightly 1 is available on Nightly."
+        );
+        assert!(found.icon.is_none());
+        let failed = show(
+            &mut MenuCheck::Requested,
+            &state(SwitchPhase::Failed, None),
+            0,
+        );
+        assert_eq!(failed.kind, ToastKind::Error);
+        assert!(failed.icon.is_none());
     }
 
     #[test]
-    fn no_check_running_means_no_notice() {
-        let mut idle = state(SwitchPhase::Checking, None);
-        idle.switch_check = None;
-        assert!(notice(&idle).is_none());
+    fn progress_shows_once_and_is_removed_if_the_check_ends_without_an_answer() {
+        let mut request = MenuCheck::Requested;
+        let waiting = show(&mut request, &state(SwitchPhase::Waiting, None), 0);
+        let mut next = state(SwitchPhase::Checking, None);
+        assert!(request.advance(&next, || None, 1).is_none());
+        next.switch_check = None;
+        assert_eq!(
+            request.advance(&next, || None, 2),
+            Some(Action::DismissToast {
+                window: WindowId::new("first"),
+                id: waiting.id,
+            })
+        );
+        assert!(matches!(request, MenuCheck::Idle));
     }
 }

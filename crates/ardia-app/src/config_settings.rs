@@ -144,7 +144,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("tabCornerRadius", "must be a number from 0 to 20 or null"),
     ("minimalismMode", "must be true or false"),
     ("minimalismPinnedIcons", "must be letters or logos"),
-    ("pageFrame", "must be a number from 0 to 12"),
+    ("pageFrame", "must be a whole number from 0 to 10"),
     ("pageFrameZeroInFullScreen", "must be true or false"),
     ("pageFrameZeroWhenTabsHidden", "must be true or false"),
     ("dragWindowFromAnySite", "must be true or false"),

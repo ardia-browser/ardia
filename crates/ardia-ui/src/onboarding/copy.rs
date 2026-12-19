@@ -68,8 +68,8 @@ pub const LINK_CHOICES: [Choice; 2] = [
     choice("false", "In a new tab"),
 ];
 
-pub const FRAME_DEFAULT: f64 = 9.0;
-pub const FRAME_MAX: f64 = 12.0;
+pub const FRAME_DEFAULT: f64 = ardia_theme::layout::PAGE_FRAME_DEFAULT as f64;
+pub const FRAME_MAX: f64 = ardia_theme::layout::PAGE_FRAME_MAX as f64;
 
 pub const FRAME_CHOICES: [(f64, &str); 3] = [
     (FRAME_DEFAULT, "Framed"),

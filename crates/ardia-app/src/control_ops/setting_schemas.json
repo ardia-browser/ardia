@@ -1318,7 +1318,7 @@
   "schema": {
    "type": "integer",
    "minimum": 0,
-   "maximum": 12
+   "maximum": 10
   },
   "default": 9,
   "writable": true,

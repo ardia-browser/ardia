@@ -441,6 +441,49 @@ fn strip_let_go(browser: &Browser, cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_top_strip_tracks_both_profiles_before_lift_and_reverses_on_cancel(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let s = two_profiles(cx);
+    let browser = s.browser;
+    browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let home = browser.profile();
+    let outgoing = super::support::tab_selector("strip-tab", &s.home_active);
+    let incoming = super::support::tab_selector("strip-tab", &s.work_idle);
+    let rest = browser.drawn(cx, outgoing);
+    let clip = browser.drawn(cx, "tab-strip-clip");
+    let at = clip.center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(at, None, Modifiers::none());
+    visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Began));
+    visual.simulate_event(swipe_event(at, -48.0, gpui::ScrollPhase::Changed));
+    visual.run_until_parked();
+    let first = browser.drawn(cx, outgoing);
+    assert!(
+        first.left() < rest.left(),
+        "the first swipe delta moves the selected tab"
+    );
+    visual.simulate_event(swipe_event(at, -432.0, gpui::ScrollPhase::Changed));
+    visual.run_until_parked();
+    let away = browser.drawn(cx, outgoing);
+    let entering = browser.drawn(cx, incoming);
+    assert!(away.left() < first.left() && entering.intersects(&clip));
+    assert_eq!(browser.profile(), home);
+    visual.simulate_event(swipe_event(at, 100.0, gpui::ScrollPhase::Changed));
+    visual.run_until_parked();
+    let back = browser.drawn(cx, outgoing).left() - away.left();
+    let returning = browser.drawn(cx, incoming).left() - entering.left();
+    assert!(back > gpui::px(0.) && (back - returning).abs() <= gpui::px(1.));
+    visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Cancelled));
+    visual.run_until_parked();
+    strip_let_go(&browser, cx);
+    assert_eq!(browser.profile(), home);
+    assert_eq!(browser.drawn(cx, outgoing), rest);
+    assert!(browser.bounds(cx, incoming).is_none());
+}
+
+#[gpui::test]
 fn a_press_lets_go_of_a_top_strip_swipe_whose_lift_never_reached_the_strip(
     cx: &mut TestAppContext,
 ) {

@@ -114,6 +114,31 @@ fn the_row_menu_removes_one_page_without_asking(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn escape_dismisses_history_menus_one_level_at_a_time(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    visit(&browser, cx, "https://menu.example/", "Menu");
+    open_history(&browser, cx);
+    hover(&browser, cx, "history-link-0");
+    browser.click(cx, "history-more-0");
+    browser.click(cx, "history-menu-open-in");
+    assert!(browser.bounds(cx, "history-submenu").is_some());
+    browser.keys(cx, "escape");
+    assert!(browser.bounds(cx, "history-submenu").is_none());
+    assert!(browser.bounds(cx, "history-menu").is_some());
+    browser.keys(cx, "escape");
+    assert!(browser.bounds(cx, "history-menu").is_none());
+    browser.click(cx, "history-clear-data");
+    browser.click(cx, "clear-range");
+    assert!(browser.bounds(cx, "clear-range-menu").is_some());
+    browser.keys(cx, "escape");
+    assert!(browser.bounds(cx, "clear-range-menu").is_none());
+    assert!(browser.bounds(cx, "clear-data-dialog").is_some());
+    browser.keys(cx, "escape");
+    assert!(browser.bounds(cx, "clear-data-dialog").is_none());
+    assert_eq!(history_urls(&browser).len(), 1);
+}
+
+#[gpui::test]
 fn clear_browsing_data_asks_the_host_for_the_last_hour(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     visit(&browser, cx, "https://recent.example/", "Recent");
@@ -296,6 +321,21 @@ fn copying_a_download_link_from_its_menu_is_counted_as_uncleaned(cx: &mut TestAp
             .and_then(serde_json::Value::as_u64),
         Some(1)
     );
+}
+
+#[gpui::test]
+fn escape_dismisses_the_download_menu_without_running_an_item(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let mut active = finished("d3", "big.iso");
+    active.state = DownloadState::Downloading;
+    browser.upsert_download(cx, active);
+    browser.new_tab(cx, "ardia://downloads");
+    browser.redraw(cx);
+    browser.click(cx, "download-more-d3");
+    assert!(browser.bounds(cx, "download-menu").is_some());
+    browser.keys(cx, "escape");
+    assert!(browser.bounds(cx, "download-menu").is_none());
+    assert!(browser.bounds(cx, "download-card").is_some());
 }
 
 #[gpui::test]

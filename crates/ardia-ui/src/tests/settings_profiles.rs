@@ -1247,6 +1247,22 @@ fn fitted_popup_empty_arc_menu_ignores_enter_and_closes_on_escape(cx: &mut TestA
 }
 
 #[gpui::test]
+fn escape_dismisses_the_texture_menu_before_personalize(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let mut v = open_personalize(&browser, cx);
+    let btn = personalize_bounds(&mut v, &browser, "texture");
+    click_at(&mut v, btn.center());
+    bounds(&mut v, "menu-item:tweed");
+    v.simulate_keystrokes("escape");
+    v.run_until_parked();
+    assert!(v.debug_bounds("menu-item:tweed").is_none());
+    bounds(&mut v, "personalize-panel");
+    v.simulate_keystrokes("escape");
+    v.run_until_parked();
+    assert!(v.debug_bounds("personalize-panel").is_none());
+}
+
+#[gpui::test]
 fn fitted_popup_personalize_texture(cx: &mut TestAppContext) {
     let browser = Browser::open_with(cx, |_| {});
     let mut v = open_personalize(&browser, cx);

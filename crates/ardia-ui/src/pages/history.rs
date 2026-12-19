@@ -906,6 +906,7 @@ fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> 
                                 .when(show_controls || selecting, |this| {
                                     this.child(
                                         Checkbox::new(("history-check", at), selected, "", &p)
+                                            .accessibility_label(format!("Select {title}"))
                                             .on_toggle(move |_, window, cx| {
                                                 let shift = window.modifiers().shift;
                                                 toggle.toggle(&toggle_url, shift, window, cx)
@@ -1293,7 +1294,8 @@ fn row_menu(ctx: &Ctx, menu: RowMenu) -> AnyElement {
         .with_priority(3)
     });
     let dismiss = ctx.clone();
-    div()
+    let escape = ctx.clone();
+    let layer = div()
         .absolute()
         .top_0()
         .left_0()
@@ -1321,7 +1323,20 @@ fn row_menu(ctx: &Ctx, menu: RowMenu) -> AnyElement {
             )
             .with_priority(2),
         )
-        .children(submenu)
+        .children(submenu);
+    crate::primitives::sheets::SheetFocus::new("history-menu", layer)
+        .on_dismiss(move |_, cx| {
+            escape.ui.update(cx, |ui, cx| {
+                if let Some(menu) = ui.menu.as_mut()
+                    && menu.open_in
+                {
+                    menu.open_in = false;
+                } else {
+                    ui.menu = None;
+                }
+                cx.notify();
+            })
+        })
         .into_any_element()
 }
 
@@ -1349,6 +1364,7 @@ fn clear_dialog(
         Row::new(id, &p)
             .icon(
                 Checkbox::new(SharedString::from(format!("{id}-box")), checked, "", &p)
+                    .accessibility_label(title)
                     .disabled(busy)
                     .on_toggle(move |value, _, cx| on(value, cx)),
             )
@@ -1359,6 +1375,7 @@ fn clear_dialog(
     let range_rows = dialog.range_open.then(|| {
         div().absolute().top(px(PUSH_HEIGHT)).left_0().child(
             popover("clear-range-menu", p.glass, RANGE_MIN_WIDTH + 20., &p)
+                .debug_selector(|| "clear-range-menu".into())
                 .occlude()
                 .children(ClearRange::ALL.iter().map(|range| {
                     let pick = ctx.clone();
@@ -1384,7 +1401,18 @@ fn clear_dialog(
     crate::primitives::sheets::Dialog::sheet(clear_dialog_id(&ctx.tab), SheetSize::M, &p)
         .focus(focus)
         .selector("clear-data-dialog")
-        .on_dismiss(move |_, cx| close_clear(&dismiss, cx))
+        .on_dismiss(move |_, cx| {
+            if dialog.range_open {
+                dismiss.ui.update(cx, |ui, cx| {
+                    if let Some(clear) = ui.clear.as_mut() {
+                        clear.range_open = false;
+                    }
+                    cx.notify();
+                });
+            } else {
+                close_clear(&dismiss, cx);
+            }
+        })
         .on_submit(move |_, cx| start_clear(&keys, cx))
         .child(dialog_title(
             "Clear Browsing Data",

@@ -183,8 +183,7 @@ impl Gallery {
             (
                 "Focus ring",
                 border::FOCUS,
-                p.form_accent
-                    .opacity(crate::primitives::controls::FOCUS_RING_ALPHA),
+                p.form_accent,
                 "Show keyboard focus",
             ),
         ];

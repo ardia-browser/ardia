@@ -267,7 +267,8 @@ impl RenderOnce for ArtworkButton {
         } else {
             div()
                 .id(self.id.clone())
-                .a11y_button(self.label.clone())
+                .role(Role::Button)
+                .aria_label(self.label.clone())
                 .aria_disabled(true)
         };
         let focused = self
@@ -282,7 +283,7 @@ impl RenderOnce for ArtworkButton {
         base.when_some(self.selector.take(), |this, name| {
             this.debug_selector(move || name.to_string())
         })
-        .when_some(self.keyboard.take(), |this, focus| {
+        .when_some(self.keyboard.take().filter(|_| enabled), |this, focus| {
             keyboard_only(this, &focus)
         })
         .relative()

@@ -104,6 +104,47 @@ unsafe fn place_small(
     }
 }
 
+pub fn fit_little_ardia(window: &gpui::Window, bounds: gpui::Bounds<gpui::Pixels>, cx: &gpui::App) {
+    let Some(native) = crate::host_window::backend::ns_window_of(window) else {
+        return;
+    };
+    let weak = Weak::from_retained(&native);
+    cx.foreground_executor()
+        .spawn(async move {
+            let Some(window) = weak.load() else {
+                return;
+            };
+            let key = Retained::as_ptr(&window) as usize;
+            unsafe {
+                let screen: *mut AnyObject = msg_send![&*window, screen];
+                let style: usize = msg_send![&*window, styleMask];
+                if screen.is_null() || style & super::FULL_SCREEN_MASK != 0 {
+                    return;
+                }
+                let display: NSRect = msg_send![screen, frame];
+                let frame = NSRect::new(
+                    NSPoint::new(
+                        display.origin.x + f64::from(bounds.left().as_f32()),
+                        display.origin.y + display.size.height
+                            - f64::from(bounds.bottom().as_f32()),
+                    ),
+                    NSSize::new(
+                        f64::from(bounds.size.width.as_f32()),
+                        f64::from(bounds.size.height.as_f32()),
+                    ),
+                );
+                let _: () = msg_send![&*window, setFrame: frame, display: false];
+                let actual: NSRect = msg_send![&*window, frame];
+                BOOK.with(|book| {
+                    if let Some(watched) = book.borrow_mut().watched.get_mut(&key) {
+                        watched.fit = Some([actual.size.width, actual.size.height]);
+                    }
+                });
+            }
+        })
+        .detach();
+}
+
 fn is_main_window(window: *mut AnyObject) -> bool {
     !window.is_null()
         && BOOK.with(|book| {

@@ -108,6 +108,7 @@ pub fn mark_browser_window(
     handle: gpui::AnyWindowHandle,
     window: &WindowId,
     kind: WindowKind,
+    opening: Option<&crate::little_handoff::Opening>,
     cx: &mut gpui::App,
 ) {
     let layer = browser_layer(kind);
@@ -121,7 +122,9 @@ pub fn mark_browser_window(
         .unwrap_or(false);
     if kept {
         ardia_ui::sidebar::strip_drag::note_window_floating(window, true);
-        settle_utilities(true, cx);
+        if !opening.is_some_and(|opening| opening.from_link) {
+            settle_utilities(true, cx);
+        }
     }
 }
 
@@ -157,6 +160,12 @@ pub fn floating_browser_open(coordinator: &AppCoordinator, cx: &mut gpui::App) -
 pub fn restack_utilities(coordinator: &AppCoordinator, cx: &mut gpui::App) {
     let floating = floating_browser_open(coordinator, cx);
     settle_utilities(floating, cx);
+}
+
+pub(crate) fn settle_utilities_after_close(coordinator: &AppCoordinator, cx: &mut gpui::App) {
+    if !floating_browser_open(coordinator, cx) {
+        settle_utilities(false, cx);
+    }
 }
 
 fn settle_utilities(floating: bool, cx: &mut gpui::App) {

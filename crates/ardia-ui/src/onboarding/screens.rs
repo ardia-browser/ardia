@@ -354,7 +354,7 @@ impl OnboardingWindowView {
                         glass.push(self.slider(
                             "onboarding-tint-amount",
                             "Tint amount",
-                            amount as f32,
+                            (amount * 100., 100.),
                             None,
                             cx,
                             |fraction| {
@@ -550,7 +550,7 @@ impl OnboardingWindowView {
                         .child(self.slider(
                             "onboarding-frame-thickness",
                             "Thickness",
-                            (frame / copy::FRAME_MAX) as f32,
+                            (frame, copy::FRAME_MAX),
                             Some(format!("{frame} pt")),
                             cx,
                             |fraction| {
@@ -656,8 +656,8 @@ impl OnboardingWindowView {
     fn slider(
         &self,
         id: &'static str,
-        label: &str,
-        value: f32,
+        label: &'static str,
+        (value, max): (f64, f64),
         trailing: Option<String>,
         cx: &mut Context<Self>,
         to_patch: impl Fn(f32) -> Map<String, Value> + 'static,
@@ -665,6 +665,7 @@ impl OnboardingWindowView {
         let ink = self.ink();
         let p = self.look.p;
         let weak = cx.weak_entity();
+        let shown = trailing.clone().unwrap_or_else(|| format!("{value:.0}%"));
         div()
             .flex()
             .flex_col()
@@ -676,7 +677,7 @@ impl OnboardingWindowView {
                     .justify_between()
                     .text_size(px(crate::primitives::tokens::type_size::small()))
                     .text_color(ink.subtitle)
-                    .child(SharedString::from(label.to_owned()))
+                    .child(label)
                     .children(trailing.map(|text| {
                         div()
                             .w(px(40.))
@@ -684,14 +685,17 @@ impl OnboardingWindowView {
                             .child(SharedString::from(text))
                     })),
             )
-            .child(div().debug_selector(move || id.into()).child(
-                crate::primitives::controls::Slider::new(id, value.clamp(0.0, 1.0), &p).on_change(
-                    move |fraction, _, cx| {
-                        let patch = to_patch(fraction);
-                        let _ = weak.update(cx, |this, cx| this.change(patch, true, cx));
-                    },
+            .child(
+                div().debug_selector(move || id.into()).child(
+                    crate::primitives::controls::Slider::new(id, (value / max) as f32, &p)
+                        .whole_range(0, max as u32)
+                        .keyboard(label, shown)
+                        .on_change(move |fraction, _, cx| {
+                            let patch = to_patch(fraction);
+                            let _ = weak.update(cx, |this, cx| this.change(patch, true, cx));
+                        }),
                 ),
-            ))
+            )
             .into_any_element()
     }
 

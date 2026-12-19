@@ -49,7 +49,7 @@ impl Shell {
                     let _ = handle.update(cx, |_, window, _| window.remove_window());
                 }
                 self.coordinator.unregister_gpui_window(window);
-                crate::window_roles::restack_utilities(&self.coordinator, cx);
+                crate::window_roles::settle_utilities_after_close(&self.coordinator, cx);
             }
             ShellEffect::FocusWindow { window } => self.request_focus(window, None, cx),
             ShellEffect::FocusWindowWithToken { window, token } => {

@@ -16,13 +16,14 @@ use crate::msg::Msg;
 use crate::popovers::toast_keys::{self, keycap_chars};
 use crate::popovers::toast_motion::{self, IconMotion, Pose};
 use crate::primitives::a11y::{Accessible, Role};
+use crate::primitives::controls::spinner;
 use crate::primitives::icons::{Icon, IconElement, symbol_icon};
 use crate::primitives::presence::inert;
 use crate::primitives::toasts::{
     TOAST_ICON, TOAST_ICON_BOX, chip_button, chip_button_focusable, toast_capsule,
     toast_card_lines as sheet_toast, toast_glyph,
 };
-use crate::primitives::tokens::{duration, opacity, space, toast_layout};
+use crate::primitives::tokens::{Curve, duration, opacity, space, toast_layout, type_size};
 use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
@@ -38,6 +39,7 @@ pub const NEW_TAB_TITLE: &str = "New Tab Created";
 pub const NEW_TAB_LABEL: &str = "New tab opened. Go to the new tab.";
 pub const NEW_TAB_ICON: &str = "plus.square.on.square";
 pub const NEW_TAB_MS: i64 = 3_500;
+pub const SPINNER_ICON: &str = "spinner";
 pub const COPIED_ICON: &str = "checkmark.circle.fill";
 pub const PRESSED_OPACITY: f32 = opacity::STRONG;
 pub const STACK_SLIDE: Duration = duration::BASE;
@@ -251,6 +253,13 @@ pub fn new_tab_toast(tab: &TabId, now: i64) -> Toast {
     );
     shown.icon = Some(NEW_TAB_ICON.to_owned());
     shown.expires_at = Some(now + NEW_TAB_MS);
+    shown
+}
+
+pub fn checking(message: impl Into<String>, now: i64) -> Toast {
+    let mut shown = toast(message, ToastKind::Info, None, now);
+    shown.icon = Some(SPINNER_ICON.to_owned());
+    shown.expires_at = None;
     shown
 }
 
@@ -799,20 +808,38 @@ pub fn fits_capsule(toast: &Toast, room: Option<f32>) -> bool {
 fn toast_glyph_of(
     c: &Chrome,
     toast: &Toast,
-    late: i64,
+    age: f32,
     still: bool,
-    now: i64,
+    completion: Option<&stack::Completion>,
 ) -> Option<AnyElement> {
-    let (symbol, fallback) = toast_icon(toast)?;
     let color = c.p.icon;
-    let age = (now - toast.created_at - late).max(0) as f32;
+    let spinning =
+        || toast_glyph(spinner(TOAST_ICON, color)).debug_selector(|| "toast-spinner".into());
+    if toast.icon.as_deref() == Some(SPINNER_ICON) {
+        return Some(spinning().into_any_element());
+    }
+    let (symbol, fallback) = toast_icon(toast)?;
+    let age = completion.map_or(age, |change| change.age);
     let motion = icon_motion(toast).filter(|motion| !still && motion.running(age));
-    Some(toast_icon_frame(
-        symbol,
-        fallback,
-        color,
-        motion.map(|motion| (motion, age)),
-    ))
+    let glyph = toast_icon_frame(symbol, fallback, color, motion.map(|motion| (motion, age)));
+    if completion.is_some() && age < toast_motion::COPIED_CIRCLE_AT + toast_motion::COPIED_CIRCLE_MS
+    {
+        return Some(
+            div()
+                .relative()
+                .flex_none()
+                .size(px(TOAST_ICON_BOX))
+                .child(
+                    spinning()
+                        .absolute()
+                        .inset_0()
+                        .opacity(1. - toast_motion::copied_frame(age).circle),
+                )
+                .child(glyph)
+                .into_any_element(),
+        );
+    }
+    Some(glyph)
 }
 
 pub fn toast_icon_frame(
@@ -920,8 +947,50 @@ fn new_tab_layers(symbol: SharedString, fallback: Icon, color: Hsla, age: f32) -
     ]
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct CardMotion {
+#[derive(IntoElement)]
+struct ChangingTitle {
+    previous: SharedString,
+    current: SharedString,
+    progress: f32,
+}
+
+impl gpui::RenderOnce for ChangingTitle {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let width = |text: &SharedString| {
+            let run = window.text_style().to_run(text.len());
+            window
+                .text_system()
+                .layout_line(text.clone(), px(type_size::body()), &[run], None)
+                .width
+        };
+        let start = width(&self.previous);
+        let end = width(&self.current);
+        let t = self.progress;
+        let width = start + (end - start) * Curve::Enter.ease(t);
+        div()
+            .debug_selector(|| "toast-changing-title".into())
+            .relative()
+            .w(width)
+            .child(
+                div()
+                    .w(end)
+                    .opacity((2. * t - 1.).max(0.))
+                    .child(self.current),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(start)
+                    .opacity((1. - 2. * t).max(0.))
+                    .child(self.previous),
+            )
+    }
+}
+
+struct CardMotion<'a> {
+    completion: Option<&'a stack::Completion>,
     late: i64,
     arrived: i64,
     now: i64,
@@ -936,9 +1005,10 @@ fn toast_card(
     toast: &Toast,
     room: f32,
     focusable: bool,
-    motion: CardMotion,
+    motion: CardMotion<'_>,
 ) -> AnyElement {
     let CardMotion {
+        completion,
         late,
         arrived,
         now,
@@ -964,7 +1034,8 @@ fn toast_card(
         None => (toast.message.clone(), None),
     };
     let id = toast.id;
-    let glyph = toast_glyph_of(c, toast, late, still, now);
+    let age = (now - toast.created_at - late).max(0) as f32;
+    let glyph = toast_glyph_of(c, toast, age, still, completion);
     let opened = opened_tab(toast).map(str::to_owned);
     let pressed_hover = c.p.row_hover;
     let keys = hinted_keys(toast);
@@ -979,9 +1050,21 @@ fn toast_card(
             .into_any_element()
     });
     let card = if fits_capsule(toast, Some(room)) {
+        let title = SharedString::from(title);
+        let span = duration::ms(duration::MEDIUM);
+        let label = if let Some(change) = completion.filter(|change| change.age < span) {
+            ChangingTitle {
+                previous: change.previous.clone(),
+                current: title,
+                progress: change.age / span,
+            }
+            .into_any_element()
+        } else {
+            title.into_any_element()
+        };
         toast_capsule(
             &p,
-            SharedString::from(title),
+            label,
             glyph,
             Some(room),
             opened.as_ref().map(|_| pressed_hover),
@@ -1017,10 +1100,18 @@ fn toast_card(
                 )
             })
         })
-        .when_some(
-            keys.map(|keys| format!("{} {keys}", toast.message)),
-            |card, label| card.a11y_raw(Role::Status, label),
-        )
+        .when(opened.is_none(), |card| {
+            let role = if toast.kind == ToastKind::Error {
+                Role::Alert
+            } else {
+                Role::Status
+            };
+            let label = keys.map_or_else(
+                || toast.message.clone(),
+                |keys| format!("{} {keys}", toast.message),
+            );
+            card.a11y_raw(role, label)
+        })
         .when_some(opened, |card, tab| {
             let command = SharedString::from(format!("{NEW_TAB_ACTION}{tab}"));
             card.a11y_button(NEW_TAB_LABEL)
@@ -1079,7 +1170,8 @@ pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Statef
         lean_left,
         lean_right,
     } = placement::stack(c.layout, page, &placed);
-    let motion = |late, arrived, leave_start, recovery, departing| CardMotion {
+    let motion = |completion, late, arrived, leave_start, recovery, departing| CardMotion {
+        completion,
         late,
         arrived,
         now: now_ms,
@@ -1114,6 +1206,7 @@ pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Statef
                         page.w,
                         focus_owner == Some(toast.id),
                         motion(
+                            stack.completion(toast),
                             late,
                             stack.carried(toast),
                             stack.leave_start_for(toast, &c.ui.toast_hold),
@@ -1140,7 +1233,7 @@ pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Statef
                         &departure.toast,
                         page.w,
                         false,
-                        motion(0, 0, None, Pose::REST, Some(faded)),
+                        motion(None, 0, 0, None, Pose::REST, Some(faded)),
                     )))
             })),
     )
@@ -1371,6 +1464,33 @@ mod tests {
         while at <= to {
             stack.note_painted(&[toast], at, still);
             at += 16;
+        }
+    }
+
+    #[test]
+    fn completing_a_toast_after_idle_time_restarts_only_the_icon_animation() {
+        let checking = checking("Checking Nightly…", 0);
+        let mut current = copied("You're up to date on Nightly.", 5_000);
+        current.id = checking.id;
+        current.created_at = checking.created_at;
+        for still in [false, true] {
+            let mut stack = ToastStack::default();
+            paint_frames(
+                &mut stack,
+                &checking,
+                0,
+                toast_motion::ARRIVE_MS as i64 + 16,
+                still,
+            );
+            assert!(stack.note_painted(&[&current], 5_000, still).is_empty());
+            assert_eq!(stack.as_shown(&current).expires_at, Some(5_000 + TOAST_MS));
+            assert_eq!(stack.moving(&[&current], 5_000, still, false), !still);
+            assert_eq!(
+                stack.completion(&current).map(|c| c.age),
+                (!still).then_some(0.)
+            );
+            paint_frames(&mut stack, &current, 5_016, 5_640, still);
+            assert!(!stack.moving(&[&current], 5_640, still, false));
         }
     }
 

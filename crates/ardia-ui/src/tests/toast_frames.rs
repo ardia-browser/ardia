@@ -4,9 +4,9 @@ use ardia_state::Action;
 use ardia_state::windows::{Toast, ToastKind};
 use gpui::TestAppContext;
 
-use super::support::{Browser, SteppedClock};
+use super::support::{Browser, InWindow, SteppedClock};
 use crate::UiHost;
-use crate::popovers::toast::{copied, toast};
+use crate::popovers::toast::{TOAST_MS, checking, copied, toast};
 use crate::popovers::toast_motion::{ARRIVE_DROP, ARRIVE_MS, LEAVE_MS, LEAVE_RISE};
 use crate::sidebar::motion_clock;
 
@@ -31,7 +31,7 @@ fn step(browser: &Browser, cx: &mut TestAppContext) {
     browser.redraw(cx);
 }
 
-fn settle(browser: &Browser, cx: &mut TestAppContext, ms: f32) {
+pub(super) fn settle(browser: &Browser, cx: &mut TestAppContext, ms: f32) {
     for _ in 0..(ms / FRAME.as_millis() as f32).ceil() as usize {
         step(browser, cx);
     }
@@ -58,6 +58,88 @@ fn largest_step(values: &[f32]) -> f32 {
         .windows(2)
         .map(|pair| (pair[1] - pair[0]).abs())
         .fold(0.0, f32::max)
+}
+
+#[gpui::test]
+fn toast_announcements_reflect_the_current_message_and_urgency(cx: &mut TestAppContext) {
+    use gpui::accesskit::{Live, Role};
+
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    browser.update(cx, |_, window, _| window.activate_a11y_for_tests());
+    let now = motion_clock::now_ms();
+    let mut id = None;
+    for (mut next, role, live) in [
+        (checking("Checking…", now), Role::Status, Live::Polite),
+        (copied("Up to date", now), Role::Status, Live::Polite),
+        (
+            toast("Check failed", ToastKind::Error, None, now),
+            Role::Alert,
+            Live::Assertive,
+        ),
+    ] {
+        next.id = *id.get_or_insert(next.id);
+        let text = next.message.clone();
+        push(&browser, cx, next);
+        settle(&browser, cx, ARRIVE_MS);
+        cx.in_window(browser.handle.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let tree = window.a11y_tree_for_tests().unwrap();
+            let node = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.role() == role && node.label() == Some(text.as_str()))
+                .expect("toast message");
+            assert_eq!(node.1.live(), Some(live));
+        });
+    }
+}
+
+#[gpui::test]
+fn a_slow_update_check_animates_one_toast_in_place(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let id = push(
+        &browser,
+        cx,
+        checking("Checking Nightly…", motion_clock::now_ms()),
+    );
+    settle(&browser, cx, ARRIVE_MS);
+    let wait = Duration::from_millis(TOAST_MS as u64 * 2);
+    motion_clock::advance(wait);
+    cx.executor().advance_clock(wait);
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "toast-spinner").is_some());
+    let before = browser.drawn(cx, "toast");
+    let mut current = copied("You're up to date on Nightly.", motion_clock::now_ms());
+    current.id = id;
+    push(&browser, cx, current);
+    assert_eq!(shown_ids(&browser), vec![id]);
+    assert!(browser.bounds(cx, "toast-leaving").is_none());
+    assert!(browser.bounds(cx, "toast-changing-title").is_some());
+    let mut widths = vec![f32::from(before.size.width)];
+    for _ in 0..40 {
+        let frame = browser.drawn(cx, "toast");
+        assert_eq!(frame.top(), before.top());
+        assert!((frame.center().x - before.center().x).abs() <= gpui::px(1.));
+        widths.push(f32::from(frame.size.width));
+        step(&browser, cx);
+    }
+    let growth = widths.last().unwrap() - widths[0];
+    assert!(
+        growth > 0. && largest_step(&widths) < growth / 2.,
+        "{widths:?}"
+    );
+    assert!(browser.bounds(cx, "toast-changing-title").is_none());
+    settle(&browser, cx, crate::popovers::toast_motion::COPIED_SETTLED);
+    assert!(browser.bounds(cx, "toast-spinner").is_none());
+    let life = Duration::from_millis(TOAST_MS as u64);
+    motion_clock::advance(life);
+    cx.executor().advance_clock(life);
+    browser.redraw(cx);
+    settle(&browser, cx, LEAVE_MS as f32 + FRAME.as_millis() as f32);
+    assert!(shown_ids(&browser).is_empty());
 }
 
 #[gpui::test]

@@ -4,7 +4,7 @@ mod utility;
 
 pub use defaults::use_defaults_dir;
 use defaults::{save_string, saved_string};
-pub use placement::place;
+pub use placement::{fit_little_ardia, place};
 pub use utility::{
     place_utility, remember_utility_frame, rescale_utility, saved_utility_placement, utility_native,
 };

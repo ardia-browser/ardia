@@ -279,6 +279,22 @@ fn personalize_hex_field_applies_typed_hex(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn escape_reverts_a_hex_draft_then_dismisses_personalize(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let profile = browser.state().profile_order[0].clone();
+    let mut visual = open_personalize(&browser, cx);
+    let opened = browser.active();
+    focus(&mut visual, &personalize_hex(&browser));
+    retype(&mut visual, "#0a7");
+    keys(&mut visual, "escape");
+    assert!(visual.debug_bounds("personalize-panel").is_some());
+    assert!(stored(&browser, &profile).is_none());
+    keys(&mut visual, "escape");
+    assert!(visual.debug_bounds("personalize-panel").is_none());
+    assert_eq!(browser.active(), opened);
+}
+
+#[gpui::test]
 fn personalize_clicking_the_panel_commits_the_hex_draft(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let profile = browser.state().profile_order[0].clone();

@@ -27,7 +27,7 @@ use crate::primitives::controls::{
     animated_hover_card,
 };
 use crate::primitives::icons::{Icon, icon};
-use crate::primitives::sheets::Dialog;
+use crate::primitives::sheets::{Dialog, SheetFocus};
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::shadows;
 use crate::primitives::tokens::space;
@@ -766,7 +766,8 @@ fn notes_page(
                         )
                 })),
         );
-    div()
+    let escape = close.clone();
+    let page = div()
         .absolute()
         .inset_0()
         .child(
@@ -821,7 +822,9 @@ fn notes_page(
                                 ),
                         ),
                 ),
-        )
+        );
+    SheetFocus::new("ntp-notes-page", page)
+        .on_dismiss(escape)
         .into_any_element()
 }
 

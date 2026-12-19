@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{AppCoordinator, QuitAttempt, ShellEffect};
+use crate::events_pump::SHUTDOWN_FLUSH;
 
 static QUIT_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 
@@ -15,6 +16,7 @@ impl AppCoordinator {
         crate::window_frames::flush_all();
         self.flush_all_deferred_visits();
         if first {
+            self.invalidate_autoplay();
             crate::control_events::emit_quitting();
         }
         self.wake_lifecycle();
@@ -253,7 +255,7 @@ impl AppCoordinator {
         };
         self.mark_quit_handed(attempt.id);
         self.hold_for_quit();
-        if !self.store.flush(crate::events_pump::SHUTDOWN_FLUSH) {
+        if !self.flush() {
             log::warn!("the session didn't finish saving before quitting");
         }
         if !self.answer_engine_quit(true, &engine_attempt) {
@@ -401,6 +403,7 @@ impl AppCoordinator {
         self.system_quit.lock().will_shut_down();
         self.take_quit_attempt(|open| !open.handed_to_engine);
         self.shutting_down.store(true, Ordering::Release);
+        self.invalidate_autoplay();
         crate::webkit::page::flush_history();
     }
 
@@ -550,7 +553,7 @@ impl AppCoordinator {
     }
 
     pub fn flush(&self) -> bool {
-        self.store.flush(crate::events_pump::SHUTDOWN_FLUSH)
+        self.store.flush_before_quit(SHUTDOWN_FLUSH)
     }
 }
 

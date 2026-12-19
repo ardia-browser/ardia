@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Ardia is a macOS-first Chromium browser (GPUI/Rust desktop app in `crates/`, ArdiaCore Chromium framework in `engine/`, Expo phone app in `apps/phone/`, shared cores in `packages/`).
+Ardia is a macOS, windows, linux, ios, android browser (GPUI/Rust desktop app in `crates/`, ArdiaCore Chromium framework in `engine/`, Expo phone app in `apps/phone/`, shared cores in `packages/`).
 
 This file holds universal rules and pointers. Read the domain guide in `.agents/guides/` or the nearest nested `AGENTS.md` before working in that area.
 
@@ -30,7 +30,7 @@ This file holds universal rules and pointers. Read the domain guide in `.agents/
 
 Every change must look right, run faster, fail gracefully, and pipe cleanly.
 
-- **Move fast & work in parallel.** Don't break work into artificial phases or ask about details you can decide. Run independent checks, builds, and subagents in parallel; only timing measurements run sequentially and interleaved with their control.
+- **Move fast, be proactive, & work in parallel.** Don't break work into artificial phases or ask for permission on every step once the direction is clear: when a fix, guard, check, or ops/tooling improvement clearly helps in the long run (within Hard Rules), discern it, build it, and verify it directly. Run independent checks, builds, and subagents in parallel; only timing measurements run sequentially and interleaved with their control.
 - **Goals run until met.** A target ("until 10/10", "until green") continues iterating (fix -> measure -> re-check) until reached or blocked on a user decision. In perf loops, merge only changes that beat run-to-run variance on-device with zero regressions.
 - **Keep desktop behavior in sync.** Check every fix and new capability on macOS, Linux, and Windows. Fix the bug on every affected OS. Add each capability where missing and consolidate existing versions into one shared core with thin platform adapters. Confine `#[cfg(target_os = ...)]` to adapter modules. Keep OS branches out of shared state and UI code. No duplicated logic or silent no-ops.
 - **Every bug gets three questions.** Explain in the PR why it happened, why tests, checks, and review missed it, and where else it occurs. Search the entire repo for the same bug class and reproduce each sibling. Fix all siblings on the affected code path in this PR and file a separate issue for each sibling outside it.
@@ -44,7 +44,8 @@ Every change must look right, run faster, fail gracefully, and pipe cleanly.
   - Shared packages (`packages/`): `node apps/browser/src/conventions.test.mjs`, package tests, and `tsrs` typecheck.
   - Phone (`apps/phone`, `packages/phone`): build full iOS/Android app targets for native Swift/Kotlin changes; keep iPhone and Android at feature parity (`apps/phone/AGENTS.md`).
   - Security & telemetry: add boundary rows in `apps/browser/src/boundaries.json` for untrusted inputs, and add consent-gated counts/timings/error events (`crates/ardia-telemetry`) with zero URLs, titles, or free text.
-- **Issues first, clean git hygiene, manual merge on green gate.** Every PR closes an issue (`Closes #N`). Use a git worktree (`scripts/agent/worktree-setup <dir>`) for isolated PRs, keep per-agent `CARGO_TARGET_DIR` inside `target/<name>`, stage only your own hunks, never pipe `git push` through `tail`/`head`, avoid polling GitHub (use `scripts/agent/land --watch <pr>`), label `land` only when completely ready, and merge by hand (`gh pr merge <pr> --squash`) once the Land gate is green. PRs that add or move visible UI chrome or Settings controls require explicit owner `ui-approved` sign-off regardless of `bug` labels or external PR scope: run `node .github/land/ui-surface.cjs --diff origin/main...HEAD` before taking over or landing UI PRs, and never add `ui-approved` without explicit owner approval in chat after reviewing before/after visual proof.
+- **Issues first, clean git hygiene, manual merge on green gate.** Every PR closes an issue (`Closes #N`). Use a git worktree (`scripts/agent/worktree-setup <dir>`) for isolated PRs, keep per-agent `CARGO_TARGET_DIR` inside `target/<name>`, stage only your own hunks, never pipe `git push` through `tail`/`head`, avoid polling GitHub (use `scripts/agent/land --watch <pr>`), label `land` only when completely ready, and merge by hand (`gh pr merge <pr> --squash`) once the Land gate is green.
+- **Human UI sign-off.** PRs that add or move visible desktop UI chrome or Settings controls require `ui-approved` regardless of `bug` labels or external PR scope. Run `node .github/land/ui-surface.cjs --diff origin/main...HEAD` before taking over or landing UI PRs. After reviewing before/after visual proof, any human contributor or maintainer driving the session can approve the change. They can add `ui-approved` or explicitly ask their agent in chat to add it. Agents must never add it on their own. If neither has label access, ask a maintainer who does.
 
 ## Guides & Skills Map
 

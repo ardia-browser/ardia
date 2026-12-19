@@ -2,9 +2,42 @@ use super::{
     App, AppCoordinator, DownloadsChoice, DownloadsQuestion, Shell, ShellEffect, UnboundedReceiver,
 };
 
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+mod native;
+#[cfg(windows)]
+mod windows;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlatformEffect {
+    ChooseSyncFolder {
+        id: uuid::Uuid,
+        prompt: &'static str,
+    },
+    ApplyAppIcon,
+    UpdateNotice(native::UpdateNotice, crate::counted::Carried),
+}
+
+impl PlatformEffect {
+    pub(super) fn apply(self, shell: &mut Shell, cx: &mut App) {
+        match self {
+            Self::ChooseSyncFolder { id, prompt } => shell.choose_sync_folder(id, prompt, cx),
+            Self::ApplyAppIcon => shell.apply_app_icon(cx),
+            Self::UpdateNotice(notice, carried) => shell.show_update_notice(notice, carried, cx),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct MenuState {}
+
+impl MenuState {
+    pub(super) fn invalidate(&mut self) {}
+}
+
+pub(super) fn install_shift_layer(_: &mut App) {}
+
 impl Shell {
     pub(super) fn sync_menu(&mut self, _: &mut App) {}
-    pub(super) fn invalidate_menu(&mut self) {}
 
     pub(super) async fn wait_for_pump(
         &mut self,
@@ -14,7 +47,7 @@ impl Shell {
         futures::StreamExt::next(wakes).await.is_some()
     }
 
-    pub(super) fn choose_sync_folder(&self, id: uuid::Uuid, prompt: &'static str, cx: &mut App) {
+    fn choose_sync_folder(&self, id: uuid::Uuid, prompt: &'static str, cx: &mut App) {
         if self.coordinator.pending_sync_picker(id) {
             let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
                 files: false,
@@ -33,11 +66,11 @@ impl Shell {
         }
     }
 
-    pub(super) fn apply_app_icon(&self, cx: &mut App) {
+    fn apply_app_icon(&self, cx: &mut App) {
         let coordinator = self.coordinator.weak();
         crate::app_icon_choice::apply_to_windows(cx, move || {
             if let Some(coordinator) = coordinator.upgrade() {
-                coordinator.effect(ShellEffect::ApplyAppIcon);
+                coordinator.effect(ShellEffect::Platform(PlatformEffect::ApplyAppIcon));
             }
         });
     }
@@ -64,26 +97,7 @@ impl Shell {
         );
     }
 
-    #[cfg(any(target_os = "linux", windows))]
     pub(super) fn note_app_active(coordinator: &AppCoordinator, active: bool) {
-        if let Some(hub) = crate::calendar::hub() {
-            hub.note_app_active(coordinator.config().background || active);
-        }
-    }
-
-    #[cfg(not(any(target_os = "linux", windows)))]
-    pub(super) fn note_app_active(_: &AppCoordinator, _: bool) {}
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-impl super::ShellBackend for Shell {
-    fn observe_browser(
-        &self,
-        window: &super::WindowId,
-        _: super::WindowKind,
-        handle: super::AnyWindowHandle,
-        cx: &mut App,
-    ) {
-        crate::host_window::linux::observe(&self.coordinator, window, handle, cx);
+        crate::calendar::note_app_active(coordinator, active);
     }
 }

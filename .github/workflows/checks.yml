@@ -25,6 +25,7 @@ on:
       - "scripts/benchmarks/perf/vs-browsers.md"
       - "apps/site/src/content/release-notes/**"
       - "infra/site/**"
+      - "infra/telemetry/collector/config.yaml"
       - "infra/docs/**"
       - "infra/vault/**"
       - "infra/hexclave-cli/**"
@@ -97,7 +98,7 @@ jobs:
       pin: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.pin == 'true' }}
       vault: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.vault == 'true' }}
       translate: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.translate == 'true' }}
-      repo_shards: ${{ steps.shard-plan.outcome == 'success' && steps.shard-plan.outputs.repo_shards == '[1]' && '[1]' || '[1, 2]' }}
+      repo_shards: ${{ steps.shard-plan.outcome == 'success' && ((steps.shard-plan.outputs.repo_shards == '[1]' && '[1]') || (steps.shard-plan.outputs.repo_shards == '[1,2]' && '[1, 2]') || (steps.shard-plan.outputs.repo_shards == '[1,2,3]' && '[1, 2, 3]') || '[1, 2, 3, 4]') || '[1, 2, 3, 4]' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: github.event_name == 'push'
@@ -161,6 +162,7 @@ jobs:
               - "engine/**"
               - "apps/site/src/content/release-notes/**"
               - "infra/site/**"
+              - "infra/telemetry/collector/config.yaml"
               - "infra/docs/**"
               - "infra/hexclave-cli/**"
               - ".agents/**"
@@ -275,7 +277,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.changes.outputs.repo_shards || '[1, 2]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.repo_shards || '[1, 2, 3, 4]') }}
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0

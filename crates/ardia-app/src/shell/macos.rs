@@ -1,7 +1,29 @@
 use super::{
     AnyWindowHandle, App, AppCoordinator, Arc, DownloadsChoice, DownloadsQuestion, Shell,
-    ShellBackend, ShellMode, ShownWindow, UtilityWindowKind, WindowId, WindowKind, menu,
+    ShellBackend, ShellMode, ShownWindow, UtilityWindowKind, WindowId, WindowKind,
 };
+
+#[path = "menu.rs"]
+mod menu;
+#[cfg(test)]
+#[path = "macos_tests.rs"]
+mod tests;
+
+pub(super) use menu::MenuState;
+pub use menu::{gpui_dock_menu, gpui_menus, localize_menus};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlatformEffect {}
+
+impl PlatformEffect {
+    pub(super) fn apply(self, _: &mut Shell, _: &mut App) {
+        match self {}
+    }
+}
+
+pub(super) fn install_shift_layer(cx: &mut App) {
+    ardia_ui::keybindings::set_shift_layer(crate::global_hotkey::live_shift_layer(), cx);
+}
 
 impl ShellBackend for Shell {
     const SHOW_ONBOARDING_INTRO: bool = true;

@@ -31,6 +31,7 @@ fn with_download(browser: &Browser, cx: &mut TestAppContext) {
             filename: "file.zip".into(),
             path: "/tmp/file.zip".into(),
             state: ardia_state::downloads::DownloadState::Finished,
+            failure_reason: None,
             paused: false,
             dangerous: None,
             received: 10.0,
@@ -193,6 +194,42 @@ fn right_clicking_update_does_not_open_the_window_menu(cx: &mut TestAppContext) 
     visual.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
     assert_eq!(visual.take_window_menu(), None);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn install_intent_prepares_only_a_ready_update_on_focus_or_sustained_hover(
+    cx: &mut TestAppContext,
+) {
+    use super::support::{activate, other_window};
+    use crate::host::UpdateCommand;
+    use crate::primitives::controls::NATIVE_TOOLTIP_DELAY;
+
+    let browser = Browser::open(cx);
+    let other = other_window(cx);
+    let prepared = || {
+        let calls = browser.host.take_calls();
+        assert!(!calls.contains(&HostCall::Update(UpdateCommand::Install)));
+        calls.contains(&HostCall::Update(UpdateCommand::PrepareInstall))
+    };
+    for (pending, ready) in [(downloading(), false), (ready(), true)] {
+        activate(cx, other);
+        browser.host.set_pending_update(pending);
+        browser.redraw(cx);
+        browser.host.take_calls();
+        activate(cx, browser.handle.into());
+        assert_eq!(prepared(), ready);
+        let at = browser.drawn(cx, "update-button").center();
+        let mut visual = browser.visual(cx);
+        visual.simulate_mouse_move(at, None, Modifiers::none());
+        visual.run_until_parked();
+        assert!(!prepared());
+        visual.executor().advance_clock(NATIVE_TOOLTIP_DELAY);
+        visual.run_until_parked();
+        assert_eq!(prepared(), ready);
+        visual.simulate_mouse_move(gpui::point(px(400.0), px(300.0)), None, Modifiers::none());
+        visual.run_until_parked();
+    }
 }
 
 #[gpui::test]

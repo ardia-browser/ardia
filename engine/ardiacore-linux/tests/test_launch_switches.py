@@ -272,8 +272,10 @@ int main(int argc, char** argv) {
     return 0;
   }
   assert(ardiacore::hand_off_launches == (ardiacore::LinuxAppLibraryMode() ? 1 : 0));
-  assert(std::ranges::none_of(ardiacore::hand_off_argv, [](const std::string& arg) {
-    return arg == "--no-startup-window" || arg == "--background" || arg.starts_with("--user-data-dir");
+  const bool own_no_startup_window = std::getenv("FIXTURE_OWN_NO_STARTUP_WINDOW") != nullptr;
+  assert(std::ranges::none_of(ardiacore::hand_off_argv, [own_no_startup_window](const std::string& arg) {
+    return (arg == "--no-startup-window" && !own_no_startup_window) || arg == "--background" ||
+           arg.starts_with("--user-data-dir");
   }));
   ardiacore::DecideTestGateAtStartup();
   assert(ardiacore::SignedForDistribution());
@@ -448,6 +450,8 @@ int main(int argc, char** argv) {
     assert(!config.At("isolated").boolean);
   } else if (scenario == "app-library-data-dir") {
     assert(ardiacore::LinuxAppLibraryMode());
+    assert(command->HasSwitch("no-startup-window"));
+    assert(command->HasSwitch("ardia-added-no-startup-window") == !own_no_startup_window);
     const char* expected = std::getenv("FIXTURE_EXPECTED_DATA_DIR");
     assert(expected != nullptr);
     assert(command->GetSwitchValueNative("ardia-data-dir") == std::string(expected));
@@ -581,7 +585,10 @@ fn main() {
                     self.assertNotIn('--single-process', switches)
                     self.assertEqual([s for s in switches if s.startswith('--js-flags=')], ['--js-flags=' + js])
                     enabled = [f for s in switches if s.startswith('--enable-features=') for f in s.split('=', 1)[1].split(',')]
-                    canvas = platform == 'Linux' or (platform == 'macOS' and sys.platform == 'darwin')
+                    canvas = (
+                        platform in ('Linux', 'Windows Hosted', 'Windows WebUI')
+                        or (platform == 'macOS' and sys.platform in ('darwin', 'win32'))
+                    )
                     self.assertEqual(enabled.count('Canvas2dDeferredFlush'), int(canvas))
                     lists = [s.split('=', 1)[1] for s in switches if s.startswith('--disable-features=')]
                     self.assertEqual(len(lists), 1)
@@ -861,6 +868,16 @@ fn main() {
 
     def test_missing_document_root_is_null(self):
         self.run_case('null-directory', directory='')
+
+    def test_app_library_marks_only_the_no_startup_window_it_adds(self):
+        bundle = self.root / 'app-shortcut'
+        bundle.mkdir()
+        (bundle / 'libardia_app.so').write_text('stub')
+        env = {'FIXTURE_EXE_DIR': str(bundle), 'ARDIA_DATA_DIR': '/tmp/ardia-app',
+               'FIXTURE_EXPECTED_DATA_DIR': '/tmp/ardia-app'}
+        self.run_case('app-library-data-dir', '--app-id=mldnpnnoiloahfhddhobgjeophloidmo', environment=env)
+        self.run_case('app-library-data-dir', '--no-startup-window',
+                      environment={**env, 'FIXTURE_OWN_NO_STARTUP_WINDOW': '1'})
 
     def test_app_library_mode_supports_equals_and_space_separated_data_dir(self):
         bundle = self.root / 'app-library-bundle'

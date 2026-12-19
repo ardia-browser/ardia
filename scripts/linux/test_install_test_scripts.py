@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import pathlib
@@ -23,6 +24,7 @@ work_dir=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -e)
+      if [ "$2" = KEEP_APT_ARCHIVES=1 ]; then keep_archives=1; fi
       if [[ "$2" == CHECK=* ]]; then
         bash -n -c "${{2#CHECK=}}" || exit 2
         echo CHECK >> "$SCRIPTS_SEEN"
@@ -43,6 +45,11 @@ while [ $# -gt 0 ]; do
     bash)
       if [ "$2" = -c ]; then
         bash -n -c "$3" || exit 2
+        if [ -n "${{mounts[/pkg/ardia.deb]:-}}" ]; then
+          if [ -n "${{mounts[/var/cache/apt/archives]:-}}" ]; then [ "${{keep_archives:-}}" = 1 ] || exit 64; fi
+          echo "${{mounts[/var/cache/apt/archives]:-}}" > "$HOME/$image.cache"
+          printf '%s' "$3" > "$HOME/$image.check"
+        fi
         echo bash -c >> "$SCRIPTS_SEEN"
         if [ -n "$work_dir" ] && [[ "$3" == *test-repo-build.sh* ]]; then
           mkdir -p "$work_dir/served/good/v1.0.0" "$work_dir/served/older" "$work_dir/served/keys"
@@ -66,7 +73,7 @@ while [ $# -gt 0 ]; do
     python3)
       echo python3 >> "$SCRIPTS_SEEN"
       exit 0 ;;
-    *) shift ;;
+    *) image=$1; shift ;;
   esac
 done
 exit 64
@@ -78,7 +85,7 @@ SCRIPTS = {
 }
 
 
-def run_with_stub_engine(script, package, root, repo=False):
+def run_with_stub_engine(script, package, root, repo=False, **env):
     tools = root / 'bin'
     tools.mkdir()
     for name in HOST_TOOLS:
@@ -100,7 +107,7 @@ def run_with_stub_engine(script, package, root, repo=False):
     result = subprocess.run(
         ['/usr/bin/env', 'bash', str(script), str(root / package)],
         cwd=root,
-        env={'PATH': str(tools), 'HOME': str(root), 'SCRIPTS_SEEN': str(seen), 'MOUNTS_SEEN': str(mounts)},
+        env={'PATH': str(tools), 'HOME': str(root), 'SCRIPTS_SEEN': str(seen), 'MOUNTS_SEEN': str(mounts), **env},
         capture_output=True,
         text=True,
         timeout=60,
@@ -117,67 +124,179 @@ class InstallTestScriptTests(unittest.TestCase):
     def setUp(self):
         self.assertEqual(MISSING_TOOLS, [], 'ARDIA_REQUIRE_HOST_TOOLS=1 but the host lacks these tools')
 
+    def test_dnf_cache_only_install_and_mirror_fallback(self):
+        command = '''
+source "$1" rpm
+dnf() {
+  echo "$*" >> calls
+  if [ "$1" = --cacheonly ]; then return "$offline"; fi
+  return "$online"
+}
+install findutils
+install which
+'''
+        for hit, offline, online, modes in (
+            ('true', 0, 1, ['--cacheonly', '--cacheonly']),
+            ('true', 1, 0, ['--cacheonly', '--refresh', 'online']),
+            ('true', 1, 42, ['--cacheonly', '--refresh']),
+            ('false', 1, 0, ['online', 'online']),
+        ):
+            with self.subTest(hit=hit, offline=offline, online=online), tempfile.TemporaryDirectory() as scratch:
+                env = dict(PATH=scratch, ARDIA_TOOLS_READY='1', ARDIA_DNF_CACHE_HIT=hit, offline=str(offline), online=str(online))
+                result = subprocess.run([shutil.which('bash'), '-c', command, 'test', HERE / 'install-test-deps.sh'],
+                                        cwd=scratch, env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 42 if online == 42 else 0, result.stderr)
+                calls = (pathlib.Path(scratch) / 'calls').read_text().splitlines()
+                self.assertEqual([next((arg for arg in line.split() if arg in ('--cacheonly', '--refresh')), 'online')
+                                  for line in calls], modes)
+                for line in calls:
+                    self.assertIn('--setopt=tsflags=nodocs', line)
+                    self.assertIn('--setopt=keepcache=True', line)
+                    self.assertIn('--setopt=install_weak_deps=False', line)
+                    self.assertIn('--setopt=max_parallel_downloads=20', line)
+                    self.assertIn('--setopt=timeout=10', line)
+                    self.assertIn('--setopt=minrate=16384', line)
+                    self.assertTrue(line.endswith((' install findutils', ' install which')))
+
+    def test_dnf5_keeps_fedora_download_settings(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            command = """
+source "$1" rpm
+dnf5() { :; }
+dnf() { echo "$*"; }
+install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
+"""
+            result = subprocess.run([shutil.which('bash'), '-c', command, 'test', HERE / 'install-test-deps.sh'],
+                                    env=dict(PATH=scratch, ARDIA_TOOLS_READY='1'), capture_output=True, text=True, check=True)
+            self.assertIn('--setopt=max_parallel_downloads=10', result.stdout)
+            self.assertNotIn('--setopt=timeout=', result.stdout)
+            self.assertNotIn('--setopt=minrate=', result.stdout)
+            self.assertIn('install libgtk-3.so.0()(64bit) (curl or curl-minimal)', result.stdout)
+
     def test_every_script_the_install_tests_run_in_a_container_parses(self):
         for name, (package, expected) in SCRIPTS.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as scratch:
                 result, seen, mounts = run_with_stub_engine(HERE / name, package, pathlib.Path(scratch))
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(sorted(seen), sorted(expected), result.stdout + result.stderr)
-                if name != 'deb-install-test.sh':
+                if name == 'deb-install-test.sh':
+                    self.assertNotIn('/var/cache/apt/archives', mounts)
+                else:
                     self.assertIn('/install-test-deps.sh', mounts)
+
+    def test_deb_apt_archives_are_kept_separately_for_each_image(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            cache = root / 'apt archives'
+            result, _, _ = run_with_stub_engine(HERE / 'deb-install-test.sh', 'ardia.deb', root, ARDIA_DEB_APT_CACHE_DIR=str(cache))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for image in ('debian:13', 'ubuntu:24.04'):
+                archives = cache / image.replace(':', '-')
+                self.assertEqual((root / f'{image}.cache').read_text().strip(), str(archives.resolve()))
+                self.assertTrue(archives.is_dir())
+                check = (root / f'{image}.check').read_text()
+                setup, install = check.split('apt-get update -qq')
+                self.assertIn('force-unsafe-io > /etc/dpkg/dpkg.cfg.d/99-unsafe-io', setup)
+                self.assertIn('rm -f /etc/apt/apt.conf.d/docker-clean', setup)
+                self.assertIn('APT::Keep-Downloaded-Packages "true";', setup.splitlines())
+                self.assertIn('Binary::apt::APT::Keep-Downloaded-Packages "true";', setup.splitlines())
+                self.assertLess(install.index('apt-get satisfy'), install.index('snapshot >/tmp/before'))
+                self.assertIn('diff -u /tmp/before /tmp/after', install)
+
+    @unittest.skipIf([name for name in ('sha256sum', 'timeout') if shutil.which(name) is None] and not TOOLS_REQUIRED,
+                     'needs sha256sum and timeout')
+    def test_release_runs_both_install_checks_alongside_bundling_and_requires_all_three(self):
+        for failure in ('none', 'ubuntu', 'fedora', 'bundle', 'empty'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as scratch:
+                root = pathlib.Path(scratch)
+                (root / 'repo').mkdir()
+                scripts = root / 'scripts/linux'
+                scripts.mkdir(parents=True)
+                install = scripts / 'flatpak-install-test.sh'
+                install.write_text('''#!/usr/bin/env bash
+set -eu
+case "$*" in
+  "--drm --cpu x64 repo ubuntu:24.04") distro=ubuntu ;;
+  "--cpu x64 repo fedora:43") distro=fedora ;;
+  *) echo "unexpected arguments: $*" >&2; exit 64 ;;
+esac
+echo "$distro start"
+echo "$ARDIA_PREFETCHED_IMAGES" > "$distro.started"
+read -r -t 5 signal <> "$distro.pipe"
+echo "$distro $signal" >&2
+if [ "$distro" = fedora ]; then echo done > fedora.finished; fi
+[ "$FAIL" != "$distro" ]
+''')
+                install.chmod(0o755)
+                for distro in ('ubuntu', 'fedora'):
+                    os.mkfifo(root / f'{distro}.pipe')
+                (scripts / 'linux_formats.py').write_text('''
+import os, pathlib, signal, sys, time
+signal.alarm(5)
+assert sys.argv[1:-1] == ['bundle-flatpak', '--cpu', 'x64', '--repo', 'repo', '--destination']
+while not all(pathlib.Path(d + '.started').exists() for d in ('ubuntu', 'fedora')):
+    time.sleep(0.01)
+pathlib.Path('fedora.pipe').write_text('finished\\n')
+while not pathlib.Path('fedora.finished').exists():
+    time.sleep(0.01)
+pathlib.Path('ubuntu.pipe').write_text('finished\\n')
+pathlib.Path(sys.argv[-1]).write_bytes(b'' if os.environ['FAIL'] == 'empty' else b'bundle')
+sys.exit(int(os.environ['FAIL'] == 'bundle'))
+''')
+                package = root / 'Ardia-0.3.0-linux-x64.flatpak'
+                checksum = root / (package.name + '.sha256')
+                checksum.write_text('stale')
+                env = dict(os.environ, CPU='x64', VERSION='0.3.0', GITHUB_RUN_ID='42', GITHUB_STEP_SUMMARY=str(root / 'summary'),
+                           FAIL=failure, ARDIA_PREFETCHED_IMAGES='ubuntu:24.04 fedora:43')
+                result = subprocess.run([HERE / 'bundle-release.sh', 'repo', '.'], cwd=root, env=env,
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout.splitlines()[:4], ['ubuntu start', 'ubuntu finished', 'fedora start', 'fedora finished'])
+                for distro in ('ubuntu', 'fedora'):
+                    self.assertEqual((root / f'{distro}.started').read_text().strip(), env['ARDIA_PREFETCHED_IMAGES'])
+                provenance = (root / 'flatpak-provenance.txt').read_text()
+                if failure == 'none':
+                    digest = hashlib.sha256(package.read_bytes()).hexdigest()
+                    self.assertEqual(checksum.read_text(), f'{digest}  {package.name}\n')
+                    self.assertEqual(provenance, 'flatpak ' + checksum.read_text())
+                    self.assertFalse((root / 'summary').exists())
+                else:
+                    reason = ('flatpak build-bundle failed' if failure in ('bundle', 'empty')
+                              else 'it failed scripts/linux/flatpak-install-test.sh')
+                    self.assertFalse(package.exists())
+                    self.assertFalse(checksum.exists())
+                    self.assertEqual(provenance, f'flatpak dropped: {reason} in run 42\n')
+                    self.assertIn(f'::error::{reason} in run 42', result.stdout)
+                    self.assertIn(f'({reason} in run 42)', (root / 'summary').read_text())
 
     @unittest.skipUnless(shutil.which('flatpak'), 'needs flatpak')
     def test_release_bundles_the_exported_flatpak_and_writes_its_checksum(self):
-        workflow = (HERE.parents[1] / '.github/workflows/linux.yml').read_text()
-        start = workflow.index('flatpak_pkg=')
-        bundle = workflow[start:workflow.index('timed smoke-tar', start)]
-        with tempfile.TemporaryDirectory() as scratch:
-            root = pathlib.Path(scratch)
-            build_x64 = root / 'build-x64'
-            (build_x64 / 'files').mkdir(parents=True)
-            (build_x64 / 'export').mkdir()
-            (build_x64 / 'metadata').write_text('[Application]\nname=dev.ardia.Ardia\nruntime=org.freedesktop.Platform/x86_64/25.08\n')
-            repo_x64 = root / 'repo-x64'
-            subprocess.run(['flatpak', 'build-export', '--arch=x86_64', repo_x64, build_x64, 'stable'], check=True, stdout=subprocess.DEVNULL)
-            env_x64 = dict(os.environ, CPU='x64', VERSION='0.3.0', flatpak_repo=str(repo_x64), out=scratch, logs=scratch)
-            result = subprocess.run(['bash', '-euo', 'pipefail', '-c', bundle + 'wait "$bundle_pid"'],
-                                    cwd=HERE.parents[1], env=env_x64, timeout=30)
-            self.assertEqual(result.returncode, 0, (root / 'flatpak-bundle.log').read_text())
-            package_x64 = root / 'Ardia-0.3.0-linux-x64.flatpak'
-            self.assertGreater(package_x64.stat().st_size, 0)
-            subprocess.run(['sha256sum', '--check', package_x64.name + '.sha256'], cwd=root, check=True)
-
-            env_arm64_defer = dict(os.environ, CPU='arm64', VERSION='0.3.0', flatpak_repo=str(repo_x64), out=scratch, logs=scratch)
-            defer = subprocess.run(['bash', '-euo', 'pipefail', '-c', bundle + 'test -z "$bundle_pid"'],
-                                   cwd=HERE.parents[1], env=env_arm64_defer, timeout=30)
-            self.assertEqual(defer.returncode, 0)
-
-            build_arm64 = root / 'build-arm64'
-            (build_arm64 / 'files').mkdir(parents=True)
-            (build_arm64 / 'export').mkdir()
-            (build_arm64 / 'metadata').write_text('[Application]\nname=dev.ardia.Ardia\nruntime=org.freedesktop.Platform/aarch64/25.08\n')
-            repo_arm64 = root / 'repo-arm64'
-            subprocess.run(['flatpak', 'build-export', '--arch=aarch64', repo_arm64, build_arm64, 'stable'], check=True, stdout=subprocess.DEVNULL)
-            out_arm64 = root / 'linux'
-            out_arm64.mkdir()
-            (out_arm64 / 'provenance.txt').write_text('tar 0000  Ardia-0.3.0-linux-arm64.tar.xz\nflatpak deferred: Ardia-0.3.0-linux-arm64.flatpak\n')
-            subprocess.run(['tar', '-cf', str(out_arm64 / 'flatpak-repo.tar'), '-C', str(repo_arm64), '.'], check=True)
-            job_start = workflow.index('  release-flatpak-arm64:\n')
-            step_start = workflow.index('          set -euo pipefail\n', job_start)
-            step_end = workflow.index('\n      - uses: actions/upload-artifact@', step_start)
-            step_script = '\n'.join(line[10:] for line in workflow[step_start:step_end].splitlines())
-            step_script = step_script.replace('scripts/linux/apt-install.sh flatpak', 'true')
-            summary = root / 'summary.md'
-            env_arm64 = dict(os.environ, VERSION='0.3.0', RUNNER_TEMP=str(root), GITHUB_RUN_ID='42', GITHUB_STEP_SUMMARY=str(summary))
-            bundled = subprocess.run(['bash', '-c', step_script], cwd=HERE.parents[1], env=env_arm64, capture_output=True, text=True, timeout=30)
-            self.assertEqual(bundled.returncode, 0, bundled.stdout + bundled.stderr)
-            package_arm64 = out_arm64 / 'Ardia-0.3.0-linux-arm64.flatpak'
-            self.assertGreater(package_arm64.stat().st_size, 0)
-            subprocess.run(['sha256sum', '--check', package_arm64.name + '.sha256'], cwd=out_arm64, check=True)
-            provenance = (out_arm64 / 'provenance.txt').read_text()
-            self.assertNotIn('flatpak deferred:', provenance)
-            self.assertIn('flatpak ', provenance)
-            self.assertFalse((out_arm64 / 'flatpak-repo.tar').exists())
+        for cpu, arch in (('x64', 'x86_64'), ('arm64', 'aarch64')):
+            with self.subTest(cpu), tempfile.TemporaryDirectory() as scratch:
+                root = pathlib.Path(scratch)
+                build = root / 'build'
+                (build / 'files').mkdir(parents=True)
+                (build / 'export').mkdir()
+                (build / 'metadata').write_text(f'[Application]\nname=dev.ardia.Ardia\nruntime=org.freedesktop.Platform/{arch}/25.08\n')
+                repo = root / 'repo'
+                subprocess.run(['flatpak', 'build-export', f'--arch={arch}', repo, build, 'stable'], check=True, stdout=subprocess.DEVNULL)
+                scripts = root / 'scripts/linux'
+                scripts.mkdir(parents=True)
+                (scripts / 'linux_formats.py').symlink_to(HERE / 'linux_formats.py')
+                (scripts / 'flatpak-install-test.sh').symlink_to('/usr/bin/true')
+                env = dict(os.environ, CPU=cpu, VERSION='0.3.0', GITHUB_RUN_ID='42', GITHUB_STEP_SUMMARY=str(root / 'summary'))
+                subprocess.run([HERE / 'bundle-release.sh', repo, root], cwd=root, env=env, check=True, timeout=30)
+                package = root / f'Ardia-0.3.0-linux-{cpu}.flatpak'
+                self.assertGreater(package.stat().st_size, 0)
+                subprocess.run(['sha256sum', '--check', package.name + '.sha256'], cwd=root, check=True)
+                self.assertEqual((root / 'flatpak-provenance.txt').read_text(), 'flatpak ' + (root / (package.name + '.sha256')).read_text())
+                if cpu == 'x64':
+                    (scripts / 'flatpak-install-test.sh').unlink()
+                    (scripts / 'flatpak-install-test.sh').symlink_to('/usr/bin/false')
+                    subprocess.run([HERE / 'bundle-release.sh', repo, root], cwd=root, env=env, check=True, capture_output=True, timeout=30)
+                    self.assertFalse(package.exists())
+                    self.assertFalse((root / (package.name + '.sha256')).exists())
+                    self.assertIn('flatpak dropped: it failed scripts/linux/flatpak-install-test.sh', (root / 'flatpak-provenance.txt').read_text())
 
     def test_the_flatpak_test_initializes_the_system_repo_for_fedora(self):
         script = (HERE / 'flatpak-install-test.sh').read_text()

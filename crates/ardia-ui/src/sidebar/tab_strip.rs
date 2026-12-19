@@ -3048,6 +3048,7 @@ fn new_tab_buttons(c: &Chrome, count: Option<AnyElement>) -> AnyElement {
                 .on_mouse_down(MouseButton::Right, menu(c.emit.clone()))
                 .child(
                     IconButton::new("strip-new-tab-button", Icon::Plus, c.p)
+                        .observed_control(crate::press_telemetry::dead_click::NEW_TAB)
                         .square(ITEM_HEIGHT, tab_radius())
                         .glyph(NEW_TAB_ICON)
                         .color(row_look::tokens_of(c).new_tab_icon)
@@ -3992,8 +3993,15 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let end_out_store = end_store.clone();
     let p = *c.p;
     let ring = (left - 4.0, frame.right - 4.0);
-    let swipe: crate::sidebar::SwipeHandler =
-        std::rc::Rc::new(crate::sidebar::swipe_handler(c, page_width + flare * 2.0));
+    let index = super::paging_index(c);
+    super::pager::with_pager(window_id, |pager| {
+        pager.sync(&c.window.profile_id, index, now)
+    });
+    let swipe: crate::sidebar::SwipeHandler = std::rc::Rc::new(crate::sidebar::swipe_handler(
+        c,
+        page_width + flare * 2.0,
+        index,
+    ));
     div()
         .id(if frame.floating {
             "tab-strip-floating"
@@ -4240,10 +4248,7 @@ pub fn first_tab_clear_of_card(layout: &crate::window::layout::ChromeLayout, str
 }
 
 pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
-    let frame = c
-        .layout
-        .window_frame
-        .with_full_screen(c.window.is_full_screen());
+    let frame = c.layout.window_frame;
     let platform = crate::window::caption_buttons::platform();
     let left = if crate::window::caption_buttons::strip_slot_empty(platform, frame) {
         strip_left(frame.with_full_screen(true), false)
@@ -4269,7 +4274,7 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
                 platform,
                 false,
                 frame,
-                c.layout.caption_corner.is_some(),
+                crate::window::caption_fit::corner_holds_captions(c, platform),
             )
             .len(),
         )
@@ -4517,6 +4522,42 @@ mod tests {
         assert_eq!(strip_minimum(true, true), 128.0);
         assert_eq!(strip_minimum(false, true), 32.0);
         assert_eq!(strip_minimum(false, false), 64.0);
+    }
+
+    #[gpui::test]
+    fn strip_and_peek_clear_the_native_green_light_at_each_scale(cx: &mut gpui::TestAppContext) {
+        use crate::primitives::theme_bridge::traffic_light_origin;
+        use crate::window::caption_buttons::WindowFrame;
+        use crate::window::layout::{LayoutInput, chrome_layout};
+        use ardia_state::model::EffectiveLayout;
+        use ardia_state::shortcuts::Platform;
+
+        for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
+            let _platform = crate::tests::support::DrawnPlatform::on(cx, platform);
+            crate::scale::for_each_test_scale(|scale| {
+                assert_eq!(strip_left(WindowFrame::own(true), false), 8.0);
+                let left = strip_left(WindowFrame::OWN, false);
+                if platform != Platform::Mac {
+                    assert_eq!(left, 86.0);
+                    return;
+                }
+                for dock in [0.0, 1.0] {
+                    let chrome = chrome_layout(LayoutInput {
+                        dock,
+                        ..LayoutInput::for_tests(EffectiveLayout::TopStrip)
+                    });
+                    let origin = traffic_light_origin(chrome.shown_lights(42.0).unwrap());
+                    assert_eq!(origin.x, gpui::px(20.75 * scale - 7.0));
+                    assert_eq!(origin.y, origin.x);
+                    let green = f32::from(origin.x) + 60.0;
+                    let gap = f32::from(px(left)) - green;
+                    let expected = (65.25 * scale - 53.0).max(8.0 * scale);
+                    assert!((gap - expected).abs() < 0.001);
+                    assert!(!over_peek_edge((green - 0.1) / scale, 1.0, chrome.width));
+                    assert!(over_peek_edge(left, 1.0, chrome.width));
+                }
+            });
+        }
     }
 
     #[test]

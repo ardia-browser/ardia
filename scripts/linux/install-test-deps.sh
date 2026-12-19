@@ -21,7 +21,22 @@ refresh_opensuse() {
 
 install() {
   if ! command -v zypper >/dev/null; then
-    dnf -y -q --setopt=keepcache=True --setopt=install_weak_deps=False --setopt=tsflags=nodocs --setopt=max_parallel_downloads=10 install "$@"
+    local options=(-y -q --setopt=keepcache=True --setopt=install_weak_deps=False --setopt=tsflags=nodocs)
+    if command -v dnf5 >/dev/null; then
+      options+=(--setopt=max_parallel_downloads=10)
+    else
+      options+=(--setopt=max_parallel_downloads=20 --setopt=timeout=10 --setopt=minrate=16384)
+    fi
+    if [ "${ARDIA_DNF_CACHE_HIT:-}" = true ]; then
+      if dnf --cacheonly "${options[@]}" install "$@"; then
+        echo "DNF installed from the distro cache"
+        return 0
+      fi
+      echo "DNF cache incomplete, refreshing repositories"
+      ARDIA_DNF_CACHE_HIT=false
+      options+=(--refresh)
+    fi
+    dnf "${options[@]}" install "$@"
     return
   fi
   local try
@@ -68,6 +83,6 @@ if [ "${ARDIA_TOOLS_READY:-}" != 1 ]; then
   trap 'tail -40 /tmp/tools.log' EXIT
   prepare_tools "$1" >/tmp/tools.log 2>&1
   trap - EXIT
-  grep '^openSUSE refresh' /tmp/tools.log || true
+  grep -E '^(openSUSE refresh|DNF )' /tmp/tools.log || true
   echo "Distro test tools installed in ${SECONDS}s"
 fi

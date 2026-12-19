@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
-use ardia_ui::host::{PendingUpdate, UpdateChannel, UpdaterState};
+use ardia_ui::host::{PendingUpdate, UpdateChannel, UpdateCommand, UpdaterState};
 
 use crate::update_cadence::{self, Cadence};
 
@@ -26,22 +26,16 @@ pub use crate::updater_progress::{
 
 #[cfg(target_os = "macos")]
 pub(crate) mod driver;
-#[cfg(target_os = "macos")]
-#[path = "macos.rs"]
+
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(any(target_os = "linux", windows), path = "desktop/mod.rs")]
 pub(crate) mod platform;
 
-#[cfg(any(target_os = "linux", target_os = "windows", test))]
-#[path = "desktop/mod.rs"]
-pub(crate) mod updater_desktop;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-pub(crate) use updater_desktop as platform;
+#[cfg(all(test, not(any(target_os = "linux", windows))))]
+mod desktop;
 
-#[cfg(target_os = "linux")]
-pub(crate) use crate::linux_update_kind::{present_notice, relaunch_into_update};
-
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-#[path = "unsupported.rs"]
-mod platform;
+pub use platform::STARTS_ON_LAUNCH;
+pub(crate) use platform::prepare_install;
 
 #[cfg(test)]
 mod tests;
@@ -113,12 +107,6 @@ pub fn peek_backend_start() -> Option<BackendStart> {
         })
     })
 }
-
-pub const STARTS_ON_LAUNCH: bool = cfg!(any(
-    target_os = "macos",
-    target_os = "windows",
-    target_os = "linux"
-));
 
 pub fn build_configured() -> bool {
     configured_from(platform::info_string)
@@ -217,6 +205,20 @@ pub(crate) fn start_for(coordinator: &std::sync::Arc<crate::coordinator::AppCoor
         apply_test_pending_update(scratch);
         schedule_deferred_start(scratch, background);
     });
+}
+
+pub(crate) fn command(isolated: bool, background: bool, command: UpdateCommand) {
+    match command {
+        UpdateCommand::SetAutomatic(on) => {
+            with(isolated, background, |updater| updater.set_automatic(on))
+        }
+        UpdateCommand::SetChannel(channel) => {
+            with(isolated, background, |updater| updater.set_channel(channel))
+        }
+        UpdateCommand::Check => with(isolated, background, Updater::check_now),
+        UpdateCommand::PrepareInstall => prepare_install(),
+        UpdateCommand::Install => with(isolated, background, Updater::install_now),
+    }
 }
 
 pub fn with<T>(isolated: bool, background: bool, run: impl FnOnce(&mut Updater) -> T) -> T {
@@ -533,6 +535,7 @@ impl Updater {
 }
 
 pub fn check_for_updates_from_menu(coordinator: &crate::coordinator::AppCoordinator) {
+    prepare_install();
     let (scratch, background) = (
         coordinator.config().scratch,
         coordinator.config().background,

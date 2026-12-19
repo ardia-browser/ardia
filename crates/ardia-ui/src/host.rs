@@ -78,6 +78,7 @@ pub enum UpdateCommand {
     SetAutomatic(bool),
     SetChannel(UpdateChannel),
     Check,
+    PrepareInstall,
     Install,
 }
 
@@ -451,6 +452,8 @@ pub trait UiHost: Send + Sync + 'static {
     fn media_artwork(&self, _profile: &ProfileId, _url: &str) -> Option<Arc<Image>> {
         None
     }
+
+    fn any_media_pip_open(&self) -> bool;
 
     fn media_pip_open(&self, _tab_id: &TabId) -> bool {
         false
@@ -1147,9 +1150,7 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn update_command(&self, command: UpdateCommand) {
-        let _ = command;
-    }
+    fn update_command(&self, _command: UpdateCommand) {}
 
     fn pending_update(&self) -> Option<PendingUpdate> {
         None

@@ -10,6 +10,7 @@
 
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_profile_ops.h"
+#include "ardia/linux/ac_linux_navigation_hold.h"
 #include "ardia/win/ac_calls.h"
 #include "ardia/win/private_sessions.h"
 #include "ardia/win/profile_op_policy.h"
@@ -80,6 +81,18 @@ void ProfileServiceReplied(void* context, const char* json) {
 
 void RunProfileOp(base::DictValue args, Reply reply) {
   PrivateSessions::Get();
+  const std::string* op = args.FindString("op");
+  if (op && (*op == "holdNavigationsUntilRulesetsOf" ||
+             *op == "releaseNavigationHold" ||
+             *op == "releaseNavigationHoldReady")) {
+    const std::string* name = args.FindString("profile");
+    std::move(reply).Run(
+        ardia::RunNavigationHoldOp(name ? FindLoadedProfile(*name) : nullptr,
+                                   *op, args)
+            ? base::DictValue().Set("ok", true)
+            : Error("profile not loaded"));
+    return;
+  }
   auto shared_reply = std::make_shared<Reply>(std::move(reply));
   ardia::desktop::DesktopProfileOpOptions options;
   options.bundled_folder = base::BindOnce(&BundledExtensionsFolder);

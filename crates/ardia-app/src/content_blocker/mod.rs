@@ -69,18 +69,18 @@ pub struct BlockerBook {
     idle_watching: HashSet<EngineProfileId>,
     default_profile: Option<EngineProfileId>,
     default_settled: bool,
-    waiting: Vec<EngineProfileId>,
+    waiting: Vec<(EngineProfileId, bool)>,
     view: Option<ContentBlockerView>,
     session: HashMap<ProfileId, Vec<String>>,
     picking: HashSet<TabId>,
     keys: Option<Arc<PickerKeys>>,
     fail_next: bool,
-    idle_after: Option<Duration>,
     menu_point: Option<menu_pick::MenuPoint>,
     launch_deadline: Option<Instant>,
     launch_reading: bool,
     launch_read_due: Option<Instant>,
     inheriting: HashMap<EngineProfileId, Option<Instant>>,
+    enabling: usize,
 }
 
 impl BlockerBook {
@@ -108,7 +108,7 @@ impl BlockerBook {
         self.locks.remove(&profile);
         self.idle_deadlines.remove(&profile);
         self.idle_watching.remove(&profile);
-        self.waiting.retain(|id| *id != profile);
+        self.waiting.retain(|(id, _)| *id != profile);
         if self.default_profile == Some(profile) {
             self.default_profile = None;
         }
@@ -236,6 +236,16 @@ impl Drop for Inheriting {
     fn drop(&mut self) {
         if let Some(me) = self.0.upgrade() {
             me.bridge.lock().blocker.inheriting.remove(&self.1);
+        }
+    }
+}
+
+struct Enabling(Weak<AppCoordinator>);
+
+impl Drop for Enabling {
+    fn drop(&mut self) {
+        if let Some(me) = self.0.upgrade() {
+            me.bridge.lock().blocker.enabling -= 1;
         }
     }
 }
@@ -495,21 +505,19 @@ impl AppCoordinator {
     }
 
     fn close_blocker_page_when_idle(&self, profile: EngineProfileId) {
-        let now = self.clock_now();
-        let (should_spawn, mut wait) = {
+        let clock = self.clock();
+        let mut due = clock.now() + PAGE_IDLE;
+        {
             let mut bridge = self.bridge.lock();
-            let idle = bridge.blocker.idle_after.unwrap_or(PAGE_IDLE);
-            bridge.blocker.idle_deadlines.insert(profile, now + idle);
-            let should_spawn = bridge.blocker.idle_watching.insert(profile);
-            (should_spawn, idle)
-        };
-        if !should_spawn {
-            return;
+            bridge.blocker.idle_deadlines.insert(profile, due);
+            if !bridge.blocker.idle_watching.insert(profile) {
+                return;
+            }
         }
         let weak = self.weak();
         self.spawn(async move {
             loop {
-                let timed = delay(wait).await.is_ok();
+                let timed = clock.sleep_until("ardia-blocker-timer", due).await.is_ok();
                 let Some(me) = weak.upgrade() else {
                     return;
                 };
@@ -521,15 +529,15 @@ impl AppCoordinator {
                         return;
                     };
                     if timed && deadline > now {
-                        Some(deadline - now)
+                        Some(deadline)
                     } else {
                         bridge.blocker.idle_deadlines.remove(&profile);
                         bridge.blocker.idle_watching.remove(&profile);
                         None
                     }
                 };
-                if let Some(remaining) = next {
-                    wait = remaining;
+                if let Some(deadline) = next {
+                    due = deadline;
                     continue;
                 }
                 me.close_idle_blocker_window(profile);
@@ -751,36 +759,46 @@ impl AppCoordinator {
     }
 
     pub(crate) fn content_blocker_profile_loaded(&self, profile: &ProfileId, id: EngineProfileId) {
-        if profile.is_incognito() {
-            return;
+        if !profile.is_incognito() {
+            self.start_content_blocker(id);
         }
-        let already = self.bridge.lock().blocker.loaded.contains_key(&id);
+    }
+
+    fn start_content_blocker(&self, id: EngineProfileId) {
+        let is_default = self.blocker_default_profile() == Some(id);
+        let launch_deadline = self.clock_now() + LAUNCH_READ_FOR;
+        let (already, off) = {
+            let mut bridge = self.bridge.lock();
+            let blocker = &mut bridge.blocker;
+            let already = if is_default && !blocker.default_settled {
+                let started = blocker.launch_deadline.is_some();
+                blocker.launch_deadline.get_or_insert(launch_deadline);
+                started
+            } else {
+                blocker.loaded.contains_key(&id)
+            };
+            let off = blocker.enabling == 0
+                && blocker
+                    .view
+                    .as_ref()
+                    .is_some_and(|view| view.stats.ready && !view.enabled);
+            (already, off)
+        };
         if already {
             return;
         }
-        let is_default = self.blocker_default_profile() == Some(id);
-        let launching = !self.bridge.lock().blocker.default_settled;
-        if is_default && launching {
-            let deadline = self.clock_now() + LAUNCH_READ_FOR;
-            self.bridge
-                .lock()
-                .blocker
-                .launch_deadline
-                .get_or_insert(deadline);
-        }
-        let hold = !is_default && !launching;
+        let hold = !off && self.hold_blocker_navigations(id);
         match self.blocker_load(id) {
             BlockerLoad::Done(loaded) => {
-                self.content_blocker_extension_loaded(profile, id, is_default, hold, loaded);
+                self.content_blocker_extension_loaded(id, is_default, hold, loaded);
             }
             BlockerLoad::Asked(reply) => {
                 let me = self.weak();
-                let profile = profile.clone();
                 self.spawn(async move {
                     let answer = reply.await;
                     if let Some(me) = me.upgrade() {
                         let loaded = me.blocker_loaded(id, answer);
-                        me.content_blocker_extension_loaded(&profile, id, is_default, hold, loaded);
+                        me.content_blocker_extension_loaded(id, is_default, hold, loaded);
                     }
                 });
             }
@@ -789,54 +807,93 @@ impl AppCoordinator {
 
     fn content_blocker_extension_loaded(
         &self,
-        profile: &ProfileId,
         id: EngineProfileId,
         is_default: bool,
         hold: bool,
         loaded: Result<String, String>,
     ) {
-        let engine = self.engine();
-        let extension = match loaded {
-            Ok(extension) => extension,
-            Err(error) => {
-                if is_default {
-                    self.blocker_default_settled();
-                }
-                log::info!("[blocker] the content blocker didn't load into {profile}: {error}");
-                return;
+        if let Err(error) = loaded {
+            if hold {
+                self.release_blocker_hold(
+                    id,
+                    Some(format!("the content blocker didn't load: {error}")),
+                );
             }
-        };
-        if hold && let Some(engine) = engine.as_ref() {
-            let _ = engine.profile_command(
-                id,
-                ProfileCommand::HoldNavigationsUntilRulesetsOf {
-                    extension_id: extension,
-                },
-            );
+            if is_default {
+                self.blocker_default_settled();
+            }
+            log::info!("[blocker] the content blocker didn't load into profile {id}: {error}");
+            return;
         }
         if !is_default {
             let settled = {
                 let mut bridge = self.bridge.lock();
                 if !bridge.blocker.default_settled {
-                    bridge.blocker.waiting.push(id);
+                    bridge.blocker.waiting.push((id, hold));
                 }
                 bridge.blocker.default_settled
             };
             if settled {
                 self.inherit_default(id, hold);
+            } else if let Some(default) = self.blocker_default_profile() {
+                self.start_content_blocker(default);
             }
             return;
         }
         let me = self.weak();
         let deadline = self.bridge.lock().blocker.launch_deadline;
         let warm = self.blocker_call_with_submission(id, "null".into(), true, None, deadline);
+        let settle = self
+            .clock()
+            .sleep("ardia-blocker-timer", SETTLE_AFTER_LAUNCH);
         self.spawn(async move {
-            let _ = delay(SETTLE_AFTER_LAUNCH).await;
-            let _ = warm.await;
+            let warmed = warm.await;
+            let Some(app) = me.upgrade() else {
+                return;
+            };
+            if hold {
+                app.release_blocker_hold(
+                    id,
+                    warmed
+                        .err()
+                        .map(|error| format!("uBlock Origin didn't start: {error}")),
+                );
+            }
+            if !app.bridge.lock().blocker.waiting.is_empty() {
+                app.blocker_default_settled();
+                return;
+            }
+            drop(app);
+            let _ = settle.await;
             if let Some(me) = me.upgrade() {
                 me.blocker_default_settled();
             }
         });
+    }
+
+    fn hold_blocker_navigations(&self, profile: EngineProfileId) -> bool {
+        self.blocker_extension().is_some()
+            && self.engine().is_some_and(|engine| {
+                engine
+                    .profile_command(
+                        profile,
+                        ProfileCommand::HoldNavigationsUntilRulesetsOf {
+                            extension_id: scripts::EXTENSION_ID.into(),
+                        },
+                    )
+                    .is_ok()
+            })
+    }
+
+    fn release_blocker_hold(&self, profile: EngineProfileId, problem: Option<String>) {
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        let command = match problem {
+            None => ProfileCommand::ReleaseNavigationHoldReady,
+            Some(reason) => ProfileCommand::ReleaseNavigationHold { reason },
+        };
+        let _ = engine.profile_command(profile, command);
     }
 
     fn blocker_default_settled(&self) {
@@ -848,8 +905,8 @@ impl AppCoordinator {
             bridge.blocker.default_settled = true;
             std::mem::take(&mut bridge.blocker.waiting)
         };
-        for profile in waiting {
-            self.inherit_default(profile, false);
+        for (profile, held) in waiting {
+            self.inherit_default(profile, held);
         }
         self.read_content_blocker_at_launch();
     }
@@ -868,17 +925,13 @@ impl AppCoordinator {
                 let Some(coordinator) = me.upgrade() else {
                     return;
                 };
-                if held
-                    && retry == 0
-                    && let Some(engine) = coordinator.engine()
-                {
-                    let command = match &error {
-                        None => ProfileCommand::ReleaseNavigationHoldReady,
-                        Some(error) => ProfileCommand::ReleaseNavigationHold {
-                            reason: format!("the default profile's settings didn't apply: {error}"),
-                        },
-                    };
-                    let _ = engine.profile_command(profile, command);
+                if held && retry == 0 {
+                    coordinator.release_blocker_hold(
+                        profile,
+                        error.as_ref().map(|error| {
+                            format!("the default profile's settings didn't apply: {error}")
+                        }),
+                    );
                 }
                 let Some(error) = error else {
                     return;
@@ -977,6 +1030,10 @@ impl AppCoordinator {
     }
 
     pub fn refresh_content_blocker(&self) {
+        self.refresh_content_blocker_keeping(None);
+    }
+
+    fn refresh_content_blocker_keeping(&self, enabling: Option<Enabling>) {
         if let Some(default) = self.blocker_default_profile() {
             let needs_reset = {
                 let bridge = self.bridge.lock();
@@ -995,6 +1052,7 @@ impl AppCoordinator {
         if let Some(read) = self.read_content_blocker(None) {
             self.spawn(async move {
                 read.await;
+                drop(enabling);
             });
         }
     }
@@ -1061,8 +1119,8 @@ impl AppCoordinator {
         })
     }
 
-    fn blocker_changed(&self, follow: bool) {
-        self.refresh_content_blocker();
+    fn blocker_changed(&self, follow: bool, enabling: Option<Enabling>) {
+        self.refresh_content_blocker_keeping(enabling);
         if !follow {
             return;
         }
@@ -1109,6 +1167,10 @@ impl AppCoordinator {
             let _ = answer.send(Err("unavailable".into()));
             return reply;
         };
+        let enabling = matches!(command, ContentBlockerCommand::SetEnabled(true)).then(|| {
+            self.bridge.lock().blocker.enabling += 1;
+            Enabling(self.weak())
+        });
         let submitted = Arc::new(AtomicBool::new(false));
         let call = self.blocker_call_with_submission(
             default,
@@ -1127,7 +1189,7 @@ impl AppCoordinator {
             if let Some(me) = me.upgrade()
                 && (submitted || crate::request_ticket::live())
             {
-                crate::request_ticket::under(None, || me.blocker_changed(submitted));
+                crate::request_ticket::under(None, || me.blocker_changed(submitted, enabling));
             }
             let _ = answer.send(result);
         });
@@ -1678,10 +1740,6 @@ impl AppCoordinator {
             .then_some(bridge.blocker.launch_read_due)
             .flatten()
     }
-
-    pub fn set_content_blocker_idle(&self, idle: Duration) {
-        self.bridge.lock().blocker.idle_after = Some(idle);
-    }
 }
 
 fn note_blocker_write(adds_list: bool, removes_list: bool, result: &Result<Value, String>) {
@@ -1729,7 +1787,6 @@ mod tests {
 
     #[test]
     fn a_loaded_profile_inherits_blocker_settings_under_an_expired_socket_ticket() {
-        use ardia_engine::mock::MockCall;
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
         use ardia_state::{BrowserState, BrowserStore, ids::IdGen};
 
@@ -1760,6 +1817,57 @@ mod tests {
         crate::request_ticket::under(Some(ticket), || {
             app.content_blocker_profile_loaded(&ProfileId::from("work"), profile);
         });
+        released_ready(&app, &engine, profile);
+    }
+
+    #[test]
+    fn a_profile_restored_without_the_default_starts_the_default_blocker_once() {
+        use ardia_engine::mock::MockCall;
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::{BrowserState, BrowserStore, ids::IdGen};
+
+        let engine = Arc::new(MockBrowserEngine::started());
+        engine.set_evaluator(|_, code| {
+            let value = if code.contains("whitelist: [...t.whitelist].sort()") {
+                json!({"lists": ["easylist"], "whitelist": ["news.example"]})
+            } else {
+                Value::Null
+            };
+            Ok(Some(json!({"value": value})))
+        });
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::default(),
+            IdGen::new(1),
+        ));
+        let app = AppCoordinator::new(store, engine.clone(), crate::CoordinatorConfig::default());
+        app.set_content_blocker_extension(Some("blocker-fixture".into()));
+        app.start();
+        app.pump();
+        let default = engine.default_profile().unwrap();
+        let profile = futures::executor::block_on(engine.load_profile("Profile 1")).unwrap();
+        app.content_blocker_profile_loaded(&ProfileId::from("work"), profile);
+        released_ready(&app, &engine, profile);
+        app.content_blocker_profile_loaded(&ProfileId::from("personal"), default);
+        let default_holds = engine
+            .calls()
+            .iter()
+            .filter(|call| {
+                matches!(
+                    call,
+                    MockCall::Profile(id, ProfileCommand::HoldNavigationsUntilRulesetsOf { .. })
+                        if *id == default
+                )
+            })
+            .count();
+        assert_eq!(default_holds, 1);
+    }
+
+    fn released_ready(
+        app: &AppCoordinator,
+        engine: &ardia_engine::MockBrowserEngine,
+        profile: EngineProfileId,
+    ) {
+        use ardia_engine::mock::MockCall;
 
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         loop {
@@ -1780,6 +1888,61 @@ mod tests {
             assert!(
                 std::time::Instant::now() < deadline,
                 "no blocker navigation hold was released"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn the_default_profile_holds_navigations_from_launch_until_its_blocker_is_ready() {
+        use ardia_engine::mock::MockCall;
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::{BrowserState, BrowserStore, ids::IdGen};
+
+        let engine = Arc::new(MockBrowserEngine::started());
+        engine.set_evaluator(|_, _| Ok(Some(json!({"value": null}))));
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::default(),
+            IdGen::new(1),
+        ));
+        let app = AppCoordinator::new(store, engine.clone(), crate::CoordinatorConfig::default());
+        let now = std::time::Instant::now();
+        app.set_clock(move || now);
+        app.set_content_blocker_extension(Some("blocker-fixture".into()));
+        app.start();
+        app.pump();
+        let profile = engine.default_profile().unwrap();
+        app.content_blocker_profile_loaded(&ProfileId::from("personal"), profile);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            app.pump();
+            app.poll_parked();
+            let holds: Vec<ProfileCommand> = engine
+                .calls()
+                .into_iter()
+                .filter_map(|call| match call {
+                    MockCall::Profile(
+                        id,
+                        command @ (ProfileCommand::HoldNavigationsUntilRulesetsOf { .. }
+                        | ProfileCommand::ReleaseNavigationHoldReady
+                        | ProfileCommand::ReleaseNavigationHold { .. }),
+                    ) if id == profile => Some(command),
+                    _ => None,
+                })
+                .collect();
+            if holds.len() >= 2 {
+                assert!(matches!(
+                    holds[0],
+                    ProfileCommand::HoldNavigationsUntilRulesetsOf { .. }
+                ));
+                assert_eq!(holds[1], ProfileCommand::ReleaseNavigationHoldReady);
+                assert!(!app.bridge.lock().blocker.default_settled);
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the default profile's navigations were not held until its blocker was ready: {holds:?}"
             );
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1901,8 +2064,77 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_profile_opened_while_the_blocker_is_off_holds_no_navigations() {
+        use ardia_engine::mock::MockCall;
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::{BrowserState, BrowserStore, ids::IdGen};
+
+        let engine = Arc::new(MockBrowserEngine::started());
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::default(),
+            IdGen::new(1),
+        ));
+        let app = AppCoordinator::new(store, engine.clone(), crate::CoordinatorConfig::default());
+        app.set_content_blocker_extension(Some("blocker-fixture".into()));
+        app.start();
+        app.pump();
+        let profile = futures::executor::block_on(engine.load_profile("Profile 1")).unwrap();
+        {
+            let mut bridge = app.bridge.lock();
+            bridge.blocker.default_settled = true;
+            bridge.blocker.view = Some(ContentBlockerView {
+                stats: BlockerStats {
+                    ready: true,
+                    ..BlockerStats::default()
+                },
+                ..ContentBlockerView::default()
+            });
+        }
+        engine.defer_component_loads(true);
+        app.content_blocker_profile_loaded(&ProfileId::from("work"), profile);
+        let default = engine.default_profile().unwrap();
+        let lock = app.bridge.lock().blocker.lock_for(default);
+        let _reading = lock.try_lock().unwrap();
+        engine.defer_component_loads(false);
+        engine.finish_component_loads();
+        let read_busy = futures::executor::block_on(engine.load_profile("Profile 2")).unwrap();
+        app.content_blocker_profile_loaded(&ProfileId::from("school"), read_busy);
+        let _enabling = app.content_blocker_command(ContentBlockerCommand::SetEnabled(true));
+        let enabling = futures::executor::block_on(engine.load_profile("Profile 3")).unwrap();
+        app.content_blocker_profile_loaded(&ProfileId::from("home"), enabling);
+        let held = |profile| {
+            engine.calls().iter().any(|call| {
+                matches!(
+                    call,
+                    MockCall::Profile(id, ProfileCommand::HoldNavigationsUntilRulesetsOf { .. })
+                        if *id == profile
+                )
+            })
+        };
+        assert!(!held(profile) && !held(read_busy));
+        assert!(held(enabling), "a re-enable in flight keeps the hold");
+    }
+
+    #[test]
+    fn a_profile_restored_at_launch_holds_navigations_until_it_inherits_or_fails() {
+        for (wake, ready) in [(Some(Duration::ZERO), true), (None, false)] {
+            let holds = SlowDefault::wakes_after(wake).holds_after(2);
+            assert!(matches!(
+                holds[0],
+                ProfileCommand::HoldNavigationsUntilRulesetsOf { .. }
+            ));
+            assert_eq!(
+                holds[1] == ProfileCommand::ReleaseNavigationHoldReady,
+                ready,
+                "{holds:?}"
+            );
+        }
+    }
+
     struct SlowDefault {
         app: Arc<AppCoordinator>,
+        engine: Arc<ardia_engine::MockBrowserEngine>,
         other: EngineProfileId,
         now: Arc<parking_lot::Mutex<Instant>>,
         started: Instant,
@@ -1967,6 +2199,7 @@ mod tests {
             app.blocker_default_settled();
             SlowDefault {
                 app,
+                engine,
                 other,
                 now,
                 started,
@@ -1977,6 +2210,38 @@ mod tests {
 
         fn follows(&self) -> usize {
             self.follows.load(Ordering::SeqCst)
+        }
+
+        fn holds_after(&self, count: usize) -> Vec<ProfileCommand> {
+            use ardia_engine::mock::MockCall;
+
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                self.app.pump();
+                self.app.poll_parked();
+                let holds: Vec<ProfileCommand> = self
+                    .engine
+                    .calls()
+                    .into_iter()
+                    .filter_map(|call| match call {
+                        MockCall::Profile(
+                            id,
+                            command @ (ProfileCommand::HoldNavigationsUntilRulesetsOf { .. }
+                            | ProfileCommand::ReleaseNavigationHoldReady
+                            | ProfileCommand::ReleaseNavigationHold { .. }),
+                        ) if id == self.other => Some(command),
+                        _ => None,
+                    })
+                    .collect();
+                if holds.len() >= count {
+                    return holds;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "the navigation hold never ended: {holds:?}"
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
         }
 
         fn inheriting(&self) -> Option<Option<Instant>> {

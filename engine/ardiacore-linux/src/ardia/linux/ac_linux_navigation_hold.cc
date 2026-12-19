@@ -30,14 +30,27 @@ namespace {
 
 namespace controls = linux_site_controls;
 
+constexpr base::TimeDelta kAppHoldDeadline = base::Seconds(10);
+
+enum class Owner { kSiteControls, kApp };
+
 class HoldThrottle;
 
 class Hold : public ProfileObserver {
  public:
-  explicit Hold(Profile* profile) : profile_(profile) {
-    observation_.Observe(profile);
-    deadline_.Start(FROM_HERE, base::Milliseconds(controls::kHoldDeadlineMs),
-                    base::BindOnce(&Hold::Release, base::Unretained(this), std::string("timed out")));
+  explicit Hold(Profile* profile) : profile_(profile) { observation_.Observe(profile); }
+
+  void Add(Owner owner, base::TimeDelta deadline) {
+    std::unique_ptr<base::OneShotTimer>& timer = owners_[owner];
+    if (timer) return;
+    timer = std::make_unique<base::OneShotTimer>();
+    timer->Start(FROM_HERE, deadline,
+                 base::BindOnce(&Hold::Remove, base::Unretained(this), owner, std::string("timed out")));
+  }
+
+  void Remove(Owner owner, std::string why) {
+    if (!owners_.erase(owner) || !owners_.empty()) return;
+    Release(std::move(why));
   }
 
   void Defer(base::WeakPtr<HoldThrottle> throttle) { throttles_.push_back(std::move(throttle)); }
@@ -48,8 +61,8 @@ class Hold : public ProfileObserver {
 
  private:
   raw_ptr<Profile> profile_;
+  std::map<Owner, std::unique_ptr<base::OneShotTimer>> owners_;
   std::vector<base::WeakPtr<HoldThrottle>> throttles_;
-  base::OneShotTimer deadline_;
   base::ScopedObservation<Profile, ProfileObserver> observation_{this};
 };
 
@@ -100,7 +113,7 @@ void Hold::Release(std::string why) {
 
 void Hold::OnProfileWillBeDestroyed(Profile*) {
   observation_.Reset();
-  deadline_.Stop();
+  owners_.clear();
   auto found = Holds().find(profile_);
   if (found == Holds().end() || found->second.get() != this) return;
   std::unique_ptr<Hold> self = std::move(found->second);
@@ -114,6 +127,20 @@ void MaybeAddHoldThrottle(content::NavigationThrottleRegistry& registry) {
   }
 }
 
+void Place(Profile* profile, Owner owner, base::TimeDelta deadline) {
+  if (!profile) return;
+  Profile* original = profile->GetOriginalProfile();
+  std::unique_ptr<Hold>& hold = Holds()[original];
+  if (!hold) hold = std::make_unique<Hold>(original);
+  hold->Add(owner, deadline);
+}
+
+void Lift(Profile* profile, Owner owner, const std::string& why) {
+  if (!profile || Holds().empty()) return;
+  auto found = Holds().find(profile->GetOriginalProfile());
+  if (found != Holds().end()) found->second->Remove(owner, why);
+}
+
 }
 
 void InstallLinuxNavigationHold() {
@@ -121,16 +148,23 @@ void InstallLinuxNavigationHold() {
 }
 
 void HoldLinuxNavigations(Profile* profile) {
-  if (!profile) return;
-  Profile* original = profile->GetOriginalProfile();
-  if (Holds().contains(original)) return;
-  Holds()[original] = std::make_unique<Hold>(original);
+  Place(profile, Owner::kSiteControls, base::Milliseconds(controls::kHoldDeadlineMs));
 }
 
 void ReleaseLinuxNavigations(Profile* profile, const std::string& why) {
-  if (!profile || Holds().empty()) return;
-  auto found = Holds().find(profile->GetOriginalProfile());
-  if (found != Holds().end()) found->second->Release(why);
+  Lift(profile, Owner::kSiteControls, why);
+}
+
+bool RunNavigationHoldOp(Profile* profile, std::string_view op, const base::DictValue& args) {
+  if (!profile) return false;
+  if (op == "holdNavigationsUntilRulesetsOf") {
+    InstallLinuxNavigationHold();
+    Place(profile, Owner::kApp, kAppHoldDeadline);
+    return true;
+  }
+  const std::string* reason = args.FindString("reason");
+  Lift(profile, Owner::kApp, reason ? *reason : std::string());
+  return true;
 }
 
 }

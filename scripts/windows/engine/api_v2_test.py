@@ -227,6 +227,13 @@ class WindowsApiV2Tests(unittest.TestCase):
         self.assertIn('options.release_session =', run_profile)
         self.assertIn('DispatchDesktopProfileOp(', run_profile)
 
+    def test_windows_profile_ops_holds_navigations_before_the_desktop_layer(self):
+        run_profile = method_body(self.profile_ops, 'void RunProfileOp(')
+        for op in ('holdNavigationsUntilRulesetsOf', 'releaseNavigationHold', 'releaseNavigationHoldReady'):
+            self.assertIn(f'*op == "{op}"', run_profile)
+        self.assertLess(run_profile.index('ardia::RunNavigationHoldOp('), run_profile.index('DispatchDesktopProfileOp('))
+        self.assertIn('FindLoadedProfile(*name)', run_profile)
+
     def test_windows_tab_calls_keeps_v1_compat_and_adds_v2_tab_op(self):
         self.assertIn('bool CallTabMethod(', self.tab_calls)
         tab_op = method_body(self.tab_calls, 'bool CallTabOp(')

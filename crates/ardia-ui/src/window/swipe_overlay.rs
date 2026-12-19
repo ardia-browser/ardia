@@ -962,7 +962,7 @@ mod tests {
         let mut o = SwipeOverlay::default();
         o.on_swipe(
             &PageSwipe {
-                tab: tab.clone(),
+                tab,
                 ..swipe(SwipePhase::Began, 5.0, 0.0)
             },
             600.0,

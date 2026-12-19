@@ -423,6 +423,27 @@ mod tests {
     }
 
     #[test]
+    fn a_page_gesture_that_lost_its_end_gives_way_at_the_next_touch() {
+        let mut owner = Owner::default();
+        assert!(owner.takes(Source::Page { hit_page: true }, ScrollPhase::Began));
+        assert!(owner.takes(Source::Page { hit_page: false }, ScrollPhase::Changed));
+        assert_eq!(owner, Owner::Page, "the page's Ended never arrives");
+        assert!(
+            owner.takes(Source::Page { hit_page: false }, ScrollPhase::MayBegin),
+            "the next touch still reaches the tracker, which cancels the stale swipe"
+        );
+        assert!(!owner.takes(Source::Gpui, ScrollPhase::MayBegin));
+        assert!(!owner.takes(Source::Page { hit_page: false }, ScrollPhase::Began));
+        assert_eq!(
+            owner,
+            Owner::Gpui,
+            "a touch off the page takes ownership back"
+        );
+        assert!(owner.takes(Source::Gpui, ScrollPhase::Began));
+        assert!(owner.takes(Source::Gpui, ScrollPhase::Changed));
+    }
+
+    #[test]
     fn little_ardia_can_always_swipe_back_to_close_outside_full_screen() {
         let little = swipe_availability(Some(WindowKind::LittleArdia), false, false, false, false);
         assert!(little.back && !little.forward);

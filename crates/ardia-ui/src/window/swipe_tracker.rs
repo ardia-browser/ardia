@@ -236,7 +236,10 @@ impl SwipeTracker {
     fn outlives_gesture(input: ScrollInput) -> bool {
         !matches!(
             input.phase,
-            ScrollPhase::Changed | ScrollPhase::Ended | ScrollPhase::Cancelled
+            ScrollPhase::Changed
+                | ScrollPhase::Stationary
+                | ScrollPhase::Ended
+                | ScrollPhase::Cancelled
         )
     }
 
@@ -755,6 +758,78 @@ mod tests {
         assert_eq!(
             again.emitted.map(|(_, swipe)| swipe.phase),
             Some(SwipePhase::Began)
+        );
+    }
+
+    #[test]
+    fn pausing_with_fingers_down_keeps_the_history_list_and_the_release_commits() {
+        use crate::window::swipe_overlay::{LIST_IDLE, SwipeCommit, SwipeItem, SwipeOverlay};
+        fn history(_: HistoryDirection) -> Vec<SwipeItem> {
+            (1..=4)
+                .map(|i| SwipeItem {
+                    title: format!("Page {i}"),
+                    url: format!("https://e.com/{i}"),
+                    offset: Some(-i),
+                })
+                .collect()
+        }
+        let now = std::time::Instant::now();
+        let mut lookup = Lookup::page(None);
+        let mut tracker = SwipeTracker::default();
+        let mut overlay = SwipeOverlay::default();
+        let mut feed = |tracker: &mut SwipeTracker,
+                        overlay: &mut SwipeOverlay,
+                        input: ScrollInput,
+                        at: std::time::Instant| {
+            let handled = tracker.scroll(input, &mut lookup);
+            assert!(tracker.take_dropped().is_none(), "{input:?} ends nothing");
+            handled
+                .emitted
+                .map(|(_, swipe)| overlay.on_swipe(&swipe, 600.0, history, at))
+        };
+        feed(
+            &mut tracker,
+            &mut overlay,
+            step(ScrollPhase::Began, 2.0, 0.0, 0.0),
+            now,
+        );
+        feed(
+            &mut tracker,
+            &mut overlay,
+            step(ScrollPhase::Changed, 3.0, 0.0, 0.01),
+            now,
+        );
+        feed(
+            &mut tracker,
+            &mut overlay,
+            step(ScrollPhase::Changed, 90.0, 0.0, 0.02),
+            now,
+        );
+        let held = now + LIST_IDLE;
+        assert_eq!(overlay.tick(held).list_open, Some(true));
+        for time in [0.5, 0.6, 0.7] {
+            let paused = step(ScrollPhase::Stationary, 0.0, 0.0, time);
+            feed(&mut tracker, &mut overlay, paused, held);
+            assert!(tracker.tracking(), "a pause keeps the gesture");
+            assert!(overlay.list_open(), "a pause keeps the history list");
+        }
+        feed(
+            &mut tracker,
+            &mut overlay,
+            step(ScrollPhase::Changed, 0.0, 80.0, 0.8),
+            held,
+        );
+        assert_eq!(overlay.shown().map(|s| s.selected), Some(1));
+        let released = feed(
+            &mut tracker,
+            &mut overlay,
+            step(ScrollPhase::Ended, 0.0, 0.0, 0.9),
+            held,
+        )
+        .expect("the release reaches the overlay");
+        assert_eq!(
+            released.commit,
+            Some((TabId::new("t"), SwipeCommit::Offset(-2)))
         );
     }
 

@@ -15,6 +15,7 @@ pub enum LiveSource {
     Notion,
     Confluence,
     Gdrive,
+    Jira,
 }
 
 impl LiveSource {
@@ -25,6 +26,7 @@ impl LiveSource {
             LiveSource::Notion => "Notion",
             LiveSource::Confluence => "Confluence",
             LiveSource::Gdrive => "Google Drive",
+            LiveSource::Jira => "Jira",
         }
     }
 
@@ -35,6 +37,7 @@ impl LiveSource {
             LiveSource::Notion => "https://www.notion.so",
             LiveSource::Confluence => "https://www.atlassian.com",
             LiveSource::Gdrive => "https://drive.google.com",
+            LiveSource::Jira => "https://www.atlassian.com/software/jira",
         }
     }
 }
@@ -43,6 +46,7 @@ impl LiveSource {
 pub enum FolderKind {
     PullRequests,
     Documents,
+    Issues,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -51,6 +55,9 @@ pub enum Section {
     Review,
     Team,
     Documents,
+    Assigned,
+    Created,
+    Watching,
 }
 
 impl Section {
@@ -60,6 +67,9 @@ impl Section {
             Section::Review => "review",
             Section::Team => "team",
             Section::Documents => "documents",
+            Section::Assigned => "assigned",
+            Section::Created => "created",
+            Section::Watching => "watching",
         }
     }
 
@@ -67,7 +77,9 @@ impl Section {
         match self {
             Section::Review => Some("Review Requests"),
             Section::Team => Some("Team Review Requests"),
-            Section::Authored | Section::Documents => None,
+            Section::Created => Some("Created by Me"),
+            Section::Watching => Some("Watching"),
+            Section::Authored | Section::Documents | Section::Assigned => None,
         }
     }
 }
@@ -256,6 +268,7 @@ pub fn folder_rows(folder: &Folder, items: &[Item], show_all: &HashSet<Section>)
     let sections: Vec<Section> = match folder.kind {
         FolderKind::PullRequests => vec![Section::Authored, Section::Review, Section::Team],
         FolderKind::Documents => vec![Section::Documents],
+        FolderKind::Issues => vec![Section::Assigned, Section::Created, Section::Watching],
     };
     let stack_homes = if folder.group_stacks && folder.kind == FolderKind::PullRequests {
         stack_home_sections(items)
@@ -486,10 +499,10 @@ pub fn folder_note(folder: &Folder, data: &FolderData) -> Note {
             ..
         }) => Note::Error(error_text(kind, source)),
         _ if !data.hidden.is_empty() => Note::Hidden(data.hidden.len()),
-        _ => Note::Empty(if folder.kind == FolderKind::PullRequests {
-            "No open pull requests"
-        } else {
-            "No recent documents"
+        _ => Note::Empty(match folder.kind {
+            FolderKind::PullRequests => "No open pull requests",
+            FolderKind::Documents => "No recent documents",
+            FolderKind::Issues => "No open issues",
         }),
     }
 }

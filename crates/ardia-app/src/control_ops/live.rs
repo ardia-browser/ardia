@@ -32,6 +32,7 @@ fn sources_of(kind: LiveFolderKind) -> &'static [LiveSourceId] {
             LiveSourceId::Confluence,
             LiveSourceId::Gdrive,
         ],
+        LiveFolderKind::Issues => &[LiveSourceId::Jira],
     }
 }
 
@@ -180,10 +181,10 @@ fn items(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
 }
 
 fn kind_of(p: &Value) -> LiveFolderKind {
-    if p.get("kind").and_then(Value::as_str) == Some("documents") {
-        LiveFolderKind::Documents
-    } else {
-        LiveFolderKind::PullRequests
+    match p.get("kind").and_then(Value::as_str) {
+        Some("documents") => LiveFolderKind::Documents,
+        Some("issues") => LiveFolderKind::Issues,
+        _ => LiveFolderKind::PullRequests,
     }
 }
 
@@ -556,7 +557,7 @@ fn open(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
 fn sources_schema(description: &str) -> Value {
     json!({
         "type": "array",
-        "items": schema::one_of(&["github", "bitbucket", "notion", "confluence", "gdrive"], "A connected source"),
+        "items": schema::one_of(&["github", "bitbucket", "notion", "confluence", "gdrive", "jira"], "A connected source"),
         "minItems": 1,
         "maxItems": 3,
         "description": description
@@ -573,7 +574,7 @@ fn folder_params() -> Value {
 pub const METHODS: &[SocketMethod] = &[
     method! {
         "live.list", false, Now(list), "{folders: [{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}], accounts}",
-        "Live folders (pull requests, documents) with their status and counts, and the connected accounts",
+        "Live folders (pull requests, documents, issues) with their status and counts, and the connected accounts",
         schema::obj(json!({
             "profile": schema::text("Only this profile's folders; every profile's when left out")
         }), &[])
@@ -592,7 +593,7 @@ pub const METHODS: &[SocketMethod] = &[
         "Make a live folder in a profile's sidebar; it fetches at once",
         schema::obj(json!({
             "profile": schema::profile(),
-            "kind": schema::one_of(&["pullRequests", "documents"], "pullRequests or documents"),
+            "kind": schema::one_of(&["pullRequests", "documents", "issues"], "pullRequests, documents or issues"),
             "sources": sources_schema("Connected sources; all connected ones of its kind when left out, refused when none is"),
             "name": schema::text("Its name")
         }), &["kind"])
@@ -608,8 +609,10 @@ pub const METHODS: &[SocketMethod] = &[
             "collapsed": schema::bool("Folded in the sidebar"),
             "sources": sources_schema("Connected sources of its kind"),
             "filters": schema::obj(json!({
-                "authored": schema::bool("Pull requests you opened"),
-                "reviewRequests": schema::bool("Reviews asked of you")
+                "authored": schema::bool("Pull requests you opened or issues you created"),
+                "reviewRequests": schema::bool("Reviews asked of you"),
+                "assigned": schema::bool("Issues assigned to you"),
+                "watching": schema::bool("Issues you watch")
             }), &[]),
             "query": {"type": "string", "maxLength": MAX_QUERY, "description": "Which pull requests to list, in GitHub's search syntax: draft:, org:, user:, repo: and author:, with - in front to leave matches out; empty for all"},
             "groupStacks": schema::bool("Group stacked pull requests"),

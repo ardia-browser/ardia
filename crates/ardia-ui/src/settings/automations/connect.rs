@@ -33,6 +33,7 @@ pub const DEVICE_HELP: &str = "Enter this code on GitHub (it's on your clipboard
 pub const BITBUCKET_HELP: &str = "Create an API token (bitbucket.org \u{203a} Personal settings \u{203a} API tokens, with read access to pull requests and repositories), then enter your Atlassian account email with it. Bitbucket can't search review requests across repositories, so the folder lists your own pull requests.";
 pub const NOTION_HELP: &str = "Create an internal integration at notion.so/my-integrations (read content; read user information for editor names), copy its secret, and share the pages or teamspaces you want with it (\u{2022}\u{2022}\u{2022} \u{203a} Connections).";
 pub const CONFLUENCE_HELP: &str = "Create an API token at id.atlassian.com \u{203a} Security \u{203a} API tokens, then enter your Confluence Cloud site and account email.";
+pub const JIRA_HELP: &str = "Create an API token at id.atlassian.com \u{203a} Security \u{203a} API tokens, then enter your Jira Cloud site and account email. The folder lists open issues assigned to you, created by you or watched by you.";
 pub const GOOGLE_HELP: &str = "In Google Cloud Console, enable the Drive API and create an OAuth client of type \"Desktop app\" (add yourself as a test user). Ardia opens Google's consent page in a tab and reads the result from its redirect; it asks only to see your files' names and dates.";
 
 pub fn fields_of(source: LiveSourceId) -> &'static [(Field, &'static str, &'static str, bool)] {
@@ -56,7 +57,7 @@ pub fn fields_of(source: LiveSourceId) -> &'static [(Field, &'static str, &'stat
             "ntn_\u{2026}",
             true,
         )],
-        LiveSourceId::Confluence => &[
+        LiveSourceId::Confluence | LiveSourceId::Jira => &[
             (
                 Field::Site,
                 "Site",
@@ -82,7 +83,7 @@ fn required(source: LiveSourceId) -> &'static [Field] {
     match source {
         LiveSourceId::Github | LiveSourceId::Notion => &[Field::Token],
         LiveSourceId::Bitbucket => &[Field::User, Field::Token],
-        LiveSourceId::Confluence => &[Field::Site, Field::User, Field::Token],
+        LiveSourceId::Confluence | LiveSourceId::Jira => &[Field::Site, Field::User, Field::Token],
         LiveSourceId::Gdrive => &[Field::ClientId, Field::Secret],
     }
 }
@@ -112,6 +113,8 @@ pub fn open(
         (LiveSourceId::Bitbucket, Field::User) => config.bitbucket_user.clone(),
         (LiveSourceId::Confluence, Field::Site) => config.confluence_site.clone(),
         (LiveSourceId::Confluence, Field::User) => config.confluence_email.clone(),
+        (LiveSourceId::Jira, Field::Site) => config.jira_site.clone(),
+        (LiveSourceId::Jira, Field::User) => config.jira_email.clone(),
         (LiveSourceId::Gdrive, Field::ClientId) => config.google_client_id.clone(),
         _ => String::new(),
     };
@@ -153,9 +156,12 @@ fn request_for(
         source => LiveConnect::Token {
             source,
             token: value(Field::Token),
-            user: matches!(source, LiveSourceId::Bitbucket | LiveSourceId::Confluence)
+            user: required(source)
+                .contains(&Field::User)
                 .then(|| value(Field::User)),
-            site: (source == LiveSourceId::Confluence).then(|| value(Field::Site)),
+            site: required(source)
+                .contains(&Field::Site)
+                .then(|| value(Field::Site)),
         },
     })
 }
@@ -492,6 +498,7 @@ fn body(view: &SettingsWindowView, sheet: &ConnectSheet, cx: &gpui::App) -> Vec<
             let text = match source {
                 LiveSourceId::Bitbucket => BITBUCKET_HELP,
                 LiveSourceId::Notion => NOTION_HELP,
+                LiveSourceId::Jira => JIRA_HELP,
                 _ => CONFLUENCE_HELP,
             };
             let mut out = vec![help(view, text)];

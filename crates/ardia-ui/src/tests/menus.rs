@@ -297,7 +297,7 @@ fn the_sidebar_and_profile_menus_match_the_old_ones(cx: &mut TestAppContext) {
     assert!(layout.contains(&"Minimalism Mode".to_owned()));
     assert_eq!(
         submenu_titles(&sidebar, &["New Live Folder"]),
-        ["Pull Requests", "Documents"]
+        ["Pull Requests", "Documents", "Issues"]
     );
     let profiles = titles(&profile_menu(&state, &window));
     assert_eq!(

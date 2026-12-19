@@ -1158,6 +1158,9 @@ pub const ROWS: &[Row] = &[
     row("automations.confluence", Automations, "Live folders", "Confluence", Note)
         .says("Pages you created, edited or watch.")
         .keys("documents atlassian connect"),
+    row("automations.jira", Automations, "Live folders", "Jira", Note)
+        .says("Issues assigned to you, created by you or watched.")
+        .keys("issues tickets atlassian connect"),
     row("automations.gdrive", Automations, "Live folders", "Google Drive", Note)
         .says("Recently changed documents.")
         .keys("documents docs connect"),
@@ -2295,7 +2298,7 @@ mod tests {
         );
     }
 
-    const SHOWN_AS_IS: [&str; 8] = [
+    const SHOWN_AS_IS: [&str; 9] = [
         "English",
         "简体中文",
         "AI",
@@ -2303,6 +2306,7 @@ mod tests {
         "Confluence",
         "GitHub",
         "Google Drive",
+        "Jira",
         "Notion",
     ];
 

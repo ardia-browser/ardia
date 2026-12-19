@@ -505,7 +505,7 @@ own sign-ins instead.
 | Apps hub (connect, per‑tool account, request an app) | ✓ | ⏸ | |
 | Gmail, Google Calendar, Drive | ✓ | ⏸ | Drive live folder done (§3) |
 | Slack | ✓ | ⏸ | |
-| Notion, Confluence, Jira (Atlassian), Linear, Trello | ✓ | ⏸ | Notion / Confluence live folders done (§3) |
+| Notion, Confluence, Jira (Atlassian), Linear, Trello | ✓ | ⏸ | Notion / Confluence / Jira live folders done (§3) |
 | GitHub, Figma, Canva | ✓ | ⏸ | GitHub live folder done (§3) |
 | Outlook, Teams, SharePoint | ✓ | ⏸ | |
 | Zoom, Loom, Granola, Amplitude, Salesforce, LinkedIn | ✓ | ⏸ | |

@@ -13,10 +13,10 @@ use crate::premain::Premain;
 pub use crate::premain::process_start_ms;
 
 mod crashes;
-mod engine;
+pub(crate) mod engine;
 mod launch;
 mod memory;
-mod platform;
+pub(crate) mod platform;
 mod process_cpu;
 
 pub use crashes::{crash_context, crash_owner, plist_string, report_native_crashes};

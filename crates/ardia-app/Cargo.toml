@@ -109,11 +109,14 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "s
 oo7 = { git = "https://github.com/zed-industries/oo7", rev = "731c1215edb6905876c6137ab300428c7b8d7c13", version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 async-io = "2"
 futures-lite = "2"
+inotify = { version = "0.11", default-features = false }
+mio = { version = "1", features = ["os-ext"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
 raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dependencies]
+libloading = "0.8"
 windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Storage_EnhancedStorage", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_WinRT", "Win32_UI_Notifications", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem"] }
 windows-core = "0.62"
 windows-registry = "0.6"
@@ -132,58 +135,13 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 gpui_macos = { workspace = true, features = ["font-kit"] }
 
 [[test]]
-name = "applescript_main_thread"
-path = "tests/applescript_main_thread.rs"
-harness = false
-
-[[test]]
-name = "hosted_input"
-path = "tests/hosted_input.rs"
-harness = false
-
-[[test]]
-name = "webkit_native"
-path = "tests/webkit_native.rs"
-harness = false
-
-[[test]]
-name = "webkit_tab_stores"
-path = "tests/webkit_tab_stores.rs"
-harness = false
-
-[[test]]
-name = "webkit_exit_teardown"
-path = "tests/webkit_exit_teardown.rs"
-harness = false
-
-[[test]]
-name = "password_popover"
-path = "tests/password_popover.rs"
-harness = false
-
-[[test]]
-name = "native_windows"
-path = "tests/native_windows.rs"
+name = "macos_harnesses"
+path = "tests/macos_harnesses/main.rs"
 harness = false
 
 [[test]]
 name = "refusal_dialog_attached"
 path = "tests/refusal_dialog_attached.rs"
-harness = false
-
-[[test]]
-name = "quit_question_attached"
-path = "tests/quit_question_attached.rs"
-harness = false
-
-[[test]]
-name = "window_layers"
-path = "tests/window_layers.rs"
-harness = false
-
-[[test]]
-name = "native_popover_size"
-path = "tests/native_popover_size.rs"
 harness = false
 
 [lints]

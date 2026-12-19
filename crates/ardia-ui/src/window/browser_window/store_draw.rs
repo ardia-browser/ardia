@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use ardia_state::windows::CommandBarPlacementState;
-use ardia_state::{BrowserState, TabId, Topics};
-use gpui::{App, AppContext as _, Context, Entity, Window};
+use ardia_state::{BrowserState, Topics};
+use gpui::{AppContext as _, Context, Entity, Window};
 
 use super::BrowserWindowView;
 use crate::report::sheet::ReportSheetView;
@@ -184,15 +184,6 @@ impl BrowserWindowView {
         }
     }
 
-    pub(super) fn reveal_page_at_once(&self, tab: &TabId, window: &Window, cx: &App) {
-        let Some(view) = self.natives.view_of(tab, self.gpui_window, cx) else {
-            return;
-        };
-        if window.reveal_native_view_immediately(&view) {
-            ardia_telemetry::counts::count("tab_switch_pages_revealed_at_once");
-        }
-    }
-
     pub(super) fn redraw_switch_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.redraw_this_turn();
         cx.notify();
@@ -219,6 +210,16 @@ impl BrowserWindowView {
     }
 
     pub(super) fn restyle_on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cfg!(target_os = "macos")
+            && window.is_window_active()
+            && self
+                .host
+                .pending_update()
+                .is_some_and(|update| update.downloaded)
+        {
+            self.host
+                .update_command(crate::host::UpdateCommand::PrepareInstall);
+        }
         self.restyle(window, cx);
         cx.notify();
     }

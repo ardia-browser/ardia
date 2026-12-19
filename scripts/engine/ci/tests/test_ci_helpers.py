@@ -1,4 +1,6 @@
+import gzip
 import hashlib
+import hmac
 import io
 import json
 import os
@@ -57,6 +59,27 @@ class TripwireTest(Scratch):
         self.seal()
         self.assertIn("match", self.tripwire("verify", check=True).stdout)
 
+    def test_format_one_verifies_then_reseals_as_two_and_detects_deletion(self):
+        root = self.tmp / "root"
+        path = write(root / "src/legacy.cc", "legacy")
+        st = path.stat()
+        row = ["src/legacy.cc", stat.S_IFREG, 0o644, st.st_size, st.st_mtime_ns, hashlib.sha256(b"legacy").hexdigest()]
+        blob = (json.dumps(row) + "\n").encode()
+        message = json.dumps([1, hashlib.sha256(blob).hexdigest(), "linux-x64", "g1", "old", "42"]).encode()
+        seal = {"format": 1, "commit": "old", "run": "42", "mac": hmac.new(KEY.encode(), message, "sha256").hexdigest()}
+        folder = root / ".ardia-ci-seal"
+        folder.mkdir()
+        (folder / "manifest.gz").write_bytes(gzip.compress(blob))
+        (folder / "seal.json").write_text(json.dumps(seal))
+        self.tripwire("verify", check=True)
+        self.seal()
+        self.assertEqual(json.loads((folder / "seal.json").read_text())["format"], 2)
+        self.tripwire("verify", check=True)
+        path.unlink()
+        result = self.tripwire("verify")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("src/legacy.cc", result.stderr)
+
     def test_a_tree_with_files_and_no_seal_is_refused(self):
         write(self.tmp / "root/src/a.cc", "a")
         self.assertNotEqual(self.tripwire("verify").returncode, 0)
@@ -70,6 +93,16 @@ class TripwireTest(Scratch):
         result = self.tripwire("verify")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("src/a.cc", result.stderr)
+
+    def test_manifest_version_is_bound_to_the_seal(self):
+        root = self.tmp / "root"
+        write(root / "a", "a")
+        self.seal()
+        path = root / ".ardia-ci-seal/seal.json"
+        seal = json.loads(path.read_text())
+        seal["format"] = 1
+        path.write_text(json.dumps(seal))
+        self.assertIn("invalid seal format", self.tripwire("verify").stderr)
 
     def test_mode_symlink_and_new_files_are_caught(self):
         write(self.tmp / "root/src/a.cc", "a")
@@ -110,7 +143,6 @@ class TripwireTest(Scratch):
         self.assertNotEqual(result.returncode, 0)
 
     def test_verify_copies_manifest_to_state_and_handles_edge_filenames_and_large_files(self):
-        from unittest import mock
         import tripwire
 
         root = self.tmp / "root"
@@ -124,19 +156,22 @@ class TripwireTest(Scratch):
             ("with space.txt", "space"),
             ("back\\slash.txt", "slash"),
             ("new\nline.txt", "newline"),
+            ("tab\t%09%25%0a.txt", "percent"),
             ("empty.txt", ""),
         ):
             write(root / "edge" / name, text)
         large = root / "big.bin"
-        large.write_bytes(b"Z" * (tripwire.LARGE_FILE_BYTES + 17))
+        large.write_bytes(b"Z" * ((1 << 20) + 17))
+        os.symlink("link\t%0a\n", root / "edge/strange")
         for i in range(6):
             write(root / "many" / f"f{i}.txt", f"payload-{i}")
 
-        with mock.patch.object(tripwire, "BATCH_MAX_FILES", 2):
-            rows_default = tripwire.table(root)
-            with mock.patch.object(tripwire, "sha256sum_bin", return_value=None):
-                rows_py = tripwire.table(root)
-        self.assertEqual(rows_default, rows_py)
+        rows_default = tripwire.decode(tripwire.scan(root)[0])
+        self.assertEqual(rows_default["edge/strange"][4], "->link\t%0a\n")
+        self.assertIn("edge/tab\t%09%25%0a.txt", rows_default)
+        for path, full, st in tripwire.walk_entries(root):
+            if stat.S_ISREG(st.st_mode):
+                self.assertEqual(rows_default[path][4], hashlib.sha256(pathlib.Path(full).read_bytes()).hexdigest())
         self.assertNotIn("lost+found/ignored.txt", rows_default)
         self.assertIn("sub/lost+found/kept.txt", rows_default)
         self.assertEqual(rows_default["a_dir_link"][4], "->dir_target")
@@ -220,7 +255,8 @@ class TripwireTest(Scratch):
         self.assertEqual([rel for rel, _, _ in entries], ["sub/file.txt"])
 
         with mock.patch.dict(os.environ, {"TRIPWIRE_KEY": KEY, "OTHER_VAR": "1"}):
-            env = tripwire.helper_env()
+            tripwire.init_worker({})
+            env = os.environ.copy()
         self.assertNotIn("TRIPWIRE_KEY", env)
         self.assertEqual(env.get("OTHER_VAR"), "1")
 
@@ -360,8 +396,31 @@ class RangedDownloadTest(Scratch):
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_port}", seen
+
+    def test_stored_zip_streams_across_ranges_and_checks_crc_without_staging(self):
+        from unittest import mock
+        import artifact_store
+        payload = bytes(range(256)) * 4096
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w", compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr("piece", payload)
+        for corrupt in (False, True):
+            blob = bytearray(data.getvalue())
+            if corrupt:
+                blob[len(blob) // 2] ^= 1
+            url, _ = self.serve(blob, 0)
+            with mock.patch.object(artifact_store, "redirect_location", return_value=url), \
+                    mock.patch.object(artifact_store.RangeReader, "block_size", 65536), \
+                    mock.patch.object(tempfile, "TemporaryFile", side_effect=AssertionError("staged ZIP")):
+                if corrupt:
+                    with self.assertRaises(zipfile.BadZipFile):
+                        artifact_store.download({"name": "base"}, self.tmp / "bad")
+                else:
+                    artifact_store.download({"name": "base"}, self.tmp / "good")
+                    self.assertEqual((self.tmp / "good/piece").read_bytes(), payload)
 
     def test_ranges_assemble_the_whole_file_and_a_refused_url_is_signed_again(self):
         import artifact_store
@@ -539,6 +598,20 @@ class WindowsPinTest(Scratch):
 
 
 class SnapshotIndexTest(Scratch):
+    def test_split_preserves_combined_hash_and_signed_piece_order(self):
+        import snapshot_index
+        payload = b"abcdefghijkl"
+        for size in (3, 5):
+            folder = self.tmp / str(size)
+            folder.mkdir()
+            result = snapshot_index.split_base(io.BytesIO(payload), folder, size)
+            pieces = [payload[i:i+size] for i in range(0, len(payload), size)]
+            self.assertEqual(result["sha256"], hashlib.sha256(payload).hexdigest())
+            self.assertEqual(result["pieces"], [hashlib.sha256(part).hexdigest() for part in pieces])
+            for n, part in enumerate(pieces, 1):
+                self.assertEqual((folder / f"base-{n}/piece").read_bytes(), part)
+
+
     def listing(self, root, *exclude):
         args = [CI / "snapshot_index.py", "list", "--root", root]
         for e in exclude:
@@ -647,7 +720,26 @@ class SnapshotIndexTest(Scratch):
         ))
         self.assertEqual(snapshot_index.listing(self.tmp / "does-not-exist", []), [])
 
-    def test_reconcile_skips_second_scan_when_nothing_removed_and_rescans_on_removals(self):
+    def test_sharded_listing_matches_serial_files_first_walk_byte_for_byte(self):
+        root = self.tmp / "tree"
+        for part in ("third_party", "out", "base", "base.2"):
+            for group in ("b", "a"):
+                write(root / part / group / "z.cc", group)
+                write(root / part / group / "a.cc", part)
+                os.symlink("z.cc", root / part / group / "link")
+            write(root / part / "z", part)
+        expected = []
+        for folder, dirs, files in os.walk(root):
+            dirs.sort()
+            for name in sorted(files):
+                path = pathlib.Path(folder) / name
+                st = path.lstat()
+                expected.append("\t".join([str(path.relative_to(root)), oct(stat.S_IFMT(st.st_mode)),
+                                           oct(st.st_mode & 0o7777), str(st.st_size), str(st.st_mtime_ns),
+                                           os.readlink(path) if path.is_symlink() else ""]) + "\n")
+        self.assertEqual(self.listing(root).encode(), "".join(expected).encode())
+
+    def test_reconcile_lists_once_even_when_removing_files_and_directories(self):
         from unittest import mock
         import snapshot_index
         root = self.tmp / "rec-root"
@@ -663,13 +755,13 @@ class SnapshotIndexTest(Scratch):
         write(root / "a/extra.txt", "extra")
         with mock.patch.object(snapshot_index, "listing", side_effect=real_listing) as spy:
             snapshot_index.reconcile(root, listing_file)
-        self.assertEqual(spy.call_count, 2)
+        self.assertEqual(spy.call_count, 1)
         self.assertFalse((root / "a/extra.txt").exists())
 
         (root / "empty_parent/empty_child").mkdir(parents=True)
         with mock.patch.object(snapshot_index, "listing", side_effect=real_listing) as spy:
             snapshot_index.reconcile(root, listing_file)
-        self.assertEqual(spy.call_count, 2)
+        self.assertEqual(spy.call_count, 1)
         self.assertFalse((root / "empty_parent").exists())
 
         os.utime(root / "a/f.txt", ns=(0, 1))
@@ -698,7 +790,17 @@ class SnapshotIndexTest(Scratch):
         self.assertEqual(index["overlay"]["sha256"], hashlib.sha256(b"overlay-bytes").hexdigest())
         self.assertEqual(index["out"]["sha256"], hashlib.sha256(b"out-bytes").hexdigest())
         self.assertEqual(index["listing"]["sha256"], hashlib.sha256(b"listing-bytes").hexdigest())
-        snapshot_index.verify_parts(index, str(parts))
+        verified = snapshot_index.verify_parts(index, str(parts))
+        self.assertEqual(index["base"]["pieces"], [hashlib.sha256(payloads[f"base-{n}/piece"]).hexdigest() for n in (1, 2)])
+        legacy = snapshot_index.build_index("engine-mac-g-x-27", "6-1", "d", "true", base_sha, "2", "0", str(parts))
+        self.assertEqual(snapshot_index.verify_parts(legacy, str(parts)), verified)
+        upgraded = snapshot_index.build_index("engine-mac-g-x-27", "7-1", "e", "true", base_sha, "2", "0", str(parts), verified)
+        self.assertEqual(upgraded["base"]["pieces"], verified["pieces"])
+        (parts / "base-1/piece").write_bytes(b"base-One")
+        for candidate in (legacy, upgraded):
+            with self.assertRaisesRegex(SystemExit, "base doesn't match"):
+                snapshot_index.verify_parts(candidate, str(parts))
+        (parts / "base-1/piece").write_bytes(payloads["base-1/piece"])
 
         for rel in ("base-2/piece", "overlay/part.tar.zst", "out/part.tar.zst", "listing/listing.zst"):
             (parts / rel).write_bytes(b"corrupt")
@@ -782,12 +884,17 @@ class MacTreeTest(Scratch):
         self.assertTrue((restored_no_out / "chromium_git/chromium/src/dir_link").is_symlink())
         self.assertFalse((restored_no_out / "chromium_git/chromium/src/out").exists())
 
+        proof = self.tmp / "no-out/verified-base.json"
+        (self.tmp / "with-out").mkdir()
+        shutil.copyfile(proof, self.tmp / "with-out/verified-base.json")
         for i in range(10):
             write(src / f"sub-{i}/f.cc", f"src-{i}")
             write(src / f"out/Release_GN_arm64/obj-{i}/f.o", f"obj-{i}")
         write(src / "out/Release_GN_arm64/siso_output", "ignored")
         self.mac_tree("pack", "--root", root, "--parts", self.tmp / "with-out", "--prefix", "engine-mac-g-x-27", "--run", "2-1",
                       "--commit", "d", "--complete")
+        carried = json.loads((self.tmp / "with-out/index.json").read_text())
+        self.assertEqual(carried["base"]["pieces"], json.loads(proof.read_text())["pieces"])
         shutil.copytree(self.tmp / "no-out/base-1", self.tmp / "with-out/base-1")
         restored_with_out = self.tmp / "restored-with-out"
         self.mac_tree("unpack", "--root", restored_with_out, "--parts", self.tmp / "with-out")
@@ -1134,6 +1241,29 @@ esac
         self.assertEqual(patched[str(tool)], tool.stat().st_mtime_ns)
         self.assertEqual(patched[str(changed)], 3_000_000_000)
 
+    def test_mtime_record_skips_export_only_when_every_present_path_and_state_match(self):
+        files = [write(self.tmp / f"src/{n}.cc", str(n)) for n in range(33)]
+        entries = [self.entry(f, f.stat().st_mtime_ns) for f in files]
+        siso, out = self.fake_siso(entries)
+        record = self.tmp / "out/mtimes.gz"
+        record.parent.mkdir()
+        args = [CI / "mtime_rescue.py", "--out", out, "--siso", siso]
+        run(*args, "--save-mtimes", record)
+        index = write(self.tmp / "index.json", json.dumps({"out": {"mtimes_sha256": hashlib.sha256(record.read_bytes()).hexdigest()}}))
+        args.extend(["--index", index])
+        saved = siso.read_bytes()
+        siso.unlink()
+        self.assertIn("all present entries match", run(*args).stdout)
+        siso.write_bytes(saved)
+        siso.chmod(0o755)
+        os.utime(files[17], ns=(1, 1))
+        self.assertIn("1 restore", run(*args).stdout)
+        self.assertEqual(files[17].stat().st_mtime_ns, entries[17]["id"]["mod_time"])
+        (out / ".siso_fs_state").write_bytes(b"new")
+        self.assertIn("33 right", run(*args).stdout)
+        record.write_bytes(b"changed")
+        self.assertIn("SHA-256", run(*args, check=False).stderr)
+
     def test_dry_run_writes_nothing(self):
         src_file = write(self.tmp / "src/a.cc", "a")
         before = src_file.stat().st_mtime_ns
@@ -1167,6 +1297,64 @@ class PlanTest(Scratch):
         git("add", "-A")
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "seed")
         return plan, repo, git
+
+    def test_plan_and_locked_recheck_recover_only_finished_release_rows(self):
+        plan, repo, git = self.seed_repo()
+        for path in ("scripts/engine/series_base.py", "scripts/engine/ci/plan.py", "scripts/engine/ci/publish.sh",
+                     "scripts/lib/releases.sh"):
+            shutil.copy(plan.ROOT / path, write(repo / path, ""))
+        key, digest = "a" * 40, "b" * 64
+        write(repo / "engine/engine-key.sh", f"#!/bin/sh\necho {key}\n", 0o755)
+        for table in plan.TABLES.values():
+            write(repo / table, "")
+        write(repo / "scripts/windows/engine/prebuilt.json", '{"key":""}')
+        git("branch", "-M", "main")
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "tables")
+        git("remote", "add", "origin", repo.as_uri())
+        write(self.tmp / "bin/gh", f"""#!/bin/bash
+case "$1 $2" in
+  'api -i') cat "{self.tmp}/release" ;;
+  'api repos/o/r/commits/refs/tags/'*) echo {git("rev-parse", "HEAD")} ;;
+  'release download') cat "{self.tmp}/marker" ;;
+  *) exit 9 ;;
+esac
+""", 0o755)
+        names = []
+        for platform, kind in plan.PLATFORMS:
+            suffix = "" if platform == "mac-arm64" else f"-{platform}"
+            stem = f"ArdiaCore-{key[:12]}{suffix}"
+            archive = f"ardia-chromium-{platform}.zip" if kind == "win" else f"{stem}.tar.xz"
+            names.extend([archive, archive + ".sha256", archive + ".published.json"])
+            if kind != "win":
+                names.append(stem + "-symbols.tar.xz")
+                if kind == "linux":
+                    names.append(stem + "-symbols.tar.xz.sha256")
+                else:
+                    names.extend([stem + "-uuids.txt", stem + "-source.tar.xz"])
+        assets = [{"name": n, "state": "uploaded", "size": 10, "digest": "sha256:" + digest} for n in names]
+        release = json.dumps({"prerelease": True, "draft": False, "assets": assets})
+        write(self.tmp / "release", "HTTP/2 200 OK\r\n\r\n" + release)
+        write(self.tmp / "marker", json.dumps({"sha256": digest}))
+        env = dict(PATH=f"{self.tmp}/bin:{os.environ['PATH']}", GITHUB_REPOSITORY="o/r",
+                   GITHUB_REF="refs/heads/main", GH_TOKEN="fixture")
+        args = [repo / "scripts/engine/ci/plan.py", "--event", "push"]
+        out = run(*args, env=env).stdout
+        self.assertIn("tree=[]", out)
+        self.assertIn("macrunner=[]", out)
+        for platform, kind in plan.PLATFORMS:
+            tag = ("windows-" if kind == "win" else "") + "engine-" + key[:12]
+            self.assertIn(f"row-{platform}={key}\t{tag}\t{digest}", out)
+        locked = [*args, "--only", "win-arm64"]
+        out = run(*locked, env=env).stdout
+        self.assertIn("row-win-arm64=", out)
+        self.assertIn("needed=false", out)
+        write(self.tmp / "marker", '{"sha256":"wrong"}')
+        bad = run(*locked, env=env, check=False)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertNotIn("row-", bad.stdout)
+        write(self.tmp / "release", "HTTP/2 404 Not Found\r\n\r\n{}")
+        self.assertEqual(run(*locked, env=env).stdout, "needed=true\n")
 
     def test_every_seed_only_input_moves_its_generation(self):
         plan, repo, git = self.seed_repo()
@@ -1252,6 +1440,22 @@ class PlanTest(Scratch):
         self.assertIn("needs.plan.outputs.tree != '[]'", main_tree)
         self.assertIn("github.event_name != 'schedule'", main_tree)
 
+    def test_main_packages_only_windows_and_forwards_recovered_rows(self):
+        import plan
+        import paths_check
+        path = CI.parents[2] / ".github/workflows/engine-ci.yml"
+        self.assertFalse(paths_check.covered("scripts/windows/engine/prebuilt.json", paths_check.workflow_patterns(path)))
+        workflow = path.read_text()
+        self.assertIn("needs: [plan, main-tree, main-mac]", workflow)
+        for job, platforms in (("main-tree", plan.TREE_PLATFORMS), ("main-mac", plan.MAC_RUNNER_PLATFORMS)):
+            body = workflow.split(f"\n  {job}:\n", 1)[1].split("\n\n  ", 1)[0]
+            package, publish = body.split("- id: package", 1)[1].split("- id: publish", 1)
+            self.assertIn("&& startsWith(matrix.platform, 'win-')", package)
+            self.assertIn("!startsWith(matrix.platform, 'win-') || steps.package.outcome == 'success'", publish)
+            for platform in platforms:
+                self.assertIn(f"steps.plan.outputs.row-{platform}", workflow)
+                self.assertIn(f"steps.publish.outputs.row-{platform} || steps.todo.outputs.row-{platform}", body)
+
     def test_each_cpu_is_published_by_its_own_table(self):
         import plan
         root = self.tmp / "root"
@@ -1291,6 +1495,34 @@ class PlanTest(Scratch):
         out = run(CI / "sync_tree_win.py", "--src", "/nonexistent", "--build-root", "/nonexistent", "--dry-run").stdout.split()
         self.assertIn("components/neterror/resources/game/game.html", out)
         self.assertGreater(len(out), 100)
+
+
+class TimeoutTest(unittest.TestCase):
+    def test_external_term_starts_kill_after_before_the_build_budget_expires(self):
+        import runpy
+        import signal
+        from unittest import mock
+
+        helper = CI / "bin/timeout"
+        handlers = {}
+
+        def wait(timeout=None):
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+            killpg.assert_called_once_with(popen.return_value.pid, signal.SIGTERM)
+            timer.assert_called_with(signal.ITIMER_REAL, 600)
+            handlers[signal.SIGALRM](signal.SIGALRM, None)
+            killpg.assert_called_with(popen.return_value.pid, signal.SIGKILL)
+            return -signal.SIGKILL
+
+        with mock.patch.object(sys, "argv", [str(helper), "-s", "INT", "-k", "600", "9000", "build"]), \
+                mock.patch.object(signal, "signal", handlers.__setitem__), \
+                mock.patch.object(signal, "setitimer") as timer, \
+                mock.patch.object(os, "killpg") as killpg, \
+                mock.patch.object(subprocess, "Popen") as popen:
+            popen.return_value.wait.side_effect = wait
+            with self.assertRaises(SystemExit) as exit_status:
+                runpy.run_path(str(helper))
+            self.assertEqual(exit_status.exception.code, 137)
 
 
 class TreePlatformTest(Scratch):
@@ -1452,6 +1684,20 @@ class MacPublisherCpuTest(Scratch):
         self.assertNotEqual(symbols.returncode, 0)
         self.assertIn("--cpu takes arm64 or x64", symbols.stderr)
 
+    def test_xz_preset_for_publish_dry_run_and_override(self):
+        source = (CI.parents[2] / "scripts/publish-engine.sh").read_text()
+        options = source[source.index("die() {"):source.index('case "$cpu" in')]
+        pack = next(line for line in source.splitlines() if " | xz " in line)
+        script = options + 'tar() { :; }\nxz() { echo "$*"; }\n' + pack
+        archive = self.tmp / "archive"
+        for args, override, preset in (([], "", 6), (["--dry-run"], "", 1), (["--dry-run"], "4", 4), ([], "0", 0)):
+            env = dict(os.environ, archive=str(archive), work=str(self.tmp), ARDIA_ENGINE_XZ_LEVEL=override)
+            subprocess.run(["bash", "-ec", script, "publish", *args], env=env, check=True)
+            self.assertEqual(archive.read_text().strip(), f"-T0 -{preset}")
+        env["ARDIA_ENGINE_XZ_LEVEL"] = "10"
+        bad = subprocess.run(["bash", "-ec", script], env=env, capture_output=True)
+        self.assertNotEqual(bad.returncode, 0)
+
 
 class EngineTagTest(Scratch):
     GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.com",
@@ -1483,6 +1729,41 @@ class EngineTagTest(Scratch):
         script = f'. "{self.tmp}/repo/scripts/lib/releases.sh"\nengine_tag_has_key "{self.tmp}/repo" o/r engine-x macos {key}\n'
         return subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                               env=dict(os.environ, PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}", **self.GIT_ENV))
+
+    def test_shallow_tables_fetch_the_windows_tag_commit(self):
+        repo = self.tmp / "repo"
+        for name in ("commit-tables.sh", "windows_pin.py"):
+            shutil.copy(CI / name, write(repo / "scripts/engine/ci" / name, ""))
+        write(repo / "engine/engine-key.sh", '#!/bin/sh\ngit -C "$(dirname "$0")/.." show "${3:-HEAD}:key.txt"\n', 0o755)
+        write(repo / "scripts/windows/engine/helium-pins.ini", "[chromium]\nversion = 123.0.0.1\n")
+        write(repo / "scripts/windows/engine/prebuilt.json", '{"key":""}')
+        key, sha = "b" * 40, "c" * 64
+        tagged = self.commit(key)
+        write(repo / "other", "main moved")
+        self.commit(key)
+        clone = self.tmp / "tables"
+        subprocess.run(["git", "clone", "-q", "--depth=1", repo.as_uri(), clone], check=True)
+        assets = [{"name": f"ardia-chromium-win-{cpu}.zip{suffix}", "state": "uploaded", "size": 1, "digest": "sha256:" + sha}
+                  for cpu in ("arm64", "x64") for suffix in ("", ".sha256", ".published.json")]
+        write(self.tmp / "release", json.dumps({"prerelease": True, "draft": False, "assets": assets}))
+        write(self.tmp / "bin/gh", f"""#!/bin/bash
+case "$1 $2" in
+  'api repos/o/r/releases/'*) cat "{self.tmp}/release" ;;
+  'api repos/o/r/commits/'*) echo {tagged} ;;
+  'release download') echo '{{"sha256":"{sha}"}}' >"$9" ;;
+  'issue create'|'pr create') echo https://example.org/1 ;;
+  *) exit 9 ;;
+esac
+""", 0o755)
+        rows = [{"row-win-arm64": f"{key}\twindows-engine-{key[:12]}\t{sha}"}]
+        env = dict(os.environ, **self.GIT_ENV, PATH=f"{self.tmp}/bin:{os.environ['PATH']}",
+                   GITHUB_REPOSITORY="o/r", GH_TOKEN="fixture")
+        result = subprocess.run([clone / "scripts/engine/ci/commit-tables.sh", "--run", "1", "--rows-json", json.dumps(rows)],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("prebuilt.json waits", result.stdout)
+        pin = json.loads(self.git("show", "engine-tables/1:scripts/windows/engine/prebuilt.json"))
+        self.assertEqual(pin["source"], tagged)
 
     def test_the_tag_must_point_at_a_commit_of_the_engine_key(self):
         self.assertEqual(self.check(self.new).returncode, 0)

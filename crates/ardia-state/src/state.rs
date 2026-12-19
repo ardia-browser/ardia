@@ -28,7 +28,7 @@ pub type HistoryMap = IndexMap<String, Arc<History>>;
 pub type BookmarkMap = IndexMap<String, Arc<BookmarkTree>>;
 pub type ProfileMap = IndexMap<ProfileId, Arc<Profile>>;
 pub type WindowMap = IndexMap<WindowId, Arc<BrowserWindow>>;
-pub type TabMap = IndexMap<TabId, Arc<Tab>>;
+pub use crate::tab_map::TabMap;
 pub type SplitMap = IndexMap<SplitId, Arc<SplitView>>;
 
 type SplitLookup = OnceLock<(Arc<SplitMap>, HashMap<String, SplitId>)>;
@@ -36,7 +36,6 @@ type GroupLookup = OnceLock<(Arc<Groups>, HashMap<String, GroupId>)>;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FastLookups {
-    pub(crate) independent_tab_families: bool,
     splits: Arc<SplitLookup>,
     groups: Arc<GroupLookup>,
 }
@@ -105,31 +104,7 @@ fn to_json<T: serde::Serialize>(value: &T) -> Value {
 }
 
 pub fn changed_tab_ids(now: &TabMap, was: &TabMap) -> Vec<TabId> {
-    if now.len() == was.len() {
-        let mut changed = Vec::new();
-        let aligned = now
-            .iter()
-            .zip(was.iter())
-            .all(|((id, tab), (was_id, before))| {
-                if id != was_id {
-                    return false;
-                }
-                if !Arc::ptr_eq(tab, before) {
-                    changed.push(id.clone());
-                }
-                true
-            });
-        if aligned {
-            return changed;
-        }
-    }
-    let mut changed: Vec<TabId> = now
-        .iter()
-        .filter(|(id, tab)| was.get(*id).is_none_or(|before| !Arc::ptr_eq(tab, before)))
-        .map(|(id, _)| id.clone())
-        .collect();
-    changed.extend(was.keys().filter(|id| !now.contains_key(*id)).cloned());
-    changed
+    now.changed_ids(was)
 }
 
 pub fn section_rank(tab: &Tab, pinned_members: &HashSet<TabId>) -> u8 {
@@ -192,6 +167,46 @@ fn sanitized_splits(splits: IndexMap<SplitId, SplitView>, tabs: &TabMap) -> (Spl
         out.insert(id, Arc::new(fixed.normalized()));
     }
     (out, discarded)
+}
+
+fn preferred_main<T>(candidates: impl Iterator<Item = (T, bool)>) -> Option<T> {
+    let mut first = None;
+    for (id, matches) in candidates {
+        if matches {
+            return Some(id);
+        }
+        if first.is_none() {
+            first = Some(id);
+        }
+    }
+    first
+}
+
+#[cfg(any(kani, test))]
+fn check_adoption(order: [u8; 3]) {
+    let candidates = order
+        .iter()
+        .enumerate()
+        .filter_map(|(id, &kind)| (kind != 0).then_some((id, kind == 2)));
+    let expected = order
+        .iter()
+        .position(|&kind| kind == 2)
+        .or_else(|| order.iter().position(|&kind| kind == 1));
+    assert_eq!(preferred_main(candidates), expected);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(5)]
+fn adoption_order() {
+    check_adoption(kani::any::<[u8; 3]>().map(|kind| kind % 3));
+}
+
+#[test]
+fn adoption_prefers_the_first_matching_main_before_falling_back() {
+    for path in 0..27 {
+        check_adoption([path % 3, path / 3 % 3, path / 9]);
+    }
 }
 
 impl BrowserState {
@@ -290,17 +305,20 @@ impl BrowserState {
             profiles.insert(p.id.clone(), Arc::new(p));
         }
         let profile_ok = |p: &ProfileId| profiles.contains_key(p);
-        let mut tabs: TabMap = TabMap::default();
-        for (id, mut tab) in data.tabs {
-            if !data.windows.contains_key(&tab.window_id) || !profile_ok(&tab.profile_id) {
-                discarded += 1;
-                continue;
-            }
-            if tab.pinned_url.is_none() && tab.pin.is_some() {
-                tab.pinned_url = Some(tab.url.clone()).filter(|u| !u.is_empty());
-            }
-            tabs.insert(id, Arc::new(tab));
-        }
+        let mut tabs: TabMap = data
+            .tabs
+            .into_iter()
+            .filter_map(|(id, mut tab)| {
+                if !data.windows.contains_key(&tab.window_id) || !profile_ok(&tab.profile_id) {
+                    discarded += 1;
+                    return None;
+                }
+                if tab.pinned_url.is_none() && tab.pin.is_some() {
+                    tab.pinned_url = Some(tab.url.clone()).filter(|u| !u.is_empty());
+                }
+                Some((id, Arc::new(tab)))
+            })
+            .collect();
         let groups_in: Groups = data
             .groups
             .into_iter()
@@ -699,7 +717,7 @@ impl BrowserState {
         tab.is_unloaded() || self.hidden_empty_card(tab)
     }
 
-    fn closing_closes_window(&self, tab: &TabId) -> bool {
+    pub fn closing_closes_window(&self, tab: &TabId) -> bool {
         let Some(listed) = self.tab(tab.as_str()) else {
             return false;
         };
@@ -972,24 +990,11 @@ impl BrowserState {
     }
 
     pub fn main_window_for(&self, profile: Option<&ProfileId>) -> Option<&WindowId> {
-        let order: Vec<&WindowId> = self
-            .focus_order
-            .iter()
-            .chain(self.window_order.iter())
-            .filter(|id| {
-                self.windows
-                    .get(*id)
-                    .is_some_and(|w| w.kind == WindowKind::Main)
-            })
-            .collect();
-        profile
-            .and_then(|p| {
-                order
-                    .iter()
-                    .find(|id| &self.windows[**id].profile_id == p)
-                    .copied()
-            })
-            .or_else(|| order.first().copied())
+        let order = self.focus_order.iter().chain(self.window_order.iter());
+        preferred_main(order.filter_map(|id| {
+            let w = self.windows.get(id)?;
+            (w.kind == WindowKind::Main).then_some((id, profile.is_none_or(|p| p == &w.profile_id)))
+        }))
     }
 
     pub fn app_dark(&self, system_dark: bool) -> bool {

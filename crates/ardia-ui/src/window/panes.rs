@@ -21,8 +21,10 @@ use crate::window::layout::{ChromeLayout, Rect};
 use crate::window::parts::PaneParts;
 
 mod draws;
+mod redraw;
 
 pub use draws::{TabStripSpec, draw_card, draw_sidebar, draw_tab_strip};
+pub use redraw::{Redraw, redraw_here, redraw_here_keeping_parts, redraw_part};
 
 pub struct ChromeProps {
     state: Arc<BrowserState>,
@@ -106,7 +108,12 @@ impl DragSource {
             emit: c.emit.clone(),
             host: Arc::clone(c.host),
             ui: c.ui.clone(),
-            profile: c.sections.profile.clone(),
+            profile: c
+                .sections
+                .profile
+                .as_ref()
+                .filter(|profile| *profile != &c.window.profile_id)
+                .cloned(),
             rename_input: c.rename_input.clone(),
             toast_focus: c.toast_focus.cloned(),
         }
@@ -191,6 +198,7 @@ impl ChromeProps {
         let source = &self.source;
         Chrome {
             drag_source: Default::default(),
+            memo: Default::default(),
             state: &self.state,
             window: &self.window,
             look: &source.look,
@@ -313,6 +321,7 @@ impl<S: PaneSpec> Pane<S> {
                 before.as_ptr() == Arc::as_ptr(&props.state)
                     && props.same_chrome(&Chrome {
                         drag_source: Default::default(),
+                        memo: Default::default(),
                         window: &props.window,
                         ..*source
                     })
@@ -420,6 +429,7 @@ impl Element for PaneScope {
 pub struct PaneSlot<S: PaneSpec> {
     parts: Rc<PaneParts>,
     entity: Entity<Pane<S>>,
+    placement: Entity<()>,
     notified: bool,
     command: Option<(Weak<BrowserState>, Weak<BrowserState>)>,
     live: bool,
@@ -443,6 +453,7 @@ impl<S: PaneSpec> PaneSlot<S> {
         PaneSlot {
             parts,
             entity,
+            placement: cx.new(|_| ()),
             notified: false,
             command: None,
             live: false,
@@ -468,13 +479,19 @@ impl<S: PaneSpec> PaneSlot<S> {
 
     pub fn redraw_keeping_parts(&mut self, cx: &mut App) {
         self.notified = true;
+        self.replace(cx);
         cx.notify(self.entity.entity_id());
     }
 
     pub fn invalidate(&mut self, cx: &mut App) {
         self.notified = true;
         self.parts.invalidate(cx);
+        self.replace(cx);
         cx.notify(self.entity.entity_id());
+    }
+
+    fn replace(&self, cx: &mut App) {
+        self.placement.update(cx, |_, cx| cx.notify());
     }
 
     pub fn place(&mut self, source: &Chrome, spec: &S, cx: &mut App) -> AnyElement {
@@ -482,6 +499,7 @@ impl<S: PaneSpec> PaneSlot<S> {
     }
 
     fn place_inner(&mut self, source: &Chrome, spec: &S, keep: Keep, cx: &mut App) -> AnyElement {
+        self.placement.read(cx);
         let changed = self.entity.update(cx, |pane, _| {
             pane.accept(source, spec, keep, self.command.take())
         });
@@ -547,66 +565,12 @@ thread_local! {
     static DRAWING_PANE: Cell<Option<EntityId>> = const { Cell::new(None) };
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Redraw {
-    pane: Option<EntityId>,
-    part: Option<EntityId>,
-    keeps_parts: bool,
-}
-
 #[cfg(test)]
 pub(crate) fn in_pane_for_test<R>(pane: EntityId, f: impl FnOnce() -> R) -> R {
     let prev = DRAWING_PANE.with(|cell| cell.replace(Some(pane)));
     let out = f();
     DRAWING_PANE.with(|cell| cell.set(prev));
     out
-}
-
-pub fn redraw_here() -> Redraw {
-    Redraw {
-        pane: DRAWING_PANE.with(Cell::get),
-        part: None,
-        keeps_parts: false,
-    }
-}
-
-pub fn redraw_here_keeping_parts() -> Redraw {
-    Redraw {
-        pane: DRAWING_PANE.with(Cell::get),
-        part: None,
-        keeps_parts: true,
-    }
-}
-
-pub fn redraw_part() -> Redraw {
-    Redraw {
-        pane: DRAWING_PANE.with(Cell::get),
-        part: crate::window::parts::drawing_part(),
-        keeps_parts: true,
-    }
-}
-
-impl Redraw {
-    pub fn run(self, window: &mut Window, cx: &mut App) {
-        let parts = self
-            .pane
-            .and_then(|pane| cx.try_global::<Panes>()?.parts.get(&pane).cloned());
-        if let Some(parts) = &parts {
-            parts.note_activity();
-        }
-        match (self.part, self.pane) {
-            (Some(part), _) => cx.notify(part),
-            (None, Some(pane)) => {
-                if !self.keeps_parts
-                    && let Some(parts) = parts
-                {
-                    parts.invalidate(cx);
-                }
-                cx.notify(pane)
-            }
-            (None, None) => window.refresh(),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

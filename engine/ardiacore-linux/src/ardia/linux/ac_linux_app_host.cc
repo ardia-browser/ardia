@@ -24,7 +24,9 @@
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_engine_ops.h"
 #include "ardia/desktop/ac_desktop_extension_view.h"
+#include "ardia/desktop/ac_desktop_extension_view_policy.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
+#include "ardia/desktop/ac_desktop_ruleset_hold.h"
 #include "ardia/desktop/ac_desktop_profile_ops.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
@@ -159,6 +161,7 @@
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "ui/aura/client/capture_client.h"
 #include "ui/aura/env.h"
 #include "ui/aura/window.h"
 #include "ui/base/base_window.h"
@@ -614,6 +617,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
 
     TheLifecycle().BeginStart(std::this_thread::get_id());
+    ardia::desktop::InstallDesktopNavigationHold();
     ac_engine_set_event_sink(&LinuxAppHost::OnEngineServiceEvent, nullptr);
     ardia::desktop::InstallDesktopExtensionInstallPrompt(base::BindRepeating(
         [](base::WeakPtr<LinuxAppHost> host, base::DictValue event) {
@@ -1260,13 +1264,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     const bool window_requested = ardia::TakeLinuxWindowRequest();
-    base::ListValue urls;
-    for (std::string& url : ardia::TakeLinuxOpenUrls()) {
-      urls.Append(std::move(url));
-    }
-    if (!urls.empty()) {
+    for (auto& batch : ardia::TakeLinuxOpenUrls()) {
+      base::ListValue urls;
+      for (auto& url : batch.urls) urls.Append(std::move(url));
       base::DictValue payload;
       payload.Set("event", "openUrls");
+      if (batch.activation.background) payload.Set("focus", false);
+      if (!batch.activation.token.empty()) payload.Set("activationToken", std::move(batch.activation.token));
       payload.Set("urls", std::move(urls));
       Emit("bridge", std::move(payload));
     }
@@ -1790,7 +1794,23 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
   }
 
+  static void ReleaseBrowserCapture(Browser* browser) {
+    ui::BaseWindow* window = browser ? browser->GetWindow() : nullptr;
+    aura::Window* native = window ? window->GetNativeWindow() : nullptr;
+    aura::Window* root = native ? native->GetRootWindow() : nullptr;
+    aura::client::CaptureClient* capture_client =
+        root ? aura::client::GetCaptureClient(root) : nullptr;
+    if (!capture_client) {
+      return;
+    }
+    aura::Window* capture = capture_client->GetCaptureWindow();
+    if (capture && root->Contains(capture)) {
+      capture_client->ReleaseCapture(capture);
+    }
+  }
+
   void HidePage(Browser* browser, HostedBrowser& hosted, bool reparent_to_root) {
+    ReleaseBrowserCapture(browser);
     if (hosted.parent != 0) {
       auto wanted = keyboard_wanted_.find(hosted.parent);
       if (wanted != keyboard_wanted_.end() && wanted->second == hosted.shown) {
@@ -2820,13 +2840,15 @@ class LinuxAppHost : public BrowserCollectionObserver,
     ResolveDesktopProfile(
         StringArg(args, "profile"), false,
         base::BindOnce(&LinuxAppHost::FinishOpenExtensionView,
-                       weak_factory_.GetWeakPtr(), key, url,
+                       weak_factory_.GetWeakPtr(), key,
+                       StringArg(args, "source"), url,
                        kind == "popup" ? AppExtensionViewKind::kPopup
                                        : AppExtensionViewKind::kSidePanel,
                        window_handle, std::move(reply)));
   }
 
   void FinishOpenExtensionView(std::string key,
+                               std::string source,
                                GURL url,
                                AppExtensionViewKind kind,
                                uint64_t window_handle,
@@ -2844,7 +2866,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
       reply.SendError("tab key already in use");
       return;
     }
-    Browser* browser = ShownBrowserIn(window_handle, profile);
+    Browser* browser = ardia::desktop::ExtensionViewBrowser(
+        hosted_, extension_view_browsers_, window_handle, profile, source,
+        BrowserOf(FindTab(source)), kind == AppExtensionViewKind::kPopup);
     if (!browser) {
       reply.SendDict(base::DictValue().Set("tab", base::Value()));
       return;
@@ -2889,27 +2913,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
   }
 
-  Browser* ShownBrowserIn(uint64_t window_handle, Profile* profile) const {
-    if (auto acted = extension_view_browsers_.find(window_handle);
-        acted != extension_view_browsers_.end()) {
-      auto found = hosted_.find(acted->second);
-      if (found != hosted_.end() && found->second.parent == window_handle &&
-          !found->second.shown.empty() &&
-          acted->second->GetProfile() == profile) {
-        return acted->second;
-      }
-    }
-    for (const auto& [browser, hosted] : hosted_) {
-      if (hosted.parent == window_handle && !hosted.shown.empty() &&
-          browser->GetProfile() == profile) {
-        return browser;
-      }
-    }
-    return nullptr;
-  }
-
   Browser* ExistingBrowserIn(uint64_t window_handle, Profile* profile) const {
-    if (Browser* shown = ShownBrowserIn(window_handle, profile)) {
+    if (Browser* shown = ardia::desktop::ShownBrowserIn(
+            hosted_, extension_view_browsers_, window_handle, profile)) {
       return shown;
     }
     for (const auto& [browser, hosted] : hosted_) {

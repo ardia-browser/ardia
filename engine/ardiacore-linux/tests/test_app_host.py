@@ -139,6 +139,15 @@ def direct_app_calls(source):
 
 
 class LinuxAppHostTests(unittest.TestCase):
+    def test_devtools_uses_shared_tab_observation_and_close(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        self.assertIn('using AppTabObserver = ardia::desktop::DesktopTabObserver;', host)
+        self.assertIn('AppTabObserver::Attach(tab,', host)
+        self.assertIn('delegate.send = base::BindRepeating(&LinuxAppHost::Emit,', host)
+        self.assertIn('ardia::desktop::DispatchDesktopTabOp(', host)
+        self.assertNotIn('"closeDevTools"', host)
+
+
     def test_copied_engine_api_header_matches_canonical_crate_header(self):
         canonical = (REPO / 'crates/ardia-engine/include/ardia_engine_api.h').read_bytes()
         copied = (LINUX / 'public/ardia_engine_api.h').read_bytes()
@@ -450,6 +459,11 @@ Log("stop_fn_(now)", 'x', 1'000);
                         hide.index('NoteShownTabLeft(browser, shown);'))
         self.assertNotIn('->Hide()', hide)
         self.assertNotIn('->Hide()', left)
+        self.assertIn('ReleaseBrowserCapture(browser);', hide)
+        release = host[host.index('static void ReleaseBrowserCapture('):host.index('void HidePage(')]
+        self.assertIn('aura::client::GetCaptureClient(root)', release)
+        self.assertIn('capture && root->Contains(capture)', release)
+        self.assertIn('capture_client->ReleaseCapture(capture);', release)
         observer_src = (REPO / 'engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc').read_text()
         rehide = observer_src[observer_src.index('void DesktopTabObserver::OnVisibilityChanged('):observer_src.index('void DesktopTabObserver::OnRecentlyAudibleChanged(')]
         self.assertIn('ShownByHost(web_contents()) != false) {\n    return;', rehide)

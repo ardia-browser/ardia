@@ -52,6 +52,19 @@ struct SearchQueryTests {
     #expect(query.publishedGenerations.count == 1)
   }
 
+  @Test func `settings keep Browse for Me and the highest ranked suggestions in a full list`() {
+    var items = (0..<SearchTiming.typedLimit).map {
+      OmniboxSuggestion.page(key: "page\($0)", url: "https://example.com/\($0)", title: "", favicon: nil, tabId: nil)
+    }
+    let settings = ["searchEngine", "search"].map {
+      SettingsSearchResult(page: $0, title: $0, path: nil, systemImage: "gear")
+    }
+    func ids() -> [String] { SearchQuery.typedRows(items, browseForMe: "search", settings: settings).map(\.id) }
+    #expect(ids() == ["page0", "settings:searchEngine", "settings:search", "page1", "page2", "page3", "page4", "page5", "browseForMe"])
+    items[0] = .search(key: "query", query: "search", url: "", engine: "Example", suggested: false, bang: false)
+    #expect(ids() == ["query", "settings:searchEngine", "settings:search", "browseForMe", "page1", "page2", "page3", "page4", "page5"])
+  }
+
   @Test func `a warm hit on delete never completes inline`() {
     let omnibox = FakeOmnibox(remote: false, warm: true, completion: { _ in "hub.com" })
     let query = makeQuery(omnibox: omnibox)
@@ -574,17 +587,4 @@ struct SearchGeometryTests {
     #expect(!SearchMorph.reselectsOnLanding(landed: true, editsPage: true, opened: "", typed: ""))
   }
 
-  @Test(arguments: [320, 375, 402, 440] as [CGFloat])
-  func `the phone panel fits four pins on every iPhone width`(width: CGFloat) {
-    #expect(PinMetrics.columns(width: width, limit: PinMetrics.phoneColumns) == 4)
-  }
-
-  @Test func `pins line up with the search field edges`() {
-    #expect(PinMetrics.side == SearchGeometry.fieldGap)
-    #expect(PinMetrics.corner + PinMetrics.side == SearchGeometry.keyboardCornerRadius)
-  }
-
-  @Test func `the command bar is not held to the phone column count`() {
-    #expect(PinMetrics.columns(width: 600) > PinMetrics.phoneColumns)
-  }
 }

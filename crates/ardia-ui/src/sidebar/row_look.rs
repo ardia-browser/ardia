@@ -20,16 +20,15 @@ use crate::scale::px;
 use crate::window::chrome::Chrome;
 
 mod tile_corners;
-pub use ardia_theme::tokens::concentric;
 pub use tile_corners::*;
 
-pub const CONTAINER_TINT_ALPHA: f32 = 0.14;
-pub const CONTAINER_GLOSS_ALPHA: f32 = 0.26;
+pub use ardia_theme::tokens::opacity::CONTAINER_GLOSS_ALPHA;
+pub use ardia_theme::tokens::opacity::CONTAINER_TINT_ALPHA;
 pub const CONTAINER_LINE_WIDTH: f32 = 3.0;
 pub const CONTAINER_LINE_INSET: f32 = ardia_theme::tokens::space::S;
 
 pub const SLEEPING_ICON_OPACITY: f32 = ardia_theme::tokens::opacity::RING;
-pub const SLEEPING_TITLE_OPACITY: f32 = 0.6;
+pub use ardia_theme::tokens::opacity::SLEEPING_TITLE_OPACITY;
 pub const CLOSE_BOX: f32 = ardia_theme::tokens::icon_button::S.box_size;
 pub const CLOSE_GLYPH: f32 = crate::primitives::controls::ROW_GLYPH;
 pub const SPACE_XXS: f32 = ardia_theme::tokens::space::XXS;
@@ -115,6 +114,9 @@ pub fn chosen_chrome_radius(tab_corners: Option<f64>, minimalism: bool) -> Optio
         .filter(|v| v.is_finite())
         .map(|v| v.clamp(0.0, ardia_state::settings::TAB_CORNERS_MAX) as f32);
     chosen
+        .or_else(|| {
+            ardia_theme::dev_tokens::value(ardia_theme::dev_tokens::TokenSlot::RadiusChrome)
+        })
         .or_else(|| ardia_theme::theme_look::themed_radius("row"))
         .or(minimalism.then_some(MINIMALISM_CHROME_RADIUS))
 }
@@ -130,8 +132,21 @@ pub fn chrome_radius() -> f32 {
         .unwrap_or_else(|| sidebar::row_radius(sidebar::ROW_HEIGHT))
 }
 
+pub fn close_inset() -> f32 {
+    ardia_theme::tokens::centered_inset(sidebar::row_height(), CLOSE_BOX)
+}
+
 pub fn close_radius() -> f32 {
-    concentric(chrome_radius(), (sidebar::row_height() - CLOSE_BOX) / 2.0)
+    action_radius(chrome_radius(), sidebar::row_height())
+}
+
+pub(super) fn group_action_radius() -> f32 {
+    action_radius(sidebar::group_inner_radius(), sidebar::row_height())
+}
+
+pub(super) fn action_radius(outer: f32, height: f32) -> f32 {
+    let inset = ardia_theme::tokens::centered_inset(height, CLOSE_BOX);
+    ardia_theme::tokens::icon_button::nested_radius(outer, inset, CLOSE_BOX)
 }
 
 pub fn close_button(
@@ -140,9 +155,19 @@ pub fn close_button(
     tip: impl Into<gpui::SharedString>,
     p: &crate::look::Palette,
 ) -> crate::primitives::controls::IconButton {
+    close_button_with_radius(id, glyph, tip, p, close_radius())
+}
+
+pub(super) fn close_button_with_radius(
+    id: impl Into<gpui::ElementId>,
+    glyph: crate::primitives::icons::Icon,
+    tip: impl Into<gpui::SharedString>,
+    p: &crate::look::Palette,
+    radius: f32,
+) -> crate::primitives::controls::IconButton {
     crate::primitives::controls::IconButton::new(id, glyph, p)
         .glyph(CLOSE_GLYPH)
-        .square(CLOSE_BOX, close_radius())
+        .square(CLOSE_BOX, radius)
         .centres_ink()
         .color(p.icon)
         .fills(p.toolbar_hover, p.toolbar_pressed)
@@ -337,11 +362,13 @@ pub fn row_fill_for(look: &Look, quiet: bool, active: bool, selected: bool) -> R
             }),
             hover: None,
             pressed: None,
-            border: (!quiet).then_some(Hairline {
-                top: p.tab_selected_border,
-                bottom: p.tab_selected_border_bottom,
-                width: sidebar::ROW_SELECTED_HAIRLINE,
-            }),
+            border: (!quiet
+                && (p.tab_selected_border.a > 0.0 || p.tab_selected_border_bottom.a > 0.0))
+                .then_some(Hairline {
+                    top: p.tab_selected_border,
+                    bottom: p.tab_selected_border_bottom,
+                    width: sidebar::ROW_SELECTED_HAIRLINE,
+                }),
             glow: !quiet,
         };
     }
@@ -695,6 +722,56 @@ mod tests {
     }
 
     #[test]
+    fn transparent_selected_tab_borders_leave_the_fill_intact() {
+        use ardia_state::settings::{InterfaceStyle, SelectedTabGlowSetting};
+        use ardia_theme::theme_file::{base_theme_here, parse_theme_file};
+        use gpui::WindowAppearance::{Dark, Light};
+
+        let colors = serde_json::json!({"tabSelectedBorder": ["#00000000", "#00000000"]});
+        let doc = serde_json::json!({"dark": colors, "light": colors});
+        let parsed = parse_theme_file("custom.json", &doc.to_string());
+        assert!(parsed.problems.is_empty());
+        for style in [InterfaceStyle::Classic, InterfaceStyle::Glass] {
+            let mut state = crate::mock::fresh_state();
+            let settings = std::sync::Arc::make_mut(&mut state.settings);
+            settings.interface_style = style;
+            settings.element_outlines = false;
+            settings.selected_tab_glow = SelectedTabGlowSetting::Off;
+            for appearance in [Dark, Light] {
+                let _stock = base_theme_here(None);
+                let look = Look::new(&state, "missing", appearance);
+                assert_eq!(look.glass, style == InterfaceStyle::Glass);
+                assert_eq!(look.dark, appearance == Dark);
+                let stock = row_fill_for(look.ink(), false, true, false);
+                let roles = ardia_theme::tokens::roles(look.ink().dark);
+                let [top, bottom] = roles.tab_selected_border.map(hsla);
+                assert_eq!(
+                    stock.border,
+                    Some(Hairline {
+                        top,
+                        bottom,
+                        width: sidebar::ROW_SELECTED_HAIRLINE
+                    })
+                );
+                assert!(stock.rest.unwrap().a > 0.0);
+
+                let _custom = base_theme_here(parsed.roles.clone());
+                let look = Look::new(&state, "missing", appearance);
+                let row = row_fill_for(look.ink(), false, true, false);
+                assert_eq!(row.rest, stock.rest);
+                assert_eq!(row.border, None);
+                assert!(selected_glow_for(look.ink(), &state.settings, false).is_empty());
+
+                let mut gradient = look.ink().clone();
+                gradient.p.tab_selected_border_bottom = bottom;
+                let partial = row_fill_for(&gradient, false, true, false).border.unwrap();
+                assert!(partial.top.is_transparent());
+                assert_eq!(partial.bottom, bottom);
+            }
+        }
+    }
+
+    #[test]
     fn each_glow_setting_lights_the_selected_row_like_the_old_surface_shadow() {
         use ardia_theme::SelectedTabGlow;
         let plum = ardia_theme::profile_theme::ThemeFamily::Preset(
@@ -739,6 +816,47 @@ mod tests {
     fn the_close_button_is_concentric_with_the_row() {
         assert_eq!(chrome_radius(), 10.0);
         assert_eq!(close_radius(), 4.0);
+    }
+
+    #[test]
+    fn group_actions_follow_the_header_even_with_square_tab_corners() {
+        for minimal in [false, true] {
+            sync_chrome_radius(Some(0.0), minimal);
+            for size in ardia_theme::SidebarTextSize::all() {
+                sidebar::set_row_metrics(sidebar::RowMetrics::of(minimal, size));
+                assert_eq!(
+                    group_action_radius(),
+                    ardia_theme::tokens::icon_button::nested_radius(
+                        sidebar::group_inner_radius(),
+                        close_inset(),
+                        CLOSE_BOX,
+                    ),
+                    "{minimal} {size:?}",
+                );
+            }
+        }
+        sidebar::set_row_metrics(sidebar::RowMetrics::BASE);
+        sync_chrome_radius(None, false);
+    }
+
+    #[test]
+    fn nested_tab_actions_keep_soft_corners_at_every_text_size() {
+        for minimal in [false, true] {
+            sync_chrome_radius(None, minimal);
+            for size in ardia_theme::SidebarTextSize::all() {
+                sidebar::set_row_metrics(sidebar::RowMetrics::of(minimal, size));
+                assert!(
+                    close_radius() >= 4.0,
+                    "{minimal} {size:?} {}",
+                    close_radius()
+                );
+                let pane = crate::sidebar::tab_row::split_pane_shape();
+                assert!(pane.close_corner >= 4.0, "{minimal} {size:?} {pane:?}");
+                assert!(pane.close_corner <= pane.close_box / 2.0);
+            }
+        }
+        sidebar::set_row_metrics(sidebar::RowMetrics::BASE);
+        sync_chrome_radius(None, false);
     }
 
     #[test]

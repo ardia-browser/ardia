@@ -25,7 +25,10 @@ use crate::tab_offers::is_chromium_new_tab_page;
 use ardia_ui::UiHost;
 use ardia_ui::host_data::HostTopics;
 
+mod downloads;
 mod new_tab_home;
+
+use downloads::download_failure_reason;
 
 pub const SHUTDOWN_FLUSH: Duration = Duration::from_secs(2);
 const VISIT_TITLE_COALESCE: Duration = Duration::from_secs(5);
@@ -82,7 +85,7 @@ impl EngineFeed {
             }
             EngineEvent::WillShutDown => {
                 shutting_down.store(true, Ordering::Release);
-                if !store.flush(SHUTDOWN_FLUSH) {
+                if !store.flush_before_quit(SHUTDOWN_FLUSH) {
                     log::warn!("the session didn't finish saving before the engine shut down");
                 }
             }
@@ -233,12 +236,14 @@ pub(crate) fn security_state(level: SecurityLevel) -> SecurityState {
 }
 
 pub fn state_download(profile: Option<String>, item: &DownloadItem) -> Download {
+    let state = DownloadState::from_key(&item.state).unwrap_or_default();
     Download {
         id: DownloadId::new(item.id.as_str()),
         url: item.url.clone(),
         filename: item.filename.clone(),
         path: item.path.clone(),
-        state: DownloadState::from_key(&item.state).unwrap_or_default(),
+        state,
+        failure_reason: download_failure_reason(state, item.error.as_deref()),
         paused: item.paused,
         dangerous: item.dangerous.then_some(true),
         received: if item.received.is_finite() {
@@ -273,6 +278,7 @@ fn merge_update(into: &mut PageUpdate, from: PageUpdate) {
         url,
         title,
         favicon,
+        favicon_navigation,
         loading,
         progress,
         can_go_back,
@@ -288,6 +294,9 @@ fn merge_update(into: &mut PageUpdate, from: PageUpdate) {
         fullscreen,
         requested,
     } = from;
+    if favicon.is_some() {
+        into.favicon_navigation = favicon_navigation;
+    }
     macro_rules! take {
         ($($field:ident),+) => {$(
             if $field.is_some() {
@@ -755,12 +764,9 @@ impl AppCoordinator {
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. }) {
             self.flush_deferred_visit(&tab, None);
             self.recheck_missing_page_icon(&tab, batch.waiting_url(&tab));
-        }
-        if matches!(event, EngineEvent::LoadingChanged { loading: false, .. })
-            && cfg!(target_os = "macos")
-            && self.bridge.lock().take_theme_stale(&tab)
-        {
-            update.theme_color = Some(None);
+            if Self::USES_PAGE_SCRIPT_TINT && self.bridge.lock().take_theme_stale(&tab) {
+                update.theme_color = Some(None);
+            }
         }
         if let EngineEvent::TitleChanged { title, .. } = event {
             let waiting = batch.waiting_url(&tab);
@@ -1003,6 +1009,7 @@ impl AppCoordinator {
             EngineEvent::QuitCancelled => self.quit_cancelled_by_engine(),
             EngineEvent::EventsDropped { count, resync } => {
                 log::warn!("the engine dropped {count} events");
+                self.invalidate_autoplay();
                 if resync {
                     self.resync();
                 }
@@ -1025,6 +1032,7 @@ impl AppCoordinator {
                 opener,
                 disposition,
             } => {
+                self.note_page_of_waiting_window(window, tab);
                 self.finish_adopting_offer(tab, true);
                 self.on_tab_inserted(window, tab, opener, &disposition)
             }
@@ -1084,7 +1092,9 @@ impl AppCoordinator {
                 muted,
             } => self.on_audio(tab, audible, muted),
             EngineEvent::SecurityChanged { tab } => self.on_security(tab),
-            EngineEvent::ZoomChanged { tab, zoom } => self.on_zoom(tab, zoom),
+            EngineEvent::ZoomChanged { tab, zoom } => {
+                self.note_engine_zoom(tab, zoom, crate::engine_zoom::ZoomReport::Event);
+            }
             EngineEvent::FindMatches { tab, matches } => {
                 if let Some(tab) = self.state_tab(tab) {
                     let state = self.store.snapshot();
@@ -1275,6 +1285,7 @@ impl AppCoordinator {
                 }
                 ardia_telemetry::counts::count("extension_install_prompts");
                 self.note_password_app_prompt(profile, tab, prompt);
+                let _ = self.install_icon(&prompt.request_id, &prompt.icon);
                 self.bridge.lock().prompts.hold(event);
                 self.signal.emit(HostTopics::EXTENSIONS);
             }
@@ -1318,7 +1329,7 @@ impl AppCoordinator {
                     let origin = popup.origin.clone();
                     let first = {
                         let mut bridge = self.bridge.lock();
-                        let first = bridge.prompts.blocked_popups(&tab).is_empty();
+                        let first = !bridge.prompts.has_blocked_popups(&tab);
                         bridge.prompts.block_popup(&tab, popup);
                         first
                     };
@@ -1395,7 +1406,11 @@ impl AppCoordinator {
             EngineEvent::Download(DownloadEvent::Removed { id, .. }) => {
                 self.engine_download_removed(id);
             }
-            EngineEvent::OpenUrls { urls, sender } => {
+            EngineEvent::OpenUrls {
+                urls,
+                sender,
+                mut activation,
+            } => {
                 if let Some(sender) = sender {
                     crate::link_sources::remember(
                         &urls,
@@ -1413,6 +1428,7 @@ impl AppCoordinator {
                         url,
                         crate::links::Batch { index, len, id },
                         front_incognito.clone(),
+                        activation.take_for_link(),
                     );
                 }
             }
@@ -1450,7 +1466,24 @@ impl AppCoordinator {
                     self.note_app_link_message(tab, &message);
                 } else if matches!(message.kind.as_str(), "notification" | "notificationClose") {
                     self.chromium_page_notification(tab, &message);
+                } else if message.kind == "linkFocus" {
+                    if let Some(tab) = self.state_tab(tab) {
+                        let mut bridge = self.bridge.lock();
+                        let frame = &mut bridge.runtime_mut(&tab).engine.focused_link_frame;
+                        if message.json == "true" {
+                            *frame = Some(message.frame_id);
+                        } else if frame.as_ref() == Some(&message.frame_id) {
+                            *frame = None;
+                        }
+                    }
                 } else if message.kind == "hello" && message.main_frame {
+                    if let Some(tab) = self.state_tab(tab) {
+                        self.bridge
+                            .lock()
+                            .runtime_mut(&tab)
+                            .engine
+                            .focused_link_frame = None;
+                    }
                     self.tell_page_scroll_direction(tab);
                 } else if message.kind == crate::page_scroll_direction::ASK && message.main_frame {
                     self.answer_page_scroll_direction(tab);
@@ -1471,6 +1504,7 @@ impl AppCoordinator {
                 }
             }
             EngineEvent::Service(service) => match service.topic_kind() {
+                _ if service.topic == "siteSettings.changed" => self.invalidate_autoplay(),
                 _ if service.is_tab_strip() => self.chromium_strip_changed(service),
                 ardia_engine::ServiceTopic::ExtensionsChanged => {
                     self.password_app_extension_changed(&service);
@@ -1485,6 +1519,7 @@ impl AppCoordinator {
                 ardia_engine::ServiceTopic::ExtensionsAction => {
                     if self.extension_action_needs_list(&service) {
                         self.extensions_changed(service.profile.as_deref());
+                        self.mark_dirty();
                     } else {
                         self.extension_actions_changed();
                     }
@@ -1582,10 +1617,14 @@ impl AppCoordinator {
                 self.close_little_page_that_became_download(tab);
             }
             EngineEvent::DocumentCommitted { tab: page } => {
+                self.page_committed_in_waiting_window(page);
                 self.note_document_committed_for_file_arms();
                 let tab = self.state_tab(page);
                 self.drop_app_link_asks_of_left_document(tab.as_ref(), Some(page));
                 if let Some(tab) = tab {
+                    self.bridge
+                        .lock()
+                        .note_first_page(&tab, crate::coordinator::FirstPage::Committed);
                     self.clear_recorded_visit(&tab);
                     self.mark_page_theme_stale(&tab);
                     self.capture_document_committed(&tab);
@@ -1876,6 +1915,7 @@ impl AppCoordinator {
                 bridge.engine_popups.insert(state_window.clone());
             }
         }
+        self.wait_for_first_page(&state_window, kind, window);
         self.open_gpui_window(&state_window, kind, window);
         if let Some(native) = self.hosted_native_window(window) {
             crate::window_frames::watch(
@@ -1952,6 +1992,9 @@ impl AppCoordinator {
         let (chosen, left_closed, trigger) = {
             let mut bridge = self.bridge.lock();
             let previous = bridge.engine_active.insert(window.clone(), tab);
+            if previous != Some(tab) {
+                self.require_reconcile();
+            }
             let inserted = bridge.strip_follow.take_inserted(tab, now);
             if bridge.strip_follow.is_echo(&window, tab, now) || previous == Some(tab) {
                 return;
@@ -2736,9 +2779,14 @@ impl AppCoordinator {
         if let Some(window) = sheltered {
             let placeholder = self.bridge.lock().placeholders.remove(&window);
             if let Some(placeholder) = placeholder {
-                self.dispatch_quietly(Action::CloseTabs {
-                    tabs: vec![placeholder],
-                    last_closes_window: true,
+                let alone = self.store.snapshot().closing_closes_window(&placeholder);
+                self.dispatch_quietly(if alone {
+                    Action::CloseWindow { window }
+                } else {
+                    Action::CloseTabs {
+                        tabs: vec![placeholder],
+                        last_closes_window: false,
+                    }
                 });
             }
             return;
@@ -2939,46 +2987,30 @@ impl AppCoordinator {
     }
 
     pub(crate) fn favicon_for_tab(&self, state_tab: TabId, url: Option<String>) {
-        let page = self
-            .store
-            .snapshot()
-            .tab(state_tab.as_str())
-            .map(|listed| listed.url.clone())
-            .unwrap_or_default();
-        self.bridge
-            .lock()
-            .tab_icons
-            .entry(state_tab.clone())
-            .or_default()
-            .page = Some(page);
+        let url = url.filter(|url| !url.trim().is_empty());
+        let Some(tab) = self.store.snapshot().tab(state_tab.as_str()).cloned() else {
+            return;
+        };
+        let previous_theme = {
+            let mut bridge = self.bridge.lock();
+            let entry = bridge.tab_icons.entry(state_tab.clone()).or_default();
+            entry.page = Some(tab.url.clone());
+            entry.url = url.clone();
+            entry.theme
+        };
         self.dispatch_quietly(Action::UpdatePage {
             tab: state_tab.clone(),
             update: PageUpdate {
                 favicon: Some(url.clone()),
+                favicon_navigation: tab.page.navigation_seq(),
                 ..PageUpdate::default()
             },
         });
-        let Some(url) = url.filter(|url| !url.is_empty()) else {
-            if let Some(icon) = self.bridge.lock().tab_icons.get_mut(&state_tab) {
-                icon.url = None;
-            }
+        let Some(url) = url else {
             self.set_icon_theme(&state_tab, None);
             return;
         };
         self.recheck_missing_page_icon(&state_tab, None);
-        let already = {
-            let mut bridge = self.bridge.lock();
-            let entry = bridge.tab_icons.entry(state_tab.clone()).or_default();
-            if entry.url.as_deref() == Some(url.as_str()) {
-                true
-            } else {
-                entry.url = Some(url.clone());
-                false
-            }
-        };
-        if already {
-            return;
-        }
         if url.starts_with("data:") {
             let theme = ardia_ui::primitives::favicon::cached_data_uri(&url)
                 .is_some()
@@ -2990,36 +3022,17 @@ impl AppCoordinator {
             self.set_icon_theme(&state_tab, Some(ardia_theme::IconTheme::Default));
             return;
         }
-        if let Some(theme) = self.cached_icon_theme(&url) {
-            self.set_icon_theme(&state_tab, Some(theme));
-            return;
+        let cached = self.cached_icon_theme(&url);
+        if tab.live.icon_theme != cached || previous_theme != cached {
+            self.set_icon_theme(&state_tab, cached);
         }
-        let stale = self.bridge.lock().tab_icon_theme(&state_tab).is_some()
-            || self
-                .store
-                .snapshot()
-                .tab(state_tab.as_str())
-                .is_some_and(|listed| listed.live.icon_theme.is_some());
-        if stale {
-            self.set_icon_theme(&state_tab, None);
-        }
-        let profile = self
-            .store
-            .snapshot()
-            .tab(state_tab.as_str())
-            .map(|listed| listed.profile_id.clone());
-        let request = match profile {
-            Some(profile) => self.request_icon(&profile, &url),
-            None => favicons::IconRequest::FailedRecently,
+        let request = if tab.favicon_reported() {
+            self.refresh_icon(&tab.profile_id, &url)
+        } else {
+            self.request_icon(&tab.profile_id, &url)
         };
-        if request == favicons::IconRequest::FailedRecently {
-            let fallback = self
-                .store
-                .snapshot()
-                .tab(state_tab.as_str())
-                .and_then(|listed| self.page_icon_theme(&listed.profile_id, &listed.url))
-                .unwrap_or(ardia_theme::IconTheme::Default);
-            self.set_icon_theme(&state_tab, Some(fallback));
+        if cached.is_none() && request == favicons::IconRequest::FailedRecently {
+            self.apply_settled_icon_theme(&state_tab, None);
         }
     }
 
@@ -3035,16 +3048,10 @@ impl AppCoordinator {
     }
 
     fn on_audio(&self, tab: EngineTabId, audible: bool, muted: bool) {
+        self.note_engine_mute(tab, muted);
         let Some(state_tab) = self.engine_media_tab(tab) else {
             return;
         };
-        if !muted {
-            self.bridge
-                .lock()
-                .runtime_mut(&state_tab)
-                .applied_mut()
-                .muted = false;
-        }
         self.dispatch_quietly(Action::UpdatePage {
             tab: state_tab,
             update: PageUpdate {
@@ -3092,7 +3099,7 @@ impl AppCoordinator {
     }
 
     fn page_script_tints(&self, tab: &TabId, batch: &PageBatch) -> bool {
-        if !cfg!(target_os = "macos") {
+        if !Self::USES_PAGE_SCRIPT_TINT {
             return false;
         }
         if let Some(url) = batch.waiting_url(tab) {
@@ -3105,7 +3112,7 @@ impl AppCoordinator {
     }
 
     fn mark_page_theme_stale(&self, tab: &TabId) {
-        if !cfg!(target_os = "macos") {
+        if !Self::USES_PAGE_SCRIPT_TINT {
             return;
         }
         let had_theme = self
@@ -3181,28 +3188,6 @@ impl AppCoordinator {
                     security: Some(security_state(info.level)),
                     ..PageUpdate::default()
                 },
-            });
-        }
-    }
-
-    fn on_zoom(&self, tab: EngineTabId, zoom: f64) {
-        let Some(state_tab) = self.state_tab(tab) else {
-            return;
-        };
-        self.bridge
-            .lock()
-            .runtime_mut(&state_tab)
-            .applied_mut()
-            .zoom = zoom;
-        let differs = self
-            .store
-            .snapshot()
-            .tab(state_tab.as_str())
-            .is_some_and(|t| (t.zoom - zoom).abs() > 1e-6);
-        if differs && zoom.is_finite() && (0.25..=5.0).contains(&zoom) {
-            self.dispatch_quietly(Action::SetZoom {
-                tab: state_tab,
-                zoom,
             });
         }
     }
@@ -3367,7 +3352,7 @@ impl AppCoordinator {
         if let Some(destination) =
             ardia_ui::settings::SettingsDestination::from_app_url(url, profile)
         {
-            self.effect(ShellEffect::OpenSettings(destination));
+            self.effect(ShellEffect::open_settings(destination));
             return true;
         }
         let Some(kind) = ardia_ui::UtilityWindowKind::from_app_url(url) else {
@@ -3456,23 +3441,71 @@ impl AppCoordinator {
                 self.unbind_tab(&tab);
                 continue;
             };
-            if info.discarded {
+            let TabInfo {
+                url,
+                title,
+                loading,
+                progress,
+                can_go_back,
+                can_go_forward,
+                audible,
+                muted,
+                discarded,
+                closed,
+                committed_document_count,
+                theme_color,
+                zoom_factor,
+                tab_id: _,
+                browser_id: _,
+                profile: _,
+                discard_reason: _,
+                frozen: _,
+                temporary: _,
+                favicon_url: _,
+                committed_url: _,
+                committed_origin: _,
+                document_origin: _,
+                committed_http_status: _,
+                initial_document_accessed: _,
+                committed_initial,
+                asks_before_leaving: _,
+                pinch_scale: _,
+                preferred_size: _,
+                media_capture_source_id: _,
+                has_dev_tools: _,
+            } = &info;
+            self.bridge.lock().note_first_page(
+                &tab,
+                if *committed_initial {
+                    crate::coordinator::FirstPage::Pending
+                } else {
+                    crate::coordinator::FirstPage::Committed
+                },
+            );
+            self.note_engine_mute(engine_tab, *muted);
+            if *discarded {
                 self.mark_slept(&tab);
+            } else if !*closed {
+                self.note_engine_zoom(
+                    engine_tab,
+                    *zoom_factor,
+                    crate::engine_zoom::ZoomReport::Resync,
+                );
             }
             let retired_by_document = self.store.read(|s| {
                 s.tab(tab.as_str())
                     .is_some_and(|t| t.live.new_tab_home == Some(NewTabHome::Committed))
             }) && (self
-                .home_document_advanced(&tab, info.committed_document_count)
+                .home_document_advanced(&tab, *committed_document_count)
                 || self.home_history_moved(&tab, engine_tab));
             if retired_by_document {
                 self.clear_new_tab_home(&tab);
             }
-            let engine_new_tab = is_chromium_new_tab_page(&info.url);
-            let held_blank = is_blank_link(&info.url)
+            let engine_new_tab = is_chromium_new_tab_page(url);
+            let held_blank = is_blank_link(url)
                 && self.store.read(|state| {
                     state.tab(tab.as_str()).is_some_and(|t| {
-                        info.url.is_empty()
+                        url.is_empty()
                             || t.live.navigation.as_deref().unwrap_or(&t.url)
                                 != ardia_state::tabs::BLANK_ADDRESS
                     })
@@ -3491,22 +3524,29 @@ impl AppCoordinator {
                 && !held_blank
                 && !self.store.read(|s| {
                     s.tab(tab.as_str())
-                        .is_some_and(|t| stale_home_placeholder(t, &info.url))
+                        .is_some_and(|t| stale_home_placeholder(t, url))
                 })
             {
                 let was_opening = self.store.read(|s| {
                     s.tab(tab.as_str())
                         .is_some_and(|t| t.live.new_tab_home == Some(NewTabHome::Opening))
                 });
-                let committed_document_count = info.committed_document_count;
+                let engine_tints = !*discarded
+                    && !url.is_empty()
+                    && !(Self::USES_PAGE_SCRIPT_TINT && crate::scroll_zoom::runs_page_script(url));
+                if engine_tints {
+                    self.bridge.lock().take_theme_stale(&tab);
+                }
                 let mut update = PageUpdate {
-                    url: (!info.discarded && !info.url.is_empty()).then_some(info.url),
-                    title: Some(info.title),
-                    loading: Some(info.loading),
-                    progress: Some(info.progress as f32),
-                    can_go_back: Some(info.can_go_back),
-                    can_go_forward: Some(info.can_go_forward),
-                    audible: Some(!info.discarded && info.audible),
+                    url: (!*discarded && !url.is_empty()).then(|| url.clone()),
+                    title: Some(title.clone()),
+                    loading: Some(*loading),
+                    progress: Some(*progress as f32),
+                    can_go_back: Some(*can_go_back),
+                    can_go_forward: Some(*can_go_forward),
+                    audible: Some(!*discarded && *audible),
+                    theme_color: engine_tints
+                        .then(|| theme_color.as_deref().and_then(RgbaColor::parse)),
                     ..PageUpdate::default()
                 };
                 self.reconcile_home_page_update(&tab, &mut update);
@@ -3515,7 +3555,7 @@ impl AppCoordinator {
                     update,
                 });
                 if was_opening {
-                    self.note_committed_home_document(&tab, engine_tab, committed_document_count);
+                    self.note_committed_home_document(&tab, engine_tab, *committed_document_count);
                 }
             }
             let password = match engine.password_prompt(engine_tab) {

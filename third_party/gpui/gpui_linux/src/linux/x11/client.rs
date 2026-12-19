@@ -61,10 +61,9 @@ use crate::linux::{LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_x
 
 use gpui::{
     AnyWindowHandle, Bounds, ClipboardItem, CursorStyle, FileDropEvent, FrameRequestSource,
-    Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, Pixels, PlatformDisplay,
-    PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point,
-    RequestFrameOptions, ScrollDelta, Size, TouchPhase, WindowButtonLayout, WindowParams,
-    WindowVisibility, point, px,
+    Keystroke, Modifiers, ModifiersChangedEvent, Pixels, PlatformDisplay, PlatformFrameSignal,
+    PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point, RequestFrameOptions, ScrollDelta,
+    Size, TouchPhase, WindowButtonLayout, WindowParams, WindowVisibility, point, px,
 };
 use gpui_wgpu::{CompositorGpuHint, GpuContext};
 
@@ -92,15 +91,20 @@ impl WindowRef {
         self.window.state.borrow().handle
     }
 
-    /// Whether the X server is presenting this window. Compositing window
-    /// managers rarely report `FULLY_OBSCURED`, so under them this is the
-    /// mapped state alone.
     fn visibility(&self) -> WindowVisibility {
-        if self.is_mapped && !matches!(self.last_visibility, Visibility::FULLY_OBSCURED) {
-            WindowVisibility::Visible
-        } else {
-            WindowVisibility::Hidden
-        }
+        presented_visibility(self.is_mapped, self.is_hidden_by_wm(), self.last_visibility)
+    }
+}
+
+fn presented_visibility(
+    is_mapped: bool,
+    hidden_by_wm: bool,
+    last_visibility: Visibility,
+) -> WindowVisibility {
+    if is_mapped && !hidden_by_wm && !matches!(last_visibility, Visibility::FULLY_OBSCURED) {
+        WindowVisibility::Visible
+    } else {
+        WindowVisibility::Hidden
     }
 }
 
@@ -885,7 +889,7 @@ impl X11Client {
                     .borrow()
                     .windows
                     .get(&x_window)
-                    .and_then(|window| window.is_mapped.then(|| window.window.clone()));
+                    .map(|window| window.window.clone());
                 if let Some(window) = window {
                     window.refresh(RequestFrameOptions {
                         require_presentation: true,
@@ -1329,6 +1333,9 @@ impl X11Client {
                     .property_notify(event)
                     .context("X11: Failed to handle property notify")
                     .log_err();
+                if event.atom == self.0.borrow().atoms._NET_WM_STATE {
+                    handle_visibility_changed(self.0.borrow_mut(), event.window);
+                }
             }
             Event::FocusIn(event) | Event::FocusOut(event)
                 if crate::fast::x11_focus::is_inferior(event.detail) => {}
@@ -2208,8 +2215,8 @@ impl X11Client {
         let state = self.0.borrow_mut();
         state
             .clipboard
-            .set_text(
-                std::borrow::Cow::Owned(item.text().unwrap_or_default()),
+            .set(
+                &item,
                 clipboard::ClipboardKind::Primary,
                 clipboard::WaitConfig::None,
             )
@@ -2221,8 +2228,8 @@ impl X11Client {
         let mut state = self.0.borrow_mut();
         state
             .clipboard
-            .set_text(
-                std::borrow::Cow::Owned(item.text().unwrap_or_default()),
+            .set(
+                &item,
                 clipboard::ClipboardKind::Clipboard,
                 clipboard::WaitConfig::None,
             )
@@ -2387,24 +2394,63 @@ impl X11ClientState {
                     return;
                 };
 
-                // Ideally this would be re-queried when the window changes screens, but there
-                // doesn't seem to be an efficient / straightforward way to do this. Should also be
-                // updated when screen configurations change.
-                let mode_info = screen_resources.crtcs.iter().find_map(|crtc| {
-                    let crtc_info = self
+                let window_center = self
+                    .xcb_connection
+                    .get_geometry(x_window)
+                    .ok()
+                    .and_then(|cookie| cookie.reply().ok())
+                    .and_then(|geom| {
+                        let root = self.xcb_connection.setup().roots[self.x_root_index].root;
+                        let coords = self
+                            .xcb_connection
+                            .translate_coordinates(
+                                x_window,
+                                root,
+                                (geom.width / 2) as i16,
+                                (geom.height / 2) as i16,
+                            )
+                            .ok()?
+                            .reply()
+                            .ok()?;
+                        Some((coords.dst_x, coords.dst_y))
+                    });
+                let mut containing_rate = None;
+                let mut fastest_rate = None;
+                for crtc in &screen_resources.crtcs {
+                    let Some(crtc_info) = self
                         .xcb_connection
                         .randr_get_crtc_info(*crtc, x11rb::CURRENT_TIME)
-                        .ok()?
-                        .reply()
-                        .ok()?;
-
-                    screen_resources
+                        .ok()
+                        .and_then(|cookie| cookie.reply().ok())
+                    else {
+                        continue;
+                    };
+                    if crtc_info.mode == 0 || crtc_info.width == 0 || crtc_info.height == 0 {
+                        continue;
+                    }
+                    let Some(mode_info) = screen_resources
                         .modes
                         .iter()
                         .find(|m| m.id == crtc_info.mode)
-                });
-                let refresh_rate = match mode_info {
-                    Some(mode_info) => mode_refresh_rate(mode_info),
+                    else {
+                        continue;
+                    };
+                    let rate = mode_refresh_rate(mode_info);
+                    if fastest_rate.is_none_or(|best| rate < best) {
+                        fastest_rate = Some(rate);
+                    }
+                    if let Some((cx, cy)) = window_center {
+                        let in_x = cx >= crtc_info.x
+                            && (cx as i32) < (crtc_info.x as i32 + crtc_info.width as i32);
+                        let in_y = cy >= crtc_info.y
+                            && (cy as i32) < (crtc_info.y as i32 + crtc_info.height as i32);
+                        if in_x && in_y {
+                            containing_rate = Some(rate);
+                        }
+                    }
+                }
+                let refresh_rate = match containing_rate.or(fastest_rate) {
+                    Some(rate) => rate,
                     None => {
                         log::error!(
                             "Failed to get screen mode info from xrandr, \
@@ -2670,7 +2716,7 @@ pub fn mode_refresh_rate(mode: &randr::ModeInfo) -> Duration {
     Duration::from_micros(micros)
 }
 
-/// Applies a mapped/obscured change to the refresh loop and reports the
+/// Applies a visibility change to the refresh loop and reports the
 /// resulting visibility to the window. Consumes the client borrow because the
 /// visibility callback re-enters GPUI.
 fn handle_visibility_changed(mut state: RefMut<'_, X11ClientState>, x_window: xproto::Window) {
@@ -3400,7 +3446,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_window_the_window_manager_minimized_without_unmapping_is_hidden() {
+        use WindowVisibility::{Hidden, Visible};
+        for (is_mapped, hidden_by_wm, last_visibility, expected) in [
+            (true, false, Visibility::UNOBSCURED, Visible),
+            (true, false, Visibility::PARTIALLY_OBSCURED, Visible),
+            (true, true, Visibility::UNOBSCURED, Hidden),
+            (true, false, Visibility::FULLY_OBSCURED, Hidden),
+            (false, false, Visibility::UNOBSCURED, Hidden),
+        ] {
+            assert_eq!(
+                presented_visibility(is_mapped, hidden_by_wm, last_visibility),
+                expected,
+                "mapped: {is_mapped}, hidden: {hidden_by_wm}, last: {last_visibility:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_press_on_a_window_outside_gpui_breaks_the_x11_click_sequence() {
+        use gpui::MouseButton;
+
         let start = Instant::now();
         let bar = point(px(40.0), px(10.0));
         let soon = start + Duration::from_millis(100);

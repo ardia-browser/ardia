@@ -49,11 +49,12 @@ const real = [
 ]
 
 const BATCH_RUNNER = `
-import importlib.util, json, sys
+import functools, importlib.util, json, sys
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("ek", sys.argv[1])
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
+mod.git = functools.lru_cache(maxsize=128)(mod.git)
 items = json.loads(sys.stdin.read())
 out = []
 for item in items:
@@ -167,6 +168,7 @@ const files = {
   'engine/ardiacore/src/ardia/core/ardiacore_engine.mm': 'mac engine\n',
   'engine/ardiacore/src/ardia/core/ac_content_hooks.h': 'content hooks\n',
   'engine/ardiacore/src/ardia/core/ac_host_visibility.h': 'host visibility\n',
+  'engine/ardiacore/src/ardia/core/ac_windowless_page.h': 'windowless page\n',
   'engine/ardiacore/src/ardia/core/ardia_page_snapshot.h': 'page snapshot\n',
   'engine/ardiacore/src/ardia/core/ac_launch_switches.cc': 'launch switches\n',
   'engine/ardiacore/src/ardia/core/ac_launch_switches.h': 'launch switches header\n',
@@ -211,6 +213,8 @@ const files = {
   [`${win}/patches/chromium-win-unlisted.patch`]: 'not in series-win\n',
   [`${win}/ardia_resources_win.txt`]: 'scripts/windows/engine/inputs/Ardia.ico chrome/app/theme/chromium/win/chromium.ico\n',
   [`${win}/accepted-patches.txt`]: 'chromium-shared.patch\n',
+  [`${win}/accepted-layer-sources.txt`]: 'ac_engine.cc\n',
+  [`${win}/accepted-linux-sources.txt`]: 'ac_linux_session.cc\n',
   [`${win}/env.sh`]: 'export AC_TARGET_OS=mac\n',
   [`${win}/src/ardia/win/app.cc`]: 'app\n',
   [`${win}/check_inputs.py`]: 'check\n',
@@ -404,7 +408,9 @@ const cases = [
   ['a Windows patch series-win does not name', `${win}/patches/chromium-win-unlisted.patch`, { macos: false, linux: false, win: false }],
   ['the Windows sources', `${win}/src/ardia/win/app.cc`, { macos: false, linux: false, win: true }],
   ['a Windows build script', `${win}/env.sh`, { macos: false, linux: false, win: true }],
-  ['the Windows accepted patch list', `${win}/accepted-patches.txt`, { macos: false, linux: false, win: true }],
+  ['the Windows accepted patch list, which only check_inputs.py reads', `${win}/accepted-patches.txt`, { macos: false, linux: false, win: false }],
+  ['the Windows accepted layer sources, which only check_inputs.py reads', `${win}/accepted-layer-sources.txt`, { macos: false, linux: false, win: false }],
+  ['the Windows accepted Linux sources, which only check_inputs.py reads', `${win}/accepted-linux-sources.txt`, { macos: false, linux: false, win: false }],
   ['series_win.py, the Windows build plan', `${win}/series_win.py`, { macos: false, linux: false, win: true }],
   ['key-inputs.json, the Windows key inputs', `${win}/key-inputs.json`, { macos: false, linux: false, win: true }],
   ['the Windows input check', `${win}/check_inputs.py`, { macos: false, linux: false, win: false }],
@@ -454,6 +460,7 @@ const dirtyCases = [
   ['an uncommitted edit to series-win', (fx) => appendFileSync(join(fx.root, win, 'series-win'), '\n'), { macos: false, linux: false, win: true }],
   ['a new untracked file in the Windows sources', (fx) => fx.write(`${win}/src/ardia/win/new.cc`, 'new\n'), { macos: false, linux: false, win: true }],
   ['an uncommitted edit to the Windows input check', (fx) => appendFileSync(join(fx.root, win, 'check_inputs.py'), 'more\n'), { macos: false, linux: false, win: false }],
+  ['an uncommitted edit to the Windows accepted patch list', (fx) => appendFileSync(join(fx.root, win, 'accepted-patches.txt'), 'chromium-new.patch\n'), { macos: false, linux: false, win: false }],
   ['an uncommitted edit to a Windows patch series-win does not name', (fx) => appendFileSync(join(fx.root, win, 'patches/chromium-win-unlisted.patch'), 'more\n'), { macos: false, linux: false, win: false }],
   ['an uncommitted edit to a Linux layer test', (fx) => appendFileSync(join(fx.root, 'engine/ardiacore-linux/tests/test_layer.py'), 'more\n'), { macos: false, linux: false, win: false }],
   ['an uncommitted edit to a shared layer test', (fx) => appendFileSync(join(fx.root, ardia, 'tests/harness.h'), 'more\n'), { macos: false, linux: false, win: false }],
@@ -502,7 +509,7 @@ async function treeWithoutAsync(path, rev = 'HEAD') {
   try {
     await execFileAsync('git', ['read-tree', rev], { cwd: repo, env })
     await execFileAsync('git', ['update-index', '--force-remove', '--', path], { cwd: repo, env })
-    return (await execFileAsync('git', ['write-tree'], { cwd: repo, env, encoding: 'utf8' })).stdout.trim()
+    return (await execFileAsync('git', ['write-tree', '--missing-ok'], { cwd: repo, env, encoding: 'utf8' })).stdout.trim()
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -541,6 +548,35 @@ const PREBUILT_TABLES = [
   'packages/ardiacore/prebuilt-engines-linux-arm64.tsv',
 ]
 
+function prefetchKeyHistory() {
+  if (spawnSync('git', ['config', '--bool', '--get', 'remote.origin.promisor'], { cwd: repo, encoding: 'utf8' }).stdout.trim() !== 'true') return
+  const manifests = execFileSync('git', ['ls-files', '-z', '--', 'engine/*/copies.tsv', 'engine/**/BUILD.gn'], { cwd: repo, encoding: 'utf8' })
+    .split('\0')
+    .filter(Boolean)
+  const copied = manifests.filter((path) => path.endsWith('/copies.tsv')).flatMap((path) =>
+    readFileSync(join(repo, path), 'utf8').split('\n').filter(Boolean).map((row) => row.split('\t')[0]),
+  )
+  const paths = [
+    ...PREBUILT_TABLES,
+    ...manifests,
+    ...copied,
+    'engine/engine-key.test-paths',
+    'engine/patches/series',
+    'engine/engine-key.py',
+    'engine/patches/series.py',
+    'engine/patches/build/pathguard.py',
+    'engine/patches/build/target_config.py',
+  ]
+  const objects = execFileSync('git', ['--literal-pathspecs', 'rev-list', '--objects', '--no-object-names', '--missing=print', 'HEAD', '--', ...paths], { cwd: repo, encoding: 'utf8' })
+  const missing = objects.match(/^\?[0-9a-f]{40}$/gm)
+  if (missing) {
+    execFileSync('git', ['fetch', '--no-tags', '--no-write-fetch-head', '--recurse-submodules=no', '--filter=blob:none', 'origin', '--stdin'], {
+      cwd: repo,
+      input: missing.map((oid) => oid.slice(1)).join('\n') + '\n',
+    })
+  }
+}
+
 function pinnedRevisions() {
   const revisions = new Set()
   for (const table of PREBUILT_TABLES) {
@@ -552,7 +588,7 @@ function pinnedRevisions() {
       else if (commit && /^\+[0-9a-f]{40}\t/.test(line)) revisions.add(commit)
     }
   }
-  return [...revisions].sort()
+  return [...revisions]
 }
 
 function rows(table) {
@@ -996,6 +1032,7 @@ describe('engine-key', { concurrency: Math.min(availableParallelism(), 6) }, () 
     'the macOS and Linux keys of every revision that added a prebuilt row and HEAD match the two-platform code',
     { skip: !inRepo(frozenBase) && `needs the history back to ${frozenBase.slice(0, 12)} (fetch-depth: 0)` },
     async () => {
+      prefetchKeyHistory()
       const revisions = pinnedRevisions()
       assert.ok(revisions.length >= 100, `found ${revisions.length} revisions that added a prebuilt row`)
       const frozen = frozenScript()
@@ -1011,11 +1048,9 @@ describe('engine-key', { concurrency: Math.min(availableParallelism(), 6) }, () 
           .split('\n')
         const hasRule = new Set(revisions.filter((_, i) => batchCheck[i] && !batchCheck[i].endsWith(' missing')))
         const keyed = new Map(revisions.map((rev) => [rev, rev]))
-        const withRule = [...hasRule]
-        const stripped = (await Promise.all(
-          splitChunks(withRule, 8).map(async (chunk) => Promise.all(chunk.map((rev) => treeWithoutAsync('engine/engine-key.test-paths', rev)))),
-        )).flat()
-        withRule.forEach((rev, i) => keyed.set(rev, stripped[i]))
+        await Promise.all(splitChunks([...hasRule], 8).map(async (chunk) => {
+          for (const rev of chunk) keyed.set(rev, await treeWithoutAsync('engine/engine-key.test-paths', rev))
+        }))
         const headWithoutRule = await treeWithoutAsync('engine/engine-key.test-paths', 'HEAD')
         const curItems = [
           ...revisions.flatMap((rev) => ['macos', 'linux'].map((p) => [p, keyed.get(rev)])),

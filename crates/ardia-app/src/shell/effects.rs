@@ -7,13 +7,42 @@ use super::{
 };
 
 impl Shell {
+    fn request_focus(
+        &mut self,
+        window: ardia_state::WindowId,
+        token: Option<String>,
+        cx: &mut App,
+    ) {
+        let pending = self.pending_focus.take().filter(|(id, _)| id == &window);
+        let token = token.or_else(|| pending.and_then(|(_, token)| token));
+        let background = self.coordinator.config().background;
+        if let Some(handle) = self.coordinator.gpui_window(&window) {
+            if background {
+                let _ = handle.update(cx, |_, window, _| Self::restore_minimized(window));
+            } else {
+                Self::focus_window(handle, token.as_deref(), cx);
+            }
+        } else if !background
+            && self
+                .coordinator
+                .store()
+                .read(|state| state.windows.contains_key(&window))
+        {
+            self.pending_focus = Some((window, token));
+        }
+    }
+
     pub(super) fn apply(&mut self, effect: ShellEffect, cx: &mut App) {
         match effect {
             ShellEffect::OpenBrowserWindow { window, kind, host } => {
                 self.open_browser_window(window, kind, host, cx)
             }
             ShellEffect::CloseWindow { window } => {
-                if self.pending_focus.as_ref() == Some(&window) {
+                if self
+                    .pending_focus
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == &window)
+                {
                     self.pending_focus = None;
                 }
                 if let Some(handle) = self.coordinator.gpui_window(&window) {
@@ -22,23 +51,9 @@ impl Shell {
                 self.coordinator.unregister_gpui_window(window);
                 crate::window_roles::restack_utilities(&self.coordinator, cx);
             }
-            ShellEffect::FocusWindow { window } => {
-                self.pending_focus = None;
-                let background = self.coordinator.config().background;
-                if let Some(handle) = self.coordinator.gpui_window(&window) {
-                    if background {
-                        let _ = handle.update(cx, |_, window, _| Self::restore_minimized(window));
-                    } else {
-                        Self::focus_window(handle, cx);
-                    }
-                } else if !background
-                    && self
-                        .coordinator
-                        .store()
-                        .read(|state| state.windows.contains_key(&window))
-                {
-                    self.pending_focus = Some(window);
-                }
+            ShellEffect::FocusWindow { window } => self.request_focus(window, None, cx),
+            ShellEffect::FocusWindowWithToken { window, token } => {
+                self.request_focus(window, Some(token), cx)
             }
             ShellEffect::DockReopened => self.coordinator.reopen(cx),
             ShellEffect::ActivateNotification { window, token } => {
@@ -69,16 +84,16 @@ impl Shell {
                     }
                 }
             }
-            ShellEffect::OpenSettings(destination) => {
+            ShellEffect::OpenSettings {
+                destination,
+                activate,
+            } => {
                 if let Some(destination) = destination {
                     ardia_ui::settings::request(destination, cx);
                 }
-                self.open_utility(UtilityWindowKind::Settings, cx);
+                self.show_utility(UtilityWindowKind::Settings, activate, cx);
             }
-            #[cfg(not(target_os = "macos"))]
-            ShellEffect::ChooseSyncFolder { id, prompt } => {
-                self.choose_sync_folder(id, prompt, cx);
-            }
+            ShellEffect::Platform(effect) => effect.apply(self, cx),
             ShellEffect::ChoosePath { id, request } => {
                 if self.coordinator.pending_path_picker(id) {
                     let picker = request.picker();
@@ -110,10 +125,6 @@ impl Shell {
             ShellEffect::OpenPluginSettings(name) => {
                 ardia_ui::settings::request_plugin_page(&name, cx);
                 self.open_utility(UtilityWindowKind::Settings, cx);
-            }
-            #[cfg(target_os = "linux")]
-            ShellEffect::UpdateNotice(notice, carried) => {
-                self.show_update_notice(notice, carried, cx)
             }
             ShellEffect::Confirm(request) => {
                 let coordinator = self.coordinator.clone();
@@ -181,11 +192,15 @@ impl Shell {
                     });
                 }
             }
-            ShellEffect::InstallMenu => self.invalidate_menu(),
+            ShellEffect::InstallMenu => self.menus.invalidate(),
             ShellEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             ShellEffect::SyntheticInput { window, steps } => {
-                let found = if window.as_str() == ardia_ui::little_search::WINDOW_ID {
-                    self.little_search
+                let found = if window.as_str() == crate::synthetic_input::IMPORT_WINDOW {
+                    cx.windows().into_iter().find(|handle| {
+                        handle
+                            .downcast::<ardia_ui::import::ImportWindowView>()
+                            .is_some()
+                    })
                 } else if window.as_str() == crate::synthetic_input::SETTINGS_WINDOW {
                     cx.windows().into_iter().find(|handle| {
                         handle
@@ -205,16 +220,13 @@ impl Shell {
                             .is_some()
                     })
                 } else {
-                    self.coordinator.gpui_window(&window)
+                    self.browser_or_little_search(&window)
                 };
                 let Some(handle) = found else {
                     log::debug!("synthetic input for {window} has no GPUI window");
                     return;
                 };
-                if steps
-                    .iter()
-                    .any(crate::synthetic_input::Step::goes_through_appkit_text_input)
-                {
+                if crate::synthetic_input::needs_appkit_sequence(&steps) {
                     let number = handle
                         .update(cx, |_, window, _| {
                             crate::mouse_shortcuts::window_number_of(window)
@@ -229,10 +241,20 @@ impl Shell {
                     cx.spawn(async move |cx| {
                         let _counting = carried.enter();
                         let mut focus_may_have_moved = false;
+                        let mut scrolled = false;
                         for step in steps {
+                            let is_scroll = step.native().is_some();
                             let is_text =
                                 matches!(step, crate::synthetic_input::Step::NativeText(_));
-                            if is_text && focus_may_have_moved {
+                            if scrolled && !is_scroll {
+                                let drawn = handle.update(cx, |_, window, cx| {
+                                    window.refresh();
+                                    window.draw(cx).clear(cx);
+                                });
+                                if drawn.is_err() {
+                                    return;
+                                }
+                            } else if is_text && focus_may_have_moved {
                                 let (drawn, frame) = futures::channel::oneshot::channel();
                                 let asked = handle.update(cx, |_, window, _| {
                                     window.on_next_frame(move |_, _| {
@@ -248,12 +270,9 @@ impl Shell {
                                 }
                             }
                             focus_may_have_moved = !is_text;
-                            if step.goes_through_appkit_text_input() || step.native().is_some() {
-                                if let Some(scroll) = step.native() {
-                                    crate::synthetic_input::post_native_scrolls(number, &[scroll]);
-                                } else {
-                                    crate::synthetic_input::deliver_through_appkit(number, &step);
-                                }
+                            scrolled = is_scroll;
+                            if step.goes_through_appkit_text_input() || is_scroll {
+                                crate::synthetic_input::deliver_through_appkit(number, &step);
                                 continue;
                             }
                             let delivered = handle.update(cx, |_, window, cx| match step {
@@ -365,8 +384,6 @@ impl Shell {
             ShellEffect::DismissControlPeer { ask } => crate::control_doorbell::dismiss(ask, cx),
             ShellEffect::DisplayOptions(options) => options.apply(cx),
             ShellEffect::SystemReduceMotion(on) => cx.set_reduce_motion(on),
-            #[cfg(not(target_os = "macos"))]
-            ShellEffect::ApplyAppIcon => self.apply_app_icon(cx),
             ShellEffect::ScreenLocked => crate::screen_lock::locked(&self.coordinator, cx),
             ShellEffect::ToggleKeepOnTop { window } => {
                 let flipped = self.coordinator.gpui_window(&window).and_then(|handle| {

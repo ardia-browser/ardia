@@ -7,6 +7,7 @@ import UIKit
 
 struct SearchStage: View {
   @Environment(\.searchGlassClarity) private var searchClarity
+  @Environment(\.glassClarity) private var clarity
   let model: AppModel
   let session: SearchSession
   let rider: KeyboardRider
@@ -23,6 +24,8 @@ struct SearchStage: View {
   @State private var backdropShown = false
   @State private var wantsFocus = true
   @State private var drag: CGFloat = 0
+  @State private var dragOrigin: CGFloat = 0
+  @State private var listScroll = SearchListScroll.rest
   @State private var pinned = false
   @State private var departing = false
   @State private var selectAllToken = 0
@@ -44,6 +47,7 @@ struct SearchStage: View {
     } : nil
     _query = State(initialValue: SearchQuery(
       core: model.core,
+      makeSettingsSearch: model.makeSettingsSearch,
       context: SearchContext(currentPage: page, browseForMeAvailable: true),
       incognito: session.incognito || model.isIncognito
     ))
@@ -51,7 +55,6 @@ struct SearchStage: View {
 
   private var fontScale: CGFloat { Typography.fontScale(for: dynamicTypeSize) }
   private var fieldHeight: CGFloat { SearchGeometry.fieldHeight(fontScale: fontScale) }
-  private var morphID: String { (session.anchor ?? .startPlus).rawValue }
   private var incognito: Bool { query.incognito }
   private var fieldScheme: ColorScheme { incognito ? .dark : scheme }
   private var usesSearchTint: Bool { !commandBar && !reduceTransparency && contrast == .standard }
@@ -67,13 +70,17 @@ struct SearchStage: View {
         ?? SearchGeometry.fieldFrame(container: proxy.size, height: fieldHeight, safeTop: safeTop)
       let lead = SearchGeometry.leadFrame(anchor: anchorFrame, field: field)
       ZStack(alignment: .bottom) {
-        backdrop(lead: lead, field: field)
+        backdrop
         ZStack(alignment: .topLeading) {
+          if machine.isFolding {
+            foldCatcher(lead: lead, field: field)
+          }
           if let bar {
             commandPanel(bar, field: field, height: proxy.size.height)
           } else if hasPhonePanel {
             phonePanel(container: proxy.size, field: field, safeTop: safeTop)
               .offset(y: reduceMotion ? 0 : (lead.minY - field.minY) * (1 - morph))
+              .simultaneousGesture(dismissDrag(height: proxy.size.height, overList: true))
           }
           if reduceMotion, crossfade < 1 {
             anchorGhost(lead: lead, field: field)
@@ -142,40 +149,43 @@ struct SearchStage: View {
   private var opened: Bool { machine.phase != .opening || morph > 0 }
 
   private var panelGlass: Glass {
-    guard usesSearchTint, fieldScheme == .dark else { return .regular }
-    return .regular.tint(GlassTokens.searchPanelTint)
+    guard usesSearchTint else { return clarity.glass }
+    return clarity.glass.tint(GlassTokens.searchPanelCloud.resolved(for: fieldScheme).color)
   }
 
-  private func companion(width: CGFloat) -> some View {
+  private func companion(maxHeight: CGFloat? = nil, opensDownward: Bool) -> some View {
     SearchCompanion(
       query: query,
       allowsPins: opened,
       menusLive: machine.phase == .open,
-      width: width,
       fontScale: fontScale,
-      rowsBelowField: commandBar,
+      maxHeight: maxHeight,
+      opensDownward: opensDownward,
       rowActions: rowActions,
       pinActions: SearchPinActions(open: openPin, copyLink: copy, share: share),
-      close: { close(fromDrag: false) }
+      close: { close(fromDrag: false) },
+      scrolled: { listScroll = $0 }
     )
   }
 
   private func phonePanel(container: CGSize, field: CGRect, safeTop: CGFloat) -> some View {
-    let top = safeTop + Spacing.page
+    let available = max(container.height - safeTop - SearchGeometry.phoneTopMargin, 0)
+    let panelHeight = min(available, SearchGeometry.phoneMaxPanelHeight)
     let width = container.width
     let contentBottom = max(field.minY - SearchGeometry.fieldGap, 0)
     let tuck = SearchGeometry.keyboardTuck
     let panel = RoundedRectangle(cornerRadius: SearchGeometry.keyboardCornerRadius, style: .continuous)
-    return companion(width: width)
+    let listMaxHeight = max(panelHeight - (container.height - contentBottom), 0)
+    return companion(maxHeight: listMaxHeight, opensDownward: false)
       .frame(width: width)
       .padding(.bottom, max(container.height - contentBottom, 0) + tuck)
       .clipShape(panel)
-      .glassEffect(panelGlass, in: panel)
+      .clarityGlass(panelGlass, clarity: clarity, in: panel)
       .padding(.bottom, -tuck)
       .modifier(MorphOpacity(progress: reduceMotion ? 1 : morph, from: machine.isFolding ? SearchMorph.companionFoldEnd : SearchMorph.companionStart, to: 1))
       .opacity((reduceMotion ? crossfade : 1) * companionOpacity(height: container.height))
       .allowsHitTesting(machine.isLive)
-      .frame(height: max(container.height - top, 0), alignment: .bottom)
+      .frame(height: panelHeight, alignment: .bottom)
       .frame(width: container.width, height: container.height, alignment: .bottom)
   }
 
@@ -183,7 +193,7 @@ struct SearchStage: View {
     let rise = DuoMetrics.commandBarRise(machine.isLive ? 1 : 0, reduceMotion: reduceMotion)
     let panel = RoundedRectangle(cornerRadius: Radius.panel, style: .continuous)
     let below = max(bar.maxHeight - field.height - SearchGeometry.fieldGap, 0)
-    return companion(width: bar.width)
+    return companion(opensDownward: true)
       .opacity(machine.isLive ? companionOpacity(height: height) : 0)
       .frame(width: bar.width, height: below)
       .padding(.top, field.height + SearchGeometry.fieldGap)
@@ -197,23 +207,16 @@ struct SearchStage: View {
       .position(x: bar.left + bar.width / 2, y: bar.top + bar.maxHeight / 2)
   }
 
-  private func backdrop(lead: CGRect, field: CGRect) -> some View {
+  private var backdrop: some View {
     ZStack {
-      SearchBackdrop(
-        shown: backdropShown,
-        incognito: incognito,
-        reduceMotion: reduceMotion,
-        dimmed: usesSearchTint
-      )
-      .opacity(backdropOpacity)
-      Color.clear
-        .contentShape(.rect)
-        .onTapGesture(coordinateSpace: .global) { point in tapOutside(at: point, lead: lead, field: field) }
-        .accessibilityElement()
-        .accessibilityLabel("Close Search")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { close(fromDrag: false) }
-        .accessibilitySortPriority(-1)
+      SearchBackdrop(shown: backdropShown, incognito: incognito, reduceMotion: reduceMotion, dimmed: usesSearchTint)
+        .opacity(backdropOpacity)
+      Button { close(fromDrag: false) } label: {
+        Color.clear.contentShape(.rect)
+      }
+      .buttonStyle(.ardiaGlyphOnGlass)
+      .accessibilityLabel("Close Search")
+      .accessibilitySortPriority(-1)
     }
     .ignoresSafeArea()
   }
@@ -236,14 +239,19 @@ struct SearchStage: View {
     session.anchor.flatMap { model.searchAnchors[$0]?.frame }
   }
 
+  private var anchorTint: RGBA? {
+    session.anchor.flatMap { model.searchAnchors[$0]?.tint }
+  }
+
   private func fieldGlass(progress: Double) -> Glass {
     let search = usesSearchTint ? GlassTokens.searchFieldTint.resolved(for: fieldScheme).color : nil
     let fade = SearchMorph.anchorTint(progress)
-    guard !incognito, let anchor = session.anchor, fade > 0 else {
-      return search.map { Glass.regular.tint($0) } ?? .regular
+    guard !incognito, session.anchor != nil, fade > 0 else {
+      if let search { return clarity.glass.tint(search) }
+      return GlassTokens.glass(clarity: clarity, interactive: false, tint: nil, incognito: incognito)
     }
-    let resting = model.searchAnchors[anchor]?.tint?.color ?? .clear
-    return .regular.tint(resting.mix(with: search ?? .clear, by: 1 - fade))
+    let resting = anchorTint?.color ?? .clear
+    return clarity.glass.tint(resting.mix(with: search ?? .clear, by: 1 - fade))
   }
 
   private var anchorGlyph: SearchAnchorGlyph? {
@@ -254,9 +262,11 @@ struct SearchStage: View {
   private var leadGlyph: some View {
     switch anchorGlyph {
     case .symbol(let name):
-      Image(systemName: name).font(.system(size: SearchGeometry.symbolGlyph, weight: .medium)).foregroundStyle(.primary)
+      Image(systemName: name)
+        .fixedFont(.init(size: SearchGeometry.symbolGlyph, weight: .medium, cap: DynamicTypeCap.chrome))
+        .foregroundStyle(SemanticColor.text.scheme.style)
     case .host(let host):
-      Text(host).fixedFont(.barHost).foregroundStyle(.primary).lineLimit(1)
+      Text(host).fixedFont(.barHost).foregroundStyle(SemanticColor.text.scheme.style).lineLimit(1)
     case .some(.none), nil:
       EmptyView()
     }
@@ -305,7 +315,6 @@ struct SearchStage: View {
   private var fieldContent: some View {
     SearchFieldContent(
       query: query,
-      commandBar: commandBar,
       wantsFocus: wantsFocus,
       selectAllToken: selectAllToken,
       fontScale: fontScale,
@@ -354,7 +363,7 @@ struct SearchStage: View {
     SearchRowActions(
       open: { row in apply(query.commit(row)) },
       fill: { row in apply(query.commit(row)) },
-      copyLink: copy,
+      copyLink: copyLink,
       copyValue: { value in
         copy(value)
       },
@@ -371,21 +380,27 @@ struct SearchStage: View {
     )
   }
 
-  private func dismissDrag(height containerHeight: CGFloat) -> some Gesture {
+  private func dismissDrag(height containerHeight: CGFloat, overList: Bool = false) -> some Gesture {
     DragGesture(minimumDistance: SearchDismiss.activation, coordinateSpace: .global)
       .onChanged { value in
         guard machine.isLive else { return }
         guard abs(value.translation.width) < SearchDismiss.horizontalFailure || abs(value.translation.height) > abs(value.translation.width) else { return }
+        let pull = value.translation.height
+        if overList, listScroll.scrolls, !pinned {
+          if listScroll.hiddenAbove { dragOrigin = pull }
+          guard !listScroll.hiddenAbove, pull > dragOrigin else { return }
+        }
         if !pinned {
           pinned = true
           rider.pin()
         }
-        drag = value.translation.height
+        drag = pull - dragOrigin
         if drag > SearchDismiss.keyboardRelease, wantsFocus { wantsFocus = false }
       }
       .onEnded { value in
+        let height = value.translation.height - dragOrigin
+        dragOrigin = 0
         guard machine.isLive, pinned || drag != 0 else { return }
-        let height = value.translation.height
         if SearchDismiss.shouldDismiss(translation: height, velocity: value.velocity.height, height: containerHeight) {
           close(fromDrag: true, velocity: value.velocity.height)
         } else {
@@ -397,12 +412,15 @@ struct SearchStage: View {
       }
   }
 
-  private func tapOutside(at point: CGPoint, lead: CGRect, field: CGRect) {
-    if machine.isFolding {
-      if SearchGeometry.foldPath(lead: lead, field: field, keyboardTop: raisedKeyboard.top).contains(point) { reopen() }
-      return
+  private func foldCatcher(lead: CGRect, field: CGRect) -> some View {
+    let path = SearchGeometry.foldPath(lead: lead, field: field, keyboardTop: raisedKeyboard.top)
+    return Button(action: reopen) {
+      Color.clear.contentShape(.rect)
     }
-    close(fromDrag: false)
+    .buttonStyle(.ardiaGlyphOnGlass)
+    .frame(width: path.width, height: path.height)
+    .position(x: path.midX, y: path.midY)
+    .accessibilityHidden(true)
   }
 
   private func open() {
@@ -479,7 +497,9 @@ struct SearchStage: View {
       }
       return
     }
-    let fold = fromDrag ? Motion.snap.animation(velocity: velocity, over: max(SearchDismiss.foldDistance - drag, 1)) : SearchMorph.travel.animation
+    let fold = fromDrag
+      ? Motion.layout.animation(velocity: velocity, over: max(SearchDismiss.foldDistance - drag, 1))
+      : SearchMorph.travel.animation
     unpin(animation: fold)
     travel(animation: fold)
   }
@@ -518,6 +538,11 @@ struct SearchStage: View {
     case .copy(let value):
       copy(value)
       model.toasts.show(Toast(key: "copied", title: String(localized: "Copied \(value)"), systemImage: "equal.circle", outcome: .success))
+    case .settings(let page):
+      depart {
+        model.send(.closeSearch)
+        model.send(.present(.settings(page: page)))
+      }
     case .browseForMe(let text):
       let isPrivate = incognito
       depart {
@@ -553,6 +578,14 @@ struct SearchStage: View {
       guard let validated = try? model.core.validateExternalUrl(link.url, source: .sync), validated.kind == .web else { return apply(.refused) }
     }
     depart { _ = model.openPinned(link) }
+  }
+
+  private func copyLink(_ value: String) {
+    #if canImport(UIKit)
+    guard incognito else { return copy(value) }
+    guard value.utf8.count <= SearchInput.longestPaste, let url = URL(string: value) else { return }
+    LinkPasteboard.copy(url, isPrivate: true)
+    #endif
   }
 
   private func copy(_ value: String) {

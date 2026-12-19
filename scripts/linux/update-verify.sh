@@ -37,13 +37,15 @@ esac
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd -P)
 core="$root/packages/core-rs"
-PATH="$PATH:$HOME/.cargo/bin"
+. "$root/scripts/lib/cargo-path.sh"
+ardia_cargo_on_path cargo rustup
 for tool in cargo rustup; do
   command -v "$tool" >/dev/null || { echo "update-verify.sh: $tool is required (https://rustup.rs)" >&2; exit 1; }
 done
 
 cd "$core"
 rustup target add "$target" >/dev/null 2>&1 || rustup target add "$target" >&2
+ardia_use_rustup_toolchain || exit 1
 env "$linker_env=rust-lld" CARGO_PROFILE_RELEASE_STRIP=symbols \
   cargo build --locked --release --quiet -p ardia-update-verify --target "$target" >&2
 target_dir=${CARGO_TARGET_DIR:-target}

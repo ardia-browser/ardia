@@ -37,6 +37,7 @@
 # Signing and upload take ASC_KEY (path to the .p8), ASC_KEY_ID and ASC_ISSUER, or the account Xcode is signed
 # in to. Output and logs go to dist/ios-native/<release version>-<build>, or --out.
 # RELEASE_COMPILATION_CACHE_CAS_PATH, when set, turns on Xcode's compilation cache for the archive.
+# RELEASE_SPM_CACHE_DIR, when set, passes -clonedSourcePackagesDirPath for the archive.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -109,7 +110,7 @@ version="$(apple_version_of "$release_version")"
 commit="$(git -C "$root" rev-parse HEAD)"
 wanted="$(git -C "$root" rev-parse --verify "$rev^{commit}" 2>/dev/null)" || die "--commit $rev is not a commit"
 [ "$wanted" = "$commit" ] || die "the native app builds the checkout: check out $rev ($wanted) first, HEAD is $commit"
-nativePaths=(apps/iphone packages/mobile-core packages/core-rs packages/core/src/tlds.ts packages/core/src/bangList.json crates Cargo.toml Cargo.lock rust-toolchain.toml scripts/mobile/build-core.sh)
+nativePaths=(apps/iphone packages/mobile-core packages/core-rs packages/core/src/tlds.ts packages/core/src/bangList.json crates Cargo.toml Cargo.lock rust-toolchain.toml scripts/mobile/build-core.sh scripts/lib/cargo-path.sh)
 dirtyNative="$(cd "$root" && git status --porcelain=v1 --untracked-files=all -- "${nativePaths[@]}" | cut -c4- | tr '\n' ' ')"
 [ -z "$dirtyNative" ] || { (cd "$root" && git --no-pager diff --stat -- "${nativePaths[@]}" >&2); die "the native tree has uncommitted changes, commit them first: $dirtyNative"; }
 node "$here/generate-project.mjs" --check >/dev/null || die "apps/iphone/Ardia.xcodeproj differs from its generator: run node apps/iphone/scripts/generate-project.mjs and commit"
@@ -163,6 +164,10 @@ extra_build_settings=()
 if [ -n "${RELEASE_COMPILATION_CACHE_CAS_PATH:-}" ]; then
   extra_build_settings=("COMPILATION_CACHE_ENABLE_CACHING=YES" "COMPILATION_CACHE_CAS_PATH=$RELEASE_COMPILATION_CACHE_CAS_PATH")
 fi
+extra_xcodebuild_args=()
+if [ -n "${RELEASE_SPM_CACHE_DIR:-}" ]; then
+  extra_xcodebuild_args=(-clonedSourcePackagesDirPath "$RELEASE_SPM_CACHE_DIR")
+fi
 run_logged core "$root/scripts/mobile/build-core.sh" --device-only
 core_hash_file="$root/packages/mobile-core/.inputs-hash"
 saved_core_hash=""
@@ -175,12 +180,13 @@ restore_core_hash() {
 trap restore_core_hash EXIT
 if [ -f "$core_hash_file" ] && ! "$root/scripts/mobile/build-core.sh" --check >/dev/null 2>&1; then
   saved_core_hash="$(cat "$core_hash_file")"
-  bash -c 'source <(sed "/^if \[\[ \$check/,\$d" "$1"); inputs_hash' _ "$root/scripts/mobile/build-core.sh" > "$core_hash_file"
+  "$root/scripts/mobile/build-core.sh" --print-hash > "$core_hash_file"
 fi
 run_logged archive xcodebuild archive \
   -project "$iphone/Ardia.xcodeproj" -scheme Ardia -configuration Release \
   -destination "generic/platform=iOS" \
   -archivePath "$archive" -derivedDataPath "$out/dd" \
+  ${extra_xcodebuild_args[@]+"${extra_xcodebuild_args[@]}"} \
   "${signing[@]}" \
   ARDIA_IDENTITY="$identity" \
   DEVELOPMENT_TEAM="$team" \

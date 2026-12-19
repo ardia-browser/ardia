@@ -1,3 +1,4 @@
+import ArdiaShell
 import Foundation
 
 nonisolated public struct SearchRow: Hashable, Sendable, Identifiable {
@@ -7,6 +8,7 @@ nonisolated public struct SearchRow: Hashable, Sendable, Identifiable {
     case macTab(url: String, title: String, device: String)
     case calculator(expression: String, value: String)
     case browseForMe(text: String)
+    case settings(SettingsSearchResult)
     case currentPage(url: String, title: String)
   }
 
@@ -25,6 +27,7 @@ nonisolated public struct SearchRow: Hashable, Sendable, Identifiable {
       title.isEmpty ? Self.host(of: url) : title
     case .calculator(_, let value): "= " + value
     case .browseForMe: "Browse for Me"
+    case .settings(let result): result.title
     }
   }
 
@@ -34,6 +37,7 @@ nonisolated public struct SearchRow: Hashable, Sendable, Identifiable {
     case .page(_, _, let tabID): tabID == nil ? nil : "Switch to Tab"
     case .calculator(let expression, _): expression
     case .browseForMe(let text): text
+    case .settings(let result): result.path
     case .macTab, .currentPage: nil
     }
   }
@@ -43,6 +47,7 @@ nonisolated public struct SearchRow: Hashable, Sendable, Identifiable {
     case .query(_, _, _, let remembered): remembered ? "clock.arrow.circlepath" : "magnifyingglass"
     case .calculator: "equal.circle.fill"
     case .browseForMe: "sparkle.magnifyingglass"
+    case .settings(let result): result.systemImage
     case .page, .macTab, .currentPage: nil
     }
   }
@@ -50,7 +55,7 @@ nonisolated public struct SearchRow: Hashable, Sendable, Identifiable {
   public var pageURL: String? {
     switch kind {
     case .page(let url, _, _), .macTab(let url, _, _), .currentPage(let url, _): url
-    case .query, .calculator, .browseForMe: nil
+    case .query, .calculator, .browseForMe, .settings: nil
     }
   }
 

@@ -100,6 +100,10 @@
       "status": "macOS-only",
       "reason": "macOS Liquid Glass Picture in Picture controls material toggle"
     },
+    "engine.setPipCaptionStyle": {
+      "status": "macOS-only",
+      "reason": "macOS video Picture in Picture caption appearance"
+    },
     "engine.setVideoUpscaling": {
       "status": "macOS-only",
       "reason": "macOS MetalFX video upscaling toggle"
@@ -141,21 +145,6 @@
       "status": "tracked",
       "issue": 6645,
       "reason": "Profile deletion op is not wired in DispatchDesktopProfileOp"
-    },
-    "profile.holdNavigationsUntilRulesetsOf": {
-      "status": "tracked",
-      "issue": 6645,
-      "reason": "DeclarativeNetRequest startup navigation hold op is not wired in DispatchDesktopProfileOp"
-    },
-    "profile.releaseNavigationHold": {
-      "status": "tracked",
-      "issue": 6645,
-      "reason": "Navigation hold release op is not wired in DispatchDesktopProfileOp"
-    },
-    "profile.releaseNavigationHoldReady": {
-      "status": "tracked",
-      "issue": 6645,
-      "reason": "Navigation hold ready release op is not wired in DispatchDesktopProfileOp"
     },
     "profile.sleepIdleProfile": {
       "status": "tracked",
@@ -417,6 +406,10 @@
       "status": "macOS-only",
       "reason": "macOS Liquid Glass Picture in Picture controls material toggle"
     },
+    "engine.setPipCaptionStyle": {
+      "status": "macOS-only",
+      "reason": "macOS video Picture in Picture caption appearance"
+    },
     "engine.setVideoUpscaling": {
       "status": "macOS-only",
       "reason": "macOS MetalFX video upscaling toggle"
@@ -468,21 +461,6 @@
       "status": "tracked",
       "issue": 7540,
       "reason": "Profile deletion op is not wired in DispatchDesktopProfileOp"
-    },
-    "profile.holdNavigationsUntilRulesetsOf": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "DeclarativeNetRequest startup navigation hold op is not wired in DispatchDesktopProfileOp"
-    },
-    "profile.releaseNavigationHold": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Navigation hold release op is not wired in DispatchDesktopProfileOp"
-    },
-    "profile.releaseNavigationHoldReady": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Navigation hold ready release op is not wired in DispatchDesktopProfileOp"
     },
     "profile.sleepIdleProfile": {
       "status": "tracked",

@@ -34,12 +34,7 @@ mod host_commands;
 mod launch;
 mod links;
 mod new_tab;
-#[cfg(target_os = "macos")]
-#[path = "coordinator/platform/macos.rs"]
-mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "coordinator/platform/desktop.rs"]
-mod platform;
+use crate::platform::coordinator_platform as platform;
 mod pump;
 mod quit;
 mod spare_renderer;
@@ -80,6 +75,7 @@ pub struct CoordinatorConfig {
     pub release_notes_page: Option<String>,
     pub app_version: Option<String>,
     pub safe_mode: bool,
+    pub relaunch_flags: crate::relaunch::RelaunchFlags,
 }
 
 impl Default for CoordinatorConfig {
@@ -102,6 +98,7 @@ impl Default for CoordinatorConfig {
             release_notes_page: None,
             app_version: None,
             safe_mode: false,
+            relaunch_flags: Default::default(),
         }
     }
 }
@@ -143,21 +140,23 @@ pub struct AppCoordinator {
     pub(crate) store: Arc<BrowserStore>,
     backend: EngineBackend,
     pub(crate) config: CoordinatorConfig,
+    pub(crate) background_executor: OnceLock<gpui::BackgroundExecutor>,
     pub(crate) auto_clean_up: OnceLock<crate::auto_clean_up::AutoCleanUp>,
     pub(crate) web_notifier: OnceLock<Arc<dyn crate::notifications::Notifier>>,
-    side: MainThread<RefCell<EngineSide>>,
+    pub(crate) side: MainThread<RefCell<EngineSide>>,
     pub(crate) bridge: ardia_profile::strict::Mutex<Bridge>,
-    platform: platform::State,
+    pub(crate) platform: platform::State,
     effects: Mutex<Vec<ShellEffect>>,
     pub(crate) key_history: Mutex<crate::undo_reopen::KeyHistory>,
     jobs: Mutex<VecDeque<Job>>,
     pub(crate) feed: Arc<EngineFeed>,
     waker: Mutex<Option<Waker>>,
     touched: Mutex<HashMap<WindowId, bool>>,
-    cli_active_tab_due: AtomicBool,
     spare_renderer_due: Mutex<Option<EngineProfileId>>,
     pub(crate) launch_spare_after_present: Mutex<Option<WindowId>>,
     dirty: AtomicBool,
+    pub(crate) cli_active_tab_owed: Mutex<Option<crate::cli_active_tab::PendingActiveTab>>,
+    pub(crate) app_icon_stale: AtomicBool,
     menu_revision: AtomicU64,
     pub(crate) reconcile_runs: AtomicU64,
     pub(crate) windows_waiting_to_show: AtomicBool,
@@ -181,7 +180,7 @@ pub struct AppCoordinator {
     link_batches: Mutex<crate::links::LinkBatches>,
     next_link_batch: std::sync::atomic::AtomicU64,
     platform_focus: Mutex<Option<WindowId>>,
-    key_utility: Mutex<Option<UtilityWindowKind>>,
+    pub(crate) key_utility: Mutex<Option<UtilityWindowKind>>,
     store_subscription: Mutex<Option<ardia_state::Subscription>>,
     pub(crate) signal: HostSignal,
     pub(crate) icon_disk: Option<crate::favicons::DiskCache>,
@@ -241,6 +240,7 @@ impl AppCoordinator {
             store,
             backend,
             config,
+            background_executor: OnceLock::new(),
             auto_clean_up: OnceLock::new(),
             web_notifier: OnceLock::new(),
             side: MainThread::new(RefCell::new(EngineSide {
@@ -259,10 +259,11 @@ impl AppCoordinator {
             feed,
             waker: Mutex::new(None),
             touched: Mutex::new(HashMap::new()),
-            cli_active_tab_due: AtomicBool::new(false),
             spare_renderer_due: Mutex::new(None),
             launch_spare_after_present: Mutex::new(None),
             dirty: AtomicBool::new(true),
+            cli_active_tab_owed: Mutex::new(None),
+            app_icon_stale: AtomicBool::new(false),
             menu_revision: AtomicU64::new(1),
             reconcile_runs: AtomicU64::new(0),
             windows_waiting_to_show: AtomicBool::new(false),
@@ -410,4 +411,4 @@ pub(crate) struct ContainerData {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

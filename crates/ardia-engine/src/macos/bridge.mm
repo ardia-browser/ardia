@@ -1843,6 +1843,10 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
                     frame:(NSString *)frameId
                      main:(BOOL)main
                    origin:(NSString *)origin {
+  if ([kind isEqualToString:@"pipCaptions"]) {
+    [[ACPiPSource existingForTab:tab] receiveCaptions:json frame:frameId ?: @"" main:main];
+    return;
+  }
   if ([kind isEqualToString:@"nowPlaying"]) ardia_pip::NoteMediaFrame(tab, frameId ?: @"", main);
   Emit(@{
     @"event" : @"pageMessage",
@@ -1856,6 +1860,7 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
 }
 
 - (void)tabWillClose:(ArdiaCoreTab *)tab {
+  ACNotePageShown(tab, NO);
   ACCaptureTabMoved(TabIdent(tab));
   DropUnclaimedExternalAsks(tab);
   [ABPopupWindow dismissExternalAsksForTab:tab];
@@ -1863,6 +1868,7 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
 }
 
 - (void)tab:(ArdiaCoreTab *)tab rendererGone:(NSString *)status code:(int)code {
+  ACClearPageFrame(tab);
   Emit(@{@"event" : @"rendererGone", @"tab" : @(TabIdent(tab)), @"status" : status ?: @"", @"code" : @(code)});
 }
 
@@ -1883,6 +1889,7 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
 }
 
 - (void)tabDidCommitDocument:(ArdiaCoreTab *)tab {
+  ACPageDocumentCommitted(tab);
   ACCaptureTabMoved(TabIdent(tab));
   DropUnclaimedExternalAsks(tab);
   [ABPopupWindow dismissExternalAsksForTab:tab];
@@ -2640,6 +2647,7 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
         }
         return nil;
       },
+      @"setPipCaptionStyle" : ENGINE_VOID(ardia_pip::SetCaptionPreferences(a)),
       @"setVideoUpscaling" : ENGINE_VOID([E setVideoUpscaling:Flag(a, @"enabled")]),
       @"setVideoUpscalingTestConditions" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
         NSMutableDictionary<NSString *, NSNumber *> *conditions = [NSMutableDictionary dictionary];
@@ -2940,7 +2948,11 @@ NSDictionary<NSString *, TabOp> *TabOps() {
                               action:Str(a, @"action")]),
       @"setPageColor" : TAB_VOID(tab.pageColor = OptStr(a, @"color")),
       @"setContentsBackgroundColor" : TAB_VOID(tab.contentsBackgroundColor = ColorFrom(a[@"color"])),
-      @"noteShown" : TAB_VOID(ardia_pip::NoteHostShown(tab, Flag(a, @"shown"))),
+      @"noteShown" : TAB_VOID({
+        BOOL shown = Flag(a, @"shown");
+        ACNotePageShown(tab, shown);
+        ardia_pip::NoteHostShown(tab, shown);
+      }),
       @"noteInShownSlot" : TAB_VOID([tab noteInShownSlot]),
       @"setTemporary" : TAB_VOID(tab.temporary = Flag(a, @"temporary")),
       @"setTemporarySource" : TAB_VOID([tab setTemporarySource:Absent(a, @"source") ? nil : NeedTab(a, @"source")]),
@@ -3361,6 +3373,10 @@ extern "C" ArdiaBridgeStatus ardia_bridge_tab_async(uint64_t tabId, const char *
     } else if ([op isEqualToString:@"askBeforeLeaving"]) {
       [tab askBeforeLeaving:^(BOOL leave) { [done finish:@{@"leave" : @(leave)}]; }];
     } else if ([op isEqualToString:@"enterPip"]) {
+      if ([[ACPiPSource existingForTab:tab] raisePictureInPicture]) {
+        [done finish:@{@"route" : @"session", @"opened" : @YES}];
+        return ARDIA_BRIDGE_OK;
+      }
       ACPiPStamp *stamp = ardia_pip::BeginPictureInPictureRequest(tab);
       __weak ArdiaCoreTab *weakTab = tab;
       [tab enterPictureInPictureForClickAt:Num(args, @"clickTime")
@@ -4006,6 +4022,21 @@ NSMenuItem *BuildItem(NSDictionary *spec, MenuRoles &roles) {
     NSString *command = Str(spec, @"command");
     item.representedObject = @{@"command" : command, @"arg" : OptStr(spec, @"arg") ?: NSNull.null, @"enabled" : @(![spec[@"enabled"] isEqual:@NO])};
     item.state = Flag(spec, @"checked") ? NSControlStateValueOn : NSControlStateValueOff;
+    if (NSNumber *swatch = spec[@"swatch"]) {
+      unsigned rgb = swatch.unsignedIntValue;
+      NSColor *color = [NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.0
+                                          green:((rgb >> 8) & 255) / 255.0
+                                           blue:(rgb & 255) / 255.0 alpha:1];
+      item.image = [NSImage imageWithSize:NSMakeSize(12, 12) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(rect, 0.5, 0.5)];
+        [color setFill];
+        [dot fill];
+        [[NSColor colorWithWhite:0 alpha:0.12] setStroke];
+        dot.lineWidth = 0.5;
+        [dot stroke];
+        return YES;
+      }];
+    }
   } else {
     Bad([NSString stringWithFormat:@"unknown menu item kind %@", kind]);
   }
@@ -4088,6 +4119,7 @@ NSDictionary *DescribeItem(NSMenuItem *item) {
     @"action" : item.action ? NSStringFromSelector(item.action) : NSNull.null,
   } mutableCopy];
   if (NSDictionary *command = [item.representedObject isKindOfClass:NSDictionary.class] ? item.representedObject : nil) {
+    described[@"hasImage"] = @(item.image != nil);
     described[@"command"] = command[@"command"];
     described[@"arg"] = command[@"arg"];
     described[@"enabled"] = command[@"enabled"];

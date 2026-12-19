@@ -22,7 +22,7 @@ fn unstarted_app(launch: &str) -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>) 
     unstarted_app_with(launch, CoordinatorConfig::default())
 }
 
-fn unstarted_app_with(
+pub(crate) fn unstarted_app_with(
     launch: &str,
     config: CoordinatorConfig,
 ) -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>) {
@@ -33,41 +33,6 @@ fn unstarted_app_with(
     let engine: Arc<dyn BrowserEngine> = mock.clone();
     let app = AppCoordinator::new(store, engine, config);
     (app, mock)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn boot_applies_app_icon(saved: Option<&str>) -> bool {
-    let _scope = crate::control_scope::ControlScope::isolated();
-    let dir = tempfile::tempdir().expect("dir");
-    if let Some(icon) = saved {
-        std::fs::write(
-            dir.path().join("app-icon.json"),
-            serde_json::json!({ "icon": icon }).to_string(),
-        )
-        .expect("saved icon");
-    }
-    let (app, _mock) = unstarted_app_with(
-        "app-icon-boot",
-        CoordinatorConfig {
-            data_dir: Some(dir.path().to_path_buf()),
-            ..CoordinatorConfig::default()
-        },
-    );
-    app.start();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    assert!(crate::app_icon_choice::loaded_by(deadline));
-    app.take_effects()
-        .iter()
-        .any(|effect| matches!(effect, ShellEffect::ApplyAppIcon))
-}
-
-#[cfg(not(target_os = "macos"))]
-#[test]
-fn booting_applies_the_app_icon_only_when_a_saved_pick_changes_it() {
-    assert!(!boot_applies_app_icon(None));
-    assert!(!boot_applies_app_icon(Some("default")));
-    assert!(!boot_applies_app_icon(Some("not-an-icon")));
-    assert!(boot_applies_app_icon(Some("plum-flat")));
 }
 
 fn plain_app() -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>) {
@@ -463,6 +428,108 @@ fn a_window_the_engine_asks_for_after_launch_starts_its_page_in_the_pass_that_op
     app.pump();
     assert_eq!(opened_windows(&app), vec![later]);
     assert_eq!(mock.live_tabs().len(), launched + 1);
+}
+
+#[test]
+fn external_activation_follows_the_routed_window_unless_focus_is_suppressed() {
+    use ardia_engine::LinkActivation;
+
+    for (hidden, background, little) in [
+        (false, false, false),
+        (false, false, true),
+        (true, false, false),
+        (false, true, false),
+        (false, true, true),
+        (true, false, true),
+    ] {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock) = unstarted_app_with(
+            "external-focus",
+            CoordinatorConfig {
+                background: hidden,
+                ..Default::default()
+            },
+        );
+        app.start();
+        app.pump();
+        app.dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("openLinksInLittleArdia", little),
+            from_sync: false,
+        })
+        .unwrap();
+        let original = app.focused_window().unwrap();
+        app.take_effects();
+        let url = "https://link.example/";
+        mock.emit(EngineEvent::OpenUrls {
+            urls: vec![url.into()],
+            sender: None,
+            activation: if background {
+                LinkActivation::Background
+            } else {
+                LinkActivation::Token("external".into())
+            },
+        });
+        app.pump();
+        let state = app.store.snapshot();
+        let tab = state.tabs.values().find(|t| t.url == url).unwrap();
+        assert_eq!(tab.window_id != original, little);
+        if background {
+            assert_eq!(state.focus_order.first(), Some(&original));
+        }
+        if little {
+            assert_eq!(
+                app.should_focus_browser_window(&tab.window_id),
+                !hidden && !background
+            );
+            assert_eq!(
+                app.window_presentation(&tab.window_id),
+                if hidden || background {
+                    super::Presentation::ShowInactive
+                } else {
+                    super::Presentation::Activate
+                }
+            );
+        }
+        let effects = app.take_effects();
+        assert!(
+            !effects
+                .iter()
+                .any(|e| matches!(e, ShellEffect::FocusWindow { .. }))
+        );
+        let activated: Vec<_> = effects
+            .into_iter()
+            .filter_map(|e| match e {
+                ShellEffect::FocusWindowWithToken { window, token } => Some((window, token)),
+                _ => None,
+            })
+            .collect();
+        if hidden || background {
+            assert!(activated.is_empty());
+        } else {
+            assert_eq!(activated, [(tab.window_id.clone(), "external".to_owned())]);
+        }
+    }
+}
+
+#[test]
+fn a_background_launch_with_no_windows_shows_the_first_main_window_inactive() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, _) = unstarted_app("background-launch");
+    app.open_launch_urls(
+        &serde_json::json!({"urls": ["https://first.example/", "https://second.example/"]}),
+        ardia_engine::LinkActivation::Background,
+    )
+    .unwrap();
+    let state = app.store.snapshot();
+    assert_eq!(state.windows.len(), 1);
+    let window = state.main_window_for(None).unwrap();
+    assert_eq!(state.windows[window].tab_ids.len(), 2);
+    assert!(state.focus_order.is_empty());
+    assert!(!app.should_focus_browser_window(window));
+    assert_eq!(
+        app.window_presentation(window),
+        super::Presentation::ShowInactive
+    );
 }
 
 #[test]
@@ -1359,6 +1426,31 @@ fn pump_skips_reconcile_and_profile_info_on_scroll_and_progress_events() {
         Some(EngineError::UnknownProfile(engine_profile)),
     );
 
+    let extension_action = |kind: &str| {
+        mock.emit(EngineEvent::Service(ardia_engine::ServiceEvent {
+            topic: "extensions.action".into(),
+            profile: None,
+            off_the_record: false,
+            payload: serde_json::json!({ "kind": kind }),
+        }));
+    };
+    let settled_page = || {
+        mock.emit(EngineEvent::LoadingChanged {
+            tab: engine_tab,
+            loading: false,
+        });
+        mock.emit(EngineEvent::NavigationStateChanged {
+            tab: engine_tab,
+            can_go_back: true,
+            can_go_forward: false,
+        });
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_tab,
+            title: "Settled".into(),
+        });
+    };
+    settled_page();
+    app.pump();
     let reconciles_before = app.reconcile_runs.load(Ordering::Relaxed);
     let view = ViewToken::from_raw(1).expect("view token");
     for i in 0..100 {
@@ -1389,13 +1481,15 @@ fn pump_skips_reconcile_and_profile_info_on_scroll_and_progress_events() {
                 main_frame: true,
             },
         });
+        settled_page();
+        extension_action("action");
         let report = app.pump();
-        assert_eq!(report.events, 5);
+        assert_eq!(report.events, 9);
     }
     assert_eq!(
         app.reconcile_runs.load(Ordering::Relaxed),
         reconciles_before,
-        "pure scroll, overscroll, status, progress, and page messages must not trigger reconcile"
+        "scroll, status, progress, page messages, load, navigation, title, and extension action ticks must not trigger reconcile"
     );
     assert_eq!(
         app.engine_profile(&profile),
@@ -1404,15 +1498,65 @@ fn pump_skips_reconcile_and_profile_info_on_scroll_and_progress_events() {
     );
 
     mock.fail_profile_info(engine_profile, None);
+    extension_action("registry");
+    app.pump();
+    let after_registry = app.reconcile_runs();
+    assert!(
+        after_registry > reconciles_before,
+        "registry refresh must reconcile"
+    );
     mock.emit(EngineEvent::UrlChanged {
         tab: engine_tab,
         url: "https://structural.example/".into(),
     });
     app.pump();
     assert!(
-        app.reconcile_runs.load(Ordering::Relaxed) > reconciles_before,
+        app.reconcile_runs() > after_registry,
         "structural engine events must still trigger reconcile"
     );
+}
+
+#[test]
+fn a_tab_switch_reconciles_once_however_it_is_asked() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(1);
+    let app = &world.app;
+    let first = world.hidden[0].clone();
+    let second = world.front.clone();
+    let before = app.reconcile_runs();
+    app.dispatch(Action::ActivateTab { tab: first.clone() });
+    world.pump();
+    assert_eq!(app.active_tab(), Some(first.clone()));
+    assert_eq!(app.reconcile_runs(), before + 1, "UI switch and its echo");
+
+    world.engine.emit(EngineEvent::ActivationRequested {
+        tab: world.engine_tab(&first),
+        reason: "focus".into(),
+        from_other_app: false,
+    });
+    app.post(move |app| {
+        app.dispatch_action(Action::ActivateTab { tab: second })
+            .unwrap();
+    });
+    world.pump();
+    assert_eq!(app.active_tab(), Some(world.front.clone()));
+    assert_eq!(
+        app.reconcile_runs(),
+        before + 2,
+        "queued switch after events"
+    );
+
+    app.post(|_| {});
+    world.pump();
+    assert_eq!(app.reconcile_runs(), before + 3, "a job that ran no pass");
+
+    app.post(|app| {
+        app.reconcile();
+        app.mark_dirty();
+    });
+    world.pump();
+    assert_eq!(app.reconcile_runs(), before + 5, "work after a pass began");
+    assert!(!app.has_pending_work());
 }
 
 #[test]

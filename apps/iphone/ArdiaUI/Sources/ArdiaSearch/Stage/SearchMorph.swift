@@ -59,6 +59,7 @@ struct MorphingField<Content: View, Glyph: View>: View, Animatable {
   let glass: (Double) -> Glass
   let content: Content
   let glyph: Glyph
+  @Environment(\.glassClarity) private var clarity
 
   var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGRect.AnimatableData, CGRect.AnimatableData>> {
     get { AnimatablePair(progress, AnimatablePair(lead.animatableData, field.animatableData)) }
@@ -98,7 +99,7 @@ struct MorphingField<Content: View, Glyph: View>: View, Animatable {
         Capsule().fill(.fill.secondary).opacity(filled)
       }
       .background {
-        Capsule().fill(.clear).glassEffect(glass(p), in: .capsule).opacity(1 - filled)
+        Capsule().fill(.clear).clarityGlass(glass(p), clarity: clarity, in: .capsule).opacity(1 - filled)
       }
       .position(x: frame.midX, y: frame.midY)
   }

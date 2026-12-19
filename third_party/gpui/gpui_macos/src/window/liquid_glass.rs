@@ -92,6 +92,19 @@ fn disable_adaptive_appearance(view: &NSView) {
     }
 }
 
+pub(super) fn new_glass_view(class: &AnyClass, frame: NSRect) -> Retained<NSView> {
+    let view: Retained<NSView> =
+        unsafe { msg_send![msg_send![class, alloc], initWithFrame: frame] };
+    if view.downcast_ref::<NSVisualEffectView>().is_none() {
+        disable_adaptive_appearance(&view);
+    }
+    view
+}
+
+pub(super) fn system_glass_class() -> Option<&'static AnyClass> {
+    AnyClass::get(c"NSGlassEffectView")
+}
+
 pub(super) fn glass_class() -> &'static AnyClass {
     static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| match AnyClass::get(c"NSGlassEffectView") {
@@ -427,6 +440,7 @@ pub(super) struct GlassPlacement {
     pub(super) holes: Vec<[f64; 4]>,
     pub(super) backing: Option<GlassBacking>,
     pub(super) triangle: Option<[[f64; 2]; 3]>,
+    pointed_body: Option<[f64; 4]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -509,10 +523,58 @@ impl GlassPlacement {
             },
             holes: Vec::new(),
             backing: None,
+            pointed_body: None,
             triangle: region.triangle.map(|corners| {
                 corners.map(|[x, y]| [width * f64::from(x), height * (1. - f64::from(y))])
             }),
         }
+    }
+
+    fn join_pointer(&mut self, pointer: &Self, pixel: f64) -> bool {
+        let Some(corners) = pointer.triangle else {
+            return false;
+        };
+        if self.triangle.is_some()
+            || self.style != pointer.style
+            || self.tint != pointer.tint
+            || self.alpha != pointer.alpha
+            || self.appearance != pointer.appearance
+            || [&*self, pointer].iter().any(|p| {
+                p.group.is_some() || p.clip.is_some() || !p.holes.is_empty() || p.backing.is_some()
+            })
+        {
+            return false;
+        }
+        let [x, y, w, h] = self.frame;
+        let [px, py, _, _] = pointer.frame;
+        let mut points = corners.map(|[u, v]| [px + u - x, py + v - y]);
+        let [[left, base], [tip, end], [right, other]] = points;
+        let edge = if end < 0. {
+            0.
+        } else if end > h {
+            h
+        } else {
+            return false;
+        };
+        if (base - edge).abs() > pixel
+            || (other - edge).abs() > pixel
+            || left < self.corner_radius - pixel
+            || right > w - self.corner_radius + pixel
+            || !(left < tip && tip < right)
+        {
+            return false;
+        }
+        let bottom = y.min(py);
+        let offset = y - bottom;
+        for point in &mut points {
+            point[1] += offset;
+        }
+        points[0][1] = edge + offset;
+        points[2][1] = edge + offset;
+        self.frame = [x, bottom, w, (y + h).max(py + pointer.frame[3]) - bottom];
+        self.pointed_body = Some([0., offset, w, h]);
+        self.triangle = Some(points);
+        true
     }
 
     fn cut(&mut self, holes: impl IntoIterator<Item = [f64; 4]>) {
@@ -810,6 +872,16 @@ impl GlassLayout {
         self
     }
 
+    pub(super) fn join_pointers(mut self, scale_factor: f64) -> Self {
+        for i in (1..self.regions.len()).rev() {
+            let (before, after) = self.regions.split_at_mut(i);
+            if before[i - 1].2.join_pointer(&after[0].2, 1. / scale_factor) {
+                self.regions.remove(i);
+            }
+        }
+        self
+    }
+
     pub(super) fn with_backings(
         mut self,
         backings: &[(u64, Rgba, Bounds<ScaledPixels>)],
@@ -1020,6 +1092,7 @@ impl GlassHost {
                         || prev.backing != next.backing
                         || prev.group != next.group
                         || prev.triangle != next.triangle
+                        || prev.pointed_body != next.pointed_body
                         || prev.appearance != next.appearance
                 })
             || group_member_orders(layout).iter().any(|(group, members)| {
@@ -1279,12 +1352,8 @@ fn pin_appearance(
 impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
     fn create(&mut self) -> Retained<NSView> {
         let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.));
-        let view: Retained<NSView> =
-            unsafe { msg_send![msg_send![glass_class(), alloc], initWithFrame: frame] };
+        let view = new_glass_view(glass_class(), frame);
         let vibrancy = view.downcast_ref::<NSVisualEffectView>();
-        if vibrancy.is_none() {
-            disable_adaptive_appearance(&view);
-        }
         view.setWantsLayer(true);
         view.setHidden(true);
         if let Some(vibrancy) = vibrancy {
@@ -1350,6 +1419,9 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
         }
         if previous.is_none_or(|previous| {
             previous.clip != placement.clip
+                || previous.pointed_body != placement.pointed_body
+                || (placement.pointed_body.is_some()
+                    && previous.corner_radius != placement.corner_radius)
                 || previous.holes != placement.holes
                 || previous.triangle != placement.triangle
                 || ((placement.clip.is_some()
@@ -1366,7 +1438,6 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
         }
         if previous.is_none_or(|previous| previous.alpha != placement.alpha) {
             note("alpha");
-            mutated = true;
             view.setAlphaValue(placement.alpha);
         }
         if previous.is_none_or(|previous| {
@@ -1423,17 +1494,16 @@ fn moves_only(previous: &GlassPlacement, placement: &GlassPlacement) -> bool {
         && previous.style == placement.style
         && previous.group == placement.group
         && previous.appearance == placement.appearance
-        && previous.alpha == placement.alpha
         && previous.holes == placement.holes
         && previous.backing == placement.backing
         && previous.triangle == placement.triangle
+        && previous.pointed_body == placement.pointed_body
 }
 
 fn group_moves_only(previous: &GroupPlacement, placement: &GroupPlacement) -> bool {
     previous.bounds[2..4] == placement.bounds[2..4]
         && previous.clip == placement.clip
         && previous.spacing == placement.spacing
-        && previous.alpha == placement.alpha
         && previous.appearance == placement.appearance
 }
 
@@ -1490,11 +1560,19 @@ impl PoolOps<GroupView, GroupPlacement> for GroupOps<'_> {
                 placement.appearance,
                 "group appearance",
             );
+        if previous.is_none_or(|previous| previous.alpha != placement.alpha) {
+            note("group alpha");
+            group.container.setAlphaValue(placement.alpha);
+        }
         let placed = is_below(self.host, &group.clip, self.gpui_view);
         if placed
             && !mutated
-            && previous.is_some_and(|previous| group_moves_only(previous, placement))
+            && let Some(previous) = previous
+            && group_moves_only(previous, placement)
         {
+            if previous.bounds == placement.bounds {
+                return;
+            }
             let target = rect([
                 placement.bounds[0] - placement.clip[0],
                 placement.bounds[1] - placement.clip[1],
@@ -1570,11 +1648,6 @@ impl PoolOps<GroupView, GroupPlacement> for GroupOps<'_> {
                 }
             }
         }
-        if previous.is_none_or(|previous| previous.alpha != placement.alpha) {
-            note("group alpha");
-            mutated = true;
-            group.container.setAlphaValue(placement.alpha);
-        }
         if mutated {
             self.changed.push(group.clone());
         }
@@ -1617,6 +1690,25 @@ fn note(call: &'static str) {
 
 #[cfg(not(test))]
 fn note(_: &'static str) {}
+
+#[cfg(test)]
+pub(super) fn assert_adaptive_appearance_off(view: &NSView) {
+    let readable: Bool = unsafe { msg_send![view, respondsToSelector: sel!(_adaptiveAppearance)] };
+    let writable: Bool =
+        unsafe { msg_send![view, respondsToSelector: sel!(set_adaptiveAppearance:)] };
+    assert_eq!(
+        readable.as_bool(),
+        writable.as_bool(),
+        "AppKit exposes the adaptive appearance getter and setter together"
+    );
+    if readable.as_bool() {
+        let adaptive: isize = unsafe { msg_send![view, _adaptiveAppearance] };
+        assert_eq!(
+            adaptive, ADAPTIVE_APPEARANCE_OFF,
+            "a glass view kept adaptive appearance on, so its SwiftUI host re-dirties layout after a light/dark switch"
+        );
+    }
+}
 
 fn rect([x, y, width, height]: [f64; 4]) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
@@ -1748,7 +1840,16 @@ fn triangle_mask(placement: &GlassPlacement, corners: [[f64; 2]; 3]) -> Retained
         let _: () = msg_send![&*container, setMasksToBounds: Bool::YES];
         let shape: Retained<AnyObject> = msg_send![class!(CAShapeLayer), layer];
         let _: () = msg_send![&*shape, setFrame: rect([-left, -bottom, width, height])];
-        set_triangle_path(&shape, corners);
+        if let Some(body) = placement.pointed_body {
+            super::native_views::set_panel_path(
+                &shape,
+                body,
+                [placement.corner_radius; 4],
+                Some(corners),
+            );
+        } else {
+            set_triangle_path(&shape, corners);
+        }
         if !placement.holes.is_empty() {
             let pieces = placement.shown_pieces();
             let path = pieces_path(&pieces);
@@ -2757,6 +2858,61 @@ mod tests {
     }
 
     #[test]
+    fn an_attached_pointer_and_panel_share_one_mask_above_and_below() {
+        let frame = [0., 0., 400., 300.];
+        let panel = region(1, 1, 20., None);
+        for (above, radius) in [
+            (false, panel.corner_radius),
+            (true, panel.corner_radius),
+            (false, ScaledPixels(0.)),
+            (true, ScaledPixels(0.)),
+        ] {
+            let panel = LiquidGlassRegion {
+                corner_radius: radius,
+                ..panel
+            };
+            let mut pointer = region(2, 2, 50., None);
+            pointer.corner_radius = ScaledPixels(0.);
+            pointer.bounds.origin.y = ScaledPixels(if above { 20. } else { 100. });
+            pointer.bounds.size = size(ScaledPixels(40.), ScaledPixels(20.));
+            let base = if above { 1. } else { 0. };
+            pointer.triangle = Some([[0., base], [0.5, 1. - base], [1., base]]);
+            let layout = |pointer| {
+                GlassLayout::new(&[panel, pointer], [], 2., frame, DARK).join_pointers(2.)
+            };
+            let joined = layout(pointer);
+            assert_eq!(joined.regions.len(), 1);
+            let (id, _, placement) = &joined.regions[0];
+            assert_eq!(*id, panel.id);
+            assert_eq!(
+                placement.pointed_body,
+                Some([0., if above { 0. } else { 10. }, 50., 30.])
+            );
+            let mask = triangle_mask(placement, placement.triangle.unwrap());
+            let layers: Retained<objc2_foundation::NSArray<AnyObject>> =
+                unsafe { msg_send![&*mask, sublayers] };
+            let shape = layers.firstObject().unwrap();
+            let inside = |x, y| unsafe {
+                let path: *const CGPath = msg_send![&*shape, path];
+                CGPath::contains_point(
+                    path.as_ref(),
+                    ptr::null(),
+                    objc2_core_foundation::CGPoint::new(x, y),
+                    false,
+                )
+            };
+            let y = if above { 30. } else { 10. };
+            assert!(inside(25., y - 0.5) && inside(25., y + 0.5));
+            assert!(inside(25., 20.));
+            assert!(!inside(2., if above { 35. } else { 5. }));
+            pointer.bounds.origin.y += ScaledPixels(0.5);
+            assert_eq!(layout(pointer).regions.len(), 1);
+            pointer.bounds.origin.y += ScaledPixels(2.);
+            assert_eq!(layout(pointer).regions.len(), 2);
+        }
+    }
+
+    #[test]
     fn a_triangular_glass_view_shows_its_glass_only_inside_the_triangle() {
         let mut caret = region(1, 3, 40., None);
         caret.triangle = Some([[0., 1.], [0.5, 0.], [1., 1.]]);
@@ -3081,7 +3237,9 @@ mod tests {
         assert_eq!(units.len(), if grouped { 2 } else { 3 });
         assert!(units.iter().all(|(_, view)| view.alphaValue() == 1.));
 
+        let layouts = glass.subtree_layouts;
         let units = sync(&mut glass, 0.5);
+        assert_eq!(glass.subtree_layouts, layouts);
         let (_, single) = &units[0];
         assert_eq!(single.alphaValue(), 0.5);
         assert!(!single.isHidden());
@@ -3106,6 +3264,7 @@ mod tests {
         }
 
         let units = sync(&mut glass, 1.);
+        assert_eq!(glass.subtree_layouts, layouts);
         if grouped {
             let (_, single) = &units[0];
             let (_, clip_view) = &units[1];
@@ -3567,6 +3726,36 @@ mod tests {
     }
 
     #[test]
+    fn translating_while_fading_reuses_glass_without_relayout() {
+        let mut fixture = GlassFixture::new();
+        let tiles = |x, alpha| {
+            [
+                region(1, 1, x, None),
+                region(2, 2, x + 120., Some(9)),
+                region(3, 3, x + 240., Some(9)),
+            ]
+            .map(|tile| LiquidGlassRegion { alpha, ..tile })
+        };
+        fixture.sync(&tiles(20., 1.));
+        let layouts = fixture.glass.subtree_layouts;
+        let placed = fixture.placed();
+        for (x, alpha) in [(30., 0.75), (40., 0.5), (50., 0.25)] {
+            fixture.sync(&tiles(x, alpha));
+            assert_eq!(fixture.placed(), placed);
+            assert_eq!(fixture.glass.subtree_layouts, layouts);
+            let single = fixture.glass.views.views().next().unwrap();
+            assert_eq!(single.frame().origin.x, f64::from(x) / 2.);
+            assert_eq!(single.alphaValue(), f64::from(alpha));
+            if group_class().is_some() {
+                let group = fixture.glass.groups.views().next().unwrap();
+                assert_eq!(group.container.frame().origin.x, f64::from(x + 120.) / 2.);
+                assert_eq!(group.container.alphaValue(), f64::from(alpha));
+            }
+        }
+        fixture.glass.remove();
+    }
+
+    #[test]
     fn moving_a_standalone_clip_updates_its_layer_without_relaying_out_glass() {
         let mut fixture = GlassFixture::new();
         let tile = region(5, 1, 20., None);
@@ -3718,6 +3907,25 @@ mod tests {
 
         fixture.host.setAppearance(dark_aqua.as_deref());
         assert_eq!(window_side(&fixture.host), BackdropAppearance::Dark);
+    }
+
+    #[test]
+    fn every_glass_view_starts_with_adaptive_appearance_off() {
+        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(80., 40.));
+        for class in [Some(glass_class()), system_glass_class()]
+            .into_iter()
+            .flatten()
+        {
+            assert_adaptive_appearance_off(&new_glass_view(class, frame));
+        }
+        let mut fixture = GlassFixture::new();
+        fixture.sync(&[region(1, 1, 0., None), region(2, 2, 120., None)]);
+        let views = fixture.glass.owned_views().cloned().collect::<Vec<_>>();
+        assert!(!views.is_empty());
+        for view in &views {
+            assert_adaptive_appearance_off(view);
+        }
+        fixture.glass.remove();
     }
 
     #[test]

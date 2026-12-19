@@ -1,7 +1,7 @@
 use super::{
     frame_drawable::{Acquisition, IMMEDIATE_DRAWABLE_WAIT},
     layout_writes::{self, Writer},
-    liquid_glass::{configure_glass, glass_class, ns_color, transparent_class},
+    liquid_glass::{configure_glass, glass_class, new_glass_view, ns_color, transparent_class},
 };
 use gpui::{
     Bounds, CompositedGroup, DevicePixels, LiquidGlassRegion, LiquidGlassStyle, Rgba, ScaledPixels,
@@ -297,8 +297,7 @@ impl CompositedLayer {
             unsafe { msg_send![msg_send![container_class(), alloc], initWithFrame: zero] };
         container.setWantsLayer(true);
         let glass = glass.then(|| {
-            let view: Retained<NSView> =
-                unsafe { msg_send![msg_send![glass_class(), alloc], initWithFrame: zero] };
+            let view = new_glass_view(glass_class(), zero);
             view.setWantsLayer(true);
             container.addSubview(&view);
             let stage: Retained<NSView> =
@@ -415,6 +414,9 @@ impl CompositedLayer {
             place_children(
                 &mut self.children,
                 &placement.children,
+                self.applied
+                    .as_ref()
+                    .map(|applied| applied.children.as_slice()),
                 stage,
                 &self.content,
             );
@@ -434,8 +436,15 @@ impl CompositedLayer {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static GLASS_STYLE_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl SurfaceGlass {
     fn apply(&self, view: &NSView) {
+        #[cfg(test)]
+        GLASS_STYLE_WRITES.set(GLASS_STYLE_WRITES.get() + 1);
         let tint = self.tint.map(|tint| ns_color(tint, false));
         configure_glass(view, self.corner_radius, tint.as_deref(), self.style);
     }
@@ -444,9 +453,13 @@ impl SurfaceGlass {
 fn place_children(
     shown: &mut Vec<(u64, Retained<NSView>)>,
     wanted: &[ChildGlass],
+    previous: Option<&[ChildGlass]>,
     stage: &NSView,
     content: &NSView,
 ) {
+    if previous == Some(wanted) {
+        return;
+    }
     shown.retain(|(id, view)| {
         let kept = wanted.iter().any(|child| child.id == *id);
         if !kept {
@@ -454,13 +467,18 @@ fn place_children(
         }
         kept
     });
-    for child in wanted {
+    for (index, child) in wanted.iter().enumerate() {
+        let applied = previous
+            .and_then(|children| children.get(index))
+            .filter(|previous| previous.id == child.id);
+        if applied == Some(child) {
+            continue;
+        }
         let view = match shown.iter().find(|(id, _)| *id == child.id) {
             Some((_, view)) => view.clone(),
             None => {
                 let zero = NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.));
-                let view: Retained<NSView> =
-                    unsafe { msg_send![msg_send![glass_class(), alloc], initWithFrame: zero] };
+                let view = new_glass_view(glass_class(), zero);
                 view.setWantsLayer(true);
                 stage.addSubview_positioned_relativeTo(
                     &view,
@@ -476,7 +494,9 @@ fn place_children(
         if view.frame() != frame {
             view.setFrame(frame);
         }
-        child.look.apply(&view);
+        if applied.is_none_or(|previous| previous.look != child.look) {
+            child.look.apply(&view);
+        }
         if view.alphaValue() != child.alpha {
             view.setAlphaValue(child.alpha);
         }
@@ -747,7 +767,8 @@ pub(super) fn prepare(
         let Some(drawable) = acquisition.acquire(layer, wait) else {
             continue;
         };
-        if !drawable_fits(&drawable.texture(), group.pixels, format) {
+        let texture = drawable.texture();
+        if !drawable_fits(&texture, group.pixels, format) {
             continue;
         }
         prepared
@@ -756,6 +777,7 @@ pub(super) fn prepare(
                 index: group.group.index,
                 origin: [group.pixels.x as f32, group.pixels.y as f32],
                 drawable,
+                texture,
                 lease: in_use.lease(),
             });
         prepared.groups.push(group);
@@ -1054,6 +1076,8 @@ mod tests {
         assert_eq!(staged.len(), 2, "the tile's glass and then the content");
         let tile = staged.objectAtIndex(0);
         assert!(std::ptr::eq(&*staged.objectAtIndex(1), content));
+        crate::window::liquid_glass::assert_adaptive_appearance_off(&glass);
+        crate::window::liquid_glass::assert_adaptive_appearance_off(&tile);
         assert_eq!(
             tile.frame(),
             NSRect::new(NSPoint::new(10., 20.), NSSize::new(20., 10.)),
@@ -1067,6 +1091,20 @@ mod tests {
         );
         let hit: Option<Retained<NSView>> = unsafe { msg_send![&*host, hitTest: inside] };
         assert!(hit.is_some_and(|hit| std::ptr::eq(&*hit, &*gpui_view)));
+
+        let mut moved = layout.clone();
+        let writes = GLASS_STYLE_WRITES.get();
+        moved.containers[0].alpha = 0.8;
+        composited.place(&moved, &host, &gpui_view);
+        moved.containers[0].children[0].frame[0] = 12.;
+        moved.containers[0].children[0].alpha = 0.75;
+        composited.place(&moved, &host, &gpui_view);
+        assert_eq!(tile.frame().origin.x, 12.);
+        assert_eq!(tile.alphaValue(), 0.75);
+        assert_eq!(GLASS_STYLE_WRITES.get(), writes);
+        moved.containers[0].children[0].look.corner_radius += 1.;
+        composited.place(&moved, &host, &gpui_view);
+        assert_eq!(GLASS_STYLE_WRITES.get(), writes + 1);
     }
 
     #[test]

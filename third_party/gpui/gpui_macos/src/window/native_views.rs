@@ -966,11 +966,19 @@ impl Layout {
             .collect()
     }
 
+    fn forget_placement(&mut self, id: NativeViewId) {
+        self.placements.retain(|(placed, _, _)| *placed != id);
+    }
+
     pub(super) fn set_traffic_light(&mut self, request: Option<TrafficLightRequest>) {
         self.traffic_light = request;
         if request.is_some() {
             self.idle = false;
         }
+    }
+
+    pub(super) fn changes_composited_groups(&self, state: &MacWindowState) -> bool {
+        !self.reuse_surfaces && (!state.composited_groups.is_idle() || self.has_groups)
     }
 
     pub(super) fn changes_shown_materials(&self, state: &MacWindowState) -> bool {
@@ -981,7 +989,7 @@ impl Layout {
                 .is_some_and(|backdrop| backdrop.holes_changed(&self.backdrop_holes))
             || !self.placements.is_empty()
             || self.traffic_light.is_some()
-            || (!self.reuse_surfaces && (!state.composited_groups.is_idle() || self.has_groups))
+            || self.changes_composited_groups(state)
         {
             return true;
         }
@@ -1142,7 +1150,8 @@ pub(super) fn plan_layout(
         &underlay.glass_backings(&scene.liquid_glass_regions),
         scale_factor,
         gpui_frame,
-    );
+    )
+    .join_pointers(scale_factor);
     let glass_idle = state
         .liquid_glass
         .as_ref()
@@ -1620,9 +1629,7 @@ pub(super) fn wake_behind(
     }
     let prepared = {
         let mut lock = window_state.lock();
-        if lock.closed.load(std::sync::atomic::Ordering::Acquire)
-            || !lock.deferred_presents.is_empty()
-        {
+        if lock.closed.load(std::sync::atomic::Ordering::Acquire) {
             return false;
         }
         let Some((mut placement, behind_ptr)) = lock
@@ -1663,6 +1670,8 @@ pub(super) fn wake_behind(
         let gpui_view = lock.native_view.as_ptr();
         lock.native_views.stacked.clear();
         lock.native_views.drew_since_pointer_check = true;
+        lock.deferred_presents
+            .revise_layouts(|layout| layout.forget_placement(id));
         (gpui_view, view, container, behind_ptr, placement, corners)
     };
     let (gpui_view, view, container, behind_ptr, placement, corners) = prepared;
@@ -2325,16 +2334,26 @@ fn clamped_radii(radii: [f64; 4], width: f64, height: f64) -> [f64; 4] {
     radii.map(|radius| radius.max(0.).min(limit))
 }
 
-pub(super) unsafe fn set_rounded_path(
+pub(super) unsafe fn set_rounded_path(mask: &AnyObject, frame: [f64; 4], radii: [f64; 4]) {
+    unsafe { set_panel_path(mask, frame, radii, None) }
+}
+
+pub(super) unsafe fn set_panel_path(
     mask: &AnyObject,
     [left, bottom, width, height]: [f64; 4],
     [top_left, top_right, bottom_right, bottom_left]: [f64; 4],
+    pointer: Option<[[f64; 2]; 3]>,
 ) {
     let (right, top) = (left + width, bottom + height);
     let path = CGMutablePath::new();
     let no_transform = ptr::null();
     unsafe {
         CGMutablePath::move_to_point(Some(&path), no_transform, left + top_left, top);
+        if let Some(points) = pointer.filter(|p| p[1][1] > top) {
+            for [x, y] in points {
+                CGMutablePath::add_line_to_point(Some(&path), no_transform, x, y);
+            }
+        }
         CGMutablePath::add_arc_to_point(
             Some(&path),
             no_transform,
@@ -2353,6 +2372,11 @@ pub(super) unsafe fn set_rounded_path(
             bottom,
             bottom_right,
         );
+        if let Some(points) = pointer.filter(|p| p[1][1] < bottom) {
+            for [x, y] in points.into_iter().rev() {
+                CGMutablePath::add_line_to_point(Some(&path), no_transform, x, y);
+            }
+        }
         CGMutablePath::add_arc_to_point(
             Some(&path),
             no_transform,

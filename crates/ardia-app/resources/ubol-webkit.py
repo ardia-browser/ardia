@@ -455,13 +455,18 @@ def without_media(rule):
 
 def convert_network(rules, stats, strict):
     prefix, block, allow = [], [], []
+    def skipped(reason):
+        stats["skipped"] += 1
+        reasons = stats.setdefault("skippedReasons", {})
+        reasons[reason] = reasons.get(reason, 0) + 1
+
     for rule in rules:
         action = rule["action"]["type"]
         condition = rule["condition"]
         types = condition.get("resourceTypes")
         main_frame_part(rule, strict, stats)
         if types and set(types) <= {"main_frame"}:
-            stats["skipped"] += 1
+            skipped("main-frame-only")
             continue
         if types and "main_frame" in types:
             condition = dict(condition, resourceTypes=[t for t in types if t != "main_frame"])
@@ -469,11 +474,11 @@ def convert_network(rules, stats, strict):
         if action == "redirect":
             path = rule["action"].get("redirect", {}).get("extensionPath", "")
             if not BLOCKABLE_REDIRECTS.match(path):
-                stats["skipped"] += 1
+                skipped("redirect-not-expressible")
                 continue
             rule = without_media(rule)
             if rule is None:
-                stats["skipped"] += 1
+                skipped("redirect-media-only")
                 continue
             action = "block"
         priority = int(rule.get("priority", 1))
@@ -482,18 +487,33 @@ def convert_network(rules, stats, strict):
             block.extend((priority, {"trigger": t, "action": {"type": "make-https"}}) for t in made)
             continue
         if action not in ("block", "allow"):
-            stats["skipped"] += 1
+            skipped("unsupported-action:" + action)
             continue
         made = triggers(rule)
         if not made:
-            stats["skipped"] += 1
+            condition = rule["condition"]
+            unsupported_keys = (
+                "requestMethods",
+                "excludedRequestMethods",
+                "responseHeaders",
+                "topDomains",
+                "excludedTopDomains",
+                "tabIds",
+            )
+            if any(condition.get(key) for key in unsupported_keys):
+                reason = "unsupported-condition:request-method-response-header-top-domain-or-tab"
+            elif condition.get("resourceTypes") or condition.get("excludedResourceTypes"):
+                reason = "unsupported-condition:resource-type-or-url-pattern"
+            else:
+                reason = "unsupported-condition:url-domain-or-regex-pattern"
+            skipped(reason)
             continue
         stats["converted"] += 1
         wk = "block" if action == "block" else "ignore-previous-rules"
         exclusions = exclusion_triggers(rule, made)
         if exclusions is None or (exclusions and action == "allow"):
             stats["converted"] -= 1
-            stats["skipped"] += 1
+            skipped("unsupported-condition:excluded-domain-combination")
             continue
         if exclusions:
             group = [{"trigger": t, "action": {"type": wk}} for t in made]
@@ -873,7 +893,7 @@ def main():
     converted = {}
     for detail in details:
         rid, rdir = detail["id"], detail["_dir"]
-        stats = {"converted": 0, "skipped": 0, "strict": 0}
+        stats = {"converted": 0, "skipped": 0, "skippedReasons": {}, "strict": 0}
         network, strict = [], []
         for sub in ("main", "regex"):
             path = os.path.join(rdir, sub, rid + ".json")
@@ -920,6 +940,7 @@ def main():
             "cosmetic": len(specific_rules) + len(generic_rules),
             "converted": stats["converted"],
             "skipped": stats["skipped"],
+            "skippedReasons": stats["skippedReasons"],
             "bytes": len(raw),
             "scriptlets": scriptlets.get(rid, []),
             "source": "chromium" if rdir != rulesets_dir else "safari",

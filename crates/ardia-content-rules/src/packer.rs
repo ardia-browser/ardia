@@ -209,4 +209,64 @@ mod tests {
         assert!(out[0].contains("mine"));
         assert_eq!(list_of(&user), format!("[{}]", rule("mine")));
     }
+
+    #[test]
+    fn pinned_youtube_fixture_survives_rule_packing() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../resources/youtube-filter-fixture.json"
+        ))
+        .expect("YouTube fixture JSON");
+        let source_rules = fixture["network"].as_array().expect("network rules");
+        let mut source = String::new();
+        for item in source_rules {
+            if item["action"]["type"] == "redirect" {
+                continue;
+            }
+            let tag = if item["action"]["type"] == "allow" {
+                "a30"
+            } else {
+                "b10"
+            };
+            let pattern = item["condition"]["urlFilter"]
+                .as_str()
+                .expect("fixture URL filter")
+                .replace("||", "")
+                .replace('*', ".*");
+            let converted = format!(
+                r#"{{"action":{{"type":"{}"}},"trigger":{{"url-filter":"{}"}}}}"#,
+                if tag == "a30" {
+                    "ignore-previous-rules"
+                } else {
+                    "block"
+                },
+                pattern
+            );
+            source.push_str(tag);
+            source.push('\t');
+            source.push_str(&converted);
+            source.push('\n');
+        }
+        let cosmetics = fixture["specificCosmetics"].as_object().expect("cosmetics");
+        let selectors = cosmetics["selectors"].as_array().expect("selectors");
+        let cosmetic = format!(
+            r#"{{"action":{{"selector":"{}","type":"css-display-none"}},"trigger":{{"url-filter":".*","if-domain":["*youtube.com"]}}}}"#,
+            selectors
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        source.push_str("c0\t");
+        source.push_str(&cosmetic);
+        source.push('\n');
+
+        let packed = lists(&[source], &[]).join("\n");
+
+        assert!(packed.contains("youtube.com/pagead/"));
+        assert!(packed.contains("youtube.com/youtubei/v1/player/ad_break"));
+        assert!(packed.contains("ignore-previous-rules"));
+        assert!(packed.contains("ytd-ad-slot-renderer"));
+        assert!(packed.contains("*youtube.com"));
+        assert!(!packed.contains("noop-1s.mp4"));
+    }
 }

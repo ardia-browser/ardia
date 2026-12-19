@@ -748,6 +748,8 @@ fn body(
     let compact = c.state.settings.compact_toolbar;
     let hero = variant.hero();
     let dropdown = variant == Variant::Dropdown;
+    let show_footer =
+        !dropdown && !panel.is_some_and(|panel| panel.compact_at_start(&c.state.settings));
     let field = match command {
         Some((_, input)) => div()
             .debug_selector(|| "command-field".into())
@@ -794,7 +796,7 @@ fn body(
             panel.and_then(|p| suggestion_list(c, p, variant)),
             |this, list| this.child(list),
         )
-        .when(!dropdown, |this| {
+        .when(show_footer, |this| {
             this.child(layout::footer(c, hero, width, panel))
         });
     div().flex().flex_col().child(field_row).child(rows)
@@ -858,7 +860,15 @@ pub fn hero_bar(c: &Chrome, bar: Rect, covered: bool) -> AnyElement {
 
 pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     let variant = panel.variant;
-    let frame = panel_frame(c, variant, panel.list_shown());
+    let frame = if variant == Variant::Floating && panel.compact_mode(&c.state.settings) {
+        let frame = centred_frame(c.layout.card, 0.0);
+        Frame {
+            left: snap(c, frame.left),
+            ..frame
+        }
+    } else {
+        panel_frame(c, variant, panel.list_shown())
+    };
     let radius = panel_radius(variant);
     let keys = c.emit.clone();
     let tab_emit = c.emit.clone();

@@ -20,6 +20,7 @@ string_enum!(Placement { Top = "top", Bottom = "bottom" } default Bottom);
 string_enum!(TabStripMode { Classic = "classic", Simple = "simple", Genius = "genius" } default Simple);
 string_enum!(ContainerIndicator { Tint = "tint", Lines = "lines", Glossy = "glossy" } default Tint);
 string_enum!(NewTabOpens { Page = "page", CommandBar = "commandBar" } default Page);
+string_enum!(NewTabCommandBar { Expanded = "expanded", Compact = "compact" } default Expanded);
 string_enum!(AfterClosingTab { PreviouslyActive = "previouslyActive", TabAbove = "tabAbove", TabBelow = "tabBelow" } default PreviouslyActive);
 string_enum!(TabSwitcherOrder { Recent = "recent", InOrder = "inOrder" } default Recent);
 string_enum!(TabSwitcherProfiles { Current = "current", All = "all" } default Current);
@@ -494,6 +495,8 @@ settings! {
     sliding_tab_highlight: "slidingTabHighlight" => bool = true, any, true;
     command_bar_placement: "commandBarPlacement" => CommandBarPlacement = CommandBarPlacement::Field, any, true;
     command_bar_start: "commandBarStart" => Value = empty_object(), command_bar_start, false;
+    new_tab_command_bar: "newTabCommandBar" => NewTabCommandBar = NewTabCommandBar::Expanded, any, true;
+    command_bar_show_pinned: "commandBarShowPinned" => Option<bool> = None, any, true;
     press_motion: "pressMotion" => PressMotion = PressMotion::Still, any, false;
     folder_style: "folderStyle" => FolderStyle = FolderStyle::Profile, any, false;
     live_folder_icon: "liveFolderIcon" => LiveFolderIcon = LiveFolderIcon::Folder, any, false;
@@ -778,6 +781,17 @@ impl Settings {
         }
     }
 
+    pub fn command_bar_shows_pinned(&self) -> bool {
+        self.command_bar_show_pinned
+            .or_else(|| {
+                self.command_bar_start
+                    .pointer("/openTabs/hidePinned")
+                    .and_then(Value::as_bool)
+                    .map(|hidden| !hidden)
+            })
+            .unwrap_or(self.new_tab_command_bar == NewTabCommandBar::Expanded)
+    }
+
     pub fn split_link_modifier(&self) -> SplitLinkModifier {
         if self.split_link_modifier == SplitLinkModifier::Alt
             && self.peek_modifier == PeekModifier::Alt
@@ -884,7 +898,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 155);
+        assert_eq!(SETTINGS.len(), 157);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 

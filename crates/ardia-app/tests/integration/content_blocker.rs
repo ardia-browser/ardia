@@ -760,6 +760,14 @@ impl RestoredLaunch {
         store: ardia_state::BrowserStore,
         clock: Option<Arc<parking_lot::Mutex<Instant>>>,
     ) -> RestoredLaunch {
+        RestoredLaunch::start_with(store, clock, |_| {})
+    }
+
+    fn start_with(
+        store: ardia_state::BrowserStore,
+        clock: Option<Arc<parking_lot::Mutex<Instant>>>,
+        prepare: impl FnOnce(&MockBrowserEngine),
+    ) -> RestoredLaunch {
         use std::sync::atomic::{AtomicBool, Ordering};
         let engine = Arc::new(MockBrowserEngine::started());
         let awake = Arc::new(AtomicBool::new(false));
@@ -792,6 +800,7 @@ impl RestoredLaunch {
         }
         let extension = scratch_extension();
         app.set_content_blocker_extension(Some(extension_path(&extension)));
+        prepare(&engine);
         app.start();
         RestoredLaunch {
             engine,
@@ -819,6 +828,14 @@ impl RestoredLaunch {
             .into_iter()
             .find(|request| request.url == url)
             .expect("the page asked for its address")
+    }
+
+    fn evaluated_in(&self, marker: &str, profile: ardia_engine::EngineProfileId) -> bool {
+        self.engine.calls().iter().any(|call| {
+            matches!(call, MockCall::Evaluate(tab, code)
+                if code.contains(marker)
+                    && self.engine.tab_info(*tab).is_ok_and(|info| info.profile == Some(profile)))
+        })
     }
 
     fn evaluated(&self, marker: &str) -> bool {
@@ -1037,6 +1054,60 @@ fn a_secondary_profile_waits_for_the_lists_it_copied_to_finish_reloading() {
     });
     assert_eq!(
         launch.releases(restored.profile),
+        vec![ardia_engine::ProfileCommand::ReleaseNavigationHoldReady]
+    );
+}
+
+#[test]
+fn a_secondary_profile_that_stood_in_for_the_default_takes_its_settings_once_the_default_opens() {
+    use ardia_state::actions::Action;
+    use ardia_state::windows::WindowKind;
+    use std::sync::atomic::Ordering;
+    const FOLLOW: &str = "const want = ";
+    const READ: &str = "whitelist: [...t.whitelist].sort()";
+    let (store, work) = store_restoring_in("blocker-stand-in", true);
+    let home = ardia_state::ProfileId::from(store.snapshot().settings.default_profile_id.clone());
+    let launch = RestoredLaunch::start_with(store, None, |engine| {
+        let default = engine
+            .default_profile()
+            .expect("the engine's default profile");
+        engine
+            .release_profile(default)
+            .expect("the engine starts without a live default");
+    });
+    launch.awake.store(true, Ordering::SeqCst);
+    let restored = launch.restored_request();
+    assert_eq!(launch.app.engine_profile(&work), Some(restored.profile));
+    assert!(restored.held);
+    pump_until(&launch.app, |app| {
+        app.poll_parked();
+        !launch.engine.holds_navigations(restored.profile)
+            && app
+                .content_blocker()
+                .is_some_and(|view| view.stats.ready && view.stats.error.is_none())
+    });
+    launch
+        .app
+        .dispatch_action(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: Some(home.clone()),
+            url: Some(OPENED_LATER.into()),
+            frame: None,
+        })
+        .expect("the default profile's window");
+    let opened = launch.request_for(OPENED_LATER);
+    assert_eq!(launch.app.engine_profile(&home), Some(opened.profile));
+    pump_until(&launch.app, |app| {
+        app.poll_parked();
+        launch.evaluated_in(FOLLOW, restored.profile) || launch.evaluated_in(FOLLOW, opened.profile)
+    });
+    assert!(
+        !launch.evaluated_in(FOLLOW, opened.profile),
+        "the default profile took the secondary profile's settings"
+    );
+    assert!(launch.evaluated_in(READ, opened.profile));
+    assert_eq!(
+        launch.releases(opened.profile),
         vec![ardia_engine::ProfileCommand::ReleaseNavigationHoldReady]
     );
 }

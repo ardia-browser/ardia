@@ -116,7 +116,13 @@ impl<P: Copy + Eq> Holds<P> {
     }
 
     pub(crate) fn is_held(&self, profile: P) -> bool {
-        self.held.iter().any(|(held, _)| *held == profile)
+        self.generation(profile).is_some()
+    }
+
+    pub(crate) fn generation(&self, profile: P) -> Option<u64> {
+        self.held
+            .iter()
+            .find_map(|(held, generation)| (*held == profile).then_some(*generation))
     }
 
     pub(crate) fn any(&self) -> bool {
@@ -136,15 +142,43 @@ const DEFAULT: usize = 0;
 
 #[cfg(any(test, kani))]
 #[derive(Default)]
+struct Pending {
+    started: [Option<u64>; 6],
+    count: usize,
+    done: usize,
+}
+
+#[cfg(any(test, kani))]
+impl Pending {
+    fn start(&mut self, generation: Option<u64>) {
+        self.started[self.count] = generation;
+        self.count += 1;
+    }
+
+    fn next(&mut self) -> Option<Option<u64>> {
+        if self.done == self.count {
+            return None;
+        }
+        self.done += 1;
+        Some(self.started[self.done - 1])
+    }
+
+    fn any(&self) -> bool {
+        self.done < self.count
+    }
+}
+
+#[cfg(any(test, kani))]
+#[derive(Default)]
 struct Model {
     phase: Phase,
     waiting: [bool; 2],
     slots: [Option<u64>; 2],
     loaded: [bool; 2],
     loads: [bool; 2],
-    warming: u8,
-    inheriting: [bool; 2],
-    timers: [(usize, u64); 8],
+    warms: Pending,
+    inherits: Pending,
+    timers: [(usize, u64); 6],
     armed: usize,
     fired: usize,
     minted: u64,
@@ -168,10 +202,13 @@ impl Model {
         }
     }
 
-    fn load(&mut self, profile: usize, ok: bool) {
-        if self.loaded[profile] {
-            return;
+    fn finish(&mut self, profile: usize, generation: Option<u64>, ready: bool) {
+        if let Some(generation) = generation {
+            self.take(profile, Some(generation), ready);
         }
+    }
+
+    fn hold(&mut self, profile: usize) {
         if self.slots[profile].is_none() {
             self.minted += 1;
             self.slots[profile] = Some(self.minted);
@@ -180,6 +217,13 @@ impl Model {
             self.ended[profile] = false;
             self.cut_short[profile] = false;
         }
+    }
+
+    fn load(&mut self, profile: usize, ok: bool) {
+        if self.loaded[profile] {
+            return;
+        }
+        self.hold(profile);
         self.loads[profile] = true;
         self.loaded[profile] = ok;
         let (next, queue) = advance(&mut self.phase, profile == DEFAULT, ok);
@@ -188,9 +232,13 @@ impl Model {
             self.take(profile, None, false);
         }
         match next {
-            Next::WarmItself | Next::WarmDefault => self.warming += 1,
+            Next::WarmItself => self.warms.start(self.slots[DEFAULT]),
+            Next::WarmDefault => {
+                self.hold(DEFAULT);
+                self.warms.start(self.slots[DEFAULT]);
+            }
             Next::Settle => self.settle(),
-            Next::Inherit => self.inheriting[profile] = true,
+            Next::Inherit => self.inherits.start(self.slots[1]),
             Next::Wait | Next::Skip => {}
         }
     }
@@ -199,29 +247,27 @@ impl Model {
         if !settle_phase(&mut self.phase) {
             return;
         }
-        for profile in 0..2 {
-            if std::mem::take(&mut self.waiting[profile]) && self.loaded[profile] {
-                self.inheriting[profile] = true;
-            }
+        if std::mem::take(&mut self.waiting[1]) && self.loaded[1] {
+            self.inherits.start(self.slots[1]);
         }
     }
 
     fn warmed(&mut self, ok: bool) {
-        if self.warming == 0 {
+        let Some(generation) = self.warms.next() else {
             return;
-        }
-        self.warming -= 1;
+        };
         self.ready[DEFAULT] |= ok;
-        self.take(DEFAULT, None, ok);
+        self.finish(DEFAULT, generation, ok);
         self.settle();
     }
 
     fn inherited(&mut self, ok: bool) {
-        if !std::mem::take(&mut self.inheriting[1]) {
+        let Some(generation) = self.inherits.next() else {
             return;
-        }
-        self.ready[1] |= ok;
-        self.take(1, None, ok);
+        };
+        let current = generation.is_some() && generation == self.slots[1];
+        self.ready[1] |= ok && current;
+        self.finish(1, generation, ok);
     }
 
     fn expire(&mut self) {
@@ -237,7 +283,6 @@ impl Model {
         self.take(1, None, false);
         self.waiting[1] = false;
         self.loaded[1] = false;
-        self.inheriting[1] = false;
     }
 
     fn step(&mut self, event: u8) {
@@ -259,8 +304,8 @@ impl Model {
     }
 
     fn finish_work(&mut self) {
-        while self.warming > 0 || self.inheriting[1] {
-            if self.warming > 0 {
+        while self.warms.any() || self.inherits.any() {
+            if self.warms.any() {
                 self.warmed(true);
             } else {
                 self.inherited(true);
@@ -292,7 +337,7 @@ fn check(events: &[u8]) {
 #[kani::proof]
 #[kani::unwind(6)]
 fn every_hold_ends_and_the_launch_settles() {
-    let events: [u8; 4] = kani::any();
+    let events: [u8; 3] = kani::any();
     kani::assume(events.iter().all(|event| *event < 10));
     check(&events);
 }

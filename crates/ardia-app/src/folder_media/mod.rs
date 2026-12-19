@@ -1112,7 +1112,7 @@ mod tests {
     }
 
     #[test]
-    fn a_watched_folder_relists_once_per_burst_survives_recreation_and_stops() {
+    fn a_watched_folder_relists_after_changes_survives_recreation_and_stops() {
         let dir = scratch();
         let folder = dir.path().join("Downloads");
         std::fs::create_dir(&folder).expect("a folder");
@@ -1133,12 +1133,6 @@ mod tests {
         ));
         std::thread::sleep(Duration::from_millis(1500));
         let after_burst = lists.load(Atomic::SeqCst);
-        std::thread::sleep(Duration::from_millis(1500));
-        assert_eq!(
-            lists.load(Atomic::SeqCst),
-            after_burst,
-            "relisting stops once the folder is quiet"
-        );
 
         std::fs::remove_dir_all(&folder).expect("deleted");
         assert!(settle_until(

@@ -384,6 +384,18 @@ def wrong_machines(paths, cpu):
     return [path for path in paths if elf_machine(path) != wanted]
 
 
+def check_machines(binaries, cpu):
+    wrong = wrong_machines(binaries, cpu)
+    if wrong:
+        raise ValueError(f'{wrong[0]} is not an ELF for {cpu}')
+
+
+def check_staged_binaries(root, cpu):
+    binaries = elf_files(root, follow_symlinks=True)
+    check_machines(binaries, cpu)
+    check_page_sizes(binaries, cpu)
+
+
 def strippable(directory):
     return [directory / name for name in REQUIRED + OPTIONAL if name not in NEVER_STRIPPED and is_elf(directory / name)]
 

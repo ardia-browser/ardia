@@ -1,4 +1,8 @@
-pub(crate) use crate::native_ui::shell::open_link as open_external;
+use crate::coordinator::AppCoordinator;
+
+pub(crate) fn open_external(app: &AppCoordinator, url: &str) {
+    crate::native_ui::shell::open_link(url, app.config().background);
+}
 
 pub(crate) fn info_string(_key: &str) -> Option<String> {
     None

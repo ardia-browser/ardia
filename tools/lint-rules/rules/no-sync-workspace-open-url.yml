@@ -1,0 +1,20 @@
+id: no-sync-workspace-open-url
+language: rust
+severity: error
+message: "NSWorkspace openURL: waits on Launch Services, which can hold the main thread for seconds (#8820, #8850)"
+note: "Hand files and links to ardia_engine::macos::platform::open_path or open_external_url and act on the Reply<bool> when it arrives (.agents/guides/gpui.md, Handing Files and Links to Other Apps)."
+files:
+  - crates/**/*.rs
+ignores:
+  - third_party/**
+rule:
+  any:
+    - all:
+        - kind: macro_invocation
+        - has:
+            field: macro
+            regex: (^|::)msg_send$
+        - regex: 'openURL:'
+        - not:
+            regex: 'configuration:'
+    - pattern: $WORKSPACE.openURL($URL)

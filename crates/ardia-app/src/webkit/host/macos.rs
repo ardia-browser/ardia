@@ -93,6 +93,23 @@ impl ardia_webkit::host::NativeHost for Adapter {
         crate::pip_activation::claim_webkit_return(needs_activation);
     }
 
+    fn open_external(&self, url: &str, from: Option<TabId>) {
+        let opening = ardia_engine::macos::platform::open_external_url(url);
+        let Some(coordinator) = notifications::coordinator() else {
+            return;
+        };
+        let app_link_window = crate::little_handoff::is_app_link(url)
+            .then(|| crate::little_handoff::mac::window_of(from))
+            .flatten();
+        coordinator.spawn_under(crate::counted::token(), async move {
+            match opening.await {
+                Ok(true) => crate::little_handoff::mac::app_link_launched(app_link_window),
+                Ok(false) => {}
+                Err(problem) => log::warn!("an external link didn't open: {problem}"),
+            }
+        });
+    }
+
     fn external_opened(&self, url: &str, from: Option<TabId>) {
         if crate::little_handoff::is_app_link(url) {
             crate::little_handoff::app_link_opened_from(from);

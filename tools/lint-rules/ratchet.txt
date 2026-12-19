@@ -13,3 +13,4 @@ no-restyle-shell crates/ardia-ui/src/pages/components/glass.rs 2 the glass galle
 no-local-control crates/ardia-ui/src/onboarding/parts.rs 2 option_radio and role_tile build radio and tile choices from option_panel; they move onto ChoiceCard::ink(ChoiceInk) (file under active edit elsewhere)
 no-local-control crates/ardia-ui/src/sidebar/pinned_grid.rs 1 folder_face is a drag-surface face helper the pinned grid paints itself; the rule stays clean only with this hold (file under active edit elsewhere)
 no-local-control crates/ardia-ui/src/pages/components/sidebar.rs 1 the gallery shows pinned_grid::tile_face, a drag-surface face helper; the rule stays clean only with this hold
+no-sync-workspace-open-url crates/ardia-app/src/sync_engine/actions/macos.rs 1 open_url runs on the ardia-sync-action thread, never the main thread, and open_external_url refuses calls off the main thread

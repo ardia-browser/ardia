@@ -1489,6 +1489,7 @@ test("GPUI checkouts allow time for retries and pass Git low-speed limits to pro
     const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
     if (!checkout) continue;
     assert.equal(checkout["timeout-minutes"], 6, id);
+    assert.ok(job["timeout-minutes"] > checkout["timeout-minutes"], id);
     const settings = { ...env, ...job.env };
     if (id === "windows-build" || id === "windows") {
       const setup = job.steps.find((step) => step.name === "Fast Git checkout");
@@ -1506,7 +1507,7 @@ test("GPUI checkouts allow time for retries and pass Git low-speed limits to pro
     assert.match(git.stdout, /^command\s+http\.lowspeedtime=30$/m, id);
     if (id === "windows-build" || id === "windows") assert.match(git.stdout, /^command\s+checkout\.workers=0$/m);
     for (const step of job.steps.filter((step) => step.run?.includes("source checkout timed out"))) {
-      assert.match(step.run, step.name.startsWith("Finish macOS") ? /\$SECONDS -ge 300/ : /\$SECONDS -ge 120/, id);
+      assert.match(step.run, /\$SECONDS -ge 300/, id);
     }
   }
 });

@@ -158,17 +158,17 @@ test("every Checks job runs when its filter matches, when the filter can't tell 
   const changes = jobs.find((job) => job.startsWith("changes:\n"));
   assert.match(changes, new RegExp(`\\n    needs: gate\\n    if: \\$\\{\\{ !cancelled\\(\\) && ${letThrough} \\}\\}\\n`), "the changes job waits for the fork vouch gate");
   const downstream = jobs.filter((job) => /\n    needs: \[gate, changes\]\n/.test(job));
-  assert.equal(downstream.length, 5, "five jobs wait on the vouch gate and the changes job");
+  assert.equal(downstream.length, 4, "four jobs wait on the vouch gate and the changes job");
   for (const job of downstream) {
     const name = job.match(/^[a-z0-9-]+/)[0];
     assert.match(
       job,
-      new RegExp(`\\n    if: \\$\\{\\{ !cancelled\\(\\) && ${letThrough} && \\(needs\\.changes\\.result != 'success' \\|\\| needs\\.changes\\.outputs\\.(code|repo|phone|vault|translate) == 'true'\\) \\}\\}\\n`),
+      new RegExp(`\\n    if: \\$\\{\\{ !cancelled\\(\\) && ${letThrough} && \\(needs\\.changes\\.result != 'success' \\|\\| needs\\.changes\\.outputs\\.(code|repo|vault|translate) == 'true'\\) \\}\\}\\n`),
       `${name} runs when the changes job failed or timed out, but never past a vouch gate that held it back`,
     );
     assert.match(
       job,
-      /\n    concurrency:\n      group: checks-(?:code|phone|vault|translate|repo-\$\{\{ matrix\.shard \}\})-\$\{\{ github\.ref \}\}\n      cancel-in-progress: true\n/,
+      /\n    concurrency:\n      group: checks-(?:code|vault|translate|repo-\$\{\{ matrix\.shard \}\})-\$\{\{ github\.ref \}\}\n      cancel-in-progress: true\n/,
       `${name} cancels only superseded runs of the same job on main`,
     );
   }

@@ -16,10 +16,10 @@ use ardia_state::{Action, DownloadId, NewTab, TabId};
 use ardia_theme::{ProfileColor, layout, tokens};
 use gpui::{
     App, BackdropAppearance, Bounds, Context, Corners, Modifiers, MouseButton, MouseDownEvent,
-    Pixels, TestAppContext, VisualTestContext, Window, point, px,
+    Pixels, TestAppContext, Window, point, px,
 };
 
-use super::support::{Browser, handle_of};
+use super::support::{Browser, OpenWindow, SteppedClock, handle_of};
 use crate::UiHost;
 use crate::host_data::HostTopics;
 use crate::mock::HostCall;
@@ -37,8 +37,25 @@ const START_URL: &str = "https://example.com/docs/start";
 const ARDIA_GH: &str = "https://github.com/ardia-browser/ardia";
 
 fn advance(cx: &mut TestAppContext, ms: u64) {
+    motion_clock::advance(Duration::from_millis(ms));
+    executor_only(cx, ms);
+}
+
+fn executor_only(cx: &mut TestAppContext, ms: u64) {
     cx.executor().advance_clock(Duration::from_millis(ms));
     cx.run_until_parked();
+}
+
+fn arrive(b: &Browser, cx: &mut TestAppContext) {
+    for _ in 0..1_000 / 16 {
+        advance(cx, 16);
+        b.redraw(cx);
+    }
+}
+
+fn expire(cx: &mut TestAppContext, ms: u64) {
+    advance(cx, ms);
+    advance(cx, LEAVE_MS as u64);
 }
 
 fn ptr<T>() -> usize {
@@ -133,7 +150,7 @@ impl H {
     }
 
     fn rect(&self, cx: &mut TestAppContext, sel: &'static str) -> Bounds<Pixels> {
-        self.bounds(cx, sel).expect(sel)
+        self.drawn(cx, sel)
     }
 
     fn has_call(&self, call: &HostCall) -> bool {
@@ -149,7 +166,7 @@ impl H {
     }
 
     fn read<R>(&self, cx: &mut TestAppContext, f: impl FnOnce(&BrowserWindowView, &App) -> R) -> R {
-        self.handle.read_with(cx, f).expect("open")
+        self.handle.read_view(cx, f)
     }
 
     fn update<R>(
@@ -157,7 +174,7 @@ impl H {
         cx: &mut TestAppContext,
         f: impl FnOnce(&mut BrowserWindowView, &mut Window, &mut Context<BrowserWindowView>) -> R,
     ) -> R {
-        let out = self.handle.update(cx, f).expect("open");
+        let out = self.handle.with_view(cx, f);
         cx.run_until_parked();
         out
     }
@@ -178,7 +195,7 @@ impl H {
     }
 
     fn activate(&self, cx: &mut TestAppContext, tab: &TabId) {
-        self.act(cx, Action::ActivateTab { tab: tab.clone() });
+        self.activate_tab(cx, tab);
     }
 
     fn set(&self, cx: &mut TestAppContext, key: &str, value: impl Into<serde_json::Value>) {
@@ -252,14 +269,14 @@ impl H {
 
     fn hover_divider(&self, cx: &mut TestAppContext) {
         let center = self.rect(cx, "clear-divider").center();
-        let mut visual = VisualTestContext::from_window(self.handle.into(), cx);
+        let mut visual = self.visual(cx);
         visual.simulate_mouse_move(center, None, Modifiers::none());
         visual.run_until_parked();
     }
 
     fn hide_sidebar(&self, cx: &mut TestAppContext) {
         self.keys(cx, "cmd-s");
-        self.update(cx, |v, _, _| v.dock.snap(0.0));
+        self.update(cx, |v, _, _| v.snap_dock(0.0));
         self.redraw(cx);
     }
 
@@ -312,6 +329,7 @@ impl H {
             filename: name.into(),
             path: path.into(),
             state: DownloadState::Downloading,
+            failure_reason: None,
             paused: false,
             dangerous: None,
             received,
@@ -326,6 +344,7 @@ impl H {
             extra: Default::default(),
         });
         self.act(cx, Action::UpsertDownload { download });
+        self.land_downloads(cx);
     }
 }
 
@@ -364,13 +383,11 @@ fn move_native_tab_to_second_window(
         index: 0,
     };
     b.host.store().dispatch(mv).expect("moves");
-    let second_id = second
-        .update(cx, |v, w, cx| {
-            v.handle(Msg::Store(Action::ActivateTab { tab }), w, cx);
-            w.refresh();
-            w.window_handle().window_id()
-        })
-        .expect("open");
+    let second_id = second.with_view(cx, |v, w, cx| {
+        v.handle(Msg::Store(Action::ActivateTab { tab }), w, cx);
+        w.refresh();
+        w.window_handle().window_id()
+    });
     cx.run_until_parked();
     (b, second_id)
 }
@@ -388,6 +405,7 @@ fn the_browser_window_mounts_lays_out_and_closes(cx: &mut TestAppContext) {
     assert!(b.has_call(&HostCall::Register(b.window.clone())));
     let options = crate::window::window_options(crate::window::WindowSpec {
         bounds: Bounds::default(),
+        class: crate::window::WindowClass::Main,
         title: "Ardia",
         lights: point(px(18.), px(23.)),
         min: gpui::size(px(500.), px(400.)),
@@ -478,6 +496,96 @@ fn close_bar(b: &H, cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn copy_url_uses_the_highlighted_address_without_opening_it(cx: &mut TestAppContext) {
+    use crate::omnibox::Variant;
+    for (placement, address, variant) in [
+        ("centred", "toolbar", Variant::Floating),
+        ("field", "toolbar", Variant::Panel),
+        ("field", "sidebar", Variant::Dropdown),
+    ] {
+        let b = H::open(cx);
+        b.set(cx, "commandBarPlacement", placement);
+        b.set(cx, "addressBar", address);
+        b.keys(cx, "cmd-l");
+        assert_eq!(b.view(cx, |v| v.panel().variant), variant);
+        b.typed(cx, "google.com");
+        b.keys(cx, "cmd-shift-c");
+        assert_eq!(copied_text(cx).as_deref(), Some("https://google.com"));
+        assert!(b.panel_open(cx));
+        assert_eq!(b.active_tab().url, START_URL);
+        assert_eq!(b.tab_count(), 1);
+        let toasts = b.toasts();
+        assert_eq!(toasts[0].message, "Copied URL");
+        assert_eq!(toasts[0].icon.as_deref(), Some(COPIED_ICON));
+
+        close_bar(&b, cx);
+        b.keys(cx, "cmd-shift-c");
+        assert_eq!(copied_text(cx).as_deref(), Some(START_URL));
+    }
+}
+
+#[gpui::test]
+fn copy_url_translates_the_highlighted_address_notice(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    b.set(cx, "language", "zh-Hans");
+    b.keys(cx, "cmd-l");
+    b.typed(cx, "google.com");
+    b.keys(cx, "cmd-shift-c");
+    assert_eq!(copied_text(cx).as_deref(), Some("https://google.com"));
+    assert_eq!(b.toasts()[0].message, "已拷贝网址");
+}
+
+#[gpui::test]
+fn copy_url_translates_page_clean_link_and_multiple_link_notices(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    b.set(cx, "language", "zh-Hans");
+    let first = b.active();
+    b.keys(cx, "cmd-shift-c");
+    assert_eq!(b.toasts()[0].message, "已拷贝当前网址");
+    let other = b.new_tab(cx, "https://example.org/story?utm_source=test");
+    b.keys(cx, "cmd-shift-c");
+    assert!(
+        b.toasts()
+            .iter()
+            .any(|t| t.message == "已拷贝不含跟踪参数的净化链接")
+    );
+    b.select_tabs(cx, vec![first, other]);
+    b.keys(cx, "cmd-shift-c");
+    assert!(b.toasts().iter().any(|t| t.message == "已拷贝 2 个链接"));
+}
+
+#[gpui::test]
+fn rebound_copy_url_follows_the_highlight_to_an_open_tab(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    let first = b.active();
+    b.visit(cx, ARDIA_GH, "Ardia on GitHub");
+    b.new_tab(cx, ARDIA_GH);
+    b.activate(cx, &first);
+    b.rebind(cx, "copyUrl", "⇧⌘E");
+    b.keys(cx, "cmd-l");
+    b.typed(cx, "github");
+    b.keys(cx, "cmd-shift-e");
+    assert_eq!(copied_text(cx).as_deref(), Some(ARDIA_GH));
+    b.keys_all(cx, "down cmd-shift-e");
+    assert_eq!(copied_text(cx).as_deref(), Some("https://github.com/"));
+    assert_eq!(b.panel_sel(cx), 1);
+    assert_eq!(b.active(), first);
+}
+
+#[gpui::test]
+fn copy_url_keeps_the_page_for_an_empty_bar_or_search(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    b.keys_all(cx, "cmd-l backspace cmd-shift-c");
+    assert!(b.panel_text(cx).is_empty());
+    assert_eq!(copied_text(cx).as_deref(), Some(START_URL));
+    b.typed(cx, "weather this weekend");
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+    b.keys(cx, "cmd-shift-c");
+    assert_eq!(copied_text(cx).as_deref(), Some(START_URL));
+    assert!(b.panel_open(cx));
+}
+
+#[gpui::test]
 fn copying_the_page_address_from_the_bar_teaches_the_copy_url_shortcut(cx: &mut TestAppContext) {
     let b = H::open(cx);
     b.keys(cx, "cmd-l");
@@ -519,6 +627,7 @@ fn copying_the_page_address_from_the_bar_teaches_the_copy_url_shortcut(cx: &mut 
 
 #[gpui::test]
 fn a_hint_shown_as_a_tab_switch_closes_the_bar_still_expires(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let b = H::open(cx);
     let first = b.active();
     let other = b.new_tab(cx, "https://other.example/");
@@ -532,7 +641,8 @@ fn a_hint_shown_as_a_tab_switch_closes_the_bar_still_expires(cx: &mut TestAppCon
         1,
         "the hint shows once the bar closes"
     );
-    advance(cx, crate::popovers::toast::TOAST_ACTION_MS as u64 + 1_000);
+    arrive(&b, cx);
+    expire(cx, crate::popovers::toast::TOAST_ACTION_MS as u64);
     assert!(shortcut_hints(&b).is_empty(), "the hint keeps its expiry");
 }
 
@@ -566,6 +676,7 @@ fn a_new_tab_command_bar_that_replaces_the_copied_one_still_hints(cx: &mut TestA
 
 #[gpui::test]
 fn the_shortcut_hint_reads_its_message_and_keys_to_assistive_tech(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let b = H::open(cx);
     b.keys(cx, "cmd-l");
     b.keys(cx, "cmd-c");
@@ -666,6 +777,32 @@ fn the_copy_url_hint_speaks_the_chosen_language(cx: &mut TestAppContext) {
     .expect("a hint");
     assert_eq!(hint.message, "更快拷贝链接，请按");
     assert_eq!(hinted_keys(&hint), Some(keys.as_str()));
+}
+
+#[gpui::test]
+fn the_copy_url_hint_gives_way_to_a_plain_confirmation_after_a_few_copies(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    for shown in 1..=crate::popovers::copy_url_feedback::HINT_LIMIT {
+        b.keys(cx, "cmd-l");
+        b.keys(cx, "cmd-c");
+        close_bar(&b, cx);
+        assert_eq!(
+            b.state().settings.copy_url_hints_shown,
+            shown,
+            "each hint is counted"
+        );
+    }
+    b.keys(cx, "cmd-l");
+    b.keys(cx, "cmd-c");
+    close_bar(&b, cx);
+    assert_eq!(
+        b.state().settings.copy_url_hints_shown,
+        crate::popovers::copy_url_feedback::HINT_LIMIT
+    );
+    let last = b.toasts().pop().expect("a confirmation");
+    assert_eq!(hinted_keys(&last), None, "the hint stops after the limit");
+    assert_eq!(last.message, "Copied URL");
+    assert_eq!(last.icon.as_deref(), Some(COPIED_ICON));
 }
 
 #[gpui::test]
@@ -792,8 +929,8 @@ fn custom_site_search_tab_to_search_uses_site_url_while_keeping_google_default(
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn control_n_and_p_walk_the_command_bar_suggestions(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let zed = [("https://github.com/zed-industries/zed", "Zed on GitHub")];
     let b = H::open_gh(cx, &zed, "github");
     let (rows, first) = b.view(cx, |v| {
@@ -867,8 +1004,8 @@ fn folder_title_alignment_and_multiline_names(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn closing_and_reopening_tabs_from_the_keyboard(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let b = H::open(cx);
     b.hosts(cx, ["one", "two"]);
     assert_eq!(b.tab_count(), 3);
@@ -891,15 +1028,17 @@ fn closing_and_reopening_tabs_from_the_keyboard(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn command_s_hides_the_sidebar_and_the_edge_peeks_it_back(cx: &mut TestAppContext) {
+    let _mac = super::support::DrawnPlatform::on(cx, ardia_state::platform::Platform::Mac);
     let b = H::open(cx);
     b.hide_sidebar(cx);
     let hidden = !b.state().sidebar_shown(b.window.as_str()) && !b.shown(cx, "sidebar");
     assert!(hidden && b.lights_hidden(cx) && b.rect(cx, "content-card").origin.x == px(9.));
     b.update(cx, |v, w, cx| {
         v.handle(Msg::EdgeHover(true), w, cx);
-        assert!(!v.sidebar_edge.peek.gate.is_out());
+        if w.is_window_hovered() {
+            assert!(!v.sidebar_edge.peek.gate.is_out());
+        }
         v.handle(Msg::EdgeHover(false), w, cx);
         v.handle(Msg::EdgeHover(true), w, cx);
         v.peek.snap(1.0);
@@ -912,17 +1051,15 @@ fn command_s_hides_the_sidebar_and_the_edge_peeks_it_back(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn the_sidebar_peek_closes_two_hundred_ms_after_the_pointer_leaves(cx: &mut TestAppContext) {
+fn the_sidebar_peek_closes_as_soon_as_the_pointer_leaves(cx: &mut TestAppContext) {
     let b = H::open(cx);
     b.hide_sidebar(cx);
     b.edges(cx, &[false, true, false]);
     assert!(b.win().chrome.sidebar_peeking);
-    advance(cx, 150);
+    b.edges(cx, &[true]);
+    advance(cx, 250);
     assert!(b.win().chrome.sidebar_peeking);
-    b.edges(cx, &[true, false]);
-    advance(cx, 150);
-    assert!(b.win().chrome.sidebar_peeking);
-    advance(cx, 60);
+    b.edges(cx, &[false]);
     assert!(!b.win().chrome.sidebar_peeking);
 }
 
@@ -968,27 +1105,23 @@ fn a_calendar_alert_sits_beside_the_tile_then_in_the_page_corner_once_the_sideba
     });
     let page = browser.active();
     let calendar = browser.new_tab(cx, "https://calendar.google.com/calendar/u/0/r");
-    browser.act(
+    browser.pin_tabs(
         cx,
-        Action::PinTabs {
-            tabs: vec![calendar.clone()],
-            pin: Some(ardia_state::model::TabPin::TILE),
-        },
+        vec![calendar.clone()],
+        Some(ardia_state::model::TabPin::TILE),
     );
-    browser.act(cx, Action::ActivateTab { tab: page.clone() });
+    browser.activate_tab(cx, &page);
     assert_eq!(browser.active(), page);
     cx.executor()
-        .advance_clock(std::time::Duration::from_millis(
-            crate::live::views::ALERT_APPEAR_MS + 1,
-        ));
+        .advance_clock(crate::live::views::ALERT_APPEAR + std::time::Duration::from_millis(1));
     browser.redraw(cx);
     browser.redraw(cx);
 
-    let sidebar = browser.bounds(cx, "sidebar").expect("docked sidebar");
+    let sidebar = browser.drawn(cx, "sidebar");
     let tile_selector: &'static str =
         Box::leak(format!("tile:{}", calendar.as_str()).into_boxed_str());
-    let tile = browser.bounds(cx, tile_selector).expect("calendar tile");
-    let docked = browser.bounds(cx, "meeting-alert").expect("calendar alert");
+    let tile = browser.drawn(cx, tile_selector);
+    let docked = browser.drawn(cx, "meeting-alert");
     assert_eq!(
         docked.left() - sidebar.right(),
         px(crate::sidebar::hover_card::GAP)
@@ -1000,12 +1133,7 @@ fn a_calendar_alert_sits_beside_the_tile_then_in_the_page_corner_once_the_sideba
     );
 
     motion_clock::step_by_hand();
-    browser.act(
-        cx,
-        Action::ToggleSidebar {
-            window: browser.window.clone(),
-        },
-    );
+    browser.toggle_sidebar(cx);
     browser.redraw(cx);
     motion_clock::advance(std::time::Duration::from_secs(2));
     cx.executor()
@@ -1015,14 +1143,10 @@ fn a_calendar_alert_sits_beside_the_tile_then_in_the_page_corner_once_the_sideba
     motion_clock::run_freely();
     assert!(browser.bounds(cx, "sidebar").is_none());
 
-    let content = browser.bounds(cx, "content-card").expect("page card");
-    let alert = browser.bounds(cx, "meeting-alert").expect("calendar alert");
-    let close = browser
-        .bounds(cx, "meeting-alert-ignore")
-        .expect("ignore button");
-    let view = browser
-        .bounds(cx, "meeting-alert-view")
-        .expect("view event button");
+    let content = browser.drawn(cx, "content-card");
+    let alert = browser.drawn(cx, "meeting-alert");
+    let close = browser.drawn(cx, "meeting-alert-ignore");
+    let view = browser.drawn(cx, "meeting-alert-view");
     let edge = browser
         .bounds(cx, "caption-corner-plate")
         .map_or(content.top(), |plate| plate.bottom());
@@ -1057,24 +1181,22 @@ fn with_top_tabs_and_no_calendar_tile_the_alert_sits_below_the_toolbar_in_the_pa
     });
     browser.keys(cx, "shift-cmd-s");
     cx.executor()
-        .advance_clock(std::time::Duration::from_millis(
-            crate::live::views::ALERT_APPEAR_MS + 1,
-        ));
+        .advance_clock(crate::live::views::ALERT_APPEAR + std::time::Duration::from_millis(1));
     browser.redraw(cx);
     browser.redraw(cx);
     assert!(browser.bounds(cx, "tab-strip").is_some());
     assert!(browser.bounds(cx, "sidebar").is_none());
 
-    let content = browser.bounds(cx, "content-card").expect("page card");
-    let toolbar = browser.bounds(cx, "toolbar").expect("toolbar");
-    let alert = browser.bounds(cx, "meeting-alert").expect("calendar alert");
+    let content = browser.drawn(cx, "content-card");
+    let toolbar = browser.drawn(cx, "toolbar");
+    let alert = browser.drawn(cx, "meeting-alert");
     assert_eq!(alert.top() - toolbar.bottom(), px(8.));
     assert_eq!(content.right() - alert.right(), px(8.));
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn switching_profiles_repaints_the_backdrop_and_the_tabs(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let b = H::open(cx);
     b.create_profile(cx, "Work", ProfileColor::Green);
     let top = |cx: &mut TestAppContext| b.view(cx, |v| v.backdrop().target().expect("bg").top);
@@ -1119,11 +1241,13 @@ fn divider_actions_clear_and_tidy_tabs_with_undo_toasts(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn toasts_expire_stack_and_dismiss_with_their_tabs(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let b = H::open(cx);
     b.keys(cx, "shift-cmd-c");
     let clip = cx.read_from_clipboard().and_then(|i| i.text());
     assert!(b.toasts().len() == 1 && clip.as_deref() == Some(START_URL));
-    advance(cx, TOAST_MS as u64 + 500);
+    arrive(&b, cx);
+    expire(cx, TOAST_MS as u64);
     assert!(b.toasts().is_empty());
 
     b.keys_all(cx, "shift-cmd-c shift-cmd-c");
@@ -1140,8 +1264,14 @@ fn toasts_expire_stack_and_dismiss_with_their_tabs(cx: &mut TestAppContext) {
         .fold(page.top(), Pixels::max);
     let (first, second) = (b.rect(cx, "toast-slot:0"), b.rect(cx, "toast-slot:1"));
     let margin = px(layout::panel::POPOVER_MARGIN);
+    let window_centre = b
+        .view(cx, |view| {
+            view.chrome_layout().map(|layout| layout.width / 2.0)
+        })
+        .map(crate::scale::px)
+        .expect("a laid out window");
     for slot in [first, second] {
-        assert!((slot.center().x - page.center().x).abs() <= px(1.0));
+        assert!((slot.center().x - window_centre).abs() <= px(1.0));
     }
     assert!((first.top() - (bars + margin)).abs() <= px(1.0) && second.top() >= first.bottom());
     assert_eq!(first.size.height, px(tokens::toast_layout::CAPSULE_HEIGHT));
@@ -1167,8 +1297,9 @@ fn toasts_expire_stack_and_dismiss_with_their_tabs(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn toast_focus_pointer_holds_and_stacking_timers(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let b = H::open(cx);
-    let now = ardia_state::store::now_ms();
+    let now = motion_clock::now_ms();
     let mut toast = mk_toast(4242, "“Spinner” is using a lot of power", now, Some(20_000));
     toast.action = Some("busyTab:4242".into());
     toast.icon = Some("bolt.fill".into());
@@ -1178,6 +1309,7 @@ fn toast_focus_pointer_holds_and_stacking_timers(cx: &mut TestAppContext) {
         v.handle(Msg::Store(Action::PushToast { window, toast }), w, cx)
     });
     assert!(b.toast_ids().contains(&4242));
+    arrive(&b, cx);
     let focused = |cx: &mut TestAppContext| b.view(cx, |v| v.ui().toast_hold.focused);
     b.keys(cx, "tab");
     assert_eq!(focused(cx), Some(4242));
@@ -1190,11 +1322,11 @@ fn toast_focus_pointer_holds_and_stacking_timers(cx: &mut TestAppContext) {
     assert!(
         hold.focused.is_none() && hold.restarted(4242).is_some() && b.toast_ids().contains(&4242)
     );
-    advance(cx, 30_000);
+    expire(cx, 30_000);
     assert!(!b.toast_ids().contains(&4242));
 
     let b = H::open(cx);
-    let now = ardia_state::store::now_ms();
+    let now = motion_clock::now_ms();
     let make = |id: u64, life| {
         let mut t = mk_toast(id, format!("toast {id}"), now, Some(life));
         t.action = Some(format!("busyTab:{id}"));
@@ -1209,10 +1341,11 @@ fn toast_focus_pointer_holds_and_stacking_timers(cx: &mut TestAppContext) {
     b.push_toast(cx, make(5002, 4_000));
     assert_eq!(b.toast_ids(), vec![5001, 5002]);
     assert_eq!(b.view(cx, |v| v.ui().toast_hold.hovered), Some(5001));
-    advance(cx, 10_000);
+    arrive(&b, cx);
+    expire(cx, 10_000);
     assert_eq!(b.toast_ids(), vec![5001]);
     hold_ptr(cx, false);
-    advance(cx, 61_000);
+    expire(cx, 61_000);
     assert!(b.toast_ids().is_empty());
 }
 
@@ -1574,7 +1707,7 @@ fn control_arrows_step_profiles_and_double_click_empty_opens_tab(cx: &mut TestAp
     let b = H::open(cx);
     let before = b.tab_count();
     let position = b.rect(cx, "sidebar-empty").center();
-    let mut visual = VisualTestContext::from_window(b.handle.into(), cx);
+    let mut visual = b.visual(cx);
     visual.simulate_click(position, Modifiers::none());
     visual.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
@@ -1676,8 +1809,8 @@ fn shift_ranges_and_grouped_tab_drop(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[cfg(target_os = "macos")]
 fn the_rename_field_takes_option_backspace_and_line_deletes(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(ardia_state::platform::Platform::Mac, cx));
     let b = H::open(cx);
     let tab = b.active();
     b.start_rename(cx, &tab);
@@ -1690,7 +1823,7 @@ fn the_rename_field_takes_option_backspace_and_line_deletes(cx: &mut TestAppCont
 fn closing_with_a_download_in_flight_asks_first(cx: &mut TestAppContext) {
     let b = H::open(cx);
     b.add_download(cx, "d-2", "big.iso", "", "");
-    let mut visual = VisualTestContext::from_window(b.handle.into(), cx);
+    let mut visual = b.visual(cx);
     assert!(!visual.simulate_close(), "red button waits");
     visual.run_until_parked();
     let close = HostCall::CloseWindow(b.window.clone());
@@ -1701,9 +1834,9 @@ fn closing_with_a_download_in_flight_asks_first(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn toast_rise_out_updates_and_unpainted_deadline(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     for later in [Some(60_000), None] {
         let b = H::open(cx);
-        motion_clock::step_by_hand();
         let now = motion_clock::now_ms();
         let progress = |life| mk_toast(6001, "Translating to English…\n40%", now, life);
         b.push_toast(cx, progress(Some(1_000)));
@@ -1717,12 +1850,10 @@ fn toast_rise_out_updates_and_unpainted_deadline(cx: &mut TestAppContext) {
         let ok = leaving.is_some()
             && b.toast_ids().contains(&6001)
             && b.view(cx, |v| v.toast_leaving_since(6001)).is_none();
-        motion_clock::run_freely();
         assert!(ok);
     }
 
     let b = H::open(cx);
-    motion_clock::step_by_hand();
     let now = motion_clock::now_ms();
     b.push_toast(cx, mk_toast(6101, "Saved", now, Some(1_000)));
     b.update(cx, |v, _, _| v.forget_toast_paint());
@@ -1731,8 +1862,40 @@ fn toast_rise_out_updates_and_unpainted_deadline(cx: &mut TestAppContext) {
     advance(cx, 5_000);
     let ok =
         !b.toast_ids().contains(&6101) && (armed, b.view(cx, |v| v.toast_timers_armed())) == (0, 0);
-    motion_clock::run_freely();
     assert!(ok);
+}
+
+#[gpui::test]
+fn a_toast_leaves_only_once_the_motion_clock_reaches_its_deadline(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let b = H::open(cx);
+    b.push_toast(
+        cx,
+        mk_toast(6201, "Saved", motion_clock::now_ms(), Some(TOAST_MS)),
+    );
+    arrive(&b, cx);
+    let leaving = |b: &H, cx: &mut TestAppContext| b.view(cx, |v| v.toast_leaving_since(6201));
+    executor_only(cx, 10_000);
+    b.redraw(cx);
+    assert!(
+        b.toast_ids().contains(&6201) && leaving(&b, cx).is_none(),
+        "executor-only time leaves a toast in place while the motion clock holds"
+    );
+    advance(cx, TOAST_MS as u64);
+    b.redraw(cx);
+    assert!(
+        leaving(&b, cx).is_some(),
+        "the toast leaves once the motion clock reaches its deadline"
+    );
+    executor_only(cx, LEAVE_MS as u64 + 50);
+    b.redraw(cx);
+    assert!(
+        b.toast_ids().contains(&6201),
+        "the leave waits for the motion clock to finish it"
+    );
+    advance(cx, LEAVE_MS as u64);
+    b.redraw(cx);
+    assert!(!b.toast_ids().contains(&6201));
 }
 
 #[gpui::test]

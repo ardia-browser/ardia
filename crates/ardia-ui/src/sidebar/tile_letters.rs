@@ -1,29 +1,29 @@
+use crate::primitives::tokens::typography::TextRole;
 use std::collections::HashMap;
 
-use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use ardia_state::tabs::Tab;
 pub use ardia_state::tile_letters::{MAX, MAX_LENGTH, clean_tile_letters};
 use ardia_state::{BrowserState, TabId};
 use gpui::{
-    AnchoredPositionMode, AnyElement, App, Bounds, Context, Entity, FontWeight, Hsla, IntoElement,
-    MouseButton, ParentElement, Pixels, Render, RenderOnce, Styled, Window, anchored, canvas,
-    deferred, div, point, prelude::*,
+    AnchoredPositionMode, AnyElement, App, Bounds, Context, Entity, IntoElement, ParentElement,
+    Pixels, Render, RenderOnce, Styled, Window, anchored, canvas, deferred, div, point, prelude::*,
 };
 
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::{shadow, text_field_box};
+use crate::primitives::controls::{ButtonKind, PushButton, text_field_box};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
-use crate::primitives::theme_bridge::hsla;
+use crate::primitives::tokens::space;
 use crate::window::chrome::Chrome;
+use ardia_theme::tokens::pill_height;
 
 pub const WIDTH: f32 = 236.0;
-pub const PAD: f32 = 8.0;
-pub const GAP: f32 = 8.0;
-pub const ANCHOR_GAP: f32 = 6.0;
-pub const WINDOW_MARGIN: f32 = 8.0;
-pub const RADIUS: f32 = 16.0;
+pub const PAD: f32 = ardia_theme::tokens::space::M;
+pub const GAP: f32 = ardia_theme::tokens::space::M;
+pub const ANCHOR_GAP: f32 = ardia_theme::tokens::space::S;
+pub const WINDOW_MARGIN: f32 = ardia_theme::tokens::space::M;
+pub const RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
 const SECOND_LEVEL: [&str; 9] = ["co", "com", "net", "org", "gov", "edu", "ac", "ne", "or"];
 const SECOND_LEVEL_GO: &str = "go";
 
@@ -72,13 +72,38 @@ pub fn tile_letter_of(url: &str, title: &str) -> String {
         .unwrap_or_else(|| "•".to_owned())
 }
 
+fn site_letter_of(tab: &Tab) -> String {
+    pinned_site_letter(
+        &tab.url,
+        tab.pin_home(),
+        tab.custom_title.as_deref().unwrap_or(&tab.title),
+    )
+}
+
+pub fn pinned_site_letter(url: &str, pinned: &str, title: &str) -> String {
+    let site = if ardia_state::omnibox::url::host_of(pinned).is_empty() {
+        url
+    } else {
+        pinned
+    };
+    tile_letter_of(site, title)
+}
+
 pub fn tile_letters_of(tab: &Tab) -> String {
     tab.tile_letters
         .as_deref()
         .and_then(clean_tile_letters)
-        .unwrap_or_else(|| {
-            tile_letter_of(&tab.url, tab.custom_title.as_deref().unwrap_or(&tab.title))
-        })
+        .unwrap_or_else(|| site_letter_of(tab))
+}
+
+pub fn letters_face(letters: String) -> gpui::Div {
+    div()
+        .debug_selector(|| format!("tile-letter-face:{letters}"))
+        .child(letters)
+}
+
+pub fn tab_letters_face(tab: &Tab) -> gpui::Div {
+    letters_face(tile_letters_of(tab))
 }
 
 pub fn shows_tile_letters(state: &BrowserState, tab: &Tab) -> bool {
@@ -192,9 +217,6 @@ pub struct LettersView {
     input: Entity<TextInput>,
     emit: Emit,
     p: Palette,
-    panel: Hsla,
-    panel_border: Hsla,
-    shadow_alpha: f32,
     _events: gpui::Subscription,
 }
 
@@ -228,53 +250,23 @@ impl Render for LettersView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
         let draft = self.input.read(cx).text().to_owned();
-        let pill = |id: &'static str, title: &'static str, primary: bool| {
-            let fill: Hsla = if primary { p.accent } else { p.control };
-            let ink: Hsla = if primary { p.on_accent } else { p.text };
-            div()
-                .id(id)
-                .a11y_button(title)
-                .debug_selector(move || format!("tile-letters-{id}"))
-                .h(px(24.))
-                .px(px(12.))
-                .rounded(px(12.))
-                .bg(fill)
-                .text_color(ink)
-                .text_size(px(crate::primitives::tokens::type_size::small()))
-                .font_weight(FontWeight::MEDIUM)
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .child(title)
-        };
-        crate::content::web_slot::page_hole_shell(div().id("tile-letters"), RADIUS)
+        p.popover_panel("tile-letters", RADIUS)
             .debug_selector(|| "tile-letters".into())
-            .occlude()
             .w(px(WIDTH))
             .p(px(PAD))
-            .rounded(px(RADIUS))
-            .bg(self.panel)
-            .border(px(0.5))
-            .border_color(self.panel_border)
-            .shadow(vec![shadow(
-                Hsla::black().opacity(self.shadow_alpha),
-                8.,
-                40.,
-            )])
             .flex()
             .flex_col()
             .gap(px(GAP))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
-                div()
-                    .text_size(px(crate::primitives::tokens::type_size::small()))
-                    .font_weight(FontWeight::SEMIBOLD)
+                TextRole::SupportingStrong
+                    .apply(div())
                     .text_color(p.text)
                     .child(crate::i18n::t("Tile Letters")),
             )
-            .child(text_field_box(&p, false).child(self.input.clone()))
+            .child(text_field_box(&self.input, &p, false).child(self.input.clone()))
             .child(
                 div()
+                    .debug_selector(|| format!("tile-letters-site:{}", self.site_letter))
                     .text_size(px(crate::primitives::tokens::type_size::caption()))
                     .text_color(p.text_tertiary)
                     .child(letters_hint(&draft, &self.site_letter)),
@@ -283,14 +275,23 @@ impl Render for LettersView {
                 div()
                     .flex()
                     .justify_end()
-                    .gap(px(6.))
+                    .gap(px(space::S))
                     .child(
-                        pill("cancel", "Cancel", false)
-                            .on_click(cx.listener(|view, _, window, _| view.close(window))),
+                        div().debug_selector(|| "tile-letters-cancel".into()).child(
+                            PushButton::new("cancel", "Cancel", &p)
+                                .height(pill_height::CHIP)
+                                .on_click(cx.listener(|view, _, window, _| view.close(window))),
+                        ),
                     )
                     .child(
-                        pill("done", "Done", true)
-                            .on_click(cx.listener(|view, _, window, cx| view.commit(window, cx))),
+                        div().debug_selector(|| "tile-letters-done".into()).child(
+                            PushButton::new("done", "Done", &p)
+                                .kind(ButtonKind::Primary)
+                                .height(pill_height::CHIP)
+                                .on_click(
+                                    cx.listener(|view, _, window, cx| view.commit(window, cx)),
+                                ),
+                        ),
                     ),
             )
     }
@@ -304,18 +305,12 @@ pub fn tile_letters_panel(c: &Chrome) -> Option<AnyElement> {
     Some(
         LettersSlot {
             key,
-            site_letter: tile_letter_of(
-                &tab.url,
-                tab.custom_title.as_deref().unwrap_or(&tab.title),
-            ),
+            site_letter: site_letter_of(&tab),
             own: tab.tile_letters.clone().unwrap_or_default(),
             tab: tab.id.clone(),
             anchor,
             emit: c.emit.clone(),
             p: *c.p,
-            panel: hsla(c.look.theme.roles.panel),
-            panel_border: hsla(c.look.theme.roles.panel_border),
-            shadow_alpha: c.look.theme.roles.panel_shadow_opacity,
         }
         .into_any_element(),
     )
@@ -330,9 +325,6 @@ struct LettersSlot {
     anchor: Option<Bounds<Pixels>>,
     emit: Emit,
     p: Palette,
-    panel: Hsla,
-    panel_border: Hsla,
-    shadow_alpha: f32,
 }
 
 impl RenderOnce for LettersSlot {
@@ -348,9 +340,6 @@ impl RenderOnce for LettersSlot {
             anchor,
             emit,
             p,
-            panel,
-            panel_border,
-            shadow_alpha,
         } = self;
         let view: Entity<LettersView> = window.use_keyed_state(state_key, cx, {
             let key = key.clone();
@@ -387,9 +376,6 @@ impl RenderOnce for LettersSlot {
                         input,
                         emit,
                         p,
-                        panel,
-                        panel_border,
-                        shadow_alpha,
                         _events: events,
                     }
                 }
@@ -411,24 +397,21 @@ impl RenderOnce for LettersSlot {
         let scale = crate::scale::current();
         let scrim_key = key;
         deferred(
-            div()
-                .id("tile-letters-scrim")
-                .a11y_button("Cancel")
-                .absolute()
-                .top_0()
-                .left_0()
-                .w(window.viewport_size().width)
-                .h(window.viewport_size().height)
-                .on_mouse_down(MouseButton::Left, move |_, w, _| {
-                    open(&scrim_key, None);
-                    w.refresh();
-                })
-                .child(
-                    anchored()
-                        .position_mode(AnchoredPositionMode::Window)
-                        .position(point(gpui::px(left * scale), gpui::px(top * scale)))
-                        .child(view),
-                ),
+            PushButton::on_press("tile-letters-scrim", "Cancel", move |w, _| {
+                open(&scrim_key, None);
+                w.refresh();
+            })
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(window.viewport_size().width)
+            .h(window.viewport_size().height)
+            .child(
+                anchored()
+                    .position_mode(AnchoredPositionMode::Window)
+                    .position(point(gpui::px(left * scale), gpui::px(top * scale)))
+                    .child(view),
+            ),
         )
         .with_priority(3)
     }
@@ -440,12 +423,95 @@ pub const PANEL_HEIGHT: f32 = 132.0;
 mod tests {
     use super::*;
 
+    #[gpui::test]
+    fn tile_letters_buttons_cancel_or_save_the_draft(cx: &mut gpui::TestAppContext) {
+        use crate::tests::support::{Browser, send_and_park};
+        use ardia_state::model::TabPin;
+
+        let browser = Browser::open(cx);
+        let tab = browser.new_tab(cx, "https://example.org/");
+        browser.set_pin(cx, &tab, Some(TabPin::TILE));
+        for (button, expected) in [
+            ("tile-letters-cancel", None),
+            ("tile-letters-done", Some("AB")),
+        ] {
+            send_and_park(&browser, cx, Msg::TileLetters(Some(tab.clone())));
+            browser.redraw(cx);
+            browser.typed(cx, "ab");
+            browser.click(cx, button);
+            browser.redraw(cx);
+            assert!(browser.bounds(cx, "tile-letters").is_none());
+            assert_eq!(
+                browser
+                    .state()
+                    .tab(tab.as_str())
+                    .unwrap()
+                    .tile_letters
+                    .as_deref(),
+                expected
+            );
+        }
+    }
+
     #[test]
     fn the_site_letter_comes_from_the_registrable_name() {
         assert_eq!(tile_letter_of("https://mail.google.com/", "Inbox"), "G");
         assert_eq!(tile_letter_of("https://www.bbc.co.uk/news", "News"), "B");
         assert_eq!(tile_letter_of("", "hello"), "H");
         assert_eq!(tile_letter_of("", "123"), "•");
+    }
+
+    #[test]
+    fn a_tile_keeps_its_pinned_sites_letter_while_its_tab_is_on_another_site() {
+        use ardia_state::model::TabPin;
+        use ardia_state::{ProfileId, WindowId};
+        let tile = |url: &str, pinned: Option<&str>| {
+            let mut tab = Tab::new(
+                TabId::new("t"),
+                WindowId::new("w"),
+                ProfileId::default_profile(),
+                url,
+                0,
+            );
+            tab.title = "Sign in - Google Accounts".into();
+            tab.pin = Some(TabPin::Tile { folder: None });
+            tab.pinned_url = pinned.map(str::to_owned);
+            tab
+        };
+        let away = tile(
+            "https://accounts.google.com/signin",
+            Some("https://www.notion.so/"),
+        );
+        assert_eq!(tile_letters_of(&away), "N");
+        assert_eq!(
+            tile_letters_of(&tile(
+                "https://www.notion.so/home",
+                Some("https://www.notion.so/")
+            )),
+            "N"
+        );
+        assert_eq!(
+            tile_letters_of(&tile("https://accounts.google.com/signin", Some(""))),
+            "G",
+            "a tile with no pinned address names the site its tab is on"
+        );
+        assert_eq!(
+            tile_letters_of(&tile("https://accounts.google.com/signin", None)),
+            "G"
+        );
+        assert_eq!(
+            tile_letters_of(&tile("https://www.notion.so/home", Some("about:blank"))),
+            "N",
+            "a pinned address with no host leaves the letter to the site the tab is on"
+        );
+        let mut lettered = away;
+        lettered.tile_letters = Some("wk".into());
+        assert_eq!(tile_letters_of(&lettered), "WK");
+        assert_eq!(
+            site_letter_of(&lettered),
+            "N",
+            "the letter editor offers the pinned site's letter"
+        );
     }
 
     #[test]

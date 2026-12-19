@@ -128,6 +128,9 @@ impl Manager {
             .iter()
             .filter(|id| self.stop_locked(id, false))
             .count();
+        for entry in self.plugins.lock().values_mut() {
+            entry.failure = None;
+        }
         self.pillar_shared.set_safe(true);
         self.refresh_hot();
         ardia_telemetry::counts::count(counted(reason));
@@ -217,7 +220,7 @@ impl Manager {
                     let grants = book.get(id)?;
                     let enabled = match &entry.found.manifest {
                         Ok(manifest) => super::super::grants::effective(manifest, grants).enabled,
-                        Err(_) => grants.enabled,
+                        Err(_) => grants.is_enabled(),
                     };
                     enabled.then(|| Tracked {
                         id: id.clone(),

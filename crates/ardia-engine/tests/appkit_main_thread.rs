@@ -4,7 +4,7 @@ mod appkit {
     use std::path::PathBuf;
 
     use ardia_engine::macos::dialogs::{Alert, FilePanel};
-    use ardia_engine::macos::menu::{MenuContext, MenuEntry, dia_menu_bar};
+    use ardia_engine::macos::menu::{MenuContext, ProfileEntry, dia_menu_bar};
     use ardia_engine::macos::{missing_classes, platform, retain_window};
     use ardia_engine::{Modifiers, NativeWindow, NativeWindowHandle};
     use objc2::rc::Retained;
@@ -26,15 +26,17 @@ mod appkit {
         MenuContext {
             app_name: "Ardia".into(),
             profiles: vec![
-                MenuEntry {
+                ProfileEntry {
                     id: "p1".into(),
                     title: "Personal".into(),
                     current: true,
+                    swatch: 0x3478C6,
                 },
-                MenuEntry {
+                ProfileEntry {
                     id: "p2".into(),
                     title: "Work".into(),
                     current: false,
+                    swatch: 0xB15974,
                 },
             ],
             ..MenuContext::default()
@@ -99,6 +101,11 @@ mod appkit {
         ensure(
             personal["checked"] == json!(true),
             "the current profile is checked",
+        )?;
+        let work = find(&profiles["items"], "Work").ok_or("Profiles › Work")?;
+        ensure(
+            personal["hasImage"] == json!(true) && work["hasImage"] == json!(true),
+            "current and alternate profiles have a color swatch",
         )?;
         let email =
             find(&menus[1]["items"], "Email Page Location").ok_or("File › Email Page Location")?;
@@ -457,6 +464,10 @@ mod appkit {
     }
 
     fn dialogs_answer_without_showing_in_background(_: MainThreadMarker) -> Result<(), String> {
+        let samples = || {
+            ardia_profile::report::totals().spans[ardia_profile::Span::EngineReply as usize].count
+        };
+        let before = samples();
         let mut alert = Alert::confirm("Delete everything?", "", "Delete", "Keep").show(None);
         let answer = alert
             .try_take()
@@ -472,7 +483,7 @@ mod appkit {
             .ok_or("the panel waited for a person")?
             .map_err(|e| e.to_string())?;
         ensure(paths.is_empty(), "background panels choose nothing")?;
-        Ok(())
+        ensure(samples() == before, "dialogs counted as engine replies")
     }
 
     fn workspace_stays_put_in_background(_: MainThreadMarker) -> Result<(), String> {
@@ -1005,10 +1016,77 @@ mod appkit {
         Ok(())
     }
 
+    fn page_frames_distinguish_a_live_widget_from_a_hidden_one(
+        _: MainThreadMarker,
+    ) -> Result<(), String> {
+        use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, NSObject, Sel};
+        use objc2::{ClassType, class, msg_send, sel};
+
+        unsafe extern "C" {
+            fn ardia_bridge_page_frame(view: *mut c_void, mark: *mut u64, hidden: *mut bool)
+            -> i32;
+        }
+
+        extern "C-unwind" fn is_page_view(_: &AnyClass, _: Sel, _: &AnyObject) -> Bool {
+            Bool::YES
+        }
+
+        let mut page = ClassBuilder::new(c"ArdiaCorePageView", NSObject::class())
+            .ok_or("unexpected ArdiaCorePageView")?;
+        unsafe {
+            page.add_class_method(
+                sel!(isPageView:),
+                is_page_view as extern "C-unwind" fn(_, _, _) -> _,
+            );
+            page.register();
+            let container: Retained<AnyObject> = msg_send![class!(NSView), new];
+            let widget: Retained<AnyObject> = msg_send![class!(NSView), new];
+            let _: () = msg_send![&*container, addSubview: &*widget];
+            let _: () = msg_send![&*widget, setWantsLayer: true];
+            let root: Retained<AnyObject> = msg_send![&*widget, layer];
+            let tree: Retained<AnyObject> = msg_send![class!(CALayer), new];
+            let _: () = msg_send![&*root, addSublayer: &*tree];
+            let frame = || -> Result<_, String> {
+                let mut mark = 0;
+                let mut hidden = false;
+                let view = Retained::as_ptr(&widget) as *mut c_void;
+                let status = ardia_bridge_page_frame(view, &mut mark, &mut hidden);
+                ensure(status == 0, format!("page frame status {status}"))?;
+                Ok((mark, hidden))
+            };
+            let _: () = msg_send![&*container, setHidden: true];
+            ensure(frame()?.1, "no frame behind a hidden container")?;
+            let host: Retained<AnyObject> = msg_send![class!(CALayerHost), new];
+            let _: () = msg_send![&*tree, addSublayer: &*host];
+            ensure(frame()?.1, "a host without a context is empty")?;
+            let _: () = msg_send![&*host, setContextId: 42u32];
+            let (live, hidden) = frame()?;
+            ensure(!hidden, "the container alone hides a live remote frame")?;
+            let _: () = msg_send![&*container, setHidden: false];
+            ensure(frame()? == (live, false), "revealing keeps the same frame")?;
+            let _: () = msg_send![&*widget, setHidden: true];
+            ensure(frame()?.1, "Chromium hid the widget with an old frame")?;
+            let _: () = msg_send![&*widget, setHidden: false];
+            let _: () = msg_send![&*container, setHidden: true];
+            let _: () = msg_send![&*host, removeFromSuperlayer];
+            let layer: Retained<AnyObject> = msg_send![class!(CALayer), new];
+            let _: () = msg_send![&*tree, addSublayer: &*layer];
+            let (empty, hidden) = frame()?;
+            ensure(hidden, "an empty software layer has no frame")?;
+            let image: Retained<AnyObject> = msg_send![class!(NSImage), new];
+            let _: () = msg_send![&*layer, setContents: &*image];
+            let (drawn, hidden) = frame()?;
+            ensure(
+                !hidden && drawn != empty,
+                "software contents supply a frame",
+            )
+        }
+    }
+
     fn menu_installs_as_the_main_menu(mtm: MainThreadMarker) -> Result<(), String> {
-        dia_menu_bar(&context())
-            .install()
-            .map_err(|e| e.to_string())?;
+        use ardia_engine::macos::menu::{MenuItem, Shortcut};
+        let mut bar = dia_menu_bar(&context());
+        bar.install().map_err(|e| e.to_string())?;
         let app = NSApplication::sharedApplication(mtm);
         let menu = app.mainMenu().ok_or("no main menu")?;
         ensure(
@@ -1019,6 +1097,72 @@ mod appkit {
             app.windowsMenu().is_some(),
             "the Window menu is AppKit's window list",
         )?;
+        let roots = || {
+            (0..menu.numberOfItems())
+                .map(|i| menu.itemAtIndex(i).unwrap().submenu().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let before = roots();
+        let services = app.servicesMenu();
+        let help = app.helpMenu();
+        let windows = app.windowsMenu();
+        let file = &mut bar.menus[1];
+        file.title = "Changed".into();
+        let Some(MenuItem::Command(command)) = file
+            .items
+            .iter_mut()
+            .find(|item| matches!(item, MenuItem::Command(c) if c.command == "newTab"))
+        else {
+            return Err("missing New Tab".into());
+        };
+        command.title = "Changed Tab".into();
+        command.checked = true;
+        command.enabled = false;
+        command.shortcut = Some(Shortcut::new("j", Modifiers::COMMAND));
+        bar.install().map_err(|e| e.to_string())?;
+        ensure(
+            app.mainMenu().as_deref() == Some(&menu),
+            "preserve main menu",
+        )?;
+        let after = roots();
+        for (index, (a, b)) in before.iter().zip(&after).enumerate() {
+            ensure(
+                std::ptr::eq(&**a, &**b) == (index != 1),
+                format!("submenu {index} identity"),
+            )?;
+        }
+        ensure(
+            app.servicesMenu() == services
+                && app.helpMenu() == help
+                && app.windowsMenu() == windows,
+            "preserve menu roles",
+        )?;
+        let file = &after[1];
+        let item = (0..file.numberOfItems())
+            .filter_map(|i| file.itemAtIndex(i))
+            .find(|i| i.title().to_string() == "Changed Tab")
+            .ok_or("changed command")?;
+        let represented = item.representedObject().ok_or("command metadata")?;
+        let enabled: Retained<objc2::runtime::AnyObject> = unsafe {
+            objc2::msg_send![&*represented, objectForKey: objc2_foundation::ns_string!("enabled")]
+        };
+        let enabled: bool = unsafe { objc2::msg_send![&*enabled, boolValue] };
+        ensure(
+            file.title().to_string() == "Changed"
+                && item.state() == 1
+                && !enabled
+                && item.keyEquivalent().to_string() == "j"
+                && item.action() == Some(objc2::sel!(perform:)),
+            "changed title, check, enabled, shortcut and action",
+        )?;
+        bar.install().map_err(|e| e.to_string())?;
+        ensure(
+            roots() == after,
+            "an identical install preserves every submenu",
+        )?;
+        dia_menu_bar(&context())
+            .install()
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -1686,6 +1830,66 @@ mod appkit {
         Ok(())
     }
 
+    fn background_occlusion_respects_the_engine_switch(_: MainThreadMarker) -> Result<(), String> {
+        use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, NSObject, Sel};
+        use objc2::{ClassType, msg_send, sel};
+        use std::ffi::c_char;
+
+        unsafe extern "C" {
+            fn ardia_bridge_run(argc: i32, argv: *const *const c_char, exit_code: *mut i32) -> i32;
+        }
+
+        extern "C-unwind" fn checker(class: &AnyClass, _: Sel) -> *const AnyClass {
+            class
+        }
+        extern "C-unwind" fn run(
+            _: &AnyClass,
+            _: Sel,
+            _: i32,
+            _: *const *const c_char,
+            _: &AnyObject,
+        ) -> i32 {
+            let class = AnyClass::get(c"WindowOcclusionCheckerMac").unwrap();
+            let instance: *const AnyClass = unsafe { msg_send![class, sharedInstance] };
+            i32::from(!instance.is_null())
+        }
+
+        platform::install_background_guard().map_err(|e| e.to_string())?;
+        let mut engine = ClassBuilder::new(c"ArdiaCoreEngine", NSObject::class())
+            .ok_or("unexpected engine class")?;
+        let mut occlusion = ClassBuilder::new(c"WindowOcclusionCheckerMac", NSObject::class())
+            .ok_or("unexpected occlusion checker")?;
+        unsafe {
+            occlusion.add_class_method(
+                sel!(sharedInstance),
+                checker as extern "C-unwind" fn(_, _) -> _,
+            );
+            engine.add_class_method(
+                sel!(runWithArgc:argv:delegate:),
+                run as extern "C-unwind" fn(_, _, _, _, _) -> _,
+            );
+        }
+        occlusion.register();
+        engine.register();
+        let switch = c"--disable-backgrounding-occluded-windows";
+        for (args, expected) in [
+            (vec![c"ardia", c"--ardia-background"], 1),
+            (vec![c"ardia", c"--", switch], 1),
+            (vec![c"ardia", switch, c"--ardia-background"], 0),
+            (vec![c"ardia", c"--ardia-background"], 1),
+        ] {
+            let argv: Vec<_> = args.iter().map(|arg| arg.as_ptr()).collect();
+            let mut active = -1;
+            let status = unsafe { ardia_bridge_run(argv.len() as i32, argv.as_ptr(), &mut active) };
+            ensure(status == 0, format!("launch failed with {status}"))?;
+            ensure(
+                active == expected,
+                format!("Chromium occlusion expected {expected} for {args:?}"),
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn run() -> i32 {
         let Some(mtm) = MainThreadMarker::new() else {
             eprintln!("appkit checks need the main thread");
@@ -1705,7 +1909,7 @@ mod appkit {
                 }
             };
         }
-        let checks: [(&str, Check); 21] = [
+        let checks: [(&str, Check); 23] = [
             (
                 "a reveal reaches Finder only after the caller's stack unwinds",
                 a_reveal_reaches_finder_only_after_the_callers_stack_unwinds,
@@ -1789,6 +1993,14 @@ mod appkit {
             (
                 "the tab under the pointer is found through its page view",
                 the_tab_under_the_pointer_is_found_through_its_page_view,
+            ),
+            (
+                "a live widget behind a hidden container keeps its frame",
+                page_frames_distinguish_a_live_widget_from_a_hidden_one,
+            ),
+            (
+                "a background window honors the Chromium occlusion switch",
+                background_occlusion_respects_the_engine_switch,
             ),
         ];
         let mut failed = 0;

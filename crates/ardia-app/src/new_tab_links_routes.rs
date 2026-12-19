@@ -8,10 +8,9 @@ use ardia_engine::mock::MockCall;
 use ardia_engine::{BrowserEngine, EngineEvent, EngineTabId, MockBrowserEngine, WindowCommand};
 use ardia_state::actions::Action;
 use ardia_state::ids::IdGen;
-use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserState, TabId, WindowId};
+use ardia_state::{TabId, WindowId};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -78,13 +77,9 @@ impl Fixture {
             approvals.to_value().to_string(),
         )
         .expect("approvals");
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("feng3"),
-        ));
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "feng3",
+        )));
         let engine = Arc::new(MockBrowserEngine::started());
         let dyn_engine: Arc<dyn BrowserEngine> = engine.clone();
         let app = AppCoordinator::new(
@@ -822,6 +817,85 @@ fn a_blocked_link_peek_left_behind_keeps_the_tab_the_person_switched_to() {
         other,
         "the tab the person chose stays in front"
     );
+}
+
+#[test]
+fn extension_tabs_stay_with_their_opener_without_switching_spaces() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    for share in [false, true] {
+        let f = Fixture::new("extension-space");
+        let main = f.window_of(WindowKind::Main);
+        let opener = page_opener(&f);
+        let personal = f
+            .app
+            .store()
+            .snapshot()
+            .tab(opener.as_str())
+            .unwrap()
+            .profile_id
+            .clone();
+        let work = f
+            .app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        if share {
+            f.app
+                .dispatch_action(Action::ShareProfileData {
+                    profile: work.clone(),
+                    with: personal.clone(),
+                })
+                .unwrap();
+        }
+        let switch = |profile| {
+            f.app
+                .dispatch_action(Action::SwitchProfile {
+                    window: main.clone(),
+                    profile,
+                })
+                .unwrap();
+            f.pump();
+        };
+        switch(work.clone());
+        let other = page_opener(&f);
+        switch(personal.clone());
+        let now = Instant::now();
+        f.app.set_clock(move || now);
+        let window = f.app.engine_window(&main).unwrap();
+        let activate = |tab| {
+            f.engine.emit(EngineEvent::TabActivated { window, tab });
+            f.pump();
+        };
+        let url = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/notes.html";
+        let notes = open_link(&f, &opener, url, None);
+        activate(notes);
+        let visible = f.app.state_tab(notes).unwrap();
+        let state = f.app.store().snapshot();
+        let tab = state.tab(visible.as_str()).unwrap();
+        assert_eq!(tab.profile_id, personal);
+        assert_eq!(tab.opener_id.as_ref(), Some(&opener));
+        assert_eq!(f.active_in(&main), visible);
+        f.app.set_clock(move || now + Duration::from_millis(40));
+        activate(f.app.engine_tab(&other).unwrap());
+        assert_eq!(f.active_in(&main), visible);
+        let late = open_link(&f, &other, url, None);
+        activate(late);
+        let state = f.app.store().snapshot();
+        let tab = state.tab(f.app.state_tab(late).unwrap().as_str()).unwrap();
+        assert_eq!(tab.profile_id, work);
+        assert_eq!(tab.opener_id.as_ref(), Some(&other));
+        assert_eq!(state.window(main.as_str()).unwrap().profile_id, personal);
+        assert_eq!(f.active_in(&main), visible);
+        assert_eq!(
+            state.window(main.as_str()).unwrap().active_tab_ids[&work],
+            other
+        );
+    }
 }
 
 #[test]

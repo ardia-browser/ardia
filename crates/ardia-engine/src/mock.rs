@@ -5,6 +5,8 @@ use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
 mod capture_fixtures;
+mod navigation;
+mod services;
 
 use crate::BrowserEngine;
 use crate::commands::*;
@@ -14,7 +16,7 @@ use crate::policy::{
     ArmedPanel, DefaultPolicy, FileChooserAsk, FilePanelAsk, HostPolicy, NewBrowserWindow,
 };
 use crate::reply::{Reply, Responder};
-use crate::services::{SecretValue, ServiceArgs, ServiceName, parse_service_reply, wipe_value};
+use crate::services::SecretValue;
 use crate::types::*;
 
 pub type ServiceHandler = Arc<dyn Fn(&str, &Value) -> EngineResult<Value> + Send + Sync>;
@@ -49,6 +51,7 @@ pub enum MockCall {
     DevTools(EngineTabId, String, Option<Value>),
     ScrollObserver(bool),
     ChooseFilesToOpen(Option<EngineWindowId>),
+    EnterPip(EngineTabId),
     ExtensionActionStates(EngineTabId),
     SleepIfUnused(EngineTabId, f64),
     WakeIfSleeping(EngineTabId),
@@ -859,7 +862,9 @@ impl MockBrowserEngine {
 
     pub fn set_committed_page(&self, tab: EngineTabId, url: &str) -> EngineResult<()> {
         let mut state = self.state.lock();
-        state.tab(tab)?.info.committed_url = url.to_owned();
+        let entry = state.tab(tab)?;
+        entry.info.committed_url = url.to_owned();
+        entry.info.committed_document_count += 1;
         Ok(())
     }
 
@@ -930,44 +935,6 @@ impl MockBrowserEngine {
             disposition: disposition.to_owned(),
         });
         Ok(tab)
-    }
-
-    fn run_service(
-        &self,
-        name: &str,
-        profile_dir: &str,
-        args_json: &str,
-        secret: bool,
-    ) -> EngineResult<Value> {
-        let name = ServiceName::new(name)?;
-        if name.is_secret() && !secret {
-            return Err(EngineError::bad_argument(format!(
-                "{} carries secrets: use call_service_secret",
-                name.as_str()
-            )));
-        }
-        let args = ServiceArgs::json(args_json)?;
-        let mut parsed: Value = serde_json::from_str(args.as_str())
-            .map_err(|error| EngineError::bad_argument(error.to_string()))?;
-        self.record(MockCall::Service {
-            name: name.as_str().to_owned(),
-            profile_dir: profile_dir.to_owned(),
-            args: if secret {
-                json!("<secret>")
-            } else {
-                parsed.clone()
-            },
-        });
-        let handler = self.services.read().get(name.as_str()).cloned();
-        let answer = match handler {
-            Some(handler) => handler(profile_dir, &parsed)
-                .and_then(|value| parse_service_reply(name.as_str(), Some(&value.to_string()))),
-            None => Err(EngineError::MissingService(name.as_str().to_owned())),
-        };
-        if secret {
-            wipe_value(&mut parsed);
-        }
-        answer
     }
 
     pub fn simulate_page_message(
@@ -1736,6 +1703,7 @@ impl BrowserEngine for MockBrowserEngine {
     fn open_extension_view(
         &self,
         window: EngineWindowId,
+        _source: EngineTabId,
         url: &str,
         profile: EngineProfileId,
         kind: ExtensionViewKind,
@@ -1863,6 +1831,11 @@ impl BrowserEngine for MockBrowserEngine {
             state.window(window)?;
             if state.opening_tabs.contains_key(&tab) {
                 return Err(EngineError::failed("that tab is still opening"));
+            }
+            if let Some(forced) = state.forced_adoptions.get(&tab).copied()
+                && forced != Adoption::Adopted
+            {
+                return Ok(forced);
             }
             let from = state.tab(tab)?.window;
             if from == Some(window) {
@@ -2514,6 +2487,7 @@ impl BrowserEngine for MockBrowserEngine {
     fn enter_pip(&self, tab: EngineTabId, click_time: f64) -> Reply<PipEntry> {
         let entered = {
             let mut state = self.state.lock();
+            state.calls.push(MockCall::EnterPip(tab));
             let entry = match state.tab(tab) {
                 Ok(entry) => entry,
                 Err(error) => return Reply::err(error),
@@ -2619,6 +2593,15 @@ impl BrowserEngine for MockBrowserEngine {
         self.gate.pass(
             kind,
             Reply::ready(self.run_service(name, profile_dir, args_json, false)),
+        )
+    }
+
+    fn call_service_raw(&self, name: &str, profile_dir: &str, args_json: &str) -> Reply<Vec<u8>> {
+        let kind = crate::mock_gate::HeldKind::service(name, profile_dir, args_json);
+        let result = self.run_service(name, profile_dir, args_json, false);
+        self.gate.pass(
+            kind,
+            Reply::ready(result.map(|value| value.to_string().into_bytes())),
         )
     }
 
@@ -3100,6 +3083,12 @@ mod tests {
         assert_eq!(
             block_on(engine.call_service("ac_nope", "", "{}")),
             Err(EngineError::MissingService("ac_nope".into()))
+        );
+        assert!(
+            !engine
+                .calls()
+                .iter()
+                .any(|call| matches!(call, MockCall::Service { name, .. } if name == "ac_nope"))
         );
         assert!(matches!(
             block_on(engine.call_service("system", "", "{}")),

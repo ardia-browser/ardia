@@ -44,6 +44,10 @@ impl Harness {
     fn build(store: Arc<BrowserStore>, setup: impl FnOnce(&MockBrowserEngine)) -> Self {
         let engine = Arc::new(MockBrowserEngine::started());
         setup(&engine);
+        Self::start(store, engine)
+    }
+
+    fn start(store: Arc<BrowserStore>, engine: Arc<MockBrowserEngine>) -> Self {
         let shared: Arc<dyn BrowserEngine> = engine.clone();
         let app = AppCoordinator::new(store, shared, CoordinatorConfig::default());
         let wakes = Arc::new(AtomicUsize::new(0));
@@ -300,10 +304,12 @@ fn png(width: u32, height: u32, paint: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> 
 }
 
 fn data_url(bytes: &[u8]) -> String {
-    format!(
+    let uri = format!(
         "data:image/png;base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
-    )
+    );
+    ardia_ui::primitives::favicon::prime_data_uri(&uri);
+    uri
 }
 
 fn hosted(background: bool) -> (Arc<MockBrowserEngine>, Arc<AppCoordinator>) {
@@ -951,6 +957,7 @@ fn little_ardia_promotion_hooks_and_air_traffic_routing() {
     h.pump();
     assert_eq!(h.windows(WindowKind::Main).len(), 2);
     h.engine.emit(EngineEvent::OpenUrls {
+        activation: Default::default(),
         urls: vec!["https://apple-event.example".into()],
         sender: None,
     });
@@ -995,6 +1002,7 @@ fn little_ardia_promotion_hooks_and_air_traffic_routing() {
     ] {
         h.switch_profile(&main, &personal);
         h.engine.emit(EngineEvent::OpenUrls {
+            activation: Default::default(),
             urls: vec![url.into()],
             sender: Some(ardia_engine::UrlSender {
                 bundle_id: Some("com.tinyspeck.slackmacgap".into()),
@@ -1464,6 +1472,42 @@ fn prompts_resync_refusals_and_generation_guards() {
 }
 
 #[test]
+fn tab_pip_opens_on_the_source_and_a_show_request_does_not_toggle_it_off() {
+    for backend in [
+        EngineBackend::Mac,
+        EngineBackend::Linux,
+        EngineBackend::Windows,
+    ] {
+        let h = Harness::start(
+            Arc::new(fresh_store("pip")),
+            Arc::new(MockBrowserEngine::started().reporting(backend)),
+        );
+        let window = h.window();
+        let video = h.open(&window, "https://video.test/watch");
+        let source = h.live(&video);
+        h.app.send(HostCommand::ToggleMediaPip(video.clone()));
+        h.pump();
+        assert!(h.app.media_pip_open(&video), "{backend:?}");
+
+        let other = h.open(&window, "https://other.test/");
+        h.engine.take_calls();
+        h.app.send(HostCommand::EnterPip(video.clone()));
+        h.pump();
+        assert!(
+            h.calls().contains(&MockCall::EnterPip(source)),
+            "{backend:?}"
+        );
+        assert!(h.app.media_pip_open(&video));
+        assert!(!h.app.media_pip_open(&other));
+        assert_eq!(h.active(&window), other);
+
+        h.app.send(HostCommand::ToggleMediaPip(video.clone()));
+        h.pump();
+        assert!(!h.app.media_pip_open(&video));
+    }
+}
+
+#[test]
 fn favicons_downloads_media_titles_history_and_settings_propagation() {
     let h = Harness::new();
     let window = h.window();
@@ -1763,6 +1807,27 @@ fn favicons_downloads_media_titles_history_and_settings_propagation() {
     assert_eq!(pip_calls(), vec![false, true]);
     h.patch_settings(SettingsPatch::new().set("pipClosePausesVideo", false));
     assert_eq!(pip_calls(), vec![false, true, false]);
+
+    let glass_calls = || {
+        h.calls()
+            .iter()
+            .filter_map(|c| match c {
+                MockCall::Global(GlobalCommand::SetPictureInPictureGlass { glass }) => Some(*glass),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    if ardia_platform::OsKind::current().is_mac() {
+        assert_eq!(glass_calls(), vec![true]);
+        h.patch_settings(SettingsPatch::new().set("interfaceStyle", "classic"));
+        assert_eq!(glass_calls(), vec![true, false]);
+        h.patch_settings(SettingsPatch::new().set("showTabHoverMenu", true));
+        assert_eq!(glass_calls(), vec![true, false]);
+        h.patch_settings(SettingsPatch::new().set("interfaceStyle", "glass"));
+        assert_eq!(glass_calls(), vec![true, false, true]);
+    } else {
+        assert!(glass_calls().is_empty());
+    }
 }
 
 #[test]
@@ -3151,6 +3216,24 @@ fn popups_window_focus_and_extension_install_prompts() {
         });
     assert!(h.app.extension_install(&other).is_none());
 
+    h.emit_install_prompt(
+        None,
+        "install-otr",
+        "abcdefghijklmnopabcdefghijklmnop",
+        "Private Window Extension",
+        "2.0.0",
+        vec![],
+    );
+    assert_eq!(
+        h.app.extension_install(&other).map(|view| view.request_id),
+        Some("install-otr".into())
+    );
+    h.engine.emit(EngineEvent::ExtensionInstallDismissed {
+        request_id: "install-otr".into(),
+    });
+    h.pump();
+    assert!(h.app.extension_install(&other).is_none());
+
     for (req, close_kind) in [
         ("install3", "tab"),
         ("install4", "window"),
@@ -3184,6 +3267,71 @@ fn popups_window_focus_and_extension_install_prompts() {
         assert!(h.app.extension_install(&other).is_none());
         assert!(h.has_resolved_install(req, false), "{req}");
     }
+}
+
+#[test]
+fn resync_emits_extensions_signal_only_when_dropping_held_install_prompt() {
+    let h = Harness::new();
+    let window = h.window();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&hits);
+    let _sub = h.app.host_signal().expect("host signal").subscribe(
+        ardia_ui::host_data::HostTopics::EXTENSIONS,
+        move |_| {
+            seen.fetch_add(1, Ordering::SeqCst);
+        },
+    );
+
+    h.engine.emit(EngineEvent::EventsDropped {
+        count: 40,
+        resync: true,
+    });
+    h.pump();
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+    h.emit_install_prompt(
+        None,
+        "install-resync-tabless",
+        "abcdefghijklmnopabcdefghijklmnop",
+        "Private Window Extension",
+        "2.0.0",
+        vec![],
+    );
+    assert_eq!(
+        h.app.extension_install(&window).map(|view| view.request_id),
+        Some("install-resync-tabless".into())
+    );
+    hits.store(0, Ordering::SeqCst);
+
+    h.engine.emit(EngineEvent::EventsDropped {
+        count: 40,
+        resync: true,
+    });
+    h.pump();
+    assert_eq!(
+        h.app.extension_install(&window).map(|view| view.request_id),
+        Some("install-resync-tabless".into())
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    hits.store(0, Ordering::SeqCst);
+
+    h.engine.emit(EngineEvent::EventsDropped {
+        count: 40,
+        resync: true,
+    });
+    h.engine.emit(EngineEvent::ExtensionInstallDismissed {
+        request_id: "install-resync-tabless".into(),
+    });
+    h.pump();
+    assert!(h.app.extension_install(&window).is_none());
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+    h.engine.emit(EngineEvent::EventsDropped {
+        count: 40,
+        resync: true,
+    });
+    h.pump();
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -4025,6 +4173,55 @@ fn a_custom_emoji_on_a_live_tab_drops_the_favicon_ring() {
         Some(IconTheme::Default),
         "the emoji tile never borrows the hidden favicon's coloured ring"
     );
+}
+
+#[test]
+fn a_loaded_top_app_refreshes_pixels_at_repeated_and_returning_icon_urls() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new();
+    let tab = h.open(&h.window(), "https://chat.example/");
+    pin_as_top_app(&h, &tab);
+    let live = h.live(&tab);
+    let icon = "https://chat.example/favicon.png";
+    let normal = colourful_png();
+    let badge = png(32, 32, |_, _| [220, 20, 20, 255]);
+    let report = |url: &str| {
+        h.engine.emit(EngineEvent::FaviconChanged {
+            tab: live,
+            url: Some(url.to_owned()),
+        });
+        h.pump();
+        let state = h.state();
+        let listed = state.tab(tab.as_str()).unwrap();
+        assert_eq!(listed.page.kind, PageKind::Loaded);
+        assert_eq!(listed.favicon.as_deref(), Some(url));
+        h.app.icon_theme_for(tab.clone()).unwrap()
+    };
+    h.engine.set_icon(icon, normal.clone());
+    assert!(matches!(report(icon), IconTheme::Blur { .. }));
+    h.engine.set_icon(icon, badge.clone());
+    assert!(matches!(report(icon), IconTheme::Template { .. }));
+    h.engine.set_icon(icon, normal.clone());
+    assert!(matches!(report(icon), IconTheme::Blur { .. }));
+    let inline = data_url(&badge);
+    assert!(matches!(report(&inline), IconTheme::Template { .. }));
+    assert!(matches!(report(icon), IconTheme::Blur { .. }));
+    h.engine.set_icon(icon, badge);
+    assert!(matches!(report(icon), IconTheme::Template { .. }));
+    assert!(matches!(report(&data_url(&normal)), IconTheme::Blur { .. }));
+    h.engine.set_icon(icon, normal);
+    assert!(matches!(report(icon), IconTheme::Blur { .. }));
+    let missing = "https://chat.example/missing.png";
+    assert_eq!(report(missing), IconTheme::Default);
+    assert_eq!(report(missing), IconTheme::Default);
+    assert!(matches!(report(&inline), IconTheme::Template { .. }));
+    h.engine.emit(EngineEvent::FaviconChanged {
+        tab: live,
+        url: None,
+    });
+    h.pump();
+    assert!(h.state().tab(tab.as_str()).unwrap().favicon_cleared());
+    assert_eq!(h.app.icon_theme_for(tab), None);
 }
 
 #[test]

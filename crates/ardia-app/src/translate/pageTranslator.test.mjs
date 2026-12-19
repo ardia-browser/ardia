@@ -369,6 +369,35 @@ pageTest(
   HUGE_PAGE,
 );
 
+pageTest("an untranslated fallback after an apply that landed keeps the text and doesn't queue it again", async (page) => {
+  await page.call("start", TOKEN);
+  const sent = await page.call("next", TOKEN, 1, 600, false);
+  const ids = sent.passages.flatMap(([, pieces]) => pieces.map(([id]) => id));
+  const texts = sent.passages.map(([, pieces]) => pieces.map(([, text]) => text).join(""));
+  assert.equal(texts.length, 1);
+  await page.call("apply", TOKEN, sent.passages.flatMap(([, pieces]) => pieces.map(([id, text]) => [id, `EN:${text}`])));
+  const landed = await page.eval("document.body.innerHTML");
+  assert.equal(await page.call("apply", TOKEN, ids.map((id) => [id, null])), true);
+  assert.equal(await page.eval("document.body.innerHTML"), landed, "the fallback leaves the translated text in place");
+  await page.frames();
+  const rest = await page.drain();
+  const again = rest.filter((pieces) => pieces.map((text) => text.replace(/^EN:/, "")).join("") === texts[0]);
+  assert.deepEqual(again, [], `the landed passage is not queued again: ${texts[0]}`);
+  assert.deepEqual(await page.untranslated(), []);
+});
+
+pageTest("an untranslated fallback for a pack that never landed puts its text back in line", async (page) => {
+  await page.call("start", TOKEN);
+  const sent = await page.call("next", TOKEN, 1, 600, false);
+  const texts = sent.passages.map(([, pieces]) => pieces.map(([, text]) => text).join(""));
+  assert.equal(texts.length, 1);
+  await page.call("apply", TOKEN, sent.passages.flatMap(([, pieces]) => pieces.map(([id]) => [id, null])));
+  await page.frames();
+  const rest = await page.drain();
+  assert.ok(rest.some((pieces) => pieces.join("") === texts[0]), `queued again: ${texts[0]}`);
+  assert.deepEqual(await page.untranslated(), []);
+});
+
 const CROWDED_PAGE = `<!doctype html><html lang="es"><body style="margin:0;font:16px/1.4 sans-serif">
 ${Array.from({ length: 2000 }, (_, i) => `<p id="c${i}">${i} ${LONG_PARAGRAPH}</p>`).join("")}
 ${Array.from({ length: 20000 }, (_, i) => `<div hidden>Escondido ${i}</div>`).join("")}</body></html>`;
@@ -385,4 +414,38 @@ pageTest(
     assert.ok(startingWith(await page.drain(false, 100000), "1999 ") >= 0, "it is translated once the reader scrolls to it");
   },
   CROWDED_PAGE,
+);
+
+pageTest(
+  "hidden inline alternatives wait behind every rendered passage and still translate",
+  async (page) => {
+    const original = await page.eval("document.body.innerHTML");
+    await page.call("start", TOKEN);
+    const first = await page.drain(true);
+    assert.deepEqual(first, [["Noticias", " de hoy"], ["Una frase ", "con enlace", " al final."], ["Ver respuestas"]]);
+    assert.equal(await page.eval("document.querySelector('small').textContent"), "Archivo completo");
+    await page.eval("document.querySelector('small').hidden = false; document.querySelector('details').open = true; true");
+    await page.frames();
+    assert.deepEqual((await page.drain()).flat(), ["Archivo completo", "Respuesta larga"]);
+    assert.deepEqual(await page.untranslated(), []);
+    await page.call("revert");
+    await page.eval("document.querySelector('small').hidden = true; document.querySelector('details').open = false; true");
+    assert.equal(await page.eval("document.body.innerHTML"), original);
+  },
+  '<nav>Noticias<small hidden>Archivo completo</small><span style="display:contents"> de hoy</span></nav><p>Una frase <a href="#">con enlace</a> al final.</p><details><summary>Ver respuestas</summary>Respuesta larga</details>',
+);
+
+pageTest(
+  "navigation links pack as individual labels without fragmenting any link or prose",
+  async (page) => {
+    const original = await page.eval("document.body.innerHTML");
+    await page.call("start", TOKEN);
+    const first = await page.batch(2, 600, true);
+    assert.deepEqual(first.passages.map(([, pieces]) => pieces.map(([, text]) => text)), [["Noticias"], ["Última ", "hora"]]);
+    assert.deepEqual(await page.drain(true), [["Mi cuenta"], ["Vuelve a ", "la página de inicio", " para continuar."]]);
+    assert.deepEqual(await page.untranslated(), []);
+    await page.call("revert");
+    assert.equal(await page.eval("document.body.innerHTML"), original);
+  },
+  '<nav><a href="#">Noticias</a><a href="#">Última <b>hora</b></a> <a href="#">Mi cuenta</a></nav><nav>Vuelve a <a href="#">la página de inicio</a> para continuar.</nav>',
 );

@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { GB, parse, plan, pullNumberOf, sweep } from "./prune-caches.mjs";
+import { GB, openCachedPulls, parse, plan, pullNumberOf, sweep } from "./prune-caches.mjs";
 
 const cache = (id, key, ref, createdAt) => ({ id, key, ref, size: 100, createdAt });
 const MAIN = "refs/heads/main";
@@ -27,6 +27,46 @@ test("a pull request ref names its number; a branch names none", () => {
   assert.equal(pullNumberOf("refs/pull/1116/merge"), 1116);
   assert.equal(pullNumberOf(MAIN), null);
   assert.equal(pullNumberOf("refs/pull/7/head"), null);
+});
+
+test("PR lookups skip branches, deduplicate merge refs and paginate only above 20 distinct pulls", () => {
+  const caches = [{ ref: MAIN }];
+  assert.deepEqual(openCachedPulls("o/r", caches, assert.fail), []);
+  const calls = [];
+  const lookup = (args) => {
+    assert.equal(args[1].startsWith("repos/o/r/pulls/"), true);
+    calls.push(args[1]);
+    return args[1].endsWith("/1") ? "open\n" : "closed\n";
+  };
+  const pull = (number) => ({ ref: `refs/pull/${number}/merge` });
+  caches.push(pull(1), pull(1), pull(2));
+  assert.deepEqual(openCachedPulls("o/r", caches, lookup), [1]);
+  assert.deepEqual(calls, ["repos/o/r/pulls/1", "repos/o/r/pulls/2"]);
+  assert.throws(() => openCachedPulls("o/r", caches, () => ""), /unexpected state/);
+  calls.length = 0;
+  for (let number = 3; number <= 20; number++) caches.push(pull(number));
+  assert.deepEqual(openCachedPulls("o/r", caches, lookup), [1]);
+  assert.equal(calls.length, 20);
+  assert.deepEqual(openCachedPulls("o/r", [...caches, pull(21)], (args) => {
+    assert.deepEqual(args, ["api", "--paginate", "repos/o/r/pulls?state=open&per_page=100", "--jq", ".[].number"]);
+    return "1\n21\n";
+  }), [1, 21]);
+});
+
+test("each Rust target and nextest runner retains its own newest version on main", () => {
+  const prefixes = [
+    "rust-toolchain-v2-Linux-X64-host-", "rust-toolchain-v2-Linux-X64-aarch64-linux-android-",
+    "rust-toolchain-v2-Linux-X64-x86_64-pc-windows-msvc-", "rust-toolchain-v2-Windows-X64-host-",
+    "rust-toolchain-v2-macOS-ARM64-host-", "rust-toolchain-v2-macOS-ARM64-aarch64-apple-ios-",
+    "rust-toolchain-v2-macOS-ARM64-aarch64-apple-ios-sim-",
+    "nextest-v1-Linux-X64-", "nextest-v1-macOS-ARM64-", "nextest-v1-Windows-X64-",
+  ];
+  const caches = prefixes.flatMap((prefix, i) => [
+    cache(i, prefix + "1.99.0-aaa", MAIN, "2026-12-10"),
+    cache(i + 100, prefix + "1.100.0-bbb", MAIN, "2026-12-11"),
+  ]);
+  const doomed = plan({ ...cachesOptions(), caches, openPulls: [] });
+  assert.deepEqual(doomed.map((item) => item.id).sort((a, b) => a - b), prefixes.map((_, i) => i));
 });
 
 test("the caches of closed pull requests go; those of open ones and of branches stay", () => {
@@ -81,7 +121,7 @@ test("each branch keeps its own newest cache, since main cannot restore a branch
   assert.deepEqual(doomed.map((item) => item.id), [1]);
 });
 
-test("the Caches workflow keeps main's newest x64 and arm64 Windows caches side by side", () => {
+test("the Caches workflow keeps main's newest GitHub-hosted Windows verify caches and drops Blacksmith-hosted Windows prefixes", () => {
   const args = readFileSync(fileURLToPath(new URL("../../.github/workflows/caches.yml", import.meta.url)), "utf8")
     .split("\n")
     .map((line) => line.trim())
@@ -89,21 +129,25 @@ test("the Caches workflow keeps main's newest x64 and arm64 Windows caches side 
     .flatMap((line) => line.split(" | ")[0].split(/\s+/));
   const options = parse(args, {});
   const lock = "e85089d94ed403d59d03aef6a553777d4adaee6d6176a533d25326d2f5e36f68";
-  const keys = [
+  const keptKeys = [
     "gpui-win-verify-v1-x64-6b1ba116",
     "gpui-win-verify-v1-arm64-6b1ba116",
+  ];
+  const droppedKeys = [
     `gpui-win-app-v3-x64-rust-1.100.0-main-${lock}-20261207`,
     `gpui-win-app-v3-arm64-rust-1.100.0-main-${lock}-20261207`,
+    `gpui-win-app-v4-x64-ci-package-rust-1.100.0-main-${lock}-b08695860db1`,
+    `gpui-win-app-v4-arm64-release-rust-1.100.0-main-${lock}-b08695860db1`,
     `gpui-windows-v3-rust-1.100.0-main-${lock}-20261207`,
     `gpui-lint-windows-v1-rust-1.100.0-main-${lock}-20261207`,
   ];
-  const caches = keys.map((key, index) => cache(index + 1, key, MAIN, `2026-12-07T0${index}:00:00Z`));
-  const doomed = plan({ caches, openPulls: [], newestOnly: options.newestOnly, mainOnly: options.mainOnly, dropPrefixes: options.dropPrefixes });
-  assert.deepEqual(doomed.map((item) => item.key), []);
-  const older = caches.map((item) => ({ ...item, id: item.id + 100, createdAt: item.createdAt.replace("2026-12-07", "2026-12-06") }));
-  const prOnly = caches.map((item) => ({ ...item, id: item.id + 200, key: item.key.replace("-main-", "-pr-7433-"), ref: "refs/pull/7433/merge" })).filter((item) => item.key.includes("-pr-"));
-  const second = plan({ caches: [...caches, ...older, ...prOnly], openPulls: [7433], newestOnly: options.newestOnly, mainOnly: options.mainOnly, dropPrefixes: options.dropPrefixes });
-  assert.deepEqual(second.map((item) => item.id).sort((one, other) => one - other), [...older.map((item) => item.id), ...prOnly.map((item) => item.id)]);
+  const kept = keptKeys.map((key, index) => cache(index + 1, key, MAIN, `2026-12-07T0${index}:00:00Z`));
+  const dropped = droppedKeys.map((key, index) => cache(index + 10, key, MAIN, `2026-12-07T0${index}:00:00Z`));
+  const doomed = plan({ caches: [...kept, ...dropped], openPulls: [], newestOnly: options.newestOnly, mainOnly: options.mainOnly, dropPrefixes: options.dropPrefixes });
+  assert.deepEqual(doomed.map((item) => item.key).sort(), [...droppedKeys].sort());
+  const older = kept.map((item) => ({ ...item, id: item.id + 100, createdAt: item.createdAt.replace("2026-12-07", "2026-12-06") }));
+  const second = plan({ caches: [...kept, ...older], openPulls: [], newestOnly: options.newestOnly, mainOnly: options.mainOnly, dropPrefixes: options.dropPrefixes });
+  assert.deepEqual(second.map((item) => item.id).sort((one, other) => one - other), older.map((item) => item.id));
 });
 
 test("a main-only prefix deletes its caches outside main, open pull requests included, and leaves main's to newest-only", () => {
@@ -125,7 +169,7 @@ test("--main-only needs a key prefix", () => {
 });
 
 test("an option that takes a value refuses a missing one or the next flag", () => {
-  for (const flag of ["--repo", "--newest-only", "--main-only", "--drop-prefix"]) {
+  for (const flag of ["--repo", "--newest-only", "--main-only", "--prefer-main", "--drop-prefix"]) {
     assert.throws(() => parse([flag], {}), new RegExp(`${flag} takes`), `${flag} at the end`);
     assert.throws(() => parse([flag, "--dry-run"], {}), new RegExp(`${flag} takes`), `${flag} before --dry-run`);
     assert.throws(() => parse([flag, "-h"], {}), new RegExp(`${flag} takes`), `${flag} before -h`);
@@ -203,6 +247,20 @@ test("budget eviction takes other branches' caches before main's, which every br
   assert.deepEqual(plan({ caches, openPulls: [12], newestOnly: [], maxTotalBytes: 4 * GB }).map((item) => item.id), [2, 1]);
 });
 
+test("main BoringSSL inputs outlast ordinary keys but still count against the cache budget", () => {
+  const options = cachesOptions();
+  const caches = [
+    cache(1, "bindgen-cli-0.73.2-Linux-X64", MAIN, "2026-12-01"),
+    cache(2, "boringssl-build-v1-Linux-X64-abc", MAIN, "2026-12-02"),
+    cache(3, "apt-v2-ubuntu-24.04-x86_64-rust-boringssl-2026-51", MAIN, "2026-12-03"),
+    cache(4, "ordinary", MAIN, "2026-12-04"),
+    cache(5, "bindgen-cli-pr", "refs/pull/7/merge", "2026-12-05"),
+  ];
+  const evicted = (maxTotalBytes) => plan({ ...options, caches, openPulls: [7], maxTotalBytes }).map((item) => item.id);
+  assert.deepEqual(evicted(300), [5, 4]);
+  assert.deepEqual(evicted(100), [5, 4, 1, 2]);
+});
+
 test("--max-total-gb takes a positive number of GB", () => {
   assert.equal(parse(["--max-total-gb", "9"], {}).maxTotalBytes, 9 * GB);
   assert.equal(parse(["--max-total-gb", "9.5"], {}).maxTotalBytes, 9.5 * GB);
@@ -218,7 +276,9 @@ test("the Caches workflow prunes far enough under GitHub's free 10 GB that the l
     ["apt-v1-ubuntu-24.04-x86_64-checks-17c55de58b90b140-2026-50", MAIN, 63786843, "2026-12-10T22:21:22Z", "2026-12-11T08:00:50Z"],
     ["robolectric-android-all-2ee15665e07d", MAIN, 867718144, "2026-12-10T22:20:58Z", "2026-12-11T07:55:41Z"],
     ["gpui-win-verify-v1-arm64-6b1ba116bd2f", MAIN, 12079998, "2026-12-07T10:12:06Z", "2026-12-11T07:55:34Z"],
-    ["gradle-phone-ab70c4b32c24-main-af9365f69036", MAIN, 1995760958, "2026-12-10T22:20:53Z", "2026-12-11T07:55:14Z"],
+    ["gradle-phone-ab70c4b32c24-main-af9365f69036", MAIN, 2794970083, "2026-12-10T22:20:53Z", "2026-12-11T07:55:14Z"],
+    ["gpui-macos-v3-27A9275-rust-1.100.0-main-8f2d61033fed-20261210", MAIN, 2250506017, "2026-12-10T22:20:53Z", "2026-12-11T07:55:10Z"],
+    ["xcode-cas-ios-27A9275-2026-12-11", MAIN, 1400000000, "2026-12-10T22:20:53Z", "2026-12-11T07:55:08Z"],
     ["node-cache-Linux-x64-pnpm-210233af1215", MAIN, 205176194, "2026-12-10T22:12:10Z", "2026-12-11T07:55:06Z"],
     ["gpui-win-app-v3-arm64-rust-1.100.0-main-8f2d61033fed-20261210", MAIN, 1061860238, "2026-12-10T00:34:22Z", "2026-12-11T07:54:59Z"],
     ["gpui-win-verify-v1-x64-6b1ba116bd2f", MAIN, 14220337, "2026-12-06T08:53:46Z", "2026-12-11T07:54:55Z"],
@@ -241,21 +301,33 @@ test("the Caches workflow prunes far enough under GitHub's free 10 GB that the l
   ].map(([key, ref, size, createdAt, lastAccessedAt], index) => ({ id: index + 1, key, ref, size, createdAt, lastAccessedAt }));
   const total = (list) => list.reduce((sum, item) => sum + item.size, 0);
   assert.ok(total(live) > FREE_CACHE_GB * GB, "the 2026-12-11 snapshot was over the free tier and read-only");
-  const largest = live.reduce((big, item) => (item.size > big.size ? item : big));
-  assert.ok(
-    options.maxTotalBytes + largest.size < FREE_CACHE_GB * GB,
-    `a prune to ${options.maxTotalBytes / GB} GB plus a new ${largest.key} (${largest.size} bytes) stays under ${FREE_CACHE_GB} GB`,
+  live.push(
+    { ...cache(100, "mobile-core-gradle-v2-1e3a437e", MAIN, "2026-12-19"), size: 2604900000 },
+    { ...cache(101, "mobile-core-android-v2-rust-1.100.0-main", MAIN, "2026-12-19"), size: 476800000 },
   );
+  const largest = live.reduce((big, item) => (item.size > big.size ? item : big));
   const doomed = plan({ caches: live, openPulls: [8555], ...options });
   const gone = new Set(doomed.map((item) => item.id));
   const left = live.filter((item) => !gone.has(item.id));
+  assert.ok(total(left) + largest.size < FREE_CACHE_GB * GB, `another ${largest.key} still fits under the free tier`);
   assert.ok(total(left) <= options.maxTotalBytes, `the prune leaves ${total(left)} bytes`);
   const evicted = doomed.filter((item) => /least recently used/.test(item.why));
   assert.ok(evicted.length, "the snapshot needs budget eviction");
   const evictedMain = evicted.filter((item) => item.ref === MAIN);
   const newestEvictedMain = evictedMain.map((item) => item.lastAccessedAt).sort().at(-1);
   assert.ok(left.every((item) => item.ref === MAIN), "other branches' caches go before main's");
-  assert.ok(left.every((item) => !newestEvictedMain || item.lastAccessedAt >= newestEvictedMain), "every main cache kept was used more recently than every main cache evicted for space");
+  const ordinary = left.filter((item) => !options.preferMain.some((prefix) => item.key.startsWith(prefix)));
+  assert.ok(ordinary.every((item) => !newestEvictedMain || item.lastAccessedAt >= newestEvictedMain), "ordinary main caches still follow LRU order");
+});
+
+test("the 7.5 GB ceiling leaves space for a repeat of a large mobile Gradle save", () => {
+  const options = cachesOptions();
+  assert.equal(options.maxTotalBytes, 7.5 * GB);
+  const keys = ["mobile-core-gradle-v2-", "mobile-core-android-v2-", "mobile-core-android-prebuilt-", "ordinary"];
+  const caches = keys.map((key, i) => ({ ...cache(i, key, MAIN, String(i)), size: [2.605, 2.4, 2.38, 0.115][i] * GB }));
+  assert.deepEqual(plan({ ...options, caches, openPulls: [] }).map((item) => item.id), [3]);
+  caches.forEach((item) => { item.size = 1.875 * GB; });
+  assert.deepEqual(plan({ ...options, caches, openPulls: [] }), []);
 });
 
 test("the Caches workflow prunes at least every half hour, since a cache over the free tier blocks every save until it runs", () => {
@@ -267,4 +339,69 @@ test("the Caches workflow prunes at least every half hour, since a cache over th
   assert.ok(minutes.every((value) => Number.isInteger(value) && value >= 0 && value < 60), `${minute} lists minutes`);
   const gaps = minutes.map((value, index) => (index ? value - minutes[index - 1] : value + 60 - minutes.at(-1)));
   assert.ok(Math.max(...gaps) <= 30, `the longest gap between prunes is ${Math.max(...gaps)} minutes`);
+});
+
+test("each Linux install suite keeps only its own latest main package cache", () => {
+  const { newestOnly, mainOnly } = cachesOptions();
+  const suites = ["deb", "rpm-fedora", "rpm-alma", "rpm-opensuse", "flatpak-ubuntu", "flatpak-fedora"];
+  const caches = suites.flatMap((suite, i) => {
+    const key = `linux-distro-v1-${suite}-2026-`;
+    return [
+      cache(3 * i, key + "50", MAIN, "2026-12-10"),
+      cache(3 * i + 1, key + "51", MAIN, "2026-12-17"),
+      cache(3 * i + 2, key + "51", "refs/pull/7/merge", "2026-12-18"),
+    ];
+  });
+  const doomed = plan({ caches, openPulls: [7], newestOnly, mainOnly });
+  assert.deepEqual(doomed.map((item) => item.id).sort((a, b) => a - b), suites.flatMap((_, i) => [3 * i, 3 * i + 2]));
+});
+
+test("the Caches workflow drops Blacksmith-only mobile-core prefixes and keeps only the newest release and GitHub-hosted caches", () => {
+  const options = cachesOptions();
+  const droppedPrefixes = [
+    "mobile-core-linux-v1-",
+    "mobile-core-android-v1-",
+    "mobile-core-gradle-v1-",
+    "core-rs-exports-v1-",
+    "rust-toolchain-v1-",
+    "gradle-phone-",
+    "robolectric-android-all-",
+    "react-native-artifacts-v1-",
+    "root-node-modules-",
+    "gpui-release-target-arm64-v3-",
+    "gpui-release-target-x86_64-v2-",
+  ];
+  const newestOnlyPrefixes = [
+    "gpui-release-target-arm64-v4-",
+    "gpui-release-target-x86_64-v3-",
+    "xcode-cas-iphone-native-release-",
+    "core-rs-xcframework-v1-",
+    "core-rs-Linux-",
+    "core-rs-macOS-",
+    "core-rs-exports-v2-Linux-",
+    "checks-turbo-", "checks-root-nm-", "checks-vault-nm-", "deploy-hexclave-nm-",
+    "gpui-ubo-v1-", "engine-linux-arm64-v3-", "engine-win-x64-v1-", "engine-win-arm64-v1-",
+    "gpui-smoke-zips-v1-", "sparkle-sdk-v1-", "ios-release-macos-v1-", "mobile-core-macos-v2-",
+  ];
+  for (const prefix of droppedPrefixes) {
+    assert.ok(options.dropPrefixes.includes(prefix), `${prefix} is under --drop-prefix`);
+  }
+  for (const prefix of newestOnlyPrefixes) {
+    assert.ok(options.newestOnly.includes(prefix), `${prefix} is under --newest-only`);
+    const older = cache(1, `${prefix}old`, MAIN, "2026-12-10T00:00:00Z");
+    const newer = cache(2, `${prefix}new`, MAIN, "2026-12-11T00:00:00Z");
+    const doomed = plan({ caches: [older, newer], openPulls: [], newestOnly: options.newestOnly, mainOnly: options.mainOnly, dropPrefixes: options.dropPrefixes });
+    assert.deepEqual(doomed.map((item) => item.id), [1], `${prefix} prunes only the older cache`);
+  }
+  const legacy = cache(1, "gradle-phone-test-dead", MAIN, "2026-12-19");
+  assert.deepEqual(plan({ ...options, caches: [legacy], openPulls: [] }).map((item) => item.id), [1]);
+  const isolatedPairs = [
+    ["core-rs-v2-Linux-aaa", "core-rs-exports-v2-Linux-bbb"],
+    ["linux-appimage-v1-x64-aaa", "linux-appimage-v1-arm64-bbb"],
+  ];
+  for (const [first, second] of isolatedPairs) {
+    const kept = [cache(1, first, MAIN, "2026-12-10T00:00:00Z"), cache(2, second, MAIN, "2026-12-11T00:00:00Z")];
+    const doomed = plan({ caches: kept, openPulls: [], newestOnly: options.newestOnly, mainOnly: options.mainOnly, dropPrefixes: options.dropPrefixes });
+    assert.deepEqual(doomed, [], `${first} and ${second} keep separate newest-only slots`);
+  }
 });

@@ -33,7 +33,7 @@ function killRecorded(pidFile) {
   } catch {}
 }
 
-function fakeApp(quitExit = 0, { replyToQuit = true, quitting = "true", handOff = null, headlessExit = 21, headlessLine = "Another Ardia (pid 7) is using the profile in " } = {}) {
+function fakeApp(quitExit = 0, { replyToQuit = true, quitting = "true", handOff = null, headlessExit = 21, headlessLine = "Another Ardia (pid 7) is using the profile in ", timeoutHello = 0, timeoutStatus = 0 } = {}) {
   return `#!/usr/bin/env node
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import http from "node:http";
@@ -64,6 +64,8 @@ if (existsSync(join(dataDir, "ArdiaControl.sock"))) {
 const session = JSON.parse(readFileSync(join(dataDir, "session.json"), "utf8"));
 if (!session.settings.cliControl) process.exit(2);
 const tabs = [];
+let helloTimeouts = ${timeoutHello};
+let statusTimeouts = ${timeoutStatus};
 const server = net.createServer((socket) => {
   let buf = "";
   socket.setEncoding("utf8");
@@ -75,9 +77,19 @@ const server = net.createServer((socket) => {
       buf = buf.slice(nl + 1);
       appendFileSync(process.argv[1] + ".trace", req.method + "\\n");
       if (req.method === "hello") {
-        socket.write(JSON.stringify({ id: req.id, result: { app: "Ardia", version: "0.2.50-nightly.9", protocol: 4 } }) + "\\n");
+        if (helloTimeouts > 0) {
+          helloTimeouts -= 1;
+          socket.write(JSON.stringify({ id: req.id, error: { code: "failed", message: "Ardia didn't answer in time; the request may still run." } }) + "\\n");
+        } else {
+          socket.write(JSON.stringify({ id: req.id, result: { app: "Ardia", version: "0.2.50-nightly.9", protocol: 4 } }) + "\\n");
+        }
       } else if (req.method === "status") {
-        socket.write(JSON.stringify({ id: req.id, result: { started: true, windows: 1, engine: "chromium" } }) + "\\n");
+        if (statusTimeouts > 0) {
+          statusTimeouts -= 1;
+          socket.write(JSON.stringify({ id: req.id, error: { code: "failed", message: "Ardia didn't answer in time; the request may still run." } }) + "\\n");
+        } else {
+          socket.write(JSON.stringify({ id: req.id, result: { started: true, windows: 1, engine: "chromium" } }) + "\\n");
+        }
       } else if (req.method === "new_tab") {
         const tab = { id: "tab-1", url: req.params.url, title: "", loading: true };
         tabs.push(tab);
@@ -200,11 +212,28 @@ function fullScreenOnScreen(dir) {
 })()`;
 }
 
-function fakeSwaymsg(dir, { output = OUTPUT, clicks = 1 } = {}) {
+function swayTree({ mapped, pid = 4242, appId = "ardia", rect = OUTPUT }) {
+  const view = { id: 7, type: "con", name: "Ardia", focused: true, pid, app_id: appId, visible: true, rect, nodes: [], floating_nodes: [] };
+  const workspace = { id: 4, type: "workspace", name: "1", focused: !mapped, rect, nodes: mapped ? [view] : [], floating_nodes: [] };
+  const scratch = { id: 2, type: "output", name: "__i3", focused: false, nodes: [{ id: 3, type: "workspace", name: "__i3_scratch", focused: false, nodes: [], floating_nodes: [] }], floating_nodes: [] };
+  const output = { id: 5, type: "output", name: "HEADLESS-1", focused: false, rect, nodes: [workspace], floating_nodes: [] };
+  return { id: 1, type: "root", name: "root", focused: false, rect, nodes: [scratch, output], floating_nodes: [] };
+}
+
+function fakeSwaymsg(dir, { output = OUTPUT, clicks = 1, mapAfter = 0, appId } = {}) {
   return script(join(dir, "swaymsg"), `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 if (args.includes("get_outputs")) {
   console.log(JSON.stringify([{ name: "HEADLESS-1", active: true, scale: 1, rect: { x: 0, y: 0, width: ${output.width}, height: ${output.height} } }]));
+  process.exit(0);
+}
+if (args.includes("get_tree")) {
+  const polls = ${JSON.stringify(join(dir, "swaymsg-tree.log"))};
+  const seen = existsSync(polls) ? readFileSync(polls, "utf8").trim().split("\\n").length : 0;
+  appendFileSync(polls, JSON.stringify({ args, swaysock: process.env.SWAYSOCK, wayland: process.env.WAYLAND_DISPLAY }) + "\\n");
+  const mapped = seen >= ${mapAfter};
+  if (mapped) writeFileSync(${JSON.stringify(join(dir, "window-mapped"))}, "mapped");
+  console.log(JSON.stringify(mapped ? ${JSON.stringify(swayTree({ mapped: true, appId }))} : ${JSON.stringify(swayTree({ mapped: false }))}));
   process.exit(0);
 }
 const fullScreen = ${fullScreenOnScreen(dir)};
@@ -223,15 +252,48 @@ if (args.includes("button3")) {
 `);
 }
 
-function fakeWtype(dir, { times = 1, lateClick = false, deafChrome = false, fullScreen = "fills", stuckFullScreen = false, screenLagMs = 0 } = {}) {
+const WTYPE_MODIFIER_KEYS = ["Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Super_L", "Super_R"];
+
+function wtypeKeycodes(args) {
+  const codes = new Map();
+  const pressed = [];
+  const press = (id, name) => {
+    if (!codes.has(id)) codes.set(id, codes.size + 1);
+    pressed.push({ name, code: codes.get(id) });
+  };
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (["-s", "-d", "-M", "-m", "-p"].includes(arg)) index += 1;
+    else if (["-k", "-P"].includes(arg)) {
+      index += 1;
+      press(`key:${args[index]}`, args[index]);
+    } else if (arg !== "-") for (const char of arg) press(`char:${char}`, char);
+  }
+  return pressed;
+}
+
+function fakeWtype(dir, { times = 1, dropTail = 0, lateClick = false, deafChrome = false, fullScreen = "fills", stuckFullScreen = false, screenLagMs = 0 } = {}) {
   return script(join(dir, "wtype"), `import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
+const wtypeKeycodes = ${wtypeKeycodes.toString()};
+const modifierKeys = new Set(${JSON.stringify(WTYPE_MODIFIER_KEYS)});
+const claimsFile = ${JSON.stringify(join(dir, "claimed-keycodes"))};
+const keyboard = ${JSON.stringify(join(dir, "idle-keyboard"))};
+if (args.length === 1 && args[0] === "-") {
+  writeFileSync(keyboard, String(process.pid));
+  await new Promise((resolve) => process.stdin.on("end", resolve).resume());
+  rmSync(keyboard);
+  process.exit(0);
+}
 appendFileSync(${JSON.stringify(join(dir, "wtype.log"))}, JSON.stringify({ args, wayland: process.env.WAYLAND_DISPLAY, runtime: process.env.XDG_RUNTIME_DIR }) + "\\n");
+if (!existsSync(keyboard)) throw new Error("the seat lost its keyboard before input");
 const fullScreenMark = ${JSON.stringify(join(dir, "full-screen"))};
 const pageEvent = (query) => fetch(readFileSync(${JSON.stringify(join(dir, "page-origin"))}, "utf8") + "/event?" + query);
 if (args.includes("Return")) {
+  if (args.at(-1) !== "-") throw new Error("missing fullscreen keyboard hold");
+  const released = new Promise((resolve) => process.stdin.on("end", resolve).resume());
   const mode = ${JSON.stringify(fullScreen)};
-  if (mode === "refused") await pageEvent("type=fullscreen&on=refused&reason=TypeError&seq=500");
+  if (mode === "refused") await pageEvent("type=fullscreen&on=refused&reason=TypeError&active=false&focused=true&seq=500");
   if (mode === "dropped") {
     await pageEvent("type=fullscreen&on=true&seq=500");
     await pageEvent("type=fullscreen&on=false&seq=502");
@@ -243,6 +305,7 @@ if (args.includes("Return")) {
     const [width, height] = mode === "fills" ? [${OUTPUT.width}, ${OUTPUT.height}] : [${PAGE_RECT.width}, ${PAGE_RECT.height}];
     await pageEvent("type=ready&width=" + width + "&height=" + height + "&scale=1&seq=501");
   }
+  await released;
   process.exit(0);
 }
 if (args.includes("Escape")) {
@@ -261,14 +324,34 @@ if (args.includes("-M") && existsSync(${JSON.stringify(join(dir, "settings.json"
   process.exit(0);
 }
 if (args.includes("-M")) {
-  if (!${deafChrome}) writeFileSync(${JSON.stringify(join(dir, "chrome-keys"))}, args.join(" "));
+  if (!${deafChrome} && existsSync(${JSON.stringify(join(dir, "window-mapped"))})) {
+    writeFileSync(${JSON.stringify(join(dir, "chrome-keys"))}, args.join(" "));
+    const held = existsSync(claimsFile) ? JSON.parse(readFileSync(claimsFile, "utf8")) : [];
+    writeFileSync(claimsFile, JSON.stringify([...held, ...wtypeKeycodes(args).filter((key) => !modifierKeys.has(key.name)).map((key) => key.code)]));
+  }
   process.exit(0);
 }
-const text = args.at(-1).repeat(${times});
+if (args.at(-1) !== "-") throw new Error("missing keyboard hold");
+const released = new Promise((resolve) => process.stdin.on("end", resolve).resume());
+const requested = args.at(-2);
+const claimed = existsSync(claimsFile) ? JSON.parse(readFileSync(claimsFile, "utf8")) : [];
+const reached = wtypeKeycodes(args).filter((key) => {
+  const claim = claimed.indexOf(key.code);
+  if (claim < 0) return true;
+  claimed.splice(claim, 1);
+  return false;
+});
+writeFileSync(claimsFile, JSON.stringify(claimed));
+const first = reached.filter((key) => !modifierKeys.has(key.name)).map((key) => key.name).join("");
+const text = first + requested.repeat(${times} - 1);
 const origin = readFileSync(${JSON.stringify(join(dir, "page-origin"))}, "utf8");
-for (let index = 0; index < text.length; index += 1) {
+for (let index = 0; index < text.length - ${dropTail}; index += 1) {
+  if (index === first.length) await released;
+  if (index < first.length && process.stdin.readableEnded) throw new Error("keyboard released before input acknowledgement");
   await fetch(origin + "/event?type=input&value=" + encodeURIComponent(text.slice(0, index + 1)) + "&seq=" + (100 + index));
 }
+writeFileSync(${JSON.stringify(join(dir, "wtype-typed"))}, text.slice(0, Math.max(0, text.length - ${dropTail})));
+await released;
 if (${lateClick}) setTimeout(() => fetch(origin + "/event?type=click&count=2&seq=900"), 200);
 `);
 }
@@ -320,6 +403,13 @@ function waylandApp(dir, procRoot, { strayLibrary = false, loadsAt = PAGE_RECT }
       `import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 appendFileSync(process.argv[1] + ".env", JSON.stringify({ wayland: process.env.WAYLAND_DISPLAY ?? null, socket: process.env.WAYLAND_SOCKET ?? null, display: process.env.DISPLAY ?? null, session: process.env.XDG_SESSION_TYPE, runtime: process.env.XDG_RUNTIME_DIR, args: process.argv.slice(2) }));
+const keyboard = ${JSON.stringify(join(dir, "idle-keyboard"))};
+const mapped = ${JSON.stringify(join(dir, "window-mapped"))};
+const seat = setInterval(() => {
+  if (!existsSync(keyboard) || !existsSync(mapped)) return;
+  clearInterval(seat);
+  if (process.env.ARDIA_LOG?.includes("gpui_wayland_keyboard=debug")) console.error("focused keyboard received modifiers");
+}, 10);
 const proc = join(${JSON.stringify(procRoot)}, String(process.pid));
 const library = realpathSync(join(dirname(process.argv[1]), "libwayland-client.so.0"));
 mkdirSync(proc, { recursive: true });
@@ -331,6 +421,7 @@ const tabs = [];`,
     .replace(
       '} else if (req.method === "list_tabs") {',
       `} else if (req.method === "list_tabs") {
+        if (existsSync(${JSON.stringify(join(dir, "wtype.log"))})) writeFileSync(${JSON.stringify(join(dir, "chrome-polled"))}, "polled");
         if (existsSync(${JSON.stringify(join(dir, "chrome-keys"))}) && !tabs.some((tab) => tab.id === "chrome-tab")) tabs.push({ id: "chrome-tab", url: "", title: "New Tab", loading: false });`,
     )
     .replace(
@@ -355,8 +446,18 @@ const tabs = [];`,
   return runtime;
 }
 
-function waylandOptions(dir, out, procRoot, { sway = fakeSway(dir), swaymsg = fakeSwaymsg(dir), grim = fakeGrim(dir), wtype = fakeWtype(dir), frameTimeoutMs = 2_000, stageTimeoutMs = 2_000 } = {}) {
-  return { app: join(dir, "app"), pkg: null, out, expectedVersion: null, timeoutSeconds: 15, requireUbo: false, layoutOnly: false, xvfb: true, wayland: true, noSandbox: false, sway, swaymsg, grim, wtype, procRoot, frameTimeoutMs, ...(stageTimeoutMs === null ? {} : { stageTimeoutMs }) };
+function deafChromeOptions(dir) {
+  const polled = join(dir, "chrome-polled");
+  return { wtype: fakeWtype(dir, { deafChrome: true }), chromeClock: () => existsSync(polled) ? Number.MAX_SAFE_INTEGER : performance.now() };
+}
+
+function typingDoneClock(dir) {
+  const typed = join(dir, "wtype-typed");
+  return () => (existsSync(typed) ? Number.MAX_SAFE_INTEGER : 0);
+}
+
+function waylandOptions(dir, out, procRoot, { sway = fakeSway(dir), swaymsg = fakeSwaymsg(dir), grim = fakeGrim(dir), wtype = fakeWtype(dir), frameTimeoutMs = 2_000, stageTimeoutMs = 2_000, grainTimeoutMs = null, keyboardClock = undefined, chromeClock = undefined } = {}) {
+  return { keyboardClock, chromeClock, app: join(dir, "app"), pkg: null, out, expectedVersion: null, timeoutSeconds: 15, requireUbo: false, layoutOnly: false, xvfb: true, wayland: true, noSandbox: false, sway, swaymsg, grim, wtype, procRoot, frameTimeoutMs, ...(stageTimeoutMs === null ? {} : { stageTimeoutMs }), ...(grainTimeoutMs === null ? {} : { grainTimeoutMs }) };
 }
 
 function withEnv(t, values) {
@@ -384,4 +485,4 @@ async function failingWaylandSmoke(t, tools, pattern, { strayLibrary = false } =
   return { dir, out, results };
 }
 
-export { paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, failingWaylandSmoke };
+export { wtypeKeycodes, WTYPE_MODIFIER_KEYS, swayTree, paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, failingWaylandSmoke, deafChromeOptions, typingDoneClock };

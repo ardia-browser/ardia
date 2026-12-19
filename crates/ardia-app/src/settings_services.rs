@@ -1,3 +1,5 @@
+mod extensions;
+
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -58,10 +60,18 @@ impl SettingsValues {
 pub struct SettingsServices {
     values: SettingsValues,
     asked: HashSet<SettingsQuery>,
+    extension_generations: HashMap<ProfileId, u64>,
     unlocked: HashMap<ProfileId, Instant>,
 }
 
 impl SettingsServices {
+    fn extension_generation(&self, profile: &ProfileId) -> u64 {
+        self.extension_generations
+            .get(profile)
+            .copied()
+            .unwrap_or_default()
+    }
+
     pub fn unlocked(&self, profile: &ProfileId, now: Instant) -> bool {
         self.unlocked
             .get(profile)
@@ -80,6 +90,7 @@ impl SettingsServices {
             .entries
             .retain(|query, _| query.profile() != Some(profile));
         self.asked.retain(|query| query.profile() != Some(profile));
+        self.extension_generations.remove(profile);
         self.unlocked.remove(profile);
     }
 }
@@ -205,6 +216,12 @@ impl AppCoordinator {
             let expected_folder =
                 crate::reconcile::canonical_profile_folder(&me.store().snapshot(), &profile);
             let expected_gen = me.bridge.lock().profile_generation(&profile);
+            let extension_generation = matches!(query, SettingsQuery::Extensions(_)).then(|| {
+                me.bridge
+                    .lock()
+                    .settings_services
+                    .extension_generation(&profile)
+            });
             let services = ardia_engine::Services::new(engine.as_ref(), &dir);
             let asked_at = Instant::now();
             let reply = match &query {
@@ -217,6 +234,10 @@ impl AppCoordinator {
                 SettingsQuery::Zooms(_) => services.sites().zoom_levels().await,
                 SettingsQuery::Extensions(_) => match services.extensions().list().await {
                     Ok(listed) => {
+                        let listed = crate::extension_package::localized_listing(
+                            listed,
+                            std::path::Path::new(&dir),
+                        );
                         let ids = enabled_extension_ids(&listed);
                         let grants = if ids.is_empty() {
                             None
@@ -254,6 +275,11 @@ impl AppCoordinator {
                     return;
                 }
                 let services = &mut bridge.settings_services;
+                if extension_generation
+                    .is_some_and(|generation| generation != services.extension_generation(&profile))
+                {
+                    return;
+                }
                 match reply {
                     Ok(value) => {
                         if matches!(query, SettingsQuery::Passwords(_)) {
@@ -292,6 +318,11 @@ impl AppCoordinator {
 
     pub(crate) fn refresh_settings_values(&self, queries: Vec<SettingsQuery>) {
         self.bridge.lock().settings_services.forget(&queries);
+        self.refetch_settings_queries(queries);
+        self.signal.emit(HostTopics::SYNC);
+    }
+
+    fn refetch_settings_queries(&self, queries: impl IntoIterator<Item = SettingsQuery>) {
         for query in queries {
             if !matches!(query, SettingsQuery::PasswordsUnlocked(_)) {
                 self.bridge
@@ -301,56 +332,6 @@ impl AppCoordinator {
                     .insert(query.clone());
                 self.fetch_settings_value(query);
             }
-        }
-        self.signal.emit(HostTopics::SYNC);
-    }
-
-    pub(crate) fn refresh_extension_settings(&self) {
-        let known: Vec<SettingsQuery> = {
-            let bridge = self.bridge.lock();
-            let services = &bridge.settings_services;
-            services
-                .values
-                .keys()
-                .chain(services.asked.iter())
-                .filter(|query| matches!(query, SettingsQuery::Extensions(_)))
-                .cloned()
-                .collect::<HashSet<_>>()
-                .into_iter()
-                .collect()
-        };
-        for query in known {
-            self.bridge
-                .lock()
-                .settings_services
-                .asked
-                .insert(query.clone());
-            self.fetch_settings_value(query);
-        }
-    }
-
-    pub(crate) fn extension_grants_changed(&self, grants: &Value) {
-        let stale: Vec<SettingsQuery> = {
-            let bridge = self.bridge.lock();
-            let values = &bridge.settings_services.values;
-            values
-                .keys()
-                .filter(|query| matches!(query, SettingsQuery::Extensions(_)))
-                .filter(|query| {
-                    values
-                        .get(query)
-                        .is_some_and(|listed| grants_differ(listed, grants))
-                })
-                .cloned()
-                .collect()
-        };
-        for query in stale {
-            self.bridge
-                .lock()
-                .settings_services
-                .asked
-                .insert(query.clone());
-            self.fetch_settings_value(query);
         }
     }
 
@@ -846,14 +827,20 @@ impl AppCoordinator {
                     kind,
                     value,
                     ..
-                } => services
-                    .sites()
-                    .set_setting(&origin, &kind, &value)
-                    .await
-                    .map_err(shown_error),
-                SettingsCall::ResetSite { origin, .. } => {
-                    services.sites().reset(&origin).await.map_err(shown_error)
-                }
+                } => match me.upgrade() {
+                    Some(me) => me
+                        .write_site_setting(services, &origin, Some((&kind, &value)))
+                        .await
+                        .map_err(shown_error),
+                    None => Err("the profile isn't open".to_owned()),
+                },
+                SettingsCall::ResetSite { origin, .. } => match me.upgrade() {
+                    Some(me) => me
+                        .write_site_setting(services, &origin, None)
+                        .await
+                        .map_err(shown_error),
+                    None => Err("the profile isn't open".to_owned()),
+                },
                 SettingsCall::ClearSiteData { origin, .. } => match me.upgrade() {
                     Some(me) => me
                         .clear_one_site(
@@ -918,7 +905,7 @@ impl AppCoordinator {
                     ardia_telemetry::counts::count("unpacked_extension_installs");
                 }
                 if result.is_ok() && changes_extensions {
-                    me.refresh_toolbar_extensions();
+                    me.refresh_toolbar_extensions(Some(&dir));
                 }
             }
             let _ = answer.send(result);

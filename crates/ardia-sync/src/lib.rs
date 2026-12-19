@@ -1,5 +1,7 @@
 pub mod adapters;
 pub mod choices;
+#[cfg(any(windows, test))]
+mod cloud_folders;
 pub mod commits;
 mod drive;
 pub mod host;
@@ -9,6 +11,7 @@ pub mod oauth;
 pub mod outside;
 pub mod owner_check;
 pub mod pin_choices;
+pub mod policy;
 pub mod profile_sync;
 pub mod remote_tab;
 pub mod session_marks;
@@ -16,14 +19,18 @@ pub mod store;
 pub mod summary;
 pub mod telemetry_events;
 pub mod vault;
+mod vault_cloud;
+mod vault_parallel;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod crash_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod growth_invariants;
-#[cfg(all(test, unix))]
+#[cfg(test)]
+mod phone_interop_tests;
+#[cfg(test)]
 mod rebase_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod settings_commit_tests;
 #[cfg(test)]
 mod tests;
@@ -52,6 +59,7 @@ use zeroize::Zeroizing;
 use adapters::{AdapterMemory, CycleContext, CycleView, DeviceDetails};
 use commits::{Live, Step, Writer};
 use host::SyncHost;
+pub use host::device_name;
 use keys::{KeyState, KeyStore};
 use outside::EngineOutside;
 pub use store::Scopes;
@@ -60,12 +68,16 @@ use vault::{ChainStatus, NewFolderError, Ubiquity, Vault};
 
 pub const CYCLE_MS: u64 = 15_000;
 pub const AFTER_EDIT_MS: u64 = 3_000;
+const FOLDER_WATCH_DEBOUNCE_MS: u64 = 75;
 pub const QUIT_WAIT: Duration = Duration::from_secs(3);
 pub const CHAIN_OUTAGE: &str = "chainOutage";
 pub const RESEED_SCOPES: &str = "reseedScopes";
 pub const RESEED_CYCLE_OWED: &str = "reseedCycleOwed";
 pub const APP_SCOPE: &str = "app";
 pub const SETTING_EDITS_REFUSED: &str = "sync_setting_edits_refused";
+pub const SYNC_FOLDERS_UNSUPPORTED: &str = "Sync folders need Ardia on macOS or Linux for now.";
+
+pub use policy::SyncPlatformPolicy;
 
 pub fn profile_scope(sync_id: &str) -> String {
     format!("p:{sync_id}")
@@ -87,16 +99,9 @@ pub struct Inner {
     pub status: EngineStatus,
 }
 
-#[derive(Default)]
-struct Schedule {
-    due: Option<Instant>,
-    again: bool,
-    force_passwords: bool,
-    stop: bool,
-    running: bool,
-}
+use vault_parallel::{NextWake, Schedule};
 
-pub type StatusSink = Box<dyn Fn(&SyncEngine) + Send + Sync>;
+pub type StatusSink = Arc<dyn Fn(&SyncEngine) + Send + Sync>;
 
 type SettingEdit = Box<dyn FnOnce(&SyncEngine) -> bool + Send>;
 type SettingPreview = Box<dyn Fn(&mut summary::Published) + Send>;
@@ -119,6 +124,7 @@ pub struct SyncEngine {
     store: Option<StoreHandle>,
     data_dir: PathBuf,
     local_folders: bool,
+    policy: Mutex<SyncPlatformPolicy>,
     host: SyncHost,
     ubiquity: Arc<dyn Ubiquity>,
     schedule: Arc<Mutex<Schedule>>,
@@ -141,10 +147,10 @@ pub struct SyncEngine {
 }
 
 #[cfg(test)]
-type TestHook = Box<dyn Fn() + Send + Sync>;
+type TestHook = Arc<dyn Fn() + Send + Sync>;
 
 #[cfg(test)]
-type DocHook = Box<dyn Fn(&SyncDoc) + Send + Sync>;
+type DocHook = Arc<dyn Fn(&SyncDoc) + Send + Sync>;
 
 #[cfg(test)]
 #[derive(Default)]
@@ -160,8 +166,6 @@ struct TestHooks {
     launch: Option<String>,
     monotonic: Option<fn() -> f64>,
 }
-
-const SYNC_FOLDERS_UNSUPPORTED: &str = "Sync folders need Ardia on macOS or Linux for now.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnOnError {
@@ -223,26 +227,6 @@ fn now_ms() -> i64 {
     ardia_state::store::now_ms()
 }
 
-pub fn device_name() -> String {
-    #[cfg(target_os = "macos")]
-    {
-        use objc2::msg_send;
-        use objc2::rc::Retained;
-        use objc2::runtime::{AnyClass, AnyObject};
-        use objc2_foundation::NSString;
-        if let Some(class) = AnyClass::get(c"NSHost") {
-            let host: *mut AnyObject = unsafe { msg_send![class, currentHost] };
-            if !host.is_null() {
-                let name: Option<Retained<NSString>> = unsafe { msg_send![host, localizedName] };
-                if let Some(name) = name.map(|n| n.to_string()).filter(|n| !n.is_empty()) {
-                    return name;
-                }
-            }
-        }
-    }
-    format!("This {COMPUTER_TITLE}")
-}
-
 pub fn folder_answer_with(
     chosen: Option<FolderInfo>,
     cleanup_pending: bool,
@@ -302,9 +286,10 @@ fn is_drive(path: &str) -> bool {
 }
 
 pub fn this_device_details(version: String) -> DeviceDetails {
-    let version = Some(version);
-    let os = os_version().map(|v| format!("{OS_NAME} {v}"));
-    DeviceDetails { version, os }
+    DeviceDetails {
+        version: Some(version),
+        os: host::os_label(),
+    }
 }
 
 impl SyncEngine {
@@ -439,6 +424,7 @@ impl SyncEngine {
             store: handle,
             data_dir: data_dir.to_path_buf(),
             local_folders,
+            policy: Mutex::new(SyncPlatformPolicy::current()),
             host,
             ubiquity,
             schedule: Arc::new(Mutex::new(Schedule::default())),
@@ -481,6 +467,19 @@ impl SyncEngine {
         &self.data_dir
     }
 
+    pub fn policy(&self) -> SyncPlatformPolicy {
+        *self.policy.lock()
+    }
+
+    pub fn set_policy(&self, policy: SyncPlatformPolicy) {
+        *self.policy.lock() = policy;
+    }
+
+    pub fn with_policy(self: Arc<Self>, policy: SyncPlatformPolicy) -> Arc<Self> {
+        self.set_policy(policy);
+        self
+    }
+
     pub fn default_folder(&self) -> Option<PathBuf> {
         if self.local_folders {
             return Some(self.data_dir.join(vault::FOLDER_NAME));
@@ -497,7 +496,7 @@ impl SyncEngine {
         if self.local_folders {
             return true;
         }
-        if !cfg!(target_os = "macos") {
+        if !self.policy().icloud_supported {
             return false;
         }
         let home = std::env::var_os("HOME")
@@ -525,7 +524,7 @@ impl SyncEngine {
             };
         }
         let chosen = path.map(PathBuf::from).unwrap_or_else(|| default.clone());
-        let icloud_drive_exists_here = cfg!(target_os = "macos");
+        let icloud_drive_exists_here = self.policy().icloud_supported;
         let exists = vault::is_dir(&chosen);
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
@@ -551,7 +550,7 @@ impl SyncEngine {
             doc.enabled.then(|| doc.folder.clone()).flatten()
         };
         let chosen = answer_folder_path(
-            ardia_state::platform_copy::PLATFORM,
+            self.policy().platform,
             path,
             enabled_folder.as_deref(),
             |path| vault::has_sync_data(Path::new(path)),
@@ -995,6 +994,39 @@ impl SyncEngine {
         self.wake.notify_all();
     }
 
+    pub fn watched_folder(&self) -> Option<String> {
+        let doc = self.doc.lock();
+        doc.enabled
+            .then(|| doc.folder.clone())
+            .flatten()
+            .filter(|f| !f.trim().is_empty() && google_drive_account(f).is_none())
+    }
+
+    pub fn note_folder_changed_paths(&self, paths: &[String]) {
+        if !paths.is_empty()
+            && self
+                .inner
+                .try_lock()
+                .is_some_and(|inner| vault_parallel::only_known_vault_paths(&inner.scopes, paths))
+        {
+            return;
+        }
+        self.note_folder_changed();
+    }
+
+    pub fn note_folder_changed(&self) {
+        if self.quitting.load(Ordering::Acquire)
+            || self.stopping.load(Ordering::Acquire)
+            || !self.enabled()
+        {
+            return;
+        }
+        if self.schedule.lock().note_folder_changed(Instant::now()) {
+            ardia_telemetry::counts::count("sync_folder_watch_wakeups");
+            self.wake.notify_all();
+        }
+    }
+
     pub fn enabled(&self) -> bool {
         self.doc.lock().enabled
     }
@@ -1028,8 +1060,9 @@ impl SyncEngine {
             schedule.running = true;
         }
         let result = work();
+        let enabled = self.enabled();
         let mut schedule = self.schedule.lock();
-        schedule.running = false;
+        schedule.finish_run(enabled, Instant::now(), false);
         self.wake.notify_all();
         Some(result)
     }
@@ -1071,7 +1104,8 @@ impl SyncEngine {
     }
 
     fn notify_sink(&self) {
-        if let Some(sink) = self.sink.lock().as_ref() {
+        let sink = self.sink.lock().clone();
+        if let Some(sink) = sink {
             sink(self);
         }
     }
@@ -1129,9 +1163,9 @@ impl SyncEngine {
                 }
             };
             #[cfg(test)]
-            if let Some(held) = self.hooks.lock().setting_edit_held.take() {
-                held();
-            }
+            let held = self.hooks.lock().setting_edit_held.take();
+            #[cfg(test)]
+            held.into_iter().for_each(|held| held());
             if let Some(edit) = edit {
                 let _ = edit(self);
             }
@@ -1208,7 +1242,7 @@ impl SyncEngine {
         let mut schedule = self.schedule.lock();
         schedule.force_passwords = true;
         if schedule.running {
-            schedule.again = true;
+            schedule.next_wake = NextWake::Immediate;
         }
         schedule.due = Some(Instant::now());
         self.wake.notify_all();
@@ -1263,9 +1297,9 @@ impl SyncEngine {
             }
             let setup = inner.writer.based_on().setup.clone();
             #[cfg(test)]
-            if let Some(began) = self.hooks.lock().cycle_began.as_ref() {
-                began(&doc);
-            }
+            let began = self.hooks.lock().cycle_began.clone();
+            #[cfg(test)]
+            began.into_iter().for_each(|began| began(&doc));
             match (doc.folder.clone(), doc.device_id.clone()) {
                 (Some(f), Some(d)) => (f, d, setup),
                 _ => return,
@@ -1276,12 +1310,9 @@ impl SyncEngine {
             return;
         };
         #[cfg(test)]
-        {
-            let hook = self.hooks.lock().vault_taken.take();
-            if let Some(hook) = hook {
-                hook();
-            }
-        }
+        let hook = self.hooks.lock().vault_taken.take();
+        #[cfg(test)]
+        hook.into_iter().for_each(|hook| hook());
         let was_offline = self.inner.lock().status.state == SyncState::Offline;
         let chain = vault.status();
         if chain != ChainStatus::Ok {
@@ -1823,7 +1854,7 @@ impl SyncEngine {
     ) -> Result<u64, TransportError> {
         let mut inner = self.inner.lock();
         SyncEngine::same_setup(&mut inner, setup)?;
-        let view = CycleView::new(&self.host, self.host.state());
+        let view = CycleView::captured(&self.host);
         {
             let Inner {
                 doc,
@@ -1845,9 +1876,9 @@ impl SyncEngine {
             links::freeze_removals(&mut meta, scopes, &state);
         }
         #[cfg(test)]
-        if let Some(hook) = self.hooks.lock().snapshot_taken.as_ref() {
-            hook();
-        }
+        let hook = self.hooks.lock().snapshot_taken.clone();
+        #[cfg(test)]
+        hook.into_iter().for_each(|hook| hook());
         let cx = self.context(&inner, device, Some(&view));
         let mut app_list = adapters::app_adapters(&cx, retiring);
         self.sync_one(
@@ -2087,7 +2118,7 @@ impl SyncEngine {
     }
 
     pub fn turn_on(&self, folder: &str) -> Result<(), TurnOnError> {
-        if cfg!(windows) {
+        if !self.policy().folder_sync_supported && google_drive_account(folder).is_none() {
             return Err(TurnOnError::Folder(SYNC_FOLDERS_UNSUPPORTED.to_owned()));
         }
         let device = ardia_state::sync_engine::sync_core::new_file_id()
@@ -2224,7 +2255,7 @@ impl SyncEngine {
         {
             let mut schedule = self.schedule.lock();
             schedule.due = None;
-            schedule.again = false;
+            schedule.next_wake = NextWake::None;
         }
         let shown = self.inner.lock().doc.lock().folder.clone();
         let drive_account = shown
@@ -2235,9 +2266,9 @@ impl SyncEngine {
             self.run_cycle_now(true, false);
         }
         #[cfg(test)]
-        if let Some(hook) = self.hooks.lock().retired.take() {
-            hook();
-        }
+        let hook = self.hooks.lock().retired.take();
+        #[cfg(test)]
+        hook.into_iter().for_each(|hook| hook());
         let committed = {
             let mut inner = self.inner.lock();
             let Inner {
@@ -2329,7 +2360,7 @@ impl SyncEngine {
         {
             let mut schedule = self.schedule.lock();
             schedule.due = None;
-            schedule.again = false;
+            schedule.next_wake = NextWake::None;
         }
         self.stopping.store(false, Ordering::Release);
         self.settle_settings_without_sync();
@@ -2397,9 +2428,9 @@ impl SyncEngine {
 
     fn edit_setting(&self, op: commits::DocOp, ack: Option<choices::ChoiceAck>) -> bool {
         #[cfg(test)]
-        if let Some(staged) = self.hooks.lock().setting_staged.take() {
-            staged();
-        }
+        let staged = self.hooks.lock().setting_staged.take();
+        #[cfg(test)]
+        staged.into_iter().for_each(|staged| staged());
         if let Err(problem) = self.save_setting_alone(&op) {
             log::warn!(
                 "[sync] the sync setting couldn't be saved, so it wasn't applied: {problem}"
@@ -2679,9 +2710,9 @@ impl SyncEngine {
         let stamps: Vec<String> = {
             let mut clock = self.edit_clock.lock();
             #[cfg(test)]
-            if let Some(hook) = self.hooks.lock().edit_clock_held.as_ref() {
-                hook();
-            }
+            let hook = self.hooks.lock().edit_clock_held.clone();
+            #[cfg(test)]
+            hook.into_iter().for_each(|hook| hook());
             if clock.device() != device {
                 let mut fresh = Clock::new(&device, saved_clock.as_deref());
                 fresh.observe(&clock.last());
@@ -2715,32 +2746,6 @@ impl SyncEngine {
             self.schedule(Duration::from_millis(AFTER_EDIT_MS));
         }
     }
-}
-
-fn os_version() -> Option<String> {
-    #[cfg(target_os = "macos")]
-    {
-        let name = c"kern.osproductversion";
-        let mut buffer = [0u8; 64];
-        let mut size = buffer.len();
-        let ok = unsafe {
-            libc::sysctlbyname(
-                name.as_ptr(),
-                buffer.as_mut_ptr().cast(),
-                &mut size,
-                std::ptr::null_mut(),
-                0,
-            )
-        } == 0;
-        if ok {
-            let text = String::from_utf8_lossy(&buffer[..size])
-                .trim_end_matches('\0')
-                .trim()
-                .to_owned();
-            return (!text.is_empty()).then_some(text);
-        }
-    }
-    None
 }
 
 enum FolderLoss {
@@ -2919,10 +2924,7 @@ fn merge_back(doc: &mut SyncDoc, mut meta: SyncDoc) {
 }
 
 pub fn ordinary_default_folder() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    vault::icloud_default_folder(&home)
+    host::ordinary_default_folder()
 }
 
 fn writable(path: &Path) -> bool {
@@ -2981,21 +2983,13 @@ fn run_loop(
             schedule.due = None;
             schedule.running = true;
             let force = std::mem::take(&mut schedule.force_passwords);
-            schedule.again = false;
+            schedule.next_wake = NextWake::None;
             (me, force)
         };
         me.cycle(false, job);
         let mut schedule = schedule_lock.lock();
-        schedule.running = false;
         let enabled = me.inner.try_lock().is_none_or(|i| i.doc.lock().enabled);
-        if enabled && schedule.due.is_none() && !schedule.stop {
-            let delay = if std::mem::take(&mut schedule.again) {
-                Duration::ZERO
-            } else {
-                Duration::from_millis(CYCLE_MS)
-            };
-            schedule.due = Some(Instant::now() + delay);
-        }
+        schedule.finish_run(enabled, Instant::now(), true);
         wake.notify_all();
         drop(schedule);
         drop(me);

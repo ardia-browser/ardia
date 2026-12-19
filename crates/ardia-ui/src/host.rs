@@ -1,3 +1,4 @@
+use crate::window::swipe_overlay::{PageSwipe, SwipeHaptic, SwipeList};
 use std::sync::Arc;
 
 use ardia_engine::{
@@ -6,9 +7,14 @@ use ardia_engine::{
 use ardia_state::new_tab_extensions::NewTabChoice;
 use ardia_state::{Action, BrowserStore, ProfileId, TabId, WindowId};
 use ardia_theme::IconTheme;
-use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image};
+use futures::channel::oneshot;
+use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image, Window};
 
+pub use crate::onboarding::OnboardingRecord;
 use crate::pages::reader::ReaderStatus;
+pub use dispatched_new_tab::DispatchedNewTab;
+
+mod dispatched_new_tab;
 
 pub const SETTINGS_WINDOW_ID: &str = "settings";
 
@@ -73,6 +79,7 @@ pub enum UpdateCommand {
     SetAutomatic(bool),
     SetChannel(UpdateChannel),
     Check,
+    PrepareInstall,
     Install,
 }
 
@@ -223,6 +230,7 @@ pub enum HostCommand {
     },
     StopFinding(TabId),
     ToggleDevTools(TabId),
+    DevToolsTool(TabId, DevToolsTool),
     ShowDevToolsPanel(TabId, DevToolsPanel),
     EnterPip(TabId),
     ToggleMediaPip(TabId),
@@ -266,8 +274,20 @@ pub enum HostCommand {
 pub trait UiHost: Send + Sync + 'static {
     fn store(&self) -> &Arc<BrowserStore>;
     fn dispatch(&self, action: Action);
+    fn dispatch_new_tab(
+        &self,
+        window: WindowId,
+        tab: ardia_state::NewTab,
+    ) -> Option<DispatchedNewTab> {
+        self.dispatch(Action::NewTab { window, tab });
+        None
+    }
+    fn pop_out_top_app(&self, source: Arc<ardia_state::tabs::Tab>);
     fn send(&self, cmd: HostCommand);
     fn note_typed_navigation(&self, _tab_id: &TabId, _url: &str) {}
+    fn opens_as_child_popup(&self, _window: &WindowId) -> bool {
+        false
+    }
     fn note_bar_load(&self, _tab_id: &TabId) {}
     fn is_launch_card(&self, _tab_id: &TabId) -> bool {
         false
@@ -308,7 +328,11 @@ pub trait UiHost: Send + Sync + 'static {
     fn extension_command(&self, _command: ExtensionCommand) {}
     fn open_little_ardia_in_main(&self, window_id: WindowId);
     fn open_utility_window(&self, kind: UtilityWindowKind);
+    fn open_onboarding_picker(&self) {
+        self.open_utility_window(UtilityWindowKind::Onboarding);
+    }
     fn request_window_close(&self, window_id: WindowId);
+    fn note_usable_window(&self) {}
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle);
     fn unregister_gpui_window(&self, window_id: WindowId);
     fn raise_window(&self, _window_id: WindowId) {}
@@ -430,6 +454,8 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn any_media_pip_open(&self) -> bool;
+
     fn media_pip_open(&self, _tab_id: &TabId) -> bool {
         false
     }
@@ -527,9 +553,13 @@ pub trait UiHost: Send + Sync + 'static {
     }
 
     fn haptic_alignment(&self) {}
-    fn favicon_image(&self, profile: &ProfileId, url: &str) -> Option<Arc<Image>> {
+    fn favicon_image(&self, profile: &ProfileId, url: &str) -> Option<Arc<gpui::RenderImage>> {
         let _ = (profile, url);
         None
+    }
+
+    fn favicon_revision(&self) -> u64 {
+        0
     }
 
     fn pinned_backdrop(
@@ -562,6 +592,10 @@ pub trait UiHost: Send + Sync + 'static {
         let _ = (window_id, command);
     }
 
+    fn open_in_little_ardia(&self, url: String) {
+        let _ = url;
+    }
+
     fn back_to_new_tab(&self, tab_id: &TabId) -> bool {
         let _ = tab_id;
         false
@@ -572,21 +606,23 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
-    fn page_full_screen_takes_window(&self, tab_id: &TabId) -> bool {
-        let _ = tab_id;
+    fn page_full_screen_takes_window(&self, _tab_id: &TabId) -> bool {
         true
     }
 
-    fn act_window_full_screen(&self, window_id: WindowId, on: bool) {
-        let _ = (window_id, on);
-    }
+    fn act_window_full_screen(&self, _window_id: WindowId, _on: bool) {}
 
     fn move_window_to_display(&self, window_id: WindowId, display: String) {
         let _ = (window_id, display);
     }
 
-    fn window_transitions(&self, window_id: &WindowId) -> u64 {
-        let _ = window_id;
+    fn can_exit_page_full_screen(&self, _window: &gpui::Window) -> bool {
+        true
+    }
+
+    fn will_exit_page_full_screen(&self) {}
+
+    fn window_transitions(&self, _window_id: &WindowId) -> u64 {
         0
     }
 
@@ -722,16 +758,49 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn show_popup_menu(
+        &self,
+        items: Vec<NativeMenuItem>,
+        _bounds: gpui::Bounds<gpui::Pixels>,
+    ) -> Option<futures::channel::oneshot::Receiver<Option<String>>> {
+        self.show_menu(items)
+    }
+
     fn native_menus(&self) -> bool {
         false
     }
 
+    fn native_popovers(&self) -> bool {
+        false
+    }
+
+    fn prepare_native_popovers(&self) -> bool {
+        self.native_popovers()
+    }
+
+    fn show_popover(
+        &self,
+        json: String,
+    ) -> Option<futures::channel::mpsc::UnboundedReceiver<crate::native_popover::PopoverEvent>>
+    {
+        let _ = json;
+        None
+    }
+
+    fn update_popover(&self, json: String) {
+        let _ = json;
+    }
+
+    fn close_popover(&self) {}
+
     fn prompt_in_window(
         &self,
-        window: WindowId,
+        window_id: WindowId,
         prompt: TextPrompt,
+        window: &mut Window,
+        cx: &mut App,
     ) -> Option<futures::channel::oneshot::Receiver<Option<String>>> {
-        let _ = (window, prompt);
+        let _ = (window_id, prompt, window, cx);
         None
     }
 
@@ -741,7 +810,7 @@ pub trait UiHost: Send + Sync + 'static {
         reply
     }
 
-    fn page_favicon(&self, profile: &ProfileId, url: &str) -> Option<Arc<Image>> {
+    fn page_favicon(&self, profile: &ProfileId, url: &str) -> Option<Arc<gpui::RenderImage>> {
         let _ = (profile, url);
         None
     }
@@ -882,14 +951,13 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn take_page_swipes(
-        &self,
-        _window_id: &WindowId,
-    ) -> Vec<crate::window::swipe_overlay::PageSwipe> {
+    fn take_page_swipes(&self, _window_id: &WindowId) -> Vec<PageSwipe> {
         Vec::new()
     }
 
-    fn note_swipe_list(&self, _window_id: &WindowId, _open: bool) {}
+    fn cancel_pending_page_swipes(&self, _: &WindowId) {}
+
+    fn note_swipe_list(&self, _: &WindowId, _: SwipeList) {}
 
     fn take_user_zooms(&self, _window_id: &WindowId) -> Vec<TabId> {
         Vec::new()
@@ -904,7 +972,7 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
-    fn swipe_haptic(&self, _haptic: crate::window::swipe_overlay::SwipeHaptic) {}
+    fn swipe_haptic(&self, _haptic: SwipeHaptic) {}
 
     fn frozen_picture(&self, _window_id: &WindowId) -> Option<Arc<Image>> {
         None
@@ -919,6 +987,10 @@ pub trait UiHost: Send + Sync + 'static {
     }
 
     fn remember_tab_picture(&self, _tab_id: &TabId) {}
+
+    fn settle_tab_picture(&self, tab_id: &TabId) {
+        self.remember_tab_picture(tab_id);
+    }
 
     fn has_retired_tab_pictures(&self) -> bool {
         false
@@ -1020,6 +1092,8 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
+    fn take_keyboard_from_page(&self, _window: AnyWindowHandle) {}
+
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
         let _ = tab_id;
         None
@@ -1076,9 +1150,7 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn update_command(&self, command: UpdateCommand) {
-        let _ = command;
-    }
+    fn update_command(&self, _command: UpdateCommand) {}
 
     fn pending_update(&self) -> Option<PendingUpdate> {
         None
@@ -1442,14 +1514,6 @@ pub struct LoginItemState {
     pub needs_approval: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct OnboardingRecord {
-    pub completed: bool,
-    pub step: Option<String>,
-    pub source: Option<String>,
-    pub preset: Option<String>,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OnboardingSystem {
     pub is_default: bool,
@@ -1462,7 +1526,7 @@ pub struct OnboardingSystem {
 pub struct OnboardingSystemChoice {
     pub set_default: bool,
     pub trial: bool,
-    pub login: bool,
+    pub login: Option<bool>,
     pub dock: bool,
 }
 
@@ -1479,6 +1543,12 @@ pub struct ConfirmationPrompt<'a> {
     pub level: gpui::PromptLevel,
     pub detail: Option<&'a str>,
     pub buttons: [gpui::PromptButton; 2],
+}
+
+impl ConfirmationPrompt<'_> {
+    pub fn show(&self, window: &mut Window, cx: &mut App, title: &str) -> oneshot::Receiver<usize> {
+        window.prompt(self.level, title, self.detail, &self.buttons, cx)
+    }
 }
 
 pub fn confirmation_prompt<'a>(
@@ -1502,24 +1572,18 @@ pub fn confirmation_prompt<'a>(
 }
 
 pub fn prompt_confirmation(
-    window: &mut gpui::Window,
+    window: &mut Window,
     cx: &mut App,
     question: &Confirmation,
-) -> futures::channel::oneshot::Receiver<bool> {
+) -> oneshot::Receiver<bool> {
     let shown = confirmation_prompt(
         question.destructive,
         &question.message,
         &question.confirm,
         "Cancel",
     );
-    let choice = window.prompt(
-        shown.level,
-        &question.title,
-        shown.detail,
-        &shown.buttons,
-        cx,
-    );
-    let (answer, reply) = futures::channel::oneshot::channel();
+    let choice = shown.show(window, cx, &question.title);
+    let (answer, reply) = oneshot::channel();
     cx.foreground_executor()
         .spawn(async move {
             let _ = answer.send(choice.await.is_ok_and(|chosen| chosen == 0));
@@ -1555,6 +1619,8 @@ pub struct TextPrompt {
 pub struct NativeMenuItem {
     pub id: String,
     pub title: String,
+    pub image: Option<Arc<Image>>,
+    pub state_symbol: Option<&'static str>,
     pub symbol: Option<String>,
     pub swatch: Option<u32>,
     pub enabled: bool,
@@ -1672,6 +1738,13 @@ pub struct OfficialPlugin {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DevToolsTool {
+    Console,
+    Network,
+    Inspect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DevToolsPanel {
     Console,
     Inspect,
@@ -1770,37 +1843,9 @@ pub struct PinnedBackdrop {
     pub scale: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UpdateChannel {
-    Stable,
-    Nightly,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SwitchPhase {
-    Waiting,
-    Checking,
-    Found,
-    UpToDate,
-    NewerThanLatest,
-    Failed,
-    Downloading,
-    Installing,
-    Ready,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UpdaterReport {
-    pub phase: SwitchPhase,
-    pub channel: UpdateChannel,
-    pub version: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PendingUpdate {
-    pub version: String,
-    pub downloaded: bool,
-}
+pub use crate::updater_types::{
+    PendingUpdate, SwitchPhase, UpdateChannel, UpdateStage, UpdaterReport,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpdaterState {

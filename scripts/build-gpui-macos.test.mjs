@@ -22,7 +22,7 @@ function dryRun(t, ...extra) {
   return result.stdout;
 }
 
-function makeFakeTools(binDir, { failActool = false } = {}) {
+function makeFakeTools(binDir, { failActool = false, build = false } = {}) {
   const writeTool = (name, body) => {
     const file = join(binDir, name);
     writeFileSync(file, `#!/usr/bin/env bash\nset -euo pipefail\n${body}\n`);
@@ -53,6 +53,15 @@ exit 1`,
   writeTool("install_name_tool", `exit 0`);
   writeTool("codesign", `exit 0`);
   writeTool("curl", `exit 1`);
+  if (build) {
+    writeTool("cargo", `cd "$CARGO_TARGET_DIR"
+for dir in gpui-ubol-webkit gpui-hsts-preload gpui-ubo/ubo; do
+  until [[ -d "$dir" ]]; do
+    (( SECONDS < 10 )) || { echo "Cargo never saw $dir" >&2; exit 1; }
+    sleep 0.05
+  done
+done`);
+  }
 }
 
 function realPackage(t, extra, opts = {}) {
@@ -67,14 +76,22 @@ function realPackage(t, extra, opts = {}) {
   writeFileSync(join(debugDir, "ardia"), "stub-ardia");
   chmodSync(join(debugDir, "ardia"), 0o755);
   makeFakeTools(binDir, opts);
-  const result = spawnSync("bash", [bundler, "--no-framework", "--skip-build", "--out", out, ...extra], {
+  const result = spawnSync("bash", [bundler, "--no-framework", ...(opts.build ? [] : ["--skip-build"]), "--out", out, ...extra], {
     cwd: root,
     encoding: "utf8",
-    env: { ...process.env, CARGO_TARGET_DIR: target, PATH: `${binDir}:${process.env.PATH}` },
+    env: { ...process.env, CI: "1", CARGO_TARGET_DIR: target, PATH: `${binDir}:${process.env.PATH}` },
   });
   assert.equal(result.status, 0, result.stderr);
   return { app: join(out, "Ardia.app"), stderr: result.stderr };
 }
+
+test("Cargo sees all three resource builds and failed downloads still warn and package offline", onMac, (t) => {
+  const { app, stderr } = realPackage(t, [], { build: true });
+  assert.match(stderr, /the WebKit content rules could not be built; WebKit tabs have no ad blocking/);
+  assert.match(stderr, /the HSTS preload list could not be built; WebKit tabs upgrade only known hosts/);
+  assert.match(stderr, /uBlock Origin could not be prepared; the app has no content blocker/);
+  assert.ok(existsSync(join(app, "Contents/MacOS/ardia")));
+});
 
 function plistValue(app, key) {
   const result = spawnSync("/usr/libexec/PlistBuddy", ["-c", `Print :${key}`, join(app, "Contents/Info.plist")], {
@@ -115,6 +132,13 @@ test("real dev packaging copies Assets.car and AppIcon-Dev.icns and sets both ic
   assert.equal(plistValue(app, "CFBundleIconName"), "AppIcon-Dev");
 });
 
+test("the bundler names the engine's Alerts helpers after the app, so the notification prompt does not say Chromium", onMac, () => {
+  const script = readFileSync(bundler, "utf8");
+  assert.match(script, /\*"Alerts\)\.app"/);
+  assert.match(script, /plutil -replace CFBundleName -string "\$app_name" "\$helper\/Contents\/Info\.plist"/);
+  assert.match(script, /plutil -replace CFBundleDisplayName -string "\$app_name" "\$helper\/Contents\/Info\.plist"/);
+});
+
 test("when actool fails, release packaging keeps the flat AppIcon.icns and drops Assets.car", onMac, (t) => {
   const { app, stderr } = realPackage(t, ["--brand", "release"], { failActool: true });
   const resources = join(app, "Contents/Resources");
@@ -134,6 +158,14 @@ function planBuild(t, env, ...extra) {
     env: { ...process.env, CARGO_TARGET_DIR: join(out, "target"), CI: "1", ARDIA_ARCH: "", ...env },
   });
 }
+
+test("release CI defers ad hoc signing to the packaging runner", onMac, (t) => {
+  for (const defer of ["0", "1"]) {
+    const result = planBuild(t, { ARDIA_DEFER_SIGNING: defer }, "--brand", "release");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.includes("codesign --force"), defer === "0");
+  }
+});
 
 test("an Intel build compiles for x86_64-apple-darwin and bundles from that target's folder", onMac, (t) => {
   for (const [how, env, extra] of [["--arch", {}, ["--arch", "x86_64"]], ["ARDIA_ARCH", { ARDIA_ARCH: "x86_64" }, []]]) {
@@ -172,7 +204,7 @@ function planShaders(t, { metal, env = {} }, ...extra) {
   assert.equal(result.status, 0, result.stderr);
   const cargo = result.stdout.split("\n").filter((line) => / cargo build /.test(line));
   assert.equal(cargo.length, 1, result.stdout);
-  return { cargo: cargo[0], stderr: result.stderr };
+  return { cargo: cargo[0], stderr: result.stderr, stdout: result.stdout };
 }
 
 const runtimeShaders = /--features gpui_macos\/runtime_shaders\\?,gpui_platform\/runtime_shaders /;
@@ -202,6 +234,115 @@ test("a strict build never turns on run-time shaders by itself, so a shipped app
     assert.doesNotMatch(planShaders(t, { metal: false, env }, ...extra).cargo, /runtime_shaders/, extra.join(" ") || JSON.stringify(env));
   }
   assert.match(planShaders(t, { metal: false }, "--release", "--runtime-shaders").cargo, runtimeShaders);
+});
+
+test("an Apple Silicon release build asks for compact unwind, so its executable keeps ~60 KB of DWARF __eh_frame instead of ~9 MB that macOS scans on a first launch (#8235)", onMac, (t) => {
+  const quiet = { RUSTFLAGS: "", CARGO_ENCODED_RUSTFLAGS: "", CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: "", CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS: "" };
+  const compact = "-C\\ force-unwind-tables=no\\ -C\\ llvm-args=--emit-compact-unwind-non-canonical=true";
+  const release = planShaders(t, { metal: true, env: quiet }, "--release");
+  assert.ok(release.cargo.includes(` CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS=${compact} `), release.cargo);
+  assert.doesNotMatch(release.cargo, /X86_64_APPLE_DARWIN_RUSTFLAGS/);
+  assert.doesNotMatch(release.stderr, /RUSTFLAGS overrides/);
+  assert.doesNotMatch(planShaders(t, { metal: true, env: quiet }).cargo, /force-unwind-tables|compact-unwind/);
+  const kept = planShaders(t, { metal: true, env: { ...quiet, CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: "-C target-cpu=apple-m1" } }, "--release");
+  assert.ok(kept.cargo.includes(` CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS=-C\\ target-cpu=apple-m1\\ ${compact} `), kept.cargo);
+  for (const name of ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"]) {
+    const overridden = planShaders(t, { metal: true, env: { ...quiet, [name]: "-C debuginfo=0" } }, "--release");
+    assert.match(overridden.stderr, new RegExp(`warning: ${name} overrides the release build's compact unwind flags`), name);
+    assert.ok(!overridden.cargo.includes(` -u ${name} `), overridden.cargo);
+  }
+});
+
+test("a release build drops an exported but empty RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS, which Cargo would otherwise take as an override of the compact unwind flags (#8235)", onMac, (t) => {
+  const unset = { RUSTFLAGS: undefined, CARGO_ENCODED_RUSTFLAGS: undefined, CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: undefined };
+  const bothEmpty = planShaders(t, { metal: true, env: { ...unset, RUSTFLAGS: "", CARGO_ENCODED_RUSTFLAGS: "" } }, "--release");
+  assert.ok(bothEmpty.cargo.includes(" env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="), bothEmpty.cargo);
+  assert.doesNotMatch(bothEmpty.stderr, /overrides the release build/);
+  for (const name of ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"]) {
+    const one = planShaders(t, { metal: true, env: { ...unset, [name]: "" } }, "--release");
+    assert.ok(one.cargo.includes(` env -u ${name} CARGO_TARGET_DIR=`), one.cargo);
+    assert.doesNotMatch(one.stderr, /overrides the release build/);
+  }
+  assert.doesNotMatch(planShaders(t, { metal: true, env: unset }, "--release").cargo, / -u /);
+  assert.doesNotMatch(planShaders(t, { metal: true, env: { ...unset, RUSTFLAGS: "" } }).cargo, / -u /);
+});
+
+const devQuiet = { RUSTFLAGS: undefined, CARGO_ENCODED_RUSTFLAGS: undefined, CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: undefined, CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS: undefined, ARDIA_ARCH: "" };
+const devFlags = (cargo) => cargo.match(/ CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS=((?:\\.|[^\s\\])+) /)?.[1].replace(/\\(.)/g, "$1").split(" ") ?? [];
+const definesDevFast = () => /^\[profile\.dev-fast\]$/m.test(readFileSync(join(root, "Cargo.toml"), "utf8"));
+
+function refused(t, ...extra) {
+  const work = mkdtempSync(join(tmpdir(), "gpui-bundle-refused-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  return spawnSync("bash", [bundler, "--dry-run", "--no-framework", "--out", join(work, "out"), ...extra], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, CARGO_TARGET_DIR: join(work, "target") },
+  });
+}
+
+test("--profile dev-hot --hot-reload builds the dev-hot profile with GPUI hot reload and links for ardia-hotpatch", onMac, (t) => {
+  const plan = planShaders(t, { metal: true, env: devQuiet }, "--arch", "arm64", "--profile", "dev-hot", "--hot-reload");
+  assert.match(plan.cargo, / --profile dev-hot /);
+  assert.match(plan.cargo, / --features (?:hot-reload|gpui\/hot-reload) /);
+  assert.deepEqual(devFlags(plan.cargo), ["-C", "link-arg=-Wl,-export_dynamic", "-C", "link-arg=-Wl,-no_deduplicate", "-C", "symbol-mangling-version=v0", "-Z", "default-visibility=interposable", "-Z", "direct-access-external-data=no"]);
+  assert.match(plan.cargo, / RUSTC_BOOTSTRAP=1 /);
+  assert.match(plan.stdout, /\+ cp \S*\/dev-hot\/ardia \S*\/Contents\/MacOS\/ardia/);
+});
+
+test("--dev-fast links without ld-prime's dedup pass, and only dev builds get it", onMac, (t) => {
+  const fast = planShaders(t, { metal: true, env: devQuiet }, "--arch", "arm64", "--dev-fast");
+  assert.deepEqual(devFlags(fast.cargo), ["-C", "link-arg=-Wl,-no_deduplicate"]);
+  assert.doesNotMatch(fast.cargo, /export_dynamic|symbol-mangling|default-visibility|RUSTC_BOOTSTRAP|--features \S*hot-reload/);
+  if (definesDevFast()) {
+    assert.match(fast.cargo, / --profile dev-fast /);
+  } else {
+    assert.doesNotMatch(fast.cargo, / --profile /);
+    assert.match(fast.stdout, /\+ cp \S*\/debug\/ardia /);
+  }
+  const both = planShaders(t, { metal: true, env: devQuiet }, "--arch", "arm64", "--dev-fast", "--hot-reload");
+  assert.equal(devFlags(both.cargo).filter((flag) => flag === "link-arg=-Wl,-no_deduplicate").length, 1, both.cargo);
+  for (const extra of [[], ["--release"]]) {
+    assert.doesNotMatch(planShaders(t, { metal: true, env: devQuiet }, ...extra).cargo, /no_deduplicate|export_dynamic|symbol-mangling/, extra.join(" ") || "dev");
+  }
+});
+
+test("--hot-reload refuses RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS that would replace its patch flags, while --dev-fast only warns", onMac, (t) => {
+  for (const name of ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"]) {
+    const work = mkdtempSync(join(tmpdir(), "gpui-bundle-hot-flags-"));
+    t.after(() => rmSync(work, { recursive: true, force: true }));
+    const run = (...extra) => spawnSync("bash", [bundler, "--dry-run", "--no-framework", "--skip-build", "--arch", "arm64", "--out", join(work, "out"), ...extra], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, RUSTFLAGS: undefined, CARGO_ENCODED_RUSTFLAGS: undefined, CARGO_TARGET_DIR: join(work, "target"), [name]: "-C debuginfo=1" },
+    });
+    const hot = run("--profile", "dev-hot", "--hot-reload");
+    assert.notEqual(hot.status, 0, name);
+    assert.match(hot.stderr, new RegExp(`${name} replaces the hot reload flags`), name);
+    const fast = run("--dev-fast");
+    assert.equal(fast.status, 0, fast.stderr);
+    assert.match(fast.stderr, new RegExp(`warning: ${name} overrides the dev link flags`), name);
+  }
+});
+
+test("--release, --brand release and Intel builds refuse the dev-only profiles and link flags", onMac, (t) => {
+  for (const extra of [
+    ["--release", "--hot-reload"],
+    ["--release", "--dev-fast"],
+    ["--release", "--profile", "dev-hot"],
+    ["--brand", "release", "--profile", "dev-hot"],
+  ]) {
+    const result = refused(t, ...extra);
+    assert.notEqual(result.status, 0, extra.join(" "));
+    assert.match(result.stderr, /are dev builds; drop --release and --brand release/, extra.join(" "));
+  }
+  const intel = refused(t, "--arch", "x86_64", "--hot-reload");
+  assert.notEqual(intel.status, 0);
+  assert.match(intel.stderr, /--hot-reload patches arm64 code/);
+  const unknown = refused(t, "--profile", "release");
+  assert.notEqual(unknown.status, 0);
+  assert.match(unknown.stderr, /--profile needs dev-hot or dev-fast/);
+  if (!definesDevFast()) assert.match(refused(t, "--profile", "dev-fast").stderr, /Cargo\.toml has no \[profile\.dev-fast\]/);
 });
 
 const shippedFloor = () => readFileSync(join(root, "version.env"), "utf8").match(/^ARDIA_MIN_MACOS=(.+)$/m)?.[1].trim();

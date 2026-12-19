@@ -61,6 +61,27 @@ pub(super) fn shoot_the_auto_hide_tabs_row_in_settings() {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn shoot_the_open_links_in_apps_row_in_settings() {
+    for dark in [false, true] {
+        let mut shot = Shot::settings(
+            Pane::Tabs,
+            SettingsPatch::new().set("appearance", if dark { "dark" } else { "light" }),
+            |_| {},
+        );
+        let (top, height) = reveal(&mut shot, "setting:tabs.openLinksInApps");
+        shot.save(
+            if dark {
+                "settings-open-links-in-apps-dark"
+            } else {
+                "settings-open-links-in-apps-light"
+            },
+            top.saturating_sub(120),
+            height + 240,
+        );
+    }
+}
+
 pub(super) fn shoot_the_import_window_for_a_browser_without_data() {
     let listed = |id: &str, name: &str| ardia_ui::host_data::ImportBrowser {
         id: id.into(),
@@ -269,6 +290,50 @@ pub(super) fn shoot_the_theme_editor_hex_field_in_settings() {
                 "settings-theme-hex-light"
             },
             0,
+            height,
+        );
+    }
+}
+
+pub(super) fn shoot_middle_click_autoscroll_in_settings() {
+    for appearance in ["light", "dark"] {
+        let mut shot = Shot::settings(
+            Pane::Shortcuts,
+            SettingsPatch::new().set("appearance", appearance),
+            |_| {},
+        );
+        shot.cx
+            .update_window(shot.handle, |root, _, cx| {
+                let view = root
+                    .downcast::<ardia_ui::settings::SettingsWindowView>()
+                    .expect("the settings view");
+                view.update(cx, |view, cx| {
+                    view.search_for("autoscroll", cx);
+                    view.preview_selected(cx);
+                });
+            })
+            .expect("the window is open");
+        shot.settle();
+        let (top, height) = reveal(&mut shot, "setting:shortcuts.middleClickAutoscroll");
+        let (top, height) = (0, top + height);
+        shot.save(
+            &format!("middle-click-autoscroll-off-{appearance}"),
+            top,
+            height,
+        );
+        let at = bounds_of(&mut shot, "toggle:middleClickAutoscroll").center();
+        click(&mut shot, at, 1);
+        shot.settle();
+        assert!(
+            shot.host
+                .store()
+                .snapshot()
+                .settings
+                .middle_click_autoscroll
+        );
+        shot.save(
+            &format!("middle-click-autoscroll-on-{appearance}"),
+            top,
             height,
         );
     }

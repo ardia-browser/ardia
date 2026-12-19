@@ -1,3 +1,6 @@
+#[cfg_attr(target_os = "macos", path = "offscreen/macos.rs")]
+mod host;
+
 use std::time::{Duration, Instant};
 
 use ardia_engine::{Adoption, EngineTabId, EngineWindowId, Rect, WindowCommand};
@@ -5,7 +8,8 @@ use ardia_state::TabId;
 use ardia_state::actions::Action;
 use serde_json::{Value, json};
 
-use super::table::{Done, Run, SocketMethod};
+use super::kit::{failed, no_window, refused};
+use super::table::{Done, SocketMethod, method};
 use super::targets::{STOPPED, Serving, timer};
 use crate::control_methods::eligible_tab;
 use crate::coordinator::AppCoordinator;
@@ -85,10 +89,6 @@ fn with_book<R>(c: &AppCoordinator, run: impl FnOnce(&mut Offscreen) -> R) -> R 
     run(&mut c.bridge.lock().offscreen)
 }
 
-fn refused(message: &str) -> ControlError {
-    ControlError::new("refused", message)
-}
-
 fn shown(c: &AppCoordinator, tab: &TabId) -> bool {
     let state = c.store().snapshot();
     let active = state.tab(tab.as_str()).is_some_and(|t| {
@@ -141,40 +141,6 @@ fn configure_window(
         .is_ok()
 }
 
-fn host_page(
-    engine: &std::sync::Arc<dyn ardia_engine::BrowserEngine>,
-    window: EngineWindowId,
-    tab: EngineTabId,
-) {
-    #[cfg(target_os = "macos")]
-    {
-        use objc2::msg_send;
-        use objc2::runtime::AnyObject;
-        use objc2_foundation::NSRect;
-        let (Ok(page), Ok(host)) = (
-            engine.native_view_handle(tab),
-            engine.window_host_view(window),
-        ) else {
-            return;
-        };
-        let page = page.handle().as_ptr().cast::<AnyObject>();
-        let host = host.handle().as_ptr().cast::<AnyObject>();
-        if page.is_null() || host.is_null() {
-            return;
-        }
-        unsafe {
-            let _: () = msg_send![page, removeFromSuperview];
-            let bounds: NSRect = msg_send![host, bounds];
-            let _: () = msg_send![page, setFrame: bounds];
-            let _: () = msg_send![page, setAutoresizingMask: 18usize];
-            let _: () = msg_send![page, setHidden: false];
-            let _: () = msg_send![host, addSubview: page];
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (engine, window, tab);
-}
-
 async fn adoption(
     engine: &std::sync::Arc<dyn ardia_engine::BrowserEngine>,
     window: EngineWindowId,
@@ -209,7 +175,7 @@ fn take_off_screen(
         return Err(refused(NO_PAGE));
     };
     if !c.may_close_hidden() {
-        return Err(ControlError::new("failed", STOPPED));
+        return Err(failed(STOPPED));
     }
     if shown(c, tab) {
         return Err(refused(SHOWN));
@@ -219,18 +185,19 @@ fn take_off_screen(
         _ if engine.window_info(window).is_err() => return Err(refused(COULDNT)),
         _ => {
             let _ = engine.close(engine_tab);
+            c.schedule_memory_trim();
             return Err(refused(CLOSED_IT));
         }
     }
     c.hidden_tab_added(window, engine_tab);
     c.unbind_tab(tab);
     if c.config.hosts_native_windows {
-        host_page(&engine, window, engine_tab);
+        host::host_page(&engine, window, engine_tab);
     }
     c.dispatch_action(Action::ForgetTabs {
         tabs: vec![tab.clone()],
     })
-    .map_err(|problem| ControlError::new("failed", problem.to_string()))?;
+    .map_err(|problem| failed(problem.to_string()))?;
     count("cli_offscreen_tabs");
     Ok(json!({ "ok": true }))
 }
@@ -248,7 +215,7 @@ fn offscreen(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         .filter(|tab| eligible_tab(&state, tab))
         .map(TabId::new)
     else {
-        return done(Err(ControlError::new("no_window", NO_SUCH_TAB)));
+        return done(Err(no_window(NO_SUCH_TAB)));
     };
     if shown(c, &tab) {
         return done(Err(refused(SHOWN)));
@@ -280,7 +247,7 @@ fn offscreen(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         };
         let owner = match owns {
             Ok(owner) => owner,
-            Err(problem) => return done(Err(ControlError::new("failed", problem.to_string()))),
+            Err(problem) => return done(Err(failed(problem.to_string()))),
         };
         if owner.get("owned") != Some(&Value::Bool(true)) {
             return done(Err(refused(NOT_OPENED)));
@@ -289,13 +256,13 @@ fn offscreen(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             return done(Err(refused(WAS_SHOWN)));
         }
         let Some(coordinator) = weak.upgrade() else {
-            return done(Err(ControlError::new("failed", STOPPED)));
+            return done(Err(failed(STOPPED)));
         };
         if shown(&coordinator, &tab) {
             return done(Err(refused(SHOWN)));
         }
         if !serving.serving() {
-            return done(Err(ControlError::new("failed", STOPPED)));
+            return done(Err(failed(STOPPED)));
         }
         let Some(profile) = info.profile else {
             return done(Err(refused(NO_PAGE)));
@@ -316,10 +283,10 @@ fn offscreen(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         drop(coordinator);
         let found = adoption(&engine, window, engine_tab, &clock, deadline, &serving).await;
         let Some(coordinator) = weak.upgrade() else {
-            return done(Err(ControlError::new("failed", STOPPED)));
+            return done(Err(failed(STOPPED)));
         };
         if !serving.serving() {
-            return done(Err(ControlError::new("failed", STOPPED)));
+            return done(Err(failed(STOPPED)));
         }
         if found != Adoption::Adopted {
             return done(Err(refused(COULDNT)));
@@ -341,13 +308,13 @@ fn offscreen(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
                 return done(Err(refused(WAS_SHOWN)));
             }
             Ok(_) => {}
-            Err(problem) => return done(Err(ControlError::new("failed", problem.to_string()))),
+            Err(problem) => return done(Err(failed(problem.to_string()))),
         }
         let Some(coordinator) = weak.upgrade() else {
-            return done(Err(ControlError::new("failed", STOPPED)));
+            return done(Err(failed(STOPPED)));
         };
         if !serving.serving() {
-            return done(Err(ControlError::new("failed", STOPPED)));
+            return done(Err(failed(STOPPED)));
         }
         let Ok(write) = crate::request_ticket::admit_write() else {
             return done(Err(refused(COULDNT)));
@@ -355,7 +322,7 @@ fn offscreen(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         if coordinator.engine_tab(&tab) != Some(engine_tab)
             || !eligible_tab(&coordinator.store().snapshot(), tab.as_str())
         {
-            return done(Err(ControlError::new("no_window", NO_SUCH_TAB)));
+            return done(Err(no_window(NO_SUCH_TAB)));
         }
         done(take_off_screen(
             &coordinator,
@@ -397,12 +364,8 @@ pub fn connections_reconciled(c: &AppCoordinator, status: &Value) {
     note_connections(c, status);
 }
 
-pub const METHODS: &[SocketMethod] = &[SocketMethod {
-    name: "offscreen",
-    mutates: true,
-    description: "Move a tab the command opened off-screen",
-    params: || json!({ "type": "object", "properties": { "tab": { "type": "string" } }, "required": ["tab"], "additionalProperties": false }),
-    result: "{ok}",
-    run: Run::Later(offscreen),
-    wait: Some(METHOD_WAIT),
+pub const METHODS: &[SocketMethod] = &[method! {
+    "offscreen", true, Later(offscreen) wait Some(METHOD_WAIT), "{ok}",
+    "Move a tab the command opened off-screen",
+    json!({ "type": "object", "properties": { "tab": { "type": "string" } }, "required": ["tab"], "additionalProperties": false })
 }];

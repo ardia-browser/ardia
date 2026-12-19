@@ -12,6 +12,7 @@ use serde_json::Value;
 use smallvec::SmallVec;
 
 use crate::LinkActivation;
+use crate::event_weight::{serialized_weight, value_weight};
 use crate::recent::Recent;
 use crate::types::*;
 
@@ -311,7 +312,10 @@ pub enum EngineEvent {
         url: String,
     },
     DockReopen,
-    WindowRequested,
+    WindowRequested {
+        private: bool,
+        urls: Vec<String>,
+    },
     MenuCommand {
         command: String,
         arg: Option<String>,
@@ -491,6 +495,7 @@ impl EngineEvent {
                         _ => 0,
                     }
             }
+            WindowRequested { urls, .. } => urls.iter().map(String::len).sum(),
             ExtensionFilesDropped { paths, .. } => paths
                 .iter()
                 .map(|path| std::mem::size_of::<String>() + path.len())
@@ -570,24 +575,6 @@ impl EngineEvent {
                 last_url,
             },
             (_, newer) => newer,
-        }
-    }
-}
-
-fn serialized_weight(value: &impl serde::Serialize) -> usize {
-    serde_json::to_value(value).map_or(0, |value| value_weight(&value))
-}
-
-fn value_weight(value: &Value) -> usize {
-    match value {
-        Value::Null | Value::Bool(_) | Value::Number(_) => 8,
-        Value::String(text) => text.len(),
-        Value::Array(items) => 8 + items.iter().map(value_weight).sum::<usize>(),
-        Value::Object(fields) => {
-            8 + fields
-                .iter()
-                .map(|(key, value)| key.len() + value_weight(value))
-                .sum::<usize>()
         }
     }
 }

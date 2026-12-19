@@ -454,7 +454,10 @@ fn a_relaunch_in_the_same_pump_as_the_last_window_closing_opens_a_window(
     shell.quits_with_last_window = true;
 
     app.effect(ShellEffect::WindowsRanOut);
-    mock.emit(EngineEvent::WindowRequested);
+    mock.emit(EngineEvent::WindowRequested {
+        private: false,
+        urls: Vec::new(),
+    });
     cx.update(|cx| {
         let _ = shell.run_pump(cx);
     });

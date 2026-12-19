@@ -309,7 +309,13 @@ pub fn decode_bridge_value(event: &Value) -> Option<EngineEvent> {
             url: Some(text(event, "url")).filter(|url| !url.is_empty())?,
         },
         "reopen" => EngineEvent::DockReopen,
-        "openWindow" => EngineEvent::WindowRequested,
+        "openWindow" => EngineEvent::WindowRequested {
+            private: flag(event, "private"),
+            urls: list(event, "urls")
+                .iter()
+                .filter_map(|url| url.as_str().map(str::to_owned))
+                .collect(),
+        },
         "menuCommand" => EngineEvent::MenuCommand {
             command: text(event, "command"),
             arg: optional_text(event, "arg"),
@@ -929,7 +935,26 @@ mod tests {
         );
         assert_eq!(
             decoded(json!({"event": "openWindow"})),
-            Some(EngineEvent::WindowRequested)
+            Some(EngineEvent::WindowRequested {
+                private: false,
+                urls: Vec::new()
+            })
+        );
+        assert_eq!(
+            decoded(
+                json!({"event": "openWindow", "private": true, "urls": ["https://a", 3, "https://b"]})
+            ),
+            Some(EngineEvent::WindowRequested {
+                private: true,
+                urls: vec!["https://a".into(), "https://b".into()]
+            })
+        );
+        assert_eq!(
+            decoded(json!({"event": "openWindow", "private": "yes"})),
+            Some(EngineEvent::WindowRequested {
+                private: false,
+                urls: Vec::new()
+            })
         );
         assert_eq!(
             decoded(json!({"event": "openUrls", "urls": ["https://a", 3]})),

@@ -418,6 +418,36 @@ fn a_dragged_split_row_ghost_shows_its_panes_not_a_count(cx: &mut TestAppContext
     );
 }
 
+fn lifted_split_ghost_favicon(width: f64, cx: &mut TestAppContext) -> bool {
+    let (browser, panes) = grouped_split(cx, 2, width, &["Outer", "Inner"]);
+    let id = browser
+        .state()
+        .split_of(panes[0].as_str())
+        .map(|s| s.id.clone())
+        .expect("a split");
+    let r = browser
+        .bounds(cx, selector("split-row", id.as_str()))
+        .expect("the split row");
+    let edge = point(r.center().x, r.bottom() - px(1.));
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    lift(&mut visual, edge, down(14.));
+    glide(&mut visual, edge + down(40.));
+    assert!(visual.debug_bounds("drag-ghost-panes").is_some());
+    let shown = visual.debug_bounds("drag-ghost-pane-favicon").is_some();
+    release(&mut visual, edge + down(40.));
+    shown
+}
+
+#[gpui::test]
+fn a_lifted_narrow_split_hides_the_favicons_its_row_hid(cx: &mut TestAppContext) {
+    assert!(!lifted_split_ghost_favicon(171., cx));
+}
+
+#[gpui::test]
+fn a_lifted_wide_split_shows_its_pane_favicons(cx: &mut TestAppContext) {
+    assert!(lifted_split_ghost_favicon(172., cx));
+}
+
 #[gpui::test]
 fn joining_a_grouped_tab_keeps_the_group_in_place_and_orders_tabs_as_panes(
     cx: &mut TestAppContext,

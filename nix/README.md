@@ -44,12 +44,39 @@ For NixOS:
 })
 ```
 
-For Home Manager:
+For Home Manager (using the `programs.ardia` module):
+
+```nix
+{ inputs, ... }:
+{
+  imports = [ inputs.ardia.homeManagerModules.default ];
+
+  programs.ardia = {
+    enable = true;
+    defaultBrowser = true;
+    # channel = "nightly";
+    # commandLineArgs = [ "--ozone-platform=x11" ];
+    # theme = "nord";
+    # settings = { tabLayout = "sidebar"; };
+  };
+}
+```
+
+Or add the package directly to `home.packages`:
 
 ```nix
 ({ pkgs, ... }: {
   home.packages = [ ardia.packages.${pkgs.stdenv.hostPlatform.system}.default ];
 })
+```
+
+You can also use the Nixpkgs overlay (`overlays.default`, which adds `pkgs.ardia` and `pkgs.ardia-nightly`):
+
+```nix
+{
+  nixpkgs.overlays = [ ardia.overlays.default ];
+  environment.systemPackages = [ pkgs.ardia ];
+}
 ```
 
 For Nightly, replace `.default` with `.nightly` in either example.

@@ -4,7 +4,7 @@
   inputs.nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
 
   outputs =
-    { nixpkgs, ... }:
+    { self, nixpkgs, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -32,7 +32,94 @@
         nightly = app nightly;
       };
 
-      checks.${system} = { inherit ardia nightly; };
+      overlays.default = final: _prev: {
+        inherit (self.packages.${final.stdenv.hostPlatform.system}) ardia;
+        ardia-nightly = self.packages.${final.stdenv.hostPlatform.system}.nightly;
+      };
+
+      homeManagerModules = {
+        default = import ./nix/hm-module.nix self;
+        ardia = import ./nix/hm-module.nix self;
+      };
+
+      checks.${system} =
+        let
+          evalHm =
+            ardiaCfg:
+            pkgs.lib.evalModules {
+              modules = [
+                self.homeManagerModules.default
+                {
+                  options.home.packages = pkgs.lib.mkOption {
+                    type = pkgs.lib.types.listOf pkgs.lib.types.package;
+                    default = [ ];
+                  };
+                  options.xdg.dataFile = pkgs.lib.mkOption {
+                    type = pkgs.lib.types.attrsOf pkgs.lib.types.anything;
+                    default = { };
+                  };
+                  options.xdg.mimeApps.defaultApplications = pkgs.lib.mkOption {
+                    type = pkgs.lib.types.attrsOf (pkgs.lib.types.listOf pkgs.lib.types.str);
+                    default = { };
+                  };
+                  config.programs.ardia = ardiaCfg;
+                }
+              ];
+              specialArgs = { inherit pkgs; };
+            };
+          fullHm = evalHm {
+            enable = true;
+            defaultBrowser = true;
+            commandLineArgs = [ "--ozone-platform=x11" ];
+            ublock.settings = {
+              blockAutoplayEverywhere = true;
+            };
+            theme = "nord";
+            themes.nord.dark.accent = "#88c0d0";
+            hooks.hooks = [ ];
+            instances.work = {
+              theme = "work";
+              settings = {
+                tabLayout = "top";
+              };
+            };
+            settings = {
+              tabLayout = "sidebar";
+            };
+          };
+          minimalHm = evalHm {
+            enable = true;
+            ublock.enable = false;
+            cli.enable = false;
+          };
+          nightlyHm = evalHm {
+            enable = true;
+            channel = "nightly";
+          };
+          fullPkg = builtins.head fullHm.config.home.packages;
+          minimalPkg = builtins.head minimalHm.config.home.packages;
+          nightlyPkg = builtins.head nightlyHm.config.home.packages;
+          configText = fullHm.config.xdg.dataFile."ardia-gpui/config/config.json".text;
+          themeText = fullHm.config.xdg.dataFile."ardia-gpui/config/themes/nord.json".text;
+          hooksText = fullHm.config.xdg.dataFile."ardia-gpui/config/hooks.json".text;
+          workConfigText = fullHm.config.xdg.dataFile."ardia-instances/work/config/config.json".text;
+          mimeHttps = fullHm.config.xdg.mimeApps.defaultApplications."x-scheme-handler/https";
+          hm-module = pkgs.runCommandLocal "ardia-hm-module-check" { } ''
+            test "${fullPkg.name}" = "ardia-wrapped-${ardia.version}"
+            test "${builtins.unsafeDiscardStringContext minimalPkg.drvPath}" != "${builtins.unsafeDiscardStringContext ardia.drvPath}"
+            test "${builtins.unsafeDiscardStringContext nightlyPkg.drvPath}" = "${builtins.unsafeDiscardStringContext nightly.drvPath}"
+            test '${configText}' = '{"settings":{"blockAutoplayEverywhere":true,"tabLayout":"sidebar"},"theme":"nord"}'
+            test '${themeText}' = '{"dark":{"accent":"#88c0d0"}}'
+            test '${hooksText}' = '{"hooks":[]}'
+            test '${workConfigText}' = '{"settings":{"tabLayout":"top"},"theme":"work"}'
+            test "${builtins.head mimeHttps}" = "ardia.desktop"
+            test "${builtins.toString (minimalHm.config.xdg.dataFile ? "ardia-gpui/config/config.json")}" = ""
+            touch "$out"
+          '';
+        in
+        {
+          inherit ardia nightly hm-module;
+        };
       formatter.${system} = pkgs.nixfmt;
     };
 }

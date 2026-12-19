@@ -8,6 +8,8 @@
   autoPatchelfHook,
   wrapGAppsHook3,
   desktop-file-utils,
+  enableContentBlocker ? true,
+  enableCli ? true,
   alsa-lib,
   at-spi2-core,
   cairo,
@@ -109,13 +111,19 @@ stdenvNoCC.mkDerivation (finalAttrs: {
 
   installPhase = ''
     runHook preInstall
-    mkdir -p "$out/bin" "$out/share" "$out/lib/ardia-cli/current"
+    mkdir -p "$out/bin" "$out/share" "$out/lib"
     cp -r share/{applications,icons} "$out/share/"
     cp -r lib/ardia "$out/lib/"
     cd "$out/lib/ardia"
-    tar -xzf cli/ardia-cli-${finalAttrs.version}-linux-x64.tar.gz \
-      --strip-components=1 -C "$out/lib/ardia-cli/current"
-    ln -s "$out/lib/ardia-cli/current/bin/ardia" "$out/bin/ardia-cli"
+    ${lib.optionalString enableCli ''
+      mkdir -p "$out/lib/ardia-cli/current"
+      tar -xzf cli/ardia-cli-${finalAttrs.version}-linux-x64.tar.gz \
+        --strip-components=1 -C "$out/lib/ardia-cli/current"
+      ln -s "$out/lib/ardia-cli/current/bin/ardia" "$out/bin/ardia-cli"
+    ''}
+    ${lib.optionalString (!enableContentBlocker) ''
+      rm -rf Resources/Extensions/ublock Resources/Extensions/ublock.fingerprint
+    ''}
     rm -r cli chrome-sandbox libqt5_shim.so ardia-update-verify
     ln -sf ${writeShellScript "ardia-update" ''
       [ "$#" -eq 1 ] && [ "$1" = kind ] || exit 1
@@ -129,14 +137,15 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   '';
 
   postFixup = ''
-    (
-      unset runtimeDependencies appendRunpaths
-      autoPatchelf "$out/lib/ardia-cli"
-    )
+    ${lib.optionalString enableCli ''
+      (
+        unset runtimeDependencies appendRunpaths
+        autoPatchelf "$out/lib/ardia-cli"
+      )
+    ''}
     autoPatchelf "$out/lib/ardia"
-    makeQtWrapper "$out/lib/ardia/ardia-launch" "$out/bin/ardia" \
-      "''${gappsWrapperArgs[@]}" \
-      --set-default ARDIA_CLI_HOME "$out/lib/ardia-cli" \
+    wrapperArgs=(
+      "''${gappsWrapperArgs[@]}"
       --prefix PATH : "${
         lib.makeBinPath [
           coreutils
@@ -144,6 +153,11 @@ stdenvNoCC.mkDerivation (finalAttrs: {
           xdg-utils
         ]
       }"
+    )
+    ${lib.optionalString enableCli ''
+      wrapperArgs+=(--set-default ARDIA_CLI_HOME "$out/lib/ardia-cli")
+    ''}
+    makeQtWrapper "$out/lib/ardia/ardia-launch" "$out/bin/ardia" "''${wrapperArgs[@]}"
   '';
 
   doInstallCheck = true;
@@ -151,13 +165,17 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     runHook preInstallCheck
     "$out/lib/ardia/ardia" --version
     "$out/bin/ardia" --json --version
-    "$out/bin/ardia-cli" --version
+    ${lib.optionalString enableCli ''
+      "$out/bin/ardia-cli" --version
+    ''}
     desktop-file-validate "$out"/share/applications/*.desktop
     test "$(cat "$out/lib/ardia/VERSION")" = "${finalAttrs.version}"
     test "$(env -i "$out/lib/ardia/ardia-update" kind)" = managed
     test "$(cat "$out/lib/ardia/package-manager")" = nix
     if "$out/lib/ardia/ardia-update" install "$TMPDIR"; then exit 1; fi
-    test -s "$out/lib/ardia/Resources/Extensions/ublock/manifest.json"
+    ${lib.optionalString enableContentBlocker ''
+      test -s "$out/lib/ardia/Resources/Extensions/ublock/manifest.json"
+    ''}
     test -s "$out/share/icons/hicolor/256x256/apps/ardia.png"
     runHook postInstallCheck
   '';

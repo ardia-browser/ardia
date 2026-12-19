@@ -801,6 +801,24 @@
   "synced": true
  },
  {
+  "key": "showNewTabButton",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "showNavButtons",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "tidyTabs",
   "schema": {
    "type": "boolean"

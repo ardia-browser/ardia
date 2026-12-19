@@ -1802,6 +1802,10 @@ impl UiHost for AppCoordinator {
         self.take_page_swipes_of(window_id)
     }
 
+    fn cancel_page_swipes(&self, window: &WindowId) {
+        self.cancel_page_swipes_of(window);
+    }
+
     fn note_swipe_list(&self, window_id: &WindowId, open: bool) {
         self.note_swipe_list_of(window_id, open);
     }

@@ -13,7 +13,9 @@ use crate::sidebar::motion_clock;
 use crate::window::layout::Rect;
 use crate::window::page_overlays::{HistoryDirection, HistoryItem, NavigationStep, history_items};
 
+mod activity;
 mod render;
+use activity::Activity;
 
 pub const SWIPE_UNIT: f32 = 75.0;
 pub const CAPSULE_SIZE: f32 = 72.0;
@@ -77,6 +79,22 @@ pub struct SwipeEffects {
     pub haptics: Vec<SwipeHaptic>,
     pub commit: Option<(TabId, SwipeCommit)>,
     pub list_open: Option<bool>,
+}
+
+pub(crate) fn context_changed(
+    before: &BrowserState,
+    after: &BrowserState,
+    window: &WindowId,
+) -> bool {
+    fn context<'a>(
+        state: &'a BrowserState,
+        window: &WindowId,
+    ) -> Option<(&'a ardia_state::ProfileId, Option<&'a TabId>)> {
+        let current = state.window(window.as_str())?;
+        Some((&current.profile_id, current.active_tab()))
+    }
+    !std::sync::Arc::ptr_eq(&before.windows, &after.windows)
+        && context(before, window) != context(after, window)
 }
 
 pub fn confirmed_wash() -> Hsla {
@@ -248,7 +266,7 @@ pub struct Shown {
 #[derive(Clone, Debug)]
 pub struct SwipeOverlay {
     shown: Option<Shown>,
-    active: bool,
+    activity: Activity,
     pane_height: f32,
     height: f32,
     width: f32,
@@ -277,7 +295,7 @@ impl Default for SwipeOverlay {
     fn default() -> Self {
         SwipeOverlay {
             shown: None,
-            active: false,
+            activity: Activity::default(),
             pane_height: 0.0,
             height: 0.0,
             width: CAPSULE_SIZE,
@@ -318,7 +336,20 @@ impl SwipeOverlay {
     }
 
     pub fn list_open(&self) -> bool {
-        self.shown.as_ref().is_some_and(|s| s.list.is_some())
+        self.activity
+            .list_open(self.shown.as_ref().is_some_and(|s| s.list.is_some()))
+    }
+
+    pub(crate) fn clear(&mut self, host: &dyn UiHost, window: &WindowId) -> bool {
+        host.cancel_page_swipes(window);
+        let visible = self.shown.is_some() || !self.leaving.is_empty();
+        if visible {
+            *self = Self {
+                pane_height: self.pane_height,
+                ..Self::default()
+            };
+        }
+        visible
     }
 
     fn reset(
@@ -333,7 +364,7 @@ impl SwipeOverlay {
         let mut previous = std::mem::take(self);
         let mut leaving = std::mem::take(&mut previous.leaving);
         if previous.shown.is_some() && !motion_clock::still() {
-            if previous.active {
+            if previous.activity.tracking() {
                 previous.dismiss(Duration::ZERO, &mut SwipeEffects::default(), now);
             }
             leaving.push(previous);
@@ -344,7 +375,7 @@ impl SwipeOverlay {
             pane_height,
             items,
             leaving,
-            active: true,
+            activity: Activity::Tracking,
             top: Sprung::at(height / 2.0 - CAPSULE_SIZE / 2.0),
             shown: Some(Shown {
                 tab: tab.clone(),
@@ -415,7 +446,11 @@ impl SwipeOverlay {
     }
 
     fn present_list(&mut self, out: &mut SwipeEffects, now: Instant) {
-        if !self.active || self.list_open() || !self.confirmed() || self.items.len() < 2 {
+        if !self.activity.tracking()
+            || self.list_open()
+            || !self.confirmed()
+            || self.items.len() < 2
+        {
             return;
         }
         let fit = list_fit(self.height);
@@ -484,15 +519,15 @@ impl SwipeOverlay {
 
     fn dismiss(&mut self, delay: Duration, out: &mut SwipeEffects, now: Instant) {
         self.idle_at = None;
-        self.active = false;
+        out.list_open = self
+            .activity
+            .dismiss(self.shown.as_ref().is_some_and(|s| s.list.is_some()))
+            .or(out.list_open);
         let fade = self.fade.value(now);
         let scale = self.scale.value(now);
         self.fade = delayed(fade, 0.0, delay, now);
         self.scale = delayed(scale, 0.01, delay, now);
         self.gone_at = Some(now + delay + duration::BASE);
-        if self.list_open() {
-            out.list_open = Some(false);
-        }
     }
 
     fn commit(
@@ -524,7 +559,7 @@ impl SwipeOverlay {
                 out.list_open = Some(false);
             }
         }
-        if !self.active || self.shown.as_ref().is_none_or(|s| s.tab != event.tab) {
+        if !self.activity.tracking() || self.shown.as_ref().is_none_or(|s| s.tab != event.tab) {
             return out;
         }
         let direction = event.direction;
@@ -828,6 +863,28 @@ mod tests {
         );
         assert_eq!(out.commit, Some((TabId::new("t"), SwipeCommit::Offset(-3))));
         assert_eq!(out.list_open, Some(false));
+        assert!(!o.list_open());
+    }
+
+    #[test]
+    fn every_exit_closes_an_open_list_even_during_the_fade() {
+        let now = Instant::now();
+        for phase in [
+            SwipePhase::Began,
+            SwipePhase::Swipe,
+            SwipePhase::Cancelled,
+            SwipePhase::Ended,
+        ] {
+            let mut overlay = SwipeOverlay::default();
+            step(&mut overlay, SwipePhase::Began, 100.0, 3, now);
+            let later = now + LIST_IDLE;
+            assert_eq!(overlay.tick(later).list_open, Some(true));
+            let out = step(&mut overlay, phase, 5.0, 3, later);
+            assert_eq!(out.list_open, Some(false));
+            assert!(!overlay.list_open());
+            overlay.tick(later + LIST_IDLE);
+            assert!(!overlay.list_open());
+        }
     }
 
     #[test]

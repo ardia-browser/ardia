@@ -20,39 +20,8 @@ mod platform;
 
 pub use platform::*;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Owner {
-    #[default]
-    Gpui,
-    Page,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    Gpui,
-    Page { hit_page: bool },
-}
-
-impl Owner {
-    pub fn takes(&mut self, source: Source, phase: ScrollPhase) -> bool {
-        if phase == ScrollPhase::Began
-            && let Source::Page { hit_page } = source
-        {
-            *self = if hit_page { Owner::Page } else { Owner::Gpui };
-        }
-        let takes = match source {
-            Source::Gpui => *self == Owner::Gpui,
-            Source::Page { .. } => *self == Owner::Page,
-        };
-        if takes
-            && matches!(source, Source::Page { .. })
-            && matches!(phase, ScrollPhase::Ended | ScrollPhase::Cancelled)
-        {
-            *self = Owner::Gpui;
-        }
-        takes
-    }
-}
+mod owner;
+pub use owner::{Owner, Source};
 
 #[derive(Default)]
 pub struct PageSwipes {
@@ -205,7 +174,22 @@ impl AppCoordinator {
         } else {
             input.phase
         };
-        if !owner.takes(source, phase) {
+        let takes = owner.takes(source, phase);
+        let interrupted = if (takes || matches!(source, Source::Page { .. }))
+            && matches!(input.phase, ScrollPhase::MayBegin | ScrollPhase::Began)
+            && let Some((window, swipe)) = tracker.interrupt()
+        {
+            lists.remove(&window);
+            enqueue(queued, window, swipe);
+            true
+        } else {
+            false
+        };
+        if !takes {
+            drop(guard);
+            if interrupted {
+                self.signal.emit(HostTopics::PAGE);
+            }
             return false;
         }
         let mut lookup = Lookup {
@@ -233,7 +217,7 @@ impl AppCoordinator {
             true
         });
         drop(guard);
-        if emitted.is_some() || settled {
+        if interrupted || emitted.is_some() || settled {
             self.signal.emit(HostTopics::PAGE);
         }
         swallow
@@ -304,7 +288,12 @@ impl AppCoordinator {
         let Some((window, swipe)) = tracker.discrete(dx, &mut lookup) else {
             return false;
         };
+        if let Some((old, cancelled)) = tracker.interrupt() {
+            lists.remove(&old);
+            enqueue(queued, old, cancelled);
+        }
         enqueue(queued, window, swipe);
+        guard.owner = Owner::default();
         drop(guard);
         self.signal.emit(HostTopics::PAGE);
         true
@@ -353,6 +342,16 @@ impl AppCoordinator {
 
     pub(crate) fn take_page_swipes_of(&self, window: &WindowId) -> Vec<PageSwipe> {
         swipes().lock().queued.remove(window).unwrap_or_default()
+    }
+
+    pub(crate) fn cancel_page_swipes_of(&self, window: &WindowId) {
+        let mut swipes = swipes().lock();
+        swipes.queued.remove(window);
+        swipes.lists.remove(window);
+        if swipes.tracker.window() == Some(window) {
+            swipes.tracker = SwipeTracker::default();
+            swipes.owner = Owner::default();
+        }
     }
 
     pub(crate) fn note_swipe_list_of(&self, window: &WindowId, open: bool) {

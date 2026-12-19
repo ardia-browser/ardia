@@ -11,6 +11,7 @@ use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image, Window};
 
 pub use crate::onboarding::OnboardingRecord;
 use crate::pages::reader::ReaderStatus;
+use crate::window::swipe_overlay::PageSwipe;
 pub use dispatched_new_tab::DispatchedNewTab;
 
 mod dispatched_new_tab;
@@ -950,12 +951,11 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn take_page_swipes(
-        &self,
-        _window_id: &WindowId,
-    ) -> Vec<crate::window::swipe_overlay::PageSwipe> {
+    fn take_page_swipes(&self, _window_id: &WindowId) -> Vec<PageSwipe> {
         Vec::new()
     }
+
+    fn cancel_page_swipes(&self, _window: &WindowId) {}
 
     fn note_swipe_list(&self, _window_id: &WindowId, _open: bool) {}
 

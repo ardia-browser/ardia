@@ -66,6 +66,7 @@ mod hot_reload;
 mod menu_focus;
 mod overlay_catcher;
 mod overlay_claims;
+mod page_swipes;
 #[cfg(test)]
 mod quiet_bar_tests;
 mod store_draw;
@@ -464,6 +465,11 @@ impl BrowserWindowView {
                 {
                     crate::sidebar::tab_switcher::cancel(this.window_id.as_str());
                     ardia_telemetry::counts::count("tab_switcher_dismissed_by_leaving");
+                    cx.notify();
+                }
+                if !window.is_window_active()
+                    && this.swipe.clear(this.host.as_ref(), &this.window_id)
+                {
                     cx.notify();
                 }
                 this.window_left_key(window, cx);
@@ -896,30 +902,6 @@ impl BrowserWindowView {
         }
     }
 
-    fn page_swipes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = crate::sidebar::motion_clock::now();
-        for swipe in self.host.take_page_swipes(&self.window_id) {
-            let host = Arc::clone(&self.host);
-            let items = crate::window::swipe_overlay::items_for(host.as_ref(), &swipe.tab);
-            let out = self
-                .swipe
-                .on_swipe(&swipe, self.swipe.pane_height(), items, now);
-            let state = Arc::clone(&self.state);
-            let effects = crate::plugins::hooks::swipe(out, self.window_id.as_str(), cx);
-            if effects.commit.is_some() {
-                ardia_telemetry::counts::count("page_swipe_commits");
-            }
-            for msg in crate::window::swipe_overlay::effects_msgs(
-                &state,
-                host.as_ref(),
-                &self.window_id,
-                effects,
-            ) {
-                self.handle(msg, window, cx);
-            }
-        }
-    }
-
     pub fn sidebar_drawn(&self) -> Option<Arc<BrowserState>> {
         self.sidebar_state
             .as_ref()
@@ -1020,6 +1002,11 @@ impl BrowserWindowView {
             && next.profile_order.contains(&after.profile_id)
         {
             crate::primitives::haptics::space_switch_tick();
+        }
+        if crate::window::swipe_overlay::context_changed(&self.state, &next, &self.window_id)
+            && self.swipe.clear(self.host.as_ref(), &self.window_id)
+        {
+            cx.notify();
         }
         let previous_page = self
             .state
@@ -2961,6 +2948,9 @@ impl BrowserWindowView {
     }
 
     pub(crate) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.swipe.clear(self.host.as_ref(), &self.window_id) {
+            cx.notify();
+        }
         if crate::content::pane_drag::cancel(window, cx) {
             cx.notify();
             return;

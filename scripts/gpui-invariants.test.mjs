@@ -187,7 +187,7 @@ test("macOS key activation queues drawing outside the native callback", () => {
 test("macOS display notifications cannot interrupt a pending Metal frame", () => {
   const window = maskLiterals(production(read("third_party/gpui/gpui_macos/src/window.rs")));
   const commit = rustFns(window).find((fn) => fn.name === "present_commit_frame").body.split(/\.stop_display_link\s*\(/)[0];
-  assert.match(commit, /frames\.is_attached\(\)\s*&& frames\.has_follow_up\(\)\s*&& !lock\.native_window\(\)\.inLiveResize\(\)\s*\{\s*lock\.commit_request\.hand_off_to_next_frame\(\);\s*return;/);
+  assert.match(commit, /frames\.is_attached\(\)\s*&& frames\.has_follow_up\(\)\s*&& !lock\.native_window\(\)\.inLiveResize\(\)\s*&& lock\.commit_request\.defer_to_link\(\)\s*\{[\s\S]*?\.yield_until\([\s\S]*?schedule_commit_display\(window_state\);/);
 });
 
 test("macOS link frames already bound to chrome surfaces keep their display driver", () => {

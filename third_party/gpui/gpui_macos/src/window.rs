@@ -78,7 +78,10 @@ mod composited_groups;
 mod deferred_presents;
 mod drawable_parking;
 pub(crate) mod external_drag_source;
+#[cfg(test)]
+mod frame_sequences;
 use external_drag_source::ExternalDragSource;
+mod drawable_budget;
 mod external_drop;
 mod first_frame;
 mod frame_drawable;
@@ -98,7 +101,7 @@ mod underlay;
 mod visual_effect;
 
 pub(crate) const WINDOW_STATE_IVAR: &CStr = c"windowState";
-const PRESENT_RETRIES: u32 = 3;
+use drawable_budget::PRESENT_RETRIES;
 
 static RESTORES_WORKSPACE_AT_LAUNCH_DEFAULT: Once = Once::new();
 
@@ -5922,8 +5925,14 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         && frames.is_attached()
         && frames.has_follow_up()
         && !lock.native_window().inLiveResize()
+        && lock.commit_request.defer_to_link()
     {
-        lock.commit_request.hand_off_to_next_frame();
+        let interval = lock.cached_refresh_interval().clamp(1.0 / 60.0, 1.0 / 24.0);
+        lock.commit_request.yield_until(
+            std::time::Instant::now() + std::time::Duration::from_secs_f64(2.0 * interval),
+        );
+        drop(lock);
+        schedule_commit_display(window_state);
         return;
     }
     if let Some(mut callback) = lock.request_frame_callback.take() {
@@ -6097,6 +6106,7 @@ extern "C" fn commit_display_before_waiting(
         BeforeWaiting::Commit => present_commit_frame(&state),
         BeforeWaiting::AfterCallback | BeforeWaiting::YieldFor(_) => {
             let lock = state.lock();
+            let deadline = lock.commit_request.link_deadline();
             let background = lock.background_executor.clone();
             let weak = Rc::downgrade(&state);
             lock.foreground_executor
@@ -6105,7 +6115,10 @@ extern "C" fn commit_display_before_waiting(
                         background.timer(remaining).await;
                     }
                     layout_writes::after_callbacks().await;
-                    if let Some(state) = weak.upgrade() {
+                    if let Some(state) = weak.upgrade()
+                        && (deadline.is_none()
+                            || state.lock().commit_request.link_deadline() == deadline)
+                    {
                         schedule_commit_display(&state);
                     }
                 })

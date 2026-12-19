@@ -18,6 +18,13 @@ use crate::primitives::text_input::TextInput;
 use crate::sidebar::model::Sections;
 use crate::window::layout::ChromeLayout;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SidebarReveal {
+    #[default]
+    Automatic,
+    Hover,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChromeUi {
     pub live_feed: Option<Arc<crate::sidebar::live_folders::LiveFeed>>,
@@ -29,6 +36,7 @@ pub struct ChromeUi {
     pub overlay_closed_epoch: u64,
     pub edge: bool,
     pub peek_hover: bool,
+    pub(crate) sidebar_reveal: SidebarReveal,
     pub sidebar_drag: Option<f32>,
     pub toast_hold: crate::popovers::toast::ToastHold,
     pub new_tab_bar_unasked: bool,

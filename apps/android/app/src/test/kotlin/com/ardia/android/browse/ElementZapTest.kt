@@ -97,6 +97,54 @@ class ElementZapTest {
     }
 
     @Test
+    fun interruptedRestoresSurviveOtherSitesAndFailedWrites() {
+        val writes = ZapWrites()
+        val first = InterruptedRestore("a.example", listOf("#a"), 0L)
+        val second = InterruptedRestore("b.example", listOf("#b"), 0L)
+        writes.offer(first)
+        writes.offer(second)
+        assertEquals(first, writes.interruptedRestore.value)
+        assertTrue(writes.begin(first.host))
+        assertFalse(writes.begin(first.host, first.sequence))
+        assertEquals(second, writes.interruptedRestore.value)
+        writes.finish(first.host)
+        writes.dismiss(first)
+        assertEquals(first.selectors, writes.interruptedRestore.value?.selectors)
+        assertTrue(writes.begin(first.host))
+        writes.commit(first.host)
+        writes.finish(first.host)
+        assertEquals(second, writes.interruptedRestore.value)
+    }
+
+    @Test
+    fun capacityRetryRemainsAvailableAfterAnotherSitesUndo() {
+        val writes = ZapWrites()
+        val retry = InterruptedRestore("a.example", listOf("#a"), 0L, atCapacity = true)
+        val other = InterruptedRestore("b.example", listOf("#b"), 0L)
+        writes.offer(retry)
+        writes.offer(other)
+        assertEquals(other, writes.interruptedRestore.value)
+        writes.dismiss(other)
+        assertEquals(retry, writes.interruptedRestore.value)
+        writes.dismiss(retry)
+        assertEquals(null, writes.interruptedRestore.value)
+    }
+
+    @Test
+    fun passiveSnapshotsCannotOverwriteActiveOrCommittedWrites() {
+        val writes = ZapWrites()
+        val host = "a.example"
+        val sequence = writes.version(host)
+        assertTrue(writes.begin(host))
+        assertFalse(writes.canApplyRead(host, sequence))
+        assertTrue(writes.canApplyRead("b.example", 0L))
+        val committed = writes.commit(host)
+        writes.finish(host)
+        assertFalse(writes.canApplyRead(host, sequence))
+        assertTrue(writes.canApplyRead(host, committed))
+    }
+
+    @Test
     fun interruptedUndoCannotRaceANewerClearAndCanRetryFailedWrites() {
         val writes = ZapWrites()
         val host = "example.com"

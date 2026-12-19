@@ -3,6 +3,7 @@ package com.ardia.android.browse
 import android.webkit.WebView
 import com.ardia.browser.BrowserUrl
 import com.ardia.browser.Page
+import com.ardia.mobile.CoreException
 import com.ardia.mobile.HiddenElements
 import java.util.WeakHashMap
 import kotlin.coroutines.resume
@@ -84,7 +85,12 @@ data class ZapState(
     }
 }
 
-internal class InterruptedRestore(val host: String, val selectors: List<String>, val sequence: Long)
+internal class InterruptedRestore(
+    val host: String,
+    val selectors: List<String>,
+    val sequence: Long,
+    val atCapacity: Boolean = false,
+)
 
 private data class SavedRules(val selectors: List<String>, val removed: List<String> = emptyList())
 
@@ -94,13 +100,45 @@ internal class ZapWrites {
 
     fun version(host: String) = versions[host] ?: 0L
 
-    fun begin(host: String, expected: Long = version(host)) =
-        expected == version(host) && active.add(host)
+    private val pending = linkedMapOf<String, InterruptedRestore>()
+    private val notice = MutableStateFlow<InterruptedRestore?>(null)
+    val interruptedRestore = notice.asStateFlow()
 
-    fun commit(host: String): Long = (version(host) + 1).also { versions[host] = it }
+    fun canApplyRead(host: String, sequence: Long) = host !in active && version(host) == sequence
+
+    fun begin(host: String, expected: Long = version(host)): Boolean {
+        if (expected != version(host) || !active.add(host)) return false
+        updateNotice()
+        return true
+    }
+
+    fun commit(host: String): Long {
+        pending.remove(host)
+        return (version(host) + 1).also { versions[host] = it }
+    }
+
+    fun offer(edit: InterruptedRestore) {
+        if (edit.sequence != version(edit.host)) return
+        pending.remove(edit.host)
+        pending[edit.host] = edit
+        updateNotice()
+    }
+
+    fun dismiss(edit: InterruptedRestore) {
+        if (notice.value !== edit) return
+        pending.remove(edit.host, edit)
+        updateNotice()
+    }
 
     fun finish(host: String) {
         active.remove(host)
+        pending[host]?.let { pending[host] = InterruptedRestore(host, it.selectors, it.sequence, it.atCapacity) }
+        updateNotice()
+    }
+
+    private fun updateNotice() {
+        val available = pending.values.filterNot { it.host in active }
+        notice.value = available.firstOrNull { !it.atCapacity } ?: available.firstOrNull()
     }
 }
 
@@ -111,15 +149,14 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     private val countsFlow = MutableStateFlow<Map<String, Int>>(emptyMap())
     val hiddenCounts: StateFlow<Map<String, Int>> = countsFlow.asStateFlow()
 
-    private val interrupted = MutableStateFlow<InterruptedRestore?>(null)
-    internal val interruptedRestore = interrupted.asStateFlow()
+    private val writes = ZapWrites()
+    internal val interruptedRestore = writes.interruptedRestore
 
     private var session: ZapSession? = null
     private var page: Page? = null
     private var polling: Job? = null
     private var revision = 0
     private var selectionEpoch = 0L
-    private val writes = ZapWrites()
 
     private fun showing(target: Page, host: String): Boolean =
         browser.shownPage.value === target && hostOf(target.state.value.url) == host
@@ -157,7 +194,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         } catch (_: Exception) {
             return countsFlow.value[site] ?: 0
         }
-        if (sequence != writes.version(site)) return countsFlow.value[site] ?: 0
+        if (!writes.canApplyRead(site, sequence)) return countsFlow.value[site] ?: 0
         countsFlow.value = countsFlow.value + (site to count)
         return count
     }
@@ -251,19 +288,21 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     private fun mutate(current: ZapSession, target: Page, action: suspend () -> SavedRules) {
         val before = state.value ?: return
         val host = current.host
-        if (before.busy || !writes.begin(host)) return
+        if (before.busy || !writes.begin(host)) {
+            browser.notice("Saving hidden items. Try again in a moment.")
+            return
+        }
         stateFlow.value = before.copy(busy = true)
         scope.launch {
             try {
                 if (session !== current || page !== target || !showing(target, host)) return@launch
                 val saved = action()
                 val sequence = writes.commit(host)
-                if (interrupted.value?.host == host) interrupted.value = null
                 if (saved.removed.isNotEmpty()) {
                     if (session === current && showing(target, host)) {
                         stateFlow.value = state.value?.record(ZapChange.Cleared(saved.removed))
                     } else {
-                        interrupted.value = InterruptedRestore(host, saved.removed, sequence)
+                        writes.offer(InterruptedRestore(host, saved.removed, sequence))
                     }
                 }
                 applyRules(host, saved.selectors, committed = true)
@@ -279,8 +318,11 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     }
 
     internal fun finishRestoreNotice(edit: InterruptedRestore, undo: Boolean) {
-        if (!interrupted.compareAndSet(edit, null) || !undo) return
-        if (!writes.begin(edit.host, edit.sequence)) return
+        if (!undo) return writes.dismiss(edit)
+        if (writes.interruptedRestore.value !== edit || !writes.begin(edit.host, edit.sequence)) {
+            browser.notice("Undo unavailable while hidden items are changing.")
+            return
+        }
         scope.launch {
             try {
                 val saved = elements.restoreForHost(edit.host, edit.selectors)
@@ -288,11 +330,10 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
                 applyRules(edit.host, saved, committed = true)
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
-            } catch (_: Exception) {
-                if (writes.version(edit.host) == edit.sequence) {
-                    interrupted.compareAndSet(null, InterruptedRestore(edit.host, edit.selectors, edit.sequence))
-                }
-                browser.notice("Couldn't undo the restore")
+            } catch (error: Exception) {
+                val atCapacity = error is CoreException.TooLarge
+                writes.offer(InterruptedRestore(edit.host, edit.selectors, edit.sequence, atCapacity))
+                if (!atCapacity) browser.notice("Couldn't undo the restore. Try again.")
             } finally {
                 writes.finish(edit.host)
             }
@@ -354,12 +395,12 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (_: Exception) {
-            if (sequence != writes.version(host) || !showing(target, host) || page !== target || session?.host != host) return
+            if (!writes.canApplyRead(host, sequence) || !showing(target, host) || page !== target || session?.host != host) return
             val model = state.value ?: return
             stateFlow.value = model.onReadFailure(countsFlow.value[host] ?: 0)
             return
         }
-        if (sequence != writes.version(host) || !showing(target, host)) return
+        if (!writes.canApplyRead(host, sequence) || !showing(target, host)) return
         applyRules(host, selectors, committed = false)
     }
 

@@ -5491,6 +5491,23 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertEqual(prefixes, {"generated::"})
         self.assertEqual(direct, set())
 
+    def test_scan_source_tree_treats_macos_swift_shims_as_macos_only_cfgs(self):
+        src = self.root / "src"
+        src.mkdir(parents=True, exist_ok=True)
+        (src / "lib.rs").write_text(
+            "#[cfg(popover_shim)]\nmod swift {\n    #[test]\n    fn shim_test() {}\n}\n"
+            "#[cfg(test)]\nmod tests {\n    #[cfg(translate_shim)]\n    #[test]\n    fn loads_translate() {}\n}\n",
+            encoding="utf-8",
+        )
+        prefixes, direct = gpui.scan_source_tree(src, "macos")
+        self.assertEqual(prefixes, {"swift::"})
+        self.assertEqual(direct, {("tests", "loads_translate")})
+        planner = gpui.planner_cfg_helpers()
+        self.assertEqual(planner.cfg_platforms("popover_shim"), {"macos"})
+        self.assertEqual(planner.cfg_platforms("translate_shim"), {"macos"})
+        self.assertEqual(planner.cfg_platforms("not(popover_shim)"), {"linux", "windows"})
+        self.assertFalse(gpui.selects_platform(planner.cfg_platforms("not(popover_shim)"), "macos"))
+
 
 if __name__ == "__main__":
     unittest.main()

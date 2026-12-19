@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { SHELL_PREFIX, closeAllApps, killAllAppsNow, launchArdia, launchArguments, launchEnvironment } from "./lib/ardia.mjs";
 import { connectCdp, evaluate } from "./lib/cdp.mjs";
 import { errorText, js, nonce, until, withDeadline } from "./lib/util.mjs";
-import { selfieKeys } from "./ubo-seed.mjs";
+import { selfieKeys, snapshotProblem } from "./ubo-seed.mjs";
 
 export const USAGE = `Usage: node scripts/linux/smoke.mjs --package <Ardia-*linux-<cpu>*.tar.xz|.deb|.rpm|.AppImage> --results <dir> [--cpu x64|arm64] [--timeout-ms N] [--keep] [--allow-old-engine]
 
@@ -100,7 +100,10 @@ export function uboSeedProblems(seedText, start, storageSource) {
   if (typeof storage.version !== "string" || !storage.version) problems.push("the seed has no version");
   if (!Array.isArray(storage.selectedFilterLists)) problems.push("the seed has no list selection");
   try {
-    for (const key of selfieKeys(storageSource)) if (typeof storage[key] !== "string" || !storage[key]) problems.push(`the seed has no ${key}`);
+    for (const key of selfieKeys(storageSource)) {
+      const problem = snapshotProblem(key, storage[key]);
+      if (problem) problems.push(`the seed has ${problem}`);
+    }
   } catch (error) {
     problems.push(errorText(error));
   }

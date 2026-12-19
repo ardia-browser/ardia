@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { componentsState, sidesProblems, STARTUP_COMPONENTS, templateProblems, templateSizes, waitForStartupComponents } from "./template-state.mjs";
-import { UBO_ID, uboSettled, uboSignature } from "./ubo-cache.mjs";
+import { UBO_ID, UBO_SNAPSHOT_KEYS, uboSettled, uboSignature } from "./ubo-cache.mjs";
 
 const withData = (fn) => async () => {
   const data = mkdtempSync(join(tmpdir(), "bench-template-"));
@@ -66,6 +66,30 @@ test("sides straddling the Helium uBO switch pass, a half-seeded side is still r
   assert.deepEqual(sidesProblems([withStore(48), withStore(76.8)]), []);
   assert.match(sidesProblems([withStore(48), withStore(77)]).join(), /differ 1\.60×/);
   assert.equal(sidesProblems([good, withStore(66)]).length, 1);
+});
+
+const records = UBO_SNAPSHOT_KEYS.map((key) => `${key}#1`);
+const uboSelfies = { local: UBO_SNAPSHOT_KEYS, indexedDB: records, pointers: Object.fromEntries(UBO_SNAPSHOT_KEYS.map((key, i) => [key, records[i]])) };
+const pointerOnly = (uboStoreMB, uboBlobsMB = good.sizes.uboBlobsMB) => ({ ...good, uboSelfies, sizes: { ...good.sizes, uboStoreMB, uboBlobsMB } });
+
+test("a pointer-only template keeps a small store and the same blobs, and a torn one is still held to the full store", () => {
+  assert.deepEqual(templateProblems(pointerOnly(1)), []);
+  assert.deepEqual(templateProblems(pointerOnly(15)), []);
+  assert.match(templateProblems(pointerOnly(0.9)).join(), /uBO's store is 0\.9 MB, outside 1–15 MB/);
+  assert.match(templateProblems(pointerOnly(34.6)).join(), /uBO's store is 34\.6 MB, outside 1–15 MB/);
+  assert.match(templateProblems(pointerOnly(8, 14.9)).join(), /blobs are 14\.9 MB, outside 15–40 MB/);
+  assert.match(templateProblems({ ...pointerOnly(8), uboSelfies: { ...uboSelfies, indexedDB: records.slice(1) } }).join(), /uBO's store is 8\.0 MB, outside 25–85 MB/);
+  assert.match(templateProblems({ ...withStore(8), uboSelfies: null }).join(), /outside 25–85 MB/);
+});
+
+test("pointer-only sides are compared by their blobs too, and a mixed pair by its blobs alone", () => {
+  assert.deepEqual(sidesProblems([pointerOnly(8), pointerOnly(9)]), []);
+  assert.deepEqual(sidesProblems([pointerOnly(8, 20), pointerOnly(8, 32)]), []);
+  assert.match(sidesProblems([pointerOnly(8, 20), pointerOnly(8, 32.2)]).join(), /uBO IndexedDB blobs differ 1\.61× \(20\.0 vs 32\.2 MB\)/);
+  assert.match(sidesProblems([pointerOnly(5), pointerOnly(8.1)]).join(), /uBO stores differ 1\.62×/);
+  assert.deepEqual(sidesProblems([withStore(49.1), pointerOnly(8)]), []);
+  assert.match(sidesProblems([withStore(49.1), pointerOnly(8, 34)]).join(), /^the templates' uBO IndexedDB blobs differ 1\.60×/);
+  assert.deepEqual(sidesProblems([good, { ...good, sizes: { ...good.sizes, uboBlobsMB: 39 } }]), []);
 });
 
 test("uBO's store counts as settled only once its LevelDB log is flushed, and its signature sees blob writes", withData((data) => {

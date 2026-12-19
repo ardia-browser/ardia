@@ -16,6 +16,10 @@ pub enum Reason {
         folder: PathBuf,
         limit: usize,
     },
+    TooManyFiles {
+        count: usize,
+        limit: usize,
+    },
     Unreadable {
         path: PathBuf,
         problem: String,
@@ -43,7 +47,7 @@ fn quoted(path: &Path) -> String {
 
 impl Reason {
     pub fn incomplete_read(&self) -> bool {
-        !matches!(self, Reason::NotSaved { .. })
+        !matches!(self, Reason::NotSaved { .. } | Reason::TooManyFiles { .. })
     }
 
     pub fn kind(&self) -> &'static str {
@@ -54,6 +58,7 @@ impl Reason {
             Reason::TooLarge { .. } => "copy_too_large",
             Reason::Grew { .. } => "document_grew",
             Reason::TooMany { .. } => "too_many_entries",
+            Reason::TooManyFiles { .. } => "too_many_files",
             Reason::Unreadable { .. } => "unreadable",
             Reason::NotSaved { .. } => "not_saved",
         }
@@ -85,6 +90,9 @@ impl Reason {
             Reason::TooMany { folder, limit } => format!(
                 "{} holds more than {limit} items, too many for Ardia to look through.",
                 quoted(folder)
+            ),
+            Reason::TooManyFiles { count, limit } => format!(
+                "Your tabs and settings are in {count} files, more than the {limit} Ardia can copy."
             ),
             Reason::Unreadable { path, problem } => {
                 format!("Ardia couldn't read {}: {problem}.", quoted(path))

@@ -2,10 +2,10 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 use super::files::{Budget, scan};
-use super::reason::read_problem;
+use super::reason::{incomplete, read_problem};
 use super::{
     ADOPTED_FILE, BACKUPS_DIR, ENGINE_DIR, ENGINE_FILES, ENGINE_ROOT_FILES, LIMITS, Limits,
-    MANIFEST_FILE, MANIFEST_VERSION, MAX_ENTRIES, read_regular, real_dir, regular_file,
+    MANIFEST_FILE, MANIFEST_VERSION, MAX_ENTRIES, Reason, read_regular, real_dir, regular_file,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,10 +187,10 @@ pub(super) fn kept_sources(data_dir: &Path) -> std::io::Result<Vec<String>> {
         }
     }
     if sources.len() > MAX_ENTRIES {
-        return Err(std::io::Error::other(format!(
-            "{} documents to keep, over the {MAX_ENTRIES} a backup holds",
-            sources.len()
-        )));
+        return Err(incomplete(Reason::TooManyFiles {
+            count: sources.len(),
+            limit: MAX_ENTRIES,
+        }));
     }
     sources.sort();
     Ok(sources)

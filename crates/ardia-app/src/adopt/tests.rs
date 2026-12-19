@@ -833,6 +833,21 @@ fn backup_manifest_scan_and_partial_limits_are_enforced() {
 }
 
 #[test]
+fn a_folder_with_more_documents_than_a_backup_holds_says_so() {
+    let d = react_native_folder();
+    for n in 1..=MAX_ENTRIES {
+        fs::write(d.join(format!("part-{n}.nns")), "part").unwrap();
+    }
+    let reason = take_dir(&d).unwrap_err().reason;
+    assert_eq!(reason.kind(), "too_many_files", "{reason:?}");
+    assert!(
+        !reason.plain().contains("disk") && !reason.incomplete_read(),
+        "{reason:?}"
+    );
+    assert!(!d.join(BACKUPS_DIR).exists() && !adopted(&d));
+}
+
+#[test]
 fn size_growth_dir_sync_and_candidate_budgets() {
     let lim = |document, total| Limits { document, total };
     let run_grow = |dir: &Path| {
@@ -1076,6 +1091,13 @@ fn dialog_copy_refusal_choices_early_partial_cleanup_and_hidden_start() {
                 limit: MAX_SCAN,
             },
             "\u{201C}/x/Chromium\u{201D} holds more than 16384 items, too many for Ardia to look through.",
+        ),
+        (
+            Reason::TooManyFiles {
+                count: 4944,
+                limit: MAX_ENTRIES,
+            },
+            "Your tabs and settings are in 4944 files, more than the 4096 Ardia can copy.",
         ),
         (
             Reason::Unreadable {

@@ -12,8 +12,8 @@ use objc2::{class, msg_send, sel};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use super::{CornerSample, KeyWindowOcclusion, MAX_FRAME_COORDINATE};
 use crate::coordinator::AppCoordinator;
+use crate::host_window::{CornerSample, KeyWindowOcclusion, MAX_FRAME_COORDINATE};
 use crate::window_roles::{FLOATING_LEVEL, NORMAL_LEVEL, utility_level};
 
 pub const FULL_SCREEN_MASK: usize = 1 << 14;
@@ -31,6 +31,11 @@ pub fn ns_window_ptr(window: &gpui::Window) -> Option<*mut AnyObject> {
     let view = appkit.ns_view.as_ptr().cast::<AnyObject>();
     let ns_window: *mut AnyObject = unsafe { msg_send![view, window] };
     (!ns_window.is_null()).then_some(ns_window)
+}
+
+pub(crate) fn sheet_parent(window: &gpui::Window) -> Option<ardia_engine::NativeWindow> {
+    let ns_window = ns_window_ptr(window)?;
+    unsafe { ardia_engine::macos::retain_window(ns_window.cast()) }
 }
 
 pub fn ns_window_of(window: &gpui::Window) -> Option<Retained<AnyObject>> {

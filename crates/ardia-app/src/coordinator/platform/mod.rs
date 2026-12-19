@@ -16,6 +16,10 @@ pub(super) struct State {
     sync_pickers: Mutex<HashMap<uuid::Uuid, SyncFolderReply>>,
 }
 
+pub(super) fn press_uptime_seconds() -> Option<f64> {
+    None
+}
+
 impl AppCoordinator {
     pub(crate) const USES_PAGE_SCRIPT_TINT: bool = false;
     pub(crate) const SUPPORTS_APP_SHIMS: bool = false;
@@ -133,25 +137,9 @@ pub(super) fn app_active() -> bool {
     true
 }
 
-cfg_select! {
-    any(target_os = "linux", windows) => {
-        pub(super) use crate::system_setup::background::{
-            apply as apply_onboarding_system, probed as onboarding_system,
-        };
-    }
-    _ => {
-        pub(super) fn onboarding_system() -> ardia_ui::OnboardingSystem {
-            ardia_ui::OnboardingSystem::default()
-        }
-
-        pub(super) fn apply_onboarding_system(
-            _: ardia_ui::OnboardingSystemChoice,
-            _: bool,
-            _: Option<std::path::PathBuf>,
-        ) {
-        }
-    }
-}
+pub(super) use crate::system_setup::background::{
+    apply as apply_onboarding_system, probed as onboarding_system,
+};
 
 pub(super) fn safari_access() -> bool {
     false

@@ -436,6 +436,7 @@ a Windows build needs.
 | `chromium-enterprise-context-info.patch` | applies | OS-neutral | Shared; `getContextInfo` answers with the device's context in a build without cloud content analysis, which Windows is too (`enterprise_cloud_content_analysis` defaults to false in its tree), so Endpoint Verification gets an answer there as well. Applies strictly to the Windows tree's copy of the file (checked 2026-11-16) |
 | `chromium-password-store-conditional-writes.patch` | applies | OS-neutral | Shared; `chromium-win-strict-login-list.patch` lands after it in two of the same files, at an offset |
 | `chromium-mac-passkey-configured-cached.patch` | left out (`mac`) | Mac and shared | Only the macOS WebAuthn path uses the shared AuthenticationServices query. Windows keeps its native availability check. |
+| `chromium-mac-token-watcher-shared.patch` | left out (`mac`) | Mac only | `crypto/apple/keychain_v2.mm` and CryptoTokenKit exist only on Apple platforms. |
 | `chromium-mac-window-restoration.patch` | left out (`mac`) | Mac only | Remote Cocoa handles AppKit window restoration only on macOS. |
 | `chromium-ardia-layer.patch` | left out (`mac`) | Mac only | Links Ardia exports from the macOS framework target in `chrome/BUILD.gn` |
 | `chromium-session-ending-hook.patch` | left out (`mac`) | OS-neutral | Its `g_ardia_session_ending` call at the top of `BrowserProcessImpl::EndSession()` is set only by the Mac layer, for the GPUI app's drain when the session ends; Windows has no such app, so the patch would do nothing but move the engine key |
@@ -481,6 +482,7 @@ a Windows build needs.
 | `chromium-blink-memory-monitor-off.patch` | applies | OS-neutral | Shared; Windows renderers build `HighestPmfReporter` and `memory_usage_monitor_win.cc` like the Mac and Linux, so they stop the same 1 s ping |
 | `chromium-lazy-subframe-input-hook.patch` | applies (`linux,win`) | OS-neutral | Shared (`linux,win`); invokes `WinPageAgent::PrepareSubframe` before trusted subframe `mousedown`, `click`, `keydown`, or `play` events so untouched subframes skip isolated-world creation until first interaction (#11419) |
 | `chromium-selector-token-collector-fast-path.patch` | applies | OS-neutral | Shared; fast-paths `HeliumSelectorTokenCollector` DOM mutation hooks in Blink on Windows as on macOS and Linux (#11415) |
+| `chromium-viz-compositor-hang-watchdog.patch` | applies | OS-neutral | Shared; the Windows GPU process runs the same viz compositor thread and `GpuWatchdog`, so it crashes and restarts on a compositor hang as on macOS and Linux, and skips the crash while a debugger is attached as `GpuWatchdog` does (#11744) |
 
 The plan (`series_win.py`) applies the shared patches marked "applies" in series order, followed by the
 [Windows-only patches](#windows-only-patches) in `series-win`. `test_patch_docs.py` fails when a

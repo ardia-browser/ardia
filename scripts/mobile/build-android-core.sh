@@ -1,9 +1,9 @@
 #!/bin/bash
 # Builds the Android Rust core into packages/mobile-core/android/core: libardia_mobile.so per ABI and the Kotlin bindings.
-# Usage: scripts/mobile/build-android-core.sh [--force] [--check] [--abi <abi>[,<abi>]]... [--profile <name>] [--host|--host-only] [--ndk <dir>]
+# Usage: scripts/mobile/build-android-core.sh [--force] [--check|--print-hash] [--abi <abi>[,<abi>]]... [--profile <name>] [--host|--host-only] [--ndk <dir>]
 # ABIs: arm64-v8a, x86_64, armeabi-v7a, x86 (default: the abis line of packages/mobile-core/android/core.properties).
 # --host also builds this machine's library into core/host for JVM unit tests; --host-only builds just that.
-# --check builds nothing and fails when an output is missing or older than the Rust inputs.
+# --check builds nothing and fails when an output is missing or older than the Rust inputs; --print-hash prints their hash.
 # Honors CARGO_TARGET_DIR, ARDIA_MOBILE_PROFILE, ANDROID_NDK_HOME, ANDROID_HOME and TMPDIR. One build at a time per checkout.
 set -euo pipefail
 
@@ -13,6 +13,7 @@ out="$module/core"
 properties="$module/core.properties"
 force=0
 check=0
+print_hash=0
 host=0
 host_only=0
 profile="${ARDIA_MOBILE_PROFILE:-mobile}"
@@ -23,6 +24,7 @@ while (($#)); do
   case "$1" in
     --force) force=1 ;;
     --check) check=1 ;;
+    --print-hash) print_hash=1 ;;
     --host) host=1 ;;
     --host-only) host=1; host_only=1 ;;
     --abi) shift; requested+=("${1:?--abi needs a value}") ;;
@@ -75,10 +77,15 @@ clang_for() {
 
 for abi in ${abis[@]+"${abis[@]}"}; do triple_for "$abi" >/dev/null; done
 
-for bin in "${CARGO_HOME:-$HOME/.cargo}/bin" "$HOME/.cargo/bin"; do
-  [[ -d "$bin" ]] && PATH="$bin:$PATH"
-done
-export PATH
+. "$root/scripts/lib/cargo-path.sh"
+ardia_cargo_on_path cargo rustc rustup
+
+use_pinned_toolchain() {
+  command -v rustup >/dev/null 2>&1 || return 0
+  (cd "$root" && "$root/scripts/ci/rustup.sh" toolchain install --profile minimal --no-self-update) >&2 \
+    || { echo "error: rustup couldn't install the toolchain in rust-toolchain.toml" >&2; exit 1; }
+  ardia_use_rustup_toolchain "$root" || exit 1
+}
 
 if [[ -z "$ndk" ]]; then
   sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -102,7 +109,7 @@ ndk_revision=""
 if [[ -f "$ndk/source.properties" ]]; then
   ndk_revision="$(sed -n 's/^Pkg.Revision *= *//p' "$ndk/source.properties")"
 fi
-if [[ $check -eq 0 && ${#abis[@]} -gt 0 ]]; then
+if [[ $check -eq 0 && $print_hash -eq 0 && ${#abis[@]} -gt 0 ]]; then
   if [[ ! -x "$toolchain/bin/clang" ]]; then
     echo "error: no Android NDK at $ndk. Install it with: sdkmanager \"ndk;$ndk_version\"" >&2
     exit 1
@@ -176,17 +183,17 @@ acquire_lock() {
 
 source_hash() {
   cd "$root"
-  local crates
+  local crates rustc_version
   crates="$(cargo tree --locked -p ardia-mobile -p ardia-uniffi-bindgen --target all -e normal,build --prefix none \
     --format '{p}' | sed -n "s|.*(\\($root/[^)]*\\)).*|\\1|p" | sed "s|^$root/||" | LC_ALL=C sort -u)"
   if [[ -z "$crates" ]]; then
     echo "error: cargo tree listed no local crates for ardia-mobile" >&2
     return 1
   fi
+  rustc_version=$(ardia_rustc_version) || return 1
   {
-    rustc --version
-    printf '%s\n' "$crates"
-    shasum -a 256 Cargo.toml Cargo.lock rust-toolchain.toml scripts/mobile/build-android-core.sh \
+    printf '%s\n' "$rustc_version" "$crates"
+    shasum -a 256 Cargo.toml Cargo.lock rust-toolchain.toml scripts/mobile/build-android-core.sh scripts/lib/cargo-path.sh \
       packages/mobile-core/android/uniffi.toml packages/mobile-core/android/core.properties
     printf '%s\n' "$crates" | while read -r crate; do
       find "$crate" -type f -not -path '*/target/*' -not -name '.DS_Store'
@@ -214,6 +221,11 @@ stamp_ok() {
 }
 
 kotlin_file="$out/kotlin/com/ardia/mobile/ardia_mobile.kt"
+if [[ $print_hash -eq 1 ]]; then
+  use_pinned_toolchain
+  source_hash
+  exit 0
+fi
 if [[ $check -eq 1 && "${ARDIA_MOBILE_PREBUILT:-0}" == "1" ]]; then
   stale=()
   [[ -f "$kotlin_file" ]] || stale+=(kotlin)
@@ -230,6 +242,7 @@ if [[ $check -eq 1 && "${ARDIA_MOBILE_PREBUILT:-0}" == "1" ]]; then
   echo "android core is prebuilt"
   exit 0
 fi
+use_pinned_toolchain
 if [[ $check -eq 0 ]]; then
   acquire_lock
 fi

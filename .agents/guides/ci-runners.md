@@ -122,14 +122,21 @@ execution environment.
   Cargo restore. Launch the worker directly with Git Bash and `nohup`, redirecting all three standard streams so
   the launch step can return immediately. The worker writes its own log and atomically publishes the status that
   the join step checks. Keep the ARM64 target on the cross-build. The job log's `Cargo cache:` line explains the save decision.
-- The native macOS job checks `target/gpui-metal-inputs.sha256` after source checkout and cache restore.
-  Only a main lock hit with matching inputs and an intact shader pair skips installation. If Cargo picks another output directory,
-  the first shader compilation still runs the installer. Lint and bundle jobs install Metal during restore.
+- On a warm macOS or Windows test build, select `ardia-test-features` alongside the requested packages.
+  Its example-only manifest contributes dev-dependency features to Cargo resolution without matching
+  `--lib`, `--bins` or `--tests`. Keep its features aligned with the desktop tests when dependencies change.
+  Check a full build followed by a focused one in the same target directory using Cargo JSON artifacts.
+  No third-party library should rebuild, and only requested packages should produce library tests.
+- Native macOS, bundle and both release jobs defer Metal installation when the active profile contains a
+  nonempty shader library and stamp and Xcode is known. The GPUI build script still checks the generated
+  header and shader source. The first compiler or linker invocation installs under a job-local file lock.
+  Missing outputs or an unavailable fallback require eager setup. Lint installs Metal during restore.
 - On warm focused macOS builds, `attached_macos` runs while Cargo compiles the rest of the batch. Join it before
   running libtest chunks, WebKit, headless or foreground tests so Core Animation can service its run loop on time.
   Keep tests that can take focus or show foreground windows in the serial group.
   On macOS and Windows test cache saves, compare Cargo fingerprint stems with workspace metadata to retire
-  deleted test and binary targets. Preserve transitive inputs and targets outside the test selection. A full
+  deleted test and binary targets. Group profile variants by target and compile kind. Keep every selected unit,
+  the newest variant of each untouched target and all their transitive inputs. A full
   macOS build can drop unselected tests in the packages it built. Cargo reports promoted binaries under
   `debug/` but needs the matching unhashed executable in `build/<crate>/<hash>/out/` to avoid relinking.
   On macOS, remove inactive promoted binaries only when the corresponding bin output matches byte for byte.

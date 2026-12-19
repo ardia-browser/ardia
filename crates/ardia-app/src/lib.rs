@@ -60,6 +60,7 @@ pub mod download_hooks;
 pub mod download_mover;
 pub mod download_watch;
 pub mod engine_cli_counts;
+mod engine_mute;
 pub mod events_pump;
 pub mod extension_package;
 pub mod extensions;
@@ -73,15 +74,12 @@ pub mod full_screen_menu_bar;
 pub mod global_hotkey;
 pub mod gpu_access;
 pub mod handoff;
-pub mod held_keys;
 pub mod hidden_frames;
 pub mod hidden_pages;
 pub mod hidden_windows;
 pub mod history_sync;
 pub mod host_window;
 pub mod hosted_desktop;
-#[cfg(target_os = "macos")]
-pub mod hosted_input;
 mod icon_loader;
 pub mod idle_profiles;
 pub mod import;
@@ -108,10 +106,6 @@ pub mod link_clicks;
 pub mod link_sources;
 pub mod links;
 pub mod linux_page_keys;
-#[cfg(target_os = "linux")]
-pub mod linux_update_kind;
-#[cfg(target_os = "linux")]
-pub mod linux_updates;
 #[cfg(test)]
 mod little_ardia_prompts_tests;
 pub mod little_handoff;
@@ -140,8 +134,6 @@ pub mod native_ui;
 pub mod net;
 pub mod new_tab_links;
 pub mod new_tab_pages;
-#[cfg(target_os = "macos")]
-pub mod note_center;
 pub mod notifications;
 pub mod ntp_extras;
 pub mod onboarding_doc;
@@ -170,6 +162,8 @@ pub mod peek_links;
 pub mod pin_handoff;
 pub mod pip_activation;
 pub mod pip_telemetry;
+#[cfg_attr(target_os = "macos", path = "platform/macos.rs")]
+mod platform;
 pub mod plugins;
 pub mod pointer_hold;
 pub mod policy;
@@ -251,11 +245,10 @@ pub use boot::run;
 pub use coordinator::{
     AppCoordinator, CoordinatorConfig, HostedWindow, Presentation, PumpReport, ShellEffect,
 };
+pub use platform::launch::*;
 pub(crate) mod desktop_update_worker;
 pub mod synthetic_input;
 pub mod update_cadence;
-#[cfg(target_os = "macos")]
-pub mod update_prewarm;
 pub mod updater;
 pub mod updater_progress;
 pub mod user_scripts;

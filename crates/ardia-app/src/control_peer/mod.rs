@@ -1,8 +1,6 @@
 use crate::control_approvals::StoredApproval;
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
-mod backend;
+use crate::platform::control_peer as backend;
 
 pub use backend::*;
 
@@ -417,9 +415,6 @@ pub fn acts_for_others(path: &str) -> bool {
 pub(crate) mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
-    pub(crate) mod linux;
-
     #[test]
     fn a_linux_peer_token_carries_its_start_time_so_a_reused_pid_isnt_the_same_peer() {
         let stat =
@@ -661,7 +656,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn stored(key: &str, until: Option<f64>) -> StoredApproval {
+    pub(crate) fn stored(key: &str, until: Option<f64>) -> StoredApproval {
         StoredApproval {
             key: key.into(),
             name: "agent".into(),

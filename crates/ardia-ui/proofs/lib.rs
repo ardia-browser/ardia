@@ -2,6 +2,13 @@
 #![allow(dead_code)]
 
 mod desktop;
+mod row_frames;
+
+mod sidebar {
+    pub(crate) mod drag {
+        pub(crate) use crate::row_frames::DropSpot;
+    }
+}
 
 type TabId = u8;
 type WindowId = u8;
@@ -83,6 +90,11 @@ mod frame_sequences;
 fn frame_progress() {
     frame_sequences::check(kani::any());
 }
+
+#[path = "../src/primitives/ambient/hold.rs"]
+mod ambient_hold;
+#[path = "../../ardia-profile/src/record/cadence/waits.rs"]
+mod frame_waits;
 
 #[path = "../src/window/swipe_overlay/activity.rs"]
 mod activity;

@@ -36,7 +36,13 @@ holds the rest.
   Every job runs if the diff is unavailable, the second parent differs from the PR head, a push is forced, a PR
   has at least 3,000 files, or `which checks run` fails. `scripts/ci/workflow-paths.test.mjs` keeps the
   trigger paths and the filters in step, follows the meadow check's site imports, and fails when a Linux fixture or a
-  root test names a file its job doesn't start on. A newer push cancels superseded jobs on `main` too.
+  root test names a file its job doesn't start on. On a scoped PR, `select-root-tests.mjs --plan` and `--run` also add
+  every root test whose source names a changed file or one of its folders (`namedPaths`), and every file
+  `gpui-invariants.test.mjs` scans (its pub item corpus and AppKit sources) selects that test.
+  `scripts/ci/select-root-tests.test.mjs` fails when a root test names or scans a file that doesn't run it or start
+  Checks. List a root file a test only writes into a temporary repo in its `FIXTURE_NAMES`, and build a folder you
+  only use as a fixture with a template (`${top}/${folder}/`) so it does not route.
+  A newer push cancels superseded jobs on `main` too.
 - Checks runs the full root suite on four Ubuntu shards. Scoped PRs use one or two. When changing the full count,
   update both coverage checks in `release.yml`. Refresh `HEAVY_SECONDS` in `scripts/ci/select-root-tests.mjs` from
   the median per-file timings in several full runs. Each shard computes the whole partition independently, so the
@@ -233,6 +239,13 @@ High-value regression tests guard data loss, privacy, security boundaries and st
 | `packages/core/src/url.test.ts`, `packages/core/src/suggest.test.ts` | URL fixup, IDN homograph protection, tracking-parameter stripping and omnibox suggestion ranking |
 | `extras/raycast-ardia` | AppleScript quoting and profile matching |
 
+Every `cargo nextest run` in a workflow passes `--profile ci` from the root `.config/nextest.toml` (jobs in
+`packages/core-rs` add `--config-file ../../.config/nextest.toml`). That profile reports a test after each 60 s,
+kills it after five periods, and stops the whole run at `global-timeout`, so a hang fails the step with the test's
+name instead of cancelling the job at `timeout-minutes`, where GitHub drops the log. `scripts/ci/nextest-timeouts.test.mjs`
+checks every workflow nextest run for the profile, the config in its sparse checkout and path filters, and a run
+deadline at least 15 minutes under the job limit. GPUI shards write their own config in `scripts/ci/gpui-tests.py`.
+
 ## Promises: the tests that guard closed bugs
 
 `scripts/ci/promises.lock` holds each regression test that guards a closed bug to what it was when the bug closed.
@@ -280,8 +293,9 @@ Release preflight requires a passing full run for the commit being built, or, wh
 because it touches none of those paths, for the newest main commit before it with the same GPUI sources.
 
 macOS lists the compiled test binaries directly. Linux and Windows shards list the archived binaries.
-All three run small exact-name libtest chunks on one worker per core. On macOS, keep tests that change
-process-wide state in `MACOS_ISOLATED_TESTS`. The `secret_service` and `bundle_script::` tests share
+All three run exact-name libtest chunks. macOS groups up to 24 tests per process, Linux and Windows up to four.
+On macOS, keep tests that change process-wide state in `MACOS_ISOLATED_TESTS`. These and
+`race_lab::` tests each get a fresh process. The `secret_service` and `bundle_script::` tests share
 one serial lane across build batches. Focused macOS reports keep every test in each selected target
 in the inventory so the coverage job catches any portable test missing from Linux.
 The shard scheduler assigns heavier chunks first to the least loaded shard, accounting for serial tests
@@ -302,6 +316,14 @@ whenever `gpui_windows` is tested, and the last shard runs the attached harnesse
 fails when the build or any shard failed, and checks the shard reports: one report from every shard, one shared
 test inventory, and every listed test passed on exactly one shard. A chunk that takes a minute or more prints its
 test names.
+Every test process `gpui-tests.py` starts prints `==> start <label>` (the chunk's test names, or the harness)
+before it runs, and a heartbeat names each one still running every `GPUI_TESTS_HEARTBEAT` seconds (60). The
+Windows and Linux shard test steps and the macOS test step set `GPUI_TESTS_DEADLINE` well below their job's
+`timeout-minutes`. The budget counts from the job's first step (`GPUI_TESTS_JOB_STARTED`, set by the shared
+`job-clock` step), so setup time is included, and every child wait is capped by what remains of it. A hang therefore fails the step with
+`TIMEOUT ... hung in <test>`, the hung process tree, and the captured output, instead of a cancelled job whose
+log GitHub drops. nextest runs report slow tests by name and stop a test after five 60-second periods.
+`gpui-tests.test.py` checks that each GPUI test step keeps its deadline at least 5 minutes under the job limit.
 The planner compares the Windows and Linux crate sets for each run. In `focused` mode, Linux covers
 all portable crates and Windows runs native tests, including `gpui_windows`. In `mixed` mode, Windows
 also runs the full suite for the portable crates outside that run's Linux scope (`--portable-crates`).
@@ -319,9 +341,12 @@ elapsed time for the whole chunk. Split suspected outliers before attributing th
 The eleven macOS app harnesses share one Cargo target. Run one with
 `cargo test --locked -p ardia-app --test macos_harnesses -- <name>`. Each invocation starts a separate
 process on its own AppKit main thread. A harness that relaunches itself must pass its name to the child.
-macOS runs `webkit_native`, `webkit_tab_stores` and each `scale` part (`ARDIA_SCALE_PART`: owner with
-4x, auto-hiding sidebar, tabs on top) in a lane of its own beside the libtest chunks, runs the
-other standalone harnesses after it one at a time, and runs Clippy beside the test build (after it on a runner
+Finish `attached_macos` before starting any test lanes. Run `webkit_native`, `webkit_tab_stores` and
+each `scale` part (`ARDIA_SCALE_PART` selects owner with 4x, auto-hiding sidebar or tabs on top)
+in separate lanes alongside libtest and one sequential lane for the remaining foreground harnesses.
+Reserve one core per foreground lane including WebKit, with at least one libtest worker.
+Harness logs are buffered by lane, so their print order does not show when processes started.
+macOS runs Clippy beside the test build (after it on a runner
 with fewer than 6 cores, and stopped at once when the build fails) into
 `$RUNNER_TEMP/clippy-target`, cached under its own `gpui-macos-clippy-` key so the shared `target` cache stays
 lean. Add a harness to a parallel lane only when it uses its own scratch dir and port and never

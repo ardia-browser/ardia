@@ -8,9 +8,19 @@ use ardia_state::settled::Settled;
 use super::VARIANTS;
 use crate::control_scope::{ControlScope, PerScope};
 
+#[cfg(any(windows, test))]
+#[path = "taskbar.rs"]
+mod taskbar;
+
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(not(windows), path = "linux.rs")]
 mod backend;
+
+pub(super) mod api {
+    #[cfg(test)]
+    pub use super::loaded_by;
+    pub use super::{apply_to_windows, current, load, note, saved_by};
+}
 
 pub fn current() -> &'static str {
     super::checked(saved().as_deref())

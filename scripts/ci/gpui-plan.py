@@ -12,7 +12,7 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE = (
-    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", "clippy.toml",
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", "clippy.toml", "crates/ardia-test-features/*",
     ".github/workflows/gpui.yml", ".github/actions/rust-*", "scripts/ci/rustup.sh",
     "scripts/ci/gpui-tests.py", "scripts/ci/gpui-cache-times.py", "scripts/ci/gpui-rustdoc.rs",
     "scripts/gpui-checks.sh", "scripts/lib/runtime-shaders.sh",
@@ -258,6 +258,8 @@ def eval_cfg(predicate, os_name, test=None):
         if predicate[1] == "windows":
             hit = os_name == "windows"
             return hit, not hit
+        if predicate[1] in ("popover_shim", "translate_shim"):
+            return (True, True) if os_name == "macos" else (False, True)
         return True, True
     if kind == "=":
         key, value = predicate[1], predicate[2]
@@ -818,7 +820,7 @@ def lint_crates_csv(names):
 
 
 def plan(packages, paths, full=False, changes=None, land=False):
-    packages = {path: pkg for path, pkg in packages.items() if pkg["name"] not in MOBILE_ONLY}
+    packages = {path: pkg for path, pkg in packages.items() if pkg["name"] not in MOBILE_ONLY | {"ardia-test-features"}}
     workspace_names = {pkg["name"] for pkg in packages.values()}
     ignored_paths = MOBILE_ONLY_PATHS + PLANNER_ONLY
     paths = [path for path in paths if not matches(path, ignored_paths)]
@@ -905,11 +907,10 @@ def plan(packages, paths, full=False, changes=None, land=False):
     else:
         windows_tests = "all"
     linux_shards = shard_list(linux_names, LINUX_SHARDS, full=full) if linux else [1]
+    windows_unify_names = windows_names | names_for("windows", unify_scope_for(windows_scope)) if windows_any else set()
     if windows_tests == "focused":
-        windows_unify_names = names_for("windows", packages)
         windows_shards = [1, 2] if {"ardia-app", "gpui_windows"} <= windows_names else [1]
     else:
-        windows_unify_names = names_for("windows", unify_scope_for(windows_scope)) if windows_any else set()
         if windows_tests == "mixed":
             windows_shards = list(range(1, WINDOWS_SHARDS + 1)) if {"ardia-app", "ardia-ui"} & windows_portable else [1, 2]
         else:
@@ -960,7 +961,7 @@ def package_rules(platform):
     )
     if platform == "linux":
         build += (
-            "packages/ardiacore/*", "apps/cli/install.sh", "scripts/release/official-plugins.py",
+            "packages/ardiacore/*", "apps/cli/install.sh", "scripts/release/official-plugins.py", "scripts/lib/cargo-path.sh",
             "scripts/verify-packaged-features*", "scripts/ci/free-disk.sh", "scripts/ci/gpui-tests.py",
         )
     else:

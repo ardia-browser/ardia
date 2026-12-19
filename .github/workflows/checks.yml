@@ -6,21 +6,31 @@ on:
       - ".gitattributes"
       - "apps/browser/**"
       - "crates/**"
-      - "third_party/gpui/**/*.rs"
-      - "third_party/gpui/**/Cargo.toml"
+      - "third_party/gpui/**"
+      - "tools/lint-rules/**"
+      - "assets/brand/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "clippy.toml"
+      - "rust-toolchain.toml"
+      - "version.env"
       - "apps/site/**"
-      - "apps/android/scripts/android-version.ts"
       - "apps/cli/**"
       - "apps/docs/**"
       - "apps/vault/**"
+      - "apps/iphone/**"
+      - "apps/android/**"
+      - "apps/bot/**"
+      - "apps/dashboard/**"
+      - "apps/videos/**"
       - "packages/**"
       - "engine/**"
       - "scripts/**"
       - "extras/**"
       - "spec/privacy.md"
       - "spec/engine/build.md"
+      - "spec/engine/build-windows.md"
+      - "spec/engine/desktop-tab-ops.json"
       - "scripts/benchmarks/perf/vs-browsers.md"
       - "apps/site/src/content/release-notes/**"
       - "infra/site/**"
@@ -30,6 +40,7 @@ on:
       - "infra/hexclave-cli/**"
       - ".agents/**"
       - ".claude/**"
+      - ".config/**"
       - ".github/**"
       - "package.json"
       - "pnpm-lock.yaml"
@@ -112,6 +123,13 @@ jobs:
           sparse-checkout: |
             /package.json
             /scripts/ci/select-root-tests.mjs
+            /extras/raycast-ardia/src/scripts.test.ts
+            /scripts/**/*.test.mjs
+            /engine/*.test.mjs
+            /packages/ardiacore/tests/*.test.mjs
+            /apps/site/src/**/*.test.ts
+            /apps/docs/scripts/*.test.mjs
+            /apps/browser/src/boundaries.test.mjs
           sparse-checkout-cone-mode: false
       - id: filter
         if: github.event_name != 'pull_request' || github.event.pull_request.changed_files < 3000
@@ -147,19 +165,32 @@ jobs:
               "repo": [
                 "packages/**",
                 "spec/privacy.md",
+                "spec/engine/build.md",
+                "spec/engine/build-windows.md",
+                "spec/engine/desktop-tab-ops.json",
                 "scripts/benchmarks/perf/vs-browsers.md",
                 "apps/browser/src/**",
+                "apps/browser/scripts/**",
                 "crates/**",
-                "third_party/gpui/**/*.rs",
-                "third_party/gpui/**/Cargo.toml",
+                "third_party/gpui/**",
+                "tools/lint-rules/**",
+                "assets/brand/**",
                 "Cargo.toml",
                 "Cargo.lock",
+                "clippy.toml",
+                "rust-toolchain.toml",
+                "version.env",
                 "scripts/**",
                 "extras/**",
                 "apps/site/**",
                 "apps/cli/**",
                 "apps/docs/**",
-                "apps/android/scripts/android-version.ts",
+                "apps/vault/**",
+                "apps/iphone/**",
+                "apps/android/**",
+                "apps/bot/**",
+                "apps/dashboard/**",
+                "apps/videos/**",
                 "apps/browser/official-plugins.json",
                 "apps/browser/official-plugins-history.json",
                 "apps/browser/assets/offline-game/**",
@@ -172,6 +203,7 @@ jobs:
                 "infra/hexclave-cli/**",
                 ".agents/**",
                 ".claude/**",
+                ".config/**",
                 ".github/**",
                 "package.json",
                 ".nvmrc",
@@ -191,6 +223,7 @@ jobs:
               "pin": [
                 "apps/browser/official-plugins.json",
                 "scripts/release/official-plugins.py",
+                "scripts/linux/runtime_files.py",
                 ".github/workflows/checks.yml"
               ],
               "vault": [

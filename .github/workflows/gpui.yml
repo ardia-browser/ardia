@@ -47,6 +47,7 @@ on:
       - "tools/lint-rules/**"
       - "scripts/agent/deadline"
       - "scripts/ci/metal-inputs.py"
+      - "scripts/ci/metal-inputs.test.py"
       - "scripts/ci/metal-fallback/xcrun"
       - "scripts/ci/metal-toolchain.sh"
       - "scripts/ci/rustup.sh"
@@ -252,6 +253,7 @@ jobs:
             tools/lint-rules
       - run: python3 -IB scripts/ci/gpui-plan.test.py
       - run: python3 -IB scripts/ci/gpui-tests.test.py
+      - run: python3 -IB scripts/ci/metal-inputs.test.py
 
   lint:
     name: GPUI lint (Linux)
@@ -278,11 +280,59 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
           filter: blob:none
-          sparse-checkout: *gpui-sources
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &linux-bootstrap |
+            /Cargo.toml
+            /Cargo.lock
+            /rust-toolchain.toml
+            /.github/actions/rust-env/
+            /.github/actions/tune-runner/
+            /scripts/ci/free-disk.sh
+            /scripts/ci/gpui-cache-times.py
+            /scripts/ci/gpui-linux-dev-packages.sh
+            /scripts/ci/gpui-linux-sticky.sh
+            /scripts/ci/gpui-tests.py
+            /scripts/ci/rustup.sh
+            /scripts/ci/tune-runner.sh
+            /scripts/linux/apt-install.sh
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: steps.checkout.outcome == 'failure'
         timeout-minutes: 6
         with: *lint-checkout
+      - &start-linux-sources
+        name: Check out Linux sources during sticky disk and Rust setup
+        env:
+          GPUI_SOURCES: *gpui-sources
+        run: &expand-sources |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/sources.status"
+          cat > "$RUNNER_TEMP/sources.sh" <<'BASH'
+          export GIT_TERMINAL_PROMPT=0
+          if [[ -n "${GPUI_SOURCES:-}" ]]; then
+            args=(sparse-checkout set --cone --stdin)
+          elif [[ "${GITHUB_JOB:-}" == windows-build ]]; then
+            args=(-c core.sparseCheckoutCone=false sparse-checkout add --stdin)
+          else
+            args=(sparse-checkout set --no-cone --stdin)
+          fi
+          limit=(/usr/bin/timeout -k 5 55)
+          if [[ ! -x /usr/bin/timeout ]]; then
+            limit=(perl -e 'alarm 55; exec @ARGV')
+          fi
+          for attempt in 1 2 3; do
+            rc=0
+            if gitdir=$(git rev-parse --git-dir); then
+              rm -f "$gitdir/index.lock" "$gitdir/info/sparse-checkout.lock"
+            fi
+            "${limit[@]}" git "${args[@]}" <<< "${GPUI_SOURCES:-$WINDOWS_SOURCES}" || rc=$?
+            [[ $rc == 0 ]] && break
+            echo "Sparse checkout attempt $attempt failed ($rc)"
+            [[ $attempt == 3 ]] || sleep "$attempt"
+          done
+          echo "$rc" > "$RUNNER_TEMP/sources.part"
+          mv "$RUNNER_TEMP/sources.part" "$RUNNER_TEMP/sources.status"
+          BASH
+          nohup bash "$RUNNER_TEMP/sources.sh" > "$RUNNER_TEMP/sources.log" 2>&1 </dev/null &
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -313,10 +363,21 @@ jobs:
           cache_prefix: gpui-lint-linux-v1
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           restore_cargo_cache: "false"
+          restore_times: "false"
           times_file: /home/runner/.gpui-cache/lint/target/gpui-source-times.json
           components: clippy rustfmt
           linux_packages: "true"
           use_mold: "true"
+      - &finish-linux-sources
+        name: Finish Linux checkout and restore source timestamps
+        run: |
+          set -euo pipefail
+          status="$RUNNER_TEMP/sources.status"
+          until [[ -f "$status" || $SECONDS -ge 300 ]]; do sleep 0.25; done
+          cat "$RUNNER_TEMP/sources.log"
+          [[ -f "$status" ]] || { echo "::error::Linux source checkout timed out"; exit 1; }
+          [[ $(<"$status") == 0 ]] || { echo "::error::Linux source checkout failed"; exit 1; }
+          python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"
       - id: node
         run: bash scripts/ci/linux-node24.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -415,7 +476,9 @@ jobs:
         with:
           persist-credentials: false
           filter: blob:none
-          sparse-checkout: *gpui-sources
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *linux-bootstrap
+      - *start-linux-sources
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -451,9 +514,11 @@ jobs:
             ~/.cargo/git/db
             target
           restore_cargo_cache: "false"
+          restore_times: "false"
           times_file: /home/runner/.gpui-cache/linux/target/gpui-source-times.json
           linux_packages: "true"
           use_mold: "true"
+      - *finish-linux-sources
       - name: Build and archive Linux tests
         env:
           HARNESSES: ${{ needs.plan.outputs.run_linux_os == 'true' && '--harnesses' || '' }}
@@ -497,6 +562,9 @@ jobs:
     env:
       GPUI_CRATES: ${{ needs.plan.outputs.linux_crates_csv }}
     steps:
+      - &job-clock
+        name: Start the test deadline clock
+        run: echo "GPUI_TESTS_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -614,6 +682,7 @@ jobs:
           key: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-${{ steps.apt-meta.outputs.hash }}-${{ steps.apt-meta.outputs.period }}
       - name: Portable tests and harnesses
         env:
+          GPUI_TESTS_DEADLINE: 900
           REFUSAL_DIALOG_SHOT: ${{ runner.temp }}/refusal-dialog.png
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           REPORT: ${{ runner.temp }}/linux-${{ matrix.shard }}.json
@@ -703,6 +772,7 @@ jobs:
       CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: -C link-arg=-Wl,-no_deduplicate
       GPUI_CRATES: ${{ needs.plan.outputs.macos_crates_csv }}
     steps:
+      - *job-clock
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - &macos-checkout
@@ -731,37 +801,8 @@ jobs:
       - &start-macos-sources
         name: Check out macOS sources during Rust cache restore
         env:
-          MACOS_SOURCES: *gpui-sources
-        run: &expand-sources |
-          set -euo pipefail
-          rm -f "$RUNNER_TEMP/sources.status"
-          cat > "$RUNNER_TEMP/sources.sh" <<'BASH'
-          export GIT_TERMINAL_PROMPT=0
-          if [[ -n "${MACOS_SOURCES:-}" ]]; then
-            args=(sparse-checkout set --cone --stdin)
-          elif [[ "${GITHUB_JOB:-}" == windows-build ]]; then
-            args=(-c core.sparseCheckoutCone=false sparse-checkout add --stdin)
-          else
-            args=(sparse-checkout set --no-cone --stdin)
-          fi
-          limit=(/usr/bin/timeout -k 5 55)
-          if [[ ! -x /usr/bin/timeout ]]; then
-            limit=(perl -e 'alarm 55; exec @ARGV')
-          fi
-          for attempt in 1 2 3; do
-            rc=0
-            if gitdir=$(git rev-parse --git-dir); then
-              rm -f "$gitdir/index.lock" "$gitdir/info/sparse-checkout.lock"
-            fi
-            "${limit[@]}" git "${args[@]}" <<< "${MACOS_SOURCES:-$WINDOWS_SOURCES}" || rc=$?
-            [[ $rc == 0 ]] && break
-            echo "Sparse checkout attempt $attempt failed ($rc)"
-            [[ $attempt == 3 ]] || sleep "$attempt"
-          done
-          echo "$rc" > "$RUNNER_TEMP/sources.part"
-          mv "$RUNNER_TEMP/sources.part" "$RUNNER_TEMP/sources.status"
-          BASH
-          nohup bash "$RUNNER_TEMP/sources.sh" > "$RUNNER_TEMP/sources.log" 2>&1 </dev/null &
+          GPUI_SOURCES: *gpui-sources
+        run: *expand-sources
       - id: brew-meta
         if: needs.plan.outputs.macos_attached == 'true'
         run: |
@@ -823,15 +864,15 @@ jobs:
         env:
           XCODE: ${{ steps.env.outputs.xcode_build }}
           METAL_STAMP: ${{ steps.env.outputs.metal_stamp }}
-          MAIN_LOCK_HIT: ${{ steps.env.outputs.main_lock_hit }}
-        run: |
-          if [[ "$MAIN_LOCK_HIT" != true ]] || python3 -I scripts/ci/metal-inputs.py needed "$METAL_STAMP"; then
+        run: &check-metal |
+          if [[ ! -x scripts/ci/metal-fallback/xcrun ]] || ! python3 -I scripts/ci/metal-inputs.py cached "$METAL_STAMP"; then
             scripts/ci/metal-toolchain.sh
           else
             echo "$GITHUB_WORKSPACE/scripts/ci/metal-fallback" >> "$GITHUB_PATH"
           fi
       - name: Native tests
         env:
+          GPUI_TESTS_DEADLINE: 2400
           GPUI_MACOS_WARM: ${{ steps.env.outputs.main_lock_hit }}
           ALL_TESTS: ${{ needs.plan.outputs.macos_all_tests == 'true' && '--all-tests' || '' }}
           VISUAL: ${{ needs.plan.outputs.macos_visual == 'true' && '--visual' || '' }}
@@ -948,7 +989,12 @@ jobs:
           cache_prefix: gpui-bundle-macos-v2
           fallback_cache_prefix: gpui-macos-v3
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          metal: "true"
+          metal: "false"
+      - name: Check cached Metal shaders
+        env:
+          XCODE: ${{ steps.env.outputs.xcode_build }}
+          METAL_STAMP: &bundle-metal-stamp target/gpui-metal-inputs.sha256
+        run: *check-metal
       - run: GPUI_CHECKS_OUT="$RUNNER_TEMP/gpui-app" scripts/gpui-checks.sh bundle
       - name: Package the app as a dmg
         if: github.event_name == 'pull_request'
@@ -1014,6 +1060,8 @@ jobs:
           lock: ${{ steps.env.outputs.lock }}
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
+          metal_stamp: *bundle-metal-stamp
+          xcode_build: ${{ steps.env.outputs.xcode_build }}
 
   windows-lint:
     name: GPUI lint (Windows)
@@ -1038,7 +1086,9 @@ jobs:
         with:
           persist-credentials: false
           filter: blob:none
-          sparse-checkout: *gpui-sources
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *linux-bootstrap
+      - *start-linux-sources
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -1122,9 +1172,11 @@ jobs:
           cache_prefix: gpui-lint-windows-xwin-v1
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           restore_cargo_cache: "false"
+          restore_times: "false"
           times_file: /home/runner/.gpui-cache/windows-lint/target/gpui-source-times.json
           components: clippy
           target: x86_64-pc-windows-msvc
+      - *finish-linux-sources
       - name: Wait for cross-compile tools
         run: |
           set -euo pipefail
@@ -1201,7 +1253,6 @@ jobs:
     steps:
       - &start-defender
         name: Start Windows Defender exclusions
-        if: runner.environment == 'github-hosted'
         shell: bash
         run: |
           trap 'echo "::warning::Could not start Defender setup"; exit 0' ERR
@@ -1218,7 +1269,7 @@ jobs:
             $processes = @("git.exe", "tar.exe", "zstd.exe", "python.exe")
             if ($env:GITHUB_JOB -eq "windows-build") {
               $paths += @($env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup"))
-              $processes += @("cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "lld-link.exe", "link.exe", "cl.exe")
+              $processes += @("cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "clippy-driver.exe", "build-script-build.exe", "lld-link.exe", "link.exe", "cl.exe")
             }
             $paths = $paths | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
             Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
@@ -1305,7 +1356,6 @@ jobs:
         run: *expand-sources
       - &join-defender
         name: Wait for Windows Defender exclusions
-        if: runner.environment == 'github-hosted'
         shell: bash
         run: |
           trap 'echo "::warning::Defender setup unavailable"; exit 0' ERR
@@ -1336,6 +1386,7 @@ jobs:
         with:
           cache_prefix: gpui-windows-v4
           cache_toolchain: "false"
+          skip_defender: "true"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           use_lld: "true"
           restore_times: "false"
@@ -1397,6 +1448,7 @@ jobs:
         shell: bash
     steps:
       - *start-defender
+      - *job-clock
       - *windows-git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
@@ -1461,6 +1513,7 @@ jobs:
           }
       - name: Tests and harnesses
         env:
+          GPUI_TESTS_DEADLINE: 900
           GPUI_ATTACHED_CAPTURE_DIR: ${{ runner.temp }}/gpui-attached-captures
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           REPORT: ${{ runner.temp }}/windows-${{ matrix.shard }}.json

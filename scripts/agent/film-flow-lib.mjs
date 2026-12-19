@@ -18,6 +18,9 @@ export const DEFAULT_FRAME = [80, 80, 1280, 800];
 export const MODES = ["dark", "light", "both"];
 export const LAUNCHSERVICES_HELPER = fileURLToPath(new URL("../lib/launchservices.sh", import.meta.url));
 
+const DECIDED_TELEMETRY = Object.freeze({ sharing: false, installId: null, decidedAt: 1, askDoneAt: 1 });
+const UNDECIDED_TELEMETRY = Object.freeze({ sharing: false, installId: null });
+
 const INSTALLED_ROOTS = [/^\/applications(\/|$)/i, /^\/system(\/|$)/i];
 
 const swipeAt = { x: 700, y: 420 };
@@ -36,6 +39,18 @@ const holdSwipeBack = (label) => [
     params: { actions: Array.from({ length: 10 }, () => swipeStep("changed", 8)) },
     label: `${label}-pull`,
   },
+];
+
+const MEDIA_PAGE = new URL("./film-flow-media.html", import.meta.url).href;
+const tabListAt = { x: 130, y: 360 };
+const listStep = (phase, dy) => ({ type: "scroll", native: true, ...tabListAt, dx: 0, dy, phase });
+const scrollTabList = (label) => [
+  { type: "rpc", method: "input", params: { actions: [listStep("mayBegin", 0), listStep("began", -4)] }, label: `${label}-touch` },
+  ...Array.from({ length: 20 }, (_, n) => [
+    { type: "wait", ms: 100, label: `${label}-hold-${n}` },
+    { type: "rpc", method: "input", params: { actions: [listStep("changed", n < 10 ? -10 : 10)] }, label: `${label}-move-${n}` },
+  ]).flat(),
+  { type: "rpc", method: "input", params: { actions: [listStep("ended", 0)] }, label: `${label}-lift` },
 ];
 
 export const SCENARIOS = Object.freeze({
@@ -167,6 +182,32 @@ export const SCENARIOS = Object.freeze({
       { label: "dwell-over", atSec: 1.9 },
       { label: "returned", atSec: 4.2 },
       { label: "entered-page", atSec: 4.75 },
+    ],
+  },
+  "ntp-whats-sent": {
+    name: "ntp-whats-sent",
+    description: "Click What's Sent in the New Tab sharing ask and watch Settings open to the What's sent row",
+    route: "ardia://newtab",
+    fps: DEFAULT_FPS,
+    window: "settings",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar" },
+      telemetry: UNDECIDED_TELEMETRY,
+      releaseNotesSeen: true,
+      env: {},
+    },
+    actions: [
+      { type: "wait", ms: 1500, label: "settle-new-tab" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 279, y: 723 }, { type: "down", x: 279, y: 723 }] }, label: "press-whats-sent" },
+      { type: "wait", ms: 90, label: "hold-whats-sent" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "up", x: 279, y: 723 }] }, label: "release-whats-sent" },
+      { type: "wait", ms: 4000, label: "settle-settings" },
+    ],
+    keyframes: [
+      { label: "opened", atSec: 1.6 },
+      { label: "lit", atSec: 2.1 },
+      { label: "settled", atSec: 4.0 },
     ],
   },
   "settings-updates": {
@@ -361,6 +402,40 @@ export const SCENARIOS = Object.freeze({
       { label: "sidebar", atSec: 0.3 },
       { label: "toolbar", atSec: 0.85 },
       { label: "restored", atSec: 1.3 },
+    ],
+  },
+  "media-marquee": {
+    name: "media-marquee",
+    description: "Play a silent clip with a long title in a background tab so the sidebar player's title scrolls, then scroll the tab list: an ambient loop holds still through the gesture and resumes where it stopped",
+    route: "ardia://newtab",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar", addressBar: "sidebar" },
+      env: {},
+    },
+    actions: [
+      { type: "wait", ms: 1200, label: "settle-start" },
+      ...Array.from({ length: 16 }, (_, n) => ({
+        type: "rpc",
+        method: "new_tab",
+        params: { url: "ardia://newtab", background: true },
+        label: `open-filler-${n}`,
+      })),
+      { type: "rpc", method: "new_tab", params: { url: MEDIA_PAGE }, saveAs: "media", label: "open-media" },
+      { type: "wait", ms: 1500, label: "settle-media" },
+      { type: "rpc", method: "tabs.click", params: { tab: "$media.tab", x: 320, y: 240, force: true }, label: "play" },
+      { type: "wait", ms: 600, label: "settle-play" },
+      { type: "rpc", method: "activate_tab", params: { tab: "tab-ff-1" }, label: "background-media" },
+      { type: "wait", ms: 3500, label: "marquee-scrolling", capture: "scrolling" },
+      ...scrollTabList("tab-list"),
+      { type: "wait", ms: 2500, label: "settle-resumed", capture: "resumed" },
+    ],
+    keyframes: [
+      { label: "scrolling", atSec: 6.3 },
+      { label: "held", atSec: 8.0 },
+      { label: "resumed", atSec: 10.5 },
     ],
   },
 });
@@ -852,6 +927,8 @@ function buildSidePlan({ runScratch, mode, sideKey, sourceApp, scenario, home })
     openCommand: ["open", ...openArgs],
     openArgs,
     sessionSeed: buildSessionSeed({ scenario, mode }),
+    telemetrySeed: scenario.seed?.telemetry ?? DECIDED_TELEMETRY,
+    seesReleaseNotes: scenario.seed?.releaseNotesSeen === true,
   };
 }
 
@@ -1372,7 +1449,18 @@ function seedDataDir(side, deps) {
   deps.mkdir(side.frameTapDir, { recursive: true, mode: 0o700 });
   deps.writeFile(join(side.dataDir, "session.json"), JSON.stringify(side.sessionSeed, null, 2));
   deps.writeFile(join(side.dataDir, "onboarding.json"), JSON.stringify({ version: 1, completedAt: 1 }));
-  deps.writeFile(join(side.dataDir, "telemetry.json"), JSON.stringify({ sharing: false, installId: null, decidedAt: 1, askDoneAt: 1 }));
+  deps.writeFile(join(side.dataDir, "telemetry.json"), JSON.stringify(side.telemetrySeed ?? DECIDED_TELEMETRY));
+}
+
+export function bundleShortVersion(infoPlist) {
+  const match = /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/.exec(String(infoPlist ?? ""));
+  return match ? match[1].trim() : null;
+}
+
+function seedSeenReleaseNotes(side, copy, deps) {
+  const version = bundleShortVersion(deps.readFile(join(copy, "Contents", "Info.plist")));
+  if (!version) throw new Error(`${copy} has no CFBundleShortVersionString to mark its release notes seen`);
+  deps.writeFile(join(side.dataDir, "release-notes.json"), JSON.stringify({ version: 1, lastVersion: version, versionSource: "app" }));
 }
 
 async function waitForSocket(socketPath, deadlineMs, deps) {
@@ -1437,6 +1525,7 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
   seedDataDir(side, deps);
   const copy = deps.prepareAppCopy(side.sourceApp, side.appCopyDir);
   createdCopies.add(copy);
+  if (side.seesReleaseNotes) seedSeenReleaseNotes(side, copy, deps);
   const beforePids = new Set(deps.listPids(copy));
   let client = null;
   let launchedPids = [];

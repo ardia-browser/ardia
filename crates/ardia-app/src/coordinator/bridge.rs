@@ -13,7 +13,7 @@ use crate::prompts::PromptBook;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Applied {
-    pub muted: bool,
+    pub muted: ardia_state::mute::EngineMute,
     pub zoom: f64,
     pub pinned: bool,
     pub asleep: bool,
@@ -23,7 +23,7 @@ pub struct Applied {
 impl Default for Applied {
     fn default() -> Self {
         Self {
-            muted: false,
+            muted: ardia_state::mute::EngineMute::FRESH_PAGE,
             zoom: 1.0,
             pinned: false,
             asleep: false,
@@ -119,7 +119,7 @@ pub(crate) struct TabRuntime {
     pub scrolled_down: bool,
     pub back_to_new_tab: bool,
     pub new_tab_shown: Option<(String, String, Option<String>)>,
-    pub action_states: Option<ardia_engine::ExtensionActionStates>,
+    pub action_states: Option<Arc<crate::extensions::TabActions>>,
     pub media_access: Option<ardia_engine::MediaAccess>,
     pub replace_note: Option<ardia_ui::host::ReplaceNote>,
     link_peek: Option<std::time::Instant>,
@@ -289,6 +289,7 @@ pub struct Bridge {
     pub cli_active_tab: crate::cli_active_tab::SentActive,
     pub control_gate: Arc<crate::control_doorbell::ControlGate>,
     pub prompts: PromptBook,
+    pub install_icons: HashSet<String>,
     pub site: crate::site::SiteBook,
     pub translate: crate::translate::TranslateBook,
     pub blocker: crate::content_blocker::BlockerBook,

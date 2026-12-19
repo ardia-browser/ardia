@@ -980,6 +980,7 @@ fn ask_body_with_link(emit: Emit) -> impl IntoElement {
     let pressed = emit.clone();
     div()
         .id("ntp-telemetry-ask-body")
+        .debug_selector(|| "ntp-telemetry-ask-body".into())
         .role(crate::primitives::a11y::Role::Group)
         .a11y_synthetic_children(|builder| {
             let mut link = gpui::accesskit::Node::new(crate::primitives::a11y::Role::Link);
@@ -990,7 +991,7 @@ fn ask_body_with_link(emit: Emit) -> impl IntoElement {
         })
         .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
             pressed.send(
-                Msg::SettingsAt(crate::settings::rows::Pane::General),
+                Msg::SettingsTo(crate::settings::destination::SettingsDestination::whats_sent()),
                 window,
                 cx,
             )
@@ -1015,7 +1016,7 @@ fn ask_body_text(emit: Emit) -> impl IntoElement {
     )
     .on_click(vec![link], move |_, window, cx| {
         emit.send(
-            Msg::SettingsAt(crate::settings::rows::Pane::General),
+            Msg::SettingsTo(crate::settings::destination::SettingsDestination::whats_sent()),
             window,
             cx,
         )

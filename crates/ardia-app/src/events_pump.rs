@@ -1283,6 +1283,7 @@ impl AppCoordinator {
                 }
                 ardia_telemetry::counts::count("extension_install_prompts");
                 self.note_password_app_prompt(profile, tab, prompt);
+                let _ = self.install_icon(&prompt.request_id, &prompt.icon);
                 self.bridge.lock().prompts.hold(event);
                 self.signal.emit(HostTopics::EXTENSIONS);
             }
@@ -3042,16 +3043,10 @@ impl AppCoordinator {
     }
 
     fn on_audio(&self, tab: EngineTabId, audible: bool, muted: bool) {
+        self.note_engine_mute(tab, muted);
         let Some(state_tab) = self.engine_media_tab(tab) else {
             return;
         };
-        if !muted {
-            self.bridge
-                .lock()
-                .runtime_mut(&state_tab)
-                .applied_mut()
-                .muted = false;
-        }
         self.dispatch_quietly(Action::UpdatePage {
             tab: state_tab,
             update: PageUpdate {
@@ -3463,6 +3458,7 @@ impl AppCoordinator {
                 self.unbind_tab(&tab);
                 continue;
             };
+            self.note_engine_mute(engine_tab, info.muted);
             if info.discarded {
                 self.mark_slept(&tab);
             }

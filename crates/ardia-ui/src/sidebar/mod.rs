@@ -910,19 +910,11 @@ fn native_rows(
         ))
         .children(active_glide)
         .when(pinned_rows, |this| {
-            this.child(
-                div()
-                    .when(tiles_above == Some(false), |this| {
-                        this.mt(px(TILES_TO_LIST))
-                    })
-                    .flex()
-                    .flex_col()
-                    .children(pinned),
-            )
+            this.child(div().flex().flex_col().children(pinned))
         })
         .when(!pinned_end_inside, |this| this.child(drag::pinned_tail(c)))
         .when(show_divider, |this| {
-            let lift = tiles_above == Some(true) && !pinned_rows;
+            let lift = tiles_above.is_some() && !pinned_rows;
             let align = if tiles_above.is_none() && !pinned_rows {
                 empty_divider_align(c, profile)
             } else {
@@ -1301,6 +1293,7 @@ fn page(
                                         scrolling,
                                         || tile_grid(c, profile, inner, drag::GridPlace::Scrolling),
                                     ))
+                                    .child(div().flex_none().h(px(TILES_TO_LIST)))
                                 })
                                 .child(crate::window::parts::inline_while(scrolling, || {
                                     rows(

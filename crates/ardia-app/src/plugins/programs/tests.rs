@@ -1049,6 +1049,7 @@ fn a_failed_pointer_swap_preserves_the_live_link_and_leaves_no_sibling() {
 
 #[test]
 fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{TrySendError, sync_channel};
 
     let s = scratch();
@@ -1075,8 +1076,16 @@ fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
         #[cfg(unix)]
         std::fs::metadata(&entry).expect("PATH link stopped resolving");
     };
-    let swapping = std::sync::atomic::AtomicBool::new(true);
+    struct StopOnDrop<'a>(&'a AtomicBool);
+    impl Drop for StopOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+
+    let swapping = AtomicBool::new(true);
     std::thread::scope(|scope| {
+        let stop_crowd = StopOnDrop(&swapping);
         let (ready, reads) = sync_channel(1);
         let reader = scope.spawn(move || {
             loop {
@@ -1089,7 +1098,7 @@ fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
         let crowd: Vec<_> = (0..3)
             .map(|_| {
                 scope.spawn(|| {
-                    while swapping.load(std::sync::atomic::Ordering::Relaxed) {
+                    while swapping.load(Ordering::Acquire) {
                         check();
                     }
                 })
@@ -1103,7 +1112,7 @@ fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
             assert!(pointer::swap(&store, CURRENT, &versions[old]));
             assert_eq!(bin.swap("kit", &targets[old], &targets[new]), Swapped::Done);
         }
-        swapping.store(false, std::sync::atomic::Ordering::Relaxed);
+        drop(stop_crowd);
         drop(reads);
         reader.join().unwrap();
         for reader in crowd {

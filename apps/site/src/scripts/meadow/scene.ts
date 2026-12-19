@@ -1,4 +1,5 @@
 import { GpuClock, Scaler } from "./budget";
+import { HolidayProp } from "./holiday";
 import { GrassBrush } from "./brush";
 import { ColorProbe, TextTones } from "./legibility";
 import { DAY_MOVE_MS, easeInOutSine, SUNRISE_HOLD_MS, sunriseElapsed, sunriseProgress } from "./clock";
@@ -31,6 +32,8 @@ export interface MeadowOptions {
   hero: HTMLElement;
   reducedMotion: boolean;
   onFirstFrame: () => void;
+  winter?: boolean;
+  contained?: boolean;
   opening?: [from: number, to: number];
   creeperCharge?: boolean;
   onCreeperBoom?: () => void;
@@ -38,6 +41,7 @@ export interface MeadowOptions {
 }
 
 export interface Meadow {
+  measureText(): void;
   dispose(): void;
   travelTo(cycle: number): void;
 }
@@ -214,6 +218,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   if (!gl) return null;
 
   const tier = pickTier();
+  if (options.winter) tier.blades = Math.round(tier.blades * 0.026);
   const brush = new GrassBrush(BRUSH_COLUMNS, BRUSH_ROWS);
   const wet = new WetPaint(SMEAR_COLUMNS, SMEAR_ROWS);
   const particles = new Particles();
@@ -293,7 +298,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   let globalDragStyled = false;
   let savedRootCursor = "";
   let savedRootUserSelect = "";
-  const mobs = new Mobs(reducedMotion);
+  let holiday: HolidayProp[] = [];
+  const mobs = new Mobs(reducedMotion, options.winter);
   const charge = options.creeperCharge && !reducedMotion ? new CreeperCharge(hero, () => options.onCreeperBoom?.()) : null;
   let mobBatch: ProgramBatch<DeferredProgramName> | null = null;
   let mobGpu: MobGpu | null = null;
@@ -1036,7 +1042,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     if (needsRender || paintReveal < 1 || (!mobGpu && !mobsOff) || terrainRead || day.mode === "sunrise" || day.mode === "drag" || day.mode === "settle") return true;
     if (Math.abs(cycleDelta(day.c, day.target)) > 1e-4) return true;
     if (Math.abs(tones.mist - titleMist) > 0.002) return true;
-    if (mobGpu && mobs.searching) return true;
+    if (mobGpu && (mobs.searching || holiday.some((prop) => prop.moving))) return true;
     if (reducedMotion) return !!probe && (probe.pending || probedCycle !== day.c);
     return now < activeUntil || !look.settled || !brush.settled || !wet.settled || particles.busy;
   };
@@ -1086,6 +1092,12 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     scrollTop = window.scrollY;
     scrollLeft = window.scrollX;
   }
+
+  const applyContacts = (program: Program) =>
+    program
+      .vec4s("uMobs", mobs.contacts, mobs.contactCount)
+      .int("uMobCount", mobGpu ? mobs.contactCount : 0)
+      .vec2("uMobShadow", mobs.shadow[0], mobs.shadow[1]);
 
   const applyMist = (program: Program) => {
     const ready = !!mistTable?.drawn;
@@ -1138,7 +1150,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     const revealAt = paintReveal;
     updateDay(now, dt);
     readScroll();
-    const scroll = reducedMotion ? 0 : Math.min(1, Math.max(0, scrollTop / cssHeight));
+    const scroll = reducedMotion || options.contained ? 0 : Math.min(1, Math.max(0, scrollTop / cssHeight));
 
     if (!pointer.drag && !pendingDrag) {
       const follow = 1 - Math.exp(-dt * 4);
@@ -1166,7 +1178,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     const tanHalfV = Math.tan(framing.verticalFov / 2);
     const area = grassArea(aspect);
     const { p, moon } = dayAt(day.c);
-    const light = daylightAt(p, framing, moon);
+    const light = daylightAt(p, framing, moon, options.winter);
     const skySpan = Math.max(0.15, Math.sin(pitch + framing.verticalFov / 2));
     const pixelAngle = (2 * tanHalfV) / t.height;
 
@@ -1188,6 +1200,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       }
       mobs.step(reducedMotion ? 0 : dt, light.night);
       mobParts = Math.min(MOB_PART_LIMIT, mobs.fill(light.keyDir, Math.max(light.keyColor[0], light.keyColor[1], light.keyColor[2])));
+      for (const prop of holiday) mobParts = prop.draw(mobs, mobParts, project, dt, reducedMotion);
     }
     let creeperParts = 0;
     if (charge) {
@@ -1234,7 +1247,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       const pointerSpeed = dt > 0 ? Math.hypot(pointer.x - pointer.lastX, pointer.y - pointer.lastY) / dt : 0;
       pointer.lastX = pointer.x;
       pointer.lastY = pointer.y;
-      if (touch.active) particles.sparkle(Math.min(dt, 1 / 30), pointer.x, pointer.y, pointerSpeed, light.night);
+      if (touch.active && !options.winter) particles.sparkle(Math.min(dt, 1 / 30), pointer.x, pointer.y, pointerSpeed, light.night);
       const brushWidth = (cssWidth * area.slope) / (tanHalfV * aspect);
       const brushHeight = focal * (CAMERA_HEIGHT - 0.24) * (1 / area.near - 1 / area.far);
       const step = Math.min(dt, 1 / 30);
@@ -1290,7 +1303,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       bindTexture(gl, BLADE_ROOT_UNIT, blades.textures[0]);
       bindTexture(gl, BLADE_SHAPE_UNIT, blades.textures[1]);
     }
-    applyMist(applyShared(programs.grass.use(), light, skySpan))
+    applyContacts(applyMist(applyShared(programs.grass.use(), light, skySpan)))
+      .int("uWinter", options.winter ? 1 : 0)
       .int("uBladeTable", blades ? 1 : 0)
       .int("uBladeRoots", BLADE_ROOT_UNIT)
       .int("uBladeShapes", BLADE_SHAPE_UNIT)
@@ -1301,16 +1315,14 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       .vec2("uWindDir", WIND_DIR[0], WIND_DIR[1])
       .float("uPixelAngle", pixelAngle)
       .int("uBrushTex", 0)
-      .int("uHorizonTex", 1)
-      .vec4s("uMobs", mobs.contacts, mobs.contactCount)
-      .int("uMobCount", mobGpu ? mobs.contactCount : 0)
-      .vec2("uMobShadow", mobs.shadow[0], mobs.shadow[1]);
+      .int("uHorizonTex", 1);
     gl.bindVertexArray(g.grassVao);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, GRASS_SEGMENTS * 2 + 1, columns * rows);
 
     if (mobGpu && mobParts > 0) {
       bindTexture(gl, 2, g.heightTex);
       applyShared(mobGpu.program.use(), light, skySpan)
+        .int("uWinter", options.winter ? 1 : 0)
         .mat4("uViewProj", viewProj)
         .int("uHorizonTex", 1)
         .int("uHeightTex", 2)
@@ -1326,7 +1338,10 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     bindTexture(gl, 1, g.materialTex);
     bindTexture(gl, 2, g.auxTex);
     bindTexture(gl, 3, g.horizonTex);
-    applyMist(applyShared(programs.terrain.use(), light, skySpan))
+    const terrain = applyMist(applyShared(programs.terrain.use(), light, skySpan));
+    if (options.winter) applyContacts(terrain);
+    terrain
+      .int("uWinter", options.winter ? 1 : 0)
       .mat4("uViewProj", viewProj)
       .int("uHeightTex", 0)
       .int("uMaterialTex", 1)
@@ -1638,7 +1653,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       }
       return;
     }
-    if (!reducedMotion && pointer.down && isTap(x, y) && !isBlocked(event.target)) particles.burst(x, y, nightNow());
+    if (!options.winter && !reducedMotion && pointer.down && isTap(x, y) && !isBlocked(event.target)) particles.burst(x, y, nightNow());
     pointer.down = false;
     markActive();
   };
@@ -1720,7 +1735,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       }
       return;
     }
-    if (!reducedMotion && pointer.down && isTap(pointer.x, pointer.y) && !isBlocked(event.target)) particles.burst(pointer.x, pointer.y, nightNow());
+    if (!options.winter && !reducedMotion && pointer.down && isTap(pointer.x, pointer.y) && !isBlocked(event.target)) particles.burst(pointer.x, pointer.y, nightNow());
     pointer.down = false;
     pointer.active = false;
     markActive();
@@ -1835,8 +1850,9 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     const shareRow = headBlock.querySelector<HTMLElement>(".send-more");
     const shareBottom = shareRow?.offsetParent ? untransformedBox(shareRow).bottom : 0;
     const clearEdge = shareBottom && blockBottom - shareBottom <= SHARE_ROW_SLACK ? shareBottom - SHARE_ROW_SLACK : blockBottom;
-    const firstScreen = Math.min(heroHeight, window.innerHeight - Math.max(0, heroDocTop));
+    const firstScreen = options.contained ? heroHeight : Math.min(heroHeight, window.innerHeight - Math.max(0, heroDocTop));
     const fold = { left: -Infinity, top: firstScreen, right: Infinity, bottom: Infinity };
+    holiday = [...hero.querySelectorAll<HTMLButtonElement>("[data-surprise]")].map((button) => new HolidayProp(button, untransformedBox(button)));
     mobs.setKeepOut([...boxesOf(KEEP_OUT_TITLE), ...copy, fold], column);
     const next = { clear: clearEdge / heroHeight, horizon: (firstScreen * STACKED_HORIZON_SCREEN) / heroHeight };
     if (Math.abs(next.clear - stack.clear) < 0.002 && Math.abs(next.horizon - stack.horizon) < 0.002) return;
@@ -1881,8 +1897,14 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   resizeObserver.observe(canvas);
   if (textBlock) resizeObserver.observe(textBlock);
   observeVisibility();
+  const onSurprise = (event: Event) => {
+    if (!(event.target instanceof Element && event.target.closest("[data-surprise]"))) return;
+    needsRender = true;
+    markActive();
+  };
   const listeners: [EventTarget, string, EventListener, AddEventListenerOptions][] = [
     [window, "scroll", onScroll, { passive: true }],
+    [hero, "click", onSurprise, { passive: true }],
     [window, "pointerdown", onPointerDown as EventListener, { passive: false }],
     [window, "pointermove", onPointerMove as EventListener, { passive: true }],
     [window, "pointerup", onPointerUp as EventListener, { passive: true }],
@@ -1905,6 +1927,11 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
 
   return {
     travelTo,
+    measureText() {
+      measureText();
+      needsRender = true;
+      wake();
+    },
     dispose() {
       cancelAnimationFrame(raf);
       raf = 0;

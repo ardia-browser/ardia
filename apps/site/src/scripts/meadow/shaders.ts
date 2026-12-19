@@ -42,6 +42,7 @@ uniform float uAmbient;
 uniform float uHaze;
 uniform float uMist;
 uniform float uNight;
+uniform bool uWinter;
 uniform float uTime;
 uniform vec4 uVeil;
 uniform vec2 uVeilFeather;
@@ -195,6 +196,7 @@ vec3 encodeColor(vec3 c) {
 }
 
 const float CREATURE_REGION = 0.62;
+const float LIGHT_REGION = 0.65;
 
 vec4 encodeFlow(vec2 dir, float strokeScale, float region) {
   float angle = atan(dir.y, dir.x);
@@ -400,7 +402,12 @@ void main() {
 }
 `;
 
+const CONTACTS = `uniform vec4 uMobs[${MOB_CONTACTS}];
+uniform int uMobCount;
+uniform vec2 uMobShadow;`;
+
 const TERRAIN_FS = `${HEADER}${COMMON}
+${CONTACTS}
 uniform sampler2D uHeightTex;
 uniform sampler2D uMaterialTex;
 uniform sampler2D uAuxTex;
@@ -458,6 +465,26 @@ void main() {
   vec3 direct = uKeyColor * wrap * lit * 0.85;
   float rim = pow(1.0 - max(dot(n, V), 0.0), 3.0) * pow(max(dot(-V, L), 0.0), 2.0);
   vec3 col = albedo * (ambient + direct) + uKeyColor * rim * lit * 0.18 * (1.0 - wFar);
+  if (uWinter) {
+    float drift = smoothstep(-0.5, 0.5, patchNoise + curvature * 0.4);
+    vec3 snow = mix(vec3(0.76, 0.78, 0.98), vec3(1.0, 0.96, 0.94), drift);
+    vec3 shade = mix(skyLight, vec3(0.6, 0.58, 0.85), 0.48 * (1.0 - uNight));
+    vec3 bounce = shade * (0.74 + 0.24 * ao) * uAmbient;
+    vec3 sun = uKeyColor * wrap * lit * 0.38;
+    float shadow = 0.0;
+    for (int i = 0; i < ${MOB_CONTACTS}; i++) {
+      if (i >= uMobCount) break;
+      vec4 mob = uMobs[i];
+      vec2 offset = (vWorld.xz - mob.xy) / mob.z;
+      vec2 axis = uMobShadow * mix(4.5, 1.6, smoothstep(0.0, 0.46, uKeyElev));
+      float along = clamp(dot(offset, axis) / max(dot(axis, axis), 0.001), 0.0, 1.0);
+      float d = length(offset - axis * along);
+      shadow = max(shadow, (1.0 - smoothstep(0.12, 0.63, d)) * (1.0 - 0.44 * along) * mob.w);
+    }
+    sun *= 1.0 - shadow;
+    bounce *= mix(vec3(1.0), vec3(0.58, 0.61, 0.88), shadow);
+    col = snow * (bounce + sun) * (1.0 - 0.40 * wDark - 0.12 * wSage - 0.24 * slope);
+  }
   col = mix(atmosphere(col, vWorld), col, (wDark * 0.8 + wSage * 0.55) * (1.0 - uNight * 0.5));
   col = mix(col, mistPaint(), valleyMist(gl_FragCoord.xy) * 0.82);
   outColor = vec4(encodeColor(col), 1.0);
@@ -563,9 +590,7 @@ uniform vec2 uWindDir;
 uniform float uPixelAngle;
 uniform sampler2D uBrushTex;
 uniform sampler2D uHorizonTex;
-uniform vec4 uMobs[${MOB_CONTACTS}];
-uniform int uMobCount;
-uniform vec2 uMobShadow;
+${CONTACTS}
 uniform bool uBladeTable;
 uniform highp sampler2D uBladeRoots;
 uniform highp sampler2D uBladeShapes;
@@ -619,6 +644,10 @@ void main() {
   float flower = step(0.9955, h4) * (1.0 - smoothstep(4.0, 12.0, z));
   float height = mix(0.22, 0.6, h3) * mix(0.6, 1.2, clump) * mix(0.75, 1.12, meadowPatch);
   height = mix(height, 0.42 + 0.16 * h3, flower);
+  if (uWinter) {
+    flower = 0.0;
+    height *= 0.26 * smoothstep(0.56, 0.77, clump);
+  }
   height *= mix(1.0, 0.4, smoothstep(uGrassArea.y * 0.55, uGrassArea.y, z));
   float trample = 0.0;
   float shade = 0.0;
@@ -722,6 +751,7 @@ void main() {
   albedo = mix(albedo, ${rgb("#b4b26e")}, smoothstep(0.65, 1.0, s) * 0.3 * (1.0 - petals));
   albedo = mix(albedo, ${rgb("#0c3d2b")} * 1.6, uNight * 0.6 * (1.0 - petals));
   albedo = mix(albedo, ${rgb("#22200f")}, vBrushed * 0.6 * (1.0 - petals) * (1.0 - uNight));
+  if (uWinter) albedo = mix(vec3(0.58, 0.38, 0.29), vec3(0.97, 0.85, 0.75), smoothstep(0.4, 1.0, s));
   float ao = mix(0.28, 1.0, smoothstep(0.0, 0.8, s)) * (1.0 - vBrushed * 0.82 * (1.0 - s * 0.25)) * (1.0 - vShade * 0.5 * (1.0 - s * 0.5));
   float wrap = max(dot(n, L) * 0.5 + 0.5, 0.0);
   float backlight = pow(max(dot(-V, L), 0.0), 8.0);
@@ -843,6 +873,7 @@ void main() {
   float wrap = max((dot(n, L) + 0.6) / 1.6, 0.0);
   vec3 skyLight = skyBase(normalize(vec3(n.x * 0.6, max(n.y, 0.0) + 0.45, n.z * 0.6)));
   vec3 bounce = ${rgb("#b7b56a")} * (1.0 - max(n.y, 0.0)) * (1.0 - uNight * 0.7);
+  if (uWinter) bounce = vec3(1.0, 0.91, 0.96) * (1.0 - max(n.y, 0.0)) * (1.0 - uNight);
   vec3 col = albedo * ((skyLight * 0.75 + bounce * 0.35) * uAmbient * ao + uKeyColor * wrap * vLit * 0.62 * ao);
   float rim = pow(1.0 - max(dot(n, V), 0.0), 2.0) * pow(max(dot(-V, L), 0.0), 2.0);
   col += uKeyColor * rim * vLit * 0.12;
@@ -852,7 +883,7 @@ void main() {
   col = mix(mistPaint(), col, smoothstep(0.0, 0.75, vFade));
   col = mix(col, vec3(1.25), vEmit);
   outColor = vec4(encodeColor(col), 1.0);
-  outFlow = encodeFlow(length(vStroke) > 1e-4 ? vStroke : vec2(0.0, 1.0), 0.08, CREATURE_REGION);
+  outFlow = encodeFlow(length(vStroke) > 1e-4 ? vStroke : vec2(0.0, 1.0), 0.08, uWinter && vGlow > 0.0 ? LIGHT_REGION : CREATURE_REGION);
 }
 `;
 
@@ -931,6 +962,7 @@ vec4 strokeShape(vec2 id, vec2 center, out vec2 along) {
   float size = mix(0.4, 1.0, flow.z);
   float halfLength = mix(11.0, 27.0, size) * uDpr * (0.85 + jitter.y * 0.3);
   float halfWidth = mix(3.4, 7.5, size) * uDpr * (0.85 + jitter.x * 0.3);
+  if (abs(flow.a - LIGHT_REGION) < 0.008) halfLength = halfWidth;
   return vec4(halfLength, halfWidth, flow.a, hash12(id + 7.13));
 }
 `;

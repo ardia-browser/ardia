@@ -1,5 +1,5 @@
-import { CAMERA_HEIGHT, type Framing, GRASS_FAR, HEIGHT_MIN, HEIGHT_RANGE, TERRAIN_FAR, TERRAIN_NEAR, TERRAIN_SLOPE, TERRAIN_WIDTH } from "./layout";
-import { lookFrom, multiply, perspective } from "./matrix";
+import { CAMERA_HEIGHT, type Framing, GRASS_FAR, HEIGHT_MIN, HEIGHT_RANGE, TERRAIN_FAR, TERRAIN_NEAR, TERRAIN_SLOPE, TERRAIN_WIDTH } from "./layout.ts";
+import { lookFrom, multiply, perspective } from "./matrix.ts";
 
 export const MOB_FLOATS = 24;
 export const MOB_CONTACTS = 16;
@@ -73,7 +73,7 @@ const linear = (hex: string): Vec3 => {
   return [((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255].map((c) => c ** 2.2) as Vec3;
 };
 
-function box(size: Vec3, pivot: Vec3, offset: Vec3, color: string, role = STILL, glow = 0, leg = 0): Part {
+export function box(size: Vec3, pivot: Vec3, offset: Vec3, color: string, role = STILL, glow = 0, leg = 0): Part {
   return { size, pivot, offset, color: linear(color), role, glow, side: pivot[0] < 0 ? -1 : 1, leg };
 }
 
@@ -447,13 +447,12 @@ class Mob {
   readonly band: number;
   private seed: number;
 
-  constructor(
-    readonly kind: Kind,
-    readonly narrow: boolean,
-    seed: number,
-    order: number,
-    reduced: boolean,
-  ) {
+  readonly kind: Kind;
+  readonly narrow: boolean;
+
+  constructor(kind: Kind, narrow: boolean, seed: number, order: number, reduced: boolean) {
+    this.kind = kind;
+    this.narrow = narrow;
     this.seed = seed >>> 0;
     this.speedScale = this.between(0.78, 1.25);
     this.pauseScale = this.between(0.7, 1.45);
@@ -533,10 +532,14 @@ export class Mobs {
   private gx = 0;
   private gz = 0;
 
-  constructor(private readonly reduced: boolean) {
+  private readonly reduced: boolean;
+
+  constructor(reduced: boolean, sheepOnly = false) {
+    this.reduced = reduced;
     let day = 0;
     let night = 0;
-    this.mobs = ROSTER.map(([kind, narrow], index) => {
+    const roster = sheepOnly ? ROSTER.filter(([kind]) => kind === SHEEP) : ROSTER;
+    this.mobs = roster.map(([kind, narrow], index) => {
       const order = kind.night ? night++ : day++;
       return new Mob(kind, narrow, 0x9e3779b9 ^ Math.imul(index + 1, 2654435761), order, reduced);
     });
@@ -881,6 +884,15 @@ export class Mobs {
     this.sx = (((m[0] * x + m[4] * y + m[8] * z + m[12]) / w) * 0.5 + 0.5) * this.width;
     this.sy = (0.5 - ((m[1] * x + m[5] * y + m[9] * z + m[13]) / w) * 0.5) * this.height;
     return true;
+  }
+
+  groundPoint(sx: number, sy: number) {
+    if (!this.unproject(sx, sy)) return null;
+    const x = this.gx;
+    const z = this.gz;
+    const y = this.ground(x, z);
+    const depth = z * this.pitchCos + (y - CAMERA_HEIGHT) * this.pitchSin;
+    return { x, y, z, unit: (2 * this.tanHalfTall * depth) / this.height };
   }
 
   private unproject(sx: number, sy: number) {

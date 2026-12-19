@@ -52,22 +52,19 @@ impl ProfileSteps {
 }
 
 pub fn switch_profiles<E: InteractiveElement>(element: E, c: &Chrome) -> E {
-    if !c.state.settings.mouse_buttons_switch_profiles
-        || c.window.kind == WindowKind::Incognito
-        || c.state.profile_order.len() < 2
-    {
+    if !c.state.settings.mouse_buttons_switch_profiles || c.window.kind == WindowKind::Incognito {
         return element;
     }
-    let Some(index) = c
-        .state
-        .profile_order
+    let order = c.state.switcher_order(&c.window.profile_id);
+    let Some(index) = order
         .iter()
         .position(|id| *id == c.window.profile_id)
+        .filter(|_| order.len() > 1)
     else {
         return element;
     };
     let steps = Rc::new(ProfileSteps {
-        order: Arc::clone(&c.state.profile_order),
+        order,
         at: Cell::new(index),
         bound: MouseShortcutTable::of(c.state),
         emit: c.emit.clone(),

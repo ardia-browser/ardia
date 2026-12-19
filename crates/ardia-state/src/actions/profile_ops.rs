@@ -43,6 +43,11 @@ impl Tx<'_> {
         id: &ProfileId,
         patch: ProfilePatch,
     ) -> Result<(), ActionError> {
+        if patch.hidden == Some(true) && !self.s.can_hide_profile(id) {
+            return Err(ActionError::Invalid(
+                "the last shown profile can't be hidden",
+            ));
+        }
         let profiles = Arc::make_mut(&mut self.s.profiles);
         let profile = profiles
             .get_mut(id)
@@ -98,6 +103,9 @@ impl Tx<'_> {
         }
         if let Some(sync_tabs) = patch.sync_tabs {
             profile.sync_tabs = sync_tabs;
+        }
+        if let Some(hidden) = patch.hidden {
+            profile.hidden = hidden;
         }
         if let Some(manager) = patch.password_manager {
             profile.password_manager = manager;
@@ -200,6 +208,12 @@ impl Tx<'_> {
         }
         Arc::make_mut(&mut self.s.profiles).shift_remove(id);
         self.s.profile_order = Arc::new(order);
+        if !self.s.can_hide_profile(id) {
+            let shown = self.s.profile_order[0].clone();
+            if let Some(found) = Arc::make_mut(&mut self.s.profiles).get_mut(&shown) {
+                Arc::make_mut(found).hidden = false;
+            }
+        }
         let stale: Vec<WindowId> = self
             .s
             .windows

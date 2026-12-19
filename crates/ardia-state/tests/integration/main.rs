@@ -22,6 +22,7 @@ mod group_moves;
 mod group_nesting;
 mod group_unload;
 mod groups_placement_io_scale;
+mod hidden_profiles;
 mod hot_path_scale;
 mod last_profile_tab;
 mod launch_unloaded;

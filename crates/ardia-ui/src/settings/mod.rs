@@ -1311,6 +1311,12 @@ impl SettingsWindowView {
             NativeMenuItem::new("details", "Show Profile Details", "info.circle"),
             NativeMenuItem::new("default", "Make Default Profile", "star").enabled(!is_default),
             NativeMenuItem::separator(),
+            NativeMenuItem::new(
+                "hide",
+                crate::profiles::menu::hide_title(found.hidden),
+                if found.hidden { "eye" } else { "eye.slash" },
+            )
+            .enabled(found.hidden || self.state.can_hide_profile(&profile)),
             NativeMenuItem::new("delete", "Delete Profile…", "trash").enabled(!only),
         ]);
         let trigger = gpui::Bounds::new(window.mouse_position(), gpui::Size::default());
@@ -1385,6 +1391,12 @@ impl SettingsWindowView {
                 ardia_state::settings::SettingsPatch::new()
                     .set("defaultProfileId", profile.to_string()),
             )),
+            "hide" => {
+                let hidden = self.state.profile_hidden(&profile);
+                for msg in crate::profiles::menu::hide_msgs(&profile, !hidden) {
+                    self.handle(msg, window, cx);
+                }
+            }
             "delete" => {
                 self.profile = Some(profile);
                 self.confirm_delete_profile(window, cx);

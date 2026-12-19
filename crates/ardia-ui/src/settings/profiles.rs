@@ -29,7 +29,7 @@ use crate::primitives::controls::{
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::{Curve, SpringPair, Tween, duration};
-use crate::primitives::tokens::{capsule, space};
+use crate::primitives::tokens::{capsule, opacity, space};
 use crate::profiles::layer::{PeopleMsg, ProfilePlace};
 use crate::profiles::{PROFILE_SYMBOLS, profile_badge, tokens as profile_tokens};
 use crate::scale::px;
@@ -134,6 +134,14 @@ pub fn description(view: &SettingsWindowView, id: &str) -> Option<String> {
                 .to_owned()
         } else {
             "History, cookies, site data and cached files for this profile.".to_owned()
+        }),
+        "profiles.hideProfile" => Some(if state.profile_hidden(&profile) {
+            "Hidden from the profile switcher. Its tabs and data are kept.".to_owned()
+        } else if !state.can_hide_profile(&profile) {
+            "You can't hide your only shown profile.".to_owned()
+        } else {
+            "Hidden profiles stay out of the profile switcher. Their tabs and data are kept."
+                .to_owned()
         }),
         "profiles.deleteProfile" => Some(if state.profile_order.len() <= 1 {
             "You can't delete your only profile.".to_owned()
@@ -311,6 +319,33 @@ pub fn shared_data_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
         )),
         None,
     )]
+}
+
+pub fn hide_control(view: &SettingsWindowView) -> AnyElement {
+    let Some(profile) = selected_profile(view) else {
+        return div().into_any_element();
+    };
+    let hidden = view.state.profile_hidden(&profile);
+    let emit = view.emit.clone();
+    div()
+        .debug_selector(|| "button:profiles.hideProfile".into())
+        .child(
+            PushButton::new(
+                "button:profiles.hideProfile",
+                crate::profiles::menu::hide_title(hidden),
+                &view.look.p,
+            )
+            .disabled(!hidden && !view.state.can_hide_profile(&profile))
+            .on_click(move |_, window, cx| {
+                send_all(
+                    &emit,
+                    crate::profiles::menu::hide_msgs(&profile, !hidden),
+                    window,
+                    cx,
+                )
+            }),
+        )
+        .into_any_element()
 }
 
 pub fn sync_toggle(view: &SettingsWindowView) -> AnyElement {
@@ -1048,6 +1083,7 @@ impl RenderOnce for ProfileTray {
             .when(chosen && thumb.is_none(), |pill| {
                 TabControl::selected_fill(pill, chosen, &pill_palette)
             })
+            .when(found.hidden && !chosen, |pill| pill.opacity(opacity::MUTED))
             .when(!chosen && is_lifted, |pill| {
                 TabControl::backing(pill, p.panel)
             })

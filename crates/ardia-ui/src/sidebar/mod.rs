@@ -1450,7 +1450,7 @@ fn paging_index(c: &Chrome) -> Option<usize> {
         return None;
     }
     c.state
-        .profile_order
+        .switcher_order(&c.window.profile_id)
         .iter()
         .position(|id| *id == c.window.profile_id)
 }
@@ -1685,7 +1685,7 @@ fn anchored_top_apps(c: &Chrome, slots: &[Option<usize>], page_height: f32) -> O
         return None;
     };
     let current = &c.window.profile_id;
-    let order = &c.state.profile_order;
+    let order = c.state.switcher_order(current);
     let (first, second) = (&order[*first], &order[*second]);
     if !slots::can_anchor_pins(c, first, second) {
         return None;
@@ -1719,7 +1719,7 @@ fn pages(
 ) -> AnyElement {
     let width = c.layout.sidebar_width;
     let current = c.window.profile_id.clone();
-    let order = &c.state.profile_order;
+    let order = &c.state.switcher_order(&current);
     let slots: Vec<Option<usize>> = match index {
         Some(index) => {
             let visible = visible_slots(position, order.len());
@@ -1945,8 +1945,8 @@ pub(crate) fn swipe_handler(
 ) -> impl Fn(&gpui::ScrollEvent, &mut Window, &mut App) + 'static {
     let emit = c.emit.clone();
     let window_id = c.window.id.clone();
-    let order = c.state.profile_order.clone();
     let current = c.window.profile_id.clone();
+    let order = c.state.switcher_order(&current);
     let index = index.filter(|_| order.len() > 1);
     let redraw = crate::window::panes::redraw_here_keeping_parts();
     let state = std::sync::Arc::clone(c.state);

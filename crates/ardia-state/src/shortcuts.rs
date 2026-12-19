@@ -428,6 +428,14 @@ fn platform_keys(id: &str, mac: &'static [&'static str], platform: Platform) -> 
 pub const PROFILE_SHORTCUTS: usize = 9;
 
 pub fn default_sources(platform: Platform, profiles: &[ProfileId]) -> Vec<ShortcutSource> {
+    default_sources_hiding(platform, profiles, |_| false)
+}
+
+pub fn default_sources_hiding(
+    platform: Platform,
+    profiles: &[ProfileId],
+    hidden: impl Fn(&ProfileId) -> bool,
+) -> Vec<ShortcutSource> {
     let mut sources = Vec::with_capacity(COMMANDS.len() + profiles.len() * 2);
     for spec in COMMANDS {
         let id = spec.command.id();
@@ -445,9 +453,11 @@ pub fn default_sources(platform: Platform, profiles: &[ProfileId]) -> Vec<Shortc
             });
         }
     }
-    for (i, profile) in profiles.iter().enumerate() {
-        let keys = if i < PROFILE_SHORTCUTS {
-            let digit = char::from_digit((i + 1) as u32, 10).unwrap_or('1');
+    let mut numbered = 0;
+    for profile in profiles {
+        let keys = if numbered < PROFILE_SHORTCUTS && !hidden(profile) {
+            numbered += 1;
+            let digit = char::from_digit(numbered as u32, 10).unwrap_or('1');
             let modifiers = if platform.is_mac() {
                 Modifiers {
                     control: true,

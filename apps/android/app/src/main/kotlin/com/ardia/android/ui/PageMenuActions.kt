@@ -50,7 +50,6 @@ object PageMenuWords {
     const val SAVED_READING = "Saved to Reading List"
     const val REMOVED_READING = "Removed from Reading List"
     const val READING_FAILED = "Couldn't Update Reading List"
-    const val HIDDEN_SHOWN = "Hidden Items Shown"
     const val HIDDEN_ITEMS = "Hidden Items"
     const val REVOKE = "Revoke"
     const val PRINT = "Print"
@@ -59,7 +58,7 @@ object PageMenuWords {
     const val SHORTCUT_ADDED = "Added to Home Screen"
     const val SHORTCUT_UNAVAILABLE = "Couldn't Add to Home Screen"
 
-    fun showHidden(count: Int): String = "Show Hidden Items ($count)"
+    fun showHidden(count: Int): String = "Hidden Items ($count)"
 }
 
 private fun findWebView(view: View?): WebView? {

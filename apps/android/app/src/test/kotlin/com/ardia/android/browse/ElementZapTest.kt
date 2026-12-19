@@ -97,19 +97,16 @@ class ElementZapTest {
     }
 
     @Test
-    fun hidingPushesAnUndoStackThatPopsInReverse() {
-        val session = ZapSession("example.com")
-        assertFalse(session.canUndo)
-        assertNull(session.undo())
-        session.hid(session.pick(chain)!!)
-        assertNull(session.selector)
-        session.pick(listOf(ZapNode("footer"), body))
-        session.hid("footer")
-        assertEquals(2, session.hiddenCount)
-        assertTrue(session.canUndo)
-        assertEquals("footer", session.undo())
-        assertEquals("#content aside:nth-of-type(2) div.ad-slot.sticky", session.undo())
-        assertFalse(session.canUndo)
+    fun undoTracksOnlySessionChangesAndGroupsClearAll() {
+        val saved = ZapState("example.com", hidden = listOf("#promo", "footer"))
+        assertEquals(true, saved.history.isEmpty())
+        val hide = ZapChange.Hidden(".banner")
+        val changed = saved.record(hide).withHidden(saved.hidden + hide.selector)
+        val clear = ZapChange.Cleared(changed.hidden)
+        val cleared = changed.copy(reviewing = true).record(clear).withHidden(emptyList())
+        assertEquals(listOf(hide, clear), cleared.copy(reviewing = false).history)
+        assertEquals(listOf("#promo", "footer", ".banner"), clear.selectors)
+        assertEquals(true, ZapState(saved.host, hidden = changed.hidden).history.isEmpty())
     }
 
     @Test

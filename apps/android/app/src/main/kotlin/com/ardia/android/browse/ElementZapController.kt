@@ -24,15 +24,39 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
 
+sealed interface ZapChange {
+    data class Hidden(val selector: String) : ZapChange
+    data class Cleared(val selectors: List<String>) : ZapChange
+}
+
 data class ZapState(
     val host: String,
     val selector: String? = null,
     val matches: Int = 0,
+    val selectedNode: ZapNode? = null,
     val canWider: Boolean = false,
     val canNarrower: Boolean = false,
-    val canUndo: Boolean = false,
-    val hiddenThisSession: Int = 0,
-)
+    val hidden: List<String> = emptyList(),
+    val busy: Boolean = false,
+    val reviewing: Boolean = false,
+    val highlighted: Set<String> = emptySet(),
+    val history: List<ZapChange> = emptyList(),
+) {
+    val concealed get() = hidden.filterNot { it in highlighted }
+
+    fun toggleHighlight(item: String): ZapState {
+        if (!reviewing || busy || selector != null || item !in hidden) return this
+        return copy(highlighted = if (item in highlighted) highlighted - item else highlighted + item)
+    }
+
+    fun withHidden(items: List<String>) = copy(
+        hidden = items,
+        reviewing = reviewing && items.isNotEmpty(),
+        highlighted = highlighted.intersect(items.toSet()),
+    )
+
+    fun record(change: ZapChange) = copy(history = history + change)
+}
 
 class ElementZapController(private val browser: Browser, private val scope: CoroutineScope) {
     private val elements: HiddenElements by lazy { browser.store.core.hiddenElements() }
@@ -44,7 +68,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     private var session: ZapSession? = null
     private var page: Page? = null
     private var polling: Job? = null
-    private var lastSerial = 0L
+    private var revision = 0
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun watch() {
@@ -57,8 +81,10 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
                     if (zapping != null && (shown !== zapping || hostOf(url) != session?.host)) done()
                     applyStored(shown)
                     if (page === shown) {
-                        lastSerial = 0
+                        session?.let { it.pick(emptyList()); publish(it, 0) }
+                        revision++
                         evaluate(shown, ZapScripts.picker) {}
+                        clearHighlights()
                     }
                 }
         }
@@ -73,19 +99,19 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         return count
     }
 
-    fun start(target: Page) {
+    fun start(target: Page, review: Boolean = false) {
         val host = hostOf(target.state.value.url) ?: return
         done()
         page = target
         session = ZapSession(host)
-        lastSerial = 0
-        stateFlow.value = ZapState(host)
+        stateFlow.value = ZapState(host, reviewing = review)
+        scope.launch { applyStored(target) }
         evaluate(target, ZapScripts.picker) {}
         polling = scope.launch {
             while (isActive && page === target) {
                 delay(POLL_MILLIS)
                 val raw = evaluateNow(target, ZapScripts.POLL) ?: continue
-                picked(target, raw)
+                if (isActive && page === target) picked(target, raw)
             }
         }
     }
@@ -94,66 +120,152 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
 
     fun narrower() = remark { it.narrower() }
 
+    fun cancelSelection() {
+        if (state.value?.busy == true) return
+        val current = session ?: return
+        revision++
+        current.pick(emptyList())
+        page?.let { evaluate(it, ZapScripts.mark(null)) {} }
+        publish(current, 0)
+    }
+
     fun hide() {
         val current = session ?: return
         val target = page ?: return
         val selector = current.selector ?: return
-        scope.launch {
-            val added = runCatching { elements.add(current.host, selector) }.isSuccess
-            if (!added) {
-                browser.notice("Couldn't hide this item")
-                return@launch
-            }
-            current.hid(selector)
+        if (state.value?.selector != selector) return
+        mutate(current, target) {
+            elements.add(current.host, selector)
+            if (session !== current || hostOf(target.state.value.url) != current.host) return@mutate
+            stateFlow.value = state.value?.let { if (selector in it.hidden) it else it.record(ZapChange.Hidden(selector)) }
+            current.pick(emptyList())
+            revision++
             evaluate(target, ZapScripts.mark(null)) {}
-            applyStored(target)
             publish(current, 0)
+            if ((evaluateNow(target, ZapScripts.dissolve(selector))?.toIntOrNull() ?: 0) > 0) delay(95L)
         }
     }
 
     fun undo() {
         val current = session ?: return
         val target = page ?: return
-        val selector = current.undo() ?: return
+        val change = state.value?.history?.lastOrNull() ?: return
+        mutate(current, target) {
+            when (change) {
+                is ZapChange.Hidden -> elements.remove(current.host, change.selector)
+                is ZapChange.Cleared -> change.selectors.forEach { elements.add(current.host, it) }
+            }
+            if (session === current) stateFlow.value = state.value?.let { it.copy(history = it.history.dropLast(1)) }
+        }
+    }
+
+    fun restore(selector: String) {
+        val current = session ?: return
+        val target = page ?: return
+        if (state.value?.hidden?.contains(selector) != true) return
+        mutate(current, target) {
+            if (elements.remove(current.host, selector) && session === current) {
+                stateFlow.value = state.value?.record(ZapChange.Cleared(listOf(selector)))
+            }
+        }
+    }
+
+    fun clearAll() {
+        val current = session ?: return
+        val target = page ?: return
+        val model = state.value ?: return
+        if (!model.reviewing || model.hidden.isEmpty()) return
+        mutate(current, target) {
+            if (elements.clearForHost(current.host) > 0uL && session === current) {
+                stateFlow.value = state.value?.record(ZapChange.Cleared(model.hidden))
+            }
+        }
+    }
+
+    private fun mutate(current: ZapSession, target: Page, action: suspend () -> Unit) {
+        val before = state.value ?: return
+        if (before.busy) return
+        stateFlow.value = before.copy(busy = true)
         scope.launch {
-            runCatching { elements.remove(current.host, selector) }
-            applyStored(target)
-            publish(current, 0)
+            try {
+                action()
+                applyStored(target)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                browser.notice("Couldn't update hidden items")
+            } finally {
+                if (session === current) stateFlow.value = state.value?.copy(busy = false)
+            }
         }
     }
 
     fun done() {
+        revision++
         polling?.cancel()
         polling = null
+        clearHighlights()
         page?.let { evaluate(it, ZapScripts.STOP) {} }
         page = null
         session = null
         stateFlow.value = null
     }
 
-    fun showHidden(host: String?, target: Page?) {
-        val site = host?.let(NightShadeController::siteOf) ?: return
-        scope.launch {
-            runCatching { elements.clearForHost(site) }
-            countsFlow.value = countsFlow.value + (site to 0)
-            target?.let { applyStored(it) }
+    fun reviewHidden(review: Boolean) {
+        val model = state.value ?: return
+        if (model.busy || model.reviewing == review || model.selector != null || (review && model.hidden.isEmpty())) return
+        stateFlow.value = model.copy(reviewing = review)
+        if (!review) clearHighlights()
+    }
+
+    fun highlight(selector: String, reduced: Boolean) {
+        val target = page ?: return
+        val model = state.value ?: return
+        val next = model.toggleHighlight(selector)
+        if (next === model || hostOf(target.state.value.url) != model.host) return
+        stateFlow.value = next
+        render(target, next, selector.takeIf { it in next.highlighted }, reduced)
+    }
+
+    private fun clearHighlights() {
+        val model = state.value ?: return
+        val target = page ?: return
+        if (model.highlighted.isEmpty()) return
+        val next = model.copy(highlighted = emptySet())
+        stateFlow.value = next
+        if (hostOf(target.state.value.url) == model.host) render(target, next)
+    }
+
+    private fun render(target: Page, model: ZapState, focus: String? = null, reduced: Boolean = false) {
+        val script = buildString {
+            append(ZapScripts.hide(model.concealed))
+            append(";").append(ZapScripts.mark(model.highlighted.joinToString(",")))
+            if (focus != null) append(";").append(ZapScripts.focus(focus, reduced))
+        }
+        evaluate(target, script) {
+            if (focus != null && it == "0" && state.value === model) browser.notice("Item not on this page")
         }
     }
 
     private suspend fun applyStored(target: Page) {
         val host = hostOf(target.state.value.url) ?: return
-        val selectors = runCatching { elements.list(host).map { it.selector } }.getOrDefault(emptyList()).filter(ZapSelector::isClean)
+        val selectors = runCatching { elements.list(host).map { it.selector } }.getOrNull()?.filter(ZapSelector::isClean) ?: return
+        if (hostOf(target.state.value.url) != host) return
         countsFlow.value = countsFlow.value + (host to selectors.size)
+        val model = state.value
+        if (page === target && model?.host == host) {
+            val next = model.withHidden(selectors)
+            stateFlow.value = next
+            if (model.highlighted.isNotEmpty()) return render(target, next)
+        }
         evaluate(target, ZapScripts.hide(selectors)) {}
     }
 
     private fun picked(target: Page, raw: String) {
         val current = session ?: return
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return
-        val serial = json.optLong("serial")
-        if (serial == lastSerial) return
-        lastSerial = serial
         val chain = json.optJSONArray("chain") ?: return
+        if (state.value?.busy == true) return
         val nodes = (0 until chain.length()).mapNotNull { index ->
             val node = chain.optJSONObject(index) ?: return@mapNotNull null
             val classes = node.optJSONArray("classes")
@@ -161,9 +273,11 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
                 tag = node.optString("tag"),
                 id = node.optString("id"),
                 classes = if (classes == null) emptyList() else (0 until classes.length()).map(classes::optString),
+                label = node.optString("label").take(100),
                 nth = node.optInt("nth", 1),
             )
         }
+        clearHighlights()
         current.pick(nodes)
         mark(target, current)
     }
@@ -176,19 +290,22 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     }
 
     private fun mark(target: Page, current: ZapSession) {
-        evaluate(target, ZapScripts.mark(current.selector)) { result -> publish(current, result?.toIntOrNull() ?: 0) }
+        val request = ++revision
+        val selector = current.selector
+        val script = if (selector == null) ZapScripts.mark(null) else ZapScripts.markSelection(selector, current.depth)
+        evaluate(target, script) { result ->
+            if (revision == request) publish(current, result?.toIntOrNull() ?: 0)
+        }
     }
 
     private fun publish(current: ZapSession, matches: Int) {
         if (session !== current) return
-        stateFlow.value = ZapState(
-            host = current.host,
+        stateFlow.value = state.value?.copy(
             selector = current.selector,
             matches = matches,
+            selectedNode = current.selectedNode,
             canWider = current.canWider,
             canNarrower = current.canNarrower,
-            canUndo = current.canUndo,
-            hiddenThisSession = current.hiddenCount,
         )
     }
 

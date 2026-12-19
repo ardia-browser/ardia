@@ -1,40 +1,39 @@
 package com.ardia.android.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import com.ardia.design.LocalReduceMotion
+import com.ardia.design.Corners
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.ardia.android.R
 import com.ardia.android.ArdiaRustApp
 import com.ardia.android.Launch
 import com.ardia.android.browse.ElementZapController
@@ -43,27 +42,7 @@ import com.ardia.android.theme.appearanceOf
 import com.ardia.android.browse.ZapState
 import com.ardia.design.ArdiaSymbols
 import com.ardia.design.ArdiaType
-import com.ardia.design.Corners
-import com.ardia.design.Motion
 import com.ardia.design.Spacing
-
-object ElementZapWords {
-    const val TITLE = "Hide Distracting Items"
-    const val PROMPT = "Tap something on the page to hide it"
-    const val WIDER = "Wider"
-    const val NARROWER = "Narrower"
-    const val HIDE = "Hide"
-    const val UNDO = "Undo"
-    const val DONE = "Done"
-
-    fun matches(count: Int): String = when (count) {
-        0 -> "Nothing matches"
-        1 -> "1 item selected"
-        else -> "$count items selected"
-    }
-
-    fun hidden(count: Int): String = if (count == 1) "1 item hidden" else "$count items hidden"
-}
 
 @Composable
 fun ElementZapLayer(app: ArdiaRustApp) {
@@ -81,87 +60,220 @@ fun ElementZapLayer(app: ArdiaRustApp) {
 
 @Composable
 fun ElementZapOverlay(controller: ElementZapController) {
-    val state by controller.state.collectAsState()
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+    val current by controller.state.collectAsState()
+    val state = current ?: return
+    val reduceMotion = LocalReduceMotion.current
+    val expanded = state.reviewing
+    BackHandler {
+        when {
+            state.selector != null -> controller.cancelSelection()
+            expanded -> controller.reviewHidden(false)
+            else -> controller.done()
+        }
+    }
+    Box(Modifier.fillMaxSize().navigationBarsPadding().padding(Spacing.tight), contentAlignment = Alignment.BottomCenter) {
+        val visible = remember { MutableTransitionState(reduceMotion).apply { targetState = true } }
         AnimatedVisibility(
-            visible = state != null,
-            enter = fadeIn(Motion.snappy.spec()) + slideInVertically(Motion.snappy.spec()) { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
+            visibleState = visible,
+            enter = slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(160)),
         ) {
-            state?.let { ElementZapBar(it, controller) }
+            Surface(
+                shape = Corners.of(Spacing.large),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
+            ) {
+                AnimatedContent(
+                    targetState = state,
+                    contentKey = { it.selector != null },
+                    contentAlignment = Alignment.BottomCenter,
+                    transitionSpec = {
+                        val duration = if (reduceMotion) 0 else 220
+                        (fadeIn(tween(duration * 2 / 3, delayMillis = duration / 4)) togetherWith
+                            fadeOut(tween(duration / 3))).using(
+                            SizeTransform { _, _ -> tween(duration, easing = FastOutSlowInEasing) },
+                        )
+                    },
+                    label = "Hide distractions card",
+                ) { model ->
+                    Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.small, vertical = Spacing.tight)) {
+                        if (model.selector != null) {
+                            SelectionCard(model, controller)
+                        } else {
+                            BrowsingCard(model, controller)
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-fun ElementZapBar(state: ZapState, controller: ElementZapController) {
-    val scheme = MaterialTheme.colorScheme
-    BackHandler(onBack = controller::done)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = Spacing.small, vertical = Spacing.tight)
-            .shadow(Spacing.tight, Corners.panel)
-            .clip(Corners.panel)
-            .background(scheme.surfaceContainerHigh)
-            .padding(Spacing.small),
-        verticalArrangement = Arrangement.spacedBy(Spacing.tight),
+private fun SelectionCard(state: ZapState, controller: ElementZapController) {
+    val node = state.selectedNode ?: return
+    val haptics = LocalHapticFeedback.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(start = Spacing.hairline).semantics { liveRegion = LiveRegionMode.Polite }) {
+            val kind = selectedItemKind(node.tag)
+            Text(node.label.ifBlank { kind }, style = ArdiaType.headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(selectionCount(state.matches), style = ArdiaType.footnote, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        IconButton(onClick = controller::cancelSelection, enabled = !state.busy, modifier = Modifier.semantics { contentDescription = "Cancel selection" }) {
+            Symbol(ArdiaSymbols.xmark, size = 20.dp)
+        }
+    }
+    Spacer(Modifier.height(Spacing.hairline))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        ResizeButton(Modifier.weight(1f), false, state.canNarrower && !state.busy, controller::narrower)
+        Spacer(Modifier.width(Spacing.micro))
+        ResizeButton(Modifier.weight(1f), true, state.canWider && !state.busy, controller::wider)
+        Spacer(Modifier.width(Spacing.tight))
+        Button(
+            enabled = state.matches > 0 && !state.busy,
+            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                controller.hide()
+            },
+        ) {
+            Symbol(ArdiaSymbols.eraserFill, size = ButtonDefaults.IconSize)
+            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+            Text("Hide")
+        }
+    }
+}
+
+internal fun selectionCount(matches: Int): String = when (matches) {
+    0 -> "No matching items"
+    1 -> "1 item selected"
+    else -> "$matches matching items"
+}
+
+@Composable
+private fun ResizeButton(modifier: Modifier, expand: Boolean, enabled: Boolean, click: () -> Unit) {
+    val outer = Spacing.large
+    val inner = Spacing.tight
+    FilledTonalButton(
+        onClick = click,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 48.dp),
+        shape = if (expand) Corners.leading(inner, outer) else Corners.leading(outer, inner),
+        contentPadding = PaddingValues(horizontal = Spacing.hairline),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.tight)) {
-            Symbol(ArdiaSymbols.eraserFill, tint = scheme.primary)
-            Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) {
-                Text(ElementZapWords.TITLE, style = ArdiaType.headline, color = scheme.onSurface)
-                Text(
-                    zapCaption(state),
-                    style = ArdiaType.footnote,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+        Icon(painterResource(if (expand) R.drawable.zap_expand else R.drawable.zap_shrink), null, Modifier.size(18.dp))
+        Spacer(Modifier.width(Spacing.hairline))
+        Text(if (expand) "Expand" else "Shrink", style = ArdiaType.footnote)
+    }
+}
+
+internal fun selectedItemKind(tag: String): String = when (tag) {
+    "button" -> "Button"
+    "a" -> "Link"
+    "img", "picture", "svg" -> "Image"
+    "p", "span" -> "Text"
+    "h1", "h2", "h3", "h4", "h5", "h6" -> "Heading"
+    "div", "section" -> "Section"
+    "li" -> "List item"
+    "iframe" -> "Embedded content"
+    else -> tag.take(32).replaceFirstChar { it.uppercase() }
+}
+
+internal fun browsingHint(state: ZapState): String = when {
+    !state.reviewing -> "Tap an item on the page to select it."
+    state.hidden.isEmpty() -> "No hidden items on this site."
+    else -> "Tap to highlight. Tap × to restore."
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun BrowsingCard(state: ZapState, controller: ElementZapController) {
+    val scheme = MaterialTheme.colorScheme
+    val reviewing = state.reviewing
+    val reduced = LocalReduceMotion.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Hide distractions", Modifier.weight(1f).alignByBaseline().padding(start = Spacing.hairline), style = ArdiaType.headline)
+        if (reviewing && state.hidden.isNotEmpty()) {
+            TextButton(onClick = controller::clearAll, modifier = Modifier.alignByBaseline()) {
+                Text("Clear all")
+            }
+        }
+    }
+    Text(browsingHint(state), Modifier.padding(start = Spacing.hairline), style = ArdiaType.footnote, color = scheme.onSurfaceVariant)
+    AnimatedVisibility(
+        visible = reviewing && state.hidden.isNotEmpty(),
+        enter = if (reduced) fadeIn(tween(0)) else fadeIn(tween(180)) + expandVertically(tween(220, easing = FastOutSlowInEasing)),
+        exit = if (reduced) fadeOut(tween(0)) else fadeOut(tween(120)) + shrinkVertically(tween(180, easing = FastOutSlowInEasing)),
+    ) {
+        val listColors = ListItemDefaults.segmentedColors(
+            containerColor = scheme.surfaceContainerLow,
+            selectedContainerColor = scheme.primaryContainer,
+            selectedContentColor = scheme.onPrimaryContainer,
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().padding(top = Spacing.tight).heightIn(max = 220.dp)
+                .animateContentSize(tween(if (reduced) 0 else 180, easing = FastOutSlowInEasing)),
+            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+        ) {
+            itemsIndexed(state.hidden, key = { _, selector -> selector }) { index, selector ->
+                SegmentedListItem(
+                    selected = selector in state.highlighted,
+                    onClick = { controller.highlight(selector, reduced) },
+                    modifier = if (reduced) Modifier else Modifier.animateItem(
+                        fadeInSpec = tween(120),
+                        placementSpec = tween(180, easing = FastOutSlowInEasing),
+                        fadeOutSpec = tween(100),
+                    ),
+                    shapes = ListItemDefaults.segmentedShapes(index = index, count = state.hidden.size),
+                    colors = listColors,
+                    content = {
+                        Text(
+                            "Hidden item ${index + 1}",
+                            style = ArdiaType.footnote,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    trailingContent = {
+                        IconButton(
+                            onClick = { controller.restore(selector) },
+                            modifier = Modifier.semantics { contentDescription = "Restore hidden item ${index + 1}" },
+                        ) {
+                            Symbol(ArdiaSymbols.xmark, size = 16.dp)
+                        }
+                    },
                 )
             }
-            TextButton(onClick = controller::done) { Text(ElementZapWords.DONE, style = ArdiaType.headline) }
-        }
-        state.selector?.let { selector ->
-            Text(
-                selector,
-                modifier = Modifier.fillMaxWidth().clip(Corners.tile).background(scheme.surfaceContainerHighest).padding(horizontal = Spacing.small, vertical = Spacing.hairline),
-                style = ArdiaType.caption.copy(fontFamily = FontFamily.Monospace),
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.tight)) {
-            ZapButton(ElementZapWords.UNDO, state.canUndo, Modifier.weight(1f), controller::undo)
-            ZapButton(ElementZapWords.NARROWER, state.canNarrower, Modifier.weight(1f), controller::narrower)
-            ZapButton(ElementZapWords.WIDER, state.canWider, Modifier.weight(1f), controller::wider)
-            ZapButton(ElementZapWords.HIDE, state.selector != null && state.matches > 0, Modifier.weight(1f), controller::hide, primary = true)
         }
     }
-}
-
-internal fun zapCaption(state: ZapState): String = when {
-    state.selector != null -> ElementZapWords.matches(state.matches)
-    state.hiddenThisSession > 0 -> ElementZapWords.hidden(state.hiddenThisSession)
-    else -> ElementZapWords.PROMPT
-}
-
-@Composable
-private fun ZapButton(label: String, enabled: Boolean, modifier: Modifier, onClick: () -> Unit, primary: Boolean = false) {
-    val scheme = MaterialTheme.colorScheme
-    FilledTonalButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.heightIn(min = Bar.field),
-        shape = Corners.field,
-        contentPadding = PaddingValues(horizontal = Spacing.hairline),
-        colors = if (primary) {
-            ButtonDefaults.filledTonalButtonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary)
-        } else {
-            ButtonDefaults.filledTonalButtonColors()
-        },
+    Spacer(Modifier.height(Spacing.tight))
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.tight),
     ) {
-        Text(label, style = ArdiaType.footnote, maxLines = 1)
+        FilledIconButton(
+            onClick = controller::undo,
+            enabled = state.history.isNotEmpty(),
+            modifier = Modifier.size(48.dp).semantics { contentDescription = "Undo" },
+        ) {
+            Icon(painterResource(R.drawable.zap_undo), null, Modifier.size(20.dp))
+        }
+        FilledTonalButton(
+            onClick = { controller.reviewHidden(!reviewing) },
+            enabled = state.hidden.isNotEmpty(),
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { selected = reviewing },
+            colors = if (reviewing) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+            contentPadding = PaddingValues(horizontal = Spacing.tight),
+        ) {
+            Text("Hidden items (${state.hidden.size})", Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.width(Spacing.hairline))
+            Symbol(if (reviewing) ArdiaSymbols.chevronDown else ArdiaSymbols.chevronUp, size = 18.dp)
+        }
+        FilledIconButton(
+            onClick = { if (!state.busy) controller.done() },
+            modifier = Modifier.size(48.dp).semantics { contentDescription = "Done" },
+        ) {
+            Symbol(ArdiaSymbols.checkmark, size = 20.dp)
+        }
     }
 }

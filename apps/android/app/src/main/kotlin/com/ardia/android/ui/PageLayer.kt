@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.ElementZapController
 import com.ardia.android.browse.Surface
 import com.ardia.android.browse.selected
 import com.ardia.android.browse.parseTone
@@ -231,6 +232,8 @@ private fun BrowsingScaffold(
     content: @Composable () -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
+    val zap = remember(browser) { ElementZapController.of(browser) }
+    val zapState = zap.state.collectAsState()
     val trayScheme = LocalBarLook.current.scheme ?: MaterialTheme.colorScheme
     var lastTrayColor by remember { mutableStateOf(trayColor) }
     if (docked) lastTrayColor = trayColor
@@ -274,7 +277,7 @@ private fun BrowsingScaffold(
     ) { children, constraints ->
         val bar = children[2].measure(constraints.copy(minHeight = 0))
         val barTop = constraints.maxHeight - bar.height
-        val pageHeight = if (docked) {
+        val pageHeight = if (docked && zapState.value == null) {
             (constraints.maxHeight - (bar.height * dockProgress).roundToInt()).coerceAtLeast(0)
         } else {
             constraints.maxHeight
@@ -283,8 +286,8 @@ private fun BrowsingScaffold(
         val tray = children[1].measure(Constraints.fixed(constraints.maxWidth, bar.height))
         layout(constraints.maxWidth, constraints.maxHeight) {
             viewport.place(0, 0)
-            if (dockProgress > 0.001f) tray.place(0, barTop)
-            bar.place(0, barTop)
+            if (dockProgress > 0.001f && zapState.value == null) tray.place(0, barTop)
+            if (zapState.value == null) bar.place(0, barTop)
         }
     }
 }

@@ -97,7 +97,6 @@ class ZapSession(val host: String) {
 object ZapScripts {
     const val STYLE_ID = "ardia-hidden-elements"
     const val MARKER = "__ardiaZap"
-    const val HIDDEN_ATTRIBUTE = "data-ardia-hidden"
 
     fun jsString(value: String): String = buildString {
         append('"')
@@ -121,25 +120,43 @@ object ZapScripts {
   var root = document.documentElement;
   if (!root) return 0;
   var valid = selectors.filter(function (s) { try { document.querySelector(s); return true; } catch (e) { return false; } });
-  var marked = document.querySelectorAll("[$HIDDEN_ATTRIBUTE]");
-  for (var i = 0; i < marked.length; i++) { marked[i].style.removeProperty("display"); marked[i].removeAttribute("$HIDDEN_ATTRIBUTE"); }
+  if (window.__ardiaHiddenWatch) {
+    window.__ardiaHiddenWatch.disconnect();
+    delete window.__ardiaHiddenWatch;
+  }
   var style = document.getElementById("$STYLE_ID");
-  if (!valid.length) { if (style) style.remove(); window.__ardiaHiddenSelectors = []; return 0; }
+  if (!valid.length) { if (style) style.remove(); return 0; }
   if (!style) { style = document.createElement("style"); style.id = "$STYLE_ID"; (document.head || root).appendChild(style); }
   style.textContent = valid.map(function (s) { return s + "{display:none!important}"; }).join("\n");
   var applied = false;
   try { applied = !!(style.sheet && style.sheet.cssRules && style.sheet.cssRules.length === valid.length); } catch (e) { applied = false; }
-  window.__ardiaHiddenSelectors = valid;
-  var inline = function () {
-    var list = window.__ardiaHiddenSelectors || [];
-    for (var j = 0; j < list.length; j++) {
-      var found = document.querySelectorAll(list[j]);
-      for (var k = 0; k < found.length; k++) { found[k].style.setProperty("display", "none", "important"); found[k].setAttribute("$HIDDEN_ATTRIBUTE", ""); }
-    }
-  };
   if (!applied) {
+    var previous = new Map();
+    var restore = function (el) {
+      var saved = previous.get(el);
+      if (el.style.display === "none" && el.style.getPropertyPriority("display") === "important") {
+        if (saved.value) el.style.setProperty("display", saved.value, saved.priority);
+        else el.style.removeProperty("display");
+      }
+      previous.delete(el);
+    };
+    var inline = function () {
+      previous.forEach(function (_, el) { if (!el.isConnected) restore(el); });
+      valid.forEach(function (selector) {
+        document.querySelectorAll(selector).forEach(function (el) {
+          if (previous.has(el)) return;
+          previous.set(el, {value:el.style.display, priority:el.style.getPropertyPriority("display")});
+          el.style.setProperty("display", "none", "important");
+        });
+      });
+    };
+    var observer = new MutationObserver(inline);
+    window.__ardiaHiddenWatch = {disconnect:function () {
+      observer.disconnect();
+      previous.forEach(function (_, el) { restore(el); });
+    }};
     inline();
-    if (!window.__ardiaHiddenWatch) { window.__ardiaHiddenWatch = new MutationObserver(inline); window.__ardiaHiddenWatch.observe(root, { childList: true, subtree: true }); }
+    observer.observe(root, { childList: true, subtree: true });
   }
   return valid.length;
 })(${jsArray(selectors)})
@@ -161,7 +178,7 @@ object ZapScripts {
     }
     return out;
   };
-  var canvas = null, frame = 0;
+  var canvas = null, frame = 0, previousRects = [];
   var ensureCanvas = function () {
     if (canvas && canvas.isConnected) return canvas;
     canvas = document.createElement("canvas");
@@ -173,20 +190,27 @@ object ZapScripts {
   var paint = function () {
     frame = 0;
     if (!outlined.length) { if (canvas) { canvas.remove(); canvas = null; } return; }
+    frame = requestAnimationFrame(paint);
     var c = ensureCanvas();
     var w = innerWidth, h = innerHeight;
     if (!w || !h) return;
     var scale = Math.min(devicePixelRatio || 1, 2, 4096 / Math.max(w, h));
     var cw = Math.round(w * scale), ch = Math.round(h * scale);
-    if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
+    var resized = c.width !== cw || c.height !== ch;
+    if (resized) { c.width = cw; c.height = ch; }
+    var rects = outlined.map(function (el) { return el.getBoundingClientRect(); });
+    var changed = rects.some(function (r, i) {
+      var last = previousRects[i];
+      return !last || last.x !== r.x || last.y !== r.y || last.width !== r.width || last.height !== r.height;
+    });
+    if (!resized && !changed) return;
+    previousRects = rects;
     var ctx = c.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.clearRect(0, 0, w, h);
     for (var i = 0; i < outlined.length; i++) {
-      var el = outlined[i];
-      if (!el || !el.isConnected) continue;
-      var r = el.getBoundingClientRect();
+      var r = rects[i];
       if (r.width < 2 || r.height < 2 || r.bottom <= 0 || r.top >= h || r.right <= 0 || r.left >= w) continue;
       var pad = 2;
       var x = r.left - pad, y = r.top - pad, rw = r.width + pad * 2, rh = r.height + pad * 2;
@@ -204,11 +228,8 @@ object ZapScripts {
       ctx.restore();
     }
   };
-  var schedule = function () { if (!frame && outlined.length) frame = requestAnimationFrame(paint); };
-  window.addEventListener("scroll", schedule, true);
-  window.addEventListener("resize", schedule);
   var unmark = function () {
-    outlined = []; anchor = null;
+    outlined = []; previousRects = []; anchor = null;
     if (frame) { cancelAnimationFrame(frame); frame = 0; }
     if (canvas) { canvas.remove(); canvas = null; }
   };
@@ -224,12 +245,19 @@ object ZapScripts {
       chain = null;
       return result;
     },
+    focus: function (el) {
+      if (outlined.indexOf(el) < 0) {
+        if (outlined.length >= 64) outlined.pop();
+        outlined.push(el);
+        previousRects = [];
+      }
+    },
     mark: function (selector, depth) {
       unmark();
       if (!selector) return 0;
       var found;
       try { found = document.querySelectorAll(selector); } catch (e) { return 0; }
-      anchor = picked;
+      anchor = depth == null ? null : picked;
       for (var d = 0; anchor && d < depth; d++) anchor = anchor.parentElement;
       if (anchor && !anchor.matches(selector)) anchor = null;
       for (var i = 0; i < found.length && i < 64; i++) {
@@ -255,6 +283,7 @@ object ZapScripts {
   var nodes = document.querySelectorAll(selector);
   for (var i = 0; i < nodes.length; i++) {
     if (!nodes[i].getClientRects().length) continue;
+    window.$MARKER?.focus(nodes[i]);
     nodes[i].scrollIntoView({block:"center", inline:"nearest", behavior:$reduced ? "instant" : "smooth"});
     return 1;
   }
@@ -301,17 +330,10 @@ object ZapScripts {
     if (!palette.length) palette.push([180, 185, 195], [120, 128, 140]);
     palette.push([245, 247, 252]);
     rects.push({ left: left, top: top, width: right - left, height: bottom - top, palette: palette });
-    var prevTransition = el.style.transition, prevOpacity = el.style.opacity, prevTransform = el.style.transform;
-    el.style.transition = "opacity 90ms ease-out, transform 110ms ease-out";
-    el.style.opacity = "0";
-    el.style.transform = "scale(0.97)";
-    (function (node, tr, op, tf) {
-      setTimeout(function () {
-        node.style.transition = tr;
-        node.style.opacity = op;
-        node.style.transform = tf;
-      }, 150);
-    })(el, prevTransition, prevOpacity, prevTransform);
+    if (cs && el.animate) {
+      el.animate([{opacity:cs.opacity, transform:cs.transform}, {opacity:0, transform:"scale(0.97)", offset:0.7},
+        {opacity:0, transform:"scale(0.97)"}], {duration:150, easing:"ease-out"});
+    }
   }
   if (!rects.length) return 0;
   var canvas = document.createElement("canvas");

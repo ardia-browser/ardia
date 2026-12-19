@@ -80,6 +80,7 @@ bool (*g_ardia_linux_defer_quit)() = nullptr;
 void (*g_ardia_linux_before_shutdown)() = nullptr;
 bool (*g_ardia_linux_automation_window)(const BrowserWindowInterface*) = nullptr;
 namespace content { class WebContents; }
+bool (*g_ardia_linux_pip_back_to_tab)(content::WebContents*) = nullptr;
 int (*g_ardia_linux_tab_shown)(content::WebContents*) = nullptr;
 
 struct Stoppable { void Stop() {} void StopAll() {} void Clear() {} };
@@ -141,7 +142,9 @@ int main() {
     LaunchedWithRemoteDebugging();
     LinuxAppHost host;
     assert(live_keep_alives == 2);
+    g_ardia_linux_pip_back_to_tab = [](content::WebContents*) { return true; };
     host.StopLibrary();
+    assert(!g_ardia_linux_pip_back_to_tab);
     assert(app_stops == 1 && host.library_stopped_ && host.quit_committed_);
     assert(extension_install_prompt_uninstalls == 1);
     assert(!host.keep_alive_ && !remote_debugging_keep_alive && live_keep_alives == 0);

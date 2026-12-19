@@ -37,6 +37,9 @@
 #endif
 
 bool g_ardia_pip_close_pauses_video = false;
+#if BUILDFLAG(IS_LINUX)
+bool (*g_ardia_linux_pip_back_to_tab)(content::WebContents*) = nullptr;
+#endif
 
 namespace {
 
@@ -114,10 +117,16 @@ void ArdiaVideoOverlayWindow::SetUpViews() {
             if (!window->CanHandleInput()) {
               return;
             }
+            using Behavior = PictureInPictureWindowManager::UiBehavior;
+            auto behavior = Behavior::kCloseWindowAndFocusOpener;
+#if BUILDFLAG(IS_LINUX)
+            if (g_ardia_linux_pip_back_to_tab &&
+                g_ardia_linux_pip_back_to_tab(window->controller_->GetWebContents())) {
+              behavior = Behavior::kCloseWindowOnly;
+            }
+#endif
             PictureInPictureWindowManager::GetInstance()
-                ->ExitPictureInPictureViaWindowUi(
-                    PictureInPictureWindowManager::UiBehavior::
-                        kCloseWindowAndFocusOpener);
+                ->ExitPictureInPictureViaWindowUi(behavior);
           },
           base::Unretained(this))));
   close_controls_view_ = ReplaceView(

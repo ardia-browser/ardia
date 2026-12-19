@@ -189,6 +189,7 @@ extern void (*g_ardia_linux_before_shutdown)();
 extern bool (*g_ardia_linux_defer_quit)();
 extern const char* (*g_ardia_linux_window_class)(const BrowserWindowInterface*);
 extern bool (*g_ardia_linux_automation_window)(const BrowserWindowInterface*);
+extern bool (*g_ardia_linux_pip_back_to_tab)(content::WebContents*);
 extern int (*g_ardia_linux_tab_shown)(content::WebContents*);
 
 namespace ardiacore {
@@ -657,6 +658,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
 
     TheLifecycle().FinishStart(true);
+    g_ardia_linux_pip_back_to_tab = &LinuxAppHost::BackToPipTab;
     WatchPageShortcuts(true);
     if (event_sink_ && ardia::LinuxOpenUrlsPending() && ui_task_runner_) {
       ui_task_runner_->PostTask(
@@ -675,6 +677,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     terminate_check_timer_.Stop();
     pending_terminate_attempt_.reset();
     quit_committed_ = true;
+    g_ardia_linux_pip_back_to_tab = nullptr;
     const bool call_stop = TheLifecycle().BeginStop();
     fd_watches_.StopAll();
     if (call_stop && stop_fn_) {
@@ -2425,6 +2428,18 @@ class LinuxAppHost : public BrowserCollectionObserver,
           }
           return geom;
         }));
+  }
+
+  static bool BackToPipTab(content::WebContents* contents) {
+    auto* tab = AppTabObserver::FromWebContents(contents);
+    if (!tab || tab->key().empty() || TheHost().FindTab(tab->key()) != contents) {
+      return false;
+    }
+    TheHost().Emit("bridge", base::DictValue()
+                                 .Set("event", "activation")
+                                 .Set("key", tab->key())
+                                 .Set("reason", "pictureInPicture"));
+    return true;
   }
 
   void FocusTab(content::WebContents* contents) {

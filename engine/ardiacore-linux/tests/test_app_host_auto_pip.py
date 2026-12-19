@@ -1,5 +1,7 @@
+from pathlib import Path
+import tempfile
 import unittest
-from support import LINUX, between as body
+from support import LINUX, VALUES, between as body, compile_and_run, method
 
 APP_HOST = LINUX / 'ac_linux_app_host.cc'
 
@@ -14,6 +16,57 @@ class AppHostAutoPictureInPictureTests(unittest.TestCase):
         self.assertIn('return shown ? (*shown ? 1 : 0) : -1;', shown)
         self.assertEqual(self.host.count('g_ardia_linux_tab_shown = &AppTabShownForAutoPictureInPicture;'), 2)
         self.assertEqual(self.host.count('g_ardia_linux_tab_shown = nullptr;'), 2)
+
+    def test_back_to_tab_requests_activation_only_for_the_live_source(self):
+        self.assertIn('g_ardia_linux_pip_back_to_tab = &LinuxAppHost::BackToPipTab;', self.host)
+        source = r'''
+#include <cassert>
+#include "base/values.h"
+namespace content { struct WebContents {
+  std::string id;
+  const std::string& key() const { return id; }
+}; }
+struct AppTabObserver {
+  static content::WebContents* FromWebContents(content::WebContents* tab) {
+    return tab;
+  }
+};
+struct LinuxAppHost;
+LinuxAppHost& TheHost();
+struct LinuxAppHost {
+  content::WebContents* live = nullptr;
+  int calls = 0;
+  content::WebContents* FindTab(const std::string& key) {
+    return key == "source" ? live : nullptr;
+  }
+  void Emit(std::string_view topic, base::DictValue payload) {
+    assert(topic == "bridge");
+    assert(*payload.FindString("event") == "activation");
+    assert(*payload.FindString("key") == "source");
+    assert(*payload.FindString("reason") == "pictureInPicture");
+    ++calls;
+  }
+  BACK_TO_TAB
+};
+LinuxAppHost& TheHost() { static LinuxAppHost host; return host; }
+int main() {
+  content::WebContents source{"source"}, old{"source"}, released{""};
+  TheHost().live = &source;
+  assert(!LinuxAppHost::BackToPipTab(nullptr));
+  assert(!LinuxAppHost::BackToPipTab(&old));
+  assert(!LinuxAppHost::BackToPipTab(&released));
+  assert(TheHost().calls == 0);
+  assert(LinuxAppHost::BackToPipTab(&source));
+  assert(TheHost().calls == 1);
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'base').mkdir()
+            (root / 'base/values.h').write_text(VALUES)
+            handler = method(self.host, '  static bool BackToPipTab(')
+            (root / 'main.cc').write_text(source.replace('BACK_TO_TAB', handler))
+            compile_and_run(self, 'pip-return', [root / 'main.cc'], extra_includes=[root])
 
     def test_a_left_tab_tells_automatic_picture_in_picture_once_its_page_is_hidden(self):
         left = body(self.host, 'void AppTabLeftForAutoPictureInPicture(', 'void NoteAppTabLeftForAutoPictureInPicture(')

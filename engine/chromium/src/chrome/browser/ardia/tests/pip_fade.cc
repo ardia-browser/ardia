@@ -77,10 +77,19 @@ struct Controller {
   Controller* GetWebContents() { return this; }
 };
 
+#define BUILDFLAG(flag) flag
+#define IS_LINUX 1
+Controller* returned_tab = nullptr;
+bool (*g_ardia_linux_pip_back_to_tab)(Controller*) = nullptr;
+
 struct PictureInPictureWindowManager {
   enum class UiBehavior { kCloseWindowAndFocusOpener, kCloseWindowOnly };
   int exits = 0;
-  void ExitPictureInPictureViaWindowUi(UiBehavior) { ++exits; }
+  UiBehavior behavior = UiBehavior::kCloseWindowAndFocusOpener;
+  void ExitPictureInPictureViaWindowUi(UiBehavior value) {
+    ++exits;
+    behavior = value;
+  }
   static PictureInPictureWindowManager* GetInstance() {
     static PictureInPictureWindowManager manager;
     return &manager;
@@ -185,6 +194,11 @@ int main(int argc, char** argv) {
   ArdiaVideoOverlayWindow window;
   window.control = argv[1];
   const std::string_view scenario = argv[2];
+  g_ardia_linux_pip_back_to_tab = [](Controller* tab) {
+    Require(!returned_tab);
+    returned_tab = tab;
+    return true;
+  };
   window.ShowInactive();
   if (scenario != "during" && scenario != "before-reset") {
     window.Send(ui::Press);
@@ -227,6 +241,7 @@ int main(int argc, char** argv) {
     window.session.origin = 2;
     window.ShowInactive();
   }
+  Require(!returned_tab);
   Require(window.CanHandleInput());
   window.Send(ui::Release);
   Require(window.calls() == 0);
@@ -234,4 +249,12 @@ int main(int argc, char** argv) {
   window.Send(ui::Drag);
   window.Send(ui::Release);
   Require(window.calls() == 1);
+  Require(returned_tab == (window.control == "back" ? &window.session : nullptr));
+  if (window.control == "back") {
+    using Manager = PictureInPictureWindowManager;
+    Require(Manager::GetInstance()->behavior == Manager::UiBehavior::kCloseWindowOnly);
+    g_ardia_linux_pip_back_to_tab = nullptr;
+    window.Activate();
+    Require(Manager::GetInstance()->behavior == Manager::UiBehavior::kCloseWindowAndFocusOpener);
+  }
 }

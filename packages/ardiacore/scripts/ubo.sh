@@ -225,7 +225,7 @@ patch("js/cachestorage.js",
         if ( record === undefined ) { return; }
         const pointer = typeof record === 'string' && record.startsWith(`${key}#`);
         const invalid = `${key}#invalid`;
-        const found = await cacheAPIs.indexedDB.get(pointer ? [ record, invalid ] : [ invalid ]) || {};
+        const found = await cacheAPIs.indexedDB.get(pointer ? [ invalid, record ] : [ invalid ]) || {};
         const status = found[invalid];
         if ( status === true || typeof status === 'string' && status === await fingerprint(record) ) { return; }
         if ( pointer ) { return found[record]; }

@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "base/files/file_path.h"
@@ -51,24 +52,43 @@ void Installed(base::WeakPtr<content::WebContents> contents,
   HostExtensionInstallFailed(contents.get(), error->message());
 }
 
+bool ValidateDroppedFiles(const std::vector<base::FilePath>& files,
+                          std::u16string* reason) {
+  constexpr size_t kMaxFiles = 16;
+  constexpr size_t kMaxPathBytes = 128 * 1024;
+  if (files.size() > kMaxFiles) {
+    *reason = u"Drop 16 or fewer extension files at once.";
+    return false;
+  }
+  size_t bytes = 0;
+  for (const base::FilePath& file : files) {
+    if (file.value().size() > kMaxPathBytes - bytes) {
+      *reason = u"The dropped extension paths are too long to install.";
+      return false;
+    }
+    bytes += file.value().size();
+  }
+  return true;
+}
+
 bool HostInstallsDroppedFiles(content::WebContents* contents,
                               const std::vector<base::FilePath>& files) {
   id<ACDroppedExtensionHost> host = (id<ACDroppedExtensionHost>)g_delegate;
   if (![host respondsToSelector:@selector(engine:extensionFilesDropped:tab:)]) {
     return false;
   }
-  constexpr size_t kMaxFiles = 16;
-  constexpr size_t kMaxPathBytes = 128 * 1024;
-  if (files.size() > kMaxFiles) {
+  std::u16string reason;
+  if (!ValidateDroppedFiles(files, &reason)) {
+    HostExtensionInstallFailed(contents, reason);
     return true;
   }
-  size_t bytes = 0;
   NSMutableArray<NSString*>* paths =
       [NSMutableArray arrayWithCapacity:files.size()];
   for (const base::FilePath& file : files) {
-    bytes += file.value().size();
     NSString* path = NS(file.value());
-    if (bytes > kMaxPathBytes || !path) {
+    if (!path) {
+      HostExtensionInstallFailed(
+          contents, u"Couldn't read the dropped extension path.");
       return true;
     }
     [paths addObject:path];
@@ -108,10 +128,20 @@ bool InstallDroppedExtensions(content::WebContents* contents,
     return false;
   }
   Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
-  if (!profile || profile->IsOffTheRecord() ||
-      extensions::ExtensionManagementFactory::GetForBrowserContext(profile)
-          ->BlocklistedByDefault()) {
+  if (!profile) {
     return false;
+  }
+  if (profile->IsOffTheRecord()) {
+    HostExtensionInstallFailed(
+        contents, u"Extensions can't be installed in Private windows.");
+    return true;
+  }
+  if (extensions::ExtensionManagement* management =
+          extensions::ExtensionManagementFactory::GetForBrowserContext(profile);
+      management && management->BlocklistedByDefault()) {
+    HostExtensionInstallFailed(
+        contents, u"Extensions are blocked by policy in this profile.");
+    return true;
   }
   if (!HostInstallsDroppedFiles(contents, files)) {
     InstallInEngine(contents, profile, files);

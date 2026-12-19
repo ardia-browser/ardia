@@ -191,12 +191,43 @@ impl BrowserWindowView {
         self.sidebar_edge.peek.pointer_at_edge()
             || self.ui.peek_hover
             || self.sidebar_edge.empty.shown
-            || (self.panel.is_open() && self.panel.variant == crate::omnibox::Variant::Dropdown)
+            || self.sidebar_peek_in_use(window)
+    }
+
+    fn sidebar_peek_in_use(&self, window: &Window) -> bool {
+        (self.panel.is_open() && self.panel.variant == crate::omnibox::Variant::Dropdown)
             || crate::sidebar::hover_card::pointer_on_card(
                 self.window_id.as_str(),
                 window.mouse_position(),
             )
             || self.peek_holders().hold()
+    }
+
+    pub(crate) fn sidebar_peek_press_away(
+        &mut self,
+        [x, y]: [f32; 2],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(layout) = self.layout else { return };
+        if !self.sidebar_edge.empty.shown
+            || !self.sidebar_edge.peek.gate.is_out()
+            || layout.peek.is_some_and(|rect| rect.contains(x, y))
+            || layout.resize.is_some_and(|rect| rect.contains(x, y))
+            || self.sidebar_peek_in_use(window)
+        {
+            return;
+        }
+        self.sidebar_edge.empty.shown = false;
+        self.sidebar_edge.empty.by_hand();
+        self.sidebar_edge.timer = None;
+        self.sidebar_edge.peek = EdgePeek::default();
+        self.ui.edge = false;
+        self.ui.peek_hover = false;
+        self.ui.url_hover = false;
+        self.ui.url_buttons_hover = false;
+        ardia_telemetry::counts::count("sidebar_empty_window_peek_press_closes");
+        self.update_peek(window, cx);
     }
 
     fn empty_window_peek_enabled(&self) -> bool {
@@ -508,6 +539,7 @@ impl BrowserWindowView {
             self.sidebar_edge.peek.strip_over,
             !self.sidebar_edge.peek.arm.armed || self.sidebar_edge.peek.dwelling(),
             over_page,
+            self.sidebar_edge.empty.shown && holding,
         ))
     }
 

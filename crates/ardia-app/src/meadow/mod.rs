@@ -1,14 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-cfg_select! {
-    target_os = "macos" => {
-        #[path = "macos.rs"]
-        pub mod mac;
-        pub use mac::{Shown, shown};
-    }
-    _ => {}
-}
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+pub mod mac;
+#[cfg(target_os = "macos")]
+pub use mac::{Shown, shown};
 
 pub const PAGE: &str = include_str!("../../assets/meadow/index.html");
 pub const HANDLER: &str = "meadow";

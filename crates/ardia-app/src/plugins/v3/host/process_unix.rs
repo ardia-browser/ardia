@@ -1,13 +1,6 @@
-cfg_select! {
-    target_os = "macos" => {
-        #[path = "process/macos.rs"]
-        mod platform;
-    }
-    _ => {
-        #[path = "process/posix.rs"]
-        mod platform;
-    }
-}
+#[cfg_attr(target_os = "macos", path = "process/macos.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "process/posix.rs")]
+mod platform;
 
 use std::fs::File;
 use std::io::{Read, Write};

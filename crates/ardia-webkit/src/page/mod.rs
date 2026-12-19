@@ -6,30 +6,18 @@ use sha2::{Digest, Sha256};
 
 use super::WebKitSink;
 
-cfg_select! {
-    target_os = "macos" => {
-        mod paint;
-        pub use paint::PaintMark;
-        #[path = "macos/mod.rs"]
-        mod platform;
-        pub use platform::{
-            DIALOG_FIELD_TAG, DIALOG_FIRST_BUTTON, any_web, current_url, drain_on_exit,
-            hold_worker_window, owner_of, page_under_press, set_host_zoom, store_for, web_of,
-        };
-        #[cfg(any(test, feature = "test-hooks"))]
-        pub use platform::{
-            has_external_grant_for_test, has_pending_external_for_test, seed_external_ask_for_test,
-        };
-    }
-    _ => {
-        mod platform;
-        #[cfg(any(test, feature = "test-hooks"))]
-        mod paint;
-        #[cfg(any(test, feature = "test-hooks"))]
-        pub use paint::PaintMark;
-    }
-}
+#[cfg(any(target_os = "macos", test, feature = "test-hooks"))]
+mod paint;
+#[cfg_attr(target_os = "macos", path = "macos/mod.rs")]
+mod platform;
 
+#[cfg(any(target_os = "macos", test, feature = "test-hooks"))]
+pub use paint::PaintMark;
+#[cfg(target_os = "macos")]
+pub use platform::{
+    DIALOG_FIELD_TAG, DIALOG_FIRST_BUTTON, any_web, current_url, drain_on_exit, hold_worker_window,
+    owner_of, page_under_press, set_host_zoom, store_for, web_of,
+};
 pub use platform::{
     adopt_held, capture_history, clear_browsing_data, close, close_main_pump,
     closed_before_adoption, committed_document, copy_history, count, document_count, drop_held,
@@ -41,6 +29,10 @@ pub use platform::{
     release_retiring, reload, resolve_external, retiring_tabs, retiring_view, set_history_dir,
     set_muted, set_visible, set_zoom, show_unpainted, shown_in_window, stop, stop_capture,
     stop_finding, view, view_has_fullscreen_window, when_fullscreen_exits, zoom_step,
+};
+#[cfg(all(any(test, feature = "test-hooks"), target_os = "macos"))]
+pub use platform::{
+    has_external_grant_for_test, has_pending_external_for_test, seed_external_ask_for_test,
 };
 
 pub static FRAUD_WARNINGS: std::sync::atomic::AtomicBool =

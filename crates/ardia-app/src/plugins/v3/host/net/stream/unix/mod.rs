@@ -1,13 +1,6 @@
-cfg_select! {
-    target_os = "linux" => {
-        #[path = "linux.rs"]
-        mod socket;
-    }
-    _ => {
-        #[path = "fcntl.rs"]
-        mod socket;
-    }
-}
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(not(target_os = "linux"), path = "fcntl.rs")]
+mod socket;
 
 cfg_select! {
     target_os = "macos" => {

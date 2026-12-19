@@ -69,67 +69,64 @@ pub(super) mod bundle {
     }
 }
 
-cfg_select! {
-    target_os = "linux" => {
-        pub(super) mod platform {
-            use super::*;
+#[cfg(target_os = "macos")]
+pub(super) mod platform {
+    use super::*;
 
-            pub(in crate::relaunch) use crate::linux_updates::executable as available;
+    pub(in crate::relaunch) use super::bundle::bundle_of as program;
 
-            pub(in crate::relaunch) fn program(executable: &Path) -> Option<PathBuf> {
-                linux_program(
-                    executable,
-                    std::env::var_os("APPIMAGE").map(PathBuf::from).as_deref(),
-                    std::env::var_os("APPDIR").map(PathBuf::from).as_deref(),
-                )
-            }
+    pub(in crate::relaunch) fn available(path: &Path) -> bool {
+        path.extension().is_some_and(|ext| ext == "app") && path.is_dir()
+    }
 
-            pub(in crate::relaunch) fn linux_program(
-                executable: &Path,
-                image: Option<&Path>,
-                mount: Option<&Path>,
-            ) -> Option<PathBuf> {
-                let folder = executable.parent()?;
-                if let Some(mount) = mount
-                    && mount.is_absolute()
-                    && folder == mount.join("lib/ardia")
-                {
-                    return image
-                        .filter(|path| path.is_absolute() && available(path))
-                        .map(Path::to_path_buf);
-                }
-                Some(package_launcher(folder).unwrap_or_else(|| executable.to_path_buf()))
-            }
-
-            pub(crate) fn package_launcher(folder: &Path) -> Option<PathBuf> {
-                let launcher = folder.join(crate::linux_updates::LAUNCHER);
-                available(&launcher).then_some(launcher)
-            }
-
-            impl RelaunchTarget {
-                pub(crate) fn waiter(&self, lifeline: PipeReader) -> Command {
-                    let mut command = waiter(lifeline, &self.program, &[]);
-                    self.apply_environment(&mut command);
-                    command
-                }
-            }
+    impl RelaunchTarget {
+        pub(super) fn waiter(&self, lifeline: PipeReader) -> Command {
+            self.open_waiter(lifeline)
         }
     }
-    _ => {
-        pub(super) mod platform {
-            use super::*;
+}
 
-            pub(in crate::relaunch) use super::bundle::bundle_of as program;
+#[cfg(target_os = "linux")]
+pub(super) mod platform {
+    use super::*;
 
-            pub(in crate::relaunch) fn available(path: &Path) -> bool {
-                path.extension().is_some_and(|ext| ext == "app") && path.is_dir()
-            }
+    pub(in crate::relaunch) use crate::linux_updates::executable as available;
 
-            impl RelaunchTarget {
-                pub(super) fn waiter(&self, lifeline: PipeReader) -> Command {
-                    self.open_waiter(lifeline)
-                }
-            }
+    pub(in crate::relaunch) fn program(executable: &Path) -> Option<PathBuf> {
+        linux_program(
+            executable,
+            std::env::var_os("APPIMAGE").map(PathBuf::from).as_deref(),
+            std::env::var_os("APPDIR").map(PathBuf::from).as_deref(),
+        )
+    }
+
+    pub(in crate::relaunch) fn linux_program(
+        executable: &Path,
+        image: Option<&Path>,
+        mount: Option<&Path>,
+    ) -> Option<PathBuf> {
+        let folder = executable.parent()?;
+        if let Some(mount) = mount
+            && mount.is_absolute()
+            && folder == mount.join("lib/ardia")
+        {
+            return image
+                .filter(|path| path.is_absolute() && available(path))
+                .map(Path::to_path_buf);
+        }
+        Some(package_launcher(folder).unwrap_or_else(|| executable.to_path_buf()))
+    }
+
+    pub(crate) fn package_launcher(folder: &Path) -> Option<PathBuf> {
+        let launcher = folder.join(crate::linux_updates::LAUNCHER);
+        available(&launcher).then_some(launcher)
+    }
+
+    impl RelaunchTarget {
+        pub(crate) fn waiter(&self, lifeline: PipeReader) -> Command {
+            let mut command = waiter(lifeline, &self.program, &[]);
+            self.apply_environment(&mut command);
+            command
         }
     }
 }

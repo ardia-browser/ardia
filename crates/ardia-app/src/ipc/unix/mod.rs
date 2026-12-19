@@ -15,16 +15,9 @@ use crate::plugins::os_fs::FileLock;
 
 mod connection;
 mod folder;
-cfg_select! {
-    target_os = "macos" => {
-        #[path = "macos.rs"]
-        mod platform;
-    }
-    _ => {
-        #[path = "linux.rs"]
-        mod platform;
-    }
-}
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "linux.rs")]
+mod platform;
 
 pub use connection::{ExpiringWriter, expired, read_timeout};
 pub use folder::{ancestor_problem, folder_problem, lock_path};

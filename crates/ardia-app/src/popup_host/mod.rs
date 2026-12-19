@@ -12,11 +12,12 @@ use futures::channel::mpsc::UnboundedReceiver;
 
 use crate::AppCoordinator;
 
-cfg_select! {
-    target_os = "macos" => { mod macos; }
-    windows => { mod windows; }
-    _ => { mod linux; }
-}
+#[cfg(not(any(target_os = "macos", windows)))]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(windows)]
+mod windows;
 
 #[cfg(test)]
 mod conformance;

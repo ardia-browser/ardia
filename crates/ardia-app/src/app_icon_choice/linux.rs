@@ -54,24 +54,22 @@ pub(super) fn queue_launcher(writes: &Arc<super::Writes>, dir: &DataDir, id: &st
 }
 
 fn publish_pending(writes: &super::Writes) {
+    let env = |key: &str| std::env::var(key).ok();
+    let home = crate::cli::unix::home(&env);
+    let installed = crate::cli::default_data_dir(home.as_deref(), &env);
+    let flatpak = env("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").is_file();
     loop {
         let (dir, id) = {
             let mut state = super::held(&writes.publisher);
-            let Some(next) = state.pending.take() else {
+            let Some(id) = state.pending.take() else {
                 state.active = false;
                 return;
             };
-            next
+            id
         };
-        if dir.fence().is_closed() {
-            continue;
-        }
-        let home = std::env::home_dir();
-        let installed =
-            crate::cli::default_data_dir(home.as_deref(), &|key| std::env::var(key).ok());
-        let flatpak =
-            std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").is_file();
-        if let Err(error) = publish(&dir, &installed, &id, flatpak) {
+        if !dir.fence().is_closed()
+            && let Err(error) = publish(&dir, &installed, &id, flatpak)
+        {
             log::warn!("[app-icon] couldn't update launcher, retrying on next launch: {error}");
             ardia_telemetry::counts::count("app_icon_save_failures");
         }
@@ -141,7 +139,7 @@ fn write_artwork(dir: &DataDir, id: &str) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CHOICE_FILE, STORE, close_by, load, read, save};
+    use super::super::{CHOICE_FILE, load, read, save, saved_by};
     use super::*;
     use std::fs;
     use std::os::unix::fs::symlink;
@@ -180,10 +178,10 @@ mod tests {
         dir.write_atomic(CHOICE_FILE, br#"{"icon":"plum"}"#)
             .unwrap();
         let (reached, resume) = ardia_state::persistence::pause_next_rename_in(dir.root());
-        load(Some(dir.root().to_owned()), |_| {});
+        load(Some(dir.clone()), |_| {});
         reached.recv_timeout(Duration::from_secs(10)).unwrap();
         save("noir");
-        let result = close_by(std::time::Instant::now() + Duration::from_secs(5));
+        let result = saved_by(std::time::Instant::now() + Duration::from_secs(5));
         resume.send(()).unwrap();
         assert_eq!(result, ardia_state::settled::Settled::DONE);
         assert_eq!(read(&dir).unwrap().as_deref(), Some("noir"));
@@ -220,12 +218,12 @@ mod tests {
         let _scope = crate::control_scope::ControlScope::isolated();
         let data = tempfile::tempdir().unwrap();
         let dir = DataDir::new(data.path());
-        STORE.with(|store| store.dir = Some(dir.clone()));
+        let (store, _) = ardia_state::BrowserStore::open(dir, Default::default()).unwrap();
+        let dir = store.data_dir().unwrap().clone();
         let (reached, resume) = ardia_state::persistence::pause_next_rename_in(dir.root());
         let old = std::thread::spawn(move || write_artwork(&dir, "noir"));
         reached.recv_timeout(Duration::from_secs(10)).unwrap();
-        let result = close_by(std::time::Instant::now() + Duration::from_secs(5));
-        assert_eq!(result, ardia_state::settled::Settled::DONE);
+        assert!(store.close_files_by(std::time::Instant::now() + Duration::from_secs(5)));
         write_artwork(&DataDir::new(data.path()), "default").unwrap();
         resume.send(()).unwrap();
         assert!(old.join().unwrap().is_err());

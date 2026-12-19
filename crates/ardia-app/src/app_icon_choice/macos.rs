@@ -23,7 +23,7 @@ use ardia_theme::winter_icon::WinterIconThemeKey;
 use bundle::{helper_writers, icns_decodes, stored_pairs, writer};
 
 pub(super) mod api {
-    pub use super::{current, note, saved_by, saved_by as close_by};
+    pub use super::{current, note, saved_by};
 }
 
 pub fn current() -> &'static str {

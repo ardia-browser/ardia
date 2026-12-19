@@ -20,7 +20,7 @@ mod backend;
 pub(super) mod api {
     #[cfg(test)]
     pub use super::loaded_by;
-    pub use super::{apply_to_windows, close_by, current, load, note, saved_by};
+    pub use super::{apply_to_windows, current, load, note, saved_by};
 }
 
 pub fn current() -> &'static str {
@@ -95,23 +95,18 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn read(dir: &DataDir) -> std::io::Result<Option<String>> {
-    use std::io::{Error, ErrorKind};
-    let Some(bytes) = dir
-        .read(CHOICE_FILE, MAX_CHOICE_BYTES)
-        .map_err(Error::other)?
-    else {
-        return Ok(None);
-    };
-    let saved: serde_json::Value = serde_json::from_slice(&bytes)?;
-    let id = saved
-        .get("icon")
-        .and_then(|value| value.as_str())
-        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "missing app icon choice"))?;
-    Ok(Some(id.to_owned()))
+    #[derive(serde::Deserialize)]
+    struct Choice {
+        icon: String,
+    }
+    dir.read(CHOICE_FILE, MAX_CHOICE_BYTES)
+        .map_err(std::io::Error::other)?
+        .map(|bytes| serde_json::from_slice::<Choice>(&bytes).map(|choice| choice.icon))
+        .transpose()
+        .map_err(Into::into)
 }
 
-pub fn load(dir: Option<PathBuf>, loaded: impl FnOnce(bool) + Send + 'static) {
-    let dir = dir.map(DataDir::new);
+pub fn load(dir: Option<DataDir>, loaded: impl FnOnce(bool) + Send + 'static) {
     let loads = STORE.with(|store| {
         store.dir.clone_from(&dir);
         store.loads = Arc::default();
@@ -208,10 +203,10 @@ fn start_writer(dir: DataDir, writes: Arc<Writes>) {
     }
 }
 
-fn write(dir: &DataDir, writes: &Arc<Writes>) -> bool {
+fn write(preferences: &DataDir, dir: &DataDir, writes: &Arc<Writes>) -> bool {
     saved().is_none_or(|id| {
         let bytes = serde_json::json!({ "icon": id }).to_string();
-        let persisted = dir
+        let persisted = preferences
             .write_atomic(CHOICE_FILE, bytes.as_bytes())
             .inspect_err(|problem| {
                 log::warn!("[app-icon] couldn't save the app icon: {problem}");
@@ -227,6 +222,7 @@ fn write(dir: &DataDir, writes: &Arc<Writes>) -> bool {
 }
 
 fn write_until_settled(dir: &DataDir, writes: &Arc<Writes>) {
+    let preferences = DataDir::new(dir.root());
     loop {
         let target = {
             let mut state = held(&writes.state);
@@ -238,7 +234,7 @@ fn write_until_settled(dir: &DataDir, writes: &Arc<Writes>) {
             state.wanted
         };
         let written = catch_unwind(AssertUnwindSafe(|| {
-            let written = write(dir, writes);
+            let written = write(&preferences, dir, writes);
             #[cfg(test)]
             {
                 let told = held(&writes.after_write).take();
@@ -258,19 +254,6 @@ fn write_until_settled(dir: &DataDir, writes: &Arc<Writes>) {
         state.failed = !written;
         writes.settled.notify_all();
     }
-}
-
-pub fn close_by(deadline: std::time::Instant) -> Settled {
-    let saved = saved_by(deadline);
-    if !saved.finished {
-        return saved;
-    }
-    let dir = STORE.with(|store| store.dir.clone());
-    let closed = dir.is_none_or(|dir| {
-        dir.fence()
-            .close(deadline.saturating_duration_since(std::time::Instant::now()))
-    });
-    saved.and(Settled::of(closed, true))
 }
 
 pub fn saved_by(deadline: std::time::Instant) -> Settled {

@@ -147,7 +147,7 @@ struct Shared {
     saved: Condvar,
     last_error: Mutex<Option<String>>,
     persists: bool,
-    fence: Option<Arc<crate::persistence::WriteFence>>,
+    data_dir: Option<DataDir>,
 }
 
 pub struct BrowserStore {
@@ -253,7 +253,7 @@ impl BrowserStore {
         state: BrowserState,
         ids: IdGen,
         persists: bool,
-        fence: Option<Arc<crate::persistence::WriteFence>>,
+        data_dir: Option<DataDir>,
     ) -> Arc<Shared> {
         Arc::new(Shared {
             published: Publication::new(state),
@@ -269,7 +269,7 @@ impl BrowserStore {
             saved: Condvar::new(),
             last_error: Mutex::new(None),
             persists,
-            fence,
+            data_dir,
         })
     }
 
@@ -292,12 +292,7 @@ impl BrowserStore {
     pub fn open(dir: DataDir, options: LoadOptions) -> std::io::Result<(BrowserStore, LoadReport)> {
         let now = now_ms();
         let (state, report, files) = load_state(&dir, options, now);
-        let shared = Self::with_shared(
-            state,
-            IdGen::new(now),
-            true,
-            Some(Arc::clone(files.dir().fence())),
-        );
+        let shared = Self::with_shared(state, IdGen::new(now), true, Some(files.dir().clone()));
         let pin_guard = PinGuard::new(Arc::clone(&shared.published.latest().state));
         let worker = Arc::clone(&shared);
         let persister = BackgroundThread::spawn("ardia-state-save", move || {
@@ -788,11 +783,7 @@ impl BrowserStore {
             }
         }
         drop(queue);
-        let fenced =
-            self.shared.fence.as_ref().is_none_or(|fence| {
-                fence.close(deadline.saturating_duration_since(Instant::now()))
-            });
-        settled && fenced
+        self.close_files_by(deadline) && settled
     }
 
     pub fn shutdown_by(&self, deadline: Instant) -> bool {
@@ -821,11 +812,15 @@ impl BrowserStore {
         crate::settled::Settled::of(finished, saved && self.shared.last_error.lock().is_none())
     }
 
+    pub fn data_dir(&self) -> Option<&DataDir> {
+        self.shared.data_dir.as_ref()
+    }
+
     pub fn close_files_by(&self, deadline: Instant) -> bool {
-        self.shared
-            .fence
-            .as_ref()
-            .is_none_or(|fence| fence.close(deadline.saturating_duration_since(Instant::now())))
+        self.data_dir().is_none_or(|dir| {
+            dir.fence()
+                .close(deadline.saturating_duration_since(Instant::now()))
+        })
     }
 
     pub fn is_shut_down(&self) -> bool {
@@ -846,8 +841,8 @@ impl BrowserStore {
         &self,
         write: impl FnOnce() -> std::io::Result<T>,
     ) -> std::io::Result<T> {
-        match &self.shared.fence {
-            Some(fence) => fence.commit(write).map_err(|problem| match problem {
+        match self.data_dir() {
+            Some(dir) => dir.fence().commit(write).map_err(|problem| match problem {
                 crate::persistence::PersistError::Io(problem) => problem,
                 other => {
                     std::io::Error::new(std::io::ErrorKind::PermissionDenied, other.to_string())
@@ -858,10 +853,7 @@ impl BrowserStore {
     }
 
     pub fn files_fenced(&self) -> bool {
-        self.shared
-            .fence
-            .as_ref()
-            .is_some_and(|fence| fence.is_closed())
+        self.data_dir().is_some_and(|dir| dir.fence().is_closed())
     }
 }
 

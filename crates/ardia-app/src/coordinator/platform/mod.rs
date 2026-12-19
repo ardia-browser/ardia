@@ -84,7 +84,14 @@ impl AppCoordinator {
 
     pub(crate) fn load_app_icon(&self) {
         let me = self.weak();
-        crate::app_icon_choice::load(self.config.data_dir.clone(), move |changed| {
+        let dir = self.config.data_dir.as_ref().map(|path| {
+            self.store()
+                .data_dir()
+                .filter(|dir| dir.root() == path)
+                .cloned()
+                .unwrap_or_else(|| ardia_state::persistence::DataDir::new(path))
+        });
+        crate::app_icon_choice::load(dir, move |changed| {
             if changed && let Some(coordinator) = me.upgrade() {
                 coordinator.effect(ShellEffect::Platform(PlatformEffect::ApplyAppIcon));
                 coordinator

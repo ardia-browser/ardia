@@ -547,8 +547,9 @@ test("rust-env reports the Windows linker and prefers PATH, LLVM, then bundled L
   run("lld-link", `Windows MSVC linker: ${bin}/lld-link`);
 });
 
-test("rust-env excludes Windows Defender using native powershell instead of pwsh", () => {
+test("rust-env configures Defender only on GitHub-hosted Windows using native PowerShell", () => {
   const defender = step(/name: Exclude Rust and the workspace from Windows Defender\n/);
+  assert.match(defender.text, /^ {6}if: runner\.os == 'Windows' && runner\.environment == 'github-hosted'$/m);
   assert.match(defender.text, /^ {6}shell: powershell$/m);
   assert.doesNotMatch(defender.text, /^ {6}shell: pwsh$/m);
 });

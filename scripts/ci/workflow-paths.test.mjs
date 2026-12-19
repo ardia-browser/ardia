@@ -1481,14 +1481,14 @@ test("Windows cache saves report the debug tree and preserve Cargo and generated
   for (const folder of ["deps", "build", ".fingerprint"]) assert.ok(result.stdout.includes("target/debug/" + folder));
 });
 
-test("every GPUI checkout bounds TLS stalls and passes Git low-speed limits to promisor fetches", (t) => {
+test("GPUI checkouts allow time for retries and pass Git low-speed limits to promisor fetches", (t) => {
   const { env, jobs } = YAML.parse(workflow("gpui.yml"));
   const dir = mkdtempSync(join(tmpdir(), "gpui-git-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [id, job] of Object.entries(jobs)) {
     const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
     if (!checkout) continue;
-    assert.equal(checkout["timeout-minutes"], 2, id);
+    assert.equal(checkout["timeout-minutes"], 6, id);
     const settings = { ...env, ...job.env };
     if (id === "windows-build" || id === "windows") {
       const setup = job.steps.find((step) => step.name === "Fast Git checkout");
@@ -1506,7 +1506,7 @@ test("every GPUI checkout bounds TLS stalls and passes Git low-speed limits to p
     assert.match(git.stdout, /^command\s+http\.lowspeedtime=30$/m, id);
     if (id === "windows-build" || id === "windows") assert.match(git.stdout, /^command\s+checkout\.workers=0$/m);
     for (const step of job.steps.filter((step) => step.run?.includes("source checkout timed out"))) {
-      assert.match(step.run, /\$SECONDS -ge 120/);
+      assert.match(step.run, step.name.startsWith("Finish macOS") ? /\$SECONDS -ge 300/ : /\$SECONDS -ge 120/, id);
     }
   }
 });
@@ -1521,7 +1521,7 @@ test("GPUI Windows overlaps bounded Defender setup with checkout and the shard d
   const rust = steps.findIndex((step) => step.uses === "./.github/actions/rust-env");
   assert.ok(start >= 0 && start < checkout && checkout < wait && wait < rust);
   assert.equal(steps[start].shell, "bash");
-  assert.equal(steps[start].if, undefined);
+  assert.equal(steps[start].if, "runner.environment == 'github-hosted'");
   assert.equal(steps[wait].if, steps[start].if);
   assert.equal(jobs.windows["runs-on"], "windows-latest");
   assert.match(steps[start].run, /Get-Service WinDefend.*Status -ne "Running".*\s+"Windows Defender is not running"\s+return/);

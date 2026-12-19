@@ -92,7 +92,7 @@ jobs:
       run: ${{ steps.vouch.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        timeout-minutes: 2
+        timeout-minutes: 6
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
@@ -148,7 +148,7 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        timeout-minutes: 2
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -218,7 +218,7 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        timeout-minutes: 2
+        timeout-minutes: 6
         with:
           persist-credentials: false
           filter: blob:none
@@ -259,7 +259,7 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        timeout-minutes: 2
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -388,7 +388,7 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        timeout-minutes: 2
+        timeout-minutes: 6
         with:
           persist-credentials: false
           filter: blob:none
@@ -477,7 +477,7 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        timeout-minutes: 2
+        timeout-minutes: 6
         with:
           persist-credentials: false
           filter: blob:none
@@ -646,7 +646,7 @@ jobs:
           [ "$BUILD_RESULT" = success ] || { echo "::error::GPUI Linux (x64) build ended $BUILD_RESULT"; exit 1; }
           [ "$LINUX_RESULT" = success ] || { echo "::error::GPUI Linux shards ended $LINUX_RESULT"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        timeout-minutes: 2
+        timeout-minutes: 6
         if: needs.plan.outputs.run_linux_portable == 'true'
         with:
           persist-credentials: false
@@ -683,7 +683,7 @@ jobs:
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - &macos-checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        timeout-minutes: 2
+        timeout-minutes: 6
         with:
           persist-credentials: false
           filter: blob:none
@@ -770,7 +770,7 @@ jobs:
         run: |
           set -euo pipefail
           status="$RUNNER_TEMP/sources.status"
-          until [[ -f "$status" || $SECONDS -ge 120 ]]; do sleep 0.25; done
+          until [[ -f "$status" || $SECONDS -ge 300 ]]; do sleep 0.25; done
           cat "$RUNNER_TEMP/sources.log"
           [[ -f "$status" ]] || { echo "::error::macOS source checkout timed out"; exit 1; }
           [[ $(<"$status") == 0 ]] || { echo "::error::macOS source checkout failed"; exit 1; }
@@ -880,7 +880,7 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        timeout-minutes: 2
+        timeout-minutes: 6
         with:
           persist-credentials: false
           filter: blob:none
@@ -978,7 +978,7 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        timeout-minutes: 2
+        timeout-minutes: 6
         with:
           persist-credentials: false
           filter: blob:none
@@ -1144,6 +1144,7 @@ jobs:
     steps:
       - &start-defender
         name: Start Windows Defender exclusions
+        if: runner.environment == 'github-hosted'
         shell: bash
         run: |
           trap 'echo "::warning::Could not start Defender setup"; exit 0' ERR
@@ -1194,7 +1195,7 @@ jobs:
             echo "GIT_CONFIG_VALUE_5=0"
           } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        timeout-minutes: 2
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -1256,6 +1257,7 @@ jobs:
           nohup bash "$RUNNER_TEMP/sources.sh" > "$RUNNER_TEMP/sources.log" 2>&1 </dev/null &
       - &join-defender
         name: Wait for Windows Defender exclusions
+        if: runner.environment == 'github-hosted'
         shell: bash
         run: |
           trap 'echo "::warning::Defender setup unavailable"; exit 0' ERR
@@ -1349,7 +1351,7 @@ jobs:
       - *start-defender
       - *windows-git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        timeout-minutes: 2
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -1466,7 +1468,7 @@ jobs:
           [ "$BUILD_RESULT" = success ] || { echo "::error::GPUI Windows (x64) build ended $BUILD_RESULT"; exit 1; }
           [ "$WINDOWS_RESULT" = success ] || { echo "::error::GPUI Windows shards ended $WINDOWS_RESULT"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        timeout-minutes: 2
+        timeout-minutes: 6
         if: needs.plan.outputs.windows_tests != 'none'
         with:
           persist-credentials: false
@@ -1532,7 +1534,7 @@ jobs:
           check_job "GPUI Windows shards" true "$WINDOWS_SHARDS_RESULT"
           exit "$failed"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        timeout-minutes: 2
+        timeout-minutes: 6
         if: needs.plan.outputs.run_macos == 'true'
         with:
           persist-credentials: false

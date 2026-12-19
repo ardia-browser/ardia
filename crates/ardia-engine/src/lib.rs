@@ -24,9 +24,7 @@ pub mod macos;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use serde_json::Value;
 use zeroize::Zeroizing;

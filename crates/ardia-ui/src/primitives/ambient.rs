@@ -141,11 +141,19 @@ pub fn stepping(
     let elapsed = elapsed(id.into(), None, window, cx);
     recheck(
         window.current_view(),
-        until_next_step(elapsed, step),
+        stepped_wake(elapsed, step, gesturing(window)),
         window,
         cx,
     );
     elapsed
+}
+
+pub fn stepped_wake(elapsed: Duration, step: Duration, gesturing: bool) -> Duration {
+    if gesturing {
+        RECHECK
+    } else {
+        until_next_step(elapsed, step)
+    }
 }
 
 pub fn until_next_step(elapsed: Duration, step: Duration) -> Duration {
@@ -321,9 +329,9 @@ mod tests {
         let held = clock.tick(None, at(1_000), true);
         assert_eq!(shown_step(held), 0, "the switch due mid-gesture waits");
         assert_eq!(
-            until_next_step(held, step),
-            Duration::from_millis(100),
-            "and the held clock rechecks the same remaining time"
+            stepped_wake(held, step, true),
+            RECHECK,
+            "and the held clock rechecks at the gesture pace"
         );
         assert_eq!(clock.tick(None, at(3_000), true), held);
         assert_eq!(clock.tick(None, at(3_050), false), held);
@@ -331,6 +339,26 @@ mod tests {
             shown_step(clock.tick(None, at(3_150), false)),
             1,
             "the switch plays once the gesture ends"
+        );
+    }
+
+    #[test]
+    fn a_stepped_clock_frozen_just_before_a_boundary_rechecks_at_the_gesture_pace() {
+        let step = Duration::from_millis(900);
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut clock = Clock::new(None, start);
+        let shown = clock.tick(None, at(899), false);
+        assert_eq!(until_next_step(shown, step), Duration::from_millis(1));
+        let held = clock.tick(None, at(900), true);
+        assert_eq!(held, Duration::from_millis(899));
+        for _ in 0..3 {
+            assert_eq!(stepped_wake(held, step, true), RECHECK);
+        }
+        assert_eq!(
+            stepped_wake(held, step, false),
+            Duration::from_millis(1),
+            "once the gesture ends the switch is due right away"
         );
     }
 

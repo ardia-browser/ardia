@@ -56,6 +56,18 @@ class MacosLintTest(unittest.TestCase):
         self.assertFalse(scope["run_macos_lint"])
         self.assertEqual(scope["macos_lint_crates_csv"], "none")
 
+    def test_mobile_ux_only_changes_skip_desktop_gpui_ci(self):
+        self.packages["crates/ardia-mobile-ux"] = {"name": "ardia-mobile-ux", "dependencies": []}
+        self.packages["crates/ardia-mobile"] = {"name": "ardia-mobile", "dependencies": ["ardia-mobile-ux"]}
+        scope = planner.plan(self.packages, ["crates/ardia-mobile-ux/src/lib.rs"])
+        self.assertFalse(scope["run_macos"])
+        self.assertFalse(scope["run_linux_portable"])
+        self.assertFalse(scope["run_linux_os"])
+        self.assertFalse(scope["run_windows_tests"])
+        self.assertFalse(scope["run_windows_lint"])
+        self.assertEqual(scope["crates"], [])
+        self.assertNotIn("ardia-mobile-ux", scope["main_lint_crates_csv"].split(","))
+
 
 if __name__ == "__main__":
     unittest.main()

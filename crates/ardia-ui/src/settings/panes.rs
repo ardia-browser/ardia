@@ -2175,6 +2175,11 @@ fn other_keys(
     also
 }
 
+pub(crate) fn listed_on_this_platform(id: &str) -> bool {
+    let paths = menu_paths();
+    paths.contains_key(menu_anchor(id)) || (paths.is_empty() && !id.starts_with("std:"))
+}
+
 fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
     let platform = Platform::current();
     let sources = ardia_state::shortcuts::default_sources(platform, &view.state.profile_order);
@@ -2191,9 +2196,7 @@ fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
         })
         .collect();
     let mut listed: Vec<ListedShortcut> = command_rows()
-        .filter(|(_, id, _)| {
-            paths.contains_key(menu_anchor(id)) || (paths.is_empty() && !id.starts_with("std:"))
-        })
+        .filter(|(_, id, _)| listed_on_this_platform(id))
         .chain(expanded_rows(&view.state))
         .map(|(position, id, title)| {
             let primary = map.primary(&id).copied();
@@ -3770,6 +3773,7 @@ fn resolve_key_hits(view: &SettingsWindowView) -> Vec<KeyHit> {
     command_rows()
         .chain(expanded_rows(&view.state))
         .map(|(_, id, title)| (id, title))
+        .filter(|(id, _)| listed_on_this_platform(id))
         .filter(|(id, _)| {
             map.bindings(id)
                 .iter()

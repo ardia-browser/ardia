@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+pub use crate::page_theme::theme_variables;
+
 pub const PAGE_ACTION_SCHEME: &str = "ardia-page";
 pub const MAX_WAITING_DIALOGS: usize = 4;
 pub const MESSAGE_ROWS: usize = 24;
@@ -281,65 +283,6 @@ fn net_error(domain: &str, code: i64, host: &str, url: &str) -> NetError {
             None,
         ),
     }
-}
-
-const SWATCHES: [(&str, (f64, f64, f64)); 8] = [
-    ("plum", (192.0, 122.0, 152.0)),
-    ("blue", (70.0, 145.0, 195.0)),
-    ("purple", (120.0, 115.0, 175.0)),
-    ("pink", (211.0, 123.0, 139.0)),
-    ("red", (193.0, 87.0, 92.0)),
-    ("orange", (216.0, 114.0, 73.0)),
-    ("yellow", (227.0, 172.0, 56.0)),
-    ("neutral", (142.0, 142.0, 147.0)),
-];
-
-pub fn theme_variables(name: Option<&str>) -> String {
-    let key = if name == Some("incognito") {
-        "neutral"
-    } else {
-        name.unwrap_or("")
-    };
-    let Some(&(_, mut c)) = SWATCHES.iter().find(|(n, _)| *n == key) else {
-        return String::new();
-    };
-    if key == "neutral" {
-        let y = (c.0 * 0.2126 + c.1 * 0.7152 + c.2 * 0.0722).round();
-        c = (y, y, y);
-    }
-    let mix = |target: (f64, f64, f64), t: f64| {
-        let channel = |a: f64, b: f64| (a + (b - a) * t).round() as i64;
-        format!(
-            "rgb({} {} {}",
-            channel(c.0, target.0),
-            channel(c.1, target.1),
-            channel(c.2, target.2)
-        )
-    };
-    let black = (0.0, 0.0, 0.0);
-    let paper = (247.0, 245.0, 238.0);
-    let light_bg = mix(paper, 0.88);
-    let dark_bg = mix(black, 0.82);
-    let light_text = mix(black, 0.8);
-    let dark_text = mix(paper, 0.9);
-    let rule = |name: &str, light: &str, dark: &str| format!("{name}:light-dark({light}),{dark}))");
-    [
-        rule("--bg", &light_bg, &dark_bg),
-        rule("--text", &light_text, &dark_text),
-        rule(
-            "--text-2",
-            &format!("{light_text} / .68"),
-            &format!("{dark_text} / .68"),
-        ),
-        rule(
-            "--text-3",
-            &format!("{light_text} / .46"),
-            &format!("{dark_text} / .45"),
-        ),
-        rule("--primary", &mix(black, 0.66), &mix(paper, 0.6)),
-        rule("--primary-text", &light_bg, &dark_bg),
-    ]
-    .join(";")
 }
 
 pub fn error_page(

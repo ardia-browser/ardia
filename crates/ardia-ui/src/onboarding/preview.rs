@@ -244,7 +244,7 @@ impl OnboardingWindowView {
             let profile = self.state.profile(self.profile().as_str()).cloned();
             let accent = profile
                 .as_ref()
-                .map_or(ardia_theme::ProfileColor::Plum.spec().swatch, |p| {
+                .map_or(ardia_theme::ProfileColor::Green.spec().swatch, |p| {
                     ardia_theme::profile_accent(p.look())
                 });
             let inputs = super::mock::MockInputs {

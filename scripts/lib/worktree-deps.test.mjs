@@ -1228,3 +1228,17 @@ test("setup seeds a Cargo worktree's own target from the warm snapshot, honourin
   const linked = setup(fs.realpathSync(worktree), { seed: true, env: {} });
   assert.match(linked.seeded.reason, /no warm test snapshot|need macOS/);
 });
+
+test("--status flags a main-linked worktree once the main checkout installs different inputs, even with a matching lockfile", () => {
+  const { main, worktree } = mainWithWorktree();
+  const cacheRoot = fresh("empty-cache");
+  assert.equal(linkIfMissing(worktree, { cacheRoot, runtime: RUNTIME, log: quiet }).source, "main");
+  assert.deepEqual(worktreeStatus(worktree, { runtime: RUNTIME, ownInstalls: [] }).problems, []);
+  write(path.join(main, "packages", "kit", "package.json"), '{"name":"@ardia/kit","dependencies":{"left-pad":"2"}}');
+  write(path.join(main, "pnpm-lock.yaml"), `${ENV_DOC}---\n${MAIN_DOC.replace("false", "true")}`);
+  for (const modules of ["node_modules", "apps/web/node_modules"]) fs.rmSync(path.join(main, modules), { recursive: true, force: true });
+  fakeInstall(main);
+  const problems = worktreeStatus(worktree, { runtime: RUNTIME, ownInstalls: [] }).problems;
+  assert.equal(problems.length, 1, problems.join("\n"));
+  assert.match(problems[0], /main checkout's install inputs .* changed \(key [0-9a-f]{16}, linked [0-9a-f]{16}\)/);
+});

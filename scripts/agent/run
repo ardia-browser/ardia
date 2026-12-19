@@ -382,8 +382,8 @@ least_loaded_mac() {
   return 1
 }
 remote_start() {
-  printf 'run=%q repo=%q commit=%q nonce=%q artifact=%q wait=%q as=%q who=%q check=%q timeout=%q command_line=%q\n' \
-    "$remote_run" "$remote_repo" "$commit" "$nonce" "$artifact" "$wait" "$as" "$who" "$check" "$timeout" "$command_line"
+  printf 'run=%q repo=%q commit=%q nonce=%q artifact=%q wait=%q as=%q who=%q check=%q timeout=%q command_line=%q warm_seed=%q\n' \
+    "$remote_run" "$remote_repo" "$commit" "$nonce" "$artifact" "$wait" "$as" "$who" "$check" "$timeout" "$command_line" "${ARDIA_WARM_SEED:-1}"
   cat <<'REMOTE'
 {
   trap '' HUP PIPE INT TERM
@@ -408,7 +408,7 @@ remote_start() {
     echo checkout >"$run/status"
     exit 0
   fi
-  export run repo nonce artifact wait as who check command_line
+  export run repo nonce artifact wait as who check command_line warm_seed
   : >"$run/out"
   : >"$run/err"
   cat >"$run/job" <<'JOB'
@@ -438,7 +438,7 @@ echo "$status" >"$run/status.part" && mv "$run/status.part" "$run/status"
 JOB
   cat >"$run/in-slot" <<'SLOT'
 export CARGO_TARGET_DIR="$repo/target/agent-run-${AC_LOCKED_CARGO_SLOT:-slot}"
-[ -f scripts/lib/warm-seed.sh ] && . scripts/lib/warm-seed.sh && ARDIA_WARM_SEED=1 ardia_warm_prepare "$CARGO_TARGET_DIR"
+[ "$warm_seed" != 0 ] && [ -f scripts/lib/warm-seed.sh ] && . scripts/lib/warm-seed.sh && ARDIA_WARM_SEED=1 ardia_warm_prepare "$CARGO_TARGET_DIR"
 : >"$run/began"
 case $artifact in
   target/?*)

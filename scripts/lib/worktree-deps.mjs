@@ -742,7 +742,12 @@ export function worktreeStatus(worktreeArg, { runtime = runtimeOf(), ownInstalls
   const key = dependencyKey(installInputs(worktree, runtime));
   if (key !== marker.key) problems.push(`the worktree's install inputs changed (key ${key}, linked ${marker.key}); run worktree-setup again`);
   if (marker.source === "main") {
-    if (!installedLockfileMatches(marker.root)) problems.push(`the main checkout's install ${marker.root} no longer matches its lockfile; run worktree-setup again`);
+    let mainKey = null;
+    try {
+      mainKey = dependencyKey(installInputs(marker.root, runtime));
+    } catch {}
+    if (mainKey !== marker.key) problems.push(`the main checkout's install inputs ${marker.root} changed (key ${mainKey ?? "unreadable"}, linked ${marker.key}); run worktree-setup again`);
+    else if (!installedLockfileMatches(marker.root)) problems.push(`the main checkout's install ${marker.root} no longer matches its lockfile; run worktree-setup again`);
   } else if (!marker.root || !fs.existsSync(path.join(marker.root, CACHE_STAMP))) problems.push(`the cached install ${marker.root} is gone; run worktree-setup again`);
   if (marker.state !== "linked") problems.push("setup didn't finish; run worktree-setup again");
   for (const base of ownInstallBases(worktree, ownInstalls)) {

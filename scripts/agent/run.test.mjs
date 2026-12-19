@@ -26,13 +26,14 @@ mkdirSync(join(repo, "scripts", "agent"), { recursive: true });
 mkdirSync(join(repo, "crates", "ardia-ui", "src"), { recursive: true });
 mkdirSync(bin);
 mkdirSync(locks);
-for (const name of ["run", "locked", "ci-status"]) copyFileSync(join(here, name), join(repo, "scripts", "agent", name));
+for (const name of ["run", "locked", "ci-status", "warm-main", "warm-main-lib.mjs"]) copyFileSync(join(here, name), join(repo, "scripts", "agent", name));
 copyFileSync(join(here, "..", "gpui-checks.sh"), join(repo, "scripts", "gpui-checks.sh"));
 writeFileSync(join(repo, "scripts", "agent", "pick-host"), `#!/bin/bash\necho "$PICK_HOSTS" >> "${pickLog}"\necho "\${FAKE_PICK:-localhost}"\n`);
 chmodSync(join(repo, "scripts", "agent", "pick-host"), 0o755);
 mkdirSync(join(repo, "scripts", "lib"), { recursive: true });
 copyFileSync(join(here, "..", "lib", "current-copy.sh"), join(repo, "scripts", "lib", "current-copy.sh"));
 copyFileSync(join(here, "..", "lib", "runtime-shaders.sh"), join(repo, "scripts", "lib", "runtime-shaders.sh"));
+for (const name of ["warm-seed.sh", "worktree-deps.mjs", "worktree-push.mjs"]) copyFileSync(join(here, "..", "lib", name), join(repo, "scripts", "lib", name));
 writeFileSync(join(repo, "Cargo.toml"), "[workspace]\n");
 writeFileSync(join(repo, ".gitignore"), "/target\n");
 writeFileSync(join(repo, "crates", "ardia-ui", "Cargo.toml"), "[package]\n");
@@ -994,4 +995,21 @@ test("on Windows the Agent check workflow restores source times with python and 
   const pack = stepWith(/^      - name: Pack the artifact\n/);
   assert.match(pack, /packed="\$\(cygpath -u "\$RUNNER_TEMP"\)\/artifact\.tgz"/);
   assert.doesNotMatch(pack, /tar -czf "\$RUNNER_TEMP/, "GNU tar reads D:\\a\\_temp as a remote host");
+});
+
+test("--host honours the caller's ARDIA_WARM_SEED=0 on the other Mac and seeds its slot target otherwise", { skip: (process.platform !== "darwin" && "APFS clones need macOS") || (!canLock && "needs lockf or flock") }, () => {
+  const home = remoteMac("mini7");
+  const warmRoot = join(scratch, "warm-for-mini7");
+  mkdirSync(join(warmRoot, "test", "debug"), { recursive: true });
+  writeFileSync(join(warmRoot, "test", "debug", "lib.rlib"), "warm");
+  writeFileSync(join(warmRoot, "test", ".warm-main-sources.json"), "{}\n");
+  writeFileSync(join(warmRoot, "test", ".warm-main-relocated.json"), "[]\n");
+  writeFileSync(join(warmRoot, "test", ".warm-main.json"), JSON.stringify({ version: 1, profile: "test", sha: "c".repeat(40), startedAtMs: 1, builtAtMs: 2 }));
+  const slotTarget = join(home, "ardia", "target", "agent-run-cargo-build-1");
+  const optedOut = spawnSync(runScript, ["--host", "mini7", "--", "true"], { cwd: repo, env: env({ ARDIA_WARM_ROOT: warmRoot, ARDIA_WARM_SEED: "0" }), encoding: "utf8", timeout: 60_000 });
+  assert.equal(optedOut.status, 0, optedOut.stderr);
+  assert.equal(existsSync(join(slotTarget, ".warm-main.json")), false, "ARDIA_WARM_SEED=0 reaches the other Mac");
+  const seeded = spawnSync(runScript, ["--host", "mini7", "--", "true"], { cwd: repo, env: env({ ARDIA_WARM_ROOT: warmRoot, ARDIA_WARM_SEED: "1" }), encoding: "utf8", timeout: 60_000 });
+  assert.equal(seeded.status, 0, seeded.stderr);
+  assert.equal(readFileSync(join(slotTarget, "debug", "lib.rlib"), "utf8"), "warm");
 });

@@ -322,10 +322,10 @@ if [[ $name == cargo ]]; then
     [[ -n "$caller_started" ]] && : >"$caller_started"
     AC_LOCKED_STARTED="" exec "$@"
   fi
-  . "$(dirname "$0")/../lib/warm-seed.sh"
-  ardia_warm_prepare
+  warm_seed_lib="$(dirname "$0")/../lib/warm-seed.sh"
+  [[ -f "$warm_seed_lib" ]] && . "$warm_seed_lib" && ardia_warm_prepare
+  command -v cargo >/dev/null 2>&1 || { [[ -x "$HOME/.cargo/bin/cargo" ]] && export PATH="$HOME/.cargo/bin:$PATH"; }
   if [[ -z "${RUSTC_WRAPPER+set}" ]]; then
-    command -v cargo >/dev/null 2>&1 || { [[ -x "$HOME/.cargo/bin/cargo" ]] && export PATH="$HOME/.cargo/bin:$PATH"; }
     wrapper=$(PATH="$PATH:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin"; command -v sccache 2>/dev/null || true)
     [[ -n "$wrapper" ]] && export RUSTC_WRAPPER=$wrapper AC_LOCKED_WRAPPER_AUTO=1
   fi

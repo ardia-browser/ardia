@@ -333,6 +333,29 @@ export function alignSources({ worktree, target, snapshot, meta, now = Date.now(
   return { aligned: true, backdated, touched, relocated: relocated.size };
 }
 
+function sameSnapshot(a, b) {
+  return Boolean(a && b && a.sha === b.sha && a.profile === b.profile && a.builtAtMs === b.builtAtMs && a.startedAtMs === b.startedAtMs);
+}
+
+export function copyTree(source, destination) {
+  for (const command of [["ditto", source, destination], ["cp", "-pR", source, destination]]) {
+    const result = spawnSync(command[0], command.slice(1), { encoding: "utf8" });
+    if (!result.error && result.status === 0) return;
+    fs.rmSync(destination, { recursive: true, force: true });
+  }
+  throw new Error(`couldn't copy ${source} to ${destination}`);
+}
+
+export function moveTree(source, destination, { rename = fs.renameSync, copy = copyTree } = {}) {
+  try {
+    rename(source, destination);
+  } catch (error) {
+    if (error.code !== "EXDEV") throw error;
+    copy(source, destination);
+    fs.rmSync(source, { recursive: true, force: true });
+  }
+}
+
 export function seedTarget({
   dest,
   profile = "test",
@@ -365,7 +388,12 @@ export function seedTarget({
     fs.rmSync(staging, { recursive: true, force: true });
     return skip(`cp -c failed: ${cloned.reason}`);
   }
-  const seededMeta = { ...meta, seededFrom: snapshot, seededAtMs: now() };
+  const clonedMeta = readMeta(staging);
+  if (!sameSnapshot(meta, clonedMeta) || !sameSnapshot(clonedMeta, readMeta(snapshot))) {
+    fs.rmSync(staging, { recursive: true, force: true });
+    return skip(`${snapshot} changed while it was being cloned; seed again`);
+  }
+  const seededMeta = { ...clonedMeta, seededFrom: snapshot, seededAtMs: now() };
   fs.writeFileSync(path.join(staging, META), `${JSON.stringify(seededMeta, null, 2)}\n`);
   try {
     if (lstatOrNull(target)) fs.rmdirSync(target);
@@ -381,7 +409,7 @@ export function seedTarget({
     : root && lstatOrNull(path.join(root, "Cargo.toml"))
       ? alignSources({ worktree: root, target, snapshot, meta: seededMeta, now: now() })
       : { aligned: false, reason: "no Cargo workspace to align" };
-  return { seeded: true, target, snapshot, profile, sha: meta.sha, ms, via: cloned.via ?? "clone", alignment };
+  return { seeded: true, target, snapshot, profile, sha: clonedMeta.sha, ms, via: cloned.via ?? "clone", alignment };
 }
 
 export function appStatus({ env = process.env, home = os.homedir(), sha = null } = {}) {
@@ -432,7 +460,23 @@ function defaultAvailable(profile, { cwd, env }) {
   return spawnSync("cargo", ["kani", "--version"], { cwd, env, stdio: "ignore" }).status === 0;
 }
 
+export function dedicatedWorktree({ repo, worktree }) {
+  const dotGit = lstatOrNull(path.join(worktree, ".git"));
+  if (!dotGit?.isFile()) return false;
+  const common = (dir) => {
+    const result = git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    return result.status === 0 ? fs.realpathSync(result.stdout.replace(/\n$/, "")) : null;
+  };
+  const top = topLevelOf(worktree);
+  return top === fs.realpathSync(worktree) && top !== fs.realpathSync(repo) && common(worktree) !== null && common(worktree) === common(repo);
+}
+
 export function prepareWorktree({ repo, worktree, sha, run }) {
+  if (lstatOrNull(worktree) && !dedicatedWorktree({ repo, worktree })) {
+    if (lstatOrNull(path.join(worktree, ".git")) || !isEmptyOrMissing(worktree)) {
+      throw new Error(`${worktree} isn't a dedicated warm worktree of ${repo} (ARDIA_WARM_WORKTREE); refusing to check out over it`);
+    }
+  }
   if (!lstatOrNull(path.join(worktree, ".git"))) {
     fs.mkdirSync(path.dirname(worktree), { recursive: true });
     run(["git", "-C", repo, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", worktree, sha], { cwd: repo, env: process.env });
@@ -452,6 +496,7 @@ export function syncWarm({
   run = defaultRun,
   available = defaultAvailable,
   clone = cloneTree,
+  rename = fs.renameSync,
   now = () => Date.now(),
   log = console.log,
 }) {
@@ -509,7 +554,7 @@ export function syncWarm({
         fs.mkdirSync(path.dirname(paths.app), { recursive: true });
         const appStaging = `${paths.app}.partial-${process.pid}`;
         fs.rmSync(appStaging, { recursive: true, force: true });
-        fs.renameSync(built, appStaging);
+        moveTree(built, appStaging, { rename });
         fs.rmSync(paths.appSha, { force: true });
         swapInto(appStaging, paths.app);
         fs.writeFileSync(paths.appSha, `${sha}\n`);

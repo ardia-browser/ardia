@@ -393,7 +393,10 @@ fn the_symbol_and_icon_paths_bounce_on_the_same_curve() {
             "sample {at}: {a} on the symbol path, {b} on the icon path"
         );
     }
-    assert!(symbol[2] < 0.8 && symbol[4] > 1.08, "{symbol:?}");
+    let shape = motion::BOUNCE_SHAPE;
+    let squashed = 1.0 - (1.0 - shape.squash) / 2.0;
+    let swelled = 1.0 + (shape.peak - 1.0) / 2.0;
+    assert!(symbol[2] < squashed && symbol[4] > swelled, "{symbol:?}");
     assert_eq!(symbol[6], 1.0);
 }
 

@@ -238,6 +238,12 @@ def carries_hand_off(engine):
     return False
 
 
+def check_machines(binaries, cpu):
+    wrong = runtime_files.wrong_machines(binaries, cpu)
+    if wrong:
+        raise ValueError(f'{wrong[0]} is not an ELF for {cpu}')
+
+
 def stage_runtime(output, app_lib, root, content_blocker=None, version=None, cli=None, update_verify=None, cpu=runtime_files.TARGET_CPU, allow_host_glibc=False, ubo_seed=False, seed=seed_content_blocker):
     cpu = runtime_files.check_cpu(cpu)
     if version is not None:
@@ -261,10 +267,8 @@ def stage_runtime(output, app_lib, root, content_blocker=None, version=None, cli
     if runtime_files.build_id(app_lib) is None:
         raise ValueError(f'{app_lib} has no GNU build ID, so its frames in a Linux backtrace could never be symbolized: '
                          'build it with scripts/linux/build-gpui.sh, which links it with -Wl,--build-id=sha1')
-    for path in (app_lib, output / ENGINE_BROWSER_NAME):
-        machine = runtime_files.elf_machine(path)
-        if machine is not None and machine != runtime_files.ELF_MACHINES[cpu]:
-            raise ValueError(f'{path} is not an ELF for {cpu}')
+    inputs = [app_lib, *(output / name for name in runtime_files.REQUIRED + runtime_files.OPTIONAL)]
+    check_machines((path for path in inputs if runtime_files.is_elf(path, follow_symlinks=True)), cpu)
     if not os.access(output / ENGINE_BROWSER_NAME, os.X_OK):
         raise ValueError(f'{ENGINE_BROWSER_NAME} is not executable')
     if not carries_hand_off(output / ENGINE_BROWSER_NAME):
@@ -333,12 +337,9 @@ def stage_runtime(output, app_lib, root, content_blocker=None, version=None, cli
 
 def pack_staged(root, destination=None, version=None, deb=None, appimage=None, rpm=None, flatpak=None, xz_level=None, fast=False, flatpak_repo=None, cpu=runtime_files.TARGET_CPU, ready_dir=None):
     cpu = runtime_files.check_cpu(cpu)
-    for binary in (root / 'lib/ardia' / BROWSER_NAME, root / 'lib/ardia' / APP_LIBRARY_NAME):
-        if binary.is_file():
-            machine = runtime_files.elf_machine(binary)
-            if machine is not None and machine != runtime_files.ELF_MACHINES[cpu]:
-                raise ValueError(f'{binary} is not an ELF for {cpu}')
-    runtime_files.check_page_sizes(runtime_files.elf_files(root), cpu)
+    binaries = runtime_files.elf_files(root, follow_symlinks=True)
+    check_machines(binaries, cpu)
+    runtime_files.check_page_sizes(binaries, cpu)
     staged_version_file = root / 'lib/ardia/VERSION'
     if version is not None:
         check_version(version)

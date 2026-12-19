@@ -364,8 +364,8 @@ def copy(source, destination):
     return names
 
 
-def is_elf(path):
-    if path.is_symlink() or not path.is_file():
+def is_elf(path, *, follow_symlinks=False):
+    if (not follow_symlinks and path.is_symlink()) or not path.is_file():
         return False
     with path.open('rb') as handle:
         return handle.read(4) == b'\x7fELF'
@@ -379,12 +379,17 @@ def elf_machine(path):
     return int.from_bytes(header[18:20], 'little' if header[5] == 1 else 'big')
 
 
+def wrong_machines(paths, cpu):
+    wanted = ELF_MACHINES[check_cpu(cpu)]
+    return [path for path in paths if elf_machine(path) != wanted]
+
+
 def strippable(directory):
     return [directory / name for name in REQUIRED + OPTIONAL if name not in NEVER_STRIPPED and is_elf(directory / name)]
 
 
-def elf_files(directory):
-    return sorted(path for path in directory.rglob('*') if is_elf(path))
+def elf_files(directory, *, follow_symlinks=False):
+    return sorted(path for path in directory.rglob('*') if is_elf(path, follow_symlinks=follow_symlinks))
 
 
 def load_segments(path):

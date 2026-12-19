@@ -35,6 +35,7 @@
 #include "ardia/linux/ac_linux_app_launch_policy.h"
 #include "ardia/linux/ac_linux_auto_pip_service.h"
 #include "ardia/linux/ac_linux_component_extension_policy.h"
+#include "ardia/linux/ac_linux_extension_keybindings.h"
 #include "ardia/linux/ac_linux_extension_service.h"
 #include "ardia/linux/ac_linux_extensions.h"
 #include "ardia/linux/ac_linux_fd_watch.h"
@@ -162,6 +163,7 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/aura/env.h"
 #include "ui/aura/window.h"
+#include "ui/base/accelerators/accelerator.h"
 #include "ui/base/base_window.h"
 #include "ui/base/clipboard/clipboard.h"
 #include "ui/base/clipboard/scoped_clipboard_writer.h"
@@ -1242,7 +1244,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
       }
       if (AskKeyQuestion("preHandleKey", hosted.parent, contents,
                          KeyEventDict(input::NativeWebKeyboardEvent(*event),
-                                      "down"))) {
+                                      "down")) ||
+          ExtensionShortcutPressed(browser, hosted, *event)) {
         event->StopPropagation();
       }
       return;
@@ -1304,7 +1307,58 @@ class LinuxAppHost : public BrowserCollectionObserver,
     std::optional<PagePlacement> placement;
     uint64_t placement_seq = 0;
     uint64_t focus_generation = 0;
+    std::unique_ptr<ardia::LinuxExtensionKeybindings> extension_keybindings;
   };
+
+  bool DispatchExtensionActionShortcut(
+      content::WebContents* contents,
+      const extensions::ExtensionId& extension_id) {
+    if (!contents || extension_id.empty()) {
+      return false;
+    }
+    AppTabObserver* observer = AppTabObserver::FromWebContents(contents);
+    if (!observer || observer->key().empty()) {
+      return false;
+    }
+    base::DictValue payload;
+    payload.Set("extensionId", extension_id);
+    base::DictValue question;
+    question.Set("question", "extensionActionShortcut");
+    question.Set("tab", observer->key());
+    question.Set("payload", payload.Clone());
+    const std::optional<std::string> answer_json = AskQuestion(question);
+    if (!answer_json) {
+      return false;
+    }
+    const std::optional<base::Value> answer =
+        base::JSONReader::Read(*answer_json, base::JSON_PARSE_RFC);
+    if (!answer || !answer->is_bool() || !answer->GetBool()) {
+      return false;
+    }
+    base::DictValue event;
+    event.Set("event", "extensionActionShortcut");
+    event.Set("key", observer->key());
+    event.Set("shortcut", std::move(payload));
+    Emit("bridge", std::move(event));
+    return true;
+  }
+
+  bool ExtensionShortcutPressed(Browser* browser,
+                                HostedBrowser& hosted,
+                                const ui::KeyEvent& event) {
+    if (!browser || !browser->GetProfile()) {
+      return false;
+    }
+    if (!hosted.extension_keybindings) {
+      hosted.extension_keybindings =
+          std::make_unique<ardia::LinuxExtensionKeybindings>(
+              browser,
+              base::BindRepeating(&LinuxAppHost::DispatchExtensionActionShortcut,
+                                  base::Unretained(this)));
+    }
+    return hosted.extension_keybindings->Handle(
+        ui::Accelerator(event.key_code(), event.flags()), false);
+  }
 
   struct HostedExtensionView {
     std::unique_ptr<AppExtensionView> view;
@@ -1636,7 +1690,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     HostedBrowser hosted;
     hosted.parent = parent;
     hosted.profile = profile;
-    hosted_[browser] = hosted;
+    hosted_[browser] = std::move(hosted);
     ParkBrowser(browser);
     return browser;
   }

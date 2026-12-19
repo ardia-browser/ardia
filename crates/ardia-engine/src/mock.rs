@@ -129,6 +129,7 @@ struct MockState {
     video_upscaling: bool,
     pages_pick_display_media: bool,
     native_display_picker: bool,
+    container_check_error: Option<EngineError>,
     native_display_picks: VecDeque<Option<String>>,
     hold_native_display_picks: bool,
     held_native_display_picks: Vec<Responder<Option<String>>>,
@@ -514,6 +515,10 @@ impl MockBrowserEngine {
 
     pub fn set_native_display_picker(&self, enabled: bool) {
         self.state.lock().native_display_picker = enabled;
+    }
+
+    pub fn fail_container_check(&self, error: Option<EngineError>) {
+        self.state.lock().container_check_error = error;
     }
 
     pub fn push_native_display_pick(&self, source: Option<String>) {
@@ -1557,6 +1562,14 @@ impl BrowserEngine for MockBrowserEngine {
             .calls
             .push(MockCall::ContainerDelete(profile, container.to_owned()));
         Reply::ok(())
+    }
+
+    fn check_container(&self, _container: &str) -> EngineResult<()> {
+        self.state
+            .lock()
+            .container_check_error
+            .clone()
+            .map_or(Ok(()), Err)
     }
 
     fn create_window(&self, frame: Rect) -> EngineResult<EngineWindowId> {

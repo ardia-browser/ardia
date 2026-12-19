@@ -24,9 +24,7 @@ pub mod macos;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -138,6 +136,7 @@ pub trait BrowserEngine {
         origin: Option<&str>,
     ) -> Reply<()>;
     fn delete_container(&self, profile: EngineProfileId, container: &str) -> Reply<()>;
+    fn check_container(&self, container: &str) -> EngineResult<()>;
 
     fn create_window(&self, frame: Rect) -> EngineResult<EngineWindowId>;
     fn app_owns_windows(&self) -> bool {

@@ -4726,6 +4726,53 @@ mod little_frame_tests {
             Some(home_engine)
         );
         let walled = new_tab(&app, &window, "https://walled.example/", None);
+        pump_settled(&app);
+        let plain_page = app.engine_tab(&walled).expect("default page");
+        let listed = app.store().snapshot().tabs.len();
+        engine.fail_container_check(Some(EngineError::Unsupported(
+            "tab containers with this engine host",
+        )));
+        assert!(
+            app.dispatch_action(Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    profile: Some(home.clone()),
+                    container: Some(container.clone()),
+                    background: true,
+                    ..Default::default()
+                },
+            })
+            .is_err()
+        );
+        assert!(
+            app.dispatch_action(Action::OpenInContainer {
+                profile: home,
+                container: Some(container.clone()),
+                window: Some(window),
+                url: None,
+                new_window: false,
+            })
+            .is_err()
+        );
+        assert!(
+            app.dispatch_action(Action::MoveTabToContainer {
+                tab: walled.clone(),
+                container: Some(container.clone()),
+            })
+            .is_err()
+        );
+        pump_settled(&app);
+        let state = app.store().snapshot();
+        assert_eq!(state.tabs.len(), listed);
+        assert_eq!(state.tab(walled.as_str()).unwrap().container_id, None);
+        assert_eq!(app.engine_tab(&walled), Some(plain_page));
+        assert!(
+            !engine
+                .calls()
+                .iter()
+                .any(|call| matches!(call, MockCall::OpenContainerTab(..)))
+        );
+        engine.fail_container_check(None);
         app.dispatch_action(Action::MoveTabToContainer {
             tab: walled.clone(),
             container: Some(container.clone()),

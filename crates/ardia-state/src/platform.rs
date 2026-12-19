@@ -24,10 +24,6 @@ impl PlatformCapabilities {
         Self(platform)
     }
 
-    pub const fn tab_containers(self) -> bool {
-        !matches!(self.0, Platform::Windows)
-    }
-
     pub const fn webkit_engine_option(self) -> bool {
         self.0.is_mac()
     }
@@ -162,7 +158,6 @@ mod tests {
     #[test]
     fn platform_profiles_capture_each_os_contract() {
         let mac = PlatformProfile::for_os(Platform::Mac);
-        assert!(mac.capabilities.tab_containers());
         assert!(mac.capabilities.webkit_engine_option());
         assert!(mac.capabilities.copy_screenshot());
         assert!(mac.capabilities.shared_folder_menus());
@@ -180,7 +175,6 @@ mod tests {
         );
 
         let windows = PlatformProfile::for_os(Platform::Windows);
-        assert!(!windows.capabilities.tab_containers());
         assert!(!windows.capabilities.webkit_engine_option());
         assert!(!windows.capabilities.copy_screenshot());
         assert!(!windows.capabilities.shared_folder_menus());
@@ -199,7 +193,6 @@ mod tests {
         );
 
         let linux = PlatformProfile::for_os(Platform::Linux);
-        assert!(linux.capabilities.tab_containers());
         assert!(!linux.capabilities.webkit_engine_option());
         assert!(!linux.capabilities.copy_screenshot());
         assert!(!linux.capabilities.shared_folder_menus());

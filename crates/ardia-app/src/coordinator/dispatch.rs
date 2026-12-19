@@ -76,6 +76,22 @@ impl AppCoordinator {
             Action::ReturnToPinnedUrl { tab } => self.return_to_pinned(tab)?,
             other => other,
         };
+        let container = match &action {
+            Action::OpenInContainer { container, .. }
+            | Action::MoveTabToContainer { container, .. } => container.as_ref(),
+            Action::NewTab { tab, .. } => tab.container.as_ref(),
+            _ => None,
+        };
+        if let Some(container) = container
+            && let Some(engine) = self.engine()
+            && let Err(problem @ ardia_engine::EngineError::Unsupported(_)) =
+                engine.check_container(container.as_str())
+        {
+            log::warn!("{} refused: {problem}", action_name(&action));
+            return Err(ActionError::Invalid(
+                "this engine can't open container tabs",
+            ));
+        }
         let action = match self.gate_opening_action(action) {
             crate::control_decide::Gated::Proceed(action) => action,
             crate::control_decide::Gated::Done(outcome) => return Ok(*outcome),

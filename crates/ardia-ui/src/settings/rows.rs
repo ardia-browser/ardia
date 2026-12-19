@@ -757,6 +757,8 @@ pub const ROWS: &[Row] = &[
     row("general.separateDownloadFolders", General, "Downloads", "Separate folder for each profile", Control::Custom(C::SeparateDownloads))
         .says("Each profile saves to its own folder.")
         .keys("all profiles global download location use these settings for every profile per profile"),
+    row("general.showDownloadsButton", General, "Downloads", "Show Downloads button", Popup("showDownloadsButton", &[("whenDownloads", "When there are downloads"), ("always", "Always")]))
+        .keys("arc downloads button sidebar always show"),
     row("general.askWhereToSave", General, "Downloads", "Ask where to save each file", Control::Custom(C::AskWhereToSave))
         .keys("download location save as prompt choose folder"),
     row("general.blockAds", General, "Content blocking", "Block ads", Control::Custom(C::BlockCategory))

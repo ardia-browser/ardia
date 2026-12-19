@@ -919,6 +919,7 @@
   "selectedTabGlow": "off",
   "selectedTopApp": "ring",
   "separateDownloadFolders": false,
+  "showDownloadsButton": "whenDownloads",
   "shareTabsAcrossWindows": false,
   "shortcuts": {},
   "showBookmarks": true,

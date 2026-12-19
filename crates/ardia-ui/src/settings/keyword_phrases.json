@@ -7,6 +7,7 @@
   "general.engineMode": ["engine mode", "only", "just", "chromium only", "webkit only", "safari", "automatic", "always", "webkit limitations", "limitations", "not supported", "unsupported", "passkeys", "security keys", "picture in picture", "client hints", "midi", "casting", "chromecast", "chrome.debugger", "webrequest", "removeparam", "about engines", "how automatic works"],
   "general.downloadsFolder": ["download location", "save to", "path", "folder"],
   "general.separateDownloadFolders": ["all profiles", "global", "download location", "use these settings for every profile", "per profile"],
+  "general.showDownloadsButton": ["arc", "downloads button", "sidebar", "always show"],
   "general.askWhereToSave": ["download location", "save as", "prompt", "choose folder"],
   "general.blockAds": ["ad blocker", "adblock", "ublock origin", "easylist"],
   "general.blockTrackers": ["tracking", "easyprivacy", "fingerprinting"],

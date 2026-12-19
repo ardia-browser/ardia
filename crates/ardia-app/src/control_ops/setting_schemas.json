@@ -45,6 +45,19 @@
   "synced": false
  },
  {
+  "key": "showDownloadsButton",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "whenDownloads",
+    "always"
+   ]
+  },
+  "default": "whenDownloads",
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "searchEngine",
   "schema": {
    "type": "string"

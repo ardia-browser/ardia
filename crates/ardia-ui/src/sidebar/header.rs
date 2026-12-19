@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::popovers::drawn_anchor;
 use crate::scale::px;
+use ardia_state::settings::ShowDownloadsButton;
 use ardia_state::shortcuts::Platform;
 use ardia_state::windows::WindowKind;
 use ardia_theme::layout::{lights, sidebar};
@@ -139,13 +140,16 @@ pub fn minimal_parts_hidden(c: &Chrome) -> bool {
 pub fn has_downloads(c: &Chrome) -> bool {
     !minimal_parts_hidden(c)
         && !ardia_theme::theme_look::hides("downloads")
-        && !crate::pages::downloads::shown_downloads(c.state, &c.window.id)
-            .items
-            .is_empty()
+        && (c.state.settings.show_downloads_button == ShowDownloadsButton::Always
+            || !crate::pages::downloads::shown_downloads(c.state, &c.window.id)
+                .items
+                .is_empty())
 }
 
 pub(super) fn reserve_downloads_space(c: &Chrome) -> bool {
-    if !crate::sidebar::footer::dots_shown(c) {
+    if !crate::sidebar::footer::dots_shown(c)
+        || c.state.settings.show_downloads_button == ShowDownloadsButton::Always
+    {
         return has_downloads(c);
     }
     !ardia_theme::theme_look::hides("downloads")

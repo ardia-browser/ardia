@@ -15,6 +15,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+string_enum!(ShowDownloadsButton { WhenDownloads = "whenDownloads", Always = "always" } default WhenDownloads);
 string_enum!(NewTabPosition { Top = "top", Bottom = "bottom", NextToCurrent = "nextToCurrent" } default Bottom);
 string_enum!(Placement { Top = "top", Bottom = "bottom" } default Bottom);
 string_enum!(TabStripMode { Classic = "classic", Simple = "simple", Genius = "genius" } default Simple);
@@ -374,6 +375,7 @@ settings! {
     restore_session: "restoreSession" => bool = true, any, false;
     restore_tabs_unloaded: "restoreTabsUnloaded" => bool = false, any, false;
     separate_download_folders: "separateDownloadFolders" => bool = false, any, false;
+    show_downloads_button: "showDownloadsButton" => ShowDownloadsButton = ShowDownloadsButton::WhenDownloads, any, true;
     search_engine: "searchEngine" => String = "google".to_owned(), any, true;
     custom_search_url: "customSearchUrl" => String = String::new(), any, true;
     custom_search_engines: "customSearchEngines" => Vec<CustomSearchEngine> = Vec::new(), any, true;
@@ -884,7 +886,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 155);
+        assert_eq!(SETTINGS.len(), 156);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 

@@ -3,6 +3,7 @@ use crate::chrome_slots::SlotId;
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::caption_buttons::platform;
 use ardia_state::model::EffectiveLayout;
+use ardia_state::settings::ShowDownloadsButton;
 use ardia_state::shortcuts::Platform;
 use ardia_theme::layout::sidebar;
 
@@ -127,6 +128,7 @@ impl ChromeLayout {
             && !private
             && view.state.profile_order.len() < 2
             && view.host.pending_update().is_none()
+            && view.state.settings.show_downloads_button != ShowDownloadsButton::Always
             && crate::pages::downloads::shown_downloads(&view.state, &view.window_id)
                 .items
                 .is_empty()

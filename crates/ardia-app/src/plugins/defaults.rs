@@ -8,6 +8,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "restoreSession",
     "restoreTabsUnloaded",
     "separateDownloadFolders",
+    "showDownloadsButton",
     "searchEngine",
     "searchSuggestions",
     "commandBarHistory",

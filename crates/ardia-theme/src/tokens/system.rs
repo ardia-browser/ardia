@@ -19,8 +19,6 @@ pub const STACK_RING_DARK: u32 = 0x0000_0059;
 pub const STACK_RING_LIGHT: u32 = 0xFFFF_FFFF;
 pub const BADGE_EDGE: u32 = 0x0000_001F;
 pub const UNKNOWN_SWATCH: u32 = 0x8888_88FF;
-pub const CELL_HOVER_DARK: RgbaColor = RgbaColor::hexa(0xFFFF_FF40);
-pub const CELL_HOVER_LIGHT: RgbaColor = RgbaColor::hexa(0x8688_8D40);
 pub const KNOB_FILL: RgbaColor = RgbaColor::WHITE;
 pub const BADGE_INK: RgbaColor = RgbaColor::WHITE;
 

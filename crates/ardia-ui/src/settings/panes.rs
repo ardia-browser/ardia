@@ -3122,13 +3122,10 @@ pub fn kept_site_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
                             move || format!("kept-site-remove:{site}")
                         })
                         .child(
-                            IconButton::new(
+                            IconButton::remove(
                                 SharedString::from(format!("kept-site-remove:{site}")),
-                                Icon::Trash,
                                 &p,
                             )
-                            .size(ardia_theme::tokens::icon_button::M)
-                            .tooltip("Remove", &p)
                             .label(crate::i18n::tf("Remove {site}", &[("site", &site)]))
                             .on_click(view.emit.click(Msg::Command(SharedString::from(format!(
                                 "settings:keptSiteRemove:{site}"

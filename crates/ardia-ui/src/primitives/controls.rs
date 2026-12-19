@@ -2,7 +2,6 @@ mod buttons;
 mod choice_card;
 pub use choice_card::{CHOICE_CARD_GAP, CHOICE_CARD_MARK_GAP, ChoiceCard, ChoiceInk};
 mod compact;
-pub use compact::CommandOptionLook;
 pub(crate) use compact::{action_chip, compact_action, inline_action, media_action};
 pub(crate) mod flow_buttons;
 mod forms;

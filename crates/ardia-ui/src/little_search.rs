@@ -6,9 +6,8 @@ use ardia_state::windows::CommandBarPlacementState;
 use ardia_state::{Action, BrowserState, WindowId};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext, ClipboardItem, Context, Entity, FontWeight,
-    IntoElement, MouseButton, ParentElement, Render, SharedString, Styled, Subscription,
-    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
-    div, prelude::*,
+    IntoElement, MouseButton, ParentElement, Render, Styled, Subscription, TitlebarOptions, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, prelude::*,
 };
 
 use crate::host::UiHost;
@@ -28,7 +27,7 @@ pub const WINDOW_ID: &str = "little-ardia-search";
 pub const WINDOW_TITLE: &str = "Search with Little Ardia";
 pub const BAR_WIDTH: f32 = 640.0;
 pub const FIELD_HEIGHT: f32 = 52.0;
-pub const ROW_HEIGHT: f32 = 40.0;
+pub const ROW_HEIGHT: f32 = crate::primitives::list::suggestion::ROW_PITCH;
 pub const LIST_PADDING: f32 = ardia_theme::tokens::space::S;
 pub const FIELD_INSET: f32 = LIST_PADDING + ardia_theme::tokens::space::L;
 pub const RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
@@ -473,59 +472,18 @@ impl LittleSearchView {
             Suggestion::Search { .. } | Suggestion::Provider { .. } => Icon::Search,
             _ => Icon::Globe,
         };
-        let spoken = subtitle.iter().fold(title.clone(), |a, b| a + " — " + b);
-        crate::primitives::list::ListRow::command_option(
-            ("little-search-row", index),
-            crate::i18n::shared(spoken.into()),
+        crate::primitives::list::suggestion::SuggestionRow {
+            leading: icon(glyph, crate::omnibox::view::ROW_ICON, p.text_secondary)
+                .into_any_element(),
+            title,
+            detail: subtitle,
+            hint: crate::omnibox::labels::row_hint(s),
             selected,
-            &p,
-        )
-        .h(px(ROW_HEIGHT))
+        }
+        .build(("little-search-row", index), index, &p)
+        .my(px(crate::omnibox::view::ROW_GAP_Y))
         .mx(px(LIST_PADDING))
         .on_click(cx.listener(move |this, _, window, cx| this.pick(index, window, cx)))
-        .child(
-            div()
-                .flex_none()
-                .size(px(18.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(glyph, 14.0, p.text_secondary)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(ardia_theme::tokens::space::M))
-                .overflow_hidden()
-                .child(
-                    div()
-                        .flex_none()
-                        .max_w(px(BAR_WIDTH * 0.6))
-                        .truncate()
-                        .text_size(px(crate::omnibox::view::font_panel()))
-                        .text_color(p.command_text)
-                        .child(SharedString::from(title)),
-                )
-                .children(subtitle.map(|subtitle| {
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(crate::omnibox::view::font_small()))
-                        .text_color(p.text_tertiary)
-                        .child(SharedString::from(subtitle))
-                })),
-        )
-        .children(crate::omnibox::labels::row_hint(s).map(|hint| {
-            div()
-                .flex_none()
-                .text_size(px(crate::omnibox::view::font_small()))
-                .text_color(p.text_tertiary)
-                .child(SharedString::from(hint))
-        }))
         .into_any_element()
     }
 }

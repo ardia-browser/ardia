@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,
 };
 
-use crate::primitives::controls::PushButton;
+use crate::primitives::controls::{IconButton, PushButton};
 use crate::primitives::icons::{Icon, symbol_icon};
 use crate::scale::px;
 use crate::settings::SettingsWindowView;
@@ -419,7 +419,7 @@ fn app_links(view: &SettingsWindowView) -> AnyElement {
                     .to_owned();
                 RowSpec::new(SharedString::from(format!("app-link:{key}")))
                     .icon(icon)
-                    .title_verbatim(shown)
+                    .title_verbatim(shown.clone())
                     .description(Some(crate::i18n::tf(
                         "Opens {scheme}: links in {app}",
                         &[
@@ -433,7 +433,7 @@ fn app_links(view: &SettingsWindowView) -> AnyElement {
                         ],
                     )))
                     .control(
-                        PushButton::new(SharedString::from(format!("app-link-remove:{key}")), "Remove", &p)
+                        IconButton::remove(SharedString::from(format!("app-link-remove:{key}")), &p).label(crate::i18n::tf("Remove {name}", &[("name", &shown)]))
                             .on_click(view.emit.click(command("removeAppLink", &key))),
                     )
                     .render(view)

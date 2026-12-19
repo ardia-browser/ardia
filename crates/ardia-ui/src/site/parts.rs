@@ -9,13 +9,12 @@ use gpui::{
 };
 
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
-use crate::primitives::a11y::Accessible;
+use crate::primitives::controls::MenuRow;
 use crate::primitives::controls::{
     ActionTile, ActionTileSize, ButtonKind, Checkbox, CloseButton, IconButton, PANEL_CLOSE_BOX,
     PANEL_CLOSE_GLYPH, PushButton, tooltip,
 };
 use crate::primitives::icons::Icon;
-use crate::primitives::list::ListRow;
 use crate::primitives::shapes::{IconTile, IconTileSize};
 use crate::primitives::tokens::typography::TextRole;
 use crate::primitives::tokens::{line_height, type_size};
@@ -462,20 +461,15 @@ impl PanelRow {
         let double = self.double_click;
         let press_id = self.id.clone();
         let click = self.on_click.filter(|_| pressable);
-        let row = ListRow::new(ElementId::Name(self.id), &p).interactive(pressable);
+        let label = self.accessible_name.unwrap_or_else(|| self.title.clone());
         let row = match self.selected {
-            Some(selected) => row
-                .label(self.accessible_name.unwrap_or_else(|| self.title.clone()))
-                .selected(selected),
-            None => row.when(pressable, |this| this.a11y_button(self.title.clone())),
+            Some(selected) => MenuRow::panel_option(self.id, label, pressable, selected, &p),
+            None => MenuRow::panel(self.id, label, pressable, &p),
         };
         row.debug_selector(move || selector)
             .min_h(px(panel::ROW_HEIGHT))
             .mx(px(panel::ROW_INSET))
-            .padding(panel::ROW_PADDING, 0.)
-            .gap(px(panel::ICON_GAP))
             .when(self.disabled, |this| this.opacity(UNAVAILABLE_OPACITY))
-            .when(pressable, |this| this.cursor_pointer())
             .when_some(self.tooltip, |this, tip| this.tooltip(tooltip(tip, &p)))
             .when_some(click, |this, click| {
                 this.on_click(move |event, window, cx| {
@@ -717,10 +711,14 @@ pub fn setting_row(
     let selector = id.to_string();
     let title: SharedString = title.into();
     let value: SharedString = value.into();
-    let row = ListRow::new(ElementId::Name(id), &p).interactive(on_click.is_some());
+    let row = MenuRow::panel(
+        ElementId::Name(id),
+        format!("{title}: {value}"),
+        on_click.is_some(),
+        &p,
+    );
     let row = match on_click {
         Some(click) => row
-            .a11y_button(format!("{title}: {value}"))
             .on_click(move |event, window, cx| {
                 cx.stop_propagation();
                 click(event, window, cx)
@@ -729,10 +727,8 @@ pub fn setting_row(
         None => row.cursor_default(),
     };
     row.debug_selector(move || selector)
-        .height(SETTING_HEIGHT)
+        .h(px(SETTING_HEIGHT))
         .mx(px(panel::ROW_INSET))
-        .padding(panel::ROW_PADDING, 0.)
-        .gap(px(panel::ICON_GAP))
         .child(
             IconTile::holding(
                 sym_weight(

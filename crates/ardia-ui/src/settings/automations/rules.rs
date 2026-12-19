@@ -789,8 +789,7 @@ pub fn approvals(view: &SettingsWindowView) -> Vec<AnyElement> {
                     move || format!("revoke:{key}")
                 })
                 .child(
-                    IconButton::new(SharedString::from(format!("revoke:{key}")), Icon::Trash, &p)
-                        .size(ardia_theme::tokens::icon_button::M)
+                    IconButton::remove(SharedString::from(format!("revoke:{key}")), &p)
                         .tooltip(if pending { "Remove" } else { "Revoke" }, &p)
                         .on_click(view.emit.click(command("revokeRule", &key))),
                 ),

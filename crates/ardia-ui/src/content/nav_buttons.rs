@@ -20,7 +20,7 @@ use crate::host::UiHost;
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
 use crate::pages::links::{OpenMode, open_mode_for, open_url};
-use crate::primitives::controls::{IconButton, tooltip};
+use crate::primitives::controls::{ToolbarButton, tooltip};
 use crate::primitives::icons::Icon;
 use crate::primitives::tokens::ease;
 use crate::window::layout::Rect;
@@ -254,17 +254,9 @@ impl NavPlace {
 fn frame(
     id: impl Into<ElementId>,
     place: &NavPlace,
-    ink: &ToolbarInk,
-    enabled: bool,
     label: SharedString,
 ) -> gpui::Stateful<gpui::Div> {
-    let fills = if enabled {
-        (ink.hover, ink.pressed)
-    } else {
-        (gpui::transparent_black(), gpui::transparent_black())
-    };
-    IconButton::toolbar_surface_on(div(), id, label, place.button, place.radius, false, fills)
-        .aria_disabled(!enabled)
+    ToolbarButton::target(div(), id, label)
         .absolute()
         .left(px(place.left))
         .top(px(place.top))
@@ -413,13 +405,14 @@ impl RenderOnce for HistoryButton {
             back: self.back.clone(),
             focus: self.focus.clone(),
         };
-        frame(self.id, &self.place, &self.ink, enabled, tip.clone())
+        let button = frame(self.id, &self.place, tip.clone())
             .debug_selector(move || self.id.into())
             .when(enabled, |this| gesture.attach(this, state.clone(), reduce))
             .when(!enabled, |this| inert_press(this, self.id))
             .tooltip(tooltip(tip, &self.p))
             .child(bounds_probe(state))
-            .children(face)
+            .children(face);
+        ToolbarButton::new(button, self.place.button, self.place.radius, &self.p).enabled(enabled)
     }
 }
 
@@ -677,7 +670,7 @@ impl RenderOnce for ReloadButton {
             self.ink.icon_disabled
         };
         let tip = reload_tip(loading, self.hint.clone());
-        frame(self.id, &self.place, &self.ink, enabled, tip.clone())
+        let button = frame(self.id, &self.place, tip.clone())
             .debug_selector(move || self.id.into())
             .when(enabled, |this| {
                 this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -753,7 +746,8 @@ impl RenderOnce for ReloadButton {
                 } else {
                     this.child(breathing_stop(self.place.glyph, color, stop))
                 }
-            })
+            });
+        ToolbarButton::new(button, self.place.button, self.place.radius, &self.p).enabled(enabled)
     }
 }
 

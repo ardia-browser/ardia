@@ -3956,3 +3956,23 @@ test("desktop restart follows the shared target and has no private launchers", (
       : read(path)), /shared restart waiter/);
   }
 });
+
+test("desktop search, toolbar and panel actions use the shared interactive surfaces", () => {
+  const source = (path) => maskLiterals(production(read(`${ui}/${path}.rs`)));
+  for (const path of ["omnibox/view", "little_search", "content/split_empty"]) {
+    assert.match(source(path), /\bSuggestionRow\s*\{/, path);
+    assert.doesNotMatch(source(path), /ListRow::(?:command_option\w*|highlight_surface|option_surface)\b/, path);
+  }
+  for (const path of ["content/nav_buttons", "content/toolbar", "content/toolbar/pane"]) {
+    assert.match(source(path), /\bToolbarButton::new\(/, path);
+    assert.doesNotMatch(source(path), /\bIconButton::toolbar_surface(?:_on)?\(/, path);
+  }
+  for (const path of ["popovers/cast", "popovers/downloads", "site/parts"]) {
+    assert.match(source(path), /\bMenuRow::panel\w*\(/, path);
+    assert.doesNotMatch(source(path), /\bListRow::new\(/, path);
+  }
+  const card = rustFns(source("pages/downloads")).find((fn) => fn.name === "download_card");
+  assert.match(card.body, /\.interactive\(false\)/);
+  assert.match(source("popovers/extension_dialogs"), /Dialog::sheet\(/);
+  assert.doesNotMatch(source("icon_picker/mod"), /\b(?:cell_hover|CELL_HOVER_\w+)\b/);
+});

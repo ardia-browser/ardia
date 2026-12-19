@@ -233,6 +233,25 @@ fn icon_states(state: ButtonState, p: &Palette, cx: &Context<Gallery>) -> Div {
     let toolbar = |label, glyph| button(label, glyph).size(icon_button::TOOLBAR);
     let controls = row().justify_around().children([
         sample("Default", button("History", Icon::History), p),
+        sample(
+            "Custom content",
+            crate::primitives::controls::ToolbarButton::new(
+                crate::primitives::controls::ToolbarButton::target(
+                    div(),
+                    "gallery-navigation",
+                    "Back",
+                )
+                .when(state == ButtonState::Enabled, |button| {
+                    button.on_click(Gallery::activate(cx, "Back"))
+                })
+                .child(icon(Icon::ChevronLeft, icon_button::TOOLBAR.glyph, p.icon)),
+                icon_button::TOOLBAR.box_size,
+                ardia_theme::tokens::radius::toolbar(),
+                p,
+            )
+            .enabled(state == ButtonState::Enabled),
+            p,
+        ),
         sample("Toolbar", toolbar("Bookmark", Icon::Bookmark), p),
         sample(
             "Toggled",

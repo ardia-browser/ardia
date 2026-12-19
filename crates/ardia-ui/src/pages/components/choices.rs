@@ -1,7 +1,7 @@
 use super::*;
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{
-    ChoiceCard, ChoiceInk, CommandOptionLook, IconButton, RadioInk, TOOLBAR_DROP_RING, TabControl,
+    ChoiceCard, ChoiceInk, IconButton, RadioInk, TOOLBAR_DROP_RING, TabControl,
 };
 use ardia_theme::tokens::icon_size;
 
@@ -28,26 +28,26 @@ pub(super) fn examples(p: &Palette, folder: usize, cx: &Context<Gallery>) -> Div
         .child(group(
             p,
             "Command options",
-            "Stock and a custom fill with wider insets",
+            "Search suggestions and tab hints",
             stack().gap(px(space::XXS)).children(
-                [
-                    ("Search the web", CommandOptionLook::of(p)),
-                    (
-                        "Open a new tab",
-                        CommandOptionLook {
-                            fill: p.row_selected,
-                            inset: space::XL,
-                            ..CommandOptionLook::of(p)
-                        },
-                    ),
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(index, (name, look))| {
-                    ListRow::command_option_with(("gallery-command", index), name, true, look)
-                        .h(px(space::HUGE))
-                        .child(div().flex_1().child(name))
-                }),
+                ["Search the web", "Open a new tab"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, name)| {
+                        crate::primitives::list::suggestion::SuggestionRow {
+                            leading: icon(
+                                Icon::Search,
+                                crate::omnibox::view::ROW_ICON,
+                                p.text_secondary,
+                            )
+                            .into_any_element(),
+                            title: name.into(),
+                            detail: None,
+                            hint: (index == 0).then(|| "Search ⇥".into()),
+                            selected: index == 0,
+                        }
+                        .build(("gallery-command", index), index, p)
+                    }),
             ),
         ))
         .child(group(

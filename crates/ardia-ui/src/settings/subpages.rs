@@ -693,13 +693,11 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
                     .icon(site_icon(view, profile, origin, 16.))
                     .title_line(host)
                     .child(
-                        glyph_button(
-                            view,
-                            format!("never-remove:{origin}"),
-                            Icon::Trash,
-                            "Remove",
-                            sub(format_args!("allowSaving:{origin}")),
+                        IconButton::remove(
+                            SharedString::from(format!("never-remove:{origin}")),
+                            &p,
                         )
+                        .on_click(view.emit.click(sub(format_args!("allowSaving:{origin}"))))
                         .label(remove),
                     )
                     .into_any_element()
@@ -1513,13 +1511,11 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
                 }
                 permissions.push(
                     line.child(
-                        glyph_button(
-                            view,
-                            format!("ext-site-remove:{site}"),
-                            Icon::Trash,
-                            "Remove",
-                            sub(format_args!("ext:removeSite:{site}")),
+                        IconButton::remove(
+                            SharedString::from(format!("ext-site-remove:{site}")),
+                            &p,
                         )
+                        .on_click(view.emit.click(sub(format_args!("ext:removeSite:{site}"))))
                         .label(remove),
                     )
                     .into_any_element(),

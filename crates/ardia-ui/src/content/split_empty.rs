@@ -27,7 +27,7 @@ use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
 pub const EMPTY_STATE_WIDTH: f32 = 420.0;
-pub const SPLIT_ROW_HEIGHT: f32 = 36.0;
+pub const SPLIT_ROW_HEIGHT: f32 = crate::omnibox::view::ROW_HEIGHT;
 pub const PANE_PADDING: f32 = ardia_theme::tokens::space::XL;
 pub const PANEL_PADDING_Y: f32 = 10.0;
 pub const HEADER_HEIGHT: f32 = 4.0 + 16.0 + 10.0 + SPLIT_ROW_HEIGHT;
@@ -541,7 +541,7 @@ struct RowSpec {
     leading: AnyElement,
     label: String,
     detail: Option<String>,
-    secondary: bool,
+    index: usize,
     highlighted: bool,
     hover: Option<Msg>,
     press: Msg,
@@ -553,23 +553,22 @@ fn row(c: &Chrome, spec: RowSpec) -> AnyElement {
         leading,
         label,
         detail,
-        secondary,
+        index,
         highlighted,
         hover,
         press,
     } = spec;
-    let p = c.p;
     let hover_emit = c.emit.clone();
-    crate::primitives::list::ListRow::highlight_surface(
-        id.clone(),
-        label.clone(),
-        highlighted,
-        hover.is_none(),
-        p,
-        c.emit.click(press),
-    )
+    crate::primitives::list::suggestion::SuggestionRow {
+        leading,
+        title: label,
+        detail,
+        hint: None,
+        selected: highlighted,
+    }
+    .build(id.clone(), index, c.p)
+    .on_click(c.emit.click(press))
     .debug_selector(move || id.to_string())
-    .h(px(SPLIT_ROW_HEIGHT))
     .mx(px(space::S))
     .when_some(hover, |this, msg| {
         this.on_hover(move |hovered, window, cx| {
@@ -579,35 +578,6 @@ fn row(c: &Chrome, spec: RowSpec) -> AnyElement {
         })
     })
     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-    .child(leading)
-    .child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_size(px(crate::primitives::tokens::type_size::body()))
-            .child(
-                div()
-                    .flex_none()
-                    .max_w_full()
-                    .truncate()
-                    .text_color(if secondary { p.text_secondary } else { p.text })
-                    .child(label),
-            )
-            .when_some(detail, |this, detail| {
-                this.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(p.text_tertiary)
-                        .child(format!("\u{a0}\u{a0}{detail}")),
-                )
-            }),
-    )
     .into_any_element()
 }
 
@@ -682,7 +652,7 @@ pub fn split_empty_state(
                 leading: glyph_box(Icon::Search, 13., p.text_secondary),
                 label: SEARCH_PLACEHOLDER.to_owned(),
                 detail: None,
-                secondary: true,
+                index: SUGGESTED_TABS,
                 highlighted: false,
                 hover: None,
                 press: msg(SplitEmptyMsg::StartTyping),
@@ -699,10 +669,10 @@ pub fn split_empty_state(
                     c,
                     RowSpec {
                         id: SharedString::from(format!("split-empty-item-{i}")),
-                        leading: crate::omnibox::view::suggestion_icon(c, s, p.icon),
+                        leading: crate::omnibox::view::suggestion_icon(c, s, p.text_secondary),
                         label,
                         detail,
-                        secondary: false,
+                        index: i,
                         highlighted: i == picked,
                         hover: Some(msg(SplitEmptyMsg::HoverItem(s.key()))),
                         press: msg(SplitEmptyMsg::PickItem(i)),
@@ -714,7 +684,8 @@ pub fn split_empty_state(
         suggestions
             .iter()
             .filter_map(|id| c.state.tab(id.as_str()))
-            .map(|t| {
+            .enumerate()
+            .map(|(i, t)| {
                 let label = tab_label(t);
                 let detail = (!t.title.is_empty() && t.title != label).then(|| t.title.clone());
                 row(
@@ -724,7 +695,7 @@ pub fn split_empty_state(
                         leading: render_favicon(&c.favicon(t), 16., p),
                         label,
                         detail,
-                        secondary: false,
+                        index: i,
                         highlighted: selected.as_ref() == Some(&t.id),
                         hover: Some(msg(SplitEmptyMsg::HoverTab(t.id.clone()))),
                         press: msg(SplitEmptyMsg::PickTab(t.id.clone())),

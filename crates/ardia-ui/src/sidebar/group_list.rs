@@ -448,6 +448,16 @@ impl RenderOnce for MeetingLabel {
     }
 }
 
+pub(crate) fn group_header_button(
+    id: gpui::ElementId,
+    label: impl Into<SharedString>,
+    collapsed: bool,
+) -> gpui::Stateful<gpui::Div> {
+    group_header(id)
+        .a11y_button(label)
+        .aria_expanded(!collapsed)
+}
+
 pub(crate) fn group_header(id: gpui::ElementId) -> gpui::Stateful<gpui::Div> {
     TabControl::content_inset(
         TabControl::frame(id, sidebar::row_height(), GROUP_INNER_RADIUS),
@@ -511,9 +521,7 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
             crate::sidebar::drag::DropContext::new(c),
         )
     });
-    group_header(row_id("group", group.id.as_str()))
-        .a11y_button(label.clone())
-        .aria_expanded(!collapsed)
+    group_header_button(row_id("group", group.id.as_str()), label.clone(), collapsed)
         .debug_selector(|| "group-header".into())
         .when(!renaming, |this| {
             this.observe_control_click(crate::press_telemetry::dead_click::GROUP_TOGGLE)

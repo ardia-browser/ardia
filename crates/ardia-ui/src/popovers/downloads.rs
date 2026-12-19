@@ -19,7 +19,8 @@ use gpui::{
 use crate::msg::{MenuTarget, Msg};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, sections};
 use crate::primitives::controls::{
-    ButtonKind, IconButton, PushButton, pointed_popover, popover_arrow_x, progress_bar, separator,
+    ButtonKind, IconButton, MenuRow, PushButton, pointed_popover, popover_arrow_x, progress_bar,
+    separator,
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
@@ -246,16 +247,16 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
     let group = SharedString::from(format!("download-row:{id}"));
     let reveal = crate::platform_copy::SHOW_IN_FILE_MANAGER;
     let id_element = SharedString::from(format!("download:{id}"));
-    crate::primitives::list::ListRow::new(id_element, p)
-        .a11y(crate::primitives::a11y::Role::Group, name.clone())
+    MenuRow::panel(id_element, name.clone(), done, p)
+        .when(!done, |this| {
+            this.a11y(crate::primitives::a11y::Role::Group, name.clone())
+        })
         .debug_selector({
             let id = id.clone();
             move || format!("download-row-{id}")
         })
-        .group(group)
-        .height(ROW)
-        .padding(panel::ROW_PADDING, 0.)
-        .gap(px(panel::ICON_GAP))
+        .group(group.clone())
+        .h(px(ROW))
         .when(done, |this| {
             this.on_click(c.emit.click(Msg::OpenDownload(download.path.clone())))
         })
@@ -426,8 +427,11 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
             )
         })
         .when(done, |this| {
-            this.hover_accessory(
+            this.child(
                 div()
+                    .flex_none()
+                    .opacity(0.)
+                    .group_hover(group, |style| style.opacity(1.))
                     .w(px(ROW_BUTTON))
                     .mr(px(-(ROW_BUTTON - panel::ICON_SIZE) / 2.0))
                     .child(row_button(
@@ -982,25 +986,18 @@ fn view_all(c: &Chrome) -> AnyElement {
     div()
         .px(px(panel::ROW_INSET))
         .child(
-            crate::primitives::list::ListRow::new("downloads-view-all", &p)
-                .a11y_button("View all downloads")
+            MenuRow::panel("downloads-view-all", "View all downloads", true, &p)
                 .on_click(move |_, window, cx| {
                     emit.send(Msg::TogglePopover(Popover::Downloads), window, cx);
                     emit.send(open.clone(), window, cx);
                 })
                 .debug_selector(|| "downloads-view-all".into())
-                .group("downloads-view-all")
-                .flex_none()
-                .height(panel::ROW_HEIGHT)
-                .padding(panel::ROW_PADDING, 0.)
-                .gap(px(0.))
-                .cursor_pointer()
+                .h(px(panel::ROW_HEIGHT))
                 .child(
                     div()
                         .flex_1()
                         .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .text_color(p.text_secondary)
-                        .group_hover("downloads-view-all", move |style| style.text_color(p.text))
+                        .text_color(p.text)
                         .child(crate::i18n::t("View all downloads")),
                 )
                 .child(

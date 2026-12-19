@@ -56,8 +56,6 @@ pub mod tokens {
     pub const ALERT_RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
     pub const ALERT_PADDING: f32 = ardia_theme::tokens::space::L;
     pub const ALERT_ACTION_HEIGHT: f32 = 30.0;
-    pub const ALERT_ACTION_RADIUS: f32 =
-        ardia_theme::tokens::concentric(ALERT_RADIUS, ALERT_PADDING);
     pub const ALERT_CLOSE_SIZE: f32 = crate::primitives::controls::PANEL_CLOSE_BOX;
     pub const ALERT_CLOSE_INSET: f32 = ardia_theme::tokens::space::M;
     pub const ALERT_CLOSE_GAP: f32 = ardia_theme::tokens::space::XS;

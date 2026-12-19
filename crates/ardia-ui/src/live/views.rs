@@ -515,9 +515,34 @@ fn alert_dismiss_button(p: &Palette, emit: &Emit, dismiss: Msg, border: f32) -> 
         .into_any_element()
 }
 
+fn meeting_button(
+    p: &Palette,
+    emit: &Emit,
+    id: SharedString,
+    title: &str,
+    glyph: Icon,
+    primary: bool,
+    msgs: Vec<Msg>,
+) -> AnyElement {
+    let emit = emit.clone();
+    PushButton::new(id, title.to_owned(), p)
+        .kind(if primary {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Plain
+        })
+        .height(tokens::ALERT_ACTION_HEIGHT)
+        .icon(glyph)
+        .on_click(move |_, window, cx| {
+            for msg in &msgs {
+                emit.send(msg.clone(), window, cx);
+            }
+        })
+        .into_any_element()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn meeting_alert(
-    host: &dyn UiHost,
     p: &Palette,
     emit: &Emit,
     window: &WindowId,
@@ -558,36 +583,30 @@ pub fn meeting_alert(
         .flex_col()
         .gap(px(space::S))
         .map(|d| match (&link, &calendar_tab) {
-            (Some((_, provider)), _) => d.child(join_chip(
-                host,
+            (Some((_, provider)), _) => d.child(meeting_button(
                 p,
                 emit,
                 "meeting-alert-join".into(),
                 join_title(Some(*provider)),
-                "video.fill",
+                Icon::Camera,
                 true,
                 vec![join(false)],
-                tokens::ALERT_ACTION_HEIGHT,
-                tokens::ALERT_ACTION_RADIUS,
             )),
             (None, Some(tab)) => d.child(
                 div()
                     .id("meeting-alert-view")
                     .debug_selector(|| "meeting-alert-view".into())
-                    .child(join_chip(
-                        host,
+                    .child(meeting_button(
                         p,
                         emit,
                         "meeting-alert-view-chip".into(),
                         "View Event",
-                        "calendar",
+                        Icon::Calendar,
                         false,
                         vec![
                             Msg::Store(Action::ActivateTab { tab: tab.clone() }),
                             dismiss.clone(),
                         ],
-                        tokens::ALERT_ACTION_HEIGHT,
-                        tokens::ALERT_ACTION_RADIUS,
                     )),
             ),
             _ => d,
@@ -600,17 +619,14 @@ pub fn meeting_alert(
                         related_links_tooltip(related.len()).into(),
                         p,
                     ))
-                    .child(join_chip(
-                        host,
+                    .child(meeting_button(
                         p,
                         emit,
                         "meeting-alert-open-all".into(),
                         "Open All and Join",
-                        "square.stack",
+                        Icon::Tabs,
                         false,
                         vec![join(true)],
-                        tokens::ALERT_ACTION_HEIGHT,
-                        tokens::ALERT_ACTION_RADIUS,
                     )),
             )
         });
@@ -879,7 +895,6 @@ pub fn window_alert(
     let calendar_tab = calendar_tab_in(c);
     let (x, y) = alert_origin_in(c, window_width, calendar_tab.as_ref());
     meeting_alert(
-        c.host.as_ref(),
         c.p,
         c.emit,
         &c.window.id,

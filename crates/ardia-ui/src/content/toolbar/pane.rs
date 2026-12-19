@@ -374,22 +374,13 @@ pub fn pane_controls(
     });
     let split_selector = tab.id.clone();
     let close_selector = tab.id.clone();
-    let (hover, pressed) = (ink.hover, ink.pressed);
-    let button = crate::primitives::controls::IconButton::toolbar_surface_on(
-        div().when(stale, |button| {
-            let emit = c.emit.clone();
-            button.on_children_prepainted(move |_, window, cx| {
-                emit.defer(Msg::Menu(None), window, cx);
-            })
-        }),
-        split_id,
-        title.clone(),
-        look.square,
-        look.radius,
-        false,
-        (hover, pressed),
-    );
-    let split = button
+    let base = div().when(stale, |button| {
+        let emit = c.emit.clone();
+        button.on_children_prepainted(move |_, window, cx| {
+            emit.defer(Msg::Menu(None), window, cx);
+        })
+    });
+    let button = crate::primitives::controls::ToolbarButton::target(base, split_id, title.clone())
         .debug_selector(move || format!("{split_id}:{split_selector}"))
         .tooltip(crate::primitives::controls::tooltip(title, c.p))
         .on_mouse_down(MouseButton::Left, {
@@ -426,8 +417,10 @@ pub fn pane_controls(
                 cx,
             )
         })
-        .child(icon(glyph, glyph_size, color))
-        .into_any_element();
+        .child(icon(glyph, glyph_size, color));
+    let split =
+        crate::primitives::controls::ToolbarButton::new(button, look.square, look.radius, c.p)
+            .into_any_element();
     let close = (!folded).then(|| {
         div()
             .flex_none()

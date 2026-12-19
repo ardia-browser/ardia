@@ -279,7 +279,7 @@ impl Palette {
             menu_hover: c(themed(|r| r.row_hover, dia.menu_item_background_hovered)),
             row_hover: c(roles.row_hover),
             row_selected: c(roles.row_selected),
-            command_selected: c(roles.command_bar_selected),
+            command_selected: c(theme.command_bar_selected()),
             command_hover: c(roles.command_bar_hover),
             command_text: c(themed(|r| r.text_primary, dia.command_bar_primary_text)),
             command_placeholder: c(themed(|r| r.placeholder, dia.command_bar_placeholder)),

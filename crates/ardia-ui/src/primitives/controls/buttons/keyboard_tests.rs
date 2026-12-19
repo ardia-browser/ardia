@@ -38,6 +38,24 @@ impl Render for Probe {
                     .label("Add")
                     .on_click(logs(&self.presses, "icon")),
             )
+            .child(ToolbarButton::new(
+                div()
+                    .id("custom")
+                    .a11y_button("Custom")
+                    .on_click(logs(&self.presses, "custom")),
+                28.,
+                radius::toolbar(),
+                p,
+            ))
+            .child(
+                ToolbarButton::new(
+                    div().id("off-custom").a11y_button("Off"),
+                    28.,
+                    radius::toolbar(),
+                    p,
+                )
+                .enabled(false),
+            )
             .child(IconButton::new("inert", Icon::Plus, p).label("Inert"))
             .child(
                 IconButton::new("off", Icon::Plus, p)
@@ -119,7 +137,9 @@ fn press(visual: &mut VisualTestContext, key: &'static str) {
 fn tab_reaches_every_shared_button_and_enter_or_space_presses_it(cx: &mut TestAppContext) {
     let (mut visual, presses) = open(cx);
     assert!(visual.debug_bounds("focus-ring").is_none());
-    let order = ["icon", "close", "stepper", "pill", "toggle", "icon"];
+    let order = [
+        "icon", "custom", "close", "stepper", "pill", "toggle", "icon",
+    ];
     for (step, name) in order.into_iter().enumerate() {
         tab(&mut visual);
         assert_eq!(

@@ -1,3 +1,4 @@
+pub(crate) mod suggestion;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -76,13 +77,20 @@ impl ListRowState {
     }
 
     pub(crate) fn grouped(self, p: &Palette, first: bool, last: bool) -> gpui::Div {
-        let fill = self.interaction_fill(p).unwrap_or(p.group_fill);
+        let corners = RowCorners {
+            top: if first { radius::card() } else { 0. },
+            bottom: if last { radius::card() } else { 0. },
+        };
         div()
             .flex()
             .items_center()
-            .bg(fill)
-            .when(first, |row| row.rounded_t(px(radius::card())))
-            .when(last, |row| row.rounded_b(px(radius::card())))
+            .relative()
+            .bg(p.group_fill)
+            .rounded_t(px(corners.top))
+            .rounded_b(px(corners.bottom))
+            .when_some(self.interaction_fill(p), |this, fill| {
+                this.child(hover_fill_layer(fill, corners, 1.))
+            })
     }
 }
 
@@ -161,7 +169,6 @@ pub struct ListRow {
     on_hover: Option<HoverHandler>,
     children: SmallVec<[AnyElement; 4]>,
     with_state: Option<StateChild>,
-    hover_accessory: Option<AnyElement>,
 }
 
 impl ListRow {
@@ -210,7 +217,6 @@ impl ListRow {
             on_hover: None,
             children: SmallVec::new(),
             with_state: None,
-            hover_accessory: None,
         }
     }
 
@@ -231,11 +237,6 @@ impl ListRow {
 
     pub fn interactive(mut self, interactive: bool) -> Self {
         self.interactive = interactive;
-        self
-    }
-
-    pub fn hover_accessory(mut self, accessory: impl IntoElement) -> Self {
-        self.hover_accessory = Some(accessory.into_any_element());
         self
     }
 
@@ -440,14 +441,6 @@ impl RenderOnce for ListRow {
             })
             .children(self.children)
             .when_some(self.with_state, |this, build| this.child(build(row_state)))
-            .when_some(self.hover_accessory, |this, accessory| {
-                this.child(
-                    div()
-                        .flex_none()
-                        .when(!row_state.hovered, |slot| slot.opacity(0.0))
-                        .child(accessory),
-                )
-            })
     }
 }
 
@@ -647,6 +640,23 @@ mod tests {
         p.glass = false;
         let mut solid_row = ListRow::new("sheet-row", &p).in_sheet(true, true);
         assert!(solid_row.style().background.is_some());
+    }
+
+    #[test]
+    fn grouped_rows_keep_the_card_under_the_hover_wash() {
+        let state = crate::mock::fresh_state();
+        for mode in [gpui::WindowAppearance::Dark, gpui::WindowAppearance::Light] {
+            let p = crate::look::Look::new(&state, "missing", mode).p;
+            let hover = ListRowState {
+                hovered: true,
+                ..Default::default()
+            };
+            assert_eq!(hover.interaction_fill(&p), Some(p.row_hover));
+            assert_eq!(
+                hover.grouped(&p, true, false).style().background,
+                Some(p.group_fill.into())
+            );
+        }
     }
 
     #[test]

@@ -1132,92 +1132,91 @@ fn action_button(
         .into_any_element(),
     };
     let action_selector = format!("toolbar-action:{}", action.id);
-    IconButton::toolbar_surface_on(
-        div(),
-        SharedString::from(action_selector.clone()),
-        "",
+    let button = div()
+        .id(SharedString::from(action_selector.clone()))
+        .debug_selector(move || action_selector)
+        .a11y_raw(crate::primitives::a11y::Role::Button, action.title.clone())
+        .left(px(shift))
+        .when(reorderable, |this| {
+            let drag = crate::content::toolbar_extensions::ExtensionDrag {
+                window: c.window.id.clone(),
+                id: action.id.clone(),
+                from: index,
+            };
+            this.on_drag(drag, |drag, _, _, cx| {
+                crate::content::toolbar_extensions::drag_started(&drag.window, &drag.id, drag.from);
+                cx.new(|_| crate::primitives::controls::EmptyDrag)
+            })
+            .on_drag_move(
+                |event: &gpui::DragMoveEvent<crate::content::toolbar_extensions::ExtensionDrag>,
+                 window,
+                 _| {
+                    crate::content::toolbar_extensions::drag_moved(crate::scale::points(
+                        event.event.position.x,
+                    ));
+                    window.refresh();
+                },
+            )
+        })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, {
+            let emit = c.emit.clone();
+            let id = action.id.clone();
+            move |event, window, cx| {
+                cx.stop_propagation();
+                emit.send(
+                    Msg::Menu(Some((
+                        crate::msg::MenuTarget::Extension(id.clone()),
+                        event.position,
+                    ))),
+                    window,
+                    cx,
+                );
+            }
+        })
+        .tooltip(crate::primitives::controls::tooltip_raw(
+            action.title.clone(),
+            c.p,
+        ))
+        .child(crate::popovers::extensions::anchor_probe(
+            &c.window.id,
+            &action.id,
+        ))
+        .on_click({
+            let send = c.emit.click(if action.open {
+                Msg::CloseExtensionPopup
+            } else {
+                Msg::Extension {
+                    tab: tab.clone(),
+                    extension: action.id.clone(),
+                }
+            });
+            let pressed = bar.pressed;
+            move |event, window, cx| {
+                note_press(pressed);
+                send(event, window, cx)
+            }
+        })
+        .child(glyph)
+        .when_some(action.badge.clone(), |this, badge| {
+            this.child(
+                crate::primitives::controls::Badge::toolbar(
+                    badge,
+                    action.badge_fill.unwrap_or(c.p.badge_fill),
+                    action.badge_ink.unwrap_or(c.p.text_tab),
+                )
+                .absolute()
+                .right(px(1.))
+                .bottom(px(3.)),
+            )
+        });
+    crate::primitives::controls::ToolbarButton::new(
+        button,
         row.extension_button,
         row.button_radius,
-        action.open,
-        (ink.hover, ink.pressed),
-    )
-    .debug_selector(move || action_selector)
-    .a11y_raw(crate::primitives::a11y::Role::Button, action.title.clone())
-    .aria_disabled(!action.enabled)
-    .left(px(shift))
-    .when(reorderable, |this| {
-        let drag = crate::content::toolbar_extensions::ExtensionDrag {
-            window: c.window.id.clone(),
-            id: action.id.clone(),
-            from: index,
-        };
-        this.on_drag(drag, |drag, _, _, cx| {
-            crate::content::toolbar_extensions::drag_started(&drag.window, &drag.id, drag.from);
-            cx.new(|_| crate::primitives::controls::EmptyDrag)
-        })
-        .on_drag_move(
-            |event: &gpui::DragMoveEvent<crate::content::toolbar_extensions::ExtensionDrag>,
-             window,
-             _| {
-                crate::content::toolbar_extensions::drag_moved(crate::scale::points(
-                    event.event.position.x,
-                ));
-                window.refresh();
-            },
-        )
-    })
-    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-    .on_mouse_down(MouseButton::Right, {
-        let emit = c.emit.clone();
-        let id = action.id.clone();
-        move |event, window, cx| {
-            cx.stop_propagation();
-            emit.send(
-                Msg::Menu(Some((
-                    crate::msg::MenuTarget::Extension(id.clone()),
-                    event.position,
-                ))),
-                window,
-                cx,
-            );
-        }
-    })
-    .tooltip(crate::primitives::controls::tooltip_raw(
-        action.title.clone(),
         c.p,
-    ))
-    .child(crate::popovers::extensions::anchor_probe(
-        &c.window.id,
-        &action.id,
-    ))
-    .on_click({
-        let send = c.emit.click(if action.open {
-            Msg::CloseExtensionPopup
-        } else {
-            Msg::Extension {
-                tab: tab.clone(),
-                extension: action.id.clone(),
-            }
-        });
-        let pressed = bar.pressed;
-        move |event, window, cx| {
-            note_press(pressed);
-            send(event, window, cx)
-        }
-    })
-    .child(glyph)
-    .when_some(action.badge.clone(), |this, badge| {
-        this.child(
-            crate::primitives::controls::Badge::toolbar(
-                badge,
-                action.badge_fill.unwrap_or(c.p.badge_fill),
-                action.badge_ink.unwrap_or(c.p.text_tab),
-            )
-            .absolute()
-            .right(px(1.))
-            .bottom(px(3.)),
-        )
-    })
+    )
+    .open(action.open)
     .into_any_element()
 }
 

@@ -474,41 +474,7 @@ fn icon_face(
     if !resettable {
         return favicon.into_any_element();
     }
-    let ink = if active {
-        c.p.text_selected
-    } else {
-        c.p.text_tab
-    };
-    let group = row_key("reset", tab.id.as_str());
-    let tip = match crate::keybindings::hint(c.state, "returnToPinnedUrl") {
-        Some(keys) => format!("Back to Pinned URL {keys}"),
-        None => "Back to Pinned URL".to_owned(),
-    };
-    TabControl::icon(group.clone(), "Back to Pinned URL", size)
-        .group(group.clone())
-        .tooltip(tooltip(tip.into(), c.p))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(
-            c.emit
-                .click(Msg::Store(ardia_state::Action::ReturnToPinnedUrl {
-                    tab: tab.id.clone(),
-                })),
-        )
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .group_hover(group.clone(), |style| style.opacity(0.))
-                .child(favicon),
-        )
-        .child(
-            div()
-                .centred_overlay()
-                .opacity(0.)
-                .group_hover(group, |style| style.opacity(1.))
-                .child(icon(Icon::Undo, c.points(icon_size::M), ink)),
-        )
-        .into_any_element()
+    away_title::reset_button(c, &tab.id, active, size, favicon)
 }
 
 fn pip_button(c: &Chrome, tab: &Tab) -> Option<AnyElement> {

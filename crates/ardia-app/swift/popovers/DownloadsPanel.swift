@@ -54,7 +54,7 @@ final class DownloadRow: HoverRow {
     self.verify = verify
     super.init(
       content: content, insets: NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8),
-      radius: PopoverContent.rowRadius, highlights: true)
+      radius: PopoverContent.rowRadius, highlights: item.done)
   }
   required init?(coder: NSCoder) { fatalError() }
 

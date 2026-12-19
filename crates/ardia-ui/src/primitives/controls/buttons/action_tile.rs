@@ -421,7 +421,7 @@ impl ActionTile {
             shown,
             focused,
         } = interactive(
-            self.id.clone(),
+            div().id(self.id.clone()),
             None,
             handler.is_some(),
             window,
@@ -472,7 +472,7 @@ impl RenderOnce for ActionTile {
             shown,
             focused,
         } = interactive(
-            self.id.clone(),
+            div().id(self.id.clone()),
             None,
             handler.is_some(),
             window,

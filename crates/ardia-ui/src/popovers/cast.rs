@@ -8,7 +8,6 @@ use crate::msg::{MenuTarget, Msg};
 use crate::popovers::panel::{PILL_HEIGHT, VALUE_HEIGHT, header, pill, surface};
 use crate::primitives::controls::{ButtonKind, MenuRow, PopUp, PushButton, spinner};
 use crate::primitives::icons::{Icon, icon};
-use crate::primitives::list::ListRow;
 use crate::primitives::shapes::IconTile;
 use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
@@ -65,23 +64,20 @@ fn device_row(c: &Chrome, tab: &TabId, device: &CastDevice) -> AnyElement {
     let alarming = !device.issue.is_empty();
     let id = device.id.clone();
     let row_id = SharedString::from(format!("cast-device:{id}"));
-    let row = if active || busy {
-        ListRow::base(row_id, panel::row_radius())
-    } else {
-        MenuRow::interactive(row_id, device.name.clone(), false, false, p).on_click(c.emit.click(
-            Msg::Cast(crate::host::CastCommand::Start {
+    let available = !active && !busy;
+    let row = MenuRow::panel_with_detail(row_id, device.name.clone(), available, p).when(
+        available,
+        |this| {
+            this.on_click(c.emit.click(Msg::Cast(crate::host::CastCommand::Start {
                 tab: tab.clone(),
                 device: id.clone(),
-            }),
-        ))
-    };
+            })))
+        },
+    );
     let selector = id.clone();
     row.flex_none()
         .debug_selector(move || format!("cast-device:{selector}"))
         .min_h(px(ROW_MIN_HEIGHT))
-        .gap(px(panel::ICON_GAP))
-        .px(px(panel::ROW_PADDING))
-        .py(px(space::XS))
         .child(
             IconTile::new(device_icon(device.kind), p)
                 .fill(if active { p.accent } else { p.chip_fill })

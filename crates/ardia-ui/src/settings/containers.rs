@@ -172,18 +172,12 @@ fn container_row(view: &SettingsWindowView, container: &Container, supported: bo
         }))
         .child(row_button(
             format!("container-remove:{id}"),
-            IconButton::new(
-                SharedString::from(format!("container-remove:{id}")),
-                Icon::Trash,
-                &p,
-            )
-            .size(ardia_theme::tokens::icon_button::M)
-            .tooltip("Remove", &p)
-            .label(crate::i18n::tf(
-                "Remove {name}",
-                &[("name", &container.name)],
-            ))
-            .on_click(view.emit.click(remove)),
+            IconButton::remove(SharedString::from(format!("container-remove:{id}")), &p)
+                .label(crate::i18n::tf(
+                    "Remove {name}",
+                    &[("name", &container.name)],
+                ))
+                .on_click(view.emit.click(remove)),
         ));
     div()
         .debug_selector(move || debug)

@@ -43,6 +43,19 @@ fn the_bookmarks_page_lists_the_bar_beside_the_folder_tree(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn cancel_clears_bookmark_selection_without_deleting_anything(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    browser.new_tab(cx, "ardia://bookmarks");
+    click(&browser, cx, "bookmark-row:Alpha");
+    click(&browser, cx, "bookmarks-cancel-selection");
+    assert!(browser.bounds(cx, "bookmarks-cancel-selection").is_none());
+    assert!(browser.bounds(cx, "bookmarks-organize").is_some());
+    browser.keys(cx, "backspace");
+    assert_eq!(bar_titles(&browser), ["Alpha", "Beta", "Gamma", "Work"]);
+}
+
+#[gpui::test]
 fn deleting_a_row_offers_undo(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     seed(&browser);

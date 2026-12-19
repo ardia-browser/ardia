@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ardia_theme::tokens::{icon_button, radius, space};
 use gpui::{
-    Animation, AnimationExt, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
+    Animation, AnimationExt, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, MouseButton, ParentElement, Render, ScrollHandle, SharedString, Styled,
     Subscription, Window, div, point, prelude::*,
 };
@@ -448,7 +448,6 @@ impl IconPickerView {
     fn cell(&self, item: &GridIcon, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = self.p;
         let selected = same_icon(Some(&item.icon), self.current.as_deref());
-        let hover = cell_hover(p.dark);
         let chosen = item.icon.clone();
         let body = match icon_symbol(Some(&item.icon)) {
             Some(name) => symbol(
@@ -467,14 +466,13 @@ impl IconPickerView {
                 .child(SharedString::from(item.icon.clone()))
                 .into_any_element(),
         };
-        crate::primitives::controls::IconButton::toolbar_surface_on(
-            div(),
+        crate::primitives::controls::IconButton::toolbar_surface(
             SharedString::from(format!("icon-cell:{}", item.icon)),
             item.label.clone(),
             tokens::CELL,
             radius::control(),
             selected,
-            (hover, hover),
+            &p,
         )
         .aria_selected(selected)
         .tooltip(tooltip(SharedString::from(item.label.clone()), &p))
@@ -633,14 +631,6 @@ fn placeholder(tab: PickerTab) -> &'static str {
         PickerTab::Emoji => "Search emoji",
         PickerTab::Symbols => "Search symbols",
     }
-}
-
-pub fn cell_hover(dark: bool) -> Hsla {
-    crate::primitives::theme_bridge::hsla(if dark {
-        ardia_theme::tokens::system::CELL_HOVER_DARK
-    } else {
-        ardia_theme::tokens::system::CELL_HOVER_LIGHT
-    })
 }
 
 impl Render for IconPickerView {

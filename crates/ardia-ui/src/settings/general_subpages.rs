@@ -284,13 +284,10 @@ pub fn approval_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
                     .title_line(approval.name.clone())
                     .description(data::approval_line(&approval, now))
                     .child(
-                        IconButton::new(
+                        IconButton::remove(
                             SharedString::from(format!("approval-remove:{}", approval.key)),
-                            Icon::Trash,
                             &p,
                         )
-                        .size(ardia_theme::tokens::icon_button::M)
-                        .tooltip("Remove", &p)
                         .on_click(
                             view.emit
                                 .click(sub(format_args!("approval:revoke:{}", approval.key))),
@@ -458,13 +455,10 @@ pub fn filter_lists_page(view: &SettingsWindowView) -> AnyElement {
                 ))
                 .description(custom_list_text(list))
                 .child(
-                    IconButton::new(
+                    IconButton::remove(
                         SharedString::from(format!("custom-list-remove:{}", list.id)),
-                        Icon::Trash,
                         &p,
                     )
-                    .size(ardia_theme::tokens::icon_button::M)
-                    .tooltip("Remove", &p)
                     .on_click(
                         view.emit
                             .click(sub(format_args!("blocker:removeList:{}", list.id))),

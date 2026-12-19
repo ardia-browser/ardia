@@ -244,10 +244,13 @@ fn icon_button(
     div()
         .debug_selector(move || selector.to_string())
         .child(
-            IconButton::new(gpui::ElementId::Name(id), glyph, &p)
-                .size(ardia_theme::tokens::icon_button::M)
-                .tooltip(tooltip, &p)
-                .on_click(view.emit.click(on)),
+            match glyph {
+                Icon::Trash => IconButton::remove(id, &p).tooltip(tooltip, &p),
+                other => IconButton::new(id, other, &p)
+                    .size(ardia_theme::tokens::icon_button::M)
+                    .tooltip(tooltip, &p),
+            }
+            .on_click(view.emit.click(on)),
         )
         .into_any_element()
 }

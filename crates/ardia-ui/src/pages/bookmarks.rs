@@ -835,6 +835,7 @@ fn header(
     } else {
         let listed = Rc::clone(listed);
         let remove = ctx.clone();
+        let clear = ctx.clone();
         div()
             .flex()
             .items_center()
@@ -844,6 +845,20 @@ fn header(
                     .text_size(px(crate::primitives::tokens::type_size::small()))
                     .text_color(p.text_secondary)
                     .child(format!("{selected_count} selected")),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "bookmarks-cancel-selection".into())
+                    .child(
+                        PushButton::new("bookmarks-cancel-selection", "Cancel", &p).on_click(
+                            move |_, _, cx| {
+                                clear.ui.update(cx, |ui, cx| {
+                                    ui.selection.clear();
+                                    cx.notify();
+                                })
+                            },
+                        ),
+                    ),
             )
             .child(
                 PushButton::new("bookmarks-delete", "Delete", &p)

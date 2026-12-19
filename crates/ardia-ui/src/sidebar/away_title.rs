@@ -16,6 +16,61 @@ pub struct AwayTitle {
     pub renamed: bool,
 }
 
+pub(super) fn reset_button(
+    c: &crate::window::chrome::Chrome,
+    tab: &ardia_state::TabId,
+    active: bool,
+    size: f32,
+    favicon: impl IntoElement,
+) -> AnyElement {
+    use crate::msg::Msg;
+    use crate::primitives::controls::{TabControl, tooltip};
+    use crate::primitives::icons::{Icon, icon};
+    use crate::primitives::tokens::icon_size;
+    use crate::window::place_at::PlaceAt;
+    use gpui::MouseButton;
+    let ink = if active {
+        c.p.text_selected
+    } else {
+        c.p.text_tab
+    };
+    let group = crate::sidebar::tab_row::row_key("reset", tab.as_str());
+    let tip = match crate::keybindings::hint(c.state, "returnToPinnedUrl") {
+        Some(keys) => format!("Back to Pinned URL {keys}"),
+        None => "Back to Pinned URL".to_owned(),
+    };
+    TabControl::icon(group.clone(), "Back to Pinned URL", size)
+        .group(group.clone())
+        .tooltip(tooltip(tip.into(), c.p))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click({
+            let reset = c
+                .emit
+                .click(Msg::Store(ardia_state::Action::ReturnToPinnedUrl {
+                    tab: tab.clone(),
+                }));
+            move |event, window, cx| {
+                cx.stop_propagation();
+                reset(event, window, cx)
+            }
+        })
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .group_hover(group.clone(), |style| style.opacity(0.))
+                .child(favicon),
+        )
+        .child(
+            div()
+                .centred_overlay()
+                .opacity(0.)
+                .group_hover(group, |style| style.opacity(1.))
+                .child(icon(Icon::Undo, c.points(icon_size::M), ink)),
+        )
+        .into_any_element()
+}
+
 pub fn away_from_pin(tab: &Tab) -> bool {
     ardia_state::actions::left_home(tab)
 }

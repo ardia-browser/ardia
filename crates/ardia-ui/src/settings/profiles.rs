@@ -242,15 +242,15 @@ pub fn icon_control(view: &SettingsWindowView) -> AnyElement {
     let remove = has_icon.then(|| {
         let profile = profile.clone();
         div().debug_selector(|| "profile-icon-remove".into()).child(
-            PushButton::new("profile-icon-remove", "Remove", &p).on_click(view.emit.click(
-                Msg::Store(Action::UpdateProfile {
+            PushButton::new("profile-icon-remove", "Remove", &p)
+                .kind(crate::primitives::controls::ButtonKind::Destructive)
+                .on_click(view.emit.click(Msg::Store(Action::UpdateProfile {
                     profile,
                     patch: ardia_state::ProfilePatch {
                         icon: Some(None),
                         ..ardia_state::ProfilePatch::default()
                     },
-                }),
-            )),
+                }))),
         )
     });
     let emit = view.emit.clone();

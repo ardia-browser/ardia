@@ -1,4 +1,4 @@
-use ardia_theme::tokens::{TypeSize, radius, space};
+use ardia_theme::tokens::{TypeSize, space};
 use gpui::{
     AnyElement, IntoElement, ObjectFit, ParentElement, SharedString, Styled, div, img, prelude::*,
 };
@@ -8,12 +8,11 @@ use crate::msg::Msg;
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{ButtonKind, Checkbox, PushButton};
 use crate::primitives::list::ListRow;
-use crate::primitives::sheets::{Dialog, dialog_actions, dialog_title, panel_surface};
-use crate::primitives::tokens::shadow;
+use crate::primitives::sheets::{Dialog, dialog_actions, dialog_title};
+use crate::primitives::tokens::SheetSize;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 
-pub const DIALOG_WIDTH: f32 = ardia_theme::tokens::sheet_width::S;
 pub const EXTENSION_ICON: f32 = 36.0;
 pub const PERMISSIONS_MAX_HEIGHT: f32 = 180.0;
 pub const PIN_LIST_MAX_HEIGHT: f32 = 300.0;
@@ -29,24 +28,12 @@ fn dialog(
 ) -> AnyElement {
     let p = c.p;
 
-    Dialog::layer(id)
-        .debug_selector(move || id.into())
-        .occlude()
-        .child(Dialog::backdrop("dialog-scrim", p.scrim).on_click(c.emit.click(dismiss)))
-        .child(
-            panel_surface(p, radius::sheet(), shadow::DIALOG)
-                .id("dialog-surface")
-                .occlude()
-                .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .w(px(DIALOG_WIDTH))
-                .p(px(space::XXL))
-                .text_color(p.text)
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .flex()
-                .flex_col()
-                .children(body)
-                .child(dialog_actions(None, None, actions, p)),
-        )
+    let emit = c.emit.clone();
+    Dialog::sheet(id, SheetSize::S, p)
+        .selector(id)
+        .on_dismiss(move |window, cx| emit.send(dismiss.clone(), window, cx))
+        .children(body)
+        .child(dialog_actions(None, None, actions, p))
         .into_any_element()
 }
 

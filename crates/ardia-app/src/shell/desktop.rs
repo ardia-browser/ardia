@@ -3,8 +3,29 @@ use super::{
 };
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
-#[cfg_attr(windows, path = "windows.rs")]
 mod native;
+#[cfg(windows)]
+mod windows;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlatformEffect {
+    ChooseSyncFolder {
+        id: uuid::Uuid,
+        prompt: &'static str,
+    },
+    ApplyAppIcon,
+    UpdateNotice(native::UpdateNotice, crate::counted::Carried),
+}
+
+impl PlatformEffect {
+    pub(super) fn apply(self, shell: &mut Shell, cx: &mut App) {
+        match self {
+            Self::ChooseSyncFolder { id, prompt } => shell.choose_sync_folder(id, prompt, cx),
+            Self::ApplyAppIcon => shell.apply_app_icon(cx),
+            Self::UpdateNotice(notice, carried) => shell.show_update_notice(notice, carried, cx),
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct MenuState {}
@@ -26,7 +47,7 @@ impl Shell {
         futures::StreamExt::next(wakes).await.is_some()
     }
 
-    pub(super) fn choose_sync_folder(&self, id: uuid::Uuid, prompt: &'static str, cx: &mut App) {
+    fn choose_sync_folder(&self, id: uuid::Uuid, prompt: &'static str, cx: &mut App) {
         if self.coordinator.pending_sync_picker(id) {
             let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
                 files: false,
@@ -45,11 +66,11 @@ impl Shell {
         }
     }
 
-    pub(super) fn apply_app_icon(&self, cx: &mut App) {
+    fn apply_app_icon(&self, cx: &mut App) {
         let coordinator = self.coordinator.weak();
         crate::app_icon_choice::apply_to_windows(cx, move || {
             if let Some(coordinator) = coordinator.upgrade() {
-                coordinator.effect(ShellEffect::ApplyAppIcon);
+                coordinator.effect(ShellEffect::Platform(PlatformEffect::ApplyAppIcon));
             }
         });
     }

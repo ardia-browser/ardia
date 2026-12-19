@@ -121,7 +121,20 @@ jobs:
             gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$checks_run/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success") | .name' >"$tmp/jobs" 2>/dev/null &
             pj=$!
             if [ -n "$sync_sha" ]; then
-              gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ios.yml/runs?head_sha=$sync_sha&event=push&status=success&per_page=1" --jq '.workflow_runs[0].id // empty' >"$tmp/sync_ok" 2>/dev/null &
+              (
+                while IFS=$'\t' read -r rel_id rel_sha; do
+                  [ -n "$rel_id" ] && [ -n "$rel_sha" ] || continue
+                  cmp=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sync_sha...$rel_sha" --jq '.status // empty' 2>/dev/null || true)
+                  if [ "$cmp" != ahead ] && [ "$cmp" != identical ]; then
+                    continue
+                  fi
+                  sync_ran=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$rel_id/jobs?per_page=100" --jq '.jobs[] | select(.name == "checks-macos" and .conclusion == "success") | .steps[] | select(.name == "Sync and root tests in parallel" and .conclusion == "success") | .name' 2>/dev/null || true)
+                  if [ -n "$sync_ran" ]; then
+                    echo ok
+                    break
+                  fi
+                done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?branch=main&status=success&per_page=10" --jq '.workflow_runs[] | "\(.id)\t\(.head_sha)"' 2>/dev/null || true)
+              ) >"$tmp/sync_ok" &
               ps=$!
             else
               echo ok >"$tmp/sync_ok"
@@ -438,7 +451,14 @@ jobs:
           mkdir -p "$logs"
           pnpm --filter @ardia/sync test >"$logs/sync.log" 2>&1 &
           sync_pid=$!
-          pnpm run test:root >"$logs/root.log" 2>&1 &
+          node --no-warnings --test --test-concurrency=2 \
+            scripts/release/*.test.mjs \
+            scripts/ci/{select-root-tests,workflow-paths,promises}.test.mjs \
+            scripts/{build-gpui-macos,gpui-ux-invariants,native-popover,symbolicate-crash,verify-packaged-features}.test.mjs \
+            scripts/{agent/{locked,run},lib/{app-copy,pid},symbols/symbols,test-lab/test-lab}.test.mjs \
+            scripts/benchmarks/desktop/{pgo-train,quick-gate,speedometer,stable-gate}.test.mjs \
+            engine/engine-key.test.mjs \
+            packages/ardiacore/tests/{engine-match,invisible-window-pin,video-upscaling}.test.mjs >"$logs/root.log" 2>&1 &
           root_pid=$!
           failed=0
           for entry in "sync:$sync_pid" "root:$root_pid"; do

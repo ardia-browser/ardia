@@ -94,6 +94,14 @@ const production = (text) => {
   return result;
 };
 
+test("Stateright models keep their hot paths optimized under the GPUI test profile", () => {
+  const profiles = read("Cargo.toml").split(/^\[/m);
+  for (const name of ["ardia-state", "ardia-sync", "ardia-sync-merge"]) {
+    const profile = profiles.find((section) => section.startsWith(`profile.test.package.${name}]`));
+    assert.match(profile ?? "", /^opt-level\s*=\s*[23]\s*$/m, `${name} would run unoptimized on GPUI shards`);
+  }
+});
+
 test("Linux and Windows tab PiP can reach a player without a media session", () => {
   for (const host of ["engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc", "scripts/windows/engine/src/ardia/win/tab_calls.cc"]) {
     assert.match(withoutComments(read(host)), /ardia::desktop::DispatchDesktopTabOp\(/, host);
@@ -477,6 +485,53 @@ test("desktop settings panes, sections and deep-link targets have a native count
     "profiles/For all profiles": "GPUI places the shared profile controls in their feature sections",
   });
   for (const section of baseline.settingsLinks) assert.ok(settingsTargets().has(section.toLowerCase()), `Settings destination ${section}`);
+});
+
+test("Copy URL is reserved before a page can cancel keydown on both Mac dispatch paths", () => {
+  const bindings = production(read(`${ui}/keybindings.rs`));
+  for (const list of ["RESERVED", "MENU_RESERVED"]) {
+    const body = block(bindings, new RegExp(`const ${list}: [^=]+ = &\\[([^\\]]+)`), list);
+    assert.match(body, /\bCOPY_URL_COMMAND\b/, `${list} must include Copy URL`);
+  }
+  const preflight = production(read(`${app}/mac_switcher_keys.rs`));
+  assert.match(preflight, /map\.command_for\(&pressed\)[\s\S]*COPY_URL_COMMAND => Some\(COPY_URL_COMMAND\)/);
+});
+
+test("Mac preflight yields only the default Copy URL binding to focused docked DevTools", () => {
+  const bindings = production(read(`${ui}/keybindings.rs`));
+  assert.match(bindings, /fn is_devtools_picker[^{]+\{\s*map\.defaults\(COPY_URL_COMMAND\)\.contains\(shortcut\)/);
+  assert.match(bindings, /is_devtools_picker\(map, shortcut\)[^}]+\{name\} && !\{DEVTOOLS_CONTEXT\}/);
+  const preflight = production(read(`${app}/mac_switcher_keys.rs`));
+  assert.match(preflight, /COPY_URL_COMMAND if is_devtools_picker\(&map, &pressed\) && devtools_focused\(\) => None,\s*COPY_URL_COMMAND => Some\(COPY_URL_COMMAND\)/);
+  assert.match(production(read(`${app}/policy.rs`)), /mac_page_command\([\s\S]*?self\.docked_devtools_focused\(engine_window\)/);
+  const mac = production(read(`${app}/coordinator/platform/macos.rs`));
+  assert.match(mac, /fn docked_devtools_focused[\s\S]*?hosted\.get\(&window\)[\s\S]*?firstResponder\(\)[\s\S]*?devtools\.values\(\)[\s\S]*?isDescendantOf/);
+});
+
+test("Windows hosted pages resolve Copy URL with Chromium's docked DevTools focus", () => {
+  const hook = production(read(`${app}/page_keys.rs`));
+  const host = read("scripts/windows/engine/src/ardia/win/host.cc");
+  const message = block(hook, /RegisterWindowMessageW\(windows_sys::w!\("([^"]+)"\)/, "Windows focus query");
+  assert.ok(host.includes(`RegisterWindowMessageW(L"${message}")`));
+  assert.match(host, /message == devtools_focus\) \{\s*return Host::Get\(\)->DockedDevToolsFocused\(window\)/);
+  assert.match(host, /DevToolsWindow::GetInTabWebContents[\s\S]*?Contains\(focused\)/);
+  assert.match(hook, /SendMessageW\(root, \*DEVTOOLS_FOCUS,/);
+  assert.match(hook, /COPY_URL_COMMAND && docked_devtools_focused\(target\)[\s\S]*?DEVTOOLS_CONTEXT[\s\S]*?reserved_command_for\(&keystroke, &contexts, cx\)/);
+});
+
+test("every docked DevTools view keeps the element picker ahead of Copy URL", () => {
+  const mounts = new Set();
+  for (const path of rust(ui)) {
+    const code = production(read(path));
+    if (!code.includes("devtools") && !code.includes("docked.view")) continue;
+    for (const { at, calls } of divChains(blankLiterals(code))) {
+      if (!calls.some(({ name, args }) => name === "child" && /^(?:devtools|docked\.view)(?:\.clone\(\))?$/.test(args.trim()))) continue;
+      mounts.add(path);
+      assert.ok(calls.some(({ name, args }) => name === "key_context" && /\bDEVTOOLS_CONTEXT\b/.test(args)),
+        `${path}:${code.slice(0, at).split("\n").length} needs DEVTOOLS_CONTEXT on the DevTools view`);
+    }
+  }
+  for (const path of ["content/web_slot.rs", "window/viewport_devtools.rs"]) assert.ok(mounts.has(`${ui}/${path}`), path);
 });
 
 test("desktop default shortcuts and native menu actions are registered in GPUI", () => {
@@ -1118,7 +1173,9 @@ test("an explicit favicon clear cannot restore the last badge from pin or page h
   const pinned = production(read(`${ui}/primitives/favicon/pinned_site_icons.rs`));
   const tile = rustFns(pinned).find(({ name }) => name === "pinned_tile_face");
   assert.doesNotMatch(tile.body, /\.remove\(&tab\.id\)|known\.icon\.map\(face\)/);
-  assert.match(tile.body, /return Some\(face\(known\.icon\)\)/, "a cleared pin still represents its home site on redirects");
+  assert.match(tile.body, /return Some\(face\(known\.icon(?:\.clone\(\))?\)\)/, "a cleared pin still represents its home site on redirects");
+  const remember = rustFns(production(read(`${state}/tabs/pins.rs`))).find(({ name }) => name === "remember_pinned_favicon");
+  assert.match(remember.body, /if icon\.is_none\(\) && !self\.favicon_cleared\(\)/, "an explicit clear records a cleared home icon");
   const chrome = production(read(`${ui}/window/chrome.rs`));
   assert.match(chrome, /if face\.icon\.is_none\(\)\s*\{\s*return face\.favicon;/, "a cleared home mark bypasses history");
   const icons = production(read(`${ui}/primitives/favicon/page_icon.rs`));
@@ -1204,6 +1261,27 @@ test("UI tests press top-strip controls only once the strip rests on a stepped c
   const offenders = files(`${ui}/tests`, (path) => path.endsWith(".rs"))
     .flatMap((path) => stripClickProblems(withoutComments(read(path))).map((problem) => `${path}: ${problem}`));
   assert.deepEqual(offenders, [], "start a SteppedClock in each test that presses a strip-* control (directly or through a helper it calls) and call browser.settle_strip(cx) right before the click, so a loaded machine cannot glide the strip between the click's aim and its press");
+});
+
+test("helpers that advance sidebar motion measure deadlines on the same clock", () => {
+  const helpers = rustFns(maskLiterals(withoutComments(read(`${ui}/tests/support.rs`))));
+  for (const { name, body } of helpers) {
+    if (/\bmotion_clock::advance\b/.test(body)) assert.doesNotMatch(body, /\bInstant\s*::\s*now\b|\.elapsed\s*\(/, name);
+  }
+});
+
+test("UI tests sample sidebar pager animations on a stepped clock", () => {
+  const samples = /\bpager::(?:paging|settling|pager_position)\s*\(|\bwith_pager\s*\([^;]*?\.animating\s*\(/;
+  const steps = /\b(?:SteppedClock::start|motion_clock::step_by_hand)\s*\(/;
+  const offenders = files(`${ui}/tests`, (path) => path.endsWith(".rs")).flatMap((path) => {
+    const code = maskLiterals(withoutComments(read(path)));
+    if (!samples.test(code)) return [];
+    return rustFns(code).flatMap(({ test, name, body }) => {
+      const first = body.search(samples);
+      return test && first >= 0 && !steps.test(body.slice(0, first)) ? [`${path}::${name}`] : [];
+    });
+  });
+  assert.deepEqual(offenders, [], "start a SteppedClock before testing whether a sidebar page is still moving");
 });
 
 test("UI window-rect hit tests never pick from an unordered HashMap", () => {
@@ -3706,6 +3784,9 @@ test("folder_watch only attaches RecursiveMode::Recursive through streams::watch
   const ancestors = functionBody(streams, "ancestor_paths");
   assert.ok(ancestors, "streams::ancestor_paths exists");
   assert.doesNotMatch(ancestors, /WatchMode::Recursive\s*,/, "ancestor watches stay NonRecursive");
+  assert.match(restart, /state\.gaps = plan\.len\(\)/, "notify_backend::restart must count every planned watch as a gap until it is registered");
+  assert.match(functionBody(backend, "watching"), /state\.covered\(\)/, "watching() must report false while any planned root or ancestor watch is missing");
+  assert.match(functionBody(backend, "set_roots"), /!state\.covered\(\)/, "set_roots must retry the same roots while any planned watch is missing");
 });
 
 test("Linux ardia-launch agrees with the Rust plugin store and legacy CLI install paths", () => {
@@ -3815,4 +3896,61 @@ test("the page-first window check rejects a chrome build that runs ahead of the 
   assert.equal(broken("pump", "self.note_page_of_waiting_window(window, tab);", "").length, 1);
   assert.equal(broken("pageFirst", "Duration::from_millis(48)", "Duration::from_millis(120)").length, 1);
   assert.equal(broken("pageFirst", ".clock()", ".later_clock()").length, 1);
+});
+
+test("GPUI tests look up PushButton bounds only through registered debug selectors", () => {
+  const buttons = new Set();
+  const selectors = new Set();
+  for (const path of rust(ui)) {
+    const source = production(read(path));
+    for (const id of matches(source, /\bPushButton::new\s*\(\s*"([^"]+)"/g)) buttons.add(id);
+    for (const id of matches(source, /\.debug_selector\s*\(\s*(?:move\s*)?\|\|\s*"([^"]+)"/g)) selectors.add(id);
+  }
+  const missing = files(`${ui}/tests`, (path) => path.endsWith(".rs")).flatMap((path) =>
+    matches(withoutComments(read(path)), /\.(?:bounds|drawn|click|click_with)\s*\(\s*cx\s*,\s*"([^"]+)"/g)
+      .filter((id) => buttons.has(id) && !selectors.has(id))
+      .map((id) => `${path}: ${id}`));
+  assert.deepEqual(missing, [], "PushButton IDs are not debug selectors. Use the accessible button label or register a debug selector.");
+});
+
+function checkDesktopRestart(source) {
+  const body = (path, name) => {
+    const code = functionBody(production(source(path)), name);
+    assert.ok(code, `${path} needs ${name}`);
+    assert.doesNotMatch(code, /\bcfg!?\s*\([^)]*(?:target_os|windows|unix)/, `${name} must use restart availability on every desktop`);
+    return code;
+  };
+  assert.match(body(`${app}/boot.rs`, "hosted_coordinator"), /RelaunchTarget::current\(/);
+  assert.match(body(`${app}/page_overlays.rs`, "page_overlay_of"), /\*can_restart\s*=\s*bridge\.relaunch\.is_some\(\)/);
+  assert.match(body(`${ui}/window/page_overlays.rs`, "crashed_page"), /LaunchFailed\s*\{\s*can_restart:\s*true\s*\}[\s\S]*"Restart Ardia"/);
+  for (const [path, name] of [["boot/shutdown", "shut_down_or_exit"], ["hosted_desktop/mod", "stop"]]) {
+    assert.match(body(`${app}/${path}.rs`, name), /relaunch::if_chosen\(/);
+  }
+  for (const path of rust(app)) {
+    if (path.startsWith(`${app}/relaunch/`)) continue;
+    const code = production(source(path));
+    assert.doesNotMatch(code, /"ardia-relaunch"|ARDIA_REOPEN_(?:AFTER_HANDLE|PROGRAM)/, path);
+    if (!/restart|relaunch|reopen/i.test(code) || !/Command::new|spawn\s*\(/.test(code)) continue;
+    for (const fn of rustFns(maskLiterals(code))) {
+      if (/restart|relaunch|reopen/i.test(fn.name) || /\bRelaunchTarget\b|\.relaunch\b/.test(fn.body)) {
+        assert.doesNotMatch(fn.body, /Command::new|(?:spawn::|\.)spawn\s*\(/, `${path}::${fn.name} must use the shared restart waiter`);
+      }
+    }
+  }
+}
+
+test("desktop restart follows the shared target and has no private launchers", () => {
+  checkDesktopRestart(read);
+  const card = `${ui}/window/page_overlays.rs`;
+  assert.throws(() => checkDesktopRestart((path) => path === card
+    ? read(path).replace("if gone ==", 'if cfg!(target_os = "macos") && gone ==')
+    : read(path)), /every desktop/);
+  for (const [file, launcher] of [
+    ["gpu_access", "fn relaunch() { Command::new(program).spawn(); }"],
+    ["system_setup/macos", "fn launch(target: &RelaunchTarget) { Command::new(&target.program).spawn(); }"],
+  ]) {
+    assert.throws(() => checkDesktopRestart((path) => path === `${app}/${file}.rs`
+      ? `${read(path)}\n${launcher}`
+      : read(path)), /shared restart waiter/);
+  }
 });

@@ -5866,7 +5866,8 @@ impl Window {
         self.platform_window.pointer_after_release()
     }
 
-    pub(crate) fn pointer_exited(&self) -> bool {
+    #[allow(missing_docs)]
+    pub fn pointer_exited(&self) -> bool {
         self.pointer_exited
     }
 

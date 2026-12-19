@@ -5408,6 +5408,9 @@ impl BrowserWindowView {
                 &self.window_id,
                 &layout,
                 now,
+                (crate::content::auto_hide::with_motion(&self.window_id, |motion| motion.peek)
+                    && !window.pointer_exited())
+                .then(|| crate::scale::logical_point(window.mouse_position())),
             )
         });
         let toolbar_moving = toolbar_height.as_ref().is_some_and(|height| height.moving);
@@ -5915,7 +5918,7 @@ impl BrowserWindowView {
         }
         let find_target = self.find_target().map(|tab| tab.id.clone());
         let find_plate = crate::window::caption_buttons::page_corner_plate(&layout);
-        let finds = self.find_bounds(page, stock_shown, find_target.as_ref());
+        let finds = self.find_bounds(page, stock_shown, find_target.as_ref(), find_plate);
         let alert_front = window.is_window_active()
             || self.keeps_calendar_alert_with_pip()
             || super::preview_hooks::alert_active(cx);
@@ -6202,7 +6205,7 @@ impl BrowserWindowView {
                         .absolute()
                         .inset_0()
                         .child(marked(under))
-                        .child(page_layer)
+                        .child(clipped(div().absolute().inset_0().child(page_layer)))
                         .child(clipped(over(div().absolute().inset_0())))
                 } else {
                     marked(over(under.child(page_layer)))
@@ -6262,17 +6265,16 @@ impl BrowserWindowView {
             .unwrap_or_default();
         let dimmed_controls = self.dimmed_controls_layer(&layout, window, cx);
         let window_controls = if layout.peek.is_none() {
-            crate::window::caption_buttons::window_controls(
+            crate::window::caption_fit::window_controls_beside_card(
                 &chrome,
                 control_platform,
                 maximized,
                 frame,
-                [0.0, 0.0],
                 window,
                 cx,
             )
         } else {
-            Vec::new()
+            None
         };
         let corner_captions = crate::window::caption_buttons::corner_captions(
             &chrome,

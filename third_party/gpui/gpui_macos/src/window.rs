@@ -750,6 +750,7 @@ pub(crate) struct MacWindowState {
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     in_frame_callback: bool,
     in_commit_frame: bool,
+    in_link_step: bool,
     commit_frame_drew: bool,
     dispatching_movement: bool,
     pending_material_motion: bool,
@@ -991,6 +992,19 @@ impl MacWindowState {
     pub(super) fn flush_pending_traffic_light(&mut self) {
         if let Some(request) = self.traffic_light_requests.pending() {
             self.apply_traffic_light_request(request);
+        }
+    }
+
+    fn draws_a_frame(&self) -> bool {
+        self.in_frame_callback || self.in_commit_frame || self.in_link_step
+    }
+
+    fn flush_traffic_light_no_frame_carried(&mut self) {
+        if !self.closed.load(Ordering::Acquire)
+            && self.unpresented_frames == 0
+            && self.deferred_presents.is_empty()
+        {
+            self.flush_pending_traffic_light();
         }
     }
 
@@ -1931,6 +1945,7 @@ impl MacWindow {
                 request_frame_callback: None,
                 in_frame_callback: false,
                 in_commit_frame: false,
+                in_link_step: false,
                 commit_frame_drew: false,
                 dispatching_movement: false,
                 pending_material_motion: false,
@@ -3012,7 +3027,7 @@ impl PlatformWindow for MacWindow {
     fn set_traffic_light_position(&self, position: Point<Pixels>) {
         let mut state = self.0.lock();
         let request = state.traffic_light_requests.request(position);
-        if state.in_frame_callback {
+        if state.draws_a_frame() {
             return;
         }
         if layout_writes::in_layout_or_display_callback() {
@@ -5938,6 +5953,7 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
 
         let mut lock = window_state.lock();
         lock.in_commit_frame = false;
+        lock.flush_traffic_light_no_frame_carried();
         if let FrameSource::Metal(frames) = &lock.frame_source {
             let idle = !lock.frame_demand.pending()
                 && lock.unpresented_frames == 0
@@ -6191,6 +6207,7 @@ extern "C" fn step(view: *mut c_void) {
         .tick_frame_log
         .is_some()
         .then(crate::display_link::host_time_seconds);
+    lock.in_link_step = true;
     drop(lock);
     callback(RequestFrameOptions {
         signal_at,
@@ -6199,6 +6216,8 @@ extern "C" fn step(view: *mut c_void) {
         ..Default::default()
     });
     let mut lock = window_state.lock();
+    lock.in_link_step = false;
+    lock.flush_traffic_light_no_frame_carried();
     lock.request_frame_callback = Some(callback);
     if let Some(began) = began {
         let drew = lock.drawn_frames != drawn_before;

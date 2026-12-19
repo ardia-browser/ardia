@@ -96,6 +96,8 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("tests::top_apps_boundary::a_row_swept_across_balanced_", 1050),
     ("tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms", 1000),
     ("tests::top_apps_boundary::a_row_swept_across_", 1000),
+    ("stateright_adapters::model::pinned_peers", 990),
+    ("store::writer_tests::stateright_store::stateright_store", 960),
     (CONTROL_WRITE_ORDERINGS, 900),
     ("groups_placement_io_scale::scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks", 870),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar", 740),
@@ -105,6 +107,7 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced", 500),
     ("store::a_stale_base_is_refused_so_a_dispatch_in_between_is_never_lost", 500),
     ("tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_", 480),
+    ("stateright_sync", 410),
     ("store::harness::scenarios::the_store_keeps_every_invariant_at_every_crash_point_and_failed_write", 400),
     ("reduce_scale::a_page_update_and_a_tab_switch_cost_at_scale", 340),
     ("tests::ntp_placement::command_t_in_minimalism_after_an_engine_backed_new_tab_", 320),
@@ -113,8 +116,12 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("shutdown_exit::stalled_sync_", 300),
     ("notifications::platform::freedesktop::tests::an_unanswered_", 300),
     ("store::harness::scenarios::migrating_each_legacy_shape_keeps_the_safety_invariants_at_every_crash_point", 300),
+    ("model_check::bookmarks::bookmarks", 280),
+    ("stateright_adapters::model::bookmark_peers", 260),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_", 250),
     ("tests::top_apps_scale::top_apps_keep_their_columns_", 240),
+    ("model_check::panes::mirrors", 240),
+    ("stateright_adapters::model::settings_and_tabs_peers", 240),
     ("tests::peek_split_find::peek_commands_close_promote_zoom_mute_and_find_", 230),
     ("tests::window_forget::a_closed_browser_window_leaves_no_per_window_state_", 230),
     ("fast::tests::layers_oracle::frames_drawn_through_scroll_layers_", 220),
@@ -122,9 +129,14 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("fast::tests::layers_oracle::accessibility_trees_built_through_scroll_layers_", 220),
     ("tests::titlebar_double_click_targets::right_clicking_top_bar_controls_does_not_open_the_window_menu", 200),
     ("action_sequences::any_sequence_of_actions_keeps_the_state_consistent", 200),
+    ("model_check::profiles::layouts", 170),
+    ("model_check::panes::panes", 170),
     ("fast::tests::oracle::incremental_", 150),
     ("tests::nested_fold::nested_folds_of_400_tabs_", 150),
     ("race_lab::control_writes::", 120),
+    ("model_check::profiles::profiles", 100),
+    ("model_check::profiles::lifecycle", 70),
+    ("model_check::group_edits::group_edits", 70),
     ("race_lab::", 40),
     ("adopt::tests::", 20),
     ("shutdown_exit::", 20),
@@ -133,6 +145,7 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("popovers::toast::tests::a_pointer_that_jumps_to_the_next_toast_", 20),
     ("site::tests::prompt_input_waits_for_the_prompt_to_settle", 20),
     ("extension_package::tests::missing_manifest_and_bad_locales_", 20),
+    ("model_check::group_edits::nesting", 20),
 )
 WINDOWS_HARNESS_WEIGHTS = {
     ("gpui_platform", "attached_windows"): 720,
@@ -140,13 +153,13 @@ WINDOWS_HARNESS_WEIGHTS = {
     ("ardia-app-host", "fake_engine"): 120,
 }
 WINDOWS_CHECKS_WEIGHT = 360
-WINDOWS_TWO_SHARD_TESTS_PER_SECOND = 16
+WINDOWS_TWO_SHARD_TESTS_PER_SECOND = 18
 WINDOWS_TWO_SHARD_HARNESS_SECONDS = {
-    ("gpui_platform", "attached_windows"): 20,
-    ("ardia-app", "refusal_dialog_attached"): 4,
-    ("ardia-app-host", "fake_engine"): 4,
+    ("gpui_platform", "attached_windows"): 23,
+    ("ardia-app", "refusal_dialog_attached"): 5,
+    ("ardia-app-host", "fake_engine"): 5,
 }
-WINDOWS_TWO_SHARD_CHECKS_SECONDS = 2
+WINDOWS_TWO_SHARD_CHECKS_SECONDS = 3
 LIBTEST_SECRET_SERVICE_WEIGHT = 8
 LIBTEST_CHUNK_CHARS = 12000
 LIBTEST_SLOW_SECONDS = 5
@@ -155,7 +168,6 @@ LIBTEST_OUTCOME = re.compile(r"^test (\S+)(?: - [a-z ]+)? \.\.\. (ok|FAILED|igno
 UTF8_OUTPUT = {"encoding": "utf-8", "errors": "replace"}
 LIBTEST_LIST_SUMMARY = re.compile(r"^(\d+) tests?, \d+ benchmarks?$", re.MULTILINE)
 MACOS_ATTACHED_HARNESSES = frozenset({("gpui_platform", "attached_macos")})
-MACOS_CLIPPY_CRATES = frozenset({"ardia-webkit", "ardia-engine", "ardia-app", "ardia-hotpatch"})
 MACOS_ONLY_TEST_CRATES = frozenset({"gpui_macos", "gpui_apple", "ardia-webkit", "ardia-hotpatch"})
 LINUX_TESTS_MANIFEST = "manifest.json"
 LINUX_TESTS_ARCHIVE = "linux-tests.tar.zst"
@@ -241,7 +253,12 @@ def workspace_manifest_names(workspace=None):
 
 def cargo_profile_flags():
     if os.environ.get("CARGO_PROFILE_TEST_OPT_LEVEL") == "0":
-        flags = ["--config", "profile.test.package.gpui.opt-level=1"]
+        flags = [
+            "--config", "profile.test.package.gpui.opt-level=1",
+            "--config", "profile.test.package.ardia-state.opt-level=2",
+            "--config", "profile.test.package.ardia-sync.opt-level=2",
+            "--config", "profile.test.package.ardia-sync-merge.opt-level=2",
+        ]
         extra = os.environ.get("GPUI_TEST_EXTRA_CONFIG", "").strip()
         if extra:
             for item in extra.split():
@@ -335,7 +352,7 @@ def cargo_units(directory, active):
             yield unit, key, fingerprint, dependencies, selected, path
 
 
-def stale_cargo_units(directories, active, unused_lib_tests=(), *, cutoff=None):
+def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None):
     units = {}
     current = set()
     replaced = set()
@@ -360,7 +377,7 @@ def stale_cargo_units(directories, active, unused_lib_tests=(), *, cutoff=None):
     needed = []
     for unit, (key, fingerprint, dependencies) in units.items():
         _, package, target, _, _ = key
-        unused = package in unused_lib_tests and target.startswith("test-lib-")
+        unused = package in focused_packages and target.startswith(("test-lib-", "test-bin-", "test-integration-test-"))
         if (key in replaced or unused) and unit not in current:
             candidates.setdefault(fingerprint, []).append(unit)
         else:
@@ -371,12 +388,12 @@ def stale_cargo_units(directories, active, unused_lib_tests=(), *, cutoff=None):
     return {unit for group in candidates.values() for unit in group}
 
 
-def prune_stale_artifacts(active, directories=None, *, unused_lib_tests=(), cutoff=None):
+def prune_stale_artifacts(active, directories=None, *, focused_packages=(), cutoff=None):
     if not active and cutoff is None:
         return
     debug = target_root() / "debug"
     try:
-        stale = stale_cargo_units(directories or [debug], active, unused_lib_tests, cutoff=cutoff)
+        stale = stale_cargo_units(directories or [debug], active, focused_packages, cutoff=cutoff)
         legacy = {}
         for unit in stale:
             if unit.parent.name == ".fingerprint":
@@ -393,6 +410,9 @@ def prune_stale_artifacts(active, directories=None, *, unused_lib_tests=(), cuto
                 match = LEGACY_ARTIFACT.search(path.name)
                 if match and match[1] in hashes and path.is_file() and not path.is_symlink():
                     path.unlink()
+        if cutoff is not None:
+            for directory in directories or [debug]:
+                prune_orphaned_build_units(directory, cutoff)
         for name in ("ardia", "ardia.exe"):
             app = debug / name
             if app in active and app.is_file() and any(
@@ -409,6 +429,43 @@ def sticky_children(directory):
         for path in directory.iterdir():
             if not path.is_symlink():
                 yield path
+
+
+def prune_orphaned_build_units(profile, cutoff):
+    fingerprints = profile / ".fingerprint"
+    if fingerprints.is_symlink() or not fingerprints.is_dir():
+        return
+    removed = 0
+    for package in sticky_children(profile / "build"):
+        if not package.is_dir() or os.path.lexists(fingerprints / package.name):
+            continue
+        units = [path for path in package.iterdir() if re.fullmatch("[0-9a-f]{16}", path.name)]
+        if not units and re.fullmatch(".+-[0-9a-f]{16}", package.name) and package.stat().st_mtime < cutoff:
+            shutil.rmtree(package)
+            removed += 1
+        for unit in units:
+            if unit.is_symlink() or not unit.is_dir() or unit.stat().st_mtime >= cutoff:
+                continue
+            if os.path.lexists(unit / "fingerprint") or os.path.lexists(fingerprints / f"{package.name}-{unit.name}"):
+                continue
+            if not (unit / "out").is_symlink() and (unit / "out").is_dir():
+                shutil.rmtree(unit)
+                removed += 1
+    if removed:
+        print(f"==> pruned {removed} orphaned build units in {profile}", flush=True)
+
+
+def report_build_sizes(build):
+    if not build.is_dir() or build.resolve() != build:
+        return
+    result = subprocess.run(["du", "-k", "-d", "1", build], stdout=subprocess.PIPE, text=True, check=True)
+    sizes = []
+    for line in result.stdout.splitlines():
+        size, _, path = line.partition("\t")
+        if size.isdecimal() and Path(path).parent == build:
+            sizes.append((int(size), Path(path).name))
+    for size, name in sorted(sizes, reverse=True)[:5]:
+        print(f"==> {size / 1024:.1f} MiB in {build / name}", flush=True)
 
 
 def evict_sticky_entries(root, profiles, budget):
@@ -475,9 +532,25 @@ def prune_sticky(root, *, budget=20 * 2**30):
     subprocess.run(["df", "-h", root], check=True)
     if profiles:
         subprocess.run(["du", "-h", "-d", "1", *profiles], check=True)
+        report_build_sizes(root / "target/debug/build")
 
 
-def prune_windows_compiler_outputs(directory, package_artifacts=None):
+def orphan_windows_executable(path, directory, live_hashes):
+    match = HASHED_EXECUTABLE.fullmatch(path.name)
+    if not match:
+        return False
+    if path.parent == directory / "deps":
+        return live_hashes is not None and match[2] not in live_hashes
+    unit = path.parent.parent
+    if path.parent.name != "out" or match[2] != unit.name:
+        return False
+    if os.path.lexists(directory / ".fingerprint" / f"{unit.parent.name}-{unit.name}"):
+        return False
+    fingerprint = unit / "fingerprint"
+    return not os.path.lexists(fingerprint) or (fingerprint.is_dir() and not any(fingerprint.iterdir()))
+
+
+def prune_windows_compiler_outputs(directory, package_artifacts=None, *, test_artifacts=None):
     promoted = {
         path.name: path for path in package_artifacts or ()
         if path.parent == directory and path.suffix in {".dll", ".lib", ".rlib", ".so", ".dylib"}
@@ -485,20 +558,59 @@ def prune_windows_compiler_outputs(directory, package_artifacts=None):
     sizes = {suffix: 0 for suffix in (".exe", ".dll", ".rlib", ".rmeta", "other")}
     reclaimed = 0
     folders = [directory / "deps", *directory.glob("build/*/*/out")]
+    other = Counter()
+    sidecars = Counter()
+    inactive_exes = Counter()
+    strip_symbols = (
+        test_artifacts and os.environ.get("CARGO_INCREMENTAL") == "0"
+        and os.environ.get("CARGO_PROFILE_TEST_DEBUG") == "0"
+    )
+    active_exe_bytes = 0
+    orphan_exe_bytes = 0
+    fingerprints = directory / ".fingerprint"
+    live_hashes = None
+    if test_artifacts and fingerprints.is_dir() and fingerprints.resolve() == fingerprints:
+        live_hashes = {path.name.rsplit("-", 1)[-1] for path in fingerprints.iterdir()}
+        live_hashes.update(folder.parent.name for folder in folders[1:])
     if package_artifacts is not None:
         folders.append(directory)
     for folder in folders:
         if not folder.is_dir() or folder.resolve() != folder:
             continue
-        if folder.name == "out" and (
-            not (folder.parent / "fingerprint").is_dir() or (folder.parent / "run").exists()
-        ):
-            continue
+        compiler_output = True
+        if folder.name == "out":
+            fingerprint = folder.parent / "fingerprint"
+            if os.path.lexists(folder.parent / "run") or fingerprint.is_symlink() or folder in (test_artifacts or ()):
+                continue
+            compiler_output = fingerprint.is_dir()
+            if not compiler_output and not test_artifacts:
+                continue
         with os.scandir(folder) as entries:
             for entry in entries:
                 if not entry.is_file(follow_symlinks=False):
                     continue
+                suffix = os.path.splitext(entry.name)[1]
                 size = entry.stat().st_size
+                if test_artifacts and suffix == ".exe":
+                    path = Path(entry.path)
+                    if path in test_artifacts:
+                        active_exe_bytes += size
+                    elif orphan_windows_executable(path, directory, live_hashes):
+                        os.unlink(entry.path)
+                        reclaimed += size
+                        orphan_exe_bytes += size
+                        continue
+                    elif compiler_output:
+                        inactive_exes["hashed" if HASHED_EXECUTABLE.fullmatch(entry.name) else "unhashed"] += size
+                if not compiler_output:
+                    continue
+                if strip_symbols and suffix in {".pdb", ".ilk", ".exp"}:
+                    exe = Path(entry.path).with_suffix(".exe")
+                    if exe in test_artifacts and HASHED_EXECUTABLE.fullmatch(exe.name):
+                        os.unlink(entry.path)
+                        sidecars[suffix] += size
+                        reclaimed += size
+                        continue
                 if folder != directory and entry.name in promoted:
                     path = promoted[entry.name]
                     if path.is_file() and (path.samefile(entry.path) or filecmp.cmp(path, entry.path, shallow=False)):
@@ -508,11 +620,22 @@ def prune_windows_compiler_outputs(directory, package_artifacts=None):
                 if entry.name.endswith((".d", ".rcgu.o", ".rcgu.obj")):
                     os.unlink(entry.path)
                     reclaimed += size
+                elif suffix in sizes:
+                    sizes[suffix] += size
                 else:
-                    suffix = os.path.splitext(entry.name)[1]
-                    sizes[suffix if suffix in sizes else "other"] += size
+                    other[suffix or "(no extension)"] += size
+                    sizes["other"] += size
     retained = ", ".join(f"{suffix} {size / 2**20:.1f} MiB" for suffix, size in sizes.items())
     print(f"==> Windows compiler outputs in {directory}: pruned {reclaimed / 2**20:.1f} MiB, retained {retained}", flush=True)
+    for label, counts in (
+        ("retained other", other), ("removed test sidecars", sidecars), ("retained inactive .exe", inactive_exes),
+    ):
+        if counts:
+            top = ", ".join(f"{ext} {size / 2**20:.1f} MiB" for ext, size in counts.most_common(8))
+            print(f"==> Windows {label}: {top}", flush=True)
+    if test_artifacts:
+        print(f"==> Windows .exe files: {active_exe_bytes / 2**20:.1f} MiB active, "
+              f"{orphan_exe_bytes / 2**20:.1f} MiB orphaned and removed", flush=True)
 
 
 def collect_artifacts(message, active):
@@ -2109,10 +2232,11 @@ def build_windows_tests(
     print(pack_windows_tests(files, archive, root), end="", flush=True)
     doctests = run_doctests(pkg_flags, doc_packages, root=root) if doc_packages else (0, 0)
     if prune_stale:
-        unused = allowed - {entry[0] for entry in standard} if run_harnesses == "focused" else set()
-        prune_stale_artifacts(active, unused_lib_tests=unused)
+        focused_packages = runtime_pkgs | extra_packages if run_harnesses == "focused" else set()
+        active.update(path for path in files if path.suffix == ".exe")
+        prune_stale_artifacts(active, focused_packages=focused_packages)
         try:
-            prune_windows_compiler_outputs(target_root(root) / "debug")
+            prune_windows_compiler_outputs(target_root(root) / "debug", test_artifacts=active)
         except OSError as error:
             print(f"==> stopped Windows compiler output pruning: {error}", flush=True)
     manifest = windows_tests_manifest(packages, harnesses, executables, standard, doctests, root, doctests_ran=bool(doc_packages))
@@ -2381,6 +2505,18 @@ def macos_batch_workers(selections):
     return 2
 
 
+def prebuilt_macos_runs(runs, directory):
+    prepared = []
+    for index, (flags, identities, expr, selected) in enumerate(runs):
+        binaries = directory / f"binaries-{index}.json"
+        binaries.write_text(capture([
+            "cargo", "nextest", "list", *cargo_profile_flags(), *flags,
+            "--list-type", "binaries-only", "--message-format", "json",
+        ]))
+        prepared.append((["--binaries-metadata", str(binaries)], identities, expr, selected))
+    return prepared
+
+
 def run_macos(
     packages,
     output,
@@ -2447,21 +2583,12 @@ def run_macos(
         expected.add(f"{package}/{target}/@harness")
 
     headless, own_lane, serial, attached = split_macos_harnesses([pair for pair in harnesses if pair not in completed])
-    clippy_crates = sorted(set(packages) & MACOS_CLIPPY_CRATES) if macos_clippy and clippy_target_dir is None else []
+    clippy_crates = planner_cfg_helpers().macos_clippy_crates(packages) if macos_clippy and clippy_target_dir is None else []
     macos_linting = None
 
     def run_batch(batch):
-        nonlocal macos_linting
         flags, identities, expr, selected = batch
         with tempfile.TemporaryDirectory(prefix="gpui-macos-") as tmp:
-            if completed and clippy_crates and len(runs) == 1:
-                binaries = Path(tmp) / "binaries.json"
-                binaries.write_text(capture([
-                    "cargo", "nextest", "list", *cargo_profile_flags(), *flags,
-                    "--list-type", "binaries-only", "--message-format", "json",
-                ]))
-                flags = ["--binaries-metadata", str(binaries)]
-                macos_linting = start_clippy(clippy_crates)
             actual = run_nextest(flags, identities, Path(tmp), expr=expr, serial_bundle_script=True)
         if actual != selected:
             raise ValueError(f"macos: missing {sorted(selected - actual)}, unexpected {sorted(actual - selected)}")
@@ -2474,16 +2601,9 @@ def run_macos(
         with ThreadPoolExecutor(max_workers=workers) as pool:
             return set().union(*pool.map(run_batch, runs))
 
-    def run_selected_and_start_clippy():
-        nonlocal macos_linting
-        passed = run_selected()
-        if clippy_crates and macos_linting is None:
-            macos_linting = start_clippy(clippy_crates)
-        return passed
-
     def run_foreground():
         webkit = [[harness_job(executables, pair)] for pair in own_lane]
-        passed = run_lanes(webkit, beside=run_selected_and_start_clippy)
+        passed = run_lanes(webkit, beside=run_selected)
         for pair in serial:
             run_harness_binary(*executables[pair])
         if attached:
@@ -2493,8 +2613,12 @@ def run_macos(
         return passed
 
     try:
-        lanes = headless_lanes(executables, headless)
-        passed = run_lanes(lanes, beside=run_foreground) if lanes else run_foreground()
+        with tempfile.TemporaryDirectory(prefix="gpui-macos-meta-") if clippy_crates else nullcontext() as tmp:
+            if clippy_crates:
+                runs = prebuilt_macos_runs(runs, Path(tmp))
+                macos_linting = start_clippy(clippy_crates)
+            lanes = headless_lanes(executables, headless)
+            passed = run_lanes(lanes, beside=run_foreground) if lanes else run_foreground()
     finally:
         if macos_linting is not None:
             failure = sys.exc_info()[0]
@@ -2578,6 +2702,7 @@ def main():
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    subparsers.add_parser("prune-lint")
     sticky_cmd = subparsers.add_parser("prune-sticky")
     sticky_cmd.add_argument("root", type=Path)
 
@@ -2639,7 +2764,9 @@ def main():
 
     args = parser.parse_args()
     os.chdir(REPO)
-    if args.command == "prune-sticky":
+    if args.command == "prune-lint":
+        prune_stale_artifacts(set(), cutoff=time.time() - 86400)
+    elif args.command == "prune-sticky":
         prune_sticky(args.root)
     elif args.command == "prune-package":
         prune_package(args.messages, args.target, args.profile)

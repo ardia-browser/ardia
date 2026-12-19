@@ -28,7 +28,6 @@ const BLACKSMITH_ALLOWED = {
     "windows-lint": "blacksmith-4vcpu-ubuntu-2404",
     "windows-build": "blacksmith-8vcpu-windows-2025",
   },
-  "ios.yml": { app: "blacksmith-6vcpu-macos-27" },
   "mobile-core.yml": {
     xcframework: "blacksmith-6vcpu-macos-27",
   },
@@ -157,6 +156,12 @@ test("every Blacksmith allowlist entry names a job that still runs on that label
       }
     }
   }
+});
+
+test("GPUI macOS lint stays on free macos-26", () => {
+  const { jobs } = YAML.parse(readFileSync(join(WORKFLOWS, "gpui.yml"), "utf8"));
+  assert.deepEqual(runnerLabels(jobs["macos-lint"]), ["macos-26"]);
+  assert.deepEqual(allowedLabels(BLACKSMITH_ALLOWED, "gpui.yml", "macos-lint"), []);
 });
 
 test("Mac release signing and packaging stay on free GitHub macOS runners", () => {

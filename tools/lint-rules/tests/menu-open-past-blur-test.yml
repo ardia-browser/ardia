@@ -39,6 +39,18 @@ valid:
             }
         }
     }
+  - |
+    impl V {
+        fn new(window: &mut Window, cx: &mut Context<Self>) {
+            let subscriptions = vec![cx.observe_window_activation(window, |this, window, cx| this.window_left_key(window, cx))];
+        }
+        fn handle(&mut self, msg: Msg) {
+            match msg {
+                Msg::CloseOverlays => self.menu = None,
+                _ => {}
+            }
+        }
+    }
 invalid:
   - |
     impl V {

@@ -22,6 +22,6 @@ rule:
         inside:
           stopBy: end
           kind: source_file
-          regex: 'observe_window_activation\(\s*window,\s*(?:Self::(?:window_left_key|close_menus_left_open)\b|\|[^|]*\|\s*\{(?:(?:[^{}]|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*?\{){0,3}(?:[^{}]|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*?(?:\b(?:window_left_key|close_menus_left_open)\(|Msg::CloseOverlays\s*,))'
+          regex: 'observe_window_activation\(\s*window,\s*(?:Self::(?:window_left_key|close_menus_left_open)\b|\|[^|]*\|\s*\w+\.(?:window_left_key|close_menus_left_open)\(|\|[^|]*\|\s*\{(?:(?:[^{}]|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*?\{){0,3}(?:[^{}]|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*?(?:\b(?:window_left_key|close_menus_left_open)\(|Msg::CloseOverlays\s*,))'
     - not:
         matches: in-test-code

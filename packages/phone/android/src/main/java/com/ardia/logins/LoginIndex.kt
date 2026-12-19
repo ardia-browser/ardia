@@ -83,7 +83,9 @@ object LoginRows {
         return bytes
     }
 
-    fun charge(row: IndexRow): Int = escapedBytes(row.origin) + escapedBytes(row.username) + escapedBytes(row.sealed)
+    fun charge(row: IndexRow): Int = charge(row.origin, row.username, row.sealed)
+
+    fun charge(origin: String, username: String, sealed: String): Int = escapedBytes(origin) + escapedBytes(username) + escapedBytes(sealed)
 
     fun recordId(owner: String, origin: String, username: String): String =
         Base64.getUrlEncoder().withoutPadding().encodeToString(sha256(lengthPrefixed("ardia-login-id/2", owner, origin, username)).copyOf(16))

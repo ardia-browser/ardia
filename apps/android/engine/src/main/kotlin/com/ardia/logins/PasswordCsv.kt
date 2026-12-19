@@ -11,7 +11,6 @@ sealed interface PasswordCsvRead {
 object PasswordCsv {
     const val LARGEST_FILE_MB = 8
     const val LARGEST_FILE_BYTES = LARGEST_FILE_MB * 1024 * 1024
-    const val MOST_LOGINS = 5_000
     private const val HTTPS = "https://"
     private const val HTTP_REALM = "httprealm"
     private val URL_KEYS = listOf("url", "login_uri", "website", "web site", "origin", "hostname", "login url")
@@ -32,7 +31,7 @@ object PasswordCsv {
         for (row in rows.drop(1)) {
             val formLogin = realm?.let(row::getOrNull).isNullOrEmpty()
             val login = if (formLogin) login(row.getOrNull(url), user?.let(row::getOrNull).orEmpty(), row.getOrNull(password)) else null
-            if (login != null && logins.size < MOST_LOGINS && seen.add(login.origin to login.username)) {
+            if (login != null && seen.add(login.origin to login.username)) {
                 logins += login
             } else {
                 login?.password?.fill('\u0000')

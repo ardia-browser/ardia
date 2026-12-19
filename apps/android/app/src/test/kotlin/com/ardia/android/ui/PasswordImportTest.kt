@@ -1,13 +1,16 @@
 package com.ardia.android.ui
 
 import com.ardia.logins.CsvLogin
+import com.ardia.logins.LoginRows
 import com.ardia.logins.LoginSubmits
 import com.ardia.logins.PasswordCsv
 import com.ardia.logins.PasswordCsvRead
 import com.ardia.sync.LoginImport
 import com.ardia.sync.LoginImportSink
 import com.ardia.sync.LoginImports
+import com.ardia.sync.LoginRoom
 import com.ardia.sync.SyncedLogin
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -18,26 +21,23 @@ class PasswordImportTest {
 
     private fun csvLogins(count: Int) = (1..count).map { CsvLogin("https://site$it.example", "u", "p$it".toCharArray()) }
 
+    private val empty = LoginRoom(0, 0, false)
+
     private class FakeSink(
         val capacity: Int = 64,
-        val room: Int = Int.MAX_VALUE,
         val publishes: (List<SyncedLogin>) -> Int = { it.size },
         val alive: () -> Boolean = { true },
     ) : LoginImportSink {
         val batches = ArrayList<Int>()
         private var queued = 0
-        private var placed = 0
 
         override fun live() = alive()
 
         override fun seal(login: CsvLogin) = SyncedLogin(login.origin, login.username, "sealed:${String(login.password)}")
 
-        override fun fits(login: SyncedLogin) = placed < room
-
         override suspend fun queue(login: SyncedLogin): Boolean {
             if (queued == capacity) return false
             queued += 1
-            placed += 1
             return true
         }
 
@@ -107,17 +107,9 @@ class PasswordImportTest {
     }
 
     @Test
-    fun capsLoginsPerFile() {
-        val rows = (0..PasswordCsv.MOST_LOGINS).joinToString("") { "https://site$it.example/,u,p\n" }
-        val read = logins("url,username,password\n$rows")
-        assertEquals(PasswordCsv.MOST_LOGINS, read.logins.size)
-        assertEquals(1, read.skipped)
-    }
-
-    @Test
     fun publishesWheneverTheSyncQueueIsFull() = runTest {
         val sink = FakeSink(capacity = 64)
-        val result = LoginImports.run(csvLogins(150), emptySet(), sink)
+        val result = LoginImports.run(csvLogins(150), emptySet(), empty, sink)
         assertEquals(listOf(64, 64, 22), sink.batches)
         assertEquals(LoginImport(150, 0, 0, 0), result)
     }
@@ -125,39 +117,52 @@ class PasswordImportTest {
     @Test
     fun leavesLoginsTheDesktopAlreadyHas() = runTest {
         val sink = FakeSink()
-        val result = LoginImports.run(csvLogins(3), setOf("https://site2.example" to "u"), sink)
+        val result = LoginImports.run(csvLogins(3), setOf("https://site2.example" to "u"), empty, sink)
         assertEquals(listOf(2), sink.batches)
         assertEquals(LoginImport(2, 1, 0, 0), result)
     }
 
     @Test
     fun stopsAtTheSyncedViewsRoom() = runTest {
-        val sink = FakeSink(capacity = 4, room = 10)
-        val result = LoginImports.run(csvLogins(30), emptySet(), sink)
-        assertEquals(listOf(4, 4, 2), sink.batches)
-        assertEquals(LoginImport(10, 0, 20, 0), result)
+        val sink = FakeSink(capacity = 4)
+        val room = LoginRoom(LoginRows.MOST_LOGINS - 10, 0, false)
+        assertEquals(LoginImport(10, 0, 20, 0), LoginImports.run(csvLogins(30), emptySet(), room, sink))
+    }
+
+    @Test
+    fun stopsAtTheSyncedViewsByteRoom() = runTest {
+        val twoLogins = csvLogins(2).sumOf { LoginRows.charge(it.origin, it.username, "sealed:${String(it.password)}") }
+        val room = LoginRoom(0, LoginRows.MOST_LOGIN_BYTES.toLong() - twoLogins, false)
+        assertEquals(LoginImport(2, 0, 3, 0), LoginImports.run(csvLogins(5), emptySet(), room, FakeSink()))
+    }
+
+    @Test
+    fun importsNothingIntoATruncatedView() = runTest {
+        val sink = FakeSink()
+        assertEquals(LoginImport(0, 0, 5, 0), LoginImports.run(csvLogins(5), emptySet(), LoginRoom(0, 0, true), sink))
+        assertEquals(emptyList<Int>(), sink.batches)
     }
 
     @Test
     fun stopsWhenABatchIsNotConfirmed() = runTest {
         val sink = FakeSink(publishes = { it.size - 1 })
-        val result = LoginImports.run(csvLogins(100), emptySet(), sink)
+        val result = LoginImports.run(csvLogins(100), emptySet(), empty, sink)
         assertEquals(listOf(64), sink.batches)
         assertEquals(LoginImport(63, 0, 0, 37), result)
     }
 
     @Test
-    fun countsTheRestAsFailedWhenSyncDisconnects() = runTest {
-        var live = true
-        val sink = FakeSink(publishes = { batch -> batch.size.also { live = false } }, alive = { live })
-        val result = LoginImports.run(csvLogins(100), emptySet(), sink)
-        assertEquals(LoginImport(64, 0, 0, 36), result)
+    fun keepsTheConfirmedCountWhenSyncClosesMidImport() = runTest {
+        val reached = ArrayList<LoginImport>()
+        val sink = FakeSink(publishes = { batch -> if (reached.size > 1) throw CancellationException() else batch.size })
+        runCatching { LoginImports.run(csvLogins(100), emptySet(), empty, sink, reached::add) }
+        assertEquals(LoginImport(64, 0, 0, 36), reached.last())
     }
 
     @Test
     fun stopsWhenTheQueueRefusesEverything() = runTest {
         val sink = FakeSink(capacity = 0)
-        assertEquals(LoginImport(0, 0, 0, 5), LoginImports.run(csvLogins(5), emptySet(), sink))
+        assertEquals(LoginImport(0, 0, 0, 5), LoginImports.run(csvLogins(5), emptySet(), empty, sink))
         assertEquals(emptyList<Int>(), sink.batches)
     }
 
@@ -168,13 +173,13 @@ class PasswordImportTest {
             passwordImportLine(PasswordImportOutcome.Done(LoginImport(1_204, 3, 0, 0), 1)),
         )
         assertEquals(
-            "Imported 1 password. 2 couldn’t be saved. Import the file again to retry.",
+            "Imported 1 password. 2 haven’t synced yet. Import the file again to finish.",
             passwordImportLine(PasswordImportOutcome.Done(LoginImport(1, 0, 0, 2), 0)),
         )
         assertEquals(
             "Imported 10 passwords. 20 didn’t fit. This phone holds up to 5,000 passwords, so import the rest on your desktop.",
             passwordImportLine(PasswordImportOutcome.Done(LoginImport(10, 0, 20, 0), 0)),
         )
-        assertEquals(PasswordsWords.importNone, passwordImportLine(PasswordImportOutcome.Done(LoginImport(0, 0, 0, 0), 0)))
+        assertEquals(PasswordsWords.importNone, passwordImportLine(PasswordImportOutcome.Done(LoginImport.NONE, 0)))
     }
 }

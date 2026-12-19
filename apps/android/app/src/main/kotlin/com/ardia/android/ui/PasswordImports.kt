@@ -34,51 +34,40 @@ internal object PasswordImports {
         data object Unreadable : FileRead
     }
 
-    private fun read(context: Context, file: Uri): FileRead {
-        val buffer = ByteArray(READ_CHUNK_BYTES)
-        return try {
-            val stream = context.contentResolver.openInputStream(file) ?: return FileRead.Unreadable
-            stream.use { input ->
-                val out = ByteArrayOutputStream()
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    out.write(buffer, 0, count)
-                    if (out.size() > PasswordCsv.LARGEST_FILE_BYTES) return FileRead.TooLarge
-                }
-                FileRead.Read(out.toByteArray())
+    private fun read(context: Context, file: Uri): FileRead = try {
+        context.contentResolver.openInputStream(file)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(READ_CHUNK_BYTES)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                out.write(buffer, 0, count)
+                if (out.size() > PasswordCsv.LARGEST_FILE_BYTES) return FileRead.TooLarge
             }
-        } catch (error: Exception) {
-            FileRead.Unreadable
-        } finally {
-            buffer.fill(0)
-        }
+            FileRead.Read(out.toByteArray())
+        } ?: FileRead.Unreadable
+    } catch (error: Exception) {
+        FileRead.Unreadable
     }
 
     private suspend fun save(read: PasswordCsvRead.Logins): PasswordImportOutcome {
+        if (read.logins.isEmpty()) return PasswordImportOutcome.Done(LoginImport.NONE, read.skipped)
         val sync = SyncController.active?.takeIf { it.savesLogins }
-        if (read.logins.isNotEmpty() && sync != null) {
-            val result = sync.importLogins(read.logins) ?: return PasswordImportOutcome.SyncNotReady
-            return PasswordImportOutcome.Done(result, read.skipped)
+        if (sync == null) {
+            read.logins.forEach { it.password.fill('\u0000') }
+            return PasswordImportOutcome.SyncNotReady
         }
-        read.logins.forEach { it.password.fill('\u0000') }
-        return if (read.logins.isEmpty()) PasswordImportOutcome.Done(LoginImport(0, 0, 0, 0), read.skipped) else PasswordImportOutcome.SyncNotReady
+        val result = sync.importLogins(read.logins) ?: return PasswordImportOutcome.SyncNotReady
+        return PasswordImportOutcome.Done(result, read.skipped)
     }
 
     suspend fun run(context: Context, file: Uri): PasswordImportOutcome = withContext(Dispatchers.IO) {
         when (val file = read(context, file)) {
             FileRead.TooLarge -> PasswordImportOutcome.TooLarge
             FileRead.Unreadable -> PasswordImportOutcome.Unreadable
-            is FileRead.Read -> {
-                val text = try {
-                    file.bytes.toString(Charsets.UTF_8)
-                } finally {
-                    file.bytes.fill(0)
-                }
-                when (val read = PasswordCsv.read(text)) {
-                    PasswordCsvRead.NotPasswords -> PasswordImportOutcome.NotPasswords
-                    is PasswordCsvRead.Logins -> save(read)
-                }
+            is FileRead.Read -> when (val read = PasswordCsv.read(file.bytes.toString(Charsets.UTF_8))) {
+                PasswordCsvRead.NotPasswords -> PasswordImportOutcome.NotPasswords
+                is PasswordCsvRead.Logins -> save(read)
             }
         }
     }

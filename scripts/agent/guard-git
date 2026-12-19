@@ -21,29 +21,107 @@ else:
         sys.exit(0)
 
 
+_GUARD_CONFIG_CACHE = {}
+_COMMON_DIR_CACHE = {}
+
+
+def existing_dir(directory):
+    while isinstance(directory, str) and directory and not os.path.isdir(directory):
+        parent = os.path.dirname(directory)
+        directory = None if parent == directory else parent
+    return directory if isinstance(directory, str) and directory and os.path.isdir(directory) else None
+
+
+def effective_guard_config(directory):
+    existing = existing_dir(directory)
+    if existing is None:
+        return None
+    key = os.path.realpath(existing)
+    if key in _GUARD_CONFIG_CACHE:
+        return _GUARD_CONFIG_CACHE[key]
+    result = None
+    try:
+        setting = subprocess.run(
+            ["git", "-C", existing, "config", "--bool", "--get", "ardia.agentGuards"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if setting.returncode == 0:
+            result = setting.stdout.strip() == "true"
+    except Exception:
+        result = None
+    _GUARD_CONFIG_CACHE[key] = result
+    return result
+
+
+def common_dir_of(directory):
+    existing = existing_dir(directory)
+    if existing is None:
+        return None
+    key = os.path.realpath(existing)
+    if key in _COMMON_DIR_CACHE:
+        return _COMMON_DIR_CACHE[key]
+    result = None
+    try:
+        found = subprocess.run(
+            ["git", "-C", existing, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if found.returncode == 0 and found.stdout.strip():
+            result = os.path.realpath(found.stdout.strip())
+    except Exception:
+        result = None
+    _COMMON_DIR_CACHE[key] = result
+    return result
+
+
+def common_dir_guard_config(common_dir):
+    if not common_dir:
+        return None
+    key = ("git-dir", os.path.realpath(common_dir))
+    if key in _GUARD_CONFIG_CACHE:
+        return _GUARD_CONFIG_CACHE[key]
+    result = None
+    try:
+        setting = subprocess.run(
+            ["git", "--git-dir", common_dir, "config", "--bool", "--get", "ardia.agentGuards"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if setting.returncode == 0:
+            result = setting.stdout.strip() == "true"
+    except Exception:
+        result = None
+    _GUARD_CONFIG_CACHE[key] = result
+    return result
+
+
+def target_guarded(directory):
+    if os.environ.get("ARDIA_AGENT_GUARDS") == "1":
+        return True
+    setting = effective_guard_config(directory)
+    if setting is not None:
+        return setting
+    target_common = common_dir_of(directory)
+    launched_for = os.environ.get("ARDIA_GUARD_COMMON_DIR")
+    if launched_for and (target_common is None or target_common == os.path.realpath(launched_for)):
+        if common_dir_guard_config(launched_for) is True:
+            return True
+    if effective_guard_config(cwd) is True:
+        cwd_common = common_dir_of(cwd)
+        if target_common is not None and target_common == cwd_common:
+            return True
+    return False
+
+
 def agent_guards_enabled(directories):
     if os.environ.get("ARDIA_AGENT_GUARDS") == "1":
         return True
-    places = []
-    for directory in directories:
-        while isinstance(directory, str) and directory and not os.path.isdir(directory):
-            parent = os.path.dirname(directory)
-            directory = None if parent == directory else parent
-        if isinstance(directory, str) and directory and ["-C", directory] not in places:
-            places.append(["-C", directory])
-    launched_for = os.environ.get("ARDIA_GUARD_COMMON_DIR")
-    if launched_for:
-        places.append(["--git-dir", launched_for])
-    for place in places or [[]]:
-        try:
-            setting = subprocess.run(
-                ["git", *place, "config", "--bool", "--get", "ardia.agentGuards"], capture_output=True, text=True, timeout=10
-            )
-        except Exception:
-            continue
-        if setting.returncode == 0 and setting.stdout.strip() == "true":
-            return True
-    return False
+    return any(target_guarded(directory) for directory in (directories or [cwd]))
 
 
 HOME = os.path.expanduser("~")
@@ -243,13 +321,16 @@ class Shell:
 
 
 def git_parts(words):
-    git_dir = None
+    git_dirs = []
     index = 1
     while index < len(words):
         word = value_of(words[index])
         if word == "-C" and index + 1 < len(words):
-            git_dir = words[index + 1]
+            git_dirs.append(words[index + 1])
             index += 2
+        elif word.startswith("-C") and len(word) > 2:
+            git_dirs.append(word[2:])
+            index += 1
         elif word == "-c" and index + 1 < len(words):
             index += 2
         elif word.startswith("-"):
@@ -257,8 +338,15 @@ def git_parts(words):
         else:
             break
     if index >= len(words):
-        return git_dir, None, []
-    return git_dir, value_of(words[index]), [value_of(word) for word in words[index + 1 :]]
+        return git_dirs, None, []
+    return git_dirs, value_of(words[index]), [value_of(word) for word in words[index + 1 :]]
+
+
+def resolve_git_dirs(base, git_dirs):
+    directory = base
+    for step in git_dirs:
+        directory = joined(directory, step)
+    return directory
 
 
 def destructive(subcommand, args):
@@ -344,8 +432,8 @@ def git_commands(text, start=None):
             name = value_of(current[0])
             running, skipped = split()
             if name == "git":
-                git_dir, subcommand, args = git_parts(current)
-                directories = [joined(shell.directory, git_dir) if git_dir else shell.directory for shell, _ in running]
+                git_dirs, subcommand, args = git_parts(current)
+                directories = [resolve_git_dirs(shell.directory, git_dirs) for shell, _ in running]
                 found.append((subcommand, args, directories))
             VISITED_DIRECTORIES.update(shell.directory for shell, _ in running)
             isolated = in_pipeline or terminator in NO_EFFECT
@@ -424,12 +512,24 @@ def shared_git_dir():
     return absolute_git_path(own_checkout, "--git-common-dir")
 
 
+def is_ardia_checkout(directory):
+    top = absolute_git_path(directory, "--show-toplevel")
+    return top is not None and os.path.isfile(os.path.join(top, "scripts", "agent", "guard-git"))
+
+
 def is_shared_checkout(directory, shared):
     existing = nearest_existing(directory)
     if existing is None:
         return False
     own = absolute_git_path(existing, "--git-dir")
-    return own is not None and own == shared
+    if own is None:
+        return False
+    if shared is not None and own == shared:
+        return True
+    if effective_guard_config(existing) is True and is_ardia_checkout(existing):
+        common = common_dir_of(existing)
+        return common is not None and own == common
+    return False
 
 
 FALLBACK_PATTERNS = [
@@ -458,8 +558,11 @@ def blocked_names():
         name = destructive(subcommand, args)
         if not name:
             continue
+        guarded = [directory for directory in directories if target_guarded(directory)]
+        if not guarded:
+            continue
         try:
-            if any(is_shared_checkout(directory, shared) for directory in directories):
+            if any(is_shared_checkout(directory, shared) for directory in guarded):
                 names.append(name)
         except Exception:
             names.append(name)
@@ -586,7 +689,7 @@ def ungated_take(text, depth=0):
 
 
 try:
-    ungated = None if PRE_PUSH or CHANGE_BASE else ungated_take(command)
+    ungated = None if PRE_PUSH or CHANGE_BASE or not any(target_guarded(d) for d in (VISITED_DIRECTORIES or {cwd})) else ungated_take(command)
 except Exception:
     ungated = None
 if ungated:
@@ -2036,6 +2139,41 @@ def unresolved_message(error):
 
 
 def unchecked_push():
+    try:
+        commands = git_commands(command)
+    except Exception as error:
+        if not PUSH_PATTERN.search(command) or not target_guarded(cwd):
+            return None
+        if MAIN_PUSH_VARIABLE in command and sets_main_override(command):
+            return inline_override_message()
+        overridden = push_config_override(command) if "push" in command else None
+        if overridden:
+            if os.environ.get(SKIP_VARIABLE) != "1":
+                return config_override_message(overridden)
+            log_skip(cwd)
+        try:
+            top = checkout_of(cwd)
+        except UnresolvedCheckout as unresolved:
+            return unresolved_message(unresolved)
+        head = verified_commit(top, "HEAD") if top else None
+        return judge_push(top, [(head, branch_of(top, "HEAD"))]) if head else unrunnable_guard("this push command", error)
+    guarded_pushes = []
+    for subcommand, args, directories in commands:
+        if subcommand != "push":
+            continue
+        guarded = [directory for directory in directories if target_guarded(directory)]
+        if guarded:
+            guarded_pushes.append((args, guarded))
+    if not guarded_pushes:
+        if not any(subcommand == "push" for subcommand, _, _ in commands) and target_guarded(cwd):
+            if MAIN_PUSH_VARIABLE in command and sets_main_override(command):
+                return inline_override_message()
+            overridden = push_config_override(command) if "push" in command else None
+            if overridden:
+                if os.environ.get(SKIP_VARIABLE) != "1":
+                    return config_override_message(overridden)
+                log_skip(cwd)
+        return None
     if MAIN_PUSH_VARIABLE in command and sets_main_override(command):
         return inline_override_message()
     overridden = push_config_override(command) if "push" in command else None
@@ -2043,20 +2181,7 @@ def unchecked_push():
         if os.environ.get(SKIP_VARIABLE) != "1":
             return config_override_message(overridden)
         log_skip(cwd)
-    try:
-        commands = git_commands(command)
-    except Exception as error:
-        if not PUSH_PATTERN.search(command):
-            return None
-        try:
-            top = checkout_of(cwd)
-        except UnresolvedCheckout as unresolved:
-            return unresolved_message(unresolved)
-        head = verified_commit(top, "HEAD") if top else None
-        return judge_push(top, [(head, branch_of(top, "HEAD"))]) if head else unrunnable_guard("this push command", error)
-    for subcommand, args, directories in commands:
-        if subcommand != "push":
-            continue
+    for args, directories in guarded_pushes:
         try:
             onto_main = main_push_from_command(args, directories)
         except UnresolvedCheckout as unresolved:
@@ -2084,7 +2209,7 @@ def unchecked_push():
 
 
 def unchecked_pre_push(lines):
-    guards_on = agent_guards_enabled([cwd])
+    guards_on = target_guarded(cwd)
     targets_main = any(len(line.split()) == 4 and line.split()[2] == MAIN_REF for line in lines)
     if not guards_on and not targets_main:
         return None
@@ -2241,6 +2366,8 @@ def unslotted_cargo_hint(text):
 
 
 def allow_with_hint():
+    if not any(target_guarded(d) for d in (VISITED_DIRECTORIES or {cwd})):
+        sys.exit(0)
     hint = " ".join(found for found in (ci_polling_hint(command), unslotted_cargo_hint(command)) if found)
     if hint:
         print(json.dumps({"systemMessage": hint, "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": hint}}))
@@ -2262,7 +2389,16 @@ def missing_upstream_age(directory):
 
 def commit_directories():
     try:
-        return next((directories for subcommand, args, directories in git_commands(command) if subcommand == "commit"), None)
+        return next(
+            (
+                guarded
+                for subcommand, args, directories in git_commands(command)
+                if subcommand == "commit"
+                for guarded in ([directory for directory in directories if target_guarded(directory)],)
+                if guarded
+            ),
+            None,
+        )
     except Exception:
         return None
 

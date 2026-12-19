@@ -54,6 +54,21 @@ pre_push_hook() {
   echo 'exec "$launcher" guard-git --pre-push "$@"'
 }
 
+is_managed_hook() {
+  [ -f "$1" ] || return 1
+  pre_push_hook | cmp -s - "$1" && return 0
+  grep -F 'ardia-guard/guard-launch' "$1" >/dev/null 2>&1 || return 1
+  awk '
+    NR == 1 && $0 == "#!/bin/sh" { next }
+    /^[[:space:]]*$/ { next }
+    /^[[:space:]]*# ardia-agent-guard/ { next }
+    /^launcher=".*ardia-guard\/guard-launch"$/ { next }
+    /^\[ -x "\$launcher" \] \|\| exit 0$/ { next }
+    /^exec "\$launcher" guard-git --pre-push "\$@"$/ { next }
+    { exit 1 }
+  ' "$1"
+}
+
 install_needed() {
   [ -f "$hook" ] || return 0
   [ "$self" -ef "$store/guard-launch" ] && return 1
@@ -72,24 +87,70 @@ install_hooks() {
     fi
   fi
   if [ -f "$hook" ]; then
-    grep 'ardia-guard/guard-launch' "$hook" >/dev/null 2>&1 || return 0
     if pre_push_hook | cmp -s - "$hook"; then
       touch "$hook"
       return 0
     fi
+    is_managed_hook "$hook" || return 0
   fi
   pre_push_hook >"$hook.$$" && chmod 755 "$hook.$$" && mv -f "$hook.$$" "$hook"
 }
 
+effective_guard_setting() {
+  val="$(git "$@" config --bool --get ardia.agentGuards 2>/dev/null)" || return 2
+  [ "$val" = true ] && return 0
+  return 1
+}
+
 guards_enabled() {
   [ "${ARDIA_AGENT_GUARDS:-}" = 1 ] && return 0
-  [ "$(git config --bool --get ardia.agentGuards 2>/dev/null)" = true ] && return 0
-  [ "$(git -C "$here" config --bool --get ardia.agentGuards 2>/dev/null)" = true ] && return 0
-  [ -n "$common" ] && [ "$(git --git-dir="$common" config --bool --get ardia.agentGuards 2>/dev/null)" = true ]
+  if git rev-parse --git-dir >/dev/null 2>&1; then
+    effective_guard_setting
+    return $?
+  fi
+  effective_guard_setting
+  status=$?
+  [ "$status" -ne 2 ] && return "$status"
+  if [ -n "${ARDIA_GUARD_COMMON_DIR:-}" ]; then
+    effective_guard_setting --git-dir="$ARDIA_GUARD_COMMON_DIR"
+    status=$?
+    [ "$status" -ne 2 ] && return "$status"
+  fi
+  if git -C "$here" rev-parse --git-dir >/dev/null 2>&1; then
+    effective_guard_setting -C "$here"
+    return $?
+  fi
+  [ -n "$common" ] && effective_guard_setting --git-dir="$common"
+}
+
+may_cross_checkout() {
+  case "$1" in
+    *git*)
+      case "$1" in
+        *-C* | *--git-dir* | *--work-tree* | *GIT_DIR* | *GIT_WORK_TREE* | *"cd "* | *"cd	"* | *pushd*) return 0 ;;
+      esac
+      ;;
+  esac
+  return 1
+}
+
+any_worktree_enabled() {
+  [ -n "$common" ] || return 1
+  git --git-dir="$common" worktree list --porcelain 2>/dev/null | {
+    while IFS= read -r line; do
+      case "$line" in
+        "worktree "*)
+          wt="${line#worktree }"
+          [ -d "$wt" ] && [ "$(git -C "$wt" config --bool --get ardia.agentGuards 2>/dev/null)" = true ] && exit 0
+          ;;
+      esac
+    done
+    exit 1
+  }
 }
 
 remove_our_hook() {
-  [ -f "$hook" ] && pre_push_hook | cmp -s - "$hook" && rm -f "$hook"
+  is_managed_hook "$hook" && rm -f "$hook"
   return 0
 }
 
@@ -109,7 +170,7 @@ case "$name" in
       echo "guard-launch: could not clear ardia.agentGuards in $common/config; the guards and the pre-push hook stay" >&2
       exit 1
     fi
-    if guards_enabled; then
+    if guards_enabled || any_worktree_enabled; then
       echo "guard-launch: this clone's setting is cleared, but ARDIA_AGENT_GUARDS=1, a worktree or a global ardia.agentGuards still turns the guards on, so the pre-push hook stays" >&2
       exit 0
     fi
@@ -121,13 +182,34 @@ esac
 
 pre_push=0
 [ "$name" = guard-git ] && [ "${1:-}" = --pre-push ] && pre_push=1
+change_base=0
+[ "$name" = guard-git ] && [ "${1:-}" = --change-base ] && change_base=1
 if guards_enabled; then
   if [ "$name" = --install ]; then
     install_hooks
     exit 0
   fi
   [ -n "$common" ] && install_needed && install_hooks
+elif [ "$change_base" -eq 1 ]; then
+  if [ -n "$blob" ] && [ -x "$store/$name-$blob" ]; then
+    exec "$store/$name-$blob" "$@"
+  fi
+  [ -x "$here/$name" ] && exec "$here/$name" "$@"
+  exit 0
 elif [ "$pre_push" -ne 1 ]; then
+  if [ "$name" = guard-git ]; then
+    payload="$(cat)"
+    if may_cross_checkout "$payload"; then
+      if [ -n "$blob" ] && [ -x "$store/$name-$blob" ]; then
+        printf '%s' "$payload" | "$store/$name-$blob" "$@"
+        exit $?
+      fi
+      if [ -x "$here/$name" ]; then
+        printf '%s' "$payload" | "$here/$name" "$@"
+        exit $?
+      fi
+    fi
+  fi
   exit 0
 fi
 

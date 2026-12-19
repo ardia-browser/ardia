@@ -156,7 +156,7 @@ private fun ResizeButton(modifier: Modifier, expand: Boolean, enabled: Boolean, 
     FilledTonalButton(
         onClick = click,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier,
         shape = if (expand) Corners.leading(inner, outer) else Corners.leading(outer, inner),
         contentPadding = PaddingValues(horizontal = Spacing.hairline),
     ) {

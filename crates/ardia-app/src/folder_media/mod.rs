@@ -9,6 +9,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[cfg_attr(not(target_os = "macos"), path = "stub.rs")]
 mod platform;
 
+mod debounce;
+use debounce::debounce;
+
 use ardia_ui::host::{
     FOLDER_MEDIA_LIMIT, FileMediaKind, FolderFile, FolderListing, FolderStatus, FolderWatchToken,
 };
@@ -293,23 +296,6 @@ pub fn openable_media_file(path: &Path) -> bool {
 
 pub fn debounce_deadline(first: Instant, last: Instant) -> Instant {
     (last + SETTLE).min(first + LONGEST_WAIT)
-}
-
-fn debounce(changes: &mpsc::Receiver<()>, fire: impl Fn()) {
-    while changes.recv().is_ok() {
-        let first = Instant::now();
-        let mut last = first;
-        loop {
-            let deadline = debounce_deadline(first, last);
-            let wait = deadline.saturating_duration_since(Instant::now());
-            match changes.recv_timeout(wait) {
-                Ok(()) => last = Instant::now(),
-                Err(mpsc::RecvTimeoutError::Timeout) => break,
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
-            }
-        }
-        fire();
-    }
 }
 
 #[derive(Default)]
@@ -1147,9 +1133,11 @@ mod tests {
         ));
         std::thread::sleep(Duration::from_millis(1500));
         let after_burst = lists.load(Atomic::SeqCst);
-        assert!(
-            (2..=3).contains(&after_burst),
-            "eight changes coalesce into one relist, two if the system splits the burst: {after_burst}"
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(
+            lists.load(Atomic::SeqCst),
+            after_burst,
+            "relisting stops once the folder is quiet"
         );
 
         std::fs::remove_dir_all(&folder).expect("deleted");

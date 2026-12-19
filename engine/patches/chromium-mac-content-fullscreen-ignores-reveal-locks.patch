@@ -1,0 +1,126 @@
+Backport of Chromium c21ce71e1b (crbug.com/482839673, crrev.com/c/8414416, main@{#1762111}):
+content fullscreen hides top chrome on the Mac even while a reveal lock is held.
+Without it an installed web app's window kept an empty titlebar band over a full-screen video.
+
+diff --git a/components/remote_cocoa/app_shim/immersive_mode_controller_cocoa.h b/components/remote_cocoa/app_shim/immersive_mode_controller_cocoa.h
+--- a/components/remote_cocoa/app_shim/immersive_mode_controller_cocoa.h
++++ b/components/remote_cocoa/app_shim/immersive_mode_controller_cocoa.h
+@@ -142,12 +142,6 @@ class REMOTE_COCOA_APP_SHIM_EXPORT ImmersiveModeControllerCocoa
+   }
+ 
+  protected:
+-  // Used by derived classes to manually set last_used_style_. Typically this is
+-  // used while a RevealLock is active, allowing for a style change after the
+-  // last RevealLock has been released.
+-  void set_last_used_style(std::optional<mojom::ToolbarVisibilityStyle> style) {
+-    last_used_style_ = style;
+-  }
+   std::optional<mojom::ToolbarVisibilityStyle> last_used_style() {
+     return last_used_style_;
+   }
+diff --git a/components/remote_cocoa/app_shim/immersive_mode_controller_cocoa.mm b/components/remote_cocoa/app_shim/immersive_mode_controller_cocoa.mm
+--- a/components/remote_cocoa/app_shim/immersive_mode_controller_cocoa.mm
++++ b/components/remote_cocoa/app_shim/immersive_mode_controller_cocoa.mm
+@@ -94,8 +94,10 @@ void CloseNSPopovers(NSWindow* parent_window) {
+ 
+ - (void)setRevealAmount:(double)revealAmount {
+   [super setRevealAmount:revealAmount];
+-  _immersive_mode_controller->OnMenuBarRevealChanged();
+-  _immersive_mode_controller->OnToolbarRevealMaybeChanged();
++  if (_immersive_mode_controller) {
++    _immersive_mode_controller->OnMenuBarRevealChanged();
++    _immersive_mode_controller->OnToolbarRevealMaybeChanged();
++  }
+ }
+ 
+ - (void)setVisibility:(remote_cocoa::mojom::ToolbarVisibilityStyle)style {
+@@ -110,6 +112,7 @@ void CloseNSPopovers(NSWindow* parent_window) {
+       break;
+     case remote_cocoa::mojom::ToolbarVisibilityStyle::kNone:
+       self.hidden = YES;
++      self.fullScreenMinHeight = 0;
+       break;
+   }
+   _immersive_mode_controller->OnToolbarRevealMaybeChanged();
+@@ -385,17 +388,15 @@ void ImmersiveModeControllerCocoa::UpdateToolbarVisibility(
+     return;
+   }
+ 
+-  // Only make changes if there are no outstanding reveal locks.
+-  if (reveal_lock_count_ > 0) {
++  // Content fullscreen keeps top chrome hidden by ignoring reveal locks.
++  SetIgnoreRevealLocks(style.value() == mojom::ToolbarVisibilityStyle::kNone);
++  if (!ignore_reveal_locks_ && reveal_lock_count_ > 0) {
+     return;
+   }
++  [immersive_mode_titlebar_view_controller_ setVisibility:style.value()];
+ 
+   switch (style.value()) {
+     case mojom::ToolbarVisibilityStyle::kAlways:
+-      SetIgnoreRevealLocks(false);
+-      [immersive_mode_titlebar_view_controller_
+-          setVisibility:mojom::ToolbarVisibilityStyle::kAlways];
+-
+       // Top chrome is removed from the content view when the browser window
+       // starts the fullscreen transition, however the request is asynchronous
+       // and sometimes top chrome is still present in the content view when the
+@@ -419,16 +420,9 @@ void ImmersiveModeControllerCocoa::UpdateToolbarVisibility(
+       }
+       break;
+     case mojom::ToolbarVisibilityStyle::kAutohide:
+-      SetIgnoreRevealLocks(false);
+-      [immersive_mode_titlebar_view_controller_
+-          setVisibility:mojom::ToolbarVisibilityStyle::kAutohide];
+       browser_window_.styleMask |= NSWindowStyleMaskFullSizeContentView;
+       break;
+     case mojom::ToolbarVisibilityStyle::kNone:
+-      SetIgnoreRevealLocks(true);
+-      [immersive_mode_titlebar_view_controller_
+-          setVisibility:mojom::ToolbarVisibilityStyle::kNone];
+-      UpdateThinControllerVisibility();
+       break;
+   }
+ }
+@@ -602,6 +596,9 @@ void ImmersiveModeControllerCocoa::RevealUnlocked() {
+ }
+ 
+ bool ImmersiveModeControllerCocoa::IsToolbarRevealed() {
++  if (immersive_mode_titlebar_view_controller_.hidden) {
++    return false;
++  }
+   // If `fullScreenMinHeight` is greater than 0, "Always Show Toolbar in Full
+   // Screen" is enabled or there is an active reveal lock. If `revealAmount` >
+   // 0, the toolbar is revealed because of mouse hovering. In each case, the
+diff --git a/components/remote_cocoa/app_shim/immersive_mode_tabbed_controller_cocoa.mm b/components/remote_cocoa/app_shim/immersive_mode_tabbed_controller_cocoa.mm
+--- a/components/remote_cocoa/app_shim/immersive_mode_tabbed_controller_cocoa.mm
++++ b/components/remote_cocoa/app_shim/immersive_mode_tabbed_controller_cocoa.mm
+@@ -160,14 +160,6 @@ void ImmersiveModeTabbedControllerCocoa::UpdateToolbarVisibility(
+     return;
+   }
+ 
+-  // Don't make changes when a reveal lock is active. Do update the
+-  // `last_used_style` so the style will be updated once all outstanding reveal
+-  // locks are released.
+-  if (reveal_lock_count() > 0) {
+-    set_last_used_style(style);
+-    return;
+-  }
+-
+   // TODO(crbug.com/40261565): A NSTitlebarAccessoryViewController hosted
+   // in the titlebar, as opposed to above or below it, does not hide/show when
+   // using the `hidden` property. Instead we must entirely remove the view
+@@ -180,7 +172,13 @@ void ImmersiveModeTabbedControllerCocoa::UpdateToolbarVisibility(
+       break;
+     case mojom::ToolbarVisibilityStyle::kAutohide:
+       AddController();
+-      TitlebarHide();
++      // An outstanding reveal lock keeps top chrome on screen. The titlebar is
++      // hidden later, once the last lock is released and RevealUnlocked() runs.
++      if (reveal_lock_count() > 0) {
++        TitlebarReveal();
++      } else {
++        TitlebarHide();
++      }
+       break;
+     case mojom::ToolbarVisibilityStyle::kNone:
+       RemoveController();

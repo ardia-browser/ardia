@@ -10,7 +10,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$exe = Join-Path (Resolve-Path -LiteralPath $App).Path "Ardia.exe"
+$appRoot = (Resolve-Path -LiteralPath $App).Path
+$exe = Join-Path $appRoot "Ardia.exe"
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "'$App' has no Ardia.exe" }
 if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) "ArdiaApp.dll") -PathType Leaf)) { throw "'$App' has no ArdiaApp.dll" }
 
@@ -272,12 +273,12 @@ try {
     if ($proc.HasExited) { throw "Ardia.exe exited early with code $($proc.ExitCode) while waiting for uBlock Origin" }
     $blocker = (Invoke-PipeRequest $writer $reader $reqId "features.status" @{}).adBlocker
     $reqId += 1
-    $blockerReady = [bool]($blocker -and $blocker.loaded -and $blocker.ready -and $blocker.enabled -and $blocker.enabledLists -gt 0 -and -not $blocker.error)
+    $blockerReady = [bool]($blocker -and $blocker.loaded -and $blocker.ready -and $blocker.enabled -and $blocker.settingsAvailable -and $blocker.enabledLists -gt 0 -and -not $blocker.error)
     if ($blockerReady) { break }
     Start-Sleep -Milliseconds 250
   } while ((Get-Date) -lt $blockerDeadline)
-  $blockerState = "loaded=$($blocker.loaded), ready=$($blocker.ready), enabled=$($blocker.enabled), lists $($blocker.enabledLists)/$($blocker.lists), $($blocker.networkFilters) network filters, error='$($blocker.error)'"
-  if (-not $blockerReady) { throw "the built-in uBlock Origin isn't loaded, ready and on within $TimeoutSeconds s ($blockerState)" }
+  $blockerState = "loaded=$($blocker.loaded), ready=$($blocker.ready), enabled=$($blocker.enabled), settingsAvailable=$($blocker.settingsAvailable), lists $($blocker.enabledLists)/$($blocker.lists), $($blocker.networkFilters) network filters, error='$($blocker.error)'"
+  if (-not $blockerReady) { throw "the built-in uBlock Origin or its settings weren't ready within $TimeoutSeconds s ($blockerState)" }
   $results.Add("PASS  features.status -> uBlock Origin $blockerState")
 
   $blockerTab = Invoke-PipeRequest $writer $reader $reqId "new_tab" @{ url = $blockerUrl }
@@ -372,7 +373,7 @@ try {
     }
   }
   $blockerReport = [ordered]@{
-    app = Split-Path -Parent $exe
+    app = $appRoot
     dataDir = $dataDir
     testBuild = [bool]$testCopy
     status = $blocker

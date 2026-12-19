@@ -285,6 +285,44 @@ pub fn window_options(spec: WindowSpec) -> WindowOptions {
     }
 }
 
+impl BrowserWindowView {
+    pub(super) fn drop_extensions(&self, paths: Vec<String>, cx: &mut gpui::Context<Self>) {
+        if !crate::host_data::crx_candidates(&paths) {
+            return;
+        }
+        let Some(browser) = self.state.window(self.window_id.as_str()) else {
+            return;
+        };
+        let profile = browser.profile_id.clone();
+        if profile.is_incognito() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let paths = cx
+                .background_executor()
+                .spawn(async move { crate::host_data::crx_paths(&paths).then_some(paths) })
+                .await;
+            let Some(paths) = paths else { return };
+            let _ = this.update(cx, |view, _| {
+                let state = view.host.store().snapshot();
+                if state
+                    .window(view.window_id.as_str())
+                    .is_some_and(|w| w.profile_id == profile)
+                {
+                    for path in paths {
+                        view.host
+                            .extension_command(crate::host::ExtensionCommand::InstallCrx {
+                                window: view.window_id.clone(),
+                                path,
+                            });
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

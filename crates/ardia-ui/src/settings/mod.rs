@@ -357,6 +357,7 @@ impl SettingsWindowView {
                 if !window.is_window_active() {
                     this.stop_recording(cx);
                 } else {
+                    this.extras.pairing_probe = None;
                     this.refresh_system();
                 }
                 this.sync(Topics::ALL, window, cx)
@@ -2645,6 +2646,7 @@ impl SettingsWindowView {
 impl Render for SettingsWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::chrome_slots::sync_thread(cx);
+        self.refresh_pairing(cx);
         self.sections.track(self.pane);
         self.report_pane(window.is_window_active());
         crate::profiled::profiled_root(

@@ -1219,14 +1219,25 @@ test("GPUI lint keeps the design diff base, pattern rules, workspace and embedde
   const { steps } = YAML.parse(workflow("gpui.yml")).jobs.lint;
   const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
   assert.equal(checkout["fetch-depth"], 2);
+  assert.equal(checkout["sparse-checkout-cone-mode"], undefined);
   assert.equal(steps.find((step) => step.run?.includes("gpui-checks.sh lint")).env.ARDIA_DESIGN_BASE, "HEAD^1");
-  const selected = sparseSelection(t, () => checkout);
+  const dir = mkdtempSync(join(tmpdir(), "lint-sparse-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: dir }).status, 0);
+  const configured = spawnSync("git", ["sparse-checkout", "set", "--cone", "--stdin"], {
+    cwd: dir, input: checkout["sparse-checkout"], encoding: "utf8",
+  });
+  assert.equal(configured.status, 0, configured.stderr);
   const files = tracked();
+  const checked = spawnSync("git", ["sparse-checkout", "check-rules"], {
+    cwd: dir, input: files.join("\n") + "\n", encoding: "utf8",
+  });
+  assert.equal(checked.status, 0, checked.stderr);
   const { inputs } = embeddedInputs();
   const required = new Set(["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "clippy.toml", "rustfmt.toml", "sgconfig.yml",
     ...files.filter((path) => /^(crates|third_party|packages\/core-rs|scripts|tools\/lint-rules|\.github\/actions)\//.test(path)),
     ...inputs.flatMap((input) => input.reads)]);
-  const kept = new Set(selected("lint", files));
+  const kept = new Set(checked.stdout.trim().split("\n"));
   assert.deepEqual(files.filter((path) => required.has(path) && !kept.has(path)), []);
   assert.ok(![...kept].some((path) => /^apps\/(site|videos|iphone|phone)\//.test(path)));
 });

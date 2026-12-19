@@ -16,8 +16,8 @@ function slot(args, env = {}) {
   return spawnSync("python3", ["-I", slotScript, ...args], { encoding: "utf8", env: { ...process.env, ...env } });
 }
 
-function waitFor(test, what) {
-  const deadline = Date.now() + 30_000;
+function waitFor(test, what, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
   return new Promise((resolveWait, rejectWait) => {
     const poll = () => {
       if (test()) return resolveWait();
@@ -29,7 +29,32 @@ function waitFor(test, what) {
 }
 
 function exitOf(child) {
-  return new Promise((resolveExit) => child.on("exit", (code) => resolveExit(code)));
+  return new Promise((resolveExit) => child.on("exit", (code, signal) => resolveExit(code ?? signal)));
+}
+
+async function reap(children, exits, release) {
+  writeFileSync(release, "");
+  let bounded;
+  const settled = await Promise.race([
+    Promise.all(exits).then(() => true),
+    new Promise((resolveLate) => {
+      bounded = setTimeout(() => resolveLate(false), 10_000);
+    }),
+  ]);
+  clearTimeout(bounded);
+  if (!settled) {
+    for (const child of children) {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    }
+  }
+  return Promise.all(exits);
+}
+
+function slotJob(dir, slots, body, env) {
+  return spawn("python3", ["-I", slotScript, "--dir", dir, "--slots", String(slots), "--poll", "0.02", "--", "sh", "-c", body], {
+    env: { ...process.env, ...env },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
 }
 
 async function runJobs(name, slots, jobs, releaseWhenRunning) {
@@ -41,15 +66,15 @@ async function runJobs(name, slots, jobs, releaseWhenRunning) {
   mkdirSync(seen, { recursive: true });
   const body = 'mkdir "$RUN/$JOB" && ls "$RUN" | wc -l | tr -d " " > "$SEEN/$JOB" && while [ ! -e "$RELEASE" ]; do sleep 0.02; done && rmdir "$RUN/$JOB"';
   const children = Array.from({ length: jobs }, (_, job) =>
-    spawn("python3", ["-I", slotScript, "--dir", join(root, "slots"), "--slots", String(slots), "--poll", "0.02", "--", "sh", "-c", body], {
-      env: { ...process.env, RUN: running, SEEN: seen, RELEASE: release, JOB: String(job) },
-      stdio: ["ignore", "ignore", "pipe"],
-    }),
+    slotJob(join(root, "slots"), slots, body, { RUN: running, SEEN: seen, RELEASE: release, JOB: String(job) }),
   );
   const exits = children.map(exitOf);
-  await waitFor(() => readdirSync(running).length >= releaseWhenRunning, `${releaseWhenRunning} jobs running at once`);
-  writeFileSync(release, "");
-  const codes = await Promise.all(exits);
+  let codes;
+  try {
+    await waitFor(() => readdirSync(running).length >= releaseWhenRunning, `${releaseWhenRunning} jobs running at once`);
+  } finally {
+    codes = await reap(children, exits, release);
+  }
   const counts = readdirSync(seen).map((job) => Number(readFileSync(join(seen, job), "utf8")));
   return { codes, counts };
 }
@@ -91,6 +116,29 @@ test("a slot whose holder was killed is free again", () => {
   assert.equal(killed.status, 137);
   assert.ok(existsSync(join(dir, "slot-0")));
   assert.equal(slot(["--dir", dir, "--slots", "1", "--", "true"]).status, 0);
+});
+
+test("a command whose wrapper was killed keeps its slot until the command itself ends", async () => {
+  const root = join(scratch, "orphan");
+  mkdirSync(root, { recursive: true });
+  const env = { STARTED: join(root, "started"), SECOND: join(root, "second"), RELEASE: join(root, "release"), SAW: join(root, "saw") };
+  const first = slotJob(join(root, "slots"), 1, 'touch "$STARTED"; while [ ! -e "$RELEASE" ]; do sleep 0.02; done; if [ -e "$SECOND" ]; then echo yes; else echo no; fi > "$SAW"', env);
+  const children = [first];
+  const exits = [exitOf(first)];
+  try {
+    await waitFor(() => existsSync(env.STARTED), "the first command to start");
+    first.kill("SIGKILL");
+    await exits[0];
+    const second = slotJob(join(root, "slots"), 1, 'touch "$SECOND"', env);
+    children.push(second);
+    exits.push(exitOf(second));
+    await waitFor(() => existsSync(env.SECOND), "the second command to start", 1_500).catch(() => {});
+  } finally {
+    await reap(children, exits, env.RELEASE);
+  }
+  await waitFor(() => existsSync(env.SAW), "the orphaned first command to finish");
+  assert.equal(readFileSync(env.SAW, "utf8").trim(), "no", "the second command took the slot while the first was still running");
+  assert.ok(existsSync(env.SECOND), "the second command never ran once the slot was free");
 });
 
 test("every Ardia a Linux workflow step starts in the background holds a browser slot", () => {

@@ -14,7 +14,8 @@ DESCRIPTION = (
     "(--slots, else ARDIA_BROWSER_SLOTS, else half the CPUs this process may use, at least one)."
 )
 EPILOG = (
-    "A slot is a flock on DIR/slot-<i>, so a check that dies frees it. The command's exit status comes back, "
+    "A slot is a flock on DIR/slot-<i> that the command inherits, so it stays taken while the command or anything "
+    "it started runs, even if this wrapper dies, and frees itself once they are gone. The command's exit status comes back, "
     "and a command killed by a signal exits 128 plus that signal."
 )
 
@@ -53,8 +54,8 @@ def acquire(directory, slots, poll_seconds, sleep=time.sleep):
         sleep(poll_seconds)
 
 
-def run_holding_slot(command):
-    child = subprocess.Popen(command)
+def run_holding_slot(command, slot_fd):
+    child = subprocess.Popen(command, close_fds=True, pass_fds=(slot_fd,))
 
     def forward(signum, _frame):
         if child.poll() is None:
@@ -92,7 +93,7 @@ def main(argv=None):
     index, fd = acquire(args.dir, slots, args.poll)
     try:
         print(f"browser slot {index + 1}/{slots} after {time.monotonic() - started:.1f} s", file=sys.stderr, flush=True)
-        return run_holding_slot(args.command)
+        return run_holding_slot(args.command, fd)
     finally:
         os.close(fd)
 

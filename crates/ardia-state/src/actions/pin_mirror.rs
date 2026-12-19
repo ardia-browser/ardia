@@ -885,6 +885,7 @@ impl Tx<'_> {
             let mut found = same
                 .iter()
                 .find(|m| m.page.has_page())
+                .or_else(|| same.iter().find(|m| !pin_home(m).is_empty()))
                 .or_else(|| same.first())
                 .map(|m| Arc::clone(m));
             if found.is_none() && tile {
@@ -911,14 +912,15 @@ impl Tx<'_> {
                         .clone()
                         .filter(|u| !u.is_empty())
                         .or_else(|| tile.then(|| src.url.clone()))
-                        .filter(|u| !u.is_empty());
+                        .filter(|u| !u.is_empty())
+                        .or_else(|| super::pin_homes::pin_home_of(&t, true));
                     if let Some(home) = pinned_url.as_deref()
                         && t.pinned_url != pinned_url
                     {
                         self.update_pane_origin_url(&t.id, home);
                     }
                     let target = if tile {
-                        Some(pin_home(src).to_owned())
+                        pinned_url.clone()
                     } else {
                         src.pinned_url
                             .as_deref()

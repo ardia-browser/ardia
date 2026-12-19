@@ -821,6 +821,43 @@ fn moving_a_split_group_to_another_profile_keeps_its_panes_unpinned() {
 }
 
 #[test]
+fn a_moved_top_app_merged_with_its_blank_mirror_keeps_its_page_as_home() {
+    use Op::*;
+    for asleep in [false, true] {
+        let mut ops = vec![
+            OpenWindow(0, false),
+            Pin(151, 1),
+            Move(121, 188, 1),
+            Commit(187, false),
+        ];
+        if asleep {
+            ops.extend([Activate(0), Sleep(1)]);
+        }
+        ops.extend([Pin(0, 2), Group(vec![16, 189])]);
+        let mut w = World::new();
+        w.open();
+        for op in &ops {
+            if let Some(action) = action(&w.state, op) {
+                w.act(action);
+            }
+        }
+        let tiles: Vec<_> = w
+            .state
+            .tabs
+            .values()
+            .filter(|t| t.pin.is_some())
+            .map(|t| (t.url.as_str(), t.pinned_url.as_deref()))
+            .collect();
+        assert_eq!(
+            tiles,
+            [("https://commit2.com/", Some("https://commit2.com/"))],
+            "asleep: {asleep}"
+        );
+        restores_each_window_unchanged(&ops).unwrap();
+    }
+}
+
+#[test]
 fn moving_a_block_that_names_a_tab_twice_lists_it_once() {
     use Op::*;
     replay(&[

@@ -966,6 +966,11 @@ impl Layout {
             .collect()
     }
 
+    fn stop_hiding(&mut self, id: NativeViewId) {
+        self.placements
+            .retain(|(placed, placement, _)| *placed != id || placement.is_some());
+    }
+
     pub(super) fn set_traffic_light(&mut self, request: Option<TrafficLightRequest>) {
         self.traffic_light = request;
         if request.is_some() {
@@ -1625,9 +1630,7 @@ pub(super) fn wake_behind(
     }
     let prepared = {
         let mut lock = window_state.lock();
-        if lock.closed.load(std::sync::atomic::Ordering::Acquire)
-            || !lock.deferred_presents.is_empty()
-        {
+        if lock.closed.load(std::sync::atomic::Ordering::Acquire) {
             return false;
         }
         let Some((mut placement, behind_ptr)) = lock
@@ -1668,6 +1671,8 @@ pub(super) fn wake_behind(
         let gpui_view = lock.native_view.as_ptr();
         lock.native_views.stacked.clear();
         lock.native_views.drew_since_pointer_check = true;
+        lock.deferred_presents
+            .revise_layouts(|layout| layout.stop_hiding(id));
         (gpui_view, view, container, behind_ptr, placement, corners)
     };
     let (gpui_view, view, container, behind_ptr, placement, corners) = prepared;

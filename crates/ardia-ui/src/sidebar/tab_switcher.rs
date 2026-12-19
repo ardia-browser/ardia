@@ -694,6 +694,9 @@ fn listen_for_keys(cx: &mut App) {
         let Some((key, emit)) = target.filter(|(key, _)| is_open(key)) else {
             return;
         };
+        if crate::keybindings::is_switcher_shortcut(event, cx) {
+            return;
+        }
         let keystroke = &event.keystroke;
         match keystroke.key.as_str() {
             "escape" => {
@@ -710,9 +713,11 @@ fn listen_for_keys(cx: &mut App) {
                 move_focus(&key, if keystroke.key == "right" { 1 } else { -1 });
                 window.refresh();
             }
-            "w" if keystroke.modifiers.control || keystroke.modifiers.platform => {
+            "w" if keystroke.modifiers == gpui::Modifiers::control()
+                || keystroke.modifiers == gpui::Modifiers::command() =>
+            {
                 cx.stop_propagation();
-                if take_close_press(&key) {
+                if !event.is_held && take_close_press(&key) {
                     emit.send(Msg::command(CLOSE_ROW_ID), window, cx);
                 }
             }

@@ -251,6 +251,7 @@ fn present_ready(window_state: &Rc<Mutex<MacWindowState>>) {
     let Some((present, mut layout)) = lock.deferred_presents.take_ready() else {
         if lock.deferred_presents.needs_replacement()
             && !lock.closed.load(std::sync::atomic::Ordering::Acquire)
+            && !lock.keeps_drawables_parked()
             && lock.commit_request.request()
         {
             drop(lock);
@@ -595,7 +596,9 @@ mod tests {
                     frame.present();
                     self.placed.extend(layout.0);
                 }
-                None => self.replacement_owed |= self.queue.needs_replacement(),
+                None => {
+                    self.replacement_owed |= !self.parked && self.queue.needs_replacement();
+                }
             }
         }
 
@@ -646,11 +649,12 @@ mod tests {
         fn settle(&mut self) {
             while self.finish_gpu(false) {}
             self.serve_replacement();
+            self.draw(Placements(vec![]), false);
         }
     }
 
     #[test]
-    fn every_planned_layout_reaches_its_page_once_the_gpu_and_run_loop_settle_parked_or_not() {
+    fn the_next_draw_places_every_layout_a_frame_left_behind_parked_or_not() {
         const EVENTS: u32 = 6;
         const STEPS: u32 = 6;
         for sequence in 0..EVENTS.pow(STEPS) {

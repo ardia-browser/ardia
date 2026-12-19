@@ -4880,11 +4880,16 @@ impl BrowserWindowView {
             );
             let hold = !is_peek && self.full_screen_page().is_none() && held_page.is_some();
             pane.configure(&page, !is_peek, hold);
+            let peek_bar = crate::content::peek_overlay::has_bar(state.settings.peek_buttons);
             let hole = if is_peek {
                 self.peek_motion
                     .frame()
                     .map_or_else(gpui::Corners::default, |frame| {
-                        crate::content::peek_overlay::peek_native_hole(&frame, layout.frame.inset)
+                        crate::content::peek_overlay::peek_native_hole(
+                            &frame,
+                            layout.frame.inset,
+                            peek_bar,
+                        )
                     })
             } else {
                 gpui::Corners::default()
@@ -4902,6 +4907,7 @@ impl BrowserWindowView {
                         crate::content::peek_overlay::peek_native_corners(
                             &frame,
                             layout.frame.inset,
+                            peek_bar,
                         )
                     },
                 )

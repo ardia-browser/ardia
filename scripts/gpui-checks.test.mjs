@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -168,8 +168,10 @@ test("the macOS app test group runs the built dispatcher once per case and keeps
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.ok(result.cargo.some((line) => line.endsWith("--bins --test integration --test refusal_dialog_attached")));
   const calls = result.calls.filter((line) => line.startsWith("dispatch "));
-  assert.equal(new Set(calls).size, 10);
-  assert.equal(calls.length, 10);
+  const expected = readdirSync(join(repo, "crates/ardia-app/tests/macos_harnesses"))
+    .filter((name) => name.endsWith(".rs") && name !== "main.rs")
+    .map((name) => `dispatch ${name.slice(0, -3)}`);
+  assert.deepEqual(calls.sort(), expected.sort());
   assert.ok(calls.includes("dispatch quit_question_attached"));
 });
 

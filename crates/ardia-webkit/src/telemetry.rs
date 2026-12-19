@@ -142,6 +142,7 @@ pub const WEBKIT_BLOCKER_COUNTS: &[(&str, &str)] = &[
 pub const ENGINE_FIELDS: &[&str] = &[
     "engine_switches",
     "engine_switches_to_webkit",
+    "engine_switches_to_ladybird",
     "engine_switches_hidden",
     "engine_switch_ms_total",
     "engine_switch_ms_max",
@@ -290,6 +291,8 @@ pub fn note_engine_swap(to: PageEngine, swap: EngineSwap) {
         add(t, "engine_switches", 1);
         if to == PageEngine::Webkit {
             add(t, "engine_switches_to_webkit", 1);
+        } else if to == PageEngine::Ladybird {
+            add(t, "engine_switches_to_ladybird", 1);
         }
         if swap.hidden {
             add(t, "engine_switches_hidden", 1);

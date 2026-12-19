@@ -2,6 +2,8 @@
 pub(super) mod applescript_main_thread;
 #[path = "../hosted_input.rs"]
 pub(super) mod hosted_input;
+#[path = "../ladybird_native.rs"]
+pub(super) mod ladybird_native;
 #[path = "../native_popover_size.rs"]
 pub(super) mod native_popover_size;
 #[path = "../native_windows.rs"]

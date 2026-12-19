@@ -1961,6 +1961,9 @@ impl AppCoordinator {
         to: PageEngine,
         still: StillWanted,
     ) -> LocalBoxFuture<'static, u64> {
+        if to == PageEngine::Ladybird {
+            return futures::future::ready(0).boxed_local();
+        }
         finish_sign_in_carry(self.carry_origin_while(binding, origin, to, still), to)
     }
 
@@ -1971,10 +1974,18 @@ impl AppCoordinator {
         to: PageEngine,
         still: Option<StillWanted>,
     ) -> LocalBoxFuture<'static, u64> {
+        if to == PageEngine::Ladybird
+            || tab_engine(&self.store().snapshot(), tab.as_str()) == PageEngine::Ladybird
+        {
+            return futures::future::ready(0).boxed_local();
+        }
         finish_sign_in_carry(self.carry_for_tab(tab, url, to, still), to)
     }
 
     pub fn carry_recent_sites(self: &Arc<Self>, to: PageEngine) -> LocalBoxFuture<'static, ()> {
+        if to == PageEngine::Ladybird {
+            return futures::future::ready(()).boxed_local();
+        }
         let from = other(to);
         let data_dir = self.config().data_dir.clone();
         let mut jobs: Vec<(String, String, f64)> = with_ledger(data_dir.as_deref(), |ledger| {

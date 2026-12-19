@@ -49,6 +49,7 @@ BRACE_TOKEN = re.compile(r'''[{}"']|/[*/]|b?r#*"|b"''')
 MACOS_APP_CASES = (
     "applescript_main_thread",
     "hosted_input",
+    "ladybird_native",
     "native_popover_size",
     "native_windows",
     "password_popover",

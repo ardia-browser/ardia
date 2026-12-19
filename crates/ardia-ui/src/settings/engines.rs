@@ -35,13 +35,18 @@ pub const SHEET_POPUP_MIN_WIDTH: f32 = 120.0;
 pub const STREAMING_ICON: f32 = 14.0;
 pub const STREAMING_ICON_BOX: f32 = 20.0;
 
-pub const MODES: [(EngineMode, &str); 3] = [
+pub const MODES: [(EngineMode, &str); 4] = [
     (EngineMode::Automatic, "Automatic"),
     (EngineMode::Chromium, "Chromium"),
     (EngineMode::Webkit, "WebKit"),
+    (EngineMode::Ladybird, "Ladybird"),
 ];
 
-pub const ENGINES: [PageEngine; 2] = [PageEngine::Chromium, PageEngine::Webkit];
+pub const ENGINES: [PageEngine; 3] = [
+    PageEngine::Chromium,
+    PageEngine::Webkit,
+    PageEngine::Ladybird,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limit {
@@ -61,7 +66,7 @@ pub const PASSKEYS: Limit = Limit {
     detail: "No passkeys or security keys",
 };
 
-pub const WEBKIT_LIMITS: [LimitGroup; 3] = [
+pub const WEBKIT_LIMITS: [LimitGroup; 4] = [
     LimitGroup {
         title: "WebKit Pages",
         limits: &[
@@ -101,6 +106,24 @@ pub const WEBKIT_LIMITS: [LimitGroup; 3] = [
         }],
         only_while_blocking: true,
     },
+    LimitGroup {
+        title: "Ladybird (LibWeb, Experimental)",
+        limits: &[
+            Limit {
+                label: "Runtime",
+                detail: "Requires Ladybird.app installed on macOS",
+            },
+            Limit {
+                label: "Extensions & DRM",
+                detail: "No extensions, FairPlay, Widevine, or passkeys",
+            },
+            Limit {
+                label: "Site Data & DevTools",
+                detail: "Separate profile store; no embedded DevTools or cookie sync",
+            },
+        ],
+        only_while_blocking: false,
+    },
 ];
 
 pub fn shown_limits(passkeys_work: bool, blocking_off: bool) -> Vec<(&'static str, Vec<Limit>)> {
@@ -126,6 +149,8 @@ pub fn engine_options(recommended: bool) -> Vec<(PageEngine, String)> {
             let name = engine_name(*engine);
             let title = if recommended && *engine == RECOMMENDED_ENGINE {
                 format!("{name} (recommended)")
+            } else if *engine == PageEngine::Ladybird {
+                format!("{name} (experimental)")
             } else {
                 name.to_owned()
             };
@@ -138,6 +163,7 @@ pub fn engine_key(engine: PageEngine) -> &'static str {
     match engine {
         PageEngine::Chromium => "chromium",
         PageEngine::Webkit => "webkit",
+        PageEngine::Ladybird => "ladybird",
     }
 }
 
@@ -145,6 +171,7 @@ pub fn parse_engine(key: &str) -> Option<PageEngine> {
     match key {
         "chromium" => Some(PageEngine::Chromium),
         "webkit" => Some(PageEngine::Webkit),
+        "ladybird" => Some(PageEngine::Ladybird),
         _ => None,
     }
 }
@@ -154,6 +181,7 @@ pub fn mode_key(mode: EngineMode) -> &'static str {
         EngineMode::Automatic => "automatic",
         EngineMode::Chromium => "chromium",
         EngineMode::Webkit => "webkit",
+        EngineMode::Ladybird => "ladybird",
     }
 }
 
@@ -806,14 +834,19 @@ mod tests {
         let all = shown_limits(false, false);
         assert_eq!(
             all.iter().map(|(title, _)| *title).collect::<Vec<_>>(),
-            ["WebKit Pages", "WebKit Extensions", "WebKit Ad Blocking"]
+            [
+                "WebKit Pages",
+                "WebKit Extensions",
+                "WebKit Ad Blocking",
+                "Ladybird (LibWeb, Experimental)",
+            ]
         );
         assert!(all[0].1.contains(&PASSKEYS));
         let entitled = shown_limits(true, false);
         assert!(!entitled[0].1.contains(&PASSKEYS));
         assert_eq!(entitled[0].1.len(), 4);
         let off = shown_limits(false, true);
-        assert_eq!(off.len(), 2);
+        assert_eq!(off.len(), 3);
         assert!(off.iter().all(|(title, _)| *title != "WebKit Ad Blocking"));
     }
 
@@ -916,7 +949,11 @@ mod tests {
                 .into_iter()
                 .map(|(_, t)| t)
                 .collect::<Vec<_>>(),
-            ["Chromium (recommended)", "WebKit"]
+            [
+                "Chromium (recommended)",
+                "WebKit",
+                "Ladybird (experimental)"
+            ]
         );
         let access = |status| PasskeyAccess {
             entitled: true,

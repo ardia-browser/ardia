@@ -97,7 +97,8 @@ final class Preview: NSObject, NSApplicationDelegate {
       ], chip: SiteChip(id: "Connection", symbol: "lock.fill", title: "Secure", tone: "normal"),
       more: "More")
     let panel = SitePanel(body: body, press: action, secondary: action)
-    show(site, panel.makeController(glass: glass.state == .on))
+    let requestedGlass = glass.state == .on
+    show(site, panel.makeController(glass: requestedGlass), glass: requestedGlass)
   }
 
   @objc func openDownloads() {
@@ -107,13 +108,14 @@ final class Preview: NSObject, NSApplicationDelegate {
         id: String(i), name: name,
         status: i == 0
           ? (paused ? "Paused" : "18 MB of 30 MB") : ["", "2.4 MB", "5.1 MB", "12 KB"][i],
-        path: "", progress: i == 0 ? 0.6 : nil, paused: i == 0 && paused, blocked: false,
+        path: "", identity: nil, progress: i == 0 ? 0.6 : nil, paused: i == 0 && paused, blocked: false,
         done: i != 0, exists: true, downloading: i == 0)
     }
     let panel = DownloadsPanel(
       body: DownloadsBody(items: items, clearable: !cleared, clear: "Clear", all: "All downloads"),
       press: action, secondary: action)
-    show(downloads, panel.makeController(glass: glass.state == .on))
+    let requestedGlass = glass.state == .on
+    show(downloads, panel.makeController(glass: requestedGlass), glass: requestedGlass)
   }
 
   func action(_ id: String) {
@@ -132,11 +134,10 @@ final class Preview: NSObject, NSApplicationDelegate {
     }
   }
 
-  func show(_ popover: NSPopover, _ controller: NSViewController) {
+  func show(_ popover: NSPopover, _ controller: NSViewController, glass: Bool) {
     popover.behavior = .applicationDefined
     popover.animates = false
-    popover.contentViewController = controller
-    popover.contentSize = controller.preferredContentSize
+    PopoverContent.apply(controller, to: popover, glass: glass)
     let button = popover === site ? left : right
     if !popover.isShown && !CommandLine.arguments.contains("--check") {
       popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
@@ -155,6 +156,9 @@ if CommandLine.arguments.contains("--check") {
       precondition(host.bounds.width == PopoverContent.width && host.bounds.height > 0)
       let transparent = PopoverContent.usesGlass(state == .on)
       precondition(host.fill.alphaComponent == (transparent ? 0 : 1))
+      if #available(macOS 14.0, *) {
+        precondition(panel.hasFullSizeContent == !transparent)
+      }
     }
     let height = preview.downloads.contentSize.height
     preview.action("Clear")

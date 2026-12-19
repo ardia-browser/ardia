@@ -313,22 +313,45 @@ enum PopoverContent {
     return false
   }
 
+  static func apply(_ controller: NSViewController, to popover: NSPopover, glass: Bool) {
+    let full = !usesGlass(glass)
+    if #available(macOS 14.0, *) {
+      popover.hasFullSizeContent = full
+    }
+    popover.contentViewController = controller
+    if popover.isShown {
+      controller.view.window?.layoutIfNeeded()
+    }
+    let insets = full ? controller.view.safeAreaInsets : NSEdgeInsets()
+    let preferred = controller.preferredContentSize
+    popover.contentSize = NSSize(
+      width: preferred.width + insets.left + insets.right,
+      height: preferred.height + insets.top + insets.bottom)
+  }
+
   static func controller(body: NSView, glass: Bool) -> NSViewController {
     let controller = NSViewController()
     let host = FilledView(fill: usesGlass(glass) ? .clear : .windowBackgroundColor, radius: 0)
     host.translatesAutoresizingMaskIntoConstraints = true
+    host.autoresizingMask = [.width, .height]
     body.translatesAutoresizingMaskIntoConstraints = false
     host.addSubview(body)
+    let guide = host.safeAreaLayoutGuide
     NSLayoutConstraint.activate([
-      host.widthAnchor.constraint(equalToConstant: width),
-      body.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: inset),
-      body.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -inset),
-      body.topAnchor.constraint(equalTo: host.topAnchor, constant: inset),
-      body.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -inset),
+      body.widthAnchor.constraint(equalToConstant: width - inset * 2),
+      body.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: inset),
+      body.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -inset),
+      body.topAnchor.constraint(equalTo: guide.topAnchor, constant: inset),
+      body.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -inset),
     ])
     controller.view = host
     host.layoutSubtreeIfNeeded()
-    let size = NSSize(width: width, height: ceil(host.fittingSize.height))
+    let bodyHeight = ceil(body.fittingSize.height)
+    let height = body.heightAnchor.constraint(equalToConstant: bodyHeight)
+    height.priority = .defaultHigh
+    height.isActive = true
+    host.layoutSubtreeIfNeeded()
+    let size = NSSize(width: width, height: ceil(bodyHeight + inset * 2))
     host.setFrameSize(size)
     controller.preferredContentSize = size
     return controller

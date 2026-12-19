@@ -62,6 +62,7 @@
   "tabs.closedTopAppTiles": ["pinned tiles", "favorites", "top apps", "tile", "tiles", "background", "closed", "open", "unloaded", "faded", "contrast", "prominent", "quiet", "subtle", "dia"],
   "tabs.balancedTopApps": ["pinned tiles", "favorites", "grid", "columns", "rows", "arc"],
   "tabs.topAppFolders": ["folder", "folders", "top apps", "pinned tiles", "favorites", "group", "tile folder", "stack"],
+  "tabs.listedPinsAsTiles": ["zen", "essentials", "tiles", "grid", "bare", "transparent", "listed", "pinned rows", "squares", "top apps"],
   "tabs.tabReorderHaptics": ["haptic", "haptics", "trackpad", "force touch", "tick", "vibration", "feedback", "drag", "reorder", "move tabs"],
   "tabs.swipeBetweenTabs": ["swipe", "gesture", "trackpad", "two fingers", "next tab", "previous tab", "toolbar", "address bar", "scroll", "left", "right", "tab above", "tab below"],
   "tabs.showTabHoverMenu": ["hover", "hover card", "popup", "pop-up", "tooltip", "tab actions", "reset", "distracting", "dia"],

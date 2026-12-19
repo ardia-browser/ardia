@@ -707,6 +707,7 @@ fn tile(
     folder: Option<(&TileFolder, &folders::FolderMembers)>,
     folder_press: Option<folders::FolderPress>,
     seat: Option<SplitSeat>,
+    listed: bool,
 ) -> AnyElement {
     let style = TileStyle::of(c);
     let tokens = style.tokens;
@@ -716,7 +717,7 @@ fn tile(
     let frame_lit = seat.is_some_and(|seat| seat.open);
     let lit_face = active || frame_lit;
     let selected = pinned_split::draws_selected(c.is_selected(&tab.id), active, joined);
-    let bare = row_look::closed_top_app(c.state, tab);
+    let bare = listed || row_look::closed_top_app(c.state, tab);
     let theme = icon_theme(c, tab);
     let selection = (active && !quiet && !joined).then(|| selected_face(theme, c.look, style.mode));
     let fx = tile_transition::tile_effect(c, tab, folder.map(|(folder, _)| folder));
@@ -1257,9 +1258,10 @@ fn cell_element(
     width: f32,
     drops: &DropContext,
     seat: Option<SplitSeat>,
+    listed: bool,
 ) -> AnyElement {
     match cell {
-        TileCell::Tab(tab) => tile(c, glass_group, tab, width, drops, None, None, seat),
+        TileCell::Tab(tab) => tile(c, glass_group, tab, width, drops, None, None, seat, listed),
         TileCell::Folder { folder, members } => match folders::shown_folder_tab(c, members) {
             Some(tab) => div()
                 .relative()
@@ -1273,6 +1275,7 @@ fn cell_element(
                     Some((folder, members)),
                     Some(std::rc::Rc::new(folders::folder_press(c, folder))),
                     None,
+                    false,
                 ))
                 .child(folders::folder_badge(c.p.text_secondary))
                 .into_any_element(),
@@ -1335,8 +1338,29 @@ pub fn pinned_grid(
     inner_width: f32,
     place: GridPlace,
 ) -> AnyElement {
+    pinned_grid_kind(c, profile, tiles, inner_width, place, false)
+}
+
+pub fn listed_pin_grid(
+    c: &Chrome,
+    profile: &ProfileId,
+    tiles: &[Arc<Tab>],
+    inner_width: f32,
+    place: GridPlace,
+) -> AnyElement {
+    pinned_grid_kind(c, profile, tiles, inner_width, place, true)
+}
+
+fn pinned_grid_kind(
+    c: &Chrome,
+    profile: &ProfileId,
+    tiles: &[Arc<Tab>],
+    inner_width: f32,
+    place: GridPlace,
+    listed: bool,
+) -> AnyElement {
     let glass_group = pinned_grid_glass_group(profile.as_str());
-    let balanced = c.state.settings.balanced_top_apps;
+    let balanced = listed || c.state.settings.balanced_top_apps;
     let (tile, dragged_folder, aimed) = drag::with_drag(c.window.id.as_str(), |s| {
         let lifted = s.grip.lift.is_lifted();
         (
@@ -1388,8 +1412,12 @@ pub fn pinned_grid(
             cell_head(cell).map(|head| (head.clone(), matches!(cell, TileCell::Folder { .. })))
         })
         .collect();
-    let can_folder = folderable(c);
-    let folder_target = drag::folder_target(c);
+    let can_folder = if listed {
+        std::rc::Rc::new(std::collections::HashSet::new())
+    } else {
+        folderable(c)
+    };
+    let folder_target = (!listed).then(|| drag::folder_target(c)).flatten();
     let cell_heads: Vec<TabId> = cells
         .iter()
         .filter_map(|cell| cell_head(cell).cloned())
@@ -1410,15 +1438,17 @@ pub fn pinned_grid(
         balanced,
         scale,
         heads: std::rc::Rc::new(heads),
-        folders: c.state.settings.top_app_folders,
+        folders: !listed && c.state.settings.top_app_folders,
         can_folder,
         current: drops.current,
         place,
+        listed,
     };
     let drop_ctx = drops.clone();
     if cells.is_empty() && gap_at.is_none() {
+        let empty_id = if listed { "listed-pin-grid" } else { "pinned-grid" };
         return div()
-            .id("pinned-grid")
+            .id(empty_id)
             .w(px(inner_width))
             .on_drag_move::<TabDrag>(move |event, window, cx| target.moved(event, window, cx))
             .on_drop(move |drag: &TabDrag, window, cx| drop_ctx.drop(drag, window, cx))
@@ -1430,8 +1460,10 @@ pub fn pinned_grid(
                     }
                 }
             })
-            .on_drop(drag::tile_link_drop(c))
-            .child(drag::pin_slot_zone(c))
+            .when(!listed, |this| {
+                this.on_drop(drag::tile_link_drop(c))
+                    .child(drag::pin_slot_zone(c))
+            })
             .into_any_element();
     }
     let mut slots: Vec<GridSlot> = cells.iter().copied().map(GridSlot::Cell).collect();
@@ -1537,7 +1569,17 @@ pub fn pinned_grid(
                 tile_key,
                 tile_deps,
                 tile_live,
-                move |c| cell_element(c, glass_group, &cell_owned, drawn, &drops_owned, seat),
+                move |c| {
+                    cell_element(
+                        c,
+                        glass_group,
+                        &cell_owned,
+                        drawn,
+                        &drops_owned,
+                        seat,
+                        listed,
+                    )
+                },
             ))
             .into_any_element();
         match ring {
@@ -1553,9 +1595,10 @@ pub fn pinned_grid(
         }
     });
     let resting = target.clone().aim_resting();
+    let grid_id = if listed { "listed-pin-grid" } else { "pinned-grid" };
     div()
-        .id("pinned-grid")
-        .debug_selector(|| "pinned-grid".into())
+        .id(grid_id)
+        .debug_selector(|| grid_id.into())
         .relative()
         .flex()
         .flex_col()
@@ -1563,7 +1606,7 @@ pub fn pinned_grid(
         .w(px(inner_width))
         .on_drag_move::<TabDrag>(move |event, window, cx| target.moved(event, window, cx))
         .child(resting)
-        .child(retired_backdrop_sweep(c))
+        .when(!listed, |this| this.child(retired_backdrop_sweep(c)))
         .on_drop(move |drag: &TabDrag, window, cx| drop_ctx.drop(drag, window, cx))
         .on_drag_move::<gpui::ExternalItems>({
             let key = c.window.id.as_str().to_owned();
@@ -1573,7 +1616,7 @@ pub fn pinned_grid(
                 }
             }
         })
-        .on_drop(drag::tile_link_drop(c))
+        .when(!listed, |this| this.on_drop(drag::tile_link_drop(c)))
         .children(rows)
         .when_some(glide.height, |this, height| this.h(px(height)))
         .when(

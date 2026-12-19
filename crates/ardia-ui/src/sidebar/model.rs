@@ -87,6 +87,24 @@ pub struct Sections {
 }
 
 impl Sections {
+    pub fn listed_pin_tiles_eligible(&self) -> bool {
+        !self.pinned.is_empty()
+            && self
+                .pinned
+                .iter()
+                .all(|entry| matches!(entry, Entry::Tab { .. }))
+    }
+
+    pub fn listed_pin_tabs(&self) -> Vec<Arc<Tab>> {
+        self.pinned
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Tab { tab, .. } => Some(Arc::clone(tab)),
+                Entry::Split { .. } | Entry::Group { .. } => None,
+            })
+            .collect()
+    }
+
     pub fn ordered_tabs(&self) -> Vec<TabId> {
         self.ordered_with(&[])
     }
@@ -818,5 +836,35 @@ mod tests {
         assert!(!ids.contains(&b));
         assert!(!ids.contains(&c));
         assert_eq!(ids.len(), 1);
+    }
+
+    #[test]
+    fn listed_pin_tiles_eligible_only_for_standalone_row_pins() {
+        let mut world = World::new();
+        let window = world.window("https://a.example");
+        let b = tab(&mut world, &window, "https://b.example");
+        let c = tab(&mut world, &window, "https://c.example");
+        world.act(Action::PinTabs {
+            tabs: vec![b.clone(), c.clone()],
+            pin: Some(TabPin::Row),
+        });
+        let sections = sections(&world.state, window.as_str());
+        assert!(sections.listed_pin_tiles_eligible());
+        assert_eq!(
+            sections
+                .listed_pin_tabs()
+                .iter()
+                .map(|t| t.id.clone())
+                .collect::<Vec<_>>(),
+            vec![b.clone(), c.clone()]
+        );
+        world.act(Action::GroupTabs {
+            tabs: vec![b.clone(), c.clone()],
+            name: "Work".into(),
+            pinned: true,
+        });
+        let with_group = sections(&world.state, window.as_str());
+        assert!(!with_group.listed_pin_tiles_eligible());
+        assert!(with_group.listed_pin_tabs().is_empty());
     }
 }

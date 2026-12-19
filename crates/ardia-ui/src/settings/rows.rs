@@ -915,6 +915,10 @@ pub const ROWS: &[Row] = &[
     row("tabs.topAppFolders", Tabs, "Tabs and Top Apps", "Make folders in Top Apps", Toggle("topAppFolders"))
         .says("Hold one Top App over another to make a folder.")
         .keys("folder folders top apps pinned tiles favorites group tile folder stack"),
+    row("tabs.listedPinsAsTiles", Tabs, "Tabs and Top Apps", "Listed pins as tiles", Toggle("listedPinsAsTiles"))
+        .says("The space's own pins as a bare tile grid under Top Apps, as Zen's Essentials. Off unless turned on: they stay tall rows. Pinned groups stay as rows.")
+        .keys("zen essentials tiles grid bare transparent listed pinned rows squares top apps")
+        .when(When::Sidebar, NEEDS_SIDEBAR),
     row("tabs.tabHold", Tabs, "Tabs and Top Apps", "Holding a tab over another tab", Popup("tabHold", TAB_HOLD))
         .says("Hold a dragged tab on another tab for a moment.")
         .keys("hold hover long hover rest drag drop group tab group make a group split split view side by side"),

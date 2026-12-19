@@ -881,6 +881,22 @@ fn divider_toolbar_align(c: &Chrome) -> f32 {
     (divider_y - toolbar_y).max(0.0)
 }
 
+fn listed_pin_tabs(
+    c: &Chrome,
+    sections: &model::Sections,
+    profile: &ProfileId,
+) -> Option<Vec<std::sync::Arc<ardia_state::tabs::Tab>>> {
+    if !c.state.settings.listed_pins_as_tiles
+        || c.layout.layout != ardia_state::model::EffectiveLayout::Sidebar
+        || !pinned_shown()
+        || live_folders::has_folders(c, profile)
+        || !sections.listed_pin_tiles_eligible()
+    {
+        return None;
+    }
+    Some(sections.listed_pin_tabs())
+}
+
 fn native_rows(
     c: &Chrome,
     sections: &model::Sections,
@@ -894,14 +910,24 @@ fn native_rows(
     let new_tab_shown = new_tab_shown();
     let new_tab_at_top = new_tab_at_top(c);
     let active_glide = vertical_active_indicator(c, profile);
+    let listed = listed_pin_tabs(c, sections, profile);
+    let listed_tiles = listed.as_ref().filter(|tabs| !tabs.is_empty());
+    let pinned_source: &[model::Entry] = if listed_tiles.is_some() {
+        &[]
+    } else {
+        &sections.pinned
+    };
     let (pinned, pinned_end_inside) =
-        live_folders::pinned_list(c, profile, &sections.pinned, list, viewport_hint)
+        live_folders::pinned_list(c, profile, pinned_source, list, viewport_hint)
             .map_or((None, false), |(list, inside)| (Some(list), inside));
     let pinned_rows = pinned.is_some();
+    let listed_rows = listed_tiles.is_some();
     let show_divider = pinned_rows
+        || listed_rows
         || !sections.pinned.is_empty()
         || live_folders::has_folders(c, profile)
         || divider_actions_visible(c);
+    let under_scrolling_tiles = tiles_above == Some(false);
     div()
         .flex()
         .flex_col()
@@ -911,12 +937,31 @@ fn native_rows(
             profile.as_str(),
         ))
         .children(active_glide)
+        .when_some(listed_tiles, |this, tabs| {
+            this.child(
+                div()
+                    .when(under_scrolling_tiles, |this| this.mt(px(TILES_TO_LIST)))
+                    .flex()
+                    .flex_col()
+                    .child(pinned_grid::listed_pin_grid(
+                        c,
+                        profile,
+                        tabs,
+                        sidebar_inner_width(c),
+                        drag::GridPlace::Scrolling,
+                    ))
+                    .when(!pinned_rows, |this| {
+                        this.child(div().flex_none().h(px(TILES_TO_LIST)))
+                    }),
+            )
+        })
         .when(pinned_rows, |this| {
             this.child(
                 div()
-                    .when(tiles_above == Some(false), |this| {
+                    .when(under_scrolling_tiles && !listed_rows, |this| {
                         this.mt(px(TILES_TO_LIST))
                     })
+                    .when(listed_rows, |this| this.mt(px(TILES_TO_LIST)))
                     .flex()
                     .flex_col()
                     .children(pinned),
@@ -924,8 +969,8 @@ fn native_rows(
         })
         .when(!pinned_end_inside, |this| this.child(drag::pinned_tail(c)))
         .when(show_divider, |this| {
-            let lift = tiles_above == Some(true) && !pinned_rows;
-            let align = if tiles_above.is_none() && !pinned_rows {
+            let lift = tiles_above == Some(true) && !pinned_rows && !listed_rows;
+            let align = if tiles_above.is_none() && !pinned_rows && !listed_rows {
                 empty_divider_align(c, profile)
             } else {
                 0.0

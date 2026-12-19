@@ -119,4 +119,5 @@ impl ShellEffect {
 pub enum Presentation {
     Activate,
     ShowInactive,
+    KeepHidden,
 }

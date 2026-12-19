@@ -162,3 +162,23 @@ fn only_the_last_window_to_close_sets_the_placement() {
         })
     );
 }
+
+#[test]
+fn forgetting_a_window_preserves_the_last_closed_window_placement() {
+    let mut w = World::new();
+    let visible = w.open();
+    let placement = maximized(&mut w, &visible);
+    w.act(Action::CloseWindow { window: visible });
+    assert_eq!(w.state.last_window_placement(), Some(placement));
+
+    let hidden = w.open();
+    w.act(framed(&hidden, Frame::new(10.0, 20.0, 900.0, 700.0), false));
+    w.act(Action::ForgetWindow { window: hidden });
+
+    assert!(w.state.windows.is_empty());
+    assert_eq!(w.state.last_window_placement(), Some(placement));
+    assert_eq!(
+        reloaded(&w.state, w.now).last_window_placement(),
+        Some(placement)
+    );
+}

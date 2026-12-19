@@ -1,0 +1,51 @@
+diff --git a/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc b/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
+--- a/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
++++ b/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
+@@ -945,9 +945,7 @@ AutoPictureInPictureTabHelper::GetPrimaryMainRoutedFrame() const {
+   // Default to using the WebContents primary main frame for browser initiated
+   // auto picture in picture, where the MediaSession routed frame may not exist
+   // (a MediaSession routed frame is guaranteed to exist if the user manually
+-  // registered a MediaSession `enterpictureinpicture` action handler). This is
+-  // in line with the current requirement of only allowing auto picture in
+-  // picture from the top frame.
++  // registered a MediaSession `enterpictureinpicture` action handler).
+   if ((base::FeatureList::IsEnabled(
+            blink::features::kBrowserInitiatedAutomaticPictureInPicture) ||
+        base::FeatureList::IsEnabled(
+@@ -956,6 +954,11 @@ AutoPictureInPictureTabHelper::GetPrimaryMainRoutedFrame() const {
+     rfh = web_contents()->GetPrimaryMainFrame();
+   }
+ 
++  if (rfh && !rfh->IsInPrimaryMainFrame() &&
++      CanEnterBrowserInitiatedAutoPictureInPicture()) {
++    rfh = web_contents()->GetPrimaryMainFrame();
++  }
++
+   if (!rfh || !rfh->IsInPrimaryMainFrame()) {
+     return std::nullopt;
+   }
+diff --git a/content/browser/media/session/media_session_impl.cc b/content/browser/media/session/media_session_impl.cc
+--- a/content/browser/media/session/media_session_impl.cc
++++ b/content/browser/media/session/media_session_impl.cc
+@@ -42,6 +42,7 @@
+ #include "services/media_session/public/mojom/audio_focus.mojom.h"
+ #include "services/metrics/public/cpp/ukm_builders.h"
+ #include "services/metrics/public/cpp/ukm_recorder.h"
++#include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/mojom/favicon/favicon_url.mojom.h"
+ #include "third_party/blink/public/strings/grit/blink_strings.h"
+@@ -2346,10 +2347,10 @@ bool MediaSessionImpl::CanEnterBrowserInitiatedAutomaticPictureInPicture()
+     return false;
+   }
+ 
+-  // Ensure that browser-initiated automatic picture-in-picture is only allowed
+-  // for the primary main frame.
+   RenderFrameHost* frame = first.observer->render_frame_host();
+-  if (!frame || !frame->IsInPrimaryMainFrame()) {
++  if (!frame || frame->GetMainFrame() != web_contents()->GetPrimaryMainFrame() ||
++      !frame->IsFeatureEnabled(
++          network::mojom::PermissionsPolicyFeature::kPictureInPicture)) {
+     return false;
+   }
+ 

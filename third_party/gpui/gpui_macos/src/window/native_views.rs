@@ -966,9 +966,8 @@ impl Layout {
             .collect()
     }
 
-    fn stop_hiding(&mut self, id: NativeViewId) {
-        self.placements
-            .retain(|(placed, placement, _)| *placed != id || placement.is_some());
+    fn forget_placement(&mut self, id: NativeViewId) {
+        self.placements.retain(|(placed, _, _)| *placed != id);
     }
 
     pub(super) fn set_traffic_light(&mut self, request: Option<TrafficLightRequest>) {
@@ -1672,7 +1671,7 @@ pub(super) fn wake_behind(
         lock.native_views.stacked.clear();
         lock.native_views.drew_since_pointer_check = true;
         lock.deferred_presents
-            .revise_layouts(|layout| layout.stop_hiding(id));
+            .revise_layouts(|layout| layout.forget_placement(id));
         (gpui_view, view, container, behind_ptr, placement, corners)
     };
     let (gpui_view, view, container, behind_ptr, placement, corners) = prepared;

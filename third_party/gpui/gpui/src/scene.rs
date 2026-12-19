@@ -22,7 +22,8 @@ mod underlay;
 mod visual_effect;
 
 pub use group::{
-    CompositedGroup, LiftedGlassBacking, NativeGlassSurface, PaintGroup, SceneBatch, ScrollBlur,
+    CompositedGroup, GroupWarp, LiftedGlassBacking, NativeGlassSurface, PaintGroup, SceneBatch,
+    ScrollBlur,
 };
 pub use paint_effects::{FadeEdge, FadeMask};
 pub(crate) use paint_effects::{FadeRamp, PaintTransform};
@@ -900,6 +901,7 @@ impl Scene {
                 PaintOperation::StartLayer(_)
                 | PaintOperation::EndLayer
                 | PaintOperation::StartGroup(_)
+                | PaintOperation::StartWarpedGroup(_, _)
                 | PaintOperation::EndGroup
                 | PaintOperation::FastRoundedClip(_) => {}
             }
@@ -1391,6 +1393,9 @@ impl Scene {
             match operation {
                 PaintOperation::Primitive(Primitive::Group(_)) => {}
                 PaintOperation::StartGroup(style) => self.push_styled_group(*style),
+                PaintOperation::StartWarpedGroup(alpha, warp) => {
+                    self.push_warped_group(*alpha, (**warp).clone())
+                }
                 PaintOperation::EndGroup => self.pop_group(),
                 PaintOperation::Primitive(primitive) => {
                     // Animation ids index the scene they were inserted into.
@@ -1499,6 +1504,12 @@ impl Scene {
                         surface.corner_radius = transform.length(surface.corner_radius);
                     }
                     self.push_styled_group(style);
+                }
+                PaintOperation::StartWarpedGroup(alpha, warp) => {
+                    let mut warp = (**warp).clone();
+                    warp.stage_bounds = transform.bounds(warp.stage_bounds);
+                    warp.clip_radius = transform.length(ScaledPixels(warp.clip_radius)).0;
+                    self.push_warped_group(*alpha, warp)
                 }
                 PaintOperation::EndGroup => self.pop_group(),
                 PaintOperation::Primitive(primitive) => {
@@ -1704,6 +1715,7 @@ pub(crate) enum PaintOperation {
     StartLayer(Bounds<ScaledPixels>),
     EndLayer,
     StartGroup(group::GroupStyle),
+    StartWarpedGroup(f32, Box<GroupWarp>),
     EndGroup,
     FastRoundedClip(crate::fast::rounded_clip::ClipOperation),
 }

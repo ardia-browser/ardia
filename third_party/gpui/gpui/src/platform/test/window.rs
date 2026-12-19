@@ -91,6 +91,7 @@ pub(crate) struct TestWindowState {
     skips_draws: bool,
     awaits_skipped_frames: bool,
     skipped_awaited_frame: bool,
+    largest_layer_mesh: u32,
     films_while_hidden: bool,
     films_while_hidden_queries: usize,
     background_appearance: WindowBackgroundAppearance,
@@ -214,6 +215,7 @@ impl TestWindow {
             skips_draws: false,
             awaits_skipped_frames: false,
             skipped_awaited_frame: false,
+            largest_layer_mesh: 0,
             films_while_hidden: false,
             films_while_hidden_queries: 0,
             background_appearance: WindowBackgroundAppearance::Opaque,
@@ -559,6 +561,11 @@ impl TestWindow {
 
     pub fn set_awaits_skipped_frames(&self, awaits: bool) {
         self.0.lock().awaits_skipped_frames = awaits;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_largest_layer_mesh(&self, rows: u32) {
+        self.0.lock().largest_layer_mesh = rows;
     }
 
     pub fn set_films_while_hidden(&self, films: bool) {
@@ -1019,6 +1026,14 @@ impl PlatformWindow for TestWindow {
             renderer.render_scene(scene, device_size).warn_on_err();
         }
         true
+    }
+
+    fn layer_mesh_available(&self) -> bool {
+        self.0.lock().largest_layer_mesh > 0
+    }
+
+    fn accepts_layer_mesh(&self, mesh: &crate::LayerMesh) -> bool {
+        mesh.rows <= self.0.lock().largest_layer_mesh
     }
 
     fn awaits_presentation(&self) -> bool {

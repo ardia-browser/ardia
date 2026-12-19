@@ -87,7 +87,9 @@ pub use control_click::ControlClick;
 pub use liquid_glass::{PaintGlassSurface, PaintLiquidGlass};
 pub use native_view::NativeViewInputStep;
 use native_view::NativeViewState;
-pub use native_view::{ForeignWindowShade, NativeView, NativeViewDevicePlacement, NativeViewId};
+pub use native_view::{
+    ForeignWindowShade, LayerMesh, NativeView, NativeViewDevicePlacement, NativeViewId,
+};
 pub use visual_effect::PaintVisualEffect;
 
 use self::a11y::A11y;
@@ -6542,6 +6544,9 @@ impl Window {
                 .set_native_view_input(&self.native_view_input_steps());
         }
         let submitted = crate::fast::composition::present(self);
+        if !submitted {
+            self.redraw_if_layer_mesh_refused();
+        }
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
             present_start,
@@ -8367,6 +8372,40 @@ impl Window {
         self.next_frame
             .scene
             .push_group(opacity.unwrap_or(1.).max(0.));
+        let result = f(self);
+        self.next_frame.scene.pop_group();
+        result
+    }
+
+    #[allow(missing_docs)]
+    pub fn with_layer_mesh<R>(
+        &mut self,
+        key: u64,
+        alpha: f32,
+        stage_bounds: Bounds<Pixels>,
+        clip_radius: Pixels,
+        mesh: LayerMesh,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint_or_prepaint();
+        let alpha = if alpha.is_nan() {
+            1.
+        } else {
+            alpha.clamp(0., 1.)
+        };
+        let stage = self
+            .layer_mesh_stage(stage_bounds, clip_radius)
+            .filter(|_| !self.next_frame.scene.is_capturing() && self.accepts_layer_mesh(&mesh));
+        let Some((stage_bounds, clip_radius)) = stage else {
+            return self.with_element_opacity(Some(alpha), f);
+        };
+        let warp = crate::GroupWarp {
+            key,
+            stage_bounds,
+            clip_radius,
+            mesh,
+        };
+        self.next_frame.scene.push_warped_group(alpha, warp);
         let result = f(self);
         self.next_frame.scene.pop_group();
         result

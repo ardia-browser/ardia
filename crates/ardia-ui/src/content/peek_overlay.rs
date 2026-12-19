@@ -12,7 +12,11 @@ use gpui::{
     Styled, Window, div, prelude::*,
 };
 
-use crate::content::peek_motion::{Affine, PeekFrame, StageGeometry, stage_geometry, stage_input};
+use crate::content::peek_fillets::{PageFillets, fillet_outline, page_fillets};
+use crate::content::peek_motion::{
+    Affine, CardWarp, PeekFrame, StageGeometry, stage_geometry, stage_input,
+};
+use crate::content::peek_warp::{WarpedCard, entering_shield};
 
 use crate::little_ardia::small_chrome::{
     SMALL_BAR_BUTTON, SMALL_BAR_GAP, SMALL_FIELD_GAP, SMALL_FIELD_HEIGHT, SMALL_INSET,
@@ -22,7 +26,7 @@ use crate::little_ardia::small_chrome::{
 use crate::msg::Msg;
 use crate::primitives::controls::{PushButton, shadow};
 use crate::primitives::icons::Icon;
-use crate::primitives::theme_bridge::{ThemedFill, hsla, rgba, themed_fill, vibrancy_under};
+use crate::primitives::theme_bridge::{hsla, rgba, themed_fill, vibrancy_under};
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
@@ -183,11 +187,14 @@ fn color((white, alpha): (f32, f32)) -> Hsla {
 }
 
 pub type PeekPinch = Rc<dyn Fn(&PinchEvent, &mut Window, &mut App)>;
+pub type PeekSettle = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct PeekShown {
     pub geometry: StageGeometry,
     pub frame: PeekFrame,
+    pub warp: Option<CardWarp>,
     pub on_pinch: Option<PeekPinch>,
+    pub on_settle: Option<PeekSettle>,
 }
 
 pub const LEAST_SHOWN_OPACITY: f32 = 0.01;
@@ -247,7 +254,9 @@ pub fn resting_stage(c: &Chrome, page: Rect) -> PeekShown {
     PeekShown {
         frame: PeekFrame::at_rest(&geometry),
         geometry,
+        warp: None,
         on_pinch: None,
+        on_settle: None,
     }
 }
 
@@ -281,14 +290,49 @@ pub fn peek_overlay(
     };
     let field_right = SMALL_INSET + buttons_width(bar_buttons) + SMALL_FIELD_GAP;
     let label = SharedString::from(peek_label(tab));
-    let chrome_alpha = f.card_alpha * f.chrome_alpha;
+    let mesh = shown
+        .warp
+        .as_ref()
+        .and_then(|warp| warp.stage_mesh(g.width, g.height));
+    let warping = mesh.is_some();
+    let shield = shown
+        .warp
+        .filter(|_| warping)
+        .zip(shown.on_settle.clone())
+        .map(|(shape, settle)| {
+            let shield = entering_shield(shape, area, settle, c.emit.clone(), dismiss.clone());
+            pinchable(shield, shown.on_pinch.as_ref()).into_any_element()
+        });
+    let card_alpha = f.card_alpha.clamp(0.0, 1.0);
+    let chrome_alpha = card_alpha * f.chrome_alpha;
     let chrome_shown = chrome_alpha >= LEAST_SHOWN_OPACITY;
+    let card_opacity = if warping { 1.0 } else { card_alpha };
+    let chrome_opacity = (card_opacity * f.chrome_alpha).clamp(0.0, 1.0);
     let scrim_shown = f.scrim_alpha >= LEAST_SHOWN_OPACITY;
     let page_above = over_pages.page_sits_above();
     let page_shade = scrim * f.scrim_alpha.clamp(0.0, 1.0);
     let (chrome_at, chrome_scale) = placed(card, f.card);
     let (page_at, page_scale) = placed(g.page, f.page);
     let page_scale_safe = page_scale.max(1e-3);
+    let settle_click = shown.on_settle.clone();
+    let shadow_alpha = (f.shadow_alpha * chrome_alpha).clamp(0.0, 1.0);
+    let landing_shadow = (warping && shadow_alpha >= LEAST_SHOWN_OPACITY).then(|| {
+        div()
+            .absolute()
+            .left(px(chrome_at.x))
+            .top(px(chrome_at.y))
+            .w(px(card.w))
+            .h(px(card.h))
+            .when((chrome_scale - 1.0).abs() > 1e-4, |this| {
+                this.scale(chrome_scale)
+            })
+            .rounded(px(SMALL_WINDOW_RADIUS))
+            .shadow(vec![shadow(
+                hsla(ardia_theme::tokens::SHADE).opacity(frame.shadow_opacity * shadow_alpha),
+                frame.shadow_y,
+                frame.shadow_radius,
+            )])
+    });
     let chrome = div()
         .id("peek-card")
         .debug_selector(|| "peek-card".into())
@@ -300,20 +344,27 @@ pub fn peek_overlay(
         .when((chrome_scale - 1.0).abs() > 1e-4, |this| {
             this.scale(chrome_scale)
         })
-        .opacity(chrome_alpha.clamp(0.0, 1.0))
+        .opacity(chrome_opacity)
         .rounded(px(SMALL_WINDOW_RADIUS))
         .when(chrome_shown, |this| {
             this.occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    if let Some(settle) = &settle_click {
+                        settle(window, cx);
+                    }
+                    cx.stop_propagation();
+                })
         })
         .when(chrome_shown && page_above, |this| {
             this.child(crate::content::web_slot::page_hole(SMALL_WINDOW_RADIUS))
         })
-        .shadow(vec![shadow(
-            hsla(ardia_theme::tokens::SHADE).opacity(frame.shadow_opacity),
-            frame.shadow_y,
-            frame.shadow_radius,
-        )])
+        .when(!warping, |this| {
+            this.shadow(vec![shadow(
+                hsla(ardia_theme::tokens::SHADE).opacity(frame.shadow_opacity),
+                frame.shadow_y,
+                frame.shadow_radius,
+            )])
+        })
         .child(
             div()
                 .absolute()
@@ -438,13 +489,13 @@ pub fn peek_overlay(
         .when((page_scale - 1.0).abs() > 1e-4, |this| {
             this.scale(page_scale)
         })
-        .opacity(f.card_alpha.clamp(0.0, 1.0))
+        .opacity(card_opacity)
         .rounded_tl(px(f.top_radius / page_scale_safe))
         .rounded_tr(px(f.top_radius / page_scale_safe))
         .rounded_bl(px(f.bottom_radius / page_scale_safe))
         .rounded_br(px(f.bottom_radius / page_scale_safe))
         .overflow_hidden()
-        .bg(p.panel)
+        .bg(rgba(c.look.treatment.page_background()))
         .child(body)
         .child(page_fillets(
             PageFillets {
@@ -468,160 +519,62 @@ pub fn peek_overlay(
         .w(px(area.w))
         .h(px(area.h))
         .occlude();
-    pinchable(overlay, shown.on_pinch.as_ref())
-        .child(
-            div()
-                .id("peek-scrim")
-                .debug_selector(|| "peek-scrim".into())
-                .absolute()
-                .inset_0()
-                .rounded(px(radius))
-                .bg(hsla(ardia_theme::tokens::SHADE).opacity(scrim))
-                .opacity(f.scrim_alpha.clamp(0.0, 1.0))
-                .when(scrim_shown, |this| match over_pages {
-                    PeekScrim::CutsPage => this.child(crate::content::web_slot::page_hole(radius)),
-                    PeekScrim::ShadesPage => {
-                        this.child(crate::content::web_slot::page_shade(page_shade))
-                    }
-                    PeekScrim::LeavesPage => this,
-                })
-                .when(scrim_shown, |this| {
-                    this.child(
-                        PushButton::on_press("dismiss-peek", "Close Peek", move |window, cx| {
-                            emit.send(dismiss.clone(), window, cx);
-                        })
-                        .absolute()
-                        .inset_0(),
-                    )
-                }),
-        )
-        .map(|shell| crate::chrome_surfaces::peek(c, &tab.id, shell, side, chrome, page_layer))
-        .into_any_element()
-}
-
-#[derive(Clone, Debug)]
-pub struct PageFillets {
-    pub card: Rect,
-    pub page: Rect,
-    pub rest: Rect,
-    pub top: f32,
-    pub bottom: f32,
-    pub card_gap: f32,
-    pub card_radius: f32,
-    pub fill: ThemedFill,
-}
-
-pub fn card_fill_at(fillets: &PageFillets, at: [f32; 2]) -> gpui::Rgba {
-    fillets.fill.color_at(
-        [fillets.card.w, fillets.card.h],
-        [at[0] - fillets.card.x, at[1] - fillets.card.y],
-    )
-}
-
-fn fillet_path(
-    origin: gpui::Point<gpui::Pixels>,
-    corner: [f32; 2],
-    away: [f32; 2],
-    radius: f32,
-) -> Option<gpui::Path> {
-    let at = |x: f32, y: f32| origin + gpui::point(px(x), px(y));
-    let mut path = gpui::PathBuilder::fill();
-    path.move_to(at(corner[0], corner[1]));
-    path.line_to(at(corner[0] + away[0] * radius, corner[1]));
-    path.curve_to(
-        at(corner[0], corner[1] + away[1] * radius),
-        at(corner[0], corner[1]),
+    let overlay = pinchable(overlay, shown.on_pinch.as_ref()).child(
+        div()
+            .id("peek-scrim")
+            .debug_selector(|| "peek-scrim".into())
+            .absolute()
+            .inset_0()
+            .rounded(px(radius))
+            .bg(hsla(ardia_theme::tokens::SHADE).opacity(scrim))
+            .opacity(f.scrim_alpha.clamp(0.0, 1.0))
+            .when(scrim_shown, |this| match over_pages {
+                PeekScrim::CutsPage => this.child(crate::content::web_slot::page_hole(radius)),
+                PeekScrim::ShadesPage => {
+                    this.child(crate::content::web_slot::page_shade(page_shade))
+                }
+                PeekScrim::LeavesPage => this,
+            })
+            .when(scrim_shown, |this| {
+                this.child(
+                    PushButton::on_press("dismiss-peek", "Close Peek", move |window, cx| {
+                        emit.send(dismiss.clone(), window, cx);
+                    })
+                    .absolute()
+                    .inset_0(),
+                )
+            }),
     );
-    path.close();
-    path.build().ok()
-}
-
-const ARC_STEPS: usize = 12;
-
-pub fn fillet_outline(radius: f32, gap: f32, card_radius: f32) -> Option<Vec<[f32; 2]>> {
-    let center = card_radius - gap;
-    if radius <= 0.0 || center <= 0.0 || std::f32::consts::SQRT_2 * center <= card_radius {
-        return None;
-    }
-    let edge = center - (card_radius * card_radius - center * center).sqrt();
-    if edge >= radius {
-        return Some(Vec::new());
-    }
-    let arc = |c: [f32; 2], r: f32, from: f32, to: f32| {
-        (0..=ARC_STEPS).map(move |i| {
-            let a = from + (to - from) * i as f32 / ARC_STEPS as f32;
-            [c[0] + r * a.cos(), c[1] + r * a.sin()]
-        })
+    let side = side.map(IntoElement::into_any_element);
+    let (side_behind, side_above) = if shield.is_some() {
+        (None, side)
+    } else {
+        (side, None)
     };
-    let pi = std::f32::consts::PI;
-    let mut points: Vec<[f32; 2]> = arc([radius, radius], radius, pi, 1.5 * pi).collect();
-    let from = (-center).atan2(edge - center);
-    let to = (edge - center).atan2(-center);
-    points.extend(arc([center, center], card_radius, from, to));
-    Some(points)
-}
-
-fn clipped_fillet_path(
-    origin: gpui::Point<gpui::Pixels>,
-    corner: [f32; 2],
-    away: [f32; 2],
-    outline: &[[f32; 2]],
-) -> Option<gpui::Path> {
-    let at = |[u, v]: [f32; 2]| {
-        origin + gpui::point(px(corner[0] + away[0] * u), px(corner[1] + away[1] * v))
+    let behind = side_behind
+        .into_iter()
+        .chain(landing_shadow.map(IntoElement::into_any_element))
+        .collect();
+    let mut card = match mesh {
+        Some(mesh) => vec![
+            WarpedCard {
+                alpha: card_alpha,
+                clip_radius: px(g.tab_bottom_radius),
+                mesh,
+                child: div()
+                    .absolute()
+                    .inset_0()
+                    .child(chrome)
+                    .child(page_layer)
+                    .into_any_element(),
+            }
+            .into_any_element(),
+        ],
+        None => vec![chrome.into_any_element(), page_layer.into_any_element()],
     };
-    let mut points = outline.iter().copied();
-    let mut path = gpui::PathBuilder::fill();
-    path.move_to(at(points.next()?));
-    for point in points {
-        path.line_to(at(point));
-    }
-    path.close();
-    path.build().ok()
-}
-
-fn page_fillets(fillets: PageFillets, alpha: f32) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            if alpha < LEAST_SHOWN_OPACITY {
-                return;
-            }
-            let (w, h) = (fillets.page.w, fillets.page.h);
-            let shown = Affine::mapping(fillets.page, fillets.rest);
-            let card_point = |x: f32, y: f32| {
-                [
-                    shown.s * (fillets.page.x + x) + shown.tx,
-                    shown.s * (fillets.page.y + y) + shown.ty,
-                ]
-            };
-            let corners = [
-                ([0.0, 0.0], [1.0, 1.0], fillets.top),
-                ([w, 0.0], [-1.0, 1.0], fillets.top),
-                ([w, h], [-1.0, -1.0], fillets.bottom),
-                ([0.0, h], [1.0, -1.0], fillets.bottom),
-            ];
-            for (index, (corner, away, radius)) in corners.into_iter().enumerate() {
-                if radius <= 0.0 {
-                    continue;
-                }
-                let mut color = card_fill_at(&fillets, card_point(corner[0], corner[1]));
-                color.a *= alpha.clamp(0.0, 1.0);
-                let card_corner = index >= 2;
-                let outline = fillet_outline(radius, fillets.card_gap, fillets.card_radius);
-                let path = match outline.filter(|_| card_corner) {
-                    Some(outline) if outline.is_empty() => None,
-                    Some(outline) => clipped_fillet_path(bounds.origin, corner, away, &outline),
-                    None => fillet_path(bounds.origin, corner, away, radius),
-                };
-                if let Some(path) = path {
-                    window.paint_path(path, color);
-                }
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
+    card.extend(shield);
+    card.extend(side_above);
+    crate::chrome_surfaces::peek(c, &tab.id, overlay, behind, card).into_any_element()
 }
 
 pub const NATIVE_CORNER_INSIDE_FILLET: f32 = 0.6;
@@ -751,6 +704,8 @@ pub fn peek_mark(c: &Chrome, source: &TabId, size: f32) -> Option<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::peek_fillets::card_fill_at;
+    use crate::primitives::theme_bridge::ThemedFill;
 
     #[test]
     fn a_scrim_over_pages_above_the_app_never_cuts_them_away() {

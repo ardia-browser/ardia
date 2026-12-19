@@ -57,6 +57,6 @@ Ardia integrates directly with `ladybird-hub` on macOS without Qt or mocks:
 
 ## Reproducing the macOS checks
 
-Install Ladybird 2026.51.1. Run `cargo test -p ardia-app live_ladybird_hub_loads_page_and_provides_remote_layer --lib -- --nocapture` and `cargo test -p ardia-app --test ladybird_native` with the runtime available. Check the output for skips on machines without Ladybird. The first test sends input directly through the hub. The second creates the native view on the main thread. Neither proves physical trackpad or keyboard routing through an active GPUI window.
+Install Ladybird 2026.51.1. Run `cargo test -p ardia-app live_ladybird_hub_loads_page_and_provides_remote_layer --lib -- --nocapture` and `cargo test -p ardia-app --test macos_harnesses -- ladybird_native` with the runtime available. Check the output for skips on machines without Ladybird. The first test sends input directly through the hub. The second creates the native view on the main thread. Neither proves physical trackpad or keyboard routing through an active GPUI window.
 
 For a packaged smoke test, launch a hidden scratch instance as described in the verification guide. Load a local page that displays `navigator.userAgent` and sets its title from JavaScript. In Settings, switch Chromium → Ladybird → WebKit → Chromium → WebKit → Ladybird → Chromium. Verify the same tab ID and URL, a new request and rendered title from each target, and no leftover hub after quitting. Keep site data transfer disabled for this test.

@@ -80,6 +80,7 @@ pub struct CoordinatorConfig {
     pub release_notes_page: Option<String>,
     pub app_version: Option<String>,
     pub safe_mode: bool,
+    pub relaunch_flags: crate::relaunch::RelaunchFlags,
 }
 
 impl Default for CoordinatorConfig {
@@ -102,6 +103,7 @@ impl Default for CoordinatorConfig {
             release_notes_page: None,
             app_version: None,
             safe_mode: false,
+            relaunch_flags: Default::default(),
         }
     }
 }
@@ -143,6 +145,7 @@ pub struct AppCoordinator {
     pub(crate) store: Arc<BrowserStore>,
     backend: EngineBackend,
     pub(crate) config: CoordinatorConfig,
+    pub(crate) background_executor: OnceLock<gpui::BackgroundExecutor>,
     pub(crate) auto_clean_up: OnceLock<crate::auto_clean_up::AutoCleanUp>,
     pub(crate) web_notifier: OnceLock<Arc<dyn crate::notifications::Notifier>>,
     side: MainThread<RefCell<EngineSide>>,
@@ -242,6 +245,7 @@ impl AppCoordinator {
             store,
             backend,
             config,
+            background_executor: OnceLock::new(),
             auto_clean_up: OnceLock::new(),
             web_notifier: OnceLock::new(),
             side: MainThread::new(RefCell::new(EngineSide {

@@ -905,11 +905,15 @@ impl BrowserWindowView {
                 .swipe
                 .on_swipe(&swipe, self.swipe.pane_height(), items, now);
             let state = Arc::clone(&self.state);
+            let effects = crate::plugins::hooks::swipe(out, self.window_id.as_str(), cx);
+            if effects.commit.is_some() {
+                ardia_telemetry::counts::count("page_swipe_commits");
+            }
             for msg in crate::window::swipe_overlay::effects_msgs(
                 &state,
                 host.as_ref(),
                 &self.window_id,
-                crate::plugins::hooks::swipe(out, self.window_id.as_str(), cx),
+                effects,
             ) {
                 self.handle(msg, window, cx);
             }
@@ -1183,7 +1187,7 @@ impl BrowserWindowView {
                 held_counted: false,
             });
             if animated {
-                window.hold_interactive_motion();
+                crate::window::motion::begin_chrome_motion(window);
                 ardia_telemetry::counts::count("sidebar_slides");
                 if movement == DockMove::HoverToDock {
                     ardia_telemetry::counts::count("sidebar_peeks_docked");
@@ -2207,6 +2211,10 @@ impl BrowserWindowView {
             if open_bar {
                 self.close_panel(window, cx);
             }
+            crate::window::overlay_layers::close_extension_popup(
+                self.host.as_ref(),
+                &self.window_id,
+            );
             if !self.panel.is_hero() {
                 self.sync_hero(window, cx);
             }
@@ -3042,11 +3050,8 @@ impl BrowserWindowView {
             self.close_panel(window, cx);
             return;
         }
-        if self.host.extension_popup(&self.window_id).is_some() {
-            self.host
-                .extension_command(crate::host::ExtensionCommand::ClosePopup(
-                    self.window_id.clone(),
-                ));
+        if crate::window::overlay_layers::close_extension_popup(self.host.as_ref(), &self.window_id)
+        {
             cx.notify();
             return;
         }
@@ -5353,8 +5358,7 @@ impl BrowserWindowView {
             .filter(|_| alpha > 0.0)
             .map(traffic_light_origin)
             .unwrap_or_else(|| tucked_traffic_lights(ardia_theme::layout::lights::CENTER[1]));
-        window.set_traffic_light_alpha(alpha);
-        self.backdrop.place_lights(origin, window);
+        self.backdrop.place_frame_lights(origin, alpha, window);
         fading
     }
 
@@ -5469,6 +5473,9 @@ impl BrowserWindowView {
                 &self.window_id,
                 &layout,
                 now,
+                (crate::content::auto_hide::with_motion(&self.window_id, |motion| motion.peek)
+                    && !window.pointer_exited())
+                .then(|| crate::scale::logical_point(window.mouse_position())),
             )
         });
         let toolbar_moving = toolbar_height.as_ref().is_some_and(|height| height.moving);
@@ -5865,11 +5872,11 @@ impl BrowserWindowView {
             crate::sidebar::strip_hover::interrupt_now(self.window_id.as_str());
         }
         let beside_peek = layout.area_beside_peek().filter(|_| !root_replaced);
-        let panel_priority = if self.panel.is_hero() && popup.is_some() {
-            0
-        } else {
-            2
-        };
+        let panel_priority = crate::window::overlay_layers::command_panel_priority(
+            self.panel.is_hero(),
+            self.panel.is_open(),
+            popup.is_some(),
+        );
         let panel_layer = gpui::hot_call!(
             crate::omnibox::motion::panel_layer_with_owner,
             &chrome,
@@ -5966,7 +5973,7 @@ impl BrowserWindowView {
         }
         let find_target = self.find_target().map(|tab| tab.id.clone());
         let find_plate = crate::window::caption_buttons::page_corner_plate(&layout);
-        let finds = self.find_bounds(page, stock_shown, find_target.as_ref());
+        let finds = self.find_bounds(page, stock_shown, find_target.as_ref(), find_plate);
         let alert_front = window.is_window_active()
             || self.keeps_calendar_alert_with_pip()
             || super::preview_hooks::alert_active(cx);
@@ -6251,7 +6258,7 @@ impl BrowserWindowView {
                         .absolute()
                         .inset_0()
                         .child(marked(under))
-                        .child(page_layer)
+                        .child(clipped(div().absolute().inset_0().child(page_layer)))
                         .child(clipped(over(div().absolute().inset_0())))
                 } else {
                     marked(over(under.child(page_layer)))
@@ -6310,17 +6317,16 @@ impl BrowserWindowView {
             })
             .unwrap_or_default();
         let window_controls = if layout.peek.is_none() {
-            crate::window::caption_buttons::window_controls(
+            crate::window::caption_fit::window_controls_beside_card(
                 &chrome,
                 control_platform,
                 maximized,
                 frame,
-                [0.0, 0.0],
                 window,
                 cx,
             )
         } else {
-            Vec::new()
+            None
         };
         let corner_captions = crate::window::caption_buttons::corner_captions(
             &chrome,

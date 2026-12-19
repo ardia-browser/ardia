@@ -3,6 +3,8 @@ description: Restores the pinned Rust toolchain main cached and the Cargo cache 
 inputs:
   cache_prefix:
     required: true
+  fallback_cache_prefix:
+    default: ""
   lock_hash:
     required: true
   cache_path:
@@ -27,6 +29,8 @@ inputs:
     default: "false"
   metal:
     default: "false"
+  cache_toolchain:
+    default: "true"
   restore_cargo_cache:
     default: "true"
   restore_times:
@@ -61,6 +65,7 @@ runs:
       shell: bash
       env:
         PREFIX: ${{ inputs.cache_prefix }}
+        FALLBACK_PREFIX: ${{ inputs.fallback_cache_prefix }}
         XCODE: ${{ steps.xcode.outputs.build }}
         LOCK: ${{ inputs.lock_hash }}
         TOOLCHAIN: ${{ inputs.toolchain }}
@@ -70,8 +75,7 @@ runs:
         if [ -z "$channel" ] && [ -f rust-toolchain.toml ]; then
           channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
         fi
-        base=$PREFIX
-        if [ -n "$XCODE" ]; then base="$base-$XCODE"; fi
+        suffix="${XCODE:+-$XCODE}-rust-${channel:-default}"
         if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
           main_scope="main-$LOCK-$(date -u +%Y%m%d)"
         else
@@ -94,14 +98,21 @@ runs:
           fi
         fi
         {
-          echo "base=$base-rust-${channel:-default}"
-          echo "legacy=$base-$LOCK"
+          echo "base=$PREFIX$suffix"
+          if [ -n "${FALLBACK_PREFIX:-}" ]; then
+            echo "fallback_base=$FALLBACK_PREFIX$suffix"
+          fi
+          echo "legacy=$PREFIX${XCODE:+-$XCODE}-$LOCK"
           echo "main_scope=$main_scope"
         } >> "$GITHUB_OUTPUT"
     - name: Exclude Rust and the workspace from Windows Defender
       if: runner.os == 'Windows' && runner.environment == 'github-hosted'
       shell: powershell
       run: |
+        if ((Get-Service WinDefend -ErrorAction SilentlyContinue).Status -ne "Running") {
+          Write-Host "Windows Defender is not running"
+          return
+        }
         $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
         $processes = @("tar.exe", "zstd.exe", "cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "clippy-driver.exe", "build-script-build.exe", "lld-link.exe", "link.exe", "cl.exe")
         try {
@@ -111,9 +122,11 @@ runs:
           Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
         }
     - id: rustup-key
+      if: inputs.cache_toolchain == 'true'
       shell: bash
       env:
         TOOLCHAIN: ${{ inputs.toolchain }}
+        COMPONENTS: ${{ inputs.components }}
         TARGET: ${{ inputs.target }}
       run: |
         set -euo pipefail
@@ -122,6 +135,11 @@ runs:
           channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
         fi
         if [[ $channel =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || $channel =~ ^(stable|beta|nightly)-[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+          if bash "$GITHUB_ACTION_PATH/toolchain.sh" --check; then
+            echo "Rust $channel with all requested components and targets is already installed on the runner"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           home=${RUSTUP_HOME:-}
           if [ -z "$home" ]; then
             home="~/.rustup"
@@ -139,10 +157,11 @@ runs:
           esac
           target=${TARGET:-host}
           if [ "$target" = "$native" ]; then target=host; fi
+          path="$home/toolchains/$channel-*"
           {
             echo "enabled=true"
-            echo "path=$home/toolchains/$channel-*"
-            echo "key=rust-toolchain-v1-$RUNNER_OS-$RUNNER_ARCH-$channel-$target"
+            echo "path=$path"
+            echo "key=rust-toolchain-v2-$RUNNER_OS-$RUNNER_ARCH-$target-$channel"
           } >> "$GITHUB_OUTPUT"
         else
           echo "Rust toolchain cache: ${channel:-no channel} is not a pinned release, so rustup installs it every run"
@@ -195,6 +214,8 @@ runs:
           ${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-
           ${{ steps.key.outputs.base }}-main-
           ${{ steps.key.outputs.legacy }}-main-
+          ${{ steps.key.outputs.fallback_base && format('{0}-main-{1}-', steps.key.outputs.fallback_base, inputs.lock_hash) || '' }}
+          ${{ steps.key.outputs.fallback_base && format('{0}-main-', steps.key.outputs.fallback_base) || '' }}
     - id: policy
       shell: bash
       env:
@@ -210,10 +231,17 @@ runs:
         save=false
         main_lock_hit=false
         if [ "$RESTORE_CARGO_CACHE" != true ]; then
-          if [ -n "${CARGO_TARGET_DIR:-}" ] && [ -f "$CARGO_TARGET_DIR/gpui-lock-hash" ] && [ "$(cat "$CARGO_TARGET_DIR/gpui-lock-hash")" = "$LOCK" ]; then
+          if [ -z "$LOCK" ]; then
+            why="empty lock hash"
+          elif [ -z "${CARGO_TARGET_DIR:-}" ] || [ ! -s "$CARGO_TARGET_DIR/gpui-lock-hash" ]; then
+            why="no main lock stamp"
+          elif printf '%s\n' "$LOCK" | cmp -s - "$CARGO_TARGET_DIR/gpui-lock-hash"; then
             main_lock_hit=true
+            why="main lock and toolchain match"
+          else
+            why="main lock or toolchain differs"
           fi
-          echo "Cargo cache: skipped (sticky disk); save=false, main_lock_hit=$main_lock_hit"
+          echo "Cargo cache: skipped (sticky disk); save=false, main_lock_hit=$main_lock_hit ($why)"
           echo "save=false" >> "$GITHUB_OUTPUT"
           echo "main_lock_hit=$main_lock_hit" >> "$GITHUB_OUTPUT"
           exit 0
@@ -244,7 +272,7 @@ runs:
                 why="main has no cache of this toolchain in this runner's cache yet"
               else
                 save=true
-                why="this pull request changes the lockfile or toolchain"
+                why="the restored cache belongs to a different job or lockfile"
               fi
               ;;
             *)
@@ -316,8 +344,20 @@ runs:
             export PATH="/c/Program Files/LLVM/bin:$PATH"
           fi
           if command -v lld-link >/dev/null; then
-            echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link" >> "$GITHUB_ENV"
-            echo "CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER=lld-link" >> "$GITHUB_ENV"
+            linker=lld-link
+            echo "Windows MSVC linker: $(command -v lld-link)"
+          else
+            bundled="$(cygpath -u "$(rustc --print target-libdir)")/../bin/rust-lld.exe"
+            if [ -x "$bundled" ]; then
+              linker=$(cygpath -m "$bundled")
+              echo "Windows MSVC linker: $linker (bundled, link flavor)"
+            else
+              echo "::warning::No lld-link or bundled rust-lld found, using the default MSVC linker (link.exe)"
+            fi
+          fi
+          if [ -n "$linker" ]; then
+            echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER=$linker" >> "$GITHUB_ENV"
           fi
         fi
         rustc --version
@@ -345,10 +385,21 @@ runs:
           echo "::error::The Metal toolchain install failed with exit code $rc"
           exit 1
         fi
-    - if: inputs.nextest == 'true'
+    - id: nextest-cache
+      if: inputs.nextest == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
+        key: nextest-v1-${{ runner.os }}-${{ runner.arch }}-0.9.114
+    - if: inputs.nextest == 'true' && steps.nextest-cache.outputs.cache-hit != 'true'
       uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
       with:
         tool: cargo-nextest@0.9.114
+    - if: inputs.nextest == 'true' && steps.nextest-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
+        key: ${{ steps.nextest-cache.outputs.cache-primary-key }}
     - if: inputs.restore_times == 'true' && runner.os == 'Windows'
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
       with:

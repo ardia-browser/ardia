@@ -22,7 +22,8 @@ case "$*" in
   *"--only prepare"*) exit "\${SG_PREP_STATUS:-0}" ;;
 esac
 if [ -n "$SG_ROUND_PID" ]; then
-  printf '%s\n' "$$" > "$SG_ROUND_PID"
+  printf '%s\n' "$$" > "$SG_ROUND_PID.partial"
+  mv "$SG_ROUND_PID.partial" "$SG_ROUND_PID"
   exec sleep 120
 fi
 exit "\${SG_ROUND_STATUS:-0}"
@@ -268,6 +269,7 @@ test("INT or TERM from the lock stops the running bench's whole group, sweeps it
       for (let i = 0; i < 200 && !existsSync(roundPid); i++) await new Promise((r) => setTimeout(r, 100));
       assert.ok(existsSync(roundPid), `${signal}: round 1 never started: ${stderr}`);
       const bench = Number(readFileSync(roundPid, "utf8").trim());
+      assert.ok(Number.isInteger(bench) && bench > 0, `${signal}: the bench wrote no pid`);
       assert.ok(alive(bench), `${signal}: the bench isn't running`);
       gate.kill(signal);
       const { status } = await exited;

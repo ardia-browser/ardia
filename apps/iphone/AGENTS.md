@@ -182,6 +182,12 @@ UI
   `Glass.clear` gets a veil that thins to nothing at Clear. Use `clarityGlass` or `materializedGlass` in
   `ArdiaDesign` for app glass. Reduce Transparency disables the slider and drops both shade and veil.
 - The paste row detects clipboard patterns without reading them and reads only on tap, so no paste banner appears.
+- Settings search finds single settings as well as pages. `SettingsItem` (`ArdiaSettings/Model`) declares each one
+  once: its page, title, tile, search keywords and when it is shown. Pages draw them with `SettingToggle`,
+  `SettingPicker`, `SettingsActionRow(_:)` or `.setting(_:)`, and `SettingsSearchIndex` reads the same list, so the
+  Settings search field and the main search bar agree. A result's route is `setting:<name>`; opening it pushes the
+  item's page, scrolls to the row and flashes it once. `SettingsItemTests` fails when a page gains a raw `Toggle` or
+  `Picker`; rows that are not app settings (per-site, rule editors, lists) stay in its `unindexedControls` baseline.
 - Archive Inactive Tabs defaults to Never.
 - Keep Playing in the Background defaults on. WebKit owns audio playback under the app's `audio` background mode.
   Leave the native audio session to voice search and Talk to Me. Setting its category to playback did not prevent
@@ -306,6 +312,13 @@ These are read only when `ArdiaTestBuild` is YES (the Debug configuration). Rele
   full list.
 - `-ArdiaPageURL <url>`, `-ArdiaFind <query>`, `-ArdiaPageOverlay <name>`, `-ArdiaBrowseDelay <0-60 s>` stage the
   browsing screen (`BrowsingLaunch.swift`).
+- `-ArdiaTracePageFrames` logs timing only for ordinary foreground pages. For chart stalls, launch with
+  `-ArdiaSurface browsing -ArdiaPageURL https://artificialanalysis.ai/ -ArdiaTracePageFrames`, scroll through the
+  charts during the first 15 seconds and record the screen. Repeat on the same device with
+  `-ArdiaSkipDataDetection` to isolate WebKit's automatic text linking. Alternate the two configurations.
+  Compare response start, DOMContentLoaded, load completion, first sampled frame and longest callback gap in `ArdiaFrameTrace`
+  with the recording. A zero load end means the event had not finished when sampled. Missing timing data is -1.
+  Animation callbacks alone cannot verify tile painting. Hiding the document drops the sample.
 - `-ArdiaDuoCanvas wide|split` forces the iPhone Duo's wide or half-folded layout. It draws in a 669 by 951 canvas
   when that fits the screen, and in the whole screen otherwise (the open Duo's 951 by 669 window).
 - `-ArdiaSystemScreen share|share-many|share-mac|share-not-paired|share-offline|share-links|share-refused|action|widgets|lock-screen|design-system`

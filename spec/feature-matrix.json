@@ -68,8 +68,8 @@
       "title": "Duplicate tab detection",
       "core": "ardia-browsing-core",
       "desktop": "shared",
-      "iphone": "tracked:#11987",
-      "android": "tracked:#11987"
+      "iphone": "shared",
+      "android": "shared"
     },
     "element-zap": {
       "title": "Hide Distracting Items (Element Zap)",
@@ -229,9 +229,8 @@
     },
     "appLinksFirst": {
       "desktop": "implemented",
-      "iphone": "implemented",
-      "android": "implemented",
-      "mobileKey": "browsing.appLinks"
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
     },
     "appearance": {
       "desktop": "implemented",
@@ -867,7 +866,7 @@
       "desktop": "implemented",
       "iphone": "implemented",
       "android": "implemented",
-      "mobileKey": "browsing.swipeNavigation"
+      "mobileBasis": "built-in-bar-tab-swipe"
     },
     "tabCornerRadius": {
       "desktop": "implemented",
@@ -1071,8 +1070,8 @@
     },
     "closeDuplicateTabs": {
       "desktop": "shared",
-      "iphone": "tracked:#11987",
-      "android": "tracked:#11987"
+      "iphone": "shared",
+      "android": "shared"
     },
     "closePeek": {
       "desktop": "implemented",
@@ -1737,17 +1736,17 @@
     "zoomIn": {
       "desktop": "implemented",
       "iphone": "implemented",
-      "android": "tracked:#11988"
+      "android": "implemented"
     },
     "zoomOut": {
       "desktop": "implemented",
       "iphone": "implemented",
-      "android": "tracked:#11988"
+      "android": "implemented"
     },
     "zoomReset": {
       "desktop": "implemented",
       "iphone": "implemented",
-      "android": "tracked:#11988"
+      "android": "implemented"
     }
   }
 }

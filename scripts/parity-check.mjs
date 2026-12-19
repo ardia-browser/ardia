@@ -109,8 +109,12 @@ export function validateParity({
   if (matrix.version !== 1) {
     errors.push(`spec/feature-matrix.json version must be 1, got ${matrix.version}`);
   }
+  if (!Number.isInteger(matrix.trackingIssue) || matrix.trackingIssue <= 0) {
+    errors.push(`spec/feature-matrix.json trackingIssue must be a positive integer, got ${JSON.stringify(matrix.trackingIssue)}`);
+  }
 
-  const forbiddenTrackedIssue = Number.isInteger(matrix.trackingIssue) ? matrix.trackingIssue : null;
+  const forbiddenTrackedIssue =
+    Number.isInteger(matrix.trackingIssue) && matrix.trackingIssue > 0 ? matrix.trackingIssue : null;
   const desktopSettingSet = new Set(desktopSettings);
   const desktopCommandSet = new Set(desktopCommands);
   const mobileSettingSet = new Set(mobileSettings);

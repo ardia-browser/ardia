@@ -68,14 +68,14 @@ pub struct MobileFeatureInfo {
     pub setting_key: Option<String>,
 }
 
-impl From<&FeatureSpec> for MobileFeatureInfo {
-    fn from(spec: &FeatureSpec) -> Self {
+impl MobileFeatureInfo {
+    fn from_spec(spec: &FeatureSpec, platform: Platform) -> Self {
         Self {
             id: spec.id.to_owned(),
             title: spec.title.to_owned(),
             area: spec.area.into(),
             support: spec.mobile_support.into(),
-            setting_key: spec.setting_key.map(str::to_owned),
+            setting_key: spec.setting_key_for(platform).map(str::to_owned),
         }
     }
 }
@@ -83,9 +83,10 @@ impl From<&FeatureSpec> for MobileFeatureInfo {
 #[uniffi::export]
 #[must_use]
 pub fn mobile_features_for(platform: MobilePlatform) -> Vec<MobileFeatureInfo> {
-    features::features_for_platform(platform.into())
+    let target: Platform = platform.into();
+    features::features_for_platform(target)
         .into_iter()
-        .map(MobileFeatureInfo::from)
+        .map(|spec| MobileFeatureInfo::from_spec(spec, target))
         .collect()
 }
 
@@ -116,6 +117,17 @@ mod tests {
                 "multi_window".to_owned(),
                 platform
             ));
+            for item in &list {
+                if let Some(key) = item.setting_key.as_deref() {
+                    assert!(
+                        ardia_mobile_store::settings::SettingKey::ALL
+                            .iter()
+                            .any(|setting| setting.key() == key),
+                        "unknown mobile setting key {key} for {}",
+                        item.id
+                    );
+                }
+            }
         }
     }
 }

@@ -45,7 +45,8 @@ pub struct FeatureSpec {
     pub area: FeatureArea,
     pub mobile_support: MobileSupport,
     pub required_capabilities: &'static [Capability],
-    pub setting_key: Option<&'static str>,
+    pub desktop_setting_key: Option<&'static str>,
+    pub mobile_setting_key: Option<&'static str>,
     pub desktop_only_reason: Option<&'static str>,
 }
 
@@ -108,6 +109,14 @@ impl FeatureSpec {
             .iter()
             .all(|capability| platform.supports(*capability))
     }
+
+    #[must_use]
+    pub const fn setting_key_for(&self, platform: Platform) -> Option<&'static str> {
+        match platform {
+            Platform::Desktop => self.desktop_setting_key,
+            Platform::Ios | Platform::Android => self.mobile_setting_key,
+        }
+    }
 }
 
 pub const FEATURES: &[FeatureSpec] = &[
@@ -117,7 +126,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         area: FeatureArea::Appearance,
         mobile_support: MobileSupport::Automatic,
         required_capabilities: &[Capability::SharedCore, Capability::WebPageScripts],
-        setting_key: Some("adaptiveDark"),
+        desktop_setting_key: Some("adaptiveDarkMode"),
+        mobile_setting_key: Some("browsing.nightShade"),
         desktop_only_reason: None,
     },
     FeatureSpec {
@@ -126,7 +136,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         area: FeatureArea::Browsing,
         mobile_support: MobileSupport::Automatic,
         required_capabilities: &[Capability::SharedCore],
-        setting_key: Some("airTrafficControl"),
+        desktop_setting_key: None,
+        mobile_setting_key: None,
         desktop_only_reason: None,
     },
     FeatureSpec {
@@ -135,7 +146,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         area: FeatureArea::Privacy,
         mobile_support: MobileSupport::Automatic,
         required_capabilities: &[Capability::SharedCore],
-        setting_key: Some("contentBlocking"),
+        desktop_setting_key: None,
+        mobile_setting_key: Some("blocking.enabled"),
         desktop_only_reason: None,
     },
     FeatureSpec {
@@ -144,7 +156,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         area: FeatureArea::PageActions,
         mobile_support: MobileSupport::Automatic,
         required_capabilities: &[Capability::SharedCore, Capability::WebPageScripts],
-        setting_key: None,
+        desktop_setting_key: None,
+        mobile_setting_key: None,
         desktop_only_reason: None,
     },
     FeatureSpec {
@@ -153,7 +166,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         area: FeatureArea::Browsing,
         mobile_support: MobileSupport::Automatic,
         required_capabilities: &[Capability::SharedCore],
-        setting_key: None,
+        desktop_setting_key: None,
+        mobile_setting_key: None,
         desktop_only_reason: None,
     },
     FeatureSpec {
@@ -162,7 +176,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         area: FeatureArea::PageActions,
         mobile_support: MobileSupport::Adapted,
         required_capabilities: &[Capability::SharedCore, Capability::WebPageScripts],
-        setting_key: Some("readerFont"),
+        desktop_setting_key: Some("readerFont"),
+        mobile_setting_key: Some("reader.serif"),
         desktop_only_reason: None,
     },
     FeatureSpec {
@@ -171,7 +186,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         area: FeatureArea::Omnibox,
         mobile_support: MobileSupport::Automatic,
         required_capabilities: &[Capability::SharedCore],
-        setting_key: Some("searchSuggestions"),
+        desktop_setting_key: Some("searchSuggestions"),
+        mobile_setting_key: Some("browsing.searchSuggestions"),
         desktop_only_reason: None,
     },
     FeatureSpec {
@@ -180,7 +196,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         area: FeatureArea::Omnibox,
         mobile_support: MobileSupport::Automatic,
         required_capabilities: &[Capability::SharedCore],
-        setting_key: Some("siteSearches"),
+        desktop_setting_key: Some("customSiteSearches"),
+        mobile_setting_key: Some("search.customSiteSearches"),
         desktop_only_reason: None,
     },
     FeatureSpec {
@@ -189,7 +206,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         area: FeatureArea::Appearance,
         mobile_support: MobileSupport::Adapted,
         required_capabilities: &[Capability::SharedCore],
-        setting_key: Some("appearance"),
+        desktop_setting_key: Some("appearance"),
+        mobile_setting_key: Some("settings.schemeChoice"),
         desktop_only_reason: None,
     },
     FeatureSpec {
@@ -198,7 +216,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         area: FeatureArea::Sync,
         mobile_support: MobileSupport::Adapted,
         required_capabilities: &[Capability::SharedCore, Capability::SystemSync],
-        setting_key: Some("syncEnabled"),
+        desktop_setting_key: None,
+        mobile_setting_key: None,
         desktop_only_reason: None,
     },
     FeatureSpec {
@@ -207,7 +226,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         area: FeatureArea::PageActions,
         mobile_support: MobileSupport::Adapted,
         required_capabilities: &[Capability::WebPageScripts, Capability::PictureInPicture],
-        setting_key: Some("autoPip"),
+        desktop_setting_key: Some("autoPictureInPicture"),
+        mobile_setting_key: Some("media.autoPictureInPicture"),
         desktop_only_reason: None,
     },
     FeatureSpec {
@@ -216,7 +236,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         area: FeatureArea::Plugins,
         mobile_support: MobileSupport::Adapted,
         required_capabilities: &[Capability::SharedCore, Capability::PluginShell],
-        setting_key: None,
+        desktop_setting_key: None,
+        mobile_setting_key: None,
         desktop_only_reason: None,
     },
     FeatureSpec {
@@ -225,7 +246,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         area: FeatureArea::WindowChrome,
         mobile_support: MobileSupport::DesktopOnly,
         required_capabilities: &[Capability::MultiWindow],
-        setting_key: None,
+        desktop_setting_key: None,
+        mobile_setting_key: None,
         desktop_only_reason: Some("Phone apps run in a single primary viewport"),
     },
     FeatureSpec {
@@ -234,7 +256,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         area: FeatureArea::WindowChrome,
         mobile_support: MobileSupport::DesktopOnly,
         required_capabilities: &[Capability::DesktopSidebar],
-        setting_key: Some("sidebarSide"),
+        desktop_setting_key: Some("sidebarSide"),
+        mobile_setting_key: None,
         desktop_only_reason: Some("Mobile uses bottom bar and deck navigation"),
     },
     FeatureSpec {
@@ -243,7 +266,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         area: FeatureArea::Plugins,
         mobile_support: MobileSupport::DesktopOnly,
         required_capabilities: &[Capability::ChromiumExtensions],
-        setting_key: None,
+        desktop_setting_key: None,
+        mobile_setting_key: None,
         desktop_only_reason: Some("Mobile webviews do not host Chromium MV3 extensions"),
     },
 ];

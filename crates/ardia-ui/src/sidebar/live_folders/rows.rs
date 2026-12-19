@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ardia_state::TabId;
 use ardia_state::groups::GroupColor;
@@ -177,7 +177,21 @@ pub struct Folder {
     pub kind: FolderKind,
     pub sources: Vec<LiveSource>,
     pub collapsed: bool,
+    pub collapsed_in: BTreeMap<String, bool>,
     pub group_stacks: bool,
+}
+
+impl Folder {
+    pub fn in_window(&self, window: &str) -> Folder {
+        Folder {
+            collapsed: self
+                .collapsed_in
+                .get(window)
+                .copied()
+                .unwrap_or(self.collapsed),
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -604,6 +618,7 @@ pub mod fixtures {
             kind,
             sources: vec![LiveSource::Github],
             collapsed: false,
+            collapsed_in: Default::default(),
             group_stacks: true,
         }
     }

@@ -1828,6 +1828,7 @@ for (const os of ["macOS", "Windows"]) test(`${os} cache saves report the debug 
 for (const file of desktopWorkflows) test(`${file} bounds every checkout and passes Git low-speed limits to promisor fetches`, (t) => {
   const { env, jobs } = YAML.parse(workflow(file));
   const dir = mkdtempSync(join(tmpdir(), "desktop-git-"));
+  const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_CONFIG_")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [id, job] of Object.entries(jobs)) {
     const settings = { ...env, ...job.env };
@@ -1836,7 +1837,7 @@ for (const file of desktopWorkflows) test(`${file} bounds every checkout and pas
       if (step.run?.includes("GIT_CONFIG_COUNT=")) {
         const output = join(dir, id);
         const result = spawnSync("bash", ["-ec", "git() { :; }\nnohup() { :; }\n" + step.run], {
-          cwd: dir, encoding: "utf8", env: { ...process.env, RUNNER_TEMP: dir, GITHUB_ENV: output },
+          cwd: dir, encoding: "utf8", env: { ...baseEnv, RUNNER_TEMP: dir, GITHUB_ENV: output },
         });
         assert.equal(result.status, 0, result.stderr);
         Object.assign(settings, Object.fromEntries(readFileSync(output, "utf8").trim().split("\n").map((line) => line.split("="))));
@@ -1845,7 +1846,7 @@ for (const file of desktopWorkflows) test(`${file} bounds every checkout and pas
       assert.equal(step["timeout-minutes"], 6, id);
       assert.ok(job["timeout-minutes"] > step["timeout-minutes"], id);
       const git = spawnSync("git", ["config", "--list", "--show-scope"], {
-        cwd: dir, encoding: "utf8", env: { ...process.env, ...settings, ...step.env },
+        cwd: dir, encoding: "utf8", env: { ...baseEnv, ...settings, ...step.env },
       });
       assert.equal(git.status, 0, git.stderr);
       const config = Object.fromEntries([...git.stdout.matchAll(/^command\s+([^=]+)=(.*)$/gm)].map(([, key, value]) => [key, value]));

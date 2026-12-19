@@ -225,7 +225,15 @@ run() {
   fi
   [[ -n "${AC_LOCKED_STARTED:-}" ]] && : >"$AC_LOCKED_STARTED"
   [[ -n "${AC_LOCKED_RAN:-}" ]] && : >"$AC_LOCKED_RAN"
-  AC_LOCKED_HELD="$held_list" AC_LOCKED_AS="$as" AC_LOCKED_STARTED="" AC_LOCKED_RAN="" AC_LOCKED_QUIET_BUSY="" "$@" &
+  local sig_flags
+  sig_flags=$(perl -e 'print(($SIG{INT} // "") eq "IGNORE" ? "I" : "D", ($SIG{QUIT} // "") eq "IGNORE" ? "I" : "D")' 2>/dev/null || printf II)
+  if [[ "$sig_flags" == II ]]; then
+    AC_LOCKED_HELD="$held_list" AC_LOCKED_AS="$as" AC_LOCKED_STARTED="" AC_LOCKED_RAN="" AC_LOCKED_QUIET_BUSY="" "$@" &
+  else
+    AC_LOCKED_HELD="$held_list" AC_LOCKED_AS="$as" AC_LOCKED_STARTED="" AC_LOCKED_RAN="" AC_LOCKED_QUIET_BUSY="" \
+      perl -e 'use Errno qw(ENOENT); my $f = shift; $SIG{INT} = "DEFAULT" if substr($f, 0, 1) eq "D"; $SIG{QUIT} = "DEFAULT" if substr($f, 1, 1) eq "D"; exec { $ARGV[0] } @ARGV; my $err = $!; my $code = $!{ENOENT} ? 127 : 126; print STDERR "locked: cannot run $ARGV[0]: $err\n"; exit($code);' \
+      -- "$sig_flags" "$@" &
+  fi
   child=$!
   trap 'kill -INT "$child" 2>/dev/null; wait "$child"; release_held; exit 130' INT
   trap 'kill -TERM "$child" 2>/dev/null; wait "$child"; release_held; exit 143' TERM

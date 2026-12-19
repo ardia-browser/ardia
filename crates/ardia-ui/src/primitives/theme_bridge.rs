@@ -178,7 +178,8 @@ pub fn backdrop_spec_sized(
         display_p3,
         active_opacity: 1.0,
         inactive_opacity: 1.0,
-        vibrant: ardia_theme::theme_look::layout_options().vibrant_material,
+        vibrant: ardia_theme::theme_look::layout_options().window_material
+            == ardia_theme::theme_look::WindowMaterial::Vibrant,
     }
 }
 

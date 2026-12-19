@@ -294,6 +294,13 @@ mod fixture {
         frame_due: bool,
     }
 
+    #[derive(Clone, Copy, Debug, Default)]
+    struct Props {
+        selected: i32,
+        ack: u64,
+        library: bool,
+    }
+
     struct Machine {
         clock: Clock,
         configured: bool,
@@ -308,9 +315,7 @@ mod fixture {
         sequence: u64,
         counter: u64,
         selection_sequence: u64,
-        prop_selected: i32,
-        prop_ack: u64,
-        prop_library: bool,
+        props: Props,
         spring: Option<Spring>,
         lead_on_rest: bool,
         states: Vec<StateEvent>,
@@ -333,9 +338,7 @@ mod fixture {
                 sequence: 0,
                 counter: 0,
                 selection_sequence: 0,
-                prop_selected: 0,
-                prop_ack: 0,
-                prop_library: false,
+                props: Props::default(),
                 spring: None,
                 lead_on_rest: false,
                 states: Vec::new(),
@@ -366,16 +369,16 @@ mod fixture {
             library: bool,
         ) {
             let count = count.max(1);
-            self.prop_selected = Self::clamp_index(selected, count);
-            self.prop_ack = self.prop_ack.max(ack);
+            self.props.selected = Self::clamp_index(selected, count);
+            self.props.ack = self.props.ack.max(ack);
             self.leading = leading;
-            self.prop_library = leading && library;
+            self.props.library = leading && library;
             if !self.configured {
                 self.configured = true;
                 self.count = count;
                 self.order = order;
-                let anchor = self.prop_library.then_some(self.prop_selected as usize);
-                self.jump(self.prop_selected, false, anchor);
+                let anchor = self.props.library.then_some(self.props.selected as usize);
+                self.jump(self.props.selected, false, anchor);
                 self.emit_state("selected");
                 return;
             }
@@ -384,12 +387,12 @@ mod fixture {
                     .as_ref()
                     .is_some_and(|o| Some(o) != self.order.as_ref())
             {
-                let mut index = self.prop_selected;
+                let mut index = self.props.selected;
                 let old = self.order.clone();
                 let view = self.view();
                 self.count = count;
                 self.order = order.clone();
-                if self.prop_ack < self.selection_sequence
+                if self.props.ack < self.selection_sequence
                     && let Some(old) = old
                     && view.home >= 0
                     && let Some(id) = old.get(view.home as usize)
@@ -436,7 +439,7 @@ mod fixture {
                 .filter(|id| order.contains(id))
                 .cloned();
             let id = current.unwrap_or_else(|| {
-                order[Self::clamp_index(self.prop_selected, order.len()) as usize].clone()
+                order[Self::clamp_index(self.props.selected, order.len()) as usize].clone()
             });
             self.select(&id, order);
         }
@@ -598,15 +601,15 @@ mod fixture {
         }
 
         fn reconcile(&mut self) {
-            if self.phase != Phase::Idle || self.prop_ack < self.selection_sequence {
+            if self.phase != Phase::Idle || self.props.ack < self.selection_sequence {
                 return;
             }
             let view = self.view();
-            if view.home != self.prop_selected {
-                let anchor = self.prop_library.then_some(self.prop_selected as usize);
-                self.place(self.prop_selected, anchor);
-            } else if self.prop_library != view.at_leading {
-                self.lead(self.prop_library, true);
+            if view.home != self.props.selected {
+                let anchor = self.props.library.then_some(self.props.selected as usize);
+                self.place(self.props.selected, anchor);
+            } else if self.props.library != view.at_leading {
+                self.lead(self.props.library, true);
             }
         }
 

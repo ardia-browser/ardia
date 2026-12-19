@@ -446,10 +446,6 @@ impl SpringCurve {
 }
 
 pub const LIBRARY_FROM: f32 = 0.25;
-pub const LIBRARY_FADE_MS: u64 = 120;
-pub const LIBRARY_PAGE_MS: u64 = 200;
-pub const LIBRARY_PAGE_SHIFT: f32 = 14.0;
-pub const LIBRARY_EDGE_FADE_MS: u64 = 140;
 pub const LIBRARY_CURVE: CubicBezier = CubicBezier::EMIL_EASE_OUT;
 pub const LIBRARY_ROOM: Spring = Spring::PROFILE_SETTLE;
 

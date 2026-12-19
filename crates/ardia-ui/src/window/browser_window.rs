@@ -61,11 +61,14 @@ use crate::window::profile_pager::{PagerOutcome, ProfilePager};
 use crate::window::retiring_page::{RETIRING_SUFFIX, retiring_slot, retiring_swap, shows_retiring};
 use crate::window::switch_hold::{SwitchHold, WaitingFor};
 
+mod dimmed_layer;
 mod find_target;
 mod hot_reload;
+mod library_host;
 mod menu_focus;
 mod overlay_catcher;
 mod overlay_claims;
+mod pager_host;
 #[cfg(test)]
 mod quiet_bar_tests;
 mod store_draw;
@@ -1664,17 +1667,17 @@ impl BrowserWindowView {
             Msg::CloseOverlays => self.dismiss(window, cx),
             Msg::TogglePopover(popover) => self.toggle_popover(popover, window, cx),
             Msg::UrlHover(hovered) => {
-                if self.ui.url_hover != hovered || (!hovered && self.ui.url_buttons_hover) {
-                    self.ui.url_hover = hovered;
+                if self.ui.url.field != hovered || (!hovered && self.ui.url.buttons) {
+                    self.ui.url.field = hovered;
                     if !hovered {
-                        self.ui.url_buttons_hover = false;
+                        self.ui.url.buttons = false;
                     }
                     cx.notify();
                 }
             }
             Msg::UrlButtonsHover(hovered) => {
-                if self.ui.url_buttons_hover != hovered {
-                    self.ui.url_buttons_hover = hovered;
+                if self.ui.url.buttons != hovered {
+                    self.ui.url.buttons = hovered;
                     cx.notify();
                 }
             }
@@ -2794,95 +2797,6 @@ impl BrowserWindowView {
             window,
             cx,
         );
-    }
-
-    fn pager_scroll(
-        &mut self,
-        phase: gpui::TouchPhase,
-        dx: f32,
-        dy: f32,
-        precise: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(browser) = self.state.window(self.window_id.as_str()).cloned() else {
-            return;
-        };
-        if browser.profile_id.is_incognito() || self.state.profile_order.len() < 2 {
-            return;
-        }
-        let now = crate::sidebar::motion_clock::now();
-        let width = self.layout.map_or(1.0, |layout| layout.sidebar_width);
-        let outcome = if precise {
-            if phase == gpui::TouchPhase::Started {
-                self.pager
-                    .begin(&self.state, &browser.profile_id, width, now);
-            }
-            self.pager.precise(phase, dx, dy, width, now)
-        } else {
-            self.pager.wheel(&self.state, &browser.profile_id, dx, now)
-        };
-        match outcome {
-            PagerOutcome::None => return,
-            PagerOutcome::Moved => {
-                crate::sidebar::hover_card::interrupt(self.window_id.as_str(), window, cx);
-                crate::sidebar::strip_hover::interrupt(self.window_id.as_str(), window);
-                crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
-                self.pager_tint(window, cx, now);
-            }
-            PagerOutcome::SwitchTo(profile) => {
-                crate::sidebar::hover_card::interrupt(self.window_id.as_str(), window, cx);
-                crate::sidebar::strip_hover::interrupt(self.window_id.as_str(), window);
-                crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
-                self.dispatch(
-                    Action::SwitchProfile {
-                        window: self.window_id.clone(),
-                        profile,
-                    },
-                    window,
-                    cx,
-                );
-            }
-        }
-        cx.notify();
-    }
-
-    fn pager_tint(&mut self, window: &mut Window, cx: &App, now: Instant) {
-        let Some(browser) = self.state.window(self.window_id.as_str()) else {
-            return;
-        };
-        let current = browser.profile_id.clone();
-        let between = crate::sidebar::pager::pager_position(self.window_id.as_str(), now)
-            .and_then(|position| {
-                crate::sidebar::pager::tint_between(&self.state.profile_order, position)
-            })
-            .filter(|(lower, upper, _)| !(*lower == current && *upper == current));
-        let Some((lower, upper, fraction)) = between else {
-            if self.pager.tinting() || self.backdrop.gradients_overridden() {
-                self.pager.forget_page_looks();
-                self.backdrop.override_gradients(None);
-                self.backdrop
-                    .aim(self.backdrop_spec(window, cx), false, now);
-            }
-            return;
-        };
-        let viewport = window.viewport_size();
-        let viewport = [f32::from(viewport.width), f32::from(viewport.height)];
-        let own = (
-            self.backdrop_spec(window, cx),
-            self.look.backdrop_gradients(viewport),
-        );
-        let from = self.page_look(&lower, &current, own, window, cx, viewport);
-        let to = self.page_look(&upper, &current, own, window, cx, viewport);
-        let (spec, gradients) = crate::window::backdrop::blend_looks(
-            (&from.0, &from.1),
-            (&to.0, &to.1),
-            fraction,
-            viewport,
-            window.composites_visual_effects(),
-        );
-        self.backdrop.aim(spec, false, now);
-        self.backdrop.override_gradients(Some(gradients));
     }
 
     fn page_look(
@@ -4440,207 +4354,6 @@ impl BrowserWindowView {
         computed
     }
 
-    fn library_morph(
-        &mut self,
-        base: f32,
-        window_w: f32,
-        scale: f32,
-        now: Instant,
-    ) -> (crate::library::Morph, bool) {
-        self.watch_library(now);
-        let id = self.window_id.as_str();
-        let (shown, resting, engaged) = crate::sidebar::pager::with_pager(id, |pager| {
-            (pager.shown(now), !pager.moving(), pager.engaged())
-        });
-        let private = crate::library::private(&self.state, id);
-        let section = self.ui.library.shown_section(private);
-        let was_held = self.ui.library.morph.page_hold.is_some();
-        let morph = crate::library::layout::morph(
-            &mut self.ui.library,
-            crate::library::layout::MorphInput {
-                lead: shown.lead,
-                base,
-                window_w,
-                section,
-                profiles: self.state.profile_order.len(),
-                scale,
-                resting,
-                engaged,
-                still: crate::sidebar::motion_clock::still(),
-                now,
-            },
-        );
-        if morph.lead > 0.0 {
-            self.ui.library.opened_once = true;
-        }
-        let morphing = (shown.lead > 0.0 && !resting)
-            || crate::library::layout::room_moving(self.ui.library.room, now)
-            || crate::library::layout::page_settling(was_held, morph);
-        (morph, morphing)
-    }
-
-    fn watch_library(&mut self, now: Instant) {
-        let id = self.window_id.as_str();
-        let available = crate::library::available(&self.state, id);
-        let reachable = available && !crate::library::private(&self.state, id);
-        let open = crate::sidebar::pager::with_pager(id, |pager| {
-            pager.heading_leading() || pager.has_lead() && pager.at_leading()
-        });
-        if open && !available {
-            let cause = if self.state.settings.sidebar_library {
-                crate::library::ExitCause::Layout
-            } else {
-                crate::library::ExitCause::SettingOff
-            };
-            self.close_library(cause, now);
-        }
-        crate::sidebar::pager::with_pager(self.window_id.as_str(), |pager| {
-            pager.set_leading(available, reachable, now)
-        });
-    }
-
-    pub(crate) fn library_open(&self) -> bool {
-        crate::sidebar::pager::library_heading(self.window_id.as_str())
-    }
-
-    pub(crate) fn open_library(
-        &mut self,
-        cause: crate::library::EntryCause,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let now = crate::sidebar::motion_clock::now();
-        let id = self.window_id.as_str();
-        let available = crate::library::available(&self.state, id);
-        let reachable = available && !crate::library::private(&self.state, id);
-        let opened = crate::sidebar::pager::with_pager(id, |pager| {
-            pager.set_leading(available, reachable, now);
-            pager.open_library(now)
-        });
-        if !opened {
-            ardia_telemetry::counts::count("library_refused_opens");
-            return false;
-        }
-        ardia_telemetry::counts::count(cause.count_name());
-        self.ui.library.opened_once = true;
-        window.refresh();
-        cx.notify();
-        true
-    }
-
-    pub(crate) fn close_library(&mut self, cause: crate::library::ExitCause, now: Instant) {
-        let id = self.window_id.as_str();
-        let was_open = crate::sidebar::pager::with_pager(id, |pager| {
-            let was_open = pager.heading_leading() || pager.has_lead();
-            if cause.forced() {
-                pager.close_now();
-            } else {
-                pager.close_library(now);
-            }
-            was_open
-        });
-        if !was_open {
-            return;
-        }
-        if let Some(name) = cause.count_name() {
-            ardia_telemetry::counts::count(name);
-        }
-        self.ui.library.cursor = None;
-    }
-
-    fn close_library_here(
-        &mut self,
-        cause: crate::library::ExitCause,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let held_focus = self.ui.library.focus != crate::library::LibraryFocus::Page;
-        self.close_library(cause, crate::sidebar::motion_clock::now());
-        self.ui.library.focus = crate::library::LibraryFocus::Page;
-        if held_focus {
-            self.return_focus_to_page(window, cx);
-        }
-        window.refresh();
-        cx.notify();
-    }
-
-    pub(crate) fn toggle_library(
-        &mut self,
-        opening: crate::library::EntryCause,
-        closing: crate::library::ExitCause,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.library_open() {
-            self.close_library_here(closing, window, cx);
-        } else {
-            self.open_library(opening, window, cx);
-        }
-    }
-
-    fn library_msg(
-        &mut self,
-        msg: crate::library::LibraryMsg,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        use crate::library::{EntryCause, ExitCause, LibraryMsg};
-        if self.ui.library.apply(&msg) {
-            cx.notify();
-        }
-        match msg {
-            LibraryMsg::Open(cause) | LibraryMsg::OpenTo(cause, _) => {
-                if !self.library_open() {
-                    self.open_library(cause, window, cx);
-                }
-            }
-            LibraryMsg::Toggle(cause) => {
-                let closing = match cause {
-                    EntryCause::Command => ExitCause::Command,
-                    EntryCause::Button | EntryCause::Swipe => ExitCause::Button,
-                };
-                self.toggle_library(cause, closing, window, cx);
-            }
-            LibraryMsg::Close(cause) => self.close_library_here(cause, window, cx),
-            LibraryMsg::Pick(profile) => {
-                let switch = profile != self.shown_profile;
-                if switch {
-                    let index = self
-                        .state
-                        .profile_order
-                        .iter()
-                        .position(|id| *id == profile);
-                    if let Some(index) = index {
-                        let now = crate::sidebar::motion_clock::now();
-                        crate::sidebar::pager::with_pager(self.window_id.as_str(), |pager| {
-                            pager.page_to(&profile, index, now, true)
-                        });
-                    }
-                    if let Some(name) = ExitCause::Pick.count_name() {
-                        ardia_telemetry::counts::count(name);
-                    }
-                    self.ui.library.focus = crate::library::LibraryFocus::Page;
-                    self.dispatch(
-                        Action::SwitchProfile {
-                            window: self.window_id.clone(),
-                            profile,
-                        },
-                        window,
-                        cx,
-                    );
-                } else {
-                    self.close_library_here(ExitCause::Pick, window, cx);
-                }
-            }
-            LibraryMsg::Section(_)
-            | LibraryMsg::Query(_)
-            | LibraryMsg::Filter(_)
-            | LibraryMsg::Profile(_)
-            | LibraryMsg::Cursor(_)
-            | LibraryMsg::Focus(_) => {}
-        }
-    }
-
     fn begin_switch_hold(
         &self,
         before: Vec<TabId>,
@@ -5584,53 +5297,6 @@ impl BrowserWindowView {
         fading
     }
 
-    fn dimmed_controls(
-        &self,
-        layout: &ChromeLayout,
-        window: &Window,
-    ) -> Option<crate::window::dimmed_controls::DimmedControls> {
-        crate::window::dimmed_controls::dimmed_controls(crate::window::dimmed_controls::DimInput {
-            platform: ardia_state::shortcuts::Platform::current(),
-            full_screen: window.is_fullscreen(),
-            lights: layout.lights,
-            dark: self.look.dark,
-        })
-    }
-
-    fn dimmed_controls_layer(
-        &self,
-        layout: &ChromeLayout,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let Some(dimmed) = self.dimmed_controls(layout, window) else {
-            return Vec::new();
-        };
-        let region = crate::window::dimmed_controls::hover_rect(dimmed.first);
-        let hover = div()
-            .id("window-controls-hover")
-            .debug_selector(|| "window-controls-hover".into())
-            .absolute()
-            .left(crate::scale::px(region.x))
-            .top(crate::scale::px(region.y))
-            .w(crate::scale::px(region.w))
-            .h(crate::scale::px(region.h))
-            .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
-                if view.controls_hovered != *hovered {
-                    view.controls_hovered = *hovered;
-                    cx.notify();
-                }
-            }))
-            .into_any_element();
-        let mut layer = if self.controls_hovered {
-            Vec::new()
-        } else {
-            crate::window::dimmed_controls::discs(dimmed)
-        };
-        layer.push(hover);
-        layer
-    }
-
     fn sync_window_title(&mut self, window: &mut Window) {
         if self
             .switch_hold
@@ -6098,14 +5764,13 @@ impl BrowserWindowView {
                 false
             };
             if over_field {
-                self.ui.url_hover = true;
+                self.ui.url.field = true;
             }
             if sidebar_address_visible {
-                self.ui.url_buttons_hover =
-                    crate::window::hover_hold::pointer_in_sidebar_field_actions(
-                        self.window_id.as_str(),
-                        pos,
-                    );
+                self.ui.url.buttons = crate::window::hover_hold::pointer_in_sidebar_field_actions(
+                    self.window_id.as_str(),
+                    pos,
+                );
             }
             self.ui.overlay_closed_epoch =
                 crate::primitives::hover_fill::note_overlay_closed(self.gpui_window);

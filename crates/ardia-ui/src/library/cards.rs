@@ -1,7 +1,9 @@
 use gpui::{AnyElement, Hsla, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 
 use crate::primitives::a11y::Accessible;
-use crate::primitives::tokens::{line_height, type_size};
+use crate::primitives::controls::TabControl;
+use crate::primitives::tokens::line_height;
+use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 
@@ -98,8 +100,8 @@ pub fn card(
                         this.border(px(BORDER)).border_color(colors.stroke)
                     }
                 })
-                .group_hover(group.clone(), move |style| style.bg(colors.hover))
-                .group_active(group, move |style| style.bg(colors.pressed))
+                .map(|this| TabControl::group_hover_wash(this, group.clone(), colors.hover))
+                .map(|this| TabControl::group_press_wash(this, group, colors.pressed))
                 .child(face),
         )
         .when_some(text, |this, text| {
@@ -110,17 +112,15 @@ pub fn card(
                     .flex()
                     .flex_col()
                     .child(
-                        div()
-                            .text_size(px(type_size::body()))
-                            .line_height(px(line_height::body()))
+                        TextRole::Body
+                            .apply(div())
                             .text_color(if text.muted { p.text_secondary } else { p.text })
                             .truncate()
                             .child(text.title),
                     )
                     .child(
-                        div()
-                            .text_size(px(type_size::caption()))
-                            .line_height(px(line_height::caption()))
+                        TextRole::Caption
+                            .apply(div())
                             .text_color(text.subtitle_color)
                             .truncate()
                             .child(text.subtitle),

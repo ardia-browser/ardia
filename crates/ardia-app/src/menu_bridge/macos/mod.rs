@@ -2,7 +2,8 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use ardia_engine::macos::menu::{
-    MenuBar, MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, ProfileEntry, dia_menu_bar,
+    HelpExtras, MenuBar, MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, ProfileEntry,
+    dia_menu_bar,
 };
 use ardia_state::BrowserState;
 
@@ -163,8 +164,10 @@ pub fn menu_context(
         },
         bookmarks_hidden: !state.settings.show_bookmarks,
         library_shown: state.settings.sidebar_library,
-        show_onboarding: cfg!(debug_assertions),
-        video_tour: crate::app_commands::video_tour_url().is_some(),
+        help: HelpExtras {
+            onboarding: cfg!(debug_assertions),
+            video_tour: crate::app_commands::video_tour_url().is_some(),
+        },
     }
 }
 

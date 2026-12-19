@@ -18,6 +18,9 @@ use crate::swipe_pager::{REST, SwipePager, Track, WheelBurst};
 pub const TRACKING_SCALE: f32 = crate::swipe_pager::TRACKING_SCALE;
 pub const WHEEL_THRESHOLD: f32 = 1.0;
 
+mod windows;
+pub use windows::*;
+
 pub fn drag_bounds(home: usize, position: f32, pages: usize) -> (usize, usize) {
     let last = pages.saturating_sub(1);
     let lo = (home.saturating_sub(1) as f32)
@@ -51,8 +54,33 @@ struct Lead {
     anchor: Option<usize>,
     heading: bool,
     on_rest: bool,
-    available: bool,
-    reachable: bool,
+    access: LeadAccess,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum LeadAccess {
+    #[default]
+    Closed,
+    Available,
+    Reachable,
+}
+
+impl LeadAccess {
+    fn new(available: bool, reachable: bool) -> Self {
+        match (available, reachable) {
+            (false, _) => LeadAccess::Closed,
+            (true, false) => LeadAccess::Available,
+            (true, true) => LeadAccess::Reachable,
+        }
+    }
+
+    fn available(self) -> bool {
+        self != LeadAccess::Closed
+    }
+
+    fn reachable(self) -> bool {
+        self == LeadAccess::Reachable
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -160,8 +188,7 @@ impl Pager {
     }
 
     pub fn set_leading(&mut self, available: bool, reachable: bool, now: Instant) {
-        self.lead.available = available;
-        self.lead.reachable = available && reachable;
+        self.lead.access = LeadAccess::new(available, reachable);
         if available {
             return;
         }
@@ -187,7 +214,7 @@ impl Pager {
     }
 
     pub fn open_library(&mut self, now: Instant) -> bool {
-        if !self.lead.available {
+        if !self.lead.access.available() {
             return false;
         }
         self.end_gesture();
@@ -229,8 +256,7 @@ impl Pager {
 
     pub fn close_now(&mut self) {
         self.lead = Lead {
-            available: self.lead.available,
-            reachable: self.lead.reachable,
+            access: self.lead.access,
             ..Lead::default()
         };
         self.end_gesture();
@@ -242,7 +268,7 @@ impl Pager {
         step_action(
             self.lead.anchor,
             self.selected(),
-            self.lead.available && self.lead.anchor.is_some(),
+            self.lead.access.available() && self.lead.anchor.is_some(),
             count,
             delta,
             wrap,
@@ -250,7 +276,7 @@ impl Pager {
     }
 
     fn enterable(&self) -> bool {
-        self.lead.reachable && self.index == 0 && !self.arriving
+        self.lead.access.reachable() && self.index == 0 && !self.arriving
     }
 
     fn end_gesture(&mut self) {
@@ -274,7 +300,7 @@ impl Pager {
     }
 
     fn floor_on(&self) -> bool {
-        self.lead.reachable || (self.lead.available && self.lead.anchor.is_some())
+        self.lead.access.reachable() || (self.lead.access.available() && self.lead.anchor.is_some())
     }
 
     fn view_at(&self, position: f32) -> LeadingView {
@@ -580,106 +606,10 @@ crate::window::forget::window_state! {
     static PAGERS: HashMap<String, Pager>;
 }
 
-pub fn gesture_phase(event: &gpui::ScrollEvent, window: &str) -> Option<Phase> {
-    use gpui::{ScrollDelta, ScrollPhase, TouchPhase};
-    match event.gesture_phase {
-        ScrollPhase::MayBegin => Some(Phase::Prepare),
-        ScrollPhase::Began => Some(Phase::Started),
-        ScrollPhase::Changed | ScrollPhase::Stationary => Some(Phase::Moved),
-        ScrollPhase::Ended => Some(Phase::Ended),
-        ScrollPhase::Cancelled => Some(Phase::Cancelled),
-        ScrollPhase::None => match (event.delta, event.touch_phase) {
-            (ScrollDelta::Pixels(_), TouchPhase::Started) => Some(Phase::Started),
-            (ScrollDelta::Pixels(_), TouchPhase::Ended) => Some(Phase::Ended),
-            (ScrollDelta::Pixels(_), TouchPhase::Cancelled) => Some(Phase::Cancelled),
-            (ScrollDelta::Pixels(_), TouchPhase::Moved)
-                if with_pager(window, |pager| pager.tracking()) =>
-            {
-                Some(Phase::Moved)
-            }
-            _ => None,
-        },
-    }
-}
-
 pub fn with_pager<R>(window: &str, f: impl FnOnce(&mut Pager) -> R) -> R {
     PAGERS.with(|pagers| {
         let mut pagers = pagers.borrow_mut();
         crate::primitives::keyed::with_slot(&mut pagers, window, f)
-    })
-}
-
-pub fn tint_between(order: &[ProfileId], position: f32) -> Option<(ProfileId, ProfileId, f32)> {
-    let last = order.len().checked_sub(1)?;
-    let at = position.clamp(0.0, last as f32);
-    let below = at.floor();
-    let fraction = at - below;
-    let lower = below as usize;
-    let page = |index: usize| order.get(index.min(last)).cloned();
-    if fraction < REST {
-        let only = page(lower)?;
-        Some((only.clone(), only, 0.0))
-    } else if fraction > 1.0 - REST {
-        let only = page(lower + 1)?;
-        Some((only.clone(), only, 0.0))
-    } else {
-        Some((page(lower)?, page(lower + 1)?, fraction))
-    }
-}
-
-pub fn paging(window: &str) -> bool {
-    PAGERS.with(|pagers| pagers.borrow().get(window).is_some_and(Pager::moving))
-}
-
-pub fn settling(window: &str) -> bool {
-    PAGERS.with(|pagers| pagers.borrow().get(window).is_some_and(Pager::animating))
-}
-
-pub fn active(window: &str) -> bool {
-    PAGERS.with(|pagers| {
-        pagers
-            .borrow()
-            .get(window)
-            .is_some_and(|pager| pager.moving() || pager.engaged())
-    })
-}
-
-pub fn pager_position(window: &str, now: Instant) -> Option<f32> {
-    PAGERS.with(|pagers| {
-        pagers
-            .borrow_mut()
-            .get_mut(window)
-            .filter(|pager| pager.moving())
-            .map(|pager| pager.shown(now).page)
-    })
-}
-
-pub fn library_lead(window: &str, now: Instant) -> f32 {
-    PAGERS.with(|pagers| {
-        pagers
-            .borrow_mut()
-            .get_mut(window)
-            .map_or(0.0, |pager| pager.shown(now).lead)
-    })
-}
-
-pub fn library_heading(window: &str) -> bool {
-    PAGERS.with(|pagers| {
-        pagers
-            .borrow()
-            .get(window)
-            .is_some_and(Pager::heading_leading)
-    })
-}
-
-pub fn close_every_library() -> usize {
-    PAGERS.with(|pagers| {
-        pagers
-            .borrow_mut()
-            .values_mut()
-            .filter(|pager| pager.has_lead() || pager.heading_leading())
-            .map(Pager::close_now)
-            .count()
     })
 }
 

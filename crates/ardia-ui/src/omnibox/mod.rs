@@ -2,6 +2,7 @@ pub mod chosen;
 pub mod frame;
 pub mod hero;
 mod index;
+use index::IndexKey;
 pub(crate) use index::IndexReady;
 pub mod key_loss;
 pub mod labels;
@@ -15,9 +16,7 @@ pub mod view;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, Weak};
 
-use ardia_state::bookmarks::BookmarkTree;
 use ardia_state::commands::{COMMANDS, Command};
-use ardia_state::history::History;
 use ardia_state::omnibox::Bangs;
 use ardia_state::omnibox::bar_keywords::keyword_strings;
 use ardia_state::omnibox::engines::SearchEngine;
@@ -35,7 +34,6 @@ use ardia_state::omnibox::suggest::{
     CommandAction, OpenTabRow, PreparedAction, SuggestOptions, Suggestion, SuggestionIndex,
     SuggestionResult, build_suggestions,
 };
-use ardia_state::omnibox::typed_redirects::TypedRedirects;
 use ardia_state::omnibox::url::{preserve_chrome_scheme, resolve_input};
 use ardia_state::windows::{CommandBarPlacementState, NewTabTarget};
 use ardia_state::{BrowserState, TabId, WindowId};
@@ -57,53 +55,6 @@ pub fn suggestion_limit(variant: Variant) -> usize {
 }
 pub const ADD_CHIP_OTHER_TABS: usize = 12;
 pub const PROVIDER_MAX_QUERY: usize = 512;
-
-struct IndexKey {
-    profile: ardia_state::ProfileId,
-    data_store: String,
-    history: Option<Arc<History>>,
-    bookmarks: Option<Weak<BookmarkTree>>,
-    redirects: Option<Weak<TypedRedirects>>,
-}
-
-fn same_weak<T>(seen: &Option<Weak<T>>, current: Option<&Arc<T>>) -> bool {
-    match (seen, current) {
-        (None, None) => true,
-        (Some(seen), Some(current)) => std::ptr::eq(seen.as_ptr(), Arc::as_ptr(current)),
-        _ => false,
-    }
-}
-
-impl IndexKey {
-    fn of(
-        profile: ardia_state::ProfileId,
-        data_store: String,
-        history: Option<&Arc<History>>,
-        bookmarks: Option<&Arc<BookmarkTree>>,
-        redirects: Option<&Arc<TypedRedirects>>,
-    ) -> Self {
-        IndexKey {
-            profile,
-            data_store,
-            history: history.cloned(),
-            bookmarks: bookmarks.map(Arc::downgrade),
-            redirects: redirects.map(Arc::downgrade),
-        }
-    }
-
-    fn same_inputs(
-        &self,
-        profile: &ardia_state::ProfileId,
-        data_store: &str,
-        bookmarks: Option<&Arc<BookmarkTree>>,
-        redirects: Option<&Arc<TypedRedirects>>,
-    ) -> bool {
-        self.profile == *profile
-            && self.data_store == data_store
-            && same_weak(&self.bookmarks, bookmarks)
-            && same_weak(&self.redirects, redirects)
-    }
-}
 
 pub struct PanelRequest<'a> {
     pub text: &'a str,

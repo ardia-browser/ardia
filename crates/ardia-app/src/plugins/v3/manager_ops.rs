@@ -11,7 +11,7 @@ use serde_json::json;
 
 use super::super::discovery;
 use super::super::grants;
-use super::super::host::{self, PluginCtx, ThemeInfo};
+use super::super::host::{self, PluginCtx};
 use super::super::manifest::{MANIFEST_FILE, valid_id};
 use super::super::pillars::Pillars;
 use super::super::ui::{DockMount, ShortcutBind, SlotMount, UiOp, ViewMount};
@@ -314,7 +314,7 @@ impl Manager {
         self.pillar_shared.themes.set_dark(dark);
         let info = {
             let mut theme = self.theme.write();
-            let info = theme_info(&palette, dark, theme.revision + 1);
+            let info = super::theme_info(&palette, dark, theme.revision + 1);
             if theme.dark == info.dark && theme.tokens == info.tokens {
                 return false;
             }
@@ -595,31 +595,6 @@ impl Manager {
 
     pub fn themes(&self) -> Arc<super::super::themes::Themes> {
         Arc::clone(&self.pillar_shared.themes)
-    }
-}
-
-fn hex(color: gpui::Hsla) -> String {
-    let rgba = gpui::Rgba::from(color);
-    let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
-    format!(
-        "#{:02x}{:02x}{:02x}{:02x}",
-        byte(rgba.r),
-        byte(rgba.g),
-        byte(rgba.b),
-        byte(rgba.a)
-    )
-}
-
-pub fn theme_info(palette: &ThemePalette, dark: bool, revision: u64) -> ThemeInfo {
-    let mut tokens: Vec<(String, String)> = palette
-        .names()
-        .filter_map(|name| palette.get(name).map(|color| (name.to_owned(), hex(color))))
-        .collect();
-    tokens.sort();
-    ThemeInfo {
-        dark,
-        tokens,
-        revision,
     }
 }
 

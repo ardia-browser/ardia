@@ -11,7 +11,7 @@ pub fn space_title_listed() -> bool {
 }
 
 pub fn field_controls_at_rest() -> bool {
-    theme_look::layout_options().field_controls_always
+    theme_look::layout_options().field_controls == theme_look::FieldControls::Always
 }
 
 pub fn field_search_glyph() -> bool {
@@ -19,15 +19,15 @@ pub fn field_search_glyph() -> bool {
 }
 
 pub fn selected_row_close() -> bool {
-    theme_look::layout_options().close_on_selected
+    theme_look::layout_options().tab_close_button == theme_look::TabCloseButton::Selected
 }
 
 pub fn quiet_field_host() -> bool {
-    theme_look::layout_options().quiet_field_host
+    theme_look::layout_options().field_host == theme_look::FieldHost::Quiet
 }
 
 pub fn solid_space_divider() -> bool {
-    theme_look::layout_options().solid_space_divider
+    theme_look::layout_options().space_divider == theme_look::SpaceDivider::Solid
 }
 
 pub fn field_text_left() -> f32 {
@@ -81,7 +81,7 @@ pub fn field_rest_fill(quiet: bool, resting: gpui::Hsla, pill: gpui::Hsla) -> gp
 }
 
 pub fn vivid_space_icon() -> bool {
-    theme_look::layout_options().vivid_space_icon
+    theme_look::layout_options().space_icon == theme_look::SpaceIcon::Vivid
 }
 
 pub fn space_icon_ink(

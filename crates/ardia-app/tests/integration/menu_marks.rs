@@ -552,7 +552,7 @@ mod bar {
     fn show_onboarding_is_only_in_debug_builds() {
         let h = Harness::new("menu-marks");
         let context = native::menu_context(&h.state(), &[]);
-        assert_eq!(context.show_onboarding, cfg!(debug_assertions));
+        assert_eq!(context.help.onboarding, cfg!(debug_assertions));
     }
 }
 

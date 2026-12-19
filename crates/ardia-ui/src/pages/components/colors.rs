@@ -95,6 +95,59 @@ fn color_roles(theme: &Theme) -> Vec<Swatch> {
         ("chip_fill", r.chip_fill),
         ("progress_track", r.progress_track),
         ("toast_fill", r.toast_fill),
+        ("page_card_shadow", r.page_card_shadow),
+        ("command_bar_panel", r.command_bar_panel),
+        ("command_bar_border", r.command_bar_border),
+        ("command_bar_divider", r.command_bar_divider),
+        ("command_bar_text", r.command_bar_text),
+        ("command_bar_secondary_text", r.command_bar_secondary_text),
+        ("command_bar_placeholder", r.command_bar_placeholder),
+        ("command_bar_selected_text", r.command_bar_selected_text),
+        (
+            "command_bar_selected_secondary_text",
+            r.command_bar_selected_secondary_text,
+        ),
+        ("command_bar_icon_tile", r.command_bar_icon_tile),
+        ("command_bar_material_tint", r.command_bar_material_tint),
+        ("command_bar_hint_key", r.command_bar_hint_key),
+        ("pinned_selected_shadow", r.pinned_selected_shadow),
+        ("tab_selected_inactive", r.tab_selected_inactive),
+        (
+            "pinned_selected_fill_inactive",
+            r.pinned_selected_fill_inactive,
+        ),
+        ("window_controls_dimmed", r.window_controls_dimmed),
+        ("new_tab_text", r.new_tab_text),
+        ("row_child", r.row_child),
+        ("group_title", r.group_title),
+        ("popover_shadow", r.popover_shadow),
+        ("tooltip_plain_fill", r.tooltip_plain_fill),
+        ("tooltip_plain_text", r.tooltip_plain_text),
+        ("loading_indicator", r.loading_indicator),
+        ("hover_card_tile", r.hover_card_tile),
+        ("drag_shadow", r.drag_shadow),
+        ("peek_scrim", r.peek_scrim),
+        ("peek_scrim_border", r.peek_scrim_border),
+        ("small_window_field", r.small_window_field),
+        ("small_window_field_hover", r.small_window_field_hover),
+        ("split_empty_fill", r.split_empty_fill),
+        ("switcher_text", r.switcher_text),
+        ("switcher_card", r.switcher_card),
+        ("download_row_hover", r.download_row_hover),
+        ("focus_ring", r.focus_ring),
+        ("media_control", r.media_control),
+        ("ntp_card", r.ntp_card),
+        ("ntp_card_border", r.ntp_card_border),
+        ("ntp_text", r.ntp_text),
+        ("ntp_secondary_text", r.ntp_secondary_text),
+        ("selected_pill_fill", r.selected_pill_fill),
+        ("selected_pill_stroke", r.selected_pill_stroke),
+        ("report_pill", r.report_pill),
+        ("extension_popup_border", r.extension_popup_border),
+        ("library_item", r.library_item),
+        ("library_item_hover", r.library_item_hover),
+        ("library_item_outline", r.library_item_outline),
+        ("space_title", r.space_title),
         ("tab_selected_border_top", r.tab_selected_border[0]),
         ("tab_selected_border_bottom", r.tab_selected_border[1]),
     ];
@@ -386,7 +439,7 @@ mod tests {
                     assert!(roles.insert(name));
                 }
             }
-            assert_eq!(roles.len(), 86);
+            assert_eq!(roles.len(), 133);
             assert!(values.len() < roles.len());
         }
     }

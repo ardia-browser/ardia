@@ -3,9 +3,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui::{
-    AnyElement, FontWeight, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*,
-};
+use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*};
 
 use crate::icon_picker::symbols::SymbolWeight;
 use crate::library::glyph::{self, Shown};
@@ -16,9 +14,9 @@ use crate::library::panel::{Effects, KeyScope, Scope};
 use crate::library::{RAIL_WIDTH, sections_for};
 use crate::msg::Msg;
 use crate::primitives::a11y::{Accessible, Role};
-use crate::primitives::controls::IconButton;
+use crate::primitives::controls::{IconButton, TabControl};
 use crate::primitives::icons::Icon;
-use crate::primitives::tokens::type_size;
+use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
@@ -165,9 +163,7 @@ fn item(c: &Chrome, section: Section, selected: bool, fill: f32, now: Instant) -
         .items_center()
         .justify_center()
         .gap(px(LABEL_GAP))
-        .when(!selected, |this| {
-            this.hover(move |style| style.bg(p.tab_hover))
-        })
+        .when(!selected, |this| TabControl::hover_wash(this, p.tab_hover))
         .when(fill > 0.0, |this| {
             this.child(
                 div()
@@ -207,13 +203,12 @@ fn item(c: &Chrome, section: Section, selected: bool, fill: f32, now: Instant) -
                 )),
         )
         .child(
-            div()
+            TextRole::CaptionStrong
+                .apply_keeping_leading(div())
                 .debug_selector(move || {
                     format!("library-rail-label-{}", section.title().to_lowercase())
                 })
                 .relative()
-                .text_size(px(type_size::caption()))
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(label)
                 .child(section.title()),
         )

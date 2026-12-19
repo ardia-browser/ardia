@@ -34,6 +34,11 @@ use crate::sidebar::pinned_grid::{DeviceScale, GridFit, fitted_grid};
 use crate::sidebar::row_look::{self, SidebarTokens};
 use crate::window::chrome::{Chrome, TabDrag};
 
+mod ghost_shadow;
+pub use ghost_shadow::{
+    GhostShadow, ghost_clip_room, ghost_shadow, stock_ghost_shadow, themed_ghost_shadow,
+};
+
 pub const PIN_ZONE_HYSTERESIS: f32 = 6.0;
 pub const INTO_GROUP_HYSTERESIS: f32 = 1.0;
 pub const PIN_ZONE_SLOP: f32 = 6.0;
@@ -57,47 +62,6 @@ pub const DRAG_GHOST_SHADOW: (f32, f32, f32, f32) = (0.45, 0.18, 10.0, 4.0);
 const DRAG_GHOST_BORDER: f32 = 0.5;
 pub const GHOST_CLIP_ROOM: f32 = DRAG_GHOST_SHADOW.2 * 3.0 + DRAG_GHOST_SHADOW.3 * 2.0;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct GhostShadow {
-    pub color: Hsla,
-    pub blur: f32,
-    pub y: f32,
-}
-
-pub fn stock_ghost_shadow(dark: bool) -> GhostShadow {
-    let (dark_alpha, light_alpha, blur, y) = DRAG_GHOST_SHADOW;
-    GhostShadow {
-        color: Hsla::black().opacity(if dark { dark_alpha } else { light_alpha }),
-        blur,
-        y,
-    }
-}
-
-pub fn themed_ghost_shadow(
-    stock: GhostShadow,
-    color: Option<Hsla>,
-    blur: Option<f32>,
-) -> GhostShadow {
-    GhostShadow {
-        color: color.unwrap_or(stock.color),
-        blur: blur.map_or(stock.blur, |b| b.max(0.0)),
-        y: stock.y,
-    }
-}
-
-pub fn ghost_shadow(dark: bool) -> GhostShadow {
-    let roles = crate::primitives::controls::overlay_roles(dark);
-    themed_ghost_shadow(
-        stock_ghost_shadow(dark),
-        roles.drag_shadow,
-        roles.drag_shadow_blur,
-    )
-}
-
-pub fn ghost_clip_room() -> f32 {
-    let widest = ghost_shadow(false).blur.max(ghost_shadow(true).blur);
-    GHOST_CLIP_ROOM.max(widest * 3.0 + DRAG_GHOST_SHADOW.3 * 2.0)
-}
 pub const SPLIT_ROW_PREFIX: &str = "~split:";
 pub const GHOST_BADGE_OFFSET: (f32, f32) = (-6.0, -4.0);
 

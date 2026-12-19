@@ -3,16 +3,25 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FocusHandle, FontWeight, IntoElement, KeyDownEvent, ParentElement, RenderOnce,
+    AnyElement, App, FocusHandle, IntoElement, KeyDownEvent, ParentElement, RenderOnce,
     SharedString, Styled, Window, div, prelude::*,
 };
 
 use crate::library::model::{ItemKey, LibraryFocus, LibraryMsg, LibraryUi, Section};
 use crate::msg::{Emit, Msg};
 use crate::primitives::a11y::{Accessible, Role};
-use crate::primitives::tokens::type_size;
+use crate::primitives::controls::TabControl;
+use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
+
+mod entry;
+mod listing;
+mod rows;
+
+pub use entry::*;
+pub use listing::*;
+pub use rows::*;
 
 pub const PAD: f32 = 8.0;
 pub const ROW: f32 = 46.0;
@@ -352,101 +361,6 @@ fn list_keys(
     })
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct PanelIn {
-    pub section: Section,
-    pub filter: Option<crate::library::MediaKind>,
-    pub page_at: Option<std::time::Instant>,
-    pub down: bool,
-    pub content_at: Option<std::time::Instant>,
-    pub view: ardia_state::settings::LibraryView,
-    pub scope: Option<ardia_state::ProfileId>,
-    pub edge: crate::library::motion::Fade,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Entered {
-    pub opacity: f32,
-    pub shift: f32,
-    pub edge: f32,
-    pub moving: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Seen {
-    pub section: Section,
-    pub filter: Option<crate::library::MediaKind>,
-    pub view: ardia_state::settings::LibraryView,
-    pub scope: Option<ardia_state::ProfileId>,
-    pub scrolled: bool,
-}
-
-crate::window::forget::window_state! {
-    static PANEL_IN: HashMap<String, PanelIn>;
-}
-
-pub fn entered(window: &str, seen: Seen, now: std::time::Instant, still: bool) -> Entered {
-    use crate::library::motion::Fade;
-    PANEL_IN.with(|cell| {
-        let mut panels = cell.borrow_mut();
-        let start = (!still).then_some(now);
-        if let Some(state) = panels.get_mut(window) {
-            step_panel(state, seen, now, start, still);
-            return entered_at(state, now);
-        }
-        let state = PanelIn {
-            section: seen.section,
-            filter: seen.filter,
-            page_at: None,
-            down: true,
-            content_at: None,
-            view: seen.view,
-            scope: seen.scope,
-            edge: Fade::new(seen.scrolled),
-        };
-        let shown = entered_at(&state, now);
-        panels.insert(window.to_owned(), state);
-        shown
-    })
-}
-
-fn step_panel(
-    state: &mut PanelIn,
-    seen: Seen,
-    now: std::time::Instant,
-    start: Option<std::time::Instant>,
-    still: bool,
-) {
-    if state.section != seen.section {
-        state.down = seen.section.order() > state.section.order();
-        state.section = seen.section;
-        state.page_at = start;
-        state.content_at = None;
-    } else if state.filter != seen.filter || state.view != seen.view || state.scope != seen.scope {
-        state.content_at = start;
-    }
-    state.filter = seen.filter;
-    state.view = seen.view;
-    if state.scope != seen.scope {
-        state.scope = seen.scope;
-    }
-    state.edge.set(seen.scrolled, now, still);
-}
-
-fn entered_at(state: &PanelIn, now: std::time::Instant) -> Entered {
-    use crate::library::motion::{PAGE_SHIFT, content_in, page_in};
-    let page = page_in(state.page_at, now);
-    let content = content_in(state.content_at, now);
-    let (edge, edging) = state.edge.value(now);
-    let sign = if state.down { 1.0 } else { -1.0 };
-    Entered {
-        opacity: page.min(content),
-        shift: sign * PAGE_SHIFT * (1.0 - page),
-        edge,
-        moving: page < 1.0 || content < 1.0 || edging,
-    }
-}
-
 pub const EDGE_BELOW: f32 = 16.0;
 pub const EDGE_SOLID: f32 = 0.2;
 
@@ -497,184 +411,6 @@ pub fn tile_side(panel: f32) -> f32 {
     ((panel - 2.0 * PAD - GRID_GAP) / GRID_COLUMNS as f32)
         .floor()
         .max(1.0)
-}
-
-pub fn empty_title(section: Section, searching: bool) -> &'static str {
-    if searching {
-        return "No Results";
-    }
-    match section {
-        Section::Media => "No Media",
-        Section::Downloads => "No Downloads",
-        Section::Profiles => "No Profiles",
-        Section::History => "No History",
-    }
-}
-
-pub fn empty_state(c: &Chrome, title: &'static str, action: Option<AnyElement>) -> AnyElement {
-    let p = c.p;
-    div()
-        .id("library-empty")
-        .debug_selector(|| "library-empty".into())
-        .size_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(8.))
-        .pb(px(EMPTY_LIFT))
-        .child(
-            div()
-                .id("library-empty-title")
-                .a11y(Role::Label, title)
-                .text_size(px(type_size::title()))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.text_secondary)
-                .child(title),
-        )
-        .children(action)
-        .into_any_element()
-}
-
-pub fn day_header(c: &Chrome, title: &str) -> AnyElement {
-    div()
-        .h(px(DAY_HEADER))
-        .w_full()
-        .flex()
-        .items_end()
-        .pb(px(HEADER_GAP))
-        .px(px(ROW_PAD))
-        .text_size(px(type_size::caption()))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(c.p.text_secondary)
-        .truncate()
-        .child(SharedString::from(title.to_owned()))
-        .into_any_element()
-}
-
-pub fn row_shell(
-    c: &Chrome,
-    id: SharedString,
-    label: SharedString,
-    lit: bool,
-) -> gpui::Stateful<gpui::Div> {
-    let p = *c.p;
-    div()
-        .id(id)
-        .a11y_button(label)
-        .h(px(ROW))
-        .w_full()
-        .rounded(px(row_radius()))
-        .flex()
-        .items_center()
-        .gap(px(ICON_GAP))
-        .pl(px(ROW_PAD))
-        .pr(px(ROW_PAD))
-        .map(|this| row_fill(this, &p, lit))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ItemColors {
-    pub rest: Option<gpui::Hsla>,
-    pub hover: gpui::Hsla,
-    pub outline: Option<gpui::Hsla>,
-}
-
-impl ItemColors {
-    pub fn outline_width(&self) -> f32 {
-        if self.outline.is_some() { 1.0 } else { 0.0 }
-    }
-}
-
-fn themed_item(name: &str, dark: bool) -> Option<gpui::Hsla> {
-    ardia_theme::theme_file::themed_color(name, dark).map(crate::primitives::theme_bridge::hsla)
-}
-
-pub fn item_colors(p: &crate::look::Palette) -> ItemColors {
-    ItemColors {
-        rest: themed_item("libraryItem", p.dark),
-        hover: themed_item("libraryItemHover", p.dark).unwrap_or(p.tab_hover),
-        outline: themed_item("libraryItemOutline", p.dark),
-    }
-}
-
-pub fn row_fill(
-    this: gpui::Stateful<gpui::Div>,
-    p: &crate::look::Palette,
-    lit: bool,
-) -> gpui::Stateful<gpui::Div> {
-    let (hover, pressed) = (p.tab_hover, p.tab_pressed);
-    this.when(lit, |this| this.bg(hover))
-        .when(!lit, |this| this.hover(move |style| style.bg(hover)))
-        .active(move |style| style.bg(pressed))
-}
-
-pub fn item_fill(
-    this: gpui::Stateful<gpui::Div>,
-    p: &crate::look::Palette,
-    lit: bool,
-) -> gpui::Stateful<gpui::Div> {
-    let colors = item_colors(p);
-    let pressed = p.tab_pressed;
-    this.when_some(colors.outline, |this, outline| {
-        this.border_1().border_color(outline)
-    })
-    .when(lit, |this| this.bg(colors.hover))
-    .when(!lit, |this| {
-        this.when_some(colors.rest, |this, rest| this.bg(rest))
-            .hover(move |style| style.bg(colors.hover))
-    })
-    .active(move |style| style.bg(pressed))
-}
-
-pub fn two_lines(
-    c: &Chrome,
-    title: SharedString,
-    subtitle: SharedString,
-    subtitle_color: gpui::Hsla,
-    faded: bool,
-    extra: Option<AnyElement>,
-) -> AnyElement {
-    let p = c.p;
-    div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .text_size(px(type_size::body()))
-                .line_height(px(crate::primitives::tokens::line_height::body()))
-                .text_color(if faded { p.text_secondary } else { p.text })
-                .truncate()
-                .child(title),
-        )
-        .children(extra)
-        .child(
-            div()
-                .text_size(px(type_size::caption()))
-                .line_height(px(crate::primitives::tokens::line_height::caption()))
-                .text_color(subtitle_color)
-                .truncate()
-                .child(subtitle),
-        )
-        .into_any_element()
-}
-
-pub fn scrolled_list(
-    c: &Chrome,
-    section: Section,
-    rows: AnyElement,
-    handle: &gpui::ScrollHandle,
-) -> AnyElement {
-    div()
-        .id(list_key(c.window.id.as_str(), section))
-        .size_full()
-        .overflow_y_scroll()
-        .track_scroll(handle)
-        .pb(px(PAD))
-        .child(rows)
-        .into_any_element()
 }
 
 fn header(c: &Chrome, ui: &LibraryUi, shown: Section, panel: f32) -> AnyElement {
@@ -798,125 +534,6 @@ pub fn panel(c: &Chrome, ui: &LibraryUi, shown: Section, lead: f32) -> AnyElemen
             })
         })
         .into_any_element()
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Slot {
-    Day(SharedString),
-    Item(usize),
-}
-
-pub struct Listed<T> {
-    pub items: Rc<[T]>,
-    pub slots: Rc<[Slot]>,
-    pub keys: Rc<[ItemKey]>,
-    pub slot_keys: Rc<[SharedString]>,
-    pub revision: u64,
-}
-
-pub const CARD_REVISION: u64 = 1 << 63;
-
-pub fn card_revision(revision: u64) -> u64 {
-    revision | CARD_REVISION
-}
-
-pub fn slot_keys_of(slots: &[Slot], keys: &[ItemKey]) -> Rc<[SharedString]> {
-    slots
-        .iter()
-        .map(|slot| match slot {
-            Slot::Day(title) => SharedString::from(format!("day:{title}")),
-            Slot::Item(index) => slot_key(&keys[*index]),
-        })
-        .collect()
-}
-
-impl<T> Clone for Listed<T> {
-    fn clone(&self) -> Self {
-        Listed {
-            items: Rc::clone(&self.items),
-            slots: Rc::clone(&self.slots),
-            keys: Rc::clone(&self.keys),
-            slot_keys: Rc::clone(&self.slot_keys),
-            revision: self.revision,
-        }
-    }
-}
-
-thread_local! {
-    static REVISION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-pub fn next_revision() -> u64 {
-    REVISION.with(|cell| {
-        let next = cell.get().wrapping_add(1);
-        cell.set(next);
-        next
-    })
-}
-
-pub fn listed<T>(
-    items: Vec<T>,
-    now: i64,
-    time_of: impl Fn(&T) -> Option<i64>,
-    key_of: impl Fn(&T) -> ItemKey,
-) -> Listed<T> {
-    let groups = crate::library::days::day_groups(items, now, time_of);
-    let count: usize = groups.iter().map(|group| group.items.len()).sum();
-    let mut flat: Vec<T> = Vec::with_capacity(count);
-    let mut slots: Vec<Slot> = Vec::with_capacity(count + groups.len());
-    for group in groups {
-        slots.push(Slot::Day(SharedString::from(group.title)));
-        for item in group.items {
-            slots.push(Slot::Item(flat.len()));
-            flat.push(item);
-        }
-    }
-    let keys: Rc<[ItemKey]> = flat.iter().map(&key_of).collect();
-    let slot_keys = slot_keys_of(&slots, &keys);
-    Listed {
-        items: Rc::from(flat),
-        slots: Rc::from(slots),
-        keys,
-        slot_keys,
-        revision: next_revision(),
-    }
-}
-
-pub fn today(now: i64) -> i64 {
-    crate::library::days::day_start_in(now, &chrono::Local)
-}
-
-pub fn card_grid<'a, T>(
-    list: SharedString,
-    handle: &gpui::ScrollHandle,
-    listed: &'a Listed<T>,
-    height: f32,
-) -> crate::primitives::virtual_list::VirtualList<'a> {
-    use crate::primitives::virtual_list::{Columns, VirtualItem, virtual_list};
-    virtual_list(list, handle)
-        .items_with(
-            card_revision(listed.revision),
-            listed.slots.len(),
-            move |at| match &listed.slots[at] {
-                Slot::Day(_) => VirtualItem::header(listed.slot_keys[at].clone(), DAY_HEADER),
-                Slot::Item(_) => VirtualItem::new(listed.slot_keys[at].clone(), height),
-            },
-        )
-        .grid(Columns::Fixed(GRID_COLUMNS), height, GRID_GAP, GRID_GAP)
-}
-
-pub fn virtual_items<T>(
-    listed: &Listed<T>,
-) -> impl Fn(usize) -> crate::primitives::virtual_list::VirtualItem + '_ {
-    move |at| match &listed.slots[at] {
-        Slot::Day(_) => crate::primitives::virtual_list::VirtualItem::header(
-            listed.slot_keys[at].clone(),
-            DAY_HEADER,
-        ),
-        Slot::Item(_) => {
-            crate::primitives::virtual_list::VirtualItem::new(listed.slot_keys[at].clone(), ROW)
-        }
-    }
 }
 
 #[cfg(test)]

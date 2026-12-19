@@ -581,11 +581,10 @@ pub fn card(
         .when(!toggles.is_empty(), |this| this.child(group(p, toggles)))
         .when(!options.is_empty(), |this| {
             this.child(
-                div()
-                    .px(px(6.))
-                    .mt(px(4.))
-                    .text_size(px(type_size::small()))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                TextRole::SupportingStrong
+                    .apply_keeping_leading(div())
+                    .px(px(space::S))
+                    .mt(px(space::XS))
                     .text_color(p.text_secondary)
                     .child(OPTIONS_HEADING),
             )

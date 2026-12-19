@@ -1935,7 +1935,9 @@ fn stock_pane_bar(
         .debug_selector(|| "toolbar".into())
         .on_scroll({
             let tabs = c.state.settings.swipe_between_tabs;
-            let spaces = !tabs && ardia_theme::theme_look::layout_options().toolbar_space_swipe;
+            let spaces = !tabs
+                && ardia_theme::theme_look::layout_options().toolbar_swipe
+                    == ardia_theme::theme_look::ToolbarSwipe::Spaces;
             let tab_swipe = crate::window::page_overlays::tab_swipe_handler(
                 c.emit,
                 tabs,

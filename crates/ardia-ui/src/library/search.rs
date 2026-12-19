@@ -7,10 +7,10 @@ use crate::library::model::{ExitCause, LibraryFocus, LibraryMsg, LibraryUi, Sect
 use crate::library::panel::{Scope, first_key, focus_of, search_height};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::IconButton;
+use crate::primitives::controls::{IconButton, TabControl};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{InputEvent, InputStyle, SubmitKind, TextInput, focus_input};
-use crate::primitives::tokens::type_size;
+use crate::primitives::tokens::{space, type_size};
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 
@@ -199,12 +199,12 @@ impl RenderOnce for SearchField {
             .h(px(search_height()))
             .w_full()
             .rounded(px(radius()))
-            .hover(move |style| style.bg(p.tab_hover))
+            .map(|this| TabControl::hover_wash(this, p.tab_hover))
             .pl(px(SIDE_PAD))
             .pr(px(END_PAD))
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(space::S))
             .on_click({
                 let input = input.clone();
                 let emit = emit.clone();

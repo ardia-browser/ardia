@@ -17,6 +17,11 @@ use parking_lot::{Mutex, RwLock};
 use crate::icon_picker::symbols::{SymbolWeight, packed_rgba};
 use crate::scale::px;
 
+mod layers;
+pub use layers::{
+    MAX_SYMBOL_LAYER, SymbolLayerRenderer, cached_symbol_layer_mask, set_symbol_layer_renderer,
+};
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SymbolRaster<'a> {
     pub name: &'a str,
@@ -48,10 +53,6 @@ impl SymbolMask {
 }
 
 pub type SymbolRenderer = fn(&SymbolRaster<'_>, f32) -> Option<SymbolMask>;
-
-pub type SymbolLayerRenderer = fn(&SymbolRaster<'_>, u8) -> Option<SymbolMask>;
-
-pub const MAX_SYMBOL_LAYER: u8 = 7;
 
 #[derive(Clone)]
 pub struct SymbolGlyph {
@@ -206,40 +207,6 @@ fn renamed() -> &'static RwLock<Arc<HashMap<String, String>>> {
 
 pub fn set_symbol_renderer(renderer: SymbolRenderer) -> bool {
     RENDERER.set(renderer).is_ok()
-}
-
-static LAYER_RENDERER: OnceLock<SymbolLayerRenderer> = OnceLock::new();
-
-type LayerCache = HashMap<(MaskKey, u8), Option<Arc<SymbolMask>>>;
-
-fn layer_masks() -> &'static Mutex<LayerCache> {
-    static LAYERS: OnceLock<Mutex<LayerCache>> = OnceLock::new();
-    LAYERS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-pub fn set_symbol_layer_renderer(renderer: SymbolLayerRenderer) -> bool {
-    LAYER_RENDERER.set(renderer).is_ok()
-}
-
-pub fn cached_symbol_layer_mask(raster: &SymbolRaster<'_>, layer: u8) -> Option<Arc<SymbolMask>> {
-    let renderer = *LAYER_RENDERER.get()?;
-    if layer > MAX_SYMBOL_LAYER {
-        return None;
-    }
-    let key = (MaskKey::new(raster)?, layer);
-    if let Some(found) = layer_masks().lock().get(&key) {
-        return found.clone();
-    }
-    let rendered = renderer(raster, layer)
-        .filter(SymbolMask::is_well_formed)
-        .filter(|mask| mask.alpha.iter().any(|value| *value > 0))
-        .map(Arc::new);
-    let mut cache = layer_masks().lock();
-    if cache.len() >= MASK_LIMIT {
-        cache.clear();
-    }
-    cache.insert(key, rendered.clone());
-    rendered
 }
 
 pub fn has_symbol_renderer() -> bool {

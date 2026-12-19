@@ -184,10 +184,12 @@ fn every_sidebar_surface_swipes_between_spaces_and_the_toolbar_stays_still_by_de
 
 #[gpui::test]
 fn a_theme_that_asks_for_it_makes_the_toolbar_swipe_between_spaces(cx: &mut TestAppContext) {
-    use ardia_theme::theme_look::{LayoutOptions, ThemeLook, ThreadLook, set_thread_look};
+    use ardia_theme::theme_look::{
+        LayoutOptions, ThemeLook, ThreadLook, ToolbarSwipe, set_thread_look,
+    };
     set_thread_look(ThreadLook::Override(Box::new(ThemeLook {
         layout: LayoutOptions {
-            toolbar_space_swipe: true,
+            toolbar_swipe: ToolbarSwipe::Spaces,
             ..Default::default()
         },
         ..Default::default()

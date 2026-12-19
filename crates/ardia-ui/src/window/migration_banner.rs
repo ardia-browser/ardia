@@ -17,6 +17,8 @@ const BADGE_RADIUS: f32 = 6.5;
 const BADGE_TOP: f32 = 14.0;
 const TEXT_GAP: f32 = 28.0;
 const TEXT_TOP: f32 = 22.9;
+const UNIT_TOP: f32 = 6.8;
+const LINE_GAP: f32 = 3.7;
 const ACTION_GAP: f32 = 23.5;
 const BUTTON_HEIGHT: f32 = 37.5;
 const BUTTON_PADDING: f32 = 12.5;
@@ -127,7 +129,7 @@ pub fn migration_banner(c: &Chrome) -> Option<AnyElement> {
         .child(badge)
         .child(
             div()
-                .mt(px(6.8))
+                .mt(px(UNIT_TOP))
                 .text_size(px(11.0))
                 .line_height(px(14.0))
                 .font_weight(FontWeight::MEDIUM)
@@ -140,7 +142,7 @@ pub fn migration_banner(c: &Chrome) -> Option<AnyElement> {
         .pt(px(TEXT_TOP))
         .flex()
         .flex_col()
-        .gap(px(3.7))
+        .gap(px(LINE_GAP))
         .child(
             div()
                 .truncate()

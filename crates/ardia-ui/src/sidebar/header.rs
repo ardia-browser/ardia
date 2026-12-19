@@ -99,7 +99,7 @@ pub fn nav_trailing() -> f32 {
 }
 
 pub fn nav_arrows() -> bool {
-    ardia_theme::theme_look::layout_options().nav_arrows
+    ardia_theme::theme_look::layout_options().nav_glyph == ardia_theme::theme_look::NavGlyph::Arrow
 }
 
 pub fn toggle_x(window_full_screen: bool) -> f32 {

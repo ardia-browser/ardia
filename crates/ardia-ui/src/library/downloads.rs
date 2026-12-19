@@ -21,7 +21,7 @@ use crate::msg::Msg;
 use crate::pages::downloads::{awaits_keep, file_exists, shown_downloads};
 use crate::primitives::controls::{IconButton, progress_bar};
 use crate::primitives::icons::{Icon, icon};
-use crate::primitives::tokens::type_size;
+use crate::primitives::tokens::{opacity, type_size};
 use crate::primitives::virtual_list::{self, virtual_list};
 use crate::scale::px;
 use crate::window::chrome::Chrome;
@@ -240,10 +240,10 @@ fn row(c: &Chrome, item: &DownloadItem, panel: f32, lit: bool) -> AnyElement {
     let group = SharedString::from(format!("library-download-row:{id}"));
     let bar = running.then(|| {
         div()
-            .my(px(3.))
+            .my(px(crate::library::hover_preview::PROGRESS_GAP))
             .child(progress_bar(
                 progress.max(PROGRESS_MIN),
-                p.progress_track.opacity(0.4),
+                p.progress_track.opacity(opacity::DIMMED),
                 if download.paused {
                     p.text_tertiary
                 } else {
@@ -442,7 +442,7 @@ fn card(c: &Chrome, item: &DownloadItem, tile: f32, lit: bool) -> AnyElement {
                     .bottom(px(crate::library::cards::PROGRESS_INSET))
                     .child(progress_bar(
                         progress.max(PROGRESS_MIN),
-                        p.progress_track.opacity(0.4),
+                        p.progress_track.opacity(opacity::DIMMED),
                         if download.paused {
                             p.text_tertiary
                         } else {

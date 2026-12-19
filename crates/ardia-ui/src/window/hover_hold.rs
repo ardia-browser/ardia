@@ -252,11 +252,11 @@ pub fn address_field_held(c: &Chrome) -> bool {
 }
 
 pub fn address_field_hovered(c: &Chrome) -> bool {
-    c.ui.url_hover || address_field_held(c)
+    c.ui.url.field || address_field_held(c)
 }
 
 pub fn address_field_buttons_hovered(c: &Chrome) -> bool {
-    c.ui.url_buttons_hover || address_field_buttons_held(c)
+    c.ui.url.buttons || address_field_buttons_held(c)
 }
 
 fn native_menu_opened() {

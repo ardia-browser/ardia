@@ -896,108 +896,6 @@ const GREEN: ProfileColorSpec = spec(
 );
 const NEUTRAL: ProfileColorSpec = spec(ProfileColor::Neutral, "Neutral", 0x8E8E93, None);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SiteToolbarRoles {
-    pub text: RgbaColor,
-    pub secondary: RgbaColor,
-    pub icon: RgbaColor,
-    pub icon_disabled: RgbaColor,
-    pub hover: RgbaColor,
-    pub pressed: RgbaColor,
-    pub pill: RgbaColor,
-    pub divider: RgbaColor,
-}
-
-pub const SITE_TOOLBAR_ON_LIGHT: SiteToolbarRoles = SiteToolbarRoles {
-    text: black(0.8),
-    secondary: black(0.55),
-    icon: black(0.8),
-    icon_disabled: black(0.4),
-    hover: black(0.05),
-    pressed: black(0.1),
-    pill: black(0.05),
-    divider: black(0.05),
-};
-
-pub const SITE_TOOLBAR_ON_DARK: SiteToolbarRoles = SiteToolbarRoles {
-    text: white(0.8),
-    secondary: white(0.5),
-    icon: white(0.8),
-    icon_disabled: white(0.4),
-    hover: white(0.1),
-    pressed: white(0.15),
-    pill: white(0.1),
-    divider: white(0.1),
-};
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SiteInkAlphas {
-    pub primary: f32,
-    pub secondary: f32,
-    pub disabled: f32,
-    pub hover: f32,
-    pub pressed: f32,
-    pub divider: f32,
-}
-
-pub const SITE_TINTED_ALPHAS: SiteInkAlphas = SiteInkAlphas {
-    primary: 0.7,
-    secondary: 0.25,
-    disabled: 0.35,
-    hover: 0.5,
-    pressed: 0.75,
-    divider: 0.3,
-};
-
-pub const SITE_TINTED_LIGHTNESS: std::ops::RangeInclusive<f32> = 0.05..=0.97;
-pub const SITE_INK_LIGHTNESS_SHIFT: f32 = 0.75;
-pub const SITE_EDGE_LIGHTNESS_SHIFT: f32 = 0.1;
-pub const SITE_DARK_CONTRAST_HEADROOM: f32 = 10.5;
-pub const SITE_SECONDARY_CONTRAST: f32 = 4.5;
-pub const SITE_SECONDARY_BELOW_PRIMARY: f32 = 0.1;
-
-fn site_secondary(ink: RgbaColor, site: RgbaColor, alphas: SiteInkAlphas) -> RgbaColor {
-    let most = alphas.primary - SITE_SECONDARY_BELOW_PRIMARY;
-    (0..=32)
-        .map(|step| {
-            ink.with_alpha(alphas.secondary + (most - alphas.secondary) * step as f32 / 32.0)
-        })
-        .find(|shown| shown.over(site).contrast_ratio(site) >= SITE_SECONDARY_CONTRAST)
-        .unwrap_or(ink.with_alpha(most))
-}
-
-pub fn site_toolbar_is_dark(site_color: RgbaColor) -> bool {
-    let site = site_color.opaque();
-    site.contrast_ratio(RgbaColor::WHITE) + SITE_DARK_CONTRAST_HEADROOM
-        >= site.contrast_ratio(RgbaColor::BLACK)
-}
-
-pub fn site_toolbar_roles(site_color: RgbaColor) -> SiteToolbarRoles {
-    let site = site_color.opaque();
-    let dark = site_toolbar_is_dark(site);
-    if !SITE_TINTED_LIGHTNESS.contains(&site.to_hsl().l) {
-        return if dark {
-            SITE_TOOLBAR_ON_DARK
-        } else {
-            SITE_TOOLBAR_ON_LIGHT
-        };
-    }
-    let toward_ink = if dark { 1.0 } else { -1.0 };
-    let ink = site.lightened(toward_ink * SITE_INK_LIGHTNESS_SHIFT);
-    let edge = site.lightened(toward_ink * SITE_EDGE_LIGHTNESS_SHIFT);
-    let alphas = SITE_TINTED_ALPHAS;
-    SiteToolbarRoles {
-        text: ink.with_alpha(alphas.primary),
-        secondary: site_secondary(ink, site, alphas),
-        icon: ink.with_alpha(alphas.primary),
-        icon_disabled: ink.with_alpha(alphas.disabled),
-        hover: edge.with_alpha(alphas.hover),
-        pressed: edge.with_alpha(alphas.pressed),
-        pill: edge.with_alpha(alphas.hover),
-        divider: edge.with_alpha(alphas.divider),
-    }
-}
-
 pub const SWIPE_CONFIRMED_WASH: RgbaColor = SPECULAR.with_alpha(0.4);
 
 pub const COMMAND_BAR_POWER_UP_ALPHA_DARK: f32 = 0.56;
@@ -1020,6 +918,8 @@ pub use type_scale::{DISPLAY_POINTS, HERO_POINTS, display_points, hero_points};
 pub mod system;
 pub use glyphs::{IconButtonSize, icon_button, icon_size};
 pub use groups::*;
+mod site_toolbar;
+pub use site_toolbar::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TypeSize {
@@ -1090,62 +990,7 @@ impl ShadowLevel {
     }
 }
 
-pub mod shadow {
-    use super::{DARK, LIGHT, ShadowLevel};
-
-    const fn panel_share(share: f32, radius: f32, offset: [f32; 2]) -> ShadowLevel {
-        ShadowLevel {
-            opacity_dark: DARK.panel_shadow_opacity * share,
-            opacity_light: LIGHT.panel_shadow_opacity * share,
-            radius,
-            offset,
-        }
-    }
-
-    const fn level(opacity_dark: f32, opacity_light: f32, radius: f32, y: f32) -> ShadowLevel {
-        ShadowLevel {
-            opacity_dark,
-            opacity_light,
-            radius,
-            offset: [0.0, y],
-        }
-    }
-
-    const DIALOG_SHARE: f32 = 1.0;
-    const SHEET_SHARE: f32 = 1.0;
-    const PEEK_SHARE: f32 = 1.0;
-
-    pub const POPOVER: ShadowLevel = level(0.45, 0.16, 18.0, 8.0);
-    pub const DIALOG: ShadowLevel = panel_share(DIALOG_SHARE, 24.0, [0.0, 10.0]);
-    pub const SHEET: ShadowLevel = DIALOG;
-    pub const PEEK: ShadowLevel = panel_share(PEEK_SHARE, 20.0, [0.0, 6.0]);
-    pub const FLOATING_SIDEBAR: ShadowLevel = panel_share(1.0, 20.0, [0.0, 6.0]);
-    pub const HUD: ShadowLevel = level(0.3, 0.1, 12.0, 2.0);
-    pub const CONTACT: ShadowLevel = level(0.15, 0.08, 4.0, 1.0);
-    pub const TILE_GLOW: ShadowLevel = level(0.15, 0.12, 3.0, 0.5);
-    pub const RESTING_LIFT: [ShadowLevel; 2] =
-        [level(0.08, 0.08, 2.0, 0.5), level(0.04, 0.04, 1.0, 2.0)];
-
-    fn live_share(share: f32, level: ShadowLevel) -> ShadowLevel {
-        ShadowLevel {
-            opacity_dark: crate::theme_file::panel_shadow_opacity(true) * share,
-            opacity_light: crate::theme_file::panel_shadow_opacity(false) * share,
-            ..level
-        }
-    }
-
-    pub fn dialog() -> ShadowLevel {
-        live_share(DIALOG_SHARE, DIALOG)
-    }
-
-    pub fn sheet() -> ShadowLevel {
-        live_share(SHEET_SHARE, SHEET)
-    }
-
-    pub fn peek() -> ShadowLevel {
-        live_share(PEEK_SHARE, PEEK)
-    }
-}
+pub mod shadow;
 
 pub mod hairline {
     pub const PANEL: f32 = 0.5;
@@ -1173,30 +1018,11 @@ pub mod pill_height {
     pub const CHIP: f32 = 24.0;
 }
 
-pub mod sheet_width {
-    pub const XS: f32 = 320.0;
-    pub const S: f32 = 420.0;
-    pub const M: f32 = 440.0;
-    pub const L: f32 = 480.0;
-    pub const XL: f32 = 560.0;
-}
+pub mod sheet_width;
 
-pub mod popover_width {
-    pub const S: f32 = 300.0;
-    pub const M: f32 = 340.0;
-    pub const L: f32 = 360.0;
-}
+pub mod popover_width;
 
-pub mod toast_layout {
-    pub const EDGE: f32 = super::space::L;
-    pub const CAPSULE_HEIGHT: f32 = 32.0;
-    pub const CAPSULE_PAD: f32 = super::space::L;
-    pub const CAPSULE_ICON_INSET: f32 = super::space::ML;
-    pub const CAPSULE_GAP: f32 = super::space::S;
-    pub const STACK_GAP: f32 = super::space::S;
-    pub const MAX_WIDTH: f32 = 420.0;
-    pub const TWO_ACTION_MAX_WIDTH: f32 = 600.0;
-}
+pub mod toast_layout;
 
 pub const fn concentric(outer: f32, inset: f32) -> f32 {
     let r = outer - inset;

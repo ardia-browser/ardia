@@ -1,10 +1,59 @@
 use super::PanelKey;
-use super::{CommandPanel, HostsCache, IndexCache, IndexKey, IndexedState};
+use super::{CommandPanel, HostsCache, IndexCache, IndexedState};
+use ardia_state::bookmarks::BookmarkTree;
 use ardia_state::history::History;
+use ardia_state::omnibox::typed_redirects::TypedRedirects;
 use ardia_state::{BrowserState, WindowId};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 
 pub(crate) struct IndexReady;
+
+pub(super) struct IndexKey {
+    profile: ardia_state::ProfileId,
+    data_store: String,
+    history: Option<Arc<History>>,
+    bookmarks: Option<Weak<BookmarkTree>>,
+    redirects: Option<Weak<TypedRedirects>>,
+}
+
+fn same_weak<T>(seen: &Option<Weak<T>>, current: Option<&Arc<T>>) -> bool {
+    match (seen, current) {
+        (None, None) => true,
+        (Some(seen), Some(current)) => std::ptr::eq(seen.as_ptr(), Arc::as_ptr(current)),
+        _ => false,
+    }
+}
+
+impl IndexKey {
+    fn of(
+        profile: ardia_state::ProfileId,
+        data_store: String,
+        history: Option<&Arc<History>>,
+        bookmarks: Option<&Arc<BookmarkTree>>,
+        redirects: Option<&Arc<TypedRedirects>>,
+    ) -> Self {
+        IndexKey {
+            profile,
+            data_store,
+            history: history.cloned(),
+            bookmarks: bookmarks.map(Arc::downgrade),
+            redirects: redirects.map(Arc::downgrade),
+        }
+    }
+
+    fn same_inputs(
+        &self,
+        profile: &ardia_state::ProfileId,
+        data_store: &str,
+        bookmarks: Option<&Arc<BookmarkTree>>,
+        redirects: Option<&Arc<TypedRedirects>>,
+    ) -> bool {
+        self.profile == *profile
+            && self.data_store == data_store
+            && same_weak(&self.bookmarks, bookmarks)
+            && same_weak(&self.redirects, redirects)
+    }
+}
 
 impl gpui::EventEmitter<IndexReady> for super::TextInput {}
 

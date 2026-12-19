@@ -1,9 +1,7 @@
 use std::rc::Rc;
 
 use ardia_state::{BrowserState, ProfileId};
-use gpui::{
-    AnyElement, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,
-};
+use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 
 use crate::library::format::tab_count;
 use crate::library::items::ProfileItem;
@@ -12,9 +10,10 @@ use crate::library::panel::{Body, Opener, empty_state, empty_title, slot_key};
 use crate::library::profile_edit;
 use crate::msg::Msg;
 use crate::primitives::a11y::Accessible;
-use crate::primitives::controls::IconButton;
+use crate::primitives::controls::{IconButton, TabControl};
 use crate::primitives::icons::{Icon, symbol_icon};
 use crate::primitives::tokens::type_size;
+use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 
@@ -213,10 +212,8 @@ fn card(c: &Chrome, item: &ProfileItem, lit: bool, now: std::time::Instant) -> A
                 CardState::Rest
             },
         ))
-        .hover(move |style| style.bg(hover))
-        .when(!renaming, |this| {
-            this.active(move |style| style.bg(pressed))
-        })
+        .map(|this| TabControl::hover_wash(this, hover))
+        .when(!renaming, |this| TabControl::press_wash(this, pressed))
         .relative()
         .left(px(offset))
         .when(lifted, |this| {
@@ -287,12 +284,11 @@ fn card(c: &Chrome, item: &ProfileItem, lit: bool, now: std::time::Instant) -> A
                         })
                     } else {
                         this.child(
-                            div()
+                            TextRole::Label
+                                .apply_keeping_leading(div())
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(type_size::body()))
-                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.text)
                                 .child(SharedString::from(item.name.clone())),
                         )

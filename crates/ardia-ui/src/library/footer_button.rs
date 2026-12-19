@@ -18,7 +18,7 @@ use crate::library::panel::Effects;
 use crate::msg::{MenuTarget, Msg};
 use crate::pages::downloads::{awaits_keep, shown_downloads};
 use crate::primitives::a11y::Accessible;
-use crate::primitives::controls::tooltip;
+use crate::primitives::controls::{TabControl, tooltip};
 use crate::scale::px;
 use crate::sidebar::header::DOWNLOADS_RADIUS;
 use crate::sidebar::motion_clock;
@@ -349,8 +349,8 @@ pub fn library_button(c: &Chrome) -> AnyElement {
         .size(px(button_size()))
         .rounded(px(DOWNLOADS_RADIUS))
         .when(open, |this| this.bg(p.toolbar_pressed))
-        .hover(move |style| style.bg(p.toolbar_hover))
-        .active(move |style| style.bg(p.toolbar_pressed))
+        .map(|this| TabControl::hover_wash(this, p.toolbar_hover))
+        .map(|this| TabControl::press_wash(this, p.toolbar_pressed))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
             motion::start_bounce(

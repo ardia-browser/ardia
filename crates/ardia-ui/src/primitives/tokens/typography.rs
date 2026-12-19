@@ -9,6 +9,7 @@ pub enum TextRole {
     Display,
     Heading,
     Title,
+    TitleEmphasis,
     Label,
     BodyEmphasis,
     Body,
@@ -23,11 +24,12 @@ pub enum TextRole {
 }
 
 impl TextRole {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Hero,
         Self::Display,
         Self::Heading,
         Self::Title,
+        Self::TitleEmphasis,
         Self::Label,
         Self::BodyEmphasis,
         Self::Body,
@@ -48,6 +50,7 @@ impl TextRole {
             Self::Display => return (type_size::display(), DISPLAY_LINE_HEIGHT, W::SEMIBOLD),
             Self::Heading => (TypeSize::Large, W::SEMIBOLD),
             Self::Title => (TypeSize::Title, W::SEMIBOLD),
+            Self::TitleEmphasis => (TypeSize::Title, W::MEDIUM),
             Self::Label => (TypeSize::Body, W::SEMIBOLD),
             Self::BodyEmphasis => (TypeSize::Body, W::MEDIUM),
             Self::Body => (TypeSize::Body, W::NORMAL),
@@ -64,11 +67,13 @@ impl TextRole {
     }
 
     pub fn apply<T: Styled>(self, element: T) -> T {
-        let (size, height, weight) = self.metrics();
-        element
-            .text_size(px(size))
-            .line_height(px(height))
-            .font_weight(weight)
+        let (_, height, _) = self.metrics();
+        self.apply_keeping_leading(element).line_height(px(height))
+    }
+
+    pub fn apply_keeping_leading<T: Styled>(self, element: T) -> T {
+        let (size, _, weight) = self.metrics();
+        element.text_size(px(size)).font_weight(weight)
     }
 }
 
@@ -194,6 +199,7 @@ mod tests {
     fn emphasis_roles_cover_the_common_size_and_weight_pairs() {
         use gpui::FontWeight as W;
         for (role, size, weight) in [
+            (TextRole::TitleEmphasis, TypeSize::Title, W::MEDIUM),
             (TextRole::BodyEmphasis, TypeSize::Body, W::MEDIUM),
             (TextRole::SupportingStrong, TypeSize::Small, W::SEMIBOLD),
             (TextRole::SupportingEmphasis, TypeSize::Small, W::MEDIUM),

@@ -1,4 +1,5 @@
 use crate::primitives::a11y::Accessible;
+use crate::primitives::controls::TabControl;
 use crate::scale::px;
 use ardia_theme::theme_look::{self, Metric, ProfileSwitcher, ProfileTitle};
 use gpui::{
@@ -343,8 +344,8 @@ pub fn new_button(c: &Chrome) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .hover(move |style| style.bg(hover))
-        .active(move |style| style.bg(pressed))
+        .map(|this| TabControl::hover_wash(this, hover))
+        .map(|this| TabControl::press_wash(this, pressed))
         .tooltip(crate::primitives::controls::tooltip("New".into(), p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |event: &ClickEvent, window, cx| {

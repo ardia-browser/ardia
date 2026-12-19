@@ -758,11 +758,11 @@ fn clicking_outside_search_bar_to_close_popover_collapses_cleanly_without_stuck_
         browser.redraw(cx);
         assert_eq!(popover(&browser), None);
         assert!(
-            !browser.view(cx, |v| v.ui().url_hover),
+            !browser.view(cx, |v| v.ui().url.field),
             "{mode}: url_hover must clear when dismissed from outside"
         );
         assert!(
-            !browser.view(cx, |v| v.ui().url_buttons_hover),
+            !browser.view(cx, |v| v.ui().url.buttons),
             "{mode}: url_buttons_hover must clear when dismissed from outside"
         );
         for collapsed in [button, "url-trail-shown"] {

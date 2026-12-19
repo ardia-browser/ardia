@@ -13,7 +13,7 @@ use crate::library::glyph::{self, Shown};
 use crate::library::model::{LibraryMsg, LibraryUi, Section};
 use crate::msg::Msg;
 use crate::primitives::a11y::Accessible;
-use crate::primitives::controls::tooltip;
+use crate::primitives::controls::{TabControl, tooltip};
 use crate::primitives::pop_up_menu::{PopUpChoice, show_choices};
 use crate::scale::px;
 use crate::window::chrome::Chrome;
@@ -86,8 +86,8 @@ fn plate(
         .items_center()
         .justify_center()
         .cursor_default()
-        .hover(move |style| style.bg(p.tab_hover))
-        .active(move |style| style.bg(p.tab_pressed))
+        .map(|this| TabControl::hover_wash(this, p.tab_hover))
+        .map(|this| TabControl::press_wash(this, p.tab_pressed))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .tooltip(tooltip(tip, c.p))
         .child(child)

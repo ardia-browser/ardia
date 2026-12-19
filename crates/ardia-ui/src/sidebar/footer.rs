@@ -24,6 +24,21 @@ use crate::sidebar::profile_dock;
 use crate::sidebar::update_button;
 use crate::window::chrome::Chrome;
 
+mod switcher_geometry;
+pub use switcher_geometry::{
+    SwitcherLevels, dot_size, dots_row_left_inset, dots_row_room, fitted_cells, on_pixel_grid,
+    switcher_band_top, switcher_cell, switcher_icons, switcher_levels, within_row,
+};
+
+mod footer_slot;
+pub use footer_slot::{
+    FooterSlot, LISTED_SLOT_RISE, LISTED_SLOT_SHIFT, LISTED_SLOT_SIZE, footer_slot,
+    listed_footer_slot, side_room_beside_downloads, stock_footer_slot,
+};
+
+mod dot_drag;
+pub use dot_drag::{DotDrag, dot_drag, dot_shifts, moved_order};
+
 pub const SWITCHER_ICON_CELL: f32 = 26.0;
 pub const SWITCHER_ICON: f32 = 11.0;
 pub const FOOTER_BOTTOM_GAP: f32 = 3.0;
@@ -33,232 +48,6 @@ pub const DOT_DRAG_START: f32 = 4.0;
 pub const DOT_SETTLE: Duration = ardia_theme::motion::duration::BASE;
 pub const SQUEEZED_DOT_GAP: f32 = ardia_theme::tokens::space::XXS;
 pub const SQUEEZED_CELL_MIN: f32 = 4.0;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SwitcherLevels {
-    pub selected: f32,
-    pub hovered: f32,
-    pub idle: f32,
-}
-
-impl SwitcherLevels {
-    pub fn of(self, selected: bool) -> f32 {
-        if selected { self.selected } else { self.idle }
-    }
-
-    pub fn at(self, distance: f32, rest: f32) -> f32 {
-        let near = (1.0 - distance.abs()).clamp(0.0, 1.0);
-        rest + (self.selected - rest) * near
-    }
-}
-
-pub fn switcher_levels(icon: bool) -> SwitcherLevels {
-    if icon {
-        SwitcherLevels {
-            selected: 1.0,
-            hovered: 0.7,
-            idle: 0.42,
-        }
-    } else {
-        SwitcherLevels {
-            selected: sidebar::SWITCHER_ALPHA_SELECTED,
-            hovered: sidebar::SWITCHER_ALPHA_HOVERED,
-            idle: sidebar::SWITCHER_ALPHA_REST,
-        }
-    }
-}
-
-pub fn switcher_cell(icon: bool) -> f32 {
-    if icon {
-        SWITCHER_ICON_CELL
-    } else {
-        sidebar::SWITCHER_ITEM
-    }
-}
-
-pub fn switcher_band_top() -> f32 {
-    (sidebar::FOOTER_HEIGHT - FOOTER_BOTTOM_GAP - sidebar::SWITCHER_BAND_HEIGHT) / 2.0
-}
-
-pub fn on_pixel_grid(width: f32, pixel: f32) -> f32 {
-    (width / pixel).ceil() * pixel
-}
-
-pub fn switcher_icons(
-    icons: Vec<Option<String>>,
-    active: Option<usize>,
-    room: f32,
-    pixel: f32,
-) -> Vec<Option<String>> {
-    let fits = |marks: &[Option<String>]| -> bool {
-        marks
-            .iter()
-            .map(|i| on_pixel_grid(switcher_cell(i.is_some()), pixel))
-            .sum::<f32>()
-            <= room
-    };
-    if fits(&icons) {
-        return icons;
-    }
-    let only_active: Vec<Option<String>> = icons
-        .into_iter()
-        .enumerate()
-        .map(|(index, icon)| if Some(index) == active { icon } else { None })
-        .collect();
-    if fits(&only_active) {
-        only_active
-    } else {
-        only_active.iter().map(|_| None).collect()
-    }
-}
-
-pub fn dots_row_room(width: f32, side_room: f32) -> f32 {
-    if side_room > sidebar::inset() {
-        width - side_room
-    } else {
-        width - 2.0 * sidebar::inset()
-    }
-}
-
-pub fn fitted_cells(icons: &[Option<String>], room: f32, pixel: f32) -> Option<Vec<f32>> {
-    let natural: Vec<f32> = icons
-        .iter()
-        .map(|i| on_pixel_grid(switcher_cell(i.is_some()), pixel))
-        .collect();
-    if natural.iter().sum::<f32>() <= room || icons.iter().any(Option::is_some) {
-        return Some(natural);
-    }
-    let share = room.max(0.0) / icons.len() as f32;
-    let cell = (share / pixel).floor() * pixel;
-    (cell >= SQUEEZED_CELL_MIN).then(|| vec![cell; icons.len()])
-}
-
-pub fn within_row(widths: &[f32], index: usize, offset: f32) -> f32 {
-    let start: f32 = widths.iter().take(index).sum();
-    let end: f32 = widths.iter().sum::<f32>() - widths.get(index).copied().unwrap_or(0.0);
-    offset.clamp(-start, (end - start).max(-start))
-}
-
-pub fn dot_size(cell: f32) -> f32 {
-    sidebar::SWITCHER_DOT
-        .min(cell - SQUEEZED_DOT_GAP)
-        .max(cell / 2.0)
-}
-
-pub fn dots_row_left_inset(width: f32, row: f32, side_room: f32) -> f32 {
-    (row + 2.0 * side_room - width).clamp(0.0, side_room.max(0.0))
-}
-
-pub const LISTED_SLOT_SIZE: f32 = 32.0;
-pub const LISTED_SLOT_SHIFT: f32 = 1.75;
-pub const LISTED_SLOT_RISE: f32 = 3.25;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FooterSlot {
-    pub left: f32,
-    pub bottom: f32,
-    pub size: f32,
-}
-
-impl FooterSlot {
-    pub fn centre_from_top(self) -> f32 {
-        sidebar::FOOTER_HEIGHT - self.bottom - self.size / 2.0
-    }
-}
-
-pub fn stock_footer_slot() -> FooterSlot {
-    FooterSlot {
-        left: footer_downloads_inset(),
-        bottom: footer_downloads_inset(),
-        size: DOWNLOADS_SIZE,
-    }
-}
-
-pub fn listed_footer_slot() -> FooterSlot {
-    let stock = stock_footer_slot();
-    FooterSlot {
-        left: stock.left + LISTED_SLOT_SHIFT,
-        bottom: stock.bottom + (stock.size - LISTED_SLOT_SIZE) / 2.0 + LISTED_SLOT_RISE,
-        size: LISTED_SLOT_SIZE,
-    }
-}
-
-pub fn footer_slot() -> FooterSlot {
-    if crate::sidebar::space_look::footer_slot_follows_space_title() {
-        listed_footer_slot()
-    } else {
-        stock_footer_slot()
-    }
-}
-
-pub fn side_room_beside_downloads() -> f32 {
-    let slot = footer_slot();
-    slot.left + slot.size + 4.0
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DotDrag {
-    pub shift: f32,
-    pub to: usize,
-}
-
-pub fn dot_drag(widths: &[f32], from: usize, dx: f32) -> DotDrag {
-    let starts: Vec<f32> = widths
-        .iter()
-        .scan(0.0, |sum, w| {
-            let start = *sum;
-            *sum += w;
-            Some(start)
-        })
-        .collect();
-    let width = widths.get(from).copied().unwrap_or(0.0);
-    let start = starts.get(from).copied().unwrap_or(0.0);
-    let total: f32 = widths.iter().sum();
-    let shift = dx.max(-start).min(total - start - width);
-    let center = start + width / 2.0 + shift;
-    let to = widths
-        .iter()
-        .enumerate()
-        .filter(|(j, w)| {
-            *j != from && {
-                let mid = starts[*j] + *w / 2.0;
-                if *j < from {
-                    mid < center
-                } else {
-                    mid <= center
-                }
-            }
-        })
-        .count();
-    DotDrag { shift, to }
-}
-
-pub fn dot_shifts(widths: &[f32], from: usize, to: usize) -> Vec<f32> {
-    let gap = widths.get(from).copied().unwrap_or(0.0);
-    (0..widths.len())
-        .map(|j| {
-            if j == from {
-                0.0
-            } else if from < j && j <= to {
-                -gap
-            } else if to <= j && j < from {
-                gap
-            } else {
-                0.0
-            }
-        })
-        .collect()
-}
-
-pub fn moved_order(ids: &[ProfileId], from: usize, to: usize) -> Vec<ProfileId> {
-    let mut out = ids.to_vec();
-    if from >= out.len() || from == to {
-        return out;
-    }
-    let id = out.remove(from);
-    out.insert(to.min(out.len()), id);
-    out
-}
 
 #[derive(Clone, Debug)]
 struct Reorder {

@@ -26,6 +26,9 @@ use crate::primitives::tokens::ease;
 use crate::window::layout::Rect;
 use crate::window::page_overlays::{HistoryDirection, PaneOverlayMsg, history_items};
 
+mod history_glyph;
+pub use history_glyph::history_glyph;
+
 pub const STATE_IN: Duration = duration::BASE;
 pub const STATE_OUT: Duration = duration::SLOW;
 pub const BREATHE_PERIOD: Duration = Duration::from_millis(1420);
@@ -328,15 +331,6 @@ pub struct HistoryButton {
     pub back: Vec<Msg>,
     pub focus: Option<Msg>,
     pub arrows: bool,
-}
-
-pub fn history_glyph(direction: HistoryDirection, arrows: bool) -> Icon {
-    match (direction, arrows) {
-        (HistoryDirection::Back, false) => Icon::ChevronLeft,
-        (HistoryDirection::Forward, false) => Icon::ChevronRight,
-        (HistoryDirection::Back, true) => Icon::ArrowLeft,
-        (HistoryDirection::Forward, true) => Icon::ArrowRight,
-    }
 }
 
 impl HistoryButton {

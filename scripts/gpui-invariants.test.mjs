@@ -762,8 +762,6 @@ test("idle app, UI, engine and sync code never polls an executor timer faster th
     "crates/ardia-app/src/shell/pump.rs#keep_pumping": 1,
     "crates/ardia-ui/src/plugins/inspector/view.rs#new": 1,
     "crates/ardia-ui/src/primitives/text_input.rs#drag_select_to": 1,
-    "crates/ardia-ui/src/sidebar/drag.rs#auto_scroll": 1,
-    "crates/ardia-ui/src/sidebar/drag.rs#retarget_after_relift": 1,
     "crates/ardia-ui/src/window/browser_window.rs#cover_then_toggle": 1,
     "crates/ardia-ui/src/window/browser_window.rs#wait_for_page_focus": 1,
   };

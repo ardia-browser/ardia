@@ -85,6 +85,14 @@ impl TabControl {
         element.group_hover(group, move |s| s.bg(hover))
     }
 
+    pub(crate) fn group_press_wash<E: StatefulInteractiveElement>(
+        element: E,
+        group: impl Into<SharedString>,
+        pressed: Hsla,
+    ) -> E {
+        element.group_active(group, move |s| s.bg(pressed))
+    }
+
     pub(crate) fn content_inset<E: Styled>(element: E, left: f32, right: f32) -> E {
         element.pl(px(left)).pr(px(right))
     }

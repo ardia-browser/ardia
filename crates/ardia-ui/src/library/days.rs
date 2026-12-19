@@ -85,10 +85,6 @@ pub fn day_title_in<Tz: TimeZone>(start: i64, now: i64, zone: &Tz) -> String {
     }
 }
 
-pub fn day_title(start: i64, now: i64) -> String {
-    day_title_in(start, now, &Local)
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct DayGroup<T> {
     pub start: i64,
@@ -161,10 +157,6 @@ pub fn day_groups_in<T, Tz: TimeZone>(
             day.group
         })
         .collect()
-}
-
-pub fn next_rollover(now: i64) -> i64 {
-    next_day_start_in(day_start_in(now, &Local), &Local) + 1000
 }
 
 #[cfg(test)]

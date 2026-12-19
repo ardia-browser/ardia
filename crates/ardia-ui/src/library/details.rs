@@ -12,7 +12,8 @@ use crate::library::items::{MediaItem, MediaSource, shown_filename};
 use crate::library::model::ItemKey;
 use crate::library::thumb_fit::fit_in_box;
 use crate::primitives::fade_label::fade_label;
-use crate::primitives::tokens::{line_height, type_size};
+use crate::primitives::tokens::typography::TextRole;
+use crate::primitives::tokens::{space, type_size};
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 
@@ -250,11 +251,10 @@ fn facts_list(c: &Chrome, facts: Vec<Fact>) -> AnyElement {
         .flex_col()
         .gap(px(FACT_GAP))
         .children(facts.into_iter().map(|fact| {
-            div()
+            TextRole::Caption
+                .apply(div())
                 .flex()
-                .gap(px(6.))
-                .text_size(px(type_size::caption()))
-                .line_height(px(line_height::caption()))
+                .gap(px(space::S))
                 .child(
                     div()
                         .flex_none()
@@ -323,7 +323,7 @@ fn preview(c: &Chrome, item: &MediaItem) -> Option<AnyElement> {
     let (w, h) = preview_size(box_side, aspect);
     Some(
         div()
-            .mt(px(6.))
+            .mt(px(space::S))
             .flex()
             .justify_center()
             .child(
@@ -399,10 +399,9 @@ pub fn visit_card(c: &Chrome, entry: &HistoryEntry, favicon: AnyElement) -> AnyE
     frame(c)
         .child(header(favicon, title, c.p.text))
         .child(
-            div()
-                .mt(px(2.))
-                .text_size(px(type_size::caption()))
-                .line_height(px(line_height::caption()))
+            TextRole::Caption
+                .apply(div())
+                .mt(px(space::XXS))
                 .text_color(c.p.text_secondary)
                 .line_clamp(2)
                 .child(url),

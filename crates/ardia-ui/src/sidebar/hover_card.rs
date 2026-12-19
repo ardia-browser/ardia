@@ -7,6 +7,7 @@ use ardia_state::TabId;
 use ardia_state::model::SidebarSide;
 use ardia_state::tabs::Tab;
 use ardia_theme::motion::{CubicBezier, HOVER_CARD_FADE_MS};
+use ardia_theme::theme_look::{TabTooltip, layout_options};
 use ardia_theme::tokens::radius;
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Bounds, IntoElement, MouseButton, ParentElement, Pixels,
@@ -926,8 +927,7 @@ fn plain_row_tooltip(
     tab: &Tab,
     renames_on_double_click: bool,
 ) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
-    let rename_hint =
-        renames_on_double_click && ardia_theme::theme_look::layout_options().rename_tab_tooltip;
+    let rename_hint = renames_on_double_click && layout_options().tab_tooltip == TabTooltip::Rename;
     let shown: TooltipBuilder = if rename_hint {
         Box::new(crate::primitives::controls::tooltip_with_detail(
             tab.display_title().into(),

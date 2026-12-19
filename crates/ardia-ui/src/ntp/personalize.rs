@@ -208,13 +208,7 @@ fn layout_card(
     let roles = crate::primitives::controls::overlay_roles(p.dark);
     let title_ink = roles.ntp_text.unwrap_or(p.text);
     let subtitle_ink = roles.ntp_secondary_text.unwrap_or(p.text_secondary);
-    crate::primitives::controls::PushButton::card_tile(id, title, selected, p)
-        .when(!selected, |card| {
-            card.when_some(roles.ntp_card, |card, fill| card.bg(fill))
-                .when_some(roles.ntp_card_border, |card, border| {
-                    card.border_color(border)
-                })
-        })
+    crate::primitives::controls::PushButton::themed_card_tile(id, title, selected, p)
         .debug_selector(move || id.into())
         .flex_1()
         .gap(px(space::ML))

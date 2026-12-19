@@ -14,6 +14,14 @@ use crate::pages::reader::ReaderStatus;
 pub use dispatched_new_tab::DispatchedNewTab;
 
 mod dispatched_new_tab;
+mod folder_media;
+pub use folder_media::{
+    FOLDER_MEDIA_LIMIT, FileMediaKind, FolderFile, FolderListing, FolderStatus, FolderWatchToken,
+    ThumbAsk,
+};
+
+mod extension_commands;
+pub use extension_commands::{ExtensionCommand, ScreenShareCommand};
 
 pub const SETTINGS_WINDOW_ID: &str = "settings";
 
@@ -109,77 +117,6 @@ pub enum ImportCommand {
         urls: Vec<String>,
     },
     NoteStorePagesOpened,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ExtensionCommand {
-    ExecuteAction {
-        tab: TabId,
-        extension_id: String,
-    },
-    SetPinned {
-        window: WindowId,
-        extension_id: String,
-        pinned: bool,
-    },
-    ClosePopup(WindowId),
-    Remove {
-        window: WindowId,
-        extension_id: String,
-    },
-    Move {
-        window: WindowId,
-        extension_id: String,
-        to: usize,
-    },
-    ToggleSidePanel {
-        window: WindowId,
-        extension_id: String,
-    },
-    CloseSidePanel(WindowId),
-    ResolveInstall {
-        request_id: String,
-        accepted: bool,
-    },
-    SetPinDialog {
-        window: WindowId,
-        open: bool,
-    },
-    InstallCrx {
-        window: WindowId,
-        path: String,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ScreenShareCommand {
-    AnswerRequest {
-        tab: TabId,
-        request: String,
-        source: Option<String>,
-        audio: bool,
-    },
-    ShareTabWith {
-        tab: TabId,
-        request: String,
-        shared: TabId,
-        audio: bool,
-    },
-    RequestRecording,
-    StopSharing {
-        capturer: TabId,
-        share: crate::media::share::TabShare,
-    },
-    ShareInstead {
-        capturer: TabId,
-        share: crate::media::share::TabShare,
-        tab: TabId,
-    },
-    DismissBar {
-        capturer: TabId,
-        share: crate::media::share::TabShare,
-        tab: TabId,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1539,61 +1476,6 @@ pub struct DownloadSettings {
     pub folder: String,
     pub ask_where_to_save: bool,
     pub managed: bool,
-}
-
-pub const FOLDER_MEDIA_LIMIT: usize = 500;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FileMediaKind {
-    Image,
-    Video,
-    Audio,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FolderStatus {
-    Ok,
-    Denied,
-    Missing,
-    Unavailable,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct FolderFile {
-    pub path: std::path::PathBuf,
-    pub name: String,
-    pub size: u64,
-    pub added_ms: i64,
-    pub modified_ms: i64,
-    pub kind: FileMediaKind,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct FolderListing {
-    pub status: FolderStatus,
-    pub files: Vec<FolderFile>,
-    pub truncated: bool,
-}
-
-impl FolderListing {
-    pub fn with_status(status: FolderStatus) -> FolderListing {
-        FolderListing {
-            status,
-            files: Vec::new(),
-            truncated: false,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct FolderWatchToken(pub u64);
-
-#[derive(Clone, Debug)]
-pub enum ThumbAsk {
-    Unsupported,
-    Pending,
-    Ready(Arc<gpui::RenderImage>),
-    Failed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

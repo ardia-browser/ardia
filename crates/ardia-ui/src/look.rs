@@ -14,6 +14,16 @@ use crate::primitives::glass::{GlassLook, panel_glass_tint};
 use crate::primitives::theme_bridge::{backdrop_spec, backdrop_spec_sized, hsla};
 use crate::primitives::tokens::typography::PanelText;
 
+mod space_tint;
+pub use space_tint::{SELECTED_TAB_TEXT_SHADE, space_tooltip_detail};
+use space_tint::{SpaceChrome, space_tooltip, tinted_chrome, with_space_palette, with_space_text};
+mod display_options;
+use display_options::DISPLAY_OPTIONS;
+pub use display_options::{DisplayOptions, glass_permitted, system_increase_contrast};
+mod page_css;
+pub use page_css::page_css;
+use page_css::register_page_css;
+
 pub const UI_FONT: &str = ".SystemUIFont";
 
 pub fn ui_font() -> gpui::SharedString {
@@ -37,67 +47,12 @@ pub fn clear_dev_caches() {
     PAGE_CSS.with(|kept| kept.borrow_mut().clear());
 }
 
-const KEPT_PAGE_CSS: usize = 32;
-
-fn register_page_css(roles: &ColorRoles) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let css = ardia_theme::theme_file::plugin_page_css(roles);
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    css.hash(&mut hasher);
-    let key = hasher.finish();
-    PAGE_CSS.with(|kept| {
-        let mut kept = kept.borrow_mut();
-        if !kept.contains_key(&key) {
-            if kept.len() >= KEPT_PAGE_CSS {
-                kept.clear();
-            }
-            kept.insert(key, Rc::from(css));
-        }
-    });
-    key
-}
-
-pub fn page_css(key: u64) -> Option<Rc<str>> {
-    PAGE_CSS.with(|kept| kept.borrow().get(&key).cloned())
-}
-
 pub fn note_liquid_glass_available(available: bool) {
     LIQUID_GLASS_AVAILABLE.with(|cell| cell.set(available));
 }
 
 pub fn note_window_glass(window: &gpui::Window) {
     note_liquid_glass_available(window.liquid_glass_available());
-}
-
-thread_local! {
-    static DISPLAY_OPTIONS: std::cell::Cell<DisplayOptions> = const { std::cell::Cell::new(DisplayOptions {increase_contrast: false, reduce_transparency: false}) };
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DisplayOptions {
-    pub increase_contrast: bool,
-    pub reduce_transparency: bool,
-}
-
-impl gpui::Global for DisplayOptions {}
-
-impl DisplayOptions {
-    pub fn apply(self, cx: &mut gpui::App) {
-        crate::omnibox::view::set_reduce_transparency(self.reduce_transparency);
-        if DISPLAY_OPTIONS.replace(self) != self || !cx.has_global::<Self>() {
-            cx.set_global(self);
-            cx.refresh_windows();
-        }
-    }
-}
-
-pub fn system_increase_contrast() -> bool {
-    DISPLAY_OPTIONS.get().increase_contrast
-}
-
-pub fn glass_permitted() -> bool {
-    let options = DISPLAY_OPTIONS.get();
-    !options.increase_contrast && !options.reduce_transparency
 }
 
 pub fn liquid_glass_available() -> bool {
@@ -444,133 +399,6 @@ pub fn system_dark(appearance: WindowAppearance) -> bool {
     )
 }
 
-struct SpaceChrome {
-    ink: Theme,
-    shaded: bool,
-}
-
-fn tinted_chrome(key: &LookKey, theme: &Theme) -> Option<SpaceChrome> {
-    if key.incognito
-        || !key.browser
-        || !ardia_theme::theme_look::layout_options().tinted_dark_chrome
-    {
-        return None;
-    }
-    let profile = key.profile.as_ref()?;
-    let (source, mode) = if key.settings.spaces_follow_appearance {
-        (ardia_theme::LookSource::App, ardia_theme::ThemeMode::Auto)
-    } else {
-        (
-            ardia_theme::LookSource::Own,
-            profile
-                .theme
-                .as_ref()
-                .map_or(ardia_theme::ThemeMode::Auto, |t| t.mode),
-        )
-    };
-    let contrast = key
-        .settings
-        .high_contrast_text(key.display.increase_contrast);
-    let scoped = |dark: bool| {
-        let theme = Theme::scoped(
-            false,
-            profile.color.preset(),
-            profile.theme.as_ref(),
-            dark,
-            source,
-            key.settings.adapt_text_to_color,
-        );
-        if contrast {
-            theme.high_contrast()
-        } else {
-            theme
-        }
-    };
-    let light = scoped(false);
-    let dark = scoped(true);
-    if light.dark() || !dark.dark() {
-        return None;
-    }
-    let content_dark = ardia_theme::content_dark(
-        mode,
-        ardia_theme::profile_base_color(profile.look(), false),
-        light.roles.text_primary,
-        dark.roles.text_primary,
-    );
-    match (theme.dark(), content_dark) {
-        (true, false) => Some(SpaceChrome {
-            ink: light,
-            shaded: true,
-        }),
-        (false, true) => Some(SpaceChrome {
-            ink: dark,
-            shaded: false,
-        }),
-        _ => None,
-    }
-}
-
-fn derived_space_palette(key: &LookKey) -> Option<ardia_theme::SpacePalette> {
-    if key.incognito || !ardia_theme::theme_look::layout_options().derived_space_palette {
-        return None;
-    }
-    let profile = key.profile.as_ref()?;
-    let base = ardia_theme::profile_base_color(profile.look(), false);
-    Some(ardia_theme::SpacePalette::derive(base).shown_as_display_p3())
-}
-
-pub fn space_tooltip_detail(inks: &ardia_theme::SpaceInks) -> RgbaColor {
-    inks.title
-        .with_alpha(crate::primitives::controls::TOOLTIP_DETAIL_OPACITY)
-        .over(inks.background)
-}
-
-fn space_tooltip(
-    key: &LookKey,
-    dark: bool,
-) -> Option<crate::primitives::controls::PlainTooltipInks> {
-    let palette = derived_space_palette(key)?;
-    let inks = palette.inks(dark);
-    Some(crate::primitives::controls::PlainTooltipInks {
-        fill: hsla(inks.background),
-        text: hsla(inks.title),
-        detail: hsla(space_tooltip_detail(inks)),
-    })
-}
-
-fn with_space_palette(key: &LookKey, theme: Theme) -> Theme {
-    let Some(palette) = derived_space_palette(key) else {
-        return theme;
-    };
-    let inks = palette.inks(theme.dark());
-    let mut theme = theme;
-    theme.roles.command_bar_selected = inks.focus;
-    theme.roles.command_bar_hover = inks.hover;
-    theme.roles.tooltip_plain_fill = inks.background;
-    theme.roles.tooltip_plain_text = inks.title;
-    theme
-}
-
-pub const SELECTED_TAB_TEXT_SHADE: f32 = 0.35;
-
-fn with_space_text(key: &LookKey, theme: Theme) -> Theme {
-    let Some(palette) = derived_space_palette(key) else {
-        return theme;
-    };
-    let title = palette.inks(theme.dark()).title;
-    let mut theme = theme;
-    theme.roles.text_tab = title;
-    theme.roles.tab_selected_text = if theme.dark() {
-        title
-    } else {
-        RgbaColor::BLACK
-            .with_alpha(SELECTED_TAB_TEXT_SHADE)
-            .over(title)
-    };
-    theme.row_selected_text = theme.roles.tab_selected_text;
-    theme
-}
-
 fn shown_profile(state: &BrowserState, window: &str) -> Option<Arc<Profile>> {
     let id = state.window(window).map_or_else(
         || state.last_active_profile(),
@@ -677,7 +505,7 @@ impl Look {
         );
         let shade = chrome.as_ref().map(|chrome| {
             let treatment = chrome.ink.treatment();
-            if chrome.shaded && !ardia_theme::theme_look::layout_options().full_space_tint {
+            if chrome.darkens() {
                 treatment.shaded(ardia_theme::DARK_CHROME_SHIFT)
             } else {
                 treatment

@@ -28,12 +28,8 @@ use crate::scale::px;
 use crate::window::chrome::Chrome;
 
 pub const TILE_INSET: f32 = 6.0;
-pub const TILE_RADIUS: f32 = 10.0;
 pub const AUDIO_GLYPH: f32 = 34.0;
 
-pub fn tile_radius() -> f32 {
-    ardia_theme::theme_look::themed_radius("pinned").unwrap_or(TILE_RADIUS)
-}
 pub const TILE_FILE_ICON: f32 = 64.0;
 
 struct Inputs {
@@ -607,7 +603,6 @@ mod tests {
         assert_eq!(colors.stroke, p.pinned_resting_stroke);
         assert_eq!(colors.hover, p.tab_hover);
         assert_eq!(TILE_INSET, 6.0);
-        assert_eq!(TILE_RADIUS, 10.0);
     }
 
     #[test]

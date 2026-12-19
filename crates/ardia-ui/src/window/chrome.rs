@@ -23,8 +23,7 @@ pub struct ChromeUi {
     pub live_feed: Option<Arc<crate::sidebar::live_folders::LiveFeed>>,
     pub menu: Option<(MenuTarget, Point<Pixels>)>,
     pub rename: Option<RenameTarget>,
-    pub url_hover: bool,
-    pub url_buttons_hover: bool,
+    pub url: UrlHover,
     pub zoom_bubble: bool,
     pub overlay_closed_epoch: u64,
     pub edge: bool,
@@ -41,6 +40,12 @@ pub struct ChromeUi {
     pub address_press: crate::sidebar::header::PressToDrag,
     pub native_page: Option<crate::window::layout::Rect>,
     pub keep_on_top: crate::little_ardia::KeepOnTopButton,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UrlHover {
+    pub field: bool,
+    pub buttons: bool,
 }
 
 impl ChromeUi {

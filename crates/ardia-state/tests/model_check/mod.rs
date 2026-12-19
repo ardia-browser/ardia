@@ -2,6 +2,7 @@
 mod bounded;
 
 mod bookmarks;
+mod desktop;
 mod group_edits;
 mod panes;
 mod profiles;

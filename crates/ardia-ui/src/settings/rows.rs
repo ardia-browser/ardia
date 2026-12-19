@@ -1,3 +1,5 @@
+mod command_bar;
+
 use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
 use crate::primitives::icons::Icon;
@@ -217,6 +219,8 @@ pub enum When {
     SidebarAddress,
     ToolbarAddress,
     CentredCommandBar,
+    NewTabCommandBar,
+    CompactNewTabCommandBar,
     Minimalism,
     Framed,
     NewTabPage,
@@ -337,6 +341,8 @@ impl Row {
             | When::StandardLayout
             | When::ToolbarAddress
             | When::CentredCommandBar
+            | When::NewTabCommandBar
+            | When::CompactNewTabCommandBar
             | When::Minimalism
             | When::Framed
             | When::NewTabPage
@@ -363,8 +369,8 @@ impl Row {
     fn turned_on_by(&self, settings: &Settings, system: &System) -> bool {
         use ardia_state::model::TabLayout;
         use ardia_state::settings::{
-            AddressBar, CommandBarPlacement, EngineMode, InterfaceStyle, NewTabOpens,
-            TabSwitcherOrder,
+            AddressBar, CommandBarPlacement, EngineMode, InterfaceStyle, NewTabCommandBar,
+            NewTabOpens, TabSwitcherOrder,
         };
         let top = system
             .top_tabs
@@ -403,6 +409,11 @@ impl Row {
             When::Framed => !settings.minimalism_mode && !settings.borderless_mode,
             When::NewTabPage => {
                 settings.new_tab_opens == NewTabOpens::Page && !settings.minimalism_mode
+            }
+            When::NewTabCommandBar => settings.new_tab_opens == NewTabOpens::CommandBar,
+            When::CompactNewTabCommandBar => {
+                settings.new_tab_opens == NewTabOpens::CommandBar
+                    && settings.new_tab_command_bar == NewTabCommandBar::Compact
             }
             When::RecentTabs => settings.tab_switcher_order == TabSwitcherOrder::Recent,
             When::NeverCleansUp => settings.clean_up_inactive_tabs_after_minutes.is_none(),
@@ -945,9 +956,7 @@ pub const ROWS: &[Row] = &[
         .says("Sharpens low-resolution video in the tab you're watching, on Apple silicon.")
         .keys("super resolution sharpen video quality")
         .when(When::MacOnly, ""),
-    row("tabs.newTabOpens", Tabs, "New tabs", "New tab opens", Control::Custom(C::NewTabOpens))
-        .says("Command Bar opens over the page when you press ⌘T, like Arc.")
-        .keys("new tab page command bar cmd t"),
+    command_bar::TABS_NEW_TAB_OPENS,
     row("tabs.newTabUrl", Tabs, "New tabs", "Custom address", Control::Custom(C::NewTabUrl))
         .says("A page to open instead of the New Tab page: a web address or an extension's page. Leave empty for the default, or for the page a New Tab extension sets.")
         .keys("custom new tab new tab url home page homepage start page custom url cmd t new tab page address extension chrome-extension speed dial")
@@ -1103,6 +1112,9 @@ pub const ROWS: &[Row] = &[
     row("appearance.bookmarksBar", Appearance, "Toolbar", "Bookmarks bar", Control::Custom(C::BookmarksBar))
         .says("Below the toolbar. ⇧⌘B toggles it.")
         .keys("bookmarks bar favorites bar favourites bar toolbar hide bookmarks show bookmarks show bookmarks bar bookmark button star bookmarks menu copy url arc no bookmarks"),
+    command_bar::APPEARANCE_NEW_TAB_OPENS,
+    command_bar::NEW_TAB_LAYOUT,
+    command_bar::SHOW_PINNED,
     row("appearance.pageFrame", Appearance, "Page frame", "Frame around the page", Control::Custom(C::PageFrame))
         .says("0 is borderless.")
         .keys("border borderless edge to edge margin inset padding rounded corners corner radius frame gap full bleed arc compact no borders frameless borderless mode")

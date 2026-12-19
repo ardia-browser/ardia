@@ -45,6 +45,8 @@
   "profiles.savedCards": ["edit card", "add card", "payment", "credit card", "debit card"],
   "profiles.extensions": ["add ons", "plugins", "installed", "extensions", "install extension", "url", "add from a link", "developer mode", "load unpacked extension"],
   "profiles.webStore": ["install extension", "chrome web store"],
+  "profiles.boosts": ["boost", "restyle", "theme site", "zap", "custom css", "userscript", "google fonts"],
+  "profiles.importBoost": ["share code", "paste", "install boost", "import boost"],
   "profiles.exportBookmarks": ["backup", "html", "netscape", "bookmarks.html", "save bookmarks", "transfer"],
   "profiles.clearBrowsingData": ["clear history", "cookies", "cache", "delete data"],
   "profiles.defaultProfile": ["new window"],

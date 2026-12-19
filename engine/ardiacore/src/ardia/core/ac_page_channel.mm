@@ -59,14 +59,14 @@ bool MayShowNotification(content::RenderFrameHost& frame) {
 constexpr base::TimeDelta kDisplayMediaGestureLifespan = base::Seconds(30);
 constexpr size_t kMaxDisplayMediaGestures = 16;
 
+}
+
 mojo::AssociatedRemote<mojom::ACPage> PageOf(content::RenderFrameHost* frame) {
   mojo::AssociatedRemote<mojom::ACPage> page;
   if (frame && frame->IsRenderFrameLive()) {
     frame->GetRemoteAssociatedInterfaces()->GetInterface(&page);
   }
   return page;
-}
-
 }
 
 void RegisterPageChannelBinders(content::RenderFrameHost& render_frame_host,

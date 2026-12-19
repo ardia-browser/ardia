@@ -9,6 +9,7 @@ pub mod arrangement;
 pub mod auto_clean_up;
 pub mod automation_rules;
 pub mod bookmarks;
+pub mod boosts;
 pub mod clean_up;
 pub mod closed;
 pub mod commands;

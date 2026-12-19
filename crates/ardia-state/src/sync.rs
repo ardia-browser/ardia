@@ -8,13 +8,14 @@ use zeroize::Zeroizing;
 
 pub const DOCUMENT: &str = "sync.json";
 pub const DOCUMENT_VERSION: u64 = 1;
-pub const DATA_TYPES: [&str; 7] = [
+pub const DATA_TYPES: [&str; 8] = [
     "bookmarks",
     "history",
     "tabs",
     "pinned",
     "passwords",
     "extensions",
+    "boosts",
     "settings",
 ];
 

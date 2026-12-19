@@ -1678,6 +1678,7 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
         "send:",
         "pws:",
         "ext:",
+        "boost:",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -1831,6 +1832,10 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
         (
             extension_key(&ext_id(15)),
             json!({ "on": true, "inc": false, "pin": false }),
+        ),
+        (
+            "boost:b99".into(),
+            ardia_state::boosts::Boost::create("boost99.example.com", 1.0).without_id(),
         ),
     ];
 

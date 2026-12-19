@@ -11,6 +11,7 @@ mod bar_key_loss;
 mod bars_motion;
 mod bookmarks_bar;
 mod bookmarks_page;
+mod boosts;
 mod browser;
 mod capture;
 mod capture_blocks;

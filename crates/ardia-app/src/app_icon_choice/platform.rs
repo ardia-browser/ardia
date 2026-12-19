@@ -130,8 +130,8 @@ pub fn load(dir: Option<DataDir>, loaded: impl FnOnce(bool) + Send + 'static) {
                     store.loaded = true;
                     let before = super::checked(store.id.as_deref());
                     #[cfg(target_os = "linux")]
-                    if let (Some(dir), Some(id)) = (&dir, &id) {
-                        backend::queue_launcher(&store.writes, dir, id);
+                    if let Some(dir) = &dir {
+                        backend::queue_launcher(&store.writes, dir, super::checked(id.as_deref()));
                     }
                     store.id = id;
                     super::checked(store.id.as_deref()) != before

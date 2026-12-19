@@ -139,21 +139,20 @@ fn write_artwork(dir: &DataDir, id: &str) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CHOICE_FILE, load, read, save, saved_by};
+    use super::super::{CHOICE_FILE, STORE, load, loaded_by, read, save, saved_by};
     use super::*;
     use std::fs;
     use std::os::unix::fs::symlink;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     const ICON: &str = "icons/hicolor/256x256/apps/ardia.png";
 
-    #[test]
-    fn stalled_launcher_does_not_hold_up_durable_saves() {
+    fn run_launcher_test(case: &str) {
         let data = tempfile::tempdir().unwrap();
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "app_icon_choice::platform::backend::tests::stalled_launcher_child",
+                &format!("app_icon_choice::platform::backend::tests::{case}"),
             ])
             .env("XDG_DATA_HOME", data.path())
             .env("ARDIA_TEST_LAUNCHER_ROOT", data.path())
@@ -166,6 +165,46 @@ mod tests {
             "{report} {}",
             String::from_utf8_lossy(&result.stderr)
         );
+    }
+
+    #[test]
+    fn stalled_launcher_does_not_hold_up_durable_saves() {
+        run_launcher_test("stalled_launcher_child");
+    }
+
+    #[test]
+    fn restart_restores_default_for_unusable_saved_choices() {
+        run_launcher_test("restart_launcher_child");
+    }
+
+    #[test]
+    fn restart_launcher_child() {
+        let Some(root) = std::env::var_os("ARDIA_TEST_LAUNCHER_ROOT").map(PathBuf::from) else {
+            return;
+        };
+        let dir = DataDir::new(root.join("ardia-gpui"));
+        let icon = root.join(ICON);
+        for saved in [None, Some("broken"), Some(r#"{"icon":"unknown"}"#)] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            publish(&dir, dir.root(), "noir", false).unwrap();
+            assert_ne!(fs::read(&icon).unwrap(), DEFAULT_ICON);
+            if let Some(saved) = saved {
+                dir.write_atomic(CHOICE_FILE, saved.as_bytes()).unwrap();
+            }
+
+            let deadline = Instant::now() + Duration::from_secs(10);
+            load(Some(dir.clone()), |_| {});
+            assert!(loaded_by(deadline));
+            while STORE.with(|store| super::super::held(&store.writes.publisher).active) {
+                assert!(Instant::now() < deadline, "{saved:?}");
+                std::thread::yield_now();
+            }
+
+            assert!(
+                fs::read(&icon).unwrap() == DEFAULT_ICON,
+                "launcher did not reset for {saved:?}"
+            );
+        }
     }
 
     #[test]

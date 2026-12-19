@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 export const PROFILES = ["test", "release", "kani"];
 export const META = ".warm-main.json";
 export const SOURCES = ".warm-main-sources.json";
+export const RELOCATED = ".warm-main-relocated.json";
 export const LAUNCHD_LABEL = "com.ardia.warm-main";
 export const DEFAULT_INTERVAL_SECONDS = 1800;
 const META_VERSION = 1;
@@ -206,6 +207,78 @@ function secondsFromNs(ns) {
   return Number(micros) / 1e6;
 }
 
+const SKIPPED_BUILD_DIRS = new Set(["incremental", ".fingerprint"]);
+
+function buildPackageKey(file, target) {
+  const parts = path.relative(target, file).split(path.sep);
+  const index = parts.lastIndexOf("build");
+  if (index < 0 || index + 1 >= parts.length) return null;
+  const name = parts[index + 1];
+  return name.replace(/-[0-9a-f]{16}$/, "");
+}
+
+function dependencySources(text, root) {
+  const sources = [];
+  for (const line of text.split("\n")) {
+    if (!line.endsWith(":") || line.startsWith("#") || /[^\\]: /.test(line)) continue;
+    const source = line.slice(0, -1).replace(/\\ /g, " ");
+    if (!path.isAbsolute(source)) sources.push(source);
+    else if (source.startsWith(`${root}/`)) sources.push(source.slice(root.length + 1));
+  }
+  return sources;
+}
+
+const GENERATED_TEXT = /\.(rs|h|hpp|inc|in|txt|json|toml)$/;
+
+function generatedText(file, name) {
+  if (!GENERATED_TEXT.test(name) || !file.split(path.sep).includes("out")) return false;
+  return (lstatOrNull(file)?.size ?? Infinity) <= 1024 * 1024;
+}
+
+export function relocatedSources({ target, worktree }) {
+  const roots = [...new Set([worktree, fs.realpathSync(worktree)])];
+  const mentions = (text) => roots.some((root) => text.includes(`${root}/`) || text.includes(`=${root}\n`) || text.endsWith(`=${root}`));
+  const relocated = new Set();
+  const buildScripts = new Map();
+  const rerun = new Set();
+  const visit = (dir) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!SKIPPED_BUILD_DIRS.has(entry.name)) visit(file);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      if (entry.name.endsWith(".d")) {
+        const text = fs.readFileSync(file, "utf8");
+        const root = roots.find((candidate) => text.includes(candidate)) ?? roots[0];
+        const sources = dependencySources(text, root);
+        if (entry.name.startsWith("build_script_build")) {
+          const key = buildPackageKey(file, target);
+          if (key) buildScripts.set(key, [...(buildScripts.get(key) ?? []), ...sources]);
+        }
+        const envHit = text.split("\n").some((line) => line.startsWith("# env-dep:") && mentions(`${line}\n`));
+        const sourceHit = text.split("\n").some((line) => line.endsWith(":") && roots.some((candidate) => line.startsWith(`${candidate}/`)));
+        if (envHit || sourceHit) for (const source of sources) relocated.add(source);
+      } else if (entry.name === "stdout" || entry.name === "output" || generatedText(file, entry.name)) {
+        if (mentions(fs.readFileSync(file, "utf8"))) {
+          const key = buildPackageKey(file, target);
+          if (key) rerun.add(key);
+        }
+      }
+    }
+  };
+  visit(target);
+  for (const key of rerun) for (const source of buildScripts.get(key) ?? []) relocated.add(source);
+  return [...relocated].sort();
+}
+
 export function alignSources({ worktree, target, snapshot, meta, now = Date.now() }) {
   const sourcesFile = path.join(target, SOURCES);
   let sources;
@@ -219,6 +292,12 @@ export function alignSources({ worktree, target, snapshot, meta, now = Date.now(
   if (git(worktree, ["cat-file", "-e", `${meta.sha}^{commit}`]).status !== 0) {
     return { aligned: false, reason: `${meta.sha.slice(0, 12)} isn't in this repository` };
   }
+  let relocated;
+  try {
+    relocated = new Set(JSON.parse(fs.readFileSync(path.join(target, RELOCATED), "utf8")));
+  } catch {
+    return { aligned: false, reason: `the snapshot has no ${RELOCATED}, so crates that embed its worktree path can't be told apart` };
+  }
   const tracked = gitList(worktree, ["ls-files", "--cached"]);
   const changed = gitList(worktree, ["diff", "--name-only", "--no-renames", meta.sha]);
   const untracked = gitList(worktree, ["ls-files", "--others", "--exclude-standard"]);
@@ -231,7 +310,7 @@ export function alignSources({ worktree, target, snapshot, meta, now = Date.now(
     const file = path.join(worktree, name);
     const stat = lstatOrNull(file);
     if (!stat?.isFile()) continue;
-    if (differs.has(name) || sources[name] === undefined) {
+    if (differs.has(name) || relocated.has(name) || sources[name] === undefined) {
       if (stat.mtimeMs <= meta.builtAtMs) {
         fs.utimesSync(file, nowSeconds, nowSeconds);
         touched++;
@@ -251,7 +330,7 @@ export function alignSources({ worktree, target, snapshot, meta, now = Date.now(
       touched++;
     }
   }
-  return { aligned: true, backdated, touched };
+  return { aligned: true, backdated, touched, relocated: relocated.size };
 }
 
 export function seedTarget({
@@ -329,8 +408,9 @@ export function mainCheckoutOf(dir) {
   return path.basename(common) === ".git" ? path.dirname(common) : null;
 }
 
-function writeMetaFiles(dir, meta, sources) {
+function writeMetaFiles(dir, meta, sources, relocated) {
   fs.writeFileSync(path.join(dir, SOURCES), `${JSON.stringify(sources)}\n`);
+  fs.writeFileSync(path.join(dir, RELOCATED), `${JSON.stringify(relocated)}\n`);
   fs.writeFileSync(path.join(dir, META), `${JSON.stringify(meta, null, 2)}\n`);
 }
 
@@ -416,7 +496,12 @@ export function syncWarm({
         run(command, { cwd: paths.worktree, env: { ...buildEnv, CARGO_TARGET_DIR: staging } });
       }
       const builtAtMs = now();
-      writeMetaFiles(staging, { version: META_VERSION, profile, sha, startedAtMs: startedMs, builtAtMs }, recordSources(paths.worktree));
+      writeMetaFiles(
+        staging,
+        { version: META_VERSION, profile, sha, startedAtMs: startedMs, builtAtMs },
+        recordSources(paths.worktree),
+        relocatedSources({ target: staging, worktree: paths.worktree }),
+      );
       swapInto(staging, final);
       if (app && profile === "release") {
         const built = path.join(appOut, "Ardia.app");
@@ -459,7 +544,14 @@ export function formatStatus(report) {
   return lines.join("\n");
 }
 
-export function launchdPlist({ script = WARM_MAIN_SCRIPT, node = process.execPath, interval = DEFAULT_INTERVAL_SECONDS, log, profiles = ["test"], app = true, path: searchPath }) {
+export function launchdScript(script = WARM_MAIN_SCRIPT) {
+  const repo = mainCheckoutOf(path.dirname(script));
+  const own = repo ? path.join(repo, "scripts", "agent", "warm-main") : null;
+  const chosen = own && lstatOrNull(own) ? own : script;
+  return { script: chosen, workingDirectory: repo ?? path.dirname(chosen) };
+}
+
+export function launchdPlist({ script = WARM_MAIN_SCRIPT, workingDirectory = path.dirname(script), node = process.execPath, interval = DEFAULT_INTERVAL_SECONDS, log, profiles = ["test"], app = true, path: searchPath }) {
   const escape = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const args = [node, script, "--sync", "--profiles", profiles.join(","), ...(app ? ["--app"] : [])];
   return [
@@ -472,6 +564,7 @@ export function launchdPlist({ script = WARM_MAIN_SCRIPT, node = process.execPat
     "  <array>",
     ...args.map((arg) => `    <string>${escape(arg)}</string>`),
     "  </array>",
+    `  <key>WorkingDirectory</key><string>${escape(workingDirectory)}</string>`,
     `  <key>StartInterval</key><integer>${interval}</integer>`,
     "  <key>RunAtLoad</key><true/>",
     "  <key>LowPriorityIO</key><true/>",
@@ -497,6 +590,7 @@ export function installLaunchd({
   uninstall = false,
   dryRun = false,
   agentsDir = path.join(home, "Library", "LaunchAgents"),
+  script = WARM_MAIN_SCRIPT,
   launchctl = (args) => spawnSync("launchctl", args, { encoding: "utf8" }),
   uid = process.getuid?.() ?? 0,
   log = console.log,
@@ -512,7 +606,7 @@ export function installLaunchd({
     return { plistPath, removed: true };
   }
   const searchPath = [path.join(home, ".cargo", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":");
-  const plist = launchdPlist({ interval, log: paths.log, profiles, app, path: searchPath });
+  const plist = launchdPlist({ ...launchdScript(script), interval, log: paths.log, profiles, app, path: searchPath });
   if (dryRun) return { plistPath, plist, dryRun: true };
   fs.mkdirSync(agentsDir, { recursive: true });
   fs.mkdirSync(path.dirname(paths.log), { recursive: true });

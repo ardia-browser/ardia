@@ -15,7 +15,8 @@
 //             and both sit on the same APFS volume. The clone
 //             lands in a temporary sibling and is renamed into place, so an interrupted or failed clone never leaves a
 //             half-filled target. It then sets each tracked file that matches the snapshot's commit to the mtime the
-//             snapshot was built against, and touches files that differ, so cargo rebuilds exactly what changed. It
+//             snapshot was built against, and touches files that differ or whose crate embeds the warm worktree's
+//             path (env!("CARGO_MANIFEST_DIR"), build-script output), so cargo rebuilds exactly what must change. It
 //             skips that step while another cargo build lives under the worktree's target/. Anything else (Linux,
 //             Windows, another volume, a target that already holds files, no snapshot) is a silent no-op, exit 0.
 //             scripts/agent/locked cargo (and so scripts/agent/run) and scripts/agent/worktree-setup call it for every
@@ -32,7 +33,7 @@
 // Paths: ARDIA_WARM_ROOT (default ~/ardia/target/warm-main/{test,release,kani}), ARDIA_WARM_MAIN_APP (default
 // ~/ardia-warm/main.app, stamped by main.app.sha), ARDIA_WARM_WORKTREE (default ~/ardia-warm/worktree).
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   UsageError,
@@ -76,7 +77,7 @@ export function runCli(argv = process.argv.slice(2)) {
     else if (!options.quiet || result.seeded) console.error(describeSeed(result));
     return 0;
   }
-  const repo = mainCheckoutOf(process.cwd()) ?? mainCheckoutOf(self);
+  const repo = mainCheckoutOf(process.cwd()) ?? mainCheckoutOf(dirname(self));
   if (options.command === "sync") {
     const { root } = warmPaths();
     mkdirSync(root, { recursive: true });

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
   LAUNCHD_LABEL,
   META,
+  RELOCATED,
   SOURCES,
   UsageError,
   appStatus,
@@ -47,6 +48,7 @@ function makeSnapshot(warmRoot, profile = "test", meta = {}) {
   write(path.join(dir, "debug", "deps", "libgpui.rlib"), "x".repeat(4096));
   write(path.join(dir, "debug", ".fingerprint", "gpui-1", "lib-gpui"), "fp");
   write(path.join(dir, SOURCES), "{}\n");
+  write(path.join(dir, RELOCATED), "[]\n");
   write(path.join(dir, META), JSON.stringify({ version: 1, profile, sha: SHA, startedAtMs: 1, builtAtMs: 2, ...meta }));
   return dir;
 }
@@ -190,11 +192,19 @@ function git(cwd, ...args) {
   return result.stdout.trim();
 }
 
+const APP_MAIN = (answer) => `fn main() {\n    println!("{} {} {}", ${answer}, paths::manifest_dir(), stamp::DIR);\n}\n`;
+
 function makeCargoRepo(base) {
   const seedRepo = path.join(base, "seed-repo");
-  write(path.join(seedRepo, "Cargo.toml"), '[workspace]\nresolver = "2"\nmembers = ["crates/app", "crates/core"]\n');
-  write(path.join(seedRepo, "crates", "app", "Cargo.toml"), '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\ncore = { path = "../core", package = "core" }\n');
-  write(path.join(seedRepo, "crates", "app", "src", "main.rs"), "fn main() {\n    println!(\"{}\", core::answer());\n}\n");
+  write(path.join(seedRepo, "Cargo.toml"), '[workspace]\nresolver = "2"\nmembers = ["crates/app", "crates/core", "crates/paths", "crates/stamp"]\n');
+  write(path.join(seedRepo, "crates", "app", "Cargo.toml"), '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\ncore = { path = "../core", package = "core" }\npaths = { path = "../paths" }\nstamp = { path = "../stamp" }\n');
+  write(path.join(seedRepo, "crates", "app", "src", "main.rs"), APP_MAIN("core::answer()"));
+  write(path.join(seedRepo, "crates", "paths", "Cargo.toml"), '[package]\nname = "paths"\nversion = "0.1.0"\nedition = "2021"\n');
+  write(path.join(seedRepo, "crates", "paths", "src", "lib.rs"), 'pub fn manifest_dir() -> &\'static str {\n    env!("CARGO_MANIFEST_DIR")\n}\n');
+  write(path.join(seedRepo, "crates", "paths", "tests", "where.rs"), '#[test]\nfn manifest_dir() {\n    println!("test-manifest-dir={}", env!("CARGO_MANIFEST_DIR"));\n}\n');
+  write(path.join(seedRepo, "crates", "stamp", "Cargo.toml"), '[package]\nname = "stamp"\nversion = "0.1.0"\nedition = "2021"\n');
+  write(path.join(seedRepo, "crates", "stamp", "build.rs"), 'fn main() {\n    let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();\n    let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("dir.rs");\n    std::fs::write(out, format!("pub const DIR: &str = {:?};\\n", dir)).unwrap();\n    println!("cargo:rerun-if-changed=build.rs");\n}\n');
+  write(path.join(seedRepo, "crates", "stamp", "src", "lib.rs"), 'include!(concat!(env!("OUT_DIR"), "/dir.rs"));\n');
   write(path.join(seedRepo, "crates", "core", "Cargo.toml"), '[package]\nname = "core"\nversion = "0.1.0"\nedition = "2021"\n');
   write(path.join(seedRepo, "crates", "core", "src", "lib.rs"), "pub fn answer() -> u32 {\n    1\n}\n");
   write(path.join(seedRepo, ".gitignore"), "target/\n");
@@ -208,11 +218,13 @@ function makeCargoRepo(base) {
   return { origin, main };
 }
 
-function cargoBuild(cwd, target) {
-  const result = spawnSync("cargo", ["build", "-v", "--offline"], { cwd, encoding: "utf8", env: { ...process.env, CARGO_TARGET_DIR: target, RUSTC_WRAPPER: "", CARGO_TERM_COLOR: "never" } });
+function cargo(cwd, target, args) {
+  const result = spawnSync("cargo", args, { cwd, encoding: "utf8", env: { ...process.env, CARGO_TARGET_DIR: target, RUSTC_WRAPPER: "", CARGO_TERM_COLOR: "never" } });
   assert.equal(result.status, 0, result.stderr);
-  return result.stderr;
+  return result;
 }
+
+const cargoBuild = (cwd, target) => cargo(cwd, target, ["build", "-v", "--offline"]).stderr;
 
 const status = (log, name) => (new RegExp(`Fresh ${name} v`).test(log) ? "fresh" : new RegExp(`Compiling ${name} v`).test(log) ? "compiled" : "absent");
 
@@ -227,7 +239,7 @@ test("sync builds a snapshot from origin/main, and a seeded worktree rebuilds on
       profiles: ["test"],
       env,
       home: base,
-      commandsFor: () => [["cargo", "build", "--offline"]],
+      commandsFor: () => [["cargo", "build", "--offline"], ["cargo", "test", "--no-run", "--offline"]],
       run: (command, { cwd, env: runEnv }) => {
         commands.push(command.join(" "));
         const result = spawnSync(command[0], command.slice(1), { cwd, env: runEnv, encoding: "utf8" });
@@ -242,6 +254,11 @@ test("sync builds a snapshot from origin/main, and a seeded worktree rebuilds on
   const snapshot = path.join(env.ARDIA_WARM_ROOT, "test");
   assert.equal(readMeta(snapshot).sha, sha);
   assert.ok(JSON.parse(fs.readFileSync(path.join(snapshot, SOURCES), "utf8"))["crates/core/src/lib.rs"]);
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(snapshot, RELOCATED), "utf8")),
+    ["crates/paths/src/lib.rs", "crates/paths/tests/where.rs", "crates/stamp/build.rs"],
+    "only the crates whose build embeds the warm worktree's path are marked, never core or third-party code",
+  );
   assert.equal(fs.readdirSync(env.ARDIA_WARM_ROOT).filter((name) => name.startsWith(".")).length, 0, "no staging or old snapshot is left");
 
   commands.length = 0;
@@ -251,18 +268,25 @@ test("sync builds a snapshot from origin/main, and a seeded worktree rebuilds on
 
   const aligned = path.join(base, "wt-aligned");
   git(main, "worktree", "add", "-q", "-b", "feature", aligned, "origin/main");
-  write(path.join(aligned, "crates", "app", "src", "main.rs"), "fn main() {\n    println!(\"{}\", core::answer() + 41);\n}\n");
+  write(path.join(aligned, "crates", "app", "src", "main.rs"), APP_MAIN("core::answer() + 41"));
   fs.utimesSync(path.join(aligned, "crates", "app", "src", "main.rs"), 1_000_000, 1_000_000);
   const seeded = seedTarget({ dest: path.join(aligned, "target"), worktree: aligned, env, home: base });
   assert.equal(seeded.seeded, true, seeded.reason);
   assert.equal(seeded.alignment.aligned, true, seeded.alignment.reason);
-  assert.ok(seeded.alignment.backdated >= 4);
+  assert.ok(seeded.alignment.backdated >= 5);
+  assert.equal(seeded.alignment.relocated, 3);
   assert.equal(seeded.alignment.touched, 1, "the changed file with an old mtime is touched so cargo sees it");
   const log = cargoBuild(aligned, path.join(aligned, "target"));
   assert.equal(status(log, "core"), "fresh", log);
   assert.equal(status(log, "app"), "compiled", log);
+  assert.equal(status(log, "paths"), "compiled", log);
+  assert.equal(status(log, "stamp"), "compiled", log);
+  const real = fs.realpathSync(aligned);
   const ran = spawnSync(path.join(aligned, "target", "debug", "app"), { encoding: "utf8" });
-  assert.equal(ran.stdout.trim(), "42");
+  assert.equal(ran.stdout.trim(), `42 ${real}/crates/paths ${real}/crates/stamp`, "seeded crates see this worktree's CARGO_MANIFEST_DIR, not the warm worktree's");
+  const tested = cargo(aligned, path.join(aligned, "target"), ["test", "--offline", "-p", "paths", "--test", "where", "--", "--nocapture"]);
+  assert.match(tested.stdout, new RegExp(`test-manifest-dir=${real.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/crates/paths\n`));
+  assert.doesNotMatch(tested.stdout + ran.stdout, /warm-worktree/);
 
   const unaligned = path.join(base, "wt-unaligned");
   git(main, "worktree", "add", "-q", "-b", "control", unaligned, "origin/main");
@@ -375,6 +399,24 @@ test("the LaunchAgent is opt-in, runs --sync --app on an interval, and uninstall
   assert.match(dry.plist, /<string>--sync<\/string>\s*<string>--profiles<\/string>\s*<string>test<\/string>\s*<string>--app<\/string>/);
   assert.match(dry.plist, /<key>StartInterval<\/key><integer>900<\/integer>/);
 
+  assert.match(dry.plist, /<key>WorkingDirectory<\/key><string>[^<]+<\/string>/);
+  const fixture = fresh("launchd-repo");
+  const mainRepo = path.join(fixture, "main");
+  write(path.join(mainRepo, "scripts", "agent", "warm-main"), "");
+  git(fixture, "init", "-q", mainRepo);
+  git(mainRepo, "add", "-A");
+  git(mainRepo, "commit", "-qm", "x");
+  const linked = path.join(fixture, "linked");
+  git(mainRepo, "worktree", "add", "-q", "--detach", linked);
+  const fromWorktree = installLaunchd({ env, home: base, agentsDir, launchctl, dryRun: true, script: path.join(linked, "scripts", "agent", "warm-main"), log: quiet });
+  const realMain = fs.realpathSync(mainRepo);
+  assert.ok(fromWorktree.plist.includes(`<key>WorkingDirectory</key><string>${realMain}</string>`), "launchd runs in the main checkout");
+  assert.ok(fromWorktree.plist.includes(`<string>${realMain}/scripts/agent/warm-main</string>`), "and runs its warm-main, which outlives any worktree");
+  const loose = path.join(fixture, "loose", "warm-main");
+  write(loose, "");
+  const outsideGit = installLaunchd({ env, home: base, agentsDir, launchctl, dryRun: true, script: loose, log: quiet });
+  assert.ok(outsideGit.plist.includes(`<key>WorkingDirectory</key><string>${path.dirname(loose)}</string>`));
+
   const installed = installLaunchd({ env, home: base, agentsDir, launchctl, uid: 501, log: quiet });
   assert.equal(fs.readFileSync(installed.plistPath, "utf8"), installed.plist);
   assert.deepEqual(calls, [`bootout gui/501/${LAUNCHD_LABEL}`, `bootstrap gui/501 ${installed.plistPath}`]);
@@ -457,4 +499,21 @@ test("locked cargo seeds a fresh CARGO_TARGET_DIR before the command runs", { sk
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(run.stdout.trim().split("\n"), ["wrapper=", "libgpui.rlib"]);
   assert.equal(readMeta(target).sha, SHA);
+});
+
+const originMain = spawnSync("git", ["-C", here, "rev-parse", "--verify", "--quiet", "origin/main^{commit}"], { encoding: "utf8" });
+
+test("--sync run by absolute path from a folder outside Git finds the checkout from the script's own folder", { skip: (originMain.status !== 0 && "needs origin/main") || (!canLock && "needs lockf or flock") }, () => {
+  const base = fresh("outside");
+  const env = envFor(base);
+  makeSnapshot(env.ARDIA_WARM_ROOT, "test", { sha: originMain.stdout.trim() });
+  const outside = fs.mkdtempSync(path.join(tmpdir(), "warm-outside-"));
+  try {
+    assert.notEqual(spawnSync("git", ["-C", outside, "rev-parse", "--git-dir"]).status, 0, "the folder is outside any checkout");
+    const run = spawnSync(process.execPath, [cli, "--sync", "--no-fetch", "--profiles", "test"], { cwd: outside, env, encoding: "utf8", timeout: 60_000 });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /test already match origin\/main/);
+  } finally {
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
 });

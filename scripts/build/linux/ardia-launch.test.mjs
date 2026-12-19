@@ -612,3 +612,41 @@ test("the tarball launcher points to the installer at the package root when the 
     says: /Install it with sudo .*\/install\.sh, which sets up the sandbox/,
   });
 });
+
+function printsWrapper(root, program = "lib/ardia/ardia") {
+  executable(join(root, program), 'printf "wrapper=%s\\n" "${CHROME_WRAPPER:-unset}"');
+}
+
+test("the browser gets CHROME_WRAPPER pointing at the launcher", (t) => {
+  const lines = launch(t, ["https://example.com"], { setup: (root) => printsWrapper(root) });
+  assert.deepEqual(lines, ["wrapper=ROOT/lib/ardia/ardia-launch"]);
+});
+
+test("an AppImage points CHROME_WRAPPER at the AppImage file, an inherited value included", (t) => {
+  for (const inherited of [{}, { CHROME_WRAPPER: "/opt/google/chrome/google-chrome" }]) {
+    const lines = launch(t, ["https://example.com"], {
+      env: { APPDIR: "ROOT", APPIMAGE: "ROOT/Ardia.AppImage", ...inherited },
+      setup: (root) => printsWrapper(root),
+    });
+    assert.deepEqual(lines, ["wrapper=ROOT/Ardia.AppImage"], JSON.stringify(inherited));
+  }
+});
+
+test("Flatpak leaves CHROME_WRAPPER unset, an inherited value included", (t) => {
+  for (const inherited of [{}, { CHROME_WRAPPER: "/opt/google/chrome/google-chrome" }]) {
+    const lines = launch(t, ["https://example.com"], {
+      flatpak: true,
+      env: { FLATPAK_ID: "dev.ardia.Ardia", ...inherited },
+      setup: (root) => printsWrapper(root, "bin/cobalt"),
+    });
+    assert.deepEqual(lines, ["wrapper=unset"], JSON.stringify(inherited));
+  }
+});
+
+test("an inherited CHROME_WRAPPER, as from Chrome's launcher, is replaced by Ardia's", (t) => {
+  const lines = launch(t, ["https://example.com"], {
+    env: { CHROME_WRAPPER: "/opt/google/chrome/google-chrome" },
+    setup: (root) => printsWrapper(root),
+  });
+  assert.deepEqual(lines, ["wrapper=ROOT/lib/ardia/ardia-launch"]);
+});

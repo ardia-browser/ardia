@@ -1,7 +1,6 @@
 package com.ardia.android.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -10,16 +9,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItemShapes
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -33,12 +35,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -120,6 +120,7 @@ private fun settingsRows(browser: Browser, sync: AndroidSync?, query: String): L
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SettingsHome(browser: Browser, sync: AndroidSync?, selectedCategory: SettingsPane?, open: (SettingsPane) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -146,13 +147,19 @@ internal fun SettingsHome(browser: Browser, sync: AndroidSync?, selectedCategory
                 Modifier
                     .fillMaxWidth()
                     .settingsMargins()
-                    .padding(top = Spacing.tight)
-                    .clip(Corners.card)
-                    .background(MaterialTheme.colorScheme.surfaceBright),
+                    .padding(top = Spacing.tight),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {
-                rows.forEach { entry ->
+                rows.forEachIndexed { index, entry ->
                     key(entry.pane) {
-                        SettingsHomeRow(entry, entry.pane == selectedCategory, updateDot, sync) {
+                        SettingsHomeRow(
+                            entry = entry,
+                            shapes = ListItemDefaults.segmentedShapes(index = index, count = rows.size),
+                            selectable = selectedCategory != null,
+                            selected = entry.pane == selectedCategory,
+                            updateDot = updateDot,
+                            sync = sync,
+                        ) {
                             focus.clearFocus()
                             open(entry.pane)
                         }
@@ -163,33 +170,67 @@ internal fun SettingsHome(browser: Browser, sync: AndroidSync?, selectedCategory
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun SettingsHomeRow(entry: RootEntry, selected: Boolean, updateDot: Boolean, sync: AndroidSync?, open: () -> Unit) {
+private fun SettingsHomeRow(
+    entry: RootEntry,
+    shapes: ListItemShapes,
+    selectable: Boolean,
+    selected: Boolean,
+    updateDot: Boolean,
+    sync: AndroidSync?,
+    open: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = Bar.touchTarget)
-            .background(if (selected) scheme.secondaryContainer else Color.Transparent)
-            .selectable(selected, role = Role.Button, onClick = open)
-            .padding(horizontal = Spacing.page, vertical = Spacing.hairline),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-    ) {
+    val colors = ListItemDefaults.segmentedColors(containerColor = scheme.surfaceBright)
+    val leading: @Composable () -> Unit = {
         SettingsIconBadge(entry.tint, tonal = true) { ink ->
             if (entry.vector == null) HalfFilledCircle(Bar.fieldIcon, ink) else Symbol(entry.vector, size = Bar.fieldIcon, tint = ink)
         }
-        FlowRow(
-            Modifier.weight(1f),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            itemVerticalAlignment = Alignment.CenterVertically,
+    }
+    val trailing: @Composable () -> Unit = {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.tight),
         ) {
-            Text(entry.pane.title, style = TextRole.Body.style, color = if (selected) scheme.onSecondaryContainer else scheme.onSurface)
-            if (entry.pane == SettingsPane.Sync) syncStateOf(sync)?.let { SyncStatus(it) }
+            if (updateDot && (entry.pane == SettingsPane.General || entry.pane == SettingsPane.About)) NoticeDot()
+            Symbol(ArdiaSymbols.chevronRight, size = Spacing.page, tint = LocalContentColor.current)
         }
-        if (updateDot && (entry.pane == SettingsPane.General || entry.pane == SettingsPane.About)) NoticeDot()
-        Symbol(ArdiaSymbols.chevronRight, size = Spacing.page, tint = scheme.onSurfaceVariant)
+    }
+    val headline: @Composable () -> Unit = {
+        val syncState = if (entry.pane == SettingsPane.Sync) syncStateOf(sync) else null
+        if (syncState != null) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(entry.pane.title, style = TextRole.Body.style)
+                SyncStatus(syncState)
+            }
+        } else {
+            Text(entry.pane.title, style = TextRole.Body.style)
+        }
+    }
+    if (selectable) {
+        SegmentedListItem(
+            selected = selected,
+            onClick = open,
+            shapes = shapes,
+            colors = colors,
+            leadingContent = leading,
+            trailingContent = trailing,
+            content = headline,
+        )
+    } else {
+        SegmentedListItem(
+            onClick = open,
+            shapes = shapes,
+            colors = colors,
+            leadingContent = leading,
+            trailingContent = trailing,
+            content = headline,
+        )
     }
 }
 

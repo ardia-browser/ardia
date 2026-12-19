@@ -75,14 +75,13 @@ impl AppCoordinator {
             Action::ReturnToPinnedUrl { tab } => self.return_to_pinned(tab)?,
             other => other,
         };
-        if let Action::OpenInContainer {
-            container: Some(container),
-            ..
-        }
-        | Action::MoveTabToContainer {
-            container: Some(container),
-            ..
-        } = &action
+        let container = match &action {
+            Action::OpenInContainer { container, .. }
+            | Action::MoveTabToContainer { container, .. } => container.as_ref(),
+            Action::NewTab { tab, .. } => tab.container.as_ref(),
+            _ => None,
+        };
+        if let Some(container) = container
             && let Some(engine) = self.engine()
             && let Err(problem @ ardia_engine::EngineError::Unsupported(_)) =
                 engine.check_container(container.as_str())

@@ -4749,6 +4749,18 @@ mod little_frame_tests {
         let listed = app.store().snapshot().tabs.len();
         engine.set_tab_containers(false);
         assert!(
+            app.dispatch_action(Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    profile: Some(home.clone()),
+                    container: Some(container.clone()),
+                    background: true,
+                    ..Default::default()
+                },
+            })
+            .is_err()
+        );
+        assert!(
             app.dispatch_action(Action::OpenInContainer {
                 profile: home.clone(),
                 container: Some(container.clone()),

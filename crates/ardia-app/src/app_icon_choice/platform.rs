@@ -190,12 +190,18 @@ fn start_writer(dir: DataDir, writes: Arc<Writes>) {
 fn write(dir: &DataDir) -> bool {
     saved().is_none_or(|id| {
         let bytes = serde_json::json!({ "icon": id }).to_string();
-        dir.write_atomic(CHOICE_FILE, bytes.as_bytes())
+        let persisted = dir
+            .write_atomic(CHOICE_FILE, bytes.as_bytes())
             .inspect_err(|problem| {
                 log::warn!("[app-icon] couldn't save the app icon: {problem}");
                 ardia_telemetry::counts::count("app_icon_save_failures");
             })
-            .is_ok()
+            .is_ok();
+        #[cfg(target_os = "linux")]
+        if persisted {
+            backend::save_launcher_icon(dir, &id);
+        }
+        persisted
     })
 }
 

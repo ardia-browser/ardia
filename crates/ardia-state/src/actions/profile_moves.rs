@@ -410,6 +410,11 @@ impl Tx<'_> {
                         if let Some(g) = joins.as_ref().and_then(|g| self.group_mut(g)) {
                             g.tab_ids.push(id.clone());
                         }
+                        if let Some(group) = joins.as_ref() {
+                            let mut next = (*self.s.groups).clone();
+                            groups::hold_in_ancestors(&mut next, group, std::slice::from_ref(id));
+                            self.set_groups(next);
+                        }
                     }
                 }
             }

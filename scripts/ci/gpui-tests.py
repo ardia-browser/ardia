@@ -137,7 +137,7 @@ MACOS_APP_SINGLETON_WEIGHTS = {
     "import_readers::adversarial_tests::macos::adversarial_sqlite_and_plist_importers_cover_all_five_browsers_without_leaks": 520,
     "power_up::platform::rays::the_rays_play_on_the_old_apps_sixtieths": 105,
     "platform::update_prewarm::tests::a_leader_that_exits_first_still_takes_its_descendants_down_before_proceed": 97,
-    "config_settings::tests::config_settings_apply_at_start_win_when_the_file_changes_and_report_problems": 89,
+    "platform::config_settings_tests::config_settings_apply_at_start_win_when_the_file_changes_and_report_problems": 89,
     "platform::update_prewarm::tests::install_hold_timeout_proceeds_only_after_the_whole_group_is_gone": 59,
     "platform::update_prewarm::tests::prewarm_timeout_kills_the_child": 43,
 }

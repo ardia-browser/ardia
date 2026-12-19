@@ -62,6 +62,14 @@ import Testing
     #expect(PageSecurity.of(url: nil, hasOnlySecureContent: false, hasCertificateException: false) == .none)
   }
 
+  @Test func `provisional https loads stay neutral until committed while http and cert exceptions stay Not Secure`() {
+    #expect(PageSecurity.of(url: URL(string: "https://a.test"), hasOnlySecureContent: false, hasCertificateException: false, isProvisional: true) == .none)
+    #expect(PageSecurity.of(url: URL(string: "http://a.test"), hasOnlySecureContent: false, hasCertificateException: false, isProvisional: true) == .notSecure)
+    #expect(PageSecurity.of(url: URL(string: "https://a.test"), hasOnlySecureContent: false, hasCertificateException: true, isProvisional: true) == .notSecure)
+    #expect(PageSecurity.of(url: URL(string: "https://a.test"), hasOnlySecureContent: true, hasCertificateException: true, isProvisional: true) == .notSecure)
+    #expect(PageSecurity.of(url: URL(string: "https://a.test"), hasOnlySecureContent: false, hasCertificateException: false, isProvisional: false) == .notSecure)
+  }
+
   @Test func `page tone splits at the luminance where black and white text read equally`() {
     #expect(PageTone.of(red: 0, green: 0, blue: 0) == .dark)
     #expect(PageTone.of(red: 1, green: 1, blue: 1) == .light)

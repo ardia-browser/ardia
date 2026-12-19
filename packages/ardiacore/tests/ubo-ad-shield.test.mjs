@@ -13,7 +13,7 @@ const SCRIPTS = {
   ardiacore: new URL("../scripts/ubo.sh", import.meta.url),
   gpui: new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url),
 };
-const UBO_PATCHES = { ardiacore: "46", gpui: "46" };
+const UBO_PATCHES = { ardiacore: "47", gpui: "47" };
 const BAIT_CLASSES = ["advert-sidebar", "adrectangle"];
 const BAIT_STYLE = "display:block;position:absolute;left:-9999px;top:-9999px;width:300px;height:250px;visibility:visible";
 
@@ -309,7 +309,7 @@ async function assertSnapshotCache(source, name) {
   faults.local = true;
   await cache.set({ [KEY]: { rev: 7 } });
   faults.local = false;
-  assert.equal(held().length, 1, `${name}: the record was saved before its pointer failed`);
+  assert.deepEqual(held(), [`${KEY}#invalid`], `${name}: a failed pointer write discards the unpublished data`);
   assert.deepEqual(await cache.get(KEY), {}, `${name}: a record without its pointer is never served`);
   await cache.set({ [KEY]: { rev: 8 } });
   assert.deepEqual(held(), [local.get(KEY)], `${name}: the next save drops the orphaned record`);
@@ -331,7 +331,22 @@ async function assertSnapshotCache(source, name) {
   assert.equal(local.get(KEY), prior, name);
   assert.deepEqual(await cache.get(KEY), {}, `${name}: a failed replacement cannot revive the prior engine`);
 
-  await cache.set({ [KEY]: { rev: 12 } });
+  for (const action of ["replace", "remove"]) {
+    faults.indexedDB = true;
+    await cache.set({ [KEY]: { rev: 11 } });
+    assert.deepEqual(await read(), { rev: 11 }, `${name}: the local copy works without IndexedDB`);
+    faults.indexedDB = false;
+    faults.local = true;
+    if (action === "replace") await cache.set({ [KEY]: { rev: 12 } });
+    else await cache.remove(KEY);
+    faults.local = false;
+    assert.equal(local.get(KEY), 'packed:{"rev":11}', name);
+    assert.deepEqual(await cache.get(KEY), {}, `${name}: failed ${action} invalidates the full local copy`);
+    await cache.set({ [KEY]: { rev: 12 } });
+    assert.deepEqual(await read(), { rev: 12 }, name);
+    assert.deepEqual(held(), [local.get(KEY)], `${name}: recovery clears the invalidation`);
+  }
+
   const purged = [...(await cache.keys(/^cache\/selfie\/static/))];
   assert.deepEqual(purged.sort(), [KEY, local.get(KEY)].sort(), `${name}: the invalidation purge sees the pointer and its record`);
   await cache.remove(purged);

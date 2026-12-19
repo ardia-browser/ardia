@@ -7,7 +7,7 @@ UBO_REPO="imputnet/uBlock"
 UBO_VERSION="1.77.4-5"
 UBO_SHA256="68c7014112b227071e2c754e3fe840d6f6c224b487584227abd6e2a4aba749da"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="46"
+UBO_PATCH="47"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 installed() { [ -f "$ubo/.version" ] && [ "$(cat "$ubo/.version")" = "$stamp" ]; }
@@ -197,10 +197,26 @@ patch("js/cachestorage.js",
         return cacheAPIs.indexedDB.remove(dropped);
     };
 
+    const updateSnapshotIndex = async (key, change, kept) => {
+        try {
+            await change;
+        } catch (reason) {
+            kept = `${key}#invalid`;
+            await cacheAPIs.indexedDB.set({ [kept]: true });
+            throw reason;
+        } finally {
+            await dropSnapshotRecords(key, kept);
+        }
+    };
+
     const readSnapshot = async key => {
         const bin = await extensionStorage.get(key) || {};
         const record = bin[key];
+        if ( record === undefined ) { return; }
         if ( typeof record !== 'string' || record.startsWith(`${key}#`) === false ) {
+            const invalid = `${key}#invalid`;
+            const status = await cacheAPIs.indexedDB.get([ invalid ]);
+            if ( status?.[invalid] === true ) { return; }
             await decompress(bin, key);
             return bin[key];
         }
@@ -212,17 +228,16 @@ patch("js/cachestorage.js",
         if ( fastCache === 'indexedDB' ) {
             const record = `${key}#${crypto.randomUUID()}`;
             if ( await cacheAPIs.indexedDB.set({ [record]: data }) === true ) {
-                return extensionStorage.set({ [key]: record })
-                    .finally(( ) => dropSnapshotRecords(key, record));
+                return updateSnapshotIndex(key, extensionStorage.set({ [key]: record }), record);
             }
         }
         const bin = {};
         await compress(bin, key, data);
-        return extensionStorage.set(bin).finally(( ) => dropSnapshotRecords(key));
+        return updateSnapshotIndex(key, extensionStorage.set(bin));
     };
 
     const removeSnapshot = async key => {
-        return extensionStorage.remove(key).finally(( ) => dropSnapshotRecords(key));
+        return updateSnapshotIndex(key, extensionStorage.remove(key));
     };
 
     api.get = argbin => {

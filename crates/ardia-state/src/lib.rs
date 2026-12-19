@@ -17,6 +17,7 @@ pub mod ctrl_tab_keys;
 pub mod docks;
 pub mod downloads;
 pub mod duplicate_tabs;
+pub mod empty_tabs;
 pub mod engines;
 pub mod extension_rules;
 pub mod group_names;
@@ -75,6 +76,7 @@ pub mod windows;
 pub use actions::{
     Action, ActionError, ChangeSet, GroupPatch, NewTab, Outcome, PageUpdate, ProfilePatch, Topics,
 };
+pub use empty_tabs::EmptyTab;
 pub use ids::{
     BookmarkId, ContainerId, DownloadId, EntryId, GroupId, IdGen, ProfileId, RuleId, SplitId,
     TabId, WindowId,

@@ -388,7 +388,7 @@ impl Tx<'_> {
                 None
             };
             if let Some(home) = home {
-                t.url = home;
+                t.set_url(home);
             }
             if let Some((title, favicon)) = seen {
                 t.title = title;
@@ -426,7 +426,7 @@ impl Tx<'_> {
             .collect();
         for id in copies {
             let _ = self.edit_tab(&id, Topics::TABS, false, |e| {
-                e.url = kept.url.clone();
+                e.set_url(kept.url.clone());
                 e.title = kept.title.clone();
                 e.favicon = kept.favicon.clone();
                 e.pinned_favicon = kept.pinned_favicon.clone();
@@ -534,7 +534,7 @@ impl Tx<'_> {
                 for at in std::iter::once(*first).chain(later.iter().copied()) {
                     let id = &w.tab_ids[at];
                     let tab = &self.s.tabs[id];
-                    if !tab.url.is_empty() || tab.is_pinned() {
+                    if !tab.url.is_empty() || tab.is_pinned() || tab.kept_empty() {
                         let small = w.kind == WindowKind::LittleArdia;
                         let entry = if let Some(positions) = &mut positions
                             && tab.window_id == w.id

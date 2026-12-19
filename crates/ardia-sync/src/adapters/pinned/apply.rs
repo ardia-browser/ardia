@@ -861,7 +861,7 @@ pub fn pinned_state(
                 if old.url != v.u {
                     tab.page.wake = None;
                 }
-                tab.url = v.u.clone();
+                tab.set_url(v.u.clone());
                 tab.title = v.ti.clone();
             }
             let key = tab.pin_key().to_owned();
@@ -1024,7 +1024,7 @@ pub fn pinned_state(
                 tab_ids.push(TabId::new(id.as_str()));
             } else if s.windows.contains_key(&window_id) {
                 let copy_id = new_tab_id();
-                let mut copy = Tab::new(
+                let mut copy = t.start_copy(
                     copy_id.clone(),
                     window_id.clone(),
                     profile.clone(),

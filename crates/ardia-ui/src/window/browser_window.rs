@@ -8,6 +8,7 @@ pub(super) use super::card_change::{shown_page_ids_in, shown_pages_unchanged};
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use crate::window::place_at::PlaceAt;
+use ardia_state::empty_tabs::new_tab_bar_target;
 use ardia_state::model::{EffectiveLayout, SidebarSide};
 use ardia_state::omnibox::url::resolve_input;
 use ardia_state::tabs::{FindState, Tab};
@@ -2226,13 +2227,8 @@ impl BrowserWindowView {
             .as_ref()
             .filter(|t| self.state.is_empty_card_tab(t))
             .map(|t| t.id.clone());
-        let target = new_tab.then(|| match (aimed, hero.or(empty_card)) {
-            (Some(aimed), _) => aimed,
-            (None, Some(tab)) if active.as_ref().is_some_and(|t| t.pin.is_none()) => {
-                NewTabTarget::Into(tab)
-            }
-            _ => NewTabTarget::List,
-        });
+        let target =
+            new_tab.then(|| new_tab_bar_target(aimed, hero.or(empty_card), active.as_deref()));
         let keep_sidebar = !self.sidebar_field && !self.panel.is_open() && self.ui.menu.is_none();
         self.ui.menu = None;
         if !self.panel.is_open() {

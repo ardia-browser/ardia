@@ -436,6 +436,7 @@ fn stock_new_tab_page(
 ) -> AnyElement {
     let incognito = c.window.kind == WindowKind::Incognito;
     let hero = panel.filter(|p| p.is_hero() && p.hero_tab.as_ref() == Some(&tab.id));
+    let new_tab_bar_over = panel.is_some_and(|p| p.is_open() && p.new_tab.is_some());
     let geometry = hero_geometry(c, page, hero.is_some_and(CommandPanel::list_shown));
     let bar = geometry.bar;
     let local = Rect::new(bar.x - page.x, bar.y - page.y, bar.w, bar.h);
@@ -473,7 +474,11 @@ fn stock_new_tab_page(
                     .child(mark(c, tab, geometry.mark, page)),
             )
         })
-        .child(crate::omnibox::view::hero_bar(c, local, hero.is_some()))
+        .child(crate::omnibox::view::hero_bar(
+            c,
+            local,
+            hero.is_some() || new_tab_bar_over,
+        ))
         .child(extras::NtpExtrasLayer::new(
             c,
             page,

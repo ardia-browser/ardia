@@ -313,7 +313,7 @@ fn swap_window(w: &mut BrowserWindow, a: &TabId, b: &TabId) {
 }
 
 fn take_shown_fields(into: &mut Tab, from: &Tab) {
-    into.url = from.url.clone();
+    into.set_url(from.url.clone());
     into.title = from.title.clone();
     into.favicon = from.favicon.clone();
     into.pinned_favicon = from.pinned_favicon.clone();

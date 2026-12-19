@@ -1469,7 +1469,7 @@ pub fn split_pane_fill(tones: drag::PaneTones, row_active: bool, current: bool) 
 fn split_pane_close(c: &Chrome, tab: &Tab, shape: PaneShape) -> AnyElement {
     let emit = c.emit.clone();
     let id = tab.id.clone();
-    let empty = crate::content::split_empty::shows_split_empty(c.state, tab);
+    let empty = crate::content::split_empty::shows_split_empty(c.state, tab) && !tab.kept_empty();
     div()
         .flex_none()
         .ml(px(PANE_CLOSE_INSET))

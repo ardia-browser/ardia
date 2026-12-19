@@ -40,6 +40,7 @@ pub struct ProfilePatch {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NewTab {
+    pub empty: crate::EmptyTab,
     pub url: Option<String>,
     pub profile: Option<ProfileId>,
     pub opener: Option<TabId>,

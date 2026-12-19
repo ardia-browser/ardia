@@ -79,6 +79,7 @@ impl Tx<'_> {
         }
         let container = inherited_container.or_else(|| tab.container_id.take());
         tab.container_id = self.owned_container(&profile, container);
+        tab.keep_empty(spec.empty.max(tab.empty));
         if spec.pin.is_some() {
             tab.pin = spec.pin;
         }
@@ -657,9 +658,7 @@ impl Tx<'_> {
         let switching = crate::engines::typed_navigation_engine(self.s, &tab, &url)
             != crate::engines::tab_engine(self.s, id.as_str());
         if let Some(t) = self.tab_mut(id) {
-            if t.url.is_empty() {
-                t.url = url.clone();
-            }
+            t.fill_address(&url);
             let made_by = t.page.adopted_from().filter(|_| !switching);
             if t.page.kind != PageKind::Adopted {
                 t.page = TabPage::LOADED;
@@ -768,7 +767,7 @@ impl Tx<'_> {
                 if let Some(requested) = update.requested.as_deref() {
                     t.page.request(requested);
                 }
-                t.url = url;
+                t.set_url(url);
                 t.live.navigation = None;
             }
             if let Some(title) = update.title {
@@ -989,7 +988,7 @@ impl Tx<'_> {
         };
         if let Some(t) = self.tab_mut(id) {
             t.page = TabPage::loaded_at(&home);
-            t.url = home;
+            t.set_url(home);
         }
         Ok(())
     }

@@ -2108,3 +2108,68 @@ fn extension_override_history_commits_and_resync_preserve_extension_state() {
     assert!(shown.live.loading);
     assert!((shown.live.progress - 0.25).abs() < 1e-6);
 }
+
+#[test]
+fn a_kept_empty_tab_uses_ardias_page_even_with_custom_and_extension_new_tabs() {
+    let h = Harness::new();
+    h.list(true, true);
+    h.listed_now();
+    h.settings(
+        SettingsPatch::new()
+            .set("newTabOpens", "commandBar")
+            .set("newTabUrl", "https://custom.example/"),
+    );
+    let window = h.window();
+    let tab = h
+        .app
+        .dispatch_action(Action::NewTab {
+            window: window.clone(),
+            tab: NewTab {
+                empty: ardia_state::EmptyTab::Kept,
+                ..NewTab::default()
+            },
+        })
+        .expect("kept tab")
+        .tab
+        .expect("tab");
+    h.arrive(true, true);
+    h.settle();
+    assert_eq!(h.url(&tab), "");
+    let state = h.app.store().snapshot();
+    let listed = &state.tabs[&tab];
+    assert!(listed.kept_empty());
+    assert!(!state.hidden_empty_card(listed));
+    assert!(ardia_app::tab_lifecycle::new_tab_prewarms(
+        &state,
+        WindowKind::Main,
+        &tab
+    ));
+    assert_eq!(h.active(&window), tab);
+    assert!(!state.windows[&window].chrome.command_bar.open);
+}
+
+#[test]
+fn a_kept_empty_tab_ignores_an_extension_page_that_arrives_later() {
+    let h = Harness::new();
+    let window = h.window();
+    assert!(h.app.new_tab_home(&window).waits);
+    let tab = h
+        .app
+        .dispatch_action(Action::NewTab {
+            window: window.clone(),
+            tab: NewTab {
+                empty: ardia_state::EmptyTab::Kept,
+                ..NewTab::default()
+            },
+        })
+        .expect("kept tab")
+        .tab
+        .expect("tab");
+    h.app.settle_new_tab_home(&window, &tab);
+    h.arrive(true, true);
+    h.listed_now();
+    h.settle();
+    assert_eq!(h.app.new_tab_home(&window).url, Some(dial_page()));
+    assert_eq!(h.url(&tab), "");
+    assert!(h.app.store().snapshot().tabs[&tab].kept_empty());
+}

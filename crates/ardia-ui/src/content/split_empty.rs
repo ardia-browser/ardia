@@ -474,7 +474,9 @@ impl BrowserWindowView {
                     input.set_placeholder(SEARCH_PLACEHOLDER, cx);
                 });
             }
-        } else if self.state.split_of(tab.as_str()).is_some() {
+        } else if self.state.split_of(tab.as_str()).is_some()
+            && !self.state.tab(tab.as_str()).is_some_and(|t| t.kept_empty())
+        {
             ardia_telemetry::counts::count("split_empty_pane_escape_closes");
             self.host
                 .dispatch(Action::RemoveEmptySplitPane { tab: tab.clone() });

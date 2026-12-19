@@ -820,7 +820,7 @@ impl Tx<'_> {
         let at_source = same_page(&src.url, &url);
         let id = self.ids.tab();
         let container = self.owned_container(profile, src.container_id.clone());
-        let mut t = Tab::new(id.clone(), window.clone(), profile.clone(), url, self.now);
+        let mut t = src.start_copy(id.clone(), window.clone(), profile.clone(), url, self.now);
         t.container_id = container;
         t.zoom = self.s.settings.page_zoom();
         t.title = if at_source {
@@ -954,7 +954,7 @@ impl Tx<'_> {
                         e.pinned_favicon = src.pinned_favicon.clone();
                         e.pinned_url = pinned_url;
                         if relocate {
-                            e.url = home;
+                            e.set_url(home);
                             e.title = src.title.clone();
                             e.favicon = src.favicon.clone();
                             if matches!(

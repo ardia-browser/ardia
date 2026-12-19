@@ -851,7 +851,9 @@ pub fn hero_bar(c: &Chrome, bar: Rect, covered: bool) -> AnyElement {
             crate::onboarding::tour::Anchor::CommandBar,
         ))
         .when(!covered, |this| {
-            this.child(body(c, Variant::Hero, None, bar.w))
+            this.child(
+                body(c, Variant::Hero, None, bar.w).debug_selector(|| "ntp-bar-field".into()),
+            )
         })
         .into_any_element()
 }

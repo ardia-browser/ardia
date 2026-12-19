@@ -495,6 +495,44 @@ fn escape_closes_an_empty_pinned_pane(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_kept_empty_pane_closes_from_its_close_button_and_can_be_reopened(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("newTabOpens", "commandBar"),
+            from_sync: false,
+        },
+    );
+    let page = tabs(&browser, cx, 1).remove(0);
+    let kept = browser
+        .host
+        .store()
+        .dispatch(Action::NewTab {
+            window: browser.window.clone(),
+            tab: NewTab {
+                empty: ardia_state::EmptyTab::Kept,
+                background: true,
+                ..NewTab::default()
+            },
+        })
+        .expect("a kept tab")
+        .tab
+        .expect("a tab id");
+    split(&browser, cx, &[page.clone(), kept.clone()]);
+    browser.act(cx, Action::ActivateTab { tab: page });
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    close_pane(&browser, cx, &kept);
+    let state = browser.state();
+    assert!(state.tab(kept.as_str()).is_none(), "the kept pane closed");
+    assert!(
+        state.closed.tabs.iter().any(|c| c.tab.empty.is_kept()),
+        "its close is recorded for Reopen Closed Tab"
+    );
+}
+
+#[gpui::test]
 fn nested_split_drag_uses_the_visible_pane_during_a_fold(cx: &mut TestAppContext) {
     use super::nested_fold::{Active, nested, set_folded};
     use super::support::SteppedClock;

@@ -442,7 +442,7 @@ impl Tx<'_> {
             .windows
             .get(&g.window_id)
             .is_some_and(|w| w.kind == WindowKind::Incognito);
-        if !private && tabs.iter().any(|t| !t.url.is_empty()) {
+        if !private && tabs.iter().any(|t| !t.is_throwaway_empty()) {
             let descendants = groups::descendants(&self.s.groups, g.id.as_str());
             let subtree = std::iter::once(&g.id).chain(&descendants);
             let extra = TabGroup::closed_chromium_ids(&self.s.groups, subtree);

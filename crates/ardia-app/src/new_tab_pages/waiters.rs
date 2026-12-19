@@ -423,6 +423,9 @@ impl AppCoordinator {
         let origin = late.origin;
         let state = self.store().snapshot();
         if !origin.same_origin(&state)
+            || state
+                .tab(origin.tab.as_str())
+                .is_some_and(|tab| tab.kept_empty())
             || crate::control_decide::typed_opening_waits(&origin.tab)
             || state
                 .window(origin.window.as_str())

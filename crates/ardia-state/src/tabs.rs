@@ -1,3 +1,4 @@
+use crate::empty_tabs::{EmptyTab, throwaway};
 use crate::ids::{ContainerId, ProfileId, TabId, WindowId};
 use crate::json::{self, Fields};
 use crate::macros::string_enum;
@@ -105,6 +106,8 @@ pub struct Tab {
     pub profile_generation: u64,
     #[serde(deserialize_with = "url_from_disk")]
     pub url: String,
+    #[serde(default, rename = "keptEmpty", skip_serializing_if = "throwaway")]
+    pub empty: EmptyTab,
     #[serde(default, deserialize_with = "json::lenient")]
     pub title: String,
     #[serde(default, deserialize_with = "json::lenient")]
@@ -286,6 +289,7 @@ impl Tab {
             profile_generation,
             container_id,
             url,
+            empty,
             title: _,
             favicon: _,
             pinned_favicon: _,
@@ -320,6 +324,7 @@ impl Tab {
             && *profile_id == other.profile_id
             && *profile_generation == other.profile_generation
             && *container_id == other.container_id
+            && *empty == other.empty
             && *pin == other.pin
             && zoom.to_bits() == other.zoom.to_bits()
             && *custom_title == other.custom_title
@@ -359,6 +364,7 @@ impl Tab {
             profile_id,
             profile_generation: 0,
             url,
+            empty: EmptyTab::Throwaway,
             title: String::new(),
             favicon: None,
             pin: None,
@@ -407,6 +413,7 @@ impl Tab {
 
     pub fn apply_snapshot(&mut self, snapshot: TabSnapshot, now: Millis) {
         self.url = snapshot.url;
+        self.keep_empty(snapshot.empty);
         self.title = snapshot.title;
         self.favicon = snapshot.favicon;
         self.pin = snapshot.pin;
@@ -519,6 +526,7 @@ impl Tab {
     pub fn snapshot(&self) -> TabSnapshot {
         TabSnapshot {
             url: self.url.clone(),
+            empty: self.empty,
             title: self.title.clone(),
             favicon: self.favicon.clone(),
             pin: self.pin.clone(),
@@ -554,6 +562,8 @@ impl Tab {
 pub struct TabSnapshot {
     #[serde(deserialize_with = "url_from_disk")]
     pub url: String,
+    #[serde(default, rename = "keptEmpty", skip_serializing_if = "throwaway")]
+    pub empty: EmptyTab,
     #[serde(default, deserialize_with = "json::lenient")]
     pub title: String,
     #[serde(default, deserialize_with = "json::lenient")]

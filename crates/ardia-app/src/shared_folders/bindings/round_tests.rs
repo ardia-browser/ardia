@@ -215,5 +215,51 @@ fn two_macs_share_one_directory() {
     assert!(b.statuses().is_empty());
 }
 
+#[test]
+fn reconciling_a_shared_folder_keeps_an_inactive_kept_empty_tab() {
+    let data = tempfile::tempdir().unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    let (store, window) = mac("kept");
+    let group = shared_group(&store, &window, &[("Docs", "https://docs.example/")]);
+    let kept = store
+        .dispatch(Action::NewTab {
+            window,
+            tab: ardia_state::NewTab {
+                empty: ardia_state::EmptyTab::Kept,
+                ..Default::default()
+            },
+        })
+        .unwrap()
+        .tab
+        .unwrap();
+    store
+        .dispatch(Action::AddToGroup {
+            group: group.clone(),
+            tabs: vec![kept.clone()],
+        })
+        .unwrap();
+    let link = store.snapshot().groups[&group]
+        .tab_ids
+        .iter()
+        .find(|id| !store.snapshot().tabs[*id].url.is_empty())
+        .cloned()
+        .unwrap();
+    store.dispatch(Action::ActivateTab { tab: link }).unwrap();
+    let folders = SharedFolders::new(data.path(), true, store.clone(), Weak::new());
+    let made = create(&shared.path().to_string_lossy(), None, "Team Links").unwrap();
+    let profile = ProfileId::new("default");
+    let key = store.snapshot().groups[&group].pin_key().to_owned();
+    assert!(folders.bind(&profile, &key, &made.path, Some(made.identity)));
+    folders.round(&profile, &key);
+    let state = store.snapshot();
+    let tab = state
+        .tabs
+        .get(&kept)
+        .expect("reconcile preserves the kept tab");
+    assert!(tab.kept_empty());
+    assert!(state.groups[&group].tab_ids.contains(&kept));
+    assert_eq!(links_in(&store, &group).len(), 1);
+}
+
 #[cfg(target_os = "macos")]
 mod macos;

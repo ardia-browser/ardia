@@ -980,3 +980,69 @@ fn auto_cleanup_remote_close_and_shared_window_cleanup_preserve_open_tabs() {
     assert_eq!(a.count_key("s1"), 0);
     assert!(closed_open_tabs(&before, &a.state(), false).is_empty());
 }
+
+#[test]
+fn a_synced_pinned_group_copy_preserves_a_kept_empty_member() {
+    let folder = Folder::default();
+    let mut mac = Device::base("mac", "wA", "https://start.example/", false);
+    let other = mac
+        .store
+        .dispatch(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: None,
+            url: None,
+            frame: None,
+        })
+        .unwrap()
+        .window
+        .unwrap();
+    let kept = mac
+        .store
+        .dispatch(Action::NewTab {
+            window: other,
+            tab: ardia_state::NewTab {
+                empty: ardia_state::EmptyTab::Kept,
+                ..Default::default()
+            },
+        })
+        .unwrap()
+        .tab
+        .unwrap();
+    mac.dispatch(Action::FocusWindow {
+        window: WindowId::new("wA"),
+    });
+    let ops: Vec<Value> = [
+        (format!("{PIN_GROUP}G"), json!({"n": "Shared", "pos": "l"})),
+        (
+            format!("{PIN_TAB}wA-home"),
+            json!({"g": "G", "u": "https://start.example/", "pos": "l"}),
+        ),
+        (
+            format!("{PIN_TAB}{kept}"),
+            json!({"g": "G", "u": "", "pos": "m"}),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (k, v))| json!({ "k": k, "h": format_hlc(NOW - 60_000, i as u64, "phone"), "v": v }))
+    .collect();
+    let payload =
+        json!({"v": 1, "kind": "log", "device": "phone", "seq": 1, "at": NOW, "ops": ops});
+    folder.write("p:S1", &payload.to_string()).unwrap();
+    mac.sync(&folder);
+    let state = mac.state();
+    let group = state
+        .groups
+        .values()
+        .find(|g| g.pin_key() == "G")
+        .expect("the synced group");
+    assert_eq!(group.window_id, WindowId::new("wA"));
+    let copied = group
+        .tab_ids
+        .iter()
+        .map(|id| &state.tabs[id])
+        .find(|t| t.url.is_empty())
+        .expect("the kept member is copied into the group");
+    assert_ne!(copied.id, kept);
+    assert!(copied.kept_empty());
+}

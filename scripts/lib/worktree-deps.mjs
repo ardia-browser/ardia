@@ -65,8 +65,8 @@ What it does to <worktree>:
 
 --if-missing  links node_modules only when the worktree has none, never installing anything: from the cached tree
            for its install inputs when one exists, else per entry from the main checkout's own install when its inputs
-           match (@ardia/* still point into the worktree). scripts/agent/locked cargo and scripts/agent/run call it.
-           Run plain setup later to move such a worktree onto a read-only cached tree.
+           match (@ardia/* still point into the worktree). A project's own node_modules is refused unless --replace,
+           as in setup. scripts/agent/locked cargo and scripts/agent/run call it. Run plain setup later to move such a worktree onto a read-only cached tree.
 --status   says which tree the worktree uses and whether it still matches its install inputs.
 --undo     removes the links, the guard, the marker and the worktree's record; the dependency tree is left alone.
 --prune    deletes a cached tree unused for --older-than days (default 7) only when every claim on it is provably
@@ -707,10 +707,12 @@ export function linkIfMissing(worktreeArg, options = {}) {
   const main = (options.mainInstall ?? mainInstallFor)(worktree, key, runtime);
   if (!main) return { linked: false, worktree, reason: `no cached install for key ${key} and no main checkout install with the same inputs; run scripts/agent/worktree-setup ${worktree}` };
   checkGuardSlot(worktree);
+  const plans = planAll(worktree, main, inputs.projects);
+  const ownDirs = ownInstallDirs(worktree, plans.map((plan) => plan.project), options.replace ?? false);
   const guardPartial = path.join(worktree, `${GUARD_FILE}.${process.pid}.partial`);
   fs.writeFileSync(guardPartial, GUARD_SOURCE, { flag: "wx" });
   fs.renameSync(guardPartial, path.join(worktree, GUARD_FILE));
-  const plans = planAll(worktree, main, inputs.projects);
+  for (const dir of ownDirs) fs.rmSync(dir, { recursive: true, force: true });
   const { marker, links, warnings } = linkInto(worktree, main, key, inputs.projects, plans, null, { source: "main" });
   excludeFromGit(worktree, [GUARD_FILE]);
   log(`worktree-setup: linked ${links} entries in ${marker.projects.length} node_modules folders of ${worktree} from the main checkout's install ${main} (key ${key})`);
@@ -954,7 +956,7 @@ export function main(argv) {
     return 0;
   }
   if (options.command === "if-missing") {
-    const result = linkIfMissing(worktree, { cacheRoot });
+    const result = linkIfMissing(worktree, { cacheRoot, replace: options.replace });
     if (!result.linked) process.stderr.write(`worktree-setup: left ${result.worktree} alone: ${result.reason}\n`);
     return 0;
   }

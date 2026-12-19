@@ -596,7 +596,7 @@ export function launchdScript(script = WARM_MAIN_SCRIPT) {
   return { script: chosen, workingDirectory: repo ?? path.dirname(chosen) };
 }
 
-export function launchdPlist({ script = WARM_MAIN_SCRIPT, workingDirectory = path.dirname(script), node = process.execPath, interval = DEFAULT_INTERVAL_SECONDS, log, profiles = ["test"], app = true, path: searchPath }) {
+export function launchdPlist({ script = WARM_MAIN_SCRIPT, workingDirectory = path.dirname(script), node = process.execPath, interval = DEFAULT_INTERVAL_SECONDS, log, profiles = ["test"], app = true, path: searchPath, environment = {} }) {
   const escape = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const args = [node, script, "--sync", "--profiles", profiles.join(","), ...(app ? ["--app"] : [])];
   return [
@@ -617,6 +617,7 @@ export function launchdPlist({ script = WARM_MAIN_SCRIPT, workingDirectory = pat
     "  <key>EnvironmentVariables</key>",
     "  <dict>",
     `    <key>PATH</key><string>${escape(searchPath)}</string>`,
+    ...Object.entries(environment).map(([key, value]) => `    <key>${escape(key)}</key><string>${escape(value)}</string>`),
     "  </dict>",
     `  <key>StandardOutPath</key><string>${escape(log)}</string>`,
     `  <key>StandardErrorPath</key><string>${escape(log)}</string>`,
@@ -651,7 +652,8 @@ export function installLaunchd({
     return { plistPath, removed: true };
   }
   const searchPath = [path.join(home, ".cargo", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":");
-  const plist = launchdPlist({ ...launchdScript(script), interval, log: paths.log, profiles, app, path: searchPath });
+  const environment = { ARDIA_WARM_ROOT: paths.root, ARDIA_WARM_MAIN_APP: paths.app, ARDIA_WARM_WORKTREE: paths.worktree };
+  const plist = launchdPlist({ ...launchdScript(script), interval, log: paths.log, profiles, app, path: searchPath, environment });
   if (dryRun) return { plistPath, plist, dryRun: true };
   fs.mkdirSync(agentsDir, { recursive: true });
   fs.mkdirSync(path.dirname(paths.log), { recursive: true });

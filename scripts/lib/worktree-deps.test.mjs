@@ -1242,3 +1242,17 @@ test("--status flags a main-linked worktree once the main checkout installs diff
   assert.equal(problems.length, 1, problems.join("\n"));
   assert.match(problems[0], /main checkout's install inputs .* changed \(key [0-9a-f]{16}, linked [0-9a-f]{16}\)/);
 });
+
+test("--if-missing from main refuses a project's own node_modules unless --replace, so undo never deletes it", () => {
+  const { worktree } = mainWithWorktree();
+  const cacheRoot = fresh("empty-cache");
+  write(path.join(worktree, "apps", "web", "node_modules", "own-dep", "index.js"), "own install");
+  assert.throws(() => linkIfMissing(worktree, { cacheRoot, runtime: RUNTIME, log: quiet }), /apps\/web\/node_modules is its own install; pass --replace/);
+  for (const untouched of ["node_modules", GUARD_FILE]) assert.equal(fs.existsSync(path.join(worktree, untouched)), false, `${untouched} is not written`);
+  assert.equal(fs.readFileSync(path.join(worktree, "apps", "web", "node_modules", "own-dep", "index.js"), "utf8"), "own install");
+
+  const replaced = linkIfMissing(worktree, { cacheRoot, runtime: RUNTIME, log: quiet, replace: true });
+  assert.equal(replaced.source, "main");
+  assert.equal(fs.existsSync(path.join(worktree, "apps", "web", "node_modules", "own-dep")), false);
+  assert.ok(fs.lstatSync(path.join(worktree, "apps", "web", "node_modules", "react-refresh")).isSymbolicLink());
+});

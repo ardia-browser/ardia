@@ -642,3 +642,17 @@ test("locked cargo still finds ~/.cargo/bin/cargo when a warm target turns sccac
   assert.deepEqual(run.stdout.trim().split("\n"), ["wrapper=", "fake-cargo"]);
   assert.equal(readMeta(path.join(repo, "target")).sha, SHA);
 });
+
+test("the LaunchAgent keeps the warm paths --install-launchd resolved, XML-escaped", () => {
+  const base = fresh("launchd-env");
+  const env = { ...envFor(base), ARDIA_WARM_ROOT: path.join(base, "R&D <warm>"), ARDIA_WARM_MAIN_APP: path.join(base, "apps", "main.app"), ARDIA_WARM_WORKTREE: path.join(base, "wt") };
+  const { plist } = installLaunchd({ env, home: base, agentsDir: path.join(base, "agents"), launchctl: () => ({ status: 0 }), dryRun: true, log: quiet });
+  const xml = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  for (const [key, value] of [["ARDIA_WARM_ROOT", env.ARDIA_WARM_ROOT], ["ARDIA_WARM_MAIN_APP", env.ARDIA_WARM_MAIN_APP], ["ARDIA_WARM_WORKTREE", env.ARDIA_WARM_WORKTREE]]) {
+    assert.ok(plist.includes(`    <key>${key}</key><string>${xml(value)}</string>`), `${key} persists in EnvironmentVariables`);
+  }
+  assert.ok(plist.includes("R&amp;D &lt;warm&gt;"));
+  assert.doesNotMatch(plist, /R&D <warm>/);
+  const defaults = installLaunchd({ env: {}, home: base, agentsDir: path.join(base, "agents"), launchctl: () => ({ status: 0 }), dryRun: true, log: quiet }).plist;
+  assert.ok(defaults.includes(`<key>ARDIA_WARM_ROOT</key><string>${path.join(base, "ardia", "target", "warm-main")}</string>`));
+});

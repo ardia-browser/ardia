@@ -13,7 +13,7 @@ const SCRIPTS = {
   ardiacore: new URL("../scripts/ubo.sh", import.meta.url),
   gpui: new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url),
 };
-const UBO_PATCHES = { ardiacore: "48", gpui: "48" };
+const UBO_PATCHES = { ardiacore: "49", gpui: "49" };
 const BAIT_CLASSES = ["advert-sidebar", "adrectangle"];
 const BAIT_STYLE = "display:block;position:absolute;left:-9999px;top:-9999px;width:300px;height:250px;visibility:visible";
 
@@ -191,10 +191,8 @@ test("both ubo.sh copies wait out the launch delay before the first update and r
   }
 });
 
-function snapshotCache(source) {
-  const local = new Map();
-  const records = new Map();
-  const faults = { indexedDB: false, local: false };
+function snapshotCache(source, local = new Map(), records = new Map()) {
+  const faults = { indexedDB: false, local: false, deletion: false };
   const table = (tx) => ({
     get(key) {
       const request = {};
@@ -202,7 +200,10 @@ function snapshotCache(source) {
       return request;
     },
     put: (entry) => tx.staged.push(() => records.set(entry.key, entry)),
-    delete: (key) => tx.staged.push(() => records.delete(key)),
+    delete(key) {
+      if (faults.deletion) tx.failed = true;
+      tx.staged.push(() => records.delete(key));
+    },
     openKeyCursor() {
       const request = {};
       const keys = tx.failed ? [] : [...records.keys()];
@@ -269,6 +270,7 @@ async function assertSnapshotCache(source, name) {
   const { cache, local, records, faults } = snapshotCache(source);
   const held = () => [...records.keys()].filter((key) => key.startsWith(KEY));
   const read = async () => (await cache.get(KEY))[KEY];
+  const reopen = () => snapshotCache(source, local, records).cache.get(KEY);
 
   await cache.set({ [KEY]: { rev: 1 }, [LIST]: "compiled" });
   assert.match(local.get(KEY), /^cache\/selfie\/staticArdia3Main#[\w-]+$/, `${name}: storage.local holds only a pointer`);
@@ -360,6 +362,7 @@ async function assertSnapshotCache(source, name) {
       assert.equal(local.get(KEY), 'packed:{"rev":13}', name);
       assert.deepEqual(await cache.get(KEY), {}, `${name}: failed ${action} with ${outage} down never serves the stale local copy`);
       if (outage === "storage.local") {
+        assert.deepEqual(await reopen(), {}, `${name}: the invalid local copy stays unreadable after restart`);
         faults.indexedDB = true;
         await cache.set({ [KEY]: { rev: 14 } });
         assert.deepEqual(await read(), { rev: 14 }, name);
@@ -371,6 +374,18 @@ async function assertSnapshotCache(source, name) {
       assert.deepEqual(await read(), { rev: 15 }, name);
       assert.deepEqual(held(), [local.get(KEY)], `${name}: the rewrite after ${outage} failed leaves only its record`);
     }
+    const stale = local.get(KEY);
+    faults.deletion = true;
+    faults.local = true;
+    if (action === "replace") await cache.set({ [KEY]: { rev: 16 } });
+    else await cache.remove(KEY);
+    faults.deletion = false;
+    faults.local = false;
+    assert.equal(local.get(KEY), stale, name);
+    assert.ok(records.has(stale), name);
+    assert.deepEqual(await reopen(), {}, `${name}: failed ${action} and cleanup leave an invalid pointer after restart`);
+    await cache.set({ [KEY]: { rev: 17 } });
+    assert.deepEqual(await reopen(), { [KEY]: { rev: 17 } }, name);
   }
 
   const purged = [...(await cache.keys(/^cache\/selfie\/static/))];

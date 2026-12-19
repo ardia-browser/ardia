@@ -7,7 +7,7 @@ UBO_REPO="imputnet/uBlock"
 UBO_VERSION="1.77.4-5"
 UBO_SHA256="68c7014112b227071e2c754e3fe840d6f6c224b487584227abd6e2a4aba749da"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="48"
+UBO_PATCH="49"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 installed() { [ -f "$ubo/.version" ] && [ "$(cat "$ubo/.version")" = "$stamp" ]; }
@@ -210,7 +210,7 @@ patch("js/cachestorage.js",
         } catch (reason) {
             unpublished.add(key);
             kept = `${key}#invalid`;
-            const status = await extensionStorage.get(key).then(bin => fingerprint(bin?.[key]), ( ) => true);
+            const status = await extensionStorage.get(key).then(bin => fingerprint(bin?.[key])).catch(( ) => true);
             await cacheAPIs.indexedDB.set({ [kept]: status });
             throw reason;
         } finally {
@@ -223,15 +223,14 @@ patch("js/cachestorage.js",
         const bin = await extensionStorage.get(key) || {};
         const record = bin[key];
         if ( record === undefined ) { return; }
-        if ( typeof record !== 'string' || record.startsWith(`${key}#`) === false ) {
-            const invalid = `${key}#invalid`;
-            const status = (await cacheAPIs.indexedDB.get([ invalid ]))?.[invalid];
-            if ( status === true || typeof status === 'string' && status === await fingerprint(record) ) { return; }
-            await decompress(bin, key);
-            return bin[key];
-        }
-        const found = await cacheAPIs.indexedDB.get([ record ]) || {};
-        return found[record];
+        const pointer = typeof record === 'string' && record.startsWith(`${key}#`);
+        const invalid = `${key}#invalid`;
+        const found = await cacheAPIs.indexedDB.get(pointer ? [ record, invalid ] : [ invalid ]) || {};
+        const status = found[invalid];
+        if ( status === true || typeof status === 'string' && status === await fingerprint(record) ) { return; }
+        if ( pointer ) { return found[record]; }
+        await decompress(bin, key);
+        return bin[key];
     };
 
     const writeSnapshot = async (key, data) => {

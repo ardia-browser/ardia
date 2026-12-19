@@ -38,10 +38,10 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         When::CentredCommandBar if !minimalism => "appearance.commandBarPlacement",
         When::Framed if !minimalism => "appearance.pageFrame",
         When::NewTabPage if settings.new_tab_opens != NewTabOpens::Page => "tabs.newTabOpens",
-        When::NewTabCommandBar if settings.new_tab_opens != NewTabOpens::CommandBar => {
+        When::NewTabCommandBar if settings.new_tab_opens() != NewTabOpens::CommandBar => {
             "appearance.newTabOpens"
         }
-        When::CompactNewTabCommandBar if settings.new_tab_opens != NewTabOpens::CommandBar => {
+        When::CompactNewTabCommandBar if settings.new_tab_opens() != NewTabOpens::CommandBar => {
             "appearance.newTabOpens"
         }
         When::CompactNewTabCommandBar
@@ -55,8 +55,7 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         | When::ToolbarAddress
         | When::CentredCommandBar
         | When::Framed
-        | When::NewTabPage
-        | When::CompactNewTabCommandBar => "appearance.minimalismMode",
+        | When::NewTabPage => "appearance.minimalismMode",
         When::NeverCleansUp => "tabs.cleanUp",
         When::SharedDownloads | When::SeparateDownloads => "general.separateDownloadFolders",
         When::KeptSites | When::MemorySaver => "advanced.memorySaver",

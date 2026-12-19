@@ -3,7 +3,7 @@ use gpui::{AnyElement, IntoElement, div, prelude::*, relative};
 use super::line;
 use crate::look::Palette;
 use crate::primitives::icons::{Icon, icon};
-use crate::primitives::tokens::{HAIRLINE, icon_size, radius, shadow, shadows, space};
+use crate::primitives::tokens::{HAIRLINE, icon_size, opacity, radius, shadow, shadows, space};
 use crate::scale::px;
 
 pub fn new_tab_command_bar(p: &Palette, expanded: bool) -> AnyElement {
@@ -21,13 +21,14 @@ pub fn new_tab_command_bar(p: &Palette, expanded: bool) -> AnyElement {
     };
 
     let panel_edge = if p.dark {
-        p.popover_border.blend(p.text_secondary.opacity(0.12))
+        p.popover_border
+            .blend(p.text_secondary.opacity(opacity::TINT_WASH))
     } else {
         p.popover_border
     };
 
-    let placeholder = p.text_secondary.opacity(0.48);
-    let suggestion = p.text_secondary.opacity(0.38);
+    let placeholder = p.text_secondary.opacity(opacity::HALF);
+    let suggestion = p.text_secondary.opacity(opacity::DIMMED);
 
     let panel = div()
         .id(panel_id)

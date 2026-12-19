@@ -410,9 +410,9 @@ impl Row {
             When::NewTabPage => {
                 settings.new_tab_opens == NewTabOpens::Page && !settings.minimalism_mode
             }
-            When::NewTabCommandBar => settings.new_tab_opens == NewTabOpens::CommandBar,
+            When::NewTabCommandBar => settings.new_tab_opens() == NewTabOpens::CommandBar,
             When::CompactNewTabCommandBar => {
-                settings.new_tab_opens == NewTabOpens::CommandBar
+                settings.new_tab_opens() == NewTabOpens::CommandBar
                     && settings.new_tab_command_bar == NewTabCommandBar::Compact
             }
             When::RecentTabs => settings.tab_switcher_order == TabSwitcherOrder::Recent,
@@ -957,10 +957,7 @@ pub const ROWS: &[Row] = &[
         .keys("super resolution sharpen video quality")
         .when(When::MacOnly, ""),
     command_bar::TABS_NEW_TAB_OPENS,
-    row("tabs.newTabUrl", Tabs, "New tabs", "Custom address", Control::Custom(C::NewTabUrl))
-        .says("A page to open instead of the New Tab page: a web address or an extension's page. Leave empty for the default, or for the page a New Tab extension sets.")
-        .keys("custom new tab new tab url home page homepage start page custom url cmd t new tab page address extension chrome-extension speed dial")
-        .when(When::NewTabPage, "Set New tab opens to New Tab page"),
+    command_bar::TABS_NEW_TAB_URL,
     row("tabs.newTabPosition", Tabs, "New tabs", "Add new tabs", Control::Custom(C::NewTabPosition))
         .says("Where ⌘T puts the new tab.")
         .keys("new tab position next to current tab after current tab beside right of below adjacent end left top bottom order cmd t new tab button plus position"),
@@ -1087,12 +1084,8 @@ pub const ROWS: &[Row] = &[
         .says("In the toolbar or in the sidebar.")
         .keys("url bar location bar toolbar address bar address field omnibox url field address bar in sidebar arc dia")
         .when(When::SidebarAddress, "Use the sidebar and turn off Minimalism mode"),
-    row("appearance.commandBarPlacement", Appearance, "Toolbar", "⌘L opens the command bar", Control::Custom(C::CommandBarPlacement))
-        .says("Shows the address over the middle of the page, like Arc.")
-        .keys("cmd l command l ctrl l command bar command palette centred centered middle floating arc url bar location bar click click address click url"),
-    row("appearance.commandBarOnClick", Appearance, "Toolbar", "Also center when clicking the address", Control::Custom(C::CommandBarOnClick))
-        .keys("click address click url centred on click command bar on click")
-        .when(When::CentredCommandBar, "Choose In the center for ⌘L and turn off Minimalism mode"),
+    command_bar::COMMAND_BAR_PLACEMENT,
+    command_bar::COMMAND_BAR_ON_CLICK,
     row("appearance.compactToolbar", Appearance, "Toolbar", "Compact toolbar", Toggle("compactToolbar"))
         .says("A shorter toolbar, so pages get more room.")
         .keys("toolbar height smaller toolbar thin toolbar slim dense helium video 16:9 black bars url bar")

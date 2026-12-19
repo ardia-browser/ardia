@@ -608,6 +608,15 @@ impl CommandPanel {
             && StartRows::of(before) != StartRows::of(after)
     }
 
+    pub(crate) fn refresh_start_rows(
+        &mut self,
+        state: &BrowserState,
+        window: &WindowId,
+        cx: &mut gpui::App,
+    ) {
+        self.refresh(state, window, false, ardia_state::store::now_ms(), cx);
+    }
+
     pub fn go_enabled(&self) -> bool {
         !self.variant.hero() || !self.typed.trim().is_empty() || self.previewing()
     }

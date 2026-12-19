@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import com.ardia.design.Radius
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -921,8 +922,9 @@ private fun DeckHeader(tab: Tab, title: String, visible: () -> Float, width: Dp,
         if (closeShown) {
             Box(
                 Modifier
-                    .offset { IntOffset((visible() - touch).roundToInt(), ((height - Bar.touchTarget) / 2).roundToPx()) }
-                    .size(Bar.touchTarget)
+                    .align(Alignment.CenterStart)
+                    .offset { IntOffset((visible() - touch).roundToInt(), 0) }
+                    .requiredSize(Bar.touchTarget)
                     .clip(CircleShape)
                     .pointerInput(tab.id) { detectTapGestures(onTap = { onClose() }) }
                     .semantics { contentDescription = "Close Tab" },

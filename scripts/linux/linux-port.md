@@ -782,6 +782,19 @@ installing it to you.
 
 ## Packaging and installing
 
+If you downgrade to a build without Linux launcher icon support, remove the managed icon link to
+restore the packaged artwork. Leave any other file or link at that path in place.
+
+```bash
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+icon="$data/icons/hicolor/256x256/apps/ardia.png"
+if [ "$(readlink -- "$icon")" = "$data/ardia-gpui/launcher-icon.png" ]; then
+  unlink -- "$icon"
+fi
+```
+
+For a Flatpak installation, see [Optional launcher icon](flathub.md#optional-launcher-icon).
+
 ```bash
 app_lib=$(scripts/linux/build-gpui.sh app-lib)
 source engine/patches/build/env.sh

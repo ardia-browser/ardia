@@ -21,6 +21,16 @@ test -f "$art" && mkdir -p "$apps" && ln -sT -- "$art" "$apps/dev.ardia.Ardia.pn
 Choosing Default restores the packaged artwork in the linked file. Desktop environments may cache the
 previous image until the launcher refreshes. Ardia has no access to other applications’ host icons.
 
+To undo the opt-in or downgrade to a build that does not update the artwork, reuse the variables
+above and remove the link only if it still points to Ardia’s private PNG.
+
+```bash
+icon="$apps/dev.ardia.Ardia.png"
+if [ "$(readlink -- "$icon")" = "$art" ]; then
+  unlink -- "$icon"
+fi
+```
+
 ## The files
 
 `scripts/linux/linux_formats.py` is the one generator for both the release bundle and Flathub, so the two can't drift.

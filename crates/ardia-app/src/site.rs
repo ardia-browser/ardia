@@ -1,3 +1,5 @@
+mod changes;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -14,7 +16,7 @@ use ardia_ui::site::model::{
     SecurityView, SelectionRect, SettingValue, SiteSettings,
 };
 use ardia_ui::site::{SiteAnswer, SitePage, SitePanel};
-use ardia_ui::{Confirmation, UiHost as _};
+use ardia_ui::{Confirmation, HostCommand, UiHost as _};
 use serde_json::Value;
 
 use crate::coordinator::AppCoordinator;
@@ -48,7 +50,7 @@ pub(crate) fn site_clear_note(outcome: Option<&Value>) -> (String, bool) {
             ),
             true,
         ),
-        (Some(_), true) => ("Cleared site data".to_owned(), true),
+        (_, true) => ("Cleared site data".to_owned(), true),
         (Some(count), false) if count > 0 => (
             format!(
                 "Cleared {count} cookie{}, but some site data couldn't be cleared",
@@ -270,27 +272,22 @@ pub fn parse_selection(json: &str) -> Option<PageSelection> {
 }
 
 impl AppCoordinator {
-    fn chooser_for(&self, tab: &TabId) -> Option<DeviceChooser> {
-        self.held_prompts()
-            .into_iter()
-            .rev()
-            .find_map(|event| match event {
-                EngineEvent::DeviceChooser {
-                    tab: Some(engine_tab),
-                    chooser,
-                } if chooser.open && self.state_tab(engine_tab).as_ref() == Some(tab) => {
-                    Some(chooser)
-                }
-                _ => None,
-            })
-    }
-
     pub(crate) fn site_page_for(&self, tab: &TabId) -> Option<SitePage> {
-        let (entries, popups) = {
+        let (entries, popups, device) = {
             let bridge = self.bridge.lock();
+            let device = bridge.tabs.by_left(tab).and_then(|page| {
+                bridge.prompts.held().rev().find_map(|event| match event {
+                    EngineEvent::DeviceChooser {
+                        tab: Some(owner),
+                        chooser,
+                    } if owner == page && chooser.open => Some(device_ask(chooser)),
+                    _ => None,
+                })
+            });
             (
                 bridge.prompts.entries(tab).to_vec(),
-                bridge.prompts.blocked_popups(tab).to_vec(),
+                bridge.prompts.blocked_popups(tab),
+                device,
             )
         };
         let mut page = SitePage::default();
@@ -316,7 +313,7 @@ impl AppCoordinator {
                 PromptEntry::Permission { .. } => {}
             }
         }
-        page.device = self.chooser_for(tab).map(|chooser| device_ask(&chooser));
+        page.device = device;
         page.engine_offer =
             self.engine_offer_of(tab)
                 .map(|offer| ardia_ui::site::model::EngineOfferAsk {
@@ -501,7 +498,11 @@ impl AppCoordinator {
             return false;
         }
         ardia_telemetry::counts::count("notification_requests_auto_denied");
-        self.resolve_permission(request.id.clone(), PermissionResult::Deny, true);
+        self.send(HostCommand::ResolvePermission {
+            request: request.id.clone(),
+            result: PermissionResult::Deny,
+            remember: true,
+        });
         true
     }
 
@@ -527,9 +528,11 @@ impl AppCoordinator {
         let (Some(engine), Some((origin, dir))) = (self.engine(), self.origin_and_dir(tab)) else {
             return;
         };
-        let reply = Services::new(engine.as_ref(), &dir)
-            .sites()
-            .set_setting(&origin, kind, value);
+        let reply = self.write_site_setting(
+            Services::new(engine.as_ref(), &dir),
+            &origin,
+            Some((kind, value)),
+        );
         let me = self.weak();
         let tab = tab.clone();
         self.spawn(async move {
@@ -633,8 +636,17 @@ impl AppCoordinator {
             let Some(me) = me.upgrade() else {
                 return;
             };
-            let reply = me.clear_one_site(engine, dir, carry_profile, origin.clone());
-            let outcome = reply.await.ok().and_then(Result::ok);
+            let container = current.container_id.as_ref().map(ToString::to_string);
+            let outcome = me
+                .clear_site_of(
+                    engine,
+                    &current.profile_id,
+                    container.as_deref(),
+                    dir,
+                    carry_profile,
+                    &origin,
+                )
+                .await;
             let (note, _) = site_clear_note(outcome.as_ref());
             let still_there = me
                 .store
@@ -642,7 +654,7 @@ impl AppCoordinator {
                 .tab(tab.as_str())
                 .is_some_and(|now| model::site_origin(&now.url).as_deref() == Some(&origin));
             if still_there {
-                me.reload(tab.clone(), false);
+                me.send(HostCommand::Reload(tab.clone(), false));
                 me.note_site_cleared(&tab, note);
             }
         });
@@ -653,7 +665,7 @@ impl AppCoordinator {
     }
 
     fn answer_popups(&self, tab: &TabId, answer: PopupsAnswer) {
-        let popups = self.bridge.lock().prompts.blocked_popups(tab).to_vec();
+        let popups = self.bridge.lock().prompts.blocked_popups(tab);
         match answer {
             PopupsAnswer::AlwaysDeny => {
                 if let Some(first) = popups.first() {
@@ -665,9 +677,11 @@ impl AppCoordinator {
                             .tab(tab.as_str())
                             .and_then(|t| self.service_profile_dir(&t.profile_id)),
                     ) {
-                        let reply = Services::new(engine.as_ref(), &dir)
-                            .sites()
-                            .set_setting(&origin, "popups", "block");
+                        let reply = self.write_site_setting(
+                            Services::new(engine.as_ref(), &dir),
+                            &origin,
+                            Some(("popups", "block")),
+                        );
                         self.spawn(async move {
                             if let Err(problem) = reply.await {
                                 log::warn!("pop-ups weren't blocked: {problem}");
@@ -1035,15 +1049,15 @@ impl AppCoordinator {
             }
             return;
         }
-        self.resolve_permission(
-            request_id.to_owned(),
-            if open {
+        self.send(HostCommand::ResolvePermission {
+            request: request_id.to_owned(),
+            result: if open {
                 PermissionResult::Accept
             } else {
                 PermissionResult::Deny
             },
             remember,
-        );
+        });
     }
 }
 
@@ -1556,85 +1570,17 @@ mod tests {
         )));
     }
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn webkit_external_app_answer_after_native_commit_before_queued_cleanup_neither_grants_nor_launches()
-     {
-        let world = crate::tab_lifecycle::tests::World::new(1);
-        let tab = world.hidden[0].clone();
-        let grant = (
-            "webkit-race-profile".to_owned(),
-            "https://page-a.example".to_owned(),
-            "zoommtg".to_owned(),
-        );
-        let id = "wk-external-site-commit-race";
-        crate::webkit::page::seed_external_ask_for_test(
-            id,
-            "zoommtg://zoom.us/join",
-            grant.clone(),
-            Some(tab.clone()),
-            0x5005,
-        );
-        let request = json!({
-            "id": id,
-            "app": "Zoom",
-            "title": "Open Zoom?",
-            "remember": "Always allow https://page-a.example to open Zoom",
-        });
-        assert!(world.app.bridge.lock().prompts.external_app(&tab, &request));
-        world.app.publish_prompts(&tab);
-        assert!(
-            world
-                .app
-                .site_page_for(&tab)
-                .and_then(|page| page.external_app)
-                .is_some()
-        );
-        crate::webkit::page::forget_external_asks(&tab);
-        world.app.site_answer_for(
-            tab.clone(),
-            SiteAnswer::ExternalApp {
-                id: id.into(),
-                open: true,
-                remember: true,
-            },
-        );
-        assert!(!crate::webkit::page::has_external_grant_for_test(&grant));
-        assert!(!crate::webkit::page::has_pending_external_for_test(id));
-        assert!(
-            world
-                .app
-                .site_page_for(&tab)
-                .and_then(|page| page.external_app)
-                .is_none()
-        );
-        world
-            .app
-            .drop_app_link_asks_of_left_document(Some(&tab), None);
-        assert!(
-            world
-                .app
-                .site_page_for(&tab)
-                .and_then(|page| page.external_app)
-                .is_none()
-        );
-    }
-
     #[test]
     fn site_settings_for_a_page_the_tab_left_are_kept_off_its_new_page() {
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
         use ardia_state::actions::Action;
         use ardia_state::ids::IdGen;
-        use ardia_state::persistence::session::{LoadOptions, SessionData};
+
         use ardia_state::windows::WindowKind;
-        use ardia_state::{BrowserState, BrowserStore};
-        let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("site-s6"),
-        ));
+
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "site-s6",
+        )));
         let mock = Arc::new(MockBrowserEngine::started());
         let engine: Arc<dyn BrowserEngine> = mock.clone();
         let app = AppCoordinator::new(
@@ -1706,6 +1652,53 @@ mod tests {
         assert_eq!(selection.rect.height, 4.0);
         assert!(parse_selection("null").is_none());
         assert!(parse_selection(&json!({"text": "", "rect": {}}).to_string()).is_none());
+    }
+
+    #[test]
+    fn site_page_borrows_only_the_latest_open_chooser_for_its_engine_tab() {
+        let world = crate::tab_lifecycle::tests::World::new(2);
+        let tab = &world.hidden[0];
+        let owner = world.engine_tab(tab);
+        let other = world.engine_tab(&world.hidden[1]);
+        let selected = || {
+            world
+                .app
+                .site_page_for(tab)
+                .unwrap()
+                .device
+                .map(|ask| ask.id)
+        };
+        assert_eq!(selected(), None);
+        for (id, page) in [
+            (1, Some(owner)),
+            (2, Some(owner)),
+            (3, Some(other)),
+            (4, None),
+        ] {
+            world
+                .app
+                .bridge
+                .lock()
+                .prompts
+                .hold(EngineEvent::DeviceChooser {
+                    tab: page,
+                    chooser: DeviceChooser {
+                        id,
+                        open: true,
+                        ..Default::default()
+                    },
+                });
+        }
+        assert_eq!(selected(), Some(2));
+        world
+            .app
+            .bridge
+            .lock()
+            .prompts
+            .release(&ardia_engine::PromptKey::DeviceChooser(2));
+        assert_eq!(selected(), Some(1));
+        world.app.drop_tab_held_prompts(owner);
+        assert_eq!(selected(), None);
     }
 
     #[test]

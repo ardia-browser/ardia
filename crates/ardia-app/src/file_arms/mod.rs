@@ -35,7 +35,7 @@ pub const UNSUPPORTED: &str =
     "Answering file panels for the ardia command needs Ardia on macOS for now.";
 
 pub fn supported() -> bool {
-    cfg!(target_os = "macos")
+    ardia_platform::OsKind::current().is_mac()
 }
 
 pub fn now_seconds() -> f64 {
@@ -361,12 +361,6 @@ pub struct Settle {
     pub arm: String,
     pub download: String,
     pub path: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Settled {
-    pub moved_to: Option<String>,
-    pub placed: Placed,
 }
 
 pub type Count = (&'static str, u64, Option<Consent>);

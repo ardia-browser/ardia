@@ -11,15 +11,19 @@ use ardia_app::hidden_windows::State as HiddenState;
 use ardia_app::{AppCoordinator, CoordinatorConfig};
 use ardia_engine::mock::MockCall;
 use ardia_engine::{
-    BrowserEngine, EngineError, EngineEvent, EventBus, MockBrowserEngine, ServiceEvent,
+    BrowserEngine, EngineError, EngineEvent, EventBus, MockBrowserEngine, PasswordPrompt,
+    PermissionRequest, ServiceEvent,
 };
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::ids::IdGen;
-use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, BrowserStore, TabId, WindowId};
 use serde_json::{Value, json};
+
+use crate::common::{fresh_state, pump};
+
+mod cli_containers_private;
 
 struct Running {
     engine: Arc<MockBrowserEngine>,
@@ -56,14 +60,6 @@ impl Pause {
     }
 }
 
-fn pump(app: &AppCoordinator) {
-    for _ in 0..12 {
-        if app.pump().rounds == 0 {
-            break;
-        }
-    }
-}
-
 fn running() -> Running {
     running_on(MockBrowserEngine::started())
 }
@@ -77,14 +73,7 @@ fn running_on(engine: MockBrowserEngine) -> Running {
 }
 
 fn running_with(engine: MockBrowserEngine, config: CoordinatorConfig) -> Running {
-    running_seeded(
-        engine,
-        config,
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-    )
+    running_seeded(engine, config, fresh_state())
 }
 
 fn running_seeded(
@@ -437,6 +426,49 @@ fn a_window_closes_through_the_socket_and_little_ardia_opens_and_moves() {
     assert_eq!(state.window(landed).map(|w| w.kind), Some(WindowKind::Main));
     assert_eq!(error(&replies[4]).0, "no_window");
     let _ = first;
+}
+
+#[test]
+fn missing_tab_services_signal_the_cli_fallback() {
+    let r = running();
+    let tab = r.open(&r.main_window(), "https://page.example").to_string();
+    let replies = r.talk(move |c| {
+        [
+            c.call(
+                "tabs.input",
+                json!({ "tab": tab, "action": "click", "x": 3, "y": 4 }),
+            ),
+            c.call("tabs.diagnostics", json!({ "tab": tab })),
+        ]
+    });
+    let missing = (
+        "failed".to_owned(),
+        "This Ardia's engine can't do that yet; update Ardia.".to_owned(),
+    );
+    assert_eq!(replies.each_ref().map(error), [missing.clone(), missing]);
+}
+
+#[test]
+fn a_failed_click_after_priming_does_not_signal_a_retry() {
+    let r = running();
+    r.engine.set_service_handler("ac_tab_input", |_, args| {
+        if args["prime"] == true {
+            Ok(json!({ "painted": true, "token": 9 }))
+        } else {
+            Err(EngineError::Cancelled)
+        }
+    });
+    let tab = r.open(&r.main_window(), "https://page.example").to_string();
+    let reply = r.talk(move |c| {
+        c.call(
+            "tabs.input",
+            json!({ "tab": tab, "action": "click", "x": 3, "y": 4 }),
+        )
+    });
+    assert_eq!(
+        error(&reply),
+        ("failed".into(), EngineError::Cancelled.to_string())
+    );
 }
 
 #[test]
@@ -1672,6 +1704,58 @@ fn prompt_methods_list_nothing_and_refuse_unknown_prompts() {
             "autofill.respond: id must be at least 1.".into()
         )
     );
+}
+
+#[test]
+fn a_refused_prompt_answer_says_the_person_clicks_it_and_how_an_agent_can() {
+    let r = running();
+    let window = r.main_window();
+    let tab = r.open(&window, "https://prompt.example");
+    let page = r.app.engine_tab(&tab).expect("a page");
+    r.engine.emit(EngineEvent::PermissionRequested {
+        tab: Some(page),
+        request: PermissionRequest {
+            id: "p1".into(),
+            origin: "https://prompt.example".into(),
+            permissions: vec!["webAppInstallation".into()],
+            ..PermissionRequest::default()
+        },
+    });
+    r.engine
+        .simulate_password_prompt(
+            page,
+            PasswordPrompt {
+                state: "save".into(),
+                origin: "https://prompt.example".into(),
+                username: "me".into(),
+                ..PasswordPrompt::default()
+            },
+        )
+        .unwrap();
+    pump(&r.app);
+    let tab_id = tab.to_string();
+    let replies = r.talk(move |c| {
+        let permissions = c.call("permissions.prompts", json!({}));
+        let passwords = c.call("passwords.prompts", json!({}));
+        let permission_id = permissions["result"][0]["id"].clone();
+        let password_id = passwords["result"][0]["id"].clone();
+        vec![
+            c.call(
+                "permissions.respond",
+                json!({ "id": permission_id, "decision": "allow" }),
+            ),
+            c.call(
+                "passwords.respond",
+                json!({ "tab": tab_id, "id": password_id, "decision": "save" }),
+            ),
+        ]
+    });
+    for reply in &replies {
+        let (code, message) = error(reply);
+        assert_eq!(code, "refused", "{reply}");
+        assert!(message.contains("the person answers it"), "{message}");
+        assert!(message.contains("`ardia computer setup`"), "{message}");
+    }
 }
 
 #[test]
@@ -3302,11 +3386,70 @@ fn a_handoff_ends_when_its_tab_closes_or_its_connection_leaves() {
         || r.app.handoff_held(&tab),
         Duration::from_secs(10)
     ));
+    let hung_up = Instant::now();
     leaving.leave();
     assert!(
-        wait_pumping(&r, || !r.app.handoff_held(&tab), Duration::from_secs(10)),
-        "the connection ending takes the card away"
+        wait_pumping(&r, || !r.app.handoff_held(&tab), Duration::from_secs(2)),
+        "a connection that hangs up takes the card away at once, not after the answer timeout"
     );
+    assert!(
+        hung_up.elapsed() < Duration::from_secs(1),
+        "the card went {:?} after the hang-up",
+        hung_up.elapsed()
+    );
+}
+
+#[test]
+fn a_handoff_whose_client_closes_only_its_writing_half_waits_for_the_person() {
+    let r = running();
+    let tab = r.open(&r.main_window(), "https://bank.example/");
+    let id = tab.to_string();
+    let half_closed = staying(r.path.clone(), move |client: &mut Client| {
+        let asked = client.send("tabs.handoff", json!({ "tab": id, "reason": "Sign in" }));
+        client
+            .writer
+            .shutdown(std::net::Shutdown::Write)
+            .expect("close the writing half");
+        client.reply_to(asked)
+    });
+    assert!(wait_pumping(
+        &r,
+        || r.app.handoff_held(&tab),
+        Duration::from_secs(10)
+    ));
+    let _ = wait_pumping(
+        &r,
+        || !r.app.handoff_held(&tab),
+        ardia_app::ipc::socket::ANSWER_TIMEOUT + Duration::from_secs(1),
+    );
+    let card = r
+        .app
+        .handoff_card(&tab)
+        .expect("the card outlasts the answer timeout while the client still reads");
+    press(&r, tab, card.id, true);
+    let reply = half_closed.reply_while_pumping(&r);
+    assert_eq!(reply["result"]["outcome"], "done", "{reply}");
+    half_closed.leave();
+}
+
+#[test]
+fn a_handoff_for_one_second_written_as_a_decimal_waits_one_second() {
+    let r = running();
+    let tab = r.open(&r.main_window(), "https://bank.example/");
+    let started = Instant::now();
+    let waiting = calling_and_staying(
+        r.path.clone(),
+        "tabs.handoff",
+        json!({ "tab": tab.to_string(), "reason": "Solve the CAPTCHA", "seconds": 1.0 }),
+    );
+    let reply = waiting.reply_while_pumping(&r);
+    assert_eq!(reply["result"]["outcome"], "timeout", "{reply}");
+    assert!(
+        reply["result"]["waitedMs"].as_u64().unwrap_or_default() >= 950,
+        "it waits the second it was given: {reply}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(10), "{reply}");
+    waiting.leave();
 }
 
 #[test]
@@ -3424,7 +3567,9 @@ fn a_handoff_posts_no_notice_while_the_person_is_looking_at_ardia() {
         active: true,
         ..Notes::default()
     });
-    let tab = r.open(&r.main_window(), "https://bank.example/");
+    let window = r.main_window();
+    r.app.follow_platform_focus(Some(&window));
+    let tab = r.open(&window, "https://bank.example/");
     let staying = handed(&r, &tab, "Solve the CAPTCHA");
     linger(&r);
     assert!(notes.posted.lock().unwrap().is_empty());
@@ -3528,7 +3673,9 @@ fn a_handoff_that_becomes_active_before_the_permission_callback_posts_no_notice(
         Duration::from_secs(5)
     ));
     notes.active.store(true, Ordering::SeqCst);
-    for callback in notes.pending.lock().unwrap().drain(..) {
+    r.app.follow_platform_focus(Some(&r.main_window()));
+    let answers = std::mem::take(&mut *notes.pending.lock().unwrap());
+    for callback in answers {
         callback(true);
     }
     linger(&r);
@@ -3796,6 +3943,171 @@ fn a_handoff_on_a_frozen_pinned_copy_puts_the_card_on_the_page_the_person_sees()
     assert_eq!(reply["result"]["outcome"], "done", "{reply}");
     assert_eq!(reply["result"]["tab"], "pin-a", "{reply}");
     staying.leave();
+}
+
+type Queue = std::rc::Rc<std::cell::RefCell<Vec<ardia_app::coordinator::LocalTask>>>;
+
+fn queued_runner(r: &Running) -> Queue {
+    let queue: Queue = Default::default();
+    let sink = queue.clone();
+    r.app
+        .attach_spawner(move |task| sink.borrow_mut().push(task));
+    queue
+}
+
+fn run_queued(queue: &Queue) {
+    let waker = futures::task::noop_waker();
+    let mut context = std::task::Context::from_waker(&waker);
+    let tasks: Vec<_> = queue.borrow_mut().drain(..).collect();
+    for mut task in tasks {
+        if task.as_mut().poll(&mut context).is_pending() {
+            queue.borrow_mut().push(task);
+        }
+    }
+}
+
+#[test]
+fn a_handoff_waits_for_a_pinned_page_already_moving_and_puts_the_card_where_it_lands() {
+    let (state, first, second) = super::pin_handoff::shared_pin_state();
+    let r = running_seeded(
+        MockBrowserEngine::started(),
+        CoordinatorConfig::default(),
+        state,
+    );
+    let queue = queued_runner(&r);
+    let live = TabId::new("pin-a");
+    let copy = TabId::new("pin-b");
+    r.app
+        .dispatch_action(Action::ActivateTab { tab: copy.clone() })
+        .unwrap();
+    pump(&r.app);
+    assert_eq!(
+        r.app
+            .store()
+            .snapshot()
+            .tab("pin-a")
+            .map(|t| t.window_id.clone()),
+        Some(first.clone()),
+        "the click's pin move waits on its picture"
+    );
+    let staying = queued_and_staying(
+        &r,
+        "tabs.handoff",
+        json!({ "tab": "pin-a", "reason": "Approve the sign-in" }),
+    );
+    pump(&r.app);
+    assert!(wait_pumping(
+        &r,
+        || {
+            run_queued(&queue);
+            r.app.handoff_held(&live)
+        },
+        Duration::from_secs(10)
+    ));
+    run_queued(&queue);
+    pump(&r.app);
+    let state = r.app.store().snapshot();
+    assert_eq!(
+        state.tab("pin-a").map(|t| t.window_id.clone()),
+        Some(second.clone()),
+        "the person's click still moved the live page"
+    );
+    assert_eq!(state.tab("pin-b").map(|t| t.window_id.clone()), Some(first));
+    assert_eq!(
+        state.focus_order.first(),
+        Some(&second),
+        "the person is sent to the window that now holds the live page"
+    );
+    assert_eq!(
+        state.active_tab(second.as_str()).map(|t| t.id.clone()),
+        Some(live.clone())
+    );
+    assert!(!r.app.handoff_held(&copy));
+    let card = r
+        .app
+        .handoff_card(&live)
+        .expect("the card is on the live page");
+    press(&r, live, card.id, true);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let reply = loop {
+        run_queued(&queue);
+        if let Ok(reply) = staying.replies.try_recv() {
+            break reply;
+        }
+        assert!(Instant::now() < deadline, "no reply");
+        pump(&r.app);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(reply["result"]["outcome"], "done", "{reply}");
+    assert_eq!(reply["result"]["tab"], "pin-a", "{reply}");
+    staying.leave();
+}
+
+#[test]
+fn a_handoff_whose_control_ends_while_a_pinned_page_moves_never_shows_a_card() {
+    let (state, first, second) = super::pin_handoff::shared_pin_state();
+    let r = running_seeded(
+        MockBrowserEngine::started(),
+        CoordinatorConfig::default(),
+        state,
+    );
+    let queue = queued_runner(&r);
+    let live = TabId::new("pin-a");
+    let copy = TabId::new("pin-b");
+    r.app
+        .dispatch_action(Action::ActivateTab { tab: copy.clone() })
+        .unwrap();
+    pump(&r.app);
+    let staying = queued_and_staying(
+        &r,
+        "tabs.handoff",
+        json!({ "tab": "pin-a", "reason": "Approve the sign-in" }),
+    );
+    pump(&r.app);
+    assert!(
+        !r.app.handoff_held(&live) && !queue.borrow().is_empty(),
+        "the handoff waits for the pinned page to land"
+    );
+    let focus_before = r.app.store().snapshot().focus_order.clone();
+    r.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("cliControl", false),
+            from_sync: false,
+        })
+        .expect("control off");
+    let landed = || {
+        r.app
+            .store()
+            .snapshot()
+            .tab("pin-a")
+            .is_some_and(|t| t.window_id == second)
+    };
+    assert!(wait_pumping(
+        &r,
+        || {
+            run_queued(&queue);
+            landed()
+        },
+        Duration::from_secs(10)
+    ));
+    for _ in 0..3 {
+        run_queued(&queue);
+        pump(&r.app);
+    }
+    assert!(
+        !r.app.handoff_held(&live) && !r.app.handoff_held(&copy),
+        "no handoff starts after control ended"
+    );
+    assert!(r.app.handoff_card(&live).is_none());
+    assert!(r.app.handoff_card(&copy).is_none());
+    let state = r.app.store().snapshot();
+    assert_eq!(
+        state.focus_order, focus_before,
+        "no window is raised for a handoff nobody waits on"
+    );
+    assert_eq!(state.tab("pin-b").map(|t| t.window_id.clone()), Some(first));
+    let _ = staying.leave.send(());
+    let _ = staying.client.join();
 }
 
 #[test]
@@ -4070,6 +4382,9 @@ fn track_b_socket_methods_forward_delta_network_som_and_act_cleanly() {
                 "networkDelta": { "entries": [{ "seq": 2, "url": "https://u:p@api.example/fail?secret=1" }] },
                 "pageDelta": { "snapshotGen": 4, "frameId": "MAIN-1", "mainNavSeq": 2, "unchanged": false, "fullRequired": false },
                 "seenRef": args.get("ref").cloned().unwrap_or(Value::Null),
+                "seenPoints": args.get("points").cloned().unwrap_or(Value::Null),
+                "seenMode": args.get("mode").cloned().unwrap_or(Value::Null),
+                "seenDelayMs": args.get("delayMs").cloned().unwrap_or(Value::Null),
             }))
         });
 
@@ -4113,6 +4428,16 @@ fn track_b_socket_methods_forward_delta_network_som_and_act_cleanly() {
                 "tabs.act",
                 json!({ "tab": tab_id, "action": "navigate", "url": "" }),
             ),
+            c.call(
+                "tabs.act",
+                json!({
+                    "tab": tab_id,
+                    "action": "clickBatch",
+                    "points": [[10, 20], { "x": 30, "y": 40 }],
+                    "mode": "stroke",
+                    "delayMs": 15.0
+                }),
+            ),
         ]
     });
 
@@ -4152,6 +4477,17 @@ fn track_b_socket_methods_forward_delta_network_som_and_act_cleanly() {
         "https://api.example/fail"
     );
     assert_eq!(error(&replies[6]).0, "bad_request", "{}", replies[6]);
+    assert_eq!(
+        replies[7]["result"]["action"], "clickBatch",
+        "{}",
+        replies[7]
+    );
+    assert_eq!(
+        replies[7]["result"]["seenPoints"],
+        json!([[10, 20], { "x": 30, "y": 40 }])
+    );
+    assert_eq!(replies[7]["result"]["seenMode"], "stroke");
+    assert_eq!(replies[7]["result"]["seenDelayMs"], 15);
 
     let file_tab = r.open(&window, "file:///tmp/secret.html");
     for method in ["tabs.pageDelta", "tabs.networkDelta", "tabs.act"] {

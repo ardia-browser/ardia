@@ -231,12 +231,15 @@ pub fn overlay_fill(kind: OverlayKind, include_pages: bool, picture_fresh: bool)
     }
 }
 
-#[cfg(target_os = "macos")]
-pub use mac::{can_record, close_player, open_player, start};
-
-#[cfg(not(target_os = "macos"))]
-pub fn can_record() -> bool {
-    false
+cfg_select! {
+    target_os = "macos" => {
+        pub use mac::{can_record, close_player, open_player, start};
+    }
+    _ => {
+        pub fn can_record() -> bool {
+            false
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -464,18 +467,7 @@ mod mac {
         }
     }
 
-    fn ns_window_of(window: &mut Window) -> Option<Retained<AnyObject>> {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let handle = HasWindowHandle::window_handle(window).ok()?;
-        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-            return None;
-        };
-        let view = appkit.ns_view.as_ptr().cast::<AnyObject>();
-        unsafe {
-            let ns_window: *mut AnyObject = msg_send![view, window];
-            Retained::retain(ns_window)
-        }
-    }
+    use crate::host_window::backend::ns_window_of;
 
     fn content_view(window: &AnyObject) -> Option<Retained<AnyObject>> {
         unsafe {

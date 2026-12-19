@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use ardia_engine::{DownloadItem, Services};
+use ardia_engine::{DownloadItem, EngineTabId, Services, TabInfo};
 use ardia_state::actions::Action;
-use ardia_state::downloads::Download;
-use ardia_state::windows::Popover;
+use ardia_state::downloads::{Download, DownloadList};
+use ardia_state::windows::{Popover, WindowKind};
 use ardia_state::{BrowserState, WindowId};
 use serde_json::Value;
 
@@ -63,7 +63,11 @@ pub fn downloads_panel_opens_for(
     if before.is_some() && !held {
         return None;
     }
-    let window = state.focus_order.first()?;
+    let window = state.focus_order.iter().find(|window| {
+        state
+            .window(window.as_str())
+            .is_some_and(|w| w.kind != WindowKind::LittleArdia)
+    })?;
     let chrome = &state.window(window.as_str())?.chrome;
     if chrome.popover.is_some()
         || !ardia_state::downloads::download_visible_in(state, listed, window)
@@ -71,6 +75,19 @@ pub fn downloads_panel_opens_for(
         return None;
     }
     Some((window.clone(), held))
+}
+
+pub fn closes_little_on_download(
+    kind: WindowKind,
+    tabs_in_window: usize,
+    other_windows: usize,
+    info: &TabInfo,
+) -> bool {
+    kind == WindowKind::LittleArdia
+        && tabs_in_window == 1
+        && other_windows > 0
+        && !info.closed
+        && (info.committed_url.is_empty() || info.committed_url == "about:blank")
 }
 
 pub fn listed_items(answer: &Value) -> Vec<DownloadItem> {
@@ -137,10 +154,10 @@ impl AppCoordinator {
         crate::app_icon_choice::reclaim_dock_tile();
         let item = self.note_download_item(item);
         let mut download = state_download(profile, &item);
-        self.open_if_done(&download);
         let before = self.store().snapshot();
         let shown = before.downloads.get(&item.id).cloned();
         let seen_before = shown.is_some() || before.downloads.has_ended(&item.id);
+        self.open_if_done(&download, !listed && !seen_before);
         self.note_downloaded_file(shown.as_ref(), &mut download);
         self.dispatch_quietly(Action::UpsertDownload {
             download: Box::new(download.clone()),
@@ -159,6 +176,43 @@ impl AppCoordinator {
         );
         self.note_download_for_hooks(&download);
         self.note_downloads_without_windows();
+    }
+
+    pub(crate) fn close_little_page_that_became_download(&self, engine_tab: EngineTabId) {
+        let Some(tab) = self.state_tab(engine_tab) else {
+            return;
+        };
+        let state = self.store().snapshot();
+        let Some(listed) = state.tab(tab.as_str()) else {
+            return;
+        };
+        let Some(kind) = state.window(listed.window_id.as_str()).map(|w| w.kind) else {
+            return;
+        };
+        let tabs = state
+            .tabs
+            .values()
+            .filter(|other| other.window_id == listed.window_id)
+            .count();
+        let others = state
+            .windows
+            .values()
+            .filter(|other| other.kind != WindowKind::LittleArdia)
+            .count();
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        let Ok(info) = engine.tab_info(engine_tab) else {
+            return;
+        };
+        if !closes_little_on_download(kind, tabs, others, &info) {
+            return;
+        }
+        ardia_telemetry::counts::count("little_ardia_download_closed_window");
+        self.dispatch_quietly(Action::CloseTabs {
+            tabs: vec![tab],
+            last_closes_window: true,
+        });
     }
 
     pub(crate) fn open_downloads_panel_for(&self, before: Option<&Download>, incoming: &Download) {
@@ -231,6 +285,12 @@ impl AppCoordinator {
             if scratch {
                 keep_downloads_in(engine.as_ref(), &dir, data_dir.as_deref()).await;
             }
+            let Some(before) = me
+                .upgrade()
+                .map(|app| app.store().snapshot().downloads.clone())
+            else {
+                return;
+            };
             let answer = Services::new(engine.as_ref(), &dir)
                 .downloads()
                 .list()
@@ -240,7 +300,13 @@ impl AppCoordinator {
             };
             match answer {
                 Ok(answer) => {
+                    let after = me.store().snapshot().downloads.clone();
                     for item in listed_items(&answer).into_iter().rev() {
+                        if !std::sync::Arc::ptr_eq(&before, &after)
+                            && changed_during_list(&before, &after, &item.id)
+                        {
+                            continue;
+                        }
                         if first || relisted_still_applies(&me.store().snapshot().downloads, &item)
                         {
                             me.engine_download_listed(Some(dir.clone()), item);
@@ -264,10 +330,13 @@ impl AppCoordinator {
     }
 }
 
-fn relisted_still_applies(
-    downloads: &ardia_state::downloads::DownloadList,
-    item: &DownloadItem,
-) -> bool {
+fn changed_during_list(before: &DownloadList, after: &DownloadList, id: &str) -> bool {
+    before.get(id) != after.get(id)
+        || before.was_removed(id) != after.was_removed(id)
+        || before.has_ended(id) != after.has_ended(id)
+}
+
+fn relisted_still_applies(downloads: &DownloadList, item: &DownloadItem) -> bool {
     let listed_active = ardia_state::downloads::DownloadState::from_key(&item.state)
         == Some(ardia_state::downloads::DownloadState::Downloading);
     match downloads.get(&item.id) {
@@ -282,11 +351,7 @@ mod tests {
     use serde_json::json;
 
     fn panel_app() -> (std::sync::Arc<AppCoordinator>, WindowId, String) {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("downloads-panel"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -374,6 +439,43 @@ mod tests {
     }
 
     #[test]
+    fn the_downloads_panel_skips_a_focused_little_ardia_window() {
+        let (app, window, profile) = panel_app();
+        let little = app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::LittleArdia,
+                profile: None,
+                url: Some("https://dl.example/file.pdf".into()),
+                frame: None,
+            })
+            .ok()
+            .and_then(|outcome| outcome.window)
+            .expect("Little Ardia");
+        app.dispatch_action(Action::FocusWindow {
+            window: little.clone(),
+        })
+        .expect("focused");
+        see(&app, row("one", &profile, json!({})));
+        assert_eq!(popover(&app, &little), None);
+        assert_eq!(popover(&app, &window), Some(Popover::Downloads));
+    }
+
+    #[test]
+    fn a_lone_blank_little_ardia_tab_closes_when_its_navigation_becomes_a_download() {
+        let blank = TabInfo::default();
+        let loaded = TabInfo {
+            committed_url: "https://page.example/".into(),
+            ..TabInfo::default()
+        };
+        let little = WindowKind::LittleArdia;
+        assert!(closes_little_on_download(little, 1, 1, &blank));
+        assert!(!closes_little_on_download(little, 1, 1, &loaded));
+        assert!(!closes_little_on_download(little, 2, 1, &blank));
+        assert!(!closes_little_on_download(little, 1, 0, &blank));
+        assert!(!closes_little_on_download(WindowKind::Main, 1, 1, &blank));
+    }
+
+    #[test]
     fn a_download_held_for_keep_or_discard_opens_the_panel_once() {
         let _sharing = crate::telemetry::test_client::start(true);
         let on = ardia_telemetry::consent_now();
@@ -454,6 +556,18 @@ mod tests {
             scratch_download_folder(true, None, Some(home), "/Users/someone/Downloads"),
             None
         );
+    }
+
+    #[test]
+    fn a_delayed_download_snapshot_cannot_undo_new_progress_or_completion() {
+        let mut before = DownloadList::default();
+        before.upsert(row("one", "", json!({})));
+        let mut after = before.clone();
+        after.upsert(row("one", "", json!({"received":1})));
+        after.end("two".into());
+        assert!(changed_during_list(&before, &after, "one"));
+        assert!(changed_during_list(&before, &after, "two"));
+        assert!(!changed_during_list(&before, &after, "three"));
     }
 
     #[test]

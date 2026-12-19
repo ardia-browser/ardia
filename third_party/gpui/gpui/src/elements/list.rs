@@ -9,9 +9,9 @@
 
 use crate::{
     Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase, Edges,
-    Element, EntityId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
-    Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size, Style, StyleRefinement, Styled,
-    Window, point, px, size,
+    Element, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, Overflow,
+    Pixels, Point, ScrollDelta, ScrollEvent, Size, Style, StyleRefinement, Styled, Window, point,
+    px, size,
 };
 use collections::VecDeque;
 use refineable::Refineable as _;
@@ -243,6 +243,10 @@ pub(crate) enum ListItem {
 }
 
 impl ListItem {
+    fn measurement_changed(&self, size: Size<Pixels>, ready: bool) -> bool {
+        self.size_hint() != Some(size) || self.size().is_some() != ready
+    }
+
     pub(crate) fn with_measurement(&self, size: Size<Pixels>, ready: bool) -> Self {
         if ready {
             Self::Measured {
@@ -900,7 +904,7 @@ impl StateInner {
         scroll_top: &ListOffset,
         height: Pixels,
         delta: Point<Pixels>,
-        current_view: EntityId,
+        wheel: &crate::fast::layers::lists::ListWheel,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -951,8 +955,7 @@ impl StateInner {
             );
         }
 
-        crate::fast::layers::invalidate::note_list_scrolled(window, &self.version, current_view);
-        cx.notify(current_view);
+        wheel.notify(window, &self.version, cx);
     }
 
     pub(crate) fn logical_scroll_top(&self) -> ListOffset {
@@ -1084,6 +1087,7 @@ impl StateInner {
     ) -> LayoutItemsResponse {
         let old_items = self.items.clone();
         let mut measured_items = VecDeque::new();
+        let mut any_measurement_changed = false;
         let mut item_layouts = VecDeque::new();
         let mut rendered_height = padding.top;
         let mut max_item_width = px(0.);
@@ -1172,6 +1176,7 @@ impl StateInner {
             rendered_height += size.height;
             max_item_width = max_item_width.max(size.width);
             provisional |= !ready;
+            any_measurement_changed |= item.measurement_changed(size, ready);
             measured_items.push_back(item.with_measurement(size, ready));
             if !ready && visible_height >= available_height {
                 break;
@@ -1202,6 +1207,7 @@ impl StateInner {
                     let ready = self.is_item_ready(item_index, cx);
                     provisional |= !ready;
                     rendered_height += element_size.height;
+                    any_measurement_changed |= item.measurement_changed(element_size, ready);
                     measured_items.push_front(item.with_measurement(element_size, ready));
                     item_layouts.push_front(ItemLayout {
                         index: item_index,
@@ -1270,6 +1276,7 @@ impl StateInner {
 
                     leading_overdraw += size.height;
                     let ready = self.is_item_ready(cursor.start().0, cx);
+                    any_measurement_changed |= item.measurement_changed(size, ready);
                     measured_items.push_front(item.with_measurement(size, ready));
                     if !ready {
                         break;
@@ -1280,13 +1287,15 @@ impl StateInner {
             }
         }
 
-        let measured_range = cursor.start().0..(cursor.start().0 + measured_items.len());
-        let mut cursor = old_items.cursor::<Count>(());
-        let mut new_items = cursor.slice(&Count(measured_range.start), Bias::Right);
-        new_items.extend(measured_items, ());
-        cursor.seek(&Count(measured_range.end), Bias::Right);
-        new_items.append(cursor.suffix(), ());
-        self.items = new_items;
+        if any_measurement_changed {
+            let measured_range = cursor.start().0..(cursor.start().0 + measured_items.len());
+            let mut cursor = old_items.cursor::<Count>(());
+            let mut new_items = cursor.slice(&Count(measured_range.start), Bias::Right);
+            new_items.extend(measured_items, ());
+            cursor.seek(&Count(measured_range.end), Bias::Right);
+            new_items.append(cursor.suffix(), ());
+            self.items = new_items;
+        }
 
         // If follow_tail mode is on but the user scrolled away
         // (is_following is false), check whether the current scroll
@@ -1646,12 +1655,13 @@ impl Element for List {
         let state = &mut *self.state.0.borrow_mut();
         state.reset = false;
 
-        let mut style = Style::default();
-        style.refine(&self.style);
-
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-
-        let padding = content_insets(&style, bounds.size, window.current_rem_size());
+        let mut padding = Edges::<crate::DefiniteLength>::zero();
+        padding.refine(&self.style.padding);
+        let mut border = Edges::<crate::AbsoluteLength>::zero();
+        border.refine(&self.style.border_widths);
+        let rem_size = window.current_rem_size();
+        let padding = padding.to_pixels(bounds.size.into(), rem_size) + border.to_pixels(rem_size);
 
         // If the width of the list or the list content insets have changed,
         // invalidate all cached item heights
@@ -1729,7 +1739,7 @@ impl Element for List {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let current_view = window.current_view();
+        let wheel = crate::fast::layers::lists::ListWheel::new(window, &self.state);
 
         // Register the scroll listener before painting children so that, in
         // the bubble phase (which runs in reverse registration order),
@@ -1749,7 +1759,7 @@ impl Element for List {
                     &scroll_top,
                     height,
                     pixel_delta,
-                    current_view,
+                    &wheel,
                     window,
                     cx,
                 )

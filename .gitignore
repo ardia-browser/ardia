@@ -60,12 +60,12 @@ __pycache__/
 apps/browser/sim-out/
 
 /packages/core-rs/target/
-/packages/plugin-broker/target/
 
 /target
 
 *.db
+report.*.json
+apps/site/public/demo/*.wasm
 training/gpu/sft*/
 training/gpu/student-lora*/
 training/gpu/
-report.*.json

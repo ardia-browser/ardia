@@ -7,6 +7,8 @@
 //! call to it. The logic itself is written here, one file per topic.
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
+pub(crate) mod click_count;
+#[cfg(any(feature = "wayland", feature = "x11"))]
 pub(crate) mod composition;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(crate) mod popup_host;
@@ -14,6 +16,8 @@ pub(crate) mod popup_host;
 pub(crate) mod wayland_connection;
 #[cfg(feature = "wayland")]
 pub(crate) mod wayland_viewport;
+#[cfg(feature = "wayland")]
+pub(crate) mod wayland_wheel;
 #[cfg(feature = "x11")]
 pub(crate) mod x11_compositor;
 #[cfg(feature = "x11")]
@@ -22,6 +26,8 @@ pub(crate) mod x11_focus;
 pub(crate) mod x11_pointer_exit;
 #[cfg(feature = "x11")]
 pub(crate) mod x11_scale;
+#[cfg(feature = "x11")]
+pub(crate) mod x11_unseen_presses;
 #[cfg(feature = "x11")]
 pub(crate) mod x11_window_move;
 #[cfg(feature = "x11")]

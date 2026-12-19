@@ -43,18 +43,41 @@ pub const NOTICE_ID: &str = "handoff:card";
 pub const AGENT_ECHO: std::time::Duration = std::time::Duration::from_secs(1);
 pub const CURSOR_FOR: std::time::Duration = std::time::Duration::from_secs(2);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputStamp {
+    pub at: std::time::Instant,
+    pub seq: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct AgentInput {
     pub connection: u64,
-    pub at: std::time::Instant,
-    pub point: Option<(i32, i32)>,
+    pub at: Option<std::time::Instant>,
+    pub seq: u64,
+    pub point: Option<((i32, i32), std::time::Instant)>,
+    pub point_seq: u64,
+}
+
+impl AgentInput {
+    fn fresh(connection: u64, seq: u64) -> Self {
+        Self {
+            connection,
+            at: None,
+            seq,
+            point: None,
+            point_seq: 0,
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct HandoffBook {
     by_tab: HashMap<TabId, Pending>,
     noticed: Option<String>,
+    noticed_asked: u64,
+    notices_asked: u64,
     inputs: HashMap<TabId, AgentInput>,
+    inputs_sent: u64,
 }
 
 impl HandoffBook {
@@ -121,8 +144,9 @@ impl HandoffBook {
         }
     }
 
-    pub fn notice(&mut self, id: &str) {
+    pub fn notice(&mut self, id: &str, asked: u64) {
         self.noticed = Some(id.to_owned());
+        self.noticed_asked = asked;
     }
 
     pub fn noticed(&self, id: &str) -> bool {
@@ -137,25 +161,92 @@ impl HandoffBook {
         true
     }
 
-    pub fn note_input(&mut self, tab: TabId, input: AgentInput) {
+    pub fn ask_notice(&mut self) -> u64 {
+        self.notices_asked += 1;
+        self.notices_asked
+    }
+
+    pub fn may_notice(&self, asked: u64) -> bool {
+        self.noticed.is_none() || self.noticed_asked < asked
+    }
+
+    pub fn note_input(
+        &mut self,
+        tab: TabId,
+        connection: u64,
+        at: std::time::Instant,
+    ) -> InputStamp {
+        self.inputs_sent += 1;
+        let stamp = InputStamp {
+            at,
+            seq: self.inputs_sent,
+        };
+        let mut input = self
+            .inputs
+            .get(&tab)
+            .filter(|input| input.connection == connection)
+            .cloned()
+            .unwrap_or_else(|| AgentInput::fresh(connection, stamp.seq));
+        input.at = Some(at);
+        input.seq = stamp.seq;
         self.inputs.insert(tab, input);
+        stamp
+    }
+
+    pub fn land_input(
+        &mut self,
+        tab: TabId,
+        connection: u64,
+        stamp: InputStamp,
+        at: std::time::Instant,
+        point: Option<(i32, i32)>,
+    ) -> bool {
+        let input = self
+            .inputs
+            .entry(tab)
+            .or_insert_with(|| AgentInput::fresh(connection, stamp.seq));
+        if input.connection != connection {
+            if stamp.seq < input.seq.max(input.point_seq) {
+                return false;
+            }
+            *input = AgentInput::fresh(connection, stamp.seq);
+        }
+        input.at = Some(at);
+        input.seq = stamp.seq;
+        match point {
+            Some(point) if stamp.seq >= input.point_seq => {
+                input.point = Some((point, at));
+                input.point_seq = stamp.seq;
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn input(&self, tab: &TabId) -> Option<&AgentInput> {
         self.inputs.get(tab)
     }
 
-    pub fn clear_input(&mut self, connection: u64, tab: &TabId, at: std::time::Instant) -> bool {
-        if self
-            .inputs
-            .get(tab)
-            .is_some_and(|input| input.connection == connection && input.at == at)
-        {
-            self.inputs.remove(tab);
-            true
-        } else {
-            false
+    pub fn clear_input(&mut self, connection: u64, tab: &TabId, stamp: InputStamp) -> bool {
+        let Some(input) = self.inputs.get_mut(tab) else {
+            return false;
+        };
+        if input.connection != connection || input.seq != stamp.seq {
+            return false;
         }
+        input.at = None;
+        if input.point.is_none() {
+            self.inputs.remove(tab);
+        }
+        true
+    }
+
+    pub fn has_inputs(&self) -> bool {
+        !self.inputs.is_empty()
+    }
+
+    pub fn forget_inputs_where(&mut self, gone: impl Fn(&TabId) -> bool) {
+        self.inputs.retain(|tab, _| !gone(tab));
     }
 
     pub fn forget_inputs_of(&mut self, connection: u64) -> bool {
@@ -260,7 +351,8 @@ impl AppCoordinator {
             let echo = bridge
                 .handoffs
                 .input(tab)
-                .is_some_and(|input| now.saturating_duration_since(input.at) < AGENT_ECHO);
+                .and_then(|input| input.at)
+                .is_some_and(|at| now.saturating_duration_since(at) < AGENT_ECHO);
             !echo && bridge.handoffs.collapse(tab, None)
         };
         if collapsed {
@@ -269,23 +361,26 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn note_agent_input(
+    pub(crate) fn note_agent_input(&self, connection: u64, tab: TabId) -> InputStamp {
+        let at = self.clock_now();
+        self.bridge.lock().handoffs.note_input(tab, connection, at)
+    }
+
+    pub(crate) fn land_agent_input(
         &self,
         connection: u64,
         tab: TabId,
+        stamp: InputStamp,
         point: Option<(i32, i32)>,
-    ) -> std::time::Instant {
+    ) {
         let at = self.clock_now();
-        self.bridge.lock().handoffs.note_input(
-            tab,
-            AgentInput {
-                connection,
-                at,
-                point,
-            },
-        );
-        if point.is_none() {
-            return at;
+        let drew = self
+            .bridge
+            .lock()
+            .handoffs
+            .land_input(tab, connection, stamp, at, point);
+        if !drew {
+            return;
         }
         self.signal.emit(HostTopics::PAGE);
         let weak = self.weak();
@@ -300,11 +395,15 @@ impl AppCoordinator {
                 c.signal.emit(HostTopics::PAGE);
             }
         });
-        at
     }
 
-    pub(crate) fn clear_agent_input(&self, connection: u64, tab: &TabId, at: std::time::Instant) {
-        if self.bridge.lock().handoffs.clear_input(connection, tab, at) {
+    pub(crate) fn clear_agent_input(&self, connection: u64, tab: &TabId, stamp: InputStamp) {
+        if self
+            .bridge
+            .lock()
+            .handoffs
+            .clear_input(connection, tab, stamp)
+        {
             self.signal.emit(HostTopics::PAGE);
         }
     }
@@ -315,8 +414,9 @@ impl AppCoordinator {
             .lock()
             .handoffs
             .input(tab)
-            .filter(|input| now.saturating_duration_since(input.at) < CURSOR_FOR)
             .and_then(|input| input.point)
+            .filter(|(_, at)| now.saturating_duration_since(*at) < CURSOR_FOR)
+            .map(|(point, _)| point)
     }
 
     pub(crate) fn forget_agent_inputs(&self, connection: u64) {
@@ -325,14 +425,14 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn notice_handoff(&self, tab: &TabId, window: &ardia_state::WindowId, id: &str) {
-        let notifier = self.web_notifier();
-        if notifier.app_active() && self.focused_window().as_ref() == Some(window) {
+    pub(crate) fn notice_handoff(&self, tab: &TabId, id: &str) {
+        if self.config.background || self.person_sees_tab(tab) {
             return;
         }
+        let asked = self.bridge.lock().handoffs.ask_notice();
+        let notifier = self.web_notifier();
         let weak = self.weak();
         let tab = tab.clone();
-        let window = window.clone();
         let id = id.to_owned();
         notifier.allows_posts(Box::new(move |allowed| {
             if !allowed {
@@ -342,12 +442,25 @@ impl AppCoordinator {
             let Some(c) = weak.upgrade() else {
                 return;
             };
-            c.post(move |c| c.post_handoff_notice(&tab, &window, &id));
+            c.post(move |c| c.post_handoff_notice(&tab, &id, asked));
         }));
     }
 
-    fn post_handoff_notice(&self, tab: &TabId, window: &ardia_state::WindowId, id: &str) {
-        if self.web_notifier().app_active() && self.focused_window().as_ref() == Some(window) {
+    fn person_sees_tab(&self, tab: &TabId) -> bool {
+        let Some(window) = self
+            .store()
+            .snapshot()
+            .tab(tab.as_str())
+            .map(|shown| shown.window_id.clone())
+        else {
+            return false;
+        };
+        let keyed = self.platform_window() == Some(window);
+        keyed && (!ardia_platform::OsKind::current().is_mac() || self.web_notifier().app_active())
+    }
+
+    fn post_handoff_notice(&self, tab: &TabId, id: &str, asked: u64) {
+        if !self.bridge.lock().handoffs.may_notice(asked) || self.person_sees_tab(tab) {
             return;
         }
         let Some(card) = self
@@ -365,7 +478,7 @@ impl AppCoordinator {
             .tab(tab.as_str())
             .map(|shown| site_of(&shown.url))
             .unwrap_or(card.site);
-        self.bridge.lock().handoffs.notice(id);
+        self.bridge.lock().handoffs.notice(id, asked);
         ardia_telemetry::counts::count("cli_handoff_notices");
         self.web_notifier()
             .post_rich(&crate::notifications::RichNotification {
@@ -401,11 +514,20 @@ impl AppCoordinator {
     }
 
     pub(crate) fn end_closed_handoffs(&self) {
-        let held = self.bridge.lock().handoffs.entries();
-        if held.is_empty() {
+        let (held, inputs) = {
+            let bridge = self.bridge.lock();
+            (bridge.handoffs.entries(), bridge.handoffs.has_inputs())
+        };
+        if held.is_empty() && !inputs {
             return;
         }
         let state = self.store().snapshot();
+        if inputs {
+            self.bridge
+                .lock()
+                .handoffs
+                .forget_inputs_where(|tab| state.tab(tab.as_str()).is_none());
+        }
         for (tab, id) in held {
             if state.tab(tab.as_str()).is_none() {
                 self.end_handoff(&tab, &id, Outcome::Closed);
@@ -500,11 +622,7 @@ mod tests {
 
     #[test]
     fn a_tab_that_closed_before_its_handoff_began_answers_closed_at_once() {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("handoff-gone"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -545,28 +663,121 @@ mod tests {
         let mut book = HandoffBook::default();
         let at = std::time::Instant::now();
         for (tab, connection) in [("a", 1), ("b", 2)] {
-            book.note_input(
-                TabId::new(tab),
-                AgentInput {
-                    connection,
-                    at,
-                    point: Some((1, 2)),
-                },
-            );
+            let stamp = book.note_input(TabId::new(tab), connection, at);
+            book.land_input(TabId::new(tab), connection, stamp, at, Some((1, 2)));
         }
         assert!(book.forget_inputs_of(1));
         assert!(!book.forget_inputs_of(1));
         assert!(book.input(&TabId::new("a")).is_none());
         assert!(book.input(&TabId::new("b")).is_some());
+        book.forget_inputs_where(|tab| tab.as_str() == "b");
+        assert!(!book.has_inputs(), "a closed tab's input goes with it");
+    }
+
+    #[test]
+    fn a_later_input_keeps_the_last_point_and_a_refused_one_drops_only_its_echo() {
+        let mut book = HandoffBook::default();
+        let tab = TabId::new("a");
+        let clicked = std::time::Instant::now();
+        let click = book.note_input(tab.clone(), 1, clicked);
+        assert!(book.land_input(tab.clone(), 1, click, clicked, Some((5, 6))));
+        let typed = clicked + std::time::Duration::from_millis(300);
+        let typing = book.note_input(tab.clone(), 1, typed);
+        let input = book.input(&tab).expect("an input");
+        assert_eq!(input.at, Some(typed));
+        assert_eq!(
+            input.point,
+            Some(((5, 6), clicked)),
+            "typing keeps the click's dot and its own time"
+        );
+        assert!(
+            !book.clear_input(1, &tab, click),
+            "an older stamp clears nothing"
+        );
+        assert!(book.clear_input(1, &tab, typing));
+        let input = book.input(&tab).expect("the dot stays");
+        assert_eq!(input.at, None, "a refused input is no echo");
+        assert_eq!(input.point, Some(((5, 6), clicked)));
+        let other = book.note_input(tab.clone(), 2, typed);
+        assert_eq!(
+            book.input(&tab).and_then(|input| input.point),
+            None,
+            "another connection's dot isn't kept"
+        );
+        assert!(book.clear_input(2, &tab, other));
+        assert!(book.input(&tab).is_none());
+    }
+
+    #[test]
+    fn a_late_reply_never_moves_the_dot_back_to_an_older_click() {
+        let mut book = HandoffBook::default();
+        let tab = TabId::new("a");
+        let at = std::time::Instant::now();
+        let first = book.note_input(tab.clone(), 1, at);
+        let second = book.note_input(tab.clone(), 1, at);
+        let later = at + std::time::Duration::from_millis(50);
+        assert!(book.land_input(tab.clone(), 1, second, later, Some((90, 90))));
+        assert!(
+            !book.land_input(tab.clone(), 1, first, later, Some((10, 10))),
+            "the first click answered last"
+        );
+        assert_eq!(
+            book.input(&tab).and_then(|input| input.point),
+            Some(((90, 90), later))
+        );
+    }
+
+    #[test]
+    fn an_older_notice_waits_only_while_a_newer_one_is_up() {
+        let mut book = HandoffBook::default();
+        let first = book.ask_notice();
+        let second = book.ask_notice();
+        assert!(book.may_notice(second));
+        book.notice("b", second);
+        assert!(
+            !book.may_notice(first),
+            "an older handoff's late answer never replaces the newer notice"
+        );
+        assert!(book.forget_notice("b"));
+        assert!(
+            book.may_notice(first),
+            "once the newer handoff ends, the older one still waiting gets its notice"
+        );
+    }
+
+    #[test]
+    fn a_refused_newer_input_keeps_the_echo_of_an_older_one_that_landed() {
+        let mut book = HandoffBook::default();
+        let tab = TabId::new("a");
+        let at = std::time::Instant::now();
+        let first = book.note_input(tab.clone(), 1, at);
+        let second = book.note_input(tab.clone(), 1, at);
+        let landed = at + std::time::Duration::from_millis(40);
+        book.land_input(tab.clone(), 1, first, landed, Some((3, 4)));
+        assert!(
+            !book.clear_input(1, &tab, second),
+            "the echo now belongs to the click that landed"
+        );
+        assert_eq!(book.input(&tab).and_then(|input| input.at), Some(landed));
+    }
+
+    #[test]
+    fn another_connections_late_reply_never_moves_the_dot_back() {
+        let mut book = HandoffBook::default();
+        let tab = TabId::new("a");
+        let at = std::time::Instant::now();
+        let older = book.note_input(tab.clone(), 1, at);
+        let newer = book.note_input(tab.clone(), 2, at);
+        assert!(book.land_input(tab.clone(), 2, newer, at, Some((50, 50))));
+        assert!(!book.land_input(tab.clone(), 1, older, at, Some((5, 5))));
+        let input = book.input(&tab).expect("an input");
+        assert_eq!(input.connection, 2);
+        assert_eq!(input.point, Some(((50, 50), at)));
     }
 
     #[test]
     fn clicking_the_handoff_notice_shows_its_tab_before_raising_the_app() {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("handoff-notice"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -626,11 +837,7 @@ mod tests {
 
     #[test]
     fn an_update_from_before_a_tab_existed_never_ends_its_handoff() {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("handoff-stale"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -669,6 +876,7 @@ mod tests {
                 tabs: Vec::new(),
                 windows: Vec::new(),
                 profiles: Vec::new(),
+                history_deleted_profiles: Vec::new(),
                 groups: Vec::new(),
                 closed_cast_dialogs: Vec::new(),
                 splits: Vec::new(),
@@ -676,6 +884,7 @@ mod tests {
                 in_memory: false,
                 page_details_only: false,
                 progress_only: false,
+                download_change: ardia_state::actions::DownloadChange::Rows,
             }),
             state: before_the_tab,
             stamp: None,
@@ -703,11 +912,7 @@ mod tests {
 
         fn opened(cx: &mut TestAppContext) -> (Arc<AppCoordinator>, TabId, AnyWindowHandle) {
             cx.update(ardia_ui::bind_global_keybindings);
-            let store = Arc::new(ardia_state::BrowserStore::in_memory(
-                ardia_state::BrowserState::from_session(
-                    ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                    1_795_000_000_000,
-                ),
+            let store = Arc::new(crate::test_fixtures::fresh_store(
                 ardia_state::ids::IdGen::with_launch("handoff-card"),
             ));
             let engine: Arc<dyn ardia_engine::BrowserEngine> =
@@ -853,7 +1058,8 @@ mod tests {
             let (app, tab, handle) = opened(cx);
             let _answer = handed(&app, &tab);
             settle(&app, cx);
-            app.note_agent_input(7, tab.clone(), Some((20, 30)));
+            let stamp = app.note_agent_input(7, tab.clone());
+            app.land_agent_input(7, tab.clone(), stamp, Some((20, 30)));
             app.person_pressed_page(&tab);
             settle(&app, cx);
             assert!(shows(cx, handle, "handoff-card"), "the card stays open");

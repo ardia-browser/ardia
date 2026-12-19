@@ -6,8 +6,31 @@ use crate::windows::WindowKind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
+use std::sync::Arc;
+
+#[cfg(unix)]
+#[path = "downloads/unix.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "downloads/windows.rs"]
+mod platform;
 
 string_enum!(DownloadState { Downloading = "downloading", Finished = "finished", Failed = "failed", Cancelled = "cancelled" } default Downloading);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadFailureReason {
+    AccessDenied,
+    DiskFull,
+    PathTooLong,
+    InvalidPath,
+    FileTooLarge,
+    File,
+    Blocked,
+    Network,
+    Server,
+    Transient,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +43,12 @@ pub struct Download {
     #[serde(default, deserialize_with = "json::lenient")]
     pub path: String,
     pub state: DownloadState,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::lenient_option"
+    )]
+    pub failure_reason: Option<DownloadFailureReason>,
     #[serde(default, deserialize_with = "json::lenient")]
     pub paused: bool,
     #[serde(
@@ -94,8 +123,21 @@ impl Download {
         })
     }
 
+    fn progress_bytes(&self) -> Option<(f64, f64)> {
+        if !self.total.is_finite() || self.total <= 0.0 {
+            return None;
+        }
+        let received = if self.received.is_finite() {
+            self.received.clamp(0.0, self.total)
+        } else {
+            0.0
+        };
+        Some((received, self.total))
+    }
+
     pub fn progress(&self) -> Option<f64> {
-        (self.total > 0.0).then(|| (self.received / self.total).clamp(0.0, 1.0))
+        let (received, total) = self.progress_bytes()?;
+        Some(received / total)
     }
 
     pub fn is_private(&self) -> bool {
@@ -110,11 +152,53 @@ impl Download {
         self.state == DownloadState::Downloading
     }
 
+    pub(crate) fn differs_only_in_progress(&self, next: &Download) -> bool {
+        let Download {
+            id,
+            url,
+            filename,
+            path,
+            state,
+            failure_reason,
+            paused,
+            dangerous,
+            received: _,
+            total,
+            speed: _,
+            mime_type,
+            profile,
+            off_the_record,
+            staging,
+            start_time,
+            file,
+            extra,
+        } = next;
+        self.state == DownloadState::Downloading
+            && *state == DownloadState::Downloading
+            && self.id == *id
+            && self.url == *url
+            && self.filename == *filename
+            && self.path == *path
+            && self.failure_reason == *failure_reason
+            && self.paused == *paused
+            && self.dangerous == *dangerous
+            && self.total == *total
+            && self.mime_type == *mime_type
+            && self.profile == *profile
+            && self.off_the_record == *off_the_record
+            && self.staging == *staging
+            && self.start_time == *start_time
+            && self.file == *file
+            && self.extra == *extra
+    }
+
     pub fn saved(&self) -> Download {
         let mut out = self.clone();
         if out.state == DownloadState::Downloading {
             out.state = DownloadState::Failed;
+            out.failure_reason = None;
         }
+        out.extra.shift_remove("failureReason");
         out.extra.shift_remove("stagingId");
         out.extra.shift_remove("destination");
         out
@@ -132,80 +216,7 @@ pub struct FileIdentity {
     modified_ns: Option<u64>,
 }
 
-#[cfg(windows)]
-const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-#[cfg(windows)]
-const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-
 impl FileIdentity {
-    #[cfg(unix)]
-    pub fn of(path: &str) -> Option<FileIdentity> {
-        if path.is_empty() {
-            return None;
-        }
-        std::fs::metadata(path)
-            .ok()
-            .map(|found| Self::from_metadata(&found))
-    }
-
-    #[cfg(unix)]
-    pub fn without_following(path: &str) -> Option<FileIdentity> {
-        if path.is_empty() {
-            return None;
-        }
-        std::fs::symlink_metadata(path)
-            .ok()
-            .map(|found| Self::from_metadata(&found))
-    }
-
-    #[cfg(unix)]
-    pub fn of_file(file: &std::fs::File) -> Option<FileIdentity> {
-        file.metadata()
-            .ok()
-            .map(|found| Self::from_metadata(&found))
-    }
-
-    #[cfg(unix)]
-    pub fn from_metadata(found: &std::fs::Metadata) -> FileIdentity {
-        use std::os::unix::fs::MetadataExt as _;
-        Self::with_id(found.dev(), found.ino(), found)
-    }
-
-    #[cfg(windows)]
-    pub fn of(path: &str) -> Option<FileIdentity> {
-        Self::opened(path, 0)
-    }
-
-    #[cfg(windows)]
-    pub fn without_following(path: &str) -> Option<FileIdentity> {
-        Self::opened(path, FILE_FLAG_OPEN_REPARSE_POINT)
-    }
-
-    #[cfg(windows)]
-    fn opened(path: &str, flags: u32) -> Option<FileIdentity> {
-        use std::os::windows::fs::OpenOptionsExt as _;
-        if path.is_empty() {
-            return None;
-        }
-        let file = std::fs::OpenOptions::new()
-            .access_mode(0)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | flags)
-            .open(path)
-            .ok()?;
-        Self::of_file(&file)
-    }
-
-    #[cfg(windows)]
-    pub fn of_file(file: &std::fs::File) -> Option<FileIdentity> {
-        let found = file.metadata().ok()?;
-        let info = winapi_util::file::information(winapi_util::HandleRef::from_file(file)).ok()?;
-        Some(Self::with_id(
-            info.volume_serial_number(),
-            info.file_index(),
-            &found,
-        ))
-    }
-
     fn with_id(device: u64, inode: u64, found: &std::fs::Metadata) -> FileIdentity {
         FileIdentity {
             device,
@@ -223,19 +234,7 @@ impl FileIdentity {
         if path.is_empty() {
             return None;
         }
-        let mut options = std::fs::OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt as _;
-            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-        }
-        let file = options.open(path).ok()?;
+        let file = platform::open_without_following(path).ok()?;
         let found = file.metadata().ok()?;
         if !found.file_type().is_file() {
             return None;
@@ -369,9 +368,50 @@ fn finite_start(download: &Download) -> Option<f64> {
     download.start_time.filter(|t| t.is_finite())
 }
 
+pub type DownloadIter<'a> =
+    std::iter::Map<std::slice::Iter<'a, Arc<Download>>, fn(&Arc<Download>) -> &Download>;
+
+#[derive(Clone, Copy, Debug)]
+pub struct DownloadRows<'a>(&'a [Arc<Download>]);
+
+impl<'a> DownloadRows<'a> {
+    pub fn iter(self) -> DownloadIter<'a> {
+        self.0.iter().map(Arc::as_ref as _)
+    }
+
+    pub fn len(self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn first(self) -> Option<&'a Download> {
+        self.0.first().map(Arc::as_ref)
+    }
+}
+
+impl<'a> IntoIterator for DownloadRows<'a> {
+    type Item = &'a Download;
+    type IntoIter = DownloadIter<'a>;
+
+    fn into_iter(self) -> DownloadIter<'a> {
+        self.iter()
+    }
+}
+
+impl std::ops::Index<usize> for DownloadRows<'_> {
+    type Output = Download;
+
+    fn index(&self, index: usize) -> &Download {
+        &self.0[index]
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DownloadList {
-    items: Vec<Download>,
+    items: Vec<Arc<Download>>,
     ended: HashSet<DownloadId>,
     removed: HashSet<DownloadId>,
 }
@@ -398,9 +438,10 @@ impl DownloadList {
                 d.id = DownloadId::from(format!("saved-{i}"));
                 if d.state == DownloadState::Downloading {
                     d.state = DownloadState::Failed;
+                    d.failure_reason = None;
                     d.staging = None;
                 }
-                d
+                Arc::new(d)
             })
             .collect();
         DownloadList {
@@ -410,8 +451,8 @@ impl DownloadList {
         }
     }
 
-    pub fn items(&self) -> &[Download] {
-        &self.items
+    pub fn items(&self) -> DownloadRows<'_> {
+        DownloadRows(&self.items)
     }
 
     pub fn len(&self) -> usize {
@@ -423,13 +464,13 @@ impl DownloadList {
     }
 
     pub fn get(&self, id: &str) -> Option<&Download> {
-        self.items.iter().find(|d| d.id == id)
+        self.items.iter().find(|d| d.id == id).map(Arc::as_ref)
     }
 
     pub fn upsert(&mut self, download: Download) {
         if let Some(index) = self.items.iter().position(|d| d.id == download.id) {
             if finite_start(&self.items[index]) == finite_start(&download) {
-                self.items[index] = download;
+                self.items[index] = Arc::new(download);
                 return;
             }
             self.items.remove(index);
@@ -442,7 +483,7 @@ impl DownloadList {
                 .map_or(0, |last_newer| last_newer + 1),
             None => 0,
         };
-        self.items.insert(at, download);
+        self.items.insert(at, Arc::new(download));
     }
 
     pub fn remove(&mut self, id: &str) -> bool {
@@ -496,28 +537,36 @@ impl DownloadList {
     }
 
     pub fn forget_ended(&mut self, gone: impl Fn(&Download) -> bool) -> Vec<Download> {
-        let (forgotten, kept): (Vec<Download>, Vec<Download>) =
-            std::mem::take(&mut self.items).into_iter().partition(gone);
+        let (forgotten, kept): (Vec<Arc<Download>>, Vec<Arc<Download>>) =
+            std::mem::take(&mut self.items)
+                .into_iter()
+                .partition(|d| gone(d));
         self.items = kept;
         self.ended.extend(forgotten.iter().map(|d| d.id.clone()));
-        forgotten
+        forgotten.into_iter().map(Arc::unwrap_or_clone).collect()
     }
 
     pub fn active_progress(&self) -> Option<f64> {
-        let active: Vec<&Download> = self
-            .items
+        let active = self
+            .items()
             .iter()
             .filter(|d| d.is_active() && !d.paused)
-            .collect();
-        let total: f64 = active.iter().map(|d| d.total).sum();
-        (total > 0.0).then(|| active.iter().map(|d| d.received).sum::<f64>() / total)
+            .filter_map(Download::progress_bytes);
+        let scale = active.clone().map(|(_, total)| total).reduce(f64::max)?;
+        let mut received = 0.0;
+        let mut total = 0.0;
+        for (bytes, size) in active {
+            received += bytes / scale;
+            total += size / scale;
+        }
+        Some((received / total).clamp(0.0, 1.0))
     }
 
     pub fn saved(&self) -> Vec<Download> {
         self.items
             .iter()
             .filter(|d| !d.is_private())
-            .map(Download::saved)
+            .map(|d| d.saved())
             .collect()
     }
 }
@@ -529,6 +578,46 @@ mod tests {
 
     fn real_row() -> Value {
         json!({"offTheRecord": false, "id": "saved-0", "startTime": 1795614276481.391, "filename": "clip.mp4", "dangerous": false, "total": 6315552, "sha256": "dd6b", "mimeType": "video/mp4", "path": "/Users/me/Downloads/clip.mp4", "paused": false, "state": "finished", "url": "https://x.example/clip.mp4", "error": null, "profile": "", "speed": 0, "received": 6315552})
+    }
+
+    #[test]
+    fn active_progress_counts_only_known_sizes_and_bounds_each_download() {
+        let mut list = DownloadList::default();
+        let row = |id: &str, received, total| {
+            let mut d: Download = serde_json::from_value(real_row()).unwrap();
+            d.id = DownloadId::new(id);
+            d.state = DownloadState::Downloading;
+            d.received = received;
+            d.total = total;
+            d
+        };
+        list.upsert(row("unknown", 240.0, 0.0));
+        assert_eq!(list.active_progress(), None);
+        list.upsert(row("known", 208.0, 208.0));
+        assert_eq!(list.active_progress(), Some(1.0));
+        list.upsert(row("known", 104.0, 208.0));
+        assert_eq!(list.active_progress(), Some(0.5));
+        list.upsert(row("over", 500.0, 104.0));
+        assert_eq!(list.active_progress(), Some(2.0 / 3.0));
+        list.upsert(row("known", f64::MAX, f64::MAX));
+        list.upsert(row("over", f64::NAN, f64::MAX));
+        assert_eq!(list.active_progress(), Some(0.5));
+    }
+
+    #[test]
+    fn progress_bounds_invalid_byte_counts() {
+        let mut d: Download = serde_json::from_value(real_row()).unwrap();
+        d.total = 100.0;
+        for received in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            d.received = received;
+            assert_eq!(d.progress(), Some(0.0));
+        }
+        d.received = 101.0;
+        assert_eq!(d.progress(), Some(1.0));
+        for total in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            d.total = total;
+            assert_eq!(d.progress(), None);
+        }
     }
 
     #[test]
@@ -549,9 +638,34 @@ mod tests {
     }
 
     #[test]
+    fn failed_downloads_round_trip_only_known_reasons() {
+        let mut row = json!({"id": "d", "state": "failed"});
+        for (reason, expected) in [
+            (None, None),
+            (Some("diskFull"), Some(DownloadFailureReason::DiskFull)),
+            (Some("unknown /private/path"), None),
+        ] {
+            if let Some(reason) = reason {
+                row["failureReason"] = json!(reason);
+            }
+            assert!(Download::row_is_valid(&row));
+            let download: Download = serde_json::from_value(row.clone()).unwrap();
+            assert_eq!(download.failure_reason, expected);
+            let saved = serde_json::to_value(download.saved()).unwrap();
+            assert_eq!(
+                saved.get("failureReason"),
+                expected.map(|_| json!("diskFull")).as_ref()
+            );
+            assert_eq!(serde_json::from_value::<Download>(saved).unwrap(), download);
+        }
+    }
+
+    #[test]
     fn saved_lists_drop_private_rows_and_fail_unfinished_ones() {
         let mut active: Download = serde_json::from_value(real_row()).unwrap();
         active.state = DownloadState::Downloading;
+        active.failure_reason = Some(DownloadFailureReason::Network);
+        assert_eq!(active.saved().failure_reason, None);
         active.url = "https://x.example/b".into();
         let mut private = active.clone();
         private.off_the_record = Some(true);
@@ -560,6 +674,7 @@ mod tests {
         let list = DownloadList::from_saved(vec![finished.clone(), finished, active, private]);
         assert_eq!(list.len(), 2);
         assert_eq!(list.items()[1].state, DownloadState::Failed);
+        assert_eq!(list.items()[1].failure_reason, None);
         assert_eq!(list.items()[1].id.as_str(), "saved-1");
         let mut list = list;
         let mut live: Download = serde_json::from_value(real_row()).unwrap();
@@ -668,8 +783,8 @@ mod tests {
         let mut updated_oldest = oldest;
         updated_oldest.received = 123.0;
         list.upsert(updated_oldest);
-        fn names(items: &[Download]) -> Vec<&str> {
-            items.iter().map(|d| d.filename.as_str()).collect()
+        fn names<'a>(items: impl IntoIterator<Item = &'a Download>) -> Vec<&'a str> {
+            items.into_iter().map(|d| d.filename.as_str()).collect()
         }
         assert_eq!(
             names(list.items()),
@@ -766,3 +881,6 @@ mod tests {
         assert_eq!(ids(&list), ["b", "a"]);
     }
 }
+
+#[cfg(kani)]
+mod proofs;

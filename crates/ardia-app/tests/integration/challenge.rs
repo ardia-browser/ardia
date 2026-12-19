@@ -10,15 +10,17 @@ use ardia_app::control_peer::Policy;
 use ardia_app::control_scope::{ControlScope, Entered};
 use ardia_app::ipc::socket::ControlServer;
 use ardia_app::{AppCoordinator, CoordinatorConfig};
-use ardia_engine::{BrowserEngine, EngineError, EngineEvent, MockBrowserEngine, ServiceEvent};
+use ardia_engine::{
+    BrowserEngine, EngineError, EngineEvent, EngineTabId, MockBrowserEngine, ServiceEvent,
+};
 use ardia_state::actions::{Action, NewTab};
-use ardia_state::ids::IdGen;
-use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserState, BrowserStore, TabId, WindowId};
+use ardia_state::{TabId, WindowId};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+
+use crate::common::fresh_store;
 
 const POLICY_OFF: &str = "DevTools is turned off for this tab by your administrator";
 
@@ -33,6 +35,10 @@ struct Page {
     next_session: i64,
     contexts: HashMap<i64, Value>,
     refuse_open: Option<String>,
+    commit_on_open: Option<EngineTabId>,
+    live: usize,
+    peak: usize,
+    looked_at: std::collections::HashSet<String>,
 }
 
 fn row(provider: &str, kind: &str) -> usize {
@@ -73,13 +79,7 @@ impl Rig {
         let dir = tempfile::tempdir().expect("dir");
         let engine = Arc::new(MockBrowserEngine::started());
         let shared: Arc<dyn BrowserEngine> = engine.clone();
-        let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("challenge"),
-        ));
+        let store = Arc::new(fresh_store("challenge"));
         let config = CoordinatorConfig {
             data_dir: Some(dir.path().to_path_buf()),
             ..CoordinatorConfig::default()
@@ -274,7 +274,8 @@ impl Rig {
 
 fn serve_page(engine: &Arc<MockBrowserEngine>, page: &Arc<Mutex<Page>>) {
     let opening = page.clone();
-    engine.set_service_handler("ac_cli_devtools_open", move |_, _| {
+    let reloading = Arc::downgrade(engine);
+    engine.set_service_handler("ac_cli_devtools_open", move |_, args| {
         let mut page = opening.lock();
         if let Some(message) = page.refuse_open.clone() {
             return Err(EngineError::Service {
@@ -282,13 +283,21 @@ fn serve_page(engine: &Arc<MockBrowserEngine>, page: &Arc<Mutex<Page>>) {
                 message,
             });
         }
+        if let (Some(tab), Some(engine)) = (page.commit_on_open.take(), reloading.upgrade()) {
+            engine.emit(EngineEvent::DocumentCommitted { tab });
+        }
         page.opened += 1;
+        page.live += 1;
+        page.peak = page.peak.max(page.live);
+        page.looked_at.insert(args["tab"].to_string());
         page.next_session += 1;
         Ok(json!({ "session": page.next_session, "targetId": "TARGET" }))
     });
     let closing = page.clone();
     engine.set_service_handler("ac_cli_devtools_close", move |_, _| {
-        closing.lock().closed += 1;
+        let mut page = closing.lock();
+        page.closed += 1;
+        page.live = page.live.saturating_sub(1);
         Ok(json!({ "closed": true }))
     });
     engine.set_service_handler("ac_cli_cancel", |_, _| Ok(json!({})));
@@ -469,7 +478,7 @@ fn a_recaptcha_in_a_cross_site_iframe_is_found_through_its_child_session() {
     let embed = "https://forms.partner.example/signup";
     {
         let mut page = rig.page.lock();
-        page.main = nothing("https://news.example/");
+        page.main = json!({ "url": "https://news.example/", "hits": [], "solved": [], "shown": ["https://forms.partner.example/signup?from=news"] });
         page.children = vec![(
             "CHILD1".into(),
             facts(
@@ -543,6 +552,131 @@ fn a_navigation_while_probing_answers_stale_and_never_the_old_provider() {
     let read = rig.result("tabs.get", json!({ "tab": tab.as_str() }));
     assert_eq!(read["challenge"], Value::Null, "a stale probe isn't cached");
     assert_eq!(rig.sessions_left(), 0);
+}
+
+#[test]
+fn a_reload_of_the_same_url_while_the_session_opens_answers_stale() {
+    let mut rig = Rig::new();
+    let tab = rig.open("https://reload.example/");
+    let page = rig.app.engine_tab(&tab).expect("an engine tab");
+    {
+        let mut served = rig.page.lock();
+        served.main = facts(
+            "https://reload.example/",
+            widget("hcaptcha", "checkbox", "https://reload.example/"),
+            json!([]),
+        );
+        served.commit_on_open = Some(page);
+    }
+    let found = rig.challenge(&tab);
+    assert_eq!(found["stale"], true, "{found}");
+    assert_eq!(found["reason"], "navigated");
+    assert_eq!(found["provider"], Value::Null);
+    let again = rig.challenge(&tab);
+    assert_eq!(
+        again["stale"], false,
+        "a probe with no commit answers: {again}"
+    );
+    assert_eq!(again["provider"], "hcaptcha");
+}
+
+#[test]
+fn a_main_frame_that_yields_nothing_answers_failed_and_keeps_the_last_challenge() {
+    let mut rig = Rig::new();
+    let tab = rig.open("https://busy.example/");
+    rig.page.lock().main = facts(
+        "https://busy.example/",
+        widget("cloudflare", "interstitial", "https://busy.example/"),
+        json!([]),
+    );
+    let found = rig.challenge(&tab);
+    assert_eq!(found["present"], true, "{found}");
+    rig.page.lock().main = Value::Null;
+    let found = rig.challenge(&tab);
+    assert_eq!(found["present"], false, "{found}");
+    assert_eq!(
+        found["reason"], "failed",
+        "a read that saw nothing isn't a clear page"
+    );
+    let read = rig.result("tabs.get", json!({ "tab": tab.as_str() }));
+    assert_eq!(read["challenge"]["provider"], "cloudflare", "{read}");
+    assert_eq!(rig.sessions_left(), 0);
+}
+
+#[test]
+fn a_challenge_probed_before_anyone_subscribed_is_announced_to_the_first_subscriber() {
+    let mut rig = Rig::new();
+    let tab = rig.open("https://early.example/");
+    rig.page.lock().main = facts(
+        "https://early.example/",
+        widget("hcaptcha", "checkbox", "https://early.example/"),
+        json!([]),
+    );
+    assert_eq!(rig.challenge(&tab)["present"], true);
+    rig.result(
+        "tabs.hold",
+        json!({ "session": "agent", "tabs": [tab.as_str()], "untilDisconnect": true }),
+    );
+    rig.result("subscribe", json!({ "events": ["challenge.shown"] }));
+    let shown = rig.wait_for_event("challenge.shown", Duration::from_secs(8));
+    assert_eq!(shown["data"]["provider"], "hcaptcha", "{shown}");
+}
+
+#[test]
+fn an_explicit_probe_forgets_closed_tabs_without_a_subscription() {
+    let mut rig = Rig::new();
+    let closing = rig.open("https://closing.example/");
+    rig.page.lock().main = facts(
+        "https://closing.example/",
+        widget("turnstile", "checkbox", "https://closing.example/"),
+        json!([]),
+    );
+    rig.challenge(&closing);
+    assert!(ardia_app::control_ops::challenge::seen(closing.as_str()).is_some());
+    rig.app
+        .dispatch_action(Action::CloseTabs {
+            tabs: vec![closing.clone()],
+            last_closes_window: false,
+        })
+        .expect("closed");
+    for _ in 0..4 {
+        rig.app.pump();
+    }
+    let other = rig.open("https://other.example/");
+    rig.page.lock().main = nothing("https://other.example/");
+    rig.challenge(&other);
+    assert_eq!(
+        ardia_app::control_ops::challenge::seen(closing.as_str()),
+        None,
+        "a closed tab's challenge is forgotten"
+    );
+}
+
+#[test]
+fn closing_a_tab_forgets_its_document_count_without_a_probe_or_a_watcher() {
+    let rig = Rig::new();
+    let closing = rig.open("https://closing.example/");
+    let kept = rig.open("https://kept.example/");
+    for tab in [&closing, &kept] {
+        let page = rig.app.engine_tab(tab).expect("an engine tab");
+        rig.engine
+            .emit(EngineEvent::DocumentCommitted { tab: page });
+    }
+    crate::common::pump_until(&rig.app, |_| {
+        ardia_app::control_ops::challenge::remembers(closing.as_str())
+            && ardia_app::control_ops::challenge::remembers(kept.as_str())
+    });
+    rig.app
+        .dispatch_action(Action::CloseTabs {
+            tabs: vec![closing.clone()],
+            last_closes_window: false,
+        })
+        .expect("closed");
+    crate::common::pump_until(&rig.app, |_| {
+        !ardia_app::control_ops::challenge::remembers(closing.as_str())
+    });
+    assert!(ardia_app::control_ops::challenge::remembers(kept.as_str()));
+    assert_eq!(rig.page.lock().opened, 0, "nothing was probed");
 }
 
 #[test]
@@ -642,16 +776,83 @@ fn a_navigation_forgets_the_cached_challenge_and_an_unheld_tab_is_never_watched(
     let page = rig.app.engine_tab(&tab).expect("an engine tab");
     rig.engine
         .emit(EngineEvent::DocumentCommitted { tab: page });
-    rig.idle(Duration::from_millis(50));
+    crate::common::pump_until(&rig.app, |_| {
+        ardia_app::control_ops::challenge::seen(tab.as_str()).is_none()
+    });
     let read = rig.result("tabs.get", json!({ "tab": tab.as_str() }));
     assert_eq!(read["challenge"], Value::Null, "{read}");
+    rig.challenge(&tab);
+    let again = rig.wait_for_event("challenge.shown", Duration::from_secs(2));
+    assert_eq!(
+        again["data"]["provider"], "geetest",
+        "the same challenge on a new document is a new one: {again}"
+    );
     rig.challenge(&tab);
     rig.idle(Duration::from_millis(50));
     assert!(
         !rig.events.iter().any(|e| e["event"] == "challenge.shown"),
-        "the same challenge after a navigation isn't a second shown: {:?}",
+        "a second read of the same document isn't: {:?}",
         rig.events
     );
+}
+
+#[test]
+fn a_child_frame_that_cant_be_read_never_clears_the_last_challenge() {
+    let mut rig = Rig::new();
+    let tab = rig.open("https://half.example/");
+    rig.result("subscribe", json!({ "events": ["challenge.cleared"] }));
+    rig.page.lock().main = facts(
+        "https://half.example/",
+        widget("hcaptcha", "checkbox", "https://half.example/"),
+        json!([]),
+    );
+    assert_eq!(rig.challenge(&tab)["present"], true);
+    {
+        let mut page = rig.page.lock();
+        page.main = nothing("https://half.example/");
+        page.children = vec![("CHILD1".into(), Value::Null)];
+    }
+    let found = rig.challenge(&tab);
+    assert_eq!(found["present"], false, "{found}");
+    assert!(
+        found["skipped"]
+            .as_array()
+            .is_some_and(|skipped| skipped.contains(&json!("unread"))),
+        "{found}"
+    );
+    let read = rig.result("tabs.get", json!({ "tab": tab.as_str() }));
+    assert_eq!(read["challenge"]["provider"], "hcaptcha", "{read}");
+    rig.idle(Duration::from_millis(100));
+    assert!(
+        !rig.events.iter().any(|e| e["event"] == "challenge.cleared"),
+        "a read that missed a frame sends no clearance: {:?}",
+        rig.events
+    );
+}
+
+#[test]
+fn a_page_with_more_frames_than_the_budget_reads_only_the_budget() {
+    let mut rig = Rig::new();
+    let tab = rig.open("https://many.example/");
+    {
+        let mut page = rig.page.lock();
+        page.main = nothing("https://many.example/");
+        page.children = (0..24)
+            .map(|n| {
+                let url = format!("https://frame{n}.example/");
+                (format!("CHILD{n}"), nothing(&url))
+            })
+            .collect();
+    }
+    let found = rig.challenge(&tab);
+    assert!(found["frames"].as_u64().unwrap() <= 16, "{found}");
+    assert!(
+        found["skipped"]
+            .as_array()
+            .is_some_and(|skipped| skipped.contains(&json!("frames"))),
+        "{found}"
+    );
+    assert_eq!(rig.sessions_left(), 0);
 }
 
 #[test]
@@ -709,6 +910,48 @@ fn an_expanded_handoff_card_pauses_background_watcher_probes_until_collapsed() {
     let shown = rig.wait_for_event("challenge.shown", Duration::from_secs(8));
     assert_eq!(shown["data"]["provider"], "turnstile");
     rig.app.answer_handoff(tab, card.id, true);
-    rig.idle(Duration::from_millis(100));
-    let _ = handoff_thread.join();
+    assert!(
+        crate::common::poll_until(|| {
+            rig.turn();
+            handoff_thread.is_finished()
+        }),
+        "handoff never answered"
+    );
+    handoff_thread.join().unwrap();
+}
+
+#[test]
+fn many_held_tabs_are_watched_a_few_at_a_time_and_every_one_gets_its_turn() {
+    let mut rig = Rig::new();
+    let tabs: Vec<TabId> = (0..24)
+        .map(|n| rig.open(&format!("https://site-{n}.example/")))
+        .collect();
+    rig.result("subscribe", json!({ "events": ["challenge.shown"] }));
+    for (n, held) in tabs.chunks(12).enumerate() {
+        rig.result(
+            "tabs.hold",
+            json!({
+                "session": format!("agent-{n}"),
+                "tabs": held.iter().map(TabId::as_str).collect::<Vec<_>>(),
+                "untilDisconnect": true,
+            }),
+        );
+    }
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while rig.page.lock().looked_at.len() < tabs.len() {
+        assert!(
+            Instant::now() < deadline,
+            "only {} of {} held tabs were looked at",
+            rig.page.lock().looked_at.len(),
+            tabs.len()
+        );
+        rig.turn();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let page = rig.page.lock();
+    assert!(
+        (2..=4).contains(&page.peak),
+        "at most 4 DevTools sessions at once, and more than one: {}",
+        page.peak
+    );
 }

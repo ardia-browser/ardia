@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { ciStatus, writeJson, fixture } from "./ci-status-fixtures.mjs";
+import { ciStatus, pr, writeJson, fixture } from "./ci-status-fixtures.mjs";
 
 test("readers queued behind other watched runs wait for their turn instead of giving up", async (t) => {
   const { env, dir } = fixture(t);
@@ -21,11 +22,18 @@ test("readers queued behind other watched runs wait for their turn instead of gi
 });
 
 test("one --deadline covers the first read too", (t) => {
-  const { run } = fixture(t);
-  const started = Date.now();
-  const late = run(["--wait", "7", "--until", "green", "--deadline", "0.5"], { FAKE_GH_SLOW: "3" });
+  const { dir, setPrs, run } = fixture(t);
+  setPrs(pr(7, { state: "SUCCESS", checks: [["build", "COMPLETED", "SUCCESS"]] }));
+  const gate = join(dir, "gh.gate");
+  let late;
+  try {
+    late = run(["--wait", "7", "--until", "green", "--deadline", "0.5"], { FAKE_GH_GATE: gate });
+  } finally {
+    writeFileSync(gate, "");
+  }
+  assert.ifError(late.error);
   assert.equal(late.status, 124, late.stderr);
-  assert.ok(Date.now() - started < 5000, `returned after ${Date.now() - started} ms`);
+  assert.match(late.stderr, /#7 never showed up within/);
 });
 
 test("a run is read from the cache, and an older one is fetched once it's watched", (t) => {

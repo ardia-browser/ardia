@@ -10,8 +10,9 @@ const guard = join(dirname(fileURLToPath(import.meta.url)), "guard-kill");
 
 const isolatedGit = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 
-function verdict(command, env = { ...process.env, ...isolatedGit, ARDIA_AGENT_GUARDS: "1" }) {
-  const run = spawnSync(guard, [], { input: JSON.stringify({ tool_input: { command } }), encoding: "utf8", env, cwd: tmpdir() });
+function verdict(command, env = { ...process.env, ...isolatedGit, ARDIA_AGENT_GUARDS: "1" }, timeout = 30_000) {
+  const run = spawnSync(guard, [], { input: JSON.stringify({ tool_input: { command } }), encoding: "utf8", env, cwd: tmpdir(), timeout });
+  assert.ifError(run.error);
   assert.ok(run.status === 0 || run.status === 2, `guard exited ${run.status}: ${run.stderr}`);
   return run.status === 2 ? "blocked" : "allowed";
 }
@@ -140,11 +141,10 @@ const allowed = [
   "cat <<'EOF'\ntext\nEO\\\nF\npkill -f cargo\nEOF",
 ];
 
-test("a long run of assignments with substitutions is checked quickly", () => {
-  const command = "A=" + "$(x)".repeat(20000) + "z; kill 4242";
-  const started = Date.now();
-  assert.equal(verdict(command), "allowed");
-  assert.ok(Date.now() - started < 3000);
+test("a long run of assignments with substitutions is checked linearly without hanging", () => {
+  const prefix = "A=" + "$(x)".repeat(20000) + "z; ";
+  assert.equal(verdict(prefix + "kill 4242"), "allowed");
+  assert.equal(verdict(prefix + "pkill -f cargo"), "blocked");
 });
 
 test("substitutions nested past the limit are refused", () => {

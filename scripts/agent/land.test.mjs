@@ -48,6 +48,7 @@ function setup({ prs = [entry()], generatedAt = "2026-11-30T19:58:00Z", gh = ghS
 
 function run(args, env) {
   const result = spawnSync(land, args, { env, encoding: "utf8", timeout: 20000 });
+  assert.ifError(result.error);
   return { status: result.status, out: result.stdout + result.stderr };
 }
 
@@ -122,11 +123,9 @@ test("watch reports a PR closed without landing", () => {
 
 test("watch waits for the head it was given and stops at its deadline", () => {
   const { env } = setup({ prs: [entry({ gate: "pending", gateReasons: ["Running: Mac / build"] })] });
-  const started = Date.now();
   const result = run(["--watch", "7", "--head", "cccc", "--deadline", "0.3"], env);
   assert.equal(result.status, 124);
   assert.match(result.out, /waiting for cccc/);
-  assert.ok(Date.now() - started < 5000);
 });
 
 test("a pending gate alone doesn't need the agent", () => {

@@ -17,6 +17,7 @@ impl Owner {
     pub fn takes(&mut self, source: Source, phase: ScrollPhase) -> bool {
         if phase == ScrollPhase::MayBegin {
             *self = Owner::Gpui;
+            return matches!(source, Source::Page { .. });
         }
         if phase == ScrollPhase::Began
             && let Source::Page { hit_page } = source
@@ -54,6 +55,10 @@ fn check(events: [u8; 5]) {
         if phase == ScrollPhase::Began {
             assert_eq!(took, hit_page);
             assert_eq!(owner.takes(Source::Gpui, phase), !hit_page);
+        } else if phase == ScrollPhase::MayBegin {
+            assert!(took);
+            assert!(!owner.takes(Source::Gpui, phase));
+            assert_eq!(owner, Owner::Gpui);
         } else if phase == ScrollPhase::Changed {
             assert_eq!(took, before == Owner::Page);
             assert_eq!(owner, before);

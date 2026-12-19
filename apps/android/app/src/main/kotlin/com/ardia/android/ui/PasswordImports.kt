@@ -62,12 +62,12 @@ internal object PasswordImports {
     }
 
     suspend fun run(context: Context, file: Uri): PasswordImportOutcome = withContext(Dispatchers.IO) {
-        when (val file = read(context, file)) {
+        when (val read = read(context, file)) {
             FileRead.TooLarge -> PasswordImportOutcome.TooLarge
             FileRead.Unreadable -> PasswordImportOutcome.Unreadable
-            is FileRead.Read -> when (val read = PasswordCsv.read(file.bytes.toString(Charsets.UTF_8))) {
+            is FileRead.Read -> when (val csv = PasswordCsv.read(read.bytes.toString(Charsets.UTF_8))) {
                 PasswordCsvRead.NotPasswords -> PasswordImportOutcome.NotPasswords
-                is PasswordCsvRead.Logins -> save(read)
+                is PasswordCsvRead.Logins -> save(csv)
             }
         }
     }

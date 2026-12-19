@@ -53,14 +53,14 @@ object LoginImports {
             val batch = ArrayList<SyncedLogin>()
             while (next < fresh.size) {
                 val login = sink.seal(fresh[next])
-                if (login != null && !left.fits(login)) {
-                    full = true
-                    break
-                }
-                if (login != null && !sink.queue(login)) break
-                login?.let {
-                    batch += it
-                    left += it
+                if (login != null) {
+                    if (!left.fits(login)) {
+                        full = true
+                        break
+                    }
+                    if (!sink.queue(login)) break
+                    batch += login
+                    left += login
                 }
                 next += 1
             }

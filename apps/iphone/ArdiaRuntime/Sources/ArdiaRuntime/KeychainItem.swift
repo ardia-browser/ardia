@@ -38,33 +38,17 @@ nonisolated public struct KeychainItem: Hashable, Sendable {
     KeychainItem(service: syncService, account: deviceId, access: .afterFirstUnlock)
   }
 
-  public static func readSyncEntropy(deviceId: String) throws(KeychainProblem) -> Data {
-    try readSyncEntropy(
-      native: { () throws(KeychainProblem) -> Data in try syncEntropy(deviceId: deviceId).read() },
-      expo: { () throws(KeychainProblem) -> Data in try expoSyncEntropy(deviceId: deviceId).read() })
+  public static func syncMaterial(deviceId: String) -> KeychainItem {
+    KeychainItem(service: syncService, account: "material." + deviceId, access: .afterFirstUnlock)
   }
 
-  static func readSyncEntropy(
-    native: () throws(KeychainProblem) -> Data, expo: () throws(KeychainProblem) -> Data
-  ) throws(KeychainProblem) -> Data {
-    do {
-      return try native()
-    } catch .missing {
-      return try expo()
-    }
+  public static func sealedSyncEntropy(deviceId: String) -> KeychainItem {
+    KeychainItem(service: syncService, account: "sealed." + deviceId, access: .passcodeSet)
   }
 
-  public static func deleteSyncEntropy(deviceId: String, preservingExpo: Bool) {
-    deleteSyncEntropy(deviceId: deviceId, preservingExpo: preservingExpo, using: SystemKeychain())
-  }
-
-  static func deleteSyncEntropy(deviceId: String, preservingExpo: Bool, using keychain: some KeychainOperations) {
-    syncEntropy(deviceId: deviceId).delete(using: keychain)
-    if !preservingExpo {
-      expoSyncEntropy(deviceId: deviceId).delete(using: keychain)
-    }
-  }
-
+  public static let presencePublicKey = KeychainItem(service: loginsService, account: "presence-public", access: .passcodeSet)
+  public static let presenceEnclaveKey = KeychainItem(service: loginsService, account: "presence-enclave", access: .passcodeSet)
+  public static let presenceSoftwareKey = KeychainItem(service: loginsService, account: "presence-software", access: .passcodeSetWithPresence)
   public static let loginsState = KeychainItem(service: loginsService, account: "native-state", access: .passcodeSet)
   public static let loginsKey = KeychainItem(service: loginsService, account: "native-key", access: .passcodeSetWithPresence)
   public static let expoLoginsState = KeychainItem(service: loginsService, account: "state", access: .passcodeSet)
@@ -142,12 +126,7 @@ nonisolated public struct KeychainItem: Hashable, Sendable {
 
   @discardableResult
   public func delete() -> Bool {
-    delete(using: SystemKeychain())
-  }
-
-  @discardableResult
-  func delete(using keychain: some KeychainOperations) -> Bool {
-    let status = keychain.delete(query)
+    let status = SystemKeychain().delete(query)
     return status == errSecSuccess || status == errSecItemNotFound
   }
 }

@@ -1,7 +1,10 @@
 use std::time::{Duration, Instant};
 
+#[cfg_attr(kani, path = "swipe_pager/phase.rs")]
 mod phase;
-pub use phase::{gesture_phase, stray_phase};
+#[cfg(not(kani))]
+pub use phase::gesture_phase;
+pub use phase::stray_phase;
 
 pub const TRACKING_SCALE: f32 = 0.5;
 pub const RUBBER_LIMIT: f32 = 255.0;

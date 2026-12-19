@@ -66,3 +66,18 @@ invalid:
             }
         }
     }
+  - |
+    impl V {
+        fn new(window: &mut Window, cx: &mut Context<Self>) {
+            let subscriptions = vec![cx.observe_window_activation(window, |this, window, cx| this.sync(window, cx))];
+        }
+        fn handle(&mut self, msg: Msg) {
+            match msg {
+                Msg::CloseOverlays => self.menu = None,
+                _ => {}
+            }
+        }
+        fn on_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+            self.handle(Msg::CloseOverlays, window, cx);
+        }
+    }

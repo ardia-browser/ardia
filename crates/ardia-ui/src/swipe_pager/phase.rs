@@ -1,5 +1,6 @@
 use super::Phase;
 
+#[cfg(not(kani))]
 pub fn gesture_phase(event: &gpui::ScrollEvent, tracking: impl FnOnce() -> bool) -> Option<Phase> {
     use gpui::{ScrollDelta, ScrollPhase, TouchPhase};
     match event.gesture_phase {

@@ -2784,12 +2784,24 @@ fn trash_name(name: &str) -> String {
 }
 
 fn trash_live_history(parent: &Folder, name: &str) -> bool {
+    let trash = trash_name(name);
     parent
         .entry(name)
         .ok()
         .flatten()
         .is_some_and(|entry| entry.st_mode & libc::S_IFMT == libc::S_IFDIR)
-        && parent.rename(name, &trash_name(name)).is_ok()
+        && (parent.rename(name, &trash).is_ok()
+            || rename_read_only_folder(parent, name, &trash).is_ok())
+}
+
+fn rename_read_only_folder(parent: &Folder, name: &str, to: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = parent.folder_at(name)?.pinned()?;
+    let locked = folder.metadata()?.permissions();
+    folder.set_permissions(std::fs::Permissions::from_mode(locked.mode() | 0o700))?;
+    let renamed = parent.rename(name, to);
+    let _ = folder.set_permissions(locked);
+    renamed
 }
 
 fn clear_files(

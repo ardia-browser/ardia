@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use ardia_engine::Services;
 use ardia_state::ProfileId;
@@ -26,9 +26,23 @@ struct HistoryPage {
 
 #[derive(Default)]
 struct Handles {
-    by_id: HashMap<String, (u64, HistoryPage)>,
+    by_id: HashMap<String, HistoryPage>,
     by_page: HashMap<HistoryPage, String>,
-    next: u64,
+    order: VecDeque<String>,
+}
+
+impl Handles {
+    fn insert(&mut self, id: String, page: HistoryPage, limit: usize) {
+        if self.order.len() == limit
+            && let Some(oldest) = self.order.pop_front()
+            && let Some(stale) = self.by_id.remove(&oldest)
+        {
+            self.by_page.remove(&stale);
+        }
+        self.order.push_back(id.clone());
+        self.by_id.insert(id.clone(), page.clone());
+        self.by_page.insert(page, id);
+    }
 }
 
 static TABLES: PerScope<HashMap<u64, Handles>> = PerScope::new();
@@ -60,19 +74,7 @@ fn handle(connection: u64, page: HistoryPage) -> String {
                 break id;
             }
         };
-        table.next += 1;
-        table.by_id.insert(id.clone(), (table.next, page.clone()));
-        table.by_page.insert(page, id.clone());
-        if table.by_id.len() > MAX_HANDLES {
-            let oldest = table
-                .by_id
-                .iter()
-                .min_by_key(|(_, (at, _))| *at)
-                .map(|(id, _)| id.clone());
-            if let Some((_, stale)) = oldest.and_then(|id| table.by_id.remove(&id)) {
-                table.by_page.remove(&stale);
-            }
-        }
+        table.insert(id.clone(), page, MAX_HANDLES);
         id
     })
 }
@@ -81,7 +83,7 @@ fn page_of(connection: u64, id: &str) -> Option<HistoryPage> {
     TABLES.with(|tables| {
         tables
             .get(&connection)
-            .and_then(|t| t.by_id.get(id).map(|(_, page)| page.clone()))
+            .and_then(|t| t.by_id.get(id).cloned())
     })
 }
 
@@ -483,6 +485,25 @@ mod tests {
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
             std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
         AppCoordinator::new(store, engine, crate::CoordinatorConfig::default())
+    }
+
+    #[test]
+    fn history_handles_evict_the_oldest_in_both_directions() {
+        let mut handles = Handles::default();
+        for id in ["a", "b", "c"] {
+            let page = HistoryPage {
+                url: id.to_owned(),
+                profile: ProfileId::new("profile"),
+                engine: String::new(),
+            };
+            handles.insert(id.to_owned(), page, 2);
+        }
+        assert_eq!(handles.order, ["b", "c"]);
+        assert_eq!(handles.by_id.len(), 2);
+        assert_eq!(handles.by_page.len(), 2);
+        for id in ["b", "c"] {
+            assert_eq!(handles.by_page[&handles.by_id[id]], id);
+        }
     }
 
     #[test]

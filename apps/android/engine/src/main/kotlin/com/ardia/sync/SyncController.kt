@@ -1,6 +1,7 @@
 package com.ardia.sync
 
 import android.content.Context
+import com.ardia.logins.CsvLogin
 import com.ardia.logins.LoginStore
 import com.ardia.sync.core.SyncKeys
 import java.security.PublicKey
@@ -25,6 +26,8 @@ interface LoginSyncLink {
 
     suspend fun cycle()
 }
+
+data class LoginImport(val imported: Int, val existing: Int, val failed: Int)
 
 class SyncController private constructor(private val app: Context, private val connection: LoginConnection, private val link: LoginSyncLink) {
     private class LoginView(val owners: List<SyncedLoginOwner>, val truncated: Boolean, val profiles: List<SyncedProfile>, val current: Boolean)
@@ -83,6 +86,47 @@ class SyncController private constructor(private val app: Context, private val c
             val held = withTimeoutOrNull(CONFIRM_MS) { views.first { it.holds(prepared, origin, username) } } != null
             done(if (closed) null else held)
         }
+    }
+
+    fun importLogins(logins: List<CsvLogin>, done: (LoginImport?) -> Unit) {
+        scope.launch {
+            val result = try {
+                importAll(logins)
+            } finally {
+                logins.forEach { it.password.fill('\u0000') }
+            }
+            done(result)
+        }
+    }
+
+    private suspend fun importAll(logins: List<CsvLogin>): LoginImport? {
+        val shown = views.value ?: return null
+        val profile = shown.profiles.firstOrNull { it.isDefault } ?: shown.profiles.firstOrNull() ?: return null
+        val owner = profile.loginsOwner ?: profile.syncId
+        val keys = runCatching { link.keys() }.getOrNull() ?: return null
+        val saved = shown.owners.firstOrNull { it.owner == owner }?.logins.orEmpty().mapTo(HashSet()) { it.origin to it.username }
+        var imported = 0
+        var existing = 0
+        var failed = 0
+        for (login in logins) {
+            if (closed || active !== this) return null
+            if (!saved.add(login.origin to login.username)) {
+                existing += 1
+                continue
+            }
+            val sealed = runCatching { keys.sealPasswordChars(login.password, login.origin, login.username) }.getOrNull()
+            if (sealed != null && queue(owner, login, sealed, profile.syncId)) imported += 1 else failed += 1
+        }
+        if (imported > 0) scope.launch { runCatching { link.cycle() } }
+        return LoginImport(imported, existing, failed)
+    }
+
+    private suspend fun queue(owner: String, login: CsvLogin, sealed: String, profile: String): Boolean = try {
+        link.saveLogin(owner, login.origin, login.username, sealed, profile)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        false
     }
 
     private fun LoginView?.holds(prepared: PreparedLogin, origin: String, username: String): Boolean =

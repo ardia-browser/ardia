@@ -3019,6 +3019,18 @@
       "detected": false
     },
     {
+      "id": "import:android-password-csv",
+      "source": "import",
+      "guard": "Android Settings › Passwords › Import Passwords reads one CSV the user picks in the system picker: a file over 8 MB is refused before parsing and at most 10,000 logins are read from it; a row is kept only when its url gives an https origin LoginOrigin accepts, its username passes LoginSubmits.usernameFits and its password is non-empty and at most 4,096 UTF-8 bytes; kept passwords are sealed with the sync key, queued through the same saveLogin the page save prompt uses, and their CharArrays are wiped once queued",
+      "checks": [
+        "apps/android/engine/src/main/kotlin/com/ardia/logins/PasswordCsv.kt#const val LARGEST_FILE_BYTES",
+        "apps/android/engine/src/main/kotlin/com/ardia/logins/PasswordCsv.kt#private fun login(",
+        "apps/android/app/src/main/kotlin/com/ardia/android/ui/PasswordImports.kt#private fun read(",
+        "apps/android/app/src/test/kotlin/com/ardia/android/ui/PasswordImportTest.kt#fun skipsRowsPhonesCannotFill"
+      ],
+      "detected": false
+    },
+    {
       "id": "native:linux-secret-service-items",
       "source": "native",
       "guard": "GPUI on Linux reads connected accounts, plugin secrets and the sync key from Secret Service items any same-user process could write (schemas dev.ardia.linux.ConnectedAccount and dev.ardia.linux.SyncKey, matched by xdg:schema and account): a secret over 256 KiB is refused, connected-account and plugin values must be UTF-8, the sync key must be even-length hex that decodes to exactly 32 bytes before it is used, and a missing Secret Service is an error, never an empty or plaintext store",

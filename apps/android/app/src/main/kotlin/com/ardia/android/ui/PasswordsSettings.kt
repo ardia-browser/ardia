@@ -1,5 +1,7 @@
 package com.ardia.android.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -56,12 +58,41 @@ internal object PasswordsWords {
     const val offNotSaved = "Ardia couldn’t save this setting. Passwords stay off, and Ardia keeps trying to save it."
     const val needsScreenLock = "Set a screen lock on this phone to fill passwords."
     const val lockUnavailable = "Your fingerprint and screen lock can’t be checked right now. Try again later."
+    const val importPasswords = "Import Passwords"
+    const val importFooter = "Choose a CSV file exported from Google Password Manager or another browser. Imported passwords sync to your desktop."
+    const val importNone = "This file has no passwords to import."
+    const val importNotPasswords = "This file isn’t a password CSV. It needs url and password columns."
+    const val importTooLarge = "This file is larger than 8 MB."
+    const val importUnreadable = "Ardia couldn’t read this file."
+    const val importSyncNotReady = "Sync hasn’t loaded your desktop yet. Try again in a moment."
 
     fun neverSaved(count: Int): String = when (count) {
         0 -> ""
         1 -> "1 site is never offered."
         else -> "%,d sites are never offered.".format(java.util.Locale.US, count)
     }
+}
+
+internal fun passwordImportLine(outcome: PasswordImportOutcome): String = when (outcome) {
+    PasswordImportOutcome.NotPasswords -> PasswordsWords.importNotPasswords
+    PasswordImportOutcome.TooLarge -> PasswordsWords.importTooLarge
+    PasswordImportOutcome.Unreadable -> PasswordsWords.importUnreadable
+    PasswordImportOutcome.SyncNotReady -> PasswordsWords.importSyncNotReady
+    is PasswordImportOutcome.Done -> {
+        val result = outcome.result
+        listOfNotNull(
+            counted(result.imported, "Imported 1 password.", "Imported %,d passwords."),
+            counted(result.existing, "1 was already saved.", "%,d were already saved."),
+            counted(outcome.skipped, "Skipped 1 row Ardia can’t use.", "Skipped %,d rows Ardia can’t use."),
+            counted(result.failed, "1 couldn’t be saved. Import the file again to retry.", "%,d couldn’t be saved. Import the file again to retry."),
+        ).joinToString(" ").ifEmpty { PasswordsWords.importNone }
+    }
+}
+
+private fun counted(count: Int, one: String, many: String): String? = when (count) {
+    0 -> null
+    1 -> one
+    else -> many.format(java.util.Locale.US, count)
 }
 
 internal enum class PasswordsView { Ready, SyncOff, Unread, Unsupported }
@@ -91,6 +122,16 @@ internal fun PasswordsPane(syncOffered: Boolean, openSync: (() -> Unit)? = null)
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<PasswordsState?>(null) }
     var removing by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
+    var imported by remember { mutableStateOf<PasswordImportOutcome?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { file ->
+        if (file == null) return@rememberLauncherForActivityResult
+        importing = true
+        scope.launch {
+            imported = PasswordImports.run(app, file)
+            importing = false
+        }
+    }
     val latest = remember { AtomicLong() }
     val ask: (suspend () -> PasswordsState) -> Unit = { action ->
         val asked = latest.incrementAndGet()
@@ -125,6 +166,11 @@ internal fun PasswordsPane(syncOffered: Boolean, openSync: (() -> Unit)? = null)
                             SettingsButtonRow(PasswordsWords.clearNeverSaved) { ask { NativeLogins.clearNeverSaved(app) } }
                         }
                     }
+                }
+            }
+            SettingsGroup(footer = imported?.let(::passwordImportLine) ?: PasswordsWords.importFooter) {
+                item {
+                    SettingsButtonRow(PasswordsWords.importPasswords, busy = importing) { picker.launch(PasswordImports.types) }
                 }
             }
         }

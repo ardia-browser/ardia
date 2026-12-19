@@ -93,7 +93,7 @@
   "tabs.tidyTabs": ["tidy", "broom", "organize tabs", "group by site", "clean up", "arc max"],
   "appearance.theme": ["appearance", "dark mode", "light mode", "dark", "light", "automatic", "night", "system"],
   "appearance.adaptiveDarkMode": ["dark websites", "dark pages", "force dark", "dark reader", "night mode", "darken websites"],
-  "appearance.interfaceStyle": ["liquid glass", "glass", "classic", "flat", "translucent", "transparency", "glow", "frosted"],
+  "appearance.interfaceStyle": ["liquid glass", "glass", "mixed", "dynamic", "classic", "url bar", "flat", "translucent", "transparency", "glow", "frosted"],
   "appearance.glassTint": ["liquid glass", "tint", "strength", "intensity", "colour", "color", "glossy", "tint amount", "profile colour", "theme", "tint glass with the profile colour"],
   "appearance.elementOutlines": ["outline", "outlines", "border", "borders", "edge", "stroke", "ring", "flat", "arc", "pinned tiles", "top apps", "address field", "clean"],
   "appearance.extendWebsiteColor": ["theme color", "tint", "colour"],

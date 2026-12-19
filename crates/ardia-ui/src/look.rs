@@ -412,6 +412,7 @@ pub struct Look {
     pub p: Palette,
     pub dark: bool,
     pub glass: bool,
+    pub glass_address: bool,
     pub glass_tint: f32,
     pub text_size: SidebarTextSize,
     pub high_contrast: bool,
@@ -571,6 +572,7 @@ impl Look {
             p,
             dark,
             glass,
+            glass_address: glass && state.settings.glass_address_bar(),
             text_size: state.settings.sidebar_text_size,
             ink: None,
             surface: None,
@@ -919,6 +921,27 @@ mod tests {
             );
             assert_eq!([field.text, field.placeholder], [given[1], given[2]]);
         }
+    }
+
+    #[test]
+    fn mixed_keeps_glass_but_gives_the_address_bar_the_classic_face() {
+        use ardia_state::settings::InterfaceStyle;
+        let mut state = state();
+        note_liquid_glass_available(true);
+        for (style, glass, glass_address) in [
+            (InterfaceStyle::Glass, true, true),
+            (InterfaceStyle::Mixed, true, false),
+            (InterfaceStyle::Classic, false, false),
+        ] {
+            Arc::make_mut(&mut state.settings).interface_style = style;
+            let look = Look::new(&state, "missing", WindowAppearance::Dark);
+            assert_eq!((look.glass, look.glass_address), (glass, glass_address));
+        }
+        note_liquid_glass_available(false);
+        Arc::make_mut(&mut state.settings).interface_style = InterfaceStyle::Mixed;
+        let unavailable = Look::new(&state, "missing", WindowAppearance::Dark);
+        note_liquid_glass_available(true);
+        assert!(!unavailable.glass && !unavailable.glass_address);
     }
 
     #[test]

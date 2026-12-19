@@ -32,7 +32,7 @@ string_enum!(TabHold { Group = "group", Split = "split" } default Group);
 string_enum!(SelectedTabGlowSetting { Full = "full", Soft = "soft", Off = "off" } default Full);
 string_enum!(SidebarTextContrast { Auto = "auto", Standard = "standard", High = "high" } default Auto);
 string_enum!(SelectedTopApp { Ring = "ring", Fill = "fill", Outline = "outline" } default Ring);
-string_enum!(InterfaceStyle { Glass = "glass", Classic = "classic" } default Glass);
+string_enum!(InterfaceStyle { Glass = "glass", Mixed = "mixed", Classic = "classic" } default Glass);
 string_enum!(WindowButtons { Native = "native", TrafficLights = "trafficLights", Hidden = "hidden" } default Native);
 string_enum!(BatterySaverWhen { LowBattery = "lowBattery", Unplugged = "unplugged", Never = "never" } default LowBattery);
 string_enum!(UnloadProfilesAfter { Never = "never", FiveMinutes = "5m", FifteenMinutes = "15m", OneHour = "1h", TwoHours = "2h" } default FifteenMinutes);
@@ -759,6 +759,10 @@ impl Settings {
     }
 
     pub fn liquid_glass_enabled(&self) -> bool {
+        self.interface_style != InterfaceStyle::Classic
+    }
+
+    pub fn glass_address_bar(&self) -> bool {
         self.interface_style == InterfaceStyle::Glass
     }
 

@@ -2528,6 +2528,8 @@ pub(crate) fn open_page_in_profile(profile: &ProfileId, url: String) -> Msg {
 pub const APP_ICON_SIZE: f32 = 56.0;
 pub const APP_ICON_CARD: f32 = 70.0;
 pub const APP_ICON_COLUMN: f32 = 72.0;
+const APP_ICON_CHECK: f32 = 12.0;
+const APP_ICON_LABEL_MAX: f32 = APP_ICON_COLUMN + space::S - APP_ICON_CHECK - space::XS;
 
 fn app_icon_picker(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
     let p = view.look.p;
@@ -2573,11 +2575,20 @@ fn app_icon_picker(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
             )
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(space::XS))
+                    .relative()
+                    .max_w(px(APP_ICON_LABEL_MAX))
                     .when(selected, |this| {
-                        this.child(icon(Icon::CheckCircleFill, 12., p.form_accent))
+                        this.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .right(gpui::relative(1.))
+                                .pr(px(space::XS))
+                                .flex()
+                                .items_center()
+                                .child(icon(Icon::CheckCircleFill, APP_ICON_CHECK, p.form_accent)),
+                        )
                     })
                     .child(
                         div()

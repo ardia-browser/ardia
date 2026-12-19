@@ -168,6 +168,12 @@ test("macOS display notifications cannot interrupt a pending Metal frame", () =>
   assert.match(commit, /frames\.is_attached\(\)\s*&& frames\.has_follow_up\(\)\s*&& !lock\.native_window\(\)\.inLiveResize\(\)\s*\{\s*lock\.commit_request\.hand_off_to_next_frame\(\);\s*return;/);
 });
 
+test("macOS link frames already bound to chrome surfaces keep their display driver", () => {
+  const window = maskLiterals(production(read("third_party/gpui/gpui_macos/src/window.rs")));
+  const draw = rustFns(window).find((fn) => fn.name === "draw_scene").body;
+  assert.match(draw, /set_chrome_transaction\(chrome_transaction\)[\s\S]*?let presents_material_changes = [^;]*&& !\(link_callback && this\.renderer\.uses_chrome_surfaces\(\)\);/);
+});
+
 test("macOS chrome moves only with its rendered scene and ready drawable", () => {
   const body = (path, name) => {
     const fn = rustFns(maskLiterals(production(read(path)))).find((item) => item.name === name);

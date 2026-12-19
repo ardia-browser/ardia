@@ -2298,7 +2298,8 @@ impl MacWindow {
         }
         let presents_material_changes = presentation == first_frame::Presentation::Normal
             && !this.renderer.presents_with_transaction()
-            && material_changes;
+            && material_changes
+            && !(link_callback && this.renderer.uses_chrome_surfaces());
         let onset = presents_material_changes && this.in_frame_callback;
         let mut restart_link = false;
         if presents_material_changes {

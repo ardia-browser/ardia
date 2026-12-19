@@ -238,6 +238,12 @@ pub(crate) fn carry_paint_records(
         &rendered.tab_stops.insertion_history
             [range.start.tab_handle_index..range.end.tab_handle_index],
     );
+    for (id, bounds) in
+        &rendered.focus_bounds_records[range.start.focus_bounds_index..range.end.focus_bounds_index]
+    {
+        let moved = Bounds::new(bounds.origin + scrolled, bounds.size);
+        next.record_focus_bounds(*id, moved);
+    }
     crate::fast::a11y::reuse_paint(window, range);
     // The debug records only exist in test builds, so their carry takes its
     // borrows here rather than before the call above.
@@ -360,6 +366,8 @@ pub(crate) fn follow_paint(window: &mut Window, from: &Range<PaintIndex>, to: &P
             && b.accessed_element_states_index <= d.accessed_element_states_index
             && a.tab_handle_index >= c.tab_handle_index
             && b.tab_handle_index <= d.tab_handle_index
+            && a.focus_bounds_index >= c.focus_bounds_index
+            && b.focus_bounds_index <= d.focus_bounds_index
             && a.line_layout_index.lines_index >= c.line_layout_index.lines_index
             && b.line_layout_index.lines_index <= d.line_layout_index.lines_index
     };

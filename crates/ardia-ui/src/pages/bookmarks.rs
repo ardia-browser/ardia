@@ -1,6 +1,7 @@
 pub mod edits;
 pub mod model;
 pub mod open;
+mod row_actions;
 
 use crate::primitives::tokens::typography::TextRole;
 use std::cell::OnceCell;
@@ -761,6 +762,8 @@ impl RenderOnce for BookmarksPage {
             &query,
             &folder_title,
             folder,
+            window,
+            cx,
         );
         div()
             .id("bookmarks-page")
@@ -1146,6 +1149,8 @@ fn list_card(
     query: &str,
     folder_title: &str,
     folder: Option<BookmarkId>,
+    window: &Window,
+    cx: &App,
 ) -> AnyElement {
     let p = ctx.p;
     let searching = view.searching;
@@ -1195,7 +1200,7 @@ fn list_card(
             .size_full()
             .into_any_element()
         }
-        Some(tree) => rows_view(ctx, tree, &view),
+        Some(tree) => rows_view(ctx, tree, &view, window, cx),
     };
     crate::primitives::list::group_box(&p)
         .flex_1()
@@ -1228,7 +1233,13 @@ fn list_card(
         .into_any_element()
 }
 
-fn rows_view(ctx: &PageCtx, tree: &BookmarkTree, view: &ListView) -> AnyElement {
+fn rows_view(
+    ctx: &PageCtx,
+    tree: &BookmarkTree,
+    view: &ListView,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
     let listing = view.listing;
     let state = view.state;
     let listed = &listing.ids;
@@ -1238,6 +1249,7 @@ fn rows_view(ctx: &PageCtx, tree: &BookmarkTree, view: &ListView) -> AnyElement 
     let key_list = Rc::clone(listed);
     let key = format!("bookmarks-rows:{}", ctx.tab);
     let scroll = virtual_list::owned_scroll_handle(key.clone(), ctx.window.as_str());
+    virtual_list::follow_focus(&key, &scroll, &state.focus, space::M, window, cx);
     div()
         .id("bookmarks-list")
         .debug_selector(|| "bookmarks-list".into())
@@ -1423,23 +1435,15 @@ fn bookmark_row(
                 .text_color(p.text_tertiary)
                 .child(row.detail.clone()),
         )
-        .child(
-            div()
-                .flex_none()
-                .opacity(0.)
-                .when(row.selected, |style| style.opacity(1.))
-                .group_hover(group, |style| style.opacity(1.))
-                .child(
-                    IconButton::new(("bookmark-more", row.index), Icon::Ellipsis, &p)
-                        .size(ardia_theme::tokens::icon_button::L)
-                        .glyph(crate::primitives::controls::ROW_GLYPH)
-                        .tooltip("More actions", &p)
-                        .on_click(move |_, window, cx| {
-                            let at = window.mouse_position();
-                            more.open_row_menu(&more_id, selected, &more_list, at, window, cx);
-                        }),
-                ),
-        )
+        .child(row_actions::more_button(
+            SharedString::from(more_id.as_str().to_owned()),
+            group,
+            row.selected,
+            p,
+            move |at, window, cx| {
+                more.open_row_menu(&more_id, selected, &more_list, at, window, cx);
+            },
+        ))
         .when(row.line_above, |this| this.child(line(true)))
         .when(row.line_below, |this| this.child(line(false)))
         .child(probe.marker())

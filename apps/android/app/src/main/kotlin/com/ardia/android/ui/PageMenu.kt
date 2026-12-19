@@ -126,6 +126,7 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
     val isWeb = com.ardia.browser.BrowserUrl.isWeb(url)
     val readingList = rememberReadingList(browser, url, state.title.ifBlank { tab.title }, tab.isPrivate)
     val zap = remember(browser) { ElementZapController.of(browser) }
+    val hiddenHost = zap.hostOf(url)
     val translate = { dismiss { TranslationConsent.translate(context, page, url, tab.isPrivate) } }
     ModalBottomSheet(
         onDismissRequest = browser::closePageMenu,
@@ -229,8 +230,8 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
                             ) { readingList.toggle { feedback = it } }
                         }
                     }
-                    if (page != null && zap.hostOf(url) != null) {
-                        item { MenuRow(ArdiaSymbols.eraserFill, PageMenuWords.HIDE_ITEMS) { dismiss { zap.start(page) } } }
+                    if (page != null && hiddenHost != null) {
+                        item { MenuRow(ArdiaSymbols.eraserFill, PageMenuWords.HIDE_ITEMS) { dismiss { zap.start(page, hiddenHost) } } }
                     }
                     if (isWeb && page != null) {
                         item {

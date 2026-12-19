@@ -19,6 +19,17 @@ class ElementZapBarTest {
     }
 
     @Test
+    fun failedReviewReadStillAllowsClearingKnownSiteRules() {
+        val unavailable = ZapState("example.com", reviewing = true, reviewUnavailable = true)
+        assertEquals(true, unavailable.canClear)
+        assertEquals(false, unavailable.copy(reviewing = false).canClear)
+        val cleared = unavailable.withHidden(emptyList()).record(ZapChange.Cleared(listOf("#promo")))
+        assertEquals(false, cleared.canClear)
+        assertEquals(false, cleared.reviewUnavailable)
+        assertEquals(listOf("#promo"), cleared.afterUndo().hidden)
+    }
+
+    @Test
     fun highlightingRowsDoesNotClearRulesOrCreateUndoHistory() {
         val rules = listOf("#a", "#b", "#c")
         val review = ZapState("example.com", hidden = rules, reviewing = true)

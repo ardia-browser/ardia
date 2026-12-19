@@ -180,6 +180,7 @@ internal fun selectedItemKind(tag: String): String = when (tag) {
 
 internal fun browsingHint(state: ZapState): String = when {
     !state.reviewing -> "Tap an item on the page to select it."
+    state.reviewUnavailable -> "Couldn’t load items. Clear all restores this site’s items."
     state.hidden.isEmpty() -> "No hidden items on this site."
     else -> "Tap to highlight. Tap × to restore."
 }
@@ -192,7 +193,7 @@ private fun BrowsingCard(state: ZapState, controller: ElementZapController) {
     val reduced = LocalReduceMotion.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("Hide distractions", Modifier.weight(1f).alignByBaseline().padding(start = Spacing.hairline), style = ArdiaType.headline)
-        if (reviewing && state.hidden.isNotEmpty()) {
+        if (state.canClear) {
             TextButton(onClick = controller::clearAll, modifier = Modifier.alignByBaseline()) {
                 Text("Clear all")
             }
@@ -260,12 +261,12 @@ private fun BrowsingCard(state: ZapState, controller: ElementZapController) {
         }
         FilledTonalButton(
             onClick = { controller.reviewHidden(!reviewing) },
-            enabled = state.hidden.isNotEmpty(),
+            enabled = state.canReview,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { selected = reviewing },
             colors = if (reviewing) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
             contentPadding = PaddingValues(horizontal = Spacing.tight),
         ) {
-            Text("Hidden items (${state.hidden.size})", Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (state.reviewUnavailable) "Hidden items" else "Hidden items (${state.hidden.size})", Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.width(Spacing.hairline))
             Symbol(if (reviewing) ArdiaSymbols.chevronDown else ArdiaSymbols.chevronUp, size = 18.dp)
         }

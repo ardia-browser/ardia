@@ -277,13 +277,23 @@ async fn reading_list_and_hidden_elements_round_trip_through_the_core() {
         ["div.cookie-wall"]
     );
     assert_eq!(hidden.list("site.example".into()).await.unwrap(), vec![]);
+    assert!(
+        hidden
+            .restore_for_host(
+                "site.example".into(),
+                vec!["#promo".into(), "</style>".into()]
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(hidden.list("site.example".into()).await.unwrap(), vec![]);
     hidden
-        .add("site.example".into(), "#promo".into())
+        .restore_for_host("site.example".into(), vec!["#promo".into(), ".ad".into()])
         .await
         .unwrap();
     assert_eq!(
         hidden.clear_for_host("site.example".into()).await.unwrap(),
-        1
+        2
     );
     core.close().await.unwrap();
 }

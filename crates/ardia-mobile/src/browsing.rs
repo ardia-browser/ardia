@@ -246,6 +246,14 @@ impl HiddenElements {
             .await
     }
 
+    pub async fn restore_for_host(&self, host: String, selectors: Vec<String>) -> CoreResult<()> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || Ok(store.restore_hidden_selectors(&host, selectors, now_ms())?))
+            .await
+    }
+
     pub async fn take_for_host(&self, host: String) -> CoreResult<Vec<String>> {
         let store = Arc::clone(&self.inner.store);
         self.inner

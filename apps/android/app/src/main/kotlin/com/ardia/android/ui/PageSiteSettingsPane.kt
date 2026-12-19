@@ -75,7 +75,7 @@ fun PageSiteSettingsPane(
             MenuGroup {
                 item {
                     MenuRow(ArdiaSymbols.squareOnSquare, PageMenuWords.showHidden(hiddenCount)) {
-                        dismiss { ElementZapController.of(browser).start(page, review = true) }
+                        dismiss { ElementZapController.of(browser).start(page, host, review = true) }
                     }
                 }
             }

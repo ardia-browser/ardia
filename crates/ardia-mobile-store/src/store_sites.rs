@@ -170,6 +170,29 @@ impl Store {
             .write(move |tx| hidden_elements::remove(tx, &host, &selector))
     }
 
+    pub fn restore_hidden_selectors(
+        &self,
+        host: &str,
+        selectors: Vec<String>,
+        now: i64,
+    ) -> StoreResult<()> {
+        if selectors.len()
+            > usize::try_from(hidden_elements::MOST_SELECTORS_PER_HOST).unwrap_or(usize::MAX)
+        {
+            return Err(StoreError::TooLarge {
+                field: "hidden elements",
+                limit: u64::from(hidden_elements::MOST_SELECTORS_PER_HOST),
+            });
+        }
+        let host = host.to_owned();
+        self.db.write(move |tx| {
+            for selector in selectors {
+                hidden_elements::add(tx, &host, &selector, now)?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn take_hidden_selectors(&self, host: &str) -> StoreResult<Vec<String>> {
         let host = host.to_owned();
         self.db.write(move |tx| {

@@ -22,6 +22,6 @@ The small proof crate compiles the production modules by path. It supplies scala
 | landing_after_profile_removal | Home indices 0 through 3 and new counts 2 through 5, with cancellation or either fast release direction. |
 | profile_lift | Both axis decisions, direction changes and both terminal phases. |
 | immediate_profile_follow | Both hold states and every byte-sized destination. Rust tests also sample animated follow slides at fixed times. |
-| deletion_during_load | Ticket replacement, ownership, and every pair of byte-sized removal and change counts. Rust tests exercise the actual history merge. |
+| deletion_during_load | Ticket replacement, deletion batch ownership, and byte-sized visit and deletion masks. Rust tests also run the async alias carry for every subset of three URLs and exercise the history merge. |
 
 Progress assumes the run loop runs again. Kani checks the sequential decisions, including the eligibility of a fallback. It cannot establish timer delivery, GPU presentation, pixel freshness, callback cadence or thread scheduling. A chrome frame here means the renderer reported a successful draw.

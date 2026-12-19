@@ -591,13 +591,21 @@ pub fn new_tab_drop_area(body: AnyElement, c: &Chrome, tab: &TabId) -> AnyElemen
 }
 
 pub fn takes_new_tab_drops<E: InteractiveElement>(element: E, c: &Chrome, tab: &TabId) -> E {
-    let to = crate::window::file_drop::FileDrop::new_tab_page(
-        tab,
-        crate::sidebar::drag::installs_dropped_extensions(c),
-    );
+    let installs = crate::sidebar::drag::installs_dropped_extensions(c);
+    takes_tab_drops(
+        element,
+        c,
+        crate::window::file_drop::FileDrop::new_tab_page(tab, installs),
+    )
+}
+
+pub fn takes_tab_drops<E: InteractiveElement>(
+    element: E,
+    c: &Chrome,
+    to: crate::window::file_drop::FileDrop,
+) -> E {
     let items_to = to.clone();
     let items_emit = c.emit.clone();
-    let items_tab = tab.clone();
     element
         .on_drop(crate::window::file_drop::window_drop(to, c.emit))
         .on_drop(move |items: &gpui::ExternalItems, window, cx| {
@@ -611,14 +619,9 @@ pub fn takes_new_tab_drops<E: InteractiveElement>(element: E, c: &Chrome, tab: &
                 );
             }
             let inputs = dropped_inputs(&dropped_entries(items, true));
-            items_emit.send(
-                Msg::PaneOverlay(PaneOverlayMsg::DropOnNewTab {
-                    tab: items_tab.clone(),
-                    inputs,
-                }),
-                window,
-                cx,
-            )
+            if let Some(msg) = items_to.landing_message(inputs) {
+                items_emit.send(msg, window, cx);
+            }
         })
 }
 

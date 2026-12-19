@@ -40,6 +40,7 @@ pub enum FileDropLanding {
         index: Option<usize>,
     },
     NewTabPage(ardia_state::TabId),
+    CommandBar(ardia_state::TabId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,22 +67,36 @@ impl FileDrop {
         }
     }
 
+    pub fn command_bar(tab: &ardia_state::TabId, installs_extensions: bool) -> Self {
+        FileDrop {
+            landing: FileDropLanding::CommandBar(tab.clone()),
+            installs_extensions,
+        }
+    }
+
     pub fn message(&self, dropped: DroppedFiles) -> Option<Msg> {
         if !dropped.extensions.is_empty() {
             return self
                 .installs_extensions
                 .then_some(Msg::DropFiles(dropped.extensions));
         }
+        self.landing_message(dropped.inputs)
+    }
+
+    pub fn landing_message(&self, inputs: Vec<String>) -> Option<Msg> {
         match &self.landing {
             FileDropLanding::NewTabs { window, index } => {
-                crate::sidebar::drag::opened_files_drop(window, *index, dropped.inputs)
+                crate::sidebar::drag::opened_files_drop(window, *index, inputs)
             }
-            FileDropLanding::NewTabPage(tab) => (!dropped.inputs.is_empty()).then(|| {
+            FileDropLanding::NewTabPage(tab) => (!inputs.is_empty()).then(|| {
                 Msg::PaneOverlay(crate::window::page_overlays::PaneOverlayMsg::DropOnNewTab {
                     tab: tab.clone(),
-                    inputs: dropped.inputs,
+                    inputs,
                 })
             }),
+            FileDropLanding::CommandBar(tab) => {
+                (!inputs.is_empty()).then(|| Msg::DropInBar(tab.clone(), inputs))
+            }
         }
     }
 }
@@ -125,6 +140,20 @@ pub fn open_dropped_files(
             }
         })
         .detach();
+}
+
+impl crate::window::browser_window::BrowserWindowView {
+    pub(crate) fn drop_in_bar(
+        &mut self,
+        tab: ardia_state::TabId,
+        inputs: Vec<String>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.dismiss_bar(window, cx);
+        let dropped = crate::window::page_overlays::PaneOverlayMsg::DropOnNewTab { tab, inputs };
+        self.handle(Msg::PaneOverlay(dropped), window, cx);
+    }
 }
 
 #[cfg(test)]

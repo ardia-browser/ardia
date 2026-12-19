@@ -1149,6 +1149,17 @@ fn a_file_dropped_on_the_new_tab_command_bar_opens_in_its_empty_card(cx: &mut Te
             vec![(card, url.clone())],
             "{layout:?}: the dropped file opens in the empty card"
         );
+        assert!(
+            !browser.view(cx, |view| view.panel.is_open()),
+            "{layout:?}: the bar closes once the file opens"
+        );
+        assert!(
+            !browser
+                .state()
+                .window(browser.window.as_str())
+                .is_some_and(|w| w.chrome.command_bar.open),
+            "{layout:?}: the window's command bar state closes too"
+        );
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1773,6 +1773,7 @@ impl BrowserWindowView {
             Msg::NewTabInGroup(group) => self.new_tab_in_group(group, window, cx),
             Msg::NewGroupWithTabs(tabs) => self.new_group_with_tabs(tabs, window, cx),
             Msg::PaneOverlay(msg) => self.pane_overlay(msg, window, cx),
+            Msg::DropInBar(tab, inputs) => self.drop_in_bar(tab, inputs, window, cx),
             Msg::Site(msg) => self.site_msg(msg, window, cx),
             Msg::People(msg) => self
                 .people

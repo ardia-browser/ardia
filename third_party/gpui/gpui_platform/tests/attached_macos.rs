@@ -737,6 +737,11 @@ mod macos {
         let points = |x: f32, y: f32, width: f32, height: f32| {
             scaled(x * scale, y * scale, width * scale, height * scale)
         };
+        let present = |scene: &Scene| {
+            if window.draw(scene) {
+                finish_single_present(&*window);
+            }
+        };
         let draw = |with_sidebar: bool| {
             let mut scene = Scene::default();
             if with_sidebar {
@@ -747,14 +752,14 @@ mod macos {
             scene.insert_liquid_glass(region(3, points(40., 450., 60., 60.), Some(5)));
             scene.insert_liquid_glass(region(4, points(120., 450., 60., 60.), Some(5)));
             scene.finish();
-            window.draw(&scene);
+            present(&scene);
         };
 
         let mut bare = Scene::default();
         bare.insert_primitive(page_view(0, points(0., 0., 800., 600.)));
         bare.finish();
         window.set_native_view_corner_radius(page_id, px(0.).into());
-        window.draw(&bare);
+        present(&bare);
         assert_eq!(
             shown_classes(content_view),
             [
@@ -789,7 +794,7 @@ mod macos {
             Hsla::default(),
         ));
         transparent_scene.finish();
-        window.draw(&transparent_scene);
+        present(&transparent_scene);
         assert!(
             shown_classes(content_view)
                 .iter()
@@ -809,7 +814,7 @@ mod macos {
                 "transparent native container is not opaque"
             );
         }
-        window.draw(&bare);
+        present(&bare);
         unsafe {
             let hit: *const AnyObject =
                 msg_send![content_view, hitTest: Point { x: 400., y: 300. }];
@@ -880,8 +885,8 @@ mod macos {
         );
 
         let empty = Scene::default();
-        window.draw(&empty);
-        window.draw(&empty);
+        present(&empty);
+        present(&empty);
         let pooled = subviews(content_view)
             .into_iter()
             .filter(|view| class_name(*view).starts_with("GPUILiquidGlass"))

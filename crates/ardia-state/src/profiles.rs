@@ -256,6 +256,12 @@ pub struct Profile {
     pub password_manager: Option<String>,
     #[serde(default, deserialize_with = "lenient_containers")]
     pub containers: Vec<Container>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::lenient"
+    )]
+    pub default_container_id: Option<ContainerId>,
     #[serde(flatten)]
     pub extra: Fields,
 }
@@ -286,12 +292,17 @@ impl Profile {
             sync_tabs: false,
             password_manager: None,
             containers,
+            default_container_id: None,
             extra: Fields::new(),
         }
     }
 
     pub fn container(&self, id: &ContainerId) -> Option<&Container> {
         self.containers.iter().find(|c| c.id == *id)
+    }
+
+    pub fn default_container(&self) -> Option<&Container> {
+        self.container(self.default_container_id.as_ref()?)
     }
 
     pub fn default_profile() -> Self {
@@ -526,5 +537,34 @@ mod tests {
         assert_eq!(messy.containers[1].color, ColorChoice::default());
         let back: Profile = serde_json::from_value(serde_json::to_value(&messy).unwrap()).unwrap();
         assert_eq!(back, messy);
+    }
+
+    #[test]
+    fn a_default_container_round_trips_and_one_it_no_longer_lists_reads_as_none() {
+        let mut profile = Profile::new(ProfileId::new("p-1"), "Work", ProfileColor::Green, 1);
+        assert!(profile.default_container().is_none());
+        assert!(
+            serde_json::to_value(&profile)
+                .unwrap()
+                .get("defaultContainerId")
+                .is_none()
+        );
+        profile.default_container_id = Some(ContainerId::new("p-1-work"));
+        let out = serde_json::to_value(&profile).unwrap();
+        assert_eq!(out["defaultContainerId"], json!("p-1-work"));
+        let back: Profile = serde_json::from_value(out).unwrap();
+        assert_eq!(
+            back.default_container().map(|c| c.name.as_str()),
+            Some("Work")
+        );
+        let stale: Profile = serde_json::from_value(json!({
+            "id": "p-1", "name": "x", "containers": [], "defaultContainerId": "p-1-work"
+        }))
+        .unwrap();
+        assert!(stale.default_container().is_none());
+        let odd: Profile =
+            serde_json::from_value(json!({"id": "p", "name": "x", "defaultContainerId": 7}))
+                .unwrap();
+        assert_eq!(odd.default_container_id, None);
     }
 }

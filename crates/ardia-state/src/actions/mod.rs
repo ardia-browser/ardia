@@ -870,6 +870,9 @@ impl<'a> Tx<'a> {
             Action::DeleteContainer { profile, container } => {
                 self.delete_container(&profile, &container)
             }
+            Action::SetDefaultContainer { profile, container } => {
+                self.set_default_container(&profile, container)
+            }
             Action::OpenInContainer {
                 profile,
                 container,

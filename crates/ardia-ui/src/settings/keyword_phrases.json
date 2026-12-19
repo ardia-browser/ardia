@@ -25,6 +25,7 @@
   "general.redoSetup": ["onboarding", "setup", "redo", "welcome", "start over", "walkthrough", "first run"],
   "profiles.profiles": ["create profile", "new profile", "delete profile", "reorder", "work", "personal", "drag", "switch profiles", "profile settings"],
   "profiles.containers": ["container", "isolated site data", "separate cookies", "sign-ins"],
+  "profiles.defaultContainer": ["new tab container", "open new tabs in", "space default", "work container"],
   "profiles.containerIndicator": ["tab indicator", "container indicator", "tint", "lines", "glossy"],
   "profiles.themeColor": ["theme", "theme colour", "theme color", "color", "gradient", "custom theme", "custom colour", "edit theme", "reset theme", "intensity", "pass-through blur", "noise", "grain", "direction", "tint"],
   "profiles.syncThisProfile": ["sync profile", "sync"],

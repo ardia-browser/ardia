@@ -28,6 +28,27 @@ impl Tx<'_> {
         })
     }
 
+    pub(super) fn new_tab_container(
+        &self,
+        spec: &NewTab,
+        profile: &ProfileId,
+    ) -> Option<Option<ContainerId>> {
+        let opener = spec
+            .opener
+            .as_ref()
+            .and_then(|opener| self.s.tabs.get(opener))
+            .filter(|opener| opener.profile_id == *profile)
+            .map(|opener| opener.container_id.clone())
+            .filter(|container| container.is_some() || spec.snapshot.is_none());
+        let fresh = spec.snapshot.is_none();
+        spec.container.clone().or(opener).or_else(|| {
+            fresh.then(|| {
+                let space = self.s.profiles.get(profile)?;
+                space.default_container().map(|c| c.id.clone())
+            })
+        })
+    }
+
     pub(super) fn settle_containers(&mut self, prev: &BrowserState) {
         if Arc::ptr_eq(&self.s.tabs, &prev.tabs) {
             return;
@@ -116,6 +137,9 @@ impl Tx<'_> {
             return Err(ActionError::NoContainer(container.to_string()));
         }
         owner.containers.retain(|c| c.id != *container);
+        if owner.default_container_id.as_ref() == Some(container) {
+            owner.default_container_id = None;
+        }
         let stranded: Vec<TabId> = self
             .s
             .tabs
@@ -159,6 +183,20 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(super) fn set_default_container(
+        &mut self,
+        profile: &ProfileId,
+        container: Option<ContainerId>,
+    ) -> Result<(), ActionError> {
+        let owner = self.container_profile_mut(profile)?;
+        if let Some(missing) = container.as_ref().filter(|c| owner.container(c).is_none()) {
+            return Err(ActionError::NoContainer(missing.to_string()));
+        }
+        owner.default_container_id = container;
+        self.note_containers(profile);
+        Ok(())
+    }
+
     pub(super) fn open_in_container(
         &mut self,
         profile: &ProfileId,
@@ -197,7 +235,7 @@ impl Tx<'_> {
             NewTab {
                 url,
                 profile: Some(profile.clone()),
-                container,
+                container: Some(container),
                 ..NewTab::default()
             },
         )?;

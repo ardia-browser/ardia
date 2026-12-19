@@ -2552,17 +2552,19 @@ impl AppCoordinator {
     }
 
     pub(crate) fn give_opener_container(&self, tab: &TabId, opener: Option<&TabId>) {
+        let state = self.store.snapshot();
+        let placeholder = state.tab(tab.as_str());
         let container = opener
-            .and_then(|opener| self.store.snapshot().tab(opener.as_str()).cloned())
+            .and_then(|opener| state.tab(opener.as_str()))
+            .filter(|opener| placeholder.is_some_and(|p| p.profile_id == opener.profile_id))
             .and_then(|opener| opener.container_id.clone());
-        if container.is_none() {
-            return;
-        }
-        if let Err(problem) = self.store.dispatch(Action::MoveTabToContainer {
-            tab: tab.clone(),
-            container,
-        }) {
-            log::warn!("{tab} opened from a container page but can't carry it: {problem}");
+        if placeholder.is_some_and(|p| p.container_id != container)
+            && let Err(problem) = self.store.dispatch(Action::MoveTabToContainer {
+                tab: tab.clone(),
+                container,
+            })
+        {
+            log::warn!("{tab} can't take its opener's container: {problem}");
         }
     }
 
@@ -2592,7 +2594,7 @@ impl AppCoordinator {
                 url: url.filter(|url| !is_blank_link(url)),
                 profile,
                 opener,
-                container: container.clone(),
+                container: Some(container.clone()),
                 background: opened_behind(disposition) || splits,
                 opens_split: splits,
                 by_page,

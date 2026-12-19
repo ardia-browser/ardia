@@ -722,6 +722,44 @@ fn settings_popups_pick_values_and_use_native_menus_when_available(cx: &mut Test
     }
 }
 
+#[cfg(not(target_os = "windows"))]
+#[gpui::test]
+fn the_default_container_popup_offers_none_and_the_profiles_own_containers(
+    cx: &mut TestAppContext,
+) {
+    let mut s = Win::settings(cx);
+    let profile = s.state().profile_order[0].clone();
+    let chosen = |s: &Win<SettingsWindowView>| {
+        s.state().profiles[&profile]
+            .default_container()
+            .map(|c| c.name.clone())
+    };
+    s.reveal("profiles.defaultContainer");
+    s.host.take_calls();
+    s.host.set_menu_pick(Some(Some("2".into())));
+    s.click("popup:profiles.defaultContainer");
+    let menus = s.map_calls(|c| match c {
+        HostCall::ShowMenu(it) => Some(it),
+        _ => None,
+    });
+    let got: Vec<_> = menus[0]
+        .iter()
+        .map(|i| (i.title.as_str(), i.checked))
+        .collect();
+    let exp = [
+        ("None", true),
+        ("Personal", false),
+        ("Work", false),
+        ("Banking", false),
+        ("Shopping", false),
+    ];
+    assert_eq!(got, exp);
+    assert_eq!(chosen(&s).as_deref(), Some("Work"));
+    s.host.set_menu_pick(Some(Some("0".into())));
+    s.click("popup:profiles.defaultContainer");
+    assert_eq!(chosen(&s), None);
+}
+
 #[gpui::test]
 fn sidebar_text_size_slider_keys_and_menu_resize_the_sidebar_live(cx: &mut TestAppContext) {
     use ardia_theme::SidebarTextSize;

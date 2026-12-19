@@ -2810,6 +2810,31 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                 vec![set("searchEngine", value.to_owned())]
             })
         }
+        Custom::DefaultContainer => {
+            let profile = selected_profile(view).unwrap_or_else(|| default_profile(view));
+            let found = view.state.profile(profile.as_str());
+            let current = found
+                .and_then(|p| p.default_container())
+                .map(|c| c.id.to_string())
+                .unwrap_or_default();
+            let options = std::iter::once((String::new(), crate::i18n::t("None").to_owned()))
+                .chain(
+                    found
+                        .into_iter()
+                        .flat_map(|p| &p.containers)
+                        .map(|c| (c.id.to_string(), c.name.clone())),
+                )
+                .collect();
+            let off = !crate::popovers::tab_menu_extras::TAB_CONTAINERS;
+            raw_choice_popup(view, row, &current, options, 160., off, |value| {
+                vec![Msg::Store(Action::SetDefaultContainer {
+                    profile: profile.clone(),
+                    container: Some(value)
+                        .filter(|v| !v.is_empty())
+                        .map(ardia_state::ContainerId::new),
+                })]
+            })
+        }
         Custom::DefaultProfile => profile_popup(
             view,
             row.id,

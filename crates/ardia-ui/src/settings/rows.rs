@@ -152,6 +152,7 @@ pub enum Custom {
     ProfileBar,
     ProfileColour,
     Containers,
+    DefaultContainer,
     TabIndicator,
     SearchEngine,
     DefaultProfile,
@@ -828,6 +829,9 @@ pub const ROWS: &[Row] = &[
     row("profiles.containers", Profiles, "Containers", "Containers", Control::Custom(C::Containers))
         .explains("Containers keep site data separate within this profile. Tabs in a container share its cookies and sign-ins.")
         .keys("container containers isolated site data separate cookies sign-ins accounts banking shopping work personal"),
+    row("profiles.defaultContainer", Profiles, "Containers", "Default container", Control::Custom(C::DefaultContainer))
+        .says("New tabs, typed addresses and links from other apps open in it. A link opened from a tab stays in that tab's container.")
+        .keys("default container new tabs open in container space work meet sign-ins"),
     row("profiles.containerIndicator", Profiles, "Containers", "Tab indicator", Control::Custom(C::TabIndicator))
         .says("How a tab shows which container it belongs to.")
         .keys("tab indicator container indicator tint lines glossy container color isolated site data"),

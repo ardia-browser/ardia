@@ -43,7 +43,7 @@ pub(super) fn pop_out(app: &AppCoordinator, source: Arc<Tab>) {
             tab: ardia_state::NewTab {
                 url: Some(target),
                 profile: Some(tile.profile_id.clone()),
-                container: tile.container_id.clone(),
+                container: Some(tile.container_id.clone()),
                 ..Default::default()
             },
         };

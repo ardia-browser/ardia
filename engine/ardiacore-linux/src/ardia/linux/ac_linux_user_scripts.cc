@@ -140,8 +140,9 @@ class ScriptsWatcher {
       : data_directory_(std::move(data_directory)), changed_(std::move(changed)) {
     base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
     mkdir(store::ScriptsPath(data_directory_).c_str(), 0755);
-    last_ = store::Signature(data_directory_);
-    Arm();
+    const store::WatchStart start = store::StartWatch(data_directory_, [this] { Arm(); });
+    last_ = start.signature;
+    if (start.moved) changed_.Run();
   }
   ScriptsWatcher(const ScriptsWatcher&) = delete;
   ScriptsWatcher& operator=(const ScriptsWatcher&) = delete;

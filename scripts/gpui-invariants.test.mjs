@@ -141,6 +141,39 @@ test("macOS frames leave the display cycle to AppKit and use guarded subtree lay
   }
 });
 
+test("desktop frame readers never clone the entire held prompt ledger", () => {
+  for (const path of rust(app)) {
+    const code = maskLiterals(production(read(path)));
+    assert.doesNotMatch(code, /\.\s*held_prompts\s*\(/, path);
+    if (!code.includes("prompts")) continue;
+    for (const { name, body } of rustFns(code)) {
+      if (name === "held_prompts") continue;
+      assert.doesNotMatch(body, /\.prompts\s*\.held\(\)\s*\.cloned\(\)\s*\.collect\b/, path);
+    }
+  }
+  const prompts = production(read(app + "/prompts.rs"));
+  assert.match(prompts, /fn held\(&self\) -> impl DoubleEndedIterator<Item = &EngineEvent>/);
+});
+
+test("macOS key activation queues drawing outside the native callback", () => {
+  const window = maskLiterals(production(read("third_party/gpui/gpui_macos/src/window.rs")));
+  const key = rustFns(window).find((fn) => fn.name === "window_did_change_key_status").body;
+  assert.doesNotMatch(key, /\bpresent_commit_frame\s*\(/);
+  assert.match(key, /\bqueue_display_frame\s*\(/);
+});
+
+test("macOS display notifications cannot interrupt a pending Metal frame", () => {
+  const window = maskLiterals(production(read("third_party/gpui/gpui_macos/src/window.rs")));
+  const commit = rustFns(window).find((fn) => fn.name === "present_commit_frame").body.split(/\.stop_display_link\s*\(/)[0];
+  assert.match(commit, /frames\.is_attached\(\)\s*&& frames\.has_follow_up\(\)\s*&& !lock\.native_window\(\)\.inLiveResize\(\)\s*\{\s*lock\.commit_request\.hand_off_to_next_frame\(\);\s*return;/);
+});
+
+test("macOS link frames already bound to chrome surfaces keep their display driver", () => {
+  const window = maskLiterals(production(read("third_party/gpui/gpui_macos/src/window.rs")));
+  const draw = rustFns(window).find((fn) => fn.name === "draw_scene").body;
+  assert.match(draw, /set_chrome_transaction\(chrome_transaction\)[\s\S]*?let presents_material_changes = [^;]*&& !\(link_callback && this\.renderer\.uses_chrome_surfaces\(\)\);/);
+});
+
 test("macOS chrome moves only with its rendered scene and ready drawable", () => {
   const body = (path, name) => {
     const fn = rustFns(maskLiterals(production(read(path)))).find((item) => item.name === name);
@@ -876,6 +909,37 @@ test("the gesture clock rule rejects the wall-clock wrappers it targets", () => 
   const wrapper = "pub fn filter(&mut self, delta: &mut Point<Pixels>) {\n    self.filter_at(delta, Instant::now())\n}\n#[cfg(test)]\nmod tests {\n    fn t() { let now = Instant::now(); }\n}\n";
   assert.match(production(wrapper), wallClock);
   assert.doesNotMatch(production(wrapper.replace("Instant::now()", "now")), wallClock);
+});
+
+const ownedElementState = /(?:\.|\bWindow::)with_(?:optional_)?element_state\s*(?:::<[\s\S]*?>)?\s*\(/;
+const rustLiteral = /\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'/g;
+const ownedElementStateCalls = (text) => ownedElementState.test(production(text).replace(rustLiteral, (token) => token.replace(/[^\n]/g, " ")));
+
+test("GPUI draws borrow element state in place instead of moving it out and back", () => {
+  const offenders = rust("third_party/gpui/gpui/src").filter((path) => ownedElementStateCalls(read(path)));
+  assert.deepEqual(offenders, [], "use Window::with_element_state_mut or with_optional_state_mut so drawing keeps the state in its box");
+});
+
+test("the element state rule rejects owned calls and allows borrowed ones", () => {
+  const owned = "fn a(w: &mut Window) {\n    w.with_element_state::<Entity<Cache>, _>(id, |s, _| ((), s.unwrap()));\n    w.with_optional_element_state(id, |s, _| ((), s));\n}\n";
+  assert.ok(ownedElementStateCalls(owned));
+  assert.ok(ownedElementStateCalls(owned.replace("with_element_state::<Entity<Cache>, _>", "with_element_state_mut")));
+  for (const qualified of [
+    "fn a(w: &mut Window) { Window::with_element_state(w, id, |s: Option<u8>, _| ((), s.unwrap())); }\n",
+    "fn a(w: &mut Window) { crate::Window::with_optional_element_state::<u8, _>(w, None, |s, _| ((), None)); }\n",
+    "fn a(w: &mut Window) { Window::with_element_state::<Entity<Cache>, _>(w, id, |s, _| ((), s.unwrap())); }\n",
+  ]) {
+    assert.ok(ownedElementStateCalls(qualified), qualified);
+  }
+  const borrowed = "fn a(w: &mut Window) {\n    w.with_element_state_mut::<Entity<Cache>, _>(id, |s, _| ());\n    Window::with_element_state_mut(w, id, |s: &mut Option<u8>, _| ());\n    w.with_optional_state_mut(id, |s, _| ());\n}\n#[cfg(test)]\nmod tests {\n    fn t(w: &mut Window) { w.with_element_state(id, |s, _| ((), s.unwrap())); }\n}\n";
+  assert.ok(!ownedElementStateCalls(borrowed));
+  for (const literal of [
+    'fn a() { let hint = "call window.with_element_state(id, f) instead"; }\n',
+    'fn a() { let hint = r#"Window::with_optional_element_state(w, None, f)"#; }\n',
+    'fn a() { panic!("reentrant call to .with_element_state::<S, _>(id)"); }\n',
+  ]) {
+    assert.ok(!ownedElementStateCalls(literal), literal);
+  }
 });
 
 const toastTimersHome = `${ui}/popovers/toast.rs`;

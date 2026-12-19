@@ -1,6 +1,6 @@
 use super::{
-    Chrome, CommandPanel, DROPDOWN_LIST_X, LIST_X, ROW_PITCH, Variant, list_below, list_height,
-    list_room, suggestion_row,
+    Chrome, CommandPanel, DROPDOWN_LIST_X, LIST_X, Variant, list_below, list_height, list_room,
+    row_height, row_pitch, suggestion_row,
 };
 use crate::chrome_slots::{self, SlotId};
 use crate::primitives::a11y::Role;
@@ -32,7 +32,10 @@ pub(super) fn suggestion_list(
     if live && (panel.scroll.bounds().size.height - px(height)).abs() > gpui::px(0.01) {
         panel.scroll.scroll_to_item(selected);
     }
-    let slot = |row: AnyElement| div().flex_none().h(px(ROW_PITCH)).child(row);
+    let row_height = row_height(c, variant);
+    let pitch = row_pitch(c, variant);
+    let texts = crate::omnibox::labels::row_texts(&panel.result.items);
+    let slot = |row: AnyElement| div().flex_none().h(px(pitch)).child(row);
     let list = div()
         .id("command-suggestions")
         .debug_selector(|| "command-suggestions-viewport".into())
@@ -50,7 +53,8 @@ pub(super) fn suggestion_list(
             let row = suggestion_row(
                 c,
                 index,
-                s,
+                (s, texts[index].clone()),
+                row_height,
                 index == selected,
                 (index == 0).then(|| trailing.clone()).flatten(),
                 live,
@@ -71,8 +75,19 @@ pub(super) fn suggestion_list(
             }
         }))
         .when_some(look.as_ref(), |this, look| {
-            this.children(look.rows_out.iter().enumerate().map(|(at, s)| {
-                slot(suggestion_row(c, shown + at, s, false, None, false)).opacity(look.out_alpha)
+            let leaving = crate::omnibox::labels::row_texts(&look.rows_out);
+            let rows = look.rows_out.iter().zip(leaving);
+            this.children(rows.enumerate().map(|(at, (s, text))| {
+                slot(suggestion_row(
+                    c,
+                    shown + at,
+                    (s, text),
+                    row_height,
+                    false,
+                    None,
+                    false,
+                ))
+                .opacity(look.out_alpha)
             }))
         });
     Some(list.into_any_element())

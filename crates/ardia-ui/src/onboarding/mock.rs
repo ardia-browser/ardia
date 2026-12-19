@@ -2091,6 +2091,7 @@ fn suggestion_row(k: Kit, sg: &Suggestion, sel: bool, opacity: f32, dy: f32) -> 
         )
         .children(
             sg.hint
+                .filter(|_| sel)
                 .map(|h| k.label(SMALL, t.text_tertiary, FontWeight::NORMAL, h)),
         )
         .into_any_element()

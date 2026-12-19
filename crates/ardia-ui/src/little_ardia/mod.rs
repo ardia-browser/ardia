@@ -35,6 +35,7 @@ mod extensions;
 pub mod find;
 pub mod gestures;
 pub mod keep_on_top;
+mod leaving_key;
 mod page_focus;
 mod panel;
 pub mod small_chrome;
@@ -183,6 +184,7 @@ impl LittleArdiaWindowView {
                 this.sync(Topics::ALL, window, cx)
             }),
             cx.on_release(|this, cx| this.release(cx)),
+            cx.observe_window_activation(window, Self::window_left_key),
         ];
         let store = StoreLink::new(
             host.store(),

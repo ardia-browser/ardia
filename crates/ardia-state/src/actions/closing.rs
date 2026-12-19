@@ -75,40 +75,37 @@ impl Tx<'_> {
         second: &[&TabId],
     ) -> Option<TabId> {
         let groups = &self.s.groups;
-        let index = crate::groups::group_index(groups);
-        let parent_of = |id: &crate::GroupId| groups.get(id).and_then(|g| g.parent_id.clone());
-        let mut group = index.innermost.get(closed).cloned();
-        let mut hops = 0;
-        while let Some(current) = group {
-            let inside = |tab: &&&TabId| {
-                let mut at = index.innermost.get(**tab).cloned();
-                let mut steps = 0;
-                while let Some(id) = at {
-                    if id == current {
-                        return !self.hidden_in_collapsed_group(tab);
-                    }
-                    steps += 1;
-                    if steps > groups.len() {
-                        return false;
-                    }
-                    at = parent_of(&id);
-                }
-                false
-            };
-            if let Some(tab) = first
-                .iter()
-                .find(inside)
-                .or_else(|| second.iter().find(inside))
-            {
-                return Some((**tab).clone());
+        let index = crate::groups::group_index_arc(groups);
+        let mut ancestors = HashMap::new();
+        let mut at = Some(&self.s.sidebar_group_of(closed.as_str())?.id);
+        while let Some(id) = at {
+            let rank = ancestors.len();
+            if ancestors.contains_key(id) {
+                break;
             }
-            hops += 1;
-            if hops > groups.len() {
-                return None;
-            }
-            group = parent_of(&current);
+            ancestors.insert(id, rank);
+            at = groups.get(id).and_then(|g| g.parent_id.as_ref());
         }
-        None
+        let mut best = None;
+        let mut distance = ancestors.len();
+        for &tab in first.iter().chain(second) {
+            let mut at = index.innermost.get(tab);
+            for _ in 0..=groups.len() {
+                let Some(id) = at else { break };
+                if let Some(&rank) = ancestors.get(id) {
+                    if rank < distance && !self.hidden_in_collapsed_group(tab) {
+                        if rank == 0 {
+                            return Some(tab.clone());
+                        }
+                        distance = rank;
+                        best = Some(tab.clone());
+                    }
+                    break;
+                }
+                at = groups.get(id).and_then(|g| g.parent_id.as_ref());
+            }
+        }
+        best
     }
 
     pub(super) fn successor(
@@ -432,6 +429,7 @@ impl Tx<'_> {
                 e.url = kept.url.clone();
                 e.title = kept.title.clone();
                 e.favicon = kept.favicon.clone();
+                e.pinned_favicon = kept.pinned_favicon.clone();
                 if matches!(
                     e.page.kind,
                     PageKind::Idle | PageKind::Asleep | PageKind::Frozen { .. }
@@ -600,7 +598,6 @@ impl Tx<'_> {
                 } else {
                     win.tab_ids.retain(|t| !gone.contains(t));
                 }
-                win.chrome.selection.retain(|t| !gone.contains(t));
                 for (profile, source) in returned {
                     win.chrome.strip_detours.shift_remove(&profile);
                     win.chrome.strip_returns.insert(profile, source);
@@ -619,24 +616,19 @@ impl Tx<'_> {
         }
         self.settle_peeks(&gone);
         let tabs = Arc::make_mut(&mut self.s.tabs);
-        if !bulk {
-            for id in &gone {
-                tabs.shift_remove(id);
+        let mut cleared = Vec::new();
+        tabs.retain(|id, tab| {
+            if gone.contains(id) {
+                return false;
             }
-        } else {
-            tabs.retain(|id, _| !gone.contains(id));
-        }
-        let openers: Vec<(TabId, Option<TabId>)> = self
-            .s
-            .tabs
-            .values()
-            .filter(|t| t.opener_id.as_ref().is_some_and(|o| gone.contains(o)))
-            .map(|t| (t.id.clone(), None))
-            .collect();
-        for (id, opener) in openers {
-            if let Some(t) = self.tab_mut(&id) {
-                t.opener_id = opener;
+            if tab.opener_id.as_ref().is_some_and(|o| gone.contains(o)) {
+                Arc::make_mut(tab).opener_id = None;
+                cleared.push(id.clone());
             }
+            true
+        });
+        for id in cleared {
+            self.note_tab(&id, Topics::TABS, false);
         }
         if !bulk {
             for id in &gone {
@@ -653,27 +645,7 @@ impl Tx<'_> {
         if groups != *self.s.groups {
             self.set_groups(groups);
         }
-        if self
-            .s
-            .splits
-            .values()
-            .any(|s| s.tab_ids().iter().any(|t| gone.contains(t)))
-        {
-            let splits = self.splits_mut();
-            let ids: Vec<SplitId> = splits.keys().cloned().collect();
-            for sid in ids {
-                let view = splits[&sid].clone();
-                if !view.tab_ids().iter().any(|t| gone.contains(t)) {
-                    continue;
-                }
-                let rest = view.without_panes(&gone);
-                if rest.pane_count() >= 2 {
-                    splits.insert(sid, Arc::new(rest));
-                } else {
-                    splits.shift_remove(&sid);
-                }
-            }
-        }
+        self.detach_closed_from_splits(&gone);
         for (w, _) in windows {
             if let Some(active) = self
                 .s
@@ -690,6 +662,19 @@ impl Tx<'_> {
             self.closed_mut().push_tabs(closed.iter().cloned());
         }
         closed
+    }
+
+    pub(super) fn replacement_tab(
+        &mut self,
+        window: &WindowId,
+        spec: NewTab,
+    ) -> Result<TabId, ActionError> {
+        let shown = !spec.background;
+        let tab = self.new_tab(window, spec)?;
+        if shown {
+            self.out.replacement_tabs.push(tab.clone());
+        }
+        Ok(tab)
     }
 
     pub(super) fn close_tabs(&mut self, ids: &[TabId], last_closes_window: bool) {
@@ -811,15 +796,21 @@ impl Tx<'_> {
                                 .is_some_and(|t| self.s.ignored_on_close(t)))
                 })
             {
-                let closing_blank = view
-                    .iter()
-                    .filter(|t| gone.contains(*t))
-                    .all(|t| self.is_empty_card(t));
-                let closes = last_closes_window || w.kind == WindowKind::LittleArdia;
+                let closing_new_tabs = view.iter().filter(|t| gone.contains(*t)).all(|id| {
+                    self.s
+                        .tabs
+                        .get(*id)
+                        .is_some_and(|t| self.s.is_untouched_new_tab(t))
+                });
+                let closes = (last_closes_window && !self.s.last_tab_keeps_window)
+                    || w.kind == WindowKind::LittleArdia;
                 let shows_next = closes
                     .then(|| {
-                        self.s
-                            .profile_shown_after_closing(w, |t| gone.contains(t), closing_blank)
+                        self.s.profile_shown_after_closing(
+                            w,
+                            |t| gone.contains(t),
+                            closing_new_tabs,
+                        )
                     })
                     .flatten();
                 emptied.push((w.id.clone(), closes, shows_next));
@@ -839,7 +830,7 @@ impl Tx<'_> {
                     self.close_window(&window, false);
                 }
                 (false, _) => {
-                    let _ = self.new_tab(&window, NewTab::default());
+                    let _ = self.replacement_tab(&window, NewTab::default());
                 }
             }
         }
@@ -941,13 +932,6 @@ impl Tx<'_> {
         self.s.in_pinned_container(id.as_str()) && self.with_top_app(id)
     }
 
-    fn is_empty_card(&self, id: &TabId) -> bool {
-        self.s
-            .tabs
-            .get(id)
-            .is_some_and(|t| self.s.is_empty_card_tab(t))
-    }
-
     pub(super) fn most_recent<'t>(&self, ids: impl Iterator<Item = &'t TabId>) -> Option<TabId> {
         let mut best: Option<&TabId> = None;
         for id in ids {
@@ -1030,27 +1014,19 @@ impl Tx<'_> {
     }
 
     fn hidden_in_collapsed_group(&self, tab: &TabId) -> bool {
-        let mut at = groups::innermost_group_of(&self.s.groups, tab.as_str());
-        let mut hops = 0;
-        while let Some(id) = at {
-            let Some(group) = self.s.groups.get(&id) else {
-                break;
-            };
-            if group.collapsed
-                && !group
-                    .shown_tab_ids
-                    .as_ref()
-                    .is_some_and(|ids| ids.contains(tab))
-            {
-                return true;
-            }
-            hops += 1;
-            if hops > self.s.groups.len() {
-                break;
-            }
-            at = group.parent_id.clone();
+        let Some(group) = self
+            .s
+            .sidebar_group_of(tab.as_str())
+            .filter(|g| g.collapsed)
+        else {
+            return false;
+        };
+        let shown = group.shown_tab_ids.as_deref().unwrap_or_default();
+        if shown.contains(tab) {
+            return false;
         }
-        false
+        let panes = crate::tidy::split_row_panes(self.s, tab);
+        !panes.contains(tab) || !panes.iter().any(|pane| shown.contains(pane))
     }
 
     fn beside_live_pinned_tab(
@@ -1217,21 +1193,11 @@ impl Tx<'_> {
             })
             .cloned()
             .collect();
-        let touched: Vec<SplitId> = self
-            .s
-            .splits
-            .values()
-            .filter(|s| s.tab_ids().iter().any(|t| leaving_splits.contains(t)))
-            .map(|s| s.id.clone())
-            .collect();
-        for split in touched {
-            let rest = self.s.splits[&split].without_panes(&leaving_splits);
-            self.replace_split(&split, Some(rest));
-        }
+        self.detach_unloaded_from_splits(&leaving_splits);
         for (window, profile, shown, replacement) in planned {
             let replacement = match replacement {
                 Some(tab) => tab,
-                None => match self.new_tab(
+                None => match self.replacement_tab(
                     &window,
                     NewTab {
                         profile: Some(profile.clone()),

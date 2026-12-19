@@ -1,4 +1,12 @@
+use ardia_theme::tokens::SPECULAR;
 pub(super) mod click;
+pub mod glide;
+pub mod reflow;
+mod rings;
+use rings::{folder_drop_ring, folder_rings};
+mod ghost_look;
+mod ink;
+pub use ink::*;
 
 use std::sync::Arc;
 
@@ -14,8 +22,7 @@ use ardia_theme::{
     DockFill, DockGlyph, DockRing, DockSelection, IconTheme, SelectionStyle, dock_selection,
 };
 use gpui::{
-    AnyElement, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, SharedString, Styled,
-    div, prelude::*,
+    AnyElement, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*,
 };
 
 use ardia_state::settings::{MinimalismPinnedIcons, SelectedTopApp};
@@ -23,11 +30,13 @@ use ardia_state::unread::tab_unread;
 
 use crate::look::Look;
 use crate::msg::{MenuTarget, Msg};
-use crate::primitives::controls::shadow;
+use crate::primitives::controls::{TabControl, tooltip};
 use crate::primitives::favicon::{Favicon, render_favicon};
-use crate::primitives::glass::{GlassState, grouped_control_glass, pinned_grid_glass_group};
+use crate::primitives::glass::{GlassState, pinned_grid_glass_group};
+use crate::primitives::glass_states::{GLASS_CONTROL_GROUP, grouped_tile_glass};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
+use crate::primitives::tokens::opacity;
 use crate::primitives::unread::tile_unread;
 use crate::sidebar::drag::{self, DragKind, DropContext, Ghost, GridPlace, GridTarget};
 use crate::sidebar::drag_motion;
@@ -35,7 +44,8 @@ use crate::sidebar::folders::{self, TileCell};
 use crate::sidebar::hover_card;
 use crate::sidebar::pinned_split::{self, SplitSeat, seat_rounded};
 use crate::sidebar::row_look;
-use crate::sidebar::tab_row::{drag_payload, row_id};
+use crate::sidebar::tab_row::{drag_payload, row_id, row_key};
+use crate::sidebar::tile_transition::{self, Surface, cell_key};
 use crate::window::chrome::{Chrome, TabDrag};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,7 +68,7 @@ pub fn tile_look(selection: &DockSelection) -> TileLook {
             None,
         ),
         DockRing::BlurredIcon { width, backing, .. } => {
-            (Some((hsla(backing).opacity(0.75), width)), None)
+            (Some((hsla(backing).opacity(opacity::STRONG), width)), None)
         }
         DockRing::Rim { rim, outline } => (Some((hsla(rim), 0.5)), Some((hsla(outline), 0.5))),
     };
@@ -79,52 +89,14 @@ pub fn selected_tile_look(theme: IconTheme, look: &Look) -> TileLook {
     let mut look = tile_look(&dock_selection(theme, &look.theme.roles, style));
     match theme {
         IconTheme::Blur { mean, .. } => {
-            look.fill = look.fill.blend(hsla(mean).opacity(0.22));
+            look.fill = look.fill.blend(hsla(mean).opacity(opacity::TINT_BLEND));
             if let Some((_, width)) = look.ring {
-                look.ring = Some((hsla(mean).opacity(0.9), width));
+                look.ring = Some((hsla(mean).opacity(opacity::NEAR_OPAQUE), width));
             }
         }
         IconTheme::Template { .. } | IconTheme::Default => {}
     }
     look
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TileInk {
-    pub rest: Hsla,
-    pub hover: Hsla,
-    pub pressed: Hsla,
-    pub stroke: Option<Hsla>,
-}
-
-pub fn tile_ink(c: &Chrome) -> TileInk {
-    tile_ink_of(c.p, &row_look::tokens_of(c), row_look::quiet(c))
-}
-
-pub fn tile_ink_of(
-    p: &crate::look::Palette,
-    tokens: &row_look::SidebarTokens,
-    quiet: bool,
-) -> TileInk {
-    if quiet {
-        TileInk {
-            rest: tokens.quiet_tile,
-            hover: tokens.quiet_wash,
-            pressed: tokens.quiet_pressed,
-            stroke: None,
-        }
-    } else {
-        TileInk {
-            rest: p.pinned_resting,
-            hover: p.tab_hover,
-            pressed: p.tab_pressed,
-            stroke: Some(p.pinned_resting_stroke),
-        }
-    }
-}
-
-pub fn tile_glass(c: &Chrome) -> bool {
-    c.look.glass && !row_look::quiet(c)
 }
 
 pub(crate) fn icon_theme(c: &Chrome, tab: &Tab) -> IconTheme {
@@ -250,7 +222,7 @@ pub(crate) fn top_app_look(
 }
 
 pub const GLASS_RING: f32 = 2.0;
-pub const SOFT_LIGHT_RING_ALPHA: f32 = 0.3;
+pub const SOFT_LIGHT_RING_ALPHA: f32 = opacity::TINT_HOVER;
 pub const PEEK_MARK_ICON: f32 = 16.0;
 
 pub fn glass_selection(look: TileLook) -> TileLook {
@@ -271,7 +243,7 @@ pub fn glass_ring(look: TileLook, theme: IconTheme) -> TileLook {
                 match theme {
                     IconTheme::Blur { .. } => color,
                     IconTheme::Template { .. } | IconTheme::Default => {
-                        Hsla::white().opacity(SOFT_LIGHT_RING_ALPHA)
+                        hsla(SPECULAR).opacity(SOFT_LIGHT_RING_ALPHA)
                     }
                 },
                 GLASS_RING,
@@ -318,10 +290,11 @@ fn status(
     c: &Chrome,
     tab: &Tab,
     capture: crate::sidebar::tab_badge_motion::CaptureFrame,
+    under_folder_badge: bool,
 ) -> Option<AnyElement> {
     let badges_on = c.state.settings.show_top_app_badges;
     let (box_w, box_h) = row_look::TILE_STATUS_BOX;
-    let (inset_x, inset_y) = row_look::TILE_STATUS_INSET;
+    let corners = row_look::tile_status_corners(under_folder_badge);
     let mute = ardia_state::mute::mute_state(c.state, tab);
     let playing = tab.live.audible || mute.is_some();
     let pip_open = badges_on && c.host.media_pip_open(&tab.id);
@@ -354,15 +327,28 @@ fn status(
             .absolute()
             .inset_0()
             .when(pip_frame.visible(), |this| {
+                let selector = row_key("tile-pip", tab.id.as_str());
+                let title = "Show Picture in Picture";
+                let badge = TabControl::action(
+                    selector.clone(),
+                    title,
+                    box_h,
+                    row_look::TILE_STATUS_RADIUS,
+                )
+                .debug_selector(move || selector.to_string())
+                .when(pip_open, |this| {
+                    let host = Arc::clone(c.host);
+                    let id = tab.id.clone();
+                    this.tooltip(tooltip(title.into(), c.p))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            host.send(crate::HostCommand::EnterPip(id.clone()));
+                        })
+                });
                 this.child(
-                    div()
-                        .absolute()
-                        .bottom(px(inset_y))
-                        .left(px(inset_x))
+                    row_look::at_tile_corner(badge.absolute(), corners.pip)
                         .w(px(box_w))
-                        .h(px(box_h))
-                        .flex()
-                        .items_center()
                         .justify_center()
                         .opacity(pip_frame.presence)
                         .scale(pip_frame.scale())
@@ -380,28 +366,26 @@ fn status(
                     c.p.text_secondary,
                 );
                 let badge = if playing {
-                    crate::sidebar::tab_row::speaker_badge(
-                        c,
-                        tab,
-                        crate::sidebar::tab_row::SpeakerBadge {
-                            id: "tile-mute",
-                            size: (box_w, box_h),
-                            radius: row_look::TILE_STATUS_RADIUS,
-                            backing: None,
-                        },
-                        glyph,
+                    row_look::at_tile_corner(
+                        crate::sidebar::tab_row::speaker_badge(
+                            c,
+                            tab,
+                            crate::sidebar::tab_row::SpeakerBadge {
+                                id: "tile-mute",
+                                size: (box_w, box_h),
+                                radius: row_look::TILE_STATUS_RADIUS,
+                                backing: None,
+                            },
+                            glyph,
+                        )
+                        .absolute(),
+                        corners.speaker,
                     )
-                    .absolute()
-                    .bottom(px(inset_y))
-                    .right(px(inset_x))
                     .opacity(speaker_frame.presence)
                     .scale(speaker_frame.scale())
                     .into_any_element()
                 } else {
-                    div()
-                        .absolute()
-                        .bottom(px(inset_y))
-                        .right(px(inset_x))
+                    row_look::at_tile_corner(div().absolute(), corners.speaker)
                         .w(px(box_w))
                         .h(px(box_h))
                         .flex()
@@ -478,7 +462,7 @@ pub(crate) fn tile_glyph(
         let mut white = look.p;
         white.chip_fill = Hsla::transparent_black();
         white.favicon_tile = Hsla::transparent_black();
-        white.text_secondary = Hsla::white();
+        white.text_secondary = hsla(SPECULAR);
         return crate::primitives::favicon::letter_tile(*letter, 16., &white);
     }
     let side = look.icon_points(16.);
@@ -567,7 +551,7 @@ pub(crate) fn selected_backdrop(
         crate::host::PinnedBackdrop {
             width,
             height: sidebar::pinned_tile_height(),
-            radius: sidebar::PINNED_TILE_RADIUS,
+            radius: ardia_theme::tokens::radius::pinned(),
             stroke: selection.ring.map_or(0.0, |(_, stroke)| stroke),
             dark: look.dark,
             glass: look.glass,
@@ -581,11 +565,12 @@ pub(crate) struct TileState {
     pub active: bool,
     pub selected: bool,
     pub bare: bool,
-    pub hover: Option<f32>,
+    pub hover: Option<bool>,
     pub selection: Option<TileLook>,
     pub theme: IconTheme,
     pub glass_group: u64,
     pub backdrop: Option<Arc<gpui::RenderImage>>,
+    pub transition: Option<tile_transition::TileEffect>,
 }
 
 fn tile_frame(
@@ -599,7 +584,7 @@ fn tile_frame(
         .flex_none()
         .w(px(width))
         .h(px(sidebar::pinned_tile_height()))
-        .map(|this| seat_rounded(this, seat, sidebar::PINNED_TILE_RADIUS))
+        .map(|this| seat_rounded(this, seat, ardia_theme::tokens::radius::pinned()))
         .continuous_corners()
 }
 
@@ -612,49 +597,49 @@ pub(crate) fn tile_face(
 ) -> gpui::Stateful<gpui::Div> {
     let p = &look.p;
     let (quiet, tokens) = (style.quiet, style.tokens);
-    let (active, selected, bare, selection) =
-        (state.active, state.selected, state.bare, state.selection);
+    let fx = state.transition;
+    let base = fx.map_or(1.0, |fx| fx.base_alpha());
+    let (active, selected, bare) = (state.active, state.selected, state.bare);
+    let selection = state.selection.filter(|_| fx.is_none());
     let seat = state.seat;
     let joined = seat.is_some();
     let frame_lit = seat.is_some_and(|seat| seat.open);
-    let tile_fade = state.hover.unwrap_or_default();
-    let radius = sidebar::PINNED_TILE_RADIUS;
+    let tile_lit = state.hover.unwrap_or_default();
+    let radius = ardia_theme::tokens::radius::pinned();
     let glass = look.glass;
     let ink = style.ink(p);
     let (hover, pressed) = (ink.hover, ink.pressed);
     let rest = if joined {
         None
-    } else if quiet && active {
+    } else if quiet && active && fx.is_none() {
         Some(tokens.quiet_tile_live)
     } else if !quiet && (glass || bare || selection.is_some()) {
         None
     } else {
-        Some(ink.rest)
+        Some(ink.rest.opacity(base))
     };
+    let material = glass && !quiet && !joined && (!bare || active || selected);
     tile_frame(id, width, seat)
         .flex()
         .items_center()
         .justify_center()
-        .when(
-            glass && !quiet && !joined && !(bare && !active && !selected),
-            |this| {
-                this.child(grouped_control_glass(
-                    look,
-                    radius,
-                    if active && style.mode != SelectedTopApp::Outline {
-                        GlassState::Active
-                    } else if tile_fade > 0.5 || selected {
-                        GlassState::Lit
-                    } else {
-                        GlassState::Rest
-                    },
-                    state.glass_group,
-                ))
-            },
-        )
+        .when(material, |this| {
+            this.group(GLASS_CONTROL_GROUP).child(grouped_tile_glass(
+                look,
+                ardia_theme::tokens::radius::pinned(),
+                if active && style.mode != SelectedTopApp::Outline {
+                    GlassState::Active
+                } else if tile_lit || selected {
+                    GlassState::Lit
+                } else {
+                    GlassState::Rest
+                },
+                state.glass_group,
+            ))
+        })
         .when_some(
-            if selection.is_none() && !frame_lit && !selected && tile_fade > 0.0 {
-                Some(row_look::mix(rest, hover, tile_fade))
+            if !material && selection.is_none() && !frame_lit && !selected && tile_lit {
+                Some(hover.opacity(base))
             } else {
                 rest
             },
@@ -674,7 +659,7 @@ pub(crate) fn tile_face(
             !glass && !quiet && !joined && selection.is_none() && !selected && !bare,
             |this| {
                 this.border(px(sidebar::PINNED_RESTING_HAIRLINE))
-                    .border_color(p.pinned_resting_stroke)
+                    .border_color(p.pinned_resting_stroke.opacity(base))
             },
         )
         .when(selected, |this| {
@@ -682,62 +667,33 @@ pub(crate) fn tile_face(
                 .border(px(1.))
                 .border_color(tokens.drag_border)
         })
-        .when_some(selection, |this, look| {
-            let glow = if look.inner.is_some() {
-                vec![shadow(
-                    tokens.tile_glow.opacity(if p.dark { 0.15 } else { 0.12 }),
-                    0.5,
-                    3.,
-                )]
-            } else {
-                Vec::new()
-            };
-            let drawn = state.backdrop;
-            let theme = state.theme;
-            this.when(glass && style.mode != SelectedTopApp::Outline, |this| {
-                this.child(glass_hue(theme, width, radius, p.dark))
-            })
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(radius))
-                    .continuous_corners()
-                    .shadow(glow)
-                    .map(|this| match drawn {
-                        Some(image) => this.child(
-                            gpui::img(image)
-                                .absolute()
-                                .inset_0()
-                                .size_full()
-                                .rounded(px(radius)),
-                        ),
-                        None => this
-                            .bg(look.fill)
-                            .when_some(look.ring, |this, (color, width)| {
-                                this.border(px(width)).border_color(color)
-                            }),
-                    })
-                    .when_some(look.inner, |this, (color, width)| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .inset(px(0.5))
-                                .rounded(px(radius - 0.5))
-                                .continuous_corners()
-                                .border(px(width))
-                                .border_color(color),
-                        )
-                    }),
-            )
+        .when_some(selection, |this, face| {
+            let hued = glass && style.mode != SelectedTopApp::Outline;
+            let hue = hued.then(|| glass_hue(state.theme, width, radius, p.dark));
+            this.children(tile_transition::settled(
+                face,
+                p.mark,
+                p.dark,
+                state.backdrop.clone(),
+                hue,
+                radius,
+            ))
         })
-        .when(selection.is_none() && !frame_lit && !selected, |this| {
-            this.active(move |style| style.bg(pressed))
+        .when_some(fx, |this, fx| {
+            this.child(tile_transition::tile_layers(
+                &fx,
+                tile_transition::sidebar_frame(width),
+                p.dark,
+                state.backdrop.clone(),
+            ))
         })
-        .when(selected, |this| this.active(move |style| style.bg(pressed)))
         .when(
-            state.hover.is_none() && selection.is_none() && !frame_lit && !selected,
-            |this| this.hover(move |style| style.bg(hover)),
+            !material && (selected || (selection.is_none() && !frame_lit)),
+            |this| TabControl::press_wash(this, pressed),
+        )
+        .when(
+            !material && state.hover.is_none() && selection.is_none() && !frame_lit && !selected,
+            |this| TabControl::hover_wash(this, hover),
         )
 }
 
@@ -748,7 +704,7 @@ fn tile(
     tab: &Arc<Tab>,
     width: f32,
     drops: &DropContext,
-    folder: Option<(&TileFolder, &[Arc<Tab>])>,
+    folder: Option<(&TileFolder, &folders::FolderMembers)>,
     folder_press: Option<folders::FolderPress>,
     seat: Option<SplitSeat>,
 ) -> AnyElement {
@@ -763,6 +719,7 @@ fn tile(
     let bare = row_look::closed_top_app(c.state, tab);
     let theme = icon_theme(c, tab);
     let selection = (active && !quiet && !joined).then(|| selected_face(theme, c.look, style.mode));
+    let fx = tile_transition::tile_effect(c, tab, folder.map(|(folder, _)| folder));
     let favicon = c.tile_favicon(tab);
     if !active
         && !quiet
@@ -774,7 +731,7 @@ fn tile(
     let backdrop = selected_backdrop(
         c.host.as_ref(),
         &favicon,
-        selection,
+        selection.or(fx.map(|fx| fx.settled().look)),
         theme,
         c.look,
         style.mode,
@@ -793,43 +750,45 @@ fn tile(
         )
     } else {
         let side = c.look.icon_points(16.);
-        tile_glyph(
-            c.look,
-            width,
-            TileGlyph {
-                favicon: &favicon,
-                selection,
-                custom_icon: tab.custom_icon.is_some(),
-                dimmed: marks.icon_dimmed(),
-                tab: Some(tab.id.clone()),
-            },
-            render_favicon(&favicon, side, c.p),
-            row_look::engine_mark(c, tab, side),
-        )
+        let glyph = |white: bool, primary: bool| {
+            tile_glyph(
+                c.look,
+                width,
+                TileGlyph {
+                    favicon: &favicon,
+                    selection: if white {
+                        fx.map(|fx| fx.settled().look)
+                    } else {
+                        selection.filter(|_| fx.is_none())
+                    },
+                    custom_icon: tab.custom_icon.is_some(),
+                    dimmed: marks.icon_dimmed(),
+                    tab: primary.then(|| tab.id.clone()),
+                },
+                render_favicon(&favicon, side, c.p),
+                (primary && fx.is_none())
+                    .then(|| row_look::engine_mark(c, tab, side))
+                    .flatten(),
+            )
+        };
+        match fx {
+            Some(fx) => tile_transition::with_mark(
+                tile_transition::blend_glyphs(fx.white_mix(), glyph),
+                row_look::engine_mark(c, tab, side),
+                marks
+                    .icon_dimmed()
+                    .then(|| row_look::favicon_lift(c.look, &favicon).faded_opacity),
+            ),
+            None => glyph(false, true),
+        }
     };
-    let (tile_fade, tile_fading) = if tile_glass(c) {
-        let lit = row_look::is_hovered(c.window.id.as_str(), tab.id.as_str());
-        (if lit { 1.0 } else { 0.0 }, false)
-    } else {
-        row_look::hover_fade(c.window.id.as_str(), tab.id.as_str())
-    };
+    let tile_lit = row_look::is_hovered(c.window.id.as_str(), tab.id.as_str());
     let key = c.window.id.as_str().to_owned();
     let begin_drops = drops.clone();
     let id = tab.id.clone();
-    let mut ghost = Ghost::new(c, tab, DragKind::Tile, drag::row_ghost_width(c), width);
-    let folder_drag = folder.map(|(folder, members)| {
-        ghost.title = SharedString::from(folders::folder_label(folder));
-        ghost.art = Some(drag::GhostArt::Mosaic(
-            folders::mosaic_rows(members)
-                .into_iter()
-                .map(|row| row.iter().map(|t| c.tile_favicon(t)).collect())
-                .collect(),
-        ));
-        (
-            folder.id.clone(),
-            members.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
-        )
-    });
+    let source = c.drag_source();
+    let dragged = Arc::clone(tab);
+    let folder_drag = folder.map(|(folder, members)| (folder.clone(), std::rc::Rc::clone(members)));
     let menu_emit = c.emit.clone();
     let menu_id = tab.id.clone();
     let menu_key = c.window.id.as_str().to_owned();
@@ -854,11 +813,12 @@ fn tile(
             active,
             selected,
             bare,
-            hover: Some(tile_fade),
+            hover: Some(tile_lit),
             selection,
             theme,
             glass_group,
             backdrop,
+            transition: fx,
         },
     )
     .a11y_button(crate::sidebar::tab_row::shown_title(c, tab))
@@ -868,9 +828,6 @@ fn tile(
         move || format!("tile:{}", id.as_str())
     })
     .when(drag::is_dragged(c, &tab.id), |this| this.invisible())
-    .when(tile_fading, |this| {
-        this.child(crate::sidebar::tab_row::frame_pump())
-    })
     .on_mouse_down(MouseButton::Left, move |event, window, cx| {
         if let Some(press) = &folder_press {
             press(event, window, cx);
@@ -959,18 +916,42 @@ fn tile(
         let key = c.window.id.as_str().to_owned();
         move |event, _, _| drag::note_press(&key, event.position)
     })
-    .on_drag(drag_payload(c, tab), move |_, grab, window, cx| {
-        drag::begin(&key, &id, DragKind::Tile, &begin_drops, grab, &ghost);
-        if let Some((folder, members)) = &folder_drag {
-            drag::begin_folder(&key, folder, members.clone());
-        }
-        hover_card::dismiss(&key, window, cx);
-        window.refresh();
-        let mut ghost = ghost.clone();
-        ghost.card = ghost.card.snapped(window);
-        let ghost = ghost.view();
-        cx.new(|_| ghost)
-    })
+    .on_drag(
+        crate::sidebar::tab_row::drag_payload_with(
+            c,
+            tab,
+            favicon,
+            row_look::container_mark(c.state, tab),
+        ),
+        move |_, grab, window, cx| {
+            let props = source.snapshot();
+            let c = props.chrome().ink();
+            let mut ghost = Ghost::new(
+                &c,
+                &dragged,
+                DragKind::Tile,
+                drag::row_ghost_width(&c),
+                width,
+            );
+            ghost.tile_art = folder_drag
+                .is_none()
+                .then(|| ghost_look::tile_art(&c, &dragged, width));
+            let folder = folder_drag.as_ref().map(|(folder, members)| {
+                (
+                    &folder.id,
+                    folders::folder_ghost(&c, &mut ghost, folder, members),
+                )
+            });
+            drag::begin(&key, &id, DragKind::Tile, &begin_drops, grab, &ghost);
+            if let Some((folder, members)) = folder {
+                drag::begin_folder(&key, folder, members);
+            }
+            hover_card::dismiss(&key, window, cx);
+            window.refresh();
+            ghost.card = ghost.card.snapped(window);
+            cx.new(|_| ghost.view())
+        },
+    )
     .on_drop(move |drag: &TabDrag, window, cx| drop_ctx.drop(drag, window, cx));
     let capture = crate::media::tab_badges::capture_frame(c, tab);
     hover_card::attach(row, c, tab)
@@ -999,12 +980,12 @@ fn tile(
             capture,
         ))
         .children(crate::live::views::tile_badge(c, tab))
-        .children(status(c, tab, capture))
+        .children(status(c, tab, capture, folder.is_some()))
         .when(c.host.agent_holds(&tab.id), |this| {
             this.child(crate::sidebar::tab_row::agent_mark(
                 c,
                 &tab.id,
-                sidebar::PINNED_TILE_RADIUS,
+                ardia_theme::tokens::radius::pinned(),
             ))
         })
         .into_any_element()
@@ -1063,11 +1044,10 @@ fn joined_rows(
     c: &Chrome,
     glass_group: u64,
     slots: &[GridSlot],
-    columns: usize,
-    width: f32,
-    gap: f32,
-    mut element: impl FnMut(&GridSlot, Option<SplitSeat>) -> AnyElement,
+    fit: GridFit,
+    mut element: impl FnMut(usize, &GridSlot, Option<SplitSeat>) -> AnyElement,
 ) -> Vec<AnyElement> {
+    let (columns, width, gap) = (fit.columns, fit.width, fit.gap);
     let splits: Vec<Option<ardia_state::SplitId>> = slots
         .iter()
         .map(|slot| {
@@ -1088,7 +1068,7 @@ fn joined_rows(
             .find(|run| run.start == at)
             .zip(splits[at].clone());
         let Some((run, split)) = joined_run else {
-            cells.push(element(&slots[at], None));
+            cells.push(element(at, &slots[at], None));
             at += 1;
             continue;
         };
@@ -1109,6 +1089,7 @@ fn joined_rows(
                 joined.push(pinned_split::split_divider(c, gap, backed));
             }
             joined.push(element(
+                index,
                 &slots[index],
                 Some(SplitSeat {
                     first: index == run.start,
@@ -1154,13 +1135,12 @@ pub(crate) fn folder_face(
     let tokens = style.tokens;
     let glass = style.glass(look);
     let ink = style.ink(&look.p);
-    let (hover, pressed, rest) = (ink.hover, ink.pressed, ink.rest);
     let lit = open || hovered == Some(true);
     tile_frame(id, width, None)
         .when(glass, |this| {
-            this.child(grouped_control_glass(
+            this.group(GLASS_CONTROL_GROUP).child(grouped_tile_glass(
                 look,
-                sidebar::PINNED_TILE_RADIUS,
+                ardia_theme::tokens::radius::pinned(),
                 if lit {
                     GlassState::Lit
                 } else {
@@ -1170,18 +1150,10 @@ pub(crate) fn folder_face(
             ))
         })
         .when(!glass, |this| {
-            this.bg(if lit { hover } else { rest })
-                .when_some(ink.stroke, |this, stroke| {
-                    this.border(px(sidebar::PINNED_RESTING_HAIRLINE))
-                        .border_color(stroke)
-                })
+            tile_ink_fill(this, ink, lit, hovered.is_none() && !open)
         })
         .when(open, |this| {
             this.border(px(1.)).border_color(tokens.drag_border)
-        })
-        .active(move |style| style.bg(pressed))
-        .when(hovered.is_none() && !open, |this| {
-            this.hover(move |style| style.bg(hover))
         })
 }
 
@@ -1189,35 +1161,27 @@ fn folder_tile(
     c: &Chrome,
     glass_group: u64,
     folder: &TileFolder,
-    members: &[Arc<Tab>],
+    members: &folders::FolderMembers,
     width: f32,
 ) -> AnyElement {
     let drag_source = members.first().map(|lead| {
-        let mut ghost = Ghost::new(c, lead, DragKind::Tile, drag::row_ghost_width(c), width);
-        ghost.title = SharedString::from(folders::folder_label(folder));
-        ghost.favicon = Favicon::Glyph(Icon::Folder);
-        ghost.art = Some(drag::GhostArt::Mosaic(
-            folders::mosaic_rows(members)
-                .into_iter()
-                .map(|row| row.iter().map(|t| c.tile_favicon(t)).collect())
-                .collect(),
-        ));
         (
             drag_payload(c, lead),
-            ghost,
-            members.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
+            c.drag_source(),
+            Arc::clone(lead),
+            folder.clone(),
+            std::rc::Rc::clone(members),
             DropContext::new(c),
         )
     });
     let key = c.window.id.as_str().to_owned();
-    let folder_id = folder.id.clone();
     let open = folders::folder_open(&c.window.id, &folder.id);
     let hover_key = folders::folder_hover_key(&folder.id);
     let hovered = row_look::is_hovered(&key, &hover_key);
     let hover_redraw = crate::window::panes::redraw_part();
     let hover_window = key.clone();
     folder_face(
-        SharedString::from(format!("folder-tile:{}", folder.id)).into(),
+        row_id("folder-tile", &folder.id),
         width,
         c.look,
         TileStyle::of(c),
@@ -1260,21 +1224,25 @@ fn folder_tile(
     })
     .when_some(
         drag_source,
-        move |this, (payload, ghost, members, drops)| {
+        move |this, (payload, source, tab, folder, members, drops)| {
             let press_key = key.clone();
             let lead = payload.tab.clone();
             this.on_mouse_down(MouseButton::Left, move |event, _, _| {
                 drag::note_press(&press_key, event.position)
             })
             .on_drag(payload, move |_, grab, window, cx| {
+                let props = source.snapshot();
+                let c = props.chrome().ink();
+                let mut ghost =
+                    Ghost::new(&c, &tab, DragKind::Tile, drag::row_ghost_width(&c), width);
+                ghost.favicon = Favicon::Glyph(Icon::Folder);
+                let members = folders::folder_ghost(&c, &mut ghost, &folder, &members);
                 drag::begin(&key, &lead, DragKind::Tile, &drops, grab, &ghost);
-                drag::begin_folder(&key, &folder_id, members.clone());
+                drag::begin_folder(&key, &folder.id, members);
                 hover_card::dismiss(&key, window, cx);
                 window.refresh();
-                let mut ghost = ghost.clone();
                 ghost.card = ghost.card.snapped(window);
-                let ghost = ghost.view();
-                cx.new(|_| ghost)
+                cx.new(|_| ghost.view())
             })
         },
     )
@@ -1311,68 +1279,6 @@ fn cell_element(
             None => folder_tile(c, glass_group, folder, members, width),
         },
     }
-}
-
-pub const FOLDER_RING_OUTSET: f32 = 3.0;
-pub const FOLDER_RING_WIDTH: f32 = 2.0;
-pub const FOLDER_RING_FROM_SCALE: f32 = 0.92;
-
-thread_local! {
-    static RINGS: std::cell::RefCell<std::collections::HashMap<(String, TabId), drag_motion::Slide>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-pub fn folder_rings(
-    window: &str,
-    heads: &[TabId],
-    target: Option<&TabId>,
-    now: std::time::Instant,
-) -> (Vec<(TabId, f32)>, bool) {
-    RINGS.with(|cell| {
-        let mut rings = cell.borrow_mut();
-        if let Some(target) = target {
-            rings
-                .entry((window.to_owned(), target.clone()))
-                .or_insert_with(|| drag_motion::Slide::resting(0.0, drag_motion::ROOM_OMEGA));
-        }
-        let mut shown = Vec::new();
-        let mut moving = false;
-        rings.retain(|(win, head), slide| {
-            if win != window {
-                return true;
-            }
-            let on = target == Some(head) && heads.contains(head);
-            slide.aim(if on { 1.0 } else { 0.0 }, now);
-            let value = slide.value(now);
-            let still = slide.moving(now);
-            moving |= still;
-            if value > 0.0 || still {
-                shown.push((head.clone(), value));
-            }
-            on || still || value > 0.0
-        });
-        (shown, moving)
-    })
-}
-
-fn folder_drop_ring(c: &Chrome, head: &TabId, shown: f32) -> AnyElement {
-    let tokens = row_look::tokens_of(c);
-    div()
-        .id(gpui::SharedString::from(format!("folder-drop-ring:{head}")))
-        .debug_selector(|| "folder-drop-ring".into())
-        .absolute()
-        .left(px(-FOLDER_RING_OUTSET))
-        .top(px(-FOLDER_RING_OUTSET))
-        .right(px(-FOLDER_RING_OUTSET))
-        .bottom(px(-FOLDER_RING_OUTSET))
-        .rounded(px(sidebar::PINNED_TILE_RADIUS + FOLDER_RING_OUTSET))
-        .continuous_corners()
-        .border(px(FOLDER_RING_WIDTH))
-        .border_color(tokens.drop_mark)
-        .bg(tokens.folder_drop_fill)
-        .opacity(shown)
-        .scale(FOLDER_RING_FROM_SCALE + (1.0 - FOLDER_RING_FROM_SCALE) * shown)
-        .into_any_element()
 }
 
 pub fn cell_head(cell: &TileCell) -> Option<&TabId> {
@@ -1462,16 +1368,19 @@ pub fn pinned_grid(
             !matches!(cell, TileCell::Folder { folder, .. } if Some(&folder.id) == dragged_folder.as_ref())
         })
         .collect();
+    let scale = DeviceScale::of(c);
+    let rows_of = |n: usize| n.div_ceil(fitted_grid(n, inner_width, balanced, scale).columns);
     let resting_gap = home
-        .filter(|_| !aimed || !cells.is_empty())
+        .filter(|_| {
+            !aimed || (!cells.is_empty() && rows_of(cells.len() + 1) > rows_of(cells.len()))
+        })
         .map(|_| drag::resting_tile_gap(home, cells.len(), aimed));
     let gap_at = drag::tile_gap_index(c)
         .or(resting_gap)
         .map(|i| i.min(cells.len()));
     let total = cells.len() + usize::from(gap_at.is_some());
-    let scale = DeviceScale::of(c);
     let fit = fitted_grid(total, inner_width, balanced, scale);
-    let (columns, width, gap) = (fit.columns, fit.width, fit.gap);
+    let (columns, width) = (fit.columns, fit.width);
     let drops = DropContext::new(c);
     let heads: Vec<(TabId, bool)> = cells
         .iter()
@@ -1530,7 +1439,18 @@ pub fn pinned_grid(
         slots.insert(at, GridSlot::Gap);
     }
     let window = c.window.id.as_str();
-    let rows = joined_rows(c, glass_group, &slots, columns, width, gap, |slot, seat| {
+    let laid: Vec<Option<&TileCell>> = slots
+        .iter()
+        .map(|slot| match slot {
+            GridSlot::Cell(cell) => Some(*cell),
+            GridSlot::Gap => None,
+        })
+        .collect();
+    let calm = drag::active(c) || drag_motion::busy(window);
+    let transition_moving = tile_transition::grid_step(c, profile.as_str(), &laid, fit, !calm);
+    let mut reflow = reflow::start(window, profile);
+    let glide = glide::lay(window, profile.as_str(), &laid, columns, width, !calm);
+    let rows = joined_rows(c, glass_group, &slots, fit, |at, slot, seat| {
         let GridSlot::Cell(cell) = slot else {
             return gap_tile(width);
         };
@@ -1570,7 +1490,7 @@ pub fn pinned_grid(
                     acc ^ tab_status(t).rotate_left((i * 5) as u32)
                 });
                 (
-                    crate::window::parts::tab_deps(members)
+                    crate::window::parts::tab_deps(members.iter())
                         ^ open_bit.rotate_left(41)
                         ^ status_bits.rotate_left(45),
                     crate::sidebar::tab_row::list_in_motion(c)
@@ -1581,29 +1501,50 @@ pub fn pinned_grid(
                 )
             }
         };
+        let swept =
+            tile_transition::effect(window, Surface::Sidebar, profile.as_str(), &cell_key(cell))
+                .is_some();
+        let tile_live = tile_live || swept;
+        let tile_key = match cell {
+            TileCell::Tab(t) => row_key("tile", t.id.as_str()),
+            TileCell::Folder { folder, .. } => row_key("tile:folder", &folder.id),
+        };
+        let slot = reflow::Place::slot(at, columns, width);
+        let shown = seat.map_or_else(|| reflow.place(&tile_key, slot), |_| slot);
+        let glided = glide.tile(&cell_key(cell));
+        let (dx, dy, drawn) = glided.map_or((shown.x - slot.x, shown.y - slot.y, shown.w), |g| {
+            (g.dx, g.dy, g.w)
+        });
+        let alpha = glided.map_or(1.0, |g| g.alpha);
         let tile_deps = tabs_hash
-            ^ u64::from(width.to_bits()).rotate_left(7)
+            ^ u64::from(swept).rotate_left(53)
+            ^ crate::window::active_switch::cell_bits(c, cell).rotate_left(59)
+            ^ u64::from(drawn.to_bits()).rotate_left(7)
             ^ glass_group.rotate_left(13)
             ^ scale.bits().rotate_left(23)
             ^ seat_bits.rotate_left(31);
-        let cell_owned = (*cell).clone();
-        let drops_owned = drops.clone();
-        let tile_key = SharedString::from(format!("tile:{}", cell_owned.key()));
+        let (cell_owned, drops_owned) = ((*cell).clone(), drops.clone());
         let element = div()
             .flex_none()
             .w(px(width))
             .h(px(sidebar::pinned_tile_height()))
-            .child(crate::window::parts::tab_keyed_part(
+            .when(ring.is_none() && (dx != 0.0 || dy != 0.0), |d| {
+                d.relative().left(px(dx)).top(px(dy))
+            })
+            .when(alpha < 1.0, |d| d.opacity(alpha))
+            .child(crate::window::parts::sidebar_part(
                 c,
                 tile_key,
                 tile_deps,
                 tile_live,
-                move |c| cell_element(c, glass_group, &cell_owned, width, &drops_owned, seat),
+                move |c| cell_element(c, glass_group, &cell_owned, drawn, &drops_owned, seat),
             ))
             .into_any_element();
         match ring {
             Some((head, shown)) => div()
                 .relative()
+                .left(px(dx))
+                .top(px(dy))
                 .flex_none()
                 .child(folder_drop_ring(c, &head, shown))
                 .child(element)
@@ -1634,9 +1575,11 @@ pub fn pinned_grid(
         })
         .on_drop(drag::tile_link_drop(c))
         .children(rows)
-        .when(rings_moving, |this| {
-            this.child(crate::sidebar::tab_row::frame_pump())
-        })
+        .when_some(glide.height, |this, height| this.h(px(height)))
+        .when(
+            rings_moving || reflow.moving() || glide.moving() || transition_moving,
+            |this| this.child(crate::sidebar::tab_row::frame_pump()),
+        )
         .into_any_element()
 }
 
@@ -1659,7 +1602,8 @@ mod tests {
     fn tiles_and_hover_card_buttons_share_the_classic_fill_and_the_quiet_minimalism_fill() {
         for appearance in [gpui::WindowAppearance::Dark, gpui::WindowAppearance::Light] {
             let p = palette(appearance);
-            let tokens = row_look::sidebar_tokens(p.dark, false);
+            let tokens =
+                row_look::SidebarTokens::from(ardia_theme::tokens::sidebar_roles(p.dark, false));
             let classic = tile_ink_of(&p, &tokens, false);
             assert_eq!(
                 classic,

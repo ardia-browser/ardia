@@ -6,13 +6,15 @@ use gpui::{TestAppContext, point, px, size};
 use super::support::send_and_park as send;
 use crate::mock::HostCall;
 use crate::msg::Msg;
+use crate::sidebar::motion_clock;
+use crate::site::model::ZOOM_BUBBLE_TIMEOUT_MS;
 use crate::site::model::{
     AutofillAsk, BlockedPopupItem, DeviceAsk, DeviceOptionView, EngineOfferAsk, ExternalAppAsk,
     HiddenElement, HiddenList, PageSelection, PasswordAsk, PermissionAsk, PopupsAnswer,
     SelectionRect, SettingValue, SiteBlocker, SiteSettings,
 };
 use crate::site::{SiteAnswer, SiteMsg, SitePage, SitePanel};
-use crate::tests::support::Browser;
+use crate::tests::support::{Browser, SteppedClock};
 
 fn web_browser(cx: &mut TestAppContext) -> (Browser, ardia_state::TabId) {
     let browser = Browser::open(cx);
@@ -167,13 +169,9 @@ fn external_app_remember_label_wraps_inside_the_prompt(cx: &mut TestAppContext) 
         }),
     );
     browser.redraw(cx);
-    let prompt = browser
-        .bounds(cx, "site-external-app-prompt")
-        .expect("the same-tab prompt");
-    let label = browser
-        .bounds(cx, "external-app-remember-label")
-        .expect("the checkbox label");
-    let open = browser.bounds(cx, "external-app-open").expect("Open");
+    let prompt = browser.drawn(cx, "site-external-app-prompt");
+    let label = browser.drawn(cx, "external-app-remember-label");
+    let open = browser.drawn(cx, "external-app-open");
     assert!(
         label.right() <= prompt.right() - gpui::px(16.),
         "the complete label must stay within the prompt inset: {label:?}, {prompt:?}"
@@ -262,12 +260,13 @@ fn site_controls_show_live_settings_and_expand(cx: &mut TestAppContext) {
     );
     browser.click(cx, "site-blocker");
     assert!(answers(&browser).contains(&SiteAnswer::SetBlocking(false)));
-    browser.click(cx, "site-more");
-    assert!(browser.bounds(cx, "site-other:location").is_some());
-    assert!(browser.bounds(cx, "site-settings").is_some());
-    browser.click(cx, "site-connection");
-    assert!(browser.bounds(cx, "site-connection-row").is_some());
-    assert!(browser.bounds(cx, "site-settings").is_none());
+    let more = browser.pick_from_menu(cx, "site-more", None);
+    assert!(more.iter().any(|item| item.id == "site-other:location"));
+    assert!(more.iter().any(|item| item.id == "site-settings"));
+    let connection = browser.pick_from_menu(cx, "site-connection", None);
+    assert!(!connection.is_empty());
+    assert!(connection.iter().all(|item| !item.enabled));
+    assert!(!connection.iter().any(|item| item.id == "site-settings"));
 }
 
 #[gpui::test]
@@ -291,8 +290,9 @@ fn site_controls_scroll_to_connection_after_a_resize(cx: &mut TestAppContext) {
     let roomy = size(px(1440.), px(1500.));
     resize(cx, roomy);
     browser.click(cx, "url-site-controls");
-    browser.click(cx, "site-more");
-    let expanded = browser.bounds(cx, "site-controls").unwrap();
+    cx.executor().advance_clock(super::support::CLICK_REACH);
+    browser.redraw(cx);
+    let roomy_panel = browser.bounds(cx, "site-controls").unwrap();
     let first = browser.bounds(cx, "site-copy").unwrap();
     let window = Bounds::new(
         Default::default(),
@@ -310,16 +310,11 @@ fn site_controls_scroll_to_connection_after_a_resize(cx: &mut TestAppContext) {
     );
     assert!(browser.bounds(cx, "site-connection").unwrap().top() > panel.bottom());
     scroll_to_site_footer(&browser, cx);
-    assert!(browser.bounds(cx, "site-settings").is_some());
-    browser.click(cx, "site-connection");
-    assert!(browser.bounds(cx, "site-settings").is_none());
-    let panel = browser.bounds(cx, "site-controls").unwrap();
-    let detail = browser.bounds(cx, "site-connection-row").unwrap();
-    assert_eq!(detail.intersect(&panel), detail);
+    let connection = browser.pick_from_menu(cx, "site-connection", None);
+    assert!(!connection.is_empty());
     assert_eq!(browser.active(), tab);
-    browser.click(cx, "site-more");
     resize(cx, roomy);
-    assert_eq!(browser.bounds(cx, "site-controls"), Some(expanded));
+    assert_eq!(browser.bounds(cx, "site-controls"), Some(roomy_panel));
     assert_eq!(browser.bounds(cx, "site-copy"), Some(first));
 }
 
@@ -396,12 +391,8 @@ fn site_controls_make_room_for_whole_rows_below_a_top_dock(cx: &mut TestAppConte
     assert!(panel.top() < crate::scale::px(page.y));
     assert!(panel.bottom() <= px(400.));
     scroll_to_site_footer(&browser, cx);
-    browser.click(cx, "site-more");
-    assert!(browser.bounds(cx, "site-settings").is_some());
-    scroll_to_site_footer(&browser, cx);
-    browser.click(cx, "site-connection");
-    let detail = browser.bounds(cx, "site-connection-row").unwrap();
-    assert_eq!(detail.intersect(&panel), detail);
+    let more = browser.pick_from_menu(cx, "site-more", None);
+    assert!(more.iter().any(|item| item.id == "site-settings"));
     browser.keys(cx, "escape");
     assert_eq!(super::support::popover(&browser), None);
     cx.update(|cx| dock.dispose(cx));
@@ -533,22 +524,57 @@ fn blocked_popups_and_hidden_elements_panels(cx: &mut TestAppContext) {
     ])));
 }
 
+fn open_popover(browser: &Browser) -> Option<Popover> {
+    browser
+        .state()
+        .window(browser.window.as_str())
+        .and_then(|w| w.chrome.popover.clone())
+}
+
 #[gpui::test]
 fn zoom_bubble_opens_on_keyboard_zoom_and_closes_itself(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, _tab) = web_browser(cx);
     send(&browser, cx, Msg::command("zoomIn"));
-    let open = |browser: &Browser| {
-        browser
-            .state()
-            .window(browser.window.as_str())
-            .and_then(|w| w.chrome.popover.clone())
-    };
-    assert_eq!(open(&browser), Some(Popover::Zoom));
+    assert_eq!(open_popover(&browser), Some(Popover::Zoom));
     assert!(browser.bounds(cx, "site-zoom-panel").is_some());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(1600));
+    let past_close = std::time::Duration::from_millis(ZOOM_BUBBLE_TIMEOUT_MS + 100);
+    motion_clock::advance(past_close);
+    cx.executor().advance_clock(past_close);
     cx.run_until_parked();
-    assert_eq!(open(&browser), None);
+    assert_eq!(open_popover(&browser), None);
+}
+
+#[gpui::test]
+fn zoom_bubble_closes_on_the_motion_clock_not_the_executor(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, _tab) = web_browser(cx);
+    send(&browser, cx, Msg::command("zoomIn"));
+    assert_eq!(open_popover(&browser), Some(Popover::Zoom));
+    let close = std::time::Duration::from_millis(ZOOM_BUBBLE_TIMEOUT_MS);
+    cx.executor().advance_clock(close * 2);
+    cx.run_until_parked();
+    assert_eq!(
+        open_popover(&browser),
+        Some(Popover::Zoom),
+        "the executor passing the close delay alone keeps the bubble while the motion clock holds"
+    );
+    motion_clock::advance(close - std::time::Duration::from_millis(1));
+    cx.executor().advance_clock(close);
+    cx.run_until_parked();
+    assert_eq!(
+        open_popover(&browser),
+        Some(Popover::Zoom),
+        "the bubble stays until the motion clock reaches the close delay"
+    );
+    motion_clock::advance(std::time::Duration::from_millis(1));
+    cx.executor().advance_clock(close);
+    cx.run_until_parked();
+    assert_eq!(
+        open_popover(&browser),
+        None,
+        "the bubble closes once the motion clock reaches the close delay"
+    );
 }
 
 #[gpui::test]
@@ -584,22 +610,18 @@ fn clicking_the_zoom_indicator_under_the_bubble_keeps_the_popover_open(cx: &mut 
 
 #[gpui::test]
 fn command_scroll_zoom_shows_the_zoom_bubble(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, tab) = web_browser(cx);
-    let open = |browser: &Browser| {
-        browser
-            .state()
-            .window(browser.window.as_str())
-            .and_then(|w| w.chrome.popover.clone())
-    };
-    assert_eq!(open(&browser), None);
+    assert_eq!(open_popover(&browser), None);
     browser.host.zoom_by_user(browser.window.clone(), tab);
     cx.run_until_parked();
-    assert_eq!(open(&browser), Some(Popover::Zoom));
+    assert_eq!(open_popover(&browser), Some(Popover::Zoom));
     assert!(browser.view(cx, |view| view.site.zoom_bubble));
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(1600));
+    let past_close = std::time::Duration::from_millis(ZOOM_BUBBLE_TIMEOUT_MS + 100);
+    motion_clock::advance(past_close);
+    cx.executor().advance_clock(past_close);
     cx.run_until_parked();
-    assert_eq!(open(&browser), None);
+    assert_eq!(open_popover(&browser), None);
 }
 
 #[gpui::test]
@@ -650,7 +672,7 @@ fn scrolling_over_the_selection_search_bar_dismisses_it(cx: &mut TestAppContext)
         .advance_clock(std::time::Duration::from_millis(200));
     cx.run_until_parked();
     browser.redraw(cx);
-    let bar = browser.bounds(cx, "selection-bar").expect("the bar shows");
+    let bar = browser.drawn(cx, "selection-bar");
     let tabs = browser.tab_count();
     {
         let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
@@ -676,7 +698,7 @@ fn scrolling_over_the_selection_search_bar_dismisses_it(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn translate_rows_answer_and_open_the_language_menu(cx: &mut TestAppContext) {
+fn translate_items_answer_from_the_more_menu(cx: &mut TestAppContext) {
     let (browser, tab) = web_browser(cx);
     browser.host.set_site_panel(
         tab,
@@ -694,20 +716,8 @@ fn translate_rows_answer_and_open_the_language_menu(cx: &mut TestAppContext) {
         },
     );
     send(&browser, cx, Msg::TogglePopover(Popover::SiteControls));
-    browser.click(cx, "site-more");
-    assert!(browser.bounds(cx, "site-never-translate").is_some());
-    browser.click(cx, "site-translate-other");
-    let menu = browser.view(cx, |view| view.ui.menu.clone());
-    assert!(matches!(
-        menu,
-        Some((
-            crate::msg::MenuTarget::Site(crate::site::menus::SiteMenu::Languages(_)),
-            _
-        ))
-    ));
-    send(&browser, cx, Msg::TogglePopover(Popover::SiteControls));
-    browser.click(cx, "site-more");
-    browser.click(cx, "site-translate");
+    let more = browser.pick_from_menu(cx, "site-more", Some("translate"));
+    assert!(more.iter().any(|item| item.id == "never"));
     assert!(answers(&browser).contains(&SiteAnswer::Translate));
 }
 
@@ -729,10 +739,8 @@ fn zoom_bubble_opens_with_the_address_field_in_the_sidebar(cx: &mut TestAppConte
         .and_then(|w| w.chrome.popover.clone());
     assert_eq!(open, Some(Popover::Zoom), "⌘= zooms and opens the bubble");
     browser.redraw(cx);
-    let panel = browser
-        .bounds(cx, "site-zoom-panel")
-        .expect("the old app shows its zoom popover over the page");
-    let page = browser.bounds(cx, "page").expect("the page");
+    let panel = browser.drawn(cx, "site-zoom-panel");
+    let page = browser.drawn(cx, "page");
     assert!(
         page.intersects(&panel) && panel.size.width > gpui::px(40.),
         "the bubble sits on the page: {panel:?} over {page:?}"
@@ -764,13 +772,46 @@ fn a_zoom_reset_at_100_percent_still_reaches_the_page(cx: &mut TestAppContext) {
         "⌘0 at 100% still resets the page, which is what clears a trackpad pinch"
     );
     send(&browser, cx, Msg::TogglePopover(Popover::SiteControls));
-    browser.click(cx, "site-more");
-    browser.click(cx, "site-zoom-reset");
+    browser.pick_from_menu(cx, "site-more", Some("site-zoom-reset"));
     assert_eq!(
         resets(&browser),
         2,
         "Site Controls' Reset at 100% resets the page too"
     );
+}
+
+#[gpui::test]
+fn the_zoom_popover_buttons_and_shortcuts_step_the_page_in_out_and_back(cx: &mut TestAppContext) {
+    let (browser, tab) = web_browser(cx);
+    let steps = |browser: &Browser| -> Vec<i32> {
+        browser
+            .host
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                HostCall::ZoomStep { tab: t, direction } if t == tab => Some(direction),
+                _ => None,
+            })
+            .collect()
+    };
+    let zoom = |browser: &Browser| browser.state().tab(tab.as_str()).expect("tab").zoom;
+    send(&browser, cx, Msg::TogglePopover(Popover::Zoom));
+    browser.click(cx, "site-zoom-in");
+    assert_eq!(zoom(&browser), 1.1, "+ zooms in");
+    browser.click(cx, "site-zoom-out");
+    browser.click(cx, "site-zoom-out");
+    assert_eq!(zoom(&browser), 0.9, "- zooms out");
+    browser.click(cx, "site-zoom-panel-reset");
+    assert_eq!(zoom(&browser), 1.0, "Reset goes back to the default");
+    assert_eq!(steps(&browser), [1, -1, -1, 0]);
+    browser.keys(cx, "cmd-=");
+    assert_eq!(zoom(&browser), 1.1, "the zoom-in shortcut zooms in");
+    browser.keys(cx, "cmd--");
+    browser.keys(cx, "cmd--");
+    assert_eq!(zoom(&browser), 0.9, "the zoom-out shortcut zooms out");
+    browser.keys(cx, "cmd-0");
+    assert_eq!(zoom(&browser), 1.0, "the reset shortcut goes back");
+    assert_eq!(steps(&browser), [1, -1, -1, 0, 1, -1, -1, 0]);
 }
 
 #[gpui::test]
@@ -812,8 +853,7 @@ fn command_zero_returns_to_the_default_page_zoom_and_only_other_zooms_show(
     browser.keys(cx, "cmd--");
     assert_eq!(zoom(&browser), 1.1);
     send(&browser, cx, Msg::TogglePopover(Popover::SiteControls));
-    browser.click(cx, "site-more");
-    browser.click(cx, "site-zoom-reset");
+    browser.pick_from_menu(cx, "site-more", Some("site-zoom-reset"));
     assert_eq!(
         zoom(&browser),
         1.25,
@@ -880,9 +920,7 @@ fn the_toolbar_translate_button_toggles_and_opens_its_menu(cx: &mut TestAppConte
     browser.redraw(cx);
     browser.click(cx, "url-translate");
     assert!(answers(&browser).contains(&SiteAnswer::ToggleTranslation));
-    let bounds = browser
-        .bounds(cx, "url-translate")
-        .expect("translate button");
+    let bounds = browser.drawn(cx, "url-translate");
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(
         bounds.center(),
@@ -1131,14 +1169,7 @@ fn the_adaptive_dark_site_command_targets_the_visible_peek(cx: &mut TestAppConte
     let browser = Browser::open(cx);
     let source = browser.new_tab(cx, "https://source.example/");
     set_appearance(&browser, cx, "dark");
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek.example/".into(),
-            source: Some(source),
-        },
-    );
+    browser.open_peek(cx, "https://peek.example/", Some(source));
     assert!(
         browser
             .state()
@@ -1163,12 +1194,9 @@ fn the_adaptive_dark_site_limit_is_reported_without_changing_settings(cx: &mut T
         ..ardia_state::adaptive_dark::MAX_SITES)
         .map(|i| (format!("s{i}.example"), true))
         .collect();
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(ardia_state::adaptive_dark::SITES_KEY, &sites),
-            from_sync: false,
-        },
+        SettingsPatch::new().set(ardia_state::adaptive_dark::SITES_KEY, &sites),
     );
     assert!(adaptive_dark_row_shown(&browser, cx));
     browser.click(cx, "site-adaptive-dark");

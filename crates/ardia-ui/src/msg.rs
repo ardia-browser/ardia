@@ -10,6 +10,7 @@ use crate::settings::rows::Pane;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuTarget {
+    Page(TabId),
     App,
     SidebarOverflow,
     StripOverflow,
@@ -80,6 +81,7 @@ pub enum Msg {
         tab: TabId,
         step: i32,
     },
+    DevToolsTool(TabId, crate::host::DevToolsTool),
     DevTools(TabId, Option<crate::host::DevToolsPanel>),
     Pip(TabId),
     ExitPip(TabId),
@@ -191,6 +193,7 @@ pub enum Msg {
     PickSuggestion(usize),
     Panel(crate::omnibox::PanelMsg),
     NewTabInGroup(GroupId),
+    NewGroupWithTabs(Vec<TabId>),
     ConfirmClose(bool),
     ToastAction {
         id: u64,
@@ -213,10 +216,12 @@ pub enum Msg {
         into: (MenuTarget, Point<Pixels>),
     },
     NativeMenuClosed,
+    NativePopoverClosed(u64),
     Rename(Option<RenameTarget>),
     TileLetters(Option<TabId>),
     HoverTab(Option<TabId>),
     EdgeHover(bool),
+    EdgeLeftOuterEdge,
     PaneHover(Option<TabId>),
     PeekHover(bool),
     SidebarWidth(f32),
@@ -242,6 +247,7 @@ pub enum Msg {
     },
     Recording(Option<SharedString>),
     PaneOverlay(crate::window::page_overlays::PaneOverlayMsg),
+    DropInBar(TabId, Vec<String>),
     People(crate::profiles::layer::PeopleMsg),
     Site(crate::site::SiteMsg),
     Live(ardia_state::live::LiveCommand),
@@ -303,6 +309,7 @@ impl Msg {
             Msg::Stop(tab) => host.send(HostCommand::StopLoading(tab)),
             Msg::Mute { tab, muted } => host.send(HostCommand::SetMuted(tab, muted)),
             Msg::Zoom { tab, step } => host.send(HostCommand::ZoomStep(tab, step.signum())),
+            Msg::DevToolsTool(tab, tool) => host.send(HostCommand::DevToolsTool(tab, tool)),
             Msg::DevTools(tab, None) => host.send(HostCommand::ToggleDevTools(tab)),
             Msg::DevTools(tab, Some(panel)) => {
                 host.send(HostCommand::ShowDevToolsPanel(tab, panel))

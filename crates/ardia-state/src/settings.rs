@@ -22,6 +22,7 @@ string_enum!(ContainerIndicator { Tint = "tint", Lines = "lines", Glossy = "glos
 string_enum!(NewTabOpens { Page = "page", CommandBar = "commandBar" } default Page);
 string_enum!(AfterClosingTab { PreviouslyActive = "previouslyActive", TabAbove = "tabAbove", TabBelow = "tabBelow" } default PreviouslyActive);
 string_enum!(TabSwitcherOrder { Recent = "recent", InOrder = "inOrder" } default Recent);
+string_enum!(TabSwitcherProfiles { Current = "current", All = "all" } default Current);
 string_enum!(TabSwitcherView { Thumbnails = "thumbnails", CompactList = "compactList", None = "none" } default Thumbnails);
 string_enum!(PeekModifier { Alt = "alt", Shift = "shift", Off = "off" } default Shift);
 string_enum!(NewTabLinksOpenIn { Tab = "tab", Peek = "peek", LittleArdia = "littleArdia" } default Peek);
@@ -34,14 +35,15 @@ string_enum!(SelectedTopApp { Ring = "ring", Fill = "fill", Outline = "outline" 
 string_enum!(InterfaceStyle { Glass = "glass", Classic = "classic" } default Glass);
 string_enum!(WindowButtons { Native = "native", TrafficLights = "trafficLights", Hidden = "hidden" } default Native);
 string_enum!(BatterySaverWhen { LowBattery = "lowBattery", Unplugged = "unplugged", Never = "never" } default LowBattery);
-string_enum!(UnloadProfilesAfter { Never = "never", FiveMinutes = "5m", FifteenMinutes = "15m", OneHour = "1h", TwoHours = "2h" } default Never);
+string_enum!(UnloadProfilesAfter { Never = "never", FiveMinutes = "5m", FifteenMinutes = "15m", OneHour = "1h", TwoHours = "2h" } default FifteenMinutes);
 string_enum!(MemorySaverMode { Moderate = "moderate", Balanced = "balanced", Maximum = "maximum" } default Balanced);
-string_enum!(SleepUnusedTabsAfter { Never = "never", OneHour = "1h", FourHours = "4h", TwelveHours = "12h", OneDay = "24h" } default Never);
+string_enum!(SleepUnusedTabsAfter { Never = "never", OneHour = "1h", FourHours = "4h", TwelveHours = "12h", OneDay = "24h" } default FourHours);
 string_enum!(BookmarksBar { Always = "always", NewTab = "newTab", Never = "never" } default Never);
 string_enum!(Appearance { Auto = "auto", Light = "light", Dark = "dark" } default Auto);
 string_enum!(PageScrollBars { System = "system", Thin = "thin" } default System);
 string_enum!(AddressBar { Toolbar = "toolbar", Sidebar = "sidebar" } default Toolbar);
 string_enum!(AddressBarButtons { Hover = "hover", Always = "always" } default Hover);
+string_enum!(AddressBarAction { CopyLink = "copyLink", Bookmark = "bookmark", Share = "share", FindOnPage = "findOnPage" } default CopyLink);
 string_enum!(MinimalismPinnedIcons { Letters = "letters", Logos = "logos" } default Letters);
 string_enum!(CommandBarPlacement { Field = "field", Centred = "centred", CentredOnClick = "centredOnClick" } default Field);
 string_enum!(PressMotion { Still = "still", Bounce = "bounce" } default Still);
@@ -122,8 +124,9 @@ pub const DEFAULT_PAGE_ZOOM_STOPS: [(u16, f64); 11] = [
 pub const MAX_LAUNCH_ACTIONS: usize = 20;
 pub const COMMAND_BAR_START_MAX_TABS: u64 = 50;
 
-const LOCAL_ONLY_KEYS: [&str; 18] = [
+const LOCAL_ONLY_KEYS: [&str; 19] = [
     "cliControl",
+    "cliPrivateWindows",
     "allowJavaScriptFromAppleEvents",
     "extensionSearchEngines",
     "defaultProfileId",
@@ -286,26 +289,8 @@ fn empty_array() -> Value {
     Value::Array(Vec::new())
 }
 
-fn normalize_numbers(value: Value) -> Value {
-    match value {
-        Value::Number(n) => n
-            .as_f64()
-            .filter(|f| n.is_f64() && crate::json::is_integral(*f))
-            .map_or(Value::Number(n), crate::json::js_number),
-        Value::Array(list) => Value::Array(list.into_iter().map(normalize_numbers).collect()),
-        Value::Object(fields) => Value::Object(
-            fields
-                .into_iter()
-                .map(|(k, v)| (k, normalize_numbers(v)))
-                .collect(),
-        ),
-        other => other,
-    }
-}
-
-pub fn to_json<T: Serialize>(value: &T) -> Value {
-    normalize_numbers(serde_json::to_value(value).unwrap_or(Value::Null))
-}
+mod serialization;
+pub use serialization::to_json;
 
 fn parse_value<T: DeserializeOwned>(value: &Value, valid: fn(&T) -> bool) -> Option<T> {
     T::deserialize(value).ok().filter(valid)
@@ -328,6 +313,20 @@ macro_rules! settings {
         pub struct Settings {
             $(pub $field: $ty,)+
             pub extra: Fields,
+        }
+
+        impl Serialize for Settings {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeMap;
+                let mut map = serializer.serialize_map(None)?;
+                $(map.serialize_entry($key, &to_json(&self.$field))?;)+
+                for (key, value) in &self.extra {
+                    if !matches!(key.as_str(), $($key)|+) {
+                        map.serialize_entry(key, value)?;
+                    }
+                }
+                map.end()
+            }
         }
 
         impl Default for Settings {
@@ -397,6 +396,7 @@ settings! {
     warn_before_closing_last_tab: "warnBeforeClosingLastTab" => bool = true, any, true;
     after_closing_tab: "afterClosingTab" => AfterClosingTab = AfterClosingTab::PreviouslyActive, any, true;
     tab_switcher_order: "tabSwitcherOrder" => TabSwitcherOrder = TabSwitcherOrder::Recent, any, true;
+    tab_switcher_profiles: "tabSwitcherProfiles" => TabSwitcherProfiles = TabSwitcherProfiles::Current, any, true;
     tab_switcher_view: "tabSwitcherView" => TabSwitcherView = TabSwitcherView::Thumbnails, any, true;
     pinned_tabs_reopen_at_pinned_url: "pinnedTabsReopenAtPinnedUrl" => bool = true, any, true;
     tab_reorder_haptics: "tabReorderHaptics" => bool = true, any, true;
@@ -452,25 +452,28 @@ settings! {
     window_buttons: "windowButtons" => WindowButtons = WindowButtons::Native, any, false;
     glass_tint_with_theme: "glassTintWithTheme" => bool = false, any, true;
     glass_tint_amount: "glassTintAmount" => f64 = 0.8, fraction, true;
+    app_icon_tint_with_theme: "appIconTintWithTheme" => bool = true, any, false;
     fade_unloaded_tabs: "fadeUnloadedTabs" => bool = false, any, true;
     strike_sleeping_tabs: "strikeSleepingTabs" => bool = false, any, true;
     warn_before_closing_tab_group: "warnBeforeClosingTabGroup" => bool = true, any, true;
     battery_saver_when: "batterySaverWhen" => BatterySaverWhen = BatterySaverWhen::LowBattery, any, false;
-    unload_profiles_after: "unloadProfilesAfter" => UnloadProfilesAfter = UnloadProfilesAfter::Never, any, false;
+    unload_profiles_after: "unloadProfilesAfter" => UnloadProfilesAfter = UnloadProfilesAfter::FifteenMinutes, any, false;
     memory_saver: "memorySaver" => bool = true, any, false;
     busy_tab_warnings: "busyTabWarnings" => bool = true, any, false;
     memory_saver_mode: "memorySaverMode" => MemorySaverMode = MemorySaverMode::Balanced, any, false;
-    sleep_unused_tabs_after: "sleepUnusedTabsAfter" => SleepUnusedTabsAfter = SleepUnusedTabsAfter::Never, any, false;
+    sleep_unused_tabs_after: "sleepUnusedTabsAfter" => SleepUnusedTabsAfter = SleepUnusedTabsAfter::FourHours, any, false;
     load_profiles_when_opened: "loadProfilesWhenOpened" => bool = true, any, false;
     keep_active_sites: "keepActiveSites" => Vec<String> = Vec::new(), any, true;
     extension_side_panel_width: "extensionSidePanelWidth" => f64 = 360.0, positive, false;
     show_full_url: "showFullUrl" => bool = false, any, true;
     allow_javascript_from_apple_events: "allowJavaScriptFromAppleEvents" => bool = false, any, false;
     cli_control: "cliControl" => bool = true, any, false;
+    cli_private_windows: "cliPrivateWindows" => bool = false, any, false;
     show_cli_pill: "showCliPill" => bool = true, any, true;
     show_bookmarks: "showBookmarks" => bool = true, any, true;
     bookmarks_bar: "bookmarksBar" => BookmarksBar = BookmarksBar::Never, any, true;
     bookmarks_import_dismissed: "bookmarksImportDismissed" => bool = false, any, false;
+    copy_url_hints_shown: "copyUrlHintsShown" => u32 = 0, any, false;
     appearance: "appearance" => Appearance = Appearance::Auto, any, true;
     adaptive_dark_mode: "adaptiveDarkMode" => bool = false, any, true;
     adaptive_dark_mode_sites: "adaptiveDarkModeSites" => IndexMap<String, bool> = IndexMap::new(), any, true;
@@ -478,6 +481,7 @@ settings! {
     address_bar: "addressBar" => AddressBar = AddressBar::Toolbar, any, true;
     compact_toolbar: "compactToolbar" => bool = false, any, true;
     address_bar_buttons: "addressBarButtons" => AddressBarButtons = AddressBarButtons::Hover, any, true;
+    address_bar_action: "addressBarAction" => AddressBarAction = AddressBarAction::CopyLink, any, true;
     container_indicator: "containerIndicator" => ContainerIndicator = ContainerIndicator::Tint, any, true;
     page_frame: "pageFrame" => f64 = f64::from(PAGE_FRAME_DEFAULT), page_frame, true;
     borderless_mode: "borderlessMode" => bool = false, any, true;
@@ -486,6 +490,8 @@ settings! {
     minimalism_pinned_icons: "minimalismPinnedIcons" => MinimalismPinnedIcons = MinimalismPinnedIcons::Letters, any, true;
     page_frame_zero_in_full_screen: "pageFrameZeroInFullScreen" => bool = false, any, true;
     page_frame_zero_when_tabs_hidden: "pageFrameZeroWhenTabsHidden" => bool = false, any, true;
+    drag_window_from_any_site: "dragWindowFromAnySite" => bool = false, any, true;
+    sliding_tab_highlight: "slidingTabHighlight" => bool = true, any, true;
     command_bar_placement: "commandBarPlacement" => CommandBarPlacement = CommandBarPlacement::Field, any, true;
     command_bar_start: "commandBarStart" => Value = empty_object(), command_bar_start, false;
     press_motion: "pressMotion" => PressMotion = PressMotion::Still, any, false;
@@ -499,7 +505,9 @@ settings! {
     shortcuts: "shortcuts" => IndexMap<String, Vec<String>> = IndexMap::new(), any, true;
     mouse_shortcuts: "mouseShortcuts" => IndexMap<String, Vec<String>> = IndexMap::new(), any, true;
     mouse_gestures: "mouseGestures" => bool = false, any, true;
+    middle_click_autoscroll: "middleClickAutoscroll" => bool = false, any, true;
     open_links_in_little_ardia: "openLinksInLittleArdia" => bool = true, any, false;
+    open_links_in_apps: "openLinksInApps" => bool = true, any, true;
     little_ardia_opens_new_tab_links: "littleArdiaOpensNewTabLinks" => bool = true, any, true;
     little_ardia_shortcut_from_any_app: "littleArdiaShortcutFromAnyApp" => bool = false, any, false;
     little_ardia_size: "littleArdiaSize" => [f64; 2] = [900.0, 640.0], little_size, false;
@@ -858,57 +866,8 @@ impl Settings {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RetiredDefault {
-    pub key: &'static str,
-    pub old: bool,
-    pub applied: &'static str,
-    pub waits_for_sync: bool,
-}
-
-pub const RETIRED_DEFAULTS: [RetiredDefault; 2] = [
-    RetiredDefault {
-        key: "hideToolbarWhileScrolling",
-        old: true,
-        applied: "hideToolbarWhileScrolling:offByDefault",
-        waits_for_sync: false,
-    },
-    RetiredDefault {
-        key: "cmdClickCreatesTabGroup",
-        old: true,
-        applied: "cmdClickCreatesTabGroup:offByDefault",
-        waits_for_sync: true,
-    },
-];
-
-pub fn with_retired_defaults(
-    saved: &mut Fields,
-    meta: &mut SettingsMeta,
-    wait_for_sync: bool,
-) -> bool {
-    let mut changed = false;
-    for retired in RETIRED_DEFAULTS {
-        if meta.inferred.iter().any(|k| k == retired.applied) {
-            continue;
-        }
-        let nobody_chose_old = saved.get(retired.key) == Some(&Value::Bool(retired.old))
-            && !meta.chosen_here(retired.key);
-        if !nobody_chose_old {
-            meta.inferred.push(retired.applied.to_owned());
-            changed = true;
-            continue;
-        }
-        if wait_for_sync && retired.waits_for_sync {
-            continue;
-        }
-        saved.shift_remove(retired.key);
-        meta.chosen.retain(|k| k != retired.key);
-        meta.inferred.retain(|k| k != retired.key);
-        meta.inferred.push(retired.applied.to_owned());
-        changed = true;
-    }
-    changed
-}
+mod retired;
+pub use retired::{RETIRED_DEFAULTS, RetiredDefault, RetiredValue, with_retired_defaults};
 
 #[cfg(test)]
 mod tests {
@@ -925,8 +884,17 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 146);
-        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
+        assert_eq!(SETTINGS.len(), 155);
+        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
+    }
+
+    #[test]
+    fn a_config_file_can_never_let_programs_into_private_windows() {
+        assert!(
+            !Settings::info("cliPrivateWindows")
+                .expect("a setting")
+                .config_file
+        );
     }
 
     #[test]
@@ -1433,6 +1401,39 @@ mod tests {
         let mut fresh = SettingsMeta::default();
         with_retired_defaults(&mut waiting, &mut fresh, true);
         assert!(waiting.contains_key("cmdClickCreatesTabGroup"));
+
+        let mut memory_saved = json!({
+            "unloadProfilesAfter": "never",
+            "sleepUnusedTabsAfter": "never"
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let mut memory_meta = SettingsMeta {
+            chosen: vec!["sleepUnusedTabsAfter".into()],
+            inferred: vec![],
+            chosen_at: IndexMap::new(),
+        };
+        assert!(with_retired_defaults(
+            &mut memory_saved,
+            &mut memory_meta,
+            false
+        ));
+        assert!(!memory_saved.contains_key("unloadProfilesAfter"));
+        assert_eq!(
+            memory_saved.get("sleepUnusedTabsAfter"),
+            Some(&json!("never"))
+        );
+        assert!(
+            memory_meta
+                .inferred
+                .contains(&"unloadProfilesAfter:15mByDefault".to_owned())
+        );
+        assert!(
+            memory_meta
+                .inferred
+                .contains(&"sleepUnusedTabsAfter:4hByDefault".to_owned())
+        );
     }
 
     #[test]

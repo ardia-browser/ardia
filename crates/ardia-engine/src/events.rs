@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,6 +11,8 @@ use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
 use smallvec::SmallVec;
 
+use crate::LinkActivation;
+use crate::recent::Recent;
 use crate::types::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,6 +47,9 @@ pub enum EngineEvent {
         profile: Option<EngineProfileId>,
         tab: Option<EngineTabId>,
         prompt: ExtensionInstallPrompt,
+    },
+    ExtensionInstallDismissed {
+        request_id: String,
     },
     ExtensionInstallFailed {
         tab: Option<EngineTabId>,
@@ -298,6 +303,7 @@ pub enum EngineEvent {
     Download(DownloadEvent),
     Service(ServiceEvent),
     OpenUrls {
+        activation: LinkActivation,
         urls: Vec<String>,
         sender: Option<UrlSender>,
     },
@@ -312,22 +318,9 @@ pub enum EngineEvent {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum CoalesceKey {
-    Progress(EngineTabId),
-    Status(EngineTabId),
-    Title(EngineTabId),
-    Favicon(EngineTabId),
-    NavigationState(EngineTabId),
-    Zoom(EngineTabId),
-    PreferredSize(EngineTabId),
-    ResizeAck(EngineTabId),
-    MediaAccess(EngineTabId),
-    Audio(EngineTabId),
-    Find(EngineTabId),
-    Blocked(EngineTabId),
-    Overscroll(ViewToken),
-}
+mod coalesce;
+
+use coalesce::CoalesceKey;
 
 impl EngineEvent {
     pub fn tab(&self) -> Option<EngineTabId> {
@@ -411,29 +404,11 @@ impl EngineEvent {
         }
     }
 
-    fn coalesce_key(&self) -> Option<CoalesceKey> {
-        use EngineEvent::*;
-        Some(match self {
-            ProgressChanged { tab, .. } => CoalesceKey::Progress(*tab),
-            StatusText { tab, .. } => CoalesceKey::Status(*tab),
-            TitleChanged { tab, .. } => CoalesceKey::Title(*tab),
-            FaviconChanged { tab, .. } => CoalesceKey::Favicon(*tab),
-            NavigationStateChanged { tab, .. } => CoalesceKey::NavigationState(*tab),
-            ZoomChanged { tab, .. } => CoalesceKey::Zoom(*tab),
-            PreferredSizeChanged { tab, .. } => CoalesceKey::PreferredSize(*tab),
-            ResizeAcked { tab, .. } => CoalesceKey::ResizeAck(*tab),
-            MediaAccessChanged { tab, .. } => CoalesceKey::MediaAccess(*tab),
-            AudioChanged { tab, .. } => CoalesceKey::Audio(*tab),
-            FindMatches { tab, .. } => CoalesceKey::Find(*tab),
-            RequestsBlocked { tab, .. } => CoalesceKey::Blocked(*tab),
-            PageOverscroll { view, .. } => CoalesceKey::Overscroll(*view),
-            _ => return None,
-        })
-    }
-
     pub fn is_droppable(&self) -> bool {
         use EngineEvent::*;
-        self.coalesce_key().is_some()
+        let lossy = self.coalesce_key().is_some()
+            || matches!(self, Service(_) | Download(DownloadEvent::Changed { .. }));
+        (lossy && !self.settles_state())
             || matches!(
                 self,
                 PageMessage { .. }
@@ -441,8 +416,6 @@ impl EngineEvent {
                     | ContextMenuShown { .. }
                     | AutofillSuggestionsShown { .. }
             )
-            || (matches!(self, Service(_) | Download(DownloadEvent::Changed { .. }))
-                && !self.settles_state())
     }
 
     pub fn settles_state(&self) -> bool {
@@ -452,7 +425,7 @@ impl EngineEvent {
                 | ServiceTopic::ExtensionInstalled
                 | ServiceTopic::ExtensionInstallInvalidated => true,
                 ServiceTopic::CliDevTools => service.payload.get("closed").is_some(),
-                _ => false,
+                _ => service.is_tab_strip(),
             },
             EngineEvent::Download(DownloadEvent::Changed { item, .. }) => {
                 !DOWNLOAD_PROGRESS_STATES.contains(&item.state.as_str())
@@ -509,7 +482,15 @@ impl EngineEvent {
                 items.iter().map(value_weight).sum()
             }
             Service(service) => service.topic.len() + value_weight(&service.payload),
-            OpenUrls { urls, .. } => urls.iter().map(String::len).sum(),
+            OpenUrls {
+                urls, activation, ..
+            } => {
+                urls.iter().map(String::len).sum::<usize>()
+                    + match activation {
+                        LinkActivation::Token(token) => token.len(),
+                        _ => 0,
+                    }
+            }
             ExtensionFilesDropped { paths, .. } => paths
                 .iter()
                 .map(|path| std::mem::size_of::<String>() + path.len())
@@ -560,6 +541,7 @@ impl EngineEvent {
             PermissionRequested { .. }
                 | PermissionDismissed { .. }
                 | ExtensionInstallPrompt { .. }
+                | ExtensionInstallDismissed { .. }
                 | ExternalAppRequest { .. }
                 | DeviceChooser { .. }
                 | CastDialog { .. }
@@ -683,11 +665,7 @@ impl OpenPrompts {
 
     fn evict_over_bytes(&mut self) {
         while self.bytes > OPEN_PROMPT_BYTES {
-            let Some(oldest) = self
-                .open
-                .iter()
-                .position(|(open, _, _, _)| open.evictable())
-            else {
+            let Some(oldest) = self.open.iter().position(|e| e.0.evictable()) else {
                 break;
             };
             self.remove(oldest);
@@ -716,13 +694,16 @@ impl OpenPrompts {
         use EngineEvent::*;
         match event {
             PermissionDismissed { request_id } => {
-                self.settle(&PromptKey::Permission(request_id.clone()));
+                drop(self.settle(&PromptKey::Permission(request_id.clone())))
+            }
+            ExtensionInstallDismissed { request_id } => {
+                drop(self.settle(&PromptKey::ExtensionInstall(request_id.clone())))
             }
             DeviceChooser { chooser, .. } if !chooser.open => {
-                self.settle(&PromptKey::DeviceChooser(chooser.id));
+                drop(self.settle(&PromptKey::DeviceChooser(chooser.id)))
             }
             CastDialog { dialog, .. } if !dialog.open => {
-                self.settle(&PromptKey::CastDialog(dialog.id));
+                drop(self.settle(&PromptKey::CastDialog(dialog.id)))
             }
             DocumentCommitted { tab } => self.retain(|open| {
                 !(open.tab() == Some(*tab) && matches!(open, ExternalAppRequest { .. }))
@@ -745,14 +726,8 @@ impl OpenPrompts {
                     }
                     self.settle(&key);
                     if self.open.len() >= OPEN_PROMPT_LIMIT {
-                        match self
-                            .open
-                            .iter()
-                            .position(|(open, _, _, _)| open.evictable())
-                        {
-                            Some(oldest) => {
-                                self.remove(oldest);
-                            }
+                        match self.open.iter().position(|e| e.0.evictable()) {
+                            Some(oldest) => drop(self.remove(oldest)),
                             None if key != PromptKey::Terminate => {
                                 log::warn!(
                                     "the open prompt ledger is full of unanswered confirmations; {key:?} isn't held for a resync"
@@ -784,13 +759,16 @@ struct Limits {
     bytes: usize,
 }
 
+const SCROLL_HISTORY: usize = 256;
+
 struct QueueState {
     slots: VecDeque<Option<(EngineEvent, Option<CoalesceKey>, EventStamp)>>,
     head_seq: u64,
     live: usize,
     bytes: usize,
     latest: HashMap<CoalesceKey, u64>,
-    lost_scrolls: HashSet<ViewToken>,
+    lost_scrolls: Recent<ViewToken, bool, SCROLL_HISTORY>,
+    require_scroll_begin: bool,
     refused: VecDeque<(EngineEvent, EventStamp)>,
     dropped: u64,
     dropped_stamp: EventStamp,
@@ -808,7 +786,8 @@ impl QueueState {
             live: 0,
             bytes: 0,
             latest: HashMap::new(),
-            lost_scrolls: HashSet::new(),
+            lost_scrolls: Recent::default(),
+            require_scroll_begin: false,
             refused: VecDeque::new(),
             dropped: 0,
             dropped_stamp: None,
@@ -839,8 +818,17 @@ impl QueueState {
         }
         if let EngineEvent::PageScroll { view, ack, .. } = &event {
             if *ack == PageScrollAck::Begin {
-                self.lost_scrolls.remove(view);
-            } else if self.lost_scrolls.contains(view) {
+                if self.require_scroll_begin {
+                    self.lost_scrolls.insert(*view, false);
+                } else {
+                    self.lost_scrolls.remove(view);
+                }
+            } else if self
+                .lost_scrolls
+                .get(view)
+                .copied()
+                .unwrap_or(self.require_scroll_begin)
+            {
                 self.dropped += 1;
                 self.dropped_stamp = stamp;
                 return;
@@ -851,6 +839,7 @@ impl QueueState {
         let over_bytes = weight > 0
             && self.bytes + weight > self.byte_budget
             && (droppable || weight > SMALL_EVENT_BYTES)
+            && (key.is_none() || droppable)
             && event.prompt().is_none()
             && !matches!(
                 event,
@@ -863,7 +852,7 @@ impl QueueState {
             self.dropped += 1;
             self.dropped_stamp = stamp.clone();
             if let EngineEvent::PageScroll { view, .. } = &event {
-                self.lost_scrolls.insert(*view);
+                self.require_scroll_begin |= self.lost_scrolls.insert(*view, true).is_some();
             }
             self.refuse(&event, &stamp);
             return;
@@ -883,7 +872,7 @@ impl QueueState {
             self.dropped += lost.len() as u64;
             for (lost, stamp) in &lost {
                 if let EngineEvent::PageScroll { view, .. } = lost {
-                    self.lost_scrolls.insert(*view);
+                    self.require_scroll_begin |= self.lost_scrolls.insert(*view, true).is_some();
                 }
                 self.refuse(lost, stamp);
             }
@@ -984,7 +973,9 @@ impl Queue {
     }
 
     fn mark_finished(&self) {
-        self.state.lock().finished = true;
+        let mut state = self.state.lock();
+        state.finished = true;
+        state.lost_scrolls = Recent::default();
     }
 
     fn wake(&self) {
@@ -1556,6 +1547,42 @@ mod tests {
     }
 
     #[test]
+    fn tab_strips_keep_the_last_snapshot_of_each_chromium_window() {
+        let (bus, ev) = sub(EventBus::new());
+        let strip = |json| crate::abi::decode_service_event("tabs.strip", json);
+        let first = strip(r#"{"window":17,"groups":[]}"#);
+        let other = strip(r#"{"window":18,"groups":[]}"#);
+        let latest = strip(r#"{"window":17,"groups":[{"id":"token"}]}"#);
+        send(&bus, [first, other.clone(), latest.clone()]);
+        assert_eq!(ev.drain(), [other, latest]);
+    }
+
+    #[test]
+    fn tab_strips_over_the_byte_budget_keep_one_snapshot_per_chromium_window() {
+        let (bus, ev) = sub(EventBus::with_limits(64, 100_000));
+        bus.publish(page("nowPlaying", "x".repeat(90_000), "4:9"));
+        let title = "x".repeat(SMALL_EVENT_BYTES + 1);
+        let strip = |window: u64, n: u64| {
+            crate::abi::decode_service_event(
+                "tabs.strip",
+                &json!({"window": window, "n": n, "groups": [{"id": "g", "title": title}]})
+                    .to_string(),
+            )
+        };
+        let quiet = strip(18, 0);
+        bus.publish(quiet.clone());
+        for n in 0..(REFUSAL_LIMIT as u64 + 44) {
+            bus.publish(strip(17, n));
+        }
+        let strips: Vec<E> = ev
+            .drain()
+            .into_iter()
+            .filter(|e| matches!(e, E::Service(s) if s.is_tab_strip()))
+            .collect();
+        assert_eq!(strips, [quiet, strip(17, REFUSAL_LIMIT as u64 + 43)]);
+    }
+
+    #[test]
     fn state_coalescing_blocked_counts_and_accessors() {
         let (bus, ev) = sub(EventBus::new());
         let commit = E::DocumentCommitted { tab: t(1) };
@@ -1834,6 +1861,29 @@ mod tests {
         });
         send(&bus, [E::QuitCancelled, E::WillShutDown]);
         assert_eq!((seen.load(Ordering::SeqCst), ev.pending()), (1, 2));
+    }
+
+    #[test]
+    fn retained_scroll_losses_plateau() {
+        let (bus, ev) = sub(EventBus::with_capacity(1));
+        bus.publish(E::Started);
+        for view in 1..=10_000 {
+            bus.publish(E::PageScroll {
+                view: ViewToken::from_raw(view).unwrap(),
+                ack: Ack::Begin,
+                consumed: false,
+            });
+        }
+        let _ = ev.drain();
+        bus.publish(ack(Ack::Update, false));
+        assert_eq!(ev.drain(), [drop_ev(1)]);
+        assert_eq!(ev.queue.state.lock().lost_scrolls.len(), SCROLL_HISTORY);
+        bus.publish(ack(Ack::Begin, true));
+        assert_eq!(ev.drain(), [ack(Ack::Begin, true)]);
+        bus.publish(ack(Ack::Update, false));
+        assert_eq!(ev.drain(), [ack(Ack::Update, false)]);
+        bus.close();
+        assert!(ev.queue.state.lock().lost_scrolls.is_empty());
     }
 
     #[test]

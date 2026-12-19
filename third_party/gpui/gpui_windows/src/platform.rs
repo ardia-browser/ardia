@@ -54,6 +54,23 @@ impl TrackedWindow {
     }
 }
 
+fn post_presentability_change(hwnd: HWND, validation_number: usize) -> windows::core::Result<()> {
+    unsafe {
+        PostMessageW(
+            Some(hwnd),
+            WM_GPUI_PRESENTABILITY_CHANGED,
+            WPARAM(validation_number),
+            LPARAM(0),
+        )
+    }
+    .or_else(crate::fast::teardown::ignore_closed_window)
+}
+
+fn invalidate_frame(hwnd: HWND) -> windows::core::Result<()> {
+    unsafe { RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE).ok() }
+        .or_else(crate::fast::teardown::ignore_closed_window)
+}
+
 pub struct WindowsPlatform {
     inner: Rc<WindowsPlatformInner>,
     raw_window_handles: Arc<RwLock<SmallVec<[TrackedWindow; 4]>>>,
@@ -229,6 +246,7 @@ impl WindowsPlatform {
     }
 
     pub fn new(headless: bool) -> Result<Self> {
+        crate::fast::winrt_factory::keep_factories_loaded();
         unsafe {
             OleInitialize(None).context("unable to initialize Windows OLE")?;
         }
@@ -488,7 +506,17 @@ impl WindowsPlatform {
                     &directx_device.device,
                 );
                 while crate::fast::frame_schedule::Worker::wait(&fast_worker, &stop) {
-                    let signal_source = crate::fast::frame_schedule::next(&vsync_provider);
+                    let shown_demand = all_windows.upgrade().is_some_and(|windows| {
+                        crate::fast::frame_schedule::shown_demand(
+                            windows
+                                .read()
+                                .iter()
+                                .map(|window| (window.as_raw(), &*window.fast_frame_request)),
+                            is_shown_and_not_minimized,
+                        )
+                    });
+                    let signal_source =
+                        crate::fast::frame_schedule::next(&vsync_provider, shown_demand);
                     let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
                     if stop.load(Ordering::Acquire) {
                         break;
@@ -515,15 +543,7 @@ impl WindowsPlatform {
                     for hwnd in all_windows.read().iter() {
                         let presentable = is_window_presentable(hwnd.as_raw());
                         if hwnd.presentable.swap(presentable, Ordering::Relaxed) != presentable {
-                            unsafe {
-                                PostMessageW(
-                                    Some(hwnd.as_raw()),
-                                    WM_GPUI_PRESENTABILITY_CHANGED,
-                                    WPARAM(validation_number),
-                                    LPARAM(0),
-                                )
-                            }
-                            .log_err();
+                            post_presentability_change(hwnd.as_raw(), validation_number).log_err();
                         }
                         if !crate::fast::frame_schedule::take_request(
                             hwnd.as_raw(),
@@ -540,13 +560,9 @@ impl WindowsPlatform {
                                 hwnd.frame_signal.take();
                             }
                         }
-                        unsafe {
-                            RedrawWindow(Some(hwnd.as_raw()), None, None, RDW_INVALIDATE)
-                                .ok()
-                                .log_err();
-                            #[cfg(test)]
-                            crate::fast::native_tests::paint_invalidated(hwnd.as_raw());
-                        }
+                        invalidate_frame(hwnd.as_raw()).log_err();
+                        #[cfg(test)]
+                        crate::fast::native_tests::paint_invalidated(hwnd.as_raw());
                     }
                 }
             })
@@ -855,10 +871,13 @@ impl Platform for WindowsPlatform {
     }
 
     fn set_window_appearance(&self, appearance: Option<WindowAppearance>) {
-        crate::window_frame::choose_chrome_appearance(appearance);
+        if !crate::window_frame::choose_chrome_appearance(appearance) {
+            return;
+        }
         let system = system_appearance().log_err().unwrap_or_default();
+        let build = crate::window_frame::windows_build();
         for window in self.raw_window_handles.read().iter() {
-            configure_dwm_dark_mode(window.handle.as_raw(), system);
+            configure_dwm_dark_mode(window.handle.as_raw(), system, build);
         }
     }
 
@@ -974,6 +993,35 @@ impl Platform for WindowsPlatform {
             PowerMode::LowPower
         } else {
             PowerMode::HighPower
+        }
+    }
+
+    fn trim_memory(&self) {
+        if self.inner.state.draw_coordinator.is_drawing() {
+            return;
+        }
+        let handles: Vec<HWND> = self
+            .raw_window_handles
+            .read()
+            .iter()
+            .map(|window| window.as_raw())
+            .collect();
+        for hwnd in handles {
+            let Some(window) = window_from_hwnd(hwnd) else {
+                continue;
+            };
+            let Ok(mut renderer) = window.state.renderer.try_borrow_mut() else {
+                continue;
+            };
+            if unsafe { IsIconic(hwnd) }.as_bool() {
+                renderer.release_for_minimize();
+            } else {
+                renderer.release_cached_resources();
+            }
+        }
+        if let Some(devices) = self.inner.state.directx_devices.borrow().as_ref() {
+            unsafe { devices.device_context.Flush() };
+            crate::directx_renderer::trim_dxgi_device(&devices.device);
         }
     }
 
@@ -2213,6 +2261,39 @@ mod tests {
     use windows::core::{PCWSTR, PWSTR};
 
     use super::{encode_restart_arguments, username_and_password};
+
+    #[test]
+    fn vsync_dispatch_accepts_a_window_closed_after_taking_its_request() {
+        use crate::fast::frame_schedule::{FrameRequest, take_request};
+        use windows::{
+            Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow},
+            core::w,
+        };
+
+        let hwnd = unsafe {
+            CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                w!("gpui_vsync_close"),
+                Default::default(),
+                0,
+                0,
+                100,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let request = FrameRequest::new(Default::default());
+        request.request();
+        assert!(take_request(hwnd, &request));
+        unsafe { DestroyWindow(hwnd).unwrap() };
+        super::post_presentability_change(hwnd, 0).unwrap();
+        super::invalidate_frame(hwnd).unwrap();
+    }
 
     #[test]
     fn test_read_credential_with_username() {

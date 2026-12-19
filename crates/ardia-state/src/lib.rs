@@ -24,7 +24,7 @@ pub mod group_panel;
 pub mod group_unload;
 pub mod groups;
 pub mod history;
-pub mod host_idn;
+pub use ardia_omnibox::host_idn;
 pub mod ids;
 pub mod import;
 pub mod json;
@@ -35,13 +35,15 @@ pub mod mute;
 pub mod new_tab_extensions;
 pub mod new_tab_home;
 pub mod ntp_extras;
-pub mod omnibox;
+pub use ardia_omnibox as omnibox;
 pub mod persistence;
 pub mod pin_handoff;
 pub mod pin_share;
 pub mod pin_tables;
+pub mod platform;
 pub mod platform_copy;
 pub mod plist;
+pub mod plugin_pages;
 pub mod profile_circles;
 pub mod profiles;
 pub mod saved_layout;
@@ -51,14 +53,16 @@ pub mod shared_folders;
 mod shortcut_search;
 pub mod shortcuts;
 pub mod shown_tabs;
+pub mod split_origins;
 pub mod splits;
 pub mod state;
 pub mod store;
 pub mod strip_mode;
 pub mod sync;
 pub mod sync_api;
-pub mod sync_engine;
+pub use ardia_sync_merge as sync_engine;
 pub mod sync_writes;
+pub mod tab_map;
 pub mod tab_share;
 pub mod tabs;
 pub mod telemetry_hooks;
@@ -67,6 +71,7 @@ pub mod tidy;
 pub mod tile_letters;
 pub mod unread;
 pub mod windows;
+pub mod zoom;
 
 pub use actions::{
     Action, ActionError, ChangeSet, GroupPatch, NewTab, Outcome, PageUpdate, ProfilePatch, Topics,
@@ -79,3 +84,6 @@ pub use model::Millis;
 pub use persistence::{DataDir, PersistError};
 pub use state::BrowserState;
 pub use store::{BrowserStore, Interest, Subscription, Update, UpdateStamp};
+
+#[cfg(kani)]
+mod proofs;

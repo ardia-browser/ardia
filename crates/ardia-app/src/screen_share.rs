@@ -442,7 +442,7 @@ impl AppCoordinator {
                 if let Some(stale) = stale {
                     self.answer_page(tab, &stale, None, false);
                 }
-                if popup.is_some() {
+                if popup.is_some() || self.opened_a_share_popup(tab) {
                     self.bring_forward(tab);
                 }
                 self.signal.emit(HostTopics::PAGE);
@@ -776,13 +776,7 @@ mod tests {
         TabId,
     ) {
         let scope = crate::control_scope::ControlScope::isolated();
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("shares"),
         ));
         let engine = std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
@@ -1306,6 +1300,43 @@ mod tests {
             ardia_engine::mock::MockCall::Tab(tab, TabCommand::CallFrame { kind, .. })
                 if tab == opener_page && kind == "displayMedia"
         )));
+    }
+
+    fn focuses_window_of(app: &AppCoordinator, tab: &TabId) -> bool {
+        app.take_effects().iter().any(|effect| {
+            matches!(
+                effect,
+                crate::coordinator::ShellEffect::FocusWindow { window }
+                    if Some(window) == app.window_of(tab).as_ref()
+            )
+        })
+    }
+
+    #[test]
+    fn an_opener_asking_to_share_for_its_huddle_popup_brings_its_picker_forward() {
+        let (_scope, app, engine, tab) = share_test_app();
+        send_display_request(&app, &tab, 6);
+        pump_share(&app);
+        assert!(app.display_request_for(&tab).is_some());
+        assert!(
+            !focuses_window_of(&app, &tab),
+            "a tab without a popup asks in place"
+        );
+        app.answer_display_request(&tab, None, None, false);
+        pump_share(&app);
+
+        let _popup = huddle_popup(&app, &engine, &tab);
+        let _ = app.take_effects();
+        send_display_request(&app, &tab, 7);
+        pump_share(&app);
+        assert!(
+            app.display_request_for(&tab).is_some(),
+            "the opener's own request shows the picker in its window"
+        );
+        assert!(
+            focuses_window_of(&app, &tab),
+            "the click was in the huddle popup, so the opener's window comes forward with the picker"
+        );
     }
 
     #[test]

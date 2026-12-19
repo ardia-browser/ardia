@@ -371,6 +371,19 @@
   "synced": true
  },
  {
+  "key": "tabSwitcherProfiles",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "current",
+    "all"
+   ]
+  },
+  "default": "current",
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "tabSwitcherView",
   "schema": {
    "type": "string",
@@ -967,6 +980,15 @@
   "synced": true
  },
  {
+  "key": "appIconTintWithTheme",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "fadeUnloadedTabs",
   "schema": {
    "type": "boolean"
@@ -1132,6 +1154,16 @@
   "synced": false
  },
  {
+  "key": "cliPrivateWindows",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": false,
+  "why": "cliPrivateWindows is set with nothing: a program can't let itself into private windows",
+  "synced": false
+ },
+ {
   "key": "showCliPill",
   "schema": {
    "type": "boolean"
@@ -1170,6 +1202,16 @@
    "type": "boolean"
   },
   "default": false,
+  "writable": true,
+  "synced": false
+ },
+ {
+  "key": "copyUrlHintsShown",
+  "schema": {
+   "type": "integer",
+   "minimum": 0
+  },
+  "default": 0,
   "writable": true,
   "synced": false
  },
@@ -1257,6 +1299,21 @@
   "synced": true
  },
  {
+  "key": "addressBarAction",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "copyLink",
+    "bookmark",
+    "share",
+    "findOnPage"
+   ]
+  },
+  "default": "copyLink",
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "pageFrame",
   "schema": {
    "type": "integer",
@@ -1327,6 +1384,24 @@
    "type": "boolean"
   },
   "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "dragWindowFromAnySite",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "slidingTabHighlight",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
   "writable": true,
   "synced": true
  },
@@ -1500,6 +1575,15 @@
   "synced": true
  },
  {
+  "key": "middleClickAutoscroll",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "openLinksInLittleArdia",
   "schema": {
    "type": "boolean"
@@ -1507,6 +1591,15 @@
   "default": true,
   "writable": true,
   "synced": false
+ },
+ {
+  "key": "openLinksInApps",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": true
  },
  {
   "key": "littleArdiaOpensNewTabLinks",

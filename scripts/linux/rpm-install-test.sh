@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: scripts/linux/rpm-install-test.sh <Ardia-<version>-linux-x64.rpm> [--older <older .rpm>] [<image>...]
+usage='usage: scripts/linux/rpm-install-test.sh [--cpu x64|arm64] <Ardia-<version>-linux-<cpu>.rpm> [--older <older .rpm>] [<image>...]
 
 Signs the .rpm and an older build with a throwaway key the way the release
 does (scripts/linux/rpm/sign-release.sh, on the host when it has gpg, rpmsign
@@ -54,9 +54,8 @@ The images default to fedora:43, almalinux:9 (the RHEL family, with curl-minimal
 installed as it ships) and opensuse/tumbleweed; tumbleweed also gets
 apparmor-parser and apparmor-abstractions first, so its run
 covers the profile. dnf retries each download 5
-times, zypper each repository refresh 5 times 30 s apart, from the third try on
-from downloadcontent.opensuse.org rather than a mirror (a Tumbleweed mirror can lag
-a new snapshot), and each install 3 times, and each image pull is tried 3 times,
+times, zypper each repository refresh 5 times alternating the direct openSUSE
+endpoint and mirrors, and each install 3 times, and each image pull is tried 3 times,
 so one network flake does not fail the test. Images named in
 ARDIA_PREFETCHED_IMAGES (space-separated, set by CI after it pulls them) are
 not pulled again. It needs openssl on the host.'
@@ -64,15 +63,21 @@ not pulled again. It needs openssl on the host.'
 rpm_file=""
 older=""
 images=()
+cpu=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) echo "$usage"; exit 0 ;;
+    --cpu) [ $# -ge 2 ] || { echo "$usage" >&2; exit 64; }; cpu=$2; shift 2 ;;
     --older) [ $# -ge 2 ] || { echo "$usage" >&2; exit 64; }; older=$(realpath "$2"); shift 2 ;;
     -*) echo "$usage" >&2; exit 64 ;;
     *) if [ -z "$rpm_file" ]; then rpm_file=$(realpath "$1"); else images+=("$1"); fi; shift ;;
   esac
 done
 [ -n "$rpm_file" ] || { echo "$usage" >&2; exit 64; }
+if [ -z "$cpu" ]; then
+  case "$rpm_file" in *-linux-arm64.rpm) cpu=arm64 ;; *) cpu=x64 ;; esac
+fi
+case "$cpu" in x64|arm64) ;; *) echo "$usage" >&2; exit 64 ;; esac
 [ -f "$rpm_file" ] || { echo "rpm-install-test.sh: no file at $rpm_file" >&2; exit 1; }
 [ -z "$older" ] || [ -f "$older" ] || { echo "rpm-install-test.sh: no file at $older" >&2; exit 1; }
 [ ${#images[@]} -gt 0 ] || images=(fedora:43 almalinux:9 opensuse/tumbleweed)
@@ -100,8 +105,10 @@ pids=()
 signed_in_container=0
 cleanup() {
   local index pid
-  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
-  for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+  if [ "${#pids[@]}" -gt 0 ]; then
+    for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+    for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+  fi
   for index in "${!images[@]}"; do
     "$engine" rm -f "$tag-server-$index" "$tag-check-$index" >/dev/null 2>&1 || true
     "$engine" network rm "$tag-$index" >/dev/null 2>&1 || true
@@ -132,14 +139,14 @@ if [ -z "$older" ]; then
     cp -p "$work/tree/usr/lib/ardia/ardia" "$work/tree/usr/lib/ardia/chrome"
     sed -i "s|^profile ardia /usr/lib/ardia/ardia |profile ardia /usr/lib/ardia/chrome |" "$work/tree/usr/share/ardia/apparmor/ardia"
     grep -q "^profile ardia /usr/lib/ardia/chrome " "$work/tree/usr/share/ardia/apparmor/ardia" || { echo "FAIL could not attach the older build's AppArmor profile to chrome"; exit 1; }
-    python3 -I "$here/linux_formats.py" rpm --fast --tree "$work/tree" --version "$older_version" --destination "$work/older.rpm" >/dev/null
+    python3 -I "$here/linux_formats.py" rpm --cpu "$cpu" --fast --tree "$work/tree" --version "$older_version" --destination "$work/older.rpm" >/dev/null
     chmod 0644 "$work/older.rpm"
     echo "older build $older_version"
   else
     builder=fedora:43
     pull "$builder" || { echo "FAIL could not pull $builder to make the older build"; exit 1; }
     echo "== making the older build in $builder"
-    "$engine" run --rm -v "$rpm_file:/pkg/new.rpm:ro" -v "$here:/scripts:ro" -v "$work:/out" "$builder" bash -c '
+    "$engine" run --rm -e cpu="$cpu" -v "$rpm_file:/pkg/new.rpm:ro" -v "$here:/scripts:ro" -v "$work:/out" "$builder" bash -c '
       set -euo pipefail
       echo "retries=5" >> /etc/dnf/dnf.conf
       dnf install -y -q rpm-build python3 cpio binutils >/tmp/older-deps.log 2>&1 || { tail -30 /tmp/older-deps.log; exit 1; }
@@ -159,7 +166,7 @@ if [ -z "$older" ]; then
       cp -p usr/lib/ardia/ardia usr/lib/ardia/chrome
       sed -i "s|^profile ardia /usr/lib/ardia/ardia |profile ardia /usr/lib/ardia/chrome |" usr/share/ardia/apparmor/ardia
       grep -q "^profile ardia /usr/lib/ardia/chrome " usr/share/ardia/apparmor/ardia || { echo "could not attach the older build'"'"'s AppArmor profile to chrome"; exit 1; }
-      python3 -I /scripts/linux_formats.py rpm --fast --tree /tmp/tree --version "$older" --destination /out/older.rpm >/dev/null
+      python3 -I /scripts/linux_formats.py rpm --cpu "$cpu" --fast --tree /tmp/tree --version "$older" --destination /out/older.rpm >/dev/null
       chmod 0644 /out/older.rpm
       echo "older build $older"
     ' || { echo "FAIL could not make the older build"; exit 1; }
@@ -188,8 +195,8 @@ else
 fi
 served=$work/served
 new_version=$(cat "$served/good/latest")
-signed_new="$served/good/v$new_version/Ardia-$new_version-linux-x64.rpm"
-signed_older=$(find "$served/older" -name 'Ardia-*-linux-x64.rpm' | awk 'NR == 1')
+signed_new="$served/good/v$new_version/Ardia-$new_version-linux-$cpu.rpm"
+signed_older=$(find "$served/older" -name "Ardia-*-linux-$cpu.rpm" | awk 'NR == 1')
 
 mkdir -m 0755 "$work/tls"
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/tls/ca.key" -out "$work/tls/ca.pem" -days 2 -subj '/CN=Ardia rpm test CA' \
@@ -214,8 +221,10 @@ check() {
     -v "$served:/srv:ro" -v "$work/tls:/tls:ro" -v "$here/rpm/test-repo-server.py:/server.py:ro" \
     "$server_image" python3 -I /server.py --root /srv --cert /tls/server.pem --key /tls/server.key >/dev/null \
     || { echo "FAIL $image: could not start the test repository"; return 1; }
-  local status=0
+  local status=0 mounts=(-v "$here/install-test-deps.sh:/install-test-deps.sh:ro")
+  if [ -n "${ARDIA_RPM_CACHE_MOUNT:-}" ]; then mounts+=(-v "$ARDIA_RPM_CACHE_MOUNT"); fi
   "$engine" run --rm --name "$tag-check-$index" --network "$network" -e GENERATED_OLDER="$generated_older" \
+    "${mounts[@]}" \
     -v "$signed_new:/pkg/new.rpm:ro" -v "$signed_older:/pkg/older.rpm:ro" -v "$served/ardia.asc:/keys/ardia.asc:ro" \
     -v "$served/keys/foreign.asc:/keys/foreign.asc:ro" -v "$here/rpm/ardia.repo:/expected/ardia.repo:ro" \
     -v "$here/rpm/ardia-zypper.repo:/expected/ardia-zypper.repo:ro" \
@@ -230,6 +239,12 @@ check() {
   "$engine" network rm "$network" >/dev/null 2>&1 || true
   return "$status"
 }
+
+if [ "${#images[@]}" = 1 ]; then
+  echo "== ${images[0]}"
+  check 0 "${images[0]}"
+  exit $?
+fi
 
 for index in "${!images[@]}"; do
   check "$index" "${images[$index]}" >"$work/check-$index.log" 2>&1 &

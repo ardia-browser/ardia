@@ -9,16 +9,11 @@ pub mod certs;
 pub mod content_rules;
 pub mod context_menu;
 pub mod downloads;
-pub mod dropdown;
-pub mod file_panel;
+pub use platform::exports::*;
 pub mod host;
-pub mod link_menu;
 pub mod logins;
 pub mod media;
-#[cfg(all(test, target_os = "macos"))]
-mod native_audit;
 pub mod notification;
-pub mod notification_hub;
 pub mod notification_workers;
 pub mod page;
 pub mod page_events;
@@ -26,15 +21,14 @@ pub mod page_file;
 pub mod page_text;
 pub mod passkeys;
 pub mod permissions;
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+mod platform;
 pub mod plugin_bridge;
-#[cfg(target_os = "macos")]
-pub mod plugin_scripts;
 pub mod retiring;
 pub mod services;
 pub mod site_answers;
 pub mod site_data;
 pub mod site_gate;
-pub mod site_settings;
 pub mod site_sync;
 pub mod telemetry;
 pub mod url_match;

@@ -16,6 +16,11 @@
 #include "ui/ozone/platform_selection.h"
 
 #if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
+namespace content {
+void ArdiaLinuxFallBackToSoftwareCompositing();
+}
+
+extern void (*g_ardia_wayland_sync_failed)();
 extern void (*g_ardia_wayland_after_dispatch)();
 extern void (*g_ardia_wayland_hosted_page_focused)(void* page_surface);
 extern void (*g_ardia_wayland_hosted_page_gone)(void* page_surface);
@@ -315,16 +320,6 @@ void SetWaylandPageKeyboard(BrowserWindowInterface* browser, bool wanted) {
 #endif
 }
 
-bool WaylandPageHasKeyboard(BrowserWindowInterface* browser) {
-#if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
-  const gfx::AcceleratedWidget widget = WidgetOf(browser);
-  return widget != gfx::kNullAcceleratedWidget &&
-         ui::ArdiaWaylandHostedHasKeyboard(widget);
-#else
-  return false;
-#endif
-}
-
 bool WaylandPageHasKeyboardFocus(BrowserWindowInterface* browser) {
 #if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
   const gfx::AcceleratedWidget widget = WidgetOf(browser);
@@ -342,6 +337,9 @@ void ClaimWaylandKey(uint32_t time, uint32_t key) {
 void InstallWaylandHooks(const WaylandHooks& hooks) {
   Claims().Clear();
 #if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
+  g_ardia_wayland_sync_failed =
+      hooks.after_dispatch ? &content::ArdiaLinuxFallBackToSoftwareCompositing
+                           : nullptr;
   g_ardia_wayland_after_dispatch = hooks.after_dispatch;
   g_ardia_wayland_hosted_page_focused = hooks.page_focused;
   g_ardia_wayland_hosted_page_gone = hooks.page_gone;

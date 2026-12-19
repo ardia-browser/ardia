@@ -2,9 +2,11 @@ use super::*;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PageUpdate {
+    pub new_tab_home: Option<Option<crate::new_tab_home::NewTabHome>>,
     pub url: Option<String>,
     pub title: Option<String>,
     pub favicon: Option<Option<String>>,
+    pub favicon_navigation: Option<u64>,
     pub loading: Option<bool>,
     pub progress: Option<f32>,
     pub can_go_back: Option<bool>,
@@ -21,15 +23,8 @@ pub struct PageUpdate {
     pub requested: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct GroupPatch {
-    pub name: Option<String>,
-    pub icon: Option<Option<String>>,
-    pub color: Option<Option<GroupColor>>,
-    pub collapsed: Option<bool>,
-    pub pinned: Option<bool>,
-    pub shown_tab_ids: Option<Vec<TabId>>,
-}
+mod group_patch;
+pub use group_patch::GroupPatch;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProfilePatch {
@@ -60,18 +55,6 @@ pub struct NewTab {
     pub by_page: bool,
 }
 
-impl NewTab {
-    pub const PROFILE_MOVED: &'static str = "the window shows another profile now";
-
-    pub fn restoring(snapshot: TabSnapshot) -> Self {
-        NewTab {
-            profile: Some(snapshot.profile_id.clone()),
-            snapshot: Some(Box::new(snapshot)),
-            ..NewTab::default()
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProfileLane {
     List(Option<GroupId>),
@@ -93,6 +76,11 @@ pub enum Action {
         profile: Option<ProfileId>,
         url: Option<String>,
         frame: Option<Frame>,
+    },
+    OpenBackgroundWindow {
+        kind: WindowKind,
+        profile: ProfileId,
+        url: String,
     },
     CloseWindow {
         window: WindowId,
@@ -122,6 +110,9 @@ pub enum Action {
     SetSidebarPeeking {
         window: WindowId,
         peeking: bool,
+    },
+    SetLastTabKeepsWindow {
+        keeps: bool,
     },
     SetTabLayout {
         window: Option<WindowId>,
@@ -279,6 +270,9 @@ pub enum Action {
         tabs: Vec<TabId>,
     },
     UnloadTopApp {
+        tab: TabId,
+    },
+    PopOutTopApp {
         tab: TabId,
     },
     ForgetPages {

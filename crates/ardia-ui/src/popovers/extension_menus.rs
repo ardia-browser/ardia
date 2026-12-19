@@ -39,7 +39,6 @@ pub fn cast_source_entries(c: &Chrome, tab: &TabId) -> Vec<MenuEntry> {
 pub fn overflow_entries(c: &Chrome) -> Vec<MenuEntry> {
     let list = c.host.extensions(&c.window.id);
     let enabled = list.menu();
-    let tab = c.active.map(|tab| tab.id.clone());
     let listed: Vec<MenuEntry> = enabled
         .iter()
         .map(|item| {
@@ -47,10 +46,10 @@ pub fn overflow_entries(c: &Chrome) -> Vec<MenuEntry> {
                 .icon(Icon::PuzzleExtension);
             row.image = item.icon.clone();
             row.trailing_icon = item.pinned.then_some(Icon::PinFill);
-            match &tab {
+            match c.active {
                 Some(tab) => row
                     .msg(Msg::Extension {
-                        tab: tab.clone(),
+                        tab: tab.id.clone(),
                         extension: item.id.clone(),
                     })
                     .entry(),
@@ -107,14 +106,19 @@ pub fn extension_entries(c: &Chrome, extension: &str) -> Vec<MenuEntry> {
     };
     let mut first = Vec::new();
     if let Some(options) = item.options_url.clone().filter(|_| item.enabled) {
+        let open = match SettingsDestination::extension_options(&item.id) {
+            Some(destination) => Msg::SettingsTo(destination),
+            None => open_tab(c, &options),
+        };
         first.push(
             MenuItem::new("options", "Options")
                 .symbol("gearshape")
-                .msg(open_tab(c, &options))
+                .msg(open)
                 .entry(),
         );
     }
-    if item.side_panel && item.enabled {
+    let shows_side_panels = c.window.kind != ardia_state::windows::WindowKind::LittleArdia;
+    if item.side_panel && item.enabled && shows_side_panels {
         let open = c
             .host
             .side_panel(&c.window.id)
@@ -207,12 +211,17 @@ pub fn removal_question(item: &ExtensionItem) -> crate::host::Confirmation {
 }
 
 pub fn removal_message(item: &ExtensionItem) -> &'static str {
+    removal_message_on(crate::platform_copy::PLATFORM, item)
+}
+
+pub fn removal_message_on(
+    platform: crate::platform_copy::Platform,
+    item: &ExtensionItem,
+) -> &'static str {
     if item.from_web_store {
         "Its data and settings will be removed too."
-    } else if cfg!(target_os = "macos") {
-        "The extension's folder stays on your Mac."
     } else {
-        "The extension's folder stays on your computer."
+        crate::platform_copy::PlatformCopy::for_os(platform).extension_folder_stays
     }
 }
 

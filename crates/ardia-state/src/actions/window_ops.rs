@@ -207,18 +207,6 @@ impl Tx<'_> {
         self.out.changes.note(Topics::SETTINGS, false);
     }
 
-    pub(super) fn is_last_main_window(&self, window: &WindowId) -> bool {
-        self.s
-            .windows
-            .get(window)
-            .is_some_and(|w| w.kind == WindowKind::Main)
-            && self
-                .s
-                .windows
-                .values()
-                .all(|o| o.id == *window || o.kind != WindowKind::Main)
-    }
-
     pub(super) fn closed_window_entry(
         &self,
         w: &BrowserWindow,
@@ -276,7 +264,7 @@ impl Tx<'_> {
             .map(|(i, t)| (&t.id, i))
             .collect();
         let index_of = |id: &TabId| regular_index.get(id).copied();
-        let groups = self
+        let groups: Vec<_> = self
             .s
             .groups
             .values()
@@ -341,12 +329,12 @@ impl Tx<'_> {
                     tab_id: engine_id(t),
                 })
                 .collect(),
+            extra: TabGroup::closed_chromium_ids(&self.s.groups, groups.iter().map(|g| &g.id)),
             groups,
             splits: (!splits.is_empty()).then_some(splits),
             closed_at: self.now,
             last_window: keeps,
             active_pin,
-            extra: Default::default(),
         })
     }
 
@@ -373,6 +361,9 @@ impl Tx<'_> {
                 }
                 if let Some(entry) = entry {
                     self.closed_mut().push_window(entry);
+                }
+                if last {
+                    self.remember_last_window_placement(&w);
                 }
                 self.park_pins(&w);
             }
@@ -1022,16 +1013,17 @@ impl Tx<'_> {
         adopted
     }
 
-    pub(super) fn open_window(
+    pub(super) fn open_window_with_focus(
         &mut self,
         kind: WindowKind,
         profile: Option<ProfileId>,
         url: Option<String>,
         frame: Option<Frame>,
+        focus: bool,
     ) -> Result<WindowId, ActionError> {
         let blank_little =
             kind == WindowKind::LittleArdia && url.as_deref().is_none_or(str::is_empty);
-        let (id, profile_id) = self.open_bare_window(kind, profile, frame);
+        let (id, profile_id) = self.open_bare_window(kind, profile, frame, focus);
         if kind.has_tabs() {
             let tab = self.new_tab(
                 &id,
@@ -1162,6 +1154,7 @@ impl Tx<'_> {
         kind: WindowKind,
         profile: Option<ProfileId>,
         frame: Option<Frame>,
+        focus: bool,
     ) -> (WindowId, ProfileId) {
         let id = self.ids.window();
         let focused = (kind != WindowKind::LittleArdia)
@@ -1179,7 +1172,7 @@ impl Tx<'_> {
             .or(focused)
             .filter(|p| self.s.profiles.contains_key(p))
             .unwrap_or_else(|| self.s.last_active_profile());
-        if kind != WindowKind::LittleArdia {
+        if focus && kind != WindowKind::LittleArdia {
             self.s.last_profile_id = Some(base.clone());
         }
         let profile_id = if kind == WindowKind::Incognito {
@@ -1191,8 +1184,11 @@ impl Tx<'_> {
         w.frame = frame;
         Arc::make_mut(&mut self.s.windows).insert(id.clone(), Arc::new(w));
         Arc::make_mut(&mut self.s.window_order).push(id.clone());
-        Arc::make_mut(&mut self.s.focus_order).insert(0, id.clone());
-        self.note_window(&id, Topics::WINDOWS | Topics::FOCUS);
+        if focus {
+            Arc::make_mut(&mut self.s.focus_order).insert(0, id.clone());
+            self.out.changes.note(Topics::FOCUS, false);
+        }
+        self.note_window(&id, Topics::WINDOWS);
         if kind == WindowKind::Main {
             self.adopt_parked_pins(&id, &profile_id);
         }

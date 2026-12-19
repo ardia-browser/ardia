@@ -102,6 +102,7 @@ impl Tx<'_> {
         }
         let w = self.require_window(window)?;
         let active = w.active_tab().cloned();
+        let gone: HashSet<&TabId> = cleared.iter().collect();
         let groups_before: Vec<TabGroup> = self
             .s
             .groups
@@ -113,24 +114,24 @@ impl Tx<'_> {
             .s
             .splits
             .values()
-            .filter(|s| s.tab_ids().iter().any(|t| cleared.contains(t)))
+            .filter(|s| s.tab_ids().iter().any(|t| gone.contains(t)))
             .map(|s| (**s).clone())
             .collect();
         let order_before = w.tab_ids.clone();
-        let selected = active.filter(|a| cleared.contains(a));
-        let entries = self.remove_tabs(&cleared, true);
+        let selected = active.filter(|a| gone.contains(a));
         if refill
-            && self.s.windows.get(window).is_some_and(|w| {
-                !w.tab_ids.iter().any(|t| {
-                    self.s
+            && !w.tab_ids.iter().any(|t| {
+                !gone.contains(t)
+                    && self
+                        .s
                         .tabs
                         .get(t)
                         .is_some_and(|t| t.profile_id == w.profile_id && !t.page.is_asleep())
-                })
             })
         {
-            let _ = self.new_tab(window, NewTab::default());
+            let _ = self.replacement_tab(window, NewTab::default());
         }
+        let entries = self.remove_tabs(&cleared, true);
         let snapshot = ClearedTabs {
             window_id: window.clone(),
             profile_id: w.profile_id.clone(),
@@ -486,6 +487,7 @@ impl Tx<'_> {
                         w.tab_ids.insert(at.min(w.tab_ids.len()), id.clone());
                     }
                 }
+                None if info.auto_ungroup && !info.pinned => {}
                 None => {
                     let gid = if self.s.groups.contains_key(&info.id) {
                         self.ids.group()
@@ -650,6 +652,7 @@ impl Tx<'_> {
         Arc::make_mut(&mut self.s.focus_order).insert(0, id.clone());
         self.note_window(&id, Topics::WINDOWS | Topics::FOCUS);
         let mut groups = (*self.s.groups).clone();
+        let mut restore_token = TabGroup::chromium_id_restorer(&groups, &entry.extra);
         let mut renamed: Vec<(GroupId, GroupId)> = Vec::new();
         for g in &entry.groups {
             let members: Vec<TabId> = g
@@ -660,11 +663,7 @@ impl Tx<'_> {
             let Some(first) = members.first().and_then(|t| self.s.tabs.get(t)) else {
                 continue;
             };
-            let gid = if groups.contains_key(&g.id) {
-                self.ids.group()
-            } else {
-                g.id.clone()
-            };
+            let gid = TabGroup::reopened_id(&groups, &g.id, self.ids);
             let mut group = TabGroup::new(
                 gid.clone(),
                 id.clone(),
@@ -675,6 +674,7 @@ impl Tx<'_> {
             group.name = g.name.clone();
             group.icon = g.icon.clone();
             group.color = g.color;
+            restore_token(&mut group, &g.id);
             group.collapsed = g.collapsed;
             renamed.push((g.id.clone(), gid.clone()));
             groups.insert(gid, Arc::new(group));

@@ -32,11 +32,13 @@ scripts unless noted. Errors fail the check; warnings are printed.
 | `blocking-in-render` | error | file, socket, keychain, channel waits, `block_on`, sleeps in `render`, `render_root` or window-open paths |
 | `full-cover-listener` | error | `absolute().inset_0()` layers with pointer listeners and no active-drag guard (the page-click regression) |
 | `sleep-on-main-thread` | error | `thread::sleep` in render code or in functions that take `&mut App`, `&mut Window` or `&mut Context` |
+| `os-secret-on-main-thread` | error | keychain (`security_framework` passwords, imported or module-qualified, `SecItem*`, `SecKeychain*`), Secret Service, `SecCode*`/`SecTrustEvaluate*` and `xpc_*_sync` calls in render code, `&mut App`/`&mut Window`/`&mut Context` functions, listener and gesture closures or foreground spawns (`cx`, `window`, `app`, a `foreground_executor()` or a local bound to one). Only the body of a closure or async block handed straight to a background spawn (including a local bound to `background_executor()`), a thread or `unblock` is exempt, not arguments evaluated before it starts. The same calls feed `blocking-call`, so render reach follows them too (#11935) |
 | `debug-print` | error | `println!`, `eprintln!`, `dbg!` in app code (command-line mains are listed in the rule) |
 | `no-comments` | error | comments in Rust code (AGENTS.md); attributes, `SAFETY:` notes and licence headers stay |
 | `owned-sections-copy` | error | `sections_for(` outside the sidebar model: a deep copy of the sidebar model; draw code takes `shared_sections_for` |
 | `clone-in-render` | warning | cloning a whole entity state or a collection field inside a render body |
 | `collect-then-iterate` | warning | `.collect::<Vec<_>>()` followed by `.iter()`, `.into_iter()`, `.len()` or `.is_empty()` |
+| `rescan-per-item` | error | `xs.iter().find_map(\|x\| helper(x, xs))` and other adapters that hand the collection being iterated to a per-item call, which can rescan it for every item (the O(N²) drag aim, #11895); resolve the lookup once before the loop |
 | `flex-text-without-min-width` | error | `.flex_1()` text columns without `.min_w_0()` (the consent card and settings overlaps) |
 | `unwrap-on-io` | warning | `unwrap`/`expect` on file, IPC or parse results in app code |
 | `no-raw-libc-dup` | error | `libc::dup`: the copy isn't close-on-exec and shares the directory's read offset; use `crate::posix::listing_copy` or `close_on_exec_copy` |
@@ -44,6 +46,7 @@ scripts unless noted. Errors fail the check; warnings are printed.
 | `no-pointer-address-map-key` | error | a pointer cast to `usize` used as a map key, directly or through a `let` in the same block: a freed object's address comes back for a new one |
 | `unsafe-clamp-bound` | error | `.clamp(min, a + w - b)` with a computed `min` and no `.max(min)` floor: the bound can round an ulp below `min` and panic |
 | `lock-held-across-self-call` | error | `if let` / `while let` / `match` / `for` on `x.lock()` whose body locks it again, calls `x.method()` or runs a callback taken from it: the guard lives through the body |
+| `ambient-loop-frame-request` | error | a loop that never ends on its own asking for frames itself (a `::Frame` wake arm or a repeating phase calling `request_animation_frame()`, or `Animation::new(..).repeat()` without `with_max_fps`); route it through `primitives::ambient` |
 
 Rules from the GPUI agent skills (https://github.com/cnwzhu/gpui-skills), each tagged with its source in its message and `metadata`:
 
@@ -72,8 +75,9 @@ can't see), `use gpui::*`, `.when()` over `if`, and the `-q`/`./script/clippy` b
 
 Exceptions: a finding a rule can't tell from a real one goes into that rule's `ignores` with the reason in its `note`.
 `tools/lint-rules/pending.txt` lists findings in code another change is replacing (`<rule> <path> <reason>`); they print
-as `pending` and don't fail. `tools/lint-rules/allow.txt` lists statics checked to be safe (`<rule> <path>::<NAME>
-<reason>`); a full scan fails on an entry no finding matches, so a removed static takes its entry with it.
+as `pending` and don't fail. `tools/lint-rules/allow.txt` lists statics and consts checked to be safe (`<rule> <path>::<NAME>
+<reason>`). Both lists only shrink: a full scan fails on an entry in either one that no finding matches, so fixed code
+takes its entry with it, and a new finding in a listed file still needs its own entry in `allow.txt` or a fix.
 
 `process-wide-view-state` flags a mutable `static` in `ardia-ui` (atomics, `Mutex`, `RwLock`, cells, `static mut`, and a `OnceLock` whose `set()` the file calls).
 Every window and every parallel test shares it, so one's write changes another's (#5490). Keep the state on the view,
@@ -138,7 +142,7 @@ copy of the profile that lags (never the live one) to see which interaction and 
 
 ## Native quit questions on macOS
 
-`scripts/gpui-checks.sh dialogs` runs `cargo test --locked -p ardia-app --test quit_question_attached` on macOS.
+`scripts/gpui-checks.sh dialogs` runs `cargo test --locked -p ardia-app --test macos_harnesses -- quit_question_attached` on macOS.
 It uses an attached GPUI application, the real AppKit quit warning and the coordinator's engine-event pump.
 It waits for the native window and its Quit and suppression controls, then ends that quit with
 `terminateUnanswered` from a native timer that also runs the shell pump. The alert must become invisible without an answer.

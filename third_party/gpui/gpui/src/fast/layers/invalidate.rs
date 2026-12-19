@@ -21,7 +21,9 @@ use collections::{FxHashMap, FxHashSet};
 use crate::fast::dependencies::{RenderDependencies, StateVersion};
 use crate::fast::layers::COMPILED;
 use crate::fast::layers::record::LayerRecord;
-use crate::{App, EntityId, GlobalElementId, Interactivity, PrepaintStateIndex, Window};
+use crate::{
+    App, EntityId, GlobalElementId, Interactivity, Pixels, Point, PrepaintStateIndex, Window,
+};
 
 /// Where a scroll container's offset lives, which scrolls and reads of it are
 /// noted under.
@@ -63,6 +65,7 @@ pub(crate) struct ScrollLog {
     /// Where the offsets a wheel moved since the last frame live: those of
     /// `scrolled`, and of lists, which have no id.
     scrolled_sources: FxHashSet<ScrollSource>,
+    pub(super) wheel_offset: Option<(Point<Pixels>, Point<Pixels>, u64)>,
     /// The scroll containers painted lately, by id.
     containers: FxHashMap<GlobalElementId, PaintedContainer>,
     /// How many times a wheel listener notified each view since the last
@@ -122,6 +125,26 @@ struct PaintedContainer {
 const FORGET_AFTER_FRAMES: u64 = 120;
 
 impl ScrollLog {
+    pub(super) fn has_no_pending_offsets(&self) -> bool {
+        self.animation_frames.borrow().is_empty()
+            && self.animation_frames_before.is_empty()
+            && OFFSETS_SET.with_borrow(Vec::is_empty)
+    }
+
+    pub(super) fn wheel_only(&self, id: &GlobalElementId) -> bool {
+        self.scrolled.len() == 1
+            && self.scrolled.contains(id)
+            && self.animation_frames.borrow().is_empty()
+            && self.animation_frames_before.is_empty()
+            && self.containers.get(id).is_some_and(|container| {
+                container
+                    .version
+                    .as_ref()
+                    .is_none_or(|(version, prior)| version.get() == *prior)
+            })
+            && OFFSETS_SET.with_borrow(Vec::is_empty)
+    }
+
     /// The scroll containers painted lately.
     #[cfg(test)]
     pub(crate) fn containers(&self) -> impl Iterator<Item = &GlobalElementId> {
@@ -137,6 +160,23 @@ impl ScrollLog {
     }
 
     fn remember(&mut self, container: &Container, frame: u64) {
+        if let Some(existing) = self.containers.get_mut(&container.id)
+            && existing.source == container.source
+            && existing.view == container.view
+        {
+            match (&mut existing.version, &container.version) {
+                (Some((ev, ev_at)), Some(cv)) if ev.id() == cv.id() => {
+                    *ev_at = cv.get();
+                    existing.frame = frame;
+                    return;
+                }
+                (None, None) => {
+                    existing.frame = frame;
+                    return;
+                }
+                _ => {}
+            }
+        }
         let version = container
             .version
             .as_ref()
@@ -176,6 +216,7 @@ impl ScrollLog {
     /// Ends the frame `frame`: the scrolls before it are taken in, and scroll
     /// containers neither painted lately nor holding a layer are forgotten.
     pub(crate) fn finish_frame(&mut self, frame: u64, keep: impl Fn(&GlobalElementId) -> bool) {
+        self.wheel_offset = None;
         self.scrolled.clear();
         self.scrolled_sources.clear();
         self.scroll_notifies.clear();
@@ -217,11 +258,18 @@ pub(crate) fn painted_container(window: &mut Window, element: &Interactivity) ->
 /// Notes that a wheel moved `container`'s offset, as its scroll listener
 /// does before it notifies the view that painted the container, for the next
 /// frame to tell the scroll apart from other changes.
-pub(crate) fn note_scrolled(window: &mut Window, container: &ScrollContainer) {
+pub(crate) fn note_scrolled(
+    window: &mut Window,
+    container: &ScrollContainer,
+    offset: Point<Pixels>,
+    max: Point<Pixels>,
+) {
     let Some(container) = &container.0 else {
         return;
     };
     let scrolls = &mut window.fast_layers.scrolls;
+    let events = scrolls.wheel_offset.map_or(1, |(_, _, count)| count + 1);
+    scrolls.wheel_offset = Some((offset, max, events));
     *scrolls.scroll_notifies.entry(container.view).or_default() += 1;
     scrolls.scrolled.insert(container.id.clone());
     scrolls.scrolled_sources.insert(container.source.clone());
@@ -231,28 +279,38 @@ pub(crate) fn note_scrolled(window: &mut Window, container: &ScrollContainer) {
     }
 }
 
-/// Notes that a wheel moved the list whose state `version` counts changes
-/// of, as its scroll listener does before it notifies `view`, the view that
-/// painted it. A list has no id; its offset is known by its state, and the
-/// list by the id [`painted_list`] remembered it under, if it was painted.
-pub(crate) fn note_list_scrolled(window: &mut Window, version: &StateVersion, view: EntityId) {
+pub(crate) fn note_list_scrolled(
+    window: &mut Window,
+    version: &StateVersion,
+    placement: Option<&GlobalElementId>,
+    view: EntityId,
+) {
     if !COMPILED {
         return;
     }
-    let scrolls = &mut window.fast_layers.scrolls;
-    scrolls
-        .scrolled_sources
-        .insert(ScrollSource::of_state(version));
-    let list = scrolls.containers.iter().find_map(|(id, container)| {
-        container
-            .version
-            .as_ref()
-            .is_some_and(|(painted, _)| painted.id() == version.id())
-            .then(|| id.clone())
-    });
-    if let Some(id) = list {
+    let unique_id = {
+        let scrolls = &mut window.fast_layers.scrolls;
+        scrolls
+            .scrolled_sources
+            .insert(ScrollSource::of_state(version));
+        placement.filter(|id| {
+            let mut lists = scrolls.containers.iter().filter_map(|(other, container)| {
+                container
+                    .version
+                    .as_ref()
+                    .is_some_and(|(painted, _)| painted.id() == version.id())
+                    .then_some(other)
+            });
+            lists.next() == Some(*id) && lists.next().is_none()
+        })
+    };
+    if let Some(id) = unique_id {
+        let scrolls = &mut window.fast_layers.scrolls;
         *scrolls.scroll_notifies.entry(view).or_default() += 1;
-        scrolls.scrolled.insert(id);
+        scrolls.scrolled.insert(id.clone());
+    } else {
+        version.bump();
+        super::wheel::keep_notify_uncredited(window, view);
     }
 }
 
@@ -271,6 +329,10 @@ pub(crate) fn painted_list(window: &mut Window, id: &GlobalElementId, version: &
     };
     let frame = window.fast_layers.frame;
     window.fast_layers.scrolls.remember(&container, frame);
+}
+
+pub(crate) fn forget_list(window: &mut Window, id: &GlobalElementId) {
+    window.fast_layers.scrolls.containers.remove(id);
 }
 
 /// Whether the scroll container `id` is a `list`, which has no id of its
@@ -486,6 +548,11 @@ pub(crate) fn offset_reads_in<'a>(
         return (OffsetReads::default(), OffsetReads::default());
     }
     OFFSET_READS.with_borrow(|log| {
+        let mut nested = nested.peekable();
+        if nested.peek().is_none() {
+            let all = OffsetReads::of(&log.reads[range.clone()]);
+            return (all.clone(), all);
+        }
         let all = OffsetReads::of(&log.reads[range.clone()]);
         let mut own = Vec::new();
         let mut cursor = range.start;
@@ -568,6 +635,21 @@ impl OffsetReads {
         self.0.iter().flat_map(|reads| reads.iter())
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    pub(crate) fn combine(sets: &[&Self]) -> Self {
+        match sets {
+            [] => Self::default(),
+            [only] => (*only).clone(),
+            _ => {
+                let reads: Vec<_> = sets.iter().flat_map(|set| set.iter().cloned()).collect();
+                Self::of(&reads)
+            }
+        }
+    }
+
     /// Both sets of reads.
     pub(crate) fn union(&self, other: &Self) -> Self {
         match (&self.0, &other.0) {
@@ -604,20 +686,27 @@ pub(crate) fn render_read_offset(dependencies: &RenderDependencies, source: &Scr
 /// is not known this frame — the list's layer is not being decided on — it
 /// is taken for a read of the offset.
 pub(crate) fn offset_read_changed(window: &Window, dependencies: &RenderDependencies) -> bool {
-    if !COMPILED {
-        return false;
-    }
-    let scrolls = &window.fast_layers.scrolls;
-    let scrolled = &scrolls.scrolled_sources;
-    dependencies.offset_reads.iter().any(|read| {
-        if let Read::AtEnd(at_end) = read.read
-            && let Some(now) = scrolls.list_ends.get(&read.version.id())
-        {
-            return *now != at_end;
+    dependencies.offset_reads.changed(window)
+}
+
+impl OffsetReads {
+    pub(crate) fn changed(&self, window: &Window) -> bool {
+        if !COMPILED {
+            return false;
         }
-        read.version.get() != read.read_at
-            || (!scrolled.is_empty() && scrolled.contains(&ScrollSource::of_state(&read.version)))
-    })
+        let scrolls = &window.fast_layers.scrolls;
+        let scrolled = &scrolls.scrolled_sources;
+        self.iter().any(|read| {
+            if let Read::AtEnd(at_end) = read.read
+                && let Some(now) = scrolls.list_ends.get(&read.version.id())
+            {
+                return *now != at_end;
+            }
+            read.version.get() != read.read_at
+                || (!scrolled.is_empty()
+                    && scrolled.contains(&ScrollSource::of_state(&read.version)))
+        })
+    }
 }
 
 /// `dependencies` without the version of the scroll state at `source`, if
@@ -669,8 +758,24 @@ pub(crate) fn changed(
     let dependencies = trimmed.as_ref().unwrap_or(dependencies);
     let notified = &window.retained_state.notified_entities;
     let owner = owner(window).and_then(crate::fast::splice::view_entity);
+    let scrolled = &window.fast_layers.scrolls.scrolled_sources;
+    let own_state = match source {
+        Some(ScrollSource::Container(id)) => window
+            .fast_layers
+            .scrolls
+            .containers
+            .get(id)
+            .and_then(|container| container.version.as_ref())
+            .map(|(version, _)| version.id()),
+        _ => None,
+    };
     cx.dependencies_changed(dependencies, window.inside_notified_view())
         || offset_read_changed(window, dependencies)
+        || (!scrolled.is_empty()
+            && dependencies.states.iter().any(|(version, _)| {
+                Some(version.id()) != own_state
+                    && scrolled.contains(&ScrollSource::of_state(version))
+            }))
         || (!notified.is_empty()
             && dependencies
                 .entities
@@ -814,6 +919,8 @@ pub(crate) fn note_animation_frame(window: &Window, view: EntityId) {
 /// leave that code with stale bounds, so the container is kept off its
 /// layer as for an anchored element.
 pub(crate) fn note_uncarried(window: &mut Window) {
+    window.fast_layers.row_paint.uncarried_count =
+        window.fast_layers.row_paint.uncarried_count.wrapping_add(1);
     if COMPILED && let Some(id) = window.fast_layers.painting.as_ref().map(|p| p.id.clone()) {
         window.fast_layers.scrolls.anchored.push(id);
     }

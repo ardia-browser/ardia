@@ -1,5 +1,17 @@
 use super::*;
 
+impl NewTab {
+    pub const PROFILE_MOVED: &'static str = "the window shows another profile now";
+
+    pub fn restoring(snapshot: TabSnapshot) -> Self {
+        NewTab {
+            profile: Some(snapshot.profile_id.clone()),
+            snapshot: Some(Box::new(snapshot)),
+            ..NewTab::default()
+        }
+    }
+}
+
 impl Tx<'_> {
     pub(crate) fn new_tab(
         &mut self,
@@ -25,6 +37,7 @@ impl Tx<'_> {
                 .filter(|p| self.s.profiles.contains_key(p))
                 .unwrap_or_else(|| w.profile_id.clone())
         };
+        spec.background |= spec.by_page && profile != w.profile_id;
         if spec.opener.is_some() && !spec.background {
             self.forget_openers(window, &profile);
         }
@@ -33,7 +46,6 @@ impl Tx<'_> {
             .as_ref()
             .filter(|_| !spec.background)
             .and_then(|id| self.shown_top_app(id));
-        let link_opener = spec.opener.clone().filter(|_| !spec.background);
         let id = self.ids.tab();
         let opener = spec
             .opener
@@ -86,10 +98,24 @@ impl Tx<'_> {
             }
         }
         tab.opener_id = spec.opener.clone();
-        tab.link_opener_id = spec.opener;
+        tab.link_opener_id = spec.opener.clone();
         tab.live.opened_by_page = spec.by_page;
         tab.close_return_to = shown_top_app.filter(|_| tab.pin.is_none());
         tab.unseen = spec.background;
+        let adjacent = self.batch_tail.take().filter(|(tail, index)| {
+            spec.index.is_none()
+                && spec.after.as_ref() == Some(tail)
+                && w.tab_ids.get(*index) == Some(tail)
+                && !tab.pin.as_ref().is_some_and(TabPin::is_tile)
+                && self
+                    .s
+                    .tabs
+                    .get(tail)
+                    .is_some_and(|prev| prev.profile_id == profile && prev.pin == tab.pin)
+        });
+        if let Some((_, index)) = adjacent {
+            spec.index = Some(index + 1);
+        }
         let index =
             spec.index.unwrap_or_else(|| {
                 let same_profile =
@@ -120,6 +146,7 @@ impl Tx<'_> {
                     self.insertion_index(&w, &tab, spec.background)
                 }
             });
+        drop(w);
         Arc::make_mut(&mut self.s.tabs).insert(id.clone(), Arc::new(tab));
         self.note_tab(&id, Topics::TABS, false);
         if let Some(w) = self.window_mut(window) {
@@ -132,10 +159,14 @@ impl Tx<'_> {
         if let Some(opener) = opener {
             self.group_with_opener(&id, &opener, spec.background && !spec.opens_split);
         }
-        self.reorder_window(window);
+        if adjacent.is_some() {
+            self.batch_tail = Some((id.clone(), index));
+        } else {
+            self.reorder_window(window);
+        }
         if !spec.background {
             self.activate(&id);
-            self.note_strip_detour(window, &profile, &id, link_opener, shown_before);
+            self.note_strip_detour(window, &profile, &id, spec.opener, shown_before);
         }
         self.out.tab = Some(id.clone());
         Ok(id)
@@ -354,15 +385,11 @@ impl Tx<'_> {
         if from != *window {
             self.settle_peeks(&HashSet::from([id.clone()]));
             let gone = HashSet::from([id.clone()]);
-            if let Some(split) = self.s.split_of(id.as_str()).cloned() {
-                let rest = split.without_panes(&gone);
-                let splits = self.splits_mut();
-                if rest.pane_count() >= 2 {
-                    splits.insert(split.id.clone(), Arc::new(rest))
-                } else {
-                    splits.shift_remove(&split.id)
-                };
+            let (mut carried, dissolved) = self.detach_from_splits(&gone);
+            if let Some(origin) = carried.shift_remove(id) {
+                self.restore_origin_pin(id, &origin);
             }
+            self.restore_dissolved_origins(dissolved);
             let left = groups::leave_groups(&self.s.groups, &gone);
             self.set_groups(left);
             let source = self.require_window(&from)?;
@@ -383,7 +410,7 @@ impl Tx<'_> {
                 }
             }
             if let Some(t) = self.tab_mut(id) {
-                t.window_id = window.clone();
+                t.move_to_window(window);
                 t.opener_id = None;
             }
         }
@@ -413,12 +440,7 @@ impl Tx<'_> {
         if tab.profile_id.is_incognito() && pin.is_some() {
             return Err(ActionError::Invalid("incognito tabs can't be pinned"));
         }
-        let home = pin.as_ref().map(|_| {
-            tab.pinned_url
-                .clone()
-                .filter(|h| !h.is_empty())
-                .unwrap_or_else(|| tab.url.clone())
-        });
+        let home = pin.as_ref().map(|_| tab.pin_home().to_owned());
         if pin.is_some() {
             let gone = HashSet::from([id.clone()]);
             let left = groups::leave_groups(&self.s.groups, &gone);
@@ -645,6 +667,7 @@ impl Tx<'_> {
             t.page.made_by = made_by;
             t.page.request(&url);
             t.chrome_opened = false;
+            t.live.new_tab_home = None;
             t.live.navigation = Some(url);
             t.live.progress = 0.0;
         }
@@ -661,28 +684,23 @@ impl Tx<'_> {
     }
 
     pub(super) fn switch_keeps_openers(&self, from: &TabId, to: &TabId) -> bool {
-        let opener = |id: &TabId| self.s.tabs.get(id).and_then(|t| t.opener_id.clone());
+        let opener = |id: &TabId| self.s.tabs.get(id).and_then(|t| t.opener_id.as_ref());
         let (a, b) = (opener(from), opener(to));
-        a == b || b.as_ref() == Some(from) || a.as_ref() == Some(to)
+        a == b || b == Some(from) || a == Some(to)
     }
 
     pub(super) fn forget_openers(&mut self, window: &WindowId, profile: &ProfileId) {
-        let Some(w) = self.s.windows.get(window) else {
+        let Some(w) = self.s.windows.get(window).cloned() else {
             return;
         };
-        let ids: Vec<TabId> = w
-            .tab_ids
-            .iter()
-            .filter(|t| {
-                self.s
-                    .tabs
-                    .get(*t)
-                    .is_some_and(|t| t.opener_id.is_some() && &t.profile_id == profile)
-            })
-            .cloned()
-            .collect();
-        for id in ids {
-            if let Some(t) = self.tab_mut_as(&id, Topics::TABS, true) {
+        for id in &w.tab_ids {
+            if self
+                .s
+                .tabs
+                .get(id)
+                .is_some_and(|t| t.opener_id.is_some() && &t.profile_id == profile)
+                && let Some(t) = self.tab_mut_as(id, Topics::TABS, true)
+            {
                 t.opener_id = None;
             }
         }
@@ -709,6 +727,9 @@ impl Tx<'_> {
         mut update: PageUpdate,
     ) -> Result<(), ActionError> {
         update.url = update.url.map(crate::tabs::app_new_tab_address);
+        if update.new_tab_home.flatten().is_some() && !self.s.can_mark_new_tab_home(id) {
+            update.new_tab_home = None;
+        }
         let tab = self.require_tab(id)?;
         let filled_blank_little = tab.url.is_empty()
             && update.url.as_deref().is_some_and(|u| !u.is_empty())
@@ -722,8 +743,10 @@ impl Tx<'_> {
             self.settle_peeks(&HashSet::from([id.clone()]));
         }
         let persisted = update.url.as_ref().is_some_and(|u| *u != tab.url);
+        let tile_icon = update.favicon.is_some() && crate::pin_share::is_top_app(&tab);
         let cosmetic = update.title.as_ref().is_some_and(|t| *t != tab.title)
-            || update.favicon.as_ref().is_some_and(|f| *f != tab.favicon);
+            || update.favicon.as_ref().is_some_and(|f| *f != tab.favicon)
+            || tile_icon;
         let restore_taken =
             matches!(update.engine_tab_id, Some(Some(_))) && tab.page.pending_restore().is_some();
         let gains_page = update.url.is_some() && !tab.page.has_page();
@@ -733,13 +756,11 @@ impl Tx<'_> {
             Topics::LIVE
         };
         self.edit_tab(id, topics, !persisted && !restore_taken, |t| {
-            if restore_taken {
+            t.update_new_tab_home(&update);
+            if restore_taken || persisted {
                 t.page.wake = None;
             }
             if let Some(url) = update.url {
-                if url != t.url {
-                    t.page.wake = None;
-                }
                 if !t.page.has_page() {
                     t.page.kind = PageKind::Loaded;
                     t.page.request(&url);
@@ -755,6 +776,8 @@ impl Tx<'_> {
             }
             if let Some(favicon) = update.favicon {
                 t.favicon = favicon;
+                t.live.favicon_navigation = update.favicon_navigation;
+                t.remember_pinned_favicon();
             }
             let live = &mut t.live;
             if let Some(v) = update.loading {
@@ -797,6 +820,9 @@ impl Tx<'_> {
                 live.fullscreen = v;
             }
         })?;
+        if tile_icon && tab.pinned_favicon != self.s.tabs[id].pinned_favicon {
+            self.update_shared_tile_icons(id);
+        }
         if filled_blank_little {
             self.edit_window(&window_id, Topics::CHROME, |w| {
                 w.chrome.command_bar.open = false;
@@ -958,11 +984,9 @@ impl Tx<'_> {
 
     pub(super) fn return_to_pinned(&mut self, id: &TabId) -> Result<(), ActionError> {
         let tab = self.require_tab(id)?;
-        let home = tab
-            .pinned_url
-            .clone()
-            .filter(|h| !h.is_empty())
-            .ok_or(ActionError::Invalid("this tab has no pinned address"))?;
+        let Some(home) = tab.pinned_url.clone().filter(|h| !h.is_empty()) else {
+            return Err(ActionError::Invalid("this tab has no pinned address"));
+        };
         if let Some(t) = self.tab_mut(id) {
             t.page = TabPage::loaded_at(&home);
             t.url = home;
@@ -989,6 +1013,7 @@ impl Tx<'_> {
         if let Some(t) = self.tab_mut(id) {
             t.pinned_url = Some(next.clone());
         }
+        self.update_pane_origin_url(id, &next);
         if moves {
             self.navigate(id, &next)?;
         }
@@ -1044,7 +1069,9 @@ impl Tx<'_> {
             return Vec::new();
         };
         let mut child_of: HashMap<&TabId, &GroupId> = HashMap::new();
-        if let Some(children) = children_of.get(group) {
+        if !g.collapsed
+            && let Some(children) = children_of.get(group)
+        {
             for child in children {
                 for id in &child.tab_ids {
                     child_of.insert(id, &child.id);
@@ -1065,10 +1092,6 @@ impl Tx<'_> {
         out
     }
 
-    fn entry_holds(&self, entry: &NumberedEntry, tab: &TabId) -> bool {
-        self.entry_tabs(entry).contains(tab)
-    }
-
     fn entry_tabs(&self, entry: &NumberedEntry) -> Vec<TabId> {
         match entry {
             NumberedEntry::Group(g) => self
@@ -1081,7 +1104,7 @@ impl Tx<'_> {
                 .s
                 .splits
                 .get(split)
-                .map(|s| s.tab_ids())
+                .map(|s| crate::tidy::split_row_panes_of(self.s, s))
                 .unwrap_or_default(),
             NumberedEntry::Tab(id) => vec![id.clone()],
         }
@@ -1210,14 +1233,19 @@ impl Tx<'_> {
                     }
                     return;
                 }
-                let mut held: Vec<TabId> = active.cloned().into_iter().collect();
-                held.extend(group.shown_tab_ids.clone().unwrap_or_default());
-                let kept: Vec<&NumberedEntry> = entries
-                    .iter()
-                    .filter(|e| held.iter().any(|t| self.entry_holds(e, t)))
+                let held: HashSet<&TabId> = active
+                    .into_iter()
+                    .chain(group.shown_tab_ids.iter().flatten())
                     .collect();
-                let on_screen: HashSet<TabId> =
-                    kept.iter().flat_map(|e| self.entry_tabs(e)).collect();
+                let mut on_screen = HashSet::new();
+                let mut kept = Vec::new();
+                for entry in &entries {
+                    let tabs = self.entry_tabs(entry);
+                    if tabs.iter().any(|tab| held.contains(tab)) {
+                        on_screen.extend(tabs);
+                        kept.push(entry);
+                    }
+                }
                 let members: Vec<TabId> = group
                     .tab_ids
                     .iter()

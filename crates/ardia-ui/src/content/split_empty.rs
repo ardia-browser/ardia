@@ -1,3 +1,5 @@
+mod input;
+
 use std::collections::{HashMap, HashSet};
 
 use crate::HostCommand;
@@ -8,8 +10,8 @@ use ardia_state::windows::CommandBarPlacementState;
 use ardia_state::{Action, BrowserState, TabId};
 use ardia_theme::FieldSurface;
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, SharedString,
-    Styled, Subscription, Window, div, prelude::*,
+    AnyElement, Context, Hsla, IntoElement, MouseButton, ParentElement, SharedString, Styled,
+    Subscription, Window, div, prelude::*,
 };
 
 use crate::content::toolbar::empty_pane_height;
@@ -18,19 +20,18 @@ use crate::omnibox::{CommandPanel, PanelRequest};
 use crate::primitives::favicon::render_favicon;
 use crate::primitives::field_keys::HeldEscape;
 use crate::primitives::icons::{Icon, icon};
-use crate::primitives::text_input::{InputEvent, InputStyle};
+use crate::primitives::text_input::InputStyle;
+use crate::primitives::tokens::space;
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
 pub const EMPTY_STATE_WIDTH: f32 = 420.0;
 pub const SPLIT_ROW_HEIGHT: f32 = 36.0;
-pub const SPLIT_ROW_RADIUS: f32 = 10.0;
-pub const EMPTY_STATE_RADIUS: f32 = 16.0;
-pub const PANE_PADDING: f32 = 16.0;
+pub const PANE_PADDING: f32 = ardia_theme::tokens::space::XL;
 pub const PANEL_PADDING_Y: f32 = 10.0;
 pub const HEADER_HEIGHT: f32 = 4.0 + 16.0 + 10.0 + SPLIT_ROW_HEIGHT;
-pub const LIST_GAP: f32 = 6.0;
+pub const LIST_GAP: f32 = ardia_theme::tokens::space::S;
 pub const SUGGESTED_TABS: usize = 5;
 pub const TITLE: &str = "Add a tab to this Split View";
 pub const SEARCH_PLACEHOLDER: &str = "Search or Ask a Question";
@@ -81,6 +82,7 @@ pub struct SplitEmptyPane {
     pub focused: bool,
     pub text: String,
     _input: Subscription,
+    _index: Subscription,
 }
 
 impl SplitEmptyPane {
@@ -92,20 +94,6 @@ impl SplitEmptyPane {
 #[derive(Default)]
 pub struct SplitEmptyPanes {
     pub panes: HashMap<TabId, SplitEmptyPane>,
-}
-
-pub fn empty_state_fill(dark: bool) -> Hsla {
-    if dark {
-        gpui::Rgba {
-            r: 34.0 / 255.0,
-            g: 32.0 / 255.0,
-            b: 33.0 / 255.0,
-            a: 0.92,
-        }
-        .into()
-    } else {
-        gpui::white().opacity(0.92)
-    }
 }
 
 pub fn split_suggestions(state: &BrowserState, tab: &TabId) -> Vec<TabId> {
@@ -135,13 +123,14 @@ pub fn split_suggestions(state: &BrowserState, tab: &TabId) -> Vec<TabId> {
         .collect()
 }
 
-fn trimmed(url: &str) -> &str {
-    url.strip_suffix('/').unwrap_or(url)
+fn pane_url_key(url: &str) -> (&str, &str) {
+    let (path, suffix) = url.split_at(url.find(['?', '#']).unwrap_or(url.len()));
+    (path.strip_suffix('/').unwrap_or(path), suffix)
 }
 
 pub fn ranked(items: &[Suggestion], pane_ids: &[TabId], typed: &str) -> Vec<Suggestion> {
-    let typed_url =
-        ardia_state::omnibox::url::fixup_url(typed.trim()).map(|u| trimmed(&u).to_owned());
+    let typed_url = ardia_state::omnibox::url::fixup_url(typed.trim());
+    let typed_key = typed_url.as_deref().map(pane_url_key);
     let mut seen = HashSet::new();
     items
         .iter()
@@ -152,7 +141,7 @@ pub fn ranked(items: &[Suggestion], pane_ids: &[TabId], typed: &str) -> Vec<Sugg
                     tab_id: Some(id),
                     ..
                 } if pane_ids.contains(id) => {
-                    if typed_url.as_deref() == Some(trimmed(url)) {
+                    if typed_key == Some(pane_url_key(url)) {
                         let mut copy = s.clone();
                         if let Suggestion::Page { tab_id, .. } = &mut copy {
                             *tab_id = None;
@@ -262,6 +251,7 @@ impl BrowserWindowView {
                     cx.subscribe_in(&panel.input, window, move |this, _, event, window, cx| {
                         this.on_split_empty_input(tab.clone(), event, window, cx)
                     });
+                let index = Self::subscribe_split_index(id.clone(), &panel, window, cx);
                 if !focused && let Some(before) = before {
                     window.focus(&before, cx);
                 }
@@ -275,6 +265,7 @@ impl BrowserWindowView {
                         focused,
                         text: String::new(),
                         _input: sub,
+                        _index: index,
                     },
                 );
                 continue;
@@ -443,71 +434,6 @@ impl BrowserWindowView {
             .and_then(|i| suggestions.get(i).cloned());
     }
 
-    pub(crate) fn on_split_empty_input(
-        &mut self,
-        tab: TabId,
-        event: &InputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            InputEvent::Changed { deleting } => {
-                let state = std::sync::Arc::clone(&self.state);
-                let window_id = self.window_id.clone();
-                let host = std::sync::Arc::clone(&self.host);
-                if let Some(pane) = self.split_empty.panes.get_mut(&tab) {
-                    pane.selected = None;
-                    pane.picked = None;
-                    pane.text = pane.panel.input.read(cx).text().to_owned();
-                    pane.panel.providers = crate::omnibox::provider_queries::discover_providers(
-                        host.as_ref(),
-                        &state,
-                        &window_id,
-                    );
-                    pane.panel.refresh(
-                        &state,
-                        &window_id,
-                        *deleting,
-                        ardia_state::store::now_ms(),
-                        cx,
-                    );
-                    pane.panel.input.update(cx, |input, cx| {
-                        input.set_placeholder(SEARCH_PLACEHOLDER, cx)
-                    });
-                    let profile =
-                        crate::omnibox::provider_queries::window_profile(&state, &window_id);
-                    let pane_tab = tab.clone();
-                    crate::omnibox::provider_queries::query_providers(
-                        &host,
-                        profile,
-                        &mut pane.panel,
-                        window,
-                        cx,
-                        move |this: &mut Self, answer, _, cx| {
-                            let state = std::sync::Arc::clone(&this.state);
-                            let window_id = this.window_id.clone();
-                            if let Some(pane) = this.split_empty.panes.get_mut(&pane_tab) {
-                                let _ = pane.panel.take_provider_rows(
-                                    answer,
-                                    &state,
-                                    &window_id,
-                                    ardia_state::store::now_ms(),
-                                    cx,
-                                );
-                            }
-                            cx.notify();
-                        },
-                    );
-                }
-            }
-            InputEvent::Submit(_) => self.split_empty_go(&tab, window, cx),
-            InputEvent::Up => self.split_empty_move(&tab, -1),
-            InputEvent::Down | InputEvent::Tab => self.split_empty_move(&tab, 1),
-            InputEvent::Cancel => self.split_empty_escape(&tab, window.last_key_down_held(), cx),
-        }
-        cx.notify();
-    }
-
     pub(crate) fn focus_split_empty(
         &mut self,
         tab: &TabId,
@@ -542,6 +468,7 @@ impl BrowserWindowView {
                 pane.selected = None;
                 pane.picked = None;
                 pane.text.clear();
+                pane.panel.reset_typed();
                 pane.panel.input.update(cx, |input, cx| {
                     input.set_text("", false, cx);
                     input.set_placeholder(SEARCH_PLACEHOLDER, cx);
@@ -632,62 +559,56 @@ fn row(c: &Chrome, spec: RowSpec) -> AnyElement {
         press,
     } = spec;
     let p = c.p;
-    let (hover_fill, pressed_fill) = (p.row_hover, p.row_selected);
     let hover_emit = c.emit.clone();
-    div()
-        .id(id.clone())
-        .debug_selector(move || id.to_string())
-        .h(px(SPLIT_ROW_HEIGHT))
-        .mx(px(6.))
-        .px(px(10.))
-        .rounded(px(SPLIT_ROW_RADIUS))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .when(highlighted, |this| this.bg(hover_fill))
-        .when(hover.is_none(), |this| {
-            this.hover(move |s| s.bg(hover_fill))
+    crate::primitives::list::ListRow::highlight_surface(
+        id.clone(),
+        label.clone(),
+        highlighted,
+        hover.is_none(),
+        p,
+        c.emit.click(press),
+    )
+    .debug_selector(move || id.to_string())
+    .h(px(SPLIT_ROW_HEIGHT))
+    .mx(px(space::S))
+    .when_some(hover, |this, msg| {
+        this.on_hover(move |hovered, window, cx| {
+            if *hovered {
+                hover_emit.send(msg.clone(), window, cx);
+            }
         })
-        .active(move |s| s.bg(pressed_fill))
-        .when_some(hover, |this, msg| {
-            this.on_hover(move |hovered, window, cx| {
-                if *hovered {
-                    hover_emit.send(msg.clone(), window, cx);
-                }
-            })
-        })
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(c.emit.click(press))
-        .child(leading)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_size(px(crate::primitives::tokens::type_size::body()))
-                .child(
+    })
+    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    .child(leading)
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_size(px(crate::primitives::tokens::type_size::body()))
+            .child(
+                div()
+                    .flex_none()
+                    .max_w_full()
+                    .truncate()
+                    .text_color(if secondary { p.text_secondary } else { p.text })
+                    .child(label),
+            )
+            .when_some(detail, |this, detail| {
+                this.child(
                     div()
-                        .flex_none()
-                        .max_w_full()
+                        .flex_1()
+                        .min_w_0()
                         .truncate()
-                        .text_color(if secondary { p.text_secondary } else { p.text })
-                        .child(label),
+                        .text_color(p.text_tertiary)
+                        .child(format!("\u{a0}\u{a0}{detail}")),
                 )
-                .when_some(detail, |this, detail| {
-                    this.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(p.text_tertiary)
-                            .child(format!("\u{a0}\u{a0}{detail}")),
-                    )
-                }),
-        )
-        .into_any_element()
+            }),
+    )
+    .into_any_element()
 }
 
 fn glyph_box(glyph: Icon, size: f32, tint: Hsla) -> AnyElement {
@@ -738,13 +659,13 @@ pub fn split_empty_state(
             .id("split-empty-field")
             .debug_selector(|| "split-empty-field".into())
             .h(px(SPLIT_ROW_HEIGHT))
-            .mx(px(6.))
-            .px(px(10.))
-            .rounded(px(SPLIT_ROW_RADIUS))
+            .mx(px(space::S))
+            .px(px(space::ML))
+            .rounded(px(ardia_theme::tokens::radius::control()))
             .bg(p.row_hover)
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(space::M))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(|event, _, cx| {
                 note_key_down(&event.keystroke.key, cx.background_executor().now())
@@ -813,6 +734,7 @@ pub fn split_empty_state(
             .collect()
     };
     let has_rows = !list.is_empty();
+    let radius = ardia_theme::tokens::radius::card();
     div()
         .id(SharedString::from(format!("split-empty:{}", tab.id)))
         .debug_selector(|| "split-empty".into())
@@ -822,31 +744,38 @@ pub fn split_empty_state(
         .justify_center()
         .p(px(PANE_PADDING))
         .child(
-            div()
-                .id("split-empty-panel")
-                .w_full()
-                .max_w(px(EMPTY_STATE_WIDTH))
-                .py(px(PANEL_PADDING_Y))
-                .rounded(px(EMPTY_STATE_RADIUS))
-                .bg(empty_state_fill(p.dark))
-                .border(px(0.5))
-                .border_color(p.ntp_bar_border)
-                .shadow(vec![crate::primitives::controls::shadow(p.shadow, 6., 16.)])
-                .text_color(p.text)
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .px(px(16.))
-                        .pt(px(4.))
-                        .pb(px(10.))
-                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(TITLE),
-                )
-                .child(search)
-                .when(has_rows, |this| this.child(div().h(px(LIST_GAP))))
-                .children(list),
+            crate::window::page_overlays::takes_new_tab_drops(
+                p.command_panel("split-empty-panel", radius),
+                c,
+                &tab.id,
+            )
+            .debug_selector(|| "split-empty-panel".into())
+            .w_full()
+            .max_w(px(EMPTY_STATE_WIDTH))
+            .when(p.glass, |panel| {
+                panel.child(crate::primitives::glass_glow::glass_glow(
+                    radius,
+                    crate::primitives::tokens::HAIRLINE,
+                    p.dark,
+                    None,
+                    Default::default(),
+                ))
+            })
+            .py(px(PANEL_PADDING_Y))
+            .text_color(p.text)
+            .flex()
+            .flex_col()
+            .child(
+                crate::primitives::tokens::typography::TextRole::Label
+                    .apply(div())
+                    .px(px(space::XL))
+                    .pt(px(space::XS))
+                    .pb(px(space::ML))
+                    .child(TITLE),
+            )
+            .child(search)
+            .when(has_rows, |this| this.child(div().h(px(LIST_GAP))))
+            .children(list),
         )
         .into_any_element()
 }
@@ -862,16 +791,41 @@ mod tests {
         assert_eq!(tall, ((600.0 - 52.0 - HEADER_HEIGHT - 6.0) / 36.0) as usize);
     }
 
-    #[test]
-    fn panes_already_split_drop_out_unless_typed_exactly() {
-        let page = |url: &str, tab: Option<&str>| Suggestion::Page {
+    fn page(url: &str, tab: Option<&str>) -> Suggestion {
+        Suggestion::Page {
             url: url.into(),
             title: String::new(),
             favicon: None,
             tab_id: tab.map(TabId::new),
             bookmarked: false,
             visited: false,
-        };
+        }
+    }
+
+    #[test]
+    fn exact_pane_match_preserves_query_and_fragment_slashes() {
+        let panes = [TabId::new("a")];
+        for typed in ["https://a.example/x?q=", "https://a.example/x#section"] {
+            let url = format!("{typed}/");
+            let items = [page(&url, Some("a"))];
+            assert!(ranked(&items, &panes, typed).is_empty(), "{typed}");
+            assert_eq!(ranked(&items, &panes, &url), [page(&url, None)]);
+        }
+    }
+
+    #[test]
+    fn exact_pane_match_ignores_a_trailing_path_slash() {
+        let panes = [TabId::new("a")];
+        for suffix in ["", "?q=/", "#section"] {
+            let url = format!("https://a.example/x/{suffix}");
+            let typed = format!("https://a.example/x{suffix}");
+            let items = [page(&url, Some("a"))];
+            assert_eq!(ranked(&items, &panes, &typed), [page(&url, None)]);
+        }
+    }
+
+    #[test]
+    fn panes_already_split_drop_out_unless_typed_exactly() {
         let items = vec![
             page("https://a.test/", Some("a")),
             page("https://b.test/", Some("b")),

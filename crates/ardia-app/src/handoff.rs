@@ -415,7 +415,7 @@ impl AppCoordinator {
             return false;
         };
         let keyed = self.platform_window() == Some(window);
-        keyed && (!cfg!(target_os = "macos") || self.web_notifier().app_active())
+        keyed && (!ardia_platform::OsKind::current().is_mac() || self.web_notifier().app_active())
     }
 
     fn post_handoff_notice(&self, tab: &TabId, id: &str, asked: u64) {
@@ -581,11 +581,7 @@ mod tests {
 
     #[test]
     fn a_tab_that_closed_before_its_handoff_began_answers_closed_at_once() {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("handoff-gone"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -740,11 +736,7 @@ mod tests {
 
     #[test]
     fn clicking_the_handoff_notice_shows_its_tab_before_raising_the_app() {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("handoff-notice"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -804,11 +796,7 @@ mod tests {
 
     #[test]
     fn an_update_from_before_a_tab_existed_never_ends_its_handoff() {
-        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("handoff-stale"),
         ));
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
@@ -855,6 +843,7 @@ mod tests {
                 in_memory: false,
                 page_details_only: false,
                 progress_only: false,
+                download_change: ardia_state::actions::DownloadChange::Rows,
             }),
             state: before_the_tab,
             stamp: None,
@@ -882,11 +871,7 @@ mod tests {
 
         fn opened(cx: &mut TestAppContext) -> (Arc<AppCoordinator>, TabId, AnyWindowHandle) {
             cx.update(ardia_ui::bind_global_keybindings);
-            let store = Arc::new(ardia_state::BrowserStore::in_memory(
-                ardia_state::BrowserState::from_session(
-                    ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                    1_795_000_000_000,
-                ),
+            let store = Arc::new(crate::test_fixtures::fresh_store(
                 ardia_state::ids::IdGen::with_launch("handoff-card"),
             ));
             let engine: Arc<dyn ardia_engine::BrowserEngine> =

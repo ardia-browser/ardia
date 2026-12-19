@@ -46,11 +46,7 @@ fn settle(app: &AppCoordinator, cx: &mut TestAppContext) {
 impl Little {
     fn open(cx: &mut TestAppContext) -> Little {
         cx.update(ardia_ui::bind_global_keybindings);
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(Default::default()),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("little-prompts"),
         ));
         let engine = Arc::new(MockBrowserEngine::started());
@@ -165,6 +161,11 @@ impl Little {
         visual.simulate_click(bounds.center(), gpui::Modifiers::none());
         visual.run_until_parked();
         settle(&self.app, cx);
+        let fade = ardia_ui::primitives::tokens::duration::slow();
+        motion_clock::advance(fade);
+        cx.executor().advance_clock(fade);
+        visual.update(|window, _| window.refresh());
+        visual.run_until_parked();
     }
 
     fn resolved(&self, id: &str) -> Option<(bool, bool)> {

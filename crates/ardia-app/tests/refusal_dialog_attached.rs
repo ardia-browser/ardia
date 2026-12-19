@@ -1,30 +1,22 @@
-#[cfg(not(all(
-    any(target_os = "linux", target_os = "windows"),
-    feature = "attached-harness"
-)))]
-fn main() {
-    eprintln!(
-        "refusal_dialog_attached: skipped, it runs on Linux and Windows with --features attached-harness"
-    );
-}
+#[cfg(all(any(target_os = "linux", windows), feature = "attached-harness"))]
+mod common;
 
-#[cfg(all(
-    any(target_os = "linux", target_os = "windows"),
-    feature = "attached-harness"
-))]
 fn main() {
-    #[cfg(target_os = "linux")]
-    os::check_capture_waits_for_a_drawn_frame();
-    if !harness::run() {
-        return;
+    cfg_select! {
+        all(any(target_os = "linux", windows), feature = "attached-harness") => {
+            if harness::run() {
+                eprintln!("refusal_dialog_attached: all checks passed");
+            }
+        }
+        _ => {
+            eprintln!(
+                "refusal_dialog_attached: skipped, it runs on Linux and Windows with --features attached-harness"
+            );
+        }
     }
-    eprintln!("refusal_dialog_attached: all checks passed");
 }
 
-#[cfg(all(
-    any(target_os = "linux", target_os = "windows"),
-    feature = "attached-harness"
-))]
+#[cfg(all(any(target_os = "linux", windows), feature = "attached-harness"))]
 mod harness {
     use std::cell::RefCell;
     use std::path::PathBuf;
@@ -114,14 +106,7 @@ mod harness {
                     assert_eq!(paragraphs[2].as_ref(), SKIP_WARNING);
                     let labels: Vec<&str> = spec.buttons.iter().map(|b| b.label.as_ref()).collect();
                     assert_eq!(labels, [QUIT_BUTTON, CONTINUE_BUTTON, COPY_BUTTON]);
-                    assert_eq!(
-                        QUIT_BUTTON,
-                        if cfg!(target_os = "windows") {
-                            "Exit"
-                        } else {
-                            "Quit"
-                        }
-                    );
+                    assert_eq!(QUIT_BUTTON, os::QUIT_LABEL);
                     let native = window.window_handle().ok()?.as_raw();
                     Some(Shown {
                         native,
@@ -183,9 +168,8 @@ mod harness {
         let app = host.application().run_embedded(|_| {});
 
         let (answered, shown) = open_dialog(&host, &app);
-        #[cfg(target_os = "linux")]
+        #[cfg(not(windows))]
         if let Some(path) = std::env::var_os(os::SHOT_ENV) {
-            host.settle();
             host.capture(&shown, std::path::Path::new(&path));
         }
         host.key(&shown, Key::Enter);
@@ -203,17 +187,7 @@ mod harness {
 
         let (answered, shown) = open_dialog(&host, &app);
         host.click(&shown, shown.buttons[2]);
-        #[cfg(target_os = "linux")]
-        assert_eq!(host.clipboard_text(), refusal_details(&refusal()));
-        #[cfg(target_os = "windows")]
-        host.pump_until(
-            || {
-                app.update(|cx| cx.read_from_clipboard())
-                    .and_then(|item| item.text())
-                    .is_some_and(|text| text == refusal_details(&refusal()))
-            },
-            "Copy Details to put the details on the clipboard",
-        );
+        host.assert_copied(&app, &refusal_details(&refusal()));
         assert!(answered.borrow().is_none(), "Copy Details doesn't answer");
         assert_eq!(dialogs_open(&app), 1, "Copy Details keeps the dialog open");
         host.click(&shown, shown.buttons[1]);
@@ -379,6 +353,7 @@ mod os {
     }
 
     const SETTLE: Duration = Duration::from_millis(300);
+    pub const QUIT_LABEL: &str = "Quit";
     pub const SHOT_ENV: &str = "REFUSAL_DIALOG_SHOT";
     const RETURN: u32 = 0xff0d;
     const ESCAPE: u32 = 0xff1b;
@@ -402,7 +377,7 @@ mod os {
         frame
     }
 
-    pub fn check_capture_waits_for_a_drawn_frame() {
+    fn check_capture_waits_for_a_drawn_frame() {
         let blank = vec![40, 40, 40, 40, 40, 40];
         let tinted = vec![200, 30, 90, 200, 30, 90];
         let drawn = vec![40, 40, 40, 250, 250, 250];
@@ -437,6 +412,7 @@ mod os {
 
     impl Host {
         pub fn new() -> Option<Host> {
+            check_capture_waits_for_a_drawn_frame();
             let required = std::env::var_os("GPUI_ATTACHED_REQUIRE_DISPLAY").is_some();
             if std::env::var_os("DISPLAY").is_none_or(|display| display.is_empty()) {
                 assert!(
@@ -463,21 +439,20 @@ mod os {
             self.host.quit_requested.get()
         }
 
-        pub fn pump_until(&self, mut done: impl FnMut() -> bool, what: &str) {
-            let deadline = Instant::now() + Duration::from_secs(20);
-            while !done() {
-                assert!(Instant::now() < deadline, "timed out waiting for {what}");
-                self.host.turn(Duration::from_millis(10));
-            }
-        }
-
-        fn pump_for(&self, duration: Duration) {
-            let until = Instant::now() + duration;
-            self.pump_until(|| Instant::now() >= until, "a short pump");
+        pub fn pump_until(&self, done: impl FnMut() -> bool, what: &str) {
+            assert!(
+                crate::common::wait_until(
+                    Duration::from_secs(20),
+                    |slice| self.host.turn(slice),
+                    done
+                ),
+                "timed out waiting for {what}"
+            );
         }
 
         pub fn settle(&self) {
-            self.pump_for(SETTLE);
+            let until = Instant::now() + SETTLE;
+            self.pump_until(|| Instant::now() >= until, "the host loop to settle");
         }
 
         fn window(shown: &Shown) -> xproto::Window {
@@ -538,8 +513,10 @@ mod os {
             self.input
                 .set_input_focus(xproto::InputFocus::PARENT, window, x11rb::CURRENT_TIME)
                 .unwrap();
-            self.input.sync().unwrap();
-            self.pump_for(Duration::from_millis(100));
+            self.pump_until(
+                || self.input.get_input_focus().unwrap().reply().unwrap().focus == window,
+                "the dialog to receive keyboard focus",
+            );
             let code = self.keycode(match key {
                 Key::Enter => RETURN,
                 Key::Escape => ESCAPE,
@@ -558,7 +535,13 @@ mod os {
             let x = (f32::from(center.x) * shown.scale).round() as i16;
             let y = (f32::from(center.y) * shown.scale).round() as i16;
             self.point_at(window, x, y);
-            self.pump_for(Duration::from_millis(50));
+            self.pump_until(
+                || {
+                    let pointer = self.input.query_pointer(window).unwrap().reply().unwrap();
+                    (pointer.win_x, pointer.win_y) == (x, y)
+                },
+                "the pointer to reach the button",
+            );
             for kind in [xproto::BUTTON_PRESS_EVENT, xproto::BUTTON_RELEASE_EVENT] {
                 self.input
                     .xtest_fake_input(kind, 1, x11rb::CURRENT_TIME, x11rb::NONE, 0, 0, 0)
@@ -567,7 +550,11 @@ mod os {
             self.input.sync().unwrap();
         }
 
-        pub fn clipboard_text(&self) -> String {
+        pub fn assert_copied(&self, _app: &gpui::ApplicationHandle, expected: &str) {
+            assert_eq!(self.clipboard_text(), expected);
+        }
+
+        fn clipboard_text(&self) -> String {
             let atom = |name: &[u8]| {
                 self.input
                     .intern_atom(false, name)
@@ -716,7 +703,7 @@ mod os {
     }
 }
 
-#[cfg(all(target_os = "windows", feature = "attached-harness"))]
+#[cfg(all(windows, feature = "attached-harness"))]
 mod os {
     use std::cell::Cell;
     use std::rc::Rc;
@@ -735,6 +722,7 @@ mod os {
 
     use super::harness::{Key, Shown};
 
+    pub const QUIT_LABEL: &str = "Exit";
     const LEFT_BUTTON_HELD: usize = 1;
 
     pub struct Host {
@@ -759,26 +747,46 @@ mod os {
         }
 
         pub fn pump_until(&self, mut done: impl FnMut() -> bool, what: &str) {
-            let deadline = Instant::now() + Duration::from_secs(20);
+            let ready = crate::common::wait_until(
+                Duration::from_secs(20),
+                |slice| unsafe {
+                    MsgWaitForMultipleObjects(
+                        0,
+                        std::ptr::null(),
+                        0,
+                        slice.as_millis() as u32,
+                        QS_ALLINPUT,
+                    );
+                },
+                || {
+                    Self::dispatch_pending();
+                    done()
+                },
+            );
+            assert!(ready, "timed out waiting for {what}");
+        }
+
+        pub fn assert_copied(&self, app: &gpui::ApplicationHandle, expected: &str) {
+            self.pump_until(
+                || {
+                    app.update(|cx| cx.read_from_clipboard())
+                        .and_then(|item| item.text())
+                        .is_some_and(|text| text == expected)
+                },
+                "Copy Details to put the details on the clipboard",
+            );
+        }
+
+        fn dispatch_pending() {
             let mut msg: MSG = unsafe { std::mem::zeroed() };
-            loop {
-                while unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0
-                {
-                    let message =
-                        unsafe { &*(&msg as *const MSG as *const gpui_platform::WindowsMessage) };
-                    if !windows_pre_translate_message(message) {
-                        unsafe {
-                            TranslateMessage(&msg);
-                            DispatchMessageW(&msg);
-                        }
+            while unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
+                let message =
+                    unsafe { &*(&msg as *const MSG as *const gpui_platform::WindowsMessage) };
+                if !windows_pre_translate_message(message) {
+                    unsafe {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
                     }
-                }
-                if done() {
-                    return;
-                }
-                assert!(Instant::now() < deadline, "timed out waiting for {what}");
-                unsafe {
-                    MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 10, QS_ALLINPUT);
                 }
             }
         }

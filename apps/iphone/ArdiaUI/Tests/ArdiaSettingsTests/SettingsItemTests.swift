@@ -75,14 +75,22 @@ import Testing
     #expect(routes("match my mac", in: services).isEmpty)
     #expect(routes("offer to save", in: services).isEmpty)
     #expect(routes("show in every space", in: services).isEmpty)
+    #expect(routes("page border", in: services).isEmpty)
+    #expect(routes("corner radius", in: services).isEmpty)
     services.offers.pinchToSummarize = true
     services.offers.spacesSplit = true
+    services.offers.pageBorder = true
     services.sync.isEnabled = true
     services.passwords.enabled = true
     #expect(routes("pinch to summarize", in: services) == ["setting:pinchToSummarize"])
     #expect(routes("match my mac", in: services) == ["setting:matchMyMac"])
     #expect(routes("offer to save", in: services) == ["setting:offerToSavePasswords"])
     #expect(routes("show in every space", in: services) == ["setting:miniPlayerEverySpace"])
+    #expect(routes("page border", in: services) == ["setting:pageBorder"])
+    #expect(routes("corner radius", in: services) == ["setting:pageCornerRadius"])
+    services.setBool(.pageBorder, false)
+    #expect(routes("page border", in: services) == ["setting:pageBorder"])
+    #expect(routes("corner radius", in: services).isEmpty)
     services.setBool(.miniPlayer, false)
     #expect(routes("show in every space", in: services).isEmpty)
     #expect(routes("pop out video", in: services).isEmpty)

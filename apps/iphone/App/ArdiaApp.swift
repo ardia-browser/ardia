@@ -133,8 +133,7 @@ struct ArdiaApp: App {
   }
 
   private var duoPageEdge: DuoMetrics.CardEdge {
-    guard let settings = live?.settings else { return DuoMetrics.wideCardEdge(pageBorder: true, cornerRadius: Double(DuoMetrics.cardRadius)) }
-    return DuoMetrics.wideCardEdge(pageBorder: settings.bool(.pageBorder), cornerRadius: settings.number(.pageCornerRadius))
+    DuoMetrics.wideCardEdge(pageBorder: settings.bool(.pageBorder), cornerRadius: settings.number(.pageCornerRadius))
   }
 
   var body: some Scene {
@@ -158,6 +157,13 @@ struct ArdiaApp: App {
             .environment(\.tabCleanup, deck.deck)
             .environment(\.tabGrouping, deck.deck)
             .environment(\.duoPageEdge, duoPageEdge)
+            .modifier(WideLayoutSettingsOffer { wide in
+              if let live {
+                if live.settings.offers.pageBorder != wide { live.settings.offers.pageBorder = wide }
+              } else if let demo = settings as? DemoSettingsServices, demo.offers.pageBorder != wide {
+                demo.offers.pageBorder = wide
+              }
+            })
             .readsScreenLayout(forced: BuildFlags.isTestBuild ? DuoCanvas.mode(defaults: .standard) : nil)
             .modifier(VisibleTabEntity(model: model))
         }
@@ -186,6 +192,17 @@ struct ArdiaApp: App {
       .onChange(of: live?.settings.bool(.miniPlayerEverySpace) ?? false, initial: true) { _, everySpace in model.miniPlayerEverySpace = everySpace }
     }
     .commands { BrowserCommands(keys: BrowserKeyCommands(controller: deck)) }
+  }
+}
+
+private struct WideLayoutSettingsOffer: ViewModifier {
+  @Environment(\.screenLayout) private var screenLayout
+  let update: (Bool) -> Void
+
+  func body(content: Content) -> some View {
+    content.onChange(of: screenLayout == .wide, initial: true) { _, wide in
+      update(wide)
+    }
   }
 }
 

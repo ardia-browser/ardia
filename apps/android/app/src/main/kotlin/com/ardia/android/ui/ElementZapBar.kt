@@ -60,7 +60,12 @@ fun ElementZapLayer(app: ArdiaRustApp) {
         interrupted?.let { edit ->
             val notices = remember(edit) { SnackbarHostState() }
             LaunchedEffect(edit) {
-                val result = notices.showSnackbar("Hidden items restored", "Undo", duration = SnackbarDuration.Long)
+                val result = notices.showSnackbar(
+                    message = if (edit.atCapacity) "Hidden item limit reached. Free space on another site, then retry." else "Hidden items restored",
+                    actionLabel = if (edit.atCapacity) "Retry" else "Undo",
+                    withDismissAction = edit.atCapacity,
+                    duration = if (edit.atCapacity) SnackbarDuration.Indefinite else SnackbarDuration.Long,
+                )
                 controller.finishRestoreNotice(edit, result == SnackbarResult.ActionPerformed)
             }
             Box(Modifier.fillMaxSize().statusBarsPadding().padding(Spacing.small), contentAlignment = Alignment.TopCenter) {

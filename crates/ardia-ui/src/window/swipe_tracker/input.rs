@@ -1,4 +1,4 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Instant;
 
 use ardia_state::{TabId, WindowId};
@@ -6,6 +6,7 @@ use gpui::{AnyElement, ScrollDelta, ScrollEvent, div, prelude::*};
 
 use super::ScrollInput;
 use crate::host::UiHost;
+use crate::sidebar::motion_clock;
 use crate::window::layout::Rect;
 
 impl ScrollInput {
@@ -26,8 +27,10 @@ impl ScrollInput {
 }
 
 pub fn input_seconds() -> f64 {
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+    thread_local! {
+        static START: Instant = motion_clock::now();
+    }
+    START.with(|start| motion_clock::since(*start).as_secs_f64())
 }
 
 pub fn pane_at(panes: &[(TabId, Rect)], x: f32, y: f32) -> Option<&TabId> {
@@ -56,4 +59,16 @@ pub fn swipe_area(
             }
         })
         .into_any_element()
+}
+
+#[test]
+fn gesture_samples_advance_with_the_motion_clock() {
+    motion_clock::step_by_hand();
+    let start = input_seconds();
+    let still = input_seconds();
+    motion_clock::advance(std::time::Duration::from_millis(125));
+    let later = input_seconds();
+    motion_clock::run_freely();
+    assert_eq!(start, still);
+    assert!((later - start - 0.125).abs() < 1e-6);
 }

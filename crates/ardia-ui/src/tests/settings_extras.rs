@@ -136,6 +136,42 @@ fn settings_lists_and_records_a_shortcut_for_each_profile(cx: &mut TestAppContex
         vec![work.clone()]
     );
 
+    let new_tab_shortcut = if Platform::current().is_mac() {
+        "cmd-opt-2"
+    } else {
+        "ctrl-alt-2"
+    };
+    handle.with_view(cx, |view, _, cx| {
+        view.shortcut_query.clear();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click(cx, handle.into(), "shortcuts-key-search");
+    cx.simulate_keystrokes(handle.into(), new_tab_shortcut);
+    cx.run_until_parked();
+    let found = handle.read_view(cx, |view, _| crate::settings::panes::shortcut_entries(view));
+    assert_eq!(
+        found
+            .iter()
+            .map(|row| row.id.to_string())
+            .collect::<Vec<_>>(),
+        vec![format!("newTabInProfile:{}", state.profile_order[1])]
+    );
+
+    handle.with_view(cx, |view, _, cx| {
+        view.shortcut_query = "new tab work".into();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let found = handle.read_view(cx, |view, _| crate::settings::panes::shortcut_entries(view));
+    assert_eq!(
+        found
+            .iter()
+            .map(|row| row.id.to_string())
+            .collect::<Vec<_>>(),
+        vec![format!("newTabInProfile:{}", state.profile_order[1])]
+    );
+
     let selector: &'static str = format!("shortcut:{work}").leak();
     click(cx, handle.into(), selector);
     cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("cmd-shift-k"));

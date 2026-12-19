@@ -1303,6 +1303,11 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "newTabInProfile": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
     "newWindow": {
       "desktop": "implemented",
       "iphone": "desktop-only:desktop-windowing-and-splits",

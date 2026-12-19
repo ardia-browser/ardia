@@ -116,6 +116,7 @@ fn the_shortcuts_command_list_reads_in_simplified_chinese() {
         &lines,
         &[
             "新建标签页",
+            "在 Personal 中新建标签页",
             "新建窗口",
             "重新打开关闭的标签页",
             "打开命令栏",

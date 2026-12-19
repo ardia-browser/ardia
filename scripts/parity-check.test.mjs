@@ -97,8 +97,8 @@ test("extractors parse settings and commands macro blocks", () => {
   const settings = extractDesktopSettings('\nsettings! {\n    alpha_mode: "alphaMode" => bool = false, any, true;\n}\n');
   assert.deepEqual(settings, ["alphaMode"]);
 
-  const commands = extractDesktopCommands('string_enum!(Command {\n    NewTab = "newTab",\n} default NewTab);');
-  assert.deepEqual(commands, ["newTab"]);
+  const commands = extractDesktopCommands('string_enum!(Command {\n    NewTab = "newTab", NewTabInProfile = "newTabInProfile",\n} default NewTab);');
+  assert.deepEqual(commands, ["newTab", "newTabInProfile"]);
 
   const mobile = extractMobileSettings('\nsettings! {\n    NightShade = "browsing.nightShade", Kind::Flag, SettingValue::Bool(false);\n}\n');
   assert.deepEqual(mobile, ["browsing.nightShade"]);

@@ -36,7 +36,9 @@ pub(crate) fn has_default(state: &BrowserState, id: &str) -> Option<bool> {
 pub(super) fn command_rows() -> impl Iterator<Item = ((usize, usize), SharedString, SharedString)> {
     COMMANDS
         .iter()
-        .filter(|spec| !listed_per_variant(spec.command.id()))
+        .filter(|spec| {
+            !listed_per_variant(spec.command.id()) && spec.command != Command::NewTabInProfile
+        })
         .map(|spec| {
             let id = spec.command.id();
             let after_anchor = if menu_anchor(id) == id { 1 } else { 2 };

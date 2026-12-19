@@ -36,10 +36,7 @@ export function extractDesktopCommands(source) {
   }
   const ids = [];
   for (const line of match[1].split("\n")) {
-    const entry = line.match(/^\s*[A-Za-z0-9_]+\s*=\s*"([^"]+)"/);
-    if (entry) {
-      ids.push(entry[1]);
-    }
+    for (const entry of line.matchAll(/\b[A-Za-z0-9_]+\s*=\s*"([^"]+)"/g)) ids.push(entry[1]);
   }
   return ids;
 }

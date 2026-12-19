@@ -244,6 +244,7 @@ FLATPAK_FINISH_ARGS = (
     '--socket=pcsc',
     '--device=all',
     '--filesystem=xdg-download',
+    '--filesystem=xdg-data/icons/hicolor/256x256/apps:create',
     '--filesystem=xdg-run/pipewire-0',
     '--persist=.pki',
     '--talk-name=org.freedesktop.Notifications',

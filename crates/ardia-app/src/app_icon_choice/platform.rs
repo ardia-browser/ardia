@@ -92,10 +92,20 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn read(dir: &DataDir) -> Option<String> {
-    let bytes = dir.read(CHOICE_FILE, MAX_CHOICE_BYTES).ok()??;
-    let saved: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    saved.get("icon")?.as_str().map(str::to_owned)
+fn read(dir: &DataDir) -> std::io::Result<Option<String>> {
+    use std::io::{Error, ErrorKind};
+    let Some(bytes) = dir
+        .read(CHOICE_FILE, MAX_CHOICE_BYTES)
+        .map_err(Error::other)?
+    else {
+        return Ok(None);
+    };
+    let saved: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let id = saved
+        .get("icon")
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "missing app icon choice"))?;
+    Ok(Some(id.to_owned()))
 }
 
 pub fn load(dir: Option<PathBuf>, loaded: impl FnOnce(bool) + Send + 'static) {
@@ -110,20 +120,25 @@ pub fn load(dir: Option<PathBuf>, loaded: impl FnOnce(bool) + Send + 'static) {
     let started =
         crate::counted::utility_under("ardia-app-icon-load", crate::counted::token(), move || {
             scope.run(|| {
-                let id = dir.as_ref().and_then(read);
+                let id = dir.as_ref().and_then(|dir| {
+                    read(dir)
+                        .inspect_err(|error| log::warn!("[app-icon] couldn't load choice: {error}"))
+                        .ok()
+                        .flatten()
+                });
                 let changed = STORE.with(|store| {
                     if store.loaded {
                         return false;
                     }
                     store.loaded = true;
                     let before = super::checked(store.id.as_deref());
+                    #[cfg(target_os = "linux")]
+                    if let (Some(dir), Some(id)) = (&dir, &id) {
+                        backend::queue_launcher(dir, id);
+                    }
                     store.id = id;
                     super::checked(store.id.as_deref()) != before
                 });
-                #[cfg(target_os = "linux")]
-                if let Some(dir) = &dir {
-                    backend::reconcile_launcher(dir);
-                }
                 loaded(changed);
             });
             finishes.finish();
@@ -203,7 +218,7 @@ fn write(dir: &DataDir) -> bool {
             .is_ok();
         #[cfg(target_os = "linux")]
         if persisted {
-            return backend::reconcile_launcher(dir);
+            return backend::publish_saved_choice(dir);
         }
         persisted
     })

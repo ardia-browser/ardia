@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ardia_state::persistence::DataDir;
@@ -25,44 +25,100 @@ const DEFAULT_ICON: &[u8] = include_bytes!(
 );
 const ARTWORK: &str = "launcher-icon.png";
 
-pub(super) fn reconcile_launcher(dir: &DataDir) -> bool {
-    if crate::app_icon_choice::SCRATCH_INSTANCE.load(std::sync::atomic::Ordering::Relaxed) {
-        return true;
-    }
-    let home = std::env::home_dir();
-    let installed = crate::cli::default_data_dir(home.as_deref(), &|key| std::env::var(key).ok());
-    reconcile_in(dir, &installed)
-        .inspect_err(|problem| {
-            log::warn!("[app-icon] couldn't update the Linux launcher icon: {problem}");
+pub(super) fn publish_saved_choice(dir: &DataDir) -> bool {
+    match super::read(dir) {
+        Ok(Some(id)) => queue_launcher(dir, &id),
+        Ok(None) => {}
+        Err(error) => {
+            log::warn!("[app-icon] couldn't reread saved choice: {error}");
             ardia_telemetry::counts::count("app_icon_save_failures");
-        })
-        .is_ok()
+            return false;
+        }
+    }
+    true
 }
 
-fn reconcile_in(dir: &DataDir, installed: &std::path::Path) -> std::io::Result<()> {
-    // Load and save run on different workers. Read the durable choice under
-    // the same lock so a delayed startup task cannot publish an older choice.
-    static PUBLICATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    if !installed.is_absolute() || !crate::cli::same_folder(dir.root(), installed) {
-        return Ok(());
-    }
-    let _guard = super::held(&PUBLICATION);
-    if let Some(id) = super::read(dir) {
-        update_launcher(dir, installed, &id)?;
-    }
-    Ok(())
+// Theme I/O can stall independently of profile storage. Keep only the latest
+// pending selection and let shutdown wait solely for the durable preference.
+struct Publisher {
+    active: bool,
+    pending: Option<(DataDir, String)>,
 }
 
-fn update_launcher(dir: &DataDir, installed: &std::path::Path, id: &str) -> std::io::Result<()> {
+static PUBLISHER: std::sync::Mutex<Publisher> = std::sync::Mutex::new(Publisher {
+    active: false,
+    pending: None,
+});
+
+pub(super) fn queue_launcher(dir: &DataDir, id: &str) {
+    if crate::app_icon_choice::SCRATCH_INSTANCE.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let mut state = super::held(&PUBLISHER);
+    state.pending = Some((dir.clone(), id.to_owned()));
+    if state.active {
+        return;
+    }
+    state.active = true;
+    if let Err(error) = crate::counted::thread_under(
+        "ardia-launcher-icon",
+        crate::counted::token(),
+        publish_pending,
+    ) {
+        state.active = false;
+        log::warn!("[app-icon] couldn't start launcher update: {error}");
+    }
+}
+
+fn publish_pending() {
+    loop {
+        let (dir, id) = {
+            let mut state = super::held(&PUBLISHER);
+            let Some(next) = state.pending.take() else {
+                state.active = false;
+                return;
+            };
+            next
+        };
+        let home = std::env::home_dir();
+        let installed =
+            crate::cli::default_data_dir(home.as_deref(), &|key| std::env::var(key).ok());
+        let flatpak = std::env::var("FLATPAK_ID").ok();
+        let host = std::env::var_os("HOST_XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| home.map(|path| path.join(".local/share")));
+        if let Err(error) = publish(&dir, &installed, &id, flatpak.as_deref(), host.as_deref()) {
+            log::warn!("[app-icon] couldn't update launcher, retrying on next launch: {error}");
+            ardia_telemetry::counts::count("app_icon_save_failures");
+        }
+    }
+}
+
+fn publish(
+    dir: &DataDir,
+    installed: &Path,
+    id: &str,
+    flatpak: Option<&str>,
+    host: Option<&Path>,
+) -> std::io::Result<()> {
     use std::fs;
     use std::io::{Error, ErrorKind};
 
-    let Some(data) = installed.parent() else {
+    if !installed.is_absolute() || !crate::cli::same_folder(dir.root(), installed) {
         return Ok(());
-    };
+    }
+    let sandbox = ardia_ui::window::sandbox_app_id(flatpak);
+    let data = if sandbox.is_some() {
+        host
+    } else {
+        installed.parent()
+    }
+    .filter(|path| path.is_absolute())
+    .ok_or_else(|| Error::other("missing desktop data directory"))?;
     let theme = data.join("icons/hicolor");
     let apps = theme.join("256x256/apps");
-    let icon = apps.join("ardia.png");
+    let icon = apps.join(format!("{}.png", ardia_ui::window::main_app_id(sandbox)));
     let target = installed.join(ARTWORK);
     let owned = match fs::read_link(&icon) {
         Ok(path) if path == target => true,
@@ -99,7 +155,8 @@ fn update_launcher(dir: &DataDir, installed: &std::path::Path, id: &str) -> std:
         fs::create_dir_all(&apps)?;
         std::os::unix::fs::symlink(target, icon)?;
     }
-    fs::File::open(theme)?.set_modified(std::time::SystemTime::now())
+    fs::File::open(if sandbox.is_some() { apps } else { theme })?
+        .set_modified(std::time::SystemTime::now())
 }
 
 #[cfg(test)]
@@ -110,6 +167,90 @@ mod tests {
     use std::time::Duration;
 
     const ICON: &str = "icons/hicolor/256x256/apps/ardia.png";
+
+    fn update_launcher(dir: &DataDir, installed: &Path, id: &str) -> std::io::Result<()> {
+        publish(dir, installed, id, None, None)
+    }
+
+    fn reconcile_in(dir: &DataDir, installed: &Path) -> std::io::Result<()> {
+        if let Some(id) = super::super::read(dir)? {
+            update_launcher(dir, installed, &id)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stalled_launcher_does_not_hold_up_durable_saves() {
+        // Isolate XDG settings and the publisher from concurrent tests.
+        let data = tempfile::tempdir().unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app_icon_choice::platform::backend::tests::stalled_launcher_child",
+            ])
+            .env("XDG_DATA_HOME", data.path())
+            .env("ARDIA_TEST_LAUNCHER_ROOT", data.path())
+            .env_remove("FLATPAK_ID")
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && report.contains("1 passed"),
+            "{report} {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+
+    #[test]
+    fn stalled_launcher_child() {
+        let Some(root) = std::env::var_os("ARDIA_TEST_LAUNCHER_ROOT") else {
+            return;
+        };
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dir = DataDir::new(PathBuf::from(root).join("ardia-gpui"));
+        choose(&dir, "plum");
+        let (reached, resume) = ardia_state::persistence::pause_next_rename_in(dir.root());
+        super::super::load(Some(dir.root().to_owned()), |_| {});
+        reached.recv_timeout(Duration::from_secs(10)).unwrap();
+        super::super::save("noir");
+        let result = super::super::saved_by(std::time::Instant::now() + Duration::from_secs(5));
+        resume.send(()).unwrap();
+        assert_eq!(result, ardia_state::settled::Settled::DONE);
+        assert_eq!(super::super::read(&dir).unwrap().as_deref(), Some("noir"));
+    }
+
+    #[test]
+    fn missing_choice_is_optional_but_invalid_or_unreadable_choices_fail() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(data.path());
+        assert!(publish_saved_choice(&dir));
+        let path = dir.root().join(super::super::CHOICE_FILE);
+        fs::write(&path, b"broken").unwrap();
+        assert!(!publish_saved_choice(&dir));
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(!publish_saved_choice(&dir));
+    }
+
+    #[test]
+    fn flatpak_publishes_its_exported_name_only_in_the_host_theme() {
+        let host = tempfile::tempdir().unwrap();
+        let app = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(app.path().join("ardia-gpui"));
+        let flatpak = Some("dev.ardia.Ardia");
+        assert!(publish(&dir, dir.root(), "noir", flatpak, None).is_err());
+        let apply = |id| publish(&dir, dir.root(), id, flatpak, Some(host.path())).unwrap();
+        apply("noir");
+        let icon = host
+            .path()
+            .join("icons/hicolor/256x256/apps/dev.ardia.Ardia.png");
+        assert_eq!(fs::read_link(&icon).unwrap(), dir.root().join(ARTWORK));
+        assert_ne!(fs::read(&icon).unwrap(), DEFAULT_ICON);
+        assert!(!host.path().join(ICON).exists());
+        assert!(!app.path().join("icons").exists());
+        apply("default");
+        assert_eq!(fs::read(icon).unwrap(), DEFAULT_ICON);
+    }
 
     fn choose(dir: &DataDir, id: &str) {
         let choice = serde_json::json!({"icon": id});

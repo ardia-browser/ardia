@@ -75,6 +75,8 @@ tarball, .deb, .rpm, AppImage and this Flatpak. Everything in it is free softwar
 - `--socket=cups`: Chromium's print dialog lists and prints to CUPS printers.
 - `--filesystem=xdg-download`: downloads are saved to the Downloads folder without a dialog each time, as in every
   browser on Flathub.
+- `--filesystem=xdg-data/icons/hicolor/256x256/apps:create` lets the App Icon picker publish
+  `dev.ardia.Ardia.png` in the host theme. This grants write access to the entire 256 px application icon directory.
 - `--filesystem=xdg-run/pipewire-0`: camera and screen capture through PipeWire for WebRTC.
 - `--persist=.pki`: Chromium's NSS database (`~/.pki/nssdb`) for imported client and CA certificates.
 - `--talk-name=org.freedesktop.Notifications`: web notifications.

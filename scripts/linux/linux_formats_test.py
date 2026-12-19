@@ -11,6 +11,15 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import linux_formats
 
 
+class LauncherIconTest(unittest.TestCase):
+    def test_flatpak_can_publish_the_exported_icon_in_the_host_theme(self):
+        manifest = linux_formats.flatpak_manifest({'dir': '/tree'})
+        apps = 'icons/hicolor/256x256/apps'
+        self.assertIn(f'--filesystem=xdg-data/{apps}:create', manifest['finish-args'])
+        commands = manifest['modules'][-1]['build-commands']
+        self.assertIn(f'install -Dm644 share/{apps}/ardia.png /app/share/{apps}/{manifest["id"]}.png', commands)
+
+
 class CompressionTest(unittest.TestCase):
     def test_release_packages_keep_full_compression(self):
         deb = linux_formats.dpkg_deb_command('/tree', '/out/ardia.deb')

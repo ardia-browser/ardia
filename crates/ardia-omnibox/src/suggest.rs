@@ -945,7 +945,9 @@ fn suggest(
     let mut segment_folder: Option<&Candidate> = None;
     if let Some((_, picked)) = segments
         .into_iter()
-        .filter(|(_, segment)| segment.pick.is_some())
+        .filter(|(_, segment)| {
+            segment.pick.is_some() || (segment.visits > 0 && segment.folder.is_some())
+        })
         .max_by(|(a, sa), (b, sb)| {
             sa.visits
                 .cmp(&sb.visits)
@@ -955,7 +957,7 @@ fn suggest(
     {
         segment_cut = picked.pick_cut;
         segment_folder = picked.folder.map(|r| r.c);
-        inline = picked.pick;
+        inline = picked.pick.or(picked.folder);
     }
     let ranked = pages.finish();
     let tab_rows = leading.finish();
@@ -2209,6 +2211,29 @@ mod tests {
             ("https://example.com/docs", "Docs", None, true, false)
         );
         assert_eq!(via_of(&result), Some(SuggestionVia::PathSegment));
+    }
+
+    #[test]
+    fn a_bookmarked_leaf_visited_only_with_a_query_wins_its_segment() {
+        let mut busy = saved("https://example.com/alpha?view=1", "Alpha view", None);
+        busy.visits = 100;
+        let result = suggest_from(
+            "example.com/al",
+            vec![busy, saved("https://example.com/alpine/team", "Team", None)],
+            vec![saved("https://example.com/alpha", "Alpha", None)],
+        );
+        assert_eq!(result.completion, "pha");
+        assert_eq!(
+            page(&result.items[0]),
+            ("https://example.com/alpha", "Alpha", None, true, false)
+        );
+
+        let unvisited = suggest_from(
+            "example.com/al",
+            vec![saved("https://example.com/alpine/team", "Team", None)],
+            vec![saved("https://example.com/alpha", "Alpha", None)],
+        );
+        assert_eq!(unvisited.completion, "pine/");
     }
 
     #[test]

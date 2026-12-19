@@ -239,8 +239,7 @@ pub fn resting_stage(c: &Chrome, page: Rect) -> PeekShown {
     let geometry = stage_geometry(stage_input(
         area,
         page,
-        c.layout.frame.inset,
-        c.layout.frame.radius,
+        &c.layout.frame,
         c.state.settings.peek_buttons,
         None,
     ));
@@ -476,6 +475,7 @@ pub fn peek_overlay(
                 .absolute()
                 .inset_0()
                 .rounded(px(radius))
+                .map(|this| c.layout.page_corner_curve(this))
                 .bg(hsla(ardia_theme::tokens::SHADE).opacity(scrim))
                 .opacity(f.scrim_alpha.clamp(0.0, 1.0))
                 .when(scrim_shown, |this| match over_pages {

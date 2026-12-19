@@ -1075,6 +1075,7 @@ fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
         #[cfg(unix)]
         std::fs::metadata(&entry).expect("PATH link stopped resolving");
     };
+    let swapping = std::sync::atomic::AtomicBool::new(true);
     std::thread::scope(|scope| {
         let (ready, reads) = sync_channel(1);
         let reader = scope.spawn(move || {
@@ -1085,7 +1086,16 @@ fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
                 }
             }
         });
-        for i in 0..256 {
+        let crowd: Vec<_> = (0..3)
+            .map(|_| {
+                scope.spawn(|| {
+                    while swapping.load(std::sync::atomic::Ordering::Relaxed) {
+                        check();
+                    }
+                })
+            })
+            .collect();
+        for i in 0..1024 {
             let old = i % 2;
             let new = 1 - old;
             reads.recv().unwrap();
@@ -1093,8 +1103,12 @@ fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
             assert!(pointer::swap(&store, CURRENT, &versions[old]));
             assert_eq!(bin.swap("kit", &targets[old], &targets[new]), Swapped::Done);
         }
+        swapping.store(false, std::sync::atomic::Ordering::Relaxed);
         drop(reads);
         reader.join().unwrap();
+        for reader in crowd {
+            reader.join().unwrap();
+        }
     });
     assert!(hidden_leftovers(&s).is_empty());
 }

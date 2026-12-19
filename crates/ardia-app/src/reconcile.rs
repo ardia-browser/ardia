@@ -4744,6 +4744,39 @@ mod little_frame_tests {
             Some(home_engine)
         );
         let walled = new_tab(&app, &window, "https://walled.example/", None);
+        pump_settled(&app);
+        let plain_page = app.engine_tab(&walled).expect("default page");
+        let listed = app.store().snapshot().tabs.len();
+        engine.set_tab_containers(false);
+        assert!(
+            app.dispatch_action(Action::OpenInContainer {
+                profile: home.clone(),
+                container: Some(container.clone()),
+                window: Some(window.clone()),
+                url: None,
+                new_window: false,
+            })
+            .is_err()
+        );
+        assert!(
+            app.dispatch_action(Action::MoveTabToContainer {
+                tab: walled.clone(),
+                container: Some(container.clone()),
+            })
+            .is_err()
+        );
+        pump_settled(&app);
+        let state = app.store().snapshot();
+        assert_eq!(state.tabs.len(), listed);
+        assert_eq!(state.tab(walled.as_str()).unwrap().container_id, None);
+        assert_eq!(app.engine_tab(&walled), Some(plain_page));
+        assert!(
+            !engine
+                .calls()
+                .iter()
+                .any(|call| matches!(call, MockCall::OpenContainerTab(..)))
+        );
+        engine.set_tab_containers(true);
         app.dispatch_action(Action::MoveTabToContainer {
             tab: walled.clone(),
             container: Some(container.clone()),

@@ -137,6 +137,7 @@ pub trait BrowserEngine {
         origin: Option<&str>,
     ) -> Reply<()>;
     fn delete_container(&self, profile: EngineProfileId, container: &str) -> Reply<()>;
+    fn check_container(&self, container: &str) -> EngineResult<()>;
 
     fn create_window(&self, frame: Rect) -> EngineResult<EngineWindowId>;
     fn app_owns_windows(&self) -> bool {

@@ -286,6 +286,10 @@ macro_rules! delegate_wire_engine_methods {
             )
         }
 
+        fn check_container(&self, container: &str) -> EngineResult<()> {
+            crate::wire_engine::WireTransport::wire_validate_container(self, container)
+        }
+
         fn unload_idle_profile(&self, profile: EngineProfileId) -> EngineResult<String> {
             use crate::wire_engine::{WireTarget::Profile, WireTransport};
             self.wire_sync_typed(

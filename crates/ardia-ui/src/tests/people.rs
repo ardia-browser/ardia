@@ -353,6 +353,64 @@ fn the_active_profile_keeps_its_icon_when_the_others_fall_back_to_dots(cx: &mut 
 }
 
 #[gpui::test]
+fn a_hovered_profile_dot_shows_that_profiles_icon_like_arc(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    for name in ["Work", "Home", "Gym", "Music", "Travel", "Games", "Study"] {
+        browser.act(
+            cx,
+            ardia_state::Action::CreateProfile {
+                name: name.into(),
+                color: None,
+                icon: Some("🏠".into()),
+            },
+        );
+    }
+    let order = browser.state().profile_order.clone();
+    let active = order[3].clone();
+    let target = order[6].clone();
+    browser.act(
+        cx,
+        ardia_state::Action::SwitchProfile {
+            window: browser.window.clone(),
+            profile: active.clone(),
+        },
+    );
+    browser.redraw(cx);
+    let icon_cell = crate::sidebar::footer::switcher_cell(true);
+    let dot_cell = crate::sidebar::footer::switcher_cell(false);
+    assert_eq!(switcher_cell_width(&browser, cx, &target), dot_cell);
+    let selector: &'static str = Box::leak(format!("profile-dot:{target}").into_boxed_str());
+    let cell = browser
+        .bounds(cx, selector)
+        .expect("the switcher has a cell for the profile");
+    let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(cell.center(), None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(
+        switcher_cell_width(&browser, cx, &target),
+        icon_cell,
+        "the hovered profile shows its icon"
+    );
+    assert_eq!(
+        switcher_cell_width(&browser, cx, &active),
+        icon_cell,
+        "the profile you are in keeps its icon"
+    );
+    let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(
+        gpui::point(gpui::px(300.), gpui::px(20.)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    visual.run_until_parked();
+    assert_eq!(
+        switcher_cell_width(&browser, cx, &target),
+        dot_cell,
+        "it falls back to a dot once the pointer leaves"
+    );
+}
+
+#[gpui::test]
 fn a_pressed_profile_dot_shrinks_on_the_press_like_the_old_switcher(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.act(

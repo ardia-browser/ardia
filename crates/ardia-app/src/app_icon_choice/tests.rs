@@ -3,8 +3,9 @@ use super::*;
 #[test]
 fn variants_match_the_old_list_and_unknown_ids_fall_back() {
     let ids: Vec<&str> = VARIANTS.iter().map(|variant| variant.id).collect();
-    assert_eq!(ids.len(), 14);
+    assert_eq!(ids.len(), 15);
     assert_eq!(ids[0], "default");
+    assert_eq!(ids[14], "original");
     assert_eq!(VARIANTS.iter().filter(|variant| variant.flat).count(), 7);
     assert!(VARIANTS.iter().skip(1).all(|variant| {
         variant
@@ -12,6 +13,7 @@ fn variants_match_the_old_list_and_unknown_ids_fall_back() {
             .is_some_and(|art| art.starts_with(b"\x89PNG"))
     }));
     assert_eq!(checked(Some("plum")), "plum");
+    assert_eq!(checked(Some("original")), "original");
     assert_eq!(checked(Some("nope")), "default");
     assert_eq!(checked(None), "default");
 }

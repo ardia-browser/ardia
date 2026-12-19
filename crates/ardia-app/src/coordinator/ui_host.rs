@@ -1,3 +1,4 @@
+use ardia_ui::window::swipe_overlay::{PageSwipe, SwipeHaptic, SwipeList};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -1053,8 +1054,9 @@ impl UiHost for AppCoordinator {
         AppCoordinator::media_artwork(self, profile, url)
     }
 
-    fn any_media_pip_open(&self) -> bool {
-        !self.bridge.lock().media.book.pip_open.is_empty()
+    fn media_pip_tabs(&self) -> ardia_ui::host::PipTabs {
+        let bridge = self.bridge.lock();
+        bridge.media.book.pip_open.iter().cloned().collect()
     }
 
     fn media_pip_open(&self, tab_id: &TabId) -> bool {
@@ -1801,18 +1803,15 @@ impl UiHost for AppCoordinator {
         crate::profile_sync::haptic_alignment();
     }
 
-    fn take_page_swipes(
-        &self,
-        window_id: &WindowId,
-    ) -> Vec<ardia_ui::window::swipe_overlay::PageSwipe> {
+    fn take_page_swipes(&self, window_id: &WindowId) -> Vec<PageSwipe> {
         self.take_page_swipes_of(window_id)
     }
 
-    fn note_swipe_list(
-        &self,
-        window_id: &WindowId,
-        list: ardia_ui::window::swipe_overlay::SwipeList,
-    ) {
+    fn cancel_pending_page_swipes(&self, window_id: &WindowId) {
+        self.note_swipe_list_of(window_id, SwipeList::Abandoned);
+    }
+
+    fn note_swipe_list(&self, window_id: &WindowId, list: SwipeList) {
         self.note_swipe_list_of(window_id, list);
     }
 
@@ -1820,7 +1819,7 @@ impl UiHost for AppCoordinator {
         crate::scroll_zoom::take_user_zooms(&self.store.snapshot(), window_id)
     }
 
-    fn swipe_haptic(&self, haptic: ardia_ui::window::swipe_overlay::SwipeHaptic) {
+    fn swipe_haptic(&self, haptic: SwipeHaptic) {
         crate::page_swipe::haptic(haptic);
     }
 

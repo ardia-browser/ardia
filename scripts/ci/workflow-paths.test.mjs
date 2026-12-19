@@ -316,7 +316,7 @@ test("GPUI planner, Windows lint, macOS and Linux build jobs share their checkou
   for (const step of [first, retry]) assert.equal(step["timeout-minutes"], 6);
   assert.ok(jobs.lint.steps.some((step) => step.env?.ARDIA_DESIGN_BASE === "HEAD^1"));
   const check = jobs["windows-lint"].steps.find((step) => step.name === "Check workspace");
-  const result = spawnSync("bash", ["-ec", 'cargo() { echo "$*"; }\n' + check.run], { env: { GPUI_CRATES: "ardia-app" }, encoding: "utf8" });
+  const result = spawnSync("bash", ["--norc", "-ec", 'cargo() { echo "$*"; }\n' + check.run], { env: { GPUI_CRATES: "ardia-app" }, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   for (const name of ["ardia-mobile", "ardia-mobile-store", "ardia-uniffi-bindgen"]) {
     assert.ok(result.stdout.trim().split("--exclude ").slice(1).map((arg) => arg.trim()).includes(name));
@@ -326,7 +326,7 @@ test("GPUI planner, Windows lint, macOS and Linux build jobs share their checkou
 test("gpui.yml combines the draft policy and independent macOS scopes", () => {
   const text = workflow("gpui.yml");
   assert.match(text, /^  pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review\]$/m);
-  for (const [name, runner, output] of [["GPUI macOS \\(native\\)", "blacksmith-12vcpu-macos-27", "run_macos"], ["GPUI macOS bundle", "blacksmith-6vcpu-macos-27", "run_macos_bundle"], ["GPUI lint \\(macOS\\)", "macos-26", "run_macos_lint"]]) {
+  for (const [name, runner, output] of [["GPUI macOS \\(native\\)", "blacksmith-6vcpu-macos-27", "run_macos"], ["GPUI macOS bundle", "blacksmith-6vcpu-macos-27", "run_macos_bundle"], ["GPUI lint \\(macOS\\)", "macos-26", "run_macos_lint"]]) {
     assert.match(text, new RegExp('name: ' + name + '\\n    needs: plan\\n    if: [^\\n]*outputs\\.' + output + " == 'true' [^\\n]*\\n    runs-on: " + runner));
     assert.ok(text.includes(output + ": $" + "{{ steps.draft.outputs.macos == 'true' && steps.scope.outputs." + output + " == 'true' }}"));
   }
@@ -392,6 +392,7 @@ test("GPUI Clippy matches main packages only for nonempty scopes on matching cac
 test("GPUI bundles can reuse native main artifacts and still save their own PR cache", (t) => {
   const { macos, bundle } = YAML.parse(workflow("gpui.yml")).jobs;
   const inputs = (job) => job.steps.find((step) => step.id === "env").with;
+  assert.equal(inputs(macos).nextest, undefined);
   assert.equal(inputs(bundle).fallback_cache_prefix, inputs(macos).cache_prefix);
   assert.equal(inputs(bundle).lock_hash, inputs(macos).lock_hash);
   for (const name of ["CARGO_INCREMENTAL", "CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_DEV_OPT_LEVEL", "CARGO_PROFILE_DEV_CODEGEN_UNITS", "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS"]) {
@@ -523,7 +524,7 @@ test("unavailable OverlayFS disables incremental writes and never unmounts the b
   const dir = mkdtempSync(join(tmpdir(), "gpui-overlay-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const envFile = join(dir, "env");
-  const result = spawnSync("bash", ["-c", `
+  const result = spawnSync("bash", ["--norc", "-c", `
     sudo() { echo "$1"; return 1; }
     findmnt() { return 1; }
     source scripts/ci/gpui-linux-sticky.sh prepare "$RUNNER_TEMP/cache" success
@@ -558,7 +559,7 @@ test("GPUI Linux unifies focused builds only on a matching main sticky disk stam
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const output = join(dir, "outputs");
   function run(script, lock) {
-    const result = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+    const result = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", script], {
       cwd: dir, encoding: "utf8",
       env: { PATH: process.env.PATH, CARGO_TARGET_DIR: dir, GITHUB_OUTPUT: output, LOCK: lock, RESTORE_CARGO_CACHE: "false" },
     });
@@ -710,7 +711,7 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
       'python3() { echo "$*"; }',
       scope,
     ].join("\n");
-    const result = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+    const result = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", script], {
       encoding: "utf8", env: { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/" + ref, BEFORE: before,
         FULL_CI: String(full), LOCAL: String(local), FETCH: String(fetch), GITHUB_OUTPUT: join(dir, "output") },
     });
@@ -734,7 +735,7 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
   ]) {
     const output = join(dir, "output");
     writeFileSync(output, "");
-    const result = spawnSync("bash", ["-eo", "pipefail", "-c", commands], {
+    const result = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", commands], {
       encoding: "utf8", env: { GITHUB_EVENT_NAME: event, CHANGED: changed, GITHUB_OUTPUT: output, LAND: String(override === "LAND"), FULL_CI: String(override === "FULL_CI") },
     });
     assert.equal(result.status, 0, result.stderr);
@@ -761,7 +762,7 @@ test("GPUI lint (Linux) runs fmt, pattern lint and clippy in parallel and fails 
   for (const [fmt, lint, check, clippy] of [[0, 0, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) {
     const tmp = mkdtempSync(join(tmpdir(), "gpui-lint-test-"));
     try {
-      const result = spawnSync("bash", ["-eo", "pipefail", "-c", harness], {
+      const result = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", harness], {
         encoding: "utf8",
         env: {
           PATH: process.env.PATH,
@@ -791,7 +792,7 @@ test("GPUI lint (Linux) runs fmt, pattern lint and clippy in parallel and fails 
   ]) {
     const tmp = mkdtempSync(join(tmpdir(), "gpui-lint-mode-"));
     try {
-      const result = spawnSync("bash", ["-eo", "pipefail", "-c", harness], {
+      const result = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", harness], {
         encoding: "utf8",
         env: {
           PATH: process.env.PATH,
@@ -2118,11 +2119,17 @@ test("linux.yml and windows.yml skip the package build of a regular pull request
   }
 });
 
-test("gpui.yml runs a main push only on its pull request paths, every release tag in full, and coalesces main runs while cancelling stale pull requests", () => {
+test("gpui.yml cancels superseded pull requests and main pushes but isolates every release tag run", () => {
+  assert.deepEqual(YAML.parse(workflow("gpui.yml")).concurrency, {
+    group: "gpui-${{ github.ref_type == 'tag' && github.run_id || github.ref }}",
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}",
+  });
+});
+
+test("gpui.yml runs a main push only on its pull request paths and every release tag in full", () => {
   const text = workflow("gpui.yml");
   assert.match(text, /^  pull_request:\n    types: [^\n]*\n    paths: &gpui$/m);
   assert.match(text, /^  push:\n    branches: \[main\]\n    tags: \["v\*"\]\n    paths: \*gpui$/m, "GitHub doesn't apply path filters to tag pushes, so a release tag runs everything");
-  assert.match(text, /^  group: gpui-\$\{\{ github\.ref_type == 'tag' && github\.run_id \|\| github\.ref \}\}\n  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m);
   const triggers = triggerPaths(text, "pull_request");
   for (const path of ["apps/iphone/App/Assets.xcassets/Icon.png", "apps/site/icons/file", "apps/phone/android/resources/image", "packages/phone/app.icns"]) {
     assert.ok(!matched(triggers, path), path);
@@ -2243,6 +2250,35 @@ test("Rust sparse checkouts include each job's actions, build inputs and cross-p
       if (steps.some((step) => step.run?.includes(file))) required.push(file);
     }
     assert.deepEqual(selected(id, [...required, "apps/site/package.json", "crates/ardia-app/src/main.rs", "third_party/gpui/Cargo.toml", "engine/patches/series"]), required, id);
+  }
+});
+
+test("rust-env stages the installed nextest executable at the cache path before saving", (t) => {
+  const { steps } = YAML.parse(repoFile(".github/actions/rust-env/action.yml")).runs;
+  const index = steps.findIndex((step) => step.id === "nextest-cache");
+  const [restore, install, stage, save] = steps.slice(index, index + 4);
+  assert.match(install.uses, /^taiki-e\/install-action@/);
+  assert.equal(stage.shell, "bash");
+  assert.match(save.uses, /^actions\/cache\/save@/);
+  assert.equal(save.with.path, restore.with.path);
+  assert.equal(save.with.path, "~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}");
+  const dir = mkdtempSync(join(tmpdir(), "nextest-cache-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const os of ["macOS", "Linux", "Windows"]) {
+    const home = join(dir, os);
+    const bin = join(home, ".install-action", "bin");
+    const name = os === "Windows" ? "cargo-nextest.exe" : "cargo-nextest";
+    const cargo = join(home, ".cargo", "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, name), os, { mode: 0o755 });
+    for (const source of [bin, cargo]) {
+      const result = spawnSync("bash", ["-c", stage.run], {
+        encoding: "utf8", env: { ...process.env, HOME: home, RUNNER_OS: os, PATH: source + ":/usr/bin:/bin" },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(readFileSync(join(cargo, name), "utf8"), os);
+      assert.ok(statSync(join(cargo, name)).mode & 0o111);
+    }
   }
 });
 

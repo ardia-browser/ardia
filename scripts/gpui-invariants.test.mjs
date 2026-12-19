@@ -94,6 +94,20 @@ const production = (text) => {
   return result;
 };
 
+test("sliding snapshots key PiP badges by tab instead of disabling reuse globally", () => {
+  for (const path of rust("crates")) {
+    const text = read(path);
+    if (!/media_pip|pip_tabs/.test(text)) continue;
+    const code = maskLiterals(production(text));
+    assert.doesNotMatch(code, /\bany_media_pip_open\s*\(/, path);
+    for (const { name, body } of rustFns(code)) {
+      if (!/\bmedia_pip_tabs\s*\(/.test(body) || !/\bsnapshot\w*\b/.test(body)) continue;
+      assert.doesNotMatch(body, /\b(?:media_pip_tabs\s*\(\s*\)|pip_tabs)\s*\.\s*(?:is_empty|len)\s*\(/, path);
+      assert.match(body, /\bSnapshotKey\s*\{[^}]*\bpip_tabs\b/, path + "::" + name);
+    }
+  }
+});
+
 test("a page swipe still waiting on the page's answer survives the fingers lifting", () => {
   const tracker = withoutComments(read("crates/ardia-ui/src/window/swipe_tracker.rs")).split("#[cfg(test)]")[0];
   const release = tracker.slice(tracker.indexOf("if self.state != State::Tracking {"));
@@ -506,6 +520,29 @@ test("the Dev gallery references each shared control variant and color role", ()
     if (!new RegExp(`\\.${role}\\b`).test(gallery)) missing.push(`ColorRoles.${role}`);
   }
   assert.deepEqual(missing, [], "add examples to the native component gallery");
+});
+
+test("omnibox selection streams into bounded heaps and reuses the tab index", () => {
+  const core = "crates/ardia-omnibox/src";
+  const desktop = `${ui}/omnibox`;
+  const ranked = [`${core}/suggest.rs`, `${core}/suggest/actions.rs`, `${core}/suggest/groups.rs`,
+    `${core}/suggest/session.rs`, `${desktop}/mod.rs`, `${desktop}/index.rs`, `${app}/control_ops/bookmarks.rs`];
+  const fullSort = /\.\s*sort(?:_unstable)?(?:_by(?:_key)?|_by_cached_key)?\s*\(/;
+  for (const path of ranked) {
+    const code = maskLiterals(production(read(path)));
+    assert.doesNotMatch(code, fullSort, `${path} must select only the requested rows`);
+  }
+  const providers = maskLiterals(production(read(`${core}/providers.rs`)));
+  assert.doesNotMatch(block(providers, /fn match_provider_rows\([\s\S]*?\{([\s\S]*?)\n\}/, "provider ranking"), fullSort);
+  const history = maskLiterals(production(read(`${app}/control_ops/history.rs`)));
+  assert.doesNotMatch(block(history, /fn handle\([\s\S]*?\{([\s\S]*?)\n\}/, "history handle allocation"), /\.\s*min_by_key\s*\(/);
+  const panel = maskLiterals(production(read(`${desktop}/mod.rs`)));
+  const suggest = block(panel, /fn suggest\([\s\S]*?\{([\s\S]*?)\n    \}/, "desktop omnibox query");
+  assert.match(suggest, /self\s*\.session\s*\.suggest\s*\(/);
+  assert.doesNotMatch(suggest, /\.collect\b|\.to_lowercase\b|\.values\s*\(/);
+  for (const path of [...rust(core), ...rust(desktop), `${app}/bookmark_engine.rs`, `${app}/control_ops/bookmarks.rs`, `${app}/control_ops/history.rs`]) {
+    assert.doesNotMatch(maskLiterals(read(path)), /\.\s*(?:insert\s*\(\s*0\s*,|remove\s*\(\s*0\s*\))/, `${path} shifts a whole vector from the front`);
+  }
 });
 
 test("omnibox matchers cannot truncate ranked hits directly by query length", () => {
@@ -938,6 +975,17 @@ test("the tour, onboarding, toolbar and tab motion tests step the motion clock i
   ].map((path) => `${ui}/${path}`);
   const offenders = paths.filter((path) => wallClock.test(withoutComments(read(path))));
   assert.deepEqual(offenders, [], "use motion_clock::step_by_hand and motion_clock::advance so a loaded machine cannot move the card between a click's aim and its press");
+});
+
+test("GPUI text caches bound raster keys, idle wrappers and character widths", () => {
+  const text = production(read("third_party/gpui/gpui/src/text_system.rs"));
+  const wrapper = production(read("third_party/gpui/gpui/src/text_system/line_wrapper.rs"));
+  const wgpu = production(read("third_party/gpui/gpui_wgpu/src/cosmic_text_system.rs"));
+  assert.match(wgpu, /pending_glyph_image:\s*Option<\(RenderGlyphParams,/);
+  assert.match(text, /raster_bounds:\s*RwLock<TextCache<RenderGlyphParams,\s*Bounds<DevicePixels>,\s*MAX_RASTER_BOUNDS>>/);
+  assert.match(text, /wrapper_pool:\s*Mutex<TextCache<FontIdWithSize,\s*Option<CharWidthCache>,\s*MAX_WRAPPER_SIZES>>/);
+  assert.match(wrapper, /other:\s*TextCache<char,\s*Pixels,\s*\w+>/);
+  assert.doesNotMatch(text, /self\.order\.remove\(0\)/);
 });
 
 const clockFreeGestures = ["third_party/gpui/gpui/src/gestures.rs"];
@@ -4187,7 +4235,7 @@ test("every SwipeOverlay owner dismisses a stuck history list on Escape, page pr
     assert.match(text, press, `${path} dismisses the swipe on a page press`);
     const activation = block(text, /observe_window_activation\(window, \|this, window, cx\| \{([\s\S]*?)\n            \}\),/, `${path} activation observer`);
     assert.match(activation, new RegExp(`if !window\\.is_window_active\\(\\) \\{\\s*this\\.${abandon}\\(cx\\);`), `${path} dismisses the swipe when the window resigns key`);
-    assert.match(text, new RegExp(`let swipe_outlived = self\\s*\\.(?:history_)?swipe\\s*\\.outlived_by\\(&self\\.state, &next, &self\\.window_id\\);\\s*self\\.state = next;\\s*if swipe_outlived \\{\\s*self\\.${abandon}\\(cx\\);`), `${path} dismisses the swipe when the tab or profile changes`);
+    assert.match(text, new RegExp(`let swipe_outlived = self\\s*\\.(?:history_)?swipe\\s*\\.input_stale\\(&self\\.state, &next, &self\\.window_id\\);\\s*self\\.state = next;\\s*if swipe_outlived \\{\\s*self\\.${abandon}\\(cx\\);`), `${path} dismisses the swipe when the tab or profile changes`);
   }
   const tracker = withoutComments(read("crates/ardia-ui/src/window/swipe_tracker.rs"));
   assert.match(tracker, /pub fn scroll\([^)]*\) -> Handled \{\s*if self\.state == State::Tracking && Self::outlives_gesture\(input\) \{\s*self\.dropped = self\.emit\(SwipePhase::Cancelled/, "a dropped Ended or Cancelled is replaced by a Cancelled on the next input");

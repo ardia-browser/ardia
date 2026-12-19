@@ -279,11 +279,14 @@ Windows attached checks are skipped when every changed path is macOS-only. Pushe
 Release preflight requires a passing full run for the commit being built, or, when gpui.yml skipped that commit
 because it touches none of those paths, for the newest main commit before it with the same GPUI sources.
 
-macOS uses nextest, one process per test. Linux and Windows shards list each archived test binary and run
-small exact-name libtest chunks on one worker per core. The scheduler assigns heavier chunks first to the
-least loaded shard, accounting for serial tests and Windows harnesses. Either way a
-sweep that runs for a minute holds one core while every other test finishes around it. Split such a sweep into one test
-per case or part, with a test that proves the parts still cover every case (`config_matrix`,
+macOS lists the compiled test binaries directly. Linux and Windows shards list the archived binaries.
+All three run small exact-name libtest chunks on one worker per core. On macOS, keep tests that change
+process-wide state in `MACOS_ISOLATED_TESTS`. The `secret_service` and `bundle_script::` tests share
+one serial lane across build batches. Focused macOS reports keep every test in each selected target
+in the inventory so the coverage job catches any portable test missing from Linux.
+The shard scheduler assigns heavier chunks first to the least loaded shard, accounting for serial tests
+and Windows harnesses. A sweep that runs for a minute holds one core while every other test finishes
+around it. Split such a sweep into one test per case or part, with a test that proves the parts still cover every case (`config_matrix`,
 `nested_fold` and `command_routes` show the pattern). Windows runs `race_lab::` chunks first and two at a time.
 The 4-vCPU Windows runner is the slowest GPUI lane, so `GPUI Windows (x64) build` compiles the test binaries
 once (`gpui-tests.py windows-build`), packs every test, harness and non-test binary, workspace cdylib and
@@ -317,7 +320,7 @@ The eleven macOS app harnesses share one Cargo target. Run one with
 `cargo test --locked -p ardia-app --test macos_harnesses -- <name>`. Each invocation starts a separate
 process on its own AppKit main thread. A harness that relaunches itself must pass its name to the child.
 macOS runs `webkit_native`, `webkit_tab_stores` and each `scale` part (`ARDIA_SCALE_PART`: owner with
-4x, auto-hiding sidebar, tabs on top) in a lane of its own beside nextest, runs the
+4x, auto-hiding sidebar, tabs on top) in a lane of its own beside the libtest chunks, runs the
 other standalone harnesses after it one at a time, and runs Clippy beside the test build (after it on a runner
 with fewer than 6 cores, and stopped at once when the build fails) into
 `$RUNNER_TEMP/clippy-target`, cached under its own `gpui-macos-clippy-` key so the shared `target` cache stays
@@ -328,7 +331,7 @@ separately. `GPUI Linux (x64) build` runs on `blacksmith-8vcpu-ubuntu-2404`. Bot
 `blacksmith-4vcpu-ubuntu-2404` and `GPUI lint (Windows)` cross-compiles with `cargo-xwin`.
 `GPUI Windows (x64) build` runs on
 `blacksmith-8vcpu-windows-2025` with Blacksmith's per-commit cache, and its shards unpack the build archive on
-free `windows-latest`. `GPUI macOS (native)` runs on `blacksmith-12vcpu-macos-27`
-and the bundle on `blacksmith-6vcpu-macos-27`; those and the Windows test build skip a draft pull request unless it's labelled `full-ci` or `land`; marking it
+free `windows-latest`. `GPUI macOS (native)` and `GPUI macOS bundle` both run on `blacksmith-6vcpu-macos-27`.
+Both jobs and the Windows test build skip draft pull requests unless labelled `full-ci` or `land`. Marking a draft
 ready for review runs them, and the Land gate refuses a draft. The Agent check workflow reads the macOS cache for
 its Xcode version.

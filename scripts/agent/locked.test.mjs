@@ -169,7 +169,7 @@ async function holdCargoSlot({ root, env, cleanup }, name, args = []) {
 }
 
 function cargoEnv(env) {
-  const out = { ...env, AC_CARGO_BUILD_SLOTS: "2", AC_CARGO_CHECK_SLOTS: "1", RUSTC_WRAPPER: "", AC_OWNER_MAC_MARKER: join(tmpdir(), "no-owner-mac-marker-here") };
+  const out = { ...env, AC_CARGO_BUILD_SLOTS: "2", AC_CARGO_CHECK_SLOTS: "1", RUSTC_WRAPPER: "", ARDIA_WARM_SEED: "0", AC_OWNER_MAC_MARKER: join(tmpdir(), "no-owner-mac-marker-here") };
   for (const name of ["AC_LOCKED_CARGO_SLOT", "AC_LOCKED_STARTED", "AC_LOCKED_QUIET_BUSY"]) delete out[name];
   return out;
 }
@@ -398,4 +398,20 @@ test("recovery ignores a holder file it doesn't own or that is a symlink", { ski
   assert.match(result.stdout, /^rc=1$/m);
   const state = spawnSync("ps", ["-o", "stat=", "-p", String(decoy.pid)], { encoding: "utf8" }).stdout.trim();
   assert.ok(state && !state.startsWith("Z"), `the process the planted record names is untouched (state ${state || "gone"})`);
+});
+
+test("locked cargo finds Homebrew's keg-only rustup cargo when neither PATH nor ~/.cargo/bin has one", { skip: !canLock && "needs lockf or flock" }, (t) => {
+  const { root, env } = lockRoot(t);
+  const home = join(root, "home");
+  const brew = join(root, "brew");
+  const rustup = join(brew, "opt", "rustup", "bin");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(rustup, { recursive: true });
+  writeFileSync(join(rustup, "cargo"), "#!/bin/bash\necho rustup-cargo\n", { mode: 0o755 });
+  const lockDir = dirname(spawnSync("bash", ["-c", "command -v lockf || command -v flock"], { encoding: "utf8" }).stdout.trim());
+  const bare = { ...cargoEnv(env), HOME: home, HOMEBREW_PREFIX: brew, PATH: `${lockDir}:/usr/bin:/bin:/usr/sbin:/sbin` };
+  delete bare.CARGO_HOME;
+  const result = spawnSync(locked, ["cargo", "--wait", "5", "--", "bash", "-c", "cargo"], { cwd: root, env: bare, encoding: "utf8", timeout: 20_000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), "rustup-cargo");
 });

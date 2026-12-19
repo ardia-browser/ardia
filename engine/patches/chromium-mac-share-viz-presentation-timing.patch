@@ -1,0 +1,258 @@
+--- a/ui/gfx/frame_data.h
++++ b/ui/gfx/frame_data.h
+@@ -8,6 +8,7 @@
+ #include <cstdint>
+
+ #include "base/component_export.h"
++#include "base/time/time.h"
+ #include "build/build_config.h"
+ #include "ui/gfx/ca_layer_result.h"
+
+@@ -47,6 +48,14 @@
+   bool is_handling_interaction = false;
+   bool is_handling_animation = false;
+   bool video_super_resolution_allowed = false;
++  struct PresentationTiming {
++    int64_t display_id = -1;
++    base::TimeTicks callback;
++    base::TimeTicks current;
++    base::TimeTicks next;
++    base::TimeDelta interval;
++  };
++  PresentationTiming presentation_timing;
+ #endif
+ };
+
+--- a/components/viz/service/display/display.h
++++ b/components/viz/service/display/display.h
+@@ -152,6 +152,8 @@
+   void SetOutputIsSecure(bool secure);
+ #if BUILDFLAG(IS_MAC)
+   void SetVideoSuperResolutionAllowed(bool allowed);
++  void EnableSharedPresentationTiming(int64_t display_id);
++  void SetPresentationDisplayID(int64_t display_id);
+ #endif
+   void NotifyMinSupportedVsyncInterval(base::TimeDelta min_vsync_interval);
+
+@@ -325,6 +327,8 @@
+   bool output_is_secure_ = false;
+ #if BUILDFLAG(IS_MAC)
+   bool video_super_resolution_allowed_ = false;
++  struct PresentationClock;
++  std::unique_ptr<PresentationClock> presentation_clock_;
+ #endif
+
+ #if DCHECK_IS_ON()
+--- a/components/viz/service/display/display.cc
++++ b/components/viz/service/display/display.cc
+@@ -93,9 +93,20 @@
+ #include "ui/gfx/android/android_surface_control_compat.h"
+ #endif
+
++#if BUILDFLAG(IS_MAC)
++#include "base/functional/bind.h"
++#include "base/memory/weak_ptr.h"
++#include "ui/display/mac/display_link_mac.h"
++#include "ui/gfx/frame_data.h"
++#endif
++
+ namespace viz {
+
+ namespace {
++
++#if BUILDFLAG(IS_MAC)
++BASE_FEATURE(kShareVizPresentationTiming, base::FEATURE_ENABLED_BY_DEFAULT);
++#endif
+
+ #if !BUILDFLAG(IS_APPLE)
+ DBG_FLAG_FBOOL("delegated.fd.usage", usage_every_frame)
+@@ -287,6 +298,73 @@
+                                     feedback);
+   }
+ }
++
++#if BUILDFLAG(IS_MAC)
++struct Display::PresentationClock {
++  explicit PresentationClock(int64_t id) : display_id(id) {}
++  ~PresentationClock() {
++    if (observer && base::SingleThreadTaskRunner::HasCurrentDefault()) {
++      base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(
++          FROM_HERE, std::move(observer));
++    }
++  }
++
++  void Sample(gfx::FrameData& data, base::TimeTicks frame_time) {
++    if (!observer) {
++      auto link = ui::DisplayLinkMac::GetForDisplay(display_id);
++      if (!link || link->HasOneRef()) {
++        return;
++      }
++      observer = link->RegisterCallback(base::BindRepeating(
++          &PresentationClock::Tick, weak_factory.GetWeakPtr()));
++    }
++    ticks_left = 8;
++    if (timing.callback == frame_time) {
++      data.presentation_timing = timing;
++    }
++  }
++
++  void Tick(ui::VSyncParamsMac params) {
++    if (--ticks_left == 0) {
++      observer.reset();
++      timing = {};
++      return;
++    }
++    if (!params.display_times_valid || !params.callback_times_valid ||
++        !params.display_interval.is_positive() ||
++        params.display_interval != params.callback_interval) {
++      timing = {};
++      return;
++    }
++    const bool consecutive = timing.interval == params.display_interval &&
++                             timing.callback < params.callback_timebase;
++    timing = {display_id, params.callback_timebase,
++              consecutive ? timing.next : base::TimeTicks(),
++              params.display_timebase, params.display_interval};
++  }
++
++  const int64_t display_id;
++  int ticks_left = 0;
++  gfx::FrameData::PresentationTiming timing;
++  std::unique_ptr<ui::VSyncCallbackMac> observer;
++  base::WeakPtrFactory<PresentationClock> weak_factory{this};
++};
++
++void Display::EnableSharedPresentationTiming(int64_t display_id) {
++  if (base::FeatureList::IsEnabled(kShareVizPresentationTiming) &&
++      !features::IsVSyncAligned() &&
++      !ui::DisplayLinkMac::SupportsCADisplayLinkInGPU() &&
++      !ui::DisplayLinkMac::SupportsDisplayLinkMacInBrowser()) {
++    presentation_clock_ = std::make_unique<PresentationClock>(display_id);
++  }
++}
++
++void Display::SetPresentationDisplayID(int64_t display_id) {
++  if (presentation_clock_ && presentation_clock_->display_id != display_id) {
++    presentation_clock_ = std::make_unique<PresentationClock>(display_id);
++  }
++}
++#endif
+
+ Display::Display(
+     gpu::SharedImageManager* shared_image_manager,
+@@ -1166,6 +1244,10 @@
+     swap_frame_data.frame_data.is_handling_animation = has_animated_frame;
+     swap_frame_data.frame_data.video_super_resolution_allowed =
+         video_super_resolution_allowed_;
++    if (presentation_clock_ && !has_interactive_frame) {
++      presentation_clock_->Sample(swap_frame_data.frame_data,
++                                  params.begin_frame_args.frame_time);
++    }
+ #endif
+
+     // We must notify scheduler and increase |pending_swaps_| before calling
+--- a/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.cc
++++ b/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.cc
+@@ -312,6 +312,8 @@
+             base::Unretained(impl.get())));
+
+     if (created_external_begin_frame_source_mac) {
++      impl->display_->EnableSharedPresentationTiming(
++          params->renderer_settings.display_id);
+       static_cast<ExternalBeginFrameSourceMac*>(
+           impl->external_begin_frame_source())
+           ->SetMultipleHWRefreshRatesCallback(base::BindRepeating(
+@@ -386,6 +388,7 @@
+
+ #if BUILDFLAG(IS_MAC)
+ void RootCompositorFrameSinkImpl::SetVSyncDisplayID(int64_t display_id) {
++  display_->SetPresentationDisplayID(display_id);
+   begin_frame_source()->SetVSyncDisplayID(display_id, /*force_update=*/false);
+ }
+ #endif
+--- a/gpu/ipc/service/image_transport_surface_overlay_mac.h
++++ b/gpu/ipc/service/image_transport_surface_overlay_mac.h
+@@ -114,6 +114,8 @@
+   constexpr static int kMaxKeepAliveCounter = 8;
+
+   // Parameters from CVDisplayLinkCallback
++  base::TimeTicks presentation_clock_start_;
++  bool using_shared_timing_ = false;
+   base::TimeTicks current_display_time_;
+   base::TimeTicks next_display_time_;
+   base::TimeDelta frame_interval_;
+--- a/gpu/ipc/service/image_transport_surface_overlay_mac.mm
++++ b/gpu/ipc/service/image_transport_surface_overlay_mac.mm
+@@ -69,6 +69,28 @@
+       /*min=*/base::Microseconds(10),
+       /*max=*/base::Milliseconds(33), /*bucket_count=*/50);
+ }
++
++bool CanShareVizTiming(const gfx::FrameData& data,
++                       int64_t display_id,
++                       base::TimeTicks clock_start,
++                       base::TimeTicks now,
++                       bool delayed,
++                       int pending_swaps) {
++  const auto& timing = data.presentation_timing;
++  if (delayed || data.is_handling_interaction || pending_swaps != 1 ||
++      timing.display_id != display_id || timing.current.is_null() ||
++      timing.callback.is_null() || timing.callback > now ||
++      !timing.interval.is_positive() ||
++      timing.callback - clock_start < timing.interval ||
++      now - timing.callback >= timing.interval ||
++      timing.next <= now || timing.next - now > timing.interval * 2) {
++    return false;
++  }
++  const auto distance = timing.next - timing.current;
++  return distance.is_positive() &&
++         distance >= timing.interval - base::Microseconds(100) &&
++         distance <= timing.interval + base::Microseconds(100);
++}
+ #endif  // BUILDFLAG(IS_MAC)
+
+ id<MTLDevice> GetMTLDevice(scoped_refptr<SharedContextState> context_state) {
+@@ -211,7 +233,25 @@
+                                       std::move(presentation_callback));
+
+ #if BUILDFLAG(IS_MAC)
+-  if (display_link_mac_ && !vsync_callback_mac_) {
++  const bool share_timing =
++      data.presentation_timing.display_id >= 0 && display_link_mac_ &&
++      CanShareVizTiming(data, display_id_, presentation_clock_start_,
++                        base::TimeTicks::Now(),
++                        wait_for_video_upscale || features::IsVSyncAligned(),
++                        ca_layer_tree_coordinator_->NumPendingSwaps());
++  if (share_timing && !vsync_callback_mac_) {
++    TRACE_EVENT_INSTANT("gpu", "ShareVizPresentationTiming");
++    using_shared_timing_ = true;
++    current_display_time_ = data.presentation_timing.current;
++    next_display_time_ = data.presentation_timing.next;
++    frame_interval_ = data.presentation_timing.interval;
++  } else if (using_shared_timing_) {
++    using_shared_timing_ = false;
++    current_display_time_ = {};
++    next_display_time_ = {};
++    frame_interval_ = {};
++  }
++  if (!share_timing && display_link_mac_ && !vsync_callback_mac_) {
+     vsync_callback_mac_ =
+         display_link_mac_->RegisterCallback(base::BindRepeating(
+             &ImageTransportSurfaceOverlayMacEGL::OnVSyncPresentation,
+@@ -232,7 +272,7 @@
+     delay_presentation_until_next_vsync = true;
+   }
+
+-  if (vsync_callback_mac_) {
++  if (vsync_callback_mac_ && !share_timing) {
+     vsync_callback_mac_keep_alive_counter_ = kMaxKeepAliveCounter;
+     if (delay_presentation_until_next_vsync) {
+       // Delay CommitPresentedFrameToCA() until OnVSyncPresentation().
+@@ -349,6 +389,7 @@
+     OnVSyncPresentation(ui::VSyncParamsMac());
+   }
+
++  presentation_clock_start_ = base::TimeTicks::Now();
+   display_link_mac_ = ui::DisplayLinkMac::GetForDisplay(display_id);
+
+   display_id_ = display_id;

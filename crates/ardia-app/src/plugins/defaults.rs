@@ -115,6 +115,8 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "dragWindowFromAnySite",
     "slidingTabHighlight",
     "commandBarPlacement",
+    "newTabCommandBar",
+    "commandBarShowPinned",
     "spacesFollowAppearance",
     "adaptTextToColor",
     "showProfileDots",

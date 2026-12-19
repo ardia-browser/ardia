@@ -1483,12 +1483,7 @@ impl BrowserEngine for MockBrowserEngine {
         if busy {
             return Ok("busy".into());
         }
-        state
-            .profiles
-            .get_mut(&profile)
-            .expect("checked above")
-            .released = true;
-        state.note_hold(profile, &ProfileCommand::Release);
+        state.mark_released(profile);
         Ok("released".into())
     }
 

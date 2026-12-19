@@ -343,7 +343,9 @@ impl AppCoordinator {
             self.bridge.lock().blocker.default_profile = Some(id);
             return Some(id);
         }
-        self.loaded_blocker_profiles().into_iter().find(alive)
+        let stand_in = self.loaded_blocker_profiles().into_iter().find(alive)?;
+        self.bridge.lock().blocker.default_profile = Some(stand_in);
+        Some(stand_in)
     }
 
     fn configured_default_profile(&self) -> Option<EngineProfileId> {
@@ -904,6 +906,8 @@ impl AppCoordinator {
                     let mut bridge = coordinator.bridge.lock();
                     bridge.blocker.inheriting.insert(profile, None);
                     bridge.blocker.loaded.contains_key(&profile)
+                        && (bridge.blocker.holds.generation(profile))
+                            .is_none_or(|held| Some(held) == generation)
                 };
                 if !still_loaded || coordinator.is_shutting_down() {
                     return;
@@ -1016,6 +1020,15 @@ impl AppCoordinator {
             };
             let mut answered = view.stats.error.is_none();
             let user_filters = if let Some(me) = me.upgrade() {
+                if me
+                    .bridge
+                    .lock()
+                    .blocker
+                    .default_profile
+                    .is_some_and(|source| source != default)
+                {
+                    return true;
+                }
                 let changed = {
                     let mut bridge = me.bridge.lock();
                     let current = &mut bridge.blocker.view;
@@ -2268,6 +2281,64 @@ mod tests {
             releases.last(),
             Some(&ProfileCommand::ReleaseNavigationHoldReady)
         );
+    }
+
+    #[test]
+    fn an_inherit_waiting_to_retry_stops_once_its_profile_reopens_under_a_new_hold() {
+        let launch = SlowDefault::wakes_after(None);
+        let Some(Some(due)) = launch.next_retry() else {
+            panic!("the first inherit should fail and wait");
+        };
+        let reads = launch.reads.load(Ordering::SeqCst);
+        {
+            let mut bridge = launch.app.bridge.lock();
+            bridge.blocker.forget_profile(launch.other);
+            bridge
+                .blocker
+                .loaded
+                .insert(launch.other, "blocker-id".into());
+            assert!(bridge.blocker.holds.hold(launch.other).is_some());
+        }
+        *launch.now.lock() = due;
+        launch.app.clock().moved();
+        assert_eq!(launch.next_retry(), Some(None));
+        assert_eq!(launch.reads.load(Ordering::SeqCst), reads);
+    }
+
+    #[test]
+    fn a_profile_standing_in_for_the_default_stays_the_source_while_others_load() {
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::{BrowserState, BrowserStore, ids::IdGen};
+
+        let engine = Arc::new(MockBrowserEngine::started());
+        let engine_default = engine.default_profile().expect("the engine's default");
+        engine
+            .release_profile(engine_default)
+            .expect("no live engine default");
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::default(),
+            IdGen::new(1),
+        ));
+        let app = AppCoordinator::new(store, engine.clone(), crate::CoordinatorConfig::default());
+        app.set_content_blocker_extension(Some("blocker-fixture".into()));
+        let work = futures::executor::block_on(engine.load_profile("Profile 1")).unwrap();
+        let personal = futures::executor::block_on(engine.load_profile("Profile 2")).unwrap();
+        assert_eq!(app.configured_default_profile(), None);
+        app.bridge
+            .lock()
+            .blocker
+            .loaded
+            .insert(work, "blocker-id".into());
+        assert_eq!(app.blocker_default_profile(), Some(work));
+        app.bridge
+            .lock()
+            .blocker
+            .loaded
+            .insert(personal, "blocker-id".into());
+        for _ in 0..8 {
+            assert_eq!(app.blocker_default_profile(), Some(work));
+        }
+        assert_eq!(app.bridge.lock().blocker.default_profile, Some(work));
     }
 
     #[test]

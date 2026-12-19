@@ -38,6 +38,13 @@ impl MockState {
         }
     }
 
+    pub(super) fn mark_released(&mut self, profile: EngineProfileId) {
+        if let Some(entry) = self.profiles.get_mut(&profile) {
+            entry.released = true;
+        }
+        self.note_hold(profile, &ProfileCommand::Release);
+    }
+
     pub(super) fn note_hold(&mut self, profile: EngineProfileId, command: &ProfileCommand) {
         match command {
             ProfileCommand::HoldNavigationsUntilRulesetsOf { .. } => {

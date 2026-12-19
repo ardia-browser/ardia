@@ -263,7 +263,7 @@ impl SlowLaunch {
                 return Ok(None);
             }
             if !code.contains("fetch('/assets/assets.json')") {
-                if warm_spends_window && code.contains("Promise.resolve().then(() => (null))") {
+                if warm_spends_window && code.contains("listsSettled") {
                     let mut now = clock.lock();
                     *now = (*now).max(started + LAUNCH_READ_FOR);
                     return Ok(Some(json!({"error": "uBlock Origin: timed out"})));
@@ -753,6 +753,7 @@ struct RestoredLaunch {
     _extension: tempfile::TempDir,
     awake: Arc<std::sync::atomic::AtomicBool>,
     reloading: Arc<std::sync::atomic::AtomicBool>,
+    reloading_after_copy: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl RestoredLaunch {
@@ -772,14 +773,23 @@ impl RestoredLaunch {
         let engine = Arc::new(MockBrowserEngine::started());
         let awake = Arc::new(AtomicBool::new(false));
         let reloading = Arc::new(AtomicBool::new(false));
-        let (ready, reloads) = (Arc::clone(&awake), Arc::clone(&reloading));
+        let reloading_after_copy = Arc::new(AtomicBool::new(false));
+        let copied = Arc::new(AtomicBool::new(false));
+        let (ready, reloads, reloads_after_copy) = (
+            Arc::clone(&awake),
+            Arc::clone(&reloading),
+            Arc::clone(&reloading_after_copy),
+        );
         engine.set_evaluator(move |_, code| {
             if !code.contains("chrome-extension://") {
                 return Ok(None);
             }
-            if !ready.load(Ordering::SeqCst)
-                || (code.contains("listsSettled") && reloads.load(Ordering::SeqCst))
-            {
+            if ready.load(Ordering::SeqCst) && code.contains("const want = ") {
+                copied.store(true, Ordering::SeqCst);
+            }
+            let reload_pending = reloads.load(Ordering::SeqCst)
+                || (reloads_after_copy.load(Ordering::SeqCst) && copied.load(Ordering::SeqCst));
+            if !ready.load(Ordering::SeqCst) || (code.contains("listsSettled") && reload_pending) {
                 return Ok(Some(json!({"error": "uBlock Origin: no reply"})));
             }
             if code.contains("fetch('/assets/assets.json')") {
@@ -808,6 +818,7 @@ impl RestoredLaunch {
             _extension: extension,
             awake,
             reloading,
+            reloading_after_copy,
         }
     }
 
@@ -1002,7 +1013,7 @@ fn the_default_profile_opened_while_its_ublock_origin_warms_for_a_secondary_one_
     assert_eq!(launch.app.engine_profile(&work), Some(restored.profile));
     pump_until(&launch.app, |app| {
         app.poll_parked();
-        launch.evaluated("Promise.resolve().then(() => (null))")
+        launch.evaluated("listsSettled")
     });
     launch
         .app
@@ -1037,7 +1048,7 @@ fn a_secondary_profile_waits_for_the_lists_it_copied_to_finish_reloading() {
     use std::sync::atomic::Ordering;
     let (store, work) = store_restoring_in("blocker-reloading", true);
     let launch = RestoredLaunch::start(store, None);
-    launch.reloading.store(true, Ordering::SeqCst);
+    launch.reloading_after_copy.store(true, Ordering::SeqCst);
     let restored = launch.restored_request();
     assert_eq!(launch.app.engine_profile(&work), Some(restored.profile));
     assert!(restored.held);
@@ -1047,7 +1058,7 @@ fn a_secondary_profile_waits_for_the_lists_it_copied_to_finish_reloading() {
         launch.evaluated("const want = ") && launch.evaluated("listsSettled")
     });
     launch.still_held_while_asleep(restored.profile);
-    launch.reloading.store(false, Ordering::SeqCst);
+    launch.reloading_after_copy.store(false, Ordering::SeqCst);
     pump_until(&launch.app, |app| {
         app.poll_parked();
         !launch.engine.holds_navigations(restored.profile)
@@ -1106,8 +1117,38 @@ fn a_secondary_profile_that_stood_in_for_the_default_takes_its_settings_once_the
         "the default profile took the secondary profile's settings"
     );
     assert!(launch.evaluated_in(READ, opened.profile));
+    pump_until(&launch.app, |app| {
+        app.poll_parked();
+        launch.evaluated_in("fetch('/assets/assets.json')", opened.profile)
+    });
     assert_eq!(
         launch.releases(opened.profile),
+        vec![ardia_engine::ProfileCommand::ReleaseNavigationHoldReady]
+    );
+}
+
+#[test]
+fn a_warm_up_that_resumes_a_pending_reload_keeps_the_page_held_until_the_lists_settle() {
+    use std::sync::atomic::Ordering;
+    let (store, profile) = store_restoring_in("blocker-warm-reload", false);
+    let launch = RestoredLaunch::start(store, None);
+    launch.reloading.store(true, Ordering::SeqCst);
+    let restored = launch.restored_request();
+    assert_eq!(launch.app.engine_profile(&profile), Some(restored.profile));
+    assert!(restored.held);
+    launch.awake.store(true, Ordering::SeqCst);
+    pump_until(&launch.app, |app| {
+        app.poll_parked();
+        launch.evaluated("listsSettled")
+    });
+    launch.still_held_while_asleep(restored.profile);
+    launch.reloading.store(false, Ordering::SeqCst);
+    pump_until(&launch.app, |app| {
+        app.poll_parked();
+        !launch.engine.holds_navigations(restored.profile)
+    });
+    assert_eq!(
+        launch.releases(restored.profile),
         vec![ardia_engine::ProfileCommand::ReleaseNavigationHoldReady]
     );
 }

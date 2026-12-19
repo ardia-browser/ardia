@@ -119,7 +119,13 @@ impl AppCoordinator {
                 blocker.holds.generation(profile),
             )
         };
-        let warm = self.blocker_call_with_submission(profile, "null".into(), true, None, deadline);
+        let warm = self.blocker_call_with_submission(
+            profile,
+            scripts::LISTS_SETTLED.into(),
+            true,
+            None,
+            deadline,
+        );
         self.spawn(async move {
             if !pages_wait {
                 let _ = delay(SETTLE_AFTER_LAUNCH).await;
@@ -145,6 +151,7 @@ impl AppCoordinator {
         {
             return;
         }
+        self.refresh_content_blocker();
         let follow = self.follow_default(None);
         self.spawn(async move {
             if let Err(error) = follow.await {

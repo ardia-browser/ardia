@@ -162,6 +162,8 @@ pub struct ScopeState {
     pub damaged: IndexMap<String, Millis>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_since: Option<IndexMap<String, Millis>>,
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub held: IndexMap<String, Millis>,
     #[serde(default, deserialize_with = "lenient_count")]
     pub seq: u64,
     #[serde(default)]
@@ -389,6 +391,15 @@ pub fn is_applied(state: &ScopeState, origin: (&str, u64)) -> bool {
         .is_some_and(|extra| extra.binary_search(&origin.1).is_ok())
 }
 
+pub const MOST_HELD_SEQS: usize = 4096;
+
+fn keep_held(state: &mut ScopeState, device: &str, mut left: Vec<u64>) {
+    left.truncate(MOST_HELD_SEQS);
+    if !left.is_empty() {
+        state.extra.insert(device.to_owned(), left);
+    }
+}
+
 pub fn mark_applied(state: &mut ScopeState, device: &str, seq: u64) {
     if covered(&state.vv, (device, seq)) {
         return;
@@ -405,9 +416,7 @@ pub fn mark_applied(state: &mut ScopeState, device: &str, seq: u64) {
     }
     state.vv.insert(device.to_owned(), top);
     let left: Vec<u64> = extra.split_off(taken);
-    if !left.is_empty() {
-        state.extra.insert(device.to_owned(), left);
-    }
+    keep_held(state, device, left);
 }
 
 pub fn raise_applied(state: &mut ScopeState, device: &str, seq: u64) {
@@ -415,7 +424,7 @@ pub fn raise_applied(state: &mut ScopeState, device: &str, seq: u64) {
         return;
     }
     state.vv.insert(device.to_owned(), seq);
-    let extra: Vec<u64> = state
+    let mut extra: Vec<u64> = state
         .extra
         .remove(device)
         .unwrap_or_default()
@@ -429,10 +438,8 @@ pub fn raise_applied(state: &mut ScopeState, device: &str, seq: u64) {
         state.vv.insert(device.to_owned(), extra[taken]);
         taken += 1;
     }
-    let left = extra[taken..].to_vec();
-    if !left.is_empty() {
-        state.extra.insert(device.to_owned(), left);
-    }
+    let left = extra.split_off(taken);
+    keep_held(state, device, left);
 }
 
 fn is_count(v: &Value) -> bool {
@@ -1055,6 +1062,7 @@ enum Merged {
     Kept,
     Unchanged,
     Refused,
+    Ahead(Millis),
 }
 
 fn merge_remote(
@@ -1063,9 +1071,13 @@ fn merge_remote(
     record: SyncRecord,
     clock: &mut Clock,
 ) -> Merged {
-    if !is_hlc(&record.h) || !clock.accepts(&record.h) {
+    if !is_hlc(&record.h) {
         state.runtime.stamps_refused += 1;
         return Merged::Refused;
+    }
+    if let Some(retry) = clock.held_until(&record.h) {
+        state.runtime.stamps_refused += 1;
+        return Merged::Ahead(retry);
     }
     if merge_record(state, key, record, clock) {
         Merged::Kept
@@ -1087,18 +1099,31 @@ fn merge_record(state: &mut ScopeState, key: &str, record: SyncRecord, clock: &m
     true
 }
 
+fn merged_before(h: &str, held: Option<Millis>) -> bool {
+    held.is_some_and(|retry| is_hlc(h) && hlc_wall(h) - MOST_CLOCK_LEAD < retry)
+}
+
+fn sooner(held: Option<Millis>, retry: Millis) -> Millis {
+    held.map_or(retry, |first| first.min(retry))
+}
+
 fn ingest_log(
     state: &mut ScopeState,
     file: &LogFile,
+    last_held: Option<Millis>,
     clock: &mut Clock,
     changed: &mut IndexSet<String>,
-) {
+) -> Option<Millis> {
     state.see(&file.device, file.at);
     if is_applied(state, (&file.device, file.seq)) {
-        return;
+        return None;
     }
     let mut refused = false;
+    let mut held = None;
     for op in &file.ops {
+        if merged_before(&op.h, last_held) {
+            continue;
+        }
         let record = SyncRecord {
             h: op.h.clone(),
             v: op.v.clone(),
@@ -1110,34 +1135,45 @@ fn ingest_log(
             }
             Merged::Unchanged => {}
             Merged::Refused => refused = true,
+            Merged::Ahead(retry) => {
+                refused = true;
+                held = Some(sooner(held, retry));
+            }
         }
     }
     if !refused {
         mark_applied(state, &file.device, file.seq);
     }
+    held
 }
 
 pub fn ingest_snapshot(
     state: &mut ScopeState,
     file: &SnapshotFile,
+    last_held: Option<Millis>,
     clock: &mut Clock,
     changed: &mut IndexSet<String>,
-) {
+) -> Option<Millis> {
     for (device, at) in &file.seen {
         state.see(device, *at);
     }
     state.see(&file.device, file.at);
     let mut held_below: BTreeMap<String, u64> = BTreeMap::new();
+    let mut held = None;
     for (key, record) in &file.records {
-        if is_applied(state, (&record.o.0, record.o.1)) {
+        if is_applied(state, (&record.o.0, record.o.1)) || merged_before(&record.h, last_held) {
             continue;
         }
-        match merge_remote(state, key, record.clone(), clock) {
+        let merged = merge_remote(state, key, record.clone(), clock);
+        match merged {
             Merged::Kept => {
                 changed.insert(key.clone());
             }
             Merged::Unchanged => {}
-            Merged::Refused => {
+            Merged::Refused | Merged::Ahead(_) => {
+                if let Merged::Ahead(retry) = merged {
+                    held = Some(sooner(held, retry));
+                }
                 let below = record.o.1.saturating_sub(1);
                 let cap = held_below.entry(record.o.0.clone()).or_insert(below);
                 *cap = (*cap).min(below);
@@ -1168,6 +1204,7 @@ pub fn ingest_snapshot(
         let seq = held_below.get(device).map_or(*seq, |cap| (*seq).min(*cap));
         raise_applied(state, device, seq);
     }
+    held
 }
 
 struct Change {
@@ -1578,14 +1615,22 @@ pub fn pull(
     let known = |f: &FileMeta| {
         f.k != FileKind::Bad || bounded && (0..300_000).contains(&now.saturating_sub(f.at))
     };
-    let listing = if state.files.values().all(known) {
+    let listing = if state.held.is_empty() && state.files.values().all(known) {
         transport.read_known(scope, &state.files)?
     } else {
         let ids: Vec<String> = state
             .files
             .iter()
             .filter(|(_, f)| known(f))
-            .map(|(id, _)| id.clone())
+            .map(|(id, _)| id)
+            .chain(
+                state
+                    .held
+                    .iter()
+                    .filter(|(_, at)| **at > now)
+                    .map(|(id, _)| id),
+            )
+            .cloned()
             .collect();
         transport.read(scope, &ids)?
     };
@@ -1600,9 +1645,23 @@ pub fn pull(
     }
     parsed.sort_by(ingest_order);
     for (id, file, b) in &parsed {
+        let last_held = state.held.shift_remove(id);
+        let refused_before = state.runtime.stamps_refused;
+        let held = match file {
+            SyncFile::Snapshot(snapshot) => {
+                ingest_snapshot(state, snapshot, last_held, clock, &mut changed)
+            }
+            SyncFile::Log(log) => ingest_log(state, log, last_held, clock, &mut changed),
+        };
+        if last_held.is_some() {
+            state.runtime.stamps_refused = refused_before;
+        }
+        if let Some(retry) = held {
+            state.held.insert(id.clone(), retry);
+            continue;
+        }
         match file {
             SyncFile::Snapshot(snapshot) => {
-                ingest_snapshot(state, snapshot, clock, &mut changed);
                 state.files.insert(
                     id.clone(),
                     FileMeta {
@@ -1616,7 +1675,6 @@ pub fn pull(
                 );
             }
             SyncFile::Log(log) => {
-                ingest_log(state, log, clock, &mut changed);
                 state.files.insert(
                     id.clone(),
                     FileMeta {
@@ -1633,6 +1691,7 @@ pub fn pull(
     }
     let present: HashSet<String> = listing.present.iter().cloned().collect();
     state.files.retain(|id, _| present.contains(id));
+    state.held.retain(|id, _| present.contains(id));
     let read: Vec<String> = parsed.iter().map(|(id, _, _)| id.clone()).collect();
     note_file_health(
         state,
@@ -2245,6 +2304,7 @@ mod rest_value_tests {
             },
         );
         state.damaged.insert("bad".into(), 300);
+        state.held.insert("s-2".into(), 350);
         state
             .pending_since
             .get_or_insert_with(IndexMap::new)
@@ -2442,7 +2502,7 @@ mod rest_value_tests {
         let ahead = crate::hlc::format_hlc(NOW + 31 * 86_400_000, 0, "peer");
         assert!(matches!(
             merge_remote(&mut state, "k", record(ahead, Value::from(1)), &mut clock),
-            Merged::Refused
+            Merged::Ahead(at) if at == NOW + 86_400_000
         ));
         assert!(state.records.get("k").is_none());
         let near = crate::hlc::format_hlc(NOW + 60_000, 0, "peer");

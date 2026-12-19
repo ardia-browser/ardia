@@ -147,7 +147,7 @@ impl Clock {
     }
 
     pub fn observe(&mut self, h: &str) {
-        let Some((wall, counter)) = parse_hlc(h).filter(|(wall, _)| self.within_lead(*wall)) else {
+        let Some((wall, counter)) = parse_hlc(h).filter(|_| self.held_until(h).is_none()) else {
             return;
         };
         let (wall, counter) = if counter > COUNTER_MAX && wall >= WALL_MAX {
@@ -163,13 +163,10 @@ impl Clock {
         }
     }
 
-    pub fn accepts(&self, h: &str) -> bool {
-        parse_hlc(h).is_some_and(|(wall, _)| self.within_lead(wall))
-    }
-
-    fn within_lead(&self, wall: u64) -> bool {
-        let horizon = (self.now)().max(0).saturating_add(MOST_CLOCK_LEAD);
-        Millis::try_from(wall).is_ok_and(|wall| wall <= horizon)
+    #[must_use]
+    pub fn held_until(&self, h: &str) -> Option<Millis> {
+        let retry = hlc_wall(h) - MOST_CLOCK_LEAD;
+        (retry > (self.now)().max(0)).then_some(retry)
     }
 
     pub fn last(&self) -> Hlc {
@@ -281,13 +278,16 @@ mod tests {
     }
 
     #[test]
-    fn only_stamps_within_the_lead_are_accepted() {
+    fn a_stamp_past_the_lead_is_held_until_it_is_within_it() {
         let clock = Clock::with_now("dev", None, fixed);
-        assert!(clock.accepts(&format_hlc(fixed() + MOST_CLOCK_LEAD, 0, "p")));
-        assert!(!clock.accepts(&format_hlc(fixed() + MOST_CLOCK_LEAD + 1, 0, "p")));
-        assert!(!clock.accepts("zzzzzzzzz.zzzz.p"));
-        assert!(!clock.accepts("garbage"));
-        assert!(clock.accepts(&format_hlc(0, 0, "p")));
+        let held_until = |wall| clock.held_until(&format_hlc(wall, 0, "p"));
+        assert_eq!(held_until(0), None);
+        assert_eq!(held_until(fixed() + MOST_CLOCK_LEAD), None);
+        assert_eq!(held_until(fixed() + MOST_CLOCK_LEAD + 1), Some(fixed() + 1));
+        assert_eq!(
+            clock.held_until("zzzzzzzzz.zzzz.p"),
+            Some(WALL_MAX.cast_signed() - MOST_CLOCK_LEAD)
+        );
     }
 
     #[test]

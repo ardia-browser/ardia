@@ -2,10 +2,12 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use ardia_state::sync_engine::scope::{
-    Adapter, ApplyRecords, ExtractContext, Extraction, Listing, ScopeOptions, ScopeState,
-    SyncScopeArgs, Transport, TransportError, pull, sync_scope,
+    Adapter, ApplyRecords, CycleResult, ExtractContext, Extraction, Listing, MOST_HELD_SEQS,
+    ScopeOptions, ScopeState, SyncScopeArgs, Transport, TransportError, pull, sync_scope,
 };
 use ardia_state::sync_engine::{Clock, IndexMap, IndexSet, format_hlc, hlc_wall};
 use serde_json::{Value, json};
@@ -19,6 +21,8 @@ fn fixed_now() -> i64 {
 
 struct Folder {
     files: RefCell<IndexMap<String, String>>,
+    served: RefCell<u64>,
+    budget: Option<usize>,
 }
 
 impl Folder {
@@ -31,6 +35,15 @@ impl Folder {
                     .map(|(i, p)| (format!("{:z<26}", format!("file{i}")), p.clone()))
                     .collect(),
             ),
+            served: RefCell::new(0),
+            budget: None,
+        }
+    }
+
+    fn with_budget(payloads: &[String], budget: usize) -> Folder {
+        Folder {
+            budget: Some(budget),
+            ..Folder::with(payloads)
         }
     }
 }
@@ -47,13 +60,21 @@ impl Transport for Folder {
     fn read(&self, _scope: &str, known: &[String]) -> Result<Listing, TransportError> {
         let known: HashSet<&String> = known.iter().collect();
         let files = self.files.borrow();
+        let mut left = self.budget.unwrap_or(usize::MAX);
+        let mut unknown: Vec<(String, String)> = Vec::new();
+        let mut pending: Vec<String> = Vec::new();
+        for (id, payload) in files.iter().filter(|(id, _)| !known.contains(id)) {
+            if payload.len() > left {
+                pending.push(id.clone());
+                continue;
+            }
+            left -= payload.len();
+            unknown.push((id.clone(), payload.clone()));
+        }
+        *self.served.borrow_mut() += unknown.len() as u64;
         Ok(Listing {
-            files: files
-                .iter()
-                .filter(|(id, _)| !known.contains(id))
-                .map(|(id, p)| (id.clone(), p.clone()))
-                .collect(),
-            pending: Vec::new(),
+            files: unknown,
+            pending,
             damaged: Vec::new(),
             present: files.keys().cloned().collect(),
         })
@@ -227,10 +248,19 @@ impl Device {
     }
 
     fn cycle(&mut self, folder: &Folder) -> u64 {
+        self.cycle_at(folder, fixed_now())
+    }
+
+    fn cycle_at(&mut self, folder: &Folder, at: i64) -> u64 {
+        self.cycle_with(folder, at, ScopeOptions::default())
+            .stamps_refused
+    }
+
+    fn cycle_with(&mut self, folder: &Folder, at: i64, options: ScopeOptions) -> CycleResult {
         let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(Kv {
             local: self.local.clone(),
         })];
-        let now = fixed_now;
+        let now = move || at;
         let device = self.clock.device().to_owned();
         let cycle = sync_scope(SyncScopeArgs {
             scope: "app",
@@ -240,11 +270,11 @@ impl Device {
             clock: &mut self.clock,
             device: &device,
             now: &now,
-            options: ScopeOptions::default(),
+            options,
         })
         .unwrap();
         self.local = self.state.visible("kv:");
-        cycle.stamps_refused
+        cycle
     }
 }
 
@@ -337,23 +367,7 @@ fn compacting() -> ScopeOptions<'static> {
 }
 
 fn cycle_compacting(here: &mut Device, folder: &Folder) -> (bool, u64) {
-    let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(Kv {
-        local: here.local.clone(),
-    })];
-    let now = fixed_now;
-    let device = here.clock.device().to_owned();
-    let cycle = sync_scope(SyncScopeArgs {
-        scope: "app",
-        state: &mut here.state,
-        transport: folder,
-        adapters: &mut adapters,
-        clock: &mut here.clock,
-        device: &device,
-        now: &now,
-        options: compacting(),
-    })
-    .unwrap();
-    here.local = here.state.visible("kv:");
+    let cycle = here.cycle_with(folder, fixed_now(), compacting());
     (cycle.compacted, cycle.stamps_refused)
 }
 
@@ -407,4 +421,206 @@ fn compaction_keeps_the_file_of_a_record_whose_stamp_could_not_be_read() {
     }
     assert!(folder.files.borrow().contains_key(evil_log));
     assert!(folder.files.borrow().contains_key(worse_snapshot));
+}
+
+fn log_at(device: &str, seq: u64, at: i64, ops: &[(&str, &str)]) -> String {
+    json!({
+        "v": 1,
+        "kind": "log",
+        "device": device,
+        "seq": seq,
+        "at": at,
+        "ops": ops.iter().map(|(k, h)| json!({"k": k, "h": h, "v": {"by": device}})).collect::<Vec<_>>(),
+    })
+    .to_string()
+}
+
+fn pull_at(state: &mut ScopeState, folder: &Folder, now: i64) -> u64 {
+    let mut clock = Clock::with_clock("HERE", None, Arc::new(move || now));
+    let served_before = *folder.served.borrow();
+    pull(
+        state,
+        folder,
+        "app",
+        &mut clock,
+        now,
+        &ScopeOptions::default(),
+    )
+    .unwrap();
+    *folder.served.borrow() - served_before
+}
+
+#[test]
+fn a_record_stamped_past_the_lead_is_retried_once_the_clock_catches_up() {
+    let far = format_hlc(fixed_now() + 40 * DAY, 0, "AHEAD");
+    let good = format_hlc(fixed_now() - 5_000, 0, "AHEAD");
+    let folder = Folder::with(&[
+        log("AHEAD", 1, &[("kv:far", &far), ("kv:near", &good)]),
+        snapshot("WORSE", &[("kv:snap", &far)]),
+    ]);
+    let mut state = ScopeState::default();
+    assert_eq!(pull_at(&mut state, &folder, fixed_now()), 2);
+    for (now, label) in [
+        (fixed_now(), "the next cycle"),
+        (fixed_now() + 9 * DAY, "9 days later"),
+    ] {
+        assert_eq!(
+            pull_at(&mut state, &folder, now),
+            0,
+            "{label}: a held file is read again before its retry time"
+        );
+        assert!(state.records.contains_key("kv:near"));
+        assert!(!state.records.contains_key("kv:far"));
+        assert!(!state.records.contains_key("kv:snap"));
+        assert_eq!(state.vv.get("AHEAD").copied().unwrap_or(0), 0, "{label}");
+        assert_eq!(state.vv.get("WORSE").copied().unwrap_or(0), 0, "{label}");
+    }
+    let later = fixed_now() + 11 * DAY;
+    assert_eq!(pull_at(&mut state, &folder, later), 2);
+    assert_eq!(state.records["kv:far"].h, far);
+    assert_eq!(state.records["kv:snap"].h, far);
+    assert_eq!(state.vv["AHEAD"], 1);
+    assert_eq!(state.vv["WORSE"], 1);
+    assert!(state.extra.is_empty());
+    assert!(state.held.is_empty());
+    assert_eq!(
+        pull_at(&mut state, &folder, later),
+        0,
+        "an applied file is not read again"
+    );
+}
+
+#[test]
+fn a_stamp_from_the_year_9999_takes_no_read_budget_however_many_cycles_pass() {
+    let year_9999 = format_hlc(253_402_300_799_000, 0, "AHEAD");
+    let good = format_hlc(fixed_now() - 5_000, 0, "NEWER");
+    let held = log("AHEAD", 1, &[("kv:far", &year_9999)]);
+    let newer = |seq: u64| log("NEWER", seq, &[(&format!("kv:{seq:03}"), &good)]);
+    let folder = Folder::with_budget(
+        std::slice::from_ref(&held),
+        held.len() + newer(100).len() - 1,
+    );
+    let mut here = Device::new(Clock::with_now("HERE", None, fixed_now));
+    assert_eq!(here.cycle(&folder), 1);
+    for seq in 100..200 {
+        let served = *folder.served.borrow();
+        folder.write("app", &newer(seq)).unwrap();
+        assert_eq!(here.cycle(&folder), 0);
+        assert_eq!(*folder.served.borrow() - served, 1, "log {seq}");
+        assert!(here.state.records.contains_key(&format!("kv:{seq:03}")));
+    }
+    assert!(!here.state.records.contains_key("kv:far"));
+    assert_eq!(here.state.held.len(), 1);
+}
+
+fn device_with_a_movable_clock() -> (Device, Arc<AtomicI64>) {
+    let wall = Arc::new(AtomicI64::new(fixed_now()));
+    let read = Arc::clone(&wall);
+    let clock = Clock::with_clock("HERE", None, Arc::new(move || read.load(Ordering::Relaxed)));
+    (Device::new(clock), wall)
+}
+
+#[test]
+fn a_mixed_file_lands_each_record_in_its_time_and_counts_each_refusal_once() {
+    let near = format_hlc(fixed_now() - 5_000, 0, "AHEAD");
+    let far = format_hlc(fixed_now() + 40 * DAY, 0, "AHEAD");
+    let farther = format_hlc(fixed_now() + 800 * DAY, 0, "AHEAD");
+    let ops = [
+        ("kv:near", near.as_str()),
+        ("kv:far", &far),
+        ("kv:farther", &farther),
+        ("kv:odd", "garbage"),
+    ];
+    let folder = Folder::with(&[log("AHEAD", 1, &ops)]);
+    let (mut here, wall) = device_with_a_movable_clock();
+    for (days, refused, landed) in [
+        (0, 3, &["kv:near"][..]),
+        (9, 0, &["kv:near"]),
+        (11, 0, &["kv:near", "kv:far"]),
+        (769, 0, &["kv:near", "kv:far"]),
+        (771, 0, &["kv:near", "kv:far", "kv:farther"]),
+    ] {
+        let at = fixed_now() + days * DAY;
+        wall.store(at, Ordering::Relaxed);
+        assert_eq!(here.cycle_at(&folder, at), refused, "day {days}");
+        let keys: Vec<&str> = here.state.records.keys().map(String::as_str).collect();
+        assert_eq!(keys, landed, "day {days}");
+        assert_eq!(here.state.vv.get("AHEAD").copied().unwrap_or(0), 0);
+    }
+    assert!(here.state.held.is_empty());
+}
+
+#[test]
+fn reading_a_held_file_again_does_not_bring_back_what_was_deleted_since() {
+    let near = format_hlc(fixed_now() - 5_000, 0, "AHEAD");
+    let far = format_hlc(fixed_now() + 40 * DAY, 0, "AHEAD");
+    let records = [("kv:near", near.as_str()), ("kv:far", &far)];
+    for payload in [log("AHEAD", 1, &records), snapshot("AHEAD", &records)] {
+        let folder = Folder::with(&[payload]);
+        let (mut here, wall) = device_with_a_movable_clock();
+        here.cycle(&folder);
+        here.local.shift_remove("kv:near").unwrap();
+        for days in [0, 5] {
+            let at = fixed_now() + days * DAY;
+            wall.store(at, Ordering::Relaxed);
+            here.local.insert("kv:mine".into(), json!({"day": days}));
+            let options = ScopeOptions {
+                tombstone_ttl: DAY,
+                ..compacting()
+            };
+            here.cycle_with(&folder, at, options);
+        }
+        assert!(!here.state.records.contains_key("kv:near"));
+        let later = fixed_now() + 11 * DAY;
+        wall.store(later, Ordering::Relaxed);
+        here.cycle_at(&folder, later);
+        assert!(here.state.records.contains_key("kv:far"));
+        assert!(!here.state.records.contains_key("kv:near"));
+    }
+}
+
+#[test]
+fn a_clock_far_behind_loses_nothing_once_it_is_set_right() {
+    let good = format_hlc(fixed_now() - 5_000, 0, "GOOD");
+    for behind in [fixed_now() - 2 * 365 * DAY, 978_307_200_000, 0] {
+        let folder = Folder::with(&[
+            log("GOOD", 1, &[("kv:a", &good)]),
+            snapshot("OTHER", &[("kv:b", &good)]),
+        ]);
+        let mut state = ScopeState::default();
+        assert_eq!(pull_at(&mut state, &folder, behind), 2);
+        assert!(state.records.is_empty());
+        let mut state = ScopeState::from_value(&state.to_value()).unwrap();
+        assert_eq!(pull_at(&mut state, &folder, behind + DAY), 0);
+        assert_eq!(pull_at(&mut state, &folder, fixed_now()), 2);
+        assert!(state.records.contains_key("kv:a"));
+        assert!(state.records.contains_key("kv:b"));
+        assert_eq!((state.vv["GOOD"], state.vv["OTHER"]), (1, 1));
+    }
+}
+
+#[test]
+fn logs_behind_a_held_record_keep_bounded_state_and_catch_up_after() {
+    let far = format_hlc(fixed_now() + 40 * DAY, 0, "AHEAD");
+    let good = format_hlc(fixed_now() - 5_000, 0, "AHEAD");
+    let later_logs = MOST_HELD_SEQS as u64 + 500;
+    let mut payloads = vec![log_at("AHEAD", 1, fixed_now(), &[("kv:far", &far)])];
+    payloads.extend(
+        (2..=later_logs + 1).map(|seq| log_at("AHEAD", seq, fixed_now(), &[("kv:near", &good)])),
+    );
+    let folder = Folder::with(&payloads);
+    let mut state = ScopeState::default();
+    pull_at(&mut state, &folder, fixed_now());
+    assert_eq!(state.vv.get("AHEAD").copied().unwrap_or(0), 0);
+    assert!(state.extra["AHEAD"].len() <= MOST_HELD_SEQS);
+    assert_eq!(
+        pull_at(&mut state, &folder, fixed_now()),
+        0,
+        "nothing is read again before the held log's retry time"
+    );
+    assert!(state.extra["AHEAD"].len() <= MOST_HELD_SEQS);
+    pull_at(&mut state, &folder, fixed_now() + 11 * DAY);
+    assert_eq!(state.records["kv:far"].h, far);
+    assert_eq!(state.vv["AHEAD"], MOST_HELD_SEQS as u64 + 1);
+    assert!(state.extra.is_empty());
 }

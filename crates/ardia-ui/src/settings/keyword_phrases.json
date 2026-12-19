@@ -58,6 +58,7 @@
   "appearance.hideToolbarWhileScrolling": ["hide toolbar", "auto hide toolbar", "toolbar hides", "address bar hides", "collapse", "compact", "scroll", "shrink", "shrinking", "address bar shrinks", "toolbar shrinks", "page shifts", "page jumps"],
   "tabs.buttons": ["toggle sidebar", "sidebar button", "hide tabs button", "show the hide tabs button", "clear unpinned tabs", "close all tabs", "clear today", "divider", "arc", "show clear button", "clear button"],
   "tabs.badges": ["unread", "badge", "badges", "bubble", "bubbles", "count", "notification", "notifications", "notis", "dot", "red", "gmail", "inbox", "messages", "arc", "show unread counts on tabs", "pinned tiles", "favorites", "indicators", "unread count", "speaker", "audio", "muted", "playing", "clean", "dia", "show tab status on top apps", "unread counts", "tab status"],
+  "tabs.keepLoadedTabsInCollapsedGroups": ["groups", "nested folders", "collapse", "expanded", "sleeping", "unloaded", "memory saver"],
   "tabs.sleepingTabs": ["unloaded", "asleep", "sleeping", "discarded", "dim", "grey", "gray", "inactive", "pinned", "closed", "fade icons of unloaded tabs", "strikethrough", "strike", "line through", "crossed out", "memory saver", "title", "strike through sleeping tabs", "fade", "strike through"],
   "tabs.closedTopAppTiles": ["pinned tiles", "favorites", "top apps", "tile", "tiles", "background", "closed", "open", "unloaded", "faded", "contrast", "prominent", "quiet", "subtle", "dia"],
   "tabs.balancedTopApps": ["pinned tiles", "favorites", "grid", "columns", "rows", "arc"],

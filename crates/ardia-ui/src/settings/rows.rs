@@ -899,6 +899,10 @@ pub const ROWS: &[Row] = &[
     row("tabs.badges", Tabs, "Tabs and Top Apps", "Unread badges", Control::Custom(C::Badges))
         .says("Show unread counts on tabs and Top Apps.")
         .keys("unread badge badges bubble count notification notifications dot red gmail inbox messages arc show unread counts on tabs pinned tiles favorites indicators"),
+    row("tabs.keepLoadedTabsInCollapsedGroups", Tabs, "Tabs and Top Apps", "Keep loaded tabs visible in collapsed groups", Toggle("keepLoadedTabsInCollapsedGroups"))
+        .explains("Sleeping tabs leave the collapsed view and stay in the group.")
+        .keys("groups nested folders collapse expanded sleeping unloaded memory saver")
+        .when(When::Sidebar, ""),
     row("tabs.sleepingTabs", Tabs, "Tabs and Top Apps", "Sleeping and unloaded tabs", Control::Custom(C::SleepingTabs))
         .says("How tabs whose page isn't loaded look.")
         .keys("unloaded asleep sleeping discarded dim grey gray inactive fade icons of unloaded tabs strikethrough strike line through crossed out memory saver strike through sleeping tabs fade faded title fade titles"),

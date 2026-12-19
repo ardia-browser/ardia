@@ -865,6 +865,7 @@
   "interfaceScale": 1,
   "interfaceStyle": "glass",
   "keepActiveSites": [],
+  "keepLoadedTabsInCollapsedGroups": false,
   "language": "system",
   "launchActions": [],
   "littleArdiaOpensNewTabLinks": true,

@@ -631,6 +631,15 @@
   "synced": true
  },
  {
+  "key": "keepLoadedTabsInCollapsedGroups",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "closedTopAppTiles",
   "schema": {
    "type": "boolean"

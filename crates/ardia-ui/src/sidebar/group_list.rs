@@ -482,10 +482,11 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
     let label = SharedString::from(label_of(c, group));
     let p = *c.p;
     let collapsed = group.collapsed;
+    let keep_loaded = c.state.settings.keep_loaded_tabs_in_collapsed_groups;
     let renaming = matches!(&c.ui.rename, Some(RenameTarget::Group(id)) if *id == group.id);
     let toggle = Msg::Store(Action::UpdateGroup {
         group: group.id.clone(),
-        patch: if !collapsed || !shows_extra {
+        patch: if !collapsed || !shows_extra || keep_loaded {
             GroupPatch {
                 collapsed: Some(!collapsed),
                 ..GroupPatch::default()

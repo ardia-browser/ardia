@@ -1,4 +1,4 @@
-// Copyright 2026 Ardia. Apache-2.0.
+// Copyright 2026 Ardia. Ardia Source License 1.0 (see LICENSE.Ardia).
 
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"

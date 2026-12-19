@@ -226,6 +226,12 @@ Monthly donors who asked to be listed are on [ardia.dev](https://ardia.dev/#spon
 ## License
 
 Ardia as distributed is licensed under the [GNU General Public License v3](LICENSE), because its engine is built
-with GPL-3.0 patches. Ardia's own source files are under the [Apache License 2.0](LICENSE.Apache-2.0). It builds on
-Chromium, carries a few of the Chromium Embedded Framework's patches to Chromium (BSD-3-Clause), and bundles uBlock
-Origin, each under its own license; see [NOTICE](NOTICE). Every release links its source.
+with Helium's GPL-3.0 patches. A build that includes those patches is under GPL-3.0 alone, which allows no further
+restrictions. Ardia's own source files, on their own, are under the [Ardia Source License](LICENSE.Ardia):
+permissive, Apache-2.0-style terms for everyone, except that Anthropic, PBC and its affiliates may not use the
+repository's contents for any commercial use or to generate commercial activity. It does not restrict using Claude
+with Ardia, or using Claude to work on this repository. Code in `third_party/` and the upstream components in
+[NOTICE](NOTICE) keep their own licenses, and [LICENSE.Apache-2.0](LICENSE.Apache-2.0) covers the third-party
+Apache-2.0 components there. It builds on Chromium, carries a few of the Chromium Embedded Framework's patches to
+Chromium (BSD-3-Clause), and bundles uBlock Origin, each under its own license; see [NOTICE](NOTICE). Every release
+links its source.

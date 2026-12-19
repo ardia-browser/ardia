@@ -596,6 +596,12 @@ function agentDocFiles() {
     .map((path) => [path, readFileSync(REPO + path, "utf8")]);
 }
 
+const STALE_FIRST_PARTY_LICENSE = /^.{0,8}Copyright\b[^\n]*\bArdia\b[^\n]*\bApache\b/m;
+
+function staleFirstPartyLicenseHeaders(files) {
+  return files.filter(([, src]) => STALE_FIRST_PARTY_LICENSE.test(src.split("\n", 5).join("\n"))).map(([path]) => path);
+}
+
 function git(args, input) {
   const result = spawnSync("git", args, { cwd: REPO, input, maxBuffer: 1 << 30 });
   if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
@@ -1320,6 +1326,19 @@ if (ARGS.includes("--expired")) {
   test("agent docs reference existing repository paths", () => {
     const dead = deadAgentDocPaths(REPO, agentDocFiles());
     assert.deepEqual(dead, [], `Dead repository paths in AGENTS.md / .agents/guides/*.md:\n${dead.join("\n")}`);
+  });
+  test("Ardia's own license headers name LICENSE.Ardia, never Apache-2.0 (#12214)", () => {
+    assert.deepEqual(
+      staleFirstPartyLicenseHeaders([
+        ["a.cc", "// Copyright 2026 Ardia. Apache-2.0.\n#include <a>\n"],
+        ["b.cc", "// Copyright 2026 Ardia. Ardia Source License 1.0 (see LICENSE.Ardia).\n"],
+        ["c.js", "/*\n * Copyright (c) 2010 Arc90 Inc\n * Licensed under the Apache License, Version 2.0\n */\n"],
+        ["d.py", "import os\n\n\n\n\n# Copyright 2026 Ardia. Apache-2.0.\n"],
+      ]),
+      ["a.cc"],
+    );
+    const stale = staleFirstPartyLicenseHeaders(workingTreeFiles());
+    assert.deepEqual(stale, [], `First-party headers still offering Apache-2.0; use "Copyright 2026 Ardia. Ardia Source License 1.0 (see LICENSE.Ardia).":\n${stale.join("\n")}`);
   });
   test("conventions hold, except what the baseline lists", (t) => {
     const baseline = JSON.parse(readFileSync(REPO + BASELINE_PATH, "utf8"));

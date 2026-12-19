@@ -1,4 +1,4 @@
-// Copyright 2026 Ardia. Apache-2.0.
+// Copyright 2026 Ardia. Ardia Source License 1.0 (see LICENSE.Ardia).
 
 #ifndef CHROME_BROWSER_ARDIA_AC_CLI_TAB_OPS_INTERNAL_H_
 #define CHROME_BROWSER_ARDIA_AC_CLI_TAB_OPS_INTERNAL_H_

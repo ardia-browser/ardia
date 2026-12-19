@@ -22,5 +22,5 @@ and centered on white, except for Kagi (orange, `#FFB319`) and Perplexity (black
 | `yandex` | <https://yandex.com/apple-touch-icon.png> |
 
 The providers retain their rights in their respective marks. Ardia's
-[source license](../../LICENSE.Apache-2.0) does not grant rights to these logos.
+[source license](../../LICENSE.Ardia) does not grant rights to these logos.
 The source records above do not establish permission to redistribute them.

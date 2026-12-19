@@ -1,4 +1,4 @@
-// Copyright 2026 Ardia. Apache-2.0.
+// Copyright 2026 Ardia. Ardia Source License 1.0 (see LICENSE.Ardia).
 
 #pragma once
 #include <cstdint>

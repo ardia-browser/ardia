@@ -20,7 +20,7 @@ export const FACTS: { term: string; value: string; href?: string }[] = [
   { term: "AI & Agents", value: "The desktop browser has no built-in AI. The optional CLI works with Claude Code and Codex." },
   { term: "Sync", value: "End-to-end encrypted through your own iCloud Drive or local folder" },
   { term: "Price", value: "Free" },
-  { term: "License", value: "GPL-3.0 (Ardia’s own code: Apache-2.0)" },
+  { term: "License", value: "GPL-3.0 (Ardia’s own code: Ardia Source License)" },
   { term: "First release", value: FIRST_RELEASE },
   { term: "Made by", value: MAKER },
   { term: "Website", value: SITE, href: `https://${SITE}` },

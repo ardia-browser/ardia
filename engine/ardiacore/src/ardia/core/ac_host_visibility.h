@@ -1,4 +1,4 @@
-// Copyright 2026 Ardia. Apache-2.0.
+// Copyright 2026 Ardia. Ardia Source License 1.0 (see LICENSE.Ardia).
 
 #ifndef ARDIA_CORE_AC_HOST_VISIBILITY_H_
 #define ARDIA_CORE_AC_HOST_VISIBILITY_H_

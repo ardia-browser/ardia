@@ -391,7 +391,9 @@ answering for it. End the PR description with the model and harness that did the
 
 ## License
 
-Ardia's own files are Apache-2.0, and Ardia as distributed is GPL-3.0 (see NOTICE). Before your first pull request
-is merged you sign the [Contributor License Agreement](CLA.md): you keep the copyright in your work and license it to
-the project, including the right to relicense it, commercially as well. The CLA bot asks on your pull request, and
-signing is one comment.
+Ardia's own files are under the [Ardia Source License](LICENSE.Ardia): permissive for everyone, except that
+Anthropic, PBC and its affiliates may not use the repository's contents for commercial use or to generate commercial
+activity. Using Claude or Claude Code with Ardia, or to write your contributions, is fine. Ardia as distributed is
+GPL-3.0 (see NOTICE). Before your first pull request is merged you sign the [Contributor License Agreement](CLA.md):
+you keep the copyright in your work and license it to the project, including the right to relicense it, commercially
+as well. The CLA bot asks on your pull request, and signing is one comment.

@@ -1,4 +1,4 @@
-// Copyright 2026 Ardia. Apache-2.0.
+// Copyright 2026 Ardia. Ardia Source License 1.0 (see LICENSE.Ardia).
 
 #ifndef ARDIA_CORE_AC_VIDEO_UPSCALER_INTERNAL_H_
 #define ARDIA_CORE_AC_VIDEO_UPSCALER_INTERNAL_H_

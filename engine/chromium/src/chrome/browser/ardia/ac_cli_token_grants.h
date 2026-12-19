@@ -1,4 +1,4 @@
-// Copyright 2026 Ardia. Apache-2.0.
+// Copyright 2026 Ardia. Ardia Source License 1.0 (see LICENSE.Ardia).
 
 #ifndef CHROME_BROWSER_ARDIA_AC_CLI_TOKEN_GRANTS_H_
 #define CHROME_BROWSER_ARDIA_AC_CLI_TOKEN_GRANTS_H_

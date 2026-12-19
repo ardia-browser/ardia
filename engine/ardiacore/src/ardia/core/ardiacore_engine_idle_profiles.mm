@@ -28,6 +28,7 @@
 #include "components/performance_manager/public/performance_manager.h"
 #include "content/public/browser/web_contents.h"
 #include "ardia/core/ac_browser.h"
+#include "ardia/core/ac_discard_veto.h"
 #import "ardia/core/ardiacore_api_internal.h"
 #import "ardia/core/ardiacore_internal.h"
 
@@ -60,7 +61,7 @@ bool SleepsOrCanSleep(content::WebContents* contents, bool sleep) {
   if (contents->WasDiscarded()) {
     return true;
   }
-  if (contents->NeedToFireBeforeUnload()) {
+  if (ardiacore::HasActiveBeforeUnloadHandler(contents)) {
     return false;
   }
   if (!PerformanceManager::IsAvailable()) {

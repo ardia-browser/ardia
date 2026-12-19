@@ -21,6 +21,8 @@ enum class DiscardVeto {
 
 inline constexpr int kSleptPastSoftKeeps = 200;
 
+bool HasActiveBeforeUnloadHandler(content::WebContents* contents);
+
 std::vector<DiscardVeto> DiscardVetoesFor(content::WebContents* contents);
 
 void NotePostedDocument(content::NavigationHandle* handle);

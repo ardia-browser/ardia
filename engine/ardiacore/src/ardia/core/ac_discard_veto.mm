@@ -111,19 +111,6 @@ bool RunsDownload(content::WebContents* contents) {
   return false;
 }
 
-bool HasBeforeUnloadHandler(content::WebContents* contents) {
-  bool found = false;
-  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost(
-      [&found](content::RenderFrameHost* frame) {
-        found = found ||
-                (frame->IsRenderFrameLive() &&
-                 frame->GetSuddenTerminationDisablerState(
-                     blink::mojom::SuddenTerminationDisablerType::
-                         kBeforeUnloadHandler));
-      });
-  return found;
-}
-
 bool PageVetoed(const performance_manager::PageNode* page) {
   if (g_bypassed) {
     return false;
@@ -149,6 +136,23 @@ bool MemorySaverKeepsPage(const performance_manager::PageNode* page) {
 
 }
 
+bool HasActiveBeforeUnloadHandler(content::WebContents* contents) {
+  if (!contents) {
+    return false;
+  }
+  bool found = false;
+  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost(
+      [&found](content::RenderFrameHost* frame) {
+        found = found ||
+                (frame->IsRenderFrameLive() &&
+                 frame->HasStickyUserActivation() &&
+                 frame->GetSuddenTerminationDisablerState(
+                     blink::mojom::SuddenTerminationDisablerType::
+                         kBeforeUnloadHandler));
+      });
+  return found;
+}
+
 std::vector<DiscardVeto> DiscardVetoesFor(content::WebContents* contents) {
   std::vector<DiscardVeto> vetoes;
   if (!contents) {
@@ -157,7 +161,7 @@ std::vector<DiscardVeto> DiscardVetoesFor(content::WebContents* contents) {
   if (PostedDocument::GetForCurrentDocument(contents->GetPrimaryMainFrame())) {
     vetoes.push_back(DiscardVeto::kPostedDocument);
   }
-  if (HasBeforeUnloadHandler(contents)) {
+  if (HasActiveBeforeUnloadHandler(contents)) {
     vetoes.push_back(DiscardVeto::kBeforeUnload);
   }
   if (RunsDownload(contents)) {

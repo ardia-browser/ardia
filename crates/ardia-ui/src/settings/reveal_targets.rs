@@ -1,6 +1,6 @@
 use ardia_state::BrowserState;
 use ardia_state::model::TabLayout;
-use ardia_state::settings::{NewTabOpens, Settings};
+use ardia_state::settings::{NewTabCommandBar, NewTabOpens, Settings};
 
 use super::rows::{self, Row, System, When};
 
@@ -38,13 +38,25 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         When::CentredCommandBar if !minimalism => "appearance.commandBarPlacement",
         When::Framed if !minimalism => "appearance.pageFrame",
         When::NewTabPage if settings.new_tab_opens != NewTabOpens::Page => "tabs.newTabOpens",
+        When::NewTabCommandBar if settings.new_tab_opens != NewTabOpens::CommandBar => {
+            "appearance.newTabOpens"
+        }
+        When::CompactNewTabCommandBar if settings.new_tab_opens != NewTabOpens::CommandBar => {
+            "appearance.newTabOpens"
+        }
+        When::CompactNewTabCommandBar
+            if settings.new_tab_command_bar != NewTabCommandBar::Compact =>
+        {
+            "appearance.newTabCommandBar"
+        }
         When::Minimalism
         | When::StandardLayout
         | When::SidebarAddress
         | When::ToolbarAddress
         | When::CentredCommandBar
         | When::Framed
-        | When::NewTabPage => "appearance.minimalismMode",
+        | When::NewTabPage
+        | When::CompactNewTabCommandBar => "appearance.minimalismMode",
         When::NeverCleansUp => "tabs.cleanUp",
         When::SharedDownloads | When::SeparateDownloads => "general.separateDownloadFolders",
         When::KeptSites | When::MemorySaver => "advanced.memorySaver",

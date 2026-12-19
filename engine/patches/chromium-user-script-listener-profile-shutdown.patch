@@ -1,0 +1,38 @@
+Clears a shutting-down profile from `UserScriptListener::profile_data_` and re-checks readiness (#7318).
+`UserScriptListener` is a process-wide singleton keyed on `content::BrowserContext*`. When a profile loads
+extensions with content scripts (such as uBlock Origin), `OnExtensionLoaded` marks its entry
+`user_scripts_ready = false` and sets `user_scripts_ready_ = false`. If that profile is destroyed before
+`OnScriptsLoaded` fires (for example when closing the last window destroys the idle `Default` profile and
+a transient reload-and-destroy cycle runs), `UserScriptListener::OnShutdown(ExtensionRegistry*)` only
+removed the registry observation without erasing the dead `BrowserContext*` from `profile_data_`
+(`ProfileDestroyed` was declared in `user_script_listener.h` but never defined or called). That left a
+permanent `user_scripts_ready == false` entry with `<all_urls>` patterns, causing `UserScriptListener::Throttle`
+to return `DEFER` forever for every subsequent HTTP(S) navigation in the process. Defining `ProfileDestroyed`
+and calling it from `OnShutdown` erases the shutting-down profile's entry and resumes any waiting throttles
+when all remaining profiles are ready. Removable when upstream Chromium erases shutting-down profiles from
+`UserScriptListener::profile_data_` in `OnShutdown`.
+
+--- a/chrome/browser/extensions/user_script_listener.cc
++++ b/chrome/browser/extensions/user_script_listener.cc
+@@ -182,6 +182,13 @@
+   CHECK(!context->IsOffTheRecord(), base::NotFatalUntil::M161);
+ 
+   profile_data_[context].user_scripts_ready = true;
++  CheckIfAllUserScriptsReady();
++}
++
++void UserScriptListener::ProfileDestroyed(content::BrowserContext* context) {
++  if (profile_data_.erase(context) == 0) {
++    return;
++  }
+   CheckIfAllUserScriptsReady();
+ }
+ 
+@@ -286,6 +293,7 @@
+ 
+ void UserScriptListener::OnShutdown(ExtensionRegistry* registry) {
+   extension_registry_observations_.RemoveObservation(registry);
++  ProfileDestroyed(registry->browser_context());
+ }
+ 
+ }  // namespace extensions

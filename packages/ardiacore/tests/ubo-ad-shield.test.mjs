@@ -13,7 +13,7 @@ const SCRIPTS = {
   ardiacore: new URL("../scripts/ubo.sh", import.meta.url),
   gpui: new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url),
 };
-const UBO_PATCHES = { ardiacore: "47", gpui: "47" };
+const UBO_PATCHES = { ardiacore: "48", gpui: "48" };
 const BAIT_CLASSES = ["advert-sidebar", "adrectangle"];
 const BAIT_STYLE = "display:block;position:absolute;left:-9999px;top:-9999px;width:300px;height:250px;visibility:visible";
 
@@ -345,6 +345,32 @@ async function assertSnapshotCache(source, name) {
     await cache.set({ [KEY]: { rev: 12 } });
     assert.deepEqual(await read(), { rev: 12 }, name);
     assert.deepEqual(held(), [local.get(KEY)], `${name}: recovery clears the invalidation`);
+  }
+
+  for (const action of ["replace", "remove"]) {
+    for (const outage of ["both stores", "storage.local"]) {
+      faults.indexedDB = true;
+      await cache.set({ [KEY]: { rev: 13 } });
+      faults.indexedDB = outage === "both stores";
+      faults.local = true;
+      if (action === "replace") await cache.set({ [KEY]: { rev: 14 } });
+      else await cache.remove(KEY);
+      faults.local = false;
+      faults.indexedDB = false;
+      assert.equal(local.get(KEY), 'packed:{"rev":13}', name);
+      assert.deepEqual(await cache.get(KEY), {}, `${name}: failed ${action} with ${outage} down never serves the stale local copy`);
+      if (outage === "storage.local") {
+        faults.indexedDB = true;
+        await cache.set({ [KEY]: { rev: 14 } });
+        assert.deepEqual(await read(), { rev: 14 }, name);
+        faults.indexedDB = false;
+        assert.deepEqual(held(), [`${KEY}#invalid`], `${name}: the outage kept the older invalidation`);
+        assert.deepEqual(await read(), { rev: 14 }, `${name}: a local copy saved after failed ${action} survives IndexedDB recovery`);
+      }
+      await cache.set({ [KEY]: { rev: 15 } });
+      assert.deepEqual(await read(), { rev: 15 }, name);
+      assert.deepEqual(held(), [local.get(KEY)], `${name}: the rewrite after ${outage} failed leaves only its record`);
+    }
   }
 
   const purged = [...(await cache.keys(/^cache\/selfie\/static/))];

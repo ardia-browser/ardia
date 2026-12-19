@@ -7,7 +7,7 @@ UBO_REPO="imputnet/uBlock"
 UBO_VERSION="1.77.4-5"
 UBO_SHA256="68c7014112b227071e2c754e3fe840d6f6c224b487584227abd6e2a4aba749da"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="47"
+UBO_PATCH="48"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 installed() { [ -f "$ubo/.version" ] && [ "$(cat "$ubo/.version")" = "$stamp" ]; }
@@ -178,6 +178,7 @@ patch("js/cachestorage.js",
 """,
       """    const { get, set, remove, clear } = api;
     const isSnapshot = key => key.startsWith('cache/selfie/staticArdia3');
+    const unpublished = new Set();
     let snapshotTail = Promise.resolve();
 
     const snapshotTurn = task => {
@@ -197,12 +198,20 @@ patch("js/cachestorage.js",
         return cacheAPIs.indexedDB.remove(dropped);
     };
 
+    const fingerprint = async record => {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${record}`));
+        return btoa(String.fromCharCode(...new Uint8Array(digest)));
+    };
+
     const updateSnapshotIndex = async (key, change, kept) => {
         try {
             await change;
+            unpublished.delete(key);
         } catch (reason) {
+            unpublished.add(key);
             kept = `${key}#invalid`;
-            await cacheAPIs.indexedDB.set({ [kept]: true });
+            const status = await extensionStorage.get(key).then(bin => fingerprint(bin?.[key]), ( ) => true);
+            await cacheAPIs.indexedDB.set({ [kept]: status });
             throw reason;
         } finally {
             await dropSnapshotRecords(key, kept);
@@ -210,13 +219,14 @@ patch("js/cachestorage.js",
     };
 
     const readSnapshot = async key => {
+        if ( unpublished.has(key) ) { return; }
         const bin = await extensionStorage.get(key) || {};
         const record = bin[key];
         if ( record === undefined ) { return; }
         if ( typeof record !== 'string' || record.startsWith(`${key}#`) === false ) {
             const invalid = `${key}#invalid`;
-            const status = await cacheAPIs.indexedDB.get([ invalid ]);
-            if ( status?.[invalid] === true ) { return; }
+            const status = (await cacheAPIs.indexedDB.get([ invalid ]))?.[invalid];
+            if ( status === true || typeof status === 'string' && status === await fingerprint(record) ) { return; }
             await decompress(bin, key);
             return bin[key];
         }

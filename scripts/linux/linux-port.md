@@ -787,6 +787,7 @@ restore the packaged artwork. Leave any other file or link at that path in place
 
 ```bash
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
+data="${data%/}"
 icon="$data/icons/hicolor/256x256/apps/ardia.png"
 if [ "$(readlink -- "$icon")" = "$data/ardia-gpui/launcher-icon.png" ]; then
   unlink -- "$icon"

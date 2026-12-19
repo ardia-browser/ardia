@@ -144,8 +144,9 @@ object ZapScripts {
       previous.forEach(function (_, el) { if (!el.isConnected) restore(el); });
       valid.forEach(function (selector) {
         document.querySelectorAll(selector).forEach(function (el) {
-          if (previous.has(el)) return;
-          previous.set(el, {value:el.style.display, priority:el.style.getPropertyPriority("display")});
+          if (!previous.has(el)) {
+            previous.set(el, {value:el.style.display, priority:el.style.getPropertyPriority("display")});
+          }
           el.style.setProperty("display", "none", "important");
         });
       });

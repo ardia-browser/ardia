@@ -17,13 +17,16 @@ inline std::optional<bool> LinuxReportCommits(const base::DictValue& input) {
 struct LinuxPageCommits {
   double at = 0;
   int http_status = 0;
+  int document_count = 0;
   void Note(double now_ms, int status) {
     at = now_ms;
     http_status = status;
+    ++document_count;
   }
   void Reset() {
     at = 0;
     http_status = 0;
+    document_count = 0;
   }
   void Report(base::DictValue& navigation) const {
     navigation.Set("committedAt", at);

@@ -3516,9 +3516,9 @@ namespace content {
 class NavigationEntry;
 class NavigationHandle {
  public:
-  bool IsInPrimaryMainFrame() const { return true; }
-  bool HasCommitted() const { return false; }
-  bool IsSameDocument() const { return false; }
+  bool IsInPrimaryMainFrame() const { return primary_; }
+  bool HasCommitted() const { return committed_; }
+  bool IsSameDocument() const { return same_document_; }
   bool IsDownload() const { return false; }
   bool IsErrorPage() const { return false; }
   int64_t GetNavigationId() const { return 0; }
@@ -3526,6 +3526,9 @@ class NavigationHandle {
   const GURL& GetURL() const { return url_; }
   const net::HttpResponseHeaders* GetResponseHeaders() const { return nullptr; }
   net::Error GetNetErrorCode() const { return net::OK; }
+  bool primary_ = true;
+  bool committed_ = false;
+  bool same_document_ = false;
   GURL url_;
 };
 }
@@ -4096,12 +4099,83 @@ void TestMainFrameStartWhileLoadingUpdatesVisibleUrl() {
   base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
 }
 
+void TestSameUrlReloadIncrementsDocumentCount() {
+  std::vector<SentEvent> sent;
+  DesktopTabObserverDelegate delegate;
+  delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+    sent.push_back({std::string(topic), std::move(payload)});
+  });
+  auto wc = std::make_unique<content::WebContents>(nullptr, 4);
+  wc->main_frame_.url_ = GURL("https://same.ardia.test/");
+  content::WebContentsObserver* observer =
+      DesktopTabObserver::Attach(wc.get(), "t-doc-count", std::move(delegate));
+  assert(observer != nullptr);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+  sent.clear();
+
+  const auto last_document_count = [&]() -> std::optional<int> {
+    for (auto it = sent.rbegin(); it != sent.rend(); ++it) {
+      const std::string* name = it->payload.FindString("name");
+      if (it->topic == "tab" && name && *name == "navigation") {
+        return it->payload.FindDict("data")->FindInt("documentCount");
+      }
+    }
+    return std::nullopt;
+  };
+
+  content::NavigationHandle initial;
+  initial.url_ = GURL("https://same.ardia.test/");
+  initial.committed_ = true;
+  observer->DidFinishNavigation(&initial);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+  assert(last_document_count() == 1);
+
+  sent.clear();
+  content::NavigationHandle hash;
+  hash.url_ = GURL("https://same.ardia.test/#top");
+  hash.committed_ = true;
+  hash.same_document_ = true;
+  observer->DidFinishNavigation(&hash);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+  assert(last_document_count() == 1);
+
+  sent.clear();
+  content::NavigationHandle subframe;
+  subframe.url_ = GURL("https://sub.ardia.test/");
+  subframe.primary_ = false;
+  subframe.committed_ = true;
+  observer->DidFinishNavigation(&subframe);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+  assert(!last_document_count().has_value());
+
+  sent.clear();
+  content::NavigationHandle aborted;
+  aborted.url_ = GURL("https://same.ardia.test/");
+  aborted.committed_ = false;
+  observer->DidFinishNavigation(&aborted);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+  assert(last_document_count() == 1);
+
+  sent.clear();
+  content::NavigationHandle reload;
+  reload.url_ = GURL("https://same.ardia.test/");
+  reload.committed_ = true;
+  reload.same_document_ = false;
+  observer->DidFinishNavigation(&reload);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+  assert(last_document_count() == 2);
+
+  wc.reset();
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+}
+
 int main() {
   TestDesktopDevToolsLifetime();
   TestDesktopTabObserverMediaSession();
   TestFaviconUpdatesIncludeClears();
   TestSubframeLoadsSendNoNavigation();
   TestMainFrameStartWhileLoadingUpdatesVisibleUrl();
+  TestSameUrlReloadIncrementsDocumentCount();
   return 0;
 }
 '''

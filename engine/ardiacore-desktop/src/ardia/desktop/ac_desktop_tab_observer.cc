@@ -339,6 +339,7 @@ void DesktopTabObserver::SendNavigation() {
   data.Set("canGoForward", controller.CanGoForward());
   data.Set("isLoading", shows_loading_ui);
   data.Set("committedUrl", contents->GetLastCommittedURL().spec());
+  data.Set("documentCount", document_count_);
   if (http_status_) {
     data.Set("httpStatus", http_status_);
   }
@@ -677,6 +678,7 @@ void DesktopTabObserver::DidFinishNavigation(content::NavigationHandle* handle) 
     }
   }
   if (handle->HasCommitted() && !handle->IsSameDocument()) {
+    ++document_count_;
     const net::HttpResponseHeaders* headers = handle->GetResponseHeaders();
     http_status_ = headers ? headers->response_code() : 0;
   }

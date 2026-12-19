@@ -9,8 +9,11 @@ sealed interface PasswordCsvRead {
 }
 
 object PasswordCsv {
-    const val LARGEST_FILE_BYTES = 8 * 1024 * 1024
-    const val MOST_LOGINS = 10_000
+    const val LARGEST_FILE_MB = 8
+    const val LARGEST_FILE_BYTES = LARGEST_FILE_MB * 1024 * 1024
+    const val MOST_LOGINS = 5_000
+    private const val HTTPS = "https://"
+    private const val HTTP_REALM = "httprealm"
     private val URL_KEYS = listOf("url", "login_uri", "website", "web site", "origin", "hostname", "login url")
     private val USER_KEYS = listOf("username", "login_username", "login", "user", "email", "user name")
     private val PASSWORD_KEYS = listOf("password", "login_password", "pass")
@@ -22,11 +25,19 @@ object PasswordCsv {
         val url = column(URL_KEYS) ?: return PasswordCsvRead.NotPasswords
         val password = column(PASSWORD_KEYS) ?: return PasswordCsvRead.NotPasswords
         val user = column(USER_KEYS)
+        val realm = header.indexOf(HTTP_REALM).takeIf { it >= 0 }
         val logins = ArrayList<CsvLogin>()
+        val seen = HashSet<Pair<String, String>>()
         var skipped = 0
         for (row in rows.drop(1)) {
-            val login = login(row.getOrNull(url), user?.let(row::getOrNull).orEmpty(), row.getOrNull(password))
-            if (login == null || logins.size >= MOST_LOGINS) skipped += 1 else logins += login
+            val formLogin = realm?.let(row::getOrNull).isNullOrEmpty()
+            val login = if (formLogin) login(row.getOrNull(url), user?.let(row::getOrNull).orEmpty(), row.getOrNull(password)) else null
+            if (login != null && logins.size < MOST_LOGINS && seen.add(login.origin to login.username)) {
+                logins += login
+            } else {
+                login?.password?.fill('\u0000')
+                skipped += 1
+            }
         }
         return PasswordCsvRead.Logins(logins, skipped)
     }
@@ -40,11 +51,11 @@ object PasswordCsv {
     }
 
     private fun lowercaseOrigin(url: String): String {
-        val pathAt = url.indexOfAny(charArrayOf('/', '?', '#'), "https://".length.coerceAtMost(url.length))
+        val pathAt = url.indexOfAny(charArrayOf('/', '?', '#'), HTTPS.length.coerceAtMost(url.length))
         return if (pathAt < 0) url.lowercase() else url.substring(0, pathAt).lowercase() + url.substring(pathAt)
     }
 
-    internal fun rows(text: String): List<List<String>> {
+    private fun rows(text: String): List<List<String>> {
         val rows = ArrayList<List<String>>()
         var row = ArrayList<String>()
         val field = StringBuilder()

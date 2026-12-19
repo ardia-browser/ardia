@@ -7,9 +7,7 @@ import com.ardia.logins.PasswordCsvRead
 import com.ardia.sync.LoginImport
 import com.ardia.sync.SyncController
 import java.io.ByteArrayOutputStream
-import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 internal sealed interface PasswordImportOutcome {
@@ -22,9 +20,12 @@ internal sealed interface PasswordImportOutcome {
     data object Unreadable : PasswordImportOutcome
 
     data object SyncNotReady : PasswordImportOutcome
+
+    data object DesktopTooLarge : PasswordImportOutcome
 }
 
 internal object PasswordImports {
+    private const val READ_CHUNK_BYTES = 64 * 1024
     val types = arrayOf("text/csv", "text/comma-separated-values", "application/csv", "text/plain")
 
     suspend fun run(context: Context, file: Uri): PasswordImportOutcome = withContext(Dispatchers.IO) {
@@ -33,33 +34,29 @@ internal object PasswordImports {
         } catch (error: Exception) {
             return@withContext PasswordImportOutcome.Unreadable
         } ?: return@withContext PasswordImportOutcome.TooLarge
-        val text = try {
-            bytes.toString(Charsets.UTF_8)
-        } finally {
-            bytes.fill(0)
-        }
-        when (val read = PasswordCsv.read(text)) {
+        when (val read = PasswordCsv.read(bytes.toString(Charsets.UTF_8))) {
             PasswordCsvRead.NotPasswords -> PasswordImportOutcome.NotPasswords
-            is PasswordCsvRead.Logins -> save(read)
+            is PasswordCsvRead.Logins -> try {
+                save(read)
+            } finally {
+                read.logins.forEach { it.password.fill('\u0000') }
+            }
         }
     }
 
     private suspend fun save(read: PasswordCsvRead.Logins): PasswordImportOutcome {
         if (read.logins.isEmpty()) return PasswordImportOutcome.Done(LoginImport(0, 0, 0), read.skipped)
-        val sync = SyncController.active?.takeIf { it.savesLogins }
-        if (sync == null) {
-            read.logins.forEach { it.password.fill('\u0000') }
-            return PasswordImportOutcome.SyncNotReady
-        }
-        val result = suspendCancellableCoroutine { done -> sync.importLogins(read.logins) { done.resume(it) } }
-        return if (result == null) PasswordImportOutcome.SyncNotReady else PasswordImportOutcome.Done(result, read.skipped)
+        val sync = SyncController.active?.takeIf { it.savesLogins } ?: return PasswordImportOutcome.SyncNotReady
+        if (!sync.listsEveryLogin) return PasswordImportOutcome.DesktopTooLarge
+        val result = sync.importLogins(read.logins) ?: return PasswordImportOutcome.SyncNotReady
+        return PasswordImportOutcome.Done(result, read.skipped)
     }
 
     private fun read(context: Context, file: Uri): ByteArray? {
         val stream = context.contentResolver.openInputStream(file) ?: throw IllegalStateException()
         return stream.use { input ->
             val out = ByteArrayOutputStream()
-            val buffer = ByteArray(64 * 1024)
+            val buffer = ByteArray(READ_CHUNK_BYTES)
             while (true) {
                 val count = input.read(buffer)
                 if (count < 0) break

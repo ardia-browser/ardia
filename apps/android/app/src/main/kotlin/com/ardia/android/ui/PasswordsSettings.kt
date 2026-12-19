@@ -30,7 +30,9 @@ import com.ardia.android.ArdiaRustApp
 import com.ardia.android.theme.MaterialType
 import com.ardia.design.ArdiaSymbols
 import com.ardia.logins.NativeLogins
+import com.ardia.logins.PasswordCsv
 import com.ardia.logins.PasswordsState
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -62,15 +64,29 @@ internal object PasswordsWords {
     const val importFooter = "Choose a CSV file exported from Google Password Manager or another browser. Imported passwords sync to your desktop."
     const val importNone = "This file has no passwords to import."
     const val importNotPasswords = "This file isn’t a password CSV. It needs url and password columns."
-    const val importTooLarge = "This file is larger than 8 MB."
+    val importTooLarge = "This file is larger than ${PasswordCsv.LARGEST_FILE_MB} MB."
     const val importUnreadable = "Ardia couldn’t read this file."
     const val importSyncNotReady = "Sync hasn’t loaded your desktop yet. Try again in a moment."
+    const val importDesktopTooLarge = "Your desktop has more passwords than this phone can check for duplicates. Import this file on your desktop instead."
 
     fun neverSaved(count: Int): String = when (count) {
         0 -> ""
         1 -> "1 site is never offered."
         else -> "%,d sites are never offered.".format(java.util.Locale.US, count)
     }
+
+    private fun counted(count: Int, one: String, many: String): String? = when (count) {
+        0 -> null
+        1 -> one
+        else -> many.format(Locale.US, count)
+    }
+
+    fun imported(imported: Int, existing: Int, skipped: Int, failed: Int): String = listOfNotNull(
+        counted(imported, "Imported 1 password.", "Imported %,d passwords."),
+        counted(existing, "1 was already saved.", "%,d were already saved."),
+        counted(skipped, "Skipped 1 row that repeats or that Ardia can’t use.", "Skipped %,d rows that repeat or that Ardia can’t use."),
+        counted(failed, "1 couldn’t be saved. Import the file again to retry.", "%,d couldn’t be saved. Import the file again to retry."),
+    ).joinToString(" ").ifEmpty { importNone }
 }
 
 internal fun passwordImportLine(outcome: PasswordImportOutcome): String = when (outcome) {
@@ -78,21 +94,8 @@ internal fun passwordImportLine(outcome: PasswordImportOutcome): String = when (
     PasswordImportOutcome.TooLarge -> PasswordsWords.importTooLarge
     PasswordImportOutcome.Unreadable -> PasswordsWords.importUnreadable
     PasswordImportOutcome.SyncNotReady -> PasswordsWords.importSyncNotReady
-    is PasswordImportOutcome.Done -> {
-        val result = outcome.result
-        listOfNotNull(
-            counted(result.imported, "Imported 1 password.", "Imported %,d passwords."),
-            counted(result.existing, "1 was already saved.", "%,d were already saved."),
-            counted(outcome.skipped, "Skipped 1 row Ardia can’t use.", "Skipped %,d rows Ardia can’t use."),
-            counted(result.failed, "1 couldn’t be saved. Import the file again to retry.", "%,d couldn’t be saved. Import the file again to retry."),
-        ).joinToString(" ").ifEmpty { PasswordsWords.importNone }
-    }
-}
-
-private fun counted(count: Int, one: String, many: String): String? = when (count) {
-    0 -> null
-    1 -> one
-    else -> many.format(java.util.Locale.US, count)
+    PasswordImportOutcome.DesktopTooLarge -> PasswordsWords.importDesktopTooLarge
+    is PasswordImportOutcome.Done -> outcome.result.let { PasswordsWords.imported(it.imported, it.existing, outcome.skipped, it.failed) }
 }
 
 internal enum class PasswordsView { Ready, SyncOff, Unread, Unsupported }

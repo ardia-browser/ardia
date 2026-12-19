@@ -284,6 +284,7 @@ fn the_gate_runs_a_queued_first_load_at_most_once() {
     run();
     let again = finish_first_load(&Live(page.clone()), ticket, restored_plan());
     assert_eq!(page.calls(), vec![Call::Restore(vec![1, 2, 3])]);
+    assert_eq!(*outcomes.borrow(), vec![FirstLoadOutcome::Restored]);
     assert_eq!(again, FirstLoadOutcome::Superseded);
 }
 

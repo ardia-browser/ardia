@@ -333,6 +333,19 @@ fn hidden_elements_are_per_host_validated_and_capped() {
             .is_empty()
     );
     assert_eq!(store.hidden_elements("other.example").unwrap().len(), 1);
+    store
+        .add_hidden_element("other.example", "#late", 7)
+        .unwrap();
+    assert_eq!(
+        store.take_hidden_selectors("OTHER.example").unwrap(),
+        [r#"aside[data-ad="1"]"#, "#late"]
+    );
+    assert!(
+        store
+            .take_hidden_selectors("other.example")
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

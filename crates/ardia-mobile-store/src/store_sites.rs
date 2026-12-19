@@ -170,6 +170,15 @@ impl Store {
             .write(move |tx| hidden_elements::remove(tx, &host, &selector))
     }
 
+    pub fn take_hidden_selectors(&self, host: &str) -> StoreResult<Vec<String>> {
+        let host = host.to_owned();
+        self.db.write(move |tx| {
+            let items = hidden_elements::list(tx, &host)?;
+            hidden_elements::clear_host(tx, &host)?;
+            Ok(items.into_iter().map(|item| item.selector).collect())
+        })
+    }
+
     pub fn clear_hidden_elements(&self, host: &str) -> StoreResult<u64> {
         let host = host.to_owned();
         self.db

@@ -977,3 +977,58 @@ fn with_tabs_shared_a_duplicated_folder_torn_off_and_moved_keeps_each_tab_in_one
         MoveGroup(127, None, false, None),
     ]);
 }
+
+#[test]
+fn moving_a_pinned_group_to_another_profile_keeps_its_split_linked_tab_unpinned() {
+    use Op::*;
+    let crafted = |tabs: Vec<CraftedTab>, groups: Vec<(Option<u8>, bool, bool)>| {
+        Box::new(Crafted {
+            tabs,
+            groups,
+            folders: 0,
+            splits: Vec::new(),
+            active: None,
+            wild: false,
+        })
+    };
+    let plain = (0, None, None, None, false);
+    replay(&[
+        RestoreCrafted(
+            0,
+            crafted(
+                vec![
+                    (0, Some(1), None, None, false),
+                    (0, Some(2), None, None, false),
+                ],
+                vec![(None, false, false), (None, false, false)],
+            ),
+            true,
+        ),
+        CreateProfile,
+        MoveGroupToProfile(0, 89, false),
+        CloseGroup(90),
+        OpenWindow(0, false),
+        CloseGroup(0),
+        Pin(187, 2),
+        Move(229, 31, 1),
+        Group(vec![44]),
+        RestoreCrafted(
+            0,
+            crafted(
+                vec![
+                    plain,
+                    (2, None, None, None, false),
+                    plain,
+                    plain,
+                    plain,
+                    plain,
+                ],
+                Vec::new(),
+            ),
+            true,
+        ),
+        DuplicateGroup(0),
+        SplitLinkTab(122, 56),
+        MoveGroupToProfile(30, 104, false),
+    ]);
+}

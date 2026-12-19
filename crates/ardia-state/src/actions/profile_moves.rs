@@ -148,6 +148,7 @@ impl Tx<'_> {
                 .iter()
                 .filter_map(|id| self.s.groups.get(id).cloned()),
         );
+        self.clear_split_origins_for(&g.tab_ids);
         let members: HashSet<&TabId> = g.tab_ids.iter().collect();
         let kept_splits: Vec<Arc<SplitView>> = self
             .s

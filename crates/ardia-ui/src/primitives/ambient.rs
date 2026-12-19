@@ -75,14 +75,17 @@ pub struct Clock {
     origin: Option<Instant>,
     started: Instant,
     hold: Hold<Duration>,
+    shown: Duration,
 }
 
 impl Clock {
     pub fn new(origin: Option<Instant>, now: Instant) -> Self {
+        let started = origin.unwrap_or(now);
         Clock {
             origin,
-            started: origin.unwrap_or(now),
+            started,
             hold: Hold::Running,
+            shown: now.saturating_duration_since(started),
         }
     }
 
@@ -90,13 +93,16 @@ impl Clock {
         if origin != self.origin {
             *self = Clock::new(origin, now);
         }
-        let step = self
-            .hold
-            .step(now.saturating_duration_since(self.started), gesturing);
+        let raw = now.saturating_duration_since(self.started);
+        let step = match (self.hold, gesturing) {
+            (Hold::Running, true) => self.hold.step(self.shown, true),
+            _ => self.hold.step(raw, gesturing),
+        };
         if step.resumed {
             self.started = now.checked_sub(step.elapsed).unwrap_or(now);
         }
         self.hold = step.hold;
+        self.shown = step.elapsed;
         step.elapsed
     }
 }
@@ -283,20 +289,12 @@ mod tests {
         let start = Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
         let mut clock = Clock::new(None, start);
-        assert_eq!(clock.tick(None, at(400), false), Duration::from_millis(400));
-        assert_eq!(clock.tick(None, at(500), true), Duration::from_millis(500));
-        assert_eq!(
-            clock.tick(None, at(2_000), true),
-            Duration::from_millis(500)
-        );
-        assert_eq!(
-            clock.tick(None, at(2_008), false),
-            Duration::from_millis(500)
-        );
-        assert_eq!(
-            clock.tick(None, at(2_108), false),
-            Duration::from_millis(600)
-        );
+        let ms = Duration::from_millis;
+        assert_eq!(clock.tick(None, at(400), false), ms(400));
+        assert_eq!(clock.tick(None, at(500), true), ms(400));
+        assert_eq!(clock.tick(None, at(2_000), true), ms(400));
+        assert_eq!(clock.tick(None, at(2_008), false), ms(400));
+        assert_eq!(clock.tick(None, at(2_108), false), ms(500));
     }
 
     #[test]
@@ -304,21 +302,35 @@ mod tests {
         let start = Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
         let mut clock = Clock::new(Some(start), start);
+        let ms = Duration::from_millis;
+        assert_eq!(clock.tick(Some(start), at(300), true), Duration::ZERO);
+        assert_eq!(clock.tick(Some(at(900)), at(1_000), true), ms(100));
+        assert_eq!(clock.tick(Some(at(900)), at(1_500), false), ms(100));
+        assert_eq!(clock.tick(Some(at(900)), at(1_600), false), ms(200));
+    }
+
+    #[test]
+    fn a_gesture_holds_the_step_last_shown_even_when_its_first_draw_lands_past_a_boundary() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let step = Duration::from_millis(1_000);
+        let shown_step = |elapsed: Duration| elapsed.as_millis() / step.as_millis();
+        let mut clock = Clock::new(None, start);
+        let before = clock.tick(None, at(900), false);
+        assert_eq!(shown_step(before), 0);
+        let held = clock.tick(None, at(1_000), true);
+        assert_eq!(shown_step(held), 0, "the switch due mid-gesture waits");
         assert_eq!(
-            clock.tick(Some(start), at(300), true),
-            Duration::from_millis(300)
+            until_next_step(held, step),
+            Duration::from_millis(100),
+            "and the held clock rechecks the same remaining time"
         );
+        assert_eq!(clock.tick(None, at(3_000), true), held);
+        assert_eq!(clock.tick(None, at(3_050), false), held);
         assert_eq!(
-            clock.tick(Some(at(900)), at(1_000), true),
-            Duration::from_millis(100)
-        );
-        assert_eq!(
-            clock.tick(Some(at(900)), at(1_500), false),
-            Duration::from_millis(100)
-        );
-        assert_eq!(
-            clock.tick(Some(at(900)), at(1_600), false),
-            Duration::from_millis(200)
+            shown_step(clock.tick(None, at(3_150), false)),
+            1,
+            "the switch plays once the gesture ends"
         );
     }
 

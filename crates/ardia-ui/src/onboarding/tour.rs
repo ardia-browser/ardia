@@ -13,8 +13,10 @@ use gpui::{
 };
 
 mod ring;
+mod sprung;
 
 pub use ring::pulse_ring;
+use sprung::Sprung;
 
 use crate::msg::{Emit, Msg};
 use crate::primitives::controls::PillButton;
@@ -318,49 +320,6 @@ pub fn place_card(
                 spot.x + spot.w / 2.0 - CARD_WIDTH / 2.0
             };
             (clamp_x(x), clamp_y(y))
-        }
-    }
-}
-
-static SPRUNG_SETTLES: std::sync::LazyLock<Duration> =
-    std::sync::LazyLock::new(|| Duration::from_secs_f64(SMOOTH.settling_time(1e-4)));
-
-#[derive(Clone, Copy, Debug)]
-struct Sprung {
-    from: f32,
-    to: f32,
-    start: Instant,
-}
-
-impl Sprung {
-    fn at(value: f32, now: Instant) -> Sprung {
-        Sprung {
-            from: value,
-            to: value,
-            start: now,
-        }
-    }
-
-    fn moving(&self, now: Instant) -> bool {
-        self.from != self.to && now.saturating_duration_since(self.start) < *SPRUNG_SETTLES
-    }
-
-    fn value(&self, now: Instant) -> f32 {
-        if !self.moving(now) {
-            return self.to;
-        }
-        let t = now.saturating_duration_since(self.start).as_secs_f64();
-        let progress = SMOOTH.value(t, 0.0) as f32;
-        self.from + (self.to - self.from) * progress
-    }
-
-    fn aim(&mut self, to: f32, now: Instant) {
-        if (self.to - to).abs() > 0.01 {
-            *self = Sprung {
-                from: self.value(now),
-                to,
-                start: now,
-            };
         }
     }
 }

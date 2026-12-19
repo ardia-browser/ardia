@@ -11,11 +11,26 @@ import org.junit.Test
 class ElementZapBarTest {
     @Test
     fun browsingHintFollowsHiddenItemReview() {
-        val browsing = ZapState("example.com", hidden = listOf("#promo"))
+        val browsing = ZapState("example.com", rulesLoaded = true, hidden = listOf("#promo"))
         val review = browsing.copy(reviewing = true)
         assertEquals("Tap an item on the page to select it.", browsingHint(browsing))
         assertEquals("Tap to highlight. Tap × to restore.", browsingHint(review))
         assertEquals("No hidden items on this site.", browsingHint(review.copy(hidden = emptyList())))
+    }
+
+    @Test
+    fun failedInitialReadPreservesTheUnknownRulesAcrossHideAndUndo() {
+        val initial = ZapState("example.com").onReadFailure(3)
+        assertEquals(true, initial.canReview)
+        assertEquals(true, initial.copy(reviewing = true).canClear)
+        val changed = initial.record(ZapChange.Hidden("#new")).onReadFailure(3)
+        assertEquals(false, changed.rulesLoaded)
+        assertEquals(emptyList<String>(), changed.hidden)
+        assertEquals(listOf(ZapChange.Hidden("#new")), changed.history)
+        assertEquals(initial, changed.afterUndo())
+        val loaded = changed.withHidden(listOf("#old", "#new"))
+        assertEquals(true, loaded.rulesLoaded)
+        assertEquals(listOf("#old"), loaded.afterUndo().hidden)
     }
 
     @Test
@@ -32,7 +47,7 @@ class ElementZapBarTest {
     @Test
     fun highlightingRowsDoesNotClearRulesOrCreateUndoHistory() {
         val rules = listOf("#a", "#b", "#c")
-        val review = ZapState("example.com", hidden = rules, reviewing = true)
+        val review = ZapState("example.com", rulesLoaded = true, hidden = rules, reviewing = true)
         val both = review.toggleHighlight("#c").toggleHighlight("#a")
         assertEquals(rules, both.hidden)
         assertEquals(listOf("#b"), both.concealed)
@@ -45,7 +60,7 @@ class ElementZapBarTest {
 
     @Test
     fun removingLastItemCollapsesListAndKeepsUndoAvailable() {
-        val review = ZapState("example.com", hidden = listOf("#a", "#b"), reviewing = true)
+        val review = ZapState("example.com", rulesLoaded = true, hidden = listOf("#a", "#b"), reviewing = true)
         val remaining = review.withHidden(listOf("#b"))
         assertEquals(true, remaining.reviewing)
         val cleared = remaining.record(ZapChange.Cleared(remaining.hidden)).withHidden(emptyList())

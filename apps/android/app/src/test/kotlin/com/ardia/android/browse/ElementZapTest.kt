@@ -98,7 +98,7 @@ class ElementZapTest {
 
     @Test
     fun undoTracksOnlySessionChangesAndGroupsClearAll() {
-        val saved = ZapState("example.com", hidden = listOf("#promo", "footer"))
+        val saved = ZapState("example.com", rulesLoaded = true, hidden = listOf("#promo", "footer"))
         assertEquals(true, saved.history.isEmpty())
         val hide = ZapChange.Hidden(".banner")
         val changed = saved.record(hide)

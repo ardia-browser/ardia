@@ -43,6 +43,7 @@ import com.ardia.android.browse.ZapState
 import com.ardia.design.ArdiaSymbols
 import com.ardia.design.ArdiaType
 import com.ardia.design.Spacing
+import kotlinx.coroutines.delay
 
 @Composable
 fun ElementZapLayer(app: ArdiaRustApp) {
@@ -50,11 +51,22 @@ fun ElementZapLayer(app: ArdiaRustApp) {
     val browser = (launch as? Launch.Ready)?.browser ?: return
     val controller = remember(browser) { ElementZapController.of(browser) }
     val state by controller.state.collectAsState()
-    if (state == null) return
+    val interrupted by controller.interruptedRestore.collectAsState()
+    if (state == null && interrupted == null) return
     val values by browser.store.settingValues.collectAsState()
     val selected by browser.selectedTab.collectAsState()
     ArdiaRustTheme(remember(values) { appearanceOf(values) }, incognito = selected?.isPrivate == true) {
         ElementZapOverlay(controller)
+        interrupted?.let { edit ->
+            val notices = remember(edit) { SnackbarHostState() }
+            LaunchedEffect(edit) {
+                val result = notices.showSnackbar("Hidden items restored", "Undo", duration = SnackbarDuration.Long)
+                controller.finishRestoreNotice(edit, result == SnackbarResult.ActionPerformed)
+            }
+            Box(Modifier.fillMaxSize().statusBarsPadding().padding(Spacing.small), contentAlignment = Alignment.TopCenter) {
+                SnackbarHost(notices)
+            }
+        }
     }
 }
 
@@ -65,6 +77,7 @@ fun ElementZapOverlay(controller: ElementZapController) {
     val reduceMotion = LocalReduceMotion.current
     val expanded = state.reviewing
     BackHandler {
+        if (state.busy) return@BackHandler
         when {
             state.selector != null -> controller.cancelSelection()
             expanded -> controller.reviewHidden(false)
@@ -191,10 +204,17 @@ private fun BrowsingCard(state: ZapState, controller: ElementZapController) {
     val scheme = MaterialTheme.colorScheme
     val reviewing = state.reviewing
     val reduced = LocalReduceMotion.current
+    var waiting by remember(state.busy) { mutableStateOf(false) }
+    LaunchedEffect(state.busy) {
+        if (state.busy) {
+            delay(250L)
+            waiting = true
+        }
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("Hide distractions", Modifier.weight(1f).alignByBaseline().padding(start = Spacing.hairline), style = ArdiaType.headline)
         if (state.canClear) {
-            TextButton(onClick = controller::clearAll, modifier = Modifier.alignByBaseline()) {
+            TextButton(onClick = controller::clearAll, enabled = !waiting, modifier = Modifier.alignByBaseline()) {
                 Text("Clear all")
             }
         }
@@ -218,6 +238,7 @@ private fun BrowsingCard(state: ZapState, controller: ElementZapController) {
             itemsIndexed(state.hidden, key = { _, selector -> selector }) { index, selector ->
                 SegmentedListItem(
                     selected = selector in state.highlighted,
+                    enabled = !waiting,
                     onClick = { controller.highlight(selector, reduced) },
                     modifier = if (reduced) Modifier else Modifier.animateItem(
                         fadeInSpec = tween(120),
@@ -237,6 +258,7 @@ private fun BrowsingCard(state: ZapState, controller: ElementZapController) {
                     trailingContent = {
                         IconButton(
                             onClick = { controller.restore(selector) },
+                            enabled = !waiting,
                             modifier = Modifier.semantics { contentDescription = "Restore hidden item ${index + 1}" },
                         ) {
                             Symbol(ArdiaSymbols.xmark, size = 16.dp)
@@ -254,14 +276,14 @@ private fun BrowsingCard(state: ZapState, controller: ElementZapController) {
     ) {
         FilledIconButton(
             onClick = controller::undo,
-            enabled = state.history.isNotEmpty(),
+            enabled = !waiting && state.history.isNotEmpty(),
             modifier = Modifier.size(48.dp).semantics { contentDescription = "Undo" },
         ) {
             Icon(painterResource(R.drawable.zap_undo), null, Modifier.size(20.dp))
         }
         FilledTonalButton(
             onClick = { controller.reviewHidden(!reviewing) },
-            enabled = state.canReview,
+            enabled = !waiting && state.canReview,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { selected = reviewing },
             colors = if (reviewing) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
             contentPadding = PaddingValues(horizontal = Spacing.tight),
@@ -272,6 +294,7 @@ private fun BrowsingCard(state: ZapState, controller: ElementZapController) {
         }
         FilledIconButton(
             onClick = { if (!state.busy) controller.done() },
+            enabled = !waiting,
             modifier = Modifier.size(48.dp).semantics { contentDescription = "Done" },
         ) {
             Symbol(ArdiaSymbols.checkmark, size = 20.dp)

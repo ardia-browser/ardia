@@ -638,6 +638,23 @@ int main() {
                             '-x', 'c++', '-', '-o', str(binary)], input=probe, text=True, check=True, timeout=30)
             subprocess.run([str(binary)], check=True, timeout=10)
 
+    def test_a_hosted_location_bar_builds_only_the_keyword_provider(self):
+        patch = (REPO / 'engine/patches/chromium-hosted-omnibox-keyword-provider-only.patch').read_text()
+        self.assertIn('chromium chromium-hosted-omnibox-keyword-provider-only.patch linux,win',
+                      (REPO / 'engine/patches/series').read_text().splitlines())
+        self.assertIn('chromium-hosted-omnibox-keyword-provider-only.patch',
+                      (REPO / 'scripts/windows/engine/accepted-patches.txt').read_text().splitlines())
+        added = ''.join(line[1:] for line in patch.splitlines(keepends=True)
+                        if line.startswith('+') and not line.startswith('+++'))
+        self.assertIn('is_popup_mode_ && browser_ &&\n'
+                      '              browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL\n'
+                      '          ? std::optional<int>(\n'
+                      '                static_cast<int>(AutocompleteProvider::Type::kKeyword))\n'
+                      '          : std::nullopt);', added)
+        self.assertIn('.provider_types = provider_types.value_or(\n'
+                      '          AutocompleteClassifier::DefaultOmniboxProviders())', added)
+        self.assertIn('std::optional<int> provider_types = std::nullopt);', added)
+
     def test_a_hosted_page_draws_no_contents_separator_above_its_page(self):
         patch = (REPO / 'engine/patches/chromium-linux-hosted-browser-windows.patch').read_text()
         self.assertNotIn(

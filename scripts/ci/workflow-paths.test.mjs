@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, relative } from "node:path";
 import { test } from "node:test";
@@ -1227,22 +1228,52 @@ test("Native assembly joins matching provenance and verifies every surviving pac
   const merge = steps.find((step) => step.name === "Merge native release provenance").run;
   const dir = mkdtempSync(join(tmpdir(), "linux-native-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let pathEnv = process.env.PATH || "";
+  if (spawnSync("sha256sum", ["--version"]).status !== 0) {
+    const bin = join(dir, ".bin");
+    mkdirSync(bin);
+    const shim = join(bin, "sha256sum");
+    writeFileSync(shim, "#!/bin/sh\nexec shasum -a 256 \"$@\"\n");
+    chmodSync(shim, 0o755);
+    pathEnv = `${bin}:${pathEnv}`;
+  }
+  const writeAsset = (name, body = "asset") => {
+    writeFileSync(join(dir, name), body);
+    writeFileSync(join(dir, name + ".sha256"), `${createHash("sha256").update(body).digest("hex")}  ${name}\n`);
+  };
   const base = "version 1.0.0, stable, linux-x64, gpui\ncommit abc\nengine key e (exact), from /a\nengine source commit s\nchromium 136\napp lib def\n";
   const tail = "flatpak deferred: repo\narch a\ncli b\n";
-  const run = (rpm, identity = base) => {
-    writeFileSync(join(dir, "provenance.txt"), base + "package a\ndeb b  fixture.deb\n" + tail);
-    writeFileSync(join(dir, "rpm-provenance.txt"), identity.replace("/a", "/b") + rpm + "\nappimage c\ncli b\n");
-    return spawnSync("bash", ["-c", merge], { cwd: dir, encoding: "utf8", env: { ...process.env, CPU: "x64", VERSION: "1.0.0" } });
+  const run = (rpm, { identity = base, cli = "cli b", cpu = "x64", suffix = "" } = {}) => {
+    writeFileSync(join(dir, "provenance.txt"), base.replace("linux-x64", `linux-${cpu}`) + "package a\ndeb b  fixture.deb\nflatpak deferred: repo\narch a\n" + cli + "\n");
+    writeFileSync(join(dir, "rpm-provenance.txt"), identity.replace("linux-x64", `linux-${cpu}`).replace("/a", "/b") + rpm + "\nappimage c\n" + cli + "\n");
+    return spawnSync("bash", ["-c", merge], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, PATH: pathEnv, CPU: cpu, SUFFIX: suffix, VERSION: "1.0.0" },
+    });
   };
   for (const format of ["tar.xz", "deb", "AppImage", "rpm"]) {
-    const file = "Ardia-1.0.0-linux-x64." + format;
-    writeFileSync(join(dir, file), "asset");
-    writeFileSync(join(dir, file + ".sha256"), spawnSync("sha256sum", [file], { cwd: dir }).stdout);
+    writeAsset("Ardia-1.0.0-linux-x64." + format);
   }
+  writeAsset("ardia-bin-1.0.0.src.tar.gz");
+  writeAsset("ardia-cli-1.0.0-linux-x64.tar.gz");
   const result = run("rpm d");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(join(dir, "provenance.txt"), "utf8"), base + "package a\ndeb b  fixture.deb\nrpm d\nappimage c\n" + tail);
-  assert.notEqual(run("rpm d", base.replace("commit s", "commit other")).status, 0);
+  assert.notEqual(run("rpm d", { identity: base.replace("commit s", "commit other") }).status, 0);
+  const debSidecar = join(dir, "Ardia-1.0.0-linux-x64.deb.sha256");
+  const validDebSidecar = readFileSync(debSidecar, "utf8");
+  writeFileSync(debSidecar, readFileSync(join(dir, "Ardia-1.0.0-linux-x64.tar.xz.sha256"), "utf8"));
+  assert.notEqual(run("rpm d").status, 0);
+  writeFileSync(debSidecar, validDebSidecar);
+  rmSync(join(dir, "ardia-bin-1.0.0.src.tar.gz"));
+  rmSync(join(dir, "ardia-bin-1.0.0.src.tar.gz.sha256"));
+  assert.notEqual(run("rpm d").status, 0);
+  writeAsset("ardia-bin-1.0.0.src.tar.gz");
+  rmSync(join(dir, "ardia-cli-1.0.0-linux-x64.tar.gz"));
+  rmSync(join(dir, "ardia-cli-1.0.0-linux-x64.tar.gz.sha256"));
+  assert.notEqual(run("rpm d").status, 0);
+  writeAsset("ardia-cli-1.0.0-linux-x64.tar.gz");
   const rpm = join(dir, "Ardia-1.0.0-linux-x64.rpm");
   writeFileSync(rpm, "changed");
   assert.notEqual(run("rpm d").status, 0);
@@ -1251,6 +1282,12 @@ test("Native assembly joins matching provenance and verifies every surviving pac
   assert.notEqual(run("rpm d").status, 0);
   assert.equal(run("rpm dropped: build failed").status, 0);
   assert.equal(readFileSync(join(dir, "provenance.txt"), "utf8").match(/rpm dropped:/g).length, 1);
+  for (const format of ["tar.xz", "deb", "AppImage", "rpm"]) {
+    writeAsset("Ardia-1.0.0-linux-arm64." + format);
+  }
+  writeAsset("ardia-bin-1.0.0-arm64.src.tar.gz");
+  const armDrop = run("rpm d", { cli: "cli dropped: no pinned Linux arm64 command", cpu: "arm64", suffix: "-arm64" });
+  assert.equal(armDrop.status, 0, armDrop.stderr);
 });
 
 test("Missing Linux release tool status blocks native packaging but only drops Flatpak export", (t) => {

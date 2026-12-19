@@ -619,11 +619,15 @@ jobs:
             local kind=$1 format=$2 rc=0
             shift 2
             wait_format "$format" || { [ "$format" = rpm ] && [ ! -f "$rpm_pkg" ]; return; }
-            local started=$SECONDS
             if [ "$kind" = deb ] || [ "$kind" = rpm ]; then
+              local pull_deadline=$((SECONDS + 260))
+              while [ ! -f "$logs/pulls.done" ] && [ "$SECONDS" -lt "$pull_deadline" ]; do
+                sleep 0.25
+              done
               export ARDIA_PREFETCHED_IMAGES
               ARDIA_PREFETCHED_IMAGES="$(tr '\n' ' ' <"$logs/pulled")"
             fi
+            local started=$SECONDS
             "$@" >"$logs/$kind.log" 2>&1 || rc=$?
             echo "$((SECONDS - started)) $rc" >"$logs/$kind.time"
             return "$rc"
@@ -640,16 +644,25 @@ jobs:
             tests_pid=$!
           fi
           if [ "$CPU" = x64 ]; then
-            images=(ubuntu:24.04)
+            install_images=(ubuntu:24.04)
             if [ "$LANE" = tar-deb ]; then
-              images+=(debian:13 "$FLATHUB_LINT")
+              install_images+=(debian:13)
+              timeout 240 docker pull -q "$FLATHUB_LINT" >/dev/null 2>&1 || true &
             else
-              images+=(fedora:43 almalinux:9 opensuse/tumbleweed python:3.13-alpine)
+              install_images+=(fedora:43 almalinux:9 opensuse/tumbleweed python:3.13-alpine)
             fi
             : >"$logs/pulled"
-            for img in "${images[@]}"; do
-              (docker pull -q "$img" >/dev/null 2>&1 && echo "$img" >>"$logs/pulled") &
-            done
+            (
+              pids=()
+              for img in "${install_images[@]}"; do
+                (timeout 240 docker pull -q "$img" >/dev/null 2>&1 && echo "$img" >>"$logs/pulled") &
+                pids+=($!)
+              done
+              for pid in "${pids[@]}"; do
+                wait "$pid" || true
+              done
+              touch "$logs/pulls.done"
+            ) &
           fi
           args=(
             "$VERSION"
@@ -1801,16 +1814,29 @@ jobs:
           test -s provenance.txt
           test -s rpm-provenance.txt
           diff -u <(identity provenance.txt) <(identity rpm-provenance.txt)
+          verify_asset() {
+            local file=$1
+            test -s "$file"
+            test -s "$file.sha256"
+            [ "$(wc -l <"$file.sha256")" -eq 1 ]
+            awk -v name="$file" 'NF == 2 && $1 ~ /^[0-9a-f]{64}$/ && $2 == name { ok = 1 } END { exit !ok }' "$file.sha256"
+            sha256sum -c "$file.sha256"
+          }
           for format in tar.xz deb rpm AppImage; do
             file="Ardia-$VERSION-linux-$CPU.$format"
             if grep -q "^$format dropped:" provenance.txt rpm-provenance.txt; then
               test ! -e "$file" && test ! -e "$file.sha256" || exit 1
             else
-              test -s "$file"
-              test -s "$file.sha256"
+              verify_asset "$file"
             fi
           done
-          sha256sum -c ./*.sha256
+          verify_asset "ardia-bin-$VERSION$SUFFIX.src.tar.gz"
+          cli_file="ardia-cli-$VERSION-linux-$CPU.tar.gz"
+          if [ "$CPU" = arm64 ] && grep -q '^cli dropped: no pinned Linux arm64 command$' provenance.txt; then
+            test ! -e "$cli_file" && test ! -e "$cli_file.sha256" || exit 1
+          else
+            verify_asset "$cli_file"
+          fi
           grep -m1 '^rpm ' rpm-provenance.txt >formats.txt
           grep '^appimage ' rpm-provenance.txt >>formats.txt
           sed '/^deb [0-9a-f]*  /r formats.txt' provenance.txt >provenance.tmp

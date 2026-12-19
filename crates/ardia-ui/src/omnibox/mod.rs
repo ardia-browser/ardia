@@ -34,7 +34,7 @@ use ardia_state::omnibox::site_search::{
 };
 use ardia_state::omnibox::suggest::{
     CommandAction, OpenTabRow, PreparedAction, SuggestOptions, Suggestion, SuggestionIndex,
-    SuggestionResult, SuggestionSession, best_by_key,
+    SuggestionResult, SuggestionSession,
 };
 use ardia_state::omnibox::typed_redirects::TypedRedirects;
 use ardia_state::omnibox::url::{preserve_chrome_scheme, resolve_input};

@@ -1,5 +1,5 @@
 use ardia_state::model::TabPin;
-use ardia_state::omnibox::suggest::{Suggestion, SuggestionResult};
+use ardia_state::omnibox::suggest::{Suggestion, SuggestionResult, best_by_key};
 use ardia_state::settings::{NewTabCommandBar, Settings};
 use ardia_state::{BrowserState, WindowId};
 
@@ -14,17 +14,14 @@ pub(super) fn open_tab_start(state: &BrowserState, window: &WindowId) -> Suggest
     if start.limit == 0 || (start.compact && !start.show_pinned) {
         return SuggestionResult::default();
     }
-    let mut tabs: Vec<_> =
-        ardia_state::tab_share::open_tabs_by_use(state, &shown.profile_id, &shown.id)
-            .into_iter()
-            .filter(|(t, _)| start.keeps(t.pin.as_ref()))
-            .filter(|(t, _)| !t.url.is_empty() && Some(&t.id) != active.as_ref())
-            .collect();
-    tabs.sort_by_key(|(_, used)| std::cmp::Reverse(*used));
+    let tabs = ardia_state::tab_share::open_tabs_by_use(state, &shown.profile_id, &shown.id)
+        .into_iter()
+        .filter(|(t, _)| start.keeps(t.pin.as_ref()))
+        .filter(|(t, _)| !t.url.is_empty() && Some(&t.id) != active.as_ref());
+    let tabs = best_by_key(tabs, start.limit, |(_, used)| std::cmp::Reverse(*used));
     SuggestionResult {
         items: tabs
             .into_iter()
-            .take(start.limit)
             .map(|(t, _)| Suggestion::Page {
                 url: t.url.clone(),
                 title: t

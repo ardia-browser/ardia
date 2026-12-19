@@ -170,6 +170,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("launchActions", "must be a list of strings"),
     ("commandBarStart", "must be an object"),
     ("pressMotion", "must be still or bounce"),
+    ("reduceMotion", "must be system, on or off"),
     ("folderStyle", "must be profile or neutral"),
     ("liveFolderIcon", "must be folder or service"),
     (

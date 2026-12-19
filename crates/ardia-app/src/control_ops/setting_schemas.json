@@ -1466,6 +1466,20 @@
   "synced": false
  },
  {
+  "key": "reduceMotion",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "system",
+    "on",
+    "off"
+   ]
+  },
+  "default": "system",
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "folderStyle",
   "schema": {
    "type": "string",

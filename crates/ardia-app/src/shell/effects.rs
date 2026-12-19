@@ -385,7 +385,9 @@ impl Shell {
             }
             ShellEffect::DismissControlPeer { ask } => crate::control_doorbell::dismiss(ask, cx),
             ShellEffect::DisplayOptions(options) => options.apply(cx),
-            ShellEffect::SystemReduceMotion(on) => cx.set_reduce_motion(on),
+            ShellEffect::SystemReduceMotion(on) => {
+                ardia_ui::reduce_motion::set_system_reduce_motion(on, cx)
+            }
             ShellEffect::ScreenLocked => crate::screen_lock::locked(&self.coordinator, cx),
             ShellEffect::ToggleKeepOnTop { window } => {
                 let flipped = self.coordinator.gpui_window(&window).and_then(|handle| {

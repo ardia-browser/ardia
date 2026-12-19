@@ -209,8 +209,10 @@ impl Shell {
         }
     }
 
-    fn follow_interface_scale(&mut self, cx: &mut App) {
-        ardia_ui::scale::sync(&self.coordinator.store().snapshot(), cx);
+    fn follow_interface_settings(&mut self, cx: &mut App) {
+        let snapshot = self.coordinator.store().snapshot();
+        ardia_ui::scale::sync(&snapshot, cx);
+        ardia_ui::reduce_motion::set_reduce_motion_setting(snapshot.settings.reduce_motion, cx);
         let now = ardia_ui::scale::current();
         let was = std::mem::replace(&mut self.interface_scale, now);
         if (now - was).abs() <= f32::EPSILON {
@@ -241,7 +243,7 @@ impl Shell {
     pub fn run_pump(&mut self, cx: &mut App) -> bool {
         follow_platform_focus(&self.coordinator, cx);
         self.follow_key_utility(cx);
-        self.follow_interface_scale(cx);
+        self.follow_interface_settings(cx);
         if self.apply_effects(cx) {
             return true;
         }

@@ -1,5 +1,7 @@
 #[gpui::test]
-fn the_shell_follows_interface_size_before_any_window_draws(cx: &mut gpui::TestAppContext) {
+fn the_shell_follows_interface_size_and_reduce_motion_before_any_window_draws(
+    cx: &mut gpui::TestAppContext,
+) {
     use std::sync::Arc;
 
     use ardia_engine::{BrowserEngine, MockBrowserEngine};
@@ -14,13 +16,16 @@ fn the_shell_follows_interface_size_before_any_window_draws(cx: &mut gpui::TestA
     ardia_ui::scale::set(1.0);
     let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
     app.dispatch_action(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("interfaceScale", 1.25),
+        patch: SettingsPatch::new()
+            .set("interfaceScale", 1.25)
+            .set("reduceMotion", "on"),
         from_sync: false,
     })
     .expect("saved");
-    cx.update(|cx| shell.follow_interface_scale(cx));
+    cx.update(|cx| shell.follow_interface_settings(cx));
     assert_eq!(shell.interface_scale, 1.25);
     assert_eq!(ardia_ui::scale::current(), 1.25);
+    assert!(cx.update(|cx| cx.reduce_motion()));
     ardia_ui::scale::set(1.0);
 }
 

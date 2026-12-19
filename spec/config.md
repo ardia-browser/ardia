@@ -201,6 +201,14 @@ you type. It has no Settings row: plugins (github.com/ardia-browser/plugins) and
   Telemetry: `settings_snapshot` carries `setting_commandBarStart_hidePinned`, `_hideTopApps` and `_limit` with their
   defaults.
 
+### Reduce motion
+
+`settings.reduceMotion` is **Settings > Appearance > Reduce motion**. `"system"` (the default) follows macOS Reduce
+Motion. `"on"` always reduces motion in Ardia's interface, so tabs respond without a press animation, hover
+highlights switch without a fade and sidebar rows move without sliding. `"off"` keeps that motion when macOS Reduce
+Motion is on. The choice applies at once, in every window, and stays on this Mac. Web pages and Picture in Picture
+still follow macOS Reduce Motion.
+
 ### Press motion and folder style
 
 `settings.pressMotion`, `settings.folderStyle` and `settings.liveFolderIcon` bring back how 0.2.47-nightly.6 felt and looked. They have no
@@ -214,7 +222,8 @@ Settings row: plugins (github.com/ardia-browser/plugins, `nightly6-feel`) and pe
   past rest, as in 0.2.47-nightly.6 (#2469): sidebar tab rows, group and live folder headers, live items, the New
   Tab row and folder panel rows to 0.975, pinned tiles, tile folders and top-strip pins to 0.94, an icon button's
   whole plate to 0.9 and other pressable controls to 0.97, holding the dip at least 90 ms. A New Tab card's lift and
-  a finished live item's check mark settle on `springs.bouncy`. macOS Reduce Motion still turns it off.
+  a finished live item's check mark settle on `springs.bouncy`. Reduce Motion (from macOS or `reduceMotion`)
+  turns it off.
 - `folderStyle`: `"profile"` (the default: a folder with no colour of its own takes the profile's colour) or
   `"neutral"`, which draws it white in dark mode and #6E6E73 in light mode, as in 0.2.47-nightly.6 (#2250). A
   coloured group keeps its colour either way.

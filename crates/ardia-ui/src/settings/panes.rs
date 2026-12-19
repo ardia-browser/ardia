@@ -3342,7 +3342,13 @@ fn standalone(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
             };
             let is_bool = matches!(settings.get(key), Some(Value::Bool(_)));
             cards(view, row, true, &current, options, move |value| {
-                if is_bool {
+                if key == "newTabCommandBar" && value == "expanded" {
+                    patch(
+                        SettingsPatch::new()
+                            .set(key, value.to_owned())
+                            .set("commandBarShowPinned", Value::Null),
+                    )
+                } else if is_bool {
                     set(key, value == "true")
                 } else {
                     set(key, value.to_owned())

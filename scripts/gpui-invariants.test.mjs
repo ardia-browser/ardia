@@ -4072,3 +4072,95 @@ test("desktop restart follows the shared target and has no private launchers", (
       : read(path)), /shared restart waiter/);
   }
 });
+
+function checkLaunchOrdering(mac, pass) {
+  const run = functionBody(mac, "run");
+  assert.match(run, /install_app_events\(true, true\)[\s\S]*?LAUNCH_EVENTS_FINISHED\.set\(true\);\s*main_queue::schedule\(boot_tick\);[\s\S]*?"NSApplicationDidFinishLaunchingNotification"[\s\S]*?&finished,[\s\S]*?engine\.launch\(/, "wake the host after AppKit has delivered the launch event");
+  const ready = functionBody(mac, "take_ready_shell");
+  assert.match(ready, /^\{\s*if self\.app\.is_some\(\) \|\| !LAUNCH_EVENTS_FINISHED\.get\(\)\s*\{\s*return None;\s*\}/, "engine readiness alone must not release the launch session");
+  assert.match(functionBody(mac, "tick"), /^\{\s*let Some\(wakes\) = self\.take_ready_shell\(\) else\s*\{\s*return;\s*\};[\s\S]*?shell::install\(/);
+  assert.doesNotMatch(ready, /sleep\(|from_millis|elapsed\(|\.await/);
+  assert.match(pass, /if let Some\(window\) = presented\s*&& self\.bridge\.lock\(\)\.prepared_launch\.is_none\(\)\s*\{\s*self\.warm_spare_renderer_for_launch\(/, "never warm a second renderer for a prepared page");
+  assert.match(pass, /lifecycle\.end_pass\(\);\s*if !primary_tabs_shown\s*\{\s*self\.discard_launch_tab\(\);/, "release any unadopted page in the first materialization pass");
+}
+
+test("cold launch waits for native URL delivery and owns at most one prepared page", () => {
+  const mac = production(read(`${app}/boot/macos.rs`));
+  const pass = functionBody(production(read(`${app}/reconcile.rs`)), "reconcile_in");
+  checkLaunchOrdering(mac, pass);
+  assert.throws(() => checkLaunchOrdering(mac.replace(" || !LAUNCH_EVENTS_FINISHED.get()", ""), pass), /engine readiness/);
+  assert.throws(() => checkLaunchOrdering(mac.replace("DidFinishLaunching", "WillFinishLaunching"), pass), /AppKit/);
+  assert.throws(() => checkLaunchOrdering(mac, pass.replace("&& self.bridge.lock().prepared_launch.is_none()", "")), /second renderer/);
+  assert.throws(() => checkLaunchOrdering(mac, pass.replace("self.discard_launch_tab();", "")), /unadopted/);
+  const sites = rust(app).flatMap((path) => matches(maskLiterals(production(read(path))), /\.(prepare_launch_tab)\s*\(/g).map(() => path));
+  assert.deepEqual(sites.sort(), [`${app}/reconcile.rs`, `${app}/reconcile/launch.rs`], "prepare only through the shared coordinator");
+});
+
+function checkFirstPageAttachment(hosted, attached, install) {
+  assert.match(install, /coordinator\.note_system_dark\(system_dark\(cx\.window_appearance\(\)\)\);\s*coordinator\.show_windows_before_tabs\(\);\s*coordinator\.start\(\);/, "the launch backdrop needs the system appearance before page binding");
+  assert.match(hosted, /self\.coordinator\.attach_prepared_page\(&window\);[\s\S]*?let opened = match kind[\s\S]*?ardia_ui::open_little_ardia_window\([\s\S]*?ardia_ui::open_browser_window\(/, "bind the hosted page before the first layout");
+  assert.match(attached, /self\.register_app_window\([\s\S]*?self\.attach_prepared_page\(window\);\s*self\.hold_wanted_pages\(\);/, "bind the app-owned page when the native surface attaches");
+}
+
+test("the first available window surface consumes its prepared page", () => {
+  const shell = maskLiterals(production(read(`${app}/shell.rs`)));
+  const hosted = functionBody(shell, "open_browser_window");
+  const install = functionBody(shell, "install");
+  const attached = functionBody(maskLiterals(production(read(`${app}/reconcile.rs`))), "attach_app_window");
+  checkFirstPageAttachment(hosted, attached, install);
+  assert.throws(() => checkFirstPageAttachment(hosted, attached, install.replace("note_system_dark", "skip")), /launch backdrop/);
+  assert.throws(() => checkFirstPageAttachment(hosted.replace("attach_prepared_page", "skip"), attached, install), /first layout/);
+  assert.throws(() => checkFirstPageAttachment(hosted, attached.replace("attach_prepared_page", "skip"), install), /native surface/);
+  const attach = functionBody(maskLiterals(production(read(`${app}/reconcile/launch.rs`))), "attach_prepared_page");
+  assert.match(attach, /prepared\.window != \*window[\s\S]*?self\.adopt_launch_tab\(/);
+  assert.doesNotMatch(attach, /\.open_tab\(|\.prepare_launch_tab\(|\.materialize\(|\.warm_spare_renderer/);
+});
+
+test("cold launch prepares before either window path and consumes before ordinary tab creation", () => {
+  const reconcile = maskLiterals(production(read(`${app}/reconcile.rs`)));
+  const direct = functionBody(reconcile, "reconcile");
+  assert.match(direct, /if self\.opening_first_window\(\)\s*\{\s*self\.mark_dirty\(\);\s*return;\s*\}\s*self\.reconcile_in\(false\)/, "route launch URLs before direct dispatch can open the home window");
+  const pass = functionBody(reconcile, "reconcile_in");
+  const prepare = pass.indexOf("self.prepare_launch_tab(");
+  assert.ok(prepare >= 0 && prepare < pass.indexOf("self.open_new_windows("), "prepare before opening the primary window");
+  for (const name of ["reconcile_in", "open_new_windows", "open_gpui_window", "attach_app_window"]) {
+    assert.doesNotMatch(functionBody(reconcile, name), /wait_for_first_page|PAGE_COMMIT_WAIT/);
+  }
+  const materialize = functionBody(reconcile, "materialize");
+  const adopt = materialize.indexOf("self.adopt_launch_tab(");
+  assert.ok(adopt >= 0 && adopt < materialize.indexOf("self.restore_saved_history(") && adopt < materialize.indexOf("engine.open_tab("));
+  const launch = maskLiterals(production(read(`${app}/reconcile/launch.rs`)));
+  assert.match(functionBody(launch, "prepare_launch_tab"), /resolve_profile\([\s\S]*?launch_blocker_ready\([\s\S]*?engine\.prepare_launch_tab\(/);
+  assert.doesNotMatch(launch, /wait_for_first_page|PAGE_COMMIT_WAIT|\.sleep\(|\.block\(|\.await/);
+  for (const name of ["resolve_profile", "profile_ready"]) {
+    assert.match(functionBody(reconcile, name), /content_blocker_profile_loaded\(profile, id\);\s*self\.sync_user_scripts\(\);/);
+  }
+  for (const file of ["engine/ardiacore/src/ardia/core/ardiacore_window.mm", "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_window_ops.cc"]) {
+    assert.match(read(file), /TakeLaunchTab\([\s\S]*?InsertWebContentsAt\(/);
+  }
+  const native = read("engine/chromium/src/chrome/browser/ardia/ac_prepared_launch.cc");
+  assert.match(native, /controller\.Restore\([\s\S]*?controller\.LoadIfNecessary\(\)/);
+  assert.match(native, /controller\.LoadURLWithParams\(load\)/);
+  assert.match(native, /IsInRequestedPartition\([\s\S]*?return std::move\(pending\.contents\)/);
+});
+
+test("prepared tabs replay the current page after observer attachment on every desktop host", () => {
+  const core = "engine/ardiacore/src/ardia/core";
+  const mac = read(`${core}/ardiacore_window.mm`).split("adoptLaunchTab:")[1].split("- (ArdiaCoreTab*)openTab:")[0];
+  assert.match(mac, /InsertWebContentsAt\([\s\S]*?TabBridge::GetOrCreate\(raw\)[\s\S]*?ReplayLaunchState\(\)/, "replay after macOS tab strip insertion installs the delegate");
+  const replay = read(`${core}/ac_tab_bridge.mm`).split("void TabBridge::ReplayLaunchState()")[1].split("\n}")[0];
+  for (const field of ["URL", "Title", "Loading", "Favicon"]) assert.ok(replay.includes(`tabDidChange${field}:`), field);
+  assert.match(replay, /NotifyHistory\(\)/);
+  assert.match(replay, /LaunchTabFavicon\(/);
+  const desktop = "engine/ardiacore-desktop/src/ardia/desktop";
+  const ops = read(`${desktop}/ac_desktop_window_ops.cc`);
+  assert.match(ops, /hooks\.attach_tab\.Run\([\s\S]*?if \(prepared\)\s*\{\s*observer->ReplayLaunchState\(\)/);
+  assert.match(ops, /AttachOpenedTab\(browser, contents, key, profile_name, hooks, prepared\)/);
+  const send = read(`${desktop}/ac_desktop_tab_observer.cc`).split("void DesktopTabObserver::SendNavigation()")[1].split("\n}")[0];
+  for (const field of ["url", "title", "isLoading", "canGoBack", "canGoForward", "faviconUrl", "launchReplay"]) assert.ok(send.includes(`"${field}"`), field);
+  assert.match(send, /LaunchTabFavicon\(/);
+  const deliver = functionBody(production(read("crates/ardia-engine/src/desktop.rs")), "deliver_tab");
+  assert.match(deliver, /flag\("launchReplay"\)[\s\S]*?if replay\s*\|\| \(back, forward\)/);
+  assert.match(deliver, /!loading && \(replay \|\| entry.info.loading\)/);
+  assert.match(deliver, /if replay \{[\s\S]*?get\("faviconUrl"\)[\s\S]*?entry\.favicon_changed\(/);
+});

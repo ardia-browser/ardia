@@ -110,9 +110,11 @@ ac_extensions_sync_internal.h
 ac_favicon_touch_throttle.h
 ac_favicons.cc
 ac_history.cc
+ac_launch_favicon.h
 ac_load_signals.h
 ac_memory.cc
 ac_memory_saver.cc
+ac_navigation_state.h
 ac_page_commands.cc
 ac_page_commands.h
 ac_passwords.cc
@@ -120,6 +122,8 @@ ac_passwords_entries.cc
 ac_passwords_internal.h
 ac_passwords_logins.cc
 ac_passwords_replace.cc
+ac_prepared_launch.cc
+ac_prepared_launch.h
 ac_process.cc
 ac_reauth.cc
 ac_reauth.h

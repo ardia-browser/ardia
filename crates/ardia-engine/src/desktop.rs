@@ -756,6 +756,20 @@ struct DesktopTab {
 }
 
 impl DesktopTab {
+    fn progress_changed(&mut self, tab: EngineTabId, progress: f64) -> EngineEvent {
+        self.info.progress = progress.clamp(0.0, 1.0);
+        EngineEvent::ProgressChanged {
+            tab,
+            progress: self.info.progress,
+        }
+    }
+
+    fn favicon_changed(&mut self, tab: EngineTabId, url: String) -> EngineEvent {
+        let url = (!url.is_empty()).then_some(url);
+        self.info.favicon_url.clone_from(&url);
+        EngineEvent::FaviconChanged { tab, url }
+    }
+
     pub(super) fn invalidate_slot_shown(&mut self) {
         self.slot_shown = false;
         self.slot_generation = self.slot_generation.wrapping_add(1);
@@ -1389,6 +1403,7 @@ impl DesktopShared {
             let quiet = entry.phase != Phase::Live;
             match name {
                 "navigation" => {
+                    let replay = flag("launchReplay");
                     let url = text("url");
                     let title = text("title");
                     let loading = flag("isLoading");
@@ -1397,10 +1412,10 @@ impl DesktopShared {
                         .get("themeColor")
                         .and_then(Value::as_str)
                         .map(str::to_owned);
-                    if loading && !entry.info.loading {
+                    if loading && (replay || !entry.info.loading) {
                         events.push(EngineEvent::LoadingChanged { tab, loading: true });
                     }
-                    if url != entry.info.url {
+                    if url != entry.info.url || (replay && !url.is_empty()) {
                         entry.info.url = url.clone();
                         events.push(EngineEvent::UrlChanged { tab, url });
                     }
@@ -1434,11 +1449,13 @@ impl DesktopShared {
                         };
                         events.push(EngineEvent::DocumentCommitted { tab });
                     }
-                    if title != entry.info.title {
+                    if title != entry.info.title || (replay && !title.is_empty()) {
                         entry.info.title = title.clone();
                         events.push(EngineEvent::TitleChanged { tab, title });
                     }
-                    if (back, forward) != (entry.info.can_go_back, entry.info.can_go_forward) {
+                    if replay
+                        || (back, forward) != (entry.info.can_go_back, entry.info.can_go_forward)
+                    {
                         entry.info.can_go_back = back;
                         entry.info.can_go_forward = forward;
                         events.push(EngineEvent::NavigationStateChanged {
@@ -1454,25 +1471,24 @@ impl DesktopShared {
                     if let Some(status) = data.get("httpStatus").and_then(Value::as_i64) {
                         entry.info.committed_http_status = status.clamp(0, i32::MAX.into()) as i32;
                     }
-                    if !loading && entry.info.loading {
+                    if !loading && (replay || entry.info.loading) {
                         events.push(EngineEvent::LoadingChanged {
                             tab,
                             loading: false,
                         });
                     }
                     entry.info.loading = loading;
+                    if replay {
+                        if loading {
+                            events.push(entry.progress_changed(tab, number("progress")));
+                        }
+                        if let Some(url) = data.get("faviconUrl").and_then(Value::as_str) {
+                            events.push(entry.favicon_changed(tab, url.to_owned()));
+                        }
+                    }
                 }
-                "progress" => {
-                    entry.info.progress = number("progress").clamp(0.0, 1.0);
-                    events.push(EngineEvent::ProgressChanged {
-                        tab,
-                        progress: entry.info.progress,
-                    });
-                }
-                "favicon" => events.push(EngineEvent::FaviconChanged {
-                    tab,
-                    url: Some(text("url")).filter(|u| !u.is_empty()),
-                }),
+                "progress" => events.push(entry.progress_changed(tab, number("progress"))),
+                "favicon" => events.push(entry.favicon_changed(tab, text("url"))),
                 "status" => events.push(EngineEvent::StatusText {
                     tab,
                     text: text("text"),

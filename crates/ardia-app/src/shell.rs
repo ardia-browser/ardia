@@ -326,6 +326,7 @@ impl Shell {
             log::debug!("{window}'s engine window closed before it could show");
             return;
         }
+        self.coordinator.attach_prepared_page(&window);
         let background = !self.coordinator.should_focus_browser_window(&window);
         let target = OpenWindowTarget {
             window_id: window.clone(),
@@ -495,6 +496,7 @@ pub fn install(
     crate::plugins::v3::install_ui(cx, &coordinator);
     let mut shell = Shell::new(coordinator.clone(), mode);
     bind_launch_shortcuts(&coordinator, cx);
+    coordinator.note_system_dark(system_dark(cx.window_appearance()));
     coordinator.show_windows_before_tabs();
     coordinator.start();
     let opened_first = shell.run_pump(cx);

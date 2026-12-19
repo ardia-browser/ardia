@@ -13,6 +13,7 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/recently_audible_helper.h"
 #include "chrome/browser/ui/unload_controller.h"
+#include "chrome/browser/ardia/ac_launch_favicon.h"
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/find_in_page/find_notification_details.h"
 #include "components/find_in_page/find_tab_helper.h"
@@ -66,6 +67,27 @@ void TabBridge::ResizeAcked(base::TimeDelta latency) {
 TabBridge* TabBridge::GetOrCreate(content::WebContents* contents) {
   CreateForWebContents(contents);
   return FromWebContents(contents);
+}
+
+void TabBridge::ReplayLaunchState() {
+  ScopedNotifying notifying(ScopedNotifying::Kind::kNavigation);
+  ArdiaCoreTab* tab = tab_;
+  load_signals_.NoteLoadingUi(web_contents()->ShouldShowLoadingUI());
+  favicon_url_ = ardia::LaunchTabFavicon(web_contents());
+  NotifyHistory();
+  if (tab.url.length) {
+    [tab notify:@selector(tabDidChangeURL:)];
+  }
+  if (tab.title.length) {
+    [tab notify:@selector(tabDidChangeTitle:)];
+  }
+  [tab notify:@selector(tabDidChangeLoading:)];
+  if (tab.loading) {
+    [tab notify:@selector(tabDidChangeProgress:)];
+  }
+  if (tab.faviconURL.length) {
+    [tab notify:@selector(tabDidChangeFavicon:)];
+  }
 }
 
 void TabBridge::EnsureFaviconObserved() {

@@ -9,7 +9,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'src'
 DESKTOP = SOURCE / 'ardia' / 'desktop'
 
+CHROMIUM = ROOT.parent / 'chromium/src/chrome/browser/ardia'
 STUB_HEADERS = {
+    'chrome/browser/ardia/ac_navigation_state.h': (CHROMIUM / 'ac_navigation_state.h').read_text(),
+    'chrome/browser/ardia/ac_prepared_launch.h': (CHROMIUM / 'ac_prepared_launch.h').read_text(),
+    'chrome/browser/lifetime/browser_shutdown.h': '#pragma once\nnamespace browser_shutdown { inline bool HasShutdownStarted() { return false; } }\n',
     'base/auto_reset.h': r'''
 #ifndef BASE_AUTO_RESET_H_
 #define BASE_AUTO_RESET_H_
@@ -478,6 +482,7 @@ class ScopedObservation {
     source_ = nullptr;
   }
   bool IsObserving() const { return source_ != nullptr; }
+  bool IsObservingSource(Source* source) const { return source_ == source; }
  private:
   Observer* observer_;
   Source* source_ = nullptr;
@@ -1395,7 +1400,8 @@ class NavigationController {
     bool has_user_gesture = false;
     bool should_replace_current_entry = false;
   };
-  void LoadURLWithParams(const LoadURLParams&) {}
+  int loads = 0;
+  void LoadURLWithParams(const LoadURLParams&) { ++loads; }
   bool CanGoBack() const { return false; }
   void GoBack() {}
   bool CanGoForward() const { return false; }
@@ -1567,8 +1573,10 @@ class WebContents {
     SiteInstance* site_instance;
     bool initially_hidden = false;
   };
+  inline static WebContents* last_created = nullptr;
   static std::unique_ptr<WebContents> Create(const CreateParams& params) {
     auto wc = std::make_unique<WebContents>(params.profile);
+    last_created = wc.get();
     wc->visibility_ = params.initially_hidden ? Visibility::HIDDEN : Visibility::VISIBLE;
     if (params.site_instance) wc->container_ = params.site_instance->container;
     return wc;
@@ -1588,6 +1596,10 @@ class WebContents {
   bool HasPictureInPictureDocument() const { return pip_document_; }
   bool IsLoading() const { return shows_loading_ui_; }
   bool ShouldShowLoadingUI() const { return shows_loading_ui_; }
+  struct FaviconCandidate { GURL icon_url; };
+  std::vector<std::unique_ptr<FaviconCandidate>> icons;
+  const auto& GetFaviconURLs() const { return icons; }
+  double GetLoadProgress() const { return 0.75; }
   GURL GetVisibleURL() const { return main_frame_.url_; }
   GURL GetLastCommittedURL() const { return main_frame_.url_; }
   std::u16string GetTitle() const { return title_; }
@@ -2161,6 +2173,7 @@ class DesktopTabObserver {
   void set_profile_name(std::string name) { profile_name_ = std::move(name); }
   bool OnlyShowedOpeningBlank() const { return false; }
   void SendZoom(bool) {}
+  void ReplayLaunchState() { ++launch_replays_; }
   void NoteNavigation() { ++note_navigation_calls_; }
   bool media_session_active() const { return media_active_; }
   bool media_session_playing() const { return media_active_ && media_playing_; }
@@ -2168,6 +2181,7 @@ class DesktopTabObserver {
   bool media_session_controllable() const { return media_active_ && media_controllable_; }
   std::string key_;
   std::string profile_name_;
+  int launch_replays_ = 0;
   int note_navigation_calls_ = 0;
   bool media_active_ = false;
   bool media_playing_ = false;
@@ -2286,6 +2300,7 @@ TEST_MAIN = r'''
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"
 #include "chrome/browser/ardia/ac_page_commands.h"
+#include "chrome/browser/ardia/ac_prepared_launch.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
@@ -2406,6 +2421,42 @@ void TestWindowOps() {
     assert(during_shutdown && during_shutdown->is_bool() && !during_shutdown->GetBool());
     assert(ardia::g_executed_browser_commands == std::vector<int>{IDC_PRINT});
     shutting_down = false;
+  }
+
+  {
+    base::DictValue args;
+    args.Set("profile", "Work");
+    args.Set("key", "launch");
+    assert(ardia::PrepareLaunchTab(&work_profile, "https://one.test", "", ""));
+    auto* first = content::WebContents::last_created;
+    assert(first && first->GetController().loads == 1);
+    assert(created_browsers.empty() && !core.FindTab("launch"));
+    ardia::DiscardLaunchTab(&work_profile);
+    assert(DispatchDesktopWindowOp("adoptLaunchTab", args, 10, hooks)->GetDict().Find("tab")->is_none());
+
+    args.Set("container", "work-box");
+    assert(ardia::PrepareLaunchTab(
+        &work_profile, "https://two.test", "work-box",
+        MakeState(1, 1, {"https://one.test", "https://two.test"})));
+    auto* ready = content::WebContents::last_created;
+    assert(ready->GetBrowserContext() == &work_profile);
+    assert(ready->container_ == "work-box");
+    assert(ready->GetController().restored_selected == 1);
+    assert(ready->GetController().restored_count == 2);
+    assert(ready->GetController().load_if_necessary_calls == 1);
+    args.Set("profile", "");
+    assert(DispatchDesktopWindowOp("adoptLaunchTab", args, 10, hooks)->GetDict().Find("tab")->is_none());
+    args.Set("profile", "Work");
+    ardia::g_in_requested_partition = false;
+    assert(DispatchDesktopWindowOp("adoptLaunchTab", args, 10, hooks)->GetDict().Find("tab")->is_none());
+    ardia::g_in_requested_partition = true;
+    assert(DispatchDesktopWindowOp("adoptLaunchTab", args, 10, hooks)->GetDict().FindInt("tab").has_value());
+    assert(core.FindTab("launch") == ready);
+    assert(DesktopTabObserver::FromWebContents(ready)->launch_replays_ == 1);
+    assert(ready->GetController().load_if_necessary_calls == 1);
+    args.Set("key", "duplicate");
+    assert(DispatchDesktopWindowOp("adoptLaunchTab", args, 10, hooks)->GetDict().Find("tab")->is_none());
+    assert(created_browsers.size() == 1);
   }
 
   {
@@ -3256,28 +3307,10 @@ inline std::string StringPrintf(const char* fmt, Args... args) {
 }
 #endif
 ''',
-    'chrome/browser/ardia/ac_load_signals.h': r'''
-#ifndef CHROME_BROWSER_ARDIA_AC_LOAD_SIGNALS_H_
-#define CHROME_BROWSER_ARDIA_AC_LOAD_SIGNALS_H_
-#include <optional>
-namespace ardia {
-class LoadSignals {
- public:
-  struct ProgressStep {
-    std::optional<double> progress;
-    bool progress_before_loading = false;
-    bool loading_changed = false;
-  };
-  bool shows_loading_ui() const { return shows_loading_ui_; }
-  void NoteLoadingUi(bool shows) { shows_loading_ui_ = shows; }
-  bool NoteHistory(bool, bool) { return false; }
-  ProgressStep NoteProgressTick(double, bool) { return {}; }
- private:
-  bool shows_loading_ui_ = false;
-};
-}
-#endif
-''',
+    'chrome/browser/ardia/ac_load_signals.h': (CHROMIUM / 'ac_load_signals.h').read_text(),
+    'chrome/browser/ardia/ac_launch_favicon.h': (CHROMIUM / 'ac_launch_favicon.h').read_text(),
+    'content/public/browser/favicon_status.h': '#pragma once\n',
+    'third_party/blink/public/mojom/favicon/favicon_url.mojom.h': '#pragma once\n',
     'chrome/browser/ardia/ac_tab_info_shared.h': r'''
 #ifndef AC_TAB_INFO_SHARED_H_
 #define AC_TAB_INFO_SHARED_H_
@@ -3476,6 +3509,9 @@ namespace content {
 class NavigationEntry {
  public:
   explicit NavigationEntry(GURL u = {}) : url(std::move(u)) {}
+  struct FaviconStatus { GURL url; };
+  FaviconStatus favicon;
+  const FaviconStatus& GetFavicon() const { return favicon; }
   bool IsInitialEntry() const { return false; }
   int GetUniqueID() const { return 1; }
   const GURL& GetURL() const { return url; }
@@ -3498,9 +3534,12 @@ enum class ReloadType { NORMAL, BYPASSING_CACHE };
 class NavigationController {
  public:
   int GetEntryCount() const { return 0; }
-  NavigationEntry* GetLastCommittedEntry() const { return nullptr; }
-  bool CanGoBack() const { return false; }
-  bool CanGoForward() const { return false; }
+  std::unique_ptr<NavigationEntry> committed;
+  bool back = false;
+  bool forward = false;
+  NavigationEntry* GetLastCommittedEntry() const { return committed.get(); }
+  bool CanGoBack() const { return back; }
+  bool CanGoForward() const { return forward; }
 };
 }
 #endif
@@ -4005,6 +4044,45 @@ void TestDesktopTabObserverMediaSession() {
 
 }
 
+void TestPreparedPageReplay() {
+  std::vector<SentEvent> sent;
+  DesktopTabObserverDelegate delegate;
+  delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+    sent.push_back({std::string(topic), std::move(payload)});
+  });
+  auto wc = std::make_unique<content::WebContents>(nullptr, 4);
+  wc->main_frame_.url_ = GURL("https://redirect.test/");
+  wc->title_ = u"Cached page";
+  wc->controller_.back = wc->controller_.forward = true;
+  wc->controller_.committed = std::make_unique<content::NavigationEntry>(wc->main_frame_.url_);
+  wc->controller_.committed->favicon.url = GURL("https://redirect.test/icon.png");
+  wc->icons.push_back(std::make_unique<content::WebContents::FaviconCandidate>());
+  wc->icons.back()->icon_url = GURL("https://redirect.test/candidate.ico");
+  auto* observer = DesktopTabObserver::Attach(wc.get(), "launch", std::move(delegate));
+  observer->NoteNavigation();
+  observer->ReplayLaunchState();
+  assert(sent.empty());
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+  assert(sent.size() == 1 && *sent[0].payload.FindString("name") == "navigation");
+  const auto* data = sent[0].payload.FindDict("data");
+  assert(data->FindBool("launchReplay") == true);
+  assert(*data->FindString("url") == "https://redirect.test/");
+  assert(*data->FindString("title") == "Cached page");
+  assert(data->FindBool("isLoading") == false);
+  assert(data->FindBool("canGoBack") == true && data->FindBool("canGoForward") == true);
+  assert(*data->FindString("faviconUrl") == "https://redirect.test/icon.png");
+  observer->NoteNavigation();
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+  assert(sent.size() == 2 && !sent[1].payload.FindDict("data")->Find("launchReplay"));
+  wc->controller_.committed->favicon.url = GURL();
+  wc->shows_loading_ui_ = true;
+  observer->ReplayLaunchState();
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+  const auto* loading = sent.back().payload.FindDict("data");
+  assert(loading->FindDouble("progress") == 0.75);
+  assert(*loading->FindString("faviconUrl") == "https://redirect.test/candidate.ico");
+}
+
 void TestFaviconUpdatesIncludeClears() {
   std::vector<SentEvent> sent;
   DesktopTabObserverDelegate delegate;
@@ -4099,6 +4177,7 @@ void TestMainFrameStartWhileLoadingUpdatesVisibleUrl() {
 int main() {
   TestDesktopDevToolsLifetime();
   TestDesktopTabObserverMediaSession();
+  TestPreparedPageReplay();
   TestFaviconUpdatesIncludeClears();
   TestSubframeLoadsSendNoNavigation();
   TestMainFrameStartWhileLoadingUpdatesVisibleUrl();
@@ -4152,6 +4231,7 @@ class SharedDesktopOpsTests(unittest.TestCase):
                     str(stubs),
                     '-I',
                     str(SOURCE),
+                    str(CHROMIUM / 'ac_prepared_launch.cc'),
                     str(DESKTOP / 'ac_desktop_window_ops.cc'),
                     str(DESKTOP / 'ac_desktop_engine_ops.cc'),
                     str(DESKTOP / 'ac_desktop_tab_calls.cc'),

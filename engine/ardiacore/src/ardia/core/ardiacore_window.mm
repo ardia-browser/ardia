@@ -8,8 +8,6 @@
 #include <vector>
 
 #include "base/auto_reset.h"
-#include "base/base64.h"
-#include "base/pickle.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/time/time.h"
 #include "chrome/browser/profiles/profile.h"
@@ -21,6 +19,8 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"
+#include "chrome/browser/ardia/ac_navigation_state.h"
+#include "chrome/browser/ardia/ac_prepared_launch.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -68,6 +68,32 @@
 
 - (NSView*)hostView {
   return _host->host_view();
+}
+
+- (ArdiaCoreTab*)adoptLaunchTab:(ArdiaCoreProfile*)profile
+                      container:(NSString*)container {
+  if (ardiacore::IsNotifyingTabStrip()) {
+    return nil;
+  }
+  auto contents = ardia::TakeLaunchTab(profile.chromeProfile,
+                                       base::SysNSStringToUTF8(container));
+  if (!contents) {
+    return nil;
+  }
+  Browser* browser = _host->BrowserFor(profile.chromeProfile);
+  if (!browser) {
+    return nil;
+  }
+  auto pending = _host->ScopedPendingOpen(
+      {WindowOpenDisposition::kNewBackgroundTab, nullptr});
+  auto* raw = contents.get();
+  TabStripModel* model = browser->GetTabStripModel();
+  model->InsertWebContentsAt(model->count(), std::move(contents),
+                             AddTabTypes::ADD_NONE);
+  auto* bridge = ardiacore::TabBridge::GetOrCreate(raw);
+  ArdiaCoreTab* tab = bridge->tab();
+  bridge->ReplayLaunchState();
+  return tab;
 }
 
 - (ArdiaCoreTab*)openTab:(NSString*)url
@@ -319,27 +345,13 @@
   if (ardiacore::IsNotifyingTabStrip()) {
     return nil;
   }
-  std::optional<std::vector<uint8_t>> bytes =
-      state ? base::Base64Decode(base::SysNSStringToUTF8(state)) : std::nullopt;
-  if (!bytes || bytes->empty()) {
+  auto decoded = ardia::DecodeRestoredTabState(
+      state ? base::SysNSStringToUTF8(state) : std::string());
+  if (!decoded) {
     return nil;
   }
-  base::Pickle pickle = base::Pickle::WithUnownedBuffer(*bytes);
-  base::PickleIterator it(pickle);
-  int version = 0, selected = 0, count = 0;
-  if (!it.ReadInt(&version) || version != 1 || !it.ReadInt(&selected) ||
-      !it.ReadInt(&count) || count <= 0 || count > 1000) {
-    return nil;
-  }
-  std::vector<sessions::SerializedNavigationEntry> navigations;
-  for (int i = 0; i < count; ++i) {
-    sessions::SerializedNavigationEntry entry;
-    if (!entry.ReadFromPickle(&it)) {
-      return nil;
-    }
-    navigations.push_back(std::move(entry));
-  }
-  selected = std::clamp(selected, 0, count - 1);
+  const int selected = decoded->selected;
+  const auto& navigations = decoded->navigations;
   Browser* browser = _host->BrowserFor(profile.chromeProfile);
   if (!browser) {
     return nil;

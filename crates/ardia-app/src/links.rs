@@ -193,7 +193,7 @@ pub fn front_incognito(state: &BrowserState) -> Option<FrontIncognito> {
         })
 }
 
-fn is_web_link(url: &str) -> bool {
+pub(crate) fn is_web_link(url: &str) -> bool {
     let head = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     head.starts_with("http://") || head.starts_with("https://")
 }

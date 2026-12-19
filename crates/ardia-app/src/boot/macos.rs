@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -91,13 +91,14 @@ struct Boot {
 }
 
 thread_local! {
+    static LAUNCH_EVENTS_FINISHED: Cell<bool> = const { Cell::new(false) };
     static BOOT: RefCell<Option<Boot>> = const { RefCell::new(None) };
 }
 
 impl Boot {
-    fn tick(&mut self) {
-        if self.app.is_some() {
-            return;
+    fn take_ready_shell(&mut self) -> Option<UnboundedReceiver<()>> {
+        if self.app.is_some() || !LAUNCH_EVENTS_FINISHED.get() {
+            return None;
         }
         let started = self
             .coordinator
@@ -105,12 +106,16 @@ impl Boot {
             .is_some_and(|engine| engine.is_started());
         if !started {
             self.coordinator.pump();
-            return;
+            return None;
         }
-        crate::telemetry_events::mark_engine_started();
-        let Some(wakes) = self.wakes.take() else {
+        self.wakes.take()
+    }
+
+    fn tick(&mut self) {
+        let Some(wakes) = self.take_ready_shell() else {
             return;
         };
+        crate::telemetry_events::mark_engine_started();
         if let Some(owned) = self.once_owned.take() {
             self.kept = owned();
         }
@@ -218,6 +223,18 @@ fn run(config: LaunchConfig, engine: Arc<MacEngine>, adopts: bool) -> anyhow::Re
     crate::window_frames::use_defaults_dir(config.scratch.then_some(config.data_dir.as_path()));
     let hooks = install_hosted_window_hooks(GpuiInputRoutes)?;
     platform::install_app_events(true, true)?;
+    let carried = crate::counted::carried();
+    let finished = block2::RcBlock::new(move |_: std::ptr::NonNull<objc2::runtime::AnyObject>| {
+        let _counting = carried.enter();
+        LAUNCH_EVENTS_FINISHED.set(true);
+        main_queue::schedule(boot_tick);
+    });
+    crate::note_center::observe_forever(
+        crate::note_center::Center::App,
+        "NSApplicationDidFinishLaunchingNotification",
+        crate::note_center::Queue::Posting,
+        &finished,
+    );
     crate::adopt::wait_for_test_gate(&config);
     let acquired = std::rc::Rc::new(RefCell::new(Acquired::Waiting));
     {
@@ -299,4 +316,86 @@ fn run(config: LaunchConfig, engine: Arc<MacEngine>, adopts: bool) -> anyhow::Re
     drop(boot);
     drop(hooks);
     Ok(exit?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use ardia_engine::mock::MockCall;
+    use ardia_engine::{EngineEvent, MockBrowserEngine, ProfileCommand};
+    use ardia_state::{Action, windows::WindowKind};
+
+    use super::*;
+
+    #[test]
+    fn launch_waits_for_delayed_get_url_before_preparing_the_primary_page() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for incoming in [true, false] {
+            let store =
+                crate::test_fixtures::fresh_store(ardia_state::ids::IdGen::with_launch("native"));
+            let mock = Arc::new(MockBrowserEngine::started());
+            let app = AppCoordinator::new(Arc::new(store), mock.clone(), Default::default());
+            let start = Instant::now();
+            app.set_clock(move || start);
+            app.show_windows_before_tabs();
+            app.set_content_blocker_extension(None);
+            let saved = "https://saved.example/";
+            let link = "https://link.example/";
+            app.dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: Some(saved.into()),
+                frame: None,
+            })
+            .unwrap();
+            let mut boot = Boot {
+                coordinator: app.clone(),
+                wakes: Some(unbounded().1),
+                app: None,
+                booted: Arc::new(AtomicBool::new(false)),
+                once_owned: None,
+                kept: Vec::new(),
+            };
+            LAUNCH_EVENTS_FINISHED.set(false);
+            assert!(boot.take_ready_shell().is_none());
+            app.set_clock(move || start + Duration::from_micros(47_644));
+            if incoming {
+                mock.emit(EngineEvent::OpenUrls {
+                    urls: vec![link.into()],
+                    sender: None,
+                    activation: Default::default(),
+                });
+            }
+            assert!(boot.take_ready_shell().is_none());
+            LAUNCH_EVENTS_FINISHED.set(true);
+            assert!(boot.take_ready_shell().is_some());
+            app.start();
+            let target = if incoming { link } else { saved };
+            let calls = mock.take_calls();
+            let prepared = calls
+                .iter()
+                .filter_map(|call| match call {
+                    MockCall::PrepareLaunchTab(request, _) => Some(request.url.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(prepared, [target]);
+            app.pump();
+            assert_eq!(mock.live_tabs().len(), 1);
+            let calls = mock.take_calls();
+            assert_eq!(
+                calls
+                    .iter()
+                    .filter(|call| matches!(call, MockCall::AdoptLaunchTab(_)))
+                    .count(),
+                1
+            );
+            assert!(!calls.iter().any(|call| matches!(
+                call,
+                MockCall::DiscardLaunchTab
+                    | MockCall::Profile(_, ProfileCommand::WarmSpareRenderer)
+            )));
+        }
+    }
 }

@@ -58,7 +58,7 @@ pub const fn engine_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-pub trait BrowserEngine {
+pub trait BrowserEngine: LaunchTabs {
     fn backend(&self) -> EngineBackend;
     fn events(&self) -> &EventBus;
     fn set_policy(&self, policy: Arc<dyn HostPolicy>);

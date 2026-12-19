@@ -136,6 +136,7 @@ class DesktopTabObserver : public content::WebContentsObserver,
                        content::WeakDocumentPtr document);
   void CloseAfterUnloadHandlers(bool window_closing);
   bool closing_after_unload() const;
+  void ReplayLaunchState();
   void NoteNavigation();
   void NoteLoadingChange();
   void NoteHistoryChange();
@@ -247,6 +248,7 @@ class DesktopTabObserver : public content::WebContentsObserver,
   bool closed_by_host_ = false;
   DesktopTabObserverDelegate delegate_;
   bool navigation_pending_ = false;
+  bool replay_launch_ = false;
   bool left_by_download_ = false;
   bool discarded_ = false;
   bool devtools_open_ = false;

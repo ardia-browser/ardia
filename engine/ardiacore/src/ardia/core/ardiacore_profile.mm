@@ -18,6 +18,7 @@
 #include "base/supports_user_data.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
+#include "chrome/browser/ardia/ac_prepared_launch.h"
 #include "chrome/browser/ardia/ac_storage_clears.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"
 #include "chrome/browser/browsing_data/chrome_browsing_data_remover_constants.h"
@@ -402,6 +403,18 @@ bool IsProfileDeleting(const Profile* profile) {
   }
   const std::string extension_id = loader->AddOrReplace(root);
   return extension_id.empty() ? nil : NS(extension_id);
+}
+
+- (BOOL)prepareLaunchTab:(NSString*)url
+               container:(NSString*)container
+                   state:(NSString*)state {
+  return ardia::PrepareLaunchTab(_profile.get(), base::SysNSStringToUTF8(url),
+                                 base::SysNSStringToUTF8(container),
+                                 base::SysNSStringToUTF8(state));
+}
+
+- (void)discardLaunchTab {
+  ardia::DiscardLaunchTab(_profile.get());
 }
 
 - (void)warmSpareRenderer {

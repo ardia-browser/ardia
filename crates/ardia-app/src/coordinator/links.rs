@@ -72,7 +72,6 @@ impl AppCoordinator {
         self.link_batches.lock().hold_quit()
     }
 
-    #[cfg(test)]
     pub(crate) fn links_wait_on_hooks(&self) -> bool {
         self.link_batches.lock().undecided()
     }

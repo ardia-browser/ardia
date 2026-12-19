@@ -1,7 +1,56 @@
-use super::{MockBrowserEngine, origin_of, title_for};
+use super::{MockBrowserEngine, MockCall, origin_of, title_for};
+use crate::BrowserEngine;
 use crate::error::EngineResult;
 use crate::events::EngineEvent;
-use crate::types::{EngineTabId, NavigationEntry};
+use crate::types::{EngineProfileId, EngineTabId, EngineWindowId, NavigationEntry, OpenTab};
+
+impl crate::LaunchTabs for MockBrowserEngine {
+    fn prepare_launch_tab(&self, request: &OpenTab, history: Option<&str>) -> EngineResult<bool> {
+        let mut state = self.state.lock();
+        state.profile(request.profile)?;
+        let history = history.map(str::to_owned);
+        state
+            .calls
+            .push(MockCall::PrepareLaunchTab(request.clone(), history.clone()));
+        state.launch_tab = Some((request.clone(), history));
+        Ok(true)
+    }
+
+    fn discard_launch_tab(&self, _profile: EngineProfileId) -> EngineResult<()> {
+        let mut state = self.state.lock();
+        state.calls.push(MockCall::DiscardLaunchTab);
+        state.launch_tab = None;
+        Ok(())
+    }
+
+    fn adopt_launch_tab(
+        &self,
+        window: EngineWindowId,
+        request: &OpenTab,
+    ) -> EngineResult<Option<EngineTabId>> {
+        let Some((prepared, history)) = self.state.lock().launch_tab.take() else {
+            return Ok(None);
+        };
+        if &prepared != request {
+            return Ok(None);
+        }
+        self.state
+            .lock()
+            .calls
+            .push(MockCall::AdoptLaunchTab(window));
+        if let Some(history) = history {
+            self.restore_tab(
+                window,
+                Some(&history),
+                request.profile,
+                false,
+                request.container.as_deref(),
+            )
+        } else {
+            self.open_tab(window, prepared).map(Some)
+        }
+    }
+}
 
 impl MockBrowserEngine {
     pub fn set_pending_page(&self, tab: EngineTabId, url: &str, loading: bool) -> EngineResult<()> {

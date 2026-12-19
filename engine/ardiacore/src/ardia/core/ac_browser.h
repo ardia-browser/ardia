@@ -375,6 +375,7 @@ class TabBridge : public content::WebContentsObserver,
   int document_http_status() const { return document_http_status_; }
   void ReportWillClose();
   const GURL& favicon_url() const { return favicon_url_; }
+  void ReplayLaunchState();
   void SyncLoadingUi();
   void NotifyHistory();
   void NotifyHistoryIfChanged();

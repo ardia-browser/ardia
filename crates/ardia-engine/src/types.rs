@@ -600,15 +600,8 @@ pub struct TabInfo {
     pub has_dev_tools: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OpenTab {
-    pub url: String,
-    pub profile: EngineProfileId,
-    pub foreground: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub container: Option<String>,
-}
+mod launch_tab;
+pub use launch_tab::{LaunchTabs, OpenTab};
 
 pub const MAX_CONTAINER_ID_BYTES: usize = 128;
 

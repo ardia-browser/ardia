@@ -930,6 +930,15 @@ impl crate::wire_engine::WireTransport for MacEngine {
         }
     }
 
+    fn wire_open_by_op(
+        &self,
+        window: EngineWindowId,
+        profile: EngineProfileId,
+        request: Value,
+    ) -> EngineResult<Option<EngineTabId>> {
+        tab_id(self.window_profile_call(window, profile, &request)?)
+    }
+
     fn wire_validate_container(&self, container: &str) -> EngineResult<()> {
         checked_container(Some(container))
     }

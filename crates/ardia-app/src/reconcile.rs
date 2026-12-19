@@ -1,4 +1,7 @@
+mod launch;
 mod reload;
+
+pub(crate) use launch::PreparedLaunch;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -345,6 +348,10 @@ pub fn hidden_pages(state: &BrowserState, window: &BrowserWindow, shown: &[TabId
 
 impl AppCoordinator {
     pub(crate) fn reconcile(&self) {
+        if self.opening_first_window() {
+            self.mark_dirty();
+            return;
+        }
         self.reconcile_in(false);
     }
 
@@ -376,6 +383,9 @@ impl AppCoordinator {
         let shows_before_tabs = show_windows_first && holding_for_primary;
         let primary = primary_browser_window(&state);
         let only_window = primary.as_ref().filter(|_| holding_for_primary);
+        if shows_before_tabs && let Some(window) = only_window {
+            self.prepare_launch_tab(&state, window, &engine);
+        }
         self.open_new_windows(&state, &engine, only_window);
         self.hold_wanted_pages();
         if shows_before_tabs && self.bridge.lock().gpui_requested.len() > requested {
@@ -386,7 +396,9 @@ impl AppCoordinator {
             return;
         }
         let presented = self.launch_spare_after_present.lock().take();
-        if let Some(window) = presented {
+        if let Some(window) = presented
+            && self.bridge.lock().prepared_launch.is_none()
+        {
             self.warm_spare_renderer_for_launch(&state, Some(&window), &engine);
         }
         self.take_in_strays(&state, &engine);
@@ -425,6 +437,9 @@ impl AppCoordinator {
             }
         }
         self.bridge.lock().lifecycle.end_pass();
+        if !primary_tabs_shown {
+            self.discard_launch_tab();
+        }
         self.note_shown_tabs(&state, ardia_state::store::now_ms());
         self.release_closed_hidden_pages();
         if !primary_tabs_shown && self.primary_tabs_released(primary.is_some(), primary_tabs) {
@@ -453,38 +468,6 @@ impl AppCoordinator {
         self.apply_mouse_gestures(state.settings.mouse_gestures);
         self.apply_middle_click_autoscroll(state.settings.middle_click_autoscroll);
         self.apply_page_scroll_bars(state.settings.page_scroll_bars);
-    }
-
-    fn primary_tabs_released(&self, has_primary: bool, primary_tabs: Option<WindowTabs>) -> bool {
-        match primary_tabs {
-            Some(WindowTabs::Started | WindowTabs::Unreachable) => true,
-            None if !has_primary => true,
-            _ => self.primary_hold_ran_out(),
-        }
-    }
-
-    fn primary_hold_ran_out(&self) -> bool {
-        let (since, first) = {
-            let mut held = self.first_window_hold_since.lock();
-            let first = held.is_none();
-            (*held.get_or_insert_with(std::time::Instant::now), first)
-        };
-        if first {
-            self.later_under(
-                "first-window-hold",
-                crate::counted::token(),
-                PRIMARY_TABS_HOLD,
-                |coordinator| coordinator.mark_dirty(),
-            );
-        }
-        let ran_out = since.elapsed() >= PRIMARY_TABS_HOLD;
-        if ran_out {
-            log::warn!(
-                "the first window's tabs didn't start within {} ms; opening the other windows",
-                PRIMARY_TABS_HOLD.as_millis()
-            );
-        }
-        ran_out
     }
 
     fn profile_unreachable(&self, state: &BrowserState, profile: &ProfileId) -> bool {
@@ -655,6 +638,7 @@ impl AppCoordinator {
                     window,
                     ardia_platform::HostWindowHandle::from_ptr(native.as_ptr()),
                 );
+                self.attach_prepared_page(window);
                 self.hold_wanted_pages();
                 self.mark_dirty();
             }
@@ -1995,15 +1979,8 @@ impl AppCoordinator {
                 }
                 self.note_recovered_stale_profile(&wanted);
                 self.content_blocker_profile_loaded(profile, id);
-                self.watch_chromium_groups(profile);
-                self.note_profile_loaded(profile);
-                self.note_profile_reloaded(profile);
-                self.page_icons_profile_opened();
                 self.sync_user_scripts();
-                #[cfg(target_os = "macos")]
-                self.fetch_extensions(profile);
-                self.push_memory_saver();
-                self.wake_lifecycle();
+                self.finish_loaded_profile(profile, id);
                 return Some(id);
             }
             self.note_profile_reopening(&wanted);
@@ -2019,6 +1996,14 @@ impl AppCoordinator {
             bridge.profile_waits.insert(profile.clone(), wait_id);
             wait_id
         };
+        let mut reply = reply;
+        if self.opening_first_window()
+            && let Some(result) = reply.try_take()
+        {
+            self.profile_ready(profile, wait_id, expected, result);
+            self.wake_profile_load_waiters(profile);
+            return self.engine_profile(profile);
+        }
         let me = self.weak();
         let wanted = profile.clone();
         self.spawn(async move {
@@ -2218,19 +2203,8 @@ impl AppCoordinator {
                 self.note_recovered_stale_profile(&canonical);
                 self.content_blocker_profile_loaded(profile, id);
                 self.sync_user_scripts();
-                #[cfg(target_os = "macos")]
-                if !profile.is_incognito() {
-                    self.fetch_extensions(profile);
-                }
-                self.wake_lifecycle();
-                if !profile.is_incognito() {
-                    self.push_memory_saver();
-                }
+                self.finish_loaded_profile(profile, id);
                 self.mark_dirty();
-                self.watch_chromium_groups(profile);
-                self.note_profile_loaded(profile);
-                self.note_profile_reloaded(profile);
-                self.page_icons_profile_opened();
             }
             Err(problem) => {
                 if let ExpectedProfile::Private {
@@ -2304,6 +2278,10 @@ impl AppCoordinator {
         if let Some(key) = restore {
             self.restore_through_engine(tab, &key, &listed.profile_id, engine);
             return None;
+        }
+        if let Some(adopted) = self.adopt_launch_tab(state, listed, engine_window, profile, engine)
+        {
+            return Some(adopted);
         }
         if self.restore_saved_history(listed, engine) {
             return None;

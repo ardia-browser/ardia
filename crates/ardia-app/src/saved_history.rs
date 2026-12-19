@@ -71,33 +71,62 @@ fn read_capped(file: &Path) -> Option<Vec<u8>> {
 }
 
 impl AppCoordinator {
+    fn history_source(&self, listed: &Tab) -> Option<(String, PathBuf, u64)> {
+        if listed.live.navigation.is_some()
+            || listed.is_incognito()
+            || listed.url.is_empty()
+            || ardia_ui::pages::is_internal(&listed.url)
+            || self
+                .bridge
+                .lock()
+                .lifecycle
+                .history_bound
+                .contains(&listed.id)
+        {
+            return None;
+        }
+        let folder = self.service_profile_dir(&listed.profile_id)?;
+        let file = history_file(Path::new(&folder), &listed.id);
+        let size = std::fs::metadata(&file)
+            .ok()
+            .filter(|meta| meta.is_file())?
+            .len();
+        Some((folder, file, size))
+    }
+
+    pub(crate) fn launch_history(
+        &self,
+        listed: &Tab,
+        engine: &dyn BrowserEngine,
+    ) -> Result<Option<String>, ()> {
+        let Some((folder, file, size)) = self.history_source(listed) else {
+            return Ok(None);
+        };
+        if size > READ_IN_PLACE_BYTES {
+            return Err(());
+        }
+        let reply = engine
+            .call_service("ac_tab_history_generation", &folder, "{}")
+            .try_take()
+            .ok_or(())?
+            .map_err(|_| ())?;
+        let generation = generation_of(&reply, Path::new(&folder)).ok_or(())?;
+        let bytes = read_capped(&file).ok_or(())?;
+        saved_state(&bytes, &listed.url, &generation)
+            .map(Some)
+            .ok_or(())
+    }
+
     pub(crate) fn restore_saved_history(
         &self,
         listed: &Tab,
         engine: &Arc<dyn BrowserEngine>,
     ) -> bool {
+        let Some((folder, file, size)) = self.history_source(listed) else {
+            return false;
+        };
         let tab = listed.id.clone();
-        let user_load = listed.live.navigation.is_some();
-        if user_load
-            || listed.is_incognito()
-            || listed.url.is_empty()
-            || ardia_ui::pages::is_internal(&listed.url)
-            || self.bridge.lock().lifecycle.history_bound.contains(&tab)
-        {
-            return false;
-        }
-        let Some(folder) = self.service_profile_dir(&listed.profile_id) else {
-            return false;
-        };
         let profile_dir = PathBuf::from(&folder);
-        let file = history_file(&profile_dir, &tab);
-        let Some(size) = std::fs::metadata(&file)
-            .ok()
-            .filter(|meta| meta.is_file())
-            .map(|meta| meta.len())
-        else {
-            return false;
-        };
         let restore = self.begin_restore(&tab);
         let generation = engine.call_service("ac_tab_history_generation", &folder, "{}");
         let read_in_place = (size <= READ_IN_PLACE_BYTES).then(|| read_capped(&file));

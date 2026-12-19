@@ -135,6 +135,10 @@ ARDIACORE_EXPORT
 @property(readonly) BOOL offTheRecord;
 @property(readonly) BOOL destroyed;
 - (nullable NSString*)loadComponentExtension:(NSString*)path;
+- (BOOL)prepareLaunchTab:(NSString*)url
+               container:(NSString*)container
+                   state:(NSString*)state;
+- (void)discardLaunchTab;
 - (void)warmSpareRenderer;
 - (void)holdNavigationsUntilRulesetsOf:(NSString*)extensionId;
 - (void)releaseNavigationHold:(NSString*)reason;
@@ -208,6 +212,8 @@ ARDIACORE_EXPORT
 @property(readonly) NSView* hostView;
 @property(weak, nullable) id<ArdiaCoreWindowDelegate> delegate;
 
+- (nullable ArdiaCoreTab*)adoptLaunchTab:(ArdiaCoreProfile*)profile
+                               container:(NSString*)container;
 - (ArdiaCoreTab*)openTab:(NSString*)url
               profile:(ArdiaCoreProfile*)profile
            foreground:(BOOL)foreground;

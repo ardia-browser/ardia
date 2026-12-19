@@ -2730,6 +2730,11 @@ NSDictionary<NSString *, ProfileOp> *ProfileOps() {
       @"loadComponentExtension" : ^id(ArdiaCoreEngine *, ArdiaCoreProfile *profile, NSDictionary *a) {
         return [profile loadComponentExtension:Str(a, @"path")];
       },
+      @"prepareLaunchTab" : ^id(ArdiaCoreEngine *, ArdiaCoreProfile *profile, NSDictionary *a) {
+        if (![profile respondsToSelector:@selector(prepareLaunchTab:container:state:)]) return @NO;
+        return @([profile prepareLaunchTab:Str(a, @"url") container:ContainerOf(a) ?: @"" state:OptStr(a, @"state") ?: @""]);
+      },
+      @"discardLaunchTab" : PROFILE_VOID([profile discardLaunchTab]),
       @"warmSpareRenderer" : PROFILE_VOID([profile warmSpareRenderer]),
       @"holdNavigationsUntilRulesetsOf" : PROFILE_VOID([profile holdNavigationsUntilRulesetsOf:Str(a, @"extensionId")]),
       @"releaseNavigationHold" : PROFILE_VOID([profile releaseNavigationHold:Str(a, @"reason")]),
@@ -2782,6 +2787,10 @@ NSDictionary<NSString *, WindowOp> *WindowOps() {
       @"setInternal" : WINDOW_VOID(window.internal = Flag(a, @"on")),
       @"setAutomation" : WINDOW_VOID(window.automation = Flag(a, @"on")),
       @"close" : WINDOW_VOID([window close]),
+      @"adoptLaunchTab" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
+        ArdiaCoreTab *tab = [window adoptLaunchTab:NeedProfile(a, @"profile") container:ContainerOf(a) ?: @""];
+        return tab ? @(TabIdent(tab)) : nil;
+      },
       @"openTab" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
         NSString *container = ContainerOf(a);
         if (!container) {

@@ -12,10 +12,10 @@
 #include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "base/auto_reset.h"
-#include "base/base64.h"
-#include "base/pickle.h"
 #include "base/time/time.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"
+#include "chrome/browser/ardia/ac_navigation_state.h"
+#include "chrome/browser/ardia/ac_prepared_launch.h"
 #include "chrome/browser/ardia/ac_page_commands.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
@@ -39,14 +39,6 @@ namespace ardia::desktop {
 
 namespace {
 
-constexpr int kRestoredTabStateVersion = 1;
-constexpr int kMaxRestoredTabEntries = 1000;
-
-struct DecodedRestoredTab {
-  int selected = 0;
-  std::vector<sessions::SerializedNavigationEntry> navigations;
-};
-
 base::Value NoTabReply() {
   base::DictValue result;
   result.Set("tab", base::Value());
@@ -57,38 +49,6 @@ base::Value TabReply(content::WebContents* contents) {
   base::DictValue result;
   result.Set("tab", DesktopTabObserver::TabIdOf(contents));
   return base::Value(std::move(result));
-}
-
-std::optional<DecodedRestoredTab> DecodeRestoredTabState(
-    std::string_view state) {
-  if (state.empty()) {
-    return std::nullopt;
-  }
-  std::optional<std::vector<uint8_t>> bytes = base::Base64Decode(state);
-  if (!bytes || bytes->empty()) {
-    return std::nullopt;
-  }
-  base::Pickle pickle = base::Pickle::WithUnownedBuffer(*bytes);
-  base::PickleIterator it(pickle);
-  int version = 0;
-  int selected = 0;
-  int count = 0;
-  if (!it.ReadInt(&version) || version != kRestoredTabStateVersion ||
-      !it.ReadInt(&selected) || !it.ReadInt(&count) || count <= 0 ||
-      count > kMaxRestoredTabEntries) {
-    return std::nullopt;
-  }
-  DecodedRestoredTab decoded;
-  decoded.navigations.reserve(static_cast<size_t>(count));
-  for (int i = 0; i < count; ++i) {
-    sessions::SerializedNavigationEntry entry;
-    if (!entry.ReadFromPickle(&it)) {
-      return std::nullopt;
-    }
-    decoded.navigations.push_back(std::move(entry));
-  }
-  decoded.selected = std::clamp(selected, 0, count - 1);
-  return decoded;
 }
 
 std::optional<base::Value> CheckOpenTabRequest(
@@ -119,20 +79,26 @@ void AttachOpenedTab(Browser* browser,
                      content::WebContents* contents,
                      const std::string& key,
                      const std::string& profile_name,
-                     const DesktopWindowOpHooks& hooks) {
+                     const DesktopWindowOpHooks& hooks,
+                     bool prepared) {
   hooks.core->SetTab(key, contents);
   DesktopTabObserver* observer =
       hooks.attach_tab ? hooks.attach_tab.Run(contents, key) : nullptr;
   if (observer) {
     observer->set_profile_name(profile_name);
-    observer->NoteNavigation();
+    if (prepared) {
+      observer->ReplayLaunchState();
+    } else {
+      observer->NoteNavigation();
+    }
   }
   if (hooks.tab_attached) {
     hooks.tab_attached.Run(browser, profile_name, key);
   }
 }
 
-base::Value HandleRestoreTab(const base::DictValue& args,
+base::Value HandleRestoreTab(bool prepared,
+                             const base::DictValue& args,
                              uint64_t window_handle,
                              const DesktopWindowOpHooks& hooks) {
   const std::string key = StringArg(args, "key");
@@ -142,13 +108,18 @@ base::Value HandleRestoreTab(const base::DictValue& args,
   }
   std::optional<DecodedRestoredTab> decoded =
       DecodeRestoredTabState(StringArg(args, "state"));
-  if (!decoded) {
+  if (!prepared && !decoded) {
     return NoTabReply();
   }
   const std::string profile_name = StringArg(args, "profile");
   Profile* profile =
       FindLoadedDesktopProfile(profile_name, hooks.profile_directory);
   if (!profile) {
+    return NoTabReply();
+  }
+  const std::string container = StringArg(args, "container");
+  auto launch = prepared ? TakeLaunchTab(profile, container) : nullptr;
+  if (prepared && !launch) {
     return NoTabReply();
   }
   if (hooks.note_profile_name) {
@@ -161,11 +132,15 @@ base::Value HandleRestoreTab(const base::DictValue& args,
     return NoTabReply();
   }
   const bool foreground = args.FindBool("foreground").value_or(false);
-  const std::string container = StringArg(args, "container");
   content::WebContents* contents = nullptr;
   {
     base::AutoReset<bool> creating = hooks.core->ScopedCreatingTab();
-    if (!container.empty()) {
+    if (launch) {
+      contents = launch.get();
+      TabStripModel* model = browser->GetTabStripModel();
+      model->InsertWebContentsAt(model->count(), std::move(launch),
+                                 AddTabTypes::ADD_NONE);
+    } else if (!container.empty()) {
       const GURL target(decoded->navigations[decoded->selected].virtual_url());
       scoped_refptr<content::SiteInstance> site_instance =
           ardia::ContainerSiteInstance(profile, container, target);
@@ -203,7 +178,7 @@ base::Value HandleRestoreTab(const base::DictValue& args,
     }
     return NoTabReply();
   }
-  AttachOpenedTab(browser, contents, key, profile_name, hooks);
+  AttachOpenedTab(browser, contents, key, profile_name, hooks, prepared);
   return TabReply(contents);
 }
 
@@ -255,7 +230,7 @@ base::Value HandleDuplicateTab(const base::DictValue& args,
     }
     return NoTabReply();
   }
-  AttachOpenedTab(browser, raw, key, profile_name, hooks);
+  AttachOpenedTab(browser, raw, key, profile_name, hooks, false);
   return TabReply(raw);
 }
 
@@ -303,8 +278,8 @@ std::optional<base::Value> DispatchDesktopWindowOp(
     const base::DictValue& args,
     uint64_t window_handle,
     const DesktopWindowOpHooks& hooks) {
-  if (op == "restoreTab") {
-    return HandleRestoreTab(args, window_handle, hooks);
+  if (op == "restoreTab" || op == "adoptLaunchTab") {
+    return HandleRestoreTab(op == "adoptLaunchTab", args, window_handle, hooks);
   }
   if (op == "duplicateTab") {
     return HandleDuplicateTab(args, window_handle, hooks);

@@ -14,6 +14,7 @@
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_extension_view_policy.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
+#include "ardia/desktop/ac_desktop_window_ops.h"
 #include "ardia/linux/ac_linux_extensions.h"
 #include "ardia/win/autoplay.h"
 #include "ardia/win/context_menu.h"
@@ -1202,6 +1203,41 @@ void Host::DispatchWindowOp(const base::DictValue& args,
       automation_parents_.erase(window);
     }
     std::move(reply).Run(base::Value(Ok()));
+    return;
+  }
+  if (op == "adoptLaunchTab") {
+    ardia::desktop::DesktopWindowOpHooks hooks;
+    hooks.core = &core_;
+    hooks.profile_directory = ProfileDirectoryMapping();
+    hooks.is_window_open = base::BindRepeating([](uint64_t handle) {
+      return ::IsWindow(reinterpret_cast<HWND>(handle)) != FALSE;
+    });
+    hooks.is_shutting_down = base::BindRepeating([] {
+      return browser_shutdown::HasShutdownStarted();
+    });
+    hooks.tab_key_in_use = base::BindRepeating(
+        [](Host* host, const std::string& key) {
+          return host->extension_views_.contains(key);
+        }, base::Unretained(this));
+    hooks.create_browser = base::BindRepeating(
+        [](Host* host, uint64_t handle, Profile* profile) {
+          return host->BrowserFor(reinterpret_cast<HWND>(handle), profile);
+        }, base::Unretained(this));
+    hooks.attach_tab = base::BindRepeating(
+        [](content::WebContents* contents, std::string key) {
+          TabState* state = BindTab(contents, std::move(key));
+          TabEvents::Attach(contents);
+          return state;
+        });
+    hooks.tab_attached = base::BindRepeating(
+        [](Host* host, Browser* browser, const std::string& name,
+           const std::string&) {
+          host->hosted_[browser].profile_name = name;
+          host->profile_names_[browser->GetProfile()] = name;
+        }, base::Unretained(this));
+    auto answer = ardia::desktop::DispatchDesktopWindowOp(
+        op, args, reinterpret_cast<uint64_t>(window), hooks);
+    std::move(reply).Run(std::move(*answer));
     return;
   }
   if (op == "openExtensionView") {

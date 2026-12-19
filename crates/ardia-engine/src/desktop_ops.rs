@@ -169,6 +169,15 @@ impl<T: DesktopTransport> crate::wire_engine::WireTransport for DesktopEngine<T>
         self.later(verb, target, decode)
     }
 
+    fn wire_open_by_op(
+        &self,
+        window: EngineWindowId,
+        profile: EngineProfileId,
+        request: Value,
+    ) -> EngineResult<Option<EngineTabId>> {
+        self.open_by_op(window, profile, false, request)
+    }
+
     fn wire_validate_container(&self, container: &str) -> EngineResult<()> {
         self.require_tab_containers(Some(container))
     }
@@ -1297,6 +1306,108 @@ mod tests {
             .resolve_shown_password_prompt(s.tab, &prompt, PasswordPromptAction::Save, None, None)
             .unwrap();
         assert_eq!(last(&s.host).1["op"], "resolvePasswordPrompt");
+    }
+
+    #[test]
+    fn launch_navigation_has_no_parent_until_the_prepared_tab_joins_its_window() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let s = setup_backend(backend, true);
+            let request = OpenTab {
+                url: "https://launch.example/".into(),
+                profile: s.profile,
+                foreground: false,
+                container: None,
+            };
+            let events = s.engine.subscribe();
+            answer(
+                &s.host,
+                "profile.op prepareLaunchTab",
+                json!({"prepared": true}),
+            );
+            assert!(
+                s.engine
+                    .prepare_launch_tab(&request, Some("history"))
+                    .unwrap()
+            );
+            let (verb, args, handle) = last(&s.host);
+            assert_eq!(verb, "profile.op");
+            assert_eq!(handle, 0);
+            assert_eq!(args["profile"], "Work");
+            assert_eq!(args["state"], "history");
+            assert!(args.get("key").is_none());
+            answer(&s.host, "window.op adoptLaunchTab", json!({"tab": 42}));
+            let adopted = s
+                .engine
+                .adopt_launch_tab(s.window, &request)
+                .unwrap()
+                .unwrap();
+            assert_eq!(last(&s.host).0, "window.op");
+            assert_eq!(last(&s.host).2, WINDOW);
+            s.engine.discard_launch_tab(s.profile).unwrap();
+            assert_eq!(
+                last(&s.host),
+                (
+                    "profile.op".into(),
+                    json!({"op": "discardLaunchTab", "profile": "Work"}),
+                    0
+                )
+            );
+            assert_eq!(events.drain().iter().filter(|event| matches!(event, EngineEvent::TabInserted { tab, .. } if *tab == adopted)).count(), 1);
+            assert!(
+                !s.host
+                    .calls
+                    .lock()
+                    .iter()
+                    .any(|(verb, _, _)| verb == "tab.create")
+            );
+        }
+    }
+
+    #[test]
+    fn a_finished_launch_replays_the_redirect_and_initial_false_flags() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let s = setup_backend(backend, true);
+            let tab = s.tab;
+            let events = s.engine.subscribe();
+            let sink = s.host.sink.lock().clone().unwrap();
+            let url = "https://redirect.test/";
+            let icon = "https://redirect.test/icon.png";
+            let payload = json!({
+                "key": key_of(&s),
+                "name": "navigation",
+                "data": {
+                    "launchReplay": true, "url": url, "committedUrl": url,
+                    "title": "Cached page", "isLoading": false,
+                    "canGoBack": false, "canGoForward": false, "faviconUrl": icon
+                }
+            });
+            sink("tab", HostPayload::Json(&payload.to_string()));
+            let seen = events.drain();
+            assert!(seen.contains(&EngineEvent::UrlChanged {
+                tab,
+                url: url.into()
+            }));
+            assert!(seen.contains(&EngineEvent::TitleChanged {
+                tab,
+                title: "Cached page".into()
+            }));
+            assert!(seen.contains(&EngineEvent::LoadingChanged {
+                tab,
+                loading: false
+            }));
+            assert!(seen.contains(&EngineEvent::NavigationStateChanged {
+                tab,
+                can_go_back: false,
+                can_go_forward: false,
+            }));
+            assert!(seen.contains(&EngineEvent::FaviconChanged {
+                tab,
+                url: Some(icon.into())
+            }));
+            let info = s.engine.tab_info(tab).unwrap();
+            assert_eq!(info.favicon_url.as_deref(), Some(icon));
+            assert_eq!(info.committed_url, url);
+        }
     }
 
     #[test]

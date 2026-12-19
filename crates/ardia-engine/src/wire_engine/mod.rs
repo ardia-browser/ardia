@@ -32,6 +32,13 @@ pub(crate) trait WireTransport {
         decode: impl FnOnce(Value) -> EngineResult<R> + Send + 'static,
     ) -> Reply<R>;
 
+    fn wire_open_by_op(
+        &self,
+        window: EngineWindowId,
+        profile: EngineProfileId,
+        request: Value,
+    ) -> EngineResult<Option<EngineTabId>>;
+
     fn wire_validate_container(&self, container: &str) -> EngineResult<()>;
 
     fn wire_sync_typed<R: DeserializeOwned>(
@@ -54,6 +61,47 @@ pub(crate) trait WireTransport {
         self.wire_async(target, request, move |answer| {
             field(&answer, key, op, desktop)
         })
+    }
+}
+
+impl<T: WireTransport> crate::LaunchTabs for T {
+    fn prepare_launch_tab(
+        &self,
+        request: &crate::OpenTab,
+        history: Option<&str>,
+    ) -> EngineResult<bool> {
+        if let Some(container) = &request.container {
+            self.wire_validate_container(container)?;
+        }
+        let answer = self.wire_sync(
+            WireTarget::Profile(request.profile),
+            json!({"op": "prepareLaunchTab", "url": request.url, "container": request.container, "state": history}),
+        )?;
+        if Self::DESKTOP_WIRE {
+            field(&answer, "prepared", "prepareLaunchTab", true)
+        } else {
+            typed(answer, "prepareLaunchTab", false)
+        }
+    }
+
+    fn discard_launch_tab(&self, profile: EngineProfileId) -> EngineResult<()> {
+        self.wire_sync(
+            WireTarget::Profile(profile),
+            json!({"op": "discardLaunchTab"}),
+        )
+        .map(|_| ())
+    }
+
+    fn adopt_launch_tab(
+        &self,
+        window: EngineWindowId,
+        request: &crate::OpenTab,
+    ) -> EngineResult<Option<EngineTabId>> {
+        self.wire_open_by_op(
+            window,
+            request.profile,
+            json!({"op": "adoptLaunchTab", "profile": request.profile, "container": request.container}),
+        )
     }
 }
 

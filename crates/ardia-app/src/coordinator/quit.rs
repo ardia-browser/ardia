@@ -16,6 +16,7 @@ impl AppCoordinator {
         crate::window_frames::flush_all();
         self.flush_all_deferred_visits();
         if first {
+            self.discard_launch_tab();
             self.invalidate_autoplay();
             crate::control_events::emit_quitting();
         }

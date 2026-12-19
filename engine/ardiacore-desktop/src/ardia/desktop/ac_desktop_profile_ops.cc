@@ -27,6 +27,7 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "chrome/browser/ardia/ac_engine.h"
+#include "chrome/browser/ardia/ac_prepared_launch.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/extensions/component_loader.h"
 #include "chrome/browser/image_fetcher/image_decoder_impl.h"
@@ -1200,7 +1201,8 @@ void DispatchDesktopProfileOp(const base::DictValue& args,
     std::move(done).Run(OkDict());
     return;
   }
-  if (op == "warmSpareRenderer") {
+  if (op == "warmSpareRenderer" || op == "prepareLaunchTab" ||
+      op == "discardLaunchTab") {
     const std::optional<ParsedDesktopProfile> parsed =
         ParseDesktopProfile(profile, options.profile_directory);
     if (!parsed) {
@@ -1214,8 +1216,19 @@ void DispatchDesktopProfileOp(const base::DictValue& args,
       std::move(done).Run(ErrorDict("profile not loaded"));
       return;
     }
-    content::SpareRenderProcessHostManager::Get().WarmupSpare(target);
-    std::move(done).Run(OkDict());
+    base::DictValue result = OkDict();
+    if (op == "prepareLaunchTab") {
+      result.Set("prepared",
+                 !(options.is_shutting_down && options.is_shutting_down.Run()) &&
+                     PrepareLaunchTab(target, StringArg(args, "url"),
+                                      StringArg(args, "container"),
+                                      StringArg(args, "state")));
+    } else if (op == "discardLaunchTab") {
+      DiscardLaunchTab(target);
+    } else {
+      content::SpareRenderProcessHostManager::Get().WarmupSpare(target);
+    }
+    std::move(done).Run(std::move(result));
     return;
   }
   if (op == "fetchIcon") {

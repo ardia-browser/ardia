@@ -400,46 +400,205 @@ fn launch_ordering_waits_for_focused_window_profile_and_plugin_discovery() {
 }
 
 #[test]
-fn launch_warms_a_spare_renderer_for_the_restored_page_once_its_window_shows() {
-    let (app, mock) = unstarted_app("unit-launch-spare");
+fn launch_skips_private_internal_blank_sleeping_and_bound_pages() {
+    let (app, _) = unstarted_app("launch-eligibility");
+    let window = open_window(
+        &app,
+        WindowKind::Main,
+        None,
+        Some("https://restored.example/"),
+    );
+    let state = app.store().snapshot();
+    let mut tab = state.active_tab(window.as_str()).unwrap().as_ref().clone();
+    tab.live.navigation = None;
+    let eligible =
+        |tab: &ardia_state::tabs::Tab| app.launch_candidate(&state, &window, tab).is_some();
+    assert!(eligible(&tab));
+    for url in ["", "ardia://settings", "chrome://newtab", "about:blank"] {
+        tab.url = url.into();
+        assert!(!eligible(&tab));
+    }
+    tab.url = "https://restored.example/".into();
+    tab.page.kind = ardia_state::model::PageKind::Asleep;
+    assert!(!eligible(&tab));
+    tab.page.kind = ardia_state::model::PageKind::Loaded;
+    tab.live.engine_tab_id = Some("already-bound".into());
+    assert!(!eligible(&tab));
+    tab.live.engine_tab_id = None;
+    tab.profile_id = ProfileId::incognito(&window, &tab.profile_id);
+    assert!(!eligible(&tab));
+}
+
+#[test]
+fn launch_prepares_only_the_routed_primary_page_and_adopts_once() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, mock) = unstarted_app("launch-link");
     app.show_windows_before_tabs();
+    app.set_content_blocker_extension(None);
+    app.take_launch(&[], vec!["https://link.example/".into()]);
+    app.start();
+    assert_eq!(app.reconcile_runs(), 1);
+    let primary = app.focused_window().unwrap();
+    assert_eq!(opened_windows(&app), std::slice::from_ref(&primary));
+    let tab = app.active_tab().unwrap();
+    assert!(app.engine_tab(&tab).is_none());
+    assert!(mock.live_tabs().is_empty());
+    let prepared = mock
+        .take_calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            MockCall::PrepareLaunchTab(request, None) => Some(request.url),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(prepared, ["https://link.example/"]);
+    app.attach_prepared_page(&primary);
+    let adopted = app.engine_tab(&tab).unwrap();
+    assert!(app.bridge.lock().prepared_launch.is_none());
+    app.attach_prepared_page(&primary);
+    assert_eq!(mock.live_tabs(), [adopted]);
+    app.pump();
+    assert_eq!(app.engine_tab(&tab), Some(adopted));
+    let calls = mock.take_calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| matches!(call, MockCall::AdoptLaunchTab(_)))
+            .count(),
+        1
+    );
+    assert!(!calls.iter().any(|call| matches!(
+        call,
+        MockCall::Profile(_, ardia_engine::ProfileCommand::WarmSpareRenderer)
+    )));
+    assert_eq!(
+        mock.live_tabs()
+            .iter()
+            .filter(|id| mock.tab_info(**id).unwrap().url == "https://link.example/")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn launch_history_and_container_follow_the_prepared_profile() {
+    let (app, mock) = unstarted_app("launch-restore");
+    let dir = tempfile::tempdir().unwrap();
+    mock.set_profile_root(dir.path().to_string_lossy());
+    mock.set_service_handler("ac_tab_history_generation", |_, _| {
+        Ok(serde_json::json!({"generation":"current"}))
+    });
+    app.show_windows_before_tabs();
+    app.set_content_blocker_extension(None);
+    let url = "https://restored.example/";
+    let window = open_window(&app, WindowKind::Main, None, Some(url));
+    let state = app.store().snapshot();
+    let tab = state.active_tab(window.as_str()).unwrap();
+    let container = state.profiles[&tab.profile_id].containers[1].id.clone();
+    app.dispatch_action(Action::MoveTabToContainer {
+        tab: tab.id.clone(),
+        container: Some(container.clone()),
+    })
+    .unwrap();
+    app.dispatch_action(Action::UpdatePage {
+        tab: tab.id.clone(),
+        update: PageUpdate {
+            url: Some(url.into()),
+            ..PageUpdate::default()
+        },
+    })
+    .unwrap();
+    let file = crate::saved_history::history_file(&dir.path().join("Default"), &tab.id);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let history = serde_json::json!(["https://previous.example/", url]).to_string();
+    std::fs::write(
+        file,
+        serde_json::json!({"version":1,"generation":"current","url":url,"state":history})
+            .to_string(),
+    )
+    .unwrap();
+    app.start();
+    let profile = mock.default_profile().unwrap();
+    assert!(mock.calls().iter().any(|call| matches!(call,
+        MockCall::PrepareLaunchTab(request, Some(saved)) if saved == &history && request.profile == profile && request.container.as_deref() == Some(container.as_str())
+    )));
+    app.pump();
+    let bound = app.engine_tab(&tab.id).unwrap();
+    assert_eq!(mock.navigation_entries(bound).unwrap().len(), 2);
+    assert_eq!(mock.live_tabs().len(), 1);
+}
+
+#[test]
+fn launch_defers_to_normal_open_while_the_blocker_is_loading() {
+    let (app, mock) = unstarted_app("launch-blocker");
+    app.show_windows_before_tabs();
+    app.set_content_blocker_extension(Some("component".into()));
+    mock.defer_component_loads(true);
     open_window(
         &app,
         WindowKind::Main,
         None,
         Some("https://restored.example/"),
     );
-    mock.take_calls();
     app.start();
     assert!(
-        mock.live_tabs().is_empty(),
-        "the window shows before its tabs"
-    );
-    let warms = |calls: &[MockCall]| {
-        calls
+        !mock
+            .calls()
             .iter()
-            .filter(|call| {
-                matches!(
-                    call,
-                    MockCall::Profile(_, ardia_engine::ProfileCommand::WarmSpareRenderer)
-                )
+            .any(|call| matches!(call, MockCall::PrepareLaunchTab(..)))
+    );
+    mock.finish_component_loads();
+    app.poll_parked();
+    app.pump();
+    assert!(mock.calls().iter().any(|call| matches!(
+        call,
+        MockCall::Profile(_, ardia_engine::ProfileCommand::WarmSpareRenderer)
+    )));
+    assert!(
+        mock.live_tabs()
+            .iter()
+            .any(|id| mock.tab_info(*id).unwrap().url == "https://restored.example/")
+    );
+}
+
+#[test]
+fn launch_drops_a_superseded_page_or_an_unattached_window_on_quit() {
+    for quit in [true, false] {
+        let (app, mock) = unstarted_app("launch-unused");
+        app.show_windows_before_tabs();
+        app.set_content_blocker_extension(None);
+        let window = open_window(&app, WindowKind::Main, None, Some("https://old.example/"));
+        app.start();
+        assert!(app.bridge.lock().prepared_launch.is_some());
+        if quit {
+            app.hold_for_quit();
+        } else {
+            let tab = app
+                .store()
+                .snapshot()
+                .active_tab(window.as_str())
+                .unwrap()
+                .id
+                .clone();
+            app.dispatch_action(Action::UpdatePage {
+                tab,
+                update: PageUpdate {
+                    url: Some("https://new.example/".into()),
+                    ..PageUpdate::default()
+                },
             })
-            .count()
-    };
-    assert_eq!(
-        warms(&mock.take_calls()),
-        0,
-        "nothing but the window runs before it shows"
-    );
-    app.pump();
-    assert_eq!(
-        warms(&mock.take_calls()),
-        1,
-        "the pass after the window shows warms one spare renderer"
-    );
-    assert_eq!(mock.live_tabs().len(), 1);
-    app.pump();
-    assert_eq!(warms(&mock.take_calls()), 0);
+            .unwrap();
+            app.pump();
+            assert_eq!(mock.live_tabs().len(), 1);
+        }
+        assert!(mock.calls().contains(&MockCall::DiscardLaunchTab));
+        assert!(
+            !mock
+                .calls()
+                .iter()
+                .any(|call| matches!(call, MockCall::AdoptLaunchTab(_)))
+        );
+    }
 }
 
 #[test]

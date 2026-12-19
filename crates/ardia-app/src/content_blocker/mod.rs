@@ -347,6 +347,11 @@ impl AppCoordinator {
         Some(id)
     }
 
+    pub(crate) fn launch_blocker_ready(&self, profile: EngineProfileId) -> bool {
+        self.blocker_extension().is_none()
+            || self.bridge.lock().blocker.loaded.contains_key(&profile)
+    }
+
     fn blocker_load(&self, profile: EngineProfileId) -> BlockerLoad {
         if let Some(id) = self.bridge.lock().blocker.loaded.get(&profile) {
             return BlockerLoad::Done(Ok(id.clone()));

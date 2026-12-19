@@ -15,6 +15,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
+#include "chrome/browser/ardia/ac_launch_favicon.h"
 #include "chrome/browser/ardia/ac_tab_info_shared.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/ui/recently_audible_helper.h"
@@ -278,6 +279,11 @@ void DesktopTabObserver::ReleaseKey(bool notify_close) {
   key_.clear();
 }
 
+void DesktopTabObserver::ReplayLaunchState() {
+  replay_launch_ = true;
+  NoteNavigation();
+}
+
 void DesktopTabObserver::NoteNavigation() {
   if (navigation_pending_) {
     return;
@@ -339,6 +345,17 @@ void DesktopTabObserver::SendNavigation() {
   data.Set("canGoForward", controller.CanGoForward());
   data.Set("isLoading", shows_loading_ui);
   data.Set("committedUrl", contents->GetLastCommittedURL().spec());
+  if (std::exchange(replay_launch_, false) && !no_page) {
+    data.Set("launchReplay", true);
+    if (shows_loading_ui) {
+      data.Set("progress", ardia::LoadSignals::Sanitized(
+                               contents->GetLoadProgress()).value_or(0));
+    }
+    const GURL icon = ardia::LaunchTabFavicon(contents);
+    if (icon.is_valid()) {
+      data.Set("faviconUrl", icon.spec());
+    }
+  }
   if (http_status_) {
     data.Set("httpStatus", http_status_);
   }

@@ -1775,6 +1775,18 @@ void ResolveDesktopProfile(std::string_view name,
   std::move(done).Run(g_resolved_profile);
 }
 
+Profile* prepared_profile = nullptr;
+bool PrepareLaunchTab(Profile* profile, const std::string& url,
+                      const std::string& container, const std::string& state) {
+  assert(url == "https://launch.test/" && container == "box" && state == "saved");
+  prepared_profile = profile;
+  return true;
+}
+void DiscardLaunchTab(Profile* profile) {
+  assert(profile == prepared_profile);
+  prepared_profile = nullptr;
+}
+
 std::vector<std::pair<std::string, size_t>> g_icon_fetches;
 void StartDesktopIconFetch(GURL target,
                            size_t max_bytes,
@@ -1837,6 +1849,21 @@ int main() {
     assert(called);
     return out;
   };
+
+  {
+    base::DictValue req;
+    req.Set("op", "prepareLaunchTab");
+    req.Set("profile", "");
+    req.Set("url", "https://launch.test/");
+    req.Set("container", "box");
+    req.Set("state", "saved");
+    assert(run(req).FindBool("prepared") == true);
+    assert(prepared_profile == &regular);
+    req.Set("op", "discardLaunchTab");
+    assert(run(req).FindBool("ok") == true);
+    assert(!prepared_profile);
+    assert(content::SpareRenderProcessHostManager::Get().warmed.empty());
+  }
 
   {
     base::DictValue req;

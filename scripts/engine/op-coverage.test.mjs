@@ -135,11 +135,34 @@ const parseIfOps = (body, varName) => {
     }
     const needsServiceCall = /RunDesktopProfileService|options\.service_call/.test(block);
     for (const opMatch of opMatches) {
-      out.set(opMatch[1], { hookReqs, needsServiceCall });
+      out.set(opMatch[1], { hookReqs, needsServiceCall, forwardsWindowOp: block.includes("DispatchDesktopWindowOp(") });
     }
   }
   return out;
 };
+
+function reachableWindowOps(body, shared) {
+  const branches = parseIfOps(body, "op");
+  const reachable = new Set();
+  let gated = false;
+  for (const [op, { forwardsWindowOp }] of branches) {
+    if (forwardsWindowOp) gated = true;
+    if (!forwardsWindowOp || shared.has(op)) reachable.add(op);
+  }
+  if (!gated && body.includes("DispatchDesktopWindowOp(")) {
+    for (const op of shared.keys()) reachable.add(op);
+  }
+  return reachable;
+}
+
+test("window operation coverage respects host forwarding gates and requires a shared handler", () => {
+  const shared = new Set(["adoptLaunchTab", "restoreTab"]);
+  const direct = 'if (op == "close") { Close(); return; }';
+  const forward = "DispatchDesktopWindowOp(op, args, handle, hooks);";
+  const gated = direct + 'if (op == "adoptLaunchTab" || op == "missing") {' + forward + "}";
+  assert.deepEqual([...reachableWindowOps(gated, shared)], ["close", "adoptLaunchTab"]);
+  assert.deepEqual([...reachableWindowOps(direct + forward, shared)], ["close", ...shared]);
+});
 
 const inferRustScope = (body) => {
   if (body.includes("\"engine.op\"") || body.includes("WireTarget::Engine") || (/\bEngine\b/.test(body) && body.includes("wire_"))) {
@@ -459,7 +482,6 @@ function extractLinuxHandledOps(routing, shared) {
   const engineOpBody = braceBlock(host, /void DispatchEngineOp\([^)]*\)\s*\{/, "Linux DispatchEngineOp");
   const engineOps = parseIfOps(engineOpBody, "op");
   const windowOpBody = braceBlock(host, /void DispatchWindowOp\([^)]*\)\s*\{/, "Linux DispatchWindowOp");
-  const windowOps = parseIfOps(windowOpBody, "op");
   const profileBody = braceBlock(host, /void DispatchProfileOp\([^)]*\)\s*\{/, "Linux DispatchProfileOp");
   const tabOpBody = braceBlock(host, /void DispatchTabOp\([^)]*\)\s*\{/, "Linux DispatchTabOp");
   const tabCallBody = braceBlock(host, /void DispatchTabCall\([^)]*\)\s*\{/, "Linux DispatchTabCall");
@@ -502,10 +524,7 @@ function extractLinuxHandledOps(routing, shared) {
   for (const w of ["placeTab", "setActiveProfile", "prepareProfile", "close"]) handled.add(`window.${w}`);
   if (verbBlocks.has("tab.show")) handled.add("window.activateTab");
   if (speaksV2 && hasVerbCall("window.op", "DispatchWindowOp(")) {
-    for (const op of windowOps.keys()) handled.add(`window.${op}`);
-    if (windowOpBody.includes("DispatchDesktopWindowOp(")) {
-      for (const op of shared.windowOps.keys()) handled.add(`window.${op}`);
-    }
+    for (const op of reachableWindowOps(windowOpBody, shared.windowOps)) handled.add(`window.${op}`);
   }
   if (verbBlocks.has("tab.close")) {
     handled.add("tab.close");
@@ -669,10 +688,7 @@ function extractWindowsHandledOps(routing, shared) {
         new RegExp(`(?:void|bool)\\s+(?:[A-Za-z0-9_]+::)?${windowOpFn[1]}\\([^)]*\\)\\s*\\{`),
         "Windows WindowOp",
       );
-      for (const op of parseIfOps(body, "op").keys()) handled.add(`window.${op}`);
-      if (body.includes("DispatchDesktopWindowOp(")) {
-        for (const op of shared.windowOps.keys()) handled.add(`window.${op}`);
-      }
+      for (const op of reachableWindowOps(body, shared.windowOps)) handled.add(`window.${op}`);
     }
   }
   if (verbBlocks.has("tab.close")) {
@@ -796,6 +812,9 @@ test("DesktopEngine ops stay covered on macOS, Linux, and Windows with a ratchet
   const windows = extractWindowsHandledOps(routing, shared);
   const allowlist = JSON.parse(read("engine/desktop-unsupported-ops.json"));
 
+  for (const op of ["profile.prepareLaunchTab", "profile.discardLaunchTab", "window.adoptLaunchTab"]) {
+    assert.ok(declared.has(op), `missing shared launch declaration for ${op}`);
+  }
   assert.ok(declared.size >= 100, `expected >=100 declared ops, found ${declared.size}`);
   assert.ok(macHandled.size >= 100, `expected >=100 macOS ops, found ${macHandled.size}`);
   assert.ok(routing.tabMethodMap.size >= 15, `expected >=15 tab_method routes, found ${routing.tabMethodMap.size}`);

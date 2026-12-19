@@ -28,6 +28,7 @@ string_enum!(PeekModifier { Alt = "alt", Shift = "shift", Off = "off" } default 
 string_enum!(NewTabLinksOpenIn { Tab = "tab", Peek = "peek", LittleArdia = "littleArdia" } default Peek);
 string_enum!(PeekButtons { Top = "top", Left = "left", Right = "right" } default Top);
 string_enum!(SplitLinkModifier { AltShift = "altShift", Alt = "alt" } default AltShift);
+string_enum!(TopAppsLayout { Tiles = "tiles", Rows = "rows" } default Tiles);
 string_enum!(TabHold { Group = "group", Split = "split" } default Group);
 string_enum!(SelectedTabGlowSetting { Full = "full", Soft = "soft", Off = "off" } default Full);
 string_enum!(SidebarTextContrast { Auto = "auto", Standard = "standard", High = "high" } default Auto);
@@ -421,6 +422,7 @@ settings! {
     show_top_app_badges: "showTopAppBadges" => bool = false, any, true;
     show_tab_hover_menu: "showTabHoverMenu" => bool = true, any, true;
     show_full_url_in_tab_hover_menu: "showFullUrlInTabHoverMenu" => bool = false, any, true;
+    top_apps_layout: "topAppsLayout" => TopAppsLayout = TopAppsLayout::Tiles, any, true;
     closed_top_app_tiles: "closedTopAppTiles" => bool = true, any, true;
     top_app_folders: "topAppFolders" => bool = true, any, true;
     tab_hold: "tabHold" => TabHold = TabHold::Group, any, true;
@@ -884,7 +886,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 155);
+        assert_eq!(SETTINGS.len(), 156);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 

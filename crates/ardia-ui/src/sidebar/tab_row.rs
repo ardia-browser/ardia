@@ -451,7 +451,7 @@ fn icon_slot(
         .into_any_element()
 }
 
-fn icon_face(
+pub(super) fn icon_face(
     c: &Chrome,
     tab: &Tab,
     active: bool,

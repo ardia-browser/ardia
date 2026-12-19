@@ -631,6 +631,19 @@
   "synced": true
  },
  {
+  "key": "topAppsLayout",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "tiles",
+    "rows"
+   ]
+  },
+  "default": "tiles",
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "closedTopAppTiles",
   "schema": {
    "type": "boolean"

@@ -953,6 +953,7 @@
   "tabSwitcherView": "thumbnails",
   "tidyTabs": false,
   "topAppFolders": true,
+  "topAppsLayout": "tiles",
   "undoReopensClosedTab": false,
   "unloadProfilesAfter": "15m",
   "unreadHiddenSites": [],

@@ -81,6 +81,8 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   profile's theme color and follows profile switches. Off, it stays the neutral icon that ships with Ardia across
   every profile, and turning it back on re-tints it at once. Other icons, Tinted and Clear icon styles, and dev
   builds never tint.
+- `topAppsLayout` (`"tiles"` by default) sets how Top Apps appear in the sidebar. Choose `"rows"` to show
+  each site's icon and title or each folder's mosaic and name on a separate row.
 - `slidingTabHighlight` (`true`) slides the selected tab's highlight to the tab you switch to, in the sidebar and in
   tabs across the top. Off, it appears there at once. Reduce Motion always turns it off.
 - `mouseGestures` (`false`) turns on Edge-style mouse gestures on the Mac: hold the right button over a page and draw

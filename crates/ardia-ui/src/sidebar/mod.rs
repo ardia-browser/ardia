@@ -124,11 +124,11 @@ pub fn field_buttons(always: bool, hovered: bool, insecure: bool) -> FieldButton
     }
 }
 
-pub fn grid_height(count: usize, inner_width: f32, balanced: bool) -> f32 {
+pub fn grid_height(count: usize, inner_width: f32, shape: pinned_grid::GridShape) -> f32 {
     if count == 0 {
         return 0.0;
     }
-    let (columns, _) = pinned_grid::pin_grid(count, inner_width, balanced);
+    let (columns, _) = pinned_grid::pin_grid(count, inner_width, shape);
     let rows = count.div_ceil(columns.max(1)) as f32;
     rows * sidebar::pinned_tile_height() + (rows - 1.0) * sidebar::PINNED_TILE_GAP
 }
@@ -138,13 +138,13 @@ pub fn tiles_fit_dock(
     inner_width: f32,
     page_height: f32,
     top_gap: f32,
-    balanced: bool,
+    shape: pinned_grid::GridShape,
 ) -> bool {
     if count == 0 || page_height <= 0.0 {
         return true;
     }
     let room = page_height * DOCK_SHARE - top_gap - EDGE_INSET - sidebar::SCROLL_EDGE_LINE;
-    grid_height(count, inner_width, balanced) <= room
+    grid_height(count, inner_width, shape) <= room
 }
 
 pub fn docked_after(docked: bool, slack: f32) -> bool {
@@ -210,7 +210,7 @@ struct PageSnapKey {
     sidebar_field: bool,
     dark: bool,
     glass: bool,
-    balanced_top_apps: bool,
+    grid_shape: pinned_grid::GridShape,
     new_tab_at_top: bool,
     pinned_shown: bool,
     new_tab_shown: bool,
@@ -1146,7 +1146,7 @@ fn top_apps_fit(c: &Chrome, cells: usize, page_height: f32) -> bool {
             sidebar_inner_width(c),
             page_height,
             sidebar_top_gap(c),
-            c.state.settings.balanced_top_apps,
+            pinned_grid::GridShape::of(&c.state.settings),
         )
 }
 
@@ -1255,7 +1255,7 @@ fn page(
                     .h(px(grid_height(
                         cells,
                         inner,
-                        c.state.settings.balanced_top_apps,
+                        pinned_grid::GridShape::of(&c.state.settings),
                     )))
                     .into_any_element()
             } else {
@@ -1807,7 +1807,7 @@ fn pages(
                 sidebar_field: c.layout.sidebar_field,
                 dark: chrome.look.dark,
                 glass: chrome.look.glass,
-                balanced_top_apps: c.state.settings.balanced_top_apps,
+                grid_shape: pinned_grid::GridShape::of(&c.state.settings),
                 new_tab_at_top: new_tab_at_top(c),
                 pinned_shown: pinned_shown(),
                 new_tab_shown: new_tab_shown(),
@@ -2165,6 +2165,7 @@ pub fn floating_sidebar(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sidebar::pinned_grid::GridShape;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -2203,14 +2204,14 @@ mod tests {
 
     #[test]
     fn layout_docking_glow_field_buttons_and_visible_slots() {
-        assert!(tiles_fit_dock(0, 222.0, 100.0, 8.0, false));
-        assert!(tiles_fit_dock(5, 222.0, 800.0, 8.0, false));
-        assert!(!tiles_fit_dock(40, 222.0, 400.0, 8.0, false));
-        assert!(tiles_fit_dock(5, 300.0, 160.0, 0.0, false));
-        assert!(!tiles_fit_dock(5, 300.0, 160.0, 0.0, true));
-        assert_eq!(grid_height(5, 222.0, false), 2.0 * 41.0 + 6.0);
-        assert_eq!(grid_height(5, 300.0, false), 41.0);
-        assert_eq!(grid_height(5, 300.0, true), 2.0 * 41.0 + 6.0);
+        assert!(tiles_fit_dock(0, 222.0, 100.0, 8.0, GridShape::Spread));
+        assert!(tiles_fit_dock(5, 222.0, 800.0, 8.0, GridShape::Spread));
+        assert!(!tiles_fit_dock(40, 222.0, 400.0, 8.0, GridShape::Spread));
+        assert!(tiles_fit_dock(5, 300.0, 160.0, 0.0, GridShape::Spread));
+        assert!(!tiles_fit_dock(5, 300.0, 160.0, 0.0, GridShape::Balanced));
+        assert_eq!(grid_height(5, 222.0, GridShape::Spread), 2.0 * 41.0 + 6.0);
+        assert_eq!(grid_height(5, 300.0, GridShape::Spread), 41.0);
+        assert_eq!(grid_height(5, 300.0, GridShape::Balanced), 2.0 * 41.0 + 6.0);
         assert_eq!(list_glow_room(false, 3.0), GLOW_ROOM);
         assert_eq!(list_glow_room(true, 3.0), 3.0);
         assert_eq!(list_glow_room(true, -2.0), 0.0);

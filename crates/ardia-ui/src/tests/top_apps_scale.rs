@@ -10,7 +10,7 @@ use gpui::{
 use super::support::{Browser, SteppedClock, tab_selector as selector};
 use crate::msg::Msg;
 use crate::sidebar::drag::{TilePart, tile_part, tile_slot, with_drag};
-use crate::sidebar::pinned_grid::{DeviceScale, fitted_grid, pin_grid};
+use crate::sidebar::pinned_grid::{DeviceScale, GridShape, fitted_grid, pin_grid};
 
 struct ScaleReset;
 
@@ -71,7 +71,7 @@ fn misplaced_widths(
             "the sidebar takes {width}pt"
         );
         let inner = width - 2.0 * sidebar::INSET;
-        let (columns, _) = pin_grid(tiles.len(), inner, settings.balanced_top_apps);
+        let (columns, _) = pin_grid(tiles.len(), inner, GridShape::of(settings));
         let (grid, bounds) = browser.update(cx, |_, window, _| {
             let grid = window.debug_bounds("pinned-grid").expect("grid is drawn");
             let bounds: Vec<_> = selectors
@@ -194,11 +194,11 @@ fn tile_hit_testing_splits_each_drawn_tile_at_its_drawn_middle(cx: &mut TestAppC
     let _reset = ScaleReset;
     let (browser, tiles) = top_apps_at(cx, 0.8, 1.0, 6);
     resize_sidebar(&browser, cx, 348.0);
-    let balanced = browser.state().settings.balanced_top_apps;
+    let shape = GridShape::of(&browser.state().settings);
     let fit = fitted_grid(
         tiles.len(),
         348.0 - 2.0 * sidebar::INSET,
-        balanced,
+        shape,
         drawn_scale(1.0),
     );
     let grid = browser.drawn(cx, "pinned-grid");

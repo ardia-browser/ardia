@@ -1,7 +1,8 @@
 use super::super::copy::PINNABLE_SITES;
 use super::*;
 use crate::primitives::site_icons::site_icon;
-use crate::sidebar::{list_motion, pinned_grid::pin_grid, strip_layout as strip, strip_motion};
+use crate::sidebar::pinned_grid::{GridShape, pin_grid};
+use crate::sidebar::{list_motion, strip_layout as strip, strip_motion};
 use ardia_theme::layout::sidebar;
 
 #[derive(Clone, Copy, Debug)]
@@ -77,7 +78,12 @@ impl PinFrame {
         let cells = if count == 0 { placeholders } else { count };
         let gap = sidebar::PINNED_TILE_GAP;
         let pitch = sidebar::pinned_tile_height() + gap;
-        let (columns, width) = pin_grid(cells, ROW_W, pins.balanced);
+        let shape = if pins.balanced {
+            GridShape::Balanced
+        } else {
+            GridShape::Spread
+        };
+        let (columns, width) = pin_grid(cells, ROW_W, shape);
         frame.space = if top {
             strip::dock_span(cells)
         } else {

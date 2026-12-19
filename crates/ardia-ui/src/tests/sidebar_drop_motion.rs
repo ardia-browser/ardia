@@ -230,9 +230,9 @@ fn pinning_and_unpinning_from_a_command_glides_the_tiles_and_the_list(cx: &mut T
             .size
             .width,
     );
-    let balanced = browser.state().settings.balanced_top_apps;
+    let shape = crate::sidebar::pinned_grid::GridShape::of(&browser.state().settings);
     let full = (1..5)
-        .find(|n| crate::sidebar::pinned_grid::pin_grid(n + 1, inner, balanced).0 <= *n)
+        .find(|n| crate::sidebar::pinned_grid::pin_grid(n + 1, inner, shape).0 <= *n)
         .expect("a row fills before five tiles");
     let alone = browser
         .bounds(cx, sel("tile", &tabs[0]))

@@ -224,7 +224,7 @@ pub fn split_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sidebar::pinned_grid::{DeviceScale, fitted_grid};
+    use crate::sidebar::pinned_grid::{DeviceScale, GridShape, fitted_grid};
 
     #[test]
     fn a_multiselected_split_keeps_its_selection_marks_as_pane_focus_moves() {
@@ -254,7 +254,7 @@ mod tests {
             interface: 1.05,
             backing: 2.0,
         };
-        let fit = fitted_grid(3, 240.0, false, scale);
+        let fit = fitted_grid(3, 240.0, GridShape::Spread, scale);
         let drawn = 3.0 * scale.drawn_pixels(fit.width)
             + 2.0 * scale.drawn_pixels(sidebar::PINNED_TILE_GAP);
         assert_eq!(
@@ -274,7 +274,7 @@ mod tests {
             for backing in [1.0, 2.0] {
                 let scale = DeviceScale { interface, backing };
                 for inner in (160..=360).step_by(7) {
-                    let fit = fitted_grid(3, inner as f32, false, scale);
+                    let fit = fitted_grid(3, inner as f32, GridShape::Spread, scale);
                     for span in 2..=fit.columns {
                         let drawn = span as f32 * scale.drawn_pixels(fit.width)
                             + (span - 1) as f32 * scale.drawn_pixels(sidebar::PINNED_TILE_GAP);

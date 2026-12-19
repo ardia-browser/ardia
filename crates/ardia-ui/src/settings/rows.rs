@@ -1,7 +1,7 @@
 use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
 use crate::primitives::icons::Icon;
-use ardia_state::settings::{OnLaunch, Settings};
+use ardia_state::settings::{NewTabOpens, OnLaunch, Settings, TabSwitcherOrder, TopAppsLayout};
 
 #[cfg(test)]
 use std::collections::HashSet;
@@ -209,6 +209,7 @@ pub enum When {
     Unavailable,
     MacOnly,
     Sidebar,
+    TopAppTiles,
     TopTabs,
     GlassAvailable,
     Glass,
@@ -331,6 +332,7 @@ impl Row {
             When::Haptics => system.input.haptics,
             When::Always
             | When::Sidebar
+            | When::TopAppTiles
             | When::TopTabs
             | When::Outlines
             | When::SidebarAddress
@@ -353,23 +355,22 @@ impl Row {
     }
 
     pub fn shown_in(&self, settings: &Settings, system: &System) -> bool {
-        self.available_in(system) && self.turned_on_by(settings, system)
+        self.available_in(system) && self.visible_in(settings, system, false)
     }
 
     pub fn searchable_in(&self, settings: &Settings, system: &System) -> bool {
-        self.available_in(system) && (self.turned_on_by(settings, system) || !self.needs.is_empty())
+        self.available_in(system) && self.visible_in(settings, system, true)
     }
 
-    fn turned_on_by(&self, settings: &Settings, system: &System) -> bool {
+    fn visible_in(&self, settings: &Settings, system: &System, search: bool) -> bool {
         use ardia_state::model::TabLayout;
-        use ardia_state::settings::{
-            AddressBar, CommandBarPlacement, EngineMode, InterfaceStyle, NewTabOpens,
-            TabSwitcherOrder,
-        };
-        let top = system
-            .top_tabs
-            .unwrap_or(settings.tab_layout == TabLayout::Top);
+        use ardia_state::settings::{AddressBar, CommandBarPlacement, EngineMode, InterfaceStyle};
+        let default_top = settings.tab_layout == TabLayout::Top;
+        let top = system.top_tabs.unwrap_or(default_top);
+        let tiles = settings.top_apps_layout == TopAppsLayout::Tiles;
         match self.when {
+            When::Outlines | When::Minimalism | When::TopAppTiles if !top && !tiles => false,
+            _ if search && !self.needs.is_empty() => true,
             When::Always
             | When::Unavailable
             | When::MacOnly
@@ -386,7 +387,7 @@ impl Row {
             | When::OfficialAi
             | When::GlobalShortcut
             | When::Haptics => true,
-            When::Sidebar => !top,
+            When::Sidebar | When::TopAppTiles => !top,
             When::TopTabs => top,
             When::Glass => settings.interface_style == InterfaceStyle::Glass,
             When::Outlines => settings.element_outlines,
@@ -542,6 +543,7 @@ pub const NEW_TABS_ACROSS: Options = &[
     ("nextToCurrent", "Next to the current tab"),
 ];
 pub const OTHER_SITE_LINKS: Options = &[("same", "Same tab"), ("peek", "Peek")];
+const TOP_APPS_LAYOUT: Options = &[("tiles", "Tiles"), ("rows", "Rows")];
 const TAB_HOLD: Options = &[("group", "Group, then split view"), ("split", "Split view")];
 const SLEEP_UNUSED: Options = &[
     ("never", "Never"),
@@ -908,10 +910,13 @@ pub const ROWS: &[Row] = &[
     row("tabs.closedTopAppTiles", Tabs, "Tabs and Top Apps", "Draw tiles for closed Top Apps", Toggle("closedTopAppTiles"))
         .says("Off, Top Apps that aren't open show a faded icon.")
         .keys("pinned tiles favorites top apps tile tiles background closed open unloaded faded contrast"),
+    row("tabs.topAppsLayout", Tabs, "Tabs and Top Apps", "Top Apps layout", Segmented("topAppsLayout", TOP_APPS_LAYOUT))
+        .keys("tiles rows list grid titles favorites")
+        .when(When::Sidebar, ""),
     row("tabs.balancedTopApps", Tabs, "Tabs and Top Apps", "Grow Top Apps as the sidebar widens", Toggle("balancedTopApps"))
         .says("Up to four per row, sized to the sidebar, like Arc.")
         .keys("pinned tiles favorites grid columns rows arc")
-        .when(When::Sidebar, ""),
+        .when(When::TopAppTiles, ""),
     row("tabs.topAppFolders", Tabs, "Tabs and Top Apps", "Make folders in Top Apps", Toggle("topAppFolders"))
         .says("Hold one Top App over another to make a folder.")
         .keys("folder folders top apps pinned tiles favorites group tile folder stack"),

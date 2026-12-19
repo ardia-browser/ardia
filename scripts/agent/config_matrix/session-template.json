@@ -62,6 +62,7 @@
   "showTopAppBadges": false,
   "showTabHoverMenu": true,
   "showFullUrlInTabHoverMenu": false,
+  "topAppsLayout": "tiles",
   "closedTopAppTiles": true,
   "topAppFolders": true,
   "unreadHiddenSites": [],

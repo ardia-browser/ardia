@@ -39,14 +39,15 @@ use objc2_foundation::{NSRange, NSString};
 use objc2_metal::MTLCopyAllDevices;
 use objc2_metal::{
     MTLBlendFactor, MTLBlendOperation, MTLBuffer, MTLClearColor, MTLCommandBuffer,
-    MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable,
-    MTLGPUFamily, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType,
-    MTLRenderCommandEncoder, MTLRenderPassColorAttachmentDescriptor, MTLRenderPassDescriptor,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLStorageMode,
-    MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
+    MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice,
+    MTLDevice, MTLDrawable, MTLGPUFamily, MTLLibrary, MTLLoadAction, MTLPixelFormat,
+    MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassColorAttachmentDescriptor,
+    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
+    MTLResourceOptions, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor,
+    MTLTextureUsage, MTLViewport,
 };
 #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
-use objc2_metal::{MTLBlitCommandEncoder, MTLCommandBufferStatus, MTLOrigin, MTLRegion, MTLSize};
+use objc2_metal::{MTLBlitCommandEncoder, MTLOrigin, MTLRegion, MTLSize};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
 use parking_lot::{Condvar, Mutex};
 use smallvec::SmallVec;
@@ -422,6 +423,7 @@ enum HandoffState {
     Ready,
     HandedOff,
     ReadyAfterHandOff,
+    Failed,
 }
 
 struct TransactionHandoff {
@@ -439,8 +441,13 @@ impl Default for TransactionHandoff {
 }
 
 impl TransactionHandoff {
-    fn mark_ready(&self) -> bool {
+    fn mark_ready(&self, status: MTLCommandBufferStatus) -> bool {
         let mut state = self.state.lock();
+        if status == MTLCommandBufferStatus::Error {
+            *state = HandoffState::Failed;
+            self.changed.notify_all();
+            return true;
+        }
         if *state == HandoffState::HandedOff {
             *state = HandoffState::ReadyAfterHandOff;
             return true;
@@ -448,6 +455,10 @@ impl TransactionHandoff {
         *state = HandoffState::Ready;
         self.changed.notify_all();
         false
+    }
+
+    fn failed(&self) -> bool {
+        *self.state.lock() == HandoffState::Failed
     }
 
     fn is_ready_after_hand_off(&self) -> bool {
@@ -462,12 +473,10 @@ impl TransactionHandoff {
                 break;
             }
         }
-        if *state == HandoffState::Ready {
-            true
-        } else {
+        if *state == HandoffState::Waiting {
             *state = HandoffState::HandedOff;
-            false
         }
+        *state == HandoffState::Ready
     }
 }
 
@@ -948,7 +957,8 @@ impl DeferredPresent {
 
     #[allow(missing_docs)]
     pub fn is_stale(&self) -> bool {
-        self.current_format_generation.load(Ordering::Acquire) != self.format_generation
+        self.handoff.failed()
+            || self.current_format_generation.load(Ordering::Acquire) != self.format_generation
     }
 
     #[allow(missing_docs)]
@@ -1875,13 +1885,16 @@ impl MetalRenderer {
         let on_ready = {
             let handoff = handoff.clone();
             RcBlock::new(
-                move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-                    if !handoff.mark_ready() {
+                move |buffer: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                    let status = unsafe { buffer.as_ref() }.status();
+                    if !handoff.mark_ready(status) {
                         return;
                     }
                     if let Some(ready) = &ready {
                         ready();
-                    } else if let Some((drawable, composited)) = &presents_itself {
+                    } else if status != MTLCommandBufferStatus::Error
+                        && let Some((drawable, composited)) = &presents_itself
+                    {
                         CATransaction::begin();
                         drawable.present();
                         for drawable in composited {
@@ -6053,6 +6066,20 @@ mod tests {
             self.ivars()
                 .presents
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn a_failed_render_releases_the_handoff_without_publishing_its_image() {
+        for deferred in [false, true] {
+            let handoff = TransactionHandoff::default();
+            if deferred {
+                assert!(!handoff.wait_for_ready(Duration::ZERO));
+            }
+            assert!(handoff.mark_ready(MTLCommandBufferStatus::Error));
+            assert!(!handoff.wait_for_ready(Duration::ZERO));
+            assert!(!handoff.is_ready_after_hand_off());
+            assert!(handoff.failed());
         }
     }
 

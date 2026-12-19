@@ -120,6 +120,10 @@ pub fn load(dir: Option<PathBuf>, loaded: impl FnOnce(bool) + Send + 'static) {
                     store.id = id;
                     super::checked(store.id.as_deref()) != before
                 });
+                #[cfg(target_os = "linux")]
+                if let Some(dir) = &dir {
+                    backend::reconcile_launcher(dir);
+                }
                 loaded(changed);
             });
             finishes.finish();
@@ -199,7 +203,7 @@ fn write(dir: &DataDir) -> bool {
             .is_ok();
         #[cfg(target_os = "linux")]
         if persisted {
-            backend::save_launcher_icon(dir, &id);
+            return backend::reconcile_launcher(dir);
         }
         persisted
     })

@@ -15,6 +15,8 @@ namespace ardiacore {
 
 void NoteTabShownByHost(content::WebContents* contents, bool shown);
 
+void ForgetTabShownByHost(content::WebContents* contents);
+
 std::optional<bool> ShownByHost(content::WebContents* contents);
 
 void NoteTabInShownSlot(content::WebContents* contents);

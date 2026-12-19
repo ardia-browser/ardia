@@ -202,7 +202,7 @@ fn persist_and_stop_by(
     let history = during(Step::History, || {
         crate::webkit::page::history_saved_by(deadline)
     });
-    let app_icon = during(Step::AppIcon, || crate::app_icon_choice::saved_by(deadline));
+    let app_icon = during(Step::AppIcon, || crate::app_icon_choice::close_by(deadline));
     let stored = if store_saving {
         stored_rx.recv_timeout(left()).unwrap_or(Settled::RUNNING)
     } else {

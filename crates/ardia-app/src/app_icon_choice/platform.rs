@@ -20,7 +20,7 @@ mod backend;
 pub(super) mod api {
     #[cfg(test)]
     pub use super::loaded_by;
-    pub use super::{apply_to_windows, current, load, note, saved_by};
+    pub use super::{apply_to_windows, close_by, current, load, note, saved_by};
 }
 
 pub fn current() -> &'static str {
@@ -58,6 +58,8 @@ impl Loads {
 
 #[derive(Default)]
 struct Writes {
+    #[cfg(target_os = "linux")]
+    publisher: Mutex<backend::Publisher>,
     state: Mutex<WriteState>,
     settled: Condvar,
     #[cfg(test)]
@@ -134,7 +136,7 @@ pub fn load(dir: Option<PathBuf>, loaded: impl FnOnce(bool) + Send + 'static) {
                     let before = super::checked(store.id.as_deref());
                     #[cfg(target_os = "linux")]
                     if let (Some(dir), Some(id)) = (&dir, &id) {
-                        backend::queue_launcher(dir, id);
+                        backend::queue_launcher(&store.writes, dir, id);
                     }
                     store.id = id;
                     super::checked(store.id.as_deref()) != before
@@ -206,7 +208,7 @@ fn start_writer(dir: DataDir, writes: Arc<Writes>) {
     }
 }
 
-fn write(dir: &DataDir) -> bool {
+fn write(dir: &DataDir, writes: &Arc<Writes>) -> bool {
     saved().is_none_or(|id| {
         let bytes = serde_json::json!({ "icon": id }).to_string();
         let persisted = dir
@@ -218,13 +220,13 @@ fn write(dir: &DataDir) -> bool {
             .is_ok();
         #[cfg(target_os = "linux")]
         if persisted {
-            return backend::publish_saved_choice(dir);
+            backend::queue_launcher(writes, dir, &id);
         }
         persisted
     })
 }
 
-fn write_until_settled(dir: &DataDir, writes: &Writes) {
+fn write_until_settled(dir: &DataDir, writes: &Arc<Writes>) {
     loop {
         let target = {
             let mut state = held(&writes.state);
@@ -236,7 +238,7 @@ fn write_until_settled(dir: &DataDir, writes: &Writes) {
             state.wanted
         };
         let written = catch_unwind(AssertUnwindSafe(|| {
-            let written = write(dir);
+            let written = write(dir, writes);
             #[cfg(test)]
             {
                 let told = held(&writes.after_write).take();
@@ -256,6 +258,19 @@ fn write_until_settled(dir: &DataDir, writes: &Writes) {
         state.failed = !written;
         writes.settled.notify_all();
     }
+}
+
+pub fn close_by(deadline: std::time::Instant) -> Settled {
+    let saved = saved_by(deadline);
+    if !saved.finished {
+        return saved;
+    }
+    let dir = STORE.with(|store| store.dir.clone());
+    let closed = dir.is_none_or(|dir| {
+        dir.fence()
+            .close(deadline.saturating_duration_since(std::time::Instant::now()))
+    });
+    saved.and(Settled::of(closed, true))
 }
 
 pub fn saved_by(deadline: std::time::Instant) -> Settled {

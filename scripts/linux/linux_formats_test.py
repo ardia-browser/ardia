@@ -12,12 +12,10 @@ import linux_formats
 
 
 class LauncherIconTest(unittest.TestCase):
-    def test_flatpak_can_publish_the_exported_icon_in_the_host_theme(self):
+    def test_flatpak_keeps_host_icon_directories_private(self):
         manifest = linux_formats.flatpak_manifest({'dir': '/tree'})
-        apps = 'icons/hicolor/256x256/apps'
-        self.assertIn(f'--filesystem=xdg-data/{apps}:create', manifest['finish-args'])
-        commands = manifest['modules'][-1]['build-commands']
-        self.assertIn(f'install -Dm644 share/{apps}/ardia.png /app/share/{apps}/{manifest["id"]}.png', commands)
+        self.assertFalse(any(arg.startswith('--filesystem=xdg-data/icons') for arg in manifest['finish-args']))
+        self.assertEqual(manifest['id'], 'dev.ardia.Ardia')
 
 
 class CompressionTest(unittest.TestCase):

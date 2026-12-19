@@ -174,7 +174,7 @@ impl<const N: usize> GlassControls<N> {
             &glass,
             height / 2.,
             None,
-            LiquidGlassStyle::InteractiveRegular,
+            LiquidGlassStyle::Regular,
         );
         let content = NSView::initWithFrame(NSView::alloc(mtm), frame);
         unsafe {

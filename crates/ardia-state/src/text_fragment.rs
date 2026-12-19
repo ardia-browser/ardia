@@ -93,6 +93,150 @@ fn non_empty(s: String) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+fn exact_fragment(
+    start: String,
+    before_words: &[String],
+    after_words: &[String],
+    is_repeated: &impl Fn(&str) -> bool,
+) -> TextFragment {
+    if !is_repeated(&start) {
+        return TextFragment {
+            start,
+            ..TextFragment::default()
+        };
+    }
+    let mut n = 1;
+    loop {
+        let prefix = before_words[before_words.len().saturating_sub(n)..].join(" ");
+        let suffix = after_words[..n.min(after_words.len())].join(" ");
+        let exhausted = n >= MAX_CONTEXT_WORDS || n >= before_words.len().max(after_words.len());
+        let joined = [prefix.as_str(), start.as_str(), suffix.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if exhausted || !is_repeated(&joined) {
+            return TextFragment {
+                prefix: non_empty(prefix),
+                start,
+                end: None,
+                suffix: non_empty(suffix),
+            };
+        }
+        n += 1;
+    }
+}
+
+fn lower_words(words: &[String]) -> Vec<String> {
+    words.iter().map(|w| w.to_lowercase()).collect()
+}
+
+fn fallback_context(
+    page_text: &str,
+    sel_blocks: &[Vec<String>],
+    before_words: &[String],
+    after_words: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let need_before = before_words.is_empty();
+    let need_after = after_words.is_empty();
+    if (!need_before && !need_after) || sel_blocks.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let page_blocks: Vec<Vec<String>> = split_blocks(page_text)
+        .into_iter()
+        .map(|b| words_of(&b))
+        .filter(|b| !b.is_empty())
+        .collect();
+    let span = sel_blocks.len();
+    if page_blocks.len() < span {
+        return (Vec::new(), Vec::new());
+    }
+    let page_lower: Vec<Vec<String>> = page_blocks.iter().map(|b| lower_words(b)).collect();
+    let sel_lower: Vec<Vec<String>> = sel_blocks.iter().map(|b| lower_words(b)).collect();
+    let before_lower = lower_words(before_words);
+    let after_lower = lower_words(after_words);
+    let mut found: Option<(usize, usize, usize)> = None;
+    for i in 0..=page_lower.len() - span {
+        if span == 1 {
+            let line = &page_lower[i];
+            let needle = &sel_lower[0];
+            if line.len() < needle.len() {
+                continue;
+            }
+            for pos in 0..=line.len() - needle.len() {
+                if line[pos..pos + needle.len()] != needle[..] {
+                    continue;
+                }
+                if !need_before
+                    && (pos < before_lower.len()
+                        || line[pos - before_lower.len()..pos] != before_lower[..])
+                {
+                    continue;
+                }
+                if !need_after && !line[pos + needle.len()..].starts_with(&after_lower) {
+                    continue;
+                }
+                if found.is_some() {
+                    return (Vec::new(), Vec::new());
+                }
+                found = Some((i, pos, pos + needle.len()));
+            }
+        } else {
+            let first_line = &page_lower[i];
+            let first_sel = &sel_lower[0];
+            let last_line = &page_lower[i + span - 1];
+            let last_sel = &sel_lower[span - 1];
+            if !first_line.ends_with(first_sel) {
+                continue;
+            }
+            let start_offset = first_line.len() - first_sel.len();
+            if !need_before && !first_line[..start_offset].ends_with(&before_lower) {
+                continue;
+            }
+            if !(1..span - 1).all(|k| page_lower[i + k] == sel_lower[k]) {
+                continue;
+            }
+            if !last_line.starts_with(last_sel) {
+                continue;
+            }
+            if !need_after && !last_line[last_sel.len()..].starts_with(&after_lower) {
+                continue;
+            }
+            if found.is_some() {
+                return (Vec::new(), Vec::new());
+            }
+            found = Some((i, start_offset, last_sel.len()));
+        }
+    }
+    let Some((start_block, start_offset, end_offset)) = found else {
+        return (Vec::new(), Vec::new());
+    };
+    let end_block = start_block + span - 1;
+    let before = if need_before {
+        if start_offset > 0 {
+            page_blocks[start_block][..start_offset].to_vec()
+        } else if start_block > 0 {
+            page_blocks[start_block - 1].clone()
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+    let after = if need_after {
+        if end_offset < page_blocks[end_block].len() {
+            page_blocks[end_block][end_offset..].to_vec()
+        } else if end_block + 1 < page_blocks.len() {
+            page_blocks[end_block + 1].clone()
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+    (before, after)
+}
+
 pub fn choose_text_fragment(context: &SelectionContext) -> Option<TextFragment> {
     let SelectionContext {
         selected,
@@ -106,65 +250,102 @@ pub fn choose_text_fragment(context: &SelectionContext) -> Option<TextFragment> 
     }
     let page = normalize(&page_text).to_lowercase();
     let is_repeated = |text: &str| has_multiple_matches(&page, &text.to_lowercase());
-    let all: Vec<String> = blocks.iter().flat_map(|b| words_of(b)).collect();
-    let before_words = words_of(&before);
-    let after_words = words_of(&after);
+    let sel_blocks: Vec<Vec<String>> = blocks.iter().map(|b| words_of(b)).collect();
+    let all: Vec<String> = sel_blocks.iter().flatten().cloned().collect();
+    let mut before_words = words_of(&before);
+    let mut after_words = words_of(&after);
+    if before_words.is_empty() || after_words.is_empty() {
+        let (extra_before, extra_after) =
+            fallback_context(&page_text, &sel_blocks, &before_words, &after_words);
+        if before_words.is_empty() {
+            before_words = extra_before;
+        }
+        if after_words.is_empty() {
+            after_words = extra_after;
+        }
+    }
 
     if blocks.len() == 1 && all.len() <= MAX_EXACT_WORDS {
-        let start = all.join(" ");
-        if !is_repeated(&start) {
-            return Some(TextFragment {
-                start,
-                ..TextFragment::default()
-            });
-        }
-        let mut n = 1;
-        loop {
-            let prefix = before_words[before_words.len().saturating_sub(n)..].join(" ");
-            let suffix = after_words[..n.min(after_words.len())].join(" ");
-            let exhausted =
-                n >= MAX_CONTEXT_WORDS || n >= before_words.len().max(after_words.len());
-            let joined = [prefix.as_str(), start.as_str(), suffix.as_str()]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
-            if exhausted || !is_repeated(&joined) {
-                return Some(TextFragment {
-                    prefix: non_empty(prefix),
-                    start,
-                    end: None,
-                    suffix: non_empty(suffix),
-                });
-            }
-            n += 1;
-        }
+        return Some(exact_fragment(
+            all.join(" "),
+            &before_words,
+            &after_words,
+            &is_repeated,
+        ));
     }
-    let first = words_of(&blocks[0]);
-    let last = words_of(&blocks[blocks.len() - 1]);
-    let most = if blocks.len() == 1 {
-        all.len() / 2
+    let first = &sel_blocks[0];
+    let last = &sel_blocks[sel_blocks.len() - 1];
+    let single_block = sel_blocks.len() == 1;
+    let start_limit = if single_block {
+        all.len().saturating_sub(1).max(1)
     } else {
-        first.len().min(last.len())
+        first.len()
     };
-    let mut n = RANGE_WORDS.min(most);
-    while n < most && is_repeated(&first[..n].join(" ")) {
-        n += 1;
+    let mut start_n = RANGE_WORDS.min(start_limit);
+    while start_n < start_limit && is_repeated(&first[..start_n].join(" ")) {
+        start_n += 1;
     }
-    let start = first[..n].join(" ");
-    let end = last[last.len() - n..].join(" ");
-    if !is_repeated(&start) || before_words.is_empty() {
-        return Some(TextFragment {
-            start,
-            end: Some(end),
-            ..TextFragment::default()
-        });
+    let start = first[..start_n].join(" ");
+    let mut prefix = None;
+    if is_repeated(&start) && !before_words.is_empty() {
+        let max_p = MAX_CONTEXT_WORDS.min(before_words.len());
+        for p in 1..=max_p {
+            let candidate = before_words[before_words.len() - p..].join(" ");
+            if p == max_p || !is_repeated(&format!("{candidate} {start}")) {
+                prefix = non_empty(candidate);
+                break;
+            }
+        }
+    }
+    let rest_lower = all[start_n..].join(" ").to_lowercase();
+    let end_limit = if single_block {
+        all.len().saturating_sub(start_n).max(1)
+    } else {
+        last.len()
+    };
+    let matches_only_at_end = |end_str: &str, suffix_str: &str| {
+        let end_lower = end_str.to_lowercase();
+        let (haystack, needle) = if suffix_str.is_empty() {
+            (rest_lower.clone(), end_lower)
+        } else {
+            let suffix_lower = suffix_str.to_lowercase();
+            (
+                format!("{rest_lower} {suffix_lower}"),
+                format!("{end_lower} {suffix_lower}"),
+            )
+        };
+        haystack.len() >= needle.len()
+            && haystack.find(&needle) == Some(haystack.len() - needle.len())
+    };
+    let mut end_n = RANGE_WORDS.min(end_limit);
+    while end_n < end_limit && !matches_only_at_end(&last[last.len() - end_n..].join(" "), "") {
+        end_n += 1;
+    }
+    let end = last[last.len() - end_n..].join(" ");
+    let mut suffix = None;
+    if !matches_only_at_end(&end, "") && !after_words.is_empty() {
+        let max_s = MAX_CONTEXT_WORDS.min(after_words.len());
+        for s in 1..=max_s {
+            let candidate = after_words[..s].join(" ");
+            if s == max_s || matches_only_at_end(&end, &candidate) {
+                suffix = non_empty(candidate);
+                break;
+            }
+        }
+    }
+    if single_block && !matches_only_at_end(&end, suffix.as_deref().unwrap_or("")) {
+        return Some(exact_fragment(
+            all.join(" "),
+            &before_words,
+            &after_words,
+            &is_repeated,
+        ));
     }
     Some(TextFragment {
-        prefix: Some(before_words[before_words.len().saturating_sub(RANGE_WORDS)..].join(" ")),
+        prefix,
         start,
-        end: Some(end),
-        suffix: None,
+        end: non_empty(end),
+        suffix,
     })
 }
 
@@ -378,6 +559,132 @@ mod tests {
         assert_eq!(
             with_text_fragment("https://x.example/p", &fragment),
             "https://x.example/p#:~:text=a%2Db-,hello%20world,bye,-c"
+        );
+    }
+
+    fn resolve_fragment(page_text: &str, fragment: &TextFragment) -> Option<String> {
+        let page = normalize(page_text).to_lowercase();
+        let start = normalize(&fragment.start).to_lowercase();
+        let prefix = fragment
+            .prefix
+            .as_deref()
+            .map(|p| normalize(p).to_lowercase())
+            .unwrap_or_default();
+        let end = fragment
+            .end
+            .as_deref()
+            .map(|e| normalize(e).to_lowercase())
+            .unwrap_or_default();
+        let suffix = fragment
+            .suffix
+            .as_deref()
+            .map(|s| normalize(s).to_lowercase())
+            .unwrap_or_default();
+        let head = if prefix.is_empty() {
+            start.clone()
+        } else {
+            format!("{prefix} {start}")
+        };
+        let head_at = page.find(&head)?;
+        let match_start = head_at
+            + if prefix.is_empty() {
+                0
+            } else {
+                prefix.len() + 1
+            };
+        let after_start = match_start + start.len();
+        if end.is_empty() {
+            if !suffix.is_empty() && !page[after_start..].starts_with(&format!(" {suffix}")) {
+                return None;
+            }
+            return Some(page[match_start..after_start].to_owned());
+        }
+        let tail = if suffix.is_empty() {
+            end.clone()
+        } else {
+            format!("{end} {suffix}")
+        };
+        let tail_rel = page[after_start..].find(&tail)?;
+        let match_end = after_start + tail_rel + end.len();
+        Some(page[match_start..match_end].to_owned())
+    }
+
+    #[test]
+    fn range_end_grows_past_earlier_repeats_and_heading_ranges_skip_toc() {
+        let article = [
+            "Contents",
+            "History",
+            "Function",
+            "Security",
+            "History",
+            "Tim Berners-Lee invented the World Wide Web in 1989 while working at CERN.",
+            "Function",
+            "The terms Internet and World Wide Web are often used without much distinction. However, the two terms do not mean the same thing. The Internet is a global system of interconnected computer networks. In contrast, the World Wide Web is a global collection of documents and other resources.",
+        ]
+        .join("\n");
+
+        let case_a = "The terms Internet and World Wide Web are often used without much distinction. However, the two terms do not mean the same thing. The Internet is a global system of interconnected computer networks. In contrast, the World Wide Web";
+        let picked_a = choose_text_fragment(&context(
+            case_a,
+            "",
+            " is a global collection of documents and other resources.",
+            &article,
+        ))
+        .expect("case A fragment");
+        assert_eq!(
+            resolve_fragment(&article, &picked_a).as_deref(),
+            Some(normalize(case_a).to_lowercase().as_str())
+        );
+
+        let case_b = "Function\nThe terms Internet and World Wide Web are often used without much distinction. However, the two terms do not mean the same thing.";
+        let picked_b = choose_text_fragment(&context(
+            case_b,
+            "",
+            " The Internet is a global system of interconnected computer networks.",
+            &article,
+        ))
+        .expect("case B fragment");
+        assert_eq!(
+            resolve_fragment(&article, &picked_b).as_deref(),
+            Some(normalize(case_b).to_lowercase().as_str())
+        );
+
+        let short_end_page = [
+            "The first paragraph introduces the topic.",
+            "The quick brown fox jumped over the lazy dog yesterday morning.",
+            "Done.",
+        ]
+        .join("\n");
+        let short_end_sel =
+            "The quick brown fox jumped over the lazy dog yesterday morning.\nDone.";
+        let picked_c = choose_text_fragment(&context(short_end_sel, "", "", &short_end_page))
+            .expect("short end fragment");
+        assert_eq!(
+            resolve_fragment(&short_end_page, &picked_c).as_deref(),
+            Some(normalize(short_end_sel).to_lowercase().as_str())
+        );
+
+        let repeated_end_page = [
+            "Opening paragraph with enough words to start cleanly here.",
+            "See above.",
+            "Middle notes before the actual end.",
+            "See above.",
+            "Closing remarks after the selection.",
+        ]
+        .join("\n");
+        let repeated_end_sel = [
+            "Opening paragraph with enough words to start cleanly here.",
+            "See above.",
+            "Middle notes before the actual end.",
+            "See above.",
+        ]
+        .join("\n");
+        let picked_d =
+            choose_text_fragment(&context(&repeated_end_sel, "", "", &repeated_end_page))
+                .expect("repeated end fragment");
+        assert_eq!(
+            resolve_fragment(&repeated_end_page, &picked_d).as_deref(),
+            Some(normalize(&repeated_end_sel).to_lowercase().as_str())
         );
     }
 }

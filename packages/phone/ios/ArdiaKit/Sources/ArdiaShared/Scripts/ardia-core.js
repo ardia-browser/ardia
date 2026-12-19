@@ -4565,36 +4565,163 @@ function toWordBoundaries({ selected, before, after, pageText }                 
   };
 }
 
+function exactFragment(
+  start        ,
+  beforeWords          ,
+  afterWords          ,
+  isRepeated                           ,
+)               {
+  if (!isRepeated(start)) return { start };
+  for (let n = 1; ; n++) {
+    const prefix = beforeWords.slice(-n).join(" ");
+    const suffix = afterWords.slice(0, n).join(" ");
+    const exhausted = n >= MAX_CONTEXT_WORDS || n >= Math.max(beforeWords.length, afterWords.length);
+    if (exhausted || !isRepeated([prefix, start, suffix].filter(Boolean).join(" ")))
+      return { ...(prefix && { prefix }), start, ...(suffix && { suffix }) };
+  }
+}
+
+function sliceEquals(a          , from        , b          )          {
+  if (from < 0 || from + b.length > a.length) return false;
+  for (let i = 0; i < b.length; i++) {
+    if (a[from + i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function fallbackContext(
+  pageText        ,
+  selBlocks            ,
+  beforeWords          ,
+  afterWords          ,
+)                                        {
+  const needBefore = beforeWords.length === 0;
+  const needAfter = afterWords.length === 0;
+  if ((!needBefore && !needAfter) || !selBlocks.length) return { before: [], after: [] };
+  const pageBlocks = pageText.split(/\s*\n\s*/).map(wordsOf).filter((b) => b.length > 0);
+  const span = selBlocks.length;
+  if (pageBlocks.length < span) return { before: [], after: [] };
+  const pageLower = pageBlocks.map((b) => b.map((w) => w.toLowerCase()));
+  const selLower = selBlocks.map((b) => b.map((w) => w.toLowerCase()));
+  const beforeLower = beforeWords.map((w) => w.toLowerCase());
+  const afterLower = afterWords.map((w) => w.toLowerCase());
+  let found                                                                        = null;
+  for (let i = 0; i <= pageLower.length - span; i++) {
+    if (span === 1) {
+      const line = pageLower[i] ;
+      const needle = selLower[0] ;
+      for (let pos = 0; pos + needle.length <= line.length; pos++) {
+        if (!sliceEquals(line, pos, needle)) continue;
+        if (!needBefore && !sliceEquals(line, pos - beforeLower.length, beforeLower)) continue;
+        if (!needAfter && !sliceEquals(line, pos + needle.length, afterLower)) continue;
+        if (found) return { before: [], after: [] };
+        found = { startBlock: i, startOffset: pos, endOffset: pos + needle.length };
+      }
+    } else {
+      const firstLine = pageLower[i] ;
+      const firstSel = selLower[0] ;
+      const lastLine = pageLower[i + span - 1] ;
+      const lastSel = selLower[span - 1] ;
+      const startOffset = firstLine.length - firstSel.length;
+      if (!sliceEquals(firstLine, startOffset, firstSel)) continue;
+      if (!needBefore && !sliceEquals(firstLine, startOffset - beforeLower.length, beforeLower)) continue;
+      let middleOk = true;
+      for (let k = 1; k < span - 1; k++) {
+        if (pageLower[i + k] .length !== selLower[k] .length || !sliceEquals(pageLower[i + k] , 0, selLower[k] )) {
+          middleOk = false;
+          break;
+        }
+      }
+      if (!middleOk) continue;
+      if (!sliceEquals(lastLine, 0, lastSel)) continue;
+      if (!needAfter && !sliceEquals(lastLine, lastSel.length, afterLower)) continue;
+      if (found) return { before: [], after: [] };
+      found = { startBlock: i, startOffset, endOffset: lastSel.length };
+    }
+  }
+  if (!found) return { before: [], after: [] };
+  const endBlock = found.startBlock + span - 1;
+  const before = needBefore
+    ? found.startOffset > 0
+      ? pageBlocks[found.startBlock] .slice(0, found.startOffset)
+      : found.startBlock > 0
+        ? pageBlocks[found.startBlock - 1] 
+        : []
+    : [];
+  const after = needAfter
+    ? found.endOffset < pageBlocks[endBlock] .length
+      ? pageBlocks[endBlock] .slice(found.endOffset)
+      : endBlock + 1 < pageBlocks.length
+        ? pageBlocks[endBlock + 1] 
+        : []
+    : [];
+  return { before, after };
+}
+
 function chooseTextFragment(context                  )                      {
   const { selected, before, after, pageText } = toWordBoundaries(context);
   const blocks = selected.split(/\s*\n\s*/).map(normalize).filter(Boolean);
   if (!blocks.length) return null;
   const page = normalize(pageText).toLowerCase();
   const isRepeated = (text        ) => hasMultipleMatches(page, text.toLowerCase());
-  const all = blocks.flatMap(wordsOf);
-  const beforeWords = wordsOf(before);
-  const afterWords = wordsOf(after);
+  const selBlocks = blocks.map(wordsOf);
+  const all = selBlocks.flat();
+  let beforeWords = wordsOf(before);
+  let afterWords = wordsOf(after);
+  if (!beforeWords.length || !afterWords.length) {
+    const extra = fallbackContext(pageText, selBlocks, beforeWords, afterWords);
+    if (!beforeWords.length) beforeWords = extra.before;
+    if (!afterWords.length) afterWords = extra.after;
+  }
 
   if (blocks.length === 1 && all.length <= MAX_EXACT_WORDS) {
-    const start = all.join(" ");
-    if (!isRepeated(start)) return { start };
-    for (let n = 1; ; n++) {
-      const prefix = beforeWords.slice(-n).join(" ");
-      const suffix = afterWords.slice(0, n).join(" ");
-      const exhausted = n >= MAX_CONTEXT_WORDS || n >= Math.max(beforeWords.length, afterWords.length);
-      if (exhausted || !isRepeated([prefix, start, suffix].filter(Boolean).join(" ")))
-        return { ...(prefix && { prefix }), start, ...(suffix && { suffix }) };
+    return exactFragment(all.join(" "), beforeWords, afterWords, isRepeated);
+  }
+  const first = selBlocks[0] ;
+  const last = selBlocks[selBlocks.length - 1] ;
+  const singleBlock = selBlocks.length === 1;
+  const startLimit = singleBlock ? Math.max(1, all.length - 1) : first.length;
+  let startN = Math.min(RANGE_WORDS, startLimit);
+  while (startN < startLimit && isRepeated(first.slice(0, startN).join(" "))) startN++;
+  const start = first.slice(0, startN).join(" ");
+  let prefix                    ;
+  if (isRepeated(start) && beforeWords.length) {
+    const maxP = Math.min(MAX_CONTEXT_WORDS, beforeWords.length);
+    for (let p = 1; p <= maxP; p++) {
+      const candidate = beforeWords.slice(-p).join(" ");
+      if (p === maxP || !isRepeated(`${candidate} ${start}`)) {
+        prefix = candidate || undefined;
+        break;
+      }
     }
   }
-  const first = wordsOf(blocks[0] );
-  const last = wordsOf(blocks[blocks.length - 1] );
-  const most = blocks.length === 1 ? Math.floor(all.length / 2) : Math.min(first.length, last.length);
-  let n = Math.min(RANGE_WORDS, most);
-  while (n < most && isRepeated(first.slice(0, n).join(" "))) n++;
-  const start = first.slice(0, n).join(" ");
-  const end = last.slice(-n).join(" ");
-  if (!isRepeated(start) || !beforeWords.length) return { start, end };
-  return { prefix: beforeWords.slice(-RANGE_WORDS).join(" "), start, end };
+  const restLower = all.slice(startN).join(" ").toLowerCase();
+  const endLimit = singleBlock ? Math.max(1, all.length - startN) : last.length;
+  const matchesOnlyAtEnd = (endStr        , suffixStr        ) => {
+    const endLower = endStr.toLowerCase();
+    const suffixLower = suffixStr.toLowerCase();
+    const haystack = suffixLower ? `${restLower} ${suffixLower}` : restLower;
+    const needle = suffixLower ? `${endLower} ${suffixLower}` : endLower;
+    return haystack.length >= needle.length && haystack.indexOf(needle) === haystack.length - needle.length;
+  };
+  let endN = Math.min(RANGE_WORDS, endLimit);
+  while (endN < endLimit && !matchesOnlyAtEnd(last.slice(-endN).join(" "), "")) endN++;
+  const end = last.slice(-endN).join(" ");
+  let suffix                    ;
+  if (!matchesOnlyAtEnd(end, "") && afterWords.length) {
+    const maxS = Math.min(MAX_CONTEXT_WORDS, afterWords.length);
+    for (let s = 1; s <= maxS; s++) {
+      const candidate = afterWords.slice(0, s).join(" ");
+      if (s === maxS || matchesOnlyAtEnd(end, candidate)) {
+        suffix = candidate || undefined;
+        break;
+      }
+    }
+  }
+  if (singleBlock && !matchesOnlyAtEnd(end, suffix ?? "")) {
+    return exactFragment(all.join(" "), beforeWords, afterWords, isRepeated);
+  }
+  return { ...(prefix && { prefix }), start, ...(end && { end }), ...(suffix && { suffix }) };
 }
 
 const encodeTerm = (s        ) => encodeURIComponent(s).replace(/-/g, "%2D");

@@ -5730,8 +5730,7 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
         }
 
         if lock.activated_least_once {
-            drop(lock);
-            present_commit_frame(&window_state);
+            queue_display_frame(&window_state, lock);
         } else {
             lock.activated_least_once = true;
         }
@@ -5916,6 +5915,14 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         drop(lock);
         frames.mark_gesture_wanted();
         gesture_present::present_if_due(window_state, &frames);
+        return;
+    }
+    if let FrameSource::Metal(frames) = &lock.frame_source
+        && frames.is_attached()
+        && frames.has_follow_up()
+        && !lock.native_window().inLiveResize()
+    {
+        lock.commit_request.hand_off_to_next_frame();
         return;
     }
     if let Some(mut callback) = lock.request_frame_callback.take() {
@@ -6368,7 +6375,7 @@ fn metal_frame(
     let metal_frames = metal_frames.clone();
     if layout_writes::in_layout_or_display_callback() || !lock.update_can_draw(&update.drawable()) {
         drop(lock);
-        metal_frames.wake();
+        metal_frames.retry_update();
         return;
     }
     let Some(mut callback) = lock.request_frame_callback.take() else {

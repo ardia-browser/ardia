@@ -84,7 +84,7 @@ jobs:
   gate:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -111,7 +111,7 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -213,7 +213,7 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_planner_tests == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
@@ -631,7 +631,7 @@ jobs:
     needs: [plan, linux, linux-test]
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Every shard succeeded
         env:
@@ -1298,7 +1298,7 @@ jobs:
         run: |
           set -euo pipefail
           status="$RUNNER_TEMP/sources.status"
-          until [[ -f "$status" || $SECONDS -ge 120 ]]; do sleep 0.25; done
+          until [[ -f "$status" || $SECONDS -ge 300 ]]; do sleep 0.25; done
           cat "$RUNNER_TEMP/sources.log"
           [[ -f "$status" ]] || { echo "::error::Windows source checkout timed out"; exit 1; }
           [[ $(<"$status") == 0 ]] || { echo "::error::Windows source checkout failed"; exit 1; }
@@ -1403,7 +1403,7 @@ jobs:
         run: |
           set -euo pipefail
           status="$RUNNER_TEMP/sources.status"
-          until [[ -f "$status" || $SECONDS -ge 120 ]]; do sleep 0.25; done
+          until [[ -f "$status" || $SECONDS -ge 300 ]]; do sleep 0.25; done
           cat "$RUNNER_TEMP/sources.log"
           [[ -f "$status" ]] || { echo "::error::Windows source checkout timed out"; exit 1; }
           [[ $(<"$status") == 0 ]] || { echo "::error::Windows source checkout failed"; exit 1; }
@@ -1453,7 +1453,7 @@ jobs:
     needs: [plan, windows-build, windows]
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Every shard succeeded
         env:
@@ -1489,7 +1489,7 @@ jobs:
     needs: [plan, planner-tests, lint, linux, linux-shards, macos, macos-lint, bundle, windows-lint, windows-shards]
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Upstream GPUI jobs succeeded
         env:

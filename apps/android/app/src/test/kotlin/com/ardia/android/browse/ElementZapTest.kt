@@ -97,6 +97,25 @@ class ElementZapTest {
     }
 
     @Test
+    fun interruptedUndoCannotRaceANewerClearAndCanRetryFailedWrites() {
+        val writes = ZapWrites()
+        val host = "example.com"
+        val edit = writes.version(host)
+        assertTrue(writes.begin(host, edit))
+        assertFalse(writes.begin(host))
+        writes.finish(host)
+        assertTrue(writes.begin(host, edit))
+        writes.finish(host)
+        assertTrue(writes.begin(host))
+        assertFalse(writes.begin(host, edit))
+        assertTrue(writes.begin("other.example"))
+        writes.commit(host)
+        writes.finish(host)
+        assertFalse(writes.begin(host, edit))
+        assertTrue(writes.begin(host))
+    }
+
+    @Test
     fun undoTracksOnlySessionChangesAndGroupsClearAll() {
         val saved = ZapState("example.com", rulesLoaded = true, hidden = listOf("#promo", "footer"))
         assertEquals(true, saved.history.isEmpty())

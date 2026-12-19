@@ -22,8 +22,8 @@
 # never given back while a bench still runs.
 # Exit: 0 pass, 1 a row fails, 2 a round is invalid, 10 no candidate or control, 12 prepare, 13, 14 and 16 to 22
 # the rounds, 15 no verdict or it couldn't be saved, 64 usage, a nightly on either side, a React Native control without
-# --control-bundle or an --out too deep for the control socket, 75 the perflab lock stayed busy (GATE_LOCK_WAIT
-# seconds, default 3600).
+# --control-bundle or an --out that can't be created or is too deep for the control socket, 75 the perflab lock
+# stayed busy (GATE_LOCK_WAIT seconds, default 3600).
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(git -C "$here" rev-parse --show-toplevel)"
@@ -86,8 +86,10 @@ version=""
 [[ "$candidate" == *.app ]] && [ -d "$candidate" ] && version="$(info "$candidate" CFBundleShortVersionString || true)"
 work_name="${version:-$(basename "$candidate" | sed -E 's/\.(app|dmg|zip)$//; s/^[Aa][Rr][Dd][Ii][Aa]-//')}"
 out="${out:-$HOME/ardia-scratch/sg-$work_name}"
-mkdir -p "$out"
-out="$(cd "$out" && pwd -P)"
+[[ "$out" = /* ]] || out="$PWD/$out"
+mkdir -p "$out" || code=64 die "couldn't create --out $out"
+out="$(cd -P "$out" && printf '%s/' "$PWD")" || code=64 die "couldn't resolve --out"
+out="${out%/}"
 deepest_socket="$out/round$rounds/candidate/data/session-9/ArdiaControl.sock"
 [ "$(printf %s "$deepest_socket" | LC_ALL=C wc -c)" -le 103 ] ||
   code=64 die "--out $out is too deep: $deepest_socket would pass macOS's 103-byte Unix socket path limit, so the bench could never reach the app; pass a shorter --out"

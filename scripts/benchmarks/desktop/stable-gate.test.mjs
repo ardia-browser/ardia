@@ -177,6 +177,32 @@ test("an --out too deep for the control socket is refused before anything is pre
   });
 });
 
+test("an --out ending in a newline is unpacked into itself, not into the folder named without it", () => {
+  for (const name of ["o\n", "o\n\n"]) {
+    const keep = (c) => join(c.out, "candidate", "keep");
+    withGate({
+      control: ["0.2.51", true],
+      candidate: ["0.2.52", true],
+      args: (c) => [c.candidate, "--control", c.control, "--out", join(c.scratch, name)],
+      before: (c) => {
+        mkdirSync(dirname(keep(c)), { recursive: true });
+        writeFileSync(keep(c), "another run");
+      },
+    }, (c) => {
+      assert.ok(existsSync(keep(c)), `the other run's files are gone\n${c.log}`);
+      assert.ok(existsSync(join(c.scratch, name, "candidate")), c.log);
+    });
+  }
+});
+
+test("an --out that can't be created stops the gate before it unpacks anything", () => {
+  withGate({ args: (c) => [c.candidate, "--control", c.control, "--out", join(c.bundle, "o")] }, ({ run, calls, log }) => {
+    assert.equal(run.status, 64, log);
+    assert.match(run.stderr, /couldn't create --out .*\/control\.jsbundle\/o/);
+    assert.deepEqual(calls, []);
+  });
+});
+
 test("without --control the gate downloads the newest published stable below the candidate", macOnly, () => {
   withGate({ env: { SG_PREVIOUS: "" }, args: (c) => [c.candidate, "--out", c.out] }, ({ run, calls, log }) => {
     assert.equal(run.status, 10, log);

@@ -281,3 +281,33 @@ fn new_tab_in_group_opens_the_new_tab_bar_aimed_at_the_group(cx: &mut TestAppCon
         .is_some_and(|w| w.chrome.command_bar.open);
     assert!(!open, "the shortcut toggles the bar closed again");
 }
+
+#[gpui::test]
+fn the_quit_shortcut_tells_the_host_whether_its_key_is_held(cx: &mut TestAppContext) {
+    use gpui::{KeyDownEvent, Keystroke};
+
+    let browser = Browser::open(cx);
+    browser.host.take_calls();
+    let press = |cx: &mut TestAppContext, held: bool| {
+        browser.visual(cx).simulate_event(KeyDownEvent {
+            keystroke: Keystroke::parse("f19").expect("key"),
+            is_held: held,
+            prefer_character_input: false,
+        });
+        let quit = crate::keybindings::RunReservedCommand::new(Command::Quit.id().to_owned());
+        browser.update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(quit), cx)
+        });
+        cx.run_until_parked();
+    };
+    press(cx, false);
+    press(cx, true);
+    assert_eq!(
+        app_commands_sent(&browser),
+        ["quit:shortcut", "quit:heldShortcut"],
+        "the shortcut asks for a second press in place of the plain Quit, which asks with a dialog"
+    );
+
+    run(&browser, cx, Command::Quit.id());
+    assert_eq!(app_commands_sent(&browser), [Command::Quit.id()]);
+}

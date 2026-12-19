@@ -30,6 +30,10 @@ impl AppCoordinator {
         *self.key_utility.lock() = kind;
     }
 
+    pub(crate) fn utility_is_key(&self) -> bool {
+        self.key_utility.lock().is_some() || self.settings_is_key()
+    }
+
     pub(crate) fn platform_focus_window(&self) -> Option<WindowId> {
         self.platform_focus.lock().clone()
     }

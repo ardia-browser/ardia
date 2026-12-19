@@ -79,6 +79,9 @@ pub enum ShellEffect {
         command: String,
         hold: u64,
     },
+    QuitShortcut {
+        held: bool,
+    },
     AskControlPeer {
         question: crate::control_doorbell::Question,
         window: Option<WindowId>,

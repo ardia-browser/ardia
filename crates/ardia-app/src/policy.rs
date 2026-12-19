@@ -426,6 +426,12 @@ impl AppCoordinator {
             });
             return true;
         }
+        if command == ardia_state::commands::Command::Quit.id() {
+            self.effect(crate::coordinator::ShellEffect::QuitShortcut {
+                held: event.is_repeat,
+            });
+            return true;
+        }
         if reach == PageKeyReach::Unhandled
             && crate::linux_page_keys::chromium_keeps_unhandled(&command)
         {

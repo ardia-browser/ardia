@@ -116,7 +116,13 @@ impl AppCoordinator {
         };
         match parsed {
             BridgeCommand::App(Command::Quit) => {
-                self.request_quit_from_user();
+                match arg {
+                    Some(crate::quit_shortcut::SHORTCUT_PRESS) => self.quit_shortcut_pressed(false),
+                    Some(crate::quit_shortcut::HELD_SHORTCUT_PRESS) => {
+                        self.quit_shortcut_pressed(true)
+                    }
+                    _ => self.request_quit_from_user(),
+                }
                 ran
             }
             BridgeCommand::About => self.show_about(),

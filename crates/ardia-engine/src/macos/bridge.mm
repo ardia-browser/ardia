@@ -3934,6 +3934,48 @@ extern "C" bool ardia_bridge_close_foreign_window(void *window) {
   return false;
 }
 
+namespace {
+
+NSEvent *gPerformingKeyEquivalent = nil;
+
+id MenuCommandArg(NSMenuItem *item, NSDictionary *command) {
+  id arg = command[@"arg"] ?: NSNull.null;
+  if (![command[@"command"] isEqual:@"quit"] || item.keyEquivalent.length == 0) return arg;
+  NSEvent *performing = gPerformingKeyEquivalent;
+  if (performing.type == NSEventTypeKeyDown) return performing.isARepeat ? @"heldShortcut" : @"shortcut";
+  NSEvent *current = NSApp.currentEvent;
+  if (performing || current.type != NSEventTypeKeyDown) return arg;
+  const NSEventModifierFlags chord = NSEventModifierFlagCommand | NSEventModifierFlagControl |
+                                     NSEventModifierFlagOption | NSEventModifierFlagShift;
+  const bool sameKey =
+      [current.charactersIgnoringModifiers.lowercaseString isEqualToString:item.keyEquivalent.lowercaseString];
+  const bool shiftedKey = ![item.keyEquivalent isEqualToString:item.keyEquivalent.lowercaseString];
+  const NSEventModifierFlags expected =
+      (item.keyEquivalentModifierMask | (shiftedKey ? NSEventModifierFlagShift : 0)) & chord;
+  const bool sameModifiers = (current.modifierFlags & chord) == expected;
+  if (!sameKey || !sameModifiers) return arg;
+  return current.isARepeat ? @"heldShortcut" : @"shortcut";
+}
+
+}
+
+@interface ABMainMenu : NSMenu
+@end
+
+@implementation ABMainMenu
+
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+  NSEvent *outer = gPerformingKeyEquivalent;
+  gPerformingKeyEquivalent = event;
+  @try {
+    return [super performKeyEquivalent:event];
+  } @finally {
+    gPerformingKeyEquivalent = outer;
+  }
+}
+
+@end
+
 @interface ABMenuTarget : NSObject <NSMenuItemValidation>
 - (void)perform:(NSMenuItem *)item;
 @end
@@ -3947,7 +3989,7 @@ extern "C" bool ardia_bridge_close_foreign_window(void *window) {
     Emit(@{@"event" : @"menuCommand", @"command" : @"closedForeignWindow", @"arg" : command[@"command"]});
     return;
   }
-  Emit(@{@"event" : @"menuCommand", @"command" : command[@"command"] ?: @"", @"arg" : command[@"arg"] ?: NSNull.null});
+  Emit(@{@"event" : @"menuCommand", @"command" : command[@"command"] ?: @"", @"arg" : MenuCommandArg(item, command)});
 }
 
 - (void)pasteAndMatchStyle:(id)sender {
@@ -4060,7 +4102,7 @@ const void *const kMenuSpecs = &kMenuSpecs;
 
 NSMenu *BuildMenuBar(NSDictionary *spec, MenuRoles &roles, NSMenu *existing = nil) {
   NSArray *previous = objc_getAssociatedObject(existing, kMenuSpecs);
-  NSMenu *bar = previous ? existing : [[NSMenu alloc] initWithTitle:@"Main Menu"];
+  NSMenu *bar = previous ? existing : [[ABMainMenu alloc] initWithTitle:@"Main Menu"];
   NSMutableArray<NSDictionary *> *specs = [NSMutableArray array];
   NSMutableArray<NSMenu *> *menus = [NSMutableArray array];
   NSMutableIndexSet *reused = [NSMutableIndexSet indexSet];

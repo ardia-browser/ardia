@@ -583,6 +583,7 @@ impl AppCoordinator {
     }
 
     fn ask_before_quitting_in(&self, attempt: u64) {
+        self.quit_presses.lock().disarm();
         let state = self.store().snapshot();
         let Some(warning) = quit_warning(&state)
             .filter(|_| !self.is_shutting_down() && self.downloads_in_progress() == 0)

@@ -5580,6 +5580,18 @@ mod tests {
             [ShellEffect::RunPageShortcut { window, command, .. }]
                 if window == &h.window && command == ardia_ui::keybindings::SAFE_MODE_COMMAND
         ));
+        let mut quit = press(0x51, "Q", ctrl | Modifiers::SHIFT);
+        assert!(h.app.take_linux_page_shortcut(engine_window, &quit));
+        quit.is_repeat = true;
+        assert!(h.app.take_linux_page_shortcut(engine_window, &quit));
+        assert_eq!(
+            h.app.take_effects(),
+            [
+                ShellEffect::QuitShortcut { held: false },
+                ShellEffect::QuitShortcut { held: true }
+            ],
+            "the quit shortcut asks for a second press, not a page action"
+        );
         for event in [
             press(0x31, "&", ctrl),
             press(0x43, "c", ctrl),

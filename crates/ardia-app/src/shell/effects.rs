@@ -380,6 +380,7 @@ impl Shell {
                     None => step(crate::linux_page_keys::HoldStep::Finish, cx),
                 }
             }
+            ShellEffect::QuitShortcut { held } => self.coordinator.quit_shortcut_pressed(held),
             ShellEffect::AskControlPeer { question, window } => {
                 crate::control_doorbell::present(&self.coordinator, question, window, cx);
             }

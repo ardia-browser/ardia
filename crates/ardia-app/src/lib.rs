@@ -183,6 +183,7 @@ pub mod profile_sync;
 pub mod profiling;
 pub mod program_control;
 pub mod prompts;
+pub mod quit_shortcut;
 mod quote_link;
 #[cfg(test)]
 mod race_lab;

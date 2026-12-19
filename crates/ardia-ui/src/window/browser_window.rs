@@ -3947,6 +3947,9 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(quit) = crate::quit_shortcut::app_command_for(&action.id, window) {
+            return self.host.run_app_command(self.window_id.clone(), &quit);
+        }
         let stroke = match action.id.as_ref() {
             keybindings::SAFE_MODE_COMMAND => crate::keybindings::plugins::safe_mode_stroke(),
             keybindings::PAGE_ESCAPE_COMMAND if self.chrome_recoverable => {

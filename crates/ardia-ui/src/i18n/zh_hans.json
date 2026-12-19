@@ -1559,6 +1559,7 @@
  "Preparing your profile": "正在准备你的个人资料",
  "Preparing…": "正在准备…",
  "Press the middle button on a page, then move the pointer to scroll. Click to stop. Takes effect after you quit and reopen Ardia.": "在网页上按下鼠标中键，然后移动指针即可滚动，点按一下即停止。退出并重新打开 Ardia 后生效。",
+ "Press {keys} again to quit": "再按一次 {keys} 退出",
  "Preview": "预览",
  "Preview everything that's sent": "预览所有发送的内容",
  "Previous": "上一个",

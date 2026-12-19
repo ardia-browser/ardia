@@ -288,10 +288,8 @@ test("GPUI Windows starts retried rustup alongside Cargo without a serial toolch
   assert.match(step(/- id: rustup-key\n/).text, /if: inputs.cache_toolchain == 'true'/);
   assert.doesNotMatch(ACTION, /rust-toolchain\.tar|windows_toolchain_archive/);
   const start = step(/name: Start the Rust toolchain install\n/);
-  const cargo = step(/- id: cache\n/);
-  assert.ok(start.index < cargo.index && cargo.index < step(/name: Rust toolchain\n/).index);
-  assert.match(start.text, /Start-Process .*RUST_TOOLCHAIN_SCRIPT/);
-  assert.doesNotMatch(start.text, /-Wait|^      if:/m);
+  assert.doesNotMatch(start.text, /pwsh|Start-Process|^      if:/im);
+  assert.match(start.text, /nohup bash "\$GITHUB_ACTION_PATH\/toolchain\.sh" >\/dev\/null 2>&1 <\/dev\/null &$/m);
   const env = { RUNNER_OS: "Windows" };
   const cold = run({ env, fails: { install: 1 } });
   assert.equal(cold.status, "0", cold.log);
@@ -300,6 +298,37 @@ test("GPUI Windows starts retried rustup alongside Cargo without a serial toolch
   const warm = run({ env, installed: true, components: ["rustfmt", "clippy"] });
   assert.equal(warm.status, "0", warm.log);
   assert.equal(warm.installs, 0);
+});
+
+test("the Windows launch step releases its pipes before rustup can finish and publishes the worker result", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "rust worker-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const status = join(dir, "rust-toolchain.status");
+  writeFileSync(status, "stale");
+  writeExecutable(join(dir, "rustup"), `#!/bin/bash
+until [ -f release ]; do
+  (( SECONDS < 10 )) || exit 99
+  sleep 0.05
+done
+echo "worker released" >&2
+exit 42
+`);
+  const options = {
+    cwd: dir, encoding: "utf8", timeout: 5000,
+    env: {
+      PATH: `${dir}:/usr/bin:/bin`, HOME: dir, RUNNER_OS: "Windows", RUNNER_TEMP: dir,
+      GITHUB_ACTION_PATH: join(REPO, ".github/actions/rust-env"), RUST_TOOLCHAIN_RETRY_DELAYS: "",
+    },
+  };
+  const start = spawnSync("bash", ["-c", runBlock(step(/name: Start the Rust toolchain install\n/).text)], options);
+  assert.equal(start.status, 0, start.error?.message || start.stderr);
+  assert.equal(existsSync(status), false);
+  writeFileSync(join(dir, "release"), "");
+  const wait = spawnSync("bash", ["-c", runBlock(step(/name: Rust toolchain\n/).text)], options);
+  assert.equal(wait.status, 1, wait.error?.message || wait.stderr);
+  assert.equal(readFileSync(status, "utf8").trim(), "42");
+  assert.match(readFileSync(join(dir, "rust-toolchain.log"), "utf8"), /worker released/);
+  assert.match(wait.stdout, /worker released[\s\S]*install failed with exit code 42/);
 });
 
 test("rust-env restores the pinned nextest binary and only saves main push misses", () => {
@@ -480,6 +509,34 @@ function mainScopeOutputs(dir, env) {
   assert.equal(result.status, 0, result.stderr);
   return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((line) => line.split(/=(.*)/s).slice(0, 2)));
 }
+
+test("GitHub-hosted main keys rotate at UTC window boundaries and default to daily", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rust-env-utc-"));
+  try {
+    const action = YAML.parse(ACTION);
+    assert.equal(action.inputs.cache_window_hours.default, "24");
+    assert.equal(action.runs.steps.find((step) => step.id === "key").env.CACHE_WINDOW_HOURS, "${{ inputs.cache_window_hours }}");
+    const { jobs } = YAML.parse(readFileSync(join(REPO, ".github/workflows/gpui.yml"), "utf8"));
+    const lint = jobs["macos-lint"].steps.find((step) => step.id === "env").with;
+    writeFileSync(join(dir, "date"), `#!/bin/bash
+[ "$*" = "-u +%Y%m%d%H" ] || exit 2
+echo "$STAMP"
+`, { mode: 0o755 });
+    const scope = (stamp, hours = action.inputs.cache_window_hours.default) => mainScopeOutputs(dir, {
+      RUNNER_ENVIRONMENT: "github-hosted", CACHE_WINDOW_HOURS: hours, STAMP: stamp, PATH: dir + ":" + process.env.PATH,
+    }).main_scope;
+    for (const [stamp, bucket] of [["2026121908", "08"], ["2026121909", "08"], ["2026121910", "10"], ["2026121923", "22"], ["2026122000", "00"]]) {
+      const daily = "main-deadbeef-" + stamp.slice(0, 8);
+      assert.equal(scope(stamp), daily);
+      assert.equal(scope(stamp, lint.cache_window_hours), daily + "-" + bucket);
+    }
+    for (const invalid of ["", "0", "-1", "5", "25", "02", "1+1"]) {
+      assert.throws(() => scope("2026121909", invalid), /positive divisor of 24/);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("rust-env keys Blacksmith main caches by Rust workspace git tree OIDs and keeps GitHub-hosted daily", () => {
   const dir = mkdtempSync(join(tmpdir(), "rust-env-scope-"));

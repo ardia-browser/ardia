@@ -11,6 +11,9 @@ use gpui::{
     ScrollEvent, SharedString, Styled, TouchPhase, Window, div, prelude::*,
 };
 
+mod pane_corners;
+use pane_corners::pane_corners;
+
 use crate::content::load_fill::{LoadFill, LoadFrame};
 use crate::host::{HostCommand, UiHost};
 use crate::icon_picker::symbols::SymbolWeight;
@@ -1256,19 +1259,6 @@ fn status_bubble(
         .opacity(opacity)
         .child(crate::content::slots::status(c, tab, text))
         .into_any_element()
-}
-
-fn pane_corners(div: gpui::Div, c: &Chrome) -> gpui::Div {
-    let corner = px(c.layout.frame.radius);
-    let bottom = px(c.layout.page_bottom_radius());
-    if c.layout.toolbar > 0.0 {
-        div.rounded_bl(bottom).rounded_br(bottom)
-    } else {
-        div.rounded_tl(corner)
-            .rounded_tr(corner)
-            .rounded_bl(bottom)
-            .rounded_br(bottom)
-    }
 }
 
 fn crashed_page(c: &Chrome, page: Rect, tab: &TabId, gone: PageGone) -> AnyElement {

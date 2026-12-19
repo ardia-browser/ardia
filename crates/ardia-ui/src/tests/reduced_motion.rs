@@ -1,7 +1,7 @@
 use ardia_state::Action;
 use gpui::TestAppContext;
 
-use super::support::Browser;
+use super::support::{Browser, SteppedClock};
 use crate::sidebar::{list_motion, motion_clock};
 
 fn move_to_top(browser: &Browser, cx: &mut TestAppContext, tab: &ardia_state::TabId) {
@@ -122,6 +122,7 @@ fn swipe_event(
 
 #[gpui::test]
 fn reduced_motion_lands_a_space_swipe_at_rest_in_one_frame(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     with_second_profile(&browser, cx);
     let home = browser

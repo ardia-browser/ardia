@@ -391,7 +391,13 @@ def check_machines(binaries, cpu):
 
 
 def check_staged_binaries(root, cpu):
-    binaries = elf_files(root, follow_symlinks=True)
+    binaries = []
+    for path in root.rglob('*'):
+        if path.is_symlink() and path.is_dir():
+            raise ValueError(f'directory symlink in staged package: {path.relative_to(root)}')
+        if is_elf(path, follow_symlinks=True):
+            binaries.append(path)
+    binaries.sort()
     check_machines(binaries, cpu)
     check_page_sizes(binaries, cpu)
 

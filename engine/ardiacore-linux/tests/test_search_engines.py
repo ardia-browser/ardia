@@ -27,7 +27,8 @@ class SearchEnginePolicyTests(unittest.TestCase):
         self.assertNotIn('No installed search engine named', host)
         service = (LINUX / 'ac_linux_search_engines.cc').read_text()
         for needle in ('is_default_search_managed()', 'IsExtensionControlledDefaultSearch()', 'RegisterOnLoadedCallback(',
-                       'ShutdownStarted()', 'OnProfileAdded(', 'GetProfileByPath(path)'):
+                       'ShutdownStarted()', 'OnProfileAdded(', 'GetProfileByPath(path)', 'search.spec()',
+                       'prepopulate_id()'):
             self.assertIn(needle, service)
         build = (LINUX / 'BUILD.gn').read_text() + (DESKTOP / 'BUILD.gn').read_text()
         for source in ('ac_desktop_search_engine_policy.h', 'ac_linux_search_engines.cc', 'ac_linux_search_engines.h'):

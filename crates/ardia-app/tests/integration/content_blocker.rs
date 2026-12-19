@@ -220,7 +220,6 @@ struct SlowLaunch {
     answers_from: Arc<std::sync::atomic::AtomicUsize>,
     now: Arc<parking_lot::Mutex<Instant>>,
     started: Instant,
-    ready_at: Arc<parking_lot::Mutex<Option<Instant>>>,
 }
 
 impl SlowLaunch {
@@ -229,16 +228,13 @@ impl SlowLaunch {
     }
 
     fn with_extension(answers_from: usize, extension: Option<tempfile::TempDir>) -> SlowLaunch {
-        SlowLaunch::build(answers_from, extension, false)
-    }
-
-    fn warming_through_the_launch_window() -> SlowLaunch {
-        SlowLaunch::build(0, Some(scratch_extension()), true)
+        SlowLaunch::build(answers_from, extension, Duration::ZERO, false)
     }
 
     fn build(
         answers_from: usize,
         extension: Option<tempfile::TempDir>,
+        wake_after: Duration,
         warm_spends_window: bool,
     ) -> SlowLaunch {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -248,8 +244,8 @@ impl SlowLaunch {
         let (counted, threshold) = (Arc::clone(&reads), Arc::clone(&answers_from));
         let started = Instant::now();
         let now = Arc::new(parking_lot::Mutex::new(started));
-        let ready_at = Arc::new(parking_lot::Mutex::new(None::<Instant>));
-        let (clock, wakes) = (Arc::clone(&now), Arc::clone(&ready_at));
+        let ready_at = started + wake_after;
+        let clock = Arc::clone(&now);
         engine.set_evaluator(move |_, code| {
             if !code.contains("chrome-extension://") {
                 return Ok(None);
@@ -270,7 +266,7 @@ impl SlowLaunch {
                 assert!(code.contains("selectedFilterLists.includes(ublock.userFiltersPath)"));
                 assert!(code.contains("userFilters: text"));
             }
-            let asleep = wakes.lock().is_some_and(|at| *clock.lock() < at);
+            let asleep = *clock.lock() < ready_at;
             if read < threshold.load(Ordering::SeqCst) || asleep {
                 return Ok(Some(
                     json!({"error": format!("uBlock Origin: timed out ({read})")}),
@@ -295,7 +291,6 @@ impl SlowLaunch {
             answers_from,
             now,
             started,
-            ready_at,
         };
         launch.hold_clock();
         launch
@@ -317,10 +312,6 @@ impl SlowLaunch {
 
     fn elapsed(&self) -> Duration {
         self.now.lock().saturating_duration_since(self.started)
-    }
-
-    fn wakes_after(&self, after: Duration) {
-        *self.ready_at.lock() = Some(self.started + after);
     }
 
     fn wait_for_next_launch_read(&self) -> Option<Instant> {
@@ -429,8 +420,7 @@ fn waking_past_the_recovery_window_skips_a_queued_read() {
 #[test]
 fn a_blocker_that_wakes_after_the_launch_window_reaches_settings_without_a_refresh() {
     let wake_after = LAUNCH_READ_FOR + Duration::from_secs(14);
-    let launch = SlowLaunch::start(0);
-    launch.wakes_after(wake_after);
+    let launch = SlowLaunch::build(0, Some(scratch_extension()), wake_after, false);
     let timeline = launch.run_launch_read();
     let (last, ready) = *timeline.last().expect("read at least once");
     assert!(ready, "{timeline:?}");
@@ -453,8 +443,7 @@ fn a_blocker_that_wakes_after_the_launch_window_reaches_settings_without_a_refre
 #[test]
 fn a_warm_up_that_spends_the_launch_window_still_reads_the_blocker_once_it_answers() {
     let wake_after = LAUNCH_READ_FOR + Duration::from_secs(5);
-    let launch = SlowLaunch::warming_through_the_launch_window();
-    launch.wakes_after(wake_after);
+    let launch = SlowLaunch::build(0, Some(scratch_extension()), wake_after, true);
     launch.wait(|view| {
         view.stats.error.as_deref() == Some("the launch read timed out")
             || view.stats.error.as_deref() == Some("uBlock Origin: timed out (1)")
@@ -474,8 +463,7 @@ fn a_warm_up_that_spends_the_launch_window_still_reads_the_blocker_once_it_answe
 #[test]
 fn settings_recovers_a_slow_blocker_after_background_reads_have_stopped() {
     let wake_after = LAUNCH_RECOVERY_FOR + Duration::from_secs(44);
-    let launch = SlowLaunch::start(0);
-    launch.wakes_after(wake_after);
+    let launch = SlowLaunch::build(0, Some(scratch_extension()), wake_after, false);
     let timeline = launch.run_launch_read();
     assert!(
         timeline

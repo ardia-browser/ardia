@@ -18,6 +18,7 @@ pub use top::best_by_key;
 use top::{Descending, Top};
 mod indexed_url;
 use indexed_url::{IndexedUrl, clip, words_of};
+use indexmap::IndexSet;
 use memchr::memmem::Finder;
 
 use crate::Millis;
@@ -653,6 +654,7 @@ struct Segment<'c> {
     pick: Option<Ranked<'c>>,
     pick_cut: bool,
     folder: Option<Ranked<'c>>,
+    origins: IndexSet<&'c str>,
 }
 
 fn segment_of<'c>(q: &str, c: &'c Candidate) -> Option<(&'c str, Option<usize>, bool)> {
@@ -892,7 +894,9 @@ fn suggest(
                         pick: None,
                         pick_cut: false,
                         folder: None,
+                        origins: IndexSet::new(),
                     });
+                    segment.origins.extend(c.origin.as_deref());
                     if completable
                         && cut.is_none()
                         && segment
@@ -943,6 +947,7 @@ fn suggest(
     }
     let mut segment_cut = false;
     let mut segment_folder: Option<&Candidate> = None;
+    let mut segment_origins: IndexSet<&str> = IndexSet::new();
     if let Some((_, picked)) = segments
         .into_iter()
         .filter(|(_, segment)| segment.pick.is_some())
@@ -955,6 +960,7 @@ fn suggest(
     {
         segment_cut = picked.pick_cut;
         segment_folder = picked.folder.map(|r| r.c);
+        segment_origins = picked.origins;
         inline = picked.pick;
     }
     let ranked = pages.finish();
@@ -989,9 +995,15 @@ fn suggest(
         let saved = segment_cut
             .then(|| {
                 segment_folder.map(|c| c.url.to_string()).or_else(|| {
-                    let folder = url.strip_suffix('/')?;
-                    let row = index.visits_at.get(folder);
-                    row.or_else(|| index.marks_at.get(folder))
+                    let picked_origin = i.c.origin.as_deref()?;
+                    let path = url.strip_suffix('/')?.strip_prefix(picked_origin)?;
+                    std::iter::once(picked_origin)
+                        .chain(segment_origins.iter().copied())
+                        .flat_map(|origin| ["", "/"].map(|end| format!("{origin}{path}{end}")))
+                        .find_map(|folder| {
+                            let row = index.visits_at.get(folder.as_str());
+                            row.or_else(|| index.marks_at.get(folder.as_str()))
+                        })
                         .map(|saved| saved.url.to_string())
                 })
             })
@@ -2209,6 +2221,31 @@ mod tests {
             ("https://example.com/docs", "Docs", None, true, false)
         );
         assert_eq!(via_of(&result), Some(SuggestionVia::PathSegment));
+    }
+
+    #[test]
+    fn a_folder_bookmarked_behind_a_fragment_page_on_another_origin_opens_as_saved() {
+        let result = suggest_from(
+            "example.com/do",
+            vec![
+                saved("https://www.example.com/docs#overview", "Overview", None),
+                saved("http://example.com/docs/intro", "Intro", None),
+            ],
+            vec![saved("https://www.example.com/docs", "Docs", None)],
+        );
+        assert_eq!(result.completion, "cs/");
+        assert_eq!(first_url(&result), Some("https://www.example.com/docs"));
+        let result = suggest_from(
+            "example.com/do",
+            vec![
+                saved("https://example.com/docs/#overview", "Overview", None),
+                saved("https://example.com/docs/intro", "Intro", None),
+                saved("http://www.example.com/docs#overview", "Overview", None),
+                saved("https://example.com/docs/", "Docs", None),
+            ],
+            vec![saved("http://www.example.com/docs", "Docs", None)],
+        );
+        assert_eq!(first_url(&result), Some("https://example.com/docs/"));
     }
 
     #[test]

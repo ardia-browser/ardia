@@ -1,5 +1,32 @@
 use ardia_state::{BrowserState, TabId, WindowId};
 
+use super::SwipeOverlay;
+
+impl SwipeOverlay {
+    pub fn input_stale(
+        &self,
+        before: &BrowserState,
+        after: &BrowserState,
+        window: &WindowId,
+    ) -> bool {
+        if self.engaged() {
+            self.outlived_by(before, after, window)
+        } else {
+            swipe_context_changed(before, after, window, None)
+        }
+    }
+
+    pub fn outlived_by(
+        &self,
+        before: &BrowserState,
+        after: &BrowserState,
+        window: &WindowId,
+    ) -> bool {
+        self.engaged()
+            && swipe_context_changed(before, after, window, self.shown.as_ref().map(|s| &s.tab))
+    }
+}
+
 pub fn swipe_context_changed(
     before: &BrowserState,
     after: &BrowserState,

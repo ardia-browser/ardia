@@ -349,20 +349,6 @@ impl SwipeOverlay {
         true
     }
 
-    pub fn outlived_by(
-        &self,
-        before: &BrowserState,
-        after: &BrowserState,
-        window: &WindowId,
-    ) -> bool {
-        let swiped = self
-            .shown
-            .as_ref()
-            .filter(|_| self.engaged())
-            .map(|s| &s.tab);
-        swipe_context_changed(before, after, window, swiped)
-    }
-
     fn reset(
         &mut self,
         tab: &TabId,
@@ -1013,6 +999,8 @@ mod tests {
         ));
         o.dismiss(Duration::ZERO, &mut SwipeEffects::default(), now);
         assert!(!o.outlived_by(&before, &after, &window));
+        assert!(o.input_stale(&before, &after, &window));
+        assert!(!o.input_stale(&before, &before, &window));
     }
 
     #[test]

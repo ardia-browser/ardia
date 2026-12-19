@@ -20,6 +20,24 @@ fn resources_dir() -> Option<PathBuf> {
 }
 
 impl AppCoordinator {
+    pub(super) fn settle_dropped_external_ask(&self, id: &str) {
+        let owner = self.bridge.lock().prompts.settle_request(id);
+        if let Some(owner) = owner {
+            self.publish_prompts(&owner);
+        }
+    }
+
+    pub(super) fn sent_by_current_page(
+        &self,
+        state: &ardia_state::BrowserState,
+        listed: &Tab,
+        generation: u64,
+    ) -> bool {
+        page::generation(&listed.id).is_some_and(|current| {
+            current == generation && !self.webkit_store_changed(state, listed)
+        })
+    }
+
     pub fn install_webkit_services(&self) {
         let chromium = self.config().data_dir.as_ref().map(|d| d.join("Chromium"));
         certs::configure(chromium.clone(), resources_dir());
@@ -151,6 +169,7 @@ impl AppCoordinator {
                     self.publish_prompts(tab);
                 }
             }
+            PageEvent::ExternalAskDropped(id) => self.settle_dropped_external_ask(&id),
             PageEvent::PopupBlocked { id, url, origin } => {
                 let first = {
                     let mut bridge = self.bridge.lock();

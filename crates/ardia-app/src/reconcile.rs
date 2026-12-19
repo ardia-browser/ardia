@@ -4747,7 +4747,9 @@ mod little_frame_tests {
         pump_settled(&app);
         let plain_page = app.engine_tab(&walled).expect("default page");
         let listed = app.store().snapshot().tabs.len();
-        engine.set_tab_containers(false);
+        engine.fail_container_check(Some(EngineError::Unsupported(
+            "tab containers with this engine host",
+        )));
         assert!(
             app.dispatch_action(Action::NewTab {
                 window: window.clone(),
@@ -4788,7 +4790,7 @@ mod little_frame_tests {
                 .iter()
                 .any(|call| matches!(call, MockCall::OpenContainerTab(..)))
         );
-        engine.set_tab_containers(true);
+        engine.fail_container_check(None);
         app.dispatch_action(Action::MoveTabToContainer {
             tab: walled.clone(),
             container: Some(container.clone()),

@@ -128,7 +128,7 @@ struct MockState {
     video_upscaling: bool,
     pages_pick_display_media: bool,
     native_display_picker: bool,
-    refuses_tab_containers: bool,
+    container_check_error: Option<EngineError>,
     native_display_picks: VecDeque<Option<String>>,
     hold_native_display_picks: bool,
     held_native_display_picks: Vec<Responder<Option<String>>>,
@@ -516,8 +516,8 @@ impl MockBrowserEngine {
         self.state.lock().native_display_picker = enabled;
     }
 
-    pub fn set_tab_containers(&self, supported: bool) {
-        self.state.lock().refuses_tab_containers = !supported;
+    pub fn fail_container_check(&self, error: Option<EngineError>) {
+        self.state.lock().container_check_error = error;
     }
 
     pub fn push_native_display_pick(&self, source: Option<String>) {
@@ -1564,12 +1564,11 @@ impl BrowserEngine for MockBrowserEngine {
     }
 
     fn check_container(&self, _container: &str) -> EngineResult<()> {
-        if self.state.lock().refuses_tab_containers {
-            return Err(EngineError::Unsupported(
-                "tab containers with this engine host",
-            ));
-        }
-        Ok(())
+        self.state
+            .lock()
+            .container_check_error
+            .clone()
+            .map_or(Ok(()), Err)
     }
 
     fn create_window(&self, frame: Rect) -> EngineResult<EngineWindowId> {

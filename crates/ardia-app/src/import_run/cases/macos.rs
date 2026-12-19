@@ -180,7 +180,7 @@ fn arc_on_duckduckgo_makes_it_the_search_engine_unless_one_was_chosen() {
 
 #[test]
 fn cookies_count_what_the_engine_imported() {
-    let _client = crate::telemetry::test_client::start(true);
+    let _client = crate::telemetry::test_client::start_isolated(true);
     let on = ardia_telemetry::consent_now();
     ardia_telemetry::counts::take(on.as_ref());
     let app = coordinator(|engine| {

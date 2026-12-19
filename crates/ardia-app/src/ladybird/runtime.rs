@@ -26,11 +26,11 @@ pub fn hub_path() -> Option<PathBuf> {
 }
 
 pub fn available() -> bool {
-    cfg!(target_os = "macos") && hub_path().is_some()
+    crate::coordinator::AppCoordinator::SUPPORTS_LADYBIRD && hub_path().is_some()
 }
 
 pub fn unavailable_reason() -> &'static str {
-    if cfg!(target_os = "macos") {
+    if crate::coordinator::AppCoordinator::SUPPORTS_LADYBIRD {
         "Ladybird.app was not found in /Applications (or set ARDIA_LADYBIRD_APP / ARDIA_LADYBIRD_HUB)."
     } else {
         "Experimental Ladybird embedding is currently supported on macOS only."

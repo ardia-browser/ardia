@@ -625,11 +625,7 @@ impl AppCoordinator {
         if kind == WindowKind::LittleArdia
             && let Some(native) = self.hosted_native_window(engine_window)
         {
-            #[cfg(target_os = "macos")]
-            if crate::little_handoff::opens_link_over_other_spaces(window, self.config.background) {
-                ardia_engine::macos::platform::prepare_little_link_window(&native);
-            }
-            crate::acted_full_screen::join_full_screen_spaces(native.handle());
+            self.prepare_little_window(window, &native);
         }
         self.request_gpui_window(window, kind, host);
     }
@@ -1537,7 +1533,7 @@ impl AppCoordinator {
         if MANUAL_TAB_SWITCHES.get() {
             return true;
         }
-        cfg!(target_os = "macos")
+        Self::CAN_WAKE_HIDDEN_PAGE
             && self.gpui_window(window_id).is_some()
             && ardia_ui::UiHost::page_frame(self, tab_id).is_some_and(|frame| frame.widget_hidden)
     }
@@ -1936,6 +1932,13 @@ impl AppCoordinator {
         }
     }
 
+    fn sync_profile_scripts(&self, profile: &ProfileId) {
+        self.sync_user_scripts();
+        if Self::PRELOAD_MENU_EXTENSIONS && !profile.is_incognito() {
+            self.fetch_extensions(profile);
+        }
+    }
+
     pub(crate) fn resolve_profile(&self, profile: &ProfileId) -> Option<EngineProfileId> {
         let state = self.store().snapshot();
         if !profile.is_incognito() {
@@ -2003,9 +2006,7 @@ impl AppCoordinator {
                 self.note_profile_loaded(profile);
                 self.note_profile_reloaded(profile);
                 self.page_icons_profile_opened();
-                self.sync_user_scripts();
-                #[cfg(target_os = "macos")]
-                self.fetch_extensions(profile);
+                self.sync_profile_scripts(profile);
                 self.push_memory_saver();
                 self.wake_lifecycle();
                 return Some(id);
@@ -2221,11 +2222,7 @@ impl AppCoordinator {
                 }
                 self.note_recovered_stale_profile(&canonical);
                 self.content_blocker_profile_loaded(profile, id);
-                self.sync_user_scripts();
-                #[cfg(target_os = "macos")]
-                if !profile.is_incognito() {
-                    self.fetch_extensions(profile);
-                }
+                self.sync_profile_scripts(profile);
                 self.wake_lifecycle();
                 if !profile.is_incognito() {
                     self.push_memory_saver();
@@ -2829,27 +2826,6 @@ impl AppCoordinator {
                 log::warn!("{tab} couldn't hard reload after materializing: {problem}");
             }
         }
-    }
-
-    fn cancel_scroll_for_engine_tab(&self, engine_tab: EngineTabId) {
-        #[cfg(target_os = "macos")]
-        {
-            let Some(side) = self.side() else {
-                return;
-            };
-            let handle = side
-                .borrow()
-                .views
-                .get(&engine_tab)
-                .map(|view| view.handle().0.cast_const());
-            if let Some(handle) = handle {
-                unsafe {
-                    crate::scroll_phase::cancel_for_ancestor_view_ptr(handle);
-                }
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = engine_tab;
     }
 
     pub(crate) fn unbind_tab(&self, tab: &TabId) {
@@ -4543,9 +4519,8 @@ mod little_frame_tests {
         assert_eq!(world.app.reconcile_runs(), passes);
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
-    fn menu_shared_profile_binding_starts_loading_extensions() {
+    fn shared_profile_binding_preloads_extensions_only_for_the_mac_menu() {
         let (app, engine) = coordinator_with_mock();
         let default = app.store().snapshot().profile_order[0].clone();
         let engine_profile = app.engine_profile(&default).expect("loaded default");
@@ -4554,11 +4529,10 @@ mod little_frame_tests {
         assert_eq!(app.engine_profile(&work), None);
         let calls_before = engine.calls().len();
         assert_eq!(app.resolve_profile(&work), Some(engine_profile));
-        assert!(has_service_since(
-            &engine,
-            calls_before,
-            "ac_extensions_list"
-        ));
+        assert_eq!(
+            has_service_since(&engine, calls_before, "ac_extensions_list"),
+            ardia_platform::OsKind::current().is_mac()
+        );
     }
 
     #[test]

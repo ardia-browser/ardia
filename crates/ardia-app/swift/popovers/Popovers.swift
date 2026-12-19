@@ -237,8 +237,8 @@ final class PopoverHost: NSObject {
   }
 
   static func adjustedAnchor(_ rect: NSRect, visibleFrame: NSRect) -> NSRect {
-    guard visibleFrame.width > 0, visibleFrame.minX.isFinite, visibleFrame.maxX.isFinite,
-      visibleFrame.width.isFinite, rect.midX.isFinite
+    guard visibleFrame.size.width > 0, visibleFrame.minX.isFinite, visibleFrame.maxX.isFinite,
+      visibleFrame.size.width.isFinite, rect.midX.isFinite
     else { return rect }
     let screenMargin: CGFloat = 14
     let cornerRadius: CGFloat = 20

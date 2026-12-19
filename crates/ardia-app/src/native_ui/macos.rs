@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use ardia_state::WindowId;
 use ardia_ui::NativeMenuItem;
+use ardia_ui::primitives::favicon::PreparedImage;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{
@@ -14,7 +15,12 @@ use objc2_app_kit::{
     NSEvent, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSWindow, NSWindowButton,
     NSWorkspace,
 };
-use objc2_foundation::{NSData, NSDictionary, NSFileManager, NSSize, NSString, NSURL};
+use objc2_core_foundation::{CFData, CFRetained};
+use objc2_core_graphics::{
+    CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
+    kCGColorSpaceSRGB,
+};
+use objc2_foundation::{NSDictionary, NSFileManager, NSSize, NSString, NSURL};
 use objc2_uniform_type_identifiers::UTType;
 
 use crate::AppCoordinator;
@@ -111,17 +117,95 @@ fn symbol(name: &str) -> Option<Retained<NSImage>> {
     NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)
 }
 
+pub(crate) fn premultiplied_image(mut pixels: image::RgbaImage) -> Option<CFRetained<CGImage>> {
+    let (width, height) = (pixels.width() as usize, pixels.height() as usize);
+    for pixel in pixels.pixels_mut() {
+        let alpha = u16::from(pixel[3]);
+        for channel in &mut pixel.0[..3] {
+            *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
+        }
+    }
+    let data = CFData::from_bytes(pixels.as_raw());
+    let provider = CGDataProvider::with_cf_data(Some(&data))?;
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
+    unsafe {
+        CGImage::new(
+            width,
+            height,
+            8,
+            32,
+            width * 4,
+            Some(&space),
+            CGBitmapInfo(CGImageAlphaInfo::PremultipliedLast.0),
+            Some(&provider),
+            std::ptr::null(),
+            true,
+            CGColorRenderingIntent::RenderingIntentDefault,
+        )
+    }
+}
+
+const DECODED_LOGOS_KEPT: usize = 32;
+type DecodedLogo = (u64, Option<CFRetained<CGImage>>);
+static DECODED_LOGOS: crate::control_scope::PerScope<Vec<DecodedLogo>> =
+    crate::control_scope::PerScope::new();
+
+fn decoded_logo(icon: &gpui::Image) -> PreparedImage<CFRetained<CGImage>> {
+    DECODED_LOGOS.with(|logos| {
+        logos
+            .iter()
+            .find(|(id, _)| *id == icon.id())
+            .map_or(PreparedImage::Pending, |(_, pixels)| {
+                PreparedImage::known(pixels.clone())
+            })
+    })
+}
+
+fn undecoded_logos(items: &[NativeMenuItem], found: &mut Vec<Arc<gpui::Image>>) {
+    for item in items {
+        if let Some(icon) = &item.image
+            && matches!(decoded_logo(icon), PreparedImage::Pending)
+        {
+            found.push(Arc::clone(icon));
+        }
+        undecoded_logos(&item.children, found);
+    }
+}
+
+fn decode_logos(icons: Vec<Arc<gpui::Image>>) {
+    for icon in icons {
+        let pixels = image::load_from_memory(icon.bytes())
+            .ok()
+            .and_then(|decoded| premultiplied_image(decoded.into_rgba8()));
+        DECODED_LOGOS.with(|logos| {
+            logos.retain(|(id, _)| *id != icon.id());
+            logos.truncate(DECODED_LOGOS_KEPT - 1);
+            logos.insert(0, (icon.id(), pixels));
+        });
+    }
+}
+
+pub fn prepare_menu_art(items: &[NativeMenuItem]) -> Option<Box<dyn FnOnce() + Send>> {
+    let mut icons = Vec::new();
+    undecoded_logos(items, &mut icons);
+    (!icons.is_empty()).then(|| Box::new(move || decode_logos(icons)) as Box<dyn FnOnce() + Send>)
+}
+
 fn menu_image(item: &NativeMenuItem) -> Option<Retained<NSImage>> {
     if let Some(icon) = &item.image
-        && let Some(image) =
-            NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&icon.bytes))
+        && let PreparedImage::Ready(pixels) = decoded_logo(icon)
     {
-        let size = image.size();
-        let side = size.width.max(size.height);
+        let width = CGImage::width(Some(&pixels)) as f64;
+        let height = CGImage::height(Some(&pixels)) as f64;
+        let side = width.max(height);
         if side > 0.0 {
             let scale = f64::from(ardia_theme::layout::toolbar::EXTENSION_ICON) / side;
-            image.setSize(NSSize::new(size.width * scale, size.height * scale));
-            return Some(image);
+            let size = NSSize::new(width * scale, height * scale);
+            return Some(NSImage::initWithCGImage_size(
+                NSImage::alloc(),
+                &pixels,
+                size,
+            ));
         }
     }
     match item.symbol.as_deref() {
@@ -130,14 +214,42 @@ fn menu_image(item: &NativeMenuItem) -> Option<Retained<NSImage>> {
     }
 }
 
-#[test]
-fn the_menu_fits_a_logo_without_stretching_it() {
+#[cfg(test)]
+fn logo_item() -> NativeMenuItem {
     let mut item = NativeMenuItem::new("extension:reader", "Reader", "puzzlepiece.extension");
     item.image = ardia_ui::primitives::favicon::encoded_data_uri(
         "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='16'><rect width='32' height='16' fill='blue'/></svg>",
     );
+    item
+}
+
+#[test]
+fn the_menu_fits_a_logo_without_stretching_it() {
+    let item = logo_item();
+    let decode = prepare_menu_art(std::slice::from_ref(&item));
+    std::thread::spawn(decode.expect("a cold logo needs decoding"))
+        .join()
+        .expect("decoded");
+    assert!(prepare_menu_art(std::slice::from_ref(&item)).is_none());
     let image = menu_image(&item).expect("menu image");
     assert_eq!(image.size(), NSSize::new(16., 8.));
+}
+
+#[test]
+fn a_cold_logo_falls_back_to_its_symbol_instead_of_decoding_on_the_menu_thread() {
+    let mut item = logo_item();
+    item.image = item.image.map(|icon| {
+        Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Png,
+            [icon.bytes(), b"cold"].concat(),
+        ))
+    });
+    let image = menu_image(&item).expect("the symbol fallback");
+    assert_ne!(image.size(), NSSize::new(16., 8.));
+    assert!(matches!(
+        decoded_logo(item.image.as_deref().expect("logo")),
+        PreparedImage::Pending
+    ));
 }
 
 fn build(

@@ -34,7 +34,17 @@ impl AppCoordinator {
                 crate::menu_test::describe(&items)
             );
         }
+        let art = crate::native_ui::platform::prepare_menu_art(&items).map(|decode| {
+            crate::counted::prepare_in_background(
+                self.background_executor.get(),
+                "menu-art",
+                decode,
+            )
+        });
         self.spawn_under(crate::counted::token(), async move {
+            if let Some(art) = art {
+                let _ = art.await;
+            }
             crate::popup_host::popup_menu(
                 &items,
                 bounds,

@@ -1846,6 +1846,8 @@
  "Set Engine to Automatic in General to use this": "在“通用”中将引擎设为“自动”才能使用此功能",
  "Set Engine to Automatic or WebKit in General to use this": "在“通用”中将引擎设为“自动”或“WebKit”才能使用此功能",
  "Set Frame around the page above 0": "将“网页边框”设为大于 0",
+ "Set New tab opens to Command bar": "将“新标签页打开”设为“命令栏”",
+ "Set New tab opens to Command bar and choose Compact": "将“新标签页打开”设为“命令栏”并选择“紧凑”",
  "Set New tab opens to New Tab page": "将“新标签页打开”设为“新标签页”",
  "Set Up": "设置",
  "Set Up Without Another Device": "在没有其他设备的情况下设置",

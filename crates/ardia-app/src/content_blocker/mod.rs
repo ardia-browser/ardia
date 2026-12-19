@@ -1853,8 +1853,8 @@ mod tests {
         let default = engine.default_profile().unwrap();
         let profile = futures::executor::block_on(engine.load_profile("Profile 1")).unwrap();
         app.content_blocker_profile_loaded(&ProfileId::from("work"), profile);
-        app.content_blocker_profile_loaded(&ProfileId::from("personal"), default);
         released_ready(&app, &engine, profile);
+        app.content_blocker_profile_loaded(&ProfileId::from("personal"), default);
         let default_holds = engine
             .calls()
             .iter()
@@ -2096,10 +2096,13 @@ mod tests {
                 ..ContentBlockerView::default()
             });
         }
+        engine.defer_component_loads(true);
         app.content_blocker_profile_loaded(&ProfileId::from("work"), profile);
         let default = engine.default_profile().unwrap();
         let lock = app.bridge.lock().blocker.lock_for(default);
         let _reading = lock.try_lock().unwrap();
+        engine.defer_component_loads(false);
+        engine.finish_component_loads();
         let read_busy = futures::executor::block_on(engine.load_profile("Profile 2")).unwrap();
         app.content_blocker_profile_loaded(&ProfileId::from("school"), read_busy);
         let _enabling = app.content_blocker_command(ContentBlockerCommand::SetEnabled(true));

@@ -64,6 +64,7 @@
   "showFullUrlInTabHoverMenu": false,
   "closedTopAppTiles": true,
   "topAppFolders": true,
+  "listedPinsAsTiles": false,
   "unreadHiddenSites": [],
   "neverTranslateSites": {},
   "developerModeSites": {},

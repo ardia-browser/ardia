@@ -3002,6 +3002,9 @@ impl DropContext {
             let before = match &spot {
                 DropSpot::BeforeRow(target) => before_target(target),
                 DropSpot::AfterRow(target) => after_target(target),
+                DropSpot::Tile(index) if listed_grid_drop(state) => {
+                    listed_grid_before(state, *index, &moving)
+                }
                 DropSpot::Tile(index) | DropSpot::Folder(_, index) => {
                     let dragged = state.subject.folder().map(|(folder, _)| folder);
                     self.tiles
@@ -3026,6 +3029,9 @@ impl DropContext {
                 | DropSpot::Pane(..) => None,
             };
             let lane = match &spot {
+                DropSpot::Tile(_) if listed_grid_drop(state) => {
+                    ardia_state::actions::ProfileLane::Row
+                }
                 DropSpot::Tile(_) | DropSpot::Folder(..) => ardia_state::actions::ProfileLane::Tile,
                 DropSpot::PinnedEnd => ardia_state::actions::ProfileLane::Row,
                 DropSpot::BeforeRow(target) | DropSpot::AfterRow(target)
@@ -3059,6 +3065,9 @@ impl DropContext {
                 onto: head,
                 before: None,
             })],
+            DropSpot::Tile(index) if listed_grid_drop(state) => {
+                pinned_row_messages(&moving, listed_grid_before(state, index, &moving))
+            }
             DropSpot::Tile(index) => {
                 let cells: Vec<&TabId> =
                     self.tiles.iter().filter(|t| !moving.contains(t)).collect();
@@ -3283,6 +3292,26 @@ fn pinned_row_messages(moving: &[TabId], before: Option<TabId>) -> Vec<Msg> {
         tabs: moving.to_vec(),
         before,
     })]
+}
+
+fn listed_grid_drop(state: &ActiveDrag) -> bool {
+    matches!(
+        &state.aim.tiles,
+        TileGeometry::Grid { target, .. } if target.listed
+    )
+}
+
+fn listed_grid_before(state: &ActiveDrag, index: usize, moving: &[TabId]) -> Option<TabId> {
+    let TileGeometry::Grid { target, .. } = &state.aim.tiles else {
+        return None;
+    };
+    target
+        .heads
+        .iter()
+        .map(|(id, _)| id)
+        .filter(|id| !moving.contains(id))
+        .nth(index)
+        .cloned()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3719,6 +3748,7 @@ pub struct GridTarget {
     pub can_folder: Rc<HashSet<TabId>>,
     pub current: bool,
     pub place: GridPlace,
+    pub listed: bool,
 }
 
 fn index_head(heads: &[(TabId, bool)], gap: Option<usize>, slot: usize) -> Option<TabId> {
@@ -5081,6 +5111,73 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn listed_pin_grid_drops_keep_row_pins() {
+        let rows = ids(&["r0", "r1", "r2"]);
+        let mut pins: HashMap<TabId, Option<TabPin>> = rows
+            .iter()
+            .map(|t| (t.clone(), Some(TabPin::Row)))
+            .collect();
+        pins.insert(id("dragged"), Some(TabPin::Row));
+        pins.insert(id("loose"), None);
+        let drops = DropContext {
+            window: "listed".into(),
+            emit: Emit::inert(),
+            pins: Rc::new(pins),
+            groups: Rc::new(HashMap::new()),
+            tiles: Rc::new(Vec::new()),
+            order: Rc::new({
+                let mut order = rows.clone();
+                order.extend(ids(&["dragged", "loose"]));
+                order
+            }),
+            profile: ProfileId::default_profile(),
+            current: true,
+            selection: Rc::new(Vec::new()),
+            splits: Rc::new(HashMap::new()),
+            tab_hold: TabHold::Split,
+            folded: Rc::new(HashMap::new()),
+        };
+        let (grid, _, _) = top_apps_grid("listed", 200.0, GridPlace::Scrolling);
+        let mut listed = grid;
+        listed.listed = true;
+        listed.heads = Rc::new(rows.iter().map(|t| (t.clone(), false)).collect());
+        listed.cells = rows.len();
+        let paint = grid_paint(0.0, 200.0, 80.0, 0.0);
+        let mut drag = ActiveDrag::for_test(id("dragged"), DragKind::Row, &drops);
+        drag.aim.spot = Some(DropSpot::Tile(1));
+        drag.aim.tiles = TileGeometry::Grid {
+            paint: paint.clone(),
+            floor: 0.0,
+            growth: 0.0,
+            target: Rc::new(listed.clone()),
+        };
+        assert!(matches!(
+            drops.messages(&id("dragged"), &drag).as_slice(),
+            [Msg::Store(Action::DropPinnedRows {
+                tabs,
+                before: Some(before),
+            })] if tabs == &ids(&["dragged"]) && before == &id("r1")
+        ));
+        let mut loose = ActiveDrag::for_test(id("loose"), DragKind::Row, &drops);
+        loose.aim.spot = Some(DropSpot::Tile(0));
+        loose.aim.tiles = TileGeometry::Grid {
+            paint,
+            floor: 0.0,
+            growth: 0.0,
+            target: Rc::new(listed),
+        };
+        assert!(matches!(
+            drops.messages(&id("loose"), &loose).as_slice(),
+            [Msg::Store(Action::DropTabsInProfile {
+                tabs,
+                before: Some(before),
+                lane: ardia_state::actions::ProfileLane::Row,
+                ..
+            })] if tabs == &ids(&["loose"]) && before == &id("r0")
+        ));
+    }
+
+    #[test]
     fn profile_paging_and_folder_hold_rearming() {
         let (home, work) = (ProfileId::default_profile(), ProfileId::new("work"));
         assert_eq!(page_of(None, &home), (home.clone(), true));
@@ -5874,6 +5971,7 @@ pub(super) mod tests {
             can_folder: Rc::new(HashSet::new()),
             current: true,
             place,
+            listed: false,
         };
         (grid, fit, height)
     }

@@ -649,6 +649,15 @@
   "synced": true
  },
  {
+  "key": "listedPinsAsTiles",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "unreadHiddenSites",
   "schema": {
    "type": "array",

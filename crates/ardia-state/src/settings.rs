@@ -423,6 +423,7 @@ settings! {
     show_full_url_in_tab_hover_menu: "showFullUrlInTabHoverMenu" => bool = false, any, true;
     closed_top_app_tiles: "closedTopAppTiles" => bool = true, any, true;
     top_app_folders: "topAppFolders" => bool = true, any, true;
+    listed_pins_as_tiles: "listedPinsAsTiles" => bool = false, any, true;
     tab_hold: "tabHold" => TabHold = TabHold::Group, any, true;
     unread_hidden_sites: "unreadHiddenSites" => Vec<String> = Vec::new(), any, true;
     never_translate_sites: "neverTranslateSites" => IndexMap<String, Vec<String>> = IndexMap::new(), any, false;
@@ -884,8 +885,9 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 155);
+        assert_eq!(SETTINGS.len(), 156);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
+        assert!(!defaults.listed_pins_as_tiles);
     }
 
     #[test]

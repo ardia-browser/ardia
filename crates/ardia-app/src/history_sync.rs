@@ -227,15 +227,6 @@ pub(crate) async fn history_worker<T: Send + 'static>(
     app: &AppCoordinator,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> EngineResult<T> {
-    if let Some(executor) = app.background_executor.get() {
-        let scope = ardia_telemetry::scope::Carried::here();
-        let token = crate::counted::token();
-        return Ok(executor
-            .spawn(
-                async move { scope.run(|| ardia_telemetry::counts::counting_under(token, work)) },
-            )
-            .await);
-    }
     let (send, receive) = futures::channel::oneshot::channel();
     let wake = app.weak();
     crate::counted::thread_under("ardia-history", crate::counted::token(), move || {

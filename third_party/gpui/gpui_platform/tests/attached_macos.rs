@@ -5472,16 +5472,31 @@ mod macos {
         let stall = gpui_macos::stall_gpu_queue(&*window).expect("a stalled GPU queue");
         assert!(window.draw(&scene), "the frame is submitted behind the GPU");
         assert_eq!(pending(&*window), 1, "{}", window.debug_state());
+        run_main_queue(0.3);
+        assert!(
+            pending(&*window) >= 1,
+            "the frames wait behind the stalled GPU: {}",
+            window.debug_state()
+        );
         assert_eq!(page_frame_in_points(&page, &*window)[2], 0.);
         park_unseen(&*window);
-        assert_eq!(pending(&*window), 0, "parking hands the layout on");
+        run_main_queue(0.3);
+        assert_eq!(pending(&*window), 0, "parking hands the layouts on");
+        let drawn_before = redraws.get();
+        assert_eq!(
+            page_frame_in_points(&page, &*window)[2],
+            0.,
+            "nothing else draws the parked window after {drawn_before} redraws, so only its GPU frame can ask: {}",
+            window.debug_state()
+        );
         stall.release();
         assert!(
             run_main_queue_until(|| page_frame_in_points(&page, &*window)[2] > 0.),
-            "the parked window draws the layout its GPU frame left behind, {} redraws: {}",
+            "the finished GPU frame asks the parked window for the draw that places its layout, {} redraws: {}",
             redraws.get(),
             window.debug_state()
         );
+        assert!(redraws.get() > drawn_before);
         assert_eq!(
             page_frame_in_points(&page, &*window),
             [200., 60., 560., 500.],

@@ -1,6 +1,7 @@
 package com.ardia.android.ui
 
 import com.ardia.logins.CsvLogin
+import com.ardia.logins.LoginSubmits
 import com.ardia.logins.PasswordCsv
 import com.ardia.logins.PasswordCsvRead
 import com.ardia.sync.LoginImport
@@ -17,17 +18,32 @@ class PasswordImportTest {
 
     private fun csvLogins(count: Int) = (1..count).map { CsvLogin("https://site$it.example", "u", "p$it".toCharArray()) }
 
-    private class FakeSink(val publishes: (List<SyncedLogin>) -> Int = { it.size }, val alive: () -> Boolean = { true }) : LoginImportSink {
+    private class FakeSink(
+        val capacity: Int = 64,
+        val room: Int = Int.MAX_VALUE,
+        val publishes: (List<SyncedLogin>) -> Int = { it.size },
+        val alive: () -> Boolean = { true },
+    ) : LoginImportSink {
         val batches = ArrayList<Int>()
+        private var queued = 0
+        private var placed = 0
 
         override fun live() = alive()
 
-        override fun seal(login: CsvLogin) = "sealed:${String(login.password)}"
+        override fun seal(login: CsvLogin) = SyncedLogin(login.origin, login.username, "sealed:${String(login.password)}")
 
-        override suspend fun queue(login: SyncedLogin) = true
+        override fun fits(login: SyncedLogin) = placed < room
+
+        override suspend fun queue(login: SyncedLogin): Boolean {
+            if (queued == capacity) return false
+            queued += 1
+            placed += 1
+            return true
+        }
 
         override suspend fun publish(batch: List<SyncedLogin>): Int {
             batches += batch.size
+            queued = 0
             return publishes(batch)
         }
     }
@@ -52,7 +68,7 @@ class PasswordImportTest {
                 "plain,http://plain.example/,a,secret,\n" +
                 "app,android://hash@com.example.app/,a,secret,\n" +
                 "empty,https://empty.example/,a,,\n" +
-                "huge,https://huge.example/,a,${"x".repeat(4_097)},\n" +
+                "huge,https://huge.example/,a,${"x".repeat(LoginSubmits.LONGEST_PASSWORD_BYTES + 1)},\n" +
                 "ok,https://ok.example/,,secret,\n",
         )
         assertEquals(listOf("https://ok.example"), read.logins.map { it.origin })
@@ -99,11 +115,11 @@ class PasswordImportTest {
     }
 
     @Test
-    fun queuesInBatchesTheSyncQueueAccepts() = runTest {
-        val sink = FakeSink()
+    fun publishesWheneverTheSyncQueueIsFull() = runTest {
+        val sink = FakeSink(capacity = 64)
         val result = LoginImports.run(csvLogins(150), emptySet(), sink)
-        assertEquals(listOf(LoginImports.MOST_QUEUED, LoginImports.MOST_QUEUED, 150 - 2 * LoginImports.MOST_QUEUED), sink.batches)
-        assertEquals(LoginImport(150, 0, 0), result)
+        assertEquals(listOf(64, 64, 22), sink.batches)
+        assertEquals(LoginImport(150, 0, 0, 0), result)
     }
 
     @Test
@@ -111,15 +127,23 @@ class PasswordImportTest {
         val sink = FakeSink()
         val result = LoginImports.run(csvLogins(3), setOf("https://site2.example" to "u"), sink)
         assertEquals(listOf(2), sink.batches)
-        assertEquals(LoginImport(2, 1, 0), result)
+        assertEquals(LoginImport(2, 1, 0, 0), result)
+    }
+
+    @Test
+    fun stopsAtTheSyncedViewsRoom() = runTest {
+        val sink = FakeSink(capacity = 4, room = 10)
+        val result = LoginImports.run(csvLogins(30), emptySet(), sink)
+        assertEquals(listOf(4, 4, 2), sink.batches)
+        assertEquals(LoginImport(10, 0, 20, 0), result)
     }
 
     @Test
     fun stopsWhenABatchIsNotConfirmed() = runTest {
         val sink = FakeSink(publishes = { it.size - 1 })
         val result = LoginImports.run(csvLogins(100), emptySet(), sink)
-        assertEquals(listOf(LoginImports.MOST_QUEUED), sink.batches)
-        assertEquals(LoginImport(LoginImports.MOST_QUEUED - 1, 0, 100 - LoginImports.MOST_QUEUED + 1), result)
+        assertEquals(listOf(64), sink.batches)
+        assertEquals(LoginImport(63, 0, 0, 37), result)
     }
 
     @Test
@@ -127,19 +151,30 @@ class PasswordImportTest {
         var live = true
         val sink = FakeSink(publishes = { batch -> batch.size.also { live = false } }, alive = { live })
         val result = LoginImports.run(csvLogins(100), emptySet(), sink)
-        assertEquals(LoginImport(LoginImports.MOST_QUEUED, 0, 100 - LoginImports.MOST_QUEUED), result)
+        assertEquals(LoginImport(64, 0, 0, 36), result)
+    }
+
+    @Test
+    fun stopsWhenTheQueueRefusesEverything() = runTest {
+        val sink = FakeSink(capacity = 0)
+        assertEquals(LoginImport(0, 0, 0, 5), LoginImports.run(csvLogins(5), emptySet(), sink))
+        assertEquals(emptyList<Int>(), sink.batches)
     }
 
     @Test
     fun describesEachImportOutcome() {
         assertEquals(
             "Imported 1,204 passwords. 3 were already saved. Skipped 1 row that repeats or that Ardia can’t use.",
-            passwordImportLine(PasswordImportOutcome.Done(LoginImport(1_204, 3, 0), 1)),
+            passwordImportLine(PasswordImportOutcome.Done(LoginImport(1_204, 3, 0, 0), 1)),
         )
         assertEquals(
             "Imported 1 password. 2 couldn’t be saved. Import the file again to retry.",
-            passwordImportLine(PasswordImportOutcome.Done(LoginImport(1, 0, 2), 0)),
+            passwordImportLine(PasswordImportOutcome.Done(LoginImport(1, 0, 0, 2), 0)),
         )
-        assertEquals(PasswordsWords.importNone, passwordImportLine(PasswordImportOutcome.Done(LoginImport(0, 0, 0), 0)))
+        assertEquals(
+            "Imported 10 passwords. 20 didn’t fit. This phone holds up to 5,000 passwords, so import the rest on your desktop.",
+            passwordImportLine(PasswordImportOutcome.Done(LoginImport(10, 0, 20, 0), 0)),
+        )
+        assertEquals(PasswordsWords.importNone, passwordImportLine(PasswordImportOutcome.Done(LoginImport(0, 0, 0, 0), 0)))
     }
 }

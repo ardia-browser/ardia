@@ -1038,7 +1038,8 @@ pub fn row_in_motion(c: &Chrome, key: &TabId) -> bool {
 pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
     note_row_built();
     let active = c.is_active(&tab.id);
-    let selected = !active && c.is_selected(&tab.id);
+    let selected = !active
+        && (c.is_selected(&tab.id) || crate::sidebar::pinned_split::partners_active(c, &tab.id));
     let renaming = c.renaming_tab(&tab.id);
     let indent = depth as f32 * sidebar::GROUP_INDENT;
     let title = SharedString::from(shown_title(c, tab));

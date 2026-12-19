@@ -145,12 +145,7 @@ impl AppCoordinator {
             return false;
         }
         if to == PageEngine::Webkit {
-            #[cfg(target_os = "macos")]
-            page::set_host_zoom(
-                &state.engine_profile(&listed.profile_id),
-                &host,
-                listed.zoom,
-            );
+            super::host::carry_host_zoom(&state, listed, &host);
         }
         (listed.zoom - 1.0).abs() > 0.001
     }
@@ -234,10 +229,15 @@ impl AppCoordinator {
         }
     }
 
-    fn release_held(&self, tab: &TabId, held: Held) {
-        if self.store().snapshot().tab(tab.as_str()).is_none() {
-            return;
-        }
+    pub(super) fn release_held(&self, tab: &TabId, held: Held) {
+        let keep_opening = {
+            let state = self.store().snapshot();
+            let Some(listed) = state.tab(tab.as_str()) else {
+                return;
+            };
+            held.loading == Some(false)
+                && listed.live.new_tab_home == Some(ardia_state::new_tab_home::NewTabHome::Opening)
+        };
         if held.loading.is_none() && held.progress.is_none() {
             return;
         }
@@ -250,6 +250,8 @@ impl AppCoordinator {
             update: PageUpdate {
                 loading: held.loading,
                 progress,
+                new_tab_home: keep_opening
+                    .then_some(Some(ardia_state::new_tab_home::NewTabHome::Opening)),
                 ..PageUpdate::default()
             },
         });

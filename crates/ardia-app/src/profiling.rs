@@ -5,6 +5,8 @@ use std::time::Duration;
 use gpui::App;
 use serde_json::{Map, Value};
 
+use crate::platform::profiling as platform;
+
 pub fn start(data_dir: &Path) {
     let mode = ardia_profile::Mode::from_env(std::env::var(ardia_profile::ENV).ok().as_deref());
     if !ardia_profile::start(mode, Some(data_dir)) {
@@ -33,92 +35,6 @@ pub fn input_wait(event_uptime: f64, now_uptime: f64) -> Option<Duration> {
         .flatten()
 }
 
-#[cfg(target_os = "macos")]
-fn watch_input_waits() {
-    use std::ptr::NonNull;
-    use std::sync::Once;
-
-    use block2::RcBlock;
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use objc2_app_kit::{NSEvent, NSEventType};
-
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        let carried = crate::counted::carried();
-        let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
-            let _counting = carried.enter();
-            let at = unsafe { event.as_ref() }.timestamp();
-            let info: Retained<AnyObject> =
-                unsafe { msg_send![class!(NSProcessInfo), processInfo] };
-            let now: f64 = unsafe { msg_send![&*info, systemUptime] };
-            if let Some(waited) = input_wait(at, now) {
-                ardia_profile::input_waited(waited);
-            }
-            event.as_ptr()
-        });
-        let mask: u64 = (1 << NSEventType::KeyDown.0)
-            | (1 << NSEventType::LeftMouseDown.0)
-            | (1 << NSEventType::LeftMouseUp.0);
-        let monitor: Option<Retained<AnyObject>> = unsafe {
-            msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: mask, handler: &*handler]
-        };
-        std::mem::forget(monitor);
-        std::mem::forget(handler);
-    });
-}
-
-#[cfg(not(target_os = "macos"))]
-fn watch_input_waits() {}
-
-#[cfg(target_os = "macos")]
-fn watch_app_active() {
-    use std::ptr::NonNull;
-    use std::sync::Once;
-
-    use block2::RcBlock;
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use objc2_foundation::NSString;
-
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        ardia_profile::set_app_active(crate::main_thread::mac::app_active());
-        let center: Option<Retained<AnyObject>> =
-            unsafe { msg_send![class!(NSNotificationCenter), defaultCenter] };
-        let Some(center) = center else {
-            return;
-        };
-        for (name, active) in [
-            ("NSApplicationDidBecomeActiveNotification", true),
-            ("NSApplicationDidResignActiveNotification", false),
-        ] {
-            let handler = RcBlock::new(move |_: NonNull<AnyObject>| {
-                ardia_profile::set_app_active(active);
-            });
-            let name = NSString::from_str(name);
-            let any_object: *const AnyObject = std::ptr::null();
-            let no_queue: *const AnyObject = std::ptr::null();
-            let observer: Option<Retained<AnyObject>> = unsafe {
-                msg_send![
-                    &*center,
-                    addObserverForName: &*name,
-                    object: any_object,
-                    queue: no_queue,
-                    usingBlock: &*handler
-                ]
-            };
-            std::mem::forget(observer);
-            std::mem::forget(handler);
-        }
-    });
-}
-
-#[cfg(not(target_os = "macos"))]
-fn watch_app_active() {}
-
 pub fn take_freeze_raw(fields: &mut Map<String, Value>) -> Map<String, Value> {
     let mut raw = Map::new();
     for key in ardia_profile::FREEZE_RAW_FIELDS {
@@ -129,6 +45,10 @@ pub fn take_freeze_raw(fields: &mut Map<String, Value>) -> Map<String, Value> {
     raw
 }
 
+pub fn freeze_sends_now(fields: &Map<String, Value>) -> bool {
+    fields.get("freeze_ongoing").and_then(Value::as_bool) == Some(true)
+}
+
 fn submit(event: &'static str, mut fields: Map<String, Value>, epoch: &str) {
     let Some(gathered) = ardia_telemetry::Consent::from_epoch(epoch) else {
         return;
@@ -137,10 +57,19 @@ fn submit(event: &'static str, mut fields: Map<String, Value>, epoch: &str) {
         return;
     }
     match event {
+        ardia_profile::report::FPS_EVENT | ardia_profile::report::SLOW_FRAME_EVENT => {
+            ardia_telemetry::capture_urgent_for(event, fields, &gathered);
+            return;
+        }
         "app_freeze" => {
+            let sends_now = freeze_sends_now(&fields);
             crate::telemetry_events::freeze_context(&mut fields);
             let raw = take_freeze_raw(&mut fields);
-            ardia_telemetry::capture_raw_for(event, fields, raw, Some(&gathered));
+            if sends_now {
+                ardia_telemetry::capture_raw_now_for(event, fields, raw, Some(&gathered));
+            } else {
+                ardia_telemetry::capture_raw_for(event, fields, raw, Some(&gathered));
+            }
             return;
         }
         "perf_omnibox" => fields.extend(crate::telemetry_events::take_search_suggests(Some(
@@ -155,8 +84,8 @@ pub fn observe_keys(cx: &mut App) {
     if !ardia_profile::ENABLED {
         return;
     }
-    watch_input_waits();
-    watch_app_active();
+    platform::watch_input_waits();
+    platform::watch_app_active();
     cx.intercept_keystrokes(|_, window, _| {
         ardia_profile::keystroke_began();
         ardia_profile::note_window_input(window.window_handle().window_id().as_u64());
@@ -182,6 +111,23 @@ mod tests {
         assert_eq!(input_wait(100.0, 100.0), Some(Duration::ZERO));
         assert_eq!(input_wait(100.5, 100.0), None);
         assert_eq!(input_wait(0.0, 100.0), None);
+    }
+
+    #[test]
+    fn only_a_freeze_still_running_is_sent_at_once() {
+        let event = |us, ongoing| {
+            ardia_profile::report::freeze_event(
+                &ardia_profile::Hang {
+                    at_ns: 1,
+                    us,
+                    ongoing,
+                    ..ardia_profile::Hang::default()
+                },
+                Duration::from_secs(60),
+            )
+        };
+        assert!(freeze_sends_now(&event(10_000_000, true)));
+        assert!(!freeze_sends_now(&event(600_000, false)));
     }
 
     #[test]

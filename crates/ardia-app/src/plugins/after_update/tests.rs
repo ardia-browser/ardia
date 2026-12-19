@@ -22,11 +22,6 @@ fn shell(runs: &Runs, body: &str) -> Child {
 }
 
 #[cfg(unix)]
-fn alive(pid: i32) -> bool {
-    unsafe { libc::kill(pid, 0) == 0 }
-}
-
-#[cfg(unix)]
 fn read_pid(path: &Path) -> i32 {
     assert!(until(Duration::from_secs(5), || std::fs::read_to_string(
         path
@@ -65,7 +60,7 @@ fn a_command_gives_its_exit_code_and_what_it_left_running_is_ended() {
     );
     let orphan = read_pid(&left);
     assert!(
-        until(Duration::from_secs(2), || !alive(orphan)),
+        crate::plugins::test_processes::pid_gone_within(orphan, Duration::from_secs(2)),
         "the group is ended"
     );
     assert!(started.elapsed() < Duration::from_secs(3));
@@ -352,7 +347,7 @@ fn quitting_ends_what_a_leader_left_behind_after_it_exits_on_term() {
     );
     assert_eq!(waiter.join().unwrap(), Ended::Interrupted);
     assert!(
-        until(Duration::from_secs(2), || !alive(orphan)),
+        crate::plugins::test_processes::pid_gone_within(orphan, Duration::from_secs(2)),
         "the child is killed too"
     );
     assert_eq!(runs.running(), 0);
@@ -382,21 +377,6 @@ fn a_wait_interrupted_by_a_signal_is_retried_not_taken_as_an_exit() {
         std::io::ErrorKind::PermissionDenied
     );
     assert_eq!(calls, 1);
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-#[test]
-fn a_linux_group_counts_only_its_live_members() {
-    let running = b"4242 (my (step) 1) S 1 4242 4242 0 -1";
-    assert!(os::live_in_group(running, 4242));
-    assert!(!os::live_in_group(running, 7));
-    let zombie = b"4243 (step) Z 4242 4242 4242 0 -1";
-    assert!(!os::live_in_group(zombie, 4242));
-    let dead = b"4244 (step) X 4242 4242 4242 0 -1";
-    assert!(!os::live_in_group(dead, 4242));
-    assert!(!os::live_in_group(b"4245 (step", 4242));
-    let not_utf8 = b"4246 (\xff\xfe) S 4242 4242 4242 0 -1";
-    assert!(os::live_in_group(not_utf8, 4242));
 }
 
 #[cfg(unix)]

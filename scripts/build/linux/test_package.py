@@ -376,6 +376,38 @@ class LinuxGpuiPackageTests(unittest.TestCase):
                 linux_formats.build_appimage(staged, root / 'Ardia.AppImage', {'runtime': runtime, 'mksquashfs': 'mksquashfs'})
             self.assertEqual((staged / policy).read_bytes(), (HERE / policy.name).read_bytes())
 
+    def test_arm64_checks_helpers_at_staging_and_again_when_packing(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            engine = make_fake_engine(root / 'engine')
+            app_lib = root / 'libardia_app_host.so'
+            x64 = elf_fixture.elf_needing('GLIBC_2.17')
+            arm64 = x64[:18] + bytes([183, 0]) + x64[20:]
+            app_lib.write_bytes(arm64)
+            (engine / 'chrome').write_bytes(arm64 + package.HAND_OFF_MARKER)
+            helpers = ('chrome_crashpad_handler', 'libEGL.so', 'chrome_sandbox')
+            for name in helpers:
+                (engine / name).write_bytes(arm64)
+            for name in helpers:
+                with self.subTest(stage=name):
+                    (engine / name).write_bytes(x64)
+                    with self.assertRaisesRegex(ValueError, name + ' is not an ELF for arm64'):
+                        package.stage_runtime(engine, app_lib, root / name, cpu='arm64')
+                    (engine / name).write_bytes(arm64)
+            staged = package.stage_runtime(engine, app_lib, root / 'ardia', cpu='arm64')
+            destination = root / 'ardia.tar.xz'
+            helper = staged / 'lib/ardia/chrome-sandbox'
+            helper.unlink()
+            helper.symlink_to(engine / 'chrome_sandbox')
+            helper.write_bytes(x64)
+            with self.assertRaisesRegex(ValueError, 'chrome-sandbox is not an ELF for arm64'):
+                package.pack_staged(staged, destination, cpu='arm64')
+            self.assertFalse(destination.exists())
+            helper.unlink()
+            helper.write_bytes(arm64)
+            package.pack_staged(staged, destination, cpu='arm64', fast=True)
+            self.assertTrue(destination.is_file())
+
     def test_appimage_uses_the_host_compressor_and_target_runtime(self):
         with tempfile.TemporaryDirectory() as cache:
             folder = pathlib.Path(cache) / linux_formats.APPIMAGE_TOOLS['folder']

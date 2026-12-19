@@ -162,12 +162,12 @@ def target_cpu(args_gn_text, machine=None):
 
 
 def check_machines(engine, cpu):
-    wanted = runtime_files.ELF_MACHINES[cpu]
-    wrong = [str(path.relative_to(engine)) for path in runtime_files.elf_files(engine) if runtime_files.elf_machine(path) != wanted]
+    binaries = runtime_files.elf_files(engine)
+    wrong = [str(path.relative_to(engine)) for path in runtime_files.wrong_machines(binaries, cpu)]
     if wrong:
         raise PublishError(f'{", ".join(wrong)} not built for {cpu}: refusing to pack them as a {cpu} engine')
     try:
-        runtime_files.check_page_sizes(runtime_files.elf_files(engine), cpu)
+        runtime_files.check_page_sizes(binaries, cpu)
     except ValueError as error:
         raise PublishError(str(error)) from error
 

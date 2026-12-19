@@ -45,6 +45,7 @@ scripts unless noted. Errors fail the check; warnings are printed.
 | `no-proc-read-to-string` | error | `read_to_string("/proc/..")`: a process name that isn't UTF-8 fails the whole read; use `crate::posix::read_lossy` |
 | `no-pointer-address-map-key` | error | a pointer cast to `usize` used as a map key, directly or through a `let` in the same block: a freed object's address comes back for a new one |
 | `unsafe-clamp-bound` | error | `.clamp(min, a + w - b)` with a computed `min` and no `.max(min)` floor: the bound can round an ulp below `min` and panic |
+| `link-tab-window-by-profile` | error | `main_window_for(Some(..))` in `links.rs` or `control_decide.rs`: a link's tab planned into the window that already shows its profile, so a background window takes a rule's link and comes forward (#2649); plan it with `links::tab_in_window_used_last` |
 | `lock-held-across-self-call` | error | `if let` / `while let` / `match` / `for` on `x.lock()` whose body locks it again, calls `x.method()` or runs a callback taken from it: the guard lives through the body |
 
 Rules from the GPUI agent skills (https://github.com/cnwzhu/gpui-skills), each tagged with its source in its message and `metadata`:

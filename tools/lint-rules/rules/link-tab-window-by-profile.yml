@@ -1,0 +1,15 @@
+id: link-tab-window-by-profile
+language: rust
+severity: error
+message: "a link's tab is planned into the window that already shows the link's profile, so a background window on that profile takes a rule's link and jumps in front of the window in use (#2649)"
+note: "Plan a plain tab with links::tab_in_window_used_last(state, profile): it takes the main window used last and pages it to the link's profile. A hook that names a window keeps that window."
+files:
+  - crates/ardia-app/src/links.rs
+  - crates/ardia-app/src/control_decide.rs
+ignores:
+  - third_party/**
+rule:
+  all:
+    - pattern: $STATE.main_window_for(Some($$$))
+    - not:
+        matches: in-test-code

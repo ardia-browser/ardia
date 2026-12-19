@@ -1569,16 +1569,13 @@ pub fn plan_routed(
             kind: ardia_state::windows::WindowKind::LittleArdia,
             profile,
         },
-        OpenAs::Tab => match window.or_else(|| state.main_window_for(Some(&profile)).cloned()) {
+        OpenAs::Tab => match window {
             Some(window) => LinkPlan::NewTab {
                 window,
                 profile,
                 group: None,
             },
-            None => LinkPlan::NewWindow {
-                kind: ardia_state::windows::WindowKind::Main,
-                profile,
-            },
+            None => crate::links::tab_in_window_used_last(state, profile),
         },
     }
 }

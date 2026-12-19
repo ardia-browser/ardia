@@ -1,11 +1,5 @@
 package com.ardia.android.browse
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -18,29 +12,6 @@ class ElementZapTest {
     private val main = ZapNode("main", id = "content")
     private val body = ZapNode("body")
     private val chain = listOf(ad, aside, main, body)
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    @Test
-    fun leavingBrowsingOrLosingThePageEndsPickingEvenWhenThePageReturns() = runTest {
-        val surface = MutableStateFlow(Surface.Browsing)
-        val document = MutableStateFlow("first")
-        val shown = MutableStateFlow<MutableStateFlow<String>?>(document)
-        val observed = mutableListOf<String?>()
-        val collector = launch { zapDocuments(surface, shown) { it }.toList(observed) }
-        runCurrent()
-        surface.value = Surface.Deck
-        runCurrent()
-        document.value = "second"
-        runCurrent()
-        surface.value = Surface.Browsing
-        runCurrent()
-        shown.value = null
-        runCurrent()
-        shown.value = document
-        runCurrent()
-        collector.cancel()
-        assertEquals(listOf("first", null, "second", null, "second"), observed)
-    }
 
     @Test
     fun segmentsPreferIdsThenCleanClassesThenPosition() {
@@ -126,19 +97,16 @@ class ElementZapTest {
     }
 
     @Test
-    fun hidingPushesAnUndoStackThatPopsInReverse() {
-        val session = ZapSession("example.com")
-        assertFalse(session.canUndo)
-        assertNull(session.undo())
-        session.hid(session.pick(chain)!!)
-        assertNull(session.selector)
-        session.pick(listOf(ZapNode("footer"), body))
-        session.hid("footer")
-        assertEquals(2, session.hiddenCount)
-        assertTrue(session.canUndo)
-        assertEquals("footer", session.undo())
-        assertEquals("#content aside:nth-of-type(2) div.ad-slot.sticky", session.undo())
-        assertFalse(session.canUndo)
+    fun undoTracksOnlySessionChangesAndGroupsClearAll() {
+        val saved = ZapState("example.com", hidden = listOf("#promo", "footer"))
+        assertEquals(true, saved.history.isEmpty())
+        val hide = ZapChange.Hidden(".banner")
+        val changed = saved.record(hide).withHidden(saved.hidden + hide.selector)
+        val clear = ZapChange.Cleared(changed.hidden)
+        val cleared = changed.copy(reviewing = true).record(clear).withHidden(emptyList())
+        assertEquals(listOf(hide, clear), cleared.copy(reviewing = false).history)
+        assertEquals(listOf("#promo", "footer", ".banner"), clear.selectors)
+        assertEquals(true, ZapState(saved.host, hidden = changed.hidden).history.isEmpty())
     }
 
     @Test

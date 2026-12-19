@@ -843,6 +843,7 @@ class Browser(
         reading.closeSummary()
         val ids = (store.snapshot.value.open + store.snapshot.value.privates).map { it.id }
         val tabsGone = store.apply(TabAction.ForgetAll) != null
+        ElementZapController.endPrivateSession(this)
         ids.forEach { forgetPage(it); pictures.forget(it) }
         surfaceState.value = Surface.Start
         searchState.value = null
@@ -877,8 +878,14 @@ class Browser(
         }
     }
 
-    private suspend fun pictureOf(page: Page): Bitmap? =
-        runCatching { page.snapshot(TabPictures.captureWidth(page.view.value), true) }.getOrNull()?.bitmap
+    private suspend fun pictureOf(page: Page): Bitmap? {
+        if (!ElementZapController.readyForCapture(this, page)) return null
+        val epoch = ElementZapController.captureEpoch(this, page)
+        val bitmap = runCatching { page.snapshot(TabPictures.captureWidth(page.view.value), true) }.getOrNull()?.bitmap ?: return null
+        if (epoch == ElementZapController.captureEpoch(this, page)) return bitmap
+        bitmap.recycle()
+        return null
+    }
 
     private fun capture(page: Page): Job {
         val id = page.id

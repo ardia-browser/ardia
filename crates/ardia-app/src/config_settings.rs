@@ -107,7 +107,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("sidebarTextContrast", "must be auto, standard or high"),
     ("selectedTopApp", "must be ring, fill or outline"),
     ("elementOutlines", "must be true or false"),
-    ("interfaceStyle", "must be glass or classic"),
+    ("interfaceStyle", "must be glass, mixed or classic"),
     ("windowButtons", "must be native, trafficLights or hidden"),
     ("glassTintWithTheme", "must be true or false"),
     ("glassTintAmount", "must be a number from 0 to 1"),

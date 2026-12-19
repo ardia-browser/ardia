@@ -5,6 +5,7 @@ use gpui::{AnyElement, Hsla, IntoElement, ParentElement, Styled, div, prelude::*
 use crate::look::Palette;
 use crate::primitives::tokens::space;
 use crate::scale::px;
+use ardia_state::settings::InterfaceStyle;
 
 pub const CHROME_RADIUS: f32 = radius::CONTROL;
 pub const TILE_RADIUS: f32 = radius::CONTROL;
@@ -585,62 +586,99 @@ pub fn mode(dark: bool, corners: (f32, f32)) -> AnyElement {
     .render()
 }
 
-pub fn style(look: &crate::look::Look, glass: bool) -> AnyElement {
+const STYLE_URL_BAR: f32 = 16.;
+const STYLE_URL_TEXT: f32 = 0.4;
+const STYLE_TILE: f32 = 30.;
+
+fn style_surface(
+    look: &crate::look::Look,
+    surface: gpui::Stateful<gpui::Div>,
+    glass: bool,
+) -> gpui::Stateful<gpui::Div> {
     let p = &look.p;
-    let tint = hsla(ardia_theme::ProfileColor::Plum.spec().swatch);
-    let backdrop = p
-        .canvas()
-        .blend(tint.opacity(ardia_theme::tokens::opacity::TINT_HOVER));
-    let tile = p.toolbar_hover;
-    let stroke = p.popover_border;
+    if !glass {
+        return surface
+            .bg(p.toolbar_hover)
+            .border(px(1.))
+            .border_color(p.popover_border);
+    }
+    if look.glass {
+        return crate::primitives::glass::glass_surface_styled(
+            surface,
+            gpui::GlassSurfaceStyle {
+                tint: Some(crate::primitives::glass::GlassRole::Control.tint(p.glass_panel_tint)),
+                ..Default::default()
+            },
+        );
+    }
+    surface.child(crate::primitives::glass::control_glass_on_surface(
+        look,
+        TILE_RADIUS,
+        crate::primitives::glass::GlassState::Rest,
+    ))
+}
+
+pub fn style(look: &crate::look::Look, style: InterfaceStyle) -> AnyElement {
+    let p = &look.p;
+    let backdrop = p.canvas().blend(
+        hsla(ardia_theme::ProfileColor::Plum.spec().swatch)
+            .opacity(ardia_theme::tokens::opacity::TINT_HOVER),
+    );
+    let glass_tiles = style != InterfaceStyle::Classic;
+    let glass_url_bar = style == InterfaceStyle::Glass;
+    let url_bar = style_surface(
+        look,
+        div()
+            .id("mini-window-style-url-bar")
+            .relative()
+            .flex_none()
+            .h(px(STYLE_URL_BAR))
+            .rounded(px(STYLE_URL_BAR / 2.))
+            .flex()
+            .items_center()
+            .px(px(space::S)),
+        glass_url_bar,
+    )
+    .child(
+        div()
+            .relative()
+            .w(relative(STYLE_URL_TEXT))
+            .h(px(LINE))
+            .rounded(px(LINE / 2.))
+            .bg(p
+                .text_secondary
+                .opacity(ardia_theme::tokens::opacity::STRONG)),
+    );
     let tiles = div()
-        .flex_1()
         .flex()
         .gap(px(space::M))
-        .p(px(space::XS))
         .children((0..3usize).map(move |index| {
-            let tile_div = div()
-                .id(("mini-window-glass-tile", index))
-                .relative()
-                .flex_1()
-                .h(px(30.))
-                .rounded(px(TILE_RADIUS));
-            if glass && look.glass {
-                crate::primitives::glass::glass_surface_styled(
-                    tile_div,
-                    gpui::GlassSurfaceStyle {
-                        tint: Some(
-                            crate::primitives::glass::GlassRole::Control.tint(if index == 0 {
-                                tint
-                            } else {
-                                p.glass_panel_tint
-                            }),
-                        ),
-                        ..Default::default()
-                    },
-                )
-            } else if glass {
-                let state = if index == 0 {
-                    crate::primitives::glass::GlassState::Active
-                } else {
-                    crate::primitives::glass::GlassState::Rest
-                };
-                tile_div.child(crate::primitives::glass::control_glass_on_surface(
-                    look,
-                    TILE_RADIUS,
-                    state,
-                ))
-            } else {
-                tile_div.bg(tile).border(px(1.)).border_color(stroke)
-            }
-        }))
+            style_surface(
+                look,
+                div()
+                    .id(("mini-window-glass-tile", index))
+                    .relative()
+                    .flex_1()
+                    .h(px(STYLE_TILE))
+                    .rounded(px(TILE_RADIUS)),
+                glass_tiles,
+            )
+        }));
+    let body = div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap(px(space::S))
+        .p(px(space::XS))
+        .child(url_bar)
+        .child(tiles)
         .into_any_element();
     MiniWindow::new(
         Layout::Plain,
         Look {
             window: backdrop,
-            bar: tile,
-            page: tile,
+            bar: p.toolbar_hover,
+            page: p.toolbar_hover,
             field: None,
             accent: None,
             edge: None,
@@ -648,7 +686,7 @@ pub fn style(look: &crate::look::Look, glass: bool) -> AnyElement {
         },
         MEDIUM,
     )
-    .body(tiles)
+    .body(body)
     .render()
 }
 

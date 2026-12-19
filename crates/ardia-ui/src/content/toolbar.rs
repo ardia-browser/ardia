@@ -648,7 +648,7 @@ fn field_text(c: &Chrome, ink: &ToolbarInk, tab: &Tab, hovered: bool) -> AnyElem
                     .debug_selector(|| "url-trail-shown".into())
                     .min_w_0()
                     .truncate()
-                    .text_color(if c.look.glass {
+                    .text_color(if c.look.glass_address {
                         ink.text.opacity(crate::primitives::tokens::opacity::STRONG)
                     } else {
                         ink.secondary

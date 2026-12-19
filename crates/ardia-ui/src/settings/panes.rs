@@ -1371,7 +1371,10 @@ fn card_picture(
                 (mw::CARD_INNER_RADIUS, mw::CARD_INNER_RADIUS),
             ),
         },
-        "appearance.interfaceStyle" => mw::style(&view.look, value == "glass"),
+        "appearance.interfaceStyle" => mw::style(
+            &view.look,
+            ardia_state::settings::InterfaceStyle::from_key(value).unwrap_or_default(),
+        ),
         "tabs.ctrlTab" => mw::switcher_order(p, value),
         "tabs.tabSwitcherView" => mw::switcher_view(p, value),
         "tabs.afterClosingTab" => mw::after_closing(p, value, top, right),

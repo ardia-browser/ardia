@@ -33,7 +33,7 @@ pub(super) fn address_face(
     radius: f32,
     hovered: bool,
 ) -> AnyElement {
-    if look.glass {
+    if look.glass_address {
         return address_glass(ink, look, radius, hovered).into_any_element();
     }
     div()

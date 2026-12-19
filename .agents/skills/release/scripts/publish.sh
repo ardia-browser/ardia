@@ -352,16 +352,8 @@ if [ "$arch" != arm64 ]; then
   upload_missing "v$version" "${versioned[@]}"
   run gh release upload "v$version" -R "$REPO" --clobber "$merged"
 else
-  if [ "$dry" = 1 ] || [ ${#assets[@]} -le 1 ]; then
-    run gh release create "v$version" -R "$REPO" "${release_flags[@]}" --verify-tag --title "Ardia $version" \
-      --notes-file "$dist/release-notes.md" "${assets[@]}"
-  else
-    echo "+ gh release create v$version -R $REPO ${release_flags[*]} --verify-tag --title Ardia $version --notes-file $dist/release-notes.md ${assets[*]}"
-    gh release create "v$version" -R "$REPO" --draft "${release_flags[@]}" --verify-tag --title "Ardia $version" \
-      --notes-file "$dist/release-notes.md"
-    upload_parallel "v$version" 0 "${assets[@]}"
-    gh release edit "v$version" -R "$REPO" --draft=false "${release_flags[@]}"
-  fi
+  run "$here/create-release.sh" "$REPO" "v$version" "${assets[@]}" -- "${release_flags[@]}" --verify-tag --title "Ardia $version" \
+    --notes-file "$dist/release-notes.md"
 fi
 if [ "$channel" = nightly ] && [ "$arch" != arm64 ]; then
   if ! gh release view nightly -R "$REPO" >/dev/null 2>&1; then

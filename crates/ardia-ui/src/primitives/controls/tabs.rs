@@ -93,6 +93,19 @@ impl TabControl {
         element.border(px(width)).border_color(stroke)
     }
 
+    pub(crate) fn press_scale<E: StatefulInteractiveElement>(element: E, on: bool) -> E {
+        if on {
+            element.active(|s| {
+                crate::primitives::hover_fill::pressed_scale(
+                    s,
+                    crate::primitives::tokens::press_scale::ICON,
+                )
+            })
+        } else {
+            element
+        }
+    }
+
     pub(crate) fn backing<E: Styled>(element: E, fill: impl Into<Option<Hsla>>) -> E {
         match fill.into() {
             Some(fill) => element.bg(fill),

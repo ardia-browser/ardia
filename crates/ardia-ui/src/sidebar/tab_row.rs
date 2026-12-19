@@ -21,7 +21,6 @@ use crate::primitives::controls::{IconButton, spinner, tooltip};
 use crate::primitives::fade_label::fade_label;
 use crate::primitives::favicon::{Favicon, render_favicon};
 use crate::primitives::hairline::gradient_hairline;
-use crate::primitives::hover_fill::pressed_scale;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::outer_glow::outer_glow;
 use crate::primitives::tokens::{icon_size, space, type_size};
@@ -575,6 +574,7 @@ pub struct SpeakerBadge {
     pub size: (f32, f32),
     pub radius: f32,
     pub backing: Option<gpui::Hsla>,
+    pub scale_on_press: bool,
 }
 
 pub fn speaker_badge(
@@ -583,9 +583,19 @@ pub fn speaker_badge(
     badge: SpeakerBadge,
     glyph: AnyElement,
 ) -> gpui::Stateful<gpui::Div> {
-    let title = ardia_state::mute::mute_title(ardia_state::mute::mute_state(c.state, tab));
+    let mute = ardia_state::mute::mute_state(c.state, tab);
     let selector = row_key(badge.id, tab.id.as_str());
     let (w, h) = badge.size;
+    if mute.is_some() && !c.state.settings.speaker_click_unmutes {
+        return TabControl::frame(selector.clone(), h, badge.radius)
+            .a11y(crate::primitives::a11y::Role::Image, "Muted")
+            .debug_selector(move || selector.to_string())
+            .w(px(w))
+            .justify_center()
+            .map(|this| TabControl::backing(this, badge.backing))
+            .child(glyph);
+    }
+    let title = ardia_state::mute::mute_title(mute);
     TabControl::action(selector.clone(), title, h, badge.radius)
         .debug_selector(move || selector.to_string())
         .w(px(w))
@@ -594,6 +604,7 @@ pub fn speaker_badge(
         .tooltip(tooltip(title.into(), c.p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(toggle_mute_press(c, tab))
+        .map(|this| TabControl::press_scale(this, badge.scale_on_press))
         .child(TabControl::press_fill(badge.radius, c.p))
         .child(glyph)
 }
@@ -669,6 +680,7 @@ fn speaker(c: &Chrome, tab: &Tab) -> Option<AnyElement> {
                 size: (row_look::CLOSE_BOX, row_look::CLOSE_BOX),
                 radius: row_look::close_radius(),
                 backing: None,
+                scale_on_press: true,
             },
             glyph,
         )
@@ -676,7 +688,6 @@ fn speaker(c: &Chrome, tab: &Tab) -> Option<AnyElement> {
         .flex_none()
         .opacity(frame.presence)
         .scale(frame.scale())
-        .active(|s| pressed_scale(s, crate::primitives::tokens::press_scale::ICON))
         .into_any_element()
     } else {
         div()
@@ -1586,6 +1597,7 @@ fn pane_speaker(
                 size: (width, side),
                 radius: row_look::close_radius(),
                 backing: None,
+                scale_on_press: true,
             },
             glyph,
         )
@@ -1593,7 +1605,6 @@ fn pane_speaker(
         .flex_none()
         .opacity(frame.presence)
         .scale(frame.scale())
-        .active(|s| pressed_scale(s, crate::primitives::tokens::press_scale::ICON))
         .into_any_element()
     } else {
         div()

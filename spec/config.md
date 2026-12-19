@@ -106,6 +106,8 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   Automation. Re-reading config.json never runs them again. The setting isn't synced: it belongs to this Mac.
 - `theme` is a theme name (`^[a-z0-9][a-z0-9_-]*$`, the file `themes/<name>.json`) or `null`. A bad value, or a
   `config.json` that doesn't parse, keeps the theme that is showing.
+- `speakerClickUnmutes` (`true`) lets a click on a muted tab's speaker unmute the tab or site. Off, the click
+  selects the tab; muting still takes one click, and the tab's menu unmutes.
 - `sidebarMediaControls` (the sidebar's media card and a pinned tab's media controls) and `adaptTextToColor`
   (an edited theme colour's text follows its colours), both `true` by default, `pageScrollBars` (`"system"`
   by default, following the OS, or `"thin"` for slim overlay scroll bars even with a mouse plugged in, except

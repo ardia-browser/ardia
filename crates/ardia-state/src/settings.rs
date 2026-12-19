@@ -431,6 +431,7 @@ settings! {
     pip_close_pauses_video: "pipClosePausesVideo" => bool = false, any, true;
     playing_now_across_profiles: "playingNowAcrossProfiles" => bool = false, any, true;
     sidebar_media_controls: "sidebarMediaControls" => bool = true, any, true;
+    speaker_click_unmutes: "speakerClickUnmutes" => bool = true, any, true;
     command_scroll_zoom: "commandScrollZoom" => bool = true, any, true;
     default_page_zoom: "defaultPageZoom" => f64 = 1.0, valid_default_page_zoom, false;
     block_autoplay_everywhere: "blockAutoplayEverywhere" => bool = false, any, true;
@@ -884,7 +885,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 155);
+        assert_eq!(SETTINGS.len(), 156);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 

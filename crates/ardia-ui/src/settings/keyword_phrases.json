@@ -66,6 +66,7 @@
   "tabs.swipeBetweenTabs": ["swipe", "gesture", "trackpad", "two fingers", "next tab", "previous tab", "toolbar", "address bar", "scroll", "left", "right", "tab above", "tab below"],
   "tabs.showTabHoverMenu": ["hover", "hover card", "popup", "pop-up", "tooltip", "tab actions", "reset", "distracting", "dia"],
   "tabs.showFullUrlInTabHoverMenu": ["hover", "hover card", "popup", "url", "address", "link", "domain", "full url", "path"],
+  "tabs.speakerClickUnmutes": ["mute tab", "unmute site", "sound", "audio", "speaker icon", "accidental clicks"],
   "tabs.autoPictureInPicture": ["pip", "video", "floating", "mini player"],
   "tabs.pipClosePausesVideo": ["pip", "close button", "x button", "pause", "keeps playing", "mini player", "arc"],
   "tabs.playingNowAcrossProfiles": ["playing now", "now playing", "media card", "media controls", "sidebar player", "music", "spotify", "youtube", "spaces", "swipe", "follow", "persist", "every space", "all spaces", "arc", "arc's spaces", "every profile"],

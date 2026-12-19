@@ -70,6 +70,7 @@
   "autoPictureInPicture": true,
   "playingNowAcrossProfiles": false,
   "sidebarMediaControls": true,
+  "speakerClickUnmutes": true,
   "commandScrollZoom": true,
   "blockAutoplayEverywhere": false,
   "blockNotificationRequests": false,

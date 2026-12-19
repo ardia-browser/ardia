@@ -80,6 +80,24 @@ fn a_rows_speaker_mutes_and_unmutes_a_background_tab_without_selecting_it(cx: &m
 }
 
 #[gpui::test]
+fn a_muted_speaker_selects_the_tab_when_click_to_unmute_is_off(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    super::support::setting(&browser, cx, "speakerClickUnmutes", false);
+    let playing = browser.active();
+    let shown = browser.new_tab(cx, "https://example.net/");
+    audible(&browser, cx, &playing);
+    let speaker = selector("row-mute", &playing);
+    press(&browser, cx, speaker);
+    assert!(muted(&browser, &playing));
+    assert_eq!(browser.active(), shown);
+    browser.redraw(cx);
+    press(&browser, cx, speaker);
+    assert!(muted(&browser, &playing));
+    assert_eq!(browser.active(), playing);
+}
+
+#[gpui::test]
 fn a_rows_speaker_inside_a_held_selection_does_not_pick_the_tab(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = Browser::open(cx);

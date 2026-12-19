@@ -932,6 +932,9 @@ pub const ROWS: &[Row] = &[
         .says("Off, it shows only the domain.")
         .keys("hover hover card popup url address link domain full url path")
         .when(When::TabHoverMenu, "Turn on Show tab hover menu to use this"),
+    row("tabs.speakerClickUnmutes", Tabs, "Media", "Click the speaker to unmute", Toggle("speakerClickUnmutes"))
+        .explains("Off, clicking a muted speaker selects the tab. Use the tab's menu to unmute it.")
+        .keys("mute tab unmute site sound audio speaker icon accidental clicks"),
     row("tabs.autoPictureInPicture", Tabs, "Media", "Automatic Picture in Picture", Toggle("autoPictureInPicture"))
         .says("Videos and calls pop out when you switch tabs or leave the window.")
         .keys("pip video floating mini player"),

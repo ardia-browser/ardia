@@ -940,6 +940,7 @@
   "sidebarWidth": 233.3046875,
   "sleepUnusedTabsAfter": "4h",
   "spacesFollowAppearance": true,
+  "speakerClickUnmutes": true,
   "splitLinkModifier": "altShift",
   "strikeSleepingTabs": false,
   "suggestCleanUp": true,

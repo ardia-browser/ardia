@@ -715,6 +715,15 @@
   "synced": true
  },
  {
+  "key": "speakerClickUnmutes",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "commandScrollZoom",
   "schema": {
    "type": "boolean"

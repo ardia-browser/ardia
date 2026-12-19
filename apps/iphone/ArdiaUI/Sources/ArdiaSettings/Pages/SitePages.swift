@@ -30,13 +30,23 @@ struct SiteSettingsRootPage: View {
         }
         .buttonStyle(.ardiaRow)
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-          if case .saved(let host) = target {
+          switch target {
+          case .saved(let host):
             Button(role: .destructive) {
-              if selection == target { selection = nil }
-              Task { await services.deleteSavedSite(host) }
+              Task {
+                if await services.deleteSavedSite(host), selection == target { selection = nil }
+              }
             } label: {
               Label(String(localized: "Delete"), systemImage: "trash")
             }
+          case .current(let site) where services.hasSavedSite(site.host):
+            Button(role: .destructive) {
+              Task { _ = await services.deleteSavedSite(site.host) }
+            } label: {
+              Label(String(localized: "Delete"), systemImage: "trash")
+            }
+          case .current:
+            EmptyView()
           }
         }
       }
@@ -57,7 +67,7 @@ struct SiteSettingsRootPage: View {
     .navigationDestination(item: $selection) { target in
       switch target {
       case .current(let site):
-        SiteSettingsDetail.current(pageMenu, site)
+        SiteSettingsDetail.current(services, pageMenu, site)
       case .saved(let host):
         SiteSettingsDetail.saved(services, host)
       }
@@ -416,16 +426,23 @@ private struct SiteSheetPermissions: View {
 }
 
 private enum SiteSettingsDetail: View {
-  case current((any PageMenuSource)?, PageMenuSite)
+  case current(any SettingsServices, (any PageMenuSource)?, PageMenuSite)
   case saved(any SettingsServices, String)
 
   var body: some View {
     Form {
       switch self {
-      case .current(let source, let target):
+      case .current(let services, let source, let target):
         if let source, let facts = source.facts, facts.currentSite == target {
           SiteControls(site: facts.site, isPrivate: target.isPrivate, blockersOn: facts.blockersOn, blockedCount: facts.blockedCount) {
             source.perform($0, for: target)
+          }
+          if !target.isPrivate, services.hasSavedSite(target.host) {
+            Section {
+              SettingsActionRow(title: String(localized: "Delete Site Settings"), systemImage: "trash", role: .destructive) {
+                Task { _ = await services.deleteSavedSite(target.host) }
+              }
+            }
           }
         } else {
           ContentUnavailableView(String(localized: "Page Changed"), systemImage: "globe")
@@ -455,8 +472,7 @@ private struct SavedSiteControls: View {
     Section {
       SettingsActionRow(title: String(localized: "Delete Site Settings"), systemImage: "trash", role: .destructive) {
         Task {
-          await services.deleteSavedSite(host)
-          dismiss()
+          if await services.deleteSavedSite(host) { dismiss() }
         }
       }
     }

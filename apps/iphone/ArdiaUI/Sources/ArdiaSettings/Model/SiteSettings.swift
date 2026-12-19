@@ -63,14 +63,23 @@ extension SettingsServices {
     }
   }
 
-  func deleteSavedSite(_ host: String) async {
+  func hasSavedSite(_ host: String) -> Bool {
     let key = SiteStore.normalize(host)
-    guard !key.isEmpty else { return }
-    updateSite(key) { $0 = SiteEntry() }
+    guard !key.isEmpty else { return false }
+    return siteEntries[key] != nil
+      || trustedHosts.contains { SiteStore.normalize($0) == key }
+      || sitePermissions.contains { SiteStore.normalize($0.host) == key }
+  }
+
+  @discardableResult func deleteSavedSite(_ host: String) async -> Bool {
+    let key = SiteStore.normalize(host)
+    guard !key.isEmpty else { return false }
     let remaining = trustedHosts.filter { SiteStore.normalize($0) != key }
-    if remaining != trustedHosts { _ = setTrustedHosts(remaining) }
+    if remaining != trustedHosts, !setTrustedHosts(remaining) { return false }
+    updateSite(key) { $0 = SiteEntry() }
     if sitePermissions.contains(where: { SiteStore.normalize($0.host) == key }) {
-      _ = await run(.revoke(host: key, kind: nil))
+      return await run(.revoke(host: key, kind: nil))
     }
+    return true
   }
 }

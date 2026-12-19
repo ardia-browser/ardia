@@ -244,13 +244,23 @@ def reached_after(states, index, live):
     return any(at >= index and state == content for at, state in states)
 
 
+def matches_later_state(states, index, step):
+    if not states or step.kind != "chromium":
+        return False
+    text = pathlib.Path(step.patch).read_text(encoding="utf-8", errors="surrogateescape")
+    if re.search(r"^(?:\+\+\+ /dev/null(?:\s|$)|(?:rename|copy) (?:from|to) )", text, re.M):
+        return False
+    paths = [path for path, is_dir in step.paths() if not is_dir]
+    return bool(paths) and all(
+        reached_after(states.get(path, []), index, os.path.join(SRC, path)) for path in paths
+    )
+
+
 def cmd_apply(args):
     steps = read_series()
-    final_applied = set()
-    if TARGET_OS == "linux" and os.path.isfile(os.path.join(BASE, '.ardia-series-target')):
+    states = {}
+    if os.path.isfile(os.path.join(BASE, '.ardia-series-target')):
         with tempfile.TemporaryDirectory(prefix="ac-linux-applied-") as scratch:
-            states = {}
-
             def note_states(index, step, out):
                 if step.kind != "chromium":
                     return
@@ -264,17 +274,16 @@ def cmd_apply(args):
             for path, is_dir in touched(steps):
                 if not is_dir and os.path.isfile(os.path.join(scratch, path)):
                     states.setdefault(path, []).append((len(steps), pathlib.Path(scratch, path).read_bytes()))
-            for index, step in enumerate(steps):
-                if step.kind != "chromium":
-                    continue
-                text = pathlib.Path(step.patch).read_text(encoding="utf-8", errors="surrogateescape")
-                if re.search(r"^(?:\+\+\+ /dev/null(?:\s|$)|(?:rename|copy) (?:from|to) )", text, re.M):
-                    continue
-                paths = [path for path, is_dir in step.paths() if not is_dir]
-                if paths and all(reached_after(states.get(path, []), index, os.path.join(SRC, path)) for path in paths):
-                    final_applied.add(step.name)
-    for step in steps:
-        if step.kind != "layer" and (step.name in final_applied or is_applied(step, SRC)):
+    previously_applied = {
+        index
+        for index, step in enumerate(steps)
+        if matches_later_state(states, index, step)
+    }
+    for index, step in enumerate(steps):
+        if step.kind != "layer" and (
+            is_applied(step, SRC)
+            or (index in previously_applied and matches_later_state(states, index, step))
+        ):
             print(f"already applied {step.name}")
             continue
         error = apply_step(step, SRC, strict=False)
@@ -479,7 +488,7 @@ def main():
     if args.command in ("check", "capture-base", "materialize"):
         refuse_live_base_for_scratch_tree()
     guard_writes(args)
-    if args.command in ("check", "capture-base", "materialize") or (args.command == "apply" and TARGET_OS == "linux"):
+    if args.command in ("check", "capture-base", "materialize", "apply"):
         marker = pathlib.Path(BASE, '.ardia-series-target')
         if marker.exists():
             try:

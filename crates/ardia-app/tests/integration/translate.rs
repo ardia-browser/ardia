@@ -20,6 +20,7 @@ struct Model {
     cancelled: Mutex<Vec<String>>,
     broken: bool,
     slow: bool,
+    languages: Mutex<Vec<String>>,
 }
 
 struct FakeTranslator(Arc<Model>);
@@ -30,7 +31,12 @@ impl Translator for FakeTranslator {
     }
 
     fn user_languages(&self) -> Vec<String> {
-        vec!["en-US".to_owned()]
+        let languages = self.0.languages.lock().clone();
+        if languages.is_empty() {
+            vec!["en-US".to_owned()]
+        } else {
+            languages
+        }
     }
 
     fn language_name(&self, language: &str) -> String {
@@ -108,6 +114,8 @@ impl Translator for FakeTranslator {
 
 #[derive(Default)]
 struct Page {
+    lang: String,
+    text: String,
     active: bool,
     served: bool,
     applied: Vec<(i64, Option<String>)>,
@@ -154,8 +162,10 @@ impl Harness {
             let mut page = fake.lock();
             let answer = match op {
                 PageOp::Sample => json!({
-                    "lang": "fr",
-                    "text": if page.active {
+                    "lang": if page.lang.is_empty() { "fr" } else { page.lang.as_str() },
+                    "text": if !page.text.is_empty() {
+                        page.text.as_str()
+                    } else if page.active {
                         "Hello everyone, here is a page that was translated into English."
                     } else {
                         "Bonjour tout le monde, voici une page en français."
@@ -570,4 +580,55 @@ fn show_original_drops_detection_of_the_translated_document() {
         ContextMenuTarget::Page("https://lemonde.fr/".into()),
     );
     assert_eq!(menu[0].id, "translatePage");
+}
+
+#[test]
+fn an_english_page_next_to_a_preferred_language_can_be_translated_by_hand() {
+    let h = Harness::new(false);
+    *h.model.languages.lock() = vec!["en-US".to_owned(), "pt".to_owned()];
+    h.page.lock().lang = "en".to_owned();
+    h.page.lock().text = "Hello everyone, this is an English page about browsers.".to_owned();
+    let tab = h.open("https://example.com/hello");
+    h.loaded(&tab);
+
+    let view = h.app.translate_view(&tab);
+    assert_eq!(
+        view.source, None,
+        "a page in a preferred language is not suggested"
+    );
+    assert_eq!(view.manual_target.as_deref(), Some("pt"));
+    assert_eq!(view.manual_target_name, "pt");
+
+    let engine_tab = h.app.engine_tab(&tab).expect("an engine tab");
+    let menu = |engine_tab| {
+        h.engine
+            .simulate_context_menu(
+                engine_tab,
+                ContextMenuTarget::Page("https://example.com/hello".into()),
+            )
+            .into_iter()
+            .map(|item| (item.id, item.title))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        menu(engine_tab),
+        vec![("translatePage".to_owned(), "Translate to pt".to_owned())],
+        "the page menu offers the language that differs from the page"
+    );
+
+    h.app.send(HostCommand::SiteAnswer(
+        tab.clone(),
+        SiteAnswer::TranslateTo("pt".into()),
+    ));
+    h.pump();
+    assert!(h.app.translate_view(&tab).translated);
+    assert!(
+        !h.toasts().iter().any(|toast| toast.contains("error")),
+        "{:?}",
+        h.toasts()
+    );
+    assert_eq!(
+        menu(engine_tab),
+        vec![("showOriginal".to_owned(), "Show Original".to_owned())]
+    );
 }

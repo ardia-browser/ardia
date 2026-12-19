@@ -15,7 +15,7 @@ const CONFIG = {
 const GITHUB_ACTIONS_USER_ID = 41898282;
 const WORKFLOW_BOT = "github-actions[bot]";
 const BOT_MARKER = /.*CLA Assistant Lite bot.*/m;
-const SIGNATURE = /^.*i \s*have \s*read \s*the \s*cla \s*document \s*and \s*i \s*hereby \s*sign \s*the \s*cla.*$/;
+const SIGNATURE = "i have read the cla document and i hereby sign the cla";
 const PAGE = 100;
 
 const COMMIT_FIELDS = `
@@ -114,7 +114,7 @@ function commentLogin(author) {
 }
 
 function signsTheCla(comment) {
-  return comment.login !== WORKFLOW_BOT && SIGNATURE.test(comment.body.trim().toLowerCase());
+  return comment.login !== WORKFLOW_BOT && comment.body.trim().replace(/\s+/g, " ").toLowerCase() === SIGNATURE;
 }
 
 function commentContent(signed, map, config = CONFIG) {

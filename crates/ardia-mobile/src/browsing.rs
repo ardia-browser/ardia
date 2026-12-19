@@ -13,6 +13,12 @@ use crate::library::Settings;
 
 pub const MOST_LINK_RULES: usize = 100;
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HiddenRemoval {
+    pub removed: bool,
+    pub remaining: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum AdaptiveDarkChoice {
     Default,
@@ -246,7 +252,27 @@ impl HiddenElements {
             .await
     }
 
-    pub async fn restore_for_host(&self, host: String, selectors: Vec<String>) -> CoreResult<()> {
+    pub async fn remove_and_list(
+        &self,
+        host: String,
+        selector: String,
+    ) -> CoreResult<HiddenRemoval> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || {
+                let (removed, remaining) =
+                    store.remove_hidden_selector_and_list(&host, selector)?;
+                Ok(HiddenRemoval { removed, remaining })
+            })
+            .await
+    }
+
+    pub async fn restore_for_host(
+        &self,
+        host: String,
+        selectors: Vec<String>,
+    ) -> CoreResult<Vec<String>> {
         let store = Arc::clone(&self.inner.store);
         self.inner
             .worker

@@ -175,7 +175,7 @@ impl Store {
         host: &str,
         selectors: Vec<String>,
         now: i64,
-    ) -> StoreResult<()> {
+    ) -> StoreResult<Vec<String>> {
         if selectors.len()
             > usize::try_from(hidden_elements::MOST_SELECTORS_PER_HOST).unwrap_or(usize::MAX)
         {
@@ -189,7 +189,24 @@ impl Store {
             for selector in selectors {
                 hidden_elements::add(tx, &host, &selector, now)?;
             }
-            Ok(())
+            let items = hidden_elements::list(tx, &host)?;
+            Ok(items.into_iter().map(|item| item.selector).collect())
+        })
+    }
+
+    pub fn remove_hidden_selector_and_list(
+        &self,
+        host: &str,
+        selector: String,
+    ) -> StoreResult<(bool, Vec<String>)> {
+        let host = host.to_owned();
+        self.db.write(move |tx| {
+            let removed = hidden_elements::remove(tx, &host, &selector)?;
+            let items = hidden_elements::list(tx, &host)?;
+            Ok((
+                removed,
+                items.into_iter().map(|item| item.selector).collect(),
+            ))
         })
     }
 

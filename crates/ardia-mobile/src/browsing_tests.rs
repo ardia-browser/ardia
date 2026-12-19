@@ -288,9 +288,20 @@ async fn reading_list_and_hidden_elements_round_trip_through_the_core() {
     );
     assert_eq!(hidden.list("site.example".into()).await.unwrap(), vec![]);
     hidden
+        .add("site.example".into(), "#existing".into())
+        .await
+        .unwrap();
+    let saved = hidden
         .restore_for_host("site.example".into(), vec!["#promo".into(), ".ad".into()])
         .await
         .unwrap();
+    assert_eq!(saved, ["#existing", "#promo", ".ad"]);
+    let removal = hidden
+        .remove_and_list("site.example".into(), "#promo".into())
+        .await
+        .unwrap();
+    assert!(removal.removed);
+    assert_eq!(removal.remaining, ["#existing", ".ad"]);
     assert_eq!(
         hidden.clear_for_host("site.example".into()).await.unwrap(),
         2

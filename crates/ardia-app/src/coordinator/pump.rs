@@ -158,6 +158,11 @@ impl AppCoordinator {
     }
 
     pub(crate) fn effect(&self, effect: ShellEffect) {
+        if let ShellEffect::FocusWindow { window } = &effect
+            && self.bridge.lock().engine_made_unshown.remove(window)
+        {
+            self.mark_dirty();
+        }
         self.effects.lock().push(effect);
         self.wake();
     }

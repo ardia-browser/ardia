@@ -85,6 +85,9 @@ pub enum Action {
     CloseWindow {
         window: WindowId,
     },
+    ForgetWindow {
+        window: WindowId,
+    },
     TearOffTabs {
         tabs: Vec<TabId>,
         frame: Option<Frame>,

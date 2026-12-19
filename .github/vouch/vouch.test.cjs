@@ -1345,9 +1345,20 @@ test("a review bot's block in the description is not the author's media", () => 
     "![walkthrough](https://example.com/diagram.png)",
     "<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
   ].join("\n");
+  const codesmith = [
+    "<!-- codesmith:footer -->",
+    "---",
+    '<a href="https://dashboardbackend.blacksmith.sh/track/run-proof?pr_number=5&variant=show_it_working"><picture><source media="(prefers-color-scheme: dark)" srcset="https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark.svg"><img alt="Show it working" src="https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark-3x.png" width="140" height="28"></picture></a>',
+    '<sup><a href="https://app.blacksmith.sh/owner/codesmith/repo/pr/5">Open in [code]smith</a></sup>',
+    "",
+    "<!-- codesmith:autofix:disabled -->",
+    "<!-- /codesmith:footer -->",
+  ].join("\n");
   const words = "Closes #5\n\n## Verification (screenshots and videos)\n\nRan the check, it passes.";
   assert.ok(!vouch.hasMedia(`${words}\n\n${greptile}`));
   assert.ok(!vouch.hasMedia(`${words}\n\n${coderabbit}`));
+  assert.ok(!vouch.hasMedia(`${words}\n\n${codesmith}`));
+  assert.ok(vouch.hasMedia(`${words}\n\n${SHOT}\n\n${codesmith}`));
   assert.ok(!vouch.hasMedia(`${words}\n\n<!-- greptile_comment -->\n<img src=x>`));
   assert.ok(vouch.hasMedia(`${words}\n\n${SHOT}\n\n${greptile}`));
   assert.ok(vouch.hasMedia(`${greptile}\n\n${coderabbit}\n\n${SHOT}`));
@@ -1672,6 +1683,19 @@ test("the Land gate's own failing check run never keeps a pull request incomplet
   assert.deepEqual(await verdicts(101, [gate({ checkSuite: null })]), ["add", 101, INCOMPLETE]);
   assert.deepEqual(await verdicts(102, [{ __typename: "StatusContext", context: "Land gate", state: "FAILURE", createdAt: "2026-11-15T03:00:00Z" }]), ["add", 102, INCOMPLETE]);
   assert.equal(vouch.LAND_GATE_CHECK, require("../land/gate.cjs").GATE);
+});
+
+test("the Land workflow's own jobs never keep a pull request incomplete, since a newer Land run routinely cancels them", async () => {
+  const job = (name, conclusion, overrides = {}) => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion, startedAt: "2026-11-15T03:00:00Z", checkSuite: { app: { slug: "github-actions" }, workflowRun: { event: "pull_request_target", workflow: { name: "Land" } } }, ...overrides });
+  const verdicts = async (number, checks) => {
+    const pull = fresh(number, "stranger", { checks });
+    const github = fakeGithub({ pulls: [pull], issues: [BUG] });
+    await event(github, "edited", pull);
+    return ruleWrites(github)[0];
+  };
+  assert.deepEqual(await verdicts(110, [job("evaluate", "CANCELLED"), job("nudge", "CANCELLED"), job("sweep", "FAILURE")]), ["add", 110, READY]);
+  assert.deepEqual(await verdicts(111, [job("evaluate", "CANCELLED", { checkSuite: { app: { slug: "github-actions" }, workflowRun: { event: "pull_request", workflow: { name: "Rust" } } } })]), ["add", 111, INCOMPLETE]);
+  assert.deepEqual(await verdicts(112, [job("evaluate", "FAILURE", { checkSuite: { app: { slug: "someone-else" }, workflowRun: { event: "pull_request_target", workflow: { name: "Land" } } } })]), ["add", 112, INCOMPLETE]);
 });
 
 test("open bot review threads and failing head checks keep a pull request incomplete", async () => {

@@ -99,10 +99,10 @@ fn allowing_a_site_writes_the_whitelist_and_refreshes_the_state() {
 
 #[test]
 fn the_hidden_blocker_window_closes_once_its_page_goes_idle() {
-    let (engine, app, _extension) = harness();
-    app.set_content_blocker_idle(Duration::from_millis(20));
-    app.refresh_content_blocker();
-    pump_until(&app, |app| app.content_blocker().is_some());
+    let launch = SlowLaunch::start(0);
+    launch.wait_until_ready();
+    launch.wait_for_launch_read_to_end();
+    let engine = &launch.engine;
     let made: Vec<_> = engine
         .calls()
         .iter()
@@ -119,7 +119,11 @@ fn the_hidden_blocker_window_closes_once_its_page_goes_idle() {
         "the blocker opens one hidden window for its page"
     );
     let window = made[0];
-    pump_until(&app, |app| {
+    launch.advance(PAGE_IDLE - Duration::from_millis(1));
+    launch.app.poll_parked();
+    assert!(engine.window_info(window).is_ok());
+    launch.advance(Duration::from_millis(1));
+    pump_until(&launch.app, |app| {
         app.poll_parked();
         engine.window_info(window).is_err()
     });
@@ -204,10 +208,13 @@ fn settings_reads_my_filters_and_saves_them_only_over_what_it_read() {
     assert!(saves[0].contains("const savedHidingRule"));
 }
 
-use ardia_app::content_blocker::{LAUNCH_READ_FOR, LAUNCH_READ_LONGEST_WAIT, LAUNCH_RECOVERY_FOR};
+use ardia_app::content_blocker::{
+    LAUNCH_READ_FOR, LAUNCH_READ_LONGEST_WAIT, LAUNCH_RECOVERY_FOR, PAGE_IDLE, SETTLE_AFTER_LAUNCH,
+};
 
 struct SlowLaunch {
     extension: Option<tempfile::TempDir>,
+    engine: Arc<MockBrowserEngine>,
     app: Arc<AppCoordinator>,
     reads: Arc<std::sync::atomic::AtomicUsize>,
     answers_from: Arc<std::sync::atomic::AtomicUsize>,
@@ -248,10 +255,13 @@ impl SlowLaunch {
                 return Ok(None);
             }
             if !code.contains("fetch('/assets/assets.json')") {
-                if warm_spends_window && code.contains("Promise.resolve().then(() => (null))") {
+                if code.contains("Promise.resolve().then(() => (null))") {
                     let mut now = clock.lock();
-                    *now = (*now).max(started + LAUNCH_READ_FOR);
-                    return Ok(Some(json!({"error": "uBlock Origin: timed out"})));
+                    if warm_spends_window {
+                        *now = (*now).max(started + LAUNCH_READ_FOR);
+                        return Ok(Some(json!({"error": "uBlock Origin: timed out"})));
+                    }
+                    *now = (*now).max(started + SETTLE_AFTER_LAUNCH);
                 }
                 return Ok(Some(json!({"value": Value::Null})));
             }
@@ -271,7 +281,7 @@ impl SlowLaunch {
                 "networkFilters": 10, "cosmeticFilters": 2, "enabled": true, "allowedHosts": []
             }})))
         });
-        let shared: Arc<dyn BrowserEngine> = engine;
+        let shared: Arc<dyn BrowserEngine> = engine.clone();
         let app = AppCoordinator::new(
             Arc::new(fresh_store("blocker")),
             shared,
@@ -279,6 +289,7 @@ impl SlowLaunch {
         );
         let launch = SlowLaunch {
             extension,
+            engine,
             app,
             reads,
             answers_from,

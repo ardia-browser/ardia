@@ -75,7 +75,6 @@ pub struct BlockerBook {
     picking: HashSet<TabId>,
     keys: Option<Arc<PickerKeys>>,
     fail_next: bool,
-    idle_after: Option<Duration>,
     menu_point: Option<menu_pick::MenuPoint>,
     launch_deadline: Option<Instant>,
     launch_reading: bool,
@@ -506,21 +505,19 @@ impl AppCoordinator {
     }
 
     fn close_blocker_page_when_idle(&self, profile: EngineProfileId) {
-        let now = self.clock_now();
-        let (should_spawn, mut wait) = {
+        let clock = self.clock();
+        let mut due = clock.now() + PAGE_IDLE;
+        {
             let mut bridge = self.bridge.lock();
-            let idle = bridge.blocker.idle_after.unwrap_or(PAGE_IDLE);
-            bridge.blocker.idle_deadlines.insert(profile, now + idle);
-            let should_spawn = bridge.blocker.idle_watching.insert(profile);
-            (should_spawn, idle)
-        };
-        if !should_spawn {
-            return;
+            bridge.blocker.idle_deadlines.insert(profile, due);
+            if !bridge.blocker.idle_watching.insert(profile) {
+                return;
+            }
         }
         let weak = self.weak();
         self.spawn(async move {
             loop {
-                let timed = delay(wait).await.is_ok();
+                let timed = clock.sleep_until("ardia-blocker-timer", due).await.is_ok();
                 let Some(me) = weak.upgrade() else {
                     return;
                 };
@@ -532,15 +529,15 @@ impl AppCoordinator {
                         return;
                     };
                     if timed && deadline > now {
-                        Some(deadline - now)
+                        Some(deadline)
                     } else {
                         bridge.blocker.idle_deadlines.remove(&profile);
                         bridge.blocker.idle_watching.remove(&profile);
                         None
                     }
                 };
-                if let Some(remaining) = next {
-                    wait = remaining;
+                if let Some(deadline) = next {
+                    due = deadline;
                     continue;
                 }
                 me.close_idle_blocker_window(profile);
@@ -844,29 +841,29 @@ impl AppCoordinator {
             return;
         }
         let me = self.weak();
-        let (deadline, needed) = {
-            let bridge = self.bridge.lock();
-            (
-                bridge.blocker.launch_deadline,
-                !bridge.blocker.waiting.is_empty(),
-            )
-        };
+        let deadline = self.bridge.lock().blocker.launch_deadline;
         let warm = self.blocker_call_with_submission(id, "null".into(), true, None, deadline);
-        let settle = delay(if needed {
-            Duration::ZERO
-        } else {
-            SETTLE_AFTER_LAUNCH
-        });
+        let settle = self
+            .clock()
+            .sleep("ardia-blocker-timer", SETTLE_AFTER_LAUNCH);
         self.spawn(async move {
             let warmed = warm.await;
-            if hold && let Some(me) = me.upgrade() {
-                me.release_blocker_hold(
+            let Some(app) = me.upgrade() else {
+                return;
+            };
+            if hold {
+                app.release_blocker_hold(
                     id,
                     warmed
                         .err()
                         .map(|error| format!("uBlock Origin didn't start: {error}")),
                 );
             }
+            if !app.bridge.lock().blocker.waiting.is_empty() {
+                app.blocker_default_settled();
+                return;
+            }
+            drop(app);
             let _ = settle.await;
             if let Some(me) = me.upgrade() {
                 me.blocker_default_settled();
@@ -1743,10 +1740,6 @@ impl AppCoordinator {
             .then_some(bridge.blocker.launch_read_due)
             .flatten()
     }
-
-    pub fn set_content_blocker_idle(&self, idle: Duration) {
-        self.bridge.lock().blocker.idle_after = Some(idle);
-    }
 }
 
 fn note_blocker_write(adds_list: bool, removes_list: bool, result: &Result<Value, String>) {
@@ -1913,6 +1906,8 @@ mod tests {
             IdGen::new(1),
         ));
         let app = AppCoordinator::new(store, engine.clone(), crate::CoordinatorConfig::default());
+        let now = std::time::Instant::now();
+        app.set_clock(move || now);
         app.set_content_blocker_extension(Some("blocker-fixture".into()));
         app.start();
         app.pump();

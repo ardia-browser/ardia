@@ -92,12 +92,15 @@ impl From<StoreError> for CoreError {
     fn from(error: StoreError) -> Self {
         let storage = |code| Self::Storage { code };
         match error {
-            StoreError::Busy => storage(StorageCode::Busy),
+            StoreError::Busy | StoreError::Backlogged { .. } => storage(StorageCode::Busy),
             StoreError::Full => storage(StorageCode::Full),
             StoreError::Corrupt => storage(StorageCode::Corrupt),
             StoreError::NewerSchema { .. } => storage(StorageCode::NewerSchema),
             StoreError::ProtectedDataUnavailable => storage(StorageCode::ProtectedDataUnavailable),
-            StoreError::Io(_) | StoreError::Sqlite(_) => storage(StorageCode::Io),
+            StoreError::Io(_)
+            | StoreError::Sqlite(_)
+            | StoreError::Decode
+            | StoreError::Panicked => storage(StorageCode::Io),
             StoreError::Invalid(field) => Self::invalid(field, InvalidReason::NotAllowed),
             StoreError::TooLarge { field, limit } => Self::TooLarge {
                 field: field.to_owned(),

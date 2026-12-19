@@ -8,7 +8,7 @@ use ardia_mobile_store::navigation::NavigationCommit;
 use ardia_mobile_store::outbox::{self, OutboxAction};
 use ardia_mobile_store::{
     DATABASE_FILE, OpenRequest, SettingKey, SettingValue, Store, StoreError, StoreEvent, TabAction,
-    TabOrigin, TabSpaces,
+    TabOrigin, TabPatch, TabSpaces,
 };
 use parking_lot::Mutex;
 use rusqlite::Connection;
@@ -147,6 +147,76 @@ fn unsafe_urls_are_refused_before_they_are_stored() {
         })
         .unwrap();
     assert!(recorded.is_none());
+}
+
+#[test]
+fn a_blank_pop_up_opens_and_keeps_only_its_real_page_in_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store(dir.path());
+    let tab = open_tab(&store, "about:blank", false);
+    for refused in ["about:blank#x", "about:srcdoc", "about:blank2"] {
+        let request = OpenRequest::new(refused, TabOrigin::Typed);
+        assert_eq!(
+            store.apply(TabAction::Open { request }, 1).unwrap_err(),
+            StoreError::Invalid("url")
+        );
+    }
+    assert_eq!(
+        store
+            .commit_navigation(commit(&tab, 1, "about:blank", ""))
+            .unwrap_err(),
+        StoreError::Invalid("url")
+    );
+    store
+        .commit_navigation(commit(&tab, 2, "https://pay.example/", "Pay"))
+        .unwrap();
+    assert_eq!(
+        visits(&store),
+        vec![("https://pay.example/".into(), "Pay".into())]
+    );
+    let shown = store.snapshot().open.into_iter().find(|t| t.id == tab);
+    assert_eq!(shown.unwrap().url, "https://pay.example/");
+}
+
+#[test]
+fn a_full_backlog_refuses_tab_changes_whole_but_still_closes_private_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store(dir.path());
+    let tab = open_tab(&store, "https://kept.example/", false);
+    open_tab(&store, "https://private.example/", true);
+    store.flush().unwrap();
+    let holder = Connection::open(dir.path().join(DATABASE_FILE)).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let mut saved = 0;
+    let refused = loop {
+        let patch = TabPatch {
+            title: Some(format!("Title {saved}")),
+            ..TabPatch::default()
+        };
+        match store.apply(
+            TabAction::Update {
+                id: tab.clone(),
+                patch,
+            },
+            1_000,
+        ) {
+            Ok(_) => saved += 1,
+            Err(error) => break error,
+        }
+        assert!(saved < 10_000);
+    };
+    assert!(matches!(refused, StoreError::Backlogged { .. }));
+    let late = store.commit_navigation(commit(&tab, 1, "https://late.example/", "Late"));
+    assert_eq!(late.unwrap_err(), refused);
+    let last = format!("Title {}", saved - 1);
+    assert_eq!(store.snapshot().open[0].title, last);
+    store.apply(TabAction::CloseAllPrivate, 1_000).unwrap();
+    assert_eq!(store.snapshot().privates, Vec::new());
+    holder.execute_batch("COMMIT").unwrap();
+    store.close().unwrap();
+    let reopened = open_store(dir.path()).snapshot();
+    assert_eq!(reopened.open[0].title, last);
+    assert_eq!(reopened.open[0].url, "https://kept.example/");
 }
 
 #[test]

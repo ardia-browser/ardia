@@ -221,7 +221,7 @@ public final class LiveSettings: SettingsServices {
     }
     let mine = myFilters
     if !mine.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      inputs.append(CoreFilterList(id: LiveContentRuleSource.myFiltersId, source: .filters(text: mine)))
+      inputs.append(CoreFilterList(id: LiveContentRuleSource.myFiltersId, source: .mine(text: mine)))
     }
     return Array(inputs.prefix(64))
   }

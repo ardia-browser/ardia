@@ -7,7 +7,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::error::{StoreError, StoreResult};
 use crate::schema::{self, Migrated};
-use crate::writer::Writer;
+use crate::writer::{OnError, Writer};
 
 const BUSY_TIMEOUT_MS: u32 = 5_000;
 const JOURNAL_SIZE_LIMIT: i64 = 8 * 1024 * 1024;
@@ -16,6 +16,22 @@ const PAGE_CACHE_KIB: i64 = 8000;
 const MMAP_BYTES: i64 = 32 * 1024 * 1024;
 pub const DATABASE_FILE: &str = "browser.sqlite";
 const SIDE_FILES: [&str; 3] = ["", "-wal", "-shm"];
+const NEEDS_CHECK_SUFFIX: &str = "-needs-check";
+
+fn needs_check_marker(path: &Path) -> PathBuf {
+    let mut marker = path.as_os_str().to_owned();
+    marker.push(NEEDS_CHECK_SUFFIX);
+    PathBuf::from(marker)
+}
+
+fn mark_needs_check(path: &Path) {
+    let _ = fs::write(needs_check_marker(path), b"");
+}
+
+#[must_use]
+pub fn needs_check(path: &Path) -> bool {
+    needs_check_marker(path).exists()
+}
 
 fn base_flags() -> OpenFlags {
     OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI
@@ -93,6 +109,10 @@ pub fn set_aside_damaged(path: &Path, now_ms: i64) -> StoreResult<Vec<PathBuf>> 
         fs::rename(&from, &to)?;
         moved.push(to);
     }
+    let marker = needs_check_marker(path);
+    if marker.exists() {
+        fs::remove_file(marker)?;
+    }
     Ok(moved)
 }
 
@@ -113,9 +133,20 @@ impl Database {
             fs::create_dir_all(parent)?;
         }
         let (conn, migrated) = open_writer(path)?;
-        if check {
+        let suspect = needs_check(path);
+        if check || suspect {
             quick_check(&conn)?;
         }
+        if suspect {
+            fs::remove_file(needs_check_marker(path))?;
+        }
+        let marked = path.to_path_buf();
+        let on_error: OnError = Arc::new(move |error: &StoreError| {
+            if *error == StoreError::Corrupt {
+                mark_needs_check(&marked);
+            }
+            on_error(error);
+        });
         Ok(Self {
             path: path.to_path_buf(),
             writer: Writer::spawn(conn, on_error)?,
@@ -144,6 +175,9 @@ impl Database {
             None => open_reader(&self.path)?,
         };
         let result = work(&conn);
+        if matches!(result, Err(StoreError::Corrupt)) {
+            mark_needs_check(&self.path);
+        }
         let mut readers = self.readers.lock();
         if readers.len() < MAX_IDLE_READERS
             && !self.writer.is_closed()

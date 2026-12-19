@@ -602,6 +602,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
           switch list.source {
           case .bundled: FilterListSource.bundled
           case .filters(let text): FilterListSource.filters(text: text)
+          case .mine(let text): FilterListSource.mine(text: text)
           }
         }())
     }

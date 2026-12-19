@@ -412,6 +412,25 @@ class LinuxGpuiPackageTests(unittest.TestCase):
             package.pack_staged(staged, destination, cpu='arm64', fast=True)
             self.assertTrue(destination.is_file())
 
+    def test_rejects_directory_symlinks_in_staged_packages(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            runtime = root / 'runtime'
+            runtime.mkdir()
+            (runtime / 'chrome_crashpad_handler').write_bytes(elf_fixture.elf_needing('GLIBC_2.17'))
+            staged = root / 'staged'
+            (staged / 'lib').mkdir(parents=True)
+            (staged / 'lib/ardia').symlink_to(runtime, target_is_directory=True)
+            archive = root / 'ardia.tar.xz'
+            error = 'directory symlink in staged package: lib/ardia'
+            with self.assertRaisesRegex(ValueError, error):
+                package.pack_staged(staged, archive, cpu='arm64')
+            self.assertFalse(archive.exists())
+            with mock.patch.object(linux_formats, 'build_rpm') as rpm:
+                with self.assertRaisesRegex(ValueError, error):
+                    linux_formats.from_dir(staged, '0.3.0', rpm=root / 'bad.rpm', cpu='arm64')
+                rpm.assert_not_called()
+
     def test_appimage_uses_the_host_compressor_and_target_runtime(self):
         with tempfile.TemporaryDirectory() as cache:
             folder = pathlib.Path(cache) / linux_formats.APPIMAGE_TOOLS['folder']

@@ -21,25 +21,42 @@ class ElementZapTest {
     @Test
     fun captureWaitsForTheCurrentCleanupFrame() = runBlocking {
         val gate = ZapCaptureGate<String>()
-        val old = gate.begin("tab", 1)
-        val first = async(start = CoroutineStart.UNDISPATCHED) { gate.awaitFrame("tab", 1) }
+        val old = gate.begin("tab")
+        val first = async(start = CoroutineStart.UNDISPATCHED) { gate.awaitFrame("tab") }
         assertFalse(first.isCompleted)
-        val current = gate.begin("tab", 1)
+        val current = gate.begin("tab")
         assertFalse(first.await())
         old(true)
-        val second = async(start = CoroutineStart.UNDISPATCHED) { gate.awaitFrame("tab", 1) }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { gate.awaitFrame("tab") }
         assertFalse(second.isCompleted)
-        assertTrue(gate.awaitFrame("other", 1))
+        assertTrue(gate.awaitFrame("other"))
         current(true)
         assertTrue(second.await())
     }
 
     @Test
-    fun failedCleanupSkipsTheThumbnailUntilReload() = runBlocking {
+    fun failedCleanupRequiresAConfirmedFrameEvenAfterLoading() = runBlocking {
         val gate = ZapCaptureGate<String>()
-        gate.begin("tab", 1)(false)
-        assertFalse(gate.awaitFrame("tab", 1))
-        assertTrue(gate.awaitFrame("tab", 2))
+        gate.begin("tab")(false)
+        assertFalse(gate.awaitFrame("tab"))
+        val epoch = gate.epoch("tab")
+        assertFalse(gate.awaitFrame("tab"))
+        gate.begin("tab")(true)
+        assertTrue(gate.awaitFrame("tab"))
+        assertFalse(epoch == gate.epoch("tab"))
+    }
+
+    @Test
+    fun pickerOpenedAndClosedDuringSnapshotInvalidatesTheResult() = runBlocking {
+        val gate = ZapCaptureGate<String>()
+        assertTrue(gate.awaitFrame("tab"))
+        val started = gate.epoch("tab")
+        gate.begin("tab")(false)
+        assertFalse(gate.awaitFrame("tab"))
+        gate.begin("tab")(true)
+        assertTrue(gate.awaitFrame("tab"))
+        assertTrue(started != gate.epoch("tab"))
+        assertEquals(0L, gate.epoch("other"))
     }
 
     @Test

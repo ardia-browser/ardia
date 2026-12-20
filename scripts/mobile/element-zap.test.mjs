@@ -18,7 +18,13 @@ for (const latest of ["grid", "flex !important", "", "none", "none !important"])
     };
     const original = {};
     const context = {
-      window: {},
+      window: {
+        getComputedStyle: () => ({
+          display: display === "flex !important" ? "flex" : "none",
+          opacity: "0",
+          pointerEvents: "none",
+        }),
+      },
       document: {
         documentElement: {},
         adoptedStyleSheets: [original],
@@ -34,14 +40,27 @@ for (const latest of ["grid", "flex !important", "", "none", "none !important"])
     assert.equal(apply([".ad"]), 1);
     const sheets = context.document.adoptedStyleSheets;
     assert.equal(sheets.length, 2);
-    assert.equal(sheets[1].cssRules[0], ".ad{display:none!important}");
+    assert.equal(sheets[1].cssRules[0], ".ad{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important}");
     display = latest;
     const added = {};
     sheets.push(added);
     assert.equal(apply([".ad"]), 1);
     assert.equal(context.document.adoptedStyleSheets.length, 3);
+    context.window.getComputedStyle = () => ({ display: "flex", opacity: "1", pointerEvents: "auto" });
+    assert.equal(apply([".ad"]), -1);
     assert.equal(apply([]), 0);
     assert.deepEqual(context.document.adoptedStyleSheets, [original, added]);
     assert.equal(element.style.display, latest);
   });
 }
+
+test("stopping the picker removes an active dissolve canvas", () => {
+  const picker = source.split('val picker: String = """')[1].split('"""')[0].replaceAll("$MARKER", "picker");
+  const window = { addEventListener() {} };
+  runInNewContext(picker, { window });
+  let removed = false;
+  window.picker.particles = { remove() { removed = true; } };
+  window.picker.stop();
+  assert.equal(removed, true);
+  assert.equal(window.picker.particles, null);
+});

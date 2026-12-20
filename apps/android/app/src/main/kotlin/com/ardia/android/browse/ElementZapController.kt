@@ -128,26 +128,26 @@ internal fun zapNoticeMode(surface: Surface, selectedPrivate: Boolean?, incognit
     if (surface == Surface.Browsing) selectedPrivate else incognito
 
 internal class ZapCaptureGate<T : Any> {
-    private data class Pending(val load: Long, val ready: CompletableDeferred<Boolean>)
-    private val pending = WeakHashMap<T, Pending>()
+    private val pending = WeakHashMap<T, CompletableDeferred<Boolean>>()
+    private val epochs = WeakHashMap<T, Long>()
 
-    fun begin(target: T, load: Long): (Boolean) -> Unit {
-        val entry = Pending(load, CompletableDeferred())
-        pending.put(target, entry)?.ready?.complete(false)
+    fun epoch(target: T) = epochs[target] ?: 0L
+
+    fun begin(target: T): (Boolean) -> Unit {
+        epochs[target] = epoch(target) + 1
+        val ready = CompletableDeferred<Boolean>()
+        pending.put(target, ready)?.complete(false)
         return { success ->
-            if (success && pending[target] === entry) pending.remove(target)
-            entry.ready.complete(success)
+            if (success && pending[target] === ready) pending.remove(target)
+            ready.complete(success)
         }
     }
 
-    suspend fun awaitFrame(target: T, load: Long): Boolean {
+    fun needsCleanup(target: T) = target in pending
+
+    suspend fun awaitFrame(target: T): Boolean {
         val entry = pending[target] ?: return true
-        if (entry.load != load) {
-            pending.remove(target)
-            entry.ready.complete(false)
-            return true
-        }
-        return withTimeoutOrNull(500L) { entry.ready.await() } == true && pending[target] == null
+        return withTimeoutOrNull(500L) { entry.await() } == true && !needsCleanup(target)
     }
 }
 
@@ -350,6 +350,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     fun start(target: Page, host: String, review: Boolean = false) {
         if (!showing(target, host)) return
         done()
+        cleanup.begin(target)(false)
         page = target
         session = ZapSession(host)
         stateFlow.value = ZapState(host, reviewing = review)
@@ -491,7 +492,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (_: Exception) {
-                browser.notice("Couldn't update hidden items")
+                if (noticeMode() == target.isPrivate) browser.notice("Couldn't update hidden items")
             } finally {
                 writes.finish(host)
                 if (session === current) stateFlow.value = state.value?.copy(busy = false)
@@ -499,9 +500,10 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         }
     }
 
+    private fun noticeMode() = zapNoticeMode(browser.surface.value, browser.selectedTab.value?.isPrivate, browser.incognito.value)
+
     internal fun finishRestoreNotice(edit: InterruptedRestore, undo: Boolean) {
-        val mode = zapNoticeMode(browser.surface.value, browser.selectedTab.value?.isPrivate, browser.incognito.value)
-        if (mode != edit.privateMode) return
+        if (noticeMode() != edit.privateMode) return
         if (!undo) return writes.dismiss(edit)
         if (writes.interruptedRestore.value !== edit || !writes.begin(edit.host, edit.sequence)) {
             browser.notice("Undo unavailable while hidden items are changing.")
@@ -516,7 +518,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
                 throw error
             } catch (error: Exception) {
                 writes.retry(edit, (error as? CoreException.TooLarge)?.limit)
-                if (error !is CoreException.TooLarge) browser.notice("Couldn't undo the restore. Try again.")
+                if (error !is CoreException.TooLarge && noticeMode() == edit.privateMode) browser.notice("Couldn't undo the restore. Try again.")
             } finally {
                 writes.finish(edit.host)
             }
@@ -558,12 +560,15 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         val document = target.state.value
         val url = document.url ?: return
         if (model == null || hostOf(url) != model.host) return
-        val complete = cleanup.begin(target, document.loadCompletions)
+        val complete = cleanup.begin(target)
         val rules = model.hidden.filter(ZapSelector::isClean)
-        val restore = if (model.highlighted.isEmpty()) "true" else "(${ZapScripts.hide(rules)}) === ${rules.size}"
+        val restore = when {
+            !model.rulesLoaded -> "false"
+            else -> "(${ZapScripts.hide(rules)}) === ${rules.size}"
+        }
         val script = ZapScripts.forDocument(url, "${ZapScripts.STOP}; $restore")
         web.evaluateJavascript(script) { result ->
-            if (result != "true" || target.view.value !== web) {
+            if (model.busy || result != "true" || target.view.value !== web) {
                 complete(false)
             } else {
                 web.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
@@ -586,11 +591,13 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
 
     private fun render(target: Page, model: ZapState, focus: String? = null, reduced: Boolean = false) {
         val script = buildString {
-            append(ZapScripts.hide(model.concealed))
-            append(";").append(ZapScripts.mark(model.highlighted.joinToString(",")))
-            if (focus != null) append(";").append(ZapScripts.focus(focus, reduced))
+            append("(function () { var applied = ").append(ZapScripts.hide(model.concealed))
+            append("; var result = ").append(ZapScripts.mark(model.highlighted.joinToString(",")))
+            if (focus != null) append("; result = ").append(ZapScripts.focus(focus, reduced))
+            append("; return applied < 0 ? -1 : result; })()")
         }
         evaluateRules(target, model.host, script) {
+            if (page === target && showing(target, model.host) && it == "-1") browser.notice("Some saved items are still visible on this page.")
             if (focus != null && it == "0" && state.value === model) browser.notice("Item not on this page")
         }
     }
@@ -625,7 +632,12 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             stateFlow.value = next
             if (model.highlighted.isNotEmpty() || (privateMode != null && model.selector == null)) return render(target, next)
         }
-        evaluateRules(target, host, ZapScripts.hide(selectors)) {}
+        if (page !== target && cleanup.needsCleanup(target)) {
+            return finishPicker(target, ZapState(host).withHidden(saved))
+        }
+        evaluateRules(target, host, ZapScripts.hide(selectors)) {
+            if (it == "-1" && showing(target, host)) browser.notice("Some saved items are still visible on this page.")
+        }
     }
 
     private fun evaluateRules(target: Page, host: String, script: String, then: (String?) -> Unit) {
@@ -695,9 +707,12 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         private const val POLL_MILLIS = 200L
         private val controllers = WeakHashMap<Browser, ElementZapController>()
 
+        internal fun captureEpoch(browser: Browser, target: Page): Long =
+            synchronized(controllers) { controllers[browser] }?.cleanup?.epoch(target) ?: 0L
+
         internal suspend fun readyForCapture(browser: Browser, target: Page): Boolean {
             val controller = synchronized(controllers) { controllers[browser] } ?: return true
-            return controller.cleanup.awaitFrame(target, target.state.value.loadCompletions) && controller.page !== target
+            return controller.cleanup.awaitFrame(target) && controller.page !== target
         }
 
         internal fun closePicker(browser: Browser) {

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -115,8 +116,17 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
             closing = true
             lifecycleScope.launch {
                 pendingRefresh?.cancelAndJoin()
-                if (ArdiaWidgets.publishSearch(app, appWidgetId)) {
+                val submitted = ArdiaWidgets.publishSearch(app, appWidgetId)
+                if (ArdiaWidgets.isSearchWidget(app, appWidgetId)) {
                     if (firstPlacement) SearchWidgetStyleStore.write(app, appWidgetId, initial)
+                    if (!submitted) {
+                        app.scope.launch {
+                            delay(1000)
+                            if (!ArdiaWidgets.publishSearch(app, appWidgetId) && ArdiaWidgets.isSearchWidget(app, appWidgetId)) {
+                                Toast.makeText(app, R.string.widget_update_failed, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
                     setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
                 }
                 finish()

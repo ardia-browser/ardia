@@ -69,7 +69,13 @@ data class WidgetColors(
         internal fun custom(color: Int): DayNight {
             val capsule = Color(color or SearchWidgetStyle.OPAQUE)
             val dark = INK_ON_LIGHT.copy(alpha = 1f)
-            val ink = if (ColorMath.contrast(capsule, dark) > ColorMath.contrast(capsule, Color.White)) dark else Color.White
+            val darkContrast = ColorMath.contrast(capsule, dark)
+            val whiteContrast = ColorMath.contrast(capsule, Color.White)
+            val ink = when {
+                maxOf(darkContrast, whiteContrast) < 4.5 -> Color.Black
+                darkContrast > whiteContrast -> dark
+                else -> Color.White
+            }
             val same = WidgetColors(
                 backdrop = listOf(capsule),
                 panelTop = capsule,

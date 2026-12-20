@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import com.ardia.android.R
+import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.json.JSONObject
@@ -208,9 +209,8 @@ object SearchWidgetStyleStore {
     @Synchronized
     fun update(context: Context, appWidgetId: Int, change: (SearchWidgetStyle) -> SearchWidgetStyle): Boolean {
         val prefs = preferences(context)
-        val queued = prefs.contains(PENDING + appWidgetId)
         if (!update(prefs, appWidgetId, change)) return false
-        if (!queued) SearchWidgetRetry.enqueue(context, appWidgetId, append = true)
+        SearchWidgetRetry.enqueue(context, appWidgetId, replace = true)
         return true
     }
 
@@ -220,18 +220,26 @@ object SearchWidgetStyleStore {
         val latest = SearchWidgetStyle.fromJson(prefs.getString(key, null))
         val next = change(latest).normalized
         if (next == latest) return false
-        prefs.edit().putString(key, next.toJson()).putBoolean(PENDING + appWidgetId, true).apply()
+        prefs.edit().putString(key, next.toJson()).putString(PENDING + appWidgetId, UUID.randomUUID().toString()).apply()
         return true
     }
 
-    fun published(context: Context, id: Int, style: SearchWidgetStyle): Boolean =
-        published(preferences(context), id, style)
+    internal data class Snapshot(val style: SearchWidgetStyle, val version: String?)
+
+    internal fun snapshot(context: Context, id: Int) = snapshot(preferences(context), id)
 
     @Synchronized
-    internal fun published(prefs: SharedPreferences, id: Int, style: SearchWidgetStyle): Boolean {
-        if (!prefs.contains(PENDING + id)) return true
-        if (SearchWidgetStyle.fromJson(prefs.getString(key(id), null)) != style) return false
-        prefs.edit().remove(PENDING + id).apply()
+    internal fun snapshot(prefs: SharedPreferences, id: Int): Snapshot =
+        Snapshot(SearchWidgetStyle.fromJson(prefs.getString(key(id), null)), prefs.all[PENDING + id]?.toString())
+
+    internal fun submit(context: Context, id: Int, snapshot: Snapshot, publish: () -> Unit): Boolean =
+        submit(preferences(context), id, snapshot, publish)
+
+    @Synchronized
+    internal fun submit(prefs: SharedPreferences, id: Int, expected: Snapshot, publish: () -> Unit): Boolean {
+        if (snapshot(prefs, id) != expected) return false
+        publish()
+        if (expected.version != null) prefs.edit().remove(PENDING + id).apply()
         return true
     }
 

@@ -18,12 +18,20 @@ class SearchWidgetStyleTest {
         val old = SearchWidgetStyle(transparency = 12)
         val latest = old.copy(transparency = 81)
         SearchWidgetStyleStore.update(prefs, 7) { old }
+        val first = SearchWidgetStyleStore.snapshot(prefs, 7)
         SearchWidgetStyleStore.update(prefs, 7) { latest }
-        assertEquals(false, SearchWidgetStyleStore.published(prefs, 7, old))
-        assertTrue(SearchWidgetStyleStore.published(prefs, 7, latest))
-        assertEquals(3, prefs.writes)
-        assertTrue(SearchWidgetStyleStore.published(prefs, 7, latest))
-        assertEquals(3, prefs.writes)
+        val second = SearchWidgetStyleStore.snapshot(prefs, 7)
+        SearchWidgetStyleStore.update(prefs, 7) { old }
+        val current = SearchWidgetStyleStore.snapshot(prefs, 7)
+        assertEquals(first.style, current.style)
+        assertEquals(false, SearchWidgetStyleStore.submit(prefs, 7, first) { error("stale") })
+        assertEquals(false, SearchWidgetStyleStore.submit(prefs, 7, second) { error("stale") })
+        assertTrue(runCatching { SearchWidgetStyleStore.submit(prefs, 7, current) { error("failed") } }.isFailure)
+        assertEquals(current, SearchWidgetStyleStore.snapshot(prefs, 7))
+        var submitted = false
+        assertTrue(SearchWidgetStyleStore.submit(prefs, 7, current) { submitted = true })
+        assertTrue(submitted)
+        assertEquals(null, SearchWidgetStyleStore.snapshot(prefs, 7).version)
     }
 
     @Test

@@ -20,6 +20,10 @@
 
     <queries>
         <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />
         </intent>
         <intent>
@@ -72,7 +76,7 @@
         <activity
             android:name=".system.SearchWidgetConfigureActivity"
             android:excludeFromRecents="true"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/widget_customize_title"
             android:theme="@style/ArdiaRust">
             <intent-filter>

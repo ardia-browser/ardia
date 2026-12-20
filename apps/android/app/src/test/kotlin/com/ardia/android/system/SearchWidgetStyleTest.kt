@@ -4,10 +4,20 @@ import androidx.compose.ui.graphics.Color
 import com.ardia.design.ColorMath
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchWidgetStyleTest {
+    @Test
+    fun `configuration accepts the default launcher and privileged widget hosts only`() {
+        assertTrue(isWidgetHost("home", "home", false))
+        assertTrue(isWidgetHost("host", "home", true))
+        assertFalse(isWidgetHost("other", "home", false))
+        assertFalse(isWidgetHost(null, null, false))
+        assertFalse(isWidgetHost("other", null, false))
+    }
+
     @Test
     fun `placement requires a successful submission within two attempts`() = runTest {
         var attempts = 0

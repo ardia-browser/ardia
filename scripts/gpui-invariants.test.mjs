@@ -3073,6 +3073,23 @@ test("sidebar headers and tab strips take full screen from the live window frame
   assert.deepEqual(stale, [], "use c.layout.window_frame instead of persisted full screen state");
 });
 
+test("sidebar tabs switch on release so a drag never selects the tab it lifts", () => {
+  const picks = /\bPickTab\b|\bPickTabIntoGroup\b/;
+  const found = [];
+  for (const path of rust(`${ui}/sidebar`)) {
+    const code = maskLiterals(production(read(path)));
+    for (const press of code.matchAll(/\.on_mouse_down\s*\(/g)) {
+      const open = press.index + press[0].length - 1;
+      if (picks.test(code.slice(open, closingParen(code, open)))) found.push(`${path}: on_mouse_down`);
+    }
+    for (const handler of code.matchAll(/\bfn\s+(\w+)\s*\([^{]*?->\s*impl\s+Fn\s*\(\s*&(?:gpui::)?MouseDownEvent[^{]*\{/g)) {
+      const open = handler.index + handler[0].length - 1;
+      if (picks.test(code.slice(open, closingBrace(code, open)))) found.push(`${path}: ${handler[1]}`);
+    }
+  }
+  assert.deepEqual(found, [], "pick tabs from sidebar::tab_press::on_release, not on mouse down");
+});
+
 const drawsCaptionButtons = /caption_buttons::(?:caption_buttons|window_controls|window_controls_at|strip_peek_window_controls|corner_captions)\(/;
 
 test("a server decoration alone never decides who supplies Linux window buttons", () => {

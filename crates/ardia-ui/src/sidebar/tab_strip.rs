@@ -48,7 +48,7 @@ use crate::primitives::tokens::{opacity, space, type_size};
 use crate::sidebar::pinned_grid::click;
 use crate::sidebar::row_look;
 use crate::sidebar::strip_layout::*;
-use crate::sidebar::tab_row::{drag_payload, plain_press, row_id};
+use crate::sidebar::tab_row::{drag_payload, row_id};
 use crate::sidebar::tile_transition::{self, Surface};
 use crate::window::chrome::{Chrome, TabDrag, TabDragGhost, tab_title};
 use crate::window::layout::Rect;
@@ -607,7 +607,6 @@ fn press_handlers_in(
     let card_tab = tab.id.clone();
     let press_window = c.window.id.as_str().to_owned();
     let press_tab = tab.id.clone();
-    let press_target = crate::click_chain::tab_target(tab);
     let press_switches = !c.is_active(&tab.id);
     let top_app = dock.is_some() && ardia_state::pin_share::is_top_app(tab);
     let pick_window = c.window.id.clone();
@@ -627,32 +626,27 @@ fn press_handlers_in(
     let drag_window = c.window.id.clone();
     let drag_split_members = split_members.clone();
     let ghost_window_id = c.window.id.clone();
-    let defer_pick = crate::window::active_switch::picks_on_release(c, &tab.id);
-    let deferred_pick = {
-        let emit = c.emit.clone();
-        let id = tab.id.clone();
-        let pick_window = c.window.id.clone();
-        let target = crate::click_chain::tab_target(tab);
-        move |event: &gpui::ClickEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
-            if let gpui::ClickEvent::Mouse(click) = event {
-                let clicks = crate::click_chain::click(&target, event, window);
-                if !plain_press(&click.down, clicks) {
-                    return;
-                }
-                note_switch_press(pick_window.as_str(), &id, click.up.position);
+    let pick_up =
+        crate::sidebar::tab_press::on_release(tab.id.clone(), move |m, up, window, cx| {
+            let toggle = crate::keybindings::primary_held(&m);
+            if press_switches && !toggle && !m.shift {
+                note_switch_press(pick_window.as_str(), &id, up.position);
                 crate::sidebar::strip_counts::note_pick(&pick_window, motion_clock::now());
             }
-            emit.send(
+            if m.alt && m.shift && !toggle {
+                pick.send(Msg::PickTabIntoGroup(id.clone()), window, cx);
+                return;
+            }
+            pick.send(
                 Msg::PickTab {
                     tab: id.clone(),
-                    toggle: false,
-                    range: false,
+                    toggle,
+                    range: m.shift,
                 },
                 window,
                 cx,
             );
-        }
-    };
+        });
     this.child(crate::sidebar::strip_hover::anchor_probe(
         c.window.id.as_str(),
         &tab.id,
@@ -684,29 +678,9 @@ fn press_handlers_in(
         if top_app && click::pop_out_press(event) {
             return;
         }
-        let clicks = crate::click_chain::down(&press_target, event, window);
-        if defer_pick && plain_press(event, clicks) {
-            return;
-        }
-        let toggle = crate::keybindings::primary_held(&event.modifiers);
-        if press_switches && !toggle && !event.modifiers.shift {
-            note_switch_press(&press_window, &press_tab, event.position);
-            crate::sidebar::strip_counts::note_pick(&pick_window, motion_clock::now());
-        }
-        if event.modifiers.alt && event.modifiers.shift && !toggle {
-            pick.send(Msg::PickTabIntoGroup(id.clone()), window, cx);
-            return;
-        }
-        pick.send(
-            Msg::PickTab {
-                tab: id.clone(),
-                toggle,
-                range: event.modifiers.shift,
-            },
-            window,
-            cx,
-        );
+        crate::sidebar::tab_press::hold(&press_tab, event, window);
     })
+    .capture_any_mouse_up(pick_up)
     .on_mouse_down(MouseButton::Middle, {
         let close = close.clone();
         let middle = middle.clone();
@@ -736,7 +710,6 @@ fn press_handlers_in(
     .when(top_app, |this| {
         this.on_click(click::pop_out_on_click(c, tab))
     })
-    .when(defer_pick, |this| this.on_click(deferred_pick))
     .on_mouse_down(MouseButton::Right, move |event, window, cx| {
         cx.stop_propagation();
         menu.send(
@@ -2483,10 +2456,13 @@ fn dock_face_glyph(c: &Chrome, tab: &Tab, active: bool) -> AnyElement {
         .text_color(c.p.text_tab.opacity(alpha))
         .child(
             div()
-                .when(tab.page.is_asleep() && !active, |this| {
-                    this.debug_selector(move || format!("strip-pin-letters-asleep:{asleep_id}"))
-                        .opacity(crate::sidebar::pinned_grid::ASLEEP_LETTER)
-                })
+                .when(
+                    ardia_state::pin_share::is_page_asleep(c.state, tab) && !active,
+                    |this| {
+                        this.debug_selector(move || format!("strip-pin-letters-asleep:{asleep_id}"))
+                            .opacity(crate::sidebar::pinned_grid::ASLEEP_LETTER)
+                    },
+                )
                 .child(crate::sidebar::tile_letters::tab_letters_face(tab)),
         )
         .into_any_element()

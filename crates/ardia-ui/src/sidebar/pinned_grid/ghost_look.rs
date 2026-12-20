@@ -26,7 +26,7 @@ pub(super) fn tile_art(c: &Chrome, tab: &Tab, width: f32) -> TileArt {
     let letters = (style.quiet
         && c.state.settings.minimalism_pinned_icons != MinimalismPinnedIcons::Logos)
         .then(|| crate::sidebar::tile_letters::tile_letters_of(tab));
-    let asleep = tab.page.is_asleep();
+    let asleep = ardia_state::pin_share::is_page_asleep(c.state, tab);
     let dimmed = row_look::row_marks(c.state, tab).icon_dimmed();
     let custom_icon = tab.custom_icon.is_some();
     let id = tab.id.clone();

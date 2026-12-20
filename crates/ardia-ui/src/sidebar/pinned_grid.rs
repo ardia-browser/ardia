@@ -678,7 +678,7 @@ fn tile(
             crate::sidebar::tile_letters::tile_letters_of(tab),
             width,
             lit_face,
-            tab.page.is_asleep(),
+            ardia_state::pin_share::is_page_asleep(c.state, tab),
         )
     } else {
         let side = c.look.icon_points(16.);
@@ -732,9 +732,21 @@ fn tile(
     let drop_ctx = drops.clone();
     let presses = click::TilePresses::on(tab, active);
     let single_tile = folder_press.is_none();
-    let defer_pick = (c.layout.peek.is_some()
-        || crate::window::active_switch::picks_on_release(c, &tab.id))
-        && single_tile;
+    let pick_up = crate::sidebar::tab_press::on_release(tab.id.clone(), {
+        let emit = c.emit.clone();
+        let id = tab.id.clone();
+        move |m, _, window, cx| {
+            emit.send(
+                Msg::PickTab {
+                    tab: id.clone(),
+                    toggle: m.platform || m.control,
+                    range: m.shift,
+                },
+                window,
+                cx,
+            );
+        }
+    });
     let row = tile_face(
         row_id("tile", tab.id.as_str()),
         width,
@@ -770,36 +782,22 @@ fn tile(
             return;
         }
         let clicks = presses.count(event, window);
-        let deferred = defer_pick && crate::sidebar::tab_row::plain_press(event, clicks);
         crate::press_telemetry::note_press_started(
             pick_id.as_str(),
-            !deferred && clicks < 2 && !event.modifiers.modified() && !active,
+            clicks < 2 && !event.modifiers.modified() && !active,
             window.is_window_active(),
         );
-        if deferred {
-            return;
-        }
         if clicks == 2 {
             if let Some(msg) = presses.double_click(event, window) {
                 pick_emit.send(msg, window, cx);
             }
             return;
         }
-        pick_emit.send(
-            Msg::PickTab {
-                tab: pick_id.clone(),
-                toggle: event.modifiers.platform || event.modifiers.control,
-                range: event.modifiers.shift,
-            },
-            window,
-            cx,
-        );
+        crate::sidebar::tab_press::hold(&pick_id, event, window);
     })
+    .capture_any_mouse_up(pick_up)
     .when(single_tile, |tile| {
         tile.on_click(click::pop_out_on_click(c, tab))
-    })
-    .when(defer_pick, |tile| {
-        tile.on_click(crate::sidebar::tab_row::pick_on_click(c, tab))
     })
     .on_mouse_down(MouseButton::Right, move |event, window, cx| {
         cx.stop_propagation();

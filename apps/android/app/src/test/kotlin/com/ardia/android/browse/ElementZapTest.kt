@@ -1,10 +1,12 @@
 package com.ardia.android.browse
 
 import com.ardia.browser.Page
+import com.ardia.browser.PageState
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -133,7 +135,7 @@ class ElementZapTest {
         val host = "a.example"
         val clear = ZapChange.Cleared(listOf("#a", "#b"))
         val picker = ZapState(host, rulesLoaded = true).record(ZapChange.Hidden("#a")).record(clear)
-        writes.deferUndo(host, clear)
+        writes.deferUndo(host, clear, 5000uL)
         val stale = requireNotNull(writes.interruptedRestore.value)
         val earlier = picker.dropUndo().history.single() as ZapChange.Hidden
         assertTrue(writes.begin(host))
@@ -186,7 +188,7 @@ class ElementZapTest {
         val writes = ZapWrites()
         val host = "a.example"
         writes.offer(InterruptedRestore(host, listOf("#old"), 0L))
-        writes.deferUndo(host, ZapChange.Cleared(listOf("#blocked")))
+        writes.deferUndo(host, ZapChange.Cleared(listOf("#blocked")), 5000uL)
         writes.offer(InterruptedRestore("b.example", listOf("#other"), 0L))
         assertTrue(writes.begin(host))
         val next = writes.commit(host, listOf("#new"), clearedSite = true)
@@ -207,15 +209,48 @@ class ElementZapTest {
         val page = Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, _, _ -> null } as Page
         val writes = ZapWrites()
         val host = "a.example"
-        writes.deferUndo(host, ZapChange.Cleared(listOf("#old")), page)
+        writes.deferUndo(host, ZapChange.Cleared(listOf("#old")), 5000uL, page)
         val edit = requireNotNull(writes.interruptedRestore.value)
         assertTrue(writes.begin(host))
-        writes.retry(edit, atCapacity = true)
+        writes.retry(edit, limit = 5000uL)
         writes.finish(host)
         assertTrue(writes.begin(host))
         writes.commit(host, listOf("#other"))
         writes.finish(host)
         assertTrue(writes.interruptedRestore.value?.origin === page)
+    }
+
+    @Test
+    fun retryGuidanceFollowsTheStoreLimitAcrossAttempts() {
+        val writes = ZapWrites()
+        val host = "a.example"
+        writes.deferUndo(host, ZapChange.Cleared(listOf("#a")), 100uL)
+        val edit = requireNotNull(writes.interruptedRestore.value)
+        assertTrue(edit.message.contains("affected site"))
+        assertTrue(writes.begin(host))
+        writes.retry(edit, 5000uL)
+        writes.finish(host)
+        assertTrue(requireNotNull(writes.interruptedRestore.value).message.contains("any site"))
+    }
+
+    @Test
+    fun commitsReachOtherLiveTabsOnTheSiteOnce() {
+        fun tab(id: String, host: String, live: Boolean = true): Page {
+            val type = Page::class.java
+            val state = MutableStateFlow(PageState(url = host, isLive = live))
+            return Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, _ ->
+                when (method.name) {
+                    "getId" -> id
+                    "getState" -> state
+                    else -> error(method.name)
+                }
+            } as Page
+        }
+        val host = "a.example"
+        val shown = tab("shown", host)
+        val origin = tab("origin", host)
+        val pages = sequenceOf(origin, shown, tab("third", host), origin, tab("other", "b.example"), tab("closed", host, false))
+        assertEquals(listOf("origin", "third"), matchingBackgroundPages(pages, shown, host) { it }.map { it.id }.toList())
     }
 
     @Test
@@ -236,7 +271,7 @@ class ElementZapTest {
         val change = ZapChange.Cleared(listOf("#a", "#b"))
         val picker = ZapState(host, rulesLoaded = true).record(change)
         assertTrue(writes.begin(host))
-        writes.deferUndo(host, change)
+        writes.deferUndo(host, change, 5000uL)
         assertTrue(picker.dropUndo().history.isEmpty())
         writes.finish(host)
         assertTrue(writes.begin("b.example"))
@@ -274,7 +309,7 @@ class ElementZapTest {
     @Test
     fun capacityRetryRemainsAvailableAfterAnotherSitesUndo() {
         val writes = ZapWrites()
-        val retry = InterruptedRestore("a.example", listOf("#a"), 0L, atCapacity = true)
+        val retry = InterruptedRestore("a.example", listOf("#a"), 0L, limit = 5000uL)
         val other = InterruptedRestore("b.example", listOf("#b"), 0L)
         writes.offer(retry)
         writes.offer(other)

@@ -91,16 +91,23 @@ internal class InterruptedRestore(
     val host: String,
     val selectors: List<String>,
     val sequence: Long,
-    val atCapacity: Boolean = false,
+    val limit: ULong? = null,
     origin: Page? = null,
 ) {
+    val atCapacity get() = limit != null
+    val message get() = when (limit) {
+        null -> "Hidden items restored"
+        100uL -> "Site limit reached. Restore individual items on the affected site, then retry."
+        else -> "Total limit reached. Restore items on any site, then retry."
+    }
+
     private val source = WeakReference(origin)
     val origin get() = source.get()
 
     fun renewed(
         items: List<String> = selectors,
         version: Long = sequence,
-        blocked: Boolean = atCapacity,
+        blocked: ULong? = limit,
     ) = InterruptedRestore(host, items, version, blocked, origin)
 }
 
@@ -110,6 +117,15 @@ private data class SavedRules(
     val removed: List<String> = emptyList(),
     val clearedSite: Boolean = false,
 )
+
+internal fun matchingBackgroundPages(
+    pages: Sequence<Page>,
+    shown: Page?,
+    host: String,
+    hostOf: (String?) -> String?,
+): Sequence<Page> = pages.filter { candidate ->
+    candidate !== shown && candidate.state.value.let { it.isLive && hostOf(it.url) == host }
+}.distinctBy { it.id }
 
 internal class ZapWrites {
     private val active = mutableMapOf<String, CompletableDeferred<Unit>>()
@@ -166,8 +182,8 @@ internal class ZapWrites {
         return next
     }
 
-    fun deferUndo(host: String, change: ZapChange.Cleared, origin: Page? = null) {
-        offer(InterruptedRestore(host, change.selectors, version(host), atCapacity = true, origin = origin))
+    fun deferUndo(host: String, change: ZapChange.Cleared, limit: ULong, origin: Page? = null) {
+        offer(InterruptedRestore(host, change.selectors, version(host), limit = limit, origin = origin))
     }
 
     fun offer(edit: InterruptedRestore) {
@@ -176,9 +192,9 @@ internal class ZapWrites {
         updateNotice()
     }
 
-    fun retry(edit: InterruptedRestore, atCapacity: Boolean) {
+    fun retry(edit: InterruptedRestore, limit: ULong?) {
         val index = pending.indexOf(edit)
-        if (index >= 0) pending[index] = edit.renewed(blocked = atCapacity)
+        if (index >= 0) pending[index] = edit.renewed(blocked = limit ?: edit.limit)
     }
 
     fun dismiss(edit: InterruptedRestore) {
@@ -323,7 +339,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
                     val result = elements.restoreForHost(current.host, change.selectors)
                     SavedRules(result.selectors, change.selectors)
                 } catch (error: CoreException.TooLarge) {
-                    writes.deferUndo(current.host, change, target)
+                    writes.deferUndo(current.host, change, error.limit, target)
                     if (session === current) stateFlow.value = state.value?.dropUndo()
                     return@mutate null
                 }
@@ -400,9 +416,8 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
-                val atCapacity = error is CoreException.TooLarge
-                writes.retry(edit, atCapacity)
-                if (!atCapacity) browser.notice("Couldn't undo the restore. Try again.")
+                writes.retry(edit, (error as? CoreException.TooLarge)?.limit)
+                if (error !is CoreException.TooLarge) browser.notice("Couldn't undo the restore. Try again.")
             } finally {
                 writes.finish(edit.host)
             }
@@ -480,8 +495,12 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         val selectors = saved.filter(ZapSelector::isClean)
         countsFlow.value = countsFlow.value + (host to saved.size)
         val target = browser.shownPage.value
-        if (origin != null && origin !== target && hostOf(origin.state.value.url) == host) {
-            evaluate(origin, ZapScripts.hide(selectors)) {}
+        val script by lazy(LazyThreadSafetyMode.NONE) { ZapScripts.hide(selectors) }
+        if (committed) {
+            val tabs = browser.snapshot.value
+            val existing = (tabs.open.asSequence() + tabs.privates.asSequence()).mapNotNull { browser.pageOf(it.id) }
+            val pages = sequenceOf(origin, browser.peek.value?.page).filterNotNull() + existing
+            matchingBackgroundPages(pages, target, host, ::hostOf).forEach { evaluate(it, script) {} }
         }
         if (target == null || !showing(target, host)) return
         val model = state.value
@@ -490,7 +509,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             stateFlow.value = next
             if (model.highlighted.isNotEmpty() || (committed && model.selector == null)) return render(target, next)
         }
-        evaluate(target, ZapScripts.hide(selectors)) {}
+        evaluate(target, script) {}
     }
 
     private fun picked(target: Page, raw: String) {

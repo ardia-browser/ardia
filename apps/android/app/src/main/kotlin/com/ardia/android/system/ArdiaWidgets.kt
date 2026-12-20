@@ -1,6 +1,7 @@
 package com.ardia.android.system
 
 import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,7 @@ import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
@@ -30,6 +32,7 @@ import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.components.CircleIconButton
+import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.updateAppWidgetState
@@ -62,6 +65,18 @@ import com.ardia.design.Monogram
 import com.ardia.design.ProfileLook
 import kotlinx.coroutines.CancellationException
 
+class SearchWidgetUpgradeReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val provider = ComponentName(context, SearchWidgetReceiver::class.java)
+        for (id in AppWidgetManager.getInstance(context).getAppWidgetIds(provider)) {
+            if (!SearchWidgetStyleStore.contains(context, id)) {
+                SearchWidgetStyleStore.write(context, id, SearchWidgetStyle())
+            }
+        }
+    }
+}
+
 object ArdiaWidgets {
     internal val REVISION = longPreferencesKey("ardia.widget.revision")
 
@@ -85,6 +100,23 @@ object ArdiaWidgets {
             throw cancelled
         } catch (error: Exception) {
             Log.w("ArdiaWidgets", "Could not publish search widget", error)
+            false
+        }
+    }
+
+    suspend fun publishInitialSearch(context: Context, appWidgetId: Int): Boolean {
+        if (!isSearchWidget(context, appWidgetId)) return false
+        return try {
+            val manager = AppWidgetManager.getInstance(context)
+            val id = GlanceAppWidgetManager(context).getGlanceIdBy(appWidgetId)
+            val views = SearchWidget().compose(context, id, manager.getAppWidgetOptions(appWidgetId), state = emptyPreferences())
+            if (!isSearchWidget(context, appWidgetId)) return false
+            manager.updateAppWidget(appWidgetId, views)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("ArdiaWidgets", "Could not publish initial search widget", error)
             false
         }
     }

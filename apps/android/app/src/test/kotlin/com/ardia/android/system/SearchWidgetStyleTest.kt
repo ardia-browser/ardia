@@ -22,6 +22,20 @@ class SearchWidgetStyleTest {
     }
 
     @Test
+    fun `initial placement falls back only after both managed attempts fail`() = runTest {
+        val calls = mutableListOf<String>()
+        assertTrue(submitWidgetUpdate(
+            fallback = { calls.add("direct") },
+            publish = {
+                calls.add("managed")
+                false
+            },
+        ))
+        assertEquals(listOf("managed", "managed", "direct"), calls)
+        assertTrue(submitWidgetUpdate(fallback = { error("unexpected fallback") }) { true })
+    }
+
+    @Test
     fun `custom ink maximizes contrast on default blue and extreme colors`() {
         val blue = WidgetColors.custom(SearchWidgetStyle.DEFAULT_CUSTOM_COLOR).day
         val dark = WidgetColors.INK_ON_LIGHT.copy(alpha = 1f)

@@ -134,7 +134,10 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                         }
                         LaunchedEffect(appWidgetId) {
                             pendingRefresh?.cancelAndJoin()
-                            val submitted = submitWidgetUpdate { ArdiaWidgets.publishSearch(app, appWidgetId) }
+                            val submitted = submitWidgetUpdate(
+                                fallback = { firstPlacement && ArdiaWidgets.publishInitialSearch(app, appWidgetId) },
+                                publish = { ArdiaWidgets.publishSearch(app, appWidgetId) },
+                            )
                             when {
                                 !ArdiaWidgets.isSearchWidget(app, appWidgetId) -> finish()
                                 !submitted -> phase = WidgetPhase.Retry
@@ -164,10 +167,13 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
 
 private enum class WidgetPhase { Editing, Submitting, Retry }
 
-internal suspend fun submitWidgetUpdate(publish: suspend () -> Boolean): Boolean {
+internal suspend fun submitWidgetUpdate(
+    fallback: suspend () -> Boolean = { false },
+    publish: suspend () -> Boolean,
+): Boolean {
     if (publish()) return true
     delay(1000)
-    return publish()
+    return publish() || fallback()
 }
 
 private const val CUSTOM_SATURATION = 0.85f

@@ -109,6 +109,7 @@ struct SearchCompanion: View {
     .scrollBounceBehavior(.basedOnSize)
     .scrollDismissesKeyboard(.never)
     .scrollIndicators(.hidden)
+    .scrollEdgeEffectStyle(.soft, for: .bottom)
     .transaction(value: allowsPins) { $0.animation = nil }
     .onTapGesture(perform: close)
     .onScrollGeometryChange(for: SearchListScroll.self) { geometry in
@@ -128,22 +129,19 @@ struct SearchCompanion: View {
     let typed = query.text
     let highlighted = query.highlighted
     let incognito = query.incognito
-    let sections = SearchRowSection.split(query.rows)
     return VStack(spacing: 0) {
-      ForEach(sections) { section in
-        ForEach(section.entries, id: \.row.id) { entry in
-          SearchRowView(
-            row: entry.row,
-            typedPrefix: entry.row.typedPrefixLength(for: typed),
-            incognito: incognito,
-            highlighted: highlighted == entry.index,
-            wraps: wraps,
-            placement: placement,
-            actions: rowActions
-          )
-          .equatable()
-          .accessibilitySortPriority(1 / Double(entry.index + 1))
-        }
+      ForEach(Array(query.rows.enumerated()), id: \.element.id) { index, row in
+        SearchRowView(
+          row: row,
+          typedPrefix: row.typedPrefixLength(for: typed),
+          incognito: incognito,
+          highlighted: highlighted == index,
+          wraps: wraps,
+          placement: placement,
+          actions: rowActions
+        )
+        .equatable()
+        .accessibilitySortPriority(1 / Double(index + 1))
       }
     }
     .scrollTargetLayout()

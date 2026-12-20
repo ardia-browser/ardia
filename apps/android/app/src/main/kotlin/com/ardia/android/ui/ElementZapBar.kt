@@ -60,7 +60,7 @@ fun ElementZapLayer(app: ArdiaRustApp) {
             val notices = remember(edit) { SnackbarHostState() }
             LaunchedEffect(edit) {
                 val result = notices.showSnackbar(
-                    message = if (edit.atCapacity) "Hidden item limit reached. Free space on another site, then retry." else "Hidden items restored",
+                    message = edit.message,
                     actionLabel = if (edit.atCapacity) "Retry" else "Undo",
                     withDismissAction = edit.atCapacity,
                     duration = if (edit.atCapacity) SnackbarDuration.Indefinite else SnackbarDuration.Long,

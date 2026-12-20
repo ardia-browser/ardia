@@ -169,6 +169,27 @@ class SearchWidgetStyleTest {
     }
 
     @Test
+    fun `background recovery still submits a direct snapshot when managed publish fails`() = runTest {
+        var managedCalls = 0
+        var snapshotCalls = 0
+        assertTrue(
+            recoverSearchWidget(
+                publishManaged = {
+                    managedCalls++
+                    false
+                },
+                submitSnapshot = {
+                    snapshotCalls++
+                    true
+                },
+            ),
+        )
+        assertEquals(1, managedCalls)
+        assertEquals(1, snapshotCalls)
+        assertEquals(false, recoverSearchWidget(publishManaged = { true }, submitSnapshot = { false }))
+    }
+
+    @Test
     fun `placement requires a successful submission within two attempts`() = runTest {
         var attempts = 0
         assertTrue(submitWidgetUpdate { ++attempts == 1 })

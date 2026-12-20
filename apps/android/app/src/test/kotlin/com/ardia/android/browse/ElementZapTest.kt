@@ -180,6 +180,42 @@ class ElementZapTest {
     }
 
     @Test
+    fun firstPassiveReadProvidesReloadFallbackUntilRulesChange() = runBlocking {
+        val writes = ZapWrites()
+        val host = "a.example"
+        val saved = listOf("#ad")
+        assertEquals(saved, writes.readRules(host) { saved })
+        assertEquals(saved, writes.readRules(host) { error("reload failed") })
+        writes.rememberRules(host, emptyList())
+        assertTrue(writes.readRules(host) { error("reload failed") }.isEmpty())
+        assertEquals(saved, writes.readRules(host) { saved })
+        assertTrue(writes.readRules(host) { emptyList() }.isEmpty())
+        assertTrue(writes.readRules(host) { error("reload failed") }.isEmpty())
+    }
+
+    @Test
+    fun clearAllPreservesIndependentRecoveryInTheOtherMode() {
+        for (mode in listOf(false, true)) {
+            val writes = ZapWrites()
+            val host = "a.example"
+            writes.showNoticesFor(mode)
+            writes.offer(InterruptedRestore(host, listOf("#old"), 0L, privateMode = mode))
+            writes.deferUndo(host, ZapChange.Cleared(listOf("#other", "#shared")), 5000uL, !mode)
+            assertTrue(writes.begin(host))
+            val next = writes.commit(host, listOf("#shared"), clearedMode = mode)
+            writes.finish(host)
+            assertNull(writes.interruptedRestore.value)
+            writes.showNoticesFor(!mode)
+            val retry = requireNotNull(writes.interruptedRestore.value)
+            assertEquals(listOf("#other"), retry.selectors)
+            assertEquals(next, retry.sequence)
+            assertTrue(retry.atCapacity)
+            assertTrue(writes.begin(host, retry.sequence))
+            writes.finish(host)
+        }
+    }
+
+    @Test
     fun clearAllSupersedesOlderRecoveryOnlyForItsSite() {
         val writes = ZapWrites()
         val host = "a.example"
@@ -187,7 +223,7 @@ class ElementZapTest {
         writes.deferUndo(host, ZapChange.Cleared(listOf("#blocked")), 5000uL)
         writes.offer(InterruptedRestore("b.example", listOf("#other"), 0L))
         assertTrue(writes.begin(host))
-        val next = writes.commit(host, listOf("#new"), clearedSite = true)
+        val next = writes.commit(host, listOf("#new"), clearedMode = false)
         writes.offer(InterruptedRestore(host, listOf("#new"), next))
         writes.finish(host)
         val other = requireNotNull(writes.interruptedRestore.value)

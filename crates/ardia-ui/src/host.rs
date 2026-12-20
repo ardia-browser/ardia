@@ -911,9 +911,7 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn live_command(&self, command: ardia_state::live::LiveCommand) {
-        let _ = command;
-    }
+    fn live_command(&self, _command: ardia_state::live::LiveCommand) {}
 
     fn report(&self) -> Option<Arc<crate::report::state::ReportView>> {
         None
@@ -932,13 +930,15 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn site_previews(&self) -> Option<&dyn crate::live::preview::Provider> {
+        None
+    }
+
     fn calendar(&self) -> Option<Arc<crate::live::CalendarView>> {
         None
     }
 
-    fn calendar_command(&self, command: crate::live::CalendarCommand) {
-        let _ = command;
-    }
+    fn calendar_command(&self, _command: crate::live::CalendarCommand) {}
 
     fn live_status_text(&self, folder: &str) -> String {
         let _ = folder;

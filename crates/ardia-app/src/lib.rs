@@ -213,6 +213,7 @@ pub use platform::app_shell as shell;
 pub mod shutdown_watchdog;
 pub mod sidebar_edge;
 pub mod site;
+mod site_preview;
 #[cfg(test)]
 pub(crate) use ardia_fs::sparse_files;
 pub use platform::spawn;

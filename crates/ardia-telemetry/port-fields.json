@@ -347,6 +347,7 @@
     "usage_counts.open_in_app": "Times Open in App was asked for, from the address field's arrow or the command bar, counted before anything is checked, so attempts that fail or only launch the app count too, never which app or site",
     "usage_counts.hover_card_aim_holds": "Times a tab hover card or calendar preview stayed open while the pointer crossed another row on its way to the card",
     "usage_counts.hover_card_aim_holds_ended": "Aim holds that ended without the pointer reaching the card",
+    "usage_counts.site_preview_opens": "Links and create actions opened from a tab preview, without the site or page",
     "usage_counts.hover_sidebar_theme_colours": "Times the hidden sidebar peeked out over a custom profile theme, whose colours it paints as sRGB like the window behind it",
     "usage_counts.image_decode_over_budget": "Images from websites Ardia refused to decode because their header said they were more than 4096 pixels on a side (site icons, page backdrops, website notification icons, inline icons)",
     "usage_counts.incoming_links_settings": "Links from other apps that opened a Settings pane instead of a tab",

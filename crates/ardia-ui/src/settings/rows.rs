@@ -866,6 +866,10 @@ pub const ROWS: &[Row] = &[
     row("tabs.showTabHoverMenu", Tabs, "Tabs and Top Apps", "Show tab hover menu", Toggle("showTabHoverMenu"))
         .says("Rest on a tab to see its address and quick actions.")
         .keys("hover hover card popup pop-up tooltip tab actions reset distracting dia"),
+    row("tabs.showSitePreviews", Tabs, "Tabs and Top Apps", "Show site previews on hover", Toggle("showSitePreviews"))
+        .says("Hover over any Calendar, Gmail, GitHub, Notion, Figma or Hacker News tab. This can load tabs in the background and show private details.")
+        .keys("sidebar preview agenda inbox mail recent pages files pull requests")
+        .when(When::TabHoverMenu, "Turn on Show tab hover menu to use this"),
     row("tabs.showFullUrlInTabHoverMenu", Tabs, "Tabs and Top Apps", "Show full address in tab hover menu", Toggle("showFullUrlInTabHoverMenu"))
         .says("Off, it shows only the domain.")
         .keys("hover hover card popup url address link domain full url path")

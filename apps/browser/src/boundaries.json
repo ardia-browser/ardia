@@ -3413,6 +3413,18 @@
       "detected": false
     },
     {
+      "id": "tab-preview:read_preview",
+      "source": "main-world",
+      "guard": "Opted-in hovers can wake an allowlisted HTTPS tab without selecting it. A fixed script reads the page through the bounded evaluator. The page URL must still match before and after the read. The card displays up to five plain text rows, limits text lengths and opens only same-origin URLs without credentials on click.",
+      "checks": [
+        "crates/ardia-app/src/site_preview.rs#supported_sites_work_in_regular_tabs",
+        "crates/ardia-app/src/site_preview.rs#row_links_stay_on_the_preview_origin",
+        "crates/ardia-app/src/site_preview.rs#a_preview_wakes_only_its_own_tab_without_selecting_it",
+        "crates/ardia-app/src/site_preview.rs#links_cannot_switch_accounts_or_open_unrelated_pages"
+      ],
+      "detected": false
+    },
+    {
       "id": "live-github-session:parse_pulls_page",
       "source": "main-world",
       "guard": "GitHub live-folder session extraction evaluates a fixed page script through AppCoordinator::evaluate_engine_tab (post('result', JSON.stringify(...))), distinguishes auth redirects (401/403, /login, or empty user-login meta) from transient HTTP/network/error-page/shape errors, and parse_pulls_page + map_pulls_page fail closed on non-object, missing-list, errored, or malformed-row payloads, require non-empty id, repo, title, positive number and https://github.com/ PR URL, and cap/hex-validate up to 20 labels per pull request",

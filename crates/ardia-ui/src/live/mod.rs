@@ -1,6 +1,7 @@
 pub mod card;
 pub mod feed;
 pub mod menus;
+pub mod preview;
 pub mod views;
 
 use crate::msg::Msg;

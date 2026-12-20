@@ -749,7 +749,7 @@ pub fn close_button(c: &Chrome, tab: &Tab) -> IconButton {
 }
 
 fn close_slot(c: &Chrome, tab: &Tab, active: bool, renaming: bool, hovered: bool) -> AnyElement {
-    let loading = tab.live.loading;
+    let loading = tab.live.loading && !crate::live::preview::loading_in_card(c, tab);
     let loading_frame =
         crate::sidebar::tab_badge_motion::loading(c.window.id.as_str(), &tab.id, loading);
     let active_unread = tab_unread(&c.state.settings, tab);

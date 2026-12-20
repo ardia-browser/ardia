@@ -21,10 +21,10 @@
 +  if (g_ardia_http_auth_gone) {
 +    g_ardia_http_auth_gone(this);
 +  }
-   auto& login_handlers = GetAllLoginHandlers();
-   for (auto it = login_handlers.begin(); it != login_handlers.end(); ++it) {
-     if (it->get() == this) {
-@@ -416,7 +425,9 @@
+   PrepareForDestruction();
+ 
+   password_manager::HttpAuthManager* http_auth_manager =
+@@ -467,7 +476,9 @@
      password_form_ = *login_model_data->form;
    }
    base::WeakPtr<LoginHandler> weak_this = weak_factory_.GetWeakPtr();

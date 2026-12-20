@@ -1,6 +1,9 @@
 mod command_bar;
 mod link_options;
 mod little_ardia;
+mod sleep_options;
+
+use sleep_options::SLEEP_UNUSED;
 
 use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
@@ -497,13 +500,6 @@ pub const NEW_TABS_ACROSS: Options = &[
 ];
 pub const OTHER_SITE_LINKS: Options = &[("same", "Same tab"), ("peek", "Peek")];
 const TAB_HOLD: Options = &[("group", "Group, then split view"), ("split", "Split view")];
-const SLEEP_UNUSED: Options = &[
-    ("never", "Never"),
-    ("1h", "1 hour"),
-    ("4h", "4 hours"),
-    ("12h", "12 hours"),
-    ("24h", "1 day"),
-];
 pub const CLEAN_UP: Options = &[
     ("never", "Never"),
     ("720", "12 hours"),

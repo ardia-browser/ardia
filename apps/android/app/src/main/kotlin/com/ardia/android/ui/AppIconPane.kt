@@ -48,6 +48,7 @@ import com.ardia.android.theme.MaterialType
 import com.ardia.design.BrandPalette
 import com.ardia.design.Corners
 import com.ardia.phone.AppIconAlias
+import com.ardia.phone.AppIconChoices
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -94,11 +95,16 @@ private val allIcons = minimalIcons + minimalIcons.map { (id, name) -> "$id$PAIN
 
 internal fun styleOf(id: String): AppIconStyle = if (id.endsWith(PAINT_SUFFIX)) AppIconStyle.Paint else AppIconStyle.Minimal
 
+internal fun activeAppIconStyle(current: String, picked: AppIconStyle?, styles: List<AppIconStyle>): AppIconStyle {
+    val preferred = if (current == AppIconChoices.DEFAULT) AppIconStyle.Paint else styleOf(current)
+    return picked?.takeIf { it in styles } ?: preferred.takeIf { it in styles } ?: styles.firstOrNull() ?: AppIconStyle.Paint
+}
+
 internal fun appIconName(id: String): String = allIcons.firstOrNull { it.first == id }?.second ?: minimalIcons.first().second
 
-internal fun appIconSummary(id: String): String = if (styleOf(id) == AppIconStyle.Paint) "${appIconName(id)}, ${AppIconWords.paint}" else appIconName(id)
+internal fun appIconSummary(id: String): String = if (styleOf(id) == AppIconStyle.Minimal) "${appIconName(id)}, ${AppIconWords.minimal}" else appIconName(id)
 
-internal fun appIconSpokenName(id: String): String = if (styleOf(id) == AppIconStyle.Paint) "${appIconName(id)}, ${AppIconWords.paint.lowercase()}" else appIconName(id)
+internal fun appIconSpokenName(id: String): String = if (styleOf(id) == AppIconStyle.Minimal) "${appIconName(id)}, ${AppIconWords.minimal.lowercase()}" else appIconName(id)
 
 internal val LocalSettingsPush = compositionLocalOf<(SettingsPane) -> Unit> { {} }
 
@@ -138,10 +144,11 @@ internal fun AppIconPane(browser: Browser) {
     LaunchedEffect(Unit) { choices = loadChoices(context) }
     val shown = choices ?: return
     val styles = AppIconStyle.entries.filter { style -> shown.offered.any { styleOf(it.id) == style } }
-    val activeStyle = picked?.takeIf { it in styles } ?: styles.firstOrNull() ?: AppIconStyle.Paint
+    val activeStyle = activeAppIconStyle(shown.current, picked, styles)
     val perRow = if (LocalDensity.current.fontScale >= ROOMY_FONT_SCALE) ROOMY_PER_ROW else PER_ROW
     val choose: (String) -> Unit = { id ->
         if (id != shown.current) {
+            picked = activeStyle
             choices = IconChoices(shown.offered, id)
             val opened = NativeTelemetry.window()
             iconSaves.launch {

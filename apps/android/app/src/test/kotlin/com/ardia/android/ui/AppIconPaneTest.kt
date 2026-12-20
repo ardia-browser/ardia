@@ -17,6 +17,19 @@ class AppIconPaneTest {
     }
 
     @Test
+    fun `paint comes first and reopening shows the chosen icon style unless switched`() {
+        val styles = AppIconStyle.entries
+        assertEquals(AppIconStyle.Paint, styles.first())
+        assertEquals(AppIconStyle.Paint, activeAppIconStyle(AppIconChoices.DEFAULT, null, styles))
+        assertEquals(AppIconStyle.Minimal, activeAppIconStyle("midnight", null, styles))
+        assertEquals(AppIconStyle.Paint, activeAppIconStyle("midnight-flat", null, styles))
+        assertEquals(AppIconStyle.Paint, activeAppIconStyle("midnight", AppIconStyle.Paint, styles))
+        assertEquals(AppIconStyle.Minimal, activeAppIconStyle(AppIconChoices.DEFAULT, AppIconStyle.Minimal, styles))
+        assertEquals(AppIconStyle.Minimal, activeAppIconStyle("midnight-flat", AppIconStyle.Paint, listOf(AppIconStyle.Minimal)))
+        assertEquals(AppIconStyle.Paint, activeAppIconStyle("midnight", null, listOf(AppIconStyle.Paint)))
+    }
+
+    @Test
     fun `launcher aliases point to the matching paint and minimal resources`() {
         val manifest = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
         val metadata = manifest.getElementsByTagName("meta-data")
@@ -35,10 +48,10 @@ class AppIconPaneTest {
     }
 
     @Test
-    fun `summaries and spoken names distinguish paint icons from minimal icons`() {
-        assertEquals("Default", appIconSummary("default"))
-        assertEquals("Default, Paint", appIconSummary("default-flat"))
-        assertEquals("Midnight", appIconSpokenName("midnight"))
-        assertEquals("Midnight, paint", appIconSpokenName("midnight-flat"))
+    fun `summaries and spoken names qualify only minimal icons`() {
+        assertEquals("Default, Minimal", appIconSummary("default"))
+        assertEquals("Default", appIconSummary("default-flat"))
+        assertEquals("Midnight, minimal", appIconSpokenName("midnight"))
+        assertEquals("Midnight", appIconSpokenName("midnight-flat"))
     }
 }

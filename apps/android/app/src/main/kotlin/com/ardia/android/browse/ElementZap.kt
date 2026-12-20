@@ -256,6 +256,11 @@ object ZapScripts {
         previousRects = [];
       }
     },
+    takeSelection: function () {
+      var nodes = active && picked ? outlined.slice() : [];
+      unmark();
+      return nodes;
+    },
     mark: function (selector, depth) {
       unmark();
       if (!selector) return 0;
@@ -298,11 +303,12 @@ object ZapScripts {
     fun markSelection(selector: String, depth: Int): String =
         "window.$MARKER ? window.$MARKER.mark(${jsString(selector)}, $depth) : 0"
 
-    fun dissolve(selector: String): String = """
-(function (selector) {
+    val dissolve: String = """
+(function () {
+  var picker = window.$MARKER;
+  if (!picker || !picker.takeSelection) return 0;
+  var found = picker.takeSelection();
   if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return 0;
-  var found;
-  try { found = document.querySelectorAll(selector); } catch (e) { return 0; }
   if (!found || !found.length) return 0;
   var vw = window.innerWidth || 1, vh = window.innerHeight || 1;
   var dpr = Math.min(window.devicePixelRatio || 1, 3);
@@ -484,6 +490,6 @@ object ZapScripts {
   };
   requestAnimationFrame(frame);
   return particles.length;
-})(${jsString(selector)})
+})()
 """.trim()
 }

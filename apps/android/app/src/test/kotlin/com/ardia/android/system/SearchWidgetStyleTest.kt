@@ -13,6 +13,19 @@ import org.junit.Test
 
 class SearchWidgetStyleTest {
     @Test
+    fun `late widget initialization cannot replace a saved edit`() {
+        val prefs = MemorySharedPreferences()
+        SearchWidgetStyleStore.initialize(prefs, 7)
+        SearchWidgetStyleStore.update(prefs, 7) { it.copy(transparency = 45) }
+        SearchWidgetStyleStore.initialize(prefs, 7)
+        SearchWidgetStyleStore.update(prefs, 7) {
+            assertEquals(45, it.transparency)
+            it
+        }
+        assertEquals(2, prefs.writes)
+    }
+
+    @Test
     fun `interleaved editor changes preserve the other editors latest fields`() {
         val prefs = MemorySharedPreferences()
         val changeTheme = { style: SearchWidgetStyle -> style.copy(theme = SearchWidgetTheme.Dark) }

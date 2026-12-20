@@ -50,34 +50,6 @@ pub mod cmd {
         }
     }
 
-    #[test]
-    fn launcher_read_excludes_transactions_from_open_through_close() {
-        struct Reader;
-
-        impl Read for Reader {
-            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-                assert!(LAUNCHER_IO.try_write().is_none());
-                Ok(0)
-            }
-        }
-
-        impl Drop for Reader {
-            fn drop(&mut self) {
-                assert!(LAUNCHER_IO.try_write().is_none());
-            }
-        }
-
-        let bytes = read_bytes(
-            || {
-                assert!(LAUNCHER_IO.try_write().is_none());
-                Ok((Reader, 0))
-            },
-            |_| panic!(),
-        )
-        .unwrap();
-        assert!(bytes.is_empty());
-    }
-
     pub const MARKER: &str = "@set \"ARDIA_LAUNCHER=";
     const VERSION_FIRST: &str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     const VERSION_REST: &str = "._+-";
@@ -725,5 +697,39 @@ mod imp {
             assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
             assert_eq!(std::fs::read(entry).unwrap(), b"original");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cmd::{LAUNCHER_IO, read_bytes};
+    use std::io::{self, Read};
+
+    #[test]
+    fn launcher_read_excludes_transactions_from_open_through_close() {
+        struct Reader;
+
+        impl Read for Reader {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                assert!(LAUNCHER_IO.try_write().is_none());
+                Ok(0)
+            }
+        }
+
+        impl Drop for Reader {
+            fn drop(&mut self) {
+                assert!(LAUNCHER_IO.try_write().is_none());
+            }
+        }
+
+        let bytes = read_bytes(
+            || {
+                assert!(LAUNCHER_IO.try_write().is_none());
+                Ok((Reader, 0))
+            },
+            |_| panic!(),
+        )
+        .unwrap();
+        assert!(bytes.is_empty());
     }
 }

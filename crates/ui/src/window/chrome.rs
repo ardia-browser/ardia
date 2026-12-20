@@ -382,7 +382,7 @@ impl TabHoverCard {
                 .flatten()
                 .map(pinned_line),
             full_url,
-            sleeping: tab.page.is_asleep() && state::pin_share::is_page_unloaded(state, &tab.id),
+            sleeping: state::pin_share::is_page_asleep(state, tab),
             favicon,
             icon_side,
             p: *p,

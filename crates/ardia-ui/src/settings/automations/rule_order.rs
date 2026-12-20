@@ -2,8 +2,8 @@ use std::cmp::Ordering;
 
 use ardia_state::air_traffic::AirTrafficConfig;
 use gpui::{
-    AnyElement, Context, Hsla, IntoElement, ParentElement, Pixels, Point, Render, SharedString,
-    StyleRefinement, Styled, Window, div, prelude::*,
+    AnyElement, App, Context, Hsla, IntoElement, ParentElement, Pixels, Point, Render, RenderOnce,
+    SharedString, StyleRefinement, Styled, Window, div, prelude::*,
 };
 
 use crate::look::Palette;
@@ -93,6 +93,31 @@ fn drop_line(style: StyleRefinement, from: usize, to: usize, color: Hsla) -> Sty
     }
 }
 
+#[derive(IntoElement)]
+struct DropTarget {
+    id: String,
+    index: usize,
+    accent: Hsla,
+}
+
+impl RenderOnce for DropTarget {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { id, index, accent } = self;
+        if cx.active_drag_value::<RuleDrag>().is_none() {
+            return gpui::Empty.into_any_element();
+        }
+        div()
+            .id(SharedString::from(format!("rule-drop:{id}")))
+            .debug_selector(move || format!("rule-drop:{id}"))
+            .absolute()
+            .inset_0()
+            .drag_over::<RuleDrag>(move |style, drag, _, _| {
+                drop_line(style, drag.index, index, accent)
+            })
+            .into_any_element()
+    }
+}
+
 pub fn draggable(
     view: &SettingsWindowView,
     id: &str,
@@ -108,15 +133,11 @@ pub fn draggable(
         .cursor_grabbing()
         .hover(|style| style.cursor_grab())
         .child(row)
-        .child(
-            div()
-                .id(SharedString::from(format!("rule-drop:{id}")))
-                .absolute()
-                .inset_0()
-                .drag_over::<RuleDrag>(move |style, drag, _, _| {
-                    drop_line(style, drag.index, index, p.accent)
-                }),
-        )
+        .child(DropTarget {
+            id: id.to_owned(),
+            index,
+            accent: p.accent,
+        })
         .on_drag(
             RuleDrag {
                 id: id.to_owned(),

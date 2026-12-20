@@ -2,7 +2,6 @@ package com.ardia.android.system
 
 import android.appwidget.AppWidgetManager
 import android.content.Intent
-import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -87,7 +86,6 @@ import com.ardia.android.theme.WidgetWallpaper
 import com.ardia.design.ArdiaSymbols
 import com.ardia.design.Corners
 import com.ardia.design.ProfileLook
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -109,15 +107,21 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
             return
         }
         val app = application as ArdiaRustApp
-        val firstPlacement = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !SearchWidgetStyleStore.contains(app, appWidgetId)
+        val checkPlacement = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !SearchWidgetStyleStore.contains(app, appWidgetId)
         setContent {
             ArdiaRustTheme(WidgetColors.systemTheme) {
+                var firstPlacement by rememberSaveable { mutableStateOf(false) }
                 var phase by rememberSaveable {
-                    mutableStateOf(if (firstPlacement) WidgetPhase.Submitting else WidgetPhase.Editing)
+                    mutableStateOf(if (checkPlacement) WidgetPhase.Checking else WidgetPhase.Editing)
                 }
                 val closeEditor = { phase = WidgetPhase.Submitting }
-                BackHandler { closeEditor() }
+                BackHandler { if (phase == WidgetPhase.Editing) closeEditor() }
                 when (phase) {
+                    WidgetPhase.Checking -> LaunchedEffect(appWidgetId) {
+                        firstPlacement = !ArdiaWidgets.hasSearchRevision(app, appWidgetId) &&
+                            !SearchWidgetStyleStore.contains(app, appWidgetId)
+                        phase = if (firstPlacement) WidgetPhase.Submitting else WidgetPhase.Editing
+                    }
                     WidgetPhase.Editing -> SearchWidgetCustomizeScreen(appWidgetId, closeEditor) { change ->
                         if (ArdiaWidgets.isSearchWidget(app, appWidgetId)) {
                             if (!SearchWidgetStyleStore.update(app, appWidgetId, change)) return@SearchWidgetCustomizeScreen
@@ -135,7 +139,11 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                         LaunchedEffect(appWidgetId) {
                             pendingRefresh?.cancelAndJoin()
                             val submitted = submitWidgetUpdate(
-                                fallback = { firstPlacement && ArdiaWidgets.publishInitialSearch(app, appWidgetId) },
+                                fallback = {
+                                    if (!ArdiaWidgets.isSearchWidget(app, appWidgetId)) return@submitWidgetUpdate false
+                                    SearchWidgetRetry.enqueue(app, appWidgetId)
+                                    firstPlacement && ArdiaWidgets.publishInitialSearch(app, appWidgetId)
+                                },
                                 publish = { ArdiaWidgets.publishSearch(app, appWidgetId) },
                             )
                             when {
@@ -165,7 +173,7 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
     }
 }
 
-private enum class WidgetPhase { Editing, Submitting, Retry }
+private enum class WidgetPhase { Checking, Editing, Submitting, Retry }
 
 internal suspend fun submitWidgetUpdate(
     fallback: suspend () -> Boolean = { false },
@@ -174,46 +182,6 @@ internal suspend fun submitWidgetUpdate(
     if (publish()) return true
     delay(1000)
     return publish() || fallback()
-}
-
-private const val CUSTOM_SATURATION = 0.85f
-
-private data class Hsl(val hue: Float, val lightness: Float)
-
-private fun rgbToHsl(color: Int): Hsl {
-    val r = ((color shr 16) and 0xFF) / 255f
-    val g = ((color shr 8) and 0xFF) / 255f
-    val b = (color and 0xFF) / 255f
-    val max = maxOf(r, g, b)
-    val min = minOf(r, g, b)
-    val delta = max - min
-    val lightness = (max + min) / 2f
-    val hue = when {
-        delta == 0f -> 0f
-        max == r -> 60f * (((g - b) / delta) % 6f)
-        max == g -> 60f * (((b - r) / delta) + 2f)
-        else -> 60f * (((r - g) / delta) + 4f)
-    }
-    return Hsl(if (hue < 0f) hue + 360f else hue, lightness)
-}
-
-private fun hslToColor(hue: Float, saturation: Float, lightness: Float): Int {
-    val h = ((hue % 360f) + 360f) % 360f
-    val c = (1f - abs(2f * lightness - 1f)) * saturation
-    val x = c * (1f - abs((h / 60f) % 2f - 1f))
-    val m = lightness - c / 2f
-    val (r1, g1, b1) = when {
-        h < 60f -> Triple(c, x, 0f)
-        h < 120f -> Triple(x, c, 0f)
-        h < 180f -> Triple(0f, c, x)
-        h < 240f -> Triple(0f, x, c)
-        h < 300f -> Triple(x, 0f, c)
-        else -> Triple(c, 0f, x)
-    }
-    val r = ((r1 + m) * 255f).roundToInt().coerceIn(0, 255)
-    val g = ((g1 + m) * 255f).roundToInt().coerceIn(0, 255)
-    val b = ((b1 + m) * 255f).roundToInt().coerceIn(0, 255)
-    return AndroidColor.rgb(r, g, b) or SearchWidgetStyle.OPAQUE
 }
 
 @Composable
@@ -225,29 +193,13 @@ private fun SearchWidgetCustomizeScreen(
     val context = LocalContext.current
     var style by remember(appWidgetId) { mutableStateOf(SearchWidgetStyleStore.read(context, appWidgetId)) }
     var resetCount by rememberSaveable { mutableIntStateOf(0) }
-    val initialHsl = remember { rgbToHsl(style.customColor) }
-    var hue by rememberSaveable(appWidgetId) { mutableStateOf(initialHsl.hue) }
-    var lightness by rememberSaveable(appWidgetId) { mutableStateOf(initialHsl.lightness) }
-    var sliderColor by rememberSaveable(appWidgetId) { mutableIntStateOf(style.customColor) }
     DisposableEffect(context, appWidgetId) {
-        val unsubscribe = SearchWidgetStyleStore.observe(context, appWidgetId) { latest ->
-            if (latest.customColor != sliderColor && latest.customColor != hslToColor(hue, CUSTOM_SATURATION, lightness)) {
-                val hsl = rgbToHsl(latest.customColor)
-                hue = hsl.hue
-                lightness = hsl.lightness
-            }
-            sliderColor = latest.customColor
-            style = latest
-        }
+        val unsubscribe = SearchWidgetStyleStore.observe(context, appWidgetId) { style = it }
         onDispose { unsubscribe() }
     }
     fun reset() {
-        val defaults = SearchWidgetStyle()
-        val hsl = rgbToHsl(defaults.customColor)
-        hue = hsl.hue
-        lightness = hsl.lightness
         resetCount++
-        update { defaults }
+        update { SearchWidgetStyle() }
     }
     val dark = isSystemInDarkTheme()
     val look = remember(context) { SystemStore.shared(context).loadSnapshot().look }
@@ -299,11 +251,12 @@ private fun SearchWidgetCustomizeScreen(
                         }
                     }
                     if (style.theme == SearchWidgetTheme.Custom) {
-                        CustomColorSliders(hue, lightness) { nextHue, nextLightness ->
-                            hue = nextHue
-                            lightness = nextLightness
-                            update { it.copy(customColor = hslToColor(hue, CUSTOM_SATURATION, lightness)) }
-                        }
+                        CustomColorSliders(
+                            style.sliders.hue,
+                            style.sliders.lightness,
+                            onHue = { hue -> update { it.withSliders(hue = hue) } },
+                            onLightness = { lightness -> update { it.withSliders(lightness = lightness) } },
+                        )
                     }
                     TransparencyChooser(style.transparency) { alpha -> update { it.copy(transparency = alpha) } }
                 }
@@ -474,14 +427,14 @@ private fun ThemeChooser(style: SearchWidgetStyle, look: ProfileLook, dark: Bool
 }
 
 @Composable
-private fun CustomColorSliders(hue: Float, lightness: Float, onChange: (Float, Float) -> Unit) {
+private fun CustomColorSliders(hue: Float, lightness: Float, onHue: (Float) -> Unit, onLightness: (Float) -> Unit) {
     val colorLabel = stringResource(R.string.widget_customize_color)
     val brightnessLabel = stringResource(R.string.widget_customize_brightness)
     val spectrum = remember { (0..6).map { Color.hsl(it * 60f, CUSTOM_SATURATION, 0.5f) } }
     val brightness = listOf(Color.Black, Color.hsl(hue, CUSTOM_SATURATION, 0.5f), Color.White)
     Column(verticalArrangement = Arrangement.spacedBy(20.dp), modifier = Modifier.padding(horizontal = 16.dp)) {
-        ColorSlider(colorLabel, hue, 0f..360f, "${hue.roundToInt()}°", spectrum) { onChange(it, lightness) }
-        ColorSlider(brightnessLabel, lightness, 0f..1f, "${(lightness * 100).roundToInt()}%", brightness) { onChange(hue, it) }
+        ColorSlider(colorLabel, hue, 0f..360f, "${hue.roundToInt()}°", spectrum, onHue)
+        ColorSlider(brightnessLabel, lightness, 0f..1f, "${(lightness * 100).roundToInt()}%", brightness, onLightness)
     }
 }
 

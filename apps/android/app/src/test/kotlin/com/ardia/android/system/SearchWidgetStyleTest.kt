@@ -13,6 +13,26 @@ import org.junit.Test
 
 class SearchWidgetStyleTest {
     @Test
+    fun `interleaved color sliders keep the latest hue even through black`() {
+        val prefs = MemorySharedPreferences()
+        val brighten = { style: SearchWidgetStyle -> style.withSliders(lightness = 0.5f) }
+        SearchWidgetStyleStore.update(prefs, 7) { it.withSliders(lightness = 0f) }
+        SearchWidgetStyleStore.update(prefs, 7) { it.withSliders(hue = 240f) }
+        SearchWidgetStyleStore.update(prefs, 7, brighten)
+        SearchWidgetStyleStore.update(prefs, 7) {
+            assertEquals(WidgetHsl(240f, 0.5f), it.sliders)
+            assertEquals(0xFF1313EC.toInt(), it.customColor)
+            it
+        }
+    }
+
+    @Test
+    fun `legacy RGB colors initialize both sliders`() {
+        val style = SearchWidgetStyle.fromJson("""{"color":255}""")
+        assertEquals(WidgetHsl(240f, 0.5f), style.sliders)
+    }
+
+    @Test
     fun `late widget initialization cannot replace a saved edit`() {
         val prefs = MemorySharedPreferences()
         SearchWidgetStyleStore.initialize(prefs, 7)

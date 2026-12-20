@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import com.ardia.android.R
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import org.json.JSONObject
 
 enum class SearchWidgetIconStyle(val key: String, @param:StringRes val label: Int) {
@@ -92,13 +94,57 @@ enum class SearchWidgetTheme(val key: String, @param:StringRes val label: Int) {
     }
 }
 
+internal const val CUSTOM_SATURATION = 0.85f
+
+data class WidgetHsl(val hue: Float, val lightness: Float)
+
+private fun rgbToHsl(color: Int): WidgetHsl {
+    val r = ((color shr 16) and 0xFF) / 255f
+    val g = ((color shr 8) and 0xFF) / 255f
+    val b = (color and 0xFF) / 255f
+    val max = maxOf(r, g, b)
+    val min = minOf(r, g, b)
+    val delta = max - min
+    val lightness = (max + min) / 2f
+    val hue = when {
+        delta == 0f -> 0f
+        max == r -> 60f * (((g - b) / delta) % 6f)
+        max == g -> 60f * (((b - r) / delta) + 2f)
+        else -> 60f * (((r - g) / delta) + 4f)
+    }
+    return WidgetHsl(if (hue < 0f) hue + 360f else hue, lightness)
+}
+
+private fun hslToColor(hue: Float, saturation: Float, lightness: Float): Int {
+    val h = ((hue % 360f) + 360f) % 360f
+    val c = (1f - abs(2f * lightness - 1f)) * saturation
+    val x = c * (1f - abs((h / 60f) % 2f - 1f))
+    val m = lightness - c / 2f
+    val (r1, g1, b1) = when {
+        h < 60f -> Triple(c, x, 0f)
+        h < 120f -> Triple(x, c, 0f)
+        h < 180f -> Triple(0f, c, x)
+        h < 240f -> Triple(0f, x, c)
+        h < 300f -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    val r = ((r1 + m) * 255f).roundToInt().coerceIn(0, 255)
+    val g = ((g1 + m) * 255f).roundToInt().coerceIn(0, 255)
+    val b = ((b1 + m) * 255f).roundToInt().coerceIn(0, 255)
+    return SearchWidgetStyle.OPAQUE or (r shl 16) or (g shl 8) or b
+}
+
 data class SearchWidgetStyle(
     val icon: SearchWidgetIcon = SearchWidgetIcon.Monochrome,
     val iconStyle: SearchWidgetIconStyle = SearchWidgetIconStyle.Minimal,
     val theme: SearchWidgetTheme = SearchWidgetTheme.System,
     val customColor: Int = DEFAULT_CUSTOM_COLOR,
     val transparency: Int = 0,
+    val sliders: WidgetHsl = rgbToHsl(customColor),
 ) {
+    fun withSliders(hue: Float = sliders.hue, lightness: Float = sliders.lightness): SearchWidgetStyle =
+        copy(customColor = hslToColor(hue, CUSTOM_SATURATION, lightness), sliders = WidgetHsl(hue, lightness))
+
     val normalized: SearchWidgetStyle
         get() = copy(customColor = customColor or OPAQUE, transparency = transparency.coerceIn(0, 100))
 
@@ -107,6 +153,8 @@ data class SearchWidgetStyle(
         .put("iconStyle", iconStyle.key)
         .put("theme", theme.key)
         .put("color", customColor or OPAQUE)
+        .put("hue", sliders.hue.toDouble())
+        .put("lightness", sliders.lightness.toDouble())
         .put("transparency", transparency.coerceIn(0, 100))
         .toString()
 
@@ -116,11 +164,17 @@ data class SearchWidgetStyle(
 
         fun fromJson(text: String?): SearchWidgetStyle = runCatching {
             val json = JSONObject(text ?: return@runCatching SearchWidgetStyle())
+            val color = json.optInt("color", DEFAULT_CUSTOM_COLOR) or OPAQUE
+            val fallback = rgbToHsl(color)
             SearchWidgetStyle(
                 icon = SearchWidgetIcon.fromKey(json.optString("icon")),
                 iconStyle = SearchWidgetIconStyle.fromKey(json.optString("iconStyle")),
                 theme = SearchWidgetTheme.fromKey(json.optString("theme")),
-                customColor = json.optInt("color", DEFAULT_CUSTOM_COLOR) or OPAQUE,
+                customColor = color,
+                sliders = WidgetHsl(
+                    json.optDouble("hue").toFloat().takeIf { it in 0f..360f } ?: fallback.hue,
+                    json.optDouble("lightness").toFloat().takeIf { it in 0f..1f } ?: fallback.lightness,
+                ),
                 transparency = json.optInt("transparency", 0).coerceIn(0, 100),
             )
         }.getOrDefault(SearchWidgetStyle())

@@ -13,6 +13,7 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.compose.ui.graphics.Color
@@ -212,7 +213,12 @@ class SearchWidget(private val snapshot: SearchWidgetStyle? = null) : GlanceAppW
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
-        provideContent { key(currentState(ArdiaWidgets.REVISION) ?: 0L, appWidgetId) { SearchWidgetContent(snapshot ?: SearchWidgetStyleStore.read(context, appWidgetId)) } }
+        provideContent {
+            key(currentState(ArdiaWidgets.REVISION) ?: 0L, appWidgetId) {
+                SearchWidgetContent(snapshot ?: SearchWidgetStyleStore.read(context, appWidgetId))
+                if (snapshot == null) SideEffect { SearchWidgetStyleStore.normalRendered(context, appWidgetId) }
+            }
+        }
     }
 
     companion object {

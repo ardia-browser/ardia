@@ -34,6 +34,28 @@ struct MorphMachineTests {
     #expect(machine.phase == .open)
   }
 
+  @Test func `the field blends from glass to the panel fill on one curve through open, fold and catch`() {
+    var opening = MorphMachine()
+    var open = opening
+    _ = open.settled(open.generation)
+    var folding = open
+    #expect(folding.close() == .fold)
+    var caught = folding
+    #expect(caught.reopen() == .expand)
+    for step in 0...100 {
+      let progress = Double(step) / 100
+      let rising = SearchMorph.fieldFill(progress, inPanel: SearchMorph.fieldInPanel(hasPanel: true, machine: opening))
+      for machine in [open, folding, caught] {
+        let fill = SearchMorph.fieldFill(progress, inPanel: SearchMorph.fieldInPanel(hasPanel: true, machine: machine))
+        #expect(fill == rising, "progress \(progress) in \(machine.phase)")
+      }
+    }
+    #expect(SearchMorph.fieldFill(1, inPanel: SearchMorph.fieldInPanel(hasPanel: true, machine: folding)) == 1)
+    #expect(SearchMorph.fieldFill(1, inPanel: SearchMorph.fieldInPanel(hasPanel: false, machine: folding)) == 0)
+    _ = opening.depart()
+    #expect(!SearchMorph.fieldInPanel(hasPanel: true, machine: opening))
+  }
+
   @Test func `a reopen asked for after the fold landed opens the field again`() {
     var machine = MorphMachine()
     _ = machine.settled(machine.generation)

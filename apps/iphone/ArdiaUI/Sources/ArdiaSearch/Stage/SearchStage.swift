@@ -285,7 +285,7 @@ struct SearchStage: View {
       field: field,
       glyphWidth: glyphWidth,
       glyphRest: glyphRest,
-      insidePanel: hasPhonePanel && machine.isLive,
+      insidePanel: SearchMorph.fieldInPanel(hasPanel: hasPhonePanel, machine: machine),
       catchesFold: machine.isFolding,
       glass: fieldGlass,
       content: fieldContent,

@@ -41,6 +41,14 @@ nonisolated enum SearchMorph {
     DuoMetrics.commandBarRise(CGFloat(reduceMotion ? progress : companionOpacity(progress)), reduceMotion: reduceMotion)
   }
 
+  static func fieldInPanel(hasPanel: Bool, machine: MorphMachine) -> Bool {
+    hasPanel && machine.acceptsInput
+  }
+
+  static func fieldFill(_ progress: Double, inPanel: Bool) -> Double {
+    inPanel ? companionOpacity(progress) : 0
+  }
+
   static func anchorTint(_ progress: Double) -> Double {
     1 - ramp(progress, from: 0, to: tintFadeEnd)
   }
@@ -77,7 +85,7 @@ struct MorphingField<Content: View, Glyph: View>: View, Animatable {
   var body: some View {
     let frame = SearchGeometry.morphFrame(from: lead, to: field, progress: progress)
     let p = Double(progress)
-    let filled = insidePanel ? SearchMorph.companionOpacity(p) : 0
+    let filled = SearchMorph.fieldFill(p, inPanel: insidePanel)
     content
       .frame(width: field.width, height: field.height)
       .opacity(SearchMorph.contentOpacity(p))

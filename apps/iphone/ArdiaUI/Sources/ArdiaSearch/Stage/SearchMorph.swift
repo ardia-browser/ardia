@@ -70,6 +70,7 @@ struct MorphingField<Content: View, Glyph: View>: View, Animatable {
   let catchesFold: Bool
   let glass: (Double) -> Glass
   let anchorScheme: ColorScheme?
+  let ends: SearchAnchorEnds?
   let content: Content
   let glyph: Glyph
   @Environment(\.glassClarity) private var clarity
@@ -111,6 +112,20 @@ struct MorphingField<Content: View, Glyph: View>: View, Animatable {
           .allowsHitTesting(false)
           .accessibilityHidden(true)
       }
+      .overlay {
+        if let ends {
+          HStack(spacing: 0) {
+            endSymbol(ends.leading, size: ends.leadingSize, slot: frame.height)
+            Spacer(minLength: 0)
+            endSymbol(ends.trailing, size: ends.trailingSize, slot: frame.height)
+          }
+          .foregroundStyle(.primary)
+          .opacity(SearchMorph.glyphOpacity(p))
+          .environment(\.colorScheme, handsOverLook ? anchorScheme ?? scheme : scheme)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+        }
+      }
       .clipShape(.capsule)
       .contentShape(.capsule)
       .background {
@@ -136,6 +151,14 @@ struct MorphingField<Content: View, Glyph: View>: View, Animatable {
         }
       }
       .position(x: frame.midX, y: frame.midY)
+  }
+}
+
+extension MorphingField {
+  fileprivate func endSymbol(_ name: String, size: CGFloat, slot: CGFloat) -> some View {
+    Image(systemName: name)
+      .font(.system(size: size, weight: .medium))
+      .frame(width: slot, height: slot)
   }
 }
 

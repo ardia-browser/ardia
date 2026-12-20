@@ -318,6 +318,7 @@ struct SearchStage: View {
       catchesFold: machine.isFolding,
       glass: fieldGlass,
       anchorScheme: incognito ? nil : anchorScheme,
+      ends: session.anchor.flatMap { model.searchAnchors[$0]?.ends },
       content: fieldContent,
       glyph: leadGlyph
     )
@@ -336,6 +337,7 @@ struct SearchStage: View {
       catchesFold: false,
       glass: fieldGlass,
       anchorScheme: incognito ? nil : anchorScheme,
+      ends: session.anchor.flatMap { model.searchAnchors[$0]?.ends },
       content: Color.clear,
       glyph: leadGlyph
     )

@@ -227,7 +227,7 @@ struct PageBar: View {
     .presentationSource(.reader)
     .handedOff(hiddenAnchor == .address)
     .materializedGlass(true, glass, in: .capsule, handedOff: hiddenAnchor == .address, clarity: clarity)
-    .searchAnchor(.address, shape: .capsule, glyph: .host(page.barHost), tint: anchorTint, glyphLeading: hostLeading)
+    .searchAnchor(.address, shape: .capsule, glyph: .host(page.barHost), tint: anchorTint, glyphLeading: hostLeading, ends: BarGlyph.addressEnds)
     .modifier(MorphID(id: .address, namespace: morph))
     .contentShape(.contextMenuPreview, Capsule())
     .contextMenu { addressMenu }
@@ -432,6 +432,7 @@ private enum BarGlyph {
   static let plus: CGFloat = 22 * pointPerSide
   static let search: CGFloat = 17 * pointPerSide
   static let menu: CGFloat = 23.3 * pointPerSide
+  static let addressEnds = SearchAnchorEnds(leading: "magnifyingglass", leadingSize: search, trailing: "ellipsis", trailingSize: menu)
   static let deckGhost: CGFloat = 18
   static let deckSearch: CGFloat = 14
 }

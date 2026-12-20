@@ -118,8 +118,13 @@ object ZapScripts {
     fun forDocument(url: String, script: String): String =
         "if (window.location.href === ${jsString(url)}) {\n$script\n}"
 
-    fun hide(selectors: List<String>): String = """
-(function (selectors) {
+    fun hide(selectors: List<String>): String = hide(selectors, null)
+
+    fun hideSelection(selector: String, rules: List<String>): String =
+        "document.querySelector(${jsString(selector)}) ? (${hide(rules, selector)}) : -1"
+
+    private fun hide(selectors: List<String>, target: String?): String = """
+(function (selectors, target) {
   var root = document.documentElement;
   if (!root) return 0;
   var valid = selectors.filter(function (s) { try { document.querySelector(s); return true; } catch (e) { return false; } });
@@ -131,31 +136,40 @@ object ZapScripts {
   var style = document.getElementById("$STYLE_ID");
   if (!valid.length) { if (style) style.remove(); return 0; }
   if (!style) { style = document.createElement("style"); style.id = "$STYLE_ID"; (document.head || root).appendChild(style); }
-  style.textContent = valid.map(function (s) { return s + "{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important}"; }).join("\n");
+  style.textContent = valid.map(function (s) {
+    return s + "{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important}\n" +
+      s + " *{visibility:hidden!important;pointer-events:none!important}";
+  }).join("\n");
+  var expectedRules = valid.length * 2;
   var applied = false;
-  try { applied = !!(style.sheet && style.sheet.cssRules && style.sheet.cssRules.length === valid.length); } catch (e) { applied = false; }
+  try { applied = !!(style.sheet && style.sheet.cssRules && style.sheet.cssRules.length === expectedRules); } catch (e) { applied = false; }
   if (!applied) {
     try {
       var sheet = new CSSStyleSheet();
       sheet.replaceSync(style.textContent);
-      if (sheet.cssRules.length !== valid.length) return -1;
+      if (sheet.cssRules.length !== expectedRules) return -1;
       document.adoptedStyleSheets = document.adoptedStyleSheets.concat(sheet);
       window.__ardiaHiddenSheet = sheet;
       style.remove();
     } catch (e) { return -1; }
   }
-  var matches = document.querySelectorAll(valid.join(","));
+  var check = target || valid.join(",");
+  var matches = document.querySelectorAll(check);
+  if (target && !matches.length) return -1;
   for (var i = 0; i < matches.length; i++) {
     var computed = window.getComputedStyle(matches[i]);
     if (computed.display === "none") continue;
-    if (computed.display === "contents" || computed.opacity !== "0" || computed.pointerEvents !== "none") return -1;
+    if (computed.display === "contents" || computed.opacity !== "0" || computed.visibility !== "hidden" || computed.pointerEvents !== "none") return -1;
+    var descendants = matches[i].querySelectorAll ? matches[i].querySelectorAll("*") : [];
+    for (var j = 0; j < descendants.length; j++) {
+      var child = window.getComputedStyle(descendants[j]);
+      if (child.display === "none") continue;
+      if (child.visibility !== "hidden" || child.pointerEvents !== "none") return -1;
+    }
   }
   return valid.length;
-})(${jsArray(selectors)})
+})(${jsArray(selectors)}${target?.let { ", ${jsString(it)}" }.orEmpty()})
 """.trim()
-
-    fun hideSelection(selector: String, rules: List<String>): String =
-        "document.querySelector(${jsString(selector)}) ? (${hide(rules)}) : -1"
 
     val picker: String = """
 (function () {

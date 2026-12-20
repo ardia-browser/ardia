@@ -4,6 +4,7 @@ import android.app.WallpaperManager
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
+import android.os.Handler
 import com.ardia.android.core.CoreStore
 import com.ardia.android.sync.AndroidSync
 import com.ardia.android.sync.PendingSends
@@ -28,7 +29,7 @@ object SystemEntryPoints {
             if (which and WallpaperManager.FLAG_SYSTEM != 0) {
                 scope.launch { ArdiaWidgets.refreshSearch(app) }
             }
-        }, null)
+        }, Handler(app.mainLooper))
     }
 
     fun watch(context: Context, store: CoreStore, sync: AndroidSync, scope: CoroutineScope) {

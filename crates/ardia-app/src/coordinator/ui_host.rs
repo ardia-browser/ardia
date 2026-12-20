@@ -218,7 +218,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn offers_global_shortcut(&self) -> bool {
-        crate::global_hotkey::WORKS_FROM_OTHER_APPS
+        crate::global_hotkey::works_from_other_apps()
     }
 
     fn webkit_passkey_access(&self) -> ardia_ui::settings::engines::PasskeyAccess {
@@ -448,6 +448,10 @@ impl UiHost for AppCoordinator {
 
     fn open_utility_window(&self, kind: UtilityWindowKind) {
         self.effect(ShellEffect::OpenUtility(kind));
+    }
+
+    fn intro_closed(&self, was_active: bool) {
+        self.effect(ShellEffect::IntroClosed { was_active });
     }
 
     fn request_window_close(&self, window_id: WindowId) {
@@ -1216,6 +1220,10 @@ impl UiHost for AppCoordinator {
         platform::app_active()
     }
 
+    fn window_activation_changed(&self) {
+        self.wake();
+    }
+
     fn intro_music(&self, command: ardia_ui::host::IntroMusicCommand) {
         use ardia_ui::host::IntroMusicCommand;
         match command {
@@ -1409,6 +1417,11 @@ impl UiHost for AppCoordinator {
 
     fn take_over_handoff(&self, tab: TabId, id: String) {
         self.take_over_handoff_now(&tab, &id);
+    }
+
+    fn agent_holds_in(&self, state: &ardia_state::BrowserState, tab_id: &TabId) -> bool {
+        crate::control_tabs::held_by_cli(tab_id)
+            && crate::control_methods::eligible_tab(state, tab_id.as_str())
     }
 
     fn agent_holds(&self, tab_id: &TabId) -> bool {
@@ -1688,17 +1701,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn tab_capture(&self, tab_id: &TabId) -> Option<ardia_ui::host_data::CaptureBadge> {
-        if self.shared_tab(tab_id) {
-            return Some(ardia_ui::host_data::CaptureBadge::Screen);
-        }
-        let access = self
-            .bridge
-            .lock()
-            .runtime(tab_id)
-            .media_access
-            .unwrap_or_default();
-        let screen = access.screen || self.shows_popup_screen_capture(tab_id);
-        ardia_ui::host_data::capture_badge(access.camera, access.microphone, screen)
+        self.capture_badge_for(tab_id)
     }
 
     fn pin_dialog_open(&self, window_id: &WindowId) -> bool {

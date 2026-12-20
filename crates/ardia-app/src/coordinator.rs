@@ -34,6 +34,7 @@ mod host_commands;
 mod launch;
 mod links;
 mod new_tab;
+mod profile_waits;
 use crate::platform::coordinator_platform as platform;
 mod pump;
 mod quit;
@@ -145,6 +146,7 @@ pub struct AppCoordinator {
     pub(crate) web_notifier: OnceLock<Arc<dyn crate::notifications::Notifier>>,
     pub(crate) side: MainThread<RefCell<EngineSide>>,
     pub(crate) bridge: ardia_profile::strict::Mutex<Bridge>,
+    pub(crate) capture_possible: AtomicBool,
     pub(crate) platform: platform::State,
     effects: Mutex<Vec<ShellEffect>>,
     pub(crate) key_history: Mutex<crate::undo_reopen::KeyHistory>,
@@ -188,6 +190,7 @@ pub struct AppCoordinator {
     theme_bell: Arc<crate::plugins::v3::ThemeBell>,
     pub(crate) plugin_ui: Arc<crate::plugins::v3::ui::ChannelSink>,
     pub(crate) user_scripts: Mutex<Option<Arc<crate::user_scripts::UserScripts>>>,
+    pub(crate) control_gate: Arc<crate::control_doorbell::ControlGate>,
     control_socket: control_socket::ControlSocket,
     pub(crate) file_arms: Arc<crate::file_arms::FileArms>,
     pub(crate) retiring_owner: u64,
@@ -252,6 +255,7 @@ impl AppCoordinator {
                 parked: Vec::new(),
             })),
             bridge: ardia_profile::strict::Mutex::new(Bridge::default()),
+            capture_possible: AtomicBool::new(false),
             platform: platform::State::default(),
             effects: Mutex::new(Vec::new()),
             key_history: Mutex::default(),
@@ -293,6 +297,7 @@ impl AppCoordinator {
             theme_bell: Arc::default(),
             plugin_ui: Arc::default(),
             user_scripts: Mutex::new(None),
+            control_gate: Arc::default(),
             control_socket: Default::default(),
             file_arms: Arc::default(),
         });

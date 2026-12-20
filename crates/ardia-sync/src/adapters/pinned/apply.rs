@@ -209,10 +209,10 @@ pub fn park_back(
             match before.and_then(|b| b.tabs.iter().find(|p| p.id == t.pin_key())) {
                 Some(was) => {
                     let mut kept = was.clone();
-                    if kept.snapshot.url != t.url {
+                    if kept.snapshot.url != t.saved_url() {
                         kept.restore_from = None;
                     }
-                    kept.snapshot.url = t.url.clone();
+                    kept.snapshot.copy_link_from(t);
                     kept.snapshot.title = t.title.clone();
                     kept.snapshot.pin = t.pin.clone();
                     kept.snapshot.pinned_url = t.pinned_url.clone();
@@ -861,7 +861,7 @@ pub fn pinned_state(
                 if old.url != v.u {
                     tab.page.wake = None;
                 }
-                tab.url = v.u.clone();
+                tab.replace_synced_url(&v.u);
                 tab.title = v.ti.clone();
             }
             let key = tab.pin_key().to_owned();

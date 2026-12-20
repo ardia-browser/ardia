@@ -301,6 +301,10 @@ pub fn main() {
             settings::shoot_settings_in_each_language,
         ),
         (
+            "new-tab-command-bar-settings",
+            settings::shoot_new_tab_command_bar,
+        ),
+        (
             "browser-languages",
             settings::shoot_the_browser_window_in_each_language,
         ),
@@ -510,6 +514,10 @@ pub fn main() {
         (
             "on-launch-settings",
             settings::shoot_the_on_launch_choices_in_settings,
+        ),
+        (
+            "look-previews",
+            settings::shoot_the_look_previews_per_profile_color,
         ),
         ("pip-caption-settings", settings::shoot_pip_caption_settings),
         (

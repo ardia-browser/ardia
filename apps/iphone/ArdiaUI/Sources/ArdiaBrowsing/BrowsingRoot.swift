@@ -400,6 +400,7 @@ public struct BrowsingRoot: View {
       newTab: { model.openNewTabSearch(incognito: tab.isPrivate) },
       newIncognitoTab: { model.openNewTabSearch(incognito: true) },
       editAddress: {
+        model.isIncognito = tab.isPrivate
         model.send(.openSearch(SearchSession(anchor: .address, query: tab.state.url?.absoluteString ?? "", incognito: tab.isPrivate)))
       },
       pageMenu: { model.send(.present(.pageMenu)) },

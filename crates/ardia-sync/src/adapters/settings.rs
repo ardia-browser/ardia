@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use ardia_state::BrowserState;
@@ -17,7 +17,6 @@ pub const SETTING: &str = "set:";
 pub const CLEAN_UP_KEY: &str = "cleanUpInactiveTabsAfterMinutes";
 pub const LEGACY_CLEAN_UP_KEY: &str = "cleanUpInactiveTabsAfterHours";
 const TAB_SWITCHER_MODES: [&str; 2] = ["tabSwitcherOrder", "tabSwitcherView"];
-const STARTUP_REPLAY: &str = "settings-startup-replay";
 const APPLIED_SETTINGS: &str = "appliedSettings";
 
 pub fn synced_settings() -> impl Iterator<Item = &'static str> {
@@ -91,23 +90,6 @@ fn record_v(record: Option<&Value>) -> Option<Value> {
 pub struct SettingsAdapter {
     cx: CycleContext,
 }
-
-#[derive(PartialEq)]
-struct SettingAtStartup {
-    value: Option<Value>,
-    chosen_at: Option<f64>,
-}
-
-impl SettingAtStartup {
-    fn capture(state: &BrowserState, name: &str) -> Self {
-        Self {
-            value: state.settings.get(name),
-            chosen_at: state.settings_meta.chosen_at.get(name).copied(),
-        }
-    }
-}
-
-type StartupReplay = HashMap<String, SettingAtStartup>;
 
 pub fn chosen_since_synced<'a>(
     state: &BrowserState,
@@ -251,13 +233,17 @@ pub fn settings_patch(
     patch
 }
 
-fn apply_settings_patch(cx: &CycleContext, patch: SettingsPatch) -> bool {
+fn apply_settings_patch(
+    cx: &CycleContext,
+    patch: SettingsPatch,
+    choice_revisions: Vec<(String, u64)>,
+) -> bool {
     patch.is_empty()
         || cx
             .host
-            .dispatch(Action::UpdateSettings {
+            .dispatch(Action::ApplySyncedSettings {
                 patch,
-                from_sync: true,
+                choice_revisions,
             })
             .is_ok()
 }
@@ -279,19 +265,18 @@ impl Adapter for SettingsAdapter {
             kept.extend(
                 values
                     .keys()
-                    .filter(|key| chosen_after_apply(&state, cx.state(), key))
+                    .filter(|key| chosen_after_receipt(&state, cx.state(), key))
                     .cloned(),
             );
         }
-        let mut memory = self.cx.memory.lock();
-        let startup = memory.slot::<StartupReplay>(STARTUP_REPLAY);
-        startup.retain(|key, _| cx.state().unapplied.contains(key));
-        for (key, saved) in startup {
+        for key in &cx.state().unapplied {
+            let Some(revision) = queued_choice_revision(cx.state(), key) else {
+                continue;
+            };
             let name = setting_of(key);
-            let current = SettingAtStartup::capture(&state, name);
-            if current == *saved {
+            if state.settings_meta.choice_revision(name) == revision {
                 values.shift_remove(key);
-            } else if current.chosen_at.is_some() && state.settings_meta.chosen_here(name) {
+            } else if state.settings_meta.chosen_here(name) {
                 kept.insert(key.clone());
             }
         }
@@ -310,18 +295,36 @@ impl Adapter for SettingsAdapter {
         records: &ApplyRecords,
     ) -> bool {
         let changed: Vec<String> = changed.iter().cloned().collect();
-        let patch = settings_patch(&self.cx.host.state(), visible, &changed);
+        let state = self.cx.host.state();
+        let patch = settings_patch(&state, visible, &changed);
+        let choice_revisions = patch
+            .0
+            .iter()
+            .map(|(name, value)| {
+                let revision = queued_choice_revision(records.state(), &record_key(name))
+                    .filter(|_| state.settings.get(name).as_ref() != Some(value))
+                    .unwrap_or_else(|| state.settings_meta.choice_revision(name));
+                (name.clone(), revision)
+            })
+            .collect();
         let receipts: Vec<_> = changed
             .iter()
             .filter(|key| patch.contains(setting_of(key)))
             .filter_map(|key| {
                 let record = records.record(key)?;
-                applied_at(records.state(), key, &record.h)
-                    .is_none()
-                    .then(|| (key.clone(), json!({ "h": record.h, "at": records.now })))
+                let receipt = setting_receipt(records.state(), key);
+                receipt
+                    .is_none_or(|receipt| receipt.get("at").is_none())
+                    .then(|| {
+                        let revision = state.settings_meta.choice_revision(setting_of(key));
+                        (
+                            key.clone(),
+                            json!({ "h": record.h, "at": records.now, "choiceRevision": revision }),
+                        )
+                    })
             })
             .collect();
-        if !apply_settings_patch(&self.cx, patch) {
+        if !apply_settings_patch(&self.cx, patch, choice_revisions) {
             return false;
         }
         if !receipts.is_empty() {
@@ -349,28 +352,38 @@ fn record_newer_than_choice(meta: &SettingsMeta, name: &str, stamp: &str) -> boo
         .is_some_and(|at| hlc_wall(stamp) as f64 > *at)
 }
 
-fn applied_at(scope: &ScopeState, key: &str, stamp: &str) -> Option<i64> {
+fn setting_receipt<'a>(scope: &'a ScopeState, key: &str) -> Option<&'a Value> {
+    let stamp = &scope.records.get(key)?.h;
     let receipt = scope.other.get(APPLIED_SETTINGS)?.get(key)?;
-    if receipt.get("h")?.as_str()? != stamp {
-        return None;
-    }
-    receipt.get("at")?.as_i64()
+    (receipt.get("h")?.as_str()? == stamp).then_some(receipt)
 }
 
-fn chosen_after_apply(state: &BrowserState, scope: &ScopeState, key: &str) -> bool {
+fn queued_choice_revision(scope: &ScopeState, key: &str) -> Option<u64> {
+    let receipt = setting_receipt(scope, key)?;
+    if receipt.get("at").is_some() {
+        return None;
+    }
+    receipt.get("choiceRevision")?.as_u64()
+}
+
+fn chosen_after_receipt(state: &BrowserState, scope: &ScopeState, key: &str) -> bool {
     let name = setting_of(key);
     state.settings_meta.chosen_here(name)
-        && scope
-            .records
-            .get(key)
-            .and_then(|record| applied_at(scope, key, &record.h))
-            .is_some_and(|applied| {
-                state
-                    .settings_meta
-                    .chosen_at
-                    .get(name)
-                    .is_some_and(|chosen| *chosen > applied as f64)
-            })
+        && setting_receipt(scope, key).is_some_and(|receipt| {
+            if let Some(revision) = receipt.get("choiceRevision").and_then(Value::as_u64) {
+                return state.settings_meta.choice_revision(name) > revision;
+            }
+            receipt
+                .get("at")
+                .and_then(Value::as_i64)
+                .is_some_and(|applied| {
+                    state
+                        .settings_meta
+                        .chosen_at
+                        .get(name)
+                        .is_some_and(|chosen| *chosen > applied as f64)
+                })
+        })
 }
 
 fn legacy_record_v(record: &SyncRecord) -> Option<Value> {
@@ -389,7 +402,7 @@ fn settings_to_reapply(state: &BrowserState, scope: &ScopeState) -> Vec<String> 
             if chosen.contains(name)
                 && !inferred_mode(name)
                 && (!record_newer_than_choice(meta, name, &record.h)
-                    || chosen_after_apply(state, scope, &key))
+                    || chosen_after_receipt(state, scope, &key))
             {
                 return None;
             }
@@ -483,28 +496,38 @@ pub fn settle_from_saved_sync(
     };
     if !held.is_empty() {
         let keys: Vec<String> = held.keys().cloned().collect();
-        apply_settings_patch(cx, settings_patch(&state, &held, &keys));
+        apply_settings_patch(cx, settings_patch(&state, &held, &keys), Vec::new());
     }
     let held_keys: HashSet<String> = held.keys().cloned().collect();
     super::data_engine::edit_state(cx, move |state| {
         settled_retired_defaults(state, &|name| held_keys.contains(&record_key(name)))
     });
-    let mut startup = StartupReplay::new();
     if let Some(app) = app
         && settings_synced
     {
         let state = cx.host.state();
+        let mut receipts = app
+            .other
+            .get(APPLIED_SETTINGS)
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
         for key in settings_to_reapply(&state, app) {
-            startup.insert(
+            let revision = state.settings_meta.choice_revision(setting_of(&key));
+            let stamp = &app.records[&key].h;
+            receipts.insert(
                 key.clone(),
-                SettingAtStartup::capture(&state, setting_of(&key)),
+                json!({ "h": stamp, "choiceRevision": revision }),
             );
             if !app.unapplied.contains(&key) {
                 app.unapplied.push(key);
             }
         }
+        if !receipts.is_empty() {
+            app.other
+                .insert(APPLIED_SETTINGS.into(), Value::Object(receipts));
+        }
     }
-    *cx.memory.lock().slot::<StartupReplay>(STARTUP_REPLAY) = startup;
 }
 
 pub fn settle_without_sync(cx: &CycleContext) {
@@ -515,7 +538,7 @@ pub fn settle_without_sync(cx: &CycleContext) {
 mod tests {
     use super::*;
     use crate::adapters::data_engine::fake;
-    use crate::adapters::tests_support::{MemoryTransport, run_cycle};
+    use crate::adapters::tests_support::{MemoryTransport, run_cycle, run_cycle_with_clock};
     use ardia_state::settings::SettingsMeta;
 
     fn state_with(chosen: &[&str], patch: SettingsPatch) -> BrowserState {
@@ -687,16 +710,78 @@ mod tests {
     }
 
     #[test]
-    fn an_unpublished_hide_survives_restart_with_clock_skew() {
+    fn a_choice_after_the_last_extraction_is_not_overwritten_by_queued_replay() {
+        let name = "commandBarShowPinned";
+        let key = record_key(name);
+        let show = json!({ "v": true });
+        let (cx, _) = fake::context(BrowserState::default(), "AAAA");
+        let mut scope = ScopeState {
+            joined: true,
+            ..ScopeState::default()
+        };
+        scope.put_record(
+            &key,
+            SyncRecord {
+                h: ardia_state::sync_engine::format_hlc(61_000, 0, "BBBB"),
+                v: show.clone(),
+                o: ("BBBB".into(), 1),
+            },
+        );
+        scope.put_base(&key, canonical(&show));
+        settle_from_saved_sync(&cx, Some(&mut scope), true);
+        assert_eq!(scope.unapplied, vec![key.clone()]);
+        let mut replay = adapter(&cx);
+        let extracted = replay.extract(&ExtractContext::new(&scope, 1_000)).unwrap();
+        assert!(!extracted.values.contains_key(&key));
+
+        cx.host
+            .store()
+            .dispatch_at(
+                Action::UpdateSettings {
+                    patch: SettingsPatch::new().set(name, false),
+                    from_sync: false,
+                },
+                1_000,
+            )
+            .unwrap();
+        let changed = IndexSet::from([key.clone()]);
+        let records = ApplyRecords::new(&scope, 1_000, 0, true, &|| false);
+        assert!(!replay.apply(&scope.visible(SETTING), &changed, &records));
+        assert_eq!(cx.host.state().settings.get(name), Some(json!(false)));
+
+        let transport = MemoryTransport::default();
+        run_cycle_with_clock(
+            &transport,
+            "app",
+            &mut scope,
+            "AAAA",
+            vec![adapter(&cx)],
+            &|| 1_000,
+        );
+        assert!(scope.unapplied.is_empty());
+        assert_eq!(cx.host.state().settings.get(name), Some(json!(false)));
+        assert_eq!(scope.records[&key].v, json!({ "v": false }));
+    }
+
+    #[test]
+    fn an_unpublished_hide_survives_restart_at_or_before_the_receipt_time() {
         use ardia_state::persistence::session::{LoadOptions, session_from_doc};
         use ardia_state::sync_engine::format_hlc;
         use ardia_state::sync_engine::scope::start_rebase;
 
         let name = "commandBarShowPinned";
         let key = record_key(name);
-        let remote_time = ardia_state::store::now_ms() + 60_000;
+        let applied = 1_000;
+        let remote_time = applied + 60_000;
         let adapters = |cx: &CycleContext| vec![super::super::from_session(adapter(cx))];
-        for (rebasing, newer_record) in [(false, false), (true, false), (false, true)] {
+        for (rebasing, newer_record, offset) in [
+            (false, false, 1),
+            (false, false, 0),
+            (false, false, -400),
+            (true, false, 0),
+            (true, false, -400),
+            (false, true, 0),
+        ] {
             let transport = MemoryTransport::default();
             let (before, _) = fake::context(BrowserState::default(), "AAAA");
             let mut scope = ScopeState {
@@ -705,9 +790,17 @@ mod tests {
             };
             let show = json!({ "v": true });
             transport.inject_at("app", "BBBB", remote_time, vec![(&key, show.clone())]);
-            run_cycle(&transport, "app", &mut scope, "AAAA", adapters(&before));
+            run_cycle_with_clock(
+                &transport,
+                "app",
+                &mut scope,
+                "AAAA",
+                adapters(&before),
+                &|| applied,
+            );
             assert_eq!(before.host.state().settings.get(name), Some(json!(true)));
-            let local_time = ardia_state::store::now_ms() + 1;
+            assert_eq!(scope.other[APPLIED_SETTINGS][&key]["at"], json!(applied));
+            let local_time = applied + offset;
             assert!(local_time < remote_time);
             before
                 .host
@@ -741,7 +834,15 @@ mod tests {
                 start_rebase(&mut scope, None);
             }
             settle_from_saved_sync(&after, Some(&mut scope), true);
-            run_cycle(&transport, "app", &mut scope, "AAAA", adapters(&after));
+            assert_eq!(scope.unapplied.contains(&key), newer_record);
+            run_cycle_with_clock(
+                &transport,
+                "app",
+                &mut scope,
+                "AAAA",
+                adapters(&after),
+                &|| local_time,
+            );
 
             assert_eq!(
                 after.host.state().settings.get(name),

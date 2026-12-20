@@ -13,6 +13,13 @@ import org.junit.Test
 
 class SearchWidgetStyleTest {
     @Test
+    fun `keeping a widget requires a saved recovery record and confirmed work`() = runTest {
+        assertEquals(false, deferWidgetPlacement({ false }, { error("missing recovery record") }))
+        assertEquals(false, deferWidgetPlacement({ true }, { false }))
+        assertTrue(deferWidgetPlacement({ true }, { true }))
+    }
+
+    @Test
     fun `fallback recovery survives failed publication without any appearance edits`() {
         val prefs = MemorySharedPreferences()
         val before = SearchWidgetStyleStore.snapshot(prefs, 7)

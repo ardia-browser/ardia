@@ -109,8 +109,9 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
         val app = application as ArdiaRustApp
         setContent {
             ArdiaRustTheme(WidgetColors.systemTheme) {
+                val legacyHost = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
                 val firstPlacement = rememberSaveable(appWidgetId) {
-                    Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !SearchWidgetStyleStore.contains(app, appWidgetId)
+                    legacyHost && !SearchWidgetStyleStore.contains(app, appWidgetId)
                 }
                 var phase by rememberSaveable {
                     mutableStateOf(if (firstPlacement) WidgetPhase.Submitting else WidgetPhase.Editing)
@@ -128,23 +129,30 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                             }
                         }
                     }
-                    WidgetPhase.Submitting -> {
+                    WidgetPhase.Submitting, WidgetPhase.Deferring -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
-                        LaunchedEffect(appWidgetId) {
+                        LaunchedEffect(appWidgetId, phase) {
                             pendingRefresh?.cancelAndJoin()
-                            val submitted = submitWidgetUpdate(
-                                fallback = {
-                                    if (!ArdiaWidgets.isSearchWidget(app, appWidgetId)) return@submitWidgetUpdate false
-                                    val recorded = firstPlacement && withContext(Dispatchers.IO) {
-                                        SearchWidgetStyleStore.recordFallback(app, appWidgetId)
-                                    }
-                                    SearchWidgetRetry.enqueue(app, appWidgetId, replace = recorded)
-                                    recorded && ArdiaWidgets.publishInitialSearch(app, appWidgetId)
-                                },
-                                publish = { ArdiaWidgets.publishSearch(app, appWidgetId) },
-                            )
+                            val submitted = if (phase == WidgetPhase.Deferring) {
+                                deferWidgetPlacement(
+                                    record = { withContext(Dispatchers.IO) { SearchWidgetStyleStore.recordFallback(app, appWidgetId) } },
+                                    schedule = { SearchWidgetRetry.scheduleRecovery(app, appWidgetId) },
+                                )
+                            } else {
+                                submitWidgetUpdate(
+                                    fallback = {
+                                        if (!ArdiaWidgets.isSearchWidget(app, appWidgetId)) return@submitWidgetUpdate false
+                                        val recorded = legacyHost && withContext(Dispatchers.IO) {
+                                            SearchWidgetStyleStore.recordFallback(app, appWidgetId)
+                                        }
+                                        SearchWidgetRetry.enqueue(app, appWidgetId, replace = recorded)
+                                        recorded && ArdiaWidgets.publishInitialSearch(app, appWidgetId)
+                                    },
+                                    publish = { ArdiaWidgets.publishSearch(app, appWidgetId) },
+                                )
+                            }
                             when {
                                 !ArdiaWidgets.isSearchWidget(app, appWidgetId) -> finish()
                                 !submitted -> phase = WidgetPhase.Retry
@@ -158,11 +166,18 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                     }
                     WidgetPhase.Retry -> AlertDialog(
                         onDismissRequest = { finish() },
-                        text = { Text(stringResource(R.string.widget_update_failed)) },
+                        text = {
+                            Text(stringResource(if (legacyHost) R.string.widget_placement_failed else R.string.widget_update_failed))
+                        },
                         confirmButton = {
                             TextButton(onClick = closeEditor) { Text(stringResource(R.string.widget_retry)) }
                         },
                         dismissButton = {
+                            if (legacyHost) {
+                                TextButton(onClick = { phase = WidgetPhase.Deferring }) {
+                                    Text(stringResource(R.string.widget_keep))
+                                }
+                            }
                             TextButton(onClick = { finish() }) { Text(stringResource(android.R.string.cancel)) }
                         },
                     )
@@ -172,7 +187,10 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
     }
 }
 
-private enum class WidgetPhase { Editing, Submitting, Retry }
+private enum class WidgetPhase { Editing, Submitting, Deferring, Retry }
+
+internal suspend fun deferWidgetPlacement(record: suspend () -> Boolean, schedule: suspend () -> Boolean): Boolean =
+    record() && schedule()
 
 internal suspend fun submitWidgetUpdate(
     fallback: suspend () -> Boolean = { false },

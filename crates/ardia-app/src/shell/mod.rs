@@ -518,6 +518,7 @@ pub fn install(
         });
     }
     watch_closed_windows(coordinator.clone(), cx);
+    crate::window_roles::install_alert_restacking(&coordinator, cx);
     if crate::hidden_frames::nudges_hidden_windows(coordinator.config().background) {
         crate::hidden_frames::keep_drawing(cx);
     }

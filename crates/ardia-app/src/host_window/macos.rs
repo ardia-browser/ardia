@@ -9,7 +9,6 @@ use ardia_platform::{
     WindowGeometry, WindowRole, WindowStateFlag, WindowStateFlags,
 };
 use ardia_state::WindowId;
-use ardia_ui::host::UtilityWindowKind;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2::{class, msg_send, sel};
@@ -18,7 +17,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::coordinator::AppCoordinator;
 use crate::host_window::{CornerSample, KeyWindowOcclusion, MAX_FRAME_COORDINATE};
-use crate::window_roles::{FLOATING_LEVEL, NORMAL_LEVEL, utility_level};
+use crate::window_roles::{FLOATING_LEVEL, NORMAL_LEVEL, TrackedUtility};
 
 pub const FULL_SCREEN_MASK: usize = 1 << 14;
 const OCCLUSION_VISIBLE: usize = 1 << 1;
@@ -371,21 +370,27 @@ pub fn floats_above_other_apps(window: &mut gpui::Window) -> bool {
     window.is_kept_on_top()
 }
 
-pub fn settle_utility_level(window: &mut gpui::Window, kind: UtilityWindowKind, floating: bool) {
+pub fn settle_utility_level(window: &mut gpui::Window, kind: TrackedUtility, floating: bool) {
     if let Some(ns) = ns_window_of(window) {
         let current: isize = unsafe { msg_send![&*ns, level] };
-        if let Some(level) = utility_level(kind, current, floating) {
+        if let Some(level) = kind.level(current, floating) {
             unsafe {
                 let _: () = msg_send![&*ns, setLevel: level];
             }
         }
         return;
     }
-    if let Some(on) =
-        crate::window_roles::utility_keeps_on_top(kind, window.is_kept_on_top(), floating)
-    {
+    if let Some(on) = kind.keeps_on_top(window.is_kept_on_top(), floating) {
         window.set_keep_on_top(on);
     }
+}
+
+pub fn window_owner_handle(_window: &gpui::Window) -> Option<HostWindowHandle> {
+    None
+}
+
+pub fn set_window_owner(_window: &gpui::Window, _owner: HostWindowHandle) -> bool {
+    false
 }
 
 pub fn set_window_role(handle: HostWindowHandle, role: WindowRole) {

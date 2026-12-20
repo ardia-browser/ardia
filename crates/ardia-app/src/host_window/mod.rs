@@ -155,6 +155,66 @@ impl AppCoordinator {
         self.bridge.lock().gpui.get(window).copied()
     }
 
+    pub fn popup_opener(&self, window: &WindowId) -> Option<WindowId> {
+        self.bridge
+            .lock()
+            .engine_popups
+            .get(window)
+            .and_then(Clone::clone)
+    }
+
+    pub(crate) fn popup_opener_for(
+        &self,
+        kind: ardia_state::windows::WindowKind,
+    ) -> Option<WindowId> {
+        (kind == ardia_state::windows::WindowKind::LittleArdia)
+            .then(|| {
+                let state = self.store.snapshot();
+                self.command_window(&state)
+            })
+            .flatten()
+    }
+
+    pub(crate) fn register_adopted_window(
+        &self,
+        kind: ardia_state::windows::WindowKind,
+        state_window: &WindowId,
+        window: ardia_engine::EngineWindowId,
+        opener: Option<WindowId>,
+    ) {
+        let mut bridge = self.bridge.lock();
+        bridge.windows.insert(state_window.clone(), window);
+        bridge.engine_made_unshown.insert(state_window.clone());
+        bridge.engine_made.insert(state_window.clone());
+        if kind == ardia_state::windows::WindowKind::LittleArdia {
+            bridge.engine_popups.insert(state_window.clone(), opener);
+        }
+    }
+
+    pub(crate) fn refine_popup_opener(
+        &self,
+        popup: &WindowId,
+        opener: Option<ardia_engine::EngineTabId>,
+    ) {
+        let Some(owner) = opener
+            .and_then(|opener| self.state_tab(opener))
+            .and_then(|tab| self.window_of(&tab))
+            .filter(|owner| owner != popup)
+        else {
+            return;
+        };
+        if self
+            .bridge
+            .lock()
+            .set_engine_popup_owner(popup, owner.clone())
+        {
+            self.effect(crate::coordinator::ShellEffect::OwnPopup {
+                popup: popup.clone(),
+                owner,
+            });
+        }
+    }
+
     pub(crate) fn register_app_window(&self, window: &WindowId, handle: Option<HostWindowHandle>) {
         let mut bridge = self.bridge.lock();
         match handle {
@@ -171,6 +231,7 @@ impl AppCoordinator {
         let mut bridge = self.bridge.lock();
         bridge.app_windows.remove(window);
         bridge.gpui_geometry.remove(window);
+        bridge.forget_engine_popup(window);
         let removed = bridge.gpui.remove(window).is_some();
         bridge.mirror_escape_facts(window);
         removed
@@ -339,5 +400,5 @@ pub fn handoff_app_link_opened_from(tab: Option<ardia_state::TabId>) {
 
 pub use backend::{
     corner_sample, floats_above_other_apps, keep_above_other_apps, request_hidden_frame,
-    settle_utility_level, toggle_keep_on_top,
+    set_window_owner, settle_utility_level, toggle_keep_on_top, window_owner_handle,
 };

@@ -1830,18 +1830,11 @@ impl AppCoordinator {
             (_, NewBrowserKind::Popup) => WindowKind::LittleArdia,
             _ => WindowKind::Main,
         };
+        let opener = self.popup_opener_for(kind);
         let Some((state_window, _)) = self.open_window_for(kind, known.as_ref(), profile) else {
             return;
         };
-        {
-            let mut bridge = self.bridge.lock();
-            bridge.windows.insert(state_window.clone(), window);
-            bridge.engine_made_unshown.insert(state_window.clone());
-            bridge.engine_made.insert(state_window.clone());
-            if kind == WindowKind::LittleArdia {
-                bridge.engine_popups.insert(state_window.clone());
-            }
-        }
+        self.register_adopted_window(kind, &state_window, window, opener);
         self.wait_for_first_page(&state_window, kind, window);
         self.open_gpui_window(&state_window, kind, window);
         if let Some(native) = self.hosted_native_window(window) {
@@ -1918,6 +1911,7 @@ impl AppCoordinator {
             log::debug!("{tab} arrived in {window}, which has no Ardia window");
             return;
         };
+        self.refine_popup_opener(&state_window, opener);
         if let Some(known) = self.state_tab(tab) {
             let state = self.store.snapshot();
             let needs_slot = {
@@ -2689,7 +2683,7 @@ impl AppCoordinator {
                 bridge.app_windows.remove(gone);
                 bridge.engine_made_unshown.remove(gone);
                 bridge.engine_made.remove(gone);
-                bridge.engine_popups.remove(gone);
+                bridge.forget_engine_popup(gone);
             }
             (state_window, closing)
         };

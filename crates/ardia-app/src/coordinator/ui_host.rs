@@ -27,7 +27,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn opens_as_child_popup(&self, window: &WindowId) -> bool {
-        self.bridge.lock().engine_popups.contains(window)
+        self.bridge.lock().engine_popups.contains_key(window)
     }
 
     fn dispatch(&self, action: Action) {

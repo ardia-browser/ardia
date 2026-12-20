@@ -93,6 +93,7 @@ internal class InterruptedRestore(
     val sequence: Long,
     val limit: ULong? = null,
     origin: Page? = null,
+    val privateMode: Boolean = origin?.isPrivate ?: false,
 ) {
     val atCapacity get() = limit != null
     val message get() = when (limit) {
@@ -108,7 +109,7 @@ internal class InterruptedRestore(
         items: List<String> = selectors,
         version: Long = sequence,
         blocked: ULong? = limit,
-    ) = InterruptedRestore(host, items, version, blocked, origin)
+    ) = InterruptedRestore(host, items, version, blocked, origin, privateMode)
 }
 
 private data class SavedRules(
@@ -121,10 +122,11 @@ private data class SavedRules(
 internal fun matchingBackgroundPages(
     pages: Sequence<Page>,
     shown: Page?,
+    privateMode: Boolean,
     host: String,
     hostOf: (String?) -> String?,
 ): Sequence<Page> = pages.filter { candidate ->
-    candidate !== shown && candidate.state.value.let { it.isLive && hostOf(it.url) == host }
+    candidate !== shown && candidate.isPrivate == privateMode && candidate.state.value.let { it.isLive && hostOf(it.url) == host }
 }.distinctBy { it.id }
 
 internal class ZapWrites {
@@ -390,7 +392,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
                         writes.offer(InterruptedRestore(host, saved.removed, sequence, origin = target))
                     }
                 }
-                applyRules(host, saved.selectors, committed = true, origin = target)
+                applyRules(host, saved.selectors, privateMode = target.isPrivate, origin = target)
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -412,7 +414,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             try {
                 val saved = elements.restoreForHost(edit.host, edit.selectors)
                 writes.commit(edit.host, edit.selectors)
-                applyRules(edit.host, saved.selectors, committed = true, origin = edit.origin)
+                applyRules(edit.host, saved.selectors, privateMode = edit.privateMode, origin = edit.origin)
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -470,7 +472,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             append(";").append(ZapScripts.mark(model.highlighted.joinToString(",")))
             if (focus != null) append(";").append(ZapScripts.focus(focus, reduced))
         }
-        evaluate(target, script) {
+        evaluateRules(target, model.host, script) {
             if (focus != null && it == "0" && state.value === model) browser.notice("Item not on this page")
         }
     }
@@ -488,28 +490,37 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             return
         }
         if (!showing(target, host)) return
-        applyRules(host, selectors, committed = false)
+        applyRules(host, selectors)
     }
 
-    private fun applyRules(host: String, saved: List<String>, committed: Boolean, origin: Page? = null) {
+    private fun applyRules(host: String, saved: List<String>, privateMode: Boolean? = null, origin: Page? = null) {
         val selectors = saved.filter(ZapSelector::isClean)
         countsFlow.value = countsFlow.value + (host to saved.size)
         val target = browser.shownPage.value
         val script by lazy(LazyThreadSafetyMode.NONE) { ZapScripts.hide(selectors) }
-        if (committed) {
+        if (privateMode != null) {
             val tabs = browser.snapshot.value
-            val existing = (tabs.open.asSequence() + tabs.privates.asSequence()).mapNotNull { browser.pageOf(it.id) }
+            val existing = (if (privateMode) tabs.privates else tabs.open).asSequence().mapNotNull { browser.pageOf(it.id) }
             val pages = sequenceOf(origin, browser.peek.value?.page).filterNotNull() + existing
-            matchingBackgroundPages(pages, target, host, ::hostOf).forEach { evaluate(it, script) {} }
+            matchingBackgroundPages(pages, target, privateMode, host, ::hostOf).forEach {
+                evaluateRules(it, host, script) {}
+            }
+            if (target?.isPrivate != privateMode) return
         }
         if (target == null || !showing(target, host)) return
         val model = state.value
         if (page === target && model?.host == host) {
             val next = model.withHidden(saved)
             stateFlow.value = next
-            if (model.highlighted.isNotEmpty() || (committed && model.selector == null)) return render(target, next)
+            if (model.highlighted.isNotEmpty() || (privateMode != null && model.selector == null)) return render(target, next)
         }
-        evaluate(target, script) {}
+        evaluateRules(target, host, script) {}
+    }
+
+    private fun evaluateRules(target: Page, host: String, script: String, then: (String?) -> Unit) {
+        val url = target.state.value.url ?: return
+        if (hostOf(url) != host) return
+        evaluate(target, ZapScripts.forDocument(url, script), then)
     }
 
     private fun picked(target: Page, raw: String) {

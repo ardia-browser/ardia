@@ -206,7 +206,7 @@ class ElementZapTest {
     @Test
     fun deferredUndoKeepsItsOriginThroughRetriesAndUnrelatedEdits() {
         val type = Page::class.java
-        val page = Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, _, _ -> null } as Page
+        val page = Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, _ -> method.name == "isPrivate" } as Page
         val writes = ZapWrites()
         val host = "a.example"
         writes.deferUndo(host, ZapChange.Cleared(listOf("#old")), 5000uL, page)
@@ -218,6 +218,7 @@ class ElementZapTest {
         writes.commit(host, listOf("#other"))
         writes.finish(host)
         assertTrue(writes.interruptedRestore.value?.origin === page)
+        assertTrue(writes.interruptedRestore.value?.privateMode == true)
     }
 
     @Test
@@ -235,11 +236,12 @@ class ElementZapTest {
 
     @Test
     fun commitsReachOtherLiveTabsOnTheSiteOnce() {
-        fun tab(id: String, host: String, live: Boolean = true): Page {
+        fun tab(id: String, host: String, live: Boolean = true, privateMode: Boolean = false): Page {
             val type = Page::class.java
             val state = MutableStateFlow(PageState(url = host, isLive = live))
             return Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, _ ->
                 when (method.name) {
+                    "isPrivate" -> privateMode
                     "getId" -> id
                     "getState" -> state
                     else -> error(method.name)
@@ -249,8 +251,12 @@ class ElementZapTest {
         val host = "a.example"
         val shown = tab("shown", host)
         val origin = tab("origin", host)
-        val pages = sequenceOf(origin, shown, tab("third", host), origin, tab("other", "b.example"), tab("closed", host, false))
-        assertEquals(listOf("origin", "third"), matchingBackgroundPages(pages, shown, host) { it }.map { it.id }.toList())
+        val pages = sequenceOf(
+            origin, shown, tab("third", host), origin, tab("other", "b.example"),
+            tab("closed", host, false), tab("private", host, privateMode = true),
+        )
+        assertEquals(listOf("origin", "third"), matchingBackgroundPages(pages, shown, false, host) { it }.map { it.id }.toList())
+        assertEquals(listOf("private"), matchingBackgroundPages(pages, shown, true, host) { it }.map { it.id }.toList())
     }
 
     @Test
@@ -368,6 +374,13 @@ class ElementZapTest {
         assertEquals(listOf(hide, clear), cleared.copy(reviewing = false).history)
         assertEquals(listOf("#promo", "footer", ".banner"), clear.selectors)
         assertEquals(true, ZapState(saved.host, hidden = changed.hidden).history.isEmpty())
+    }
+
+    @Test
+    fun ruleDeliveryChecksTheDocumentBeforeRunningAnyPageCode() {
+        val url = "https://a.example/page?name=\"test\""
+        val script = ZapScripts.forDocument(url, "applyRules()")
+        assertEquals("if (window.location.href === ${ZapScripts.jsString(url)}) {\napplyRules()\n}", script)
     }
 
     @Test

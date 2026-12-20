@@ -980,6 +980,7 @@ impl AppCoordinator {
         }
         let mut bridge = self.bridge.lock();
         bridge.forget_closed_tabs(state);
+        crate::control_ops::tab_fork::forget_closed_clones(state);
         bridge
             .tab_pictures
             .release_unpainted(!state.windows.is_empty());
@@ -1454,8 +1455,10 @@ impl AppCoordinator {
                     engine.tab_command(engine_tab, ardia_engine::TabCommand::ExitExclusiveAccess);
             }
         }
+        self.follow_window_pages(state, window, engine_window);
         for tab in hidden_pages(state, window, &wanted) {
-            if self.engine_tab(&tab).is_some() {
+            if let Some(engine_tab) = self.engine_tab(&tab) {
+                self.park_hidden_page(engine_window, engine_tab, false);
                 continue;
             }
             let first = state
@@ -2303,7 +2306,7 @@ impl AppCoordinator {
             self.restore_through_engine(tab, &key, &listed.profile_id, engine);
             return None;
         }
-        if self.restore_saved_history(listed, engine) {
+        if self.restore_saved_history(listed, &listed.id, engine) {
             return None;
         }
         if self.engine_profile(&listed.profile_id) != Some(profile) {
@@ -2374,6 +2377,7 @@ impl AppCoordinator {
         let engine = engine.clone();
         let me = self.weak();
         let tab = tab.clone();
+        let key = TabId::new(key);
         self.spawn(async move {
             let saved = reply.await.ok();
             let entry = saved
@@ -2381,7 +2385,7 @@ impl AppCoordinator {
                 .and_then(|reply| reply.get("entry"))
                 .and_then(Value::as_i64);
             if let Some(me) = me.upgrade()
-                && me.finish_restore(&tab, generation, saved)
+                && me.finish_reopen_restore(&tab, &key, generation, saved, &folder, &engine)
                 && let Some(entry) = entry
             {
                 let _ = engine
@@ -2934,7 +2938,9 @@ impl AppCoordinator {
             listed.container_id.as_ref().map(|id| id.as_str()),
         ) {
             Ok(Some(engine_tab)) => {
-                self.bind_tab_in(copy, engine_tab, &listed.window_id, Some(profile))
+                self.bind_tab_in(copy, engine_tab, &listed.window_id, Some(profile));
+                self.bridge.lock().runtime_mut(copy).page_origin =
+                    crate::coordinator::PageOrigin::EngineCopy;
             }
             Ok(None) => log::debug!("the engine didn't copy {source}'s history"),
             Err(problem) => log::warn!("{source} couldn't be copied: {problem}"),

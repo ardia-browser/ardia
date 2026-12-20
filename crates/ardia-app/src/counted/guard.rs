@@ -72,6 +72,10 @@ const REVIEWED: &[(&str, &str)] = &[
     ("gpu_access/macos.rs new block", "per-event"),
     ("held_keys/macos.rs install block", "no-telemetry"),
     ("hidden_frames.rs nudge_on_demand executor", "per-event"),
+    (
+        "hidden_pages/macos.rs follow_shown_pages block",
+        "no-telemetry",
+    ),
     ("import.rs save_imported_folders thread", "no-telemetry"),
     (
         "import_readers/dia_tabs/macos.rs drain thread",
@@ -445,6 +449,8 @@ const BOUNDARIES: &[(&str, &str)] = &[
     ("cx.spawn(", "executor"),
     ("executor().spawn(", "executor"),
     ("executor.spawn(", "executor"),
+    ("executor.spawn_with_priority(", "executor"),
+    ("executor().spawn_with_priority(", "executor"),
     ("cx.defer(", "executor"),
     ("spawn_local(", "executor"),
     ("spawn_uncounted(", "uncounted"),

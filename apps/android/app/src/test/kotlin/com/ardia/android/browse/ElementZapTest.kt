@@ -287,6 +287,14 @@ class ElementZapTest {
     }
 
     @Test
+    fun retainedPageReceivesRecoveryOnlyAfterReturningToBrowsing() {
+        assertFalse(zapPageVisible(Surface.Deck, "a", "a"))
+        assertFalse(zapPageVisible(Surface.Start, "a", "a"))
+        assertFalse(zapPageVisible(Surface.Browsing, "b", "a"))
+        assertTrue(zapPageVisible(Surface.Browsing, "a", "a"))
+    }
+
+    @Test
     fun deckModeOverridesTheLastSelectedTabWithoutLosingPrivateRecovery() {
         val writes = ZapWrites()
         val edit = InterruptedRestore("private.example", listOf("#a"), 0L, privateMode = true)

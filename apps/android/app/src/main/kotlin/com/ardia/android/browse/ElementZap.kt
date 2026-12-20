@@ -191,13 +191,33 @@ object ZapScripts {
     (document.documentElement || document.body).appendChild(canvas);
     return canvas;
   };
+  var clipParent = function (el) {
+    var position = getComputedStyle(el).position;
+    if (position !== "absolute" && position !== "fixed") return el.parentElement;
+    for (var p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+      var style = getComputedStyle(p);
+      if (style.display === "contents") continue;
+      if (position === "absolute" && style.position !== "static") return p;
+      if (["transform", "translate", "rotate", "scale", "perspective", "filter", "backdropFilter"].some(function (key) {
+        return style[key] && style[key] !== "none";
+      }) || /layout|paint|strict|content/.test(style.contain) || style.contentVisibility === "auto" ||
+          /transform|perspective|filter|translate|rotate|scale/.test(style.willChange)) return p;
+    }
+    return null;
+  };
+  var propagatesOverflow = function (body, style) {
+    if (body !== document.body || body.parentElement !== document.documentElement) return false;
+    var root = getComputedStyle(document.documentElement);
+    return root.overflowX === "visible" && root.overflowY === "visible" &&
+      root.contain === "none" && style.contain === "none";
+  };
   var clipFor = function (parent, cache, viewport) {
     if (!parent || parent === document.documentElement) return viewport;
     if (cache.has(parent)) return cache.get(parent);
-    var clip = clipFor(parent.parentElement, cache, viewport);
+    var clip = clipFor(clipParent(parent), cache, viewport);
     var style = getComputedStyle(parent);
     var x = style.overflowX !== "visible", y = style.overflowY !== "visible";
-    if ((x || y) && parent.getClientRects().length) {
+    if ((x || y) && !propagatesOverflow(parent, style) && parent.getClientRects().length) {
       var box = parent.getBoundingClientRect();
       var sx = parent.offsetWidth ? box.width / parent.offsetWidth : 1;
       var sy = parent.offsetHeight ? box.height / parent.offsetHeight : 1;
@@ -225,7 +245,7 @@ object ZapScripts {
     if (resized) { c.width = cw; c.height = ch; }
     var clips = new Map(), viewport = {left:0, top:0, right:w, bottom:h};
     var rects = outlined.map(function (el) {
-      return {box:el.getBoundingClientRect(), clip:clipFor(el.parentElement, clips, viewport)};
+      return {box:el.getBoundingClientRect(), clip:clipFor(clipParent(el), clips, viewport)};
     });
     var changed = rects.some(function (r, i) {
       var last = previousRects[i];

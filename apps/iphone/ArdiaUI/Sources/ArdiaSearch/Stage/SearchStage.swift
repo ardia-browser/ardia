@@ -65,16 +65,17 @@ struct SearchStage: View {
     GeometryReader { proxy in
       let bar = commandBarPlacement(container: proxy)
       let safeTop = max(screenSpace.safeInsets.top - proxy.frame(in: .global).minY, 0)
+      let rows = SearchGeometry.phoneRows(container: proxy.size, height: fieldHeight, safeTop: safeTop, pinsReserve: pinsReserve)
       let field = bar.map { CGRect(x: $0.left, y: $0.top, width: $0.width, height: fieldHeight) }
-        ?? SearchGeometry.fieldFrame(container: proxy.size, height: fieldHeight, safeTop: safeTop)
+        ?? SearchGeometry.fieldFrame(container: proxy.size, height: fieldHeight, rows: rows)
       let lead = SearchGeometry.leadFrame(anchor: anchorFrame, field: field)
       ZStack(alignment: .bottom) {
         backdrop
         ZStack(alignment: .topLeading) {
           if let bar {
             commandPanel(bar, field: field, height: proxy.size.height)
-          } else if hasPhonePanel {
-            phonePanel(container: proxy.size, field: field, safeTop: safeTop)
+          } else {
+            phonePanel(container: proxy.size, field: field, rows: rows)
               .offset(y: reduceMotion ? 0 : (lead.minY - field.minY) * (1 - morph))
               .simultaneousGesture(dismissDrag(height: proxy.size.height, overList: true))
           }
@@ -139,8 +140,15 @@ struct SearchStage: View {
     )
   }
 
-  private var hasPhonePanel: Bool {
-    !commandBar && (!query.rows.isEmpty || query.showsIncognitoCaption || (query.showsPins && opened))
+  private var hasPhonePanel: Bool { !commandBar }
+
+  private var pinsReserve: CGFloat {
+    guard !query.incognito, query.context.currentPage == nil else { return 0 }
+    return SearchGeometry.pinsReserve(hasPins: !query.idle.pins.isEmpty)
+  }
+
+  private var pinActions: SearchPinActions {
+    SearchPinActions(open: openPin, copyLink: copy, share: share)
   }
 
   private var opened: Bool { machine.phase != .opening || morph > 0 }
@@ -150,46 +158,61 @@ struct SearchStage: View {
     return clarity.glass.tint(GlassTokens.searchPanelCloud.resolved(for: fieldScheme).color)
   }
 
-  private func companion(maxHeight: CGFloat? = nil, opensDownward: Bool) -> some View {
+  private func companion(width: CGFloat, placement: RowPlacement, inset: CGFloat, listTop: CGFloat) -> some View {
     SearchCompanion(
       query: query,
-      allowsPins: opened,
+      width: width,
+      allowsPins: opened && commandBar,
       menusLive: machine.phase == .open,
       fontScale: fontScale,
-      maxHeight: maxHeight,
-      opensDownward: opensDownward,
+      placement: placement,
+      inset: inset,
+      listTop: listTop,
       rowActions: rowActions,
-      pinActions: SearchPinActions(open: openPin, copyLink: copy, share: share),
+      pinActions: pinActions,
       close: { close(fromDrag: false) },
       scrolled: { listScroll = $0 }
     )
   }
 
-  private func phonePanel(container: CGSize, field: CGRect, safeTop: CGFloat) -> some View {
-    let available = max(container.height - safeTop - SearchGeometry.phoneTopMargin, 0)
-    let panelHeight = min(available, SearchGeometry.phoneMaxPanelHeight)
-    let width = container.width
-    let contentBottom = max(field.minY - SearchGeometry.fieldGap, 0)
+  private func phonePanel(container: CGSize, field: CGRect, rows: CGFloat) -> some View {
+    let gap = SearchGeometry.panelInset
     let tuck = SearchGeometry.keyboardTuck
     let panel = RoundedRectangle(cornerRadius: SearchGeometry.keyboardCornerRadius, style: .continuous)
-    let listMaxHeight = max(panelHeight - (container.height - contentBottom), 0)
-    return companion(maxHeight: listMaxHeight, opensDownward: false)
-      .frame(width: width)
-      .padding(.bottom, max(container.height - contentBottom, 0) + tuck)
-      .clipShape(panel)
-      .clarityGlass(panelGlass, clarity: clarity, in: panel)
-      .padding(.bottom, -tuck)
-      .modifier(MorphOpacity(progress: reduceMotion ? 1 : morph))
-      .opacity((reduceMotion ? crossfade : 1) * companionOpacity(height: container.height))
-      .allowsHitTesting(machine.isLive)
-      .frame(height: panelHeight, alignment: .bottom)
-      .frame(width: container.width, height: container.height, alignment: .bottom)
+    let showsPins = query.showsPins && opened
+    return VStack(spacing: 0) {
+      if showsPins {
+        SearchPinsRow(
+          pins: query.idle.pins,
+          width: container.width - 2 * gap,
+          columnLimit: PinMetrics.phoneColumns,
+          menusLive: machine.phase == .open,
+          actions: pinActions
+        )
+        .padding(.horizontal, gap)
+        .padding(.top, SearchGeometry.pinsTop)
+        .transition(.opacity)
+      }
+      Color.clear.frame(height: SearchGeometry.aboveField + field.height + SearchGeometry.belowField)
+      companion(width: container.width, placement: .phone, inset: gap, listTop: 0)
+        .frame(height: rows)
+    }
+    .frame(width: container.width)
+    .animation(Motion.snap.animation(reduceMotion: reduceMotion), value: showsPins)
+    .padding(.bottom, tuck)
+    .clipShape(panel)
+    .clarityGlass(panelGlass, clarity: clarity, in: panel)
+    .padding(.bottom, -tuck)
+    .modifier(MorphOpacity(progress: reduceMotion ? 1 : morph))
+    .opacity((reduceMotion ? crossfade : 1) * companionOpacity(height: container.height))
+    .allowsHitTesting(machine.isLive)
+    .frame(width: container.width, height: container.height, alignment: .bottom)
   }
 
   private func commandPanel(_ bar: DuoMetrics.CommandBarPlacement, field: CGRect, height: CGFloat) -> some View {
     let panel = RoundedRectangle(cornerRadius: Radius.panel, style: .continuous)
     let below = max(bar.maxHeight - field.height - SearchGeometry.fieldGap, 0)
-    return companion(opensDownward: true)
+    return companion(width: bar.width, placement: .commandBar, inset: Spacing.page, listTop: Spacing.tight)
       .opacity(companionOpacity(height: height))
       .allowsHitTesting(machine.isLive)
       .frame(width: bar.width, height: below)
@@ -330,7 +353,7 @@ struct SearchStage: View {
         change: { text, edit in query.update(text, isDeletion: edit == .deleted, isPaste: edit == .pasted) },
         submit: { apply(query.commitTyped()) },
         escape: { close(fromDrag: false) },
-        arrow: { up in query.moveHighlight(up: up, rowsBelowField: commandBar) },
+        arrow: { up in query.moveHighlight(up: up) },
         accept: { query.acceptCompletion() },
         dismissCompletion: { query.dismissCompletion() },
         acceptScope: {

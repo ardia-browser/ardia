@@ -425,7 +425,7 @@ struct SearchQueryTests {
     #expect(InlineCompletion.spoken(typed: "git", completion: "") == "git")
   }
 
-  @Test func `arrow keys walk up from the row nearest the field and return opens it`() async {
+  @Test func `the rows hang below the field, so Down walks into them and Up walks back out`() async {
     let query = makeQuery(omnibox: FakeOmnibox(remote: true))
     query.update("swift")
     await settle { sleeper.pending == 1 }
@@ -434,44 +434,17 @@ struct SearchQueryTests {
     sleeper.advance()
     await settle { query.rows.count == 3 }
     query.moveHighlight(up: true)
-    query.moveHighlight(up: true)
-    #expect(query.highlighted == 1)
-    query.moveHighlight(up: true)
-    query.moveHighlight(up: true)
-    #expect(query.highlighted == 2)
-    query.moveHighlight(up: false)
-    query.moveHighlight(up: false)
-    query.moveHighlight(up: false)
     #expect(query.highlighted == nil)
-    query.moveHighlight(up: true)
-    query.moveHighlight(up: true)
-    guard case .open(let url, _) = query.commitTyped() else {
-      Issue.record("expected the highlighted row to open")
-      return
-    }
-    #expect(url.url.hasSuffix("q=alpha"))
-  }
-
-  @Test func `under the command bar the rows hang below the field, so Down walks into them and Up walks back out`() async {
-    let query = makeQuery(omnibox: FakeOmnibox(remote: true))
-    query.update("swift")
-    await settle { sleeper.pending == 1 }
-    sleeper.advance()
-    await settle { sleeper.pending == 1 }
-    sleeper.advance()
-    await settle { query.rows.count == 3 }
-    query.moveHighlight(up: true, rowsBelowField: true)
-    #expect(query.highlighted == nil)
-    query.moveHighlight(up: false, rowsBelowField: true)
+    query.moveHighlight(up: false)
     #expect(query.highlighted == 0)
-    query.moveHighlight(up: false, rowsBelowField: true)
-    query.moveHighlight(up: false, rowsBelowField: true)
-    query.moveHighlight(up: false, rowsBelowField: true)
+    query.moveHighlight(up: false)
+    query.moveHighlight(up: false)
+    query.moveHighlight(up: false)
     #expect(query.highlighted == 2)
-    query.moveHighlight(up: true, rowsBelowField: true)
+    query.moveHighlight(up: true)
     #expect(query.highlighted == 1)
-    query.moveHighlight(up: true, rowsBelowField: true)
-    query.moveHighlight(up: true, rowsBelowField: true)
+    query.moveHighlight(up: true)
+    query.moveHighlight(up: true)
     #expect(query.highlighted == nil)
   }
 

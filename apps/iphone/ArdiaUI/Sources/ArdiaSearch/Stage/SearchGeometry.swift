@@ -5,7 +5,6 @@ nonisolated enum SearchGeometry {
   static let fieldBaseHeight: CGFloat = 47.5
   static let fieldMinimumHeight: CGFloat = 45
   static let fieldGap: CGFloat = Spacing.tight
-  static let fieldInset: CGFloat = fieldGap
   static let keyboardCornerRadius: CGFloat = 32
   static let keyboardTuck: CGFloat = 2 * keyboardCornerRadius
   static let fieldLeading: CGFloat = Spacing.small
@@ -14,10 +13,12 @@ nonisolated enum SearchGeometry {
   static let accessoryGlyph: CGFloat = 20 * SymbolSlot.pointsPerSide
   static let clearGap: CGFloat = Spacing.tight
   static let voiceLead: CGFloat = Spacing.small
-  static let phoneResultsTop: CGFloat = Spacing.small
-  static let phoneFadeHeight: CGFloat = Spacing.large
+  static let panelInset: CGFloat = Spacing.small
+  static let pinsTop: CGFloat = Spacing.small
+  static let aboveField: CGFloat = Spacing.small
+  static let belowField: CGFloat = Spacing.hairline
   static let phoneTopMargin: CGFloat = 88
-  static let phoneMaxPanelHeight: CGFloat = 310
+  static let phoneRowsHeight: CGFloat = 5.5 * RowMetrics.minHeight
   static let tuckDrop: CGFloat = 36
   static let hostLeading: CGFloat = 13
   static let noAnchorWidthShare: CGFloat = 0.6
@@ -29,12 +30,20 @@ nonisolated enum SearchGeometry {
     max(fieldBaseHeight * min(max(fontScale, 1), DynamicTypeCap.chrome), fieldMinimumHeight)
   }
 
-  static func fieldFrame(container: CGSize, height: CGFloat, safeTop: CGFloat) -> CGRect {
-    let gap = min(fieldInset, max(container.height - safeTop - height, 0))
-    return CGRect(
-      x: fieldInset,
-      y: max(container.height - gap - height, 0),
-      width: max(container.width - 2 * fieldInset, 0),
+  static func pinsReserve(hasPins: Bool) -> CGFloat {
+    hasPins ? pinsTop + PinMetrics.height : 0
+  }
+
+  static func phoneRows(container: CGSize, height: CGFloat, safeTop: CGFloat, pinsReserve: CGFloat) -> CGFloat {
+    let available = container.height - safeTop - phoneTopMargin - height - aboveField - belowField - pinsReserve
+    return max(min(phoneRowsHeight, available), 0)
+  }
+
+  static func fieldFrame(container: CGSize, height: CGFloat, rows: CGFloat) -> CGRect {
+    CGRect(
+      x: panelInset,
+      y: max(container.height - rows - belowField - height, 0),
+      width: max(container.width - 2 * panelInset, 0),
       height: height
     )
   }

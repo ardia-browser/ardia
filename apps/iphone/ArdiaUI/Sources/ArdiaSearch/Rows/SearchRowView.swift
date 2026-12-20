@@ -43,16 +43,14 @@ nonisolated enum SearchInk {
 nonisolated struct RowPlacement: Equatable, Sendable {
   let leadingInset: CGFloat
   let accessoryInset: CGFloat
-  let fieldBelow: Bool
 
   var textTrailing: CGFloat { leadingInset }
 
-  static let aboveField = RowPlacement(
+  static let phone = RowPlacement(
     leadingInset: SearchGeometry.fieldLeading,
-    accessoryInset: SearchGeometry.fieldTrailing,
-    fieldBelow: true
+    accessoryInset: SearchGeometry.fieldTrailing
   )
-  static let belowField = RowPlacement(leadingInset: Spacing.small, accessoryInset: 0, fieldBelow: false)
+  static let commandBar = RowPlacement(leadingInset: Spacing.small, accessoryInset: 0)
 }
 
 nonisolated enum SearchRowGroup: Hashable, Sendable {
@@ -82,7 +80,7 @@ nonisolated struct SearchRowSection: Identifiable, Equatable, Sendable {
 
   var id: String { "section:" + (entries.first?.row.id ?? "") }
 
-  static func split(_ rows: [SearchRow], nearestFirst: Bool) -> [SearchRowSection] {
+  static func split(_ rows: [SearchRow]) -> [SearchRowSection] {
     var sections: [SearchRowSection] = []
     for (index, row) in rows.enumerated() {
       let group = SearchRowGroup(row.kind)
@@ -93,8 +91,7 @@ nonisolated struct SearchRowSection: Identifiable, Equatable, Sendable {
         sections.append(SearchRowSection(group: group, entries: [entry]))
       }
     }
-    guard !nearestFirst else { return sections }
-    return sections.reversed().map { SearchRowSection(group: $0.group, entries: $0.entries.reversed()) }
+    return sections
   }
 }
 
@@ -202,7 +199,7 @@ struct SearchRowView: View, Equatable {
         .frame(width: RowMetrics.trailingSlot)
         .accessibilityLabel(device)
     case .currentPage:
-      Image(systemName: placement.fieldBelow ? "arrow.down.backward" : "arrow.up.backward")
+      Image(systemName: "arrow.up.backward")
         .font(.system(size: RowMetrics.trailingGlyph))
         .foregroundStyle(ink(SearchInk.rowIcon))
         .accessibilityHidden(true)

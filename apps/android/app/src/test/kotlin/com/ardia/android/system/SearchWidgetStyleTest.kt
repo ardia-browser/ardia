@@ -13,6 +13,31 @@ import org.junit.Test
 
 class SearchWidgetStyleTest {
     @Test
+    fun `fallback recovery survives failed publication without any appearance edits`() {
+        val prefs = MemorySharedPreferences()
+        val before = SearchWidgetStyleStore.snapshot(prefs, 7)
+        assertTrue(SearchWidgetStyleStore.recordFallback(prefs, 7))
+        SearchWidgetStyleStore.initialize(prefs, 7)
+        val current = SearchWidgetStyleStore.snapshot(prefs, 7)
+        assertEquals(null, current.version)
+        assertEquals(false, SearchWidgetStyleStore.submit(prefs, 7, before) { error("stale") })
+        assertTrue(runCatching { SearchWidgetStyleStore.submit(prefs, 7, current) { error("failed") } }.isFailure)
+        assertEquals(setOf(7), SearchWidgetStyleStore.recoveryIds(prefs))
+        assertTrue(SearchWidgetStyleStore.submit(prefs, 7, current) {})
+        assertTrue(SearchWidgetStyleStore.recoveryIds(prefs).isEmpty())
+    }
+
+    @Test
+    fun `a fallback and a later edit need only one recovery request`() {
+        val prefs = MemorySharedPreferences()
+        SearchWidgetStyleStore.recordFallback(prefs, 7)
+        SearchWidgetStyleStore.update(prefs, 7) { it.copy(transparency = 45) }
+        assertEquals(setOf(7), SearchWidgetStyleStore.recoveryIds(prefs))
+        assertTrue(SearchWidgetStyleStore.submit(prefs, 7, SearchWidgetStyleStore.snapshot(prefs, 7)) {})
+        assertTrue(SearchWidgetStyleStore.recoveryIds(prefs).isEmpty())
+    }
+
+    @Test
     fun `an older publication cannot acknowledge a newer pending edit`() {
         val prefs = MemorySharedPreferences()
         val old = SearchWidgetStyle(transparency = 12)

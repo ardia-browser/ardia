@@ -198,13 +198,26 @@ object SearchWidgetStyleStore {
 
     private const val PENDING = "pending_"
 
+    private const val FALLBACK = "fallback_"
+
     fun recover(context: Context) {
-        for (key in preferences(context).all.keys) {
-            if (!key.startsWith(PENDING)) continue
-            val id = key.removePrefix(PENDING).toIntOrNull() ?: continue
-            SearchWidgetRetry.enqueue(context, id)
-        }
+        for (id in recoveryIds(preferences(context))) SearchWidgetRetry.enqueue(context, id)
     }
+
+    internal fun recoveryIds(prefs: SharedPreferences): Set<Int> =
+        prefs.all.keys.mapNotNullTo(mutableSetOf()) { key ->
+            when {
+                key.startsWith(PENDING) -> key.removePrefix(PENDING).toIntOrNull()
+                key.startsWith(FALLBACK) -> key.removePrefix(FALLBACK).toIntOrNull()
+                else -> null
+            }
+        }
+
+    fun recordFallback(context: Context, id: Int) = recordFallback(preferences(context), id)
+
+    @Synchronized
+    internal fun recordFallback(prefs: SharedPreferences, id: Int): Boolean =
+        prefs.edit().putString(FALLBACK + id, UUID.randomUUID().toString()).commit()
 
     @Synchronized
     fun update(context: Context, appWidgetId: Int, change: (SearchWidgetStyle) -> SearchWidgetStyle): Boolean {
@@ -224,13 +237,19 @@ object SearchWidgetStyleStore {
         return true
     }
 
-    internal data class Snapshot(val style: SearchWidgetStyle, val version: String?)
+    internal data class Snapshot(val style: SearchWidgetStyle, val version: String?, val fallback: String?)
 
     internal fun snapshot(context: Context, id: Int) = snapshot(preferences(context), id)
 
     @Synchronized
-    internal fun snapshot(prefs: SharedPreferences, id: Int): Snapshot =
-        Snapshot(SearchWidgetStyle.fromJson(prefs.getString(key(id), null)), prefs.all[PENDING + id]?.toString())
+    internal fun snapshot(prefs: SharedPreferences, id: Int): Snapshot {
+        val values = prefs.all
+        return Snapshot(
+            SearchWidgetStyle.fromJson(values[key(id)] as? String),
+            values[PENDING + id]?.toString(),
+            values[FALLBACK + id] as? String,
+        )
+    }
 
     internal fun submit(context: Context, id: Int, snapshot: Snapshot, publish: () -> Unit): Boolean =
         submit(preferences(context), id, snapshot, publish)
@@ -239,7 +258,9 @@ object SearchWidgetStyleStore {
     internal fun submit(prefs: SharedPreferences, id: Int, expected: Snapshot, publish: () -> Unit): Boolean {
         if (snapshot(prefs, id) != expected) return false
         publish()
-        if (expected.version != null) prefs.edit().remove(PENDING + id).apply()
+        if (expected.version != null || expected.fallback != null) {
+            prefs.edit().remove(PENDING + id).remove(FALLBACK + id).apply()
+        }
         return true
     }
 
@@ -263,6 +284,6 @@ object SearchWidgetStyleStore {
 
     @Synchronized
     fun remove(context: Context, appWidgetId: Int) {
-        preferences(context).edit().remove(key(appWidgetId)).remove(PENDING + appWidgetId).commit()
+        preferences(context).edit().remove(key(appWidgetId)).remove(PENDING + appWidgetId).remove(FALLBACK + appWidgetId).commit()
     }
 }

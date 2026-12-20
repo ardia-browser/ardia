@@ -137,8 +137,11 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                             val submitted = submitWidgetUpdate(
                                 fallback = {
                                     if (!ArdiaWidgets.isSearchWidget(app, appWidgetId)) return@submitWidgetUpdate false
-                                    SearchWidgetRetry.enqueue(app, appWidgetId)
-                                    firstPlacement && ArdiaWidgets.publishInitialSearch(app, appWidgetId)
+                                    val recorded = firstPlacement && withContext(Dispatchers.IO) {
+                                        SearchWidgetStyleStore.recordFallback(app, appWidgetId)
+                                    }
+                                    SearchWidgetRetry.enqueue(app, appWidgetId, replace = recorded)
+                                    recorded && ArdiaWidgets.publishInitialSearch(app, appWidgetId)
                                 },
                                 publish = { ArdiaWidgets.publishSearch(app, appWidgetId) },
                             )

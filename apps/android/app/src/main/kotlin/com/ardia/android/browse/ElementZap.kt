@@ -147,11 +147,15 @@ object ZapScripts {
   var matches = document.querySelectorAll(valid.join(","));
   for (var i = 0; i < matches.length; i++) {
     var computed = window.getComputedStyle(matches[i]);
-    if (computed.display !== "none" && (computed.opacity !== "0" || computed.pointerEvents !== "none")) return -1;
+    if (computed.display === "none") continue;
+    if (computed.display === "contents" || computed.opacity !== "0" || computed.pointerEvents !== "none") return -1;
   }
   return valid.length;
 })(${jsArray(selectors)})
 """.trim()
+
+    fun hideSelection(selector: String, rules: List<String>): String =
+        "document.querySelector(${jsString(selector)}) ? (${hide(rules)}) : -1"
 
     val picker: String = """
 (function () {

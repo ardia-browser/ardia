@@ -1,5 +1,6 @@
 package com.ardia.android.browse
 
+import com.ardia.browser.PageState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -44,6 +45,41 @@ class ElementZapTest {
         gate.begin("tab")(true)
         assertTrue(gate.awaitFrame("tab"))
         assertFalse(epoch == gate.epoch("tab"))
+    }
+
+    @Test
+    fun loadCompletionKeepsCleanupPendingUntilAReplacementDocumentCommits() = runBlocking {
+        val gate = ZapCaptureGate<String>()
+        val original = PageState(visibleCommits = 3, loadCompletions = 8)
+        val complete = gate.begin("tab", original.visibleCommits)
+        val finished = original.copy(loadCompletions = 9)
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) { gate.awaitFrame("tab", finished.visibleCommits) }
+        assertFalse(waiting.isCompleted)
+        val replacement = finished.copy(visibleCommits = 4)
+        assertTrue(gate.awaitFrame("tab", replacement.visibleCommits))
+        assertFalse(waiting.await())
+        val next = gate.begin("tab", replacement.visibleCommits)
+        complete(true)
+        assertTrue(gate.needsCleanup("tab"))
+        next(true)
+        assertTrue(gate.awaitFrame("tab", replacement.visibleCommits))
+    }
+
+    @Test
+    fun cleanupWaitsForTheFinalHideRulesAndTheirFrame() = runBlocking {
+        val writes = ZapWrites()
+        val gate = ZapCaptureGate<String>()
+        assertTrue(writes.begin("example.org"))
+        val complete = gate.begin("tab")
+        val capture = async(start = CoroutineStart.UNDISPATCHED) { gate.awaitFrame("tab") }
+        val read = async(start = CoroutineStart.UNDISPATCHED) { writes.readRules("example.org") { listOf(".ad") } }
+        assertFalse(read.isCompleted)
+        writes.commit("example.org", listOf(".ad"))
+        writes.finish("example.org")
+        assertEquals(listOf(".ad"), read.await())
+        assertFalse(capture.isCompleted)
+        complete(true)
+        assertTrue(capture.await())
     }
 
     @Test

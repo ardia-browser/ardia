@@ -143,24 +143,27 @@ object ZapScripts {
       }
       previous.delete(el);
     };
+    var conceal = function (el) {
+      var value = el.style.display, priority = el.style.getPropertyPriority("display");
+      if (!previous.has(el)) previous.set(el, {value:value, priority:priority});
+      if (value !== "none" || priority !== "important") el.style.setProperty("display", "none", "important");
+    };
     var inline = function () {
       previous.forEach(function (_, el) { if (!el.isConnected) restore(el); });
-      valid.forEach(function (selector) {
-        document.querySelectorAll(selector).forEach(function (el) {
-          if (!previous.has(el) || el.style.display !== "none" || el.style.getPropertyPriority("display") !== "important") {
-            previous.set(el, {value:el.style.display, priority:el.style.getPropertyPriority("display")});
-          }
-          el.style.setProperty("display", "none", "important");
-        });
-      });
+      valid.forEach(function (selector) { document.querySelectorAll(selector).forEach(conceal); });
     };
-    var observer = new MutationObserver(inline);
+    var observer = new MutationObserver(function (records) {
+      if (records.some(function (record) { return record.type === "childList"; })) return inline();
+      records.forEach(function (record) {
+        if (previous.has(record.target) && record.target.isConnected) conceal(record.target);
+      });
+    });
     window.__ardiaHiddenWatch = {disconnect:function () {
       observer.disconnect();
       previous.forEach(function (_, el) { restore(el); });
     }};
     inline();
-    observer.observe(root, { childList: true, subtree: true });
+    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
   }
   return valid.length;
 })(${jsArray(selectors)})
@@ -209,7 +212,9 @@ object ZapScripts {
     if (body !== document.body || body.parentElement !== document.documentElement) return false;
     var root = getComputedStyle(document.documentElement);
     return root.overflowX === "visible" && root.overflowY === "visible" &&
-      root.contain === "none" && style.contain === "none";
+      root.contain === "none" && style.contain === "none" &&
+      (!root.contentVisibility || root.contentVisibility === "visible") &&
+      (!style.contentVisibility || style.contentVisibility === "visible");
   };
   var clipFor = function (parent, cache, viewport) {
     if (!parent || parent === document.documentElement) return viewport;

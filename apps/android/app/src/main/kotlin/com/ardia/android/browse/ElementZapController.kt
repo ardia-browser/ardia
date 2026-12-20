@@ -264,6 +264,9 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     private var revision = 0
     private var selectionEpoch = 0L
 
+    internal fun ownsVisiblePage(target: Page?): Boolean =
+        target != null && page === target && session?.host?.let { showing(target, it) } == true
+
     private fun showing(target: Page, host: String): Boolean =
         zapPageVisible(browser.surface.value, browser.snapshot.value.selectedId, target.id) &&
             browser.shownPage.value === target && hostOf(target.state.value.url) == host
@@ -280,9 +283,14 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
                 shown?.takeIf { zapPageVisible(surface, selected?.id, it.id) }
             }.distinctUntilChanged()
                 .flatMapLatest { shown ->
-                    shown?.state?.map { Triple(shown, it.url, it.loadCompletions) }?.distinctUntilChanged() ?: emptyFlow()
+                    shown?.state?.map { Triple(shown, it.url, it.loadCompletions) }?.distinctUntilChanged() ?: flowOf(null)
                 }
-                .collect { (shown, url, _) ->
+                .collectLatest { visible ->
+                    if (visible == null) {
+                        if (page != null) done()
+                        return@collectLatest
+                    }
+                    val (shown, url, _) = visible
                     val zapping = page
                     if (zapping != null && (shown !== zapping || hostOf(url) != session?.host)) done()
                     if (page === shown && browser.shownPage.value === shown && session?.host == hostOf(shown.state.value.url)) {

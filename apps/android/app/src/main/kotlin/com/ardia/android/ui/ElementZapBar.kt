@@ -41,6 +41,7 @@ import com.ardia.android.theme.ArdiaRustTheme
 import com.ardia.android.theme.appearanceOf
 import com.ardia.android.browse.ZapState
 import com.ardia.android.browse.zapNoticeMode
+import com.ardia.android.browse.zapPageVisible
 import com.ardia.design.ArdiaSymbols
 import com.ardia.design.ArdiaType
 import com.ardia.design.Spacing
@@ -57,9 +58,13 @@ fun ElementZapLayer(app: ArdiaRustApp) {
     val incognito by browser.incognito.collectAsState()
     val surface by browser.surface.collectAsState()
     val selected by browser.selectedTab.collectAsState()
+    val shown by browser.shownPage.collectAsState()
     val mode = zapNoticeMode(surface, selected?.isPrivate, incognito)
     ArdiaRustTheme(remember(values) { appearanceOf(values) }, incognito = mode == true) {
-        ElementZapOverlay(controller)
+        val target = shown
+        if (target != null && zapPageVisible(surface, selected?.id, target.id) && controller.ownsVisiblePage(target)) {
+            key(target) { ElementZapOverlay(controller) }
+        }
         interrupted?.takeIf { it.privateMode == mode }?.let { edit ->
             val notices = remember(edit) { SnackbarHostState() }
             LaunchedEffect(edit) {

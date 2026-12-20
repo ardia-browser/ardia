@@ -213,11 +213,12 @@ object SearchWidgetStyleStore {
             }
         }
 
-    fun recordFallback(context: Context, id: Int) = recordFallback(preferences(context), id)
+    fun recordFallback(context: Context, id: Int) =
+        recordFallback(preferences(context), id) { ArdiaWidgets.isSearchWidget(context, id) }
 
     @Synchronized
-    internal fun recordFallback(prefs: SharedPreferences, id: Int): Boolean =
-        prefs.edit().putString(FALLBACK + id, UUID.randomUUID().toString()).commit()
+    internal fun recordFallback(prefs: SharedPreferences, id: Int, isBound: () -> Boolean): Boolean =
+        isBound() && prefs.edit().putString(FALLBACK + id, UUID.randomUUID().toString()).commit()
 
     @Synchronized
     fun update(context: Context, appWidgetId: Int, change: (SearchWidgetStyle) -> SearchWidgetStyle): Boolean {

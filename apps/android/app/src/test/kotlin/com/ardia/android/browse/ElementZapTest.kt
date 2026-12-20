@@ -425,6 +425,13 @@ class ElementZapTest {
     }
 
     @Test
+    fun dissolveUsesOnlyTheReceivingDocumentsSelection() {
+        assertTrue(ZapScripts.picker.contains("takeSelection: function"))
+        assertTrue(ZapScripts.dissolve.contains("picker.takeSelection()"))
+        assertFalse(ZapScripts.dissolve.contains("querySelector"))
+    }
+
+    @Test
     fun scriptsEmbedSelectorsAsSafeJavaScriptStrings() {
         assertEquals("\"a[title=\\\"x\\\"]\"", ZapScripts.jsString("a[title=\"x\"]"))
         assertEquals("\"\\u003c/script>\\\\\"", ZapScripts.jsString("</script>\\"))

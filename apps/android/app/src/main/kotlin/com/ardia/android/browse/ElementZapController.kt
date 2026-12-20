@@ -344,9 +344,8 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             stateFlow.value = state.value?.let { if (!result.inserted) it else it.record(ZapChange.Hidden(selector)) }
             current.pick(emptyList())
             revision++
-            evaluate(target, ZapScripts.mark(null)) {}
             publish(current, 0)
-            val particles = withTimeoutOrNull(500L) { evaluateNow(target, ZapScripts.forDocument(url, ZapScripts.dissolve(selector))) }
+            val particles = withTimeoutOrNull(500L) { evaluateNow(target, ZapScripts.forDocument(url, ZapScripts.dissolve)) }
             if ((particles?.toIntOrNull() ?: 0) > 0) delay(95L)
             saved
         }

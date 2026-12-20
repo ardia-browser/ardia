@@ -23,17 +23,17 @@ pub(super) fn replaying(replay: impl FnOnce()) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SubmitEnd {
     Reached,
-    Queued,
+    Waiting(Stage),
     Dropped,
     Untouched,
 }
 
 impl SubmitEnd {
-    pub(super) fn of(submitted: bool, outcome: &Outcome, queued_keys: usize) -> Self {
-        match outcome {
-            Outcome::Go { .. } => SubmitEnd::Reached,
+    pub(super) fn of(submitted: bool, outcome: &Outcome, waiting: Option<Stage>) -> Self {
+        match (outcome, waiting) {
+            (Outcome::Go { .. }, _) => SubmitEnd::Reached,
             _ if !submitted => SubmitEnd::Untouched,
-            Outcome::Stay if queued_keys > 0 => SubmitEnd::Queued,
+            (Outcome::Stay, Some(stage)) => SubmitEnd::Waiting(stage),
             _ => SubmitEnd::Dropped,
         }
     }
@@ -64,19 +64,20 @@ impl BrowserWindowView {
         if !self.panel.queue_key(*key) {
             return false;
         }
-        let end = SubmitEnd::of(submitted, &Outcome::Stay, self.panel.queued_keys());
+        let end = SubmitEnd::of(submitted, &Outcome::Stay, self.panel.submit_waiting());
         self.finish_submit(end, window);
         true
     }
 
-    fn finish_submit(&self, end: SubmitEnd, window: &Window) {
+    fn finish_submit(&mut self, end: SubmitEnd, window: &Window) {
         let number = window_number(window);
         match end {
             SubmitEnd::Reached => {
                 expect::fulfil_window(Kind::SubmitNavigate, number);
             }
-            SubmitEnd::Queued => {
-                expect::advance_window(Kind::SubmitNavigate, number, Stage::Queued);
+            SubmitEnd::Waiting(stage) => {
+                expect::advance_window(Kind::SubmitNavigate, number, stage);
+                self.panel.await_submit(number);
             }
             SubmitEnd::Dropped => {
                 expect::cancel_window(Kind::SubmitNavigate, number);
@@ -94,7 +95,7 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let end = SubmitEnd::of(submitted, &outcome, self.panel.queued_keys());
+        let end = SubmitEnd::of(submitted, &outcome, self.panel.submit_waiting());
         if end != SubmitEnd::Reached {
             self.finish_submit(end, window);
         }
@@ -110,17 +111,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_submit_that_stays_with_keys_queued_keeps_waiting() {
+    fn only_a_submit_that_stays_waiting_on_the_index_or_a_provider_keeps_waiting() {
         let go = Outcome::Go {
             url: String::new(),
             disposition: crate::omnibox::Disposition::Current,
         };
-        assert_eq!(SubmitEnd::of(false, &go, 0), SubmitEnd::Reached);
-        assert_eq!(SubmitEnd::of(true, &Outcome::Stay, 1), SubmitEnd::Queued);
-        assert_eq!(SubmitEnd::of(true, &Outcome::Stay, 0), SubmitEnd::Dropped);
-        assert_eq!(SubmitEnd::of(true, &Outcome::Close, 0), SubmitEnd::Dropped);
+        let (queued, provider) = (Some(Stage::Queued), Some(Stage::Provider));
+        assert_eq!(SubmitEnd::of(false, &go, None), SubmitEnd::Reached);
         assert_eq!(
-            SubmitEnd::of(false, &Outcome::Stay, 3),
+            SubmitEnd::of(true, &Outcome::Stay, queued),
+            SubmitEnd::Waiting(Stage::Queued)
+        );
+        assert_eq!(
+            SubmitEnd::of(true, &Outcome::Stay, provider),
+            SubmitEnd::Waiting(Stage::Provider)
+        );
+        assert_eq!(
+            SubmitEnd::of(true, &Outcome::Stay, None),
+            SubmitEnd::Dropped
+        );
+        assert_eq!(
+            SubmitEnd::of(true, &Outcome::Close, queued),
+            SubmitEnd::Dropped
+        );
+        assert_eq!(
+            SubmitEnd::of(false, &Outcome::Stay, queued),
             SubmitEnd::Untouched
         );
         assert!(submits(&PanelMsg::Go));

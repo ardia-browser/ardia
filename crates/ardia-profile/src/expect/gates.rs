@@ -43,12 +43,21 @@ impl Gate {
 pub struct Entry {
     slot: Option<u8>,
     serial: u32,
+    period: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Waiter {
+    serial: u32,
+    at_ns: u64,
+    period: u32,
 }
 
 #[derive(Clone, Copy)]
 struct Queue {
-    entries: [Option<(u32, u64)>; TRACKED],
+    entries: [Option<Waiter>; TRACKED],
     untracked: u32,
+    untracked_earlier: u32,
     reported_serial: Option<u32>,
     last_report_ns: Option<u64>,
 }
@@ -57,26 +66,33 @@ impl Queue {
     const EMPTY: Queue = Queue {
         entries: [None; TRACKED],
         untracked: 0,
+        untracked_earlier: 0,
         reported_serial: None,
         last_report_ns: None,
     };
 
-    fn depth(&self) -> u32 {
-        self.entries.iter().flatten().count() as u32 + self.untracked
-    }
-
-    fn oldest(&self) -> Option<(u32, u64)> {
+    fn current(&self, period: u32) -> impl Iterator<Item = &Waiter> {
         self.entries
             .iter()
             .flatten()
-            .min_by_key(|(_, at)| *at)
-            .copied()
+            .filter(move |waiter| waiter.period == period)
+    }
+
+    fn depth(&self, period: u32) -> u32 {
+        self.current(period).count() as u32 + self.untracked
+    }
+
+    fn oldest(&self, period: u32) -> Option<(u32, u64)> {
+        self.current(period)
+            .min_by_key(|waiter| waiter.at_ns)
+            .map(|waiter| (waiter.serial, waiter.at_ns))
     }
 }
 
 pub struct Gates {
     queues: [Queue; GATES],
     serial: u32,
+    period: u32,
     reported: u8,
 }
 
@@ -91,45 +107,62 @@ impl Gates {
         Self {
             queues: [Queue::EMPTY; GATES],
             serial: 0,
+            period: 0,
             reported: 0,
         }
     }
 
     pub fn depth(&self, gate: Gate) -> u32 {
-        self.queues[gate as usize].depth()
+        self.queues[gate as usize].depth(self.period)
+    }
+
+    pub fn consent_changed(&mut self) {
+        self.period = self.period.wrapping_add(1);
+        for queue in &mut self.queues {
+            queue.untracked_earlier = queue.untracked_earlier.saturating_add(queue.untracked);
+            queue.untracked = 0;
+        }
     }
 
     pub fn enter(&mut self, gate: Gate, now_ns: u64) -> Entry {
         self.serial = self.serial.wrapping_add(1);
+        let entry = Entry {
+            slot: None,
+            serial: self.serial,
+            period: self.period,
+        };
         let queue = &mut self.queues[gate as usize];
         match queue.entries.iter().position(Option::is_none) {
             Some(slot) => {
-                queue.entries[slot] = Some((self.serial, now_ns));
+                queue.entries[slot] = Some(Waiter {
+                    serial: entry.serial,
+                    at_ns: now_ns,
+                    period: entry.period,
+                });
                 Entry {
                     slot: Some(slot as u8),
-                    serial: self.serial,
+                    ..entry
                 }
             }
             None => {
                 queue.untracked = queue.untracked.saturating_add(1);
-                Entry {
-                    slot: None,
-                    serial: self.serial,
-                }
+                entry
             }
         }
     }
 
     pub fn leave(&mut self, gate: Gate, entry: Entry) {
+        let current = entry.period == self.period;
         let queue = &mut self.queues[gate as usize];
         match entry.slot {
             Some(slot) => {
                 let held = &mut queue.entries[usize::from(slot)];
-                if held.is_some_and(|(serial, _)| serial == entry.serial) {
+                if held.is_some_and(|waiter| waiter.serial == entry.serial) {
                     *held = None;
                 }
             }
-            None => queue.untracked = queue.untracked.saturating_sub(1),
+            None if current => queue.untracked = queue.untracked.saturating_sub(1),
+            None => queue.untracked_earlier = queue.untracked_earlier.saturating_sub(1),
         }
     }
 
@@ -137,16 +170,17 @@ impl Gates {
         self.queues
             .iter()
             .filter_map(|queue| {
-                let (serial, at) = queue.oldest()?;
+                let (serial, at) = queue.oldest(self.period)?;
                 (queue.reported_serial != Some(serial)).then(|| at.saturating_add(STUCK_AFTER_NS))
             })
             .min()
     }
 
     pub fn tick(&mut self, now_ns: u64, mut found: impl FnMut(Map<String, Value>)) {
+        let period = self.period;
         for gate in Gate::ALL {
             let queue = &mut self.queues[gate as usize];
-            let Some((serial, at)) = queue.oldest() else {
+            let Some((serial, at)) = queue.oldest(period) else {
                 continue;
             };
             let held = now_ns.saturating_sub(at);
@@ -166,7 +200,7 @@ impl Gates {
             found(Map::from_iter([
                 ("gate".into(), gate.name().into()),
                 ("oldest_ms".into(), held_bucket_ms(held).into()),
-                ("depth".into(), queue.depth().into()),
+                ("depth".into(), queue.depth(period).into()),
             ]));
         }
     }

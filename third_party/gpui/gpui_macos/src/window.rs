@@ -3226,7 +3226,7 @@ impl PlatformWindow for MacWindow {
             key: window.isKeyWindow(),
             main: window.isMainWindow(),
             on_screen: window.isVisible() && visibility(&state).is_visible(),
-            display_link_attached: state.renderer.is_display_link_attached(),
+            display_link_attached: state.frame_source_attached(),
             drawables_parked: state.drawable_parking.is_parked(),
             pending_presents: state
                 .unpresented_frames
@@ -3561,12 +3561,7 @@ impl PlatformWindow for MacWindow {
         }
         let presentation =
             first_frame::Presentation::first(lock.host.is_some(), lock.native_window().isVisible());
-        let attached = match &lock.frame_source {
-            FrameSource::Metal(frames) => frames.is_attached(),
-            FrameSource::DisplayLink(source) => {
-                source.as_ref().is_some_and(WindowFrameSource::is_attached)
-            }
-        };
+        let attached = lock.frame_source_attached();
         if attached {
             lock.stop_display_link();
         }
@@ -5286,6 +5281,17 @@ pub(crate) extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_even
         }
 
         gesture_present::dispatch_event(&window_state, lock, native_event, event, gesture_phase);
+    }
+}
+
+impl MacWindowState {
+    fn frame_source_attached(&self) -> bool {
+        match &self.frame_source {
+            FrameSource::Metal(frames) => frames.is_attached(),
+            FrameSource::DisplayLink(source) => {
+                source.as_ref().is_some_and(WindowFrameSource::is_attached)
+            }
+        }
     }
 }
 

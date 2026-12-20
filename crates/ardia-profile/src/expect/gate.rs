@@ -43,7 +43,8 @@ impl Eq for Held {}
 impl Drop for Held {
     fn drop(&mut self) {
         if let Some(entry) = self.entry.take() {
-            WATCHDOG.lock().gates.leave(self.gate, entry);
+            let gate = self.gate;
+            with_watchdog(|watchdog, _| watchdog.gates.leave(gate, entry));
         }
     }
 }

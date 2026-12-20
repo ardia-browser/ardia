@@ -197,7 +197,7 @@ fn write_trace(write: fn(&Path) -> std::io::Result<usize>) {
 
 pub fn stop() {
     STOPPING.store(true, Ordering::SeqCst);
-    expect::quitting(wall_ms());
+    expect::quitting(wall_ms(), current_epoch().as_deref());
     freeze::stop_watching();
     wake_reporter();
     write_trace(trace::finish);
@@ -229,16 +229,24 @@ fn sooner(wait: Option<Duration>, due_ns: Option<u64>) -> Option<Duration> {
     }
 }
 
+fn current_epoch() -> Option<String> {
+    let (consent, _) = TELEMETRY.lock().ok().and_then(|slot| slot.clone())?;
+    consent().filter(|epoch| !epoch.is_empty())
+}
+
 fn send_expectations(now_ns: u64) -> usize {
-    let events = expect::drain(now_ns);
-    if events.is_empty() {
-        return 0;
-    }
     let wired = TELEMETRY.lock().ok().and_then(|slot| slot.clone());
-    let Some((consent, sink)) = wired else {
-        return 0;
+    let epoch = wired
+        .as_ref()
+        .and_then(|(consent, _)| consent())
+        .filter(|epoch| !epoch.is_empty());
+    let delivery = match (&wired, epoch.as_deref()) {
+        (None, _) => expect::Delivery::Unwired,
+        (Some(_), None) => expect::Delivery::Off,
+        (Some(_), Some(epoch)) => expect::Delivery::On(epoch),
     };
-    let Some(epoch) = consent().filter(|epoch| !epoch.is_empty()) else {
+    let events = expect::drain(now_ns, delivery);
+    let (Some((_, sink)), Some(epoch)) = (wired, epoch) else {
         return 0;
     };
     let sent = events.len();

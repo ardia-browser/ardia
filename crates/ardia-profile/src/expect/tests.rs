@@ -11,6 +11,7 @@ mod walk;
 
 const MS: u64 = 1_000_000;
 const T0: u64 = 1_000 * MS;
+const ON: Delivery<'static> = Delivery::On("epoch");
 
 const STUCK_FIELDS: [&str; 17] = [
     "kind",
@@ -61,8 +62,17 @@ fn only_allowed_fields(fields: &Map<String, Value>) {
 fn name_is_enum(name: &str, value: &Value) -> bool {
     let allowed: &[&str] = match name {
         "kind" => &["window_first_frame", "focus_follow", "submit_navigate"],
-        "stage" => &["started", "queued", "dispatched"],
-        "window_kind" => &["main", "little", "private", "settings"],
+        "stage" => &["started", "queued", "provider"],
+        "window_kind" => &[
+            "main",
+            "little",
+            "private",
+            "settings",
+            "onboarding",
+            "import",
+            "intro",
+            "inspector",
+        ],
         _ => &[],
     };
     value.as_str().is_some_and(|text| allowed.contains(&text))
@@ -73,7 +83,7 @@ fn a_private_window_that_draws_in_time_reports_nothing() {
     let mut watchdog = Watchdog::new();
     watchdog.window_opened(7, Category::Private, T0);
     watchdog.presented(7, T0 + 1_900 * MS);
-    assert!(watchdog.drain(T0 + 10_000 * MS).is_empty());
+    assert!(watchdog.drain(T0 + 10_000 * MS, ON).is_empty());
     assert_eq!(watchdog.registry.tally().fulfilled, 1);
 }
 
@@ -86,8 +96,8 @@ fn a_private_window_with_no_first_frame_is_reported_once_at_two_seconds() {
         health.focus.gpui_active = true;
         health.queued_keys = 3;
     });
-    assert!(watchdog.drain(T0 + 1_999 * MS).is_empty());
-    let events = watchdog.drain(T0 + 2_000 * MS);
+    assert!(watchdog.drain(T0 + 1_999 * MS, ON).is_empty());
+    let events = watchdog.drain(T0 + 2_000 * MS, ON);
     let stuck = named(&events, STUCK_EVENT);
     assert_eq!(stuck.len(), 1);
     only_allowed_fields(stuck[0]);
@@ -99,7 +109,7 @@ fn a_private_window_with_no_first_frame_is_reported_once_at_two_seconds() {
     assert_eq!(stuck[0]["ardia_focused"], false);
     assert_eq!(stuck[0]["queued_keys"], 3);
     assert_eq!(stuck[0]["last_frame_age_ms"], Value::Null);
-    assert!(watchdog.drain(T0 + 60_000 * MS).is_empty());
+    assert!(watchdog.drain(T0 + 60_000 * MS, ON).is_empty());
 }
 
 #[test]
@@ -110,11 +120,11 @@ fn focus_follow_is_fulfilled_by_ardia_focus_or_reported_after_half_a_second() {
     watchdog
         .registry
         .fulfil_where(Kind::FocusFollow, |surface| surface.window == 3);
-    assert!(watchdog.drain(T0 + 600 * MS).is_empty());
+    assert!(watchdog.drain(T0 + 600 * MS, ON).is_empty());
 
     watchdog.expect(Kind::FocusFollow, main, T0 + 1_000 * MS);
-    assert!(watchdog.drain(T0 + 1_499 * MS).is_empty());
-    let events = watchdog.drain(T0 + 1_500 * MS);
+    assert!(watchdog.drain(T0 + 1_499 * MS, ON).is_empty());
+    let events = watchdog.drain(T0 + 1_500 * MS, ON);
     let stuck = named(&events, STUCK_EVENT);
     assert_eq!(stuck.len(), 1);
     assert_eq!(stuck[0]["kind"], "focus_follow");
@@ -132,7 +142,7 @@ fn submit_navigate_is_fulfilled_at_the_coordinator_or_reported_with_its_stage() 
         .expect("token");
     assert!(watchdog.registry.fulfil(token));
     assert!(!watchdog.registry.fulfil(token));
-    assert!(watchdog.drain(T0 + 5_000 * MS).is_empty());
+    assert!(watchdog.drain(T0 + 5_000 * MS, ON).is_empty());
 
     let token = watchdog
         .expect(Kind::SubmitNavigate, private, T0 + 6_000 * MS)
@@ -142,8 +152,8 @@ fn submit_navigate_is_fulfilled_at_the_coordinator_or_reported_with_its_stage() 
         watchdog.expect(Kind::SubmitNavigate, private, T0 + 6_400 * MS),
         Some(token)
     );
-    assert!(named(&watchdog.drain(T0 + 6_999 * MS), STUCK_EVENT).is_empty());
-    let events = watchdog.drain(T0 + 7_000 * MS);
+    assert!(named(&watchdog.drain(T0 + 6_999 * MS, ON), STUCK_EVENT).is_empty());
+    let events = watchdog.drain(T0 + 7_000 * MS, ON);
     let stuck = named(&events, STUCK_EVENT);
     assert_eq!(stuck.len(), 1);
     assert_eq!(stuck[0]["kind"], "submit_navigate");
@@ -158,7 +168,7 @@ fn a_second_enter_before_the_first_lands_is_a_frustration_tagged_with_the_expect
     let main = surface(Category::Main, 1);
     watchdog.expect(Kind::SubmitNavigate, main, T0);
     watchdog.expect(Kind::SubmitNavigate, main, T0 + 100 * MS);
-    let events = watchdog.drain(T0 + 200 * MS);
+    let events = watchdog.drain(T0 + 200 * MS, ON);
     assert_eq!(
         named(&events, FRUSTRATION_EVENT),
         [&Map::from_iter([
@@ -244,7 +254,7 @@ fn closing_a_window_soon_after_opening_it_and_quitting_after_a_stuck_window_are_
     watchdog.window_closed(5, T0 + 4_000 * MS);
     watchdog.window_opened(6, Category::Little, T0);
     watchdog.window_closed(6, T0 + 6_000 * MS);
-    let events = watchdog.drain(T0 + 6_000 * MS);
+    let events = watchdog.drain(T0 + 6_000 * MS, ON);
     let noted = named(&events, FRUSTRATION_EVENT);
     assert_eq!(noted.len(), 1);
     assert_eq!(noted[0]["signal"], "close_soon_after_open");
@@ -252,27 +262,194 @@ fn closing_a_window_soon_after_opening_it_and_quitting_after_a_stuck_window_are_
 
     assert!(!watchdog.stuck_recently(T0));
     watchdog.window_opened(8, Category::Main, T0);
-    watchdog.drain(T0 + 2_000 * MS);
+    watchdog.drain(T0 + 2_000 * MS, ON);
     assert!(watchdog.stuck_recently(T0 + 11_999 * MS));
     assert!(!watchdog.stuck_recently(T0 + 12_000 * MS));
 
-    let marker = frustration::exit_marker(50_000, true);
+    let marker = frustration::exit_marker(50_000, true, "epoch").unwrap();
+    let carried = |now| read_exit_marker(&marker, now).map(|carried| carried.signals);
     assert_eq!(
-        read_exit_marker(&marker, 59_999),
-        [
+        carried(59_999),
+        Some([
             Some(Signal::QuitAfterStuck),
             Some(Signal::RelaunchAfterQuit)
-        ]
+        ])
     );
+    assert_eq!(carried(60_000), Some([Some(Signal::QuitAfterStuck), None]));
+    assert_eq!(read_exit_marker("garbage", 0), None);
+    assert_eq!(read_exit_marker("50000 1", 50_001), None);
+    assert_eq!(frustration::exit_marker(50_000, false, ""), None);
+    assert_eq!(frustration::exit_marker(50_000, false, "two words"), None);
     assert_eq!(
-        read_exit_marker(&marker, 60_000),
-        [Some(Signal::QuitAfterStuck), None]
+        read_exit_marker(
+            &frustration::exit_marker(50_000, false, "e").unwrap(),
+            40_000
+        )
+        .map(|carried| carried.signals),
+        Some([None, None])
     );
-    assert_eq!(read_exit_marker("garbage", 0), [None, None]);
+}
+
+#[test]
+fn a_consent_change_drops_gate_waiters_entered_before_it() {
+    let mut gates = Gates::new();
+    let earlier = gates.enter(Gate::PageFirst, T0);
+    for _ in 0..gates::TRACKED {
+        gates.enter(Gate::SwitchHold, T0);
+    }
+    let untracked_earlier = gates.enter(Gate::SwitchHold, T0);
+    gates.consent_changed();
+    assert_eq!(gates.depth(Gate::PageFirst), 0);
+    assert_eq!(gates.depth(Gate::SwitchHold), 0);
+    assert_eq!(gates.next_due(), None);
+    let mut sent = Vec::new();
+    gates.tick(T0 + 10_000 * MS, |fields| sent.push(fields));
+    assert!(
+        sent.is_empty(),
+        "work seen before consent is never reported"
+    );
+    let later = gates.enter(Gate::PageFirst, T0 + 10_000 * MS);
+    gates.leave(Gate::PageFirst, earlier);
+    gates.leave(Gate::SwitchHold, untracked_earlier);
+    assert_eq!(gates.depth(Gate::PageFirst), 1);
+    gates.tick(T0 + 12_000 * MS, |fields| sent.push(fields));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["gate"], "page_first");
+    assert_eq!(sent[0]["depth"], 1);
+    gates.leave(Gate::PageFirst, later);
+    assert_eq!(gates.depth(Gate::PageFirst), 0);
+}
+
+#[test]
+fn a_consent_change_drops_frustration_and_stuck_history_seen_before_it() {
+    let mut watchdog = Watchdog::new();
+    watchdog.note(Signal::DockWhileActive);
+    watchdog.window_opened(4, Category::Main, T0);
+    watchdog.drain(T0 + 2_000 * MS, Delivery::Off);
+    assert!(watchdog.stuck_recently(T0 + 3_000 * MS));
+    watchdog.consent_changed();
+    assert!(!watchdog.stuck_recently(T0 + 3_000 * MS));
+    watchdog.window_closed(4, T0 + 3_000 * MS);
+    assert!(watchdog.drain(T0 + 3_000 * MS, ON).is_empty());
+
+    watchdog.window_opened(5, Category::Private, T0 + 4_000 * MS);
+    watchdog.note(Signal::DeadClickRepeat);
+    watchdog.consent_changed();
+    watchdog.window_closed(5, T0 + 5_000 * MS);
+    assert!(watchdog.drain(T0 + 9_000 * MS, ON).is_empty());
+}
+
+#[test]
+fn quit_and_relaunch_signals_wait_for_the_sink_and_reach_only_their_consent_period() {
+    let marker = frustration::exit_marker(50_000, true, "a").unwrap();
+    let carried = || read_exit_marker(&marker, 55_000);
+    let mut watchdog = Watchdog::new();
+    watchdog.carry(carried(), T0);
+    assert_eq!(watchdog.due(), Some(T0));
+    assert!(watchdog.drain(T0, Delivery::Unwired).is_empty());
+    assert!(watchdog.carried.is_some(), "kept until the sink is wired");
+    assert_eq!(watchdog.due(), Some(T0 + CARRIED_RETRY_NS));
+    assert!(watchdog.drain(T0 + 5_000 * MS, Delivery::Off).is_empty());
+    assert!(
+        watchdog.carried.is_some(),
+        "kept while consent isn't known yet"
+    );
+    let events = watchdog.drain(T0 + 10_000 * MS, Delivery::On("a"));
+    let signals: Vec<_> = named(&events, FRUSTRATION_EVENT)
+        .iter()
+        .map(|fields| fields["signal"].clone())
+        .collect();
     assert_eq!(
-        read_exit_marker(&frustration::exit_marker(50_000, false), 40_000),
-        [None, None]
+        signals,
+        [json!("quit_after_stuck"), json!("relaunch_after_quit")]
     );
+    assert_eq!(watchdog.due(), None);
+
+    let mut other_period = Watchdog::new();
+    other_period.carry(carried(), T0);
+    assert!(other_period.drain(T0, Delivery::On("b")).is_empty());
+    assert!(other_period.carried.is_none());
+    assert!(other_period.drain(T0, Delivery::On("a")).is_empty());
+
+    let mut never_shared = Watchdog::new();
+    never_shared.carry(carried(), T0);
+    assert!(
+        never_shared
+            .drain(T0 + CARRIED_GIVE_UP_NS, Delivery::Off)
+            .is_empty()
+    );
+    assert!(never_shared.carried.is_none());
+    assert_eq!(never_shared.due(), None);
+}
+
+#[test]
+fn debug_windows_keeps_a_row_for_every_open_window_past_any_fixed_limit() {
+    let mut table = health::Table::new();
+    for window in 1..=100 {
+        table.opened(window, Category::Main);
+    }
+    assert_eq!(table.len(), 100);
+    assert_eq!(table.all(T0).len(), 100);
+    for window in 1..=100 {
+        table.closed(window);
+    }
+    assert_eq!(table.len(), 0);
+}
+
+#[test]
+fn a_cancelled_queued_submit_never_reports_after_its_deadline() {
+    let mut watchdog = Watchdog::new();
+    let main = surface(Category::Main, 21);
+    watchdog.expect(Kind::SubmitNavigate, main, T0);
+    watchdog
+        .registry
+        .advance_where(Kind::SubmitNavigate, Stage::Queued, |s| s.window == 21);
+    assert_eq!(
+        watchdog
+            .registry
+            .cancel_where(Kind::SubmitNavigate, |s| s.window == 21),
+        1
+    );
+    assert!(watchdog.drain(T0 + 1_500 * MS, ON).is_empty());
+}
+
+#[test]
+fn releasing_a_reported_gate_waiter_exposes_the_next_overdue_one() {
+    let mut gates = Gates::new();
+    let first = gates.enter(Gate::OmniboxIndex, T0);
+    gates.enter(Gate::OmniboxIndex, T0 + 100 * MS);
+    let mut sent = Vec::new();
+    gates.tick(T0 + 2_000 * MS, |fields| sent.push(fields));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(gates.next_due(), None, "the reported waiter hides the rest");
+    gates.leave(Gate::OmniboxIndex, first);
+    assert_eq!(gates.next_due(), Some(T0 + 100 * MS + gate::STUCK_AFTER_NS));
+}
+
+#[test]
+fn dropping_a_reported_gate_waiter_wakes_the_reporter_for_the_next_one() {
+    let _guard = crate::tests::GLOBALS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    crate::record::reset_for_tests();
+    reset_for_tests();
+    let clock = crate::record::freeze_clock(T0);
+    let first = gate::hold(Gate::ContentRules);
+    clock.advance(std::time::Duration::from_millis(100));
+    let second = gate::hold(Gate::ContentRules);
+    clock.advance(std::time::Duration::from_millis(2_000));
+    assert_eq!(named(&drain(crate::now_ns(), ON), GATE_EVENT).len(), 1);
+    assert_eq!(due_in_ns(crate::now_ns()), None);
+    let woken = || crate::report_wake().1.lock().unwrap().try_recv().is_ok();
+    while woken() {}
+    drop(first);
+    assert!(
+        woken(),
+        "the reporter wakes for the waiter the drop exposed"
+    );
+    assert_eq!(due_in_ns(crate::now_ns()), Some(0));
+    drop(second);
+    reset_for_tests();
 }
 
 #[test]

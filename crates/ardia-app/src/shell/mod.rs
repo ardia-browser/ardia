@@ -349,9 +349,6 @@ impl Shell {
             _ => ardia_ui::open_browser_window(ui, target.clone(), cx),
         };
         opening.opened(opened.as_ref().map_or(0, |h| h.window_id().as_u64()));
-        if let Ok(handle) = &opened {
-            crate::window_watch::opened(*handle, crate::window_watch::category(kind), cx);
-        }
         let handle = match opened {
             Ok(handle) => handle,
             Err(problem) => {
@@ -376,6 +373,7 @@ impl Shell {
                 }
             }
         };
+        crate::window_watch::opened(handle, crate::window_watch::category(kind), cx);
         crate::window_roles::mark_browser_window(handle, &window, kind, cx);
         self.coordinator
             .register_gpui_window(window.clone(), handle);

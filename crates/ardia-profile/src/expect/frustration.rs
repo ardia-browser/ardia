@@ -58,6 +58,11 @@ impl Frustration {
         }
     }
 
+    pub fn consent_changed(&mut self) {
+        self.pending = [None; PENDING];
+        self.opened = [None; OPEN_WINDOWS];
+    }
+
     pub fn has_pending(&self) -> bool {
         self.pending.iter().any(Option::is_some)
     }
@@ -117,18 +122,28 @@ impl Frustration {
     }
 }
 
-pub fn exit_marker(quit_ms: u64, stuck_recently: bool) -> String {
-    format!("{quit_ms} {}", u8::from(stuck_recently))
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Carried {
+    pub epoch: String,
+    pub signals: [Option<Signal>; 2],
 }
 
-pub fn read_exit_marker(marker: &str, now_ms: u64) -> [Option<Signal>; 2] {
+pub fn exit_marker(quit_ms: u64, stuck_recently: bool, epoch: &str) -> Option<String> {
+    let plain = !epoch.is_empty() && !epoch.contains(char::is_whitespace);
+    plain.then(|| format!("{quit_ms} {} {epoch}", u8::from(stuck_recently)))
+}
+
+pub fn read_exit_marker(marker: &str, now_ms: u64) -> Option<Carried> {
     let mut parts = marker.split_ascii_whitespace();
-    let quit_ms = parts.next().and_then(|part| part.parse::<u64>().ok());
-    let stuck = parts.next() == Some("1");
-    let relaunched = quit_ms
-        .is_some_and(|quit| now_ms >= quit && now_ms.saturating_sub(quit) < RELAUNCH_AFTER_QUIT_MS);
-    [
-        quit_ms.and(stuck.then_some(Signal::QuitAfterStuck)),
-        relaunched.then_some(Signal::RelaunchAfterQuit),
-    ]
+    let quit_ms = parts.next()?.parse::<u64>().ok()?;
+    let stuck = parts.next()? == "1";
+    let epoch = parts.next()?.to_owned();
+    let relaunched = now_ms >= quit_ms && now_ms - quit_ms < RELAUNCH_AFTER_QUIT_MS;
+    Some(Carried {
+        epoch,
+        signals: [
+            stuck.then_some(Signal::QuitAfterStuck),
+            relaunched.then_some(Signal::RelaunchAfterQuit),
+        ],
+    })
 }

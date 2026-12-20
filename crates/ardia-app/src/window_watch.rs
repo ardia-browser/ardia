@@ -1,5 +1,6 @@
 use ardia_profile::expect::{self, Category, Kind};
 use ardia_state::windows::WindowKind;
+use ardia_ui::UtilityWindowKind;
 use gpui::{AnyWindowHandle, App};
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,37 @@ pub(crate) fn category(kind: WindowKind) -> Category {
 pub(crate) fn opened(handle: AnyWindowHandle, category: Category, cx: &mut App) {
     expect::window_opened(handle.window_id().as_u64(), category);
     ardia_ui::window_health::refresh_before_deadline(handle, Kind::WindowFirstFrame, cx);
+}
+
+pub(crate) fn utility_category(kind: UtilityWindowKind) -> Category {
+    match kind {
+        UtilityWindowKind::Settings => Category::Settings,
+        UtilityWindowKind::Onboarding => Category::Onboarding,
+        UtilityWindowKind::Import => Category::Import,
+        UtilityWindowKind::Intro => Category::Intro,
+        UtilityWindowKind::PluginInspector => Category::Inspector,
+    }
+}
+
+pub(crate) fn utility_opened(handle: AnyWindowHandle, kind: UtilityWindowKind, cx: &mut App) {
+    match kind {
+        UtilityWindowKind::Settings => opened(handle, Category::Settings, cx),
+        _ => expect::window_tracked(handle.window_id().as_u64(), utility_category(kind)),
+    }
+}
+
+pub(crate) fn little_search_opened(handle: AnyWindowHandle, coordinator: &AppCoordinator) {
+    let private = coordinator
+        .store()
+        .snapshot()
+        .last_active_profile()
+        .is_incognito();
+    let category = if private {
+        Category::Private
+    } else {
+        Category::Little
+    };
+    expect::window_tracked(handle.window_id().as_u64(), category);
 }
 
 pub(crate) fn closed(window: gpui::WindowId) {

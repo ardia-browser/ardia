@@ -26,12 +26,24 @@ use crate::record::{ENABLED, now_ns};
 
 pub const STUCK_EVENT: &str = "app_stuck";
 const EXIT_MARKER: &str = "profile-exit";
+const CARRIED_RETRY_NS: u64 = 5_000_000_000;
+const CARRIED_GIVE_UP_NS: u64 = 120_000_000_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Delivery<'a> {
+    Unwired,
+    Off,
+    On(&'a str),
+}
 
 pub(crate) struct Watchdog {
     registry: registry::Registry,
     gates: gates::Gates,
     frustration: frustration::Frustration,
     health: health::Table,
+    carried: Option<frustration::Carried>,
+    carried_until_ns: u64,
+    carried_retry_ns: Option<u64>,
 }
 
 impl Watchdog {
@@ -41,6 +53,41 @@ impl Watchdog {
             gates: gates::Gates::new(),
             frustration: frustration::Frustration::new(),
             health: health::Table::new(),
+            carried: None,
+            carried_until_ns: 0,
+            carried_retry_ns: None,
+        }
+    }
+
+    fn carry(&mut self, carried: Option<frustration::Carried>, now_ns: u64) {
+        self.carried = carried;
+        self.carried_until_ns = now_ns.saturating_add(CARRIED_GIVE_UP_NS);
+        self.carried_retry_ns = self.carried.as_ref().map(|_| now_ns);
+    }
+
+    fn consent_changed(&mut self) {
+        self.registry.consent_changed();
+        self.gates.consent_changed();
+        self.frustration.consent_changed();
+    }
+
+    fn deliver_carried(&mut self, now_ns: u64, delivery: Delivery<'_>) {
+        let Some(carried) = self.carried.take() else {
+            return;
+        };
+        self.carried_retry_ns = None;
+        match delivery {
+            Delivery::On(epoch) if epoch == carried.epoch => {
+                for signal in carried.signals.into_iter().flatten() {
+                    self.note(signal);
+                }
+            }
+            Delivery::On(_) => {}
+            Delivery::Unwired | Delivery::Off if now_ns < self.carried_until_ns => {
+                self.carried = Some(carried);
+                self.carried_retry_ns = Some(now_ns.saturating_add(CARRIED_RETRY_NS));
+            }
+            Delivery::Unwired | Delivery::Off => {}
         }
     }
 
@@ -50,6 +97,7 @@ impl Watchdog {
             self.registry.next_deadline(),
             self.gates.next_due(),
             pending,
+            self.carried_retry_ns,
         ]
         .into_iter()
         .flatten()
@@ -90,7 +138,12 @@ impl Watchdog {
             .fulfil_where(Kind::WindowFirstFrame, |surface| surface.window == window);
     }
 
-    pub(crate) fn drain(&mut self, now_ns: u64) -> Vec<(&'static str, Map<String, Value>)> {
+    pub(crate) fn drain(
+        &mut self,
+        now_ns: u64,
+        delivery: Delivery<'_>,
+    ) -> Vec<(&'static str, Map<String, Value>)> {
+        self.deliver_carried(now_ns, delivery);
         let mut events = Vec::new();
         let health = &self.health;
         self.registry.tick(now_ns, |stuck| {
@@ -213,6 +266,12 @@ pub fn window_opened(window: u64, category: Category) {
     }
 }
 
+pub fn window_tracked(window: u64, category: Category) {
+    if ENABLED && window != 0 {
+        WATCHDOG.lock().health.opened(window, category);
+    }
+}
+
 pub fn window_closed(window: u64) {
     if ENABLED && window != 0 {
         with_watchdog(|watchdog, now| watchdog.window_closed(window, now));
@@ -267,38 +326,40 @@ pub(crate) fn presented(window: u64, at_ns: u64) {
 }
 
 pub(crate) fn consent_changed() {
-    WATCHDOG.lock().registry.consent_changed();
+    WATCHDOG.lock().consent_changed();
 }
 
 pub(crate) fn due_in_ns(now_ns: u64) -> Option<u64> {
     WATCHDOG.lock().due().map(|due| due.saturating_sub(now_ns))
 }
 
-pub(crate) fn drain(now_ns: u64) -> Vec<(&'static str, Map<String, Value>)> {
-    WATCHDOG.lock().drain(now_ns)
+pub(crate) fn drain(
+    now_ns: u64,
+    delivery: Delivery<'_>,
+) -> Vec<(&'static str, Map<String, Value>)> {
+    WATCHDOG.lock().drain(now_ns, delivery)
 }
 
 pub(crate) fn launched(data_dir: &Path, now_ms: u64) {
     let path = data_dir.join(EXIT_MARKER);
     if let Ok(marker) = std::fs::read_to_string(&path) {
         let _ = std::fs::remove_file(&path);
-        let mut watchdog = WATCHDOG.lock();
-        for signal in frustration::read_exit_marker(&marker, now_ms)
-            .into_iter()
-            .flatten()
-        {
-            watchdog.note(signal);
-        }
+        let carried = frustration::read_exit_marker(&marker, now_ms);
+        with_watchdog(|watchdog, now| watchdog.carry(carried, now));
     }
     let _ = MARKER_PATH.set(path);
 }
 
-pub(crate) fn quitting(now_ms: u64) {
+pub(crate) fn quitting(now_ms: u64, epoch: Option<&str>) {
     let Some(path) = MARKER_PATH.get() else {
         return;
     };
     let stuck = WATCHDOG.lock().stuck_recently(now_ns());
-    if let Err(problem) = std::fs::write(path, frustration::exit_marker(now_ms, stuck)) {
+    let Some(marker) = epoch.and_then(|epoch| frustration::exit_marker(now_ms, stuck, epoch))
+    else {
+        return;
+    };
+    if let Err(problem) = std::fs::write(path, marker) {
         log::debug!("the exit marker wasn't written: {problem}");
     }
 }

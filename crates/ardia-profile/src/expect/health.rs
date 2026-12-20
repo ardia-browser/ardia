@@ -2,8 +2,6 @@ use serde_json::{Map, Value};
 
 use super::kinds::Category;
 
-pub const ROWS: usize = 32;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PlatformFocus {
     pub key: bool,
@@ -47,7 +45,7 @@ struct Row {
 }
 
 pub struct Table {
-    rows: [Option<Row>; ROWS],
+    rows: Vec<Row>,
 }
 
 impl Default for Table {
@@ -58,7 +56,12 @@ impl Default for Table {
 
 impl Table {
     pub const fn new() -> Self {
-        Self { rows: [None; ROWS] }
+        Self { rows: Vec::new() }
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.rows.len()
     }
 
     pub fn opened(&mut self, window: u64, category: Category) {
@@ -68,21 +71,18 @@ impl Table {
             health: Health::default(),
             frames: Frames::default(),
         };
-        if let Some(slot) = self.slot(window) {
-            *slot = Some(row);
-        } else if let Some(slot) = self.rows.iter_mut().find(|slot| slot.is_none()) {
-            *slot = Some(row);
+        match self.row(window) {
+            Some(slot) => *slot = row,
+            None => self.rows.push(row),
         }
     }
 
     pub fn closed(&mut self, window: u64) {
-        if let Some(slot) = self.slot(window) {
-            *slot = None;
-        }
+        self.rows.retain(|row| row.window != window);
     }
 
     pub fn update(&mut self, window: u64, change: impl FnOnce(&mut Health)) -> bool {
-        match self.slot(window).and_then(Option::as_mut) {
+        match self.row(window) {
             Some(row) => {
                 change(&mut row.health);
                 true
@@ -92,36 +92,28 @@ impl Table {
     }
 
     pub fn set_focused(&mut self, focused: Option<u64>) {
-        for row in self.rows.iter_mut().flatten() {
+        for row in &mut self.rows {
             row.health.focus.ardia_focused = Some(row.window) == focused;
         }
     }
 
     pub fn presented(&mut self, window: u64, at_ns: u64) {
-        if let Some(row) = self.slot(window).and_then(Option::as_mut) {
+        if let Some(row) = self.row(window) {
             row.frames.count = row.frames.count.saturating_add(1);
             row.frames.last_ns = at_ns;
         }
     }
 
     pub fn category(&self, window: u64) -> Option<Category> {
-        self.rows
-            .iter()
-            .flatten()
-            .find(|row| row.window == window)
-            .map(|row| row.category)
+        self.find(window).map(|row| row.category)
     }
 
     pub fn snapshot(&self, window: u64, now_ns: u64) -> Option<Map<String, Value>> {
-        self.rows
-            .iter()
-            .flatten()
-            .find(|row| row.window == window)
-            .map(|row| describe(row, now_ns))
+        self.find(window).map(|row| describe(row, now_ns))
     }
 
     pub fn all(&self, now_ns: u64) -> Vec<Map<String, Value>> {
-        let mut rows: Vec<&Row> = self.rows.iter().flatten().collect();
+        let mut rows: Vec<&Row> = self.rows.iter().collect();
         rows.sort_by_key(|row| {
             Category::ALL
                 .iter()
@@ -130,10 +122,12 @@ impl Table {
         rows.into_iter().map(|row| describe(row, now_ns)).collect()
     }
 
-    fn slot(&mut self, window: u64) -> Option<&mut Option<Row>> {
-        self.rows
-            .iter_mut()
-            .find(|slot| slot.is_some_and(|row| row.window == window))
+    fn find(&self, window: u64) -> Option<&Row> {
+        self.rows.iter().find(|row| row.window == window)
+    }
+
+    fn row(&mut self, window: u64) -> Option<&mut Row> {
+        self.rows.iter_mut().find(|row| row.window == window)
     }
 }
 

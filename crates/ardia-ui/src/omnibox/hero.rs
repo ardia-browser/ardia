@@ -362,7 +362,7 @@ impl BrowserWindowView {
                     this.panel
                         .take_provider_rows(answer, &state, &this.window_id, Self::now(), cx);
                 if let Some(outcome) = chosen {
-                    this.run_outcome(outcome, window, cx);
+                    this.run_submitted(true, outcome, window, cx);
                 }
                 cx.notify();
             },

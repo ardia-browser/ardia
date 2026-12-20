@@ -8,7 +8,6 @@ impl BrowserWindowView {
         crate::window_health::refresh(window);
         if window.is_window_active() {
             crate::window_health::expect_in(window.window_handle(), Kind::FocusFollow, cx);
-            self.host.window_became_key();
         }
     }
 }

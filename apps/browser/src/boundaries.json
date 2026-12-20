@@ -2725,14 +2725,16 @@
     {
       "id": "rust-socket-area:debug",
       "source": "socket",
-      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks params against debug.windows' empty schema before it runs. debug.windows only reads ardia_profile's window health table and changes nothing: each row is a fixed category (main, little, private, settings) plus booleans and counts (platform key and main, GPUI active, Ardia focused, on screen, display link, parked drawables, pending presents, first frame, frame count, last frame age, queued keys). The table is keyed by GPUI's window number internally and never serializes it, so no window id, tab, URL, title or profile reaches the socket, and a private window shows up only as the category private",
+      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks params against debug.windows' empty schema before it runs. debug.windows only reads ardia_profile's window health table and changes nothing: each row is a fixed category (main, little, private, settings) plus booleans and counts (platform key and main, GPUI active, Ardia focused, on screen, display link, parked drawables, pending presents, first frame, frame count, last frame age, queued keys). The table is keyed by GPUI's window number internally and never serializes it, so no window id, tab, URL, title or profile reaches the socket, and a private window shows up only as the category private. Plugins never reach it: plugins::v3::host::browser::call_refusal refuses every debug.* method whatever the plugin's grants",
       "checks": [
         "crates/ardia-app/src/control_protocol.rs#pub fn parse_request",
         "crates/ardia-app/src/ipc.rs#pub(crate) fn control_admits",
         "crates/ardia-app/src/control_ops/table.rs#pub fn checked",
         "crates/ardia-app/src/control_ops/debug.rs#fn windows",
         "crates/ardia-profile/src/expect/health.rs#fn describe",
-        "crates/ardia-profile/src/expect/tests.rs#fn health_rows_list_every_window_by_category_without_ids"
+        "crates/ardia-profile/src/expect/tests.rs#fn health_rows_list_every_window_by_category_without_ids",
+        "crates/ardia-app/src/plugins/v3/host/browser.rs#pub fn call_refusal",
+        "crates/ardia-app/src/control_ops/debug.rs#pub fn socket_only"
       ],
       "count": 1
     },

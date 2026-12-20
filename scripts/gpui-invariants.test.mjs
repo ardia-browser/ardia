@@ -4972,3 +4972,16 @@ test("every parking queue the watchdog ages holds an ardia_profile gate for each
   assert.match(read("crates/ardia-app/src/coordinator/bridge.rs"), /pub profile_waits: super::profile_waits::ProfileWaits,/, "the bridge keeps profile waits in the gate-holding map");
   assert.doesNotMatch(read("crates/ardia-webkit/src/content_rules/macos.rs"), /pub use mac::\{[^}]*\bwhen_ready\b/, "content rule waiters reach the engine only through the gated when_ready");
 });
+
+test("private windows register dead-click watching, not only regular ones", () => {
+  const sites = [
+    ["crates/ardia-ui/src/lib.rs", "open_browser_window"],
+    ["crates/ardia-ui/src/lib.rs", "open_little_ardia_window"],
+    ["crates/ardia-ui/src/little_search.rs", "open"],
+  ];
+  for (const [path, name] of sites) {
+    const body = functionBody(production(read(path)), name) ?? "";
+    assert.match(body, /dead_click::watch\(/, `${path} ${name} watches dead clicks`);
+    assert.doesNotMatch(body, /if regular \{[^}]*dead_click::watch\(/, `${path} ${name} watches dead clicks in private windows too`);
+  }
+});

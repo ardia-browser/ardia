@@ -125,12 +125,12 @@ pub fn open_browser_window(
     let handle = cx.open_window(options, move |window, cx| {
         if regular {
             profiled::watch_main_window(id.as_str(), window, cx);
-            dead_click::watch(
-                window,
-                Some(view_host.store()),
-                Surface::Browser(id.clone()),
-            );
         }
+        dead_click::watch(
+            window,
+            Some(view_host.store()),
+            Surface::Browser(id.clone()),
+        );
         launch_frames::watch_first_window(window, Arc::downgrade(&view_host));
         launch_frames::watch_journey_frames(window);
         cx.new(|cx| {
@@ -199,12 +199,12 @@ pub fn open_little_ardia_window(
     let handle = cx.open_window(options, move |window, cx| {
         if regular {
             profiled::watch_window(ardia_profile::FrameSlot::Little, window, cx);
-            dead_click::watch(
-                window,
-                Some(view_host.store()),
-                Surface::Browser(id.clone()),
-            );
         }
+        dead_click::watch(
+            window,
+            Some(view_host.store()),
+            Surface::Browser(id.clone()),
+        );
         cx.new(|cx| little_ardia::LittleArdiaWindowView::new(view_host, id, window, cx))
     })?;
     host.register_gpui_window(target.window_id, handle.into());

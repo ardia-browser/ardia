@@ -37,14 +37,22 @@ pub enum Category {
     Little,
     Private,
     Settings,
+    Onboarding,
+    Import,
+    Intro,
+    Inspector,
 }
 
 impl Category {
-    pub const ALL: [Category; 4] = [
+    pub const ALL: [Category; 8] = [
         Category::Main,
         Category::Little,
         Category::Private,
         Category::Settings,
+        Category::Onboarding,
+        Category::Import,
+        Category::Intro,
+        Category::Inspector,
     ];
 
     pub fn name(self) -> &'static str {
@@ -53,6 +61,10 @@ impl Category {
             Category::Little => "little",
             Category::Private => "private",
             Category::Settings => "settings",
+            Category::Onboarding => "onboarding",
+            Category::Import => "import",
+            Category::Intro => "intro",
+            Category::Inspector => "inspector",
         }
     }
 }
@@ -61,7 +73,7 @@ impl Category {
 pub enum Stage {
     Started,
     Queued,
-    Dispatched,
+    Provider,
 }
 
 impl Stage {
@@ -69,7 +81,7 @@ impl Stage {
         match self {
             Stage::Started => "started",
             Stage::Queued => "queued",
-            Stage::Dispatched => "dispatched",
+            Stage::Provider => "provider",
         }
     }
 }

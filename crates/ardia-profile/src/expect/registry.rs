@@ -223,6 +223,7 @@ impl Registry {
     }
 
     pub fn consent_changed(&mut self) -> usize {
+        self.last_stuck_ns = None;
         self.end_where(End::Cancelled, |_| true)
     }
 

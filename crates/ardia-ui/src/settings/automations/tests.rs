@@ -231,6 +231,63 @@ fn a_rule_drop_target_is_mounted_only_while_a_rule_is_dragged(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn escape_cancels_a_rule_drag_so_the_release_keeps_the_order(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    for site in ["github.com", "gitlab.com"] {
+        click(cx, handle, "add-rule");
+        run(cx, handle, "automations:ruleKind:site");
+        type_into(cx, handle, Field::RuleText, site);
+        click(cx, handle, "rule-save");
+    }
+    let ids: Vec<String> = air(&host)
+        .rules
+        .iter()
+        .map(|rule| rule.id.as_str().to_owned())
+        .collect();
+    handle
+        .update(cx, |view, _, cx| view.reveal("automations.linkRules", cx))
+        .expect("open");
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    let first = visual
+        .debug_bounds(selector_of("rule", &ids[0]))
+        .expect("the first rule")
+        .center();
+    let second = visual
+        .debug_bounds(selector_of("rule", &ids[1]))
+        .expect("the second rule")
+        .center();
+    visual.simulate_mouse_down(second, MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(
+        second - point(px(0.), px(12.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    visual.simulate_mouse_move(first, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds(selector_of("rule-drop", &ids[0]))
+            .is_some()
+    );
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds(selector_of("rule-drop", &ids[0]))
+            .is_none()
+    );
+    visual.simulate_mouse_up(first, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    let order: Vec<String> = air(&host)
+        .rules
+        .iter()
+        .map(|rule| rule.id.as_str().to_owned())
+        .collect();
+    assert_eq!(order, ids);
+}
+
+#[gpui::test]
 fn a_rule_menu_is_native_with_moves_off_at_the_ends(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
     for site in ["github.com", "gitlab.com"] {

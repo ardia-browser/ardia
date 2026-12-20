@@ -93,6 +93,10 @@ fn drop_line(style: StyleRefinement, from: usize, to: usize, color: Hsla) -> Sty
     }
 }
 
+pub fn cancel_drag(window: &mut Window, cx: &mut App) -> bool {
+    cx.active_drag_value::<RuleDrag>().is_some() && cx.stop_active_drag(window)
+}
+
 #[derive(IntoElement)]
 struct DropTarget {
     id: String,

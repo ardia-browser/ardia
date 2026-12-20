@@ -20,6 +20,7 @@ use crate::settings::panes::Block;
 
 pub use connect::ConnectSheet;
 pub use links::fallback_group_shown;
+pub use rule_order::cancel_drag as cancel_rule_drag;
 pub use rules::RuleSheet;
 
 pub const COMMAND: &str = "automations:";

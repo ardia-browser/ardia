@@ -2,11 +2,25 @@ package com.ardia.android.system
 
 import androidx.compose.ui.graphics.Color
 import com.ardia.design.ColorMath
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchWidgetStyleTest {
+    @Test
+    fun `placement requires a successful submission within two attempts`() = runTest {
+        var attempts = 0
+        assertTrue(submitWidgetUpdate { ++attempts == 1 })
+        assertEquals(1, attempts)
+        attempts = 0
+        assertTrue(submitWidgetUpdate { ++attempts == 2 })
+        assertEquals(2, attempts)
+        attempts = 0
+        assertEquals(false, submitWidgetUpdate { ++attempts > 2 })
+        assertEquals(2, attempts)
+    }
+
     @Test
     fun `custom ink maximizes contrast on default blue and extreme colors`() {
         val blue = WidgetColors.custom(SearchWidgetStyle.DEFAULT_CUSTOM_COLOR).day

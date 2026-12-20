@@ -35,6 +35,16 @@ pub const NO_DISPLAY_MOST_HEIGHT: f32 = 560.0;
 pub const MOST_HEIGHT: f32 = 640.0;
 pub const WINDOW_TITLE: &str = "Ardia";
 
+type AlertOpenedHook = Rc<dyn Fn(WindowHandle<AlertView>, &mut App)>;
+
+struct AlertObserver(AlertOpenedHook);
+
+impl gpui::Global for AlertObserver {}
+
+pub fn on_alert_opened(cx: &mut App, hook: impl Fn(WindowHandle<AlertView>, &mut App) + 'static) {
+    cx.set_global(AlertObserver(Rc::new(hook)));
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AlertButton {
     pub label: SharedString,
@@ -434,6 +444,12 @@ pub fn open_alert_with(
         });
         view
     })?;
+    if let Some(observer) = cx
+        .try_global::<AlertObserver>()
+        .map(|observer| Rc::clone(&observer.0))
+    {
+        observer(handle, cx);
+    }
     cx.activate(true);
     Ok(handle)
 }

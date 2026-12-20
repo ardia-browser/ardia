@@ -64,3 +64,24 @@ test("stopping the picker removes an active dissolve canvas", () => {
   assert.equal(removed, true);
   assert.equal(window.picker.particles, null);
 });
+
+test("a parsed rule is not an acknowledgement when inline declarations keep a match visible", () => {
+  const style = { sheet: { cssRules: [{}] } };
+  const blocked = { display: "flex", opacity: "1", pointerEvents: "auto" };
+  const hidden = { display: "none", opacity: "1", pointerEvents: "auto" };
+  const context = {
+    window: { getComputedStyle: element => element },
+    document: {
+      documentElement: {},
+      getElementById: () => style,
+      querySelector: () => hidden,
+      querySelectorAll: () => [hidden, blocked],
+    },
+  };
+  const script = hide.replace("${jsArray(selectors)}", '[".ad"]');
+  assert.equal(runInNewContext(script, context), -1);
+  context.document.querySelectorAll = () => [{ display: "contents", opacity: "0", pointerEvents: "none" }];
+  assert.equal(runInNewContext(script, context), -1);
+  context.document.querySelectorAll = () => [hidden, hidden];
+  assert.equal(runInNewContext(script, context), 1);
+});

@@ -116,6 +116,9 @@ private data class SavedRules(
     val clearedSite: Boolean = false,
 )
 
+internal fun zapPageVisible(surface: Surface, selectedId: String?, pageId: String): Boolean =
+    surface == Surface.Browsing && selectedId == pageId
+
 internal fun zapNoticeMode(surface: Surface, selectedPrivate: Boolean?, incognito: Boolean): Boolean? =
     if (surface == Surface.Browsing) selectedPrivate else incognito
 
@@ -261,7 +264,8 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     private var selectionEpoch = 0L
 
     private fun showing(target: Page, host: String): Boolean =
-        browser.shownPage.value === target && hostOf(target.state.value.url) == host
+        zapPageVisible(browser.surface.value, browser.snapshot.value.selectedId, target.id) &&
+            browser.shownPage.value === target && hostOf(target.state.value.url) == host
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun watch() {
@@ -271,9 +275,12 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             }.distinctUntilChanged().collect { writes.showNoticesFor(it) }
         }
         scope.launch {
-            browser.shownPage
-                .flatMapLatest { shown -> shown?.state?.map { Triple(shown, it.url, it.loadCompletions) } ?: emptyFlow() }
-                .distinctUntilChanged()
+            combine(browser.surface, browser.shownPage, browser.selectedTab) { surface, shown, selected ->
+                shown?.takeIf { zapPageVisible(surface, selected?.id, it.id) }
+            }.distinctUntilChanged()
+                .flatMapLatest { shown ->
+                    shown?.state?.map { Triple(shown, it.url, it.loadCompletions) }?.distinctUntilChanged() ?: emptyFlow()
+                }
                 .collect { (shown, url, _) ->
                     val zapping = page
                     if (zapping != null && (shown !== zapping || hostOf(url) != session?.host)) done()
@@ -566,7 +573,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
 
     private fun evaluateRules(target: Page, host: String, script: String, then: (String?) -> Unit) {
         val url = target.state.value.url ?: return
-        if (hostOf(url) != host) return
+        if (!showing(target, host)) return
         evaluate(target, ZapScripts.forDocument(url, script), then)
     }
 

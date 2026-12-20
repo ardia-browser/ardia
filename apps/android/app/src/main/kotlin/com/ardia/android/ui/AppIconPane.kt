@@ -197,14 +197,14 @@ private fun StyleSwitch(styles: List<AppIconStyle>, active: AppIconStyle, onShow
                     .weight(1f)
                     .heightIn(min = (SEGMENT_HEIGHT - SEGMENT_INSET * 2).dp)
                     .clip(thumb)
-                    .background(if (selected) scheme.secondaryContainer else Color.Transparent)
+                    .background(if (selected) scheme.primary else Color.Transparent)
                     .selectable(selected, role = Role.Tab) { onShow(style) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     style.title,
                     style = if (selected) MaterialType.labelLarge.copy(fontWeight = FontWeight.SemiBold) else MaterialType.labelLarge,
-                    color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                    color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
                     maxLines = 1,
                 )
             }

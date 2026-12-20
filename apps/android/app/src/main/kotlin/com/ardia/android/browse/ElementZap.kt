@@ -115,6 +115,9 @@ object ZapScripts {
 
     fun jsArray(values: List<String>): String = values.joinToString(",", "[", "]", transform = ::jsString)
 
+    fun forDocument(url: String, script: String): String =
+        "if (window.location.href === ${jsString(url)}) {\n$script\n}"
+
     fun hide(selectors: List<String>): String = """
 (function (selectors) {
   var root = document.documentElement;
@@ -144,7 +147,7 @@ object ZapScripts {
       previous.forEach(function (_, el) { if (!el.isConnected) restore(el); });
       valid.forEach(function (selector) {
         document.querySelectorAll(selector).forEach(function (el) {
-          if (!previous.has(el)) {
+          if (!previous.has(el) || el.style.display !== "none" || el.style.getPropertyPriority("display") !== "important") {
             previous.set(el, {value:el.style.display, priority:el.style.getPropertyPriority("display")});
           }
           el.style.setProperty("display", "none", "important");

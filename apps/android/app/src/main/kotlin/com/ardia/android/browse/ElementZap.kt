@@ -145,8 +145,12 @@ object ZapScripts {
     };
     var conceal = function (el) {
       var value = el.style.display, priority = el.style.getPropertyPriority("display");
-      if (!previous.has(el)) previous.set(el, {value:value, priority:priority});
-      if (value !== "none" || priority !== "important") el.style.setProperty("display", "none", "important");
+      if (value === "none" && priority === "important") {
+        if (!previous.has(el)) previous.set(el, {value:value, priority:priority});
+        return;
+      }
+      previous.set(el, {value:value, priority:priority});
+      el.style.setProperty("display", "none", "important");
     };
     var inline = function () {
       previous.forEach(function (_, el) { if (!el.isConnected) restore(el); });

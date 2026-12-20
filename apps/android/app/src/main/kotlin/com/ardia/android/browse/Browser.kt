@@ -366,6 +366,7 @@ class Browser(
     private var deckEntryToken = 0L
 
     fun showDeck() {
+        ElementZapController.closePicker(this)
         endPeek(lingers = false)
         val page = shownPageState.value
         closeTransient()
@@ -401,6 +402,7 @@ class Browser(
     }
 
     fun showStart() {
+        ElementZapController.closePicker(this)
         endPeek(lingers = false)
         closeTransient()
         surfaceState.value = Surface.Start

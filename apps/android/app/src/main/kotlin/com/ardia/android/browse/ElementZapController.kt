@@ -14,6 +14,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -116,6 +117,9 @@ private data class SavedRules(
     val removed: List<String> = emptyList(),
     val clearedSite: Boolean = false,
 )
+
+internal fun zapPageUpdates(shown: Page?): Flow<Triple<Page, String?, Long>?> =
+    shown?.state?.map { Triple(shown, it.url, it.loadCompletions) }?.distinctUntilChanged() ?: flowOf(null)
 
 internal fun zapPageVisible(surface: Surface, selectedId: String?, pageId: String): Boolean =
     surface == Surface.Browsing && selectedId == pageId
@@ -282,9 +286,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             combine(browser.surface, browser.shownPage, browser.selectedTab) { surface, shown, selected ->
                 shown?.takeIf { zapPageVisible(surface, selected?.id, it.id) }
             }.distinctUntilChanged()
-                .flatMapLatest { shown ->
-                    shown?.state?.map { Triple(shown, it.url, it.loadCompletions) }?.distinctUntilChanged() ?: flowOf(null)
-                }
+                .flatMapLatest { zapPageUpdates(it) }
                 .collectLatest { visible ->
                     if (visible == null) {
                         if (page != null) done()
@@ -646,6 +648,11 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     companion object {
         private const val POLL_MILLIS = 200L
         private val controllers = WeakHashMap<Browser, ElementZapController>()
+
+        internal fun closePicker(browser: Browser) {
+            val controller = synchronized(controllers) { controllers[browser] } ?: return
+            if (controller.page != null) controller.done()
+        }
 
         internal fun endPrivateSession(browser: Browser) {
             val controller = synchronized(controllers) { controllers[browser] } ?: return

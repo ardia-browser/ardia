@@ -12,7 +12,8 @@ use super::calendar::{
 };
 use super::connect::ready;
 use super::links::fallback_after_pick;
-use super::rules::{RuleSheet, moved, saved_config};
+use super::rule_order::moved;
+use super::rules::{RuleSheet, saved_config};
 use super::{Field, LinkHookRow, block_index};
 use crate::live::{CalendarAccess, CalendarView};
 use crate::mock::MockUiHost;

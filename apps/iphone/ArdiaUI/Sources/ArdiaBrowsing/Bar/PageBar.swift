@@ -49,6 +49,7 @@ struct PageBar: View {
   @Environment(\.glassClarity) private var clarity
   @State private var labelWidth: CGFloat = 100
   @State private var labelSlot: CGFloat = 200
+  @State private var hostLeading: CGFloat?
 
   private var fold: CGFloat { presentation == .folded ? 1 : 0 }
   private var hidden: Bool { presentation == .hidden }
@@ -221,11 +222,12 @@ struct PageBar: View {
     .background { loadingLine.modifier(PullGlyphs()) }
     .overlay(alignment: .leading) { sharedLabel.modifier(PullGlyphs()) }
     .background { measuredLabel }
+    .coordinateSpace(.named(AddressSpace.name))
     .clipShape(.capsule)
     .presentationSource(.reader)
     .handedOff(hiddenAnchor == .address)
     .materializedGlass(true, glass, in: .capsule, handedOff: hiddenAnchor == .address, clarity: clarity)
-    .searchAnchor(.address, shape: .capsule, glyph: .host(page.barHost), tint: anchorTint)
+    .searchAnchor(.address, shape: .capsule, glyph: .host(page.barHost), tint: anchorTint, glyphLeading: hostLeading)
     .modifier(MorphID(id: .address, namespace: morph))
     .contentShape(.contextMenuPreview, Capsule())
     .contextMenu { addressMenu }
@@ -335,7 +337,11 @@ struct PageBar: View {
   }
 
   private var sharedLabel: some View {
-    addressLabel(siteIcon: fold) { HostText(host: page.barHost).fixedFont(.barHost) }
+    addressLabel(siteIcon: fold) {
+      HostText(host: page.barHost)
+        .fixedFont(.barHost)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(AddressSpace.name)).minX } action: { hostLeading = $0 }
+    }
       .frame(width: fold == 1 ? labelWidth : labelSlot, alignment: fold == 1 ? .leading : .center)
       .scaleEffect(fold == 1 ? BarLabel.pillScale : 1, anchor: .leading)
       .padding(.leading, fold == 1 ? BarLabel.pillLeading : geometry.control)
@@ -447,6 +453,10 @@ extension Color {
   init(rgb: RGB) {
     self = RGBA(rgb).color
   }
+}
+
+private nonisolated enum AddressSpace {
+  static let name = "pageBarAddress"
 }
 
 struct HostText: View {

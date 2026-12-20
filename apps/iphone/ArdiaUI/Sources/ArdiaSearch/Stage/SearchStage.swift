@@ -301,7 +301,9 @@ struct SearchStage: View {
   }
 
   private var glyphRest: CGFloat? {
-    if case .host = anchorGlyph { return SearchGeometry.hostLeading }
+    if case .host = anchorGlyph {
+      return session.anchor.flatMap { model.searchAnchors[$0]?.glyphLeading } ?? SearchGeometry.hostLeading
+    }
     return nil
   }
 

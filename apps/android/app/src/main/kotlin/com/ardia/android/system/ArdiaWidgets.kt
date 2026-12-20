@@ -1,6 +1,8 @@
 package com.ardia.android.system
 
+import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
+import android.widget.RemoteViews
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -12,7 +14,7 @@ import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
-import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
@@ -32,9 +34,9 @@ import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.components.CircleIconButton
-import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.currentState
 import androidx.glance.background
@@ -102,12 +104,26 @@ object ArdiaWidgets {
         }
     }
 
-    suspend fun publishInitialSearch(context: Context, appWidgetId: Int): Boolean {
+    suspend fun hasSearchRevision(context: Context, appWidgetId: Int): Boolean = try {
+        val id = GlanceAppWidgetManager(context).getGlanceIdBy(appWidgetId)
+        SearchWidget().getAppWidgetState<Preferences>(context, id).contains(REVISION)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
+    fun publishInitialSearch(context: Context, appWidgetId: Int): Boolean {
         if (!isSearchWidget(context, appWidgetId)) return false
         return try {
             val manager = AppWidgetManager.getInstance(context)
-            val id = GlanceAppWidgetManager(context).getGlanceIdBy(appWidgetId)
-            val views = SearchWidget().compose(context, id, manager.getAppWidgetOptions(appWidgetId), state = emptyPreferences())
+            val views = RemoteViews(context.packageName, R.layout.native_search_widget_fallback)
+            fun bind(viewId: Int, intent: Intent) {
+                views.setOnClickPendingIntent(viewId, PendingIntent.getActivity(context, viewId, intent, PendingIntent.FLAG_IMMUTABLE))
+            }
+            bind(R.id.fallback_app, Intent.makeMainActivity(ComponentName(context, MainActivity::class.java)))
+            bind(R.id.fallback_search, IncomingLinks.intentFor(context, SystemLink.Search(null)))
+            bind(R.id.fallback_voice, IncomingLinks.intentFor(context, SystemLink.VoiceSearch))
             if (!isSearchWidget(context, appWidgetId)) return false
             manager.updateAppWidget(appWidgetId, views)
             true

@@ -131,7 +131,7 @@ object ZapScripts {
   var style = document.getElementById("$STYLE_ID");
   if (!valid.length) { if (style) style.remove(); return 0; }
   if (!style) { style = document.createElement("style"); style.id = "$STYLE_ID"; (document.head || root).appendChild(style); }
-  style.textContent = valid.map(function (s) { return s + "{display:none!important}"; }).join("\n");
+  style.textContent = valid.map(function (s) { return s + "{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important}"; }).join("\n");
   var applied = false;
   try { applied = !!(style.sheet && style.sheet.cssRules && style.sheet.cssRules.length === valid.length); } catch (e) { applied = false; }
   if (!applied) {
@@ -143,6 +143,11 @@ object ZapScripts {
       window.__ardiaHiddenSheet = sheet;
       style.remove();
     } catch (e) { return -1; }
+  }
+  var matches = document.querySelectorAll(valid.join(","));
+  for (var i = 0; i < matches.length; i++) {
+    var computed = window.getComputedStyle(matches[i]);
+    if (computed.display !== "none" && (computed.opacity !== "0" || computed.pointerEvents !== "none")) return -1;
   }
   return valid.length;
 })(${jsArray(selectors)})
@@ -278,7 +283,10 @@ object ZapScripts {
   window.addEventListener("submit", stop, true);
   window.$MARKER = {
     start: function () { active = true; chain = null; picked = null; unmark(); },
-    stop: function () { active = false; chain = null; picked = null; unmark(); },
+    stop: function () {
+      if (this.particles) { this.particles.remove(); this.particles = null; }
+      active = false; chain = null; picked = null; unmark();
+    },
     poll: function () {
       var result = chain ? { chain: chain } : null;
       chain = null;
@@ -477,9 +485,12 @@ object ZapScripts {
     }
     c.fill();
   };
+  if (picker.particles) picker.particles.remove();
+  picker.particles = canvas;
   var start = performance.now();
   var prev = start;
   var frame = function (now) {
+    if (picker.particles !== canvas) return;
     var elapsed = (now - start) / 1000;
     var dt = Math.min(0.04, (now - prev) / 1000);
     prev = now;
@@ -521,6 +532,7 @@ object ZapScripts {
       requestAnimationFrame(frame);
     } else {
       canvas.remove();
+      picker.particles = null;
     }
   };
   requestAnimationFrame(frame);

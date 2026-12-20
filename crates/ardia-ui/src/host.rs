@@ -330,9 +330,8 @@ pub trait UiHost: Send + Sync + 'static {
     fn extension_command(&self, _command: ExtensionCommand) {}
     fn open_little_ardia_in_main(&self, window_id: WindowId);
     fn open_utility_window(&self, kind: UtilityWindowKind);
-    fn open_onboarding_picker(&self) {
-        self.open_utility_window(UtilityWindowKind::Onboarding);
-    }
+    fn open_onboarding_picker(&self);
+    fn intro_closed(&self, was_active: bool);
     fn request_window_close(&self, window_id: WindowId);
     fn note_usable_window(&self) {}
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle);
@@ -1085,12 +1084,13 @@ pub trait UiHost: Send + Sync + 'static {
 
     fn answer_handoff(&self, tab: TabId, id: String, done: bool);
 
-    fn take_over_handoff(&self, tab: TabId, id: String) {
-        let _ = (tab, id);
+    fn take_over_handoff(&self, _tab: TabId, _id: String) {}
+
+    fn agent_holds_in(&self, _state: &ardia_state::BrowserState, tab_id: &TabId) -> bool {
+        self.agent_holds(tab_id)
     }
 
-    fn agent_holds(&self, tab_id: &TabId) -> bool {
-        let _ = tab_id;
+    fn agent_holds(&self, _tab_id: &TabId) -> bool {
         false
     }
 

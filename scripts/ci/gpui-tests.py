@@ -132,7 +132,10 @@ MACOS_OWN_LANE_HARNESSES = frozenset({("ardia-app", "webkit_native"), ("ardia-ap
 MACOS_SCALE_PARTS = ("owner", "auto-hiding-sidebar", "tabs-on-top")
 WINDOWS_RACE_LAB_PREFIX = "race_lab::"
 WINDOWS_RACE_LAB_THREADS = 2
+MACOS_ENGINE_PROBES = "ardia-engine/integration/macos::"
+MACOS_PIP_BUILDS = ("macos::pip_auto_reopen::", "macos::pip_document_window::")
 MACOS_ISOLATED_TESTS = (
+    MACOS_ENGINE_PROBES,
     "ardia-app/ardia_app/platform::messaging::tests::macos::launch_sync_writes_manifests_synchronously_before_returning_and_hits_warm_stamp",
     "ardia-app/ardia_app/platform::power_up::platform::glow_timing::",
     "ardia-app/integration/dev_hot_tokens::",
@@ -256,6 +259,19 @@ UTF8_OUTPUT = {"encoding": "utf-8", "errors": "replace"}
 LIBTEST_LIST_SUMMARY = re.compile(r"^(\d+) tests?, \d+ benchmarks?$", re.MULTILINE)
 MACOS_APP_HARNESS = ("ardia-app", "macos_harnesses")
 MACOS_ATTACHED_HARNESSES = frozenset({("gpui_platform", "attached_macos")})
+MACOS_RENDERER_FREE_SCALE = ("ardia-ui", "scale")
+MACOS_ATTACHED_COMPATIBLE_TARGETS = frozenset({
+    ("ardia-hotpatch", "ardia-hotpatch"),
+    ("ardia-import-readers", "ardia_import_readers"),
+    ("ardia-sync", "ardia_sync"),
+    ("gpui", "gpui"),
+})
+MACOS_ATTACHED_COMPATIBLE_MODULES = (
+    "ardia-app/integration/platform::bundle_script::",
+    "ardia-app/ardia_app/platform::adversarial_tests::macos::",
+    "ardia-app/ardia_app/platform::folder_watch::tests::",
+    "ardia-app/ardia_app/platform::update_prewarm::tests::",
+)
 MACOS_ONLY_TEST_CRATES = frozenset({"gpui_macos", "gpui_apple", "ardia-webkit", "ardia-hotpatch"})
 LINUX_TESTS_MANIFEST = "manifest.json"
 LINUX_TESTS_ARCHIVE = "linux-tests.tar.zst"
@@ -267,7 +283,7 @@ HASHED_EXECUTABLE = re.compile(r"^(.+)-([0-9a-f]{16})(\.exe)?$")
 GPUI_WINDOWS_CHECKS = (
     ("window icon", "window_icon::", (), 7),
     ("foreign window shade", "foreign_window_shade::", ("--test-threads=1",), 11),
-    ("window frame", "window_frame::", ("--test-threads=1",), 9),
+    ("window frame", "window_frame::", ("--test-threads=1",), 14),
     ("taskbar icon", "taskbar_icon::", ("--test-threads=1",), 7),
     ("file dialogs", "dialog::tests::", ("--include-ignored", "--test-threads=1"), 13),
     ("shadow knockout", "fast::layers::tests::a_knocked_out_shadow", (), 1),
@@ -347,14 +363,17 @@ def workspace_manifest_names(workspace=None):
     return {Path(item["manifest_path"]).resolve(): name for name, item in workspace.items()}
 
 
-def cargo_profile_flags():
+def cargo_profile_flags(*, focused_macos=False):
     if os.environ.get("CARGO_PROFILE_TEST_OPT_LEVEL") == "0":
         flags = [
             "--config", "profile.test.package.gpui.opt-level=1",
-            "--config", "profile.test.package.ardia-state.opt-level=2",
-            "--config", "profile.test.package.ardia-sync.opt-level=2",
-            "--config", "profile.test.package.ardia-sync-merge.opt-level=2",
         ]
+        if not focused_macos:
+            flags += [
+                "--config", "profile.test.package.ardia-state.opt-level=2",
+                "--config", "profile.test.package.ardia-sync.opt-level=2",
+                "--config", "profile.test.package.ardia-sync-merge.opt-level=2",
+            ]
         extra = os.environ.get("GPUI_TEST_EXTRA_CONFIG", "").strip()
         if extra:
             for item in extra.split():
@@ -933,8 +952,8 @@ def prune_package(messages, target, profile):
     raise ValueError("missing successful Cargo build")
 
 
-def cargo_test_command(flags, *options):
-    return ["cargo", "test", "--locked", *options, *cargo_profile_flags(), *flags]
+def cargo_test_command(flags, *options, focused_macos=False):
+    return ["cargo", "test", "--locked", *options, *cargo_profile_flags(focused_macos=focused_macos), *flags]
 
 
 def stream_cargo(command, consume, cancelled):
@@ -1035,9 +1054,11 @@ def build_all_tests(
     on_executable=None,
     cancelled=None,
     package_bins=None,
+    focused_macos=False,
 ):
     command = [
-        *cargo_test_command(flags, "--no-run", "--message-format=json-render-diagnostics"), *target_flags,
+        *cargo_test_command(flags, "--no-run", "--message-format=json-render-diagnostics", focused_macos=focused_macos),
+        *target_flags,
     ]
     print("+", *(str(part) for part in command[:14]), flush=True)
     workspace = None
@@ -2172,7 +2193,9 @@ def macos_libtest_jobs(standard, packages, *, focused=False, selectors=None, can
         standard, packages, macos=True, selectors=selectors if focused else None, cancelled=cancelled,
     )
     for job in jobs:
-        if job.package == "ardia-app":
+        if job.identity(job.names[0]).startswith(MACOS_ENGINE_PROBES):
+            job.weight = 1200 if job.names[0].startswith(MACOS_PIP_BUILDS) else 55
+        elif job.package == "ardia-app":
             if job.target == "ardia_app" and len(job.names) == 1:
                 job.weight = MACOS_APP_SINGLETON_WEIGHTS.get(job.names[0], job.weight)
             for pattern, weight in MACOS_LIBTEST_WEIGHTS:
@@ -3228,7 +3251,7 @@ def split_macos_harnesses(harnesses):
 def headless_lanes(executables, headless, **options):
     lanes = []
     for pair in headless:
-        if pair == ("ardia-ui", "scale") and "ARDIA_SCALE_SESSION_DIR" not in os.environ:
+        if pair == MACOS_RENDERER_FREE_SCALE and "ARDIA_SCALE_SESSION_DIR" not in os.environ:
             lanes += [
                 [harness_job(executables, pair, env_extra={"ARDIA_SCALE_PART": part}, **options)]
                 for part in MACOS_SCALE_PARTS
@@ -3236,6 +3259,20 @@ def headless_lanes(executables, headless, **options):
         else:
             lanes.append([harness_job(executables, pair, **options)])
     return lanes
+
+
+def macos_selectors(packages):
+    path = os.environ.get("GPUI_MACOS_SELECTORS")
+    if path and Path(path).is_file():
+        revision, selectors = json.loads(Path(path).read_text())
+        if revision == os.environ.get("GITHUB_SHA") and set(selectors) == set(packages):
+            print("Reusing macOS test discovery from cache restore", flush=True)
+            return {
+                pkg: None if targets is None else {
+                    target: (set(prefixes), set(map(tuple, tests))) for target, (prefixes, tests) in targets.items()
+                } for pkg, targets in selectors.items()
+            }
+    return focused_selectors(packages, "macos", MACOS_ONLY_TEST_CRATES)
 
 
 def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, streaming):
@@ -3251,7 +3288,7 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, st
     workspace = workspace_packages()
     manifest_names = workspace_manifest_names(workspace)
     bins = workspace_bins(workspace)
-    selectors = focused_selectors(packages, "macos", MACOS_ONLY_TEST_CRATES)
+    selectors = macos_selectors(packages)
     if streaming:
         streaming.selectors = selectors
     executables = {}
@@ -3262,6 +3299,7 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, st
         flags = package_flags(batch, expected)
         built, binaries = build_all_tests(
             flags, expected, target_flags=targets, manifest_names=manifest_names, package_bins=bins, **options,
+            focused_macos=True,
             require_translate_shim=(
                 "ardia-app" in packages and "ardia-app" in batch
                 and ("--lib" in targets or any(pkg == "ardia-app" for pkg, _ in expected))
@@ -3272,8 +3310,15 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, st
     return executables, standard, selectors
 
 
+def can_overlap_attached(job, kinds):
+    if kinds in (("lib",), ("bin",)) and (job.package, job.target) in MACOS_ATTACHED_COMPATIBLE_TARGETS:
+        return True
+    return all(job.identity(name).startswith(MACOS_ATTACHED_COMPATIBLE_MODULES) for name in job.names)
+
+
 class MacosTests:
-    def __init__(self, pool, listing, workers, packages, targets):
+    def __init__(self, pool, listing, workers, native, packages, targets):
+        self.native = native
         self.pool = pool
         self.listing = listing
         self.workers = workers
@@ -3283,7 +3328,7 @@ class MacosTests:
         self.errors = []
         self.executables = {}
         self.attached = None
-        self.deferred = []
+        self.deferred = [] if MACOS_ATTACHED_HARNESSES.intersection(targets) else None
         self.lanes = {}
         self.visual = {}
         self.selectors = None
@@ -3311,11 +3356,24 @@ class MacosTests:
 
     def run_attached(self, pair):
         wait_for_ffmpeg(self.cancelled)
-        return run_harness_binary(*self.executables[pair], capture_output=True, cancelled=self.cancelled)
+        output = run_harness_binary(*self.executables[pair], capture_output=True, cancelled=self.cancelled)
+        self.listing.submit(self.run, self.release_deferred).result()
+        return output
+
+    def release_deferred(self):
+        pending, self.deferred = self.deferred, None
+        for task, *args in pending:
+            task(*args)
+
+    def enqueue(self, jobs):
+        if jobs:
+            self.queue.add(jobs)
+            self.early.extend(self.workers.submit(self.run, self.queue.work) for _ in range(min(2, len(jobs))))
 
     def start(self, pair, executable, kinds):
-        if self.attached:
-            self.attached.result()
+        if self.deferred is not None and "test" in kinds and pair in self.targets and pair != MACOS_RENDERER_FREE_SCALE:
+            self.deferred.append((self.start, pair, executable, kinds))
+            return
         if "test" in kinds and pair in self.targets and pair in MACOS_HEADLESS_HARNESSES:
             for lane in headless_lanes(self.executables, [pair], cancelled=self.cancelled):
                 self.visual.setdefault(pair, []).append((lane, self.pool.submit(self.run, run_lane, lane)))
@@ -3331,9 +3389,15 @@ class MacosTests:
                 [entry], [pair[0]], focused=self.selectors is not None, selectors=self.selectors, cancelled=self.cancelled,
             )
             jobs = result[0]
-            if jobs:
-                self.queue.add(jobs)
-                self.early.extend(self.workers.submit(self.run, self.queue.work) for _ in range(min(2, len(jobs))))
+            if self.deferred is None:
+                self.enqueue(jobs)
+            else:
+                ready, blocked = [], []
+                for job in jobs:
+                    (ready if can_overlap_attached(job, kinds) else blocked).append(job)
+                self.enqueue(ready)
+                if blocked:
+                    self.deferred.append((self.enqueue, blocked))
             return result
 
     def linked(self, pair, executable, kinds=("test",)):
@@ -3345,21 +3409,12 @@ class MacosTests:
                 return
             self.executables[pair] = executable
             if pair in MACOS_ATTACHED_HARNESSES:
-                self.attached = self.pool.submit(self.run, self.run_attached, pair)
-                for task in self.deferred:
-                    self.schedule(*task)
-                self.deferred.clear()
+                self.attached = self.native.submit(self.run, self.run_attached, pair)
                 return
             if pair != MACOS_APP_HARNESS and pair not in MACOS_HEADLESS_HARNESSES:
                 return
         elif pair[0] not in self.packages:
             return
-        if MACOS_ATTACHED_HARNESSES.intersection(self.targets) and not self.attached:
-            self.deferred.append((pair, executable, kinds))
-        else:
-            self.schedule(pair, executable, kinds)
-
-    def schedule(self, pair, executable, kinds):
         key = (*pair, kinds)
         if self.binaries.setdefault(key, executable) != executable:
             raise ValueError(f"conflicting test binaries for {key}")
@@ -3373,6 +3428,8 @@ class MacosTests:
             raise self.errors[0]
         remaining = [entry for entry in standard if entry not in self.listed]
         jobs, expected, ignored = macos_libtest_jobs(remaining, packages, focused=not all_tests, selectors=selectors)
+        if self.attached:
+            print(self.attached.result(), end="", flush=True)
         if self.early:
             self.queue.add(jobs)
         for result in results:
@@ -3410,8 +3467,9 @@ def run_macos(packages, output, *, run_visual=False, run_attached=False, **optio
     targets = expected_macos_harnesses(packages, run_visual=run_visual, run_attached=run_attached)
     cpus = os.cpu_count() or 4
     with ThreadPoolExecutor(max_workers=min(3, max(1, cpus // 2))) as pool, \
-            ThreadPoolExecutor(max_workers=min(2, cpus)) as workers, ThreadPoolExecutor(max_workers=1) as listing:
-        streaming = MacosTests(pool, listing, workers, packages, targets)
+            ThreadPoolExecutor(max_workers=min(2, cpus)) as workers, ThreadPoolExecutor(max_workers=1) as listing, \
+            ThreadPoolExecutor(max_workers=1) as native:
+        streaming = MacosTests(pool, listing, workers, native, packages, targets)
         try:
             run_macos_tests(packages, output, streaming, **options)
         except BaseException:
@@ -3456,6 +3514,9 @@ def run_macos_tests(
         finish_clippy(start_clippy(packages, clippy_target_dir))
     if streaming.errors:
         raise streaming.errors[0]
+    if streaming.listed and not streaming.attached:
+        for pair in MACOS_ATTACHED_HARNESSES.intersection(targets):
+            streaming.linked(pair, executables[pair])
     jobs, expected, ignored = streaming.inventory(standard, packages, all_tests, selectors)
     selected = {job.identity(name) for job in jobs for name in job.names}
 
@@ -3464,8 +3525,6 @@ def run_macos_tests(
         expected.add(f"{package}/{target}/@harness")
 
     headless, own_lane, serial, attached = split_macos_harnesses(harnesses)
-    if streaming.attached:
-        print(streaming.attached.result(), end="", flush=True)
 
     clippy_crates = planner_cfg_helpers().macos_clippy_crates(packages) if macos_clippy and clippy_target_dir is None else []
     macos_linting = None
@@ -3630,6 +3689,10 @@ def main():
     windows_build_cmd.add_argument("--prune-stale-executables", action="store_true")
     windows_build_cmd.add_argument("--full-windows", action="store_true")
 
+    selectors_cmd = subparsers.add_parser("macos-selectors")
+    selectors_cmd.add_argument("output", type=Path)
+    selectors_cmd.add_argument("--crates", required=True)
+
     macos_cmd = subparsers.add_parser("macos")
     macos_cmd.add_argument("report", type=Path)
     macos_cmd.add_argument("--crates", required=True)
@@ -3701,6 +3764,12 @@ def dispatch(args):
             prune_stale=args.prune_stale_executables,
             full_windows=args.full_windows,
         )
+    elif args.command == "macos-selectors":
+        packages = [c for c in args.crates.split(",") if c]
+        selectors = focused_selectors(packages, "macos", MACOS_ONLY_TEST_CRATES)
+        temp = args.output.with_suffix(".part")
+        temp.write_text(json.dumps([os.environ["GITHUB_SHA"], selectors], default=sorted))
+        temp.replace(args.output)
     elif args.command == "macos":
         run_macos(
             [c for c in args.crates.split(",") if c],

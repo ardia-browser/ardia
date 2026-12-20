@@ -163,6 +163,9 @@ pub enum HostCall {
     },
     LittleToMain(WindowId),
     Utility(UtilityWindowKind),
+    IntroClosed {
+        was_active: bool,
+    },
     Import {
         source: String,
         profile: ProfileId,
@@ -302,7 +305,7 @@ pub enum HostCall {
     },
 }
 
-type PopupRecord = (String, String, usize, (f32, f32), bool);
+type PopupRecord = (String, String, usize, (f32, f32), Option<f32>, bool);
 type SidePanelRecord = (String, String, Option<Arc<Image>>, usize);
 
 pub struct HookAsk {
@@ -2138,6 +2141,14 @@ impl UiHost for MockUiHost {
         self.record(HostCall::Utility(kind));
     }
 
+    fn open_onboarding_picker(&self) {
+        self.open_utility_window(UtilityWindowKind::Onboarding);
+    }
+
+    fn intro_closed(&self, was_active: bool) {
+        self.record(HostCall::IntroClosed { was_active });
+    }
+
     fn automation_approved(&self, _key: &str) -> bool {
         self.recorded.lock().approves_automation
     }
@@ -2265,13 +2276,14 @@ impl UiHost for MockUiHost {
     }
 
     fn extension_popup(&self, window_id: &WindowId) -> Option<ExtensionPopupView> {
-        let (extension_id, name, view, size, sized) =
+        let (extension_id, name, view, size, content_scale, sized) =
             self.recorded.lock().popups.get(window_id).cloned()?;
         Some(ExtensionPopupView {
             extension_id,
             name,
             view: (view != 0).then_some(NativeViewHandle(view as *mut c_void)),
             size,
+            content_scale,
             sized,
         })
     }

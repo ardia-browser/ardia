@@ -27,6 +27,7 @@ use ardia_ui::host_data::HostTopics;
 
 mod downloads;
 mod new_tab_home;
+mod recovery;
 
 use downloads::download_failure_reason;
 
@@ -1008,18 +1009,7 @@ impl AppCoordinator {
             EngineEvent::WillShutDown => self.engine_will_shut_down(),
             EngineEvent::QuitCancelled => self.quit_cancelled_by_engine(),
             EngineEvent::EventsDropped { count, resync } => {
-                log::warn!("the engine dropped {count} events");
-                self.invalidate_autoplay();
-                if resync {
-                    self.resync();
-                }
-                self.invalidate_resize_acks_after_overflow(resync);
-                self.hidden_reconcile();
-                self.post(|coordinator| {
-                    crate::control_ops::devtools::reconcile(coordinator);
-                    coordinator.reconcile_control_status();
-                    coordinator.relist_engine_downloads();
-                });
+                self.recover_dropped_events(count, resync);
             }
             EngineEvent::WindowCreatedByEngine {
                 window,
@@ -1256,6 +1246,9 @@ impl AppCoordinator {
                     let changed =
                         std::mem::replace(&mut bridge.runtime_mut(&tab).media_access, access)
                             != access;
+                    if changed {
+                        self.note_capture_activity(&bridge, any);
+                    }
                     drop(bridge);
                     if changed {
                         self.signal.emit(ardia_ui::host_data::HostTopics::PAGE);
@@ -1437,7 +1430,11 @@ impl AppCoordinator {
                 self.open_url_at(&url, crate::links::Batch::SINGLE);
             }
             EngineEvent::DockReopen => self.effect(ShellEffect::DockReopened),
-            EngineEvent::WindowRequested => self.open_relaunch_window(),
+            EngineEvent::WindowRequested {
+                private,
+                urls,
+                activation,
+            } => self.open_relaunch_window(private, &urls, activation),
             EngineEvent::MenuCommand { command, arg } if command == "terminateRequested" => {
                 self.terminate_requested(arg.as_deref());
             }
@@ -1529,7 +1526,7 @@ impl AppCoordinator {
                 }
                 ardia_engine::ServiceTopic::HistoryChanged => self.engine_history_changed(&service),
                 ardia_engine::ServiceTopic::BookmarksChanged => {
-                    self.engine_bookmarks_changed(&service)
+                    self.refresh_engine_bookmarks(Some(&service))
                 }
                 ardia_engine::ServiceTopic::CliControl => self.control_server_changed(&service),
                 ardia_engine::ServiceTopic::CliDevTools => {
@@ -1577,8 +1574,12 @@ impl AppCoordinator {
             EngineEvent::ShareFromContextMenu { tab, share } => {
                 self.share_from_context_menu(tab, &share);
             }
-            EngineEvent::PreferredSizeChanged { tab, size } => {
-                self.popup_resized(tab, size.width, size.height);
+            EngineEvent::PreferredSizeChanged {
+                tab,
+                size,
+                content_scale,
+            } => {
+                self.popup_resized(tab, size.width, size.height, content_scale);
             }
             EngineEvent::ResizeAcked { tab, latency_ms } => {
                 self.note_resize_ack(tab, latency_ms);

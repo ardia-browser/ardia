@@ -4,7 +4,7 @@ inputs:
   cache_prefix:
     required: true
   cache_window_hours:
-    default: "24"
+    default: ""
   fallback_cache_prefix:
     default: ""
   lock_hash:
@@ -31,6 +31,8 @@ inputs:
     default: "false"
   metal:
     description: "true installs during restore. if-needed returns metal_stamp for the caller to verify after checkout."
+    default: "false"
+  toolchain_started:
     default: "false"
   cache_toolchain:
     default: "true"
@@ -76,6 +78,7 @@ runs:
       shell: bash
       env:
         PREFIX: ${{ inputs.cache_prefix }}
+        COMPONENTS: ${{ inputs.components }}
         CACHE_WINDOW_HOURS: ${{ inputs.cache_window_hours }}
         FALLBACK_PREFIX: ${{ inputs.fallback_cache_prefix }}
         XCODE: ${{ steps.xcode.outputs.build }}
@@ -88,8 +91,8 @@ runs:
           channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
         fi
         suffix="${XCODE:+-$XCODE}-rust-${channel:-default}"
-        if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
-          window=${CACHE_WINDOW_HOURS-24}
+        if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || [ -n "${CACHE_WINDOW_HOURS:-}" ]; then
+          window=${CACHE_WINDOW_HOURS:-24}
           case "$window" in
             1|2|3|4|6|8|12|24) ;;
             *) echo "::error::cache_window_hours must be a positive divisor of 24" >&2; exit 1 ;;
@@ -100,7 +103,8 @@ runs:
             hour=$((10#${stamp:8:2} / window * window))
             main_scope+="-$(printf '%02d' "$hour")"
           fi
-        else
+        fi
+        if [[ ( "${RUNNER_ENVIRONMENT:-}" != github-hosted && -z "${CACHE_WINDOW_HOURS:-}" ) || " ${COMPONENTS:-} " == *" clippy "* ]]; then
           tree_oids=""
           for path in crates third_party/gpui packages/core-rs Cargo.toml Cargo.lock rust-toolchain.toml; do
             oid=$(git rev-parse --verify -q "HEAD:$path" 2>/dev/null || true)
@@ -115,7 +119,7 @@ runs:
               src_hash=$(printf '%s' "$tree_oids" | shasum -a 256 | cut -c1-12)
             fi
             main_scope="main-$LOCK-$src_hash"
-          else
+          elif [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ] && [ -z "${CACHE_WINDOW_HOURS:-}" ]; then
             main_scope="main-$LOCK-$(date -u +%Y%m%d)-$((10#$(date -u +%H) / 6))"
           fi
         fi
@@ -197,17 +201,14 @@ runs:
         path: ${{ steps.rustup-key.outputs.path }}
         key: ${{ steps.rustup-key.outputs.key }}-${{ hashFiles('rust-toolchain.toml') }}
     - name: Start the Rust toolchain install
+      if: inputs.toolchain_started != 'true'
       shell: bash
       env:
         TOOLCHAIN: ${{ inputs.toolchain }}
         COMPONENTS: ${{ inputs.components }}
         TARGET: ${{ inputs.target }}
       run: |
-        set -euo pipefail
-        export RUST_TOOLCHAIN_LOG="$RUNNER_TEMP/rust-toolchain.log"
-        export RUST_TOOLCHAIN_STATUS="$RUNNER_TEMP/rust-toolchain.status"
-        rm -f "$RUST_TOOLCHAIN_STATUS" "$RUST_TOOLCHAIN_STATUS.part"
-        nohup bash "$GITHUB_ACTION_PATH/toolchain.sh" >/dev/null 2>&1 </dev/null &
+        bash "$GITHUB_ACTION_PATH/toolchain.sh" --start
     - name: Start the Metal toolchain install
       if: runner.os == 'macOS' && inputs.metal == 'true'
       shell: bash
@@ -245,6 +246,7 @@ runs:
       shell: bash
       env:
         BASE: ${{ steps.key.outputs.base }}
+        CACHE_WINDOW_HOURS: ${{ inputs.cache_window_hours }}
         FALLBACK_BASE: ${{ steps.key.outputs.fallback_base }}
         LOCK: ${{ inputs.lock_hash }}
         HIT: ${{ steps.cache.outputs.cache-hit || steps.main-cache.outputs.cache-hit }}
@@ -282,8 +284,8 @@ runs:
           case "$EVENT" in
             push|workflow_dispatch|workflow_call)
               save=true
-              if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
-                why="no GitHub-hosted cache of this lockfile in this UTC window"
+              if [ "$RUNNER_ENVIRONMENT" = github-hosted ] || [ -n "${CACHE_WINDOW_HOURS:-}" ]; then
+                why="no cache of this lockfile in this UTC window"
               else
                 why="no Blacksmith cache for this source tree"
               fi
@@ -420,7 +422,7 @@ runs:
         path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
         key: nextest-v1-${{ runner.os }}-${{ runner.arch }}-0.9.114
     - if: inputs.nextest == 'true' && steps.nextest-cache.outputs.cache-hit != 'true'
-      uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
+      uses: ./.github/actions/rust-env/install-nextest
       with:
         tool: cargo-nextest@0.9.114
     - name: Stage cargo-nextest for caching

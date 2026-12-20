@@ -61,7 +61,11 @@ use crate::window::profile_pager::{PagerOutcome, ProfilePager};
 use crate::window::retiring_page::{RETIRING_SUFFIX, retiring_slot, retiring_swap, shows_retiring};
 use crate::window::switch_hold::{SwitchHold, WaitingFor};
 
+pub(crate) mod field_load;
+#[cfg(test)]
+mod field_load_tests;
 mod find_target;
+mod frame_lists;
 mod hot_reload;
 mod key_follow;
 mod menu_focus;
@@ -75,6 +79,7 @@ mod store_draw;
 mod swipes;
 mod switch_redraw;
 
+use frame_lists::ShownToasts;
 use store_draw::{StoreDiff, StoreDraw};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -936,7 +941,7 @@ impl BrowserWindowView {
             self.applied_revision = change.revision;
             return;
         }
-        let quiet = change.progress_only && change.only_tab_details() && !self.sidebar_field;
+        let quiet = change.progress_only && change.only_tab_details();
         if quiet {
             ardia_telemetry::counts::count("window_progress_ticks_drawn_quietly");
         }
@@ -1026,11 +1031,15 @@ impl BrowserWindowView {
             || shown_before
                 .as_ref()
                 .is_none_or(|shown| !super::card_change::same_page_tabs(&self.state, &next, shown));
+        let start_changed = self
+            .panel
+            .start_rows_changed(&self.state.settings, &next.settings);
         let swipe_outlived = self.swipe.input_stale(&self.state, &next, &self.window_id);
         self.state = next;
         if swipe_outlived {
             self.abandon_swipe(cx);
         }
+        field_load::publish_active(self.gpui_window, &self.state, &self.window_id, cx);
         if changed
             && topics.intersects(
                 Topics::HISTORY | Topics::BOOKMARKS | Topics::TYPED_REDIRECTS | Topics::WINDOWS,
@@ -1192,6 +1201,9 @@ impl BrowserWindowView {
         if bar.open && (!self.panel.is_open() || self.last_bar.as_ref() != Some(&bar)) {
             self.last_bar = Some(bar.clone());
             self.prepare_panel(bar.initial_text, bar.new_tab, bar.placement, window, cx);
+        } else if bar.open && start_changed {
+            self.panel
+                .refresh_start_rows(&self.state, &self.window_id, cx);
         } else if !bar.open {
             self.last_bar = None;
             if self.panel.is_open() && !self.panel.is_hero() {
@@ -1284,6 +1296,7 @@ impl BrowserWindowView {
         self.menu_overlay_active = false;
         crate::window::forget::forget_window(&self.window_id, cx);
         crate::window::viewports::forget(self.gpui_window);
+        field_load::forget(self.gpui_window);
         crate::window::root_wake::forget(self.window_id.as_str());
         crate::chrome_slots::note_private_window(self.window_id.as_str(), false);
         crate::chrome_slots::note_recoverable_window(self.gpui_window, false);
@@ -5567,9 +5580,9 @@ impl BrowserWindowView {
         }
         let swipe_motion = self.swipe.animating(now);
         let still = self.reduce_motion(cx);
-        let shown_toasts: Vec<&ardia_state::windows::Toast> =
+        let shown_toasts: ShownToasts<&ardia_state::windows::Toast> =
             crate::popovers::toast::shown_toasts(&state, &browser).collect();
-        let toast_ids: Vec<u64> = shown_toasts.iter().map(|toast| toast.id).collect();
+        let toast_ids: ShownToasts<u64> = shown_toasts.iter().map(|toast| toast.id).collect();
         let toasts_sliding = self.toast_stack.sync(&toast_ids, still, now);
         let toasts_now = crate::sidebar::motion_clock::now_ms();
         let first_painted = self
@@ -5647,7 +5660,7 @@ impl BrowserWindowView {
             window,
             cx,
         );
-        self.stock_attached = natives.keys().cloned().collect();
+        frame_lists::keep_tabs(&mut self.stock_attached, &natives);
         self.attach_viewports(&browser, &natives, root_replaced, private, window, cx);
         self.splice_unless_viewports_mounted(window, cx);
         let recoverable =
@@ -5799,11 +5812,10 @@ impl BrowserWindowView {
                 crate::primitives::hover_fill::note_overlay_closed(self.gpui_window);
         }
         let report_sheet = self.report_sheet(window, cx);
-        let mut ui = self.ui.clone().with_scale(window);
-        ui.zoom_bubble = self.site.zoom_bubble;
-        ui.snapshot_epoch = window.view_cache_epoch();
-        ui.a11y_active = window.is_a11y_active();
-        let kept = self.sidebar_state.clone().filter(|_| !layout.sidebar_field);
+        self.ui.zoom_bubble = self.site.zoom_bubble;
+        self.ui.note_window(window);
+        let ui = &self.ui;
+        let kept = self.sidebar_state.clone();
         let sections = match &kept {
             Some((_, sections)) => Rc::clone(sections),
             None => crate::sidebar::model::shared_sections(&state, self.window_id.as_str()),
@@ -5818,7 +5830,7 @@ impl BrowserWindowView {
             layout: &layout,
             emit: &self.emit,
             host: &host,
-            ui: &ui,
+            ui,
             active: active.as_ref(),
             rename_input: &self.rename_input,
             sections: &sections,
@@ -6608,7 +6620,14 @@ impl BrowserWindowView {
             .when_some(popup, |this, popup| {
                 let width = crate::scale::points(window.viewport_size().width);
                 this.child(
-                    deferred(extension_popup(&chrome, &popup, width, popup_body)).with_priority(2),
+                    deferred(extension_popup(
+                        &chrome,
+                        &popup,
+                        width,
+                        window.scale_factor(),
+                        popup_body,
+                    ))
+                    .with_priority(2),
                 )
             })
             .when(command_bar_open || catcher_occludes, |this| {

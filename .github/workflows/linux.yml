@@ -295,11 +295,11 @@ jobs:
             /.github/actions/tune-runner/
             /scripts/ci/free-disk.sh
             /scripts/ci/gpui-cache-times.py
-            /scripts/ci/gpui-linux-dev-packages.sh
             /scripts/ci/gpui-linux-sticky.sh
             /scripts/ci/gpui-tests.py
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
+            /scripts/linux/apt-install.sh
       - name: Check out Linux sources during sticky disk and Rust setup
         if: env.PACKAGE_BUILD == 'true'
         env:
@@ -351,6 +351,7 @@ jobs:
           path: /home/runner/.ardia-linux-sticky
           commit: "false"
       - name: Mount build sticky disk (main)
+        id: sticky_writer
         if: env.PACKAGE_BUILD == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
@@ -362,9 +363,14 @@ jobs:
         run: scripts/ci/gpui-linux-sticky.sh prepare "$STICKY_ROOT" "${{ steps.sticky_reader.outcome }}"
       - name: Prepare sticky disk, dev packages and Rust toolchains
         if: env.PACKAGE_BUILD == 'true'
+        env:
+          ARDIA_APT_OFFLINE: "1"
+          ARDIA_APT_EATMYDATA: "1"
+          ARDIA_APT_REPLACE_OSS: "1"
+          ARDIA_APT_CACHE: ${{ env.STICKY_ROOT }}/build-apt
         run: |
           set -euo pipefail
-          mkdir -p "$STICKY_ROOT"/{target,core-rs-target,cargo-registry,cargo-git,rustup,ardia-zigbuild,gpui-apt}
+          mkdir -p "$STICKY_ROOT"/{target,core-rs-target,cargo-registry,cargo-git,rustup,ardia-zigbuild,build-apt}
           mkdir -p "$HOME/.cargo" "$HOME/.cache"
           rm -rf "$HOME/.cargo/registry" "$HOME/.cargo/git" "$HOME/.cache/ardia-zigbuild"
           ln -sfn "$STICKY_ROOT/cargo-registry" "$HOME/.cargo/registry"
@@ -379,7 +385,8 @@ jobs:
           ln -sfn "$STICKY_ROOT/rustup" "$HOME/.rustup"
           logs="$RUNNER_TEMP/setup-logs"
           mkdir -p "$logs"
-          scripts/ci/gpui-linux-dev-packages.sh "$STICKY_ROOT/gpui-apt" >"$logs/apt.log" 2>&1 &
+          scripts/linux/apt-install.sh libxcb1-dev libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig-dev libfreetype-dev libasound2t64 libasound2-dev libssl-dev pkg-config lld mold >"$logs/apt.log" 2>&1 &
           apt_pid=$!
           (
             scripts/ci/rustup.sh toolchain install --profile minimal
@@ -413,6 +420,7 @@ jobs:
         id: build
         if: env.PACKAGE_BUILD == 'true'
         env:
+          STICKY_WRITER: ${{ steps.sticky_writer.outcome }}
           ARDIA_RELEASE_VERSION: ${{ env.VERSION }}
           FAST_CI: ${{ (env.FULL != 'true' && env.RELEASE_MODE != 'true') && '1' || '0' }}
         run: |
@@ -452,6 +460,19 @@ jobs:
           mkdir -p "$bins" "$RUNNER_TEMP/linux-bins-archive"
           cp "$app_lib" "$bins/libardia_app_host.so"
           cp "$update_verify" "$bins/ardia-update-verify"
+          if [[ "$STICKY_WRITER" == success ]]; then
+            rm -f "$work/sticky.status"
+            nohup bash -s >"$work/sticky.log" 2>&1 <<'EOF' &
+          status="$RUNNER_TEMP/linux-build/sticky.status"
+          rc=0
+          python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$STICKY_ROOT/target/gpui-source-times.json" || rc=$?
+          if [[ $rc == 0 ]]; then
+            python3 -I scripts/ci/gpui-tests.py prune-sticky "$STICKY_ROOT" || rc=$?
+          fi
+          echo "$rc" > "$status.part" && mv "$status.part" "$status"
+          EOF
+            echo "maintenance=started" >> "$GITHUB_OUTPUT"
+          fi
           tar -C "$bins" -I 'zstd -T0 -3' -cf "$RUNNER_TEMP/linux-bins-archive/linux-bins.tar.zst" libardia_app_host.so ardia-update-verify
       - name: Start discarding local sticky disk writes during upload
         if: steps.sticky_reader.outcome == 'success'
@@ -466,13 +487,14 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
-      - name: Record sticky disk state on main
-        if: ${{ success() && env.PACKAGE_BUILD == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+      - name: Wait for sticky disk maintenance
+        if: always() && steps.sticky_writer.outcome == 'success' && steps.build.outputs.maintenance == 'started'
         run: |
-          python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$STICKY_ROOT/target/gpui-source-times.json"
-      - name: Bound sticky disk usage
-        if: env.PACKAGE_BUILD == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        run: python3 -I scripts/ci/gpui-tests.py prune-sticky "$STICKY_ROOT"
+          work="$RUNNER_TEMP/linux-build"
+          until [[ -f "$work/sticky.status" || $SECONDS -ge 300 ]]; do sleep 0.1; done
+          cat "$work/sticky.log"
+          [[ -f "$work/sticky.status" ]] || { echo "::error::Sticky disk maintenance timed out"; exit 1; }
+          exit "$(<"$work/sticky.status")"
       - name: Discard local sticky disk writes
         if: always() && steps.sticky_reader.outcome == 'success'
         run: scripts/ci/gpui-linux-sticky.sh discard "$STICKY_ROOT"
@@ -592,13 +614,30 @@ jobs:
           out_dir: ${{ runner.temp }}/gpui-ubo
       - &release_engine_key
         id: engine-key
-        run: echo "tree=$(engine/engine-key.sh --platform linux)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          tree=$(engine/engine-key.sh --platform linux)
+          table="packages/ardiacore/prebuilt-engines-linux${SUFFIX:-}.tsv"
+          row=""
+          if [ -f "$table" ]; then
+            row=$(awk -F'\t' -v t="$tree" '$1 == t { print; exit }' "$table")
+          fi
+          row_digest=none
+          if [ -n "$row" ]; then
+            row_digest=$(printf '%s' "$row" | sha256sum | cut -c1-16)
+          elif [ -f "$table" ]; then
+            row_digest="table-$(sha256sum "$table" | cut -c1-16)"
+          fi
+          {
+            echo "tree=$tree"
+            echo "row_digest=$row_digest"
+          } >> "$GITHUB_OUTPUT"
       - &release_engine_cache
         id: engine-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
-          key: engine-linux-${{ env.CPU }}-v3-${{ steps.engine-key.outputs.tree }}-${{ hashFiles(format('packages/ardiacore/prebuilt-engines-linux{0}.tsv', env.SUFFIX)) }}
+          key: engine-linux-${{ env.CPU }}-v3-${{ steps.engine-key.outputs.tree }}-${{ steps.engine-key.outputs.row_digest }}
           restore-keys: engine-linux-${{ env.CPU }}-v3-
       - &release_engine
         name: Fetch the exact release engine
@@ -884,7 +923,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
-          key: engine-linux-${{ env.CPU }}-v3-${{ steps.engine-key.outputs.tree }}-${{ hashFiles(format('packages/ardiacore/prebuilt-engines-linux{0}.tsv', env.SUFFIX)) }}
+          key: engine-linux-${{ env.CPU }}-v3-${{ steps.engine-key.outputs.tree }}-${{ steps.engine-key.outputs.row_digest }}
       - if: matrix.lane == 'rpm-appimage' && steps.appimage-cache.outputs.cache-hit != 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -1159,14 +1198,8 @@ jobs:
           path: ~/.cache/ardia-appimage
           key: linux-appimage-v1-${{ env.CPU }}-${{ hashFiles('scripts/linux/linux_formats.py') }}
           restore-keys: linux-appimage-v1-${{ env.CPU }}-
-      - id: engine-key
-        run: echo "tree=$(engine/engine-key.sh --platform linux)" >> "$GITHUB_OUTPUT"
-      - id: engine-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
-          key: engine-linux-${{ env.CPU }}-v3-${{ steps.engine-key.outputs.tree }}-${{ hashFiles(format('packages/ardiacore/prebuilt-engines-linux{0}.tsv', env.SUFFIX)) }}
-          restore-keys: engine-linux-${{ env.CPU }}-v3-
+      - *release_engine_key
+      - *release_engine_cache
       - name: Fetch engine
         id: prep
         env:
@@ -1345,7 +1378,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
-          key: engine-linux-${{ env.CPU }}-v3-${{ steps.engine-key.outputs.tree }}-${{ hashFiles(format('packages/ardiacore/prebuilt-engines-linux{0}.tsv', env.SUFFIX)) }}
+          key: engine-linux-${{ env.CPU }}-v3-${{ steps.engine-key.outputs.tree }}-${{ steps.engine-key.outputs.row_digest }}
       - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -1481,14 +1514,8 @@ jobs:
             !~/.cache/ardia-flatpak-state/build
           key: linux-tools-v2${{ env.SUFFIX }}-main-full-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/flathub/zypak-bus-wait.patch', 'scripts/linux/prune-flatpak-cache.sh') }}
           restore-keys: linux-tools-v2${{ env.SUFFIX }}-main-full-
-      - id: engine-key
-        run: echo "tree=$(engine/engine-key.sh --platform linux)" >> "$GITHUB_OUTPUT"
-      - id: engine-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
-          key: engine-linux-${{ env.CPU }}-v3-${{ steps.engine-key.outputs.tree }}-${{ hashFiles(format('packages/ardiacore/prebuilt-engines-linux{0}.tsv', env.SUFFIX)) }}
-          restore-keys: engine-linux-${{ env.CPU }}-v3-
+      - *release_engine_key
+      - *release_engine_cache
       - name: Package and run install test suite
         id: install
         env:
@@ -1816,10 +1843,12 @@ jobs:
         name: Install Flatpak tools during the repository download
         run: |
           nohup bash -s >"$RUNNER_TEMP/apt-release.log" 2>&1 <<'EOF' &
-          tool=flatpak
-          if [ -n "${IMAGE:-}" ]; then tool=ostree; fi
           rc=0
-          scripts/linux/apt-install.sh "$tool" || rc=optional
+          if [ -n "${IMAGE:-}" ]; then
+            scripts/linux/apt-install.sh ostree || rc=optional
+          else
+            scripts/linux/apt-install.sh flatpak ostree liblzma-dev || scripts/linux/apt-install.sh flatpak || rc=optional
+          fi
           echo "$rc" >"$RUNNER_TEMP/apt-release.status.part"
           mv "$RUNNER_TEMP/apt-release.status.part" "$RUNNER_TEMP/apt-release.status"
           EOF
@@ -1847,6 +1876,8 @@ jobs:
             fi
           fi
       - name: Bundle the exported Flatpak
+        env:
+          ARDIA_FLATPAK_PARALLEL_XZ: "1"
         run: |
           scripts/linux/bundle-release.sh "$RUNNER_TEMP/linux-flatpak-repo" "$RUNNER_TEMP/flatpak"
           if [ -f "$RUNNER_TEMP/export/flatpak-engine.txt" ]; then

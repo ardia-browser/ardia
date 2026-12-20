@@ -274,7 +274,7 @@ jobs:
           echo "::notice::Windows GPUI skips the build, smoke test and installer: this change touches no Windows packaging, platform, engine or dependency file."
       - &start-build-defender
         name: Start Windows Defender exclusions
-        if: env.PACKAGE_BUILD == 'true'
+        if: env.PACKAGE_BUILD == 'true' && runner.environment == 'github-hosted'
         shell: bash
         run: &start-defender-script |
           trap 'echo "::warning::Could not start Defender setup"; exit 0' ERR
@@ -351,6 +351,16 @@ jobs:
             /scripts/ci/gpui-tests.py
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
+      - &windows-rust
+        if: env.PACKAGE_BUILD == 'true'
+        shell: bash
+        name: Start minimal Rust before source checkout and cache action downloads
+        id: windows-rust
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          [[ $channel =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          TOOLCHAIN="$channel" bash .github/actions/rust-env/toolchain.sh --start
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - &start-windows-sources
         name: Check out Windows sources during Rust cache restore
         if: env.PACKAGE_BUILD == 'true'
@@ -422,7 +432,7 @@ jobs:
         if: env.PACKAGE_BUILD == 'true'
       - &join-build-defender
         name: Wait for Windows Defender exclusions
-        if: env.PACKAGE_BUILD == 'true'
+        if: env.PACKAGE_BUILD == 'true' && runner.environment == 'github-hosted'
         shell: bash
         run: &join-defender-script |
           trap 'echo "::warning::Defender setup unavailable"; exit 0' ERR
@@ -451,8 +461,11 @@ jobs:
         if: env.PACKAGE_BUILD == 'true'
         uses: ./.github/actions/rust-env
         with:
-          cache_prefix: gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}
+          cache_prefix: gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}-pax
+          fallback_cache_prefix: gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}
           cache_toolchain: "false"
+          toolchain: ${{ steps.windows-rust.outputs.channel }}
+          toolchain_started: "true"
           skip_defender: "true"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           cache_path: &windows-cargo-paths |
@@ -462,6 +475,14 @@ jobs:
           target: ${{ env.TARGET }}
           use_lld: "true"
           restore_times: "false"
+      - &restore-windows-crates
+        id: crates-cache
+        if: env.PACKAGE_BUILD == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cargo/registry/cache
+          key: windows-cargo-crates-v1-${{ hashFiles('Cargo.lock') }}
+          restore-keys: windows-cargo-crates-v1-
       - &windows-python
         if: env.PACKAGE_BUILD == 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -478,6 +499,13 @@ jobs:
           cat "$RUNNER_TEMP/sources.log"
           [[ -f "$status" ]] || { echo "::error::Windows source checkout timed out"; exit 1; }
           [[ $(<"$status") == 0 ]] || { echo "::error::Windows source checkout failed"; exit 1; }
+          if [[ -f target/fingerprints.tar ]]; then
+            native_tar="$(cygpath -u "${SYSTEMROOT:-C:/Windows}")/System32/tar.exe"
+            if [[ ! -x "$native_tar" ]] || ! "$native_tar" -xf target/fingerprints.tar; then
+              tar -xf target/fingerprints.tar
+            fi
+            rm target/fingerprints.tar
+          fi
           python -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" target/gpui-source-times.json
       - &restore-verifier
         id: verifier
@@ -548,7 +576,8 @@ jobs:
           set -euo pipefail
           python -I scripts/ci/gpui-tests.py prune-package "$RUNNER_TEMP/win-build/app.jsonl" "$TARGET" "$APP_PROFILE"
           du -sh "target/$APP_PROFILE" "target/$TARGET/$APP_PROFILE" || true
-      - name: Exclude the staged x64 host DLL from the CI cache
+      - &exclude-windows-host-dll
+        name: Exclude the staged ${{ env.SLUG }} host DLL from the CI cache
         if: env.PACKAGE_BUILD == 'true' && env.APP_PROFILE == 'ci-package' && steps.env.outputs.save == 'true'
         shell: pwsh
         run: |
@@ -556,6 +585,25 @@ jobs:
           if (Test-Path -LiteralPath $profileDir) {
             Get-ChildItem -LiteralPath $profileDir -Recurse -Filter "ardia_app_host*.dll" -File -ErrorAction SilentlyContinue | Remove-Item -Force
           }
+      - &windows-compression
+        shell: bash
+        name: Pack Cargo fingerprints and enable long-distance compression
+        if: env.PACKAGE_BUILD == 'true' && steps.env.outputs.save == 'true'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          fingerprints=()
+          for profile in "target/$APP_PROFILE" "target/$TARGET/$APP_PROFILE"; do
+            fingerprints+=("$profile"/build/*/*/fingerprint)
+            if [[ -d "$profile/.fingerprint" ]]; then fingerprints+=("$profile/.fingerprint"); fi
+          done
+          if (( ${#fingerprints[@]} )); then
+            printf '%s\0' "${fingerprints[@]}" | tar --format=pax -cf target/fingerprints.tar --null -T -
+            printf '%s\0' "${fingerprints[@]}" | xargs -0 -n 64 rm -rf
+          fi
+          if command -v zstd.exe >/dev/null; then
+            echo "$GITHUB_WORKSPACE/.github/actions/rust-cache-save/windows" >> "$GITHUB_PATH"
+          fi
       - uses: ./.github/actions/rust-cache-save
         if: env.PACKAGE_BUILD == 'true'
         with:
@@ -564,6 +612,12 @@ jobs:
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
           cache_path: *windows-cargo-paths
+      - &save-windows-crates
+        if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.crates-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cargo/registry/cache
+          key: windows-cargo-crates-v1-${{ hashFiles('Cargo.lock') }}
       - &save-verifier
         if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.verifier.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -1081,6 +1135,7 @@ jobs:
         timeout-minutes: 6
         if: env.PACKAGE_BUILD == 'true'
         with: *windows-build-checkout
+      - *windows-rust
       - *start-windows-sources
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
@@ -1089,14 +1144,18 @@ jobs:
         if: env.PACKAGE_BUILD == 'true'
         uses: ./.github/actions/rust-env
         with:
-          cache_prefix: gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}
+          cache_prefix: gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}-pax
+          fallback_cache_prefix: gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}
           cache_toolchain: "false"
+          toolchain: ${{ steps.windows-rust.outputs.channel }}
+          toolchain_started: "true"
           skip_defender: "true"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           cache_path: *windows-cargo-paths
           target: aarch64-pc-windows-msvc
           use_lld: "true"
           restore_times: "false"
+      - *restore-windows-crates
       - *windows-python
       - *join-windows-sources
       - *restore-verifier
@@ -1138,6 +1197,8 @@ jobs:
             Copy-Item -LiteralPath $src -Destination $dest -Force
           }
       - *prune-windows-cache
+      - *exclude-windows-host-dll
+      - *windows-compression
       - uses: ./.github/actions/rust-cache-save
         if: env.PACKAGE_BUILD == 'true'
         with:
@@ -1146,6 +1207,7 @@ jobs:
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
           cache_path: *windows-cargo-paths
+      - *save-windows-crates
       - *save-verifier
       - *save-verifier-target
       - if: ${{ success() && env.PACKAGE_BUILD == 'true' }}

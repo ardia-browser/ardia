@@ -282,6 +282,25 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(expected, {f"ardia-app/integration/{name}" for name in names})
         self.assertFalse(ignored)
 
+    def test_macos_engine_probes_start_alone_with_the_two_pip_builds_first(self):
+        pip = ["macos::pip_auto_reopen::case", "macos::pip_document_window::case"]
+        other = [f"macos::other::case_{i}" for i in range(7)]
+        probes = other + pip
+        portable = [f"portable_{i:02}" for i in range(24)]
+        standard = [("ardia-engine", "integration", ("test",), Path("engine"), self.reports)]
+        selectors = {"ardia-engine": {"integration": (["macos::"], [])}}
+        for focused in (False, True):
+            with patch.object(gpui, "list_libtests", side_effect=[[], probes + portable]):
+                jobs, expected, _ = gpui.macos_libtest_jobs(standard, ["ardia-engine"], focused=focused, selectors=selectors)
+            self.assertEqual(expected, {f"ardia-engine/integration/{name}" for name in probes + portable})
+            self.assertCountEqual([job.names for job in jobs], [[n] for n in probes] + ([] if focused else [portable]))
+            self.assertFalse(any(job.race for job in jobs))
+            queue = gpui.LibtestQueue(1)
+            queue.add([gpui.LibtestJob("ardia-ui", "ardia_ui", Path("ui"), self.reports, portable)])
+            queue.add(jobs)
+            self.assertCountEqual([queue.take().names for _ in pip], [[n] for n in pip])
+            self.assertCountEqual([queue.take().names for _ in other], [[n] for n in other])
+
     def test_macos_starts_heavy_integration_chunks_first_without_changing_inventory(self):
         bundle = "platform::bundle_script::"
         packaging = bundle + "packaging_without_chromium_makes_a_signed_app"
@@ -1024,18 +1043,39 @@ class DiscoveryTest(unittest.TestCase):
     def test_cargo_profile_flags_apply_package_overrides_only_at_test_opt_zero(self):
         with patch.dict(gpui.os.environ, {"CARGO_PROFILE_TEST_OPT_LEVEL": "0", "GPUI_TEST_EXTRA_CONFIG": ""}, clear=False):
             flags = gpui.cargo_profile_flags()
+            focused = gpui.cargo_profile_flags(focused_macos=True)
         defaults = [
             "--config", "profile.test.package.gpui.opt-level=1",
             "--config", "profile.test.package.ardia-state.opt-level=2",
             "--config", "profile.test.package.ardia-sync.opt-level=2",
             "--config", "profile.test.package.ardia-sync-merge.opt-level=2",
         ]
+        focused_defaults = ["--config", "profile.test.package.gpui.opt-level=1"]
         self.assertEqual(flags, defaults)
+        self.assertEqual(focused, focused_defaults)
         extra = "profile.test.package.ardia-ui.opt-level=1"
         with patch.dict(gpui.os.environ, {"CARGO_PROFILE_TEST_OPT_LEVEL": "0", "GPUI_TEST_EXTRA_CONFIG": extra}):
             self.assertEqual(gpui.cargo_profile_flags(), [*defaults, "--config", extra])
+            self.assertEqual(gpui.cargo_profile_flags(focused_macos=True), [*focused_defaults, "--config", extra])
         with patch.dict(gpui.os.environ, {"CARGO_PROFILE_TEST_OPT_LEVEL": "1"}, clear=False):
             self.assertEqual(gpui.cargo_profile_flags(), [])
+            self.assertEqual(gpui.cargo_profile_flags(focused_macos=True), [])
+
+    def test_focused_macos_build_drops_stateright_opt_level_and_all_tests_keeps_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "macos.json"
+            seen = []
+
+            def record_build(*args, **kwargs):
+                seen.append(kwargs.get("focused_macos", False))
+                return {}, []
+
+            with patch.object(gpui, "build_all_tests", side_effect=record_build), \
+                    patch.object(gpui, "list_libtests", return_value=[]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                gpui.run_macos(["ardia-ui"], out, all_tests=False)
+                gpui.run_macos(["ardia-ui"], out, all_tests=True)
+            self.assertEqual(seen, [True, False])
 
     def test_brace_scan_skips_rust_literals_and_comments_without_swallowing_lifetimes(self):
         for fragment in (
@@ -2902,6 +2942,106 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(json.loads(output.read_text()), gpui.report(ids, set(), ids))
                 gpui.verify(output)
 
+    def test_attached_overlaps_discovery_scale_and_audited_chunks_only(self):
+        attached = ("gpui_platform", "attached_macos")
+        targets = [gpui.MACOS_APP_HARNESS, *sorted(gpui.MACOS_HEADLESS_HARNESSES)]
+        cases = [
+            ("ardia-app", "integration", "test", "platform::private_pasteboard::read"),
+            ("ardia-engine", "integration", "test", "macos::pip_document_window::probe"),
+            ("gpui_macos", "gpui_macos", "lib", "metal_prewarm::tests::first_frame"),
+            ("ardia-app", "ardia_app", "lib", "platform::power_up::platform::glow_pixels::draw"),
+            ("ardia-ui", "ardia_ui", "lib", "native"),
+            ("ardia-webkit", "ardia_webkit", "lib", "native"),
+            ("ardia-hotpatch", "ardia-hotpatch", "bin", "check"),
+            ("ardia-sync", "ardia_sync", "lib", "store"),
+            ("ardia-import-readers", "ardia_import_readers", "lib", "read"),
+            ("gpui", "gpui", "lib", "layout"),
+        ]
+        standard = [(p, t, (k,), Path(p), self.scratch) for p, t, k, _ in cases]
+        safe = {p for p, _, _, _ in cases[-4:]}
+        for first, fail in itertools.product((True, False), repeat=2):
+            with self.subTest(first=first, fail=fail), contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+                built = self.executables([attached, *targets])
+                started, release, complete = threading.Event(), threading.Event(), threading.Event()
+                ran, scales, listed = [], [], []
+
+                def harness(exe, folder, selector=None, **options):
+                    if exe.name == attached[1]:
+                        started.set()
+                        self.assertTrue(release.wait(15))
+                        if fail:
+                            raise ValueError("attached failed")
+                        complete.set()
+                    elif exe.name == "scale":
+                        scales.append(options["env_extra"]["ARDIA_SCALE_PART"])
+                    else:
+                        self.assertTrue(complete.is_set(), selector or exe.name)
+                    return ""
+
+                def listing(exe, folder, *, ignored=False, cancelled):
+                    listed.append((exe.name, ignored))
+                    return [] if ignored else [next(name for p, _, _, name in cases if p == exe.name)]
+
+                def run(job, *, cancelled):
+                    self.assertTrue(job.package in safe or complete.is_set(), job.package)
+                    ran.append(job.package)
+                    return {job.identity(name) for name in job.names}
+
+                def build(packages, harnesses, all_tests, unify, active, stream):
+                    if first:
+                        stream.linked(attached, built[attached])
+                    for pair in targets:
+                        stream.linked(pair, built[pair])
+                    for pkg, target, kinds, exe, folder in standard:
+                        stream.linked((pkg, target), (exe, folder), kinds)
+                    if not first:
+                        stream.linked(attached, built[attached])
+                    try:
+                        self.assertTrue(started.wait(5))
+                        for future in stream.listed.values():
+                            future.result(timeout=5)
+                        for future in stream.early:
+                            future.result(timeout=5)
+                        for _, future in stream.visual[("ardia-ui", "scale")]:
+                            future.result(timeout=5)
+                        self.assertEqual(set(stream.visual), {("ardia-ui", "scale")})
+                        self.assertFalse(stream.lanes)
+                        self.assertCountEqual(listed, itertools.product(packages, (True, False)))
+                        self.assertCountEqual(scales, gpui.MACOS_SCALE_PARTS)
+                        self.assertCountEqual(ran, safe)
+                    finally:
+                        release.set()
+                    return built, standard, {}
+
+                stack.enter_context(patch.dict(os.environ))
+                os.environ.pop("ARDIA_SCALE_SESSION_DIR", None)
+                stack.enter_context(patch.object(gpui, "build_macos_tests", side_effect=build))
+                stack.enter_context(patch.object(gpui, "wait_for_ffmpeg"))
+                stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=harness))
+                stack.enter_context(patch.object(gpui, "list_libtests", side_effect=listing))
+                stack.enter_context(patch.object(gpui, "run_libtest_job", side_effect=run))
+                output = self.scratch / f"overlap-{first}-{fail}.json"
+                packages = [p for p, *_ in cases]
+                with self.assertRaisesRegex(ValueError, "attached failed") if fail else contextlib.nullcontext():
+                    gpui.run_macos(packages, output, run_visual=True, run_attached=True, all_tests=True)
+                self.assertEqual(output.exists(), not fail)
+                self.assertCountEqual(ran, safe if fail else packages)
+
+    def test_attached_rejects_mixed_chunks_and_incidental_integration_targets(self):
+        for package, target, prefix in [
+            ("ardia-app", "integration", "platform::bundle_script::"),
+            ("ardia-app", "ardia_app", "platform::adversarial_tests::macos::"),
+            ("ardia-app", "ardia_app", "platform::folder_watch::tests::"),
+            ("ardia-app", "ardia_app", "platform::update_prewarm::tests::"),
+        ]:
+            job = gpui.LibtestJob(package, target, Path("app"), self.scratch, [prefix + "check"])
+            kinds = ("test",) if target == "integration" else ("lib",)
+            self.assertTrue(gpui.can_overlap_attached(job, kinds))
+            job.names.append("platform::private_pasteboard::read")
+            self.assertFalse(gpui.can_overlap_attached(job, kinds))
+        job = gpui.LibtestJob("gpui", "gpui", Path("gpui"), self.scratch, ["check"])
+        self.assertFalse(gpui.can_overlap_attached(job, ("test",)))
+
     def test_streamed_visual_and_libtests_share_one_inventory_across_build_exit(self):
         pairs = sorted(gpui.MACOS_HEADLESS_HARNESSES)
         attached = ("gpui_platform", "attached_macos")
@@ -2929,7 +3069,8 @@ class RunnerTest(unittest.TestCase):
                     if exe.name == "attached_macos":
                         attached_done.set()
                     else:
-                        self.assertTrue(attached not in order or attached_done.is_set())
+                        if exe.name != "scale":
+                            self.assertTrue(attached not in order or attached_done.is_set())
                         visual.set()
                         if exe.name in engines:
                             engines[exe.name].set()
@@ -2937,11 +3078,11 @@ class RunnerTest(unittest.TestCase):
                     return ""
 
                 def listing(exe, folder, *, ignored=False, cancelled):
-                    self.assertTrue(attached not in order or attached_done.is_set())
                     listed.append((exe.name, ignored))
                     return ["ignored"] if ignored else [*names[exe.name], "ignored"]
 
                 def run(job, *, cancelled):
+                    self.assertTrue(attached not in order or attached_done.is_set())
                     if job.race:
                         self.assertTrue(serial.acquire(blocking=False))
                     with lock:
@@ -2958,8 +3099,6 @@ class RunnerTest(unittest.TestCase):
 
                 def build(*args, on_executable, **kwargs):
                     for pair in order:
-                        if pair == attached:
-                            self.assertFalse(calls or listed)
                         on_executable(pair, built[pair])
                         on_executable(pair, built[pair])
                         for pkg, target, kinds, exe, folder in standard:
@@ -3160,6 +3299,9 @@ class RunnerTest(unittest.TestCase):
 
     def test_macos_scale_parts_match_the_parts_the_harness_knows(self):
         source = (gpui.REPO / "crates" / "ardia-ui" / "tests" / "scale" / "cases.rs").read_text(encoding="utf-8")
+        self.assertIn("gpui_platform::current_platform(true)", source)
+        self.assertRegex(source, r"HeadlessAppContext::with_platform\([^;]*\|\|\s*\{\s*Ok\(None\)\s*\}\s*\)")
+        self.assertNotRegex(source, r"current_headless_renderer|NSPasteboard|NSWindow|MacPlatform|MetalHeadlessRenderer")
         declared = re.search(r"const SCALE_PARTS: &\[&str\] = &\[([^\]]*)\];", source)
         self.assertIsNotNone(declared)
         self.assertEqual(tuple(re.findall(r'"([^"]+)"', declared.group(1))), gpui.MACOS_SCALE_PARTS)
@@ -3644,6 +3786,24 @@ class ScopeTest(unittest.TestCase):
                 self.assertIn("ardia-app", scope[focused_key].split(","))
                 self.assertNotEqual(scope[focused_key], full[focused_key])
                 self.assertEqual(scope[main_key], full[focused_key])
+
+    def test_macos_precomputed_selectors_match_inline_discovery_only_for_this_checkout_and_scope(self):
+        packages = ["ardia-sync", "ardia-fs", "gpui_macos"]
+        expected = gpui.focused_selectors(packages, "macos", gpui.MACOS_ONLY_TEST_CRATES)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, GITHUB_SHA="revision"):
+            path = Path(tmp) / "selectors.json"
+            with patch.dict(os.environ, GPUI_MACOS_SELECTORS=str(path)):
+                self.assertEqual(gpui.macos_selectors(packages), expected)
+                subprocess.run([
+                    sys.executable, "-I", str(gpui.REPO / "scripts/ci/gpui-tests.py"),
+                    "macos-selectors", str(path), "--crates", ",".join(packages),
+                ], check=True)
+                with patch.object(gpui, "focused_selectors", side_effect=AssertionError):
+                    self.assertEqual(gpui.macos_selectors(packages), expected)
+                self.assertEqual(gpui.macos_selectors(["ardia-sync"]), {"ardia-sync": expected["ardia-sync"]})
+                with patch.dict(os.environ, GITHUB_SHA="other"), patch.object(gpui, "focused_selectors", return_value={}) as scan:
+                    self.assertEqual(gpui.macos_selectors(packages), {})
+                    scan.assert_called_once()
 
     def test_host_stub_edit_builds_the_macos_library_without_the_fake_engine(self):
         scope = self.planner.plan(self.planner.cargo_packages(), ["crates/ardia-app-host/src/unsupported.rs"])
@@ -6562,6 +6722,202 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertEqual(planner.cfg_platforms("not(popover_shim)"), {"linux", "windows"})
         self.assertFalse(gpui.selects_platform(planner.cfg_platforms("not(popover_shim)"), "macos"))
 
+    def test_ensure_rust_toolchain_prefers_installed_default_before_parallel_workers(self):
+        fake_list = SimpleNamespace(returncode=0, stdout="stable-x86_64-unknown-linux-gnu (default)\n")
+        ok_probe = SimpleNamespace(returncode=0, stdout="", stderr="")
+        fail_probe = SimpleNamespace(returncode=1, stdout="", stderr="")
+        with patch.dict(os.environ, {}, clear=False), \
+                patch.object(shutil, "which", return_value="/usr/bin/rustup"):
+            os.environ.pop("RUSTUP_TOOLCHAIN", None)
+            with patch.object(subprocess, "run", side_effect=[fake_list, ok_probe]) as run:
+                ensure_rust_toolchain()
+            self.assertEqual(os.environ.get("RUSTUP_TOOLCHAIN"), "stable-x86_64-unknown-linux-gnu")
+            self.assertEqual(run.call_count, 2)
+            os.environ.pop("RUSTUP_TOOLCHAIN", None)
+            with patch.object(subprocess, "run", side_effect=[fake_list, fail_probe, ok_probe]) as run:
+                ensure_rust_toolchain()
+            self.assertNotIn("RUSTUP_TOOLCHAIN", os.environ)
+            self.assertEqual(run.call_args_list[2].args[0], ["rustc", "--version"])
+            pinned = SimpleNamespace(returncode=0, stdout="1.100.0-x86_64-unknown-linux-gnu (default)\n")
+            with patch.object(subprocess, "run", return_value=pinned) as run:
+                ensure_rust_toolchain()
+            self.assertNotIn("RUSTUP_TOOLCHAIN", os.environ)
+            self.assertEqual(run.call_count, 1)
+
+
+def ensure_rust_toolchain():
+    if os.environ.get("RUSTUP_TOOLCHAIN"):
+        return
+    rustup = shutil.which("rustup")
+    if not rustup:
+        return
+    listed = subprocess.run([rustup, "toolchain", "list"], text=True, capture_output=True)
+    if listed.returncode != 0:
+        return
+    toolchains = [line.strip() for line in listed.stdout.splitlines() if line.strip()]
+    channel = ""
+    manifest = gpui.REPO / "rust-toolchain.toml"
+    if manifest.is_file():
+        found = re.search(r'^channel\s*=\s*"([^"]+)"', manifest.read_text(encoding="utf-8"), re.MULTILINE)
+        if found:
+            channel = found.group(1)
+    if channel and any(tc.split()[0] == channel or tc.split()[0].startswith(f"{channel}-") for tc in toolchains):
+        return
+    candidate = next((tc.split()[0] for tc in toolchains if "(default)" in tc), "")
+    if not candidate and toolchains:
+        candidate = toolchains[0].split()[0]
+    if candidate:
+        probe = subprocess.run(
+            ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
+            cwd=gpui.REPO,
+            env={**os.environ, "RUSTUP_TOOLCHAIN": candidate},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if probe.returncode == 0:
+            os.environ["RUSTUP_TOOLCHAIN"] = candidate
+            return
+    subprocess.run(["rustc", "--version"], cwd=gpui.REPO, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def iter_test_ids(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from iter_test_ids(item)
+        else:
+            yield f"{item.__class__.__name__}.{item._testMethodName}"
+
+
+def run_worker():
+    protocol = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
+    stderr_capture = tempfile.TemporaryFile(mode="w+b")
+    with open(os.devnull, "wb") as sink:
+        os.dup2(sink.fileno(), 1)
+    os.dup2(stderr_capture.fileno(), 2)
+    module = sys.modules[__name__]
+    for raw in sys.stdin:
+        test_id = raw.strip()
+        if not test_id:
+            continue
+        sys.stderr.flush()
+        stderr_capture.seek(0)
+        stderr_capture.truncate(0)
+        suite = unittest.defaultTestLoader.loadTestsFromName(test_id, module)
+        result = unittest.TestResult()
+        suite.run(result)
+        sys.stderr.flush()
+        if result.errors or result.failures:
+            status = "error" if result.errors else "fail"
+            detail = "\n".join(trace for _, trace in (*result.errors, *result.failures))
+            stderr_capture.seek(0)
+            captured = stderr_capture.read().decode("utf-8", "replace").strip()
+            if captured:
+                detail = f"{detail}\nstderr:\n{captured[-4000:]}"
+        elif result.skipped:
+            status, detail = "skipped", result.skipped[0][1]
+        else:
+            status, detail = "ok", ""
+        protocol.write(json.dumps({"id": test_id, "status": status, "detail": detail}) + "\n")
+        protocol.flush()
+
+
+def run_parallel():
+    from concurrent.futures import ThreadPoolExecutor
+    import queue
+    import time
+
+    started = time.monotonic()
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    class_rank = {"WindowsArchiveTest": 0, "RunnerTest": 1, "DiscoveryTest": 2, "ScopeTest": 3}
+    test_ids = sorted(iter_test_ids(suite), key=lambda name: (class_rank.get(name.split(".", 1)[0], 4), name))
+    workers = min(os.cpu_count() or 1, 8, len(test_ids))
+    if workers <= 1:
+        unittest.main()
+        return
+    work = queue.SimpleQueue()
+    for test_id in test_ids:
+        work.put(test_id)
+    results = {}
+    lock = threading.Lock()
+
+    def run_pool_worker():
+        proc = subprocess.Popen(
+            [sys.executable, "-IB", __file__, "--worker"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+        )
+        try:
+            while True:
+                try:
+                    test_id = work.get_nowait()
+                except queue.Empty:
+                    break
+                proc.stdin.write(test_id + "\n")
+                proc.stdin.flush()
+                line = proc.stdout.readline()
+                if not line:
+                    with lock:
+                        results[test_id] = ("error", f"worker exited unexpectedly while running {test_id}")
+                    break
+                payload = json.loads(line)
+                with lock:
+                    results[payload["id"]] = (payload["status"], payload["detail"])
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            proc.stdout.close()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(run_pool_worker) for _ in range(workers)]
+        for future in futures:
+            future.result()
+
+    elapsed = time.monotonic() - started
+    failures = []
+    errors = []
+    skipped = 0
+    for test_id in test_ids:
+        status, detail = results.get(test_id, ("error", f"missing result for {test_id}"))
+        if status == "fail":
+            failures.append((test_id, detail))
+        elif status == "error":
+            errors.append((test_id, detail))
+        elif status == "skipped":
+            skipped += 1
+    for label, items in (("ERROR", errors), ("FAIL", failures)):
+        for test_id, detail in items:
+            sys.stderr.write(f"\n{'=' * 70}\n{label}: {test_id}\n{'-' * 70}\n{detail}\n")
+    sys.stderr.write(f"\n{'-' * 70}\nRan {len(test_ids)} tests in {elapsed:.3f}s ({workers} workers)\n\n")
+    if failures or errors:
+        parts = []
+        if failures:
+            parts.append(f"failures={len(failures)}")
+        if errors:
+            parts.append(f"errors={len(errors)}")
+        if skipped:
+            parts.append(f"skipped={skipped}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    suffix = f" (skipped={skipped})" if skipped else ""
+    sys.stderr.write(f"OK{suffix}\n")
+
 
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:] == ["--worker"]:
+        run_worker()
+    else:
+        ensure_rust_toolchain()
+        if len(sys.argv) == 1 and os.environ.get("GPUI_TESTS_SERIAL") != "1":
+            run_parallel()
+        else:
+            unittest.main()

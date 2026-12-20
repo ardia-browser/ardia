@@ -63,6 +63,7 @@ source_set("platform") {
 
 source_set("host") {
   sources = [
+    "ac_desktop_crash.h",
     "ac_desktop_engine_api.cc",
     "ac_desktop_engine_api.h",
     "ac_desktop_engine_ops.cc",
@@ -149,6 +150,7 @@ source_set("host") {
     "//ui/base",
     "//ui/base/mojom",
     "//ui/base/mojom:ui_base_types",
+    "//ui/display",
     "//ui/events",
     "//ui/gfx",
     "//ui/gfx/codec",

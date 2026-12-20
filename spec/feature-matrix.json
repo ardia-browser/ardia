@@ -331,6 +331,11 @@
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
       "android": "desktop-only:desktop-pointer-and-keyboard-ux"
     },
+    "commandBarShowPinned": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
     "commandBarStart": {
       "desktop": "implemented",
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
@@ -567,6 +572,11 @@
       "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
       "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
     },
+    "newTabCommandBar": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
     "newTabLinksOpenIn": {
       "desktop": "implemented",
       "iphone": "desktop-only:desktop-session-and-resource-policy",
@@ -659,6 +669,31 @@
       "desktop": "implemented",
       "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
       "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "pipCaptionLines": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-picture-in-picture-overlay",
+      "android": "desktop-only:macos-picture-in-picture-overlay"
+    },
+    "pipCaptionOpacity": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-picture-in-picture-overlay",
+      "android": "desktop-only:macos-picture-in-picture-overlay"
+    },
+    "pipCaptionPosition": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-picture-in-picture-overlay",
+      "android": "desktop-only:macos-picture-in-picture-overlay"
+    },
+    "pipCaptionSize": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-picture-in-picture-overlay",
+      "android": "desktop-only:macos-picture-in-picture-overlay"
+    },
+    "pipCaptionWeight": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-picture-in-picture-overlay",
+      "android": "desktop-only:macos-picture-in-picture-overlay"
     },
     "pipClosePausesVideo": {
       "desktop": "implemented",

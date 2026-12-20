@@ -45,7 +45,7 @@ pub use extensions::field_anchor;
 use extensions::{bar_profile, field_trailing};
 use small_chrome::{
     NAV_CENTER_PAST_ZOOM, SMALL_BAR_BUTTON, SMALL_BAR_GAP, SMALL_FIELD_GAP, SMALL_FIELD_HEIGHT,
-    SMALL_INSET, SmallButton, TRAFFIC_LIGHT_PITCH, page_label, small_button,
+    SmallButton, TRAFFIC_LIGHT_PITCH, bar_trailing, page_label, small_button,
 };
 
 pub(crate) const WINDOW_TITLE: &str = "Little Ardia";
@@ -178,6 +178,7 @@ impl LittleArdiaWindowView {
                 crate::scale::sync(&this.state, cx);
             }),
             cx.observe_window_activation(window, |this, window, cx| {
+                this.host.window_activation_changed();
                 if !window.is_window_active() {
                     this.abandon_history_swipe(cx);
                     this.close_menus_left_open(cx);
@@ -1647,8 +1648,13 @@ impl LittleArdiaWindowView {
                 )
             })
             .when_some(popup, |this, popup| {
-                let card =
-                    crate::popovers::extensions::extension_popup(&chrome, &popup, width, body);
+                let card = crate::popovers::extensions::extension_popup(
+                    &chrome,
+                    &popup,
+                    width,
+                    window.scale_factor(),
+                    body,
+                );
                 this.child(deferred(card).with_priority(overlay_layers::POPOVER_PRIORITY))
             })
             .when_some(toast_layer, |this, toasts| {
@@ -1825,7 +1831,7 @@ fn little_bar(
         .child(
             div()
                 .absolute()
-                .right(px(SMALL_INSET))
+                .right(px(bar_trailing(c.layout.window_edge_radius)))
                 .top(px(button_top))
                 .flex()
                 .gap(px(SMALL_BAR_GAP))

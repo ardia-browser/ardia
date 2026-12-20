@@ -2,17 +2,21 @@
 resolver = "2"
 members = [
   "crates/ardia-theme",
+  "crates/ardia-motion",
   "crates/ardia-state",
   "crates/ardia-engine",
   "crates/ardia-import-readers",
   "crates/ardia-fs",
   "crates/ardia-platform",
+  "crates/ardia-units",
+  "crates/ardia-doctor",
   "crates/ardia-sync",
   "crates/ardia-webkit",
   "crates/ardia-ui",
   "crates/ardia-app",
   "crates/ardia-app-host",
   "crates/ardia-telemetry",
+  "crates/ardia-flight-recorder",
   "crates/ardia-profile",
   "crates/ardia-shell",
   "crates/ardia-sync-merge",
@@ -80,6 +84,7 @@ ardia-state = { path = "crates/ardia-state" }
 ardia-engine = { path = "crates/ardia-engine" }
 ardia-ui = { path = "crates/ardia-ui" }
 ardia-telemetry = { path = "crates/ardia-telemetry" }
+ardia-flight-recorder = { path = "crates/ardia-flight-recorder" }
 ardia-profile = { path = "crates/ardia-profile" }
 ardia-shell = { path = "crates/ardia-shell" }
 ardia-sync-merge = { path = "crates/ardia-sync-merge" }
@@ -93,6 +98,7 @@ ardia-sync-core = { path = "packages/core-rs/crates/ardia-sync-core", default-fe
 ardia-import-readers = { path = "crates/ardia-import-readers" }
 ardia-fs = { path = "crates/ardia-fs" }
 ardia-platform = { path = "crates/ardia-platform" }
+ardia-units = { path = "crates/ardia-units" }
 ardia-sync = { path = "crates/ardia-sync" }
 ardia-webkit = { path = "crates/ardia-webkit" }
 ardia-dev-dylib = { path = "crates/ardia-dev-dylib" }

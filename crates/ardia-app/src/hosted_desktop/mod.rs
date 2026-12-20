@@ -3,7 +3,6 @@ use std::ffi::OsString;
 use std::sync::Arc;
 
 use ardia_engine::BrowserEngine;
-use futures::channel::mpsc::unbounded;
 
 use crate::boot::{HostedBoot, QUIT_DRAIN, drain_profile_writers_by, hosted_coordinator};
 use crate::cli::{self, CliOutcome, LaunchConfig};
@@ -97,6 +96,7 @@ pub fn start(
     anyhow::ensure!(!is_running(), "the app already runs on this thread");
     platform::remember_own_executable();
     let instance = prepare_profile(&config)?;
+    crate::profiling::start(&config.data_dir);
     let native_messaging = platform::sync_native_messaging(&config);
     if !engine.is_started() {
         crate::content_blocker::migrate_legacy_storage(&config.chromium_data_dir());
@@ -107,9 +107,9 @@ pub fn start(
         coordinator,
         once_owned,
     } = hosted_coordinator(&config, engine, false, Vec::new())?;
-    let (sender, wakes) = unbounded();
+    let (sender, wakes) = shell::wake_channel();
     coordinator.set_waker(move || {
-        let _ = sender.unbounded_send(());
+        let _ = sender.try_send(());
     });
     let mut kept = once_owned();
     kept.extend(native_messaging);
@@ -150,6 +150,7 @@ pub fn prepare_profile(config: &LaunchConfig) -> anyhow::Result<crate::instance:
             config.data_dir.display()
         );
     }
+    crate::launch_journey::mark_startup();
     if let crate::adopt::Prepared::Needed(adoption) = crate::adopt::decide(&config.data_dir, adopts)
     {
         crate::boot::take_adoption(adoption, config).map_err(|refusal| {

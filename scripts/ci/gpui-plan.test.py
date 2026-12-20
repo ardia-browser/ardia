@@ -41,8 +41,34 @@ class MacosLintTest(unittest.TestCase):
         paths = ["scripts/ci/gpui-plan.py", "scripts/ci/gpui-plan.test.py", "scripts/ci/gpui-tests.test.py"]
         for other in ([], ["crates/ardia-app/src/view_mac.rs"]):
             self.assertEqual(planner.plan(self.packages, paths + other), planner.plan(self.packages, other))
-        for runtime in ("gpui-tests.py", "gpui-cache-times.py", "gpui-rustdoc.rs"):
+        for runtime in ("gpui-tests.py", "gpui-cache-times.py"):
             self.assertTrue(planner.plan(self.packages, [f"scripts/ci/{runtime}"])["full"])
+        for extra in ([], ["crates/ardia-app/src/lib.rs"]):
+            rustdoc = planner.plan(self.packages, ["scripts/ci/gpui-rustdoc.rs", *extra])
+            self.assertFalse(rustdoc["full"])
+            self.assertTrue(rustdoc["run_linux_portable"] and rustdoc["run_windows_tests"])
+            self.assertFalse(rustdoc["run_macos"] or rustdoc["run_macos_lint"] or rustdoc["run_macos_bundle"])
+            self.assertFalse(rustdoc["run_windows_lint"] or rustdoc["run_linux_os"])
+            self.assertEqual(rustdoc["linux_crates_csv"].split(","), sorted(p["name"] for p in self.packages.values()))
+            self.assertEqual(rustdoc["windows_test_crates_csv"].split(","), sorted(p["name"] for p in self.packages.values()))
+
+    def test_proofs_and_markdown_do_not_trigger_macos_builds_or_visual_tests(self):
+        for path in (
+            "crates/ardia-ui/proofs/src/lib.rs",
+            "crates/ardia-ui/proofs/Cargo.toml",
+            "crates/ardia-ui/README.md",
+            "crates/ardia-engine/proofs/Cargo.toml",
+            "crates/ardia-engine/src/macos/README.md",
+            "third_party/gpui/gpui/README.md",
+        ):
+            for land in (False, True):
+                scope = planner.plan(self.packages, [path], land=land)
+                self.assertFalse(scope["run_macos"], (path, land))
+                self.assertFalse(scope["run_macos_lint"], (path, land))
+                self.assertFalse(scope["macos_visual"], (path, land))
+        mixed = planner.plan(self.packages, ["crates/ardia-app/src/view_mac.rs", "crates/ardia-ui/proofs/src/lib.rs"], land=True)
+        self.assertTrue(mixed["run_macos"])
+        self.assertFalse(mixed["macos_visual"])
 
     def test_only_desktop_assets_select_macos_or_bundle(self):
         for path in ("apps/iphone/View.swift", "apps/phone/View.mm", "apps/iphone/App.xcassets/icon.png",
@@ -55,7 +81,7 @@ class MacosLintTest(unittest.TestCase):
 
     def test_package_builds_ignore_test_and_mac_inputs_but_keep_production_sources(self):
         for platform in ("windows", "linux"):
-            paths = ["crates/ardia-app-host/tests/fake_engine.rs", "crates/ardia-engine/src/tests.rs",
+            paths = ["crates/ardia-app-host/tests/fake_engine/main.rs", "crates/ardia-engine/src/tests.rs",
                      f"crates/ardia-engine/src/{platform}_tests.rs", "engine/ardiacore-linux/tests/test.py",
                      "crates/ardia-engine/src/macos/bridge.mm", "engine/Panel.swift", "engine/View.mm"]
             self.assertEqual(planner.package_cfg_candidates(platform, paths), [])

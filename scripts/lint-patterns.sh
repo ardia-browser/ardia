@@ -32,8 +32,8 @@ for arg in "$@"; do
   esac
 done
 scope=partial
-[ ${#paths[@]} -eq 0 ] && { paths=(crates); scope=full; }
-gpui_rules='^(glass-view-outside-constructor|low-qos-gpui-timer|metal-layer-presentation-outside-renderer|phase-match-drops-cancel)$'
+[ ${#paths[@]} -eq 0 ] && { paths=(crates packages/core-rs/crates/ardia-crypto/src packages/core-rs/crates/ardia-import-core/src); scope=full; }
+gpui_rules='^(active-window-from-main-window-alone|gesture-present-anchored-to-delivery|glass-view-outside-constructor|low-qos-gpui-timer|metal-layer-presentation-outside-renderer|no-per-frame-channel-alloc|no-sync-gpu-wait-on-high-refresh|phase-match-drops-cancel)$'
 
 if [ "$run_tests" -eq 1 ]; then
   ast-grep test --skip-snapshot-tests >/tmp/lint-patterns-test.$$ 2>&1 || { cat /tmp/lint-patterns-test.$$; rm -f /tmp/lint-patterns-test.$$; exit 1; }
@@ -42,6 +42,9 @@ fi
 
 scan_out="$(mktemp "${TMPDIR:-/tmp}/lint-patterns-scan.XXXXXX")"
 trap 'rm -f "$scan_out"' EXIT
+if [ "$scope" = full ]; then
+  paths+=(engine/ardiacore-desktop/src engine/ardiacore-linux/src scripts/windows/engine/src)
+fi
 scan_status=0
 ast-grep scan --json=stream "${paths[@]}" >"$scan_out" 2>/dev/null || scan_status=$?
 if [ "$scan_status" -gt 1 ] || { [ "$scan_status" -eq 1 ] && [ ! -s "$scan_out" ]; }; then

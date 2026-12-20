@@ -1,6 +1,3 @@
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
-
 pub use platform::api::*;
 
 use std::collections::BTreeMap;
@@ -246,6 +243,7 @@ impl Previews {
             .name("ardia-icon-previews".into())
             .spawn(move || {
                 let _counting = carried.enter();
+                ardia_platform::scheduling::ThreadRole::Utility.apply();
                 self.fill();
             });
         if started.is_err()

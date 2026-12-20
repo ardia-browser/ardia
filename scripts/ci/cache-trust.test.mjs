@@ -87,16 +87,18 @@ test("a matching main lock skips the immutable PR key and only a miss enables th
   assert.equal(rust.outputs.save.value, "${{ steps.policy.outputs.save }}");
 });
 
-test("GPUI macOS lint uses its own main cache under the Rust save policy", () => {
+test("GPUI macOS native and lint jobs throttle main cache saves under the Rust save policy", () => {
   const { jobs } = parse(readFileSync(new URL("../../.github/workflows/gpui.yml", import.meta.url), "utf8"));
-  const { steps } = jobs["macos-lint"];
-  const rust = steps.find((step) => step.uses === "./.github/actions/rust-env");
-  assert.equal(rust.with.cache_prefix, "gpui-macos-clippy-v2");
-  assert.equal(rust.with.cache_window_hours, "2");
-  assert.equal(rust.with.fallback_cache_prefix, undefined);
-  const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
-  for (const key of ["key_prefix", "lock", "save", "main_scope"]) {
-    assert.equal(save.with[key], "${{ steps.env.outputs." + key + " }}");
+  for (const [id, prefix] of [["macos", "gpui-macos-v3"], ["macos-lint", "gpui-macos-clippy-v2"]]) {
+    const { steps } = jobs[id];
+    const rust = steps.find((step) => step.uses === "./.github/actions/rust-env");
+    assert.equal(rust.with.cache_prefix, prefix, id);
+    assert.equal(rust.with.cache_window_hours, "2", id);
+    assert.equal(rust.with.fallback_cache_prefix, undefined, id);
+    const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
+    for (const key of ["key_prefix", "lock", "save", "main_scope"]) {
+      assert.equal(save.with[key], "${{ steps.env.outputs." + key + " }}", `${id}.${key}`);
+    }
   }
 });
 
@@ -115,7 +117,15 @@ test("Linux saves the restored Flatpak paths only after a trusted cache miss and
     assert.equal(save.with.path, restore.with.path);
     assert.equal(save.with.key, "${{ steps.tools-cache.outputs.cache-primary-key }}");
     for (const step of [prune, save]) assert.equal(evaluate(step.if, "pull_request"), false);
-    const miss = prune.if.replace("success()", "true").replace("steps.tools-cache.outputs.cache-hit", "'false'");
+    let miss = prune.if.replace("success()", "true").replace("steps.tools-cache.outputs.cache-hit", "'false'");
+    if (id !== "gpui-install") {
+      const recheck = steps.find((step) => step.id === "tools-recheck");
+      assert.equal(recheck.with["lookup-only"], true);
+      assert.equal(recheck.with.key, save.with.key);
+      assert.equal(recheck.with.path, save.with.path);
+      assert.equal(evaluate(miss.replace("steps.tools-recheck.outputs.cache-hit", "'true'"), "push"), false);
+      miss = miss.replace("steps.tools-recheck.outputs.cache-hit", "'false'");
+    }
     assert.equal(evaluate(miss.replace("matrix.suite", "'flatpak-ubuntu'"), "push"), true);
     if (id === "gpui-install") assert.equal(evaluate(miss.replace("matrix.suite", "'flatpak-fedora'"), "push"), false);
     assert.equal(evaluate(prune.if.replace("steps.tools-cache.outputs.cache-hit", "'true'"), "push"), false);

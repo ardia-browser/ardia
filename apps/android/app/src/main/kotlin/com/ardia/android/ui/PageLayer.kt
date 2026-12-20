@@ -83,6 +83,8 @@ import com.ardia.mobile.SettingValue
 import com.ardia.mobile.barPresentation
 import com.ardia.mobile.displayUrl
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -154,8 +156,10 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
     }
     fun incoming(cardSide: Int): IncomingPose =
         TabSwipePhysics.incomingPose(cardSide, pager.offset.value, pager.width, hasLeft, hasRight, reduceMotion)
-    val pageState = page?.state?.collectAsState()?.value
-    val docked = pageState?.hasBottomBar == true
+    val dockedFlow = remember(page) {
+        page?.state?.map { it.hasBottomBar }?.distinctUntilChanged()
+    }
+    val docked = dockedFlow?.collectAsState(initial = page?.state?.value?.hasBottomBar == true)?.value == true
     BrowsingScaffold(browser, page, miniPlayer, pager, docked = docked, trayColor = trayColor) {
         Box(
             Modifier
@@ -310,7 +314,7 @@ fun PageLayer(browser: Browser, page: Page?) {
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 val settings by browser.store.settingValues.collectAsState()
                 val swipe = swipeModeOf((settings[SettingKey.SWIPE_NAVIGATION] as? SettingValue.Text)?.v1)
-                if (page != null) key(page.id) { PinchPageHost(page, browser.reading, swipe, browser::showDeck) }
+                if (page != null) PinchPageHost(page, browser.reading, swipe, browser::showDeck)
             }
         }
     }

@@ -1,3 +1,4 @@
+mod extensions;
 mod menus;
 
 use std::collections::{HashMap, HashSet};
@@ -21,8 +22,9 @@ use crate::host::{
     NativeMenuItem, PageCommand, PageEngineCommand, UiHost, UpdateCommand, UtilityWindowKind,
 };
 use crate::host_data::{
-    CastDeviceState, CastPanel, ExtensionItem, ExtensionList, ExtensionPopupView, HostSignal,
-    HostTopics, ImportProgress, ImportStage, StageState, SyncStatus,
+    CastDeviceState, CastPanel, ExtensionInstallView, ExtensionItem, ExtensionList,
+    ExtensionPopupView, HostSignal, HostTopics, ImportProgress, ImportStage, StageState,
+    SyncStatus,
 };
 use crate::pages::reader::ReaderStatus;
 
@@ -161,6 +163,9 @@ pub enum HostCall {
     },
     LittleToMain(WindowId),
     Utility(UtilityWindowKind),
+    IntroClosed {
+        was_active: bool,
+    },
     Import {
         source: String,
         profile: ProfileId,
@@ -283,6 +288,8 @@ pub enum HostCall {
     },
     StopProgramControl,
     DismissControlPill,
+    ResolveUnresponsive(TabId, bool),
+    ResolveInstall(String, bool),
     AnswerHandoff {
         tab: TabId,
         id: String,
@@ -298,7 +305,7 @@ pub enum HostCall {
     },
 }
 
-type PopupRecord = (String, String, usize, (f32, f32), bool);
+type PopupRecord = (String, String, usize, (f32, f32), Option<f32>, bool);
 type SidePanelRecord = (String, String, Option<Arc<Image>>, usize);
 
 pub struct HookAsk {
@@ -393,7 +400,7 @@ struct Recorded {
     page_overlays: HashMap<TabId, crate::window::page_overlays::PageOverlay>,
     icon_themes: HashMap<TabId, IconTheme>,
     find_matches: u32,
-    #[cfg(feature = "preview")]
+    installs: HashMap<WindowId, ExtensionInstallView>,
     pin_dialog: Option<WindowId>,
     extensions: Vec<ExtensionItem>,
     extension_new_tab_page: Option<String>,
@@ -1029,64 +1036,6 @@ impl MockUiHost {
     pub fn zoom_by_user(&self, window: WindowId, tab: TabId) {
         self.recorded.lock().user_zooms.push((window, tab));
         self.signal.emit(HostTopics::PAGE);
-    }
-
-    pub fn set_extensions(&self, items: Vec<ExtensionItem>) {
-        self.recorded.lock().extensions = items;
-        self.signal.emit(HostTopics::EXTENSIONS);
-    }
-
-    pub fn set_extension_new_tab_page(&self, page: Option<String>) {
-        self.recorded.lock().extension_new_tab_page = page;
-        self.signal.emit(HostTopics::EXTENSIONS);
-    }
-
-    pub fn open_extension_new_tab_page_in(&self, tab: TabId) {
-        let mut recorded = self.recorded.lock();
-        if let Some(page) = recorded.extension_new_tab_page.clone() {
-            recorded.extension_new_tab_tabs.insert(tab, page);
-        }
-        drop(recorded);
-        self.signal.emit(HostTopics::EXTENSIONS);
-    }
-
-    pub fn set_extension_popup(&self, window: WindowId, popup: Option<ExtensionPopupView>) {
-        {
-            let mut recorded = self.recorded.lock();
-            match popup {
-                Some(popup) => recorded.popups.insert(
-                    window,
-                    (
-                        popup.extension_id,
-                        popup.name,
-                        popup.view.map_or(0, |view| view.as_ptr() as usize),
-                        popup.size,
-                        popup.sized,
-                    ),
-                ),
-                None => recorded.popups.remove(&window),
-            };
-        }
-        self.signal.emit(HostTopics::EXTENSIONS);
-    }
-
-    pub fn set_side_panel(&self, window: WindowId, panel: Option<crate::host_data::SidePanelView>) {
-        {
-            let mut recorded = self.recorded.lock();
-            match panel {
-                Some(panel) => recorded.side_panels.insert(
-                    window,
-                    (
-                        panel.extension_id,
-                        panel.title,
-                        panel.icon,
-                        panel.view.map_or(0, |view| view.as_ptr() as usize),
-                    ),
-                ),
-                None => recorded.side_panels.remove(&window),
-            };
-        }
-        self.signal.emit(HostTopics::EXTENSIONS);
     }
 
     pub fn set_cast_panel(&self, tab: TabId, panel: Option<CastPanel>) {
@@ -1944,8 +1893,10 @@ impl UiHost for MockUiHost {
             HostCommand::ClearSiteData(_)
             | HostCommand::ExitPageFullScreen(_)
             | HostCommand::RunBookmarklet(..)
-            | HostCommand::GoToOffset(..)
-            | HostCommand::ResolveUnresponsive(..) => {}
+            | HostCommand::GoToOffset(..) => {}
+            HostCommand::ResolveUnresponsive(tab, exit) => {
+                self.record(HostCall::ResolveUnresponsive(tab, exit))
+            }
         }
     }
 
@@ -2088,7 +2039,10 @@ impl UiHost for MockUiHost {
         })
     }
 
-    #[cfg(feature = "preview")]
+    fn extension_install(&self, window_id: &WindowId) -> Option<ExtensionInstallView> {
+        self.recorded.lock().installs.get(window_id).cloned()
+    }
+
     fn pin_dialog_open(&self, window_id: &WindowId) -> bool {
         self.recorded.lock().pin_dialog.as_ref() == Some(window_id)
     }
@@ -2159,15 +2113,22 @@ impl UiHost for MockUiHost {
             }
             ExtensionCommand::Move { .. }
             | ExtensionCommand::ToggleSidePanel { .. }
-            | ExtensionCommand::CloseSidePanel(_)
-            | ExtensionCommand::ResolveInstall { .. } => {}
-            #[cfg(feature = "preview")]
+            | ExtensionCommand::CloseSidePanel(_) => {}
+            ExtensionCommand::ResolveInstall {
+                request_id,
+                accepted,
+            } => {
+                self.recorded
+                    .lock()
+                    .installs
+                    .retain(|_, install| install.request_id != request_id);
+                self.record(HostCall::ResolveInstall(request_id, accepted));
+                self.signal.emit(HostTopics::EXTENSIONS);
+            }
             ExtensionCommand::SetPinDialog { window, open } => {
                 self.recorded.lock().pin_dialog = open.then_some(window);
                 self.signal.emit(HostTopics::EXTENSIONS);
             }
-            #[cfg(not(feature = "preview"))]
-            ExtensionCommand::SetPinDialog { .. } => {}
         }
     }
 
@@ -2178,6 +2139,14 @@ impl UiHost for MockUiHost {
 
     fn open_utility_window(&self, kind: UtilityWindowKind) {
         self.record(HostCall::Utility(kind));
+    }
+
+    fn open_onboarding_picker(&self) {
+        self.open_utility_window(UtilityWindowKind::Onboarding);
+    }
+
+    fn intro_closed(&self, was_active: bool) {
+        self.record(HostCall::IntroClosed { was_active });
     }
 
     fn automation_approved(&self, _key: &str) -> bool {
@@ -2307,13 +2276,14 @@ impl UiHost for MockUiHost {
     }
 
     fn extension_popup(&self, window_id: &WindowId) -> Option<ExtensionPopupView> {
-        let (extension_id, name, view, size, sized) =
+        let (extension_id, name, view, size, content_scale, sized) =
             self.recorded.lock().popups.get(window_id).cloned()?;
         Some(ExtensionPopupView {
             extension_id,
             name,
             view: (view != 0).then_some(NativeViewHandle(view as *mut c_void)),
             size,
+            content_scale,
             sized,
         })
     }

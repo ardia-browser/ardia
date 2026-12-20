@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE = (
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", "clippy.toml", "crates/ardia-test-features/*",
     ".github/workflows/gpui.yml", ".github/actions/rust-*", "scripts/ci/rustup.sh",
-    "scripts/ci/gpui-tests.py", "scripts/ci/gpui-cache-times.py", "scripts/ci/gpui-rustdoc.rs",
+    "scripts/ci/gpui-tests.py", "scripts/ci/gpui-cache-times.py",
     "scripts/gpui-checks.sh", "scripts/lib/runtime-shaders.sh",
 )
 MAC_SOURCES = ("crates/*.mm", "third_party/*.mm", "engine/*.mm", "crates/*.swift", "third_party/*.swift", "engine/*.swift")
@@ -22,7 +22,7 @@ MAC_ONLY = (
     "third_party/gpui/gpui_macos/*", "third_party/gpui/gpui_apple/*",
     "crates/ardia-app/swift/*", "crates/ardia-app/tests/macos_integration/*", "crates/ardia-app/tests/integration/macos_integration/*",
     "crates/ardia-app/tests/macos_harnesses/*",
-    "crates/ardia-engine/tests/appkit_main_thread.rs", "crates/ardia-engine/tests/framework_load.rs",
+    "crates/ardia-engine/tests/appkit_main_thread/*", "crates/ardia-engine/tests/framework_load/*",
     "*/macos/*", "*_macos.rs", "*_mac.rs",
     *MAC_SOURCES,
     "scripts/build-gpui-macos*", "scripts/ci/gpui-film-tools.sh",
@@ -61,6 +61,7 @@ MAC_BUNDLE = (
 BACKENDS = {"linux": {"gpui_linux"}, "windows": {"gpui_windows"}, "macos": {"gpui_macos", "gpui_apple"}}
 MOBILE_ONLY = frozenset({"ardia-mobile", "ardia-mobile-store", "ardia-uniffi-bindgen"})
 MOBILE_ONLY_PATHS = ("crates/ardia-mobile/*", "crates/ardia-mobile-store/*", "crates/ardia-uniffi-bindgen/*")
+MACOS_IGNORED = ("*/proofs/*", "*.md")
 PLANNER_ONLY = ("scripts/ci/gpui-plan.py", "scripts/ci/gpui-*.test.py")
 PACKAGE_IGNORED = MOBILE_ONLY_PATHS + ("*/tests/*", "*_tests.rs", "*/tests.rs", "tests.rs", "*.swift", "*.mm")
 ALL_OS = frozenset(BACKENDS)
@@ -407,7 +408,10 @@ def changed_platforms(text, ranges, brace_end):
 
 def attributes_before(text, offset):
     start = text.rfind("\n", 0, offset) + 1
-    lines = [text[start:offset]]
+    line = text[start:offset]
+    if "{" in line:
+        return line.rsplit("{", 1)[1]
+    lines = [line]
     unclosed = 0
     while start > 0:
         previous = text.rfind("\n", 0, start - 1) + 1
@@ -432,6 +436,16 @@ def attr_builds(attributes):
 
 def attr_allowed_os(attributes):
     return build_platforms(attr_builds(attributes))
+
+
+def inline_module_scope(path, folder, enclosing):
+    scope = folder
+    for index, (name, attributes) in enumerate(enclosing):
+        named = re.search(r'#\[path\s*=\s*"([^"]+)"\s*\]', attributes)
+        if named and not index:
+            scope = os.path.dirname(path)
+        scope = os.path.join(scope, named.group(1) if named else name)
+    return os.path.normpath(scope).replace("\\", "/") if scope else ""
 
 
 def module_path_builds(attributes):
@@ -608,7 +622,7 @@ def module_allowed_os(revision, crate_dir, tree_files, brace_end, *, prefer_prod
         reached[path] = combined
         modules = [(found, attributes_before(text, found.start())) for found in MODULE.finditer(text)]
         inline = [
-            (found.end() - 1, brace_end(text, found.end() - 1), found.group(1), attr_builds(attributes))
+            (found.end() - 1, brace_end(text, found.end() - 1), (found.group(1), attributes), attr_builds(attributes))
             for found, attributes in modules if found.group(2) == "{"
         ]
         for found, attributes in modules:
@@ -616,7 +630,7 @@ def module_allowed_os(revision, crate_dir, tree_files, brace_end, *, prefer_prod
                 continue
             name = found.group(1)
             enclosing = sorted((m for m in inline if m[0] < found.start() < m[1]), key=lambda m: m[0])
-            scope = "/".join(part for part in [folder, *(m[2] for m in enclosing)] if part)
+            scope = inline_module_scope(path, folder, [m[2] for m in enclosing])
             child_allowed = effective
             for m in enclosing:
                 child_allowed = child_allowed & m[3]
@@ -634,7 +648,7 @@ def module_allowed_os(revision, crate_dir, tree_files, brace_end, *, prefer_prod
             parent_dir = os.path.dirname(path)
             inc = os.path.normpath(f"{parent_dir}/{found.group(1)}" if parent_dir else found.group(1)).replace("\\", "/")
             if inc in contents:
-                walk(inc, effective & attr_builds(attributes_before(text, found.start())), folder)
+                walk(inc, effective & attr_builds(attributes_before(text, found.start())), os.path.dirname(inc))
 
     for start in sorted(roots):
         walk(start, ALL_BUILDS, os.path.dirname(start))
@@ -838,6 +852,7 @@ def plan(packages, paths, full=False, changes=None, land=False):
     roots = {path: input_roots(packages, path, only[path]) for path in paths}
     shared = [path for path in paths if not only[path]]
     workspace = full or any(matches(path, WORKSPACE) for path in shared)
+    rustdoc = "scripts/ci/gpui-rustdoc.rs" in shared
     native = set(only.values()) | set().union(*changes.values())
     gpui = any(path.startswith(("third_party/gpui/gpui/", "third_party/gpui/gpui_platform/")) for path in shared)
     gpui_platform_windows = any(
@@ -845,17 +860,24 @@ def plan(packages, paths, full=False, changes=None, land=False):
         for path in shared
     )
     linux = full or bool(shared) or "linux" in native
-    desktop_harness = any(path in ("crates/ardia-app/tests/refusal_dialog_attached.rs", "crates/ardia-app-host/tests/fake_engine.rs") for path in shared)
+    desktop_harness = any(
+        path in ("crates/ardia-app/tests/refusal_dialog_attached.rs", "crates/ardia-app-host/tests/fake_engine.rs")
+        or path.startswith("crates/ardia-app-host/tests/fake_engine/")
+        or path.startswith("crates/ardia-app/tests/refusal_dialog/")
+        for path in shared
+    )
     linux_os = workspace or gpui or desktop_harness or "linux" in native
     host_stub = "crates/ardia-app-host/src/unsupported.rs" in paths
     macos_inputs = [
         path for path in paths
-        if only[path] == "macos" or "macos" in changes.get(path, ())
-        or path == "crates/ardia-app-host/src/unsupported.rs"
-        or ((full or land) and impacts_platform(path, only, changes, "macos") and path.startswith((
-            "third_party/gpui/gpui/", "third_party/gpui/gpui_platform/",
-            "crates/ardia-engine/", "crates/ardia-webkit/", "crates/ardia-ui/",
-        )))
+        if not matches(path, MACOS_IGNORED) and (
+            only[path] == "macos" or "macos" in changes.get(path, ())
+            or path == "crates/ardia-app-host/src/unsupported.rs"
+            or ((full or land) and impacts_platform(path, only, changes, "macos") and path.startswith((
+                "third_party/gpui/gpui/", "third_party/gpui/gpui_platform/",
+                "crates/ardia-engine/", "crates/ardia-webkit/", "crates/ardia-ui/",
+            )))
+        )
     ]
     macos = workspace or bool(macos_inputs)
     bundle = full or (
@@ -866,9 +888,9 @@ def plan(packages, paths, full=False, changes=None, land=False):
     )
     windows_lint = workspace or gpui or desktop_harness or "windows" in native
     windows_tests_run = (
-        workspace or gpui or desktop_harness or "windows" in native
+        workspace or gpui or desktop_harness or rustdoc or "windows" in native
         if (full or land)
-        else workspace or gpui_platform_windows or "windows" in native
+        else workspace or gpui_platform_windows or rustdoc or "windows" in native
     )
     windows_any = windows_lint or windows_tests_run
 
@@ -894,12 +916,12 @@ def plan(packages, paths, full=False, changes=None, land=False):
         return (set(packages) - blocked) | scope
 
     selected = affected(paths) if (full or paths) else set()
-    linux_scope = affected(path for path in paths if only[path] != "windows") if linux else set()
+    linux_scope = set(packages) if rustdoc else (affected(path for path in paths if only[path] != "windows") if linux else set())
     macos_test_scope = affected(path for path in paths if only[path] in (None, "macos")) if macos else set()
     macos_scope = affected(macos_inputs) if macos and linux else macos_test_scope
-    windows_scope = affected(
+    windows_scope = set(packages) if rustdoc else (affected(
         path for path in paths if only[path] == "windows" or "windows" in changes.get(path, ()) or gpui or desktop_harness
-    ) if windows_any else set()
+    ) if windows_any else set())
     linux_names = names_for("linux", linux_scope)
     macos_lint = macos_clippy_crates(names_for("macos", macos_scope))
     windows_names = names_for("windows", windows_scope)
@@ -956,7 +978,10 @@ def plan(packages, paths, full=False, changes=None, land=False):
         "run_windows_lint": windows_lint,
         "run_windows_tests": windows_tests_run,
         "macos_all_tests": macos and not linux,
-        "macos_visual": full or any(path.startswith("crates/ardia-ui/") and only[path] in (None, "macos") for path in paths),
+        "macos_visual": full or any(
+            path.startswith("crates/ardia-ui/") and only[path] in (None, "macos") and not matches(path, MACOS_IGNORED)
+            for path in paths
+        ),
         "macos_attached": workspace or gpui or any(path.startswith("third_party/gpui/") and only[path] == "macos" for path in paths),
     }
 

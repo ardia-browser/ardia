@@ -80,15 +80,11 @@ val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
 fun tabCountLabel(count: Int): String = if (count > 99) "99+" else count.toString()
 
 @Composable
-fun BoxScope.BarPlace(
-    modifier: Modifier = Modifier,
-    insets: WindowInsets = WindowInsets.navigationBars,
-    content: @Composable BoxScope.() -> Unit,
-) {
+fun BoxScope.BarPlace(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     Box(
         modifier = modifier
             .align(Alignment.BottomCenter)
-            .windowInsetsPadding(insets)
+            .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(start = Bar.edge, end = Bar.edge, bottom = Bar.inset)
             .widthIn(max = 640.dp)
             .fillMaxWidth(),

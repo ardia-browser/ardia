@@ -15,30 +15,15 @@ class AdaptiveLayoutTest {
         val suggestions = sheet.substringBefore("itemsIndexed(rows,", "").substringAfterLast("LazyColumn(", "")
         assertTrue("Suggestions must yield space to the field", ".weight(1f, fill = false)" in suggestions)
 
-        val source = ui.resolve("TabDeck.kt").readText().filterNot(Char::isWhitespace).replace(",)", ")")
-        val deck = source.substringAfter("funTabDeck(", "").substringBefore("@Composable")
-        assertTrue("valdeckBarInsets=WindowInsets.ime.union(WindowInsets.navigationBars)" in deck)
-        assertTrue("DeckBar(" in deck.substringAfter("BarPlace(insets=deckBarInsets){", ""))
-        val place = ui.resolve("BottomBar.kt").readText().substringAfter("fun BoxScope.BarPlace(", "").substringBefore("}")
-        assertTrue(".windowInsetsPadding(insets)" in place)
-        val gridCall = deck.substringAfter("TabGrid(", "").substringBefore("DeckCards(")
-        assertTrue("deckBarInsets=deckBarInsets" in gridCall)
-        val grid = source.substringAfter("funTabGrid(", "").substringBefore("@Composable")
-        val padding = grid.substringAfter("LazyVerticalGrid(", "")
-            .substringAfter("contentPadding=", "")
-            .substringBefore(".asPaddingValues()", "")
-        assertEquals(
-            "deckBarInsets.only(WindowInsetsSides.Bottom).add(WindowInsets(" +
-                "left=TabGridGeometry.SIDE.dp,top=TabGridGeometry.TOP_PADDING.dp,right=TabGridGeometry.SIDE.dp," +
-                "bottom=Bar.inset+Bar.height+16.dp))",
-            padding,
-        )
-        val stackBottom = "WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()"
-        val withoutStackBottom = deck.replace(stackBottom, "") + grid
-        assertFalse(
-            "Defer keyboard inset reads to grid measurement",
-            ".calculateBottomPadding(" in withoutStackBottom || ".getBottom(" in withoutStackBottom,
-        )
+        val deck = ui.resolve("TabDeck.kt").readText()
+        assertTrue("WindowInsets.ime.exclude(WindowInsets.navigationBars)" in deck)
+        val bar = deck.substringAfter("BarPlace(", "").substringBefore("DeckBar(", "")
+        val layer = bar.substringAfter("Modifier.graphicsLayer {", "").substringBefore("}")
+        assertTrue("Translate the bar with the live IME", "translationY = -imeAboveNavigation.getBottom(" in layer)
+
+        val padding = deck.substringAfter("contentPadding =", "").substringBefore("horizontalArrangement")
+        assertTrue("Reserve the final keyboard height", "WindowInsets.imeAnimationTarget" in padding)
+        assertTrue("WindowInsets.navigationBars" in padding && "Bar.height" in padding)
     }
 
     @Test

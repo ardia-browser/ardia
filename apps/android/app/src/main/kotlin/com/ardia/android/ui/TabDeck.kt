@@ -17,19 +17,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import com.ardia.design.Radius
 import androidx.compose.foundation.layout.size
@@ -287,7 +288,6 @@ fun TabDeck(
     val density = LocalDensity.current
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val deckBarInsets = WindowInsets.ime.union(WindowInsets.navigationBars)
     Box(Modifier.fillMaxSize().background(scheme.surface)) {
         if (!LocalMaterialDesign.current && !incognito) ClassicDeckBackdrop(LocalProfileLook.current, LocalAppDark.current, LocalShownTheme.current, Modifier.fillMaxSize())
         BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { alpha = cardsAlpha }) {
@@ -320,7 +320,6 @@ fun TabDeck(
                     pictureRevision = pictureRevision,
                     incognito = incognito,
                     top = status + Bar.topAppBar + (TabGridGeometry.BELOW_HEADER - TabGridGeometry.TOP_FADE).dp,
-                    deckBarInsets = deckBarInsets,
                     groups = groups,
                     groupNames = groupNames,
                     onNewGroup = onNewGroup,
@@ -343,7 +342,8 @@ fun TabDeck(
             )
         }
         val deckBarAlpha = if (flying == null) 1f else transitionProgress.coerceIn(0f, 1f)
-        BarPlace(insets = deckBarInsets) {
+        val imeAboveNavigation = WindowInsets.ime.exclude(WindowInsets.navigationBars)
+        BarPlace(Modifier.graphicsLayer { translationY = -imeAboveNavigation.getBottom(this).toFloat() }) {
             if (flying != null) {
                 DeckTransitionPageBar(
                     browser = browser,
@@ -488,6 +488,7 @@ private fun Modifier.deckScroll(scroll: Animatable<Float, *>, g: DeckGeometry, c
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TabGrid(
     browser: Browser,
@@ -502,7 +503,6 @@ private fun TabGrid(
     pictureRevision: Long,
     incognito: Boolean,
     top: Dp,
-    deckBarInsets: WindowInsets,
     groups: List<TabGroup>,
     groupNames: Map<String, String>,
     onNewGroup: (Tab) -> Unit,
@@ -536,16 +536,13 @@ private fun TabGrid(
             columns = GridCells.Fixed(g.columns),
             state = state,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = deckBarInsets.only(WindowInsetsSides.Bottom)
-                .add(
-                    WindowInsets(
-                        left = TabGridGeometry.SIDE.dp,
-                        top = TabGridGeometry.TOP_PADDING.dp,
-                        right = TabGridGeometry.SIDE.dp,
-                        bottom = Bar.inset + Bar.height + 16.dp,
-                    ),
-                )
-                .asPaddingValues(),
+            contentPadding = PaddingValues(
+                start = TabGridGeometry.SIDE.dp,
+                top = TabGridGeometry.TOP_PADDING.dp,
+                end = TabGridGeometry.SIDE.dp,
+                bottom = WindowInsets.imeAnimationTarget.union(WindowInsets.navigationBars)
+                    .asPaddingValues().calculateBottomPadding() + Bar.inset + Bar.height + 16.dp,
+            ),
             horizontalArrangement = Arrangement.spacedBy(TabGridGeometry.SPACING.dp),
             verticalArrangement = Arrangement.spacedBy(TabGridGeometry.ROW_SPACING.dp),
         ) {

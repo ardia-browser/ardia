@@ -5,6 +5,7 @@ import com.ardia.browser.BrowserUrl
 import com.ardia.browser.Page
 import com.ardia.mobile.CoreException
 import com.ardia.mobile.HiddenElements
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
@@ -49,10 +50,10 @@ data class ZapState(
 ) {
     val canReview get() = hidden.isNotEmpty() || reviewUnavailable
     val canClear get() = reviewing && canReview
-    val concealed get() = hidden.filterNot { it in highlighted }
+    val concealed get() = hidden.filter { it !in highlighted && ZapSelector.isClean(it) }
 
     fun toggleHighlight(item: String): ZapState {
-        if (!reviewing || busy || selector != null || item !in hidden) return this
+        if (!reviewing || busy || selector != null || item !in hidden || !ZapSelector.isClean(item)) return this
         return copy(highlighted = if (item in highlighted) highlighted - item else highlighted + item)
     }
 
@@ -91,12 +92,23 @@ internal class InterruptedRestore(
     val selectors: List<String>,
     val sequence: Long,
     val atCapacity: Boolean = false,
-)
+    origin: Page? = null,
+) {
+    private val source = WeakReference(origin)
+    val origin get() = source.get()
+
+    fun renewed(
+        items: List<String> = selectors,
+        version: Long = sequence,
+        blocked: Boolean = atCapacity,
+    ) = InterruptedRestore(host, items, version, blocked, origin)
+}
 
 private data class SavedRules(
     val selectors: List<String>,
     val affected: List<String>,
     val removed: List<String> = emptyList(),
+    val clearedSite: Boolean = false,
 )
 
 internal class ZapWrites {
@@ -138,8 +150,8 @@ internal class ZapWrites {
         return true
     }
 
-    fun commit(host: String, affected: List<String>): Long {
-        if (affected.isEmpty()) return version(host)
+    fun commit(host: String, affected: List<String>, clearedSite: Boolean = false): Long {
+        if (!clearedSite && affected.isEmpty()) return version(host)
         val next = version(host) + 1
         versions[host] = next
         val conflicts = affected.toSet()
@@ -147,15 +159,15 @@ internal class ZapWrites {
         while (iterator.hasNext()) {
             val edit = iterator.next()
             if (edit.host != host) continue
-            val remaining = edit.selectors - conflicts
+            val remaining = if (clearedSite) emptyList() else edit.selectors - conflicts
             if (remaining.isEmpty()) iterator.remove()
-            else iterator.set(InterruptedRestore(host, remaining, next, edit.atCapacity))
+            else iterator.set(edit.renewed(remaining, next))
         }
         return next
     }
 
-    fun deferUndo(host: String, change: ZapChange.Cleared) {
-        offer(InterruptedRestore(host, change.selectors, version(host), atCapacity = true))
+    fun deferUndo(host: String, change: ZapChange.Cleared, origin: Page? = null) {
+        offer(InterruptedRestore(host, change.selectors, version(host), atCapacity = true, origin = origin))
     }
 
     fun offer(edit: InterruptedRestore) {
@@ -166,7 +178,7 @@ internal class ZapWrites {
 
     fun retry(edit: InterruptedRestore, atCapacity: Boolean) {
         val index = pending.indexOf(edit)
-        if (index >= 0) pending[index] = InterruptedRestore(edit.host, edit.selectors, edit.sequence, atCapacity)
+        if (index >= 0) pending[index] = edit.renewed(blocked = atCapacity)
     }
 
     fun dismiss(edit: InterruptedRestore) {
@@ -178,7 +190,7 @@ internal class ZapWrites {
     fun finish(host: String) {
         val completed = active.remove(host)
         pending.replaceAll {
-            if (it.host == host) InterruptedRestore(host, it.selectors, it.sequence, it.atCapacity) else it
+            if (it.host == host) it.renewed() else it
         }
         updateNotice()
         completed?.complete(Unit)
@@ -311,7 +323,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
                     val result = elements.restoreForHost(current.host, change.selectors)
                     SavedRules(result.selectors, change.selectors)
                 } catch (error: CoreException.TooLarge) {
-                    writes.deferUndo(current.host, change)
+                    writes.deferUndo(current.host, change, target)
                     if (session === current) stateFlow.value = state.value?.dropUndo()
                     return@mutate null
                 }
@@ -338,7 +350,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         if (!model.canClear) return
         mutate(current, target) {
             val removed = elements.takeForHost(current.host)
-            SavedRules(emptyList(), removed, removed)
+            SavedRules(emptyList(), removed, removed, clearedSite = true)
         }
     }
 
@@ -354,12 +366,12 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             try {
                 if (session !== current || page !== target || !showing(target, host)) return@launch
                 val saved = action() ?: return@launch
-                val sequence = writes.commit(host, saved.affected)
+                val sequence = writes.commit(host, saved.affected, saved.clearedSite)
                 if (saved.removed.isNotEmpty()) {
                     if (session === current && showing(target, host)) {
                         stateFlow.value = state.value?.record(ZapChange.Cleared(saved.removed))
                     } else {
-                        writes.offer(InterruptedRestore(host, saved.removed, sequence))
+                        writes.offer(InterruptedRestore(host, saved.removed, sequence, origin = target))
                     }
                 }
                 applyRules(host, saved.selectors, committed = true, origin = target)
@@ -384,7 +396,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             try {
                 val saved = elements.restoreForHost(edit.host, edit.selectors)
                 writes.commit(edit.host, edit.selectors)
-                applyRules(edit.host, saved.selectors, committed = true)
+                applyRules(edit.host, saved.selectors, committed = true, origin = edit.origin)
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -418,6 +430,10 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     fun highlight(selector: String, reduced: Boolean) {
         val target = page ?: return
         val model = state.value ?: return
+        if (selector in model.hidden && !ZapSelector.isClean(selector)) {
+            browser.notice("Preview unavailable. Tap × to restore this item.")
+            return
+        }
         val next = model.toggleHighlight(selector)
         if (next === model || hostOf(target.state.value.url) != model.host) return
         stateFlow.value = next
@@ -462,7 +478,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
 
     private fun applyRules(host: String, saved: List<String>, committed: Boolean, origin: Page? = null) {
         val selectors = saved.filter(ZapSelector::isClean)
-        countsFlow.value = countsFlow.value + (host to selectors.size)
+        countsFlow.value = countsFlow.value + (host to saved.size)
         val target = browser.shownPage.value
         if (origin != null && origin !== target && hostOf(origin.state.value.url) == host) {
             evaluate(origin, ZapScripts.hide(selectors)) {}
@@ -470,7 +486,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         if (target == null || !showing(target, host)) return
         val model = state.value
         if (page === target && model?.host == host) {
-            val next = model.withHidden(selectors)
+            val next = model.withHidden(saved)
             stateFlow.value = next
             if (model.highlighted.isNotEmpty() || (committed && model.selector == null)) return render(target, next)
         }

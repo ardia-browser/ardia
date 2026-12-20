@@ -1171,7 +1171,7 @@ fn settings_slash_follows_the_character_on_the_active_layout(cx: &mut TestAppCon
 fn settings_slash_hint_only_offers_an_available_shortcut(cx: &mut TestAppContext) {
     let mut s = Win::settings(cx);
     let hint = s.bounds("settings-search-hint").expect("slash hint");
-    assert_eq!(hint.size, gpui::size(px(16.), px(16.)));
+    assert_eq!(hint.size, gpui::size(px(20.), px(20.)));
     for keys in [
         "cmd-/", "ctrl-/", "super-/", "alt-/", "shift-/", "?", "fn-/",
     ] {

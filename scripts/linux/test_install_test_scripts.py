@@ -115,6 +115,39 @@ def run_with_stub_engine(script, package, root, repo=False, **env):
     return result, seen.read_text().split('\n')[:-1], mounts.read_text().split('\n')[:-1]
 
 
+def deb_check_function(name):
+    with tempfile.TemporaryDirectory() as scratch:
+        root = pathlib.Path(scratch)
+        result, _, _ = run_with_stub_engine(HERE / 'deb-install-test.sh', 'ardia.deb', root)
+        assert result.returncode == 0, result.stdout + result.stderr
+        lines = (root / 'ubuntu:24.04.check').read_text().splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(f'{name}() {{'))
+    if lines[start].endswith('}'):
+        return lines[start]
+    end = next(i for i in range(start + 1, len(lines)) if lines[i] == '}')
+    return '\n'.join(lines[start:end + 1])
+
+
+def deb_alive(stat, vanish_on_read=False):
+    with tempfile.TemporaryDirectory() as scratch:
+        proc = pathlib.Path(scratch) / 'proc'
+        if stat is not None:
+            (proc / '2517').mkdir(parents=True)
+            (proc / '2517/stat').write_text(stat)
+        vanish = 'rm -f "$VANISH"; ' if vanish_on_read else ''
+        script = '\n'.join([
+            'set -euo pipefail',
+            deb_check_function('alive').replace('/proc/', f'{proc}/'),
+            f'cat() {{ {vanish}command cat "$@"; }}',
+            f'cut() {{ {vanish}command cut "$@"; }}',
+            'if alive 2517; then echo alive; else echo dead; fi',
+        ])
+        result = subprocess.run([shutil.which('bash'), '-c', script], env={'PATH': os.environ['PATH'], 'VANISH': str(proc / '2517/stat')},
+                                capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return result.stdout.strip()
+
+
 MISSING_TOOLS = [name for name in HOST_TOOLS if shutil.which(name) is None]
 TOOLS_REQUIRED = os.environ.get('ARDIA_REQUIRE_HOST_TOOLS') == '1'
 
@@ -203,43 +236,80 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
                 self.assertLess(install.index('apt-get satisfy'), install.index('snapshot >/tmp/before'))
                 self.assertIn('diff -u /tmp/before /tmp/after', install)
 
+    def test_the_deb_browser_counts_as_alive_only_while_its_stat_reads_a_live_state(self):
+        self.assertEqual(deb_alive('2517 (ardia) S 1 2517 2517 0 -1\n'), 'alive')
+        self.assertEqual(deb_alive('2517 (ardia) Z 1 2517 2517 0 -1\n'), 'dead')
+        self.assertEqual(deb_alive(None), 'dead')
+        self.assertEqual(deb_alive('2517 (Web (Content) x) R 1 2517\n'), 'alive')
+        self.assertEqual(deb_alive('2517 (Web (Content) x) Z 1 2517\n'), 'dead')
+
+    def test_a_deb_browser_reaped_while_its_stat_is_read_counts_as_stopped(self):
+        self.assertEqual(deb_alive('2517 (ardia) S 1 2517 2517 0 -1\n', vanish_on_read=True), 'dead')
+
+    def test_the_deb_suite_trusts_the_first_sigterm_exit_it_sees(self):
+        script = '\n'.join([
+            'set -euo pipefail',
+            'fail() { echo "FAIL $*"; exit 1; }',
+            deb_check_function('stop_browser'),
+            'checks=0',
+            'alive() { checks=$((checks + 1)); [ "$checks" -gt 1 ]; }',
+            'kill() { :; }',
+            'wait() { :; }',
+            'sleep() { :; }',
+            'stop_browser 2517 /dev/null',
+            'echo "stopped after $checks check"',
+        ])
+        result = subprocess.run([shutil.which('bash'), '-c', script], capture_output=True, text=True, timeout=30)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'stopped after 1 check'), result.stdout + result.stderr)
+
+    def test_no_shell_script_checks_a_process_proc_file_before_reading_it(self):
+        repo = HERE.parent.parent
+        listed = subprocess.run(['git', '-C', str(repo), 'ls-files', '-z', 'scripts', '.github', 'apps', 'packages', 'engine/patches'],
+                                capture_output=True, check=True).stdout.decode().split('\0')
+        racy = re.compile(r'\[\[? +-[a-z] +"?/proc/\$')
+        found = []
+        for name in filter(None, listed):
+            path = repo / name
+            if path.suffix not in ('.sh', '.bash', '.yml', '.yaml', '') or not path.is_file():
+                continue
+            text = path.read_bytes()
+            if b'\0' in text[:1024]:
+                continue
+            for number, line in enumerate(text.decode(errors='replace').splitlines(), 1):
+                if racy.search(line):
+                    found.append(f'{name}:{number}: {line.strip()}')
+        self.assertEqual(found, [], 'read /proc/<pid>/ files once and treat a failed read as a gone process')
+
+    @unittest.skipUnless(pathlib.Path('/proc/self/stat').exists(), 'needs /proc')
+    def test_the_deb_suite_stops_a_browser_that_exits_on_sigterm(self):
+        script = '\n'.join([
+            'set -euo pipefail',
+            'fail() { echo "FAIL $*"; exit 1; }',
+            deb_check_function('alive'),
+            deb_check_function('stop_browser'),
+            'log=$(mktemp)',
+            'bash -c "trap \'exit 0\' TERM; while :; do sleep 0.05; done" >"$log" 2>&1 &',
+            'child=$!',
+            'sleep 0.2',
+            'stop_browser "$child" "$log"',
+            'alive "$child" && fail "still alive"',
+            'echo stopped',
+        ])
+        result = subprocess.run([shutil.which('bash'), '-c', script], capture_output=True, text=True, timeout=30)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'stopped'), result.stdout + result.stderr)
+
     @unittest.skipIf([name for name in ('sha256sum', 'timeout') if shutil.which(name) is None] and not TOOLS_REQUIRED,
                      'needs sha256sum and timeout')
-    def test_release_runs_both_install_checks_alongside_bundling_and_requires_all_three(self):
-        for failure in ('none', 'ubuntu', 'fedora', 'bundle', 'empty'):
+    def test_release_bundles_without_running_containers_and_drops_failed_or_empty_bundles(self):
+        for failure in ('none', 'bundle', 'empty'):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as scratch:
                 root = pathlib.Path(scratch)
                 (root / 'repo').mkdir()
                 scripts = root / 'scripts/linux'
                 scripts.mkdir(parents=True)
-                install = scripts / 'flatpak-install-test.sh'
-                install.write_text('''#!/usr/bin/env bash
-set -eu
-case "$*" in
-  "--drm --cpu x64 repo ubuntu:24.04") distro=ubuntu ;;
-  "--cpu x64 repo fedora:43") distro=fedora ;;
-  *) echo "unexpected arguments: $*" >&2; exit 64 ;;
-esac
-echo "$distro start"
-echo "$ARDIA_PREFETCHED_IMAGES" > "$distro.started"
-read -r -t 5 signal <> "$distro.pipe"
-echo "$distro $signal" >&2
-if [ "$distro" = fedora ]; then echo done > fedora.finished; fi
-[ "$FAIL" != "$distro" ]
-''')
-                install.chmod(0o755)
-                for distro in ('ubuntu', 'fedora'):
-                    os.mkfifo(root / f'{distro}.pipe')
                 (scripts / 'linux_formats.py').write_text('''
-import os, pathlib, signal, sys, time
-signal.alarm(5)
+import os, pathlib, sys
 assert sys.argv[1:-1] == ['bundle-flatpak', '--cpu', 'x64', '--repo', 'repo', '--destination']
-while not all(pathlib.Path(d + '.started').exists() for d in ('ubuntu', 'fedora')):
-    time.sleep(0.01)
-pathlib.Path('fedora.pipe').write_text('finished\\n')
-while not pathlib.Path('fedora.finished').exists():
-    time.sleep(0.01)
-pathlib.Path('ubuntu.pipe').write_text('finished\\n')
 pathlib.Path(sys.argv[-1]).write_bytes(b'' if os.environ['FAIL'] == 'empty' else b'bundle')
 sys.exit(int(os.environ['FAIL'] == 'bundle'))
 ''')
@@ -247,13 +317,10 @@ sys.exit(int(os.environ['FAIL'] == 'bundle'))
                 checksum = root / (package.name + '.sha256')
                 checksum.write_text('stale')
                 env = dict(os.environ, CPU='x64', VERSION='0.3.0', GITHUB_RUN_ID='42', GITHUB_STEP_SUMMARY=str(root / 'summary'),
-                           FAIL=failure, ARDIA_PREFETCHED_IMAGES='ubuntu:24.04 fedora:43')
+                           FAIL=failure)
                 result = subprocess.run([HERE / 'bundle-release.sh', 'repo', '.'], cwd=root, env=env,
                                         capture_output=True, text=True, timeout=15)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(result.stdout.splitlines()[:4], ['ubuntu start', 'ubuntu finished', 'fedora start', 'fedora finished'])
-                for distro in ('ubuntu', 'fedora'):
-                    self.assertEqual((root / f'{distro}.started').read_text().strip(), env['ARDIA_PREFETCHED_IMAGES'])
                 provenance = (root / 'flatpak-provenance.txt').read_text()
                 if failure == 'none':
                     digest = hashlib.sha256(package.read_bytes()).hexdigest()
@@ -261,8 +328,7 @@ sys.exit(int(os.environ['FAIL'] == 'bundle'))
                     self.assertEqual(provenance, 'flatpak ' + checksum.read_text())
                     self.assertFalse((root / 'summary').exists())
                 else:
-                    reason = ('flatpak build-bundle failed' if failure in ('bundle', 'empty')
-                              else 'it failed scripts/linux/flatpak-install-test.sh')
+                    reason = 'flatpak build-bundle failed'
                     self.assertFalse(package.exists())
                     self.assertFalse(checksum.exists())
                     self.assertEqual(provenance, f'flatpak dropped: {reason} in run 42\n')
@@ -283,20 +349,18 @@ sys.exit(int(os.environ['FAIL'] == 'bundle'))
                 scripts = root / 'scripts/linux'
                 scripts.mkdir(parents=True)
                 (scripts / 'linux_formats.py').symlink_to(HERE / 'linux_formats.py')
-                (scripts / 'flatpak-install-test.sh').symlink_to('/usr/bin/true')
                 env = dict(os.environ, CPU=cpu, VERSION='0.3.0', GITHUB_RUN_ID='42', GITHUB_STEP_SUMMARY=str(root / 'summary'))
-                subprocess.run([HERE / 'bundle-release.sh', repo, root], cwd=root, env=env, check=True, timeout=30)
+                parallel = all(shutil.which(tool) for tool in ('cc', 'ostree')) and pathlib.Path('/usr/include/lzma.h').is_file()
+                if parallel:
+                    env['ARDIA_FLATPAK_PARALLEL_XZ'] = '1'
+                result = subprocess.run([HERE / 'bundle-release.sh', repo, root], cwd=root, env=env, check=True, timeout=30,
+                                        text=True, capture_output=True)
+                if parallel:
+                    self.assertIn(f'Verified parallel XZ bundle for app/dev.ardia.Ardia/{arch}/stable', result.stderr)
                 package = root / f'Ardia-0.3.0-linux-{cpu}.flatpak'
                 self.assertGreater(package.stat().st_size, 0)
                 subprocess.run(['sha256sum', '--check', package.name + '.sha256'], cwd=root, check=True)
                 self.assertEqual((root / 'flatpak-provenance.txt').read_text(), 'flatpak ' + (root / (package.name + '.sha256')).read_text())
-                if cpu == 'x64':
-                    (scripts / 'flatpak-install-test.sh').unlink()
-                    (scripts / 'flatpak-install-test.sh').symlink_to('/usr/bin/false')
-                    subprocess.run([HERE / 'bundle-release.sh', repo, root], cwd=root, env=env, check=True, capture_output=True, timeout=30)
-                    self.assertFalse(package.exists())
-                    self.assertFalse((root / (package.name + '.sha256')).exists())
-                    self.assertIn('flatpak dropped: it failed scripts/linux/flatpak-install-test.sh', (root / 'flatpak-provenance.txt').read_text())
 
     def test_the_flatpak_test_initializes_the_system_repo_for_fedora(self):
         script = (HERE / 'flatpak-install-test.sh').read_text()

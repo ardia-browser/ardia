@@ -24,13 +24,6 @@ pub use crate::updater_progress::{
     SWITCH_RETRY_EVERY, SWITCH_RETRY_LIMIT, SwitchCheck, SwitchEvent, SwitchRetry, SwitchStep,
 };
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(any(target_os = "linux", windows), path = "desktop/mod.rs")]
-pub(crate) mod platform;
-
-#[cfg(all(test, not(any(target_os = "linux", windows))))]
-mod desktop;
-
 pub use platform::STARTS_ON_LAUNCH;
 pub(crate) use platform::prepare_install;
 

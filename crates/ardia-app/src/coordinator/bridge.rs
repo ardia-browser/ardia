@@ -95,6 +95,13 @@ pub struct TabIcon {
     pub theme: Option<IconTheme>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FirstPage {
+    #[default]
+    Pending,
+    Committed,
+}
+
 #[derive(Default, Debug, PartialEq)]
 pub(crate) struct EngineTabState {
     pub applied: Option<Applied>,
@@ -106,6 +113,7 @@ pub(crate) struct EngineTabState {
     pub theme_stale: bool,
     pub focused_link_frame: Option<String>,
     pub home: super::TabHomeState,
+    pub first_page: FirstPage,
 }
 
 #[derive(Default)]
@@ -149,6 +157,10 @@ impl Bridge {
         static EMPTY: std::sync::LazyLock<TabRuntime> =
             std::sync::LazyLock::new(TabRuntime::default);
         self.tab_runtime.get(tab).unwrap_or_else(|| &EMPTY)
+    }
+
+    pub(crate) fn note_first_page(&mut self, tab: &TabId, first_page: FirstPage) {
+        self.runtime_mut(tab).engine.first_page = first_page;
     }
 
     pub(crate) fn runtime_mut(&mut self, tab: &TabId) -> &mut TabRuntime {
@@ -204,7 +216,7 @@ pub struct Bridge {
     pub profiles: ProfileMap,
     pub profile_keys: HashMap<ProfileId, String>,
     pub profile_paths: HashMap<ProfileId, String>,
-    pub profile_waits: HashMap<ProfileId, u64>,
+    pub profile_waits: super::profile_waits::ProfileWaits,
     pub(crate) profile_load_waiters: HashMap<ProfileId, Vec<crate::installed_apps::Deferred>>,
     pub next_profile_wait: u64,
     pub profile_generations: HashMap<ProfileId, u64>,

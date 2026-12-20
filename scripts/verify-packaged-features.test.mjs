@@ -27,6 +27,8 @@ import {
   EXTENSIONS_PROBE,
   UBO_ID,
   spawnPlan,
+  checkBlocking,
+  FIXTURE_TITLE,
   checkExtensionsPage,
   checkSettingsPage,
   classify,
@@ -676,6 +678,7 @@ test("runFeatureChecks writes a report from features.status and extensions.list"
     assert.equal(report.ok, true);
     const written = JSON.parse(readFileSync(join(out, "features.json"), "utf8"));
     assert.equal(written.results.length, 4);
+    assert.ok(written.results.every((row) => row.elapsedMs >= 0 && row.elapsedMs <= written.elapsedMs));
     assert.match(readFileSync(join(out, "features.md"), "utf8"), /copy.platform \| PASS \|/);
     assert.deepEqual(JSON.parse(readFileSync(join(out, "features-status.json"), "utf8")), status);
 
@@ -695,6 +698,22 @@ test("runFeatureChecks writes a report from features.status and extensions.list"
     await ardia.close();
     rmSync(out, { recursive: true, force: true });
   }
+});
+
+test("status checks wait only for selected features and catch regressions while the blocker starts", async (t) => {
+  const out = mkdtempSync(join(tmpdir(), "status-"));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  const run = async (only) => {
+    let calls = 0;
+    const control = { call: async () => {
+      calls++;
+      return { updates: NOT_CONFIGURED, syncCopy: calls === 1 ? PORTABLE_SYNC_COPY : MAC_SYNC_COPY, adBlocker: calls === 1 ? null : READY_BLOCKER };
+    } };
+    const report = await runFeatureChecks({ control, cdpPort: 1, platform: "windows", out, only, timeoutSeconds: 5 });
+    return [calls, report.results.map(({ status }) => status)];
+  };
+  assert.deepEqual(await run(["copy.platform", "updates.configured"]), [1, ["PASS", "PASS"]]);
+  assert.deepEqual(await run(["adblock.settings", "copy.platform"]), [2, ["PASS", "FAIL"]]);
 });
 
 test("a missing uBlock Origin is the known symptom only when DevTools answered", () => {
@@ -948,6 +967,40 @@ test("a malformed /json/list fails extensions.listed even when the control socke
 });
 
 const liveTimers = () => process.getActiveResourcesInfo().filter((kind) => kind === "Timeout").length;
+
+test("the blank target opens during uBlock startup, sends no request before readiness and closes on either outcome", async () => {
+  for (const ready of [true, false]) {
+    const events = [];
+    let failed;
+    const open = async () => {
+      events.push("open");
+      return {
+        session: {
+          on: (name, callback) => { if (name === "Network.loadingFailed") failed = callback; },
+          send: async (method) => events.push(method),
+          eval: async () => {
+            events.push("fetch");
+            failed({ errorText: "net::ERR_BLOCKED_BY_CLIENT" });
+            return ["loaded", "failed"];
+          },
+        },
+        navigate: async (url) => events.push(url),
+        evaluate: async () => FIXTURE_TITLE,
+        close: async () => events.push("close"),
+      };
+    };
+    const load = async () => ({
+      async uboReady() {
+        events.push("ready");
+        if (!ready) throw new Error("startup failed");
+        return "100 ms";
+      },
+    });
+    const verdict = await checkBlocking({ cdpPort: 1, fixture: { url: "fixture" }, deadline: Date.now() + 5000, open, load });
+    assert.equal(verdict.ok, ready);
+    assert.deepEqual(events, ["open", "Network.enable", "ready", ...(ready ? ["fixture", "fetch"] : []), "close"]);
+  }
+});
 
 test("uboReady and DevTools sends leave no timer holding Node open until their deadline once they answer", async () => {
   const devtools = await silentDevtools({

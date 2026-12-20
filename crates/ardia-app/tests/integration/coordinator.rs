@@ -26,9 +26,6 @@ use serde_json::{Value, json};
 
 use crate::common::fresh_store;
 
-#[cfg_attr(target_os = "macos", path = "coordinator/macos.rs")]
-mod platform;
-
 struct Harness {
     engine: Arc<MockBrowserEngine>,
     app: Arc<AppCoordinator>,
@@ -1789,6 +1786,82 @@ fn favicons_downloads_media_titles_history_and_settings_propagation() {
     } else {
         assert!(glass_calls().is_empty());
     }
+}
+
+#[test]
+fn video_pip_caption_menu_and_settings_share_a_live_style() {
+    let h = Harness::new();
+    let tab = h.live(&h.open(&h.window(), "https://video.example/"));
+    let menu = |payload| {
+        h.engine.emit(EngineEvent::PipActivity {
+            tab,
+            name: "pictureInPictureCaptionMenu".into(),
+            payload,
+        });
+        h.pump();
+    };
+    let pip = |active| {
+        h.engine.emit(EngineEvent::PipChanged {
+            tab,
+            state: ardia_engine::PipState {
+                active,
+                ..Default::default()
+            },
+        });
+        h.pump();
+    };
+    let styles = || {
+        h.calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                MockCall::Global(GlobalCommand::SetPipCaptionStyle {
+                    size,
+                    opacity,
+                    weight,
+                    position,
+                    lines,
+                }) => Some(json!([size, opacity, weight, position, lines])),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    if !ardia_platform::OsKind::current().is_mac() {
+        pip(true);
+        menu(json!({"size": 130}));
+        menu(json!({"action": "customize"}));
+        assert!(styles().is_empty());
+        assert_eq!(h.state().settings.pip_caption_size, 100);
+        assert!(
+            !h.effects()
+                .iter()
+                .any(|effect| matches!(effect, ShellEffect::OpenSettings { .. }))
+        );
+        return;
+    }
+    let defaults = json!([100, 76, "medium", "bottom", 2]);
+    menu(json!({"size": 130}));
+    assert_eq!(styles(), vec![defaults.clone()]);
+    pip(true);
+    h.patch_settings(
+        SettingsPatch::new()
+            .set("pipCaptionPosition", "top")
+            .set("pipCaptionLines", 3),
+    );
+    menu(json!({"size": 115}));
+    menu(json!({"style": "contrast"}));
+    assert_eq!(styles().last(), Some(&json!([115, 100, "bold", "top", 3])));
+    assert_eq!(h.state().settings.pip_caption_size, 115);
+    menu(json!({"size": 110}));
+    menu(json!({"size": 100, "action": "reset"}));
+    menu(json!({"action": "customize"}));
+    assert_eq!(styles().len(), 4);
+    assert!(h.effects().iter().any(|effect| matches!(effect,
+        ShellEffect::OpenSettings { destination: Some(destination), activate: true } if destination.reveal == Some("tabs.pipCaptions")
+    )));
+    menu(json!({"action": "reset"}));
+    pip(false);
+    menu(json!({"style": "shadow"}));
+    assert_eq!(styles().last(), Some(&defaults));
 }
 
 #[test]

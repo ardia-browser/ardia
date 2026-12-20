@@ -569,12 +569,6 @@ impl CommandPanel {
         }
     }
 
-    pub fn selected_index(&self) -> usize {
-        self.selected
-            .unwrap_or(0)
-            .min(self.result.items.len().saturating_sub(1))
-    }
-
     pub fn previewing(&self) -> bool {
         self.selected_index() > 0 && !self.idle()
     }
@@ -1140,16 +1134,21 @@ impl CommandPanel {
                 scope_from: &self.scope_from,
             },
         );
-        match key {
-            Some(SiteSearchKey::Enter { scope, from }) => {
+        match (key, self.chosen()) {
+            (Some(SiteSearchKey::Enter { scope, from }), _) => {
                 self.enter_scope(state, window, scope, from, now, cx)
             }
-            Some(SiteSearchKey::Accept { text }) => {
+            (Some(SiteSearchKey::Accept { text }), _) => {
                 self.typed = text;
                 self.completion.clear();
                 self.rebuild(state, window, true, now, cx);
             }
-            Some(SiteSearchKey::Leave { .. }) | None => self.move_by(1, cx),
+            (None, Some(Suggestion::Page { url, .. }))
+                if url != &self.typed && !is_bookmarklet(url) =>
+            {
+                self.leave_scope(state, window, Some(url.clone()), now, cx);
+            }
+            _ => self.move_by(1, cx),
         }
     }
 
@@ -1289,11 +1288,13 @@ impl CommandPanel {
         };
         let consent = ardia_telemetry::counts::consent_in_scope();
         ardia_telemetry::counts::add_for(consent.as_ref(), "omnibox_provider_enter_waits", 1);
+        let submit = self.provider_enter.take().map(|earlier| earlier.submit);
         self.provider_enter = Some(ProviderEnter {
             typed: self.typed.clone(),
             scope: scope.clone(),
             disposition,
             consent,
+            submit: submit.unwrap_or_default(),
         });
         true
     }
@@ -1574,7 +1575,7 @@ impl CommandPanel {
         state: &BrowserState,
         cx: &mut gpui::App,
     ) -> Option<Outcome> {
-        let wait = self.provider_enter.take()?;
+        let mut wait = self.provider_enter.take()?;
         if wait.typed != self.typed || self.scope.as_ref() != Some(&wait.scope) {
             return None;
         }
@@ -1582,6 +1583,7 @@ impl CommandPanel {
             self.provider_enter = Some(wait);
             return None;
         }
+        wait.submit.settled();
         ardia_telemetry::counts::add_for(
             wait.consent.as_ref(),
             "omnibox_provider_enter_answers",
@@ -1784,6 +1786,7 @@ struct ProviderEnter {
     scope: SearchScope,
     disposition: Disposition,
     consent: Option<ardia_telemetry::Consent>,
+    submit: index::SubmitWait,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,5 +1,57 @@
 use super::*;
 
+pub(super) fn shoot_pip_caption_settings() {
+    for appearance in ["light", "dark"] {
+        let mut shot = Shot::settings(
+            Pane::Tabs,
+            SettingsPatch::new()
+                .set("appearance", appearance)
+                .set("pipCaptionSize", 109),
+            |_| {},
+        );
+        let (top, _) = reveal(&mut shot, "setting:tabs.pipCaptions");
+        let header = bounds_of(&mut shot, "setting:tabs.pipCaptions");
+        let preview = bounds_of(&mut shot, "pip-caption-preview");
+        assert!(header.bottom() <= preview.top());
+        assert_eq!(header.center().x, preview.center().x);
+        assert!(preview.size.width > header.size.width * 0.9);
+        shot.save(&format!("pip-caption-settings-{appearance}"), top, 480);
+    }
+}
+
+pub(super) fn shoot_the_look_previews_per_profile_color() {
+    use ardia_theme::ProfileColor;
+    for appearance in ["light", "dark"] {
+        for color in [ProfileColor::Plum, ProfileColor::Blue, ProfileColor::Green] {
+            let mut shot = Shot::settings(
+                Pane::Appearance,
+                SettingsPatch::new().set("appearance", appearance),
+                |_| {},
+            );
+            ardia_ui::look::note_liquid_glass_available(true);
+            let profile = shot.host.store().snapshot().last_active_profile();
+            shot.host.dispatch(Action::UpdateProfile {
+                profile,
+                patch: ardia_state::actions::ProfilePatch {
+                    color: Some(color),
+                    ..Default::default()
+                },
+            });
+            shot.host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("interfaceStyle", "glass"),
+                from_sync: false,
+            });
+            shot.settle();
+            bounds_of(&mut shot, "setting:appearance.interfaceStyle");
+            shot.save(
+                &format!("look-previews-{appearance}-{}", color.key()),
+                0,
+                620,
+            );
+        }
+    }
+}
+
 pub(super) fn shoot_the_on_launch_choices_in_settings() {
     for appearance in ["light", "dark"] {
         let mut shot = Shot::settings(
@@ -61,7 +113,17 @@ pub(super) fn shoot_the_auto_hide_tabs_row_in_settings() {
     }
 }
 
-#[cfg(target_os = "macos")]
+fn reveal_setting(shot: &mut Shot, id: &str) {
+    shot.cx
+        .update_window(shot.handle, |root, _, cx| {
+            root.downcast::<ardia_ui::settings::SettingsWindowView>()
+                .expect("the settings view")
+                .update(cx, |view, cx| view.reveal(id, cx));
+        })
+        .expect("the window is open");
+    shot.settle();
+}
+
 pub(super) fn shoot_the_open_links_in_apps_row_in_settings() {
     for dark in [false, true] {
         let mut shot = Shot::settings(
@@ -69,6 +131,7 @@ pub(super) fn shoot_the_open_links_in_apps_row_in_settings() {
             SettingsPatch::new().set("appearance", if dark { "dark" } else { "light" }),
             |_| {},
         );
+        reveal_setting(&mut shot, "tabs.openLinksInApps");
         let (top, height) = reveal(&mut shot, "setting:tabs.openLinksInApps");
         shot.save(
             if dark {
@@ -166,17 +229,7 @@ pub(super) fn shoot_the_save_passwords_note_in_settings() {
                 );
             },
         );
-        shot.cx
-            .update_window(shot.handle, |root, _, cx| {
-                let view = root
-                    .downcast::<ardia_ui::settings::SettingsWindowView>()
-                    .expect("the settings view");
-                view.update(cx, |view, cx| {
-                    view.reveal("profiles.offerToSavePasswords", cx)
-                });
-            })
-            .expect("the window is open");
-        shot.settle();
+        reveal_setting(&mut shot, "profiles.offerToSavePasswords");
         shot.save(&format!("settings-save-passwords-{appearance}"), 0, 2000);
     }
 }

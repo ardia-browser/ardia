@@ -3,6 +3,7 @@ pub mod bookmarks;
 pub mod cascade;
 pub mod challenge;
 pub mod challenge_auto;
+pub mod debug;
 pub mod dev;
 pub mod devtools;
 pub mod devtools_inspect;

@@ -176,6 +176,12 @@ impl Watchdog {
         events
     }
 
+    fn exit_marker(&mut self, now_ns: u64, now_ms: u64, epoch: Option<&str>) -> Option<String> {
+        self.follow_consent(epoch.map_or(Delivery::Off, Delivery::On));
+        let epoch = epoch?;
+        frustration::exit_marker(now_ms, self.stuck_recently(now_ns), epoch)
+    }
+
     fn stuck_recently(&self, now_ns: u64) -> bool {
         self.registry
             .last_stuck_ns()
@@ -370,9 +376,7 @@ pub(crate) fn quitting(now_ms: u64, epoch: Option<&str>) {
     let Some(path) = MARKER_PATH.get() else {
         return;
     };
-    let stuck = WATCHDOG.lock().stuck_recently(now_ns());
-    let Some(marker) = epoch.and_then(|epoch| frustration::exit_marker(now_ms, stuck, epoch))
-    else {
+    let Some(marker) = WATCHDOG.lock().exit_marker(now_ns(), now_ms, epoch) else {
         return;
     };
     if let Err(problem) = std::fs::write(path, marker) {

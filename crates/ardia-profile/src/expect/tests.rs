@@ -640,3 +640,24 @@ fn a_repeated_enter_on_a_silent_provider_is_still_reported() {
     assert_eq!(stuck[0]["stage"], "provider");
     assert_eq!(named(&events, FRUSTRATION_EVENT).len(), 1);
 }
+
+#[test]
+fn a_quit_right_after_sharing_turns_on_never_carries_a_miss_seen_before_it() {
+    let mut watchdog = Watchdog::new();
+    watchdog.window_opened(4, Category::Private, T0);
+    assert!(watchdog.drain(T0 + 2_000 * MS, Delivery::Off).is_empty());
+    assert!(watchdog.stuck_recently(T0 + 3_000 * MS));
+    assert_eq!(
+        watchdog.exit_marker(T0 + 3_000 * MS, 50_000, Some("epoch")),
+        frustration::exit_marker(50_000, false, "epoch")
+    );
+
+    let mut sharing = sharing();
+    sharing.window_opened(5, Category::Main, T0);
+    sharing.drain(T0 + 2_000 * MS, ON);
+    assert_eq!(
+        sharing.exit_marker(T0 + 3_000 * MS, 50_000, Some("epoch")),
+        frustration::exit_marker(50_000, true, "epoch")
+    );
+    assert_eq!(sharing.exit_marker(T0 + 3_000 * MS, 50_000, None), None);
+}

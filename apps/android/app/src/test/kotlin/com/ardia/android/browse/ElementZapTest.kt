@@ -3,6 +3,7 @@ package com.ardia.android.browse
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -284,6 +285,11 @@ class ElementZapTest {
         writes.retry(edit, 5000uL)
         writes.finish(host)
         assertTrue(requireNotNull(writes.interruptedRestore.value).message.contains("any site"))
+    }
+
+    @Test
+    fun leavingBrowsingEmitsAnExplicitPickerDismissal() = runBlocking {
+        assertNull(zapPageUpdates(null).single())
     }
 
     @Test

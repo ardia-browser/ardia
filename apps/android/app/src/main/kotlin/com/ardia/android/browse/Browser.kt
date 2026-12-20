@@ -336,6 +336,7 @@ class Browser(
     }
 
     fun showDeck() {
+        ElementZapController.closePicker(this)
         endPeek(lingers = false)
         val page = shownPageState.value
         if (page != null) capture(page)
@@ -363,6 +364,7 @@ class Browser(
     }
 
     fun showStart() {
+        ElementZapController.closePicker(this)
         endPeek(lingers = false)
         closeTransient()
         surfaceState.value = Surface.Start

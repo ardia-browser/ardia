@@ -2,20 +2,25 @@ package com.ardia.android.system
 
 import androidx.compose.ui.graphics.Color
 import com.ardia.design.ColorMath
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.coroutines.test.runTest
+import org.w3c.dom.Element
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchWidgetStyleTest {
     @Test
-    fun `configuration accepts the default launcher and privileged widget hosts only`() {
-        assertTrue(isWidgetHost("home", "home", false))
-        assertTrue(isWidgetHost("host", "home", true))
-        assertFalse(isWidgetHost("other", "home", false))
-        assertFalse(isWidgetHost(null, null, false))
-        assertFalse(isWidgetHost("other", null, false))
+    fun `widget configuration is private to the Android mediated handoff`() {
+        val xml = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+        val provider = xml.parse(File("src/main/res/xml/native_search_widget_info.xml")).documentElement
+        val editor = provider.getAttribute("android:configure")
+        val activities = xml.parse(File("src/main/AndroidManifest.xml")).getElementsByTagName("activity")
+        val activity = (0 until activities.length).map { activities.item(it) as Element }.single {
+            it.getAttribute("android:name") == editor.removePrefix("com.ardia.android")
+        }
+        assertEquals("false", activity.getAttribute("android:exported"))
     }
 
     @Test

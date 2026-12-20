@@ -2,7 +2,6 @@ package com.ardia.android.system
 
 import android.appwidget.AppWidgetManager
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
@@ -104,14 +103,7 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setResult(RESULT_CANCELED)
         val appWidgetId = intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID) ?: AppWidgetManager.INVALID_APPWIDGET_ID
-        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val launcher = packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
-        val caller = callingPackage
-        val canBind = caller != null && packageManager.checkPermission(
-            android.Manifest.permission.BIND_APPWIDGET,
-            caller,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!isWidgetHost(caller, launcher, canBind) || !ArdiaWidgets.isSearchWidget(this, appWidgetId)) {
+        if (!ArdiaWidgets.isSearchWidget(this, appWidgetId)) {
             finish()
             return
         }
@@ -172,9 +164,6 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
         }
     }
 }
-
-internal fun isWidgetHost(caller: String?, launcher: String?, canBind: Boolean): Boolean =
-    caller != null && (caller == launcher || canBind)
 
 private enum class WidgetPhase { Editing, Submitting, Retry }
 

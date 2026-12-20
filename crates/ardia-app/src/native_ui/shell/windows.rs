@@ -33,7 +33,7 @@ pub fn move_to_trash(path: &Path) -> Trashed {
     }
 }
 
-pub(super) fn open_file(path: &Path) -> super::Opening {
+pub fn open_file(path: &Path) -> super::Opening {
     Box::pin(std::future::ready(open(path)))
 }
 
@@ -61,7 +61,11 @@ fn explorer() -> PathBuf {
         .join("explorer.exe")
 }
 
-pub fn reveal(path: &Path) -> bool {
+pub fn reveal(path: &Path) -> super::Opening {
+    Box::pin(std::future::ready(reveal_in_explorer(path)))
+}
+
+fn reveal_in_explorer(path: &Path) -> bool {
     let Some(text) = path.to_str().filter(|text| !text.contains(['"', '\0'])) else {
         return false;
     };

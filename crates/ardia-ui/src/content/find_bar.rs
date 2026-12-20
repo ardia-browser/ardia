@@ -355,7 +355,12 @@ fn find_row(
     let (size, gap, right, height) = if replace {
         (14., space::XS, space::S, REPLACE_HEIGHT)
     } else {
-        (15., space::XXS, space::XS, FIND_HEIGHT)
+        (
+            15.,
+            space::XXS,
+            ardia_theme::tokens::centered_inset(FIND_HEIGHT, BUTTON_BOX),
+            FIND_HEIGHT,
+        )
     };
     let field = div()
         .flex()
@@ -493,6 +498,7 @@ pub fn find_bar(
         })
         .child(
             find_button("find-close", Icon::XMark, c, live)
+                .observed_control(crate::press_telemetry::dead_click::FIND_CLOSE)
                 .tooltip("Done (Esc)", p)
                 .on_click(c.emit.click(Msg::FindIn(pane.tab.clone(), FindMsg::Close))),
         );

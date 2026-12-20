@@ -4,6 +4,8 @@ mod renderer;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use crate::platform::launch as platform;
+
 pub const BACKGROUND_ENV: &str = "ARDIA_BACKGROUND";
 pub const DATA_DIR_ENV: &str = "ARDIA_DATA_DIR";
 pub const REMOTE_DEBUGGING_PORT_ENV: &str = "ARDIA_REMOTE_DEBUGGING_PORT";
@@ -119,10 +121,7 @@ impl LaunchOptions {
             ENERGY_SAVER_KEEPS_FULL_FRAME_RATE.into(),
             disk_cache_size_switch(),
         ];
-        if cfg!(target_os = "macos") {
-            args.push("--enable-features=AlignWakeUps,TimerSlackMac,Canvas2dDeferredFlush".into());
-            args.push(format!("--disable-features={PWA_NAVIGATION_CAPTURING}"));
-        }
+        platform::append_features(&mut args);
         if self.native_share_picker {
             args.push(format!("--enable-features={NATIVE_SHARE_PICKER}"));
         }
@@ -445,6 +444,11 @@ pub fn merge_feature_lists(args: &[String]) -> Vec<String> {
 mod tests {
     use super::*;
 
+    const MACOS: bool = matches!(
+        crate::loader::Platform::current(),
+        crate::loader::Platform::Mac
+    );
+
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
     }
@@ -737,15 +741,13 @@ mod tests {
     }
 
     #[test]
-    fn macos_defers_canvas_flush_unless_disabled() {
-        let mut options = hidden_test_launch();
-        let feature = "Canvas2dDeferredFlush".to_owned();
-        let enabled = enabled_features(&options.to_args());
-        assert_eq!(enabled.contains(&feature), cfg!(target_os = "macos"));
+    fn macos_and_windows_defer_canvas_flush_unless_disabled() {
+        let (mut options, f) = (hidden_test_launch(), "Canvas2dDeferredFlush".to_owned());
+        let defer = MACOS || cfg!(windows);
+        assert_eq!(enabled_features(&options.to_args()).contains(&f), defer);
         options.passthrough = strings(&["--disable-features=Canvas2dDeferredFlush"]);
         let args = options.to_args();
-        assert!(!enabled_features(&args).contains(&feature));
-        assert!(disabled_features(&args).contains(&feature));
+        assert!(!enabled_features(&args).contains(&f) && disabled_features(&args).contains(&f));
     }
 
     #[test]
@@ -1060,7 +1062,7 @@ mod tests {
         assert!(!args.contains(&"--ardia-background".to_string()));
         assert_eq!(
             disabled_features(&args).contains(&PWA_NAVIGATION_CAPTURING.to_owned()),
-            cfg!(target_os = "macos"),
+            MACOS,
             "{args:?}"
         );
     }

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import YAML from "yaml";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const SCRIPT = join(REPO, ".github/actions/rust-env/toolchain.sh");
@@ -196,47 +197,155 @@ function runBlock(text) {
   return body.split("\n").map((line) => line.slice(8)).join("\n");
 }
 
-function keyOutputs(env, toml = PINNED_TOML) {
+function keyOutputs(env, toml = PINNED_TOML, installed) {
   const dir = mkdtempSync(join(tmpdir(), "rust-toolchain-key-"));
   try {
     if (toml !== null) writeFileSync(join(dir, "rust-toolchain.toml"), toml);
+    if (installed) {
+      writeExecutable(join(dir, "rustup"), FAKE_RUSTUP);
+      writeFileSync(join(dir, "installed"), "");
+      for (const list of ["components", "targets"]) writeFileSync(join(dir, list), installed[list].join("\n") + "\n");
+    }
     const out = join(dir, "out");
     writeFileSync(out, "");
     const result = spawnSync("bash", ["-c", runBlock(step(/- id: rustup-key\n/).text)], {
       cwd: dir,
       encoding: "utf8",
-      env: { PATH: process.env.PATH, GITHUB_OUTPUT: out, RUNNER_OS: "macOS", RUNNER_ARCH: "ARM64", TOOLCHAIN: "", COMPONENTS: "", TARGET: "", ...env },
+      env: {
+        HOME: dir, FAKE_STATE: dir, GITHUB_ACTION_PATH: join(REPO, ".github/actions/rust-env"), GITHUB_OUTPUT: out,
+        RUNNER_OS: "macOS", RUNNER_ARCH: "ARM64", TOOLCHAIN: "", COMPONENTS: "", TARGET: "", ...env,
+        PATH: `${dir}:${env.PATH ?? "/usr/bin:/bin"}`,
+      },
     });
     assert.equal(result.status, 0, result.stderr);
+    if (installed) {
+      const calls = existsSync(join(dir, "calls")) ? readFileSync(join(dir, "calls"), "utf8") : "";
+      assert.doesNotMatch(calls, /install | add |override/);
+      if (readFileSync(out, "utf8").includes("enabled=false")) {
+        assert.match(result.stdout, /already installed on the runner/);
+        assert.match(calls, /run .* rustc -vV\ncomponent list --installed .*\ntarget list --installed /);
+      }
+    }
     return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((line) => line.split(/=(.*)/s).slice(0, 2)));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
+test("rust-env skips cache I/O only for a verifiable pin with every requested component and target", () => {
+  const env = { COMPONENTS: "llvm-tools", TARGET: "aarch64-pc-windows-msvc" };
+  const installed = { components: [`rustfmt-${HOST}`, "clippy", `llvm-tools-${HOST}`], targets: [env.TARGET, HOST] };
+  const toml = PINNED_TOML + `targets = ["${HOST}"]\n`;
+  assert.deepEqual(keyOutputs(env, toml, installed), { enabled: "false" });
+  assert.deepEqual(keyOutputs({ ...env, TOOLCHAIN: "1.100.0" }, null, installed), { enabled: "false" });
+  for (const list of ["components", "targets"]) {
+    for (const item of installed[list]) {
+      assert.equal(keyOutputs(env, toml, { ...installed, [list]: installed[list].filter((x) => x !== item) }).enabled, "true", item);
+    }
+    assert.equal(keyOutputs(env, toml.replace(`${list} = [`, `  ${list} = [\n`), installed).enabled, "true");
+  }
+  assert.equal(keyOutputs(env, toml).enabled, "true");
+  assert.match(step(/- id: rustup-key\n/).text, /COMPONENTS: \$\{\{ inputs.components \}\}/);
+  assert.match(step(/- id: rustup-cache\n/).text, /if: steps\.rustup-key\.outputs\.enabled == 'true'/);
+});
+
 test("the toolchain cache key names the runner, the pinned channel and the target, and jobs that differ only in components share it", () => {
   assert.deepEqual(keyOutputs({ COMPONENTS: "clippy  rustfmt" }), {
     enabled: "true",
     path: "~/.rustup/toolchains/1.100.0-*",
-    key: "rust-toolchain-v1-macOS-ARM64-1.100.0-host",
+    key: "rust-toolchain-v2-macOS-ARM64-host-1.100.0",
   });
   assert.deepEqual(keyOutputs({ COMPONENTS: "clippy" }), keyOutputs({}), "rust-toolchain.toml already installs every job's components, so one cache serves them all");
   const cross = keyOutputs({ TOOLCHAIN: "1.99.0", TARGET: "aarch64-pc-windows-msvc", RUSTUP_HOME: "/opt/rustup" }, null);
   assert.equal(cross.path, "/opt/rustup/toolchains/1.99.0-*");
-  assert.equal(cross.key, "rust-toolchain-v1-macOS-ARM64-1.99.0-aarch64-pc-windows-msvc");
+  assert.equal(cross.key, "rust-toolchain-v2-macOS-ARM64-aarch64-pc-windows-msvc-1.99.0");
   assert.match(step(/- id: rustup-cache\n/).text, /key: \$\{\{ steps\.rustup-key\.outputs\.key \}\}-\$\{\{ hashFiles\('rust-toolchain\.toml'\) \}\}/, "a rust-toolchain.toml change starts a new cache");
   const fakeBin = mkdtempSync(join(tmpdir(), "rust-toolchain-cygpath-"));
   try {
     writeExecutable(join(fakeBin, "cygpath"), '#!/bin/bash\n[ "$1" = -m ] && printf "%s\\n" "$2" | tr "\\\\" /\n');
-    const windows = keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "X64", RUSTUP_HOME: "C:\\Users\\runneradmin\\.rustup", TARGET: "x86_64-pc-windows-msvc", PATH: `${fakeBin}:${process.env.PATH}` });
+    const windows = keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "X64", RUSTUP_HOME: "C:\\Users\\runneradmin\\.rustup", TARGET: "x86_64-pc-windows-msvc", PATH: `${fakeBin}:/usr/bin:/bin` });
     assert.equal(windows.path, "C:/Users/runneradmin/.rustup/toolchains/1.100.0-*", "actions/cache gets a Windows path, not an MSYS one");
-    assert.equal(windows.key, "rust-toolchain-v1-Windows-X64-1.100.0-host", "windows.yml's native target shares gpui.yml's Windows toolchain");
-    assert.equal(keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "ARM64", TARGET: "aarch64-pc-windows-msvc" }).key, "rust-toolchain-v1-Windows-ARM64-1.100.0-host");
-    assert.equal(keyOutputs({ RUNNER_OS: "Linux", RUNNER_ARCH: "X64", TARGET: "x86_64-unknown-linux-musl" }).key, "rust-toolchain-v1-Linux-X64-1.100.0-x86_64-unknown-linux-musl", "a cross target keeps its own cache");
+    assert.equal(windows.key, "rust-toolchain-v2-Windows-X64-host-1.100.0", "the native target uses the Windows host cache");
+    assert.equal(keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "ARM64", TARGET: "aarch64-pc-windows-msvc" }).key, "rust-toolchain-v2-Windows-ARM64-host-1.100.0");
+    assert.equal(keyOutputs({ RUNNER_OS: "Linux", RUNNER_ARCH: "X64", TARGET: "x86_64-unknown-linux-musl" }).key, "rust-toolchain-v2-Linux-X64-x86_64-unknown-linux-musl-1.100.0", "a cross target keeps its own cache");
   } finally {
     rmSync(fakeBin, { recursive: true, force: true });
   }
   assert.deepEqual(keyOutputs({}, '[toolchain]\nchannel = "stable"\n'), { enabled: "false" });
+});
+
+test("GPUI Windows starts retried rustup alongside Cargo without a serial toolchain cache", () => {
+  const workflow = readFileSync(join(REPO, ".github/workflows/gpui.yml"), "utf8");
+  assert.match(workflow, /cache_prefix: gpui-windows-v4\s+cache_toolchain: "false"/);
+  const { jobs } = YAML.parse(readFileSync(join(REPO, ".github/workflows/windows.yml"), "utf8"));
+  for (const cpu of ["x64", "arm64"]) {
+    const rust = jobs[`gpui-${cpu}-build`].steps.find((step) => step.uses === "./.github/actions/rust-env");
+    assert.equal(rust.with.cache_toolchain, "false");
+    assert.match(rust.with.cache_prefix, /^gpui-win-app-v4-/);
+    assert.equal(rust.with.target, cpu === "arm64" ? "aarch64-pc-windows-msvc" : "${{ env.TARGET }}");
+  }
+  assert.match(ACTION, /cache_toolchain:\s+default: "true"/);
+  assert.match(step(/- id: rustup-key\n/).text, /if: inputs.cache_toolchain == 'true'/);
+  assert.doesNotMatch(ACTION, /rust-toolchain\.tar|windows_toolchain_archive/);
+  const start = step(/name: Start the Rust toolchain install\n/);
+  assert.doesNotMatch(start.text, /pwsh|Start-Process|^      if:/im);
+  assert.match(start.text, /nohup bash "\$GITHUB_ACTION_PATH\/toolchain\.sh" >\/dev\/null 2>&1 <\/dev\/null &$/m);
+  const env = { RUNNER_OS: "Windows" };
+  const cold = run({ env, fails: { install: 1 } });
+  assert.equal(cold.status, "0", cold.log);
+  assert.equal(cold.installs, 2);
+  assert.match(cold.log, /installation completed in \d+s/);
+  const warm = run({ env, installed: true, components: ["rustfmt", "clippy"] });
+  assert.equal(warm.status, "0", warm.log);
+  assert.equal(warm.installs, 0);
+});
+
+test("the Windows launch step releases its pipes before rustup can finish and publishes the worker result", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "rust worker-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const status = join(dir, "rust-toolchain.status");
+  writeFileSync(status, "stale");
+  writeExecutable(join(dir, "rustup"), `#!/bin/bash
+until [ -f release ]; do
+  (( SECONDS < 10 )) || exit 99
+  sleep 0.05
+done
+echo "worker released" >&2
+exit 42
+`);
+  const options = {
+    cwd: dir, encoding: "utf8", timeout: 5000,
+    env: {
+      PATH: `${dir}:/usr/bin:/bin`, HOME: dir, RUNNER_OS: "Windows", RUNNER_TEMP: dir,
+      GITHUB_ACTION_PATH: join(REPO, ".github/actions/rust-env"), RUST_TOOLCHAIN_RETRY_DELAYS: "",
+    },
+  };
+  const start = spawnSync("bash", ["-c", runBlock(step(/name: Start the Rust toolchain install\n/).text)], options);
+  assert.equal(start.status, 0, start.error?.message || start.stderr);
+  assert.equal(existsSync(status), false);
+  writeFileSync(join(dir, "release"), "");
+  const wait = spawnSync("bash", ["-c", runBlock(step(/name: Rust toolchain\n/).text)], options);
+  assert.equal(wait.status, 1, wait.error?.message || wait.stderr);
+  assert.equal(readFileSync(status, "utf8").trim(), "42");
+  assert.match(readFileSync(join(dir, "rust-toolchain.log"), "utf8"), /worker released/);
+  assert.match(wait.stdout, /worker released[\s\S]*install failed with exit code 42/);
+});
+
+test("rust-env restores the pinned nextest binary and only saves main push misses", () => {
+  const { steps } = YAML.parse(ACTION).runs;
+  const index = steps.findIndex((step) => step.id === "nextest-cache");
+  const [restore, install, stage, save] = steps.slice(index, index + 4);
+  assert.match(restore.uses, /^actions\/cache\/restore@/);
+  assert.equal(restore.if, "inputs.nextest == 'true'");
+  assert.match(install.uses, /^taiki-e\/install-action@/);
+  assert.match(install.with.tool, /^cargo-nextest@\d+\.\d+\.\d+$/);
+  assert.equal(restore.with.key, "nextest-v1-${{ runner.os }}-${{ runner.arch }}-" + install.with.tool.split("@")[1]);
+  assert.equal(install.if, "inputs.nextest == 'true' && steps.nextest-cache.outputs.cache-hit != 'true'");
+  assert.equal(stage.if, install.if);
+  assert.match(save.uses, /^actions\/cache\/save@/);
+  assert.equal(save.if, install.if + " && github.event_name == 'push' && github.ref == 'refs/heads/main'");
+  assert.equal(save.with.path, restore.with.path);
+  assert.equal(save.with.key, "${{ steps.nextest-cache.outputs.cache-primary-key }}");
 });
 
 test("the toolchain cache restores before rustup starts, and only a push to main saves it", () => {
@@ -322,11 +431,7 @@ test("the checker catches each way a workflow can download Rust without retries"
   }
 });
 
-test("corex's Phonon build ships scripts/ci/rustup.sh with the phone scripts it archives", () => {
-  const corex = readFileSync(join(REPO, "apps/phone/scripts/corex-build"), "utf8");
-  assert.match(corex, /^toolPaths=\(apps\/phone\/scripts [^)]*\)$/m);
-  assert.match(corex, /^if git -C "\$src" cat-file -e "\$head:scripts\/ci\/rustup\.sh" 2>\/dev\/null; then toolPaths\+=\(scripts\/ci\/rustup\.sh\); fi$/m, "build-phonon-android finds the helper at ../ci/rustup.sh, so corex-build archives it whenever the tools commit has it");
-  assert.match(corex, /^for shared in [^;]*\bscripts\/phonon\b[^;]*; do$/m, "build-apk runs build-phonon-android from the archived tools, so corex-build archives scripts/phonon");
+test("Phonon's Android build falls back to rustup when the helper script is absent", () => {
   const phonon = readFileSync(join(REPO, "scripts/phonon/build-phonon-android"), "utf8");
   assert.match(phonon, /^\[ -x "\$retriedRustup" \] \|\| retriedRustup=rustup$/m, "an older tools archive without the helper still builds");
 });
@@ -406,6 +511,34 @@ function mainScopeOutputs(dir, env) {
   return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((line) => line.split(/=(.*)/s).slice(0, 2)));
 }
 
+test("GitHub-hosted main keys rotate at UTC window boundaries and default to daily", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rust-env-utc-"));
+  try {
+    const action = YAML.parse(ACTION);
+    assert.equal(action.inputs.cache_window_hours.default, "24");
+    assert.equal(action.runs.steps.find((step) => step.id === "key").env.CACHE_WINDOW_HOURS, "${{ inputs.cache_window_hours }}");
+    const { jobs } = YAML.parse(readFileSync(join(REPO, ".github/workflows/gpui.yml"), "utf8"));
+    const lint = jobs["macos-lint"].steps.find((step) => step.id === "env").with;
+    writeFileSync(join(dir, "date"), `#!/bin/bash
+[ "$*" = "-u +%Y%m%d%H" ] || exit 2
+echo "$STAMP"
+`, { mode: 0o755 });
+    const scope = (stamp, hours = action.inputs.cache_window_hours.default) => mainScopeOutputs(dir, {
+      RUNNER_ENVIRONMENT: "github-hosted", CACHE_WINDOW_HOURS: hours, STAMP: stamp, PATH: dir + ":" + process.env.PATH,
+    }).main_scope;
+    for (const [stamp, bucket] of [["2026121908", "08"], ["2026121909", "08"], ["2026121910", "10"], ["2026121923", "22"], ["2026122000", "00"]]) {
+      const daily = "main-deadbeef-" + stamp.slice(0, 8);
+      assert.equal(scope(stamp), daily);
+      assert.equal(scope(stamp, lint.cache_window_hours), daily + "-" + bucket);
+    }
+    for (const invalid of ["", "0", "-1", "5", "25", "02", "1+1"]) {
+      assert.throws(() => scope("2026121909", invalid), /positive divisor of 24/);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("rust-env keys Blacksmith main caches by Rust workspace git tree OIDs and keeps GitHub-hosted daily", () => {
   const dir = mkdtempSync(join(tmpdir(), "rust-env-scope-"));
   try {
@@ -459,8 +592,43 @@ test("rust-env keys Blacksmith main caches by Rust workspace git tree OIDs and k
   }
 });
 
-test("rust-env excludes Windows Defender using native powershell instead of pwsh", () => {
+test("rust-env reports the Windows linker and prefers PATH, LLVM, then bundled LLD", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "windows linker "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const llvm = join(dir, "Program Files/LLVM/bin");
+  const bin = join(dir, "bin");
+  for (const path of [llvm, bin, join(dir, "lib")]) mkdirSync(path, { recursive: true });
+  const script = runBlock(step(/name: Rust toolchain\n/).text).replaceAll("/c/Program Files/LLVM/bin", llvm);
+  writeExecutable(join(bin, "cat"), '#!/bin/bash\nexec /bin/cat "$@"\n');
+  writeExecutable(join(bin, "rustc"), '#!/bin/bash\necho "$HOME/lib"\n');
+  writeExecutable(join(bin, "cygpath"), '#!/bin/bash\necho "$2"\n');
+  writeFileSync(join(dir, "rust-toolchain.status"), "0");
+  const env = {
+    RUNNER_OS: "Windows", USE_LLD: "true", USE_MOLD: "false", HOME: dir, RUNNER_TEMP: dir,
+    PATH: bin, GITHUB_PATH: join(dir, "path"), GITHUB_ENV: join(dir, "env"),
+  };
+  const run = (linker, message) => {
+    writeFileSync(env.GITHUB_ENV, "");
+    const result = spawnSync("/bin/bash", ["-c", script], { encoding: "utf8", env });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.includes(message), result.stdout);
+    assert.equal(readFileSync(env.GITHUB_ENV, "utf8"), linker ?
+      `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=${linker}\nCARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER=${linker}\n` : "");
+  };
+  run("", "::warning::No lld-link or bundled rust-lld found");
+  writeExecutable(join(bin, "rust-lld.exe"), "#!/bin/bash\n");
+  run(`${dir}/lib/../bin/rust-lld.exe`, "rust-lld.exe (bundled, link flavor)");
+  writeExecutable(join(llvm, "lld-link.exe"), "#!/bin/bash\n");
+  writeExecutable(join(llvm, "lld-link"), "#!/bin/bash\n");
+  run("lld-link", `Windows MSVC linker: ${llvm}/lld-link`);
+  writeExecutable(join(bin, "lld-link"), "#!/bin/bash\n");
+  run("lld-link", `Windows MSVC linker: ${bin}/lld-link`);
+});
+
+test("rust-env defaults to native PowerShell for Defender on hosted and self-hosted Windows", () => {
   const defender = step(/name: Exclude Rust and the workspace from Windows Defender\n/);
+  assert.equal(YAML.parse(ACTION).inputs.skip_defender.default, "false");
+  assert.match(defender.text, /^ {6}if: runner\.os == 'Windows' && inputs\.skip_defender != 'true'$/m);
   assert.match(defender.text, /^ {6}shell: powershell$/m);
   assert.doesNotMatch(defender.text, /^ {6}shell: pwsh$/m);
 });

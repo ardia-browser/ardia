@@ -32,11 +32,13 @@ scripts unless noted. Errors fail the check; warnings are printed.
 | `blocking-in-render` | error | file, socket, keychain, channel waits, `block_on`, sleeps in `render`, `render_root` or window-open paths |
 | `full-cover-listener` | error | `absolute().inset_0()` layers with pointer listeners and no active-drag guard (the page-click regression) |
 | `sleep-on-main-thread` | error | `thread::sleep` in render code or in functions that take `&mut App`, `&mut Window` or `&mut Context` |
+| `os-secret-on-main-thread` | error | keychain (`security_framework` passwords, imported or module-qualified, `SecItem*`, `SecKeychain*`), Secret Service, `SecCode*`/`SecTrustEvaluate*` and `xpc_*_sync` calls in render code, `&mut App`/`&mut Window`/`&mut Context` functions, listener and gesture closures or foreground spawns (`cx`, `window`, `app`, a `foreground_executor()` or a local bound to one). Only the body of a closure or async block handed straight to a background spawn (including a local bound to `background_executor()`), a thread or `unblock` is exempt, not arguments evaluated before it starts. The same calls feed `blocking-call`, so render reach follows them too (#11935) |
 | `debug-print` | error | `println!`, `eprintln!`, `dbg!` in app code (command-line mains are listed in the rule) |
 | `no-comments` | error | comments in Rust code (AGENTS.md); attributes, `SAFETY:` notes and licence headers stay |
 | `owned-sections-copy` | error | `sections_for(` outside the sidebar model: a deep copy of the sidebar model; draw code takes `shared_sections_for` |
 | `clone-in-render` | warning | cloning a whole entity state or a collection field inside a render body |
 | `collect-then-iterate` | warning | `.collect::<Vec<_>>()` followed by `.iter()`, `.into_iter()`, `.len()` or `.is_empty()` |
+| `rescan-per-item` | error | `xs.iter().find_map(\|x\| helper(x, xs))` and other adapters that hand the collection being iterated to a per-item call, which can rescan it for every item (the O(N²) drag aim, #11895); resolve the lookup once before the loop |
 | `flex-text-without-min-width` | error | `.flex_1()` text columns without `.min_w_0()` (the consent card and settings overlaps) |
 | `unwrap-on-io` | warning | `unwrap`/`expect` on file, IPC or parse results in app code |
 | `no-raw-libc-dup` | error | `libc::dup`: the copy isn't close-on-exec and shares the directory's read offset; use `crate::posix::listing_copy` or `close_on_exec_copy` |
@@ -44,6 +46,7 @@ scripts unless noted. Errors fail the check; warnings are printed.
 | `no-pointer-address-map-key` | error | a pointer cast to `usize` used as a map key, directly or through a `let` in the same block: a freed object's address comes back for a new one |
 | `unsafe-clamp-bound` | error | `.clamp(min, a + w - b)` with a computed `min` and no `.max(min)` floor: the bound can round an ulp below `min` and panic |
 | `lock-held-across-self-call` | error | `if let` / `while let` / `match` / `for` on `x.lock()` whose body locks it again, calls `x.method()` or runs a callback taken from it: the guard lives through the body |
+| `ambient-loop-frame-request` | error | a loop that never ends on its own asking for frames itself (a `::Frame` wake arm or a repeating phase calling `request_animation_frame()`, or `Animation::new(..)…repeat()` / `repeat_synced()` without `with_max_fps` anywhere in the chain); route it through `primitives::ambient::looping` in an `ambient::isolated` view |
 
 Rules from the GPUI agent skills (https://github.com/cnwzhu/gpui-skills), each tagged with its source in its message and `metadata`:
 
@@ -113,7 +116,7 @@ See [Strict mode](../../scripts/benchmarks/perf/README.md#gpui-strict-mode-debug
 
 ## 4. Scale gate (frames per interaction)
 
-`crates/ardia-ui/tests/scale.rs` opens a real browser window on the headless GPUI platform with a generated session
+`crates/ardia-ui/tests/scale/cases.rs` opens a real browser window on the headless GPUI platform with a generated session
 the size of a heavy profile (4 spaces, 50 tabs, 18 groups, tiles and pinned rows each, two spaces ending on a new tab
 page) and again at 4x, delivers display frames the way the display link does (one 8.3 ms step of the animation clock
 per frame) and counts, per interaction, the frames drawn before the window goes quiet, the time each took and the
@@ -139,7 +142,7 @@ copy of the profile that lags (never the live one) to see which interaction and 
 
 ## Native quit questions on macOS
 
-`scripts/gpui-checks.sh dialogs` runs `cargo test --locked -p ardia-app --test quit_question_attached` on macOS.
+`scripts/gpui-checks.sh dialogs` runs `cargo test --locked -p ardia-app --test macos_harnesses -- quit_question_attached` on macOS.
 It uses an attached GPUI application, the real AppKit quit warning and the coordinator's engine-event pump.
 It waits for the native window and its Quit and suppression controls, then ends that quit with
 `terminateUnanswered` from a native timer that also runs the shell pump. The alert must become invisible without an answer.

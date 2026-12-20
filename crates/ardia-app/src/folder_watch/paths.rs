@@ -1,3 +1,5 @@
+pub type OnChange = Box<dyn Fn(Vec<String>) + Send + Sync>;
+
 use std::path::{Path, PathBuf};
 
 pub fn resolved(path: &str) -> String {
@@ -54,6 +56,26 @@ impl Root {
             watched,
         }
     }
+
+    #[cfg(any(test, windows))]
+    pub(super) fn matches_missing_child_case_insensitive(&self, path: &Path) -> bool {
+        if self.real == self.stream || path.parent() != Some(self.stream.as_path()) {
+            return false;
+        }
+        let Ok(rest) = self.real.strip_prefix(&self.stream) else {
+            return false;
+        };
+        let Some(std::path::Component::Normal(expected)) = rest.components().next() else {
+            return true;
+        };
+        let Some(actual) = path.file_name() else {
+            return false;
+        };
+        match (actual.to_str(), expected.to_str()) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase(),
+            _ => true,
+        }
+    }
 }
 
 fn existing_ancestor(path: &Path) -> (PathBuf, PathBuf) {
@@ -66,7 +88,7 @@ fn existing_ancestor(path: &Path) -> (PathBuf, PathBuf) {
     }
     let stream = std::fs::canonicalize(at)
         .ok()
-        .filter(|path| !cfg!(target_os = "macos") || path.to_str().is_some())
+        .filter(|path| !ardia_platform::OsKind::current().is_mac() || path.to_str().is_some())
         .unwrap_or_else(|| at.to_path_buf());
     let rest = path.strip_prefix(at).unwrap_or(Path::new(""));
     let real = if rest.as_os_str().is_empty() {

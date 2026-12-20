@@ -48,7 +48,7 @@ pub const EDGE_REACH: f32 = 32.0;
 pub const EDGE_SLOP: f32 = 10.0;
 pub const EDGE_HOLD_DEBOUNCE_MS: u64 = 320;
 pub const EDGE_GLOW_WIDTH: f32 = 36.0;
-const FRAME_TICK: Duration = Duration::from_millis(16);
+const FRAME_TICK: Duration = Duration::from_micros(8_333);
 pub const GHOST_OPACITY: f32 = ardia_theme::tokens::opacity::NEAR_OPAQUE;
 pub const GHOST_STEP_DEEPER: f64 = 0.07;
 pub const GHOST_STEP_LIGHTER: f64 = 0.015;
@@ -92,6 +92,7 @@ mod cross_window;
 mod drop_hooks;
 mod edge_glow;
 mod ghost_face;
+mod pane_order;
 mod row_spots;
 pub use cross_window::{land_cross, note_cross_move};
 mod tile_landing;
@@ -175,16 +176,8 @@ impl PaneDrag {
     }
 
     pub fn order_at(&self, index: usize) -> Vec<TabId> {
-        let Some(dragged) = self.dragged() else {
-            return self.panes.to_vec();
-        };
-        let mut order: Vec<TabId> = self
-            .panes
-            .iter()
-            .filter(|p| *p != dragged)
-            .cloned()
-            .collect();
-        order.insert(index.min(order.len()), dragged.clone());
+        let mut order = self.panes.to_vec();
+        pane_order::reorder(&mut order, self.from, index);
         order
     }
 
@@ -661,13 +654,12 @@ pub fn tile_part(
         return (None, TilePart::Gap);
     };
     let index = if slot < gap { slot } else { slot - 1 };
-    let columns = fit.columns.max(1);
     let scale = f32::from(px(1.0));
     let (width, tile_gap, height) = (fit.width, fit.gap, fit.height);
     let x = (f32::from(pointer.x) - f32::from(grid.origin.x)) / scale;
     let y = (f32::from(pointer.y) - f32::from(grid.origin.y)) / scale;
-    let mid = (slot % columns) as f32 * (width + tile_gap) + width / 2.0;
-    let top = (slot / columns) as f32 * (height + tile_gap);
+    let [left, top] = fit.origin(slot);
+    let mid = left + width / 2.0;
     let reach = if held {
         FOLDER_REACH_HELD
     } else {
@@ -1399,8 +1391,12 @@ fn auto_scroll(window: &str, win: &mut Window, cx: &mut App) {
     }
     let key = window.to_owned();
     win.spawn(cx, async move |cx| {
+        let mut last = crate::sidebar::motion_clock::now();
         loop {
             cx.background_executor().timer(FRAME_TICK).await;
+            let now = crate::sidebar::motion_clock::now();
+            let scale = (now.saturating_duration_since(last).as_secs_f32() * 60.0).clamp(0.1, 4.0);
+            last = now;
             let more = cx
                 .update(|window, cx| {
                     let moved = with_drag(&key, |s| {
@@ -1412,7 +1408,7 @@ fn auto_scroll(window: &str, win: &mut Window, cx: &mut App) {
                         let handle = &s.scroll;
                         let offset = handle.offset();
                         let floor = -f32::from(handle.max_offset().y);
-                        let next = (f32::from(offset.y) - speed).clamp(floor.min(0.0), 0.0);
+                        let next = (f32::from(offset.y) - speed * scale).clamp(floor.min(0.0), 0.0);
                         if (next - f32::from(offset.y)).abs() < f32::EPSILON {
                             s.scrolling = false;
                             return None;
@@ -2209,12 +2205,43 @@ pub fn tile_link_drop(c: &Chrome) -> impl Fn(&gpui::ExternalItems, &mut Window, 
     }
 }
 
-pub fn file_drop(
+pub fn opened_files_drop(
     window: &ardia_state::WindowId,
     index: Option<usize>,
-    paths: &gpui::ExternalPaths,
+    urls: Vec<String>,
 ) -> Option<Msg> {
-    urls_drop(window, index, dropped_file_urls(paths.paths()), None, false)
+    urls_drop(window, index, urls, None, false)
+}
+
+pub fn installs_dropped_extensions(c: &Chrome) -> bool {
+    !c.window.profile_id.is_incognito()
+}
+
+pub fn files_drop<I: Fn() -> Option<usize> + 'static>(
+    c: &Chrome,
+    index: I,
+) -> impl Fn(&gpui::ExternalPaths, &mut Window, &mut App) + use<I> {
+    let emit = c.emit.clone();
+    let window_id = c.window.id.clone();
+    let installs = installs_dropped_extensions(c);
+    move |paths, window, cx| {
+        let to = crate::window::file_drop::FileDrop::new_tabs(&window_id, index(), installs);
+        crate::window::file_drop::open_dropped_files(paths.paths(), to, &emit, window, cx);
+        window.refresh();
+    }
+}
+
+pub fn sidebar_file_drop(
+    c: &Chrome,
+) -> impl Fn(&gpui::ExternalPaths, &mut Window, &mut App) + use<> {
+    let window_id = c.window.id.clone();
+    let store = c.host.store().clone();
+    files_drop(c, move || {
+        store
+            .snapshot()
+            .window(window_id.as_str())
+            .map(|w| external_index(window_id.as_str(), &w.tab_ids).unwrap_or(w.tab_ids.len()))
+    })
 }
 
 pub fn carried_tabs(window: &str, tab: &TabId) -> Vec<TabId> {
@@ -2350,10 +2377,36 @@ const OTHER_PAGES_KEPT: usize = 4;
 
 thread_local! {
     static TABLE_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static CONTEXT_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static SELECTION_COPIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static SHARED_SELECTION: RefCell<Option<SharedSelection>> = const { RefCell::new(None) };
 }
+
+type SharedSelection = (Arc<ardia_state::windows::BrowserWindow>, Rc<Vec<TabId>>);
 
 pub fn drop_table_builds() -> u64 {
     TABLE_BUILDS.with(std::cell::Cell::get)
+}
+
+pub fn drop_context_builds() -> u64 {
+    CONTEXT_BUILDS.with(std::cell::Cell::get)
+}
+
+pub fn selection_copies() -> u64 {
+    SELECTION_COPIES.with(std::cell::Cell::get)
+}
+
+fn shared_selection(window: &Arc<ardia_state::windows::BrowserWindow>) -> Rc<Vec<TabId>> {
+    SHARED_SELECTION.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        if let Some((_, selection)) = cell.as_ref().filter(|(held, _)| Arc::ptr_eq(held, window)) {
+            return Rc::clone(selection);
+        }
+        SELECTION_COPIES.with(|copies| copies.set(copies.get() + 1));
+        let selection = Rc::new(window.chrome.selection.clone());
+        *cell = Some((Arc::clone(window), Rc::clone(&selection)));
+        selection
+    })
 }
 
 fn other_page_tables(key: &TablesKey, build: impl FnOnce() -> DropTables) -> DropTables {
@@ -2391,6 +2444,11 @@ fn rows_leaving_tiles(
 
 impl DropContext {
     pub fn new(c: &Chrome) -> Self {
+        c.memo.drops.get_or_init(|| Self::build(c)).clone()
+    }
+
+    fn build(c: &Chrome) -> Self {
+        CONTEXT_BUILDS.with(|builds| builds.set(builds.get() + 1));
         let key: TablesKey = (
             Arc::as_ptr(&c.state.tabs) as usize,
             Arc::as_ptr(&c.state.groups) as usize,
@@ -2441,9 +2499,7 @@ impl DropContext {
                     opened.extend(left_tiles);
                     crate::sidebar::list_motion::note_opens(c.window.id.as_str(), &opened);
                 }
-                crate::sidebar::tab_badge_motion::retain_tabs(c.window.id.as_str(), |id| {
-                    c.state.tab(id.as_str()).is_some()
-                });
+                crate::window::forget::forget_closed_tabs(c.window.id.as_str(), c.state);
                 drag_motion::note_order(
                     &key.4,
                     &tables.3,
@@ -2468,7 +2524,7 @@ impl DropContext {
             order,
             profile,
             current,
-            selection: Rc::new(c.window.chrome.selection.clone()),
+            selection: shared_selection(c.window),
             splits,
             tab_hold: c.state.settings.tab_hold,
             folded,
@@ -3592,7 +3648,7 @@ pub fn tile_slot(
     let columns = fit.columns.max(1);
     let rows = total.div_ceil(columns).max(1);
     let y = pointer.y - grid.origin.y + gap / 2.0;
-    let x = pointer.x - grid.origin.x + gap / 2.0;
+    let x = pointer.x - grid.origin.x - px(fit.leading) + gap / 2.0;
     let row = ((y / (height + gap)).floor().max(0.0) as usize).min(rows - 1);
     let column = ((x / (px(width) + gap)).floor().max(0.0) as usize).min(columns - 1);
     (row * columns + column).min(total.saturating_sub(1))
@@ -5200,6 +5256,7 @@ pub(super) mod tests {
         let grid = Bounds::new(pt(0.0, 0.0), size(px(178.0), px(100.0)));
         let width = 55.0;
         let fit = GridFit {
+            leading: 0.0,
             columns: 3,
             width,
             gap: sidebar::PINNED_TILE_GAP,
@@ -5223,6 +5280,7 @@ pub(super) mod tests {
         }
         let slot_grid = row_at(0., 88.);
         let slot_fit = GridFit {
+            leading: 0.0,
             columns: 3,
             width: 62.,
             gap: sidebar::PINNED_TILE_GAP,
@@ -5230,6 +5288,30 @@ pub(super) mod tests {
         };
         assert_eq!(tile_slot(slot_grid, 6, slot_fit, pt(5., 5.)), 0);
         assert_eq!(tile_slot(slot_grid, 6, slot_fit, pt(140., 60.)), 5);
+    }
+
+    #[test]
+    fn centered_grid_drag_targets_follow_the_drawn_columns() {
+        let fit = fitted_grid(
+            6,
+            377.0,
+            false,
+            DeviceScale {
+                interface: 1.0,
+                backing: 1.0,
+            },
+        );
+        let grid = Bounds::new(pt(0., 0.), size(px(377.), px(41.)));
+        assert_eq!((fit.columns, fit.width, fit.leading), (6, 57., 2.));
+        for column in 0..6 {
+            let left = 2.0 + column as f32 * 63.0;
+            let before = pt(left + 28., 20.);
+            assert_eq!(
+                tile_part(grid, column, Some(6), fit, before, false, false).1,
+                TilePart::Before
+            );
+            assert_eq!(tile_slot(grid, 6, fit, pt(left + 59., 20.)), column);
+        }
     }
 
     #[test]

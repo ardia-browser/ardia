@@ -1,3 +1,6 @@
+#[path = "../../updater_progress/desktop.rs"]
+pub(crate) mod progress;
+
 use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::path::PathBuf;
@@ -7,26 +10,21 @@ use std::time::Duration;
 use ardia_ui::host::UpdateChannel;
 use serde_json::Value;
 
-use super::{
-    SwitchEvent, current_channel, display_version, note_later, notify_updates, set_pending,
-    settle_now,
-};
-use crate::coordinator::{AppCoordinator, CoordinatorConfig};
-use crate::net::Transport;
-pub(crate) use crate::updater_progress::later_on;
-use crate::updater_progress::{
+pub(crate) use self::progress::later_on;
+use self::progress::{
     DesktopLabels, desktop_progress_reporter, note_desktop_failed, note_desktop_ready,
     note_desktop_up_to_date,
 };
+use crate::coordinator::AppCoordinator;
+use crate::net::Transport;
+use crate::updater::{
+    self, SwitchEvent, current_channel, display_version, note_later, notify_updates, set_pending,
+    settle_now,
+};
 use crate::windows_updates::{Failure, Prefs};
 
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(windows)]
-mod windows;
-
-const AUTOMATIC_CHECKS_KEY: &str = "SUEnableAutomaticChecks";
-const AUTOMATIC_DOWNLOADS_KEY: &str = "SUAutomaticallyUpdate";
+pub(super) const AUTOMATIC_CHECKS_KEY: &str = "SUEnableAutomaticChecks";
+pub(super) const AUTOMATIC_DOWNLOADS_KEY: &str = "SUAutomaticallyUpdate";
 const LAST_CHECK_MS_KEY: &str = "ACUpdateLastCheckMs";
 const DOWNLOADS_FOLDER: &str = "Updates";
 const PREFS_FILE: &str = "update-settings.json";
@@ -46,10 +44,6 @@ pub(crate) trait DesktopUpdateDriver: 'static {
 
     const AUTOMATIC_DOWNLOADS_PREF: &'static str;
     const LABELS: DesktopLabels;
-
-    fn names_data_dir(config: &CoordinatorConfig) -> bool {
-        config.scratch || config.data_dir_from_env
-    }
 
     fn available() -> bool;
 
@@ -131,6 +125,7 @@ pub(crate) trait DesktopUpdateDriver: 'static {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct Attached {
     pub(crate) coordinator: Weak<AppCoordinator>,
     pub(crate) data_dir: Option<PathBuf>,
@@ -140,14 +135,16 @@ pub(crate) struct Attached {
     pub(crate) named_data_dir: bool,
     #[allow(dead_code)]
     pub(crate) background: bool,
+    #[allow(dead_code)]
+    pub(crate) relaunch_flags: crate::platform::UpdateFlags,
 }
 
 thread_local! {
-    static ATTACHED: RefCell<Option<Attached>> = const { RefCell::new(None) };
-    static PREFS: RefCell<Option<Prefs>> = const { RefCell::new(None) };
+    pub(super) static ATTACHED: RefCell<Option<Attached>> = const { RefCell::new(None) };
+    pub(super) static PREFS: RefCell<Option<Prefs>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn attach_with<D: DesktopUpdateDriver>(coordinator: &Arc<AppCoordinator>) {
+pub(super) fn attach_desktop(coordinator: &Arc<AppCoordinator>) {
     let config = coordinator.config();
     let data_dir = config.data_dir.clone();
     PREFS.with(|prefs| {
@@ -160,8 +157,9 @@ pub(crate) fn attach_with<D: DesktopUpdateDriver>(coordinator: &Arc<AppCoordinat
             coordinator: coordinator.weak(),
             data_dir,
             scratch: config.scratch,
-            named_data_dir: D::names_data_dir(config),
+            named_data_dir: crate::relaunch::names_data_dir(config),
             background: config.background,
+            relaunch_flags: crate::platform::update_flags(config),
         })
     });
 }
@@ -175,11 +173,8 @@ pub(super) fn set_attached_for_test(data_dir: Option<PathBuf>) {
     });
     ATTACHED.with(|attached| {
         *attached.borrow_mut() = data_dir.map(|data_dir| Attached {
-            coordinator: Weak::new(),
             data_dir: Some(data_dir),
-            scratch: false,
-            named_data_dir: false,
-            background: false,
+            ..Default::default()
         })
     });
 }
@@ -192,11 +187,11 @@ pub(crate) fn attached_coordinator() -> Weak<AppCoordinator> {
     with_attached(|attached| attached.coordinator.clone()).unwrap_or_default()
 }
 
-fn data_dir() -> Option<PathBuf> {
+pub(super) fn data_dir() -> Option<PathBuf> {
     with_attached(|attached| attached.data_dir.clone()).flatten()
 }
 
-fn with_prefs<T>(run: impl FnOnce(&mut Prefs) -> T) -> Option<T> {
+pub(super) fn with_prefs<T>(run: impl FnOnce(&mut Prefs) -> T) -> Option<T> {
     PREFS.with(|prefs| prefs.borrow_mut().as_mut().map(run))
 }
 
@@ -229,9 +224,9 @@ pub fn flush_settings(wait_at_most: Duration) {
 }
 
 pub(crate) fn channel_switched_with<D: DesktopUpdateDriver>(channel: UpdateChannel) {
-    super::set_install_when_ready(false);
+    updater::set_install_when_ready(false);
     drop_offer_from_another_channel::<D>(channel);
-    if super::pending_update().is_some_and(|pending| pending.in_progress()) {
+    if updater::pending_update().is_some_and(|pending| pending.in_progress()) {
         set_pending(None);
     }
     D::on_channel_switched(channel);
@@ -242,7 +237,7 @@ pub fn short_version() -> Option<String> {
 }
 
 pub fn build_channel() -> UpdateChannel {
-    super::channel_of_version(&crate::cli::current_app_version())
+    updater::channel_of_version(&crate::cli::current_app_version())
 }
 
 pub(crate) fn info_string_with<D: DesktopUpdateDriver>(key: &str, peek: bool) -> Option<String> {
@@ -272,7 +267,7 @@ pub fn set_default_integer(key: &str, value: i64) {
 pub fn show_not_set_up() {}
 
 pub fn retry_after(after: Duration) {
-    later(after, super::retry_switch);
+    later(after, updater::retry_switch);
 }
 
 pub fn later(after: Duration, job: impl FnOnce() + Send + 'static) {
@@ -280,17 +275,17 @@ pub fn later(after: Duration, job: impl FnOnce() + Send + 'static) {
 }
 
 pub fn now_secs() -> i64 {
-    crate::updater_progress::now_secs()
+    self::progress::now_secs()
 }
 
 pub fn read_feed(b: String, c: UpdateChannel, g: u64, _f: String, _a: Vec<String>) {
-    super::staged_checked(b, c, g, Ok(None))
+    updater::staged_checked(b, c, g, Ok(None))
 }
 
-fn drop_offer<D: DesktopUpdateDriver>() {
+pub(super) fn drop_offer<D: DesktopUpdateDriver>() {
     D::clear_offer();
     set_pending(None);
-    crate::updater_progress::retire_desktop_ready();
+    self::progress::retire_desktop_ready();
 }
 
 fn drop_offer_from_another_channel<D: DesktopUpdateDriver>(current: UpdateChannel) {
@@ -299,7 +294,7 @@ fn drop_offer_from_another_channel<D: DesktopUpdateDriver>(current: UpdateChanne
     }
 }
 
-fn remember_offer<D: DesktopUpdateDriver>(
+pub(super) fn remember_offer<D: DesktopUpdateDriver>(
     channel: UpdateChannel,
     install: D::Install,
     offer: &D::Offer,
@@ -307,7 +302,7 @@ fn remember_offer<D: DesktopUpdateDriver>(
 ) {
     let shown = display_version(D::offer_version(offer));
     D::record_offer(channel, install, offer);
-    set_pending(Some(crate::updater_progress::pending_offer(
+    set_pending(Some(self::progress::pending_offer(
         shown.clone(),
         downloaded,
     )));
@@ -333,8 +328,8 @@ pub(crate) fn deliver_outcome<D: DesktopUpdateDriver>(
     if channel != current {
         log::info!(
             "[updater] dropped a {} check's result after the switch to {}",
-            super::channel_name(channel),
-            super::channel_name(current)
+            updater::channel_name(channel),
+            updater::channel_name(current)
         );
         note_later(SwitchEvent::finished(false, Some(session_id)));
         return settle_now();
@@ -342,7 +337,7 @@ pub(crate) fn deliver_outcome<D: DesktopUpdateDriver>(
     let mut ready_to_install = None;
     match session {
         SessionOutcome::UpToDate { newer_than_latest } => {
-            super::clear_install_when_ready_for(Some(session_id));
+            updater::clear_install_when_ready_for(Some(session_id));
             drop_offer::<D>();
             note_desktop_up_to_date(newer_than_latest, session_id);
         }
@@ -362,12 +357,12 @@ pub(crate) fn deliver_outcome<D: DesktopUpdateDriver>(
             }
             remember_offer::<D>(channel, install, D::ready_offer(&ready), true);
             note_desktop_ready(channel, &version, session_id);
-            if super::take_install_when_ready_for(Some(session_id)) || install_after {
+            if updater::take_install_when_ready_for(Some(session_id)) || install_after {
                 ready_to_install = Some(ready);
             }
         }
         SessionOutcome::Failed(failure) => {
-            super::clear_install_when_ready_for(Some(session_id));
+            updater::clear_install_when_ready_for(Some(session_id));
             note_desktop_failed(
                 D::LABELS,
                 failure.downloading(),
@@ -476,10 +471,10 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
             return true;
         }
         if let Some(session) = D::active_session(&self.backend) {
-            super::set_install_when_ready_for(Some(session));
+            updater::set_install_when_ready_for(Some(session));
             return true;
         }
-        super::clear_install_when_ready();
+        updater::clear_install_when_ready();
         let channel = current_channel();
         drop_offer_from_another_channel::<D>(channel);
         if let Some(ready) = D::ready(&self.backend, channel) {
@@ -490,7 +485,7 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
             return true;
         }
         if let Some(session) = self.begin(true, true) {
-            super::set_install_when_ready_for(Some(session));
+            updater::set_install_when_ready_for(Some(session));
         }
         true
     }
@@ -502,7 +497,7 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
             return None;
         }
         let previous = D::current_session(&self.backend);
-        let fetch_package = fetch_package || super::install_when_ready_for(Some(previous));
+        let fetch_package = fetch_package || updater::install_when_ready_for(Some(previous));
         let (backend, probe) = (self.backend.clone(), self.backend.clone());
         let coordinator = attached_coordinator();
         let channel = current_channel();
@@ -521,7 +516,7 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
             },
         );
         if let Some(session) = started {
-            super::transfer_install_when_ready(Some(previous), Some(session));
+            updater::transfer_install_when_ready(Some(previous), Some(session));
             ardia_telemetry::counts::count(D::LABELS.checks);
         } else if D::busy(&self.backend) {
             log::info!(
@@ -535,62 +530,6 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
-mod active {
-    use std::sync::Arc;
-
-    use ardia_ui::host::UpdateChannel;
-
-    #[cfg(target_os = "linux")]
-    use super::linux::LinuxDriver as ActiveDriver;
-    #[cfg(windows)]
-    use super::windows::WindowsDriver as ActiveDriver;
-
-    use crate::coordinator::AppCoordinator;
-
-    pub(crate) type Sparkle = super::DesktopSparkle<ActiveDriver>;
-
-    pub fn reject_prewarm() {}
-    pub fn stop_prewarm() {}
-    pub fn can_offer_restart(_backend: Option<&Sparkle>) -> bool {
-        crate::updater::pending_update().is_some_and(|pending| pending.downloaded)
-    }
-
-    pub fn attach(coordinator: &Arc<AppCoordinator>) {
-        super::attach_with::<ActiveDriver>(coordinator);
-    }
-
-    pub fn held_update_dropped() {
-        super::held_update_dropped_with::<ActiveDriver>();
-    }
-
-    pub fn remember_install_failure(build: u64) {
-        super::remember_install_failure_with::<ActiveDriver>(build);
-    }
-
-    pub fn after_launch(coordinator: &AppCoordinator) {
-        super::after_launch_with::<ActiveDriver>(coordinator);
-    }
-
-    pub fn channel_switched(channel: UpdateChannel) {
-        super::channel_switched_with::<ActiveDriver>(channel);
-    }
-
-    pub fn info_string(key: &str) -> Option<String> {
-        super::info_string_with::<ActiveDriver>(key, false)
-    }
-
-    pub fn info_string_peek(key: &str) -> Option<String> {
-        super::info_string_with::<ActiveDriver>(key, true)
-    }
-}
-
-#[cfg(any(target_os = "linux", windows))]
-pub(crate) use active::*;
-
-#[cfg(all(test, windows))]
-pub(crate) use windows::{INSTALL_FAILED_KEY, attach_for_test, deliver, held_for_quit};
-
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -598,8 +537,9 @@ mod tests {
     use ardia_ui::host::{PendingUpdate, SwitchPhase};
     use parking_lot::Mutex;
 
-    use super::super as updater;
     use super::*;
+    use crate::coordinator::CoordinatorConfig;
+    use crate::updater;
     use crate::updater::SwitchCheck;
 
     const FAKE_INSTALL_FAILED_KEY: &str = "ACUpdateInstallFailedBuild";
@@ -1196,7 +1136,7 @@ mod tests {
         );
 
         let coordinator = test_coordinator(data.path().to_path_buf());
-        attach_with::<FakeLinuxDriver>(&coordinator);
+        attach_desktop(&coordinator);
         assert!(with_attached(|a| a.scratch && a.named_data_dir && a.background).unwrap());
         assert!(DesktopSparkle::<FakeLinuxDriver>::available());
         assert_eq!(

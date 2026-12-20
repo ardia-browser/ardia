@@ -20,6 +20,9 @@ import time
 import urllib.request
 import xml.etree.ElementTree as ElementTree
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import runtime_files
+
 HERE = pathlib.Path(__file__).resolve().parent
 APPIMAGE_TOOLS = {
     'url': 'https://github.com/electron-userland/electron-builder-binaries/releases/download/appimage@1.0.3/appimage-tools-runtime-20251108.tar.gz',
@@ -1030,9 +1033,14 @@ def mksquashfs_command(mksquashfs, app, destination, offset, fast=False):
 
 def build_appimage(root, destination, tools=None, fast=False, cpu='x64'):
     tools = tools or appimage_tools(cpu=cpu)
+    runtime_files.check_page_sizes([pathlib.Path(tools['runtime'])], cpu)
     with tempfile.TemporaryDirectory(prefix='ardia-appimage-') as scratch:
         app = pathlib.Path(scratch) / 'AppDir'
         shutil.copytree(root, app, symlinks=True, ignore=shutil.ignore_patterns('install.sh', 'apparmor.d', 'polkit-1'))
+        policy = pathlib.Path('share/polkit-1/actions/dev.ardia.linux.policy')
+        (app / policy).parent.mkdir(parents=True)
+        (app / policy).write_text(without_update_action((root / policy).read_text()))
+        (app / policy).chmod(0o644)
         (app / 'lib/ardia/chrome-sandbox').unlink(missing_ok=True)
         (app / 'AppRun').symlink_to('lib/ardia/ardia-launch')
         (app / 'ardia.desktop').write_text(desktop_entry(root / 'share/applications/ardia.desktop', 'AppRun'))

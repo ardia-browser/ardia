@@ -259,10 +259,12 @@ fn a_stalled_switch_finishes_the_sidebar_glide_without_a_page_hold(cx: &mut Test
 }
 
 #[gpui::test]
-fn the_selected_tab_highlight_moves_at_once_by_default(cx: &mut TestAppContext) {
+fn the_selected_tab_highlight_slides_by_default_and_moves_at_once_when_turned_off(
+    cx: &mut TestAppContext,
+) {
     use crate::sidebar::active_indicator::current_vertical_glide;
 
-    assert!(!ardia_state::settings::Settings::default().sliding_tab_highlight);
+    assert!(ardia_state::settings::Settings::default().sliding_tab_highlight);
     let (browser, _, second) = two_pages(cx);
     browser.patch(
         cx,
@@ -600,6 +602,11 @@ fn switching_to_a_cold_page_wakes_it_behind_the_outgoing_page_before_draw(cx: &m
 
     browser.host.set_page_frame(first.clone(), drawn(44));
     browser.activate_tab(cx, &first);
+    assert_eq!(painted(&browser, cx), [(first_view, 1.0)]);
+    assert!(
+        cx.revealed_native_views(browser.handle.into()).is_empty(),
+        "page switches must wait for the same frame as the selected sidebar row"
+    );
     assert_eq!(
         cx.take_woken_native_views(browser.handle.into()),
         Vec::new(),

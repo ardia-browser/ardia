@@ -160,6 +160,28 @@ class AcceptTest(unittest.TestCase):
         self.assertIn('the Windows build reads engine/chromium/src/chrome/browser/ardia/BUILD.gn, which the Windows key does not hash',
                       result.stdout)
 
+    def test_key_inputs_that_hash_the_accepted_lists_or_this_check_are_refused(self):
+        lists = [f'scripts/windows/engine/{name}' for name in
+                 ('accepted-layer-sources.txt', 'accepted-linux-sources.txt', 'accepted-patches.txt')]
+        self.declare(lambda declared: declared.update(
+            excluded=[path for path in declared['excluded'] if path != 'scripts/windows/engine/check_inputs.py'],
+            excluded_patterns=[pattern for pattern in declared['excluded_patterns'] if 'accepted' not in pattern]))
+        result = self.accept()
+        self.assertNotEqual(result.returncode, 0)
+        for path in ['scripts/windows/engine/check_inputs.py', *lists]:
+            self.assertIn(f'the Windows key hashes {path}, which only this check reads', result.stdout)
+        self.assertIn('nothing accepted', result.stdout)
+
+    def test_the_accepted_lists_stay_out_of_the_windows_key(self):
+        paths = subprocess.run([os.path.join(self.root, 'engine', 'engine-key.sh'), '--platform', 'win', '--paths'],
+                               capture_output=True, text=True, cwd=self.root)
+        self.assertEqual(paths.returncode, 0, paths.stderr)
+        for name in ('accepted-layer-sources.txt', 'accepted-linux-sources.txt', 'accepted-patches.txt'):
+            self.assertIn(f':(exclude)scripts/windows/engine/{name}', paths.stdout.split('\n'))
+        result = self.accept()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('which only this check reads', result.stdout)
+
     def test_the_test_trees_a_layer_copy_carries_stay_out_of_the_windows_key(self):
         paths = subprocess.run([os.path.join(self.root, 'engine', 'engine-key.sh'), '--platform', 'win', '--paths'],
                                capture_output=True, text=True, cwd=self.root)
@@ -199,6 +221,60 @@ class AcceptTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('runs or sources engine/patches/build/game-resource.sh', result.stdout)
         self.assertIn('runs or sources scripts/windows/engine/gn_defines.sh', result.stdout)
+
+    def test_a_build_step_cannot_hide_a_script_outside_the_sparse_checkout(self):
+        self.edit('scripts/windows/engine/04-series.sh', 'set -euo pipefail', 'set -euo pipefail\nsource "$AC_REPO/extra.sh"')
+        path = os.path.join(self.root, 'extra.sh')
+        with open(path, 'w') as f:
+            f.write('true\n')
+        for args in (('init', '-q'), ('add', 'extra.sh'), ('update-index', '--skip-worktree', 'extra.sh')):
+            subprocess.run(['git', *args], cwd=self.root, check=True)
+        os.unlink(path)
+        result = self.accept()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('runs or sources extra.sh', result.stdout)
+
+    def test_a_skipped_script_in_a_keyed_tree_still_exposes_transitive_unkeyed_scripts(self):
+        self.edit(
+            'scripts/windows/engine/04-series.sh',
+            'set -euo pipefail',
+            'set -euo pipefail\nsource "$AC_REPO/engine/patches/build/outer.sh"',
+        )
+        outer = os.path.join(self.root, 'engine/patches/build/outer.sh')
+        hidden = os.path.join(self.root, 'hidden.sh')
+        with open(outer, 'w') as f:
+            f.write('source "$AC_REPO/hidden.sh"\n')
+        with open(hidden, 'w') as f:
+            f.write('true\n')
+        for args in (
+            ('init', '-q'),
+            ('add', 'engine/patches/build/outer.sh', 'hidden.sh'),
+            ('update-index', '--skip-worktree', 'engine/patches/build/outer.sh', 'hidden.sh'),
+        ):
+            subprocess.run(['git', *args], cwd=self.root, check=True)
+        os.unlink(outer)
+        os.unlink(hidden)
+        result = self.accept()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('runs or sources hidden.sh', result.stdout)
+
+    def test_a_build_step_cannot_hide_an_unkeyed_directory_outside_the_sparse_checkout(self):
+        self.edit('scripts/windows/engine/04-series.sh', 'set -euo pipefail', 'set -euo pipefail\nls "$AC_REPO/unkeyed_dir"')
+        folder = os.path.join(self.root, 'unkeyed_dir', 'nested')
+        os.makedirs(folder, exist_ok=True)
+        leaf = os.path.join(folder, 'item.txt')
+        with open(leaf, 'w') as f:
+            f.write('data\n')
+        for args in (
+            ('init', '-q'),
+            ('add', 'unkeyed_dir/nested/item.txt'),
+            ('update-index', '--skip-worktree', 'unkeyed_dir/nested/item.txt'),
+        ):
+            subprocess.run(['git', *args], cwd=self.root, check=True)
+        shutil.rmtree(os.path.join(self.root, 'unkeyed_dir'))
+        result = self.accept()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('runs or sources unkeyed_dir', result.stdout)
 
     def test_a_new_file_series_win_reads_must_be_in_the_key(self):
         self.edit('scripts/windows/engine/series_win.py', 'def launch_switches_source():\n',
@@ -441,7 +517,10 @@ class SelectorTest(unittest.TestCase):
             'ardia_sources = []\nardia_sources = [\n  "ac_zoom.cc",\n  "pip/ac_pip_mac.mm",\n  "ac_shared.cc",\n]\n\n'
             'source_set("ardia") {\n', 1)
         generated = self.build.ardia_build_file()
-        self.assertEqual(self.build.windows_sources(generated), ['ac_zoom.cc', 'ac_shared.cc', 'ac_reauth.cc'])
+        self.assertEqual(
+            self.build.windows_sources(generated),
+            ['ac_zoom.cc', 'ac_shared.cc', 'ac_reauth.cc', 'ac_cli_control_file_policy.h'],
+        )
         self.build.build_text = lambda: real().replace('ardia_sources = [\n', 'shared_sources = [\n', 1)
         with self.assertRaisesRegex(self.build.InputError, 'needs the shared source list'):
             self.build.ardia_build_file()

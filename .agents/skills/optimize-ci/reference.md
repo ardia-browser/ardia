@@ -18,9 +18,9 @@ Blacksmith bills per started minute (`ceil(seconds / 60)`), with a 3,000 base-un
 | `blacksmith-32vcpu-ubuntu-2404-arm` | Paid Linux arm64 (32 vCPU) | `$0.040` | 10 | Available if ARM64 compile becomes CPU-bound |
 | `blacksmith-8vcpu-windows-2025` | Paid Windows x64 (8 vCPU) | `$0.032` | 8 | `GPUI Windows (x64) build`, `Windows GPUI (x64)` & `arm64-build` |
 | `blacksmith-16vcpu-windows-2025` | Paid Windows x64 (16 vCPU) | `$0.064` | 16 | Use only when Rust compile dominates >70% of job wall time |
-| `blacksmith-6vcpu-macos-27` | Paid macOS 27 (6 vCPU) | `$0.080` | 20 | Packaging, signing, iOS, mobile XCFramework |
+| `blacksmith-6vcpu-macos-27` | Paid macOS 27 (6 vCPU) | `$0.080` | 20 | `GPUI macOS (native)`, packaging, signing, iOS, mobile XCFramework |
 | `blacksmith-6vcpu-macos-26` | Paid macOS 26 (6 vCPU) | `$0.080` | 20 | Unlocked desktop session for release smoke tests |
-| `blacksmith-12vcpu-macos-27` | Paid macOS 27 (12 vCPU) | `$0.160` | 40 | `GPUI macOS (native)`, release builds, Engine CI macOS |
+| `blacksmith-12vcpu-macos-27` | Paid macOS 27 (12 vCPU) | `$0.160` | 40 | Release builds, Engine CI macOS |
 
 Blacksmith also supports `;scheduling=flex` (40% discount, up to 24h queue) for non-urgent background jobs only.
 
@@ -33,7 +33,6 @@ Whenever you modify a workflow or CI script, run and update the matching tests:
 | Any runner label (`runs-on`) | `scripts/ci/runners.test.mjs`, `scripts/ci/workflow-paths.test.mjs`, `.agents/guides/ci-runners.md`, `.agents/guides/testing.md` |
 | `.github/workflows/gpui.yml`, `scripts/ci/gpui-plan.py`, `scripts/ci/gpui-tests.py` | `scripts/ci/gpui-tests.test.py`, `scripts/ci/workflow-paths.test.mjs` |
 | `.github/workflows/linux.yml`, `.github/workflows/windows.yml` | `scripts/ci/workflow-paths.test.mjs`, `scripts/ci/gpui-tests.test.py` |
-| `.github/workflows/ios.yml`, `scripts/ci/ios-changes.sh` | `scripts/ci/ios-changes.test.mjs` |
 | `.github/workflows/mobile-core.yml`, `.github/workflows/checks.yml`, `.github/workflows/rust.yml` | `scripts/ci/workflow-paths.test.mjs`, `scripts/ci/runners.test.mjs` |
 | `.github/actions/rust-env/**`, `scripts/ci/metal-toolchain.sh` | `scripts/ci/metal-toolchain.test.mjs`, `scripts/ci/cache-trust.test.mjs` |
 | `.github/workflows/caches.yml` or any `actions/cache/save` | `scripts/ci/prune-caches.test.mjs`, `scripts/ci/cache-trust.test.mjs` |

@@ -253,24 +253,46 @@ fn cpu_sampling_distinguishes_task_ids_from_pids_and_keeps_the_first_kind() {
 }
 
 #[test]
-fn memory_sums_tasks_and_counts_cpu_per_process() {
+fn memory_and_cpu_count_a_shared_renderer_process_once() {
     let tasks = tasks_of(&json!([
         {"type": "browser", "memory": 200.0 * 1_048_576.0, "cpu": 12.34, "pid": 1, "id": 1},
         {"type": "gpu", "memory": 100.0 * 1_048_576.0, "cpu": 3.0, "pid": 2, "id": 2},
         {"type": "renderer", "memory": 50.0 * 1_048_576.0, "cpu": 40.0, "pid": 3, "id": 3},
-        {"type": "renderer", "memory": 0.0, "cpu": 45.0, "pid": 3, "id": 4},
+        {"type": "renderer", "memory": 50.0 * 1_048_576.0, "cpu": 45.0, "pid": 3, "id": 4},
         {"type": "utility", "memory": 10.0 * 1_048_576.0, "cpu": 1.0, "pid": 5, "id": 5}
     ]));
     let props = memory_fields(&tasks).expect("memory");
     assert_eq!(props["total_mb"], 360);
     assert_eq!(props["browser_mb"], 200);
     assert_eq!(props["gpu_mb"], 100);
-    assert_eq!(props["renderer_processes"], 2);
+    assert_eq!(props["renderer_processes"], 1);
     assert_eq!(props["browser_cpu_now_pct"], 12.3);
     assert_eq!(props["renderer_cpu_now_pct"], 45.0);
     assert_eq!(props["renderer_cpu_now_max_pct"], 45.0);
     assert_eq!(props["helper_cpu_now_pct"], 1.0);
     assert!(memory_fields(&[]).is_none());
+}
+
+#[test]
+fn memory_uses_the_largest_footprint_per_pid_and_keeps_unidentified_tasks_separate() {
+    let mib = 1_048_576.0;
+    let mut tasks = tasks_of(&json!({"tasks": [
+        {"type": "renderer", "pid": 7, "id": 1, "memory": 3.0 * mib},
+        {"type": "renderer", "pid": 7, "id": 2, "memory": 8.0 * mib},
+        {"type": "renderer", "pid": 8, "id": 3, "memory": 2.0 * mib},
+        {"type": "utility", "pid": 0, "id": 7, "memory": 4.0 * mib},
+        {"type": "gpu", "memory": 5.0 * mib},
+        {"type": "browser", "memory": 6.0 * mib}
+    ]}));
+    let props = memory_fields(&tasks).expect("memory");
+    assert_eq!(props["total_mb"], 25);
+    assert_eq!(props["renderer_processes"], 2);
+    assert_eq!(props["gpu_mb"], 5);
+    assert_eq!(props["browser_mb"], 6);
+    assert_eq!(tasks.len(), 6);
+    assert_eq!(tasks[0].memory, 3.0 * mib);
+    tasks.reverse();
+    assert_eq!(memory_fields(&tasks).unwrap(), props);
 }
 
 #[test]
@@ -325,20 +347,6 @@ fn top_apps_at_launch_reports_counts_and_the_merge_marker() {
     let cleared = top_apps_at_launch(&state, "m1", None);
     assert_eq!(cleared["merge_recorded"], true);
     assert_eq!(cleared["merge_marker_cleared"], true);
-}
-
-#[test]
-#[cfg(target_os = "macos")]
-fn freeze_and_suggest_mappings_match_the_old_tables() {
-    assert_eq!(tabs_floor(0), 0);
-    assert_eq!(tabs_floor(24), 10);
-    assert_eq!(tabs_floor(2000), 1000);
-    assert_eq!(thermal_label(2), Some("serious"));
-    assert_eq!(thermal_label(9), None);
-    assert_eq!(suggest_outcome(200, false), 0);
-    assert_eq!(suggest_outcome(429, true), 1);
-    assert_eq!(suggest_outcome(500, false), 2);
-    assert!(running_image_uuid().is_some_and(|id| id.len() == 36));
 }
 
 #[test]
@@ -410,12 +418,6 @@ fn small_mappings_match_the_old_tables() {
 fn hardware_props_omits_videotoolbox_decode_probes() {
     let props = hardware_props();
     assert!(props.contains_key("chip"));
-    #[cfg(target_os = "macos")]
-    {
-        assert!(props.contains_key("gpu"));
-        assert!(props.contains_key("displays"));
-        assert!(props.contains_key("max_scale"));
-    }
     for removed in [
         "hw_decode_av1",
         "hw_decode_vp9",

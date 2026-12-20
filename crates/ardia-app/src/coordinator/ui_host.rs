@@ -1,3 +1,4 @@
+use ardia_ui::window::swipe_overlay::{PageSwipe, SwipeHaptic, SwipeList};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -349,8 +350,8 @@ impl UiHost for AppCoordinator {
         if let Some(theme) = self.resting_icon_theme(tab, face.as_ref()) {
             return Some(theme);
         }
-        if face.is_some() {
-            return Some(IconTheme::Default);
+        if let Some(face) = face {
+            return face.icon.map(|_| IconTheme::Default);
         }
         let cached = self.bridge.lock().tab_icon_theme(&tab_id);
         cached.or(tab.live.icon_theme)
@@ -359,10 +360,8 @@ impl UiHost for AppCoordinator {
     fn toast_command(&self, command: &str) -> bool {
         if command == ardia_ui::popovers::toast::ENGINE_VIDEO_SETTINGS_ACTION {
             crate::webkit::telemetry::note_engine_mode_video_notice(true);
-            self.effect(ShellEffect::OpenSettings(Some(
-                ardia_ui::settings::SettingsDestination::pane(
-                    ardia_ui::settings::rows::Pane::General,
-                ),
+            self.effect(ShellEffect::open_settings(Some(
+                ardia_ui::settings::SettingsDestination::engine_mode(),
             )));
             return true;
         }
@@ -666,7 +665,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn app_icons(&self) -> Vec<ardia_ui::AppIconChoice> {
-        crate::app_icon_choice::choices()
+        self.app_icon_choices()
     }
 
     fn current_app_icon(&self) -> Option<String> {
@@ -1004,18 +1003,12 @@ impl UiHost for AppCoordinator {
         crate::full_screen_menu_bar::shown_over(window)
     }
 
-    #[cfg(target_os = "macos")]
     fn can_exit_page_full_screen(&self, window: &gpui::Window) -> bool {
-        if ardia_ui::window::keeps_key_look() {
-            return true;
-        }
-        crate::full_screen_menu_bar::watch(self);
-        window.is_visible() && crate::full_screen_menu_bar::on_active_space(window)
+        platform::can_exit_page_full_screen(self, window)
     }
 
-    #[cfg(target_os = "macos")]
     fn will_exit_page_full_screen(&self) {
-        self.hold_auto_pip_for_window_exit();
+        platform::will_exit_page_full_screen(self);
     }
 
     fn window_corner(&self, window: &gpui::Window) -> Option<ardia_ui::WindowCorner> {
@@ -1054,6 +1047,11 @@ impl UiHost for AppCoordinator {
 
     fn media_artwork(&self, profile: &ProfileId, url: &str) -> Option<Arc<gpui::Image>> {
         AppCoordinator::media_artwork(self, profile, url)
+    }
+
+    fn media_pip_tabs(&self) -> ardia_ui::host::PipTabs {
+        let bridge = self.bridge.lock();
+        bridge.media.book.pip_open.iter().cloned().collect()
     }
 
     fn media_pip_open(&self, tab_id: &TabId) -> bool {
@@ -1744,12 +1742,11 @@ impl UiHost for AppCoordinator {
     }
 
     fn browser_icon(&self, browser_id: &str, points: f32) -> Option<Arc<gpui::Image>> {
-        let path = crate::app_icons::browser_app_path(browser_id)?;
-        self.file_icon(&path, points)
+        self.cached_browser_icon(browser_id, points)
     }
 
     fn app_icon_for_pid(&self, pid: i32, points: f32) -> Option<Arc<gpui::Image>> {
-        crate::app_icons::running_app_icon(pid, points)
+        self.cached_running_app_icon(pid, points)
     }
 
     fn tab_preview(&self, tab_id: &TabId, priority: bool) -> Option<Arc<gpui::Image>> {
@@ -1797,22 +1794,23 @@ impl UiHost for AppCoordinator {
         crate::profile_sync::haptic_alignment();
     }
 
-    fn take_page_swipes(
-        &self,
-        window_id: &WindowId,
-    ) -> Vec<ardia_ui::window::swipe_overlay::PageSwipe> {
+    fn take_page_swipes(&self, window_id: &WindowId) -> Vec<PageSwipe> {
         self.take_page_swipes_of(window_id)
     }
 
-    fn note_swipe_list(&self, window_id: &WindowId, open: bool) {
-        self.note_swipe_list_of(window_id, open);
+    fn cancel_pending_page_swipes(&self, window_id: &WindowId) {
+        self.note_swipe_list_of(window_id, SwipeList::Abandoned);
+    }
+
+    fn note_swipe_list(&self, window_id: &WindowId, list: SwipeList) {
+        self.note_swipe_list_of(window_id, list);
     }
 
     fn take_user_zooms(&self, window_id: &WindowId) -> Vec<TabId> {
         crate::scroll_zoom::take_user_zooms(&self.store.snapshot(), window_id)
     }
 
-    fn swipe_haptic(&self, haptic: ardia_ui::window::swipe_overlay::SwipeHaptic) {
+    fn swipe_haptic(&self, haptic: SwipeHaptic) {
         crate::page_swipe::haptic(haptic);
     }
 
@@ -1831,10 +1829,7 @@ impl UiHost for AppCoordinator {
 
     fn settings_pane_shown(&self, pane: Option<&'static str>) {
         crate::webui_pages::settings_shown(pane);
-        #[cfg(target_os = "macos")]
-        if pane == Some("general") {
-            crate::updater::prepare_install();
-        }
+        platform::settings_pane_shown(pane);
     }
 
     fn unregister_gpui_window(&self, window_id: WindowId) {

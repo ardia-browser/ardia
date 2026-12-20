@@ -9,6 +9,7 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+ardia-platform.workspace = true
 ardia-profile.workspace = true
 ardia-theme.workspace = true
 ardia-sync-merge.workspace = true
@@ -28,6 +29,7 @@ unicode-segmentation = "1"
 unicode-script = "0.5.9"
 parking_lot.workspace = true
 hashbrown = { version = "0.17", default-features = false }
+foldhash = "0.2"
 indexmap = { version = "2", features = ["serde"] }
 sha2.workspace = true
 
@@ -47,6 +49,8 @@ test-hooks = []
 ardia-update-core = { workspace = true, features = ["rustcrypto"] }
 ardia-shell-migration.workspace = true
 proptest = "1"
+rayon = "1.12"
+stateright = "0.31"
 tempfile = "3"
 
 [lints]

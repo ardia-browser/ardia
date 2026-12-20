@@ -3,11 +3,31 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject};
 use objc2::{AnyThread, DefinedClass, class, define_class, msg_send};
 use objc2_foundation::{NSError, NSSet, NSString};
 
-use super::driver::QuietDriver;
+#[path = "driver.rs"]
+pub(crate) mod driver;
 use super::{
     SwitchEvent, allowed_channels, current_channel, display_version, note_later, pending_update,
     set_pending,
 };
+use driver::QuietDriver;
+
+pub const STARTS_ON_LAUNCH: bool = true;
+
+pub(crate) fn prepare_install() {
+    if !super::retries_stopped()
+        && pending_update().is_some_and(|update| update.downloaded)
+        && !super::staging::staged_action_waiting()
+        && !super::staging::INSTALLING.with(|slot| slot.borrow().is_some())
+    {
+        super::UPDATER.with(|cell| {
+            if let Ok(slot) = cell.try_borrow()
+                && let Some(sparkle) = slot.as_ref().and_then(|updater| updater.sparkle.as_ref())
+            {
+                sparkle.refresh_prewarm();
+            }
+        });
+    }
+}
 
 pub const STAGE_DOWNLOADED: isize = 1;
 pub const STAGE_INSTALLING: isize = 2;
@@ -529,3 +549,13 @@ impl Sparkle {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "desktop/mod.rs"]
+mod desktop;
+#[cfg(test)]
+pub(super) use desktop::progress;
+
+#[cfg(test)]
+#[path = "tests/macos.rs"]
+mod tests;

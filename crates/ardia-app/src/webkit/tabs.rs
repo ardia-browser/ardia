@@ -175,7 +175,7 @@ pub struct WebKitBook {
     confirms: HashMap<u64, oneshot::Sender<bool>>,
     next_confirm: u64,
     pub(crate) applied_zoom: HashMap<TabId, f64>,
-    applied_muted: HashMap<TabId, bool>,
+    pub(crate) applied_muted: HashMap<TabId, bool>,
     stores: HashMap<TabId, (String, bool)>,
     finding: HashMap<TabId, String>,
     pub engine_back: HashMap<TabId, (PageEngine, String)>,
@@ -285,7 +285,7 @@ impl AppCoordinator {
         if crate::race_lab::offers_webkit_here() {
             return true;
         }
-        cfg!(target_os = "macos") && self.backend() == ardia_engine::EngineBackend::Mac
+        Self::SUPPORTS_WEBKIT && self.backend() == ardia_engine::EngineBackend::Mac
     }
 
     pub fn page_engine_of(&self, state: &BrowserState, tab: &TabId) -> PageEngine {
@@ -407,6 +407,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn forget_webkit_page(&self, tab: &TabId) {
+        crate::scroll_zoom::forget_tab(tab);
         self.drop_page_requests(tab, true);
         page::forget_external_asks(tab);
         self.end_upload_arms_for_unbound_tab(tab);

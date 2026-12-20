@@ -247,6 +247,7 @@ pub enum Msg {
     },
     Recording(Option<SharedString>),
     PaneOverlay(crate::window::page_overlays::PaneOverlayMsg),
+    DropInBar(TabId, Vec<String>),
     People(crate::profiles::layer::PeopleMsg),
     Site(crate::site::SiteMsg),
     Live(ardia_state::live::LiveCommand),
@@ -482,6 +483,12 @@ type Sink = Rc<dyn Fn(Msg, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub struct Emit(Sink);
+
+impl PartialEq for Emit {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 impl Emit {
     pub fn new<V: 'static>(

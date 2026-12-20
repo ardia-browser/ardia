@@ -1,9 +1,4 @@
-#[cfg(target_os = "macos")]
-#[path = "boot/macos.rs"]
-mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "boot/other.rs"]
-mod platform;
+use crate::platform::boot as platform;
 
 #[cfg(any(unix, windows))]
 mod ipc;
@@ -322,7 +317,7 @@ fn launch(mut config: LaunchConfig) -> anyhow::Result<i32> {
     platform::launch(config, adopts)
 }
 
-fn launch_standalone(config: LaunchConfig, adopts: bool) -> anyhow::Result<i32> {
+pub(crate) fn launch_standalone(config: LaunchConfig, adopts: bool) -> anyhow::Result<i32> {
     let (engine, real) = standalone_engine();
     if !real && !config.scratch {
         return Ok(crate::adopt::refuse_without_engine(
@@ -391,6 +386,7 @@ pub fn hosted_coordinator(
             reads_config_at_launch: true,
             force_release_notes: config.overrides.force_release_notes,
             safe_mode: config.startup.safe_mode,
+            relaunch_flags: crate::relaunch::RelaunchFlags::from_launch(config),
             ..CoordinatorConfig::default()
         },
     );
@@ -413,7 +409,11 @@ pub fn hosted_coordinator(
             ];
             note_session_counts(&store);
             crate::telemetry::started(&coordinator);
-            platform::start_gpu_access(&coordinator, &config);
+            if !crate::gpu_access::chosen_at_launch(&config.launch_options().to_args()) {
+                let target = crate::relaunch::RelaunchTarget::current(coordinator.config());
+                coordinator.bridge.lock().relaunch = target;
+                platform::start_gpu_access(&coordinator);
+            }
             coordinator.after_first_windows(crate::auto_clean_up::start);
             owner_writes.run(&coordinator);
             coordinator.start_plugins(&config.data_dir, config.scratch);
@@ -469,6 +469,7 @@ fn run_standalone(
             reads_config_at_launch: true,
             force_release_notes: config.overrides.force_release_notes,
             safe_mode: config.startup.safe_mode,
+            relaunch_flags: crate::relaunch::RelaunchFlags::from_launch(&config),
             ..CoordinatorConfig::default()
         },
     );
@@ -566,6 +567,53 @@ mod tests {
         assert_eq!(again["download_history_kb_written"], 0);
     }
 
+    fn engine_tick(received: f64, speed: f64) -> Action {
+        let item = ardia_engine::DownloadItem {
+            id: "engine-tick".into(),
+            url: "https://dl.example/big.zip".into(),
+            filename: "big.zip".into(),
+            path: "/tmp/big.zip".into(),
+            state: "downloading".into(),
+            received,
+            total: 512.0 * 1024.0 * 1024.0,
+            speed,
+            start_time: 1000.0,
+            ..Default::default()
+        };
+        Action::UpsertDownload {
+            download: Box::new(crate::events_pump::state_download(None, &item)),
+        }
+    }
+
+    #[test]
+    fn engine_progress_ticks_wait_for_the_quit_flush_to_reach_download_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) =
+            BrowserStore::open(DataDir::new(dir.path()), LoadOptions::default()).expect("a store");
+        let store = Arc::new(store);
+        let take = super::download_history_counts(&store);
+        store.dispatch(engine_tick(1024.0, 1024.0)).unwrap();
+        assert!(store.flush(Duration::from_secs(5)));
+        assert_eq!(take()["download_history_writes"], 1);
+        for i in 2..=30u32 {
+            let received = f64::from(i) * 1024.0 * 1024.0;
+            store
+                .dispatch(engine_tick(received, 1024.0 + f64::from(i)))
+                .unwrap();
+            assert!(store.flush(Duration::from_secs(5)));
+        }
+        assert_eq!(take()["download_history_writes"], 0);
+        assert!(store.flush_before_quit(Duration::from_secs(5)));
+        assert_eq!(take()["download_history_writes"], 1);
+        assert!(store.flush_before_quit(Duration::from_secs(5)));
+        assert_eq!(take()["download_history_writes"], 0);
+        let saved = std::fs::read_to_string(dir.path().join("downloads.json")).unwrap();
+        assert!(
+            saved.contains(&format!("{}", 30.0 * 1024.0 * 1024.0)),
+            "the quit flush wrote the last tick: {saved}"
+        );
+    }
+
     #[test]
     fn each_pin_backup_is_counted_with_pins_and_beside_writes() {
         let dir = tempfile::tempdir().unwrap();
@@ -634,6 +682,7 @@ mod launch_session_counts {
             open_urls: Vec::new(),
             switches: Vec::new(),
             framework: None,
+            named_engine_dir: None,
             kept_engine_dir: None,
         }
     }

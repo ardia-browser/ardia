@@ -1,7 +1,9 @@
 package com.ardia.android.system
 
+import android.app.WallpaperManager
 import android.content.Context
 import android.content.res.Configuration
+import android.os.Build
 import com.ardia.android.core.CoreStore
 import com.ardia.android.sync.AndroidSync
 import com.ardia.android.sync.PendingSends
@@ -18,6 +20,16 @@ import kotlinx.coroutines.launch
 
 object SystemEntryPoints {
     private var lastNight: Int? = null
+
+    fun watchWallpaper(app: Context, scope: CoroutineScope) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val wallpaper = app.getSystemService(WallpaperManager::class.java) ?: return
+        wallpaper.addOnColorsChangedListener({ _, which ->
+            if (which and WallpaperManager.FLAG_SYSTEM != 0) {
+                scope.launch { ArdiaWidgets.refreshSearch(app) }
+            }
+        }, null)
+    }
 
     fun watch(context: Context, store: CoreStore, sync: AndroidSync, scope: CoroutineScope) {
         val app = context.applicationContext

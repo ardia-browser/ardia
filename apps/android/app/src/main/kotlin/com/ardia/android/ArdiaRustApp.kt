@@ -58,6 +58,7 @@ class ArdiaRustApp : Application(), SyncOwner {
 
     override fun onCreate() {
         super.onCreate()
+        SystemEntryPoints.watchWallpaper(this, scope)
         com.ardia.logins.NativeLogins.install(this)
         open()
     }

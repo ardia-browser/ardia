@@ -42,6 +42,7 @@ data class ZapState(
     val hidden: List<String> = emptyList(),
     val rulesLoaded: Boolean = false,
     val busy: Boolean = false,
+    val confirmClear: Boolean = false,
     val reviewUnavailable: Boolean = false,
     val reviewing: Boolean = false,
     val highlighted: Set<String> = emptySet(),
@@ -123,6 +124,18 @@ internal class ZapWrites {
     private var noticeMode: Boolean? = false
     private val pending = mutableListOf<InterruptedRestore>()
 
+    var privateSession = 0L
+        private set
+
+    fun endPrivateSession() {
+        privateSession++
+        pending.removeAll { it.privateMode }
+        updateNotice()
+    }
+
+    fun hasRecovery(host: String, privateMode: Boolean) =
+        pending.any { it.host == host && it.privateMode == privateMode }
+
     fun showNoticesFor(privateMode: Boolean?) {
         noticeMode = privateMode
         updateNotice()
@@ -190,11 +203,12 @@ internal class ZapWrites {
         return next
     }
 
-    fun deferUndo(host: String, change: ZapChange.Cleared, limit: ULong, privateMode: Boolean = false) {
-        offer(InterruptedRestore(host, change.selectors, version(host), limit = limit, privateMode = privateMode))
+    fun deferUndo(host: String, change: ZapChange.Cleared, limit: ULong, privateMode: Boolean = false, session: Long = privateSession) {
+        offer(InterruptedRestore(host, change.selectors, version(host), limit = limit, privateMode = privateMode), session)
     }
 
-    fun offer(edit: InterruptedRestore) {
+    fun offer(edit: InterruptedRestore, session: Long = privateSession) {
+        if (edit.privateMode && session != privateSession) return
         if (edit.sequence != version(edit.host)) return
         pending.add(edit)
         updateNotice()
@@ -342,6 +356,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         val current = session ?: return
         val target = page ?: return
         val change = state.value?.history?.lastOrNull() ?: return
+        val generation = writes.privateSession
         mutate(current, target) {
             val saved = when (change) {
                 is ZapChange.Hidden -> elements.removeAndList(current.host, change.selector).let {
@@ -351,7 +366,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
                     val result = elements.restoreForHost(current.host, change.selectors)
                     SavedRules(result.selectors, change.selectors)
                 } catch (error: CoreException.TooLarge) {
-                    writes.deferUndo(current.host, change, error.limit, target.isPrivate)
+                    writes.deferUndo(current.host, change, error.limit, target.isPrivate, generation)
                     if (session === current) stateFlow.value = state.value?.dropUndo()
                     return@mutate null
                 }
@@ -371,11 +386,32 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         }
     }
 
+    fun cancelClear() {
+        stateFlow.value = state.value?.copy(confirmClear = false)
+    }
+
     fun clearAll() {
         val current = session ?: return
         val target = page ?: return
         val model = state.value ?: return
-        if (!model.canClear) return
+        if (!model.canClear || model.busy) return
+        if (writes.hasRecovery(current.host, target.isPrivate)) {
+            stateFlow.value = model.copy(confirmClear = true)
+            return
+        }
+        clearSaved(current, target)
+    }
+
+    fun confirmClear() {
+        val current = session ?: return
+        val target = page ?: return
+        val model = state.value ?: return
+        if (!model.confirmClear || !model.canClear || model.busy) return
+        cancelClear()
+        clearSaved(current, target)
+    }
+
+    private fun clearSaved(current: ZapSession, target: Page) {
         mutate(current, target) {
             val removed = elements.takeForHost(current.host)
             SavedRules(emptyList(), removed, removed, clearedSite = true)
@@ -384,6 +420,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
 
     private fun mutate(current: ZapSession, target: Page, action: suspend () -> SavedRules?) {
         val before = state.value ?: return
+        val generation = writes.privateSession
         val host = current.host
         if (before.busy || !writes.begin(host)) {
             browser.notice("Saving hidden items. Try again in a moment.")
@@ -399,7 +436,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
                     if (session === current && showing(target, host)) {
                         stateFlow.value = state.value?.record(ZapChange.Cleared(saved.removed))
                     } else {
-                        writes.offer(InterruptedRestore(host, saved.removed, sequence, privateMode = target.isPrivate))
+                        writes.offer(InterruptedRestore(host, saved.removed, sequence, privateMode = target.isPrivate), generation)
                     }
                 }
                 applyRules(host, saved.selectors, privateMode = target.isPrivate)
@@ -587,6 +624,12 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     companion object {
         private const val POLL_MILLIS = 200L
         private val controllers = WeakHashMap<Browser, ElementZapController>()
+
+        internal fun endPrivateSession(browser: Browser) {
+            val controller = synchronized(controllers) { controllers[browser] } ?: return
+            controller.writes.endPrivateSession()
+            if (controller.page?.isPrivate == true) controller.done()
+        }
 
         fun of(browser: Browser): ElementZapController = synchronized(controllers) {
             controllers.getOrPut(browser) {

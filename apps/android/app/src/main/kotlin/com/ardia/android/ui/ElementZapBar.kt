@@ -80,6 +80,15 @@ fun ElementZapOverlay(controller: ElementZapController) {
     val state = current ?: return
     val reduceMotion = LocalReduceMotion.current
     val expanded = state.reviewing
+    if (state.confirmClear) {
+        AlertDialog(
+            onDismissRequest = controller::cancelClear,
+            title = { Text("Clear all hidden items?") },
+            text = { Text("This will also cancel pending Undo and Retry actions for ${state.host} in this browsing mode.") },
+            confirmButton = { TextButton(onClick = controller::confirmClear) { Text("Clear all") } },
+            dismissButton = { TextButton(onClick = controller::cancelClear) { Text("Cancel") } },
+        )
+    }
     BackHandler {
         if (state.busy) return@BackHandler
         when {

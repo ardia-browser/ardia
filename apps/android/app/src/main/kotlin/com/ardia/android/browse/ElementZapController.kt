@@ -17,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
@@ -114,6 +115,9 @@ private data class SavedRules(
     val removed: List<String> = emptyList(),
     val clearedSite: Boolean = false,
 )
+
+internal fun zapNoticeMode(surface: Surface, selectedPrivate: Boolean?, incognito: Boolean): Boolean? =
+    if (surface == Surface.Browsing) selectedPrivate else incognito
 
 internal class ZapWrites {
     private val active = mutableMapOf<String, CompletableDeferred<Unit>>()
@@ -262,7 +266,9 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     @OptIn(ExperimentalCoroutinesApi::class)
     fun watch() {
         scope.launch {
-            browser.selectedTab.collect { writes.showNoticesFor(it?.isPrivate) }
+            combine(browser.surface, browser.selectedTab, browser.incognito) { surface, selected, incognito ->
+                zapNoticeMode(surface, selected?.isPrivate, incognito)
+            }.distinctUntilChanged().collect { writes.showNoticesFor(it) }
         }
         scope.launch {
             browser.shownPage
@@ -451,7 +457,8 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     }
 
     internal fun finishRestoreNotice(edit: InterruptedRestore, undo: Boolean) {
-        if (browser.selectedTab.value?.isPrivate != edit.privateMode) return
+        val mode = zapNoticeMode(browser.surface.value, browser.selectedTab.value?.isPrivate, browser.incognito.value)
+        if (mode != edit.privateMode) return
         if (!undo) return writes.dismiss(edit)
         if (writes.interruptedRestore.value !== edit || !writes.begin(edit.host, edit.sequence)) {
             browser.notice("Undo unavailable while hidden items are changing.")

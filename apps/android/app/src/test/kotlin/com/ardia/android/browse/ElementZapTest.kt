@@ -287,6 +287,21 @@ class ElementZapTest {
     }
 
     @Test
+    fun deckModeOverridesTheLastSelectedTabWithoutLosingPrivateRecovery() {
+        val writes = ZapWrites()
+        val edit = InterruptedRestore("private.example", listOf("#a"), 0L, privateMode = true)
+        writes.offer(edit)
+        writes.showNoticesFor(zapNoticeMode(Surface.Browsing, true, false))
+        assertEquals(edit, writes.interruptedRestore.value)
+        writes.showNoticesFor(zapNoticeMode(Surface.Deck, true, false))
+        assertNull(writes.interruptedRestore.value)
+        writes.showNoticesFor(zapNoticeMode(Surface.Deck, true, true))
+        assertEquals(edit, writes.interruptedRestore.value)
+        assertNull(zapNoticeMode(Surface.Browsing, null, true))
+        assertEquals(false, zapNoticeMode(Surface.Start, true, false))
+    }
+
+    @Test
     fun promptsIdentifyTheirSiteAndStayInTheOriginatingMode() {
         val writes = ZapWrites()
         writes.offer(InterruptedRestore("private.example", listOf("#a"), 0L, privateMode = true))

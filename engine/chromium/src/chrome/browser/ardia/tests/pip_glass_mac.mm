@@ -148,7 +148,8 @@ int main() {
       Expect(AdaptiveAppearance(view) == 1, "glass is built with adaptive appearance off so a re-pinned overlay does not re-dirty layout inside the window's layout pass");
     }
     const NSPoint play = NSMakePoint(218, 122);
-    const NSPoint close = NSMakePoint(414, 222);
+    const NSPoint close = NSMakePoint(23, 222);
+    const NSPoint backToTab = NSMakePoint(414, 222);
     const NSPoint replay = NSMakePoint(170, 122);
     const NSPoint video = NSMakePoint(110, 60);
     Hover(pip, play);
@@ -158,9 +159,13 @@ int main() {
     const bool answers_presses =
         glass_expected &&
         [views.firstObject respondsToSelector:NSSelectorFromString(@"setEffectIsInteractive:")];
-    for (const NSPoint& button : {play, close}) {
+    for (const NSPoint& button : {play, close, backToTab}) {
       Send(pip, NSEventTypeLeftMouseDown, button);
       Expect(Marked(pip, @"pressed") == 1, "a press marks one button");
+      Expect([[Overlay(pip) valueForKeyPath:@"close.pressed"] boolValue] == NSEqualPoints(button, close),
+             "only the top left presses Close");
+      Expect([[Overlay(pip) valueForKeyPath:@"backToTab.pressed"] boolValue] == NSEqualPoints(button, backToTab),
+             "only the top right presses Back to Tab");
       Expect(!answers_presses || AnsweringPresses(views) == 1, "only the pressed button's glass answers the press");
       Send(pip, NSEventTypeLeftMouseUp, button);
       Expect(Marked(pip, @"pressed") == 0, "letting go ends the press");

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_state::tabs::Tab;
-use ardia_state::{Action, NewTab, WindowId};
+use ardia_state::{Action, BrowserState, NewTab, WindowId};
 use ardia_theme::tokens::{icon_button, space};
 use futures::future::LocalBoxFuture;
 use gpui::{App, Context, ElementId, Entity, Hsla, SharedString, Window, div, prelude::*};
@@ -33,7 +33,7 @@ pub enum Site {
 }
 
 pub trait Provider {
-    fn site(&self, tab: &Tab) -> Option<Site>;
+    fn site(&self, state: &BrowserState, tab: &Tab) -> Option<Site>;
     fn document(&self, tab: &Tab) -> u64;
     fn read_preview(&self, tab: &Tab, force: bool) -> Option<Request>;
 }
@@ -46,6 +46,8 @@ pub struct Request {
 
 #[derive(Clone, Deserialize)]
 pub struct Preview {
+    #[serde(skip)]
+    pub document: (u64, u64),
     pub label: SharedString,
     pub rows: Vec<Row>,
     pub empty: SharedString,
@@ -80,11 +82,11 @@ impl HoverPreview {
     }
 }
 
-fn eligible(host: &dyn crate::UiHost, tab: &Tab) -> Option<Site> {
+fn eligible(host: &dyn crate::UiHost, state: &BrowserState, tab: &Tab) -> Option<Site> {
     if tab.is_incognito() {
         return None;
     }
-    let site = host.site_previews()?.site(tab)?;
+    let site = host.site_previews()?.site(state, tab)?;
     if host.shows_mini_player(&tab.id) {
         return None;
     }
@@ -106,13 +108,13 @@ pub(crate) fn supported(host: &dyn crate::UiHost, id: &ardia_state::TabId) -> bo
     state.settings.show_site_previews
         && state
             .tab(id.as_str())
-            .is_some_and(|tab| eligible(host, tab).is_some())
+            .is_some_and(|tab| eligible(host, &state, tab).is_some())
 }
 
 pub(crate) fn loading_in_card(c: &Chrome, tab: &Tab) -> bool {
     c.state.settings.show_site_previews
         && hover_card::presents(c.window.id.as_str(), &tab.id)
-        && eligible(c.host.as_ref(), tab).is_some()
+        && eligible(c.host.as_ref(), c.state, tab).is_some()
 }
 
 #[derive(Clone, IntoElement)]
@@ -135,7 +137,7 @@ pub(crate) fn slot(c: &Chrome, tab: &Arc<Tab>, generation: u64) -> Option<Slot> 
     {
         return None;
     }
-    let site = eligible(c.host.as_ref(), tab)?;
+    let site = eligible(c.host.as_ref(), c.state, tab)?;
     let source = ardia_state::pin_share::holder_of(c.state, &tab.id).unwrap_or(tab);
     let document = (
         source.page.nav_seq,
@@ -224,6 +226,9 @@ impl List {
             let data = request.read.await;
             let _ = view.update_in(cx, |list, window, cx| {
                 list.task = None;
+                if let Some(preview) = &data {
+                    list.slot.document = preview.document;
+                }
                 list.data = data;
                 window.refresh();
                 cx.notify();

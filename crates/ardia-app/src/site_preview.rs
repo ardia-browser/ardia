@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ardia_state::tabs::Tab;
-use ardia_state::{ContainerId, ProfileId, TabId};
+use ardia_state::{BrowserState, ContainerId, ProfileId, TabId};
 use ardia_ui::live::preview::{Preview, Provider, Request, Site};
 use futures::FutureExt;
 use serde_json::json;
@@ -181,6 +181,20 @@ impl Cache {
     }
 }
 
+fn same_address(address: &str, page: &Url) -> bool {
+    address == page.as_str() || Url::parse(address).ok().as_ref() == Some(page)
+}
+
+fn matches_source(tab: &Tab, source: &Tab, page: &Url) -> bool {
+    source.profile_id == tab.profile_id
+        && source.container_id == tab.container_id
+        && same_address(&source.url, page)
+}
+
+fn awaiting_page(data: &serde_json::Value, loading: bool, wake: Option<u64>, commit: u64) -> bool {
+    data == false || (data.is_null() && (loading || wake == Some(commit)))
+}
+
 impl AppCoordinator {
     fn preview_tab(&self, id: &TabId, page: &Url, site: Site) -> Option<Arc<Tab>> {
         let state = self.store().snapshot();
@@ -188,24 +202,20 @@ impl AppCoordinator {
         if !state.settings.show_site_previews
             || !state.settings.show_tab_hover_menu
             || tab.is_incognito()
-            || tab.url != page.as_str()
+            || !same_address(&tab.url, page)
             || reader(page) != Some(site)
         {
             return None;
         }
         let source = ardia_state::pin_share::holder_of(&state, id).unwrap_or(tab);
-        if source.url != tab.url
-            || source.profile_id != tab.profile_id
-            || source.container_id != tab.container_id
-        {
-            return None;
-        }
-        Some(source.clone())
+        matches_source(tab, source, page).then(|| source.clone())
     }
 
-    fn preview_source(&self, id: &TabId, page: &Url, site: Site) -> Option<TabId> {
+    fn preview_source(&self, id: &TabId, page: &Url, site: Site) -> Option<(TabId, Option<u64>)> {
         let source = self.preview_tab(id, page, site)?;
-        if !source.page.has_page() || source.live.discarded {
+        let wake = (!source.page.has_page() || source.live.discarded)
+            .then(|| self.document_of(&source.id));
+        if wake.is_some() {
             self.mark_page_awake(&source);
             if let Some(tab) = self.engine_tab(&source.id)
                 && let Some(engine) = self.engine()
@@ -213,7 +223,7 @@ impl AppCoordinator {
                 let _ = engine.tab_command(tab, ardia_engine::TabCommand::LoadIfNeeded);
             }
         }
-        Some(source.id.clone())
+        Some((source.id.clone(), wake))
     }
 
     async fn preview_data(
@@ -224,7 +234,7 @@ impl AppCoordinator {
         script: &str,
     ) -> Option<Preview> {
         let clock = self.clock();
-        let source = self.preview_source(id, page, site)?;
+        let (source, wake) = self.preview_source(id, page, site)?;
         let deadline = clock.now() + Duration::from_secs(12);
         let script = page_script(page, script);
         while clock.now() < deadline {
@@ -249,10 +259,15 @@ impl AppCoordinator {
                     && current.page.has_page()
                     && Document::new(self, &current) == document
                     && let Some(data) = data
-                    && data != false
-                    && !(data.is_null() && (loading || current.live.loading))
+                    && !awaiting_page(
+                        &data,
+                        loading || current.live.loading,
+                        wake,
+                        document.commit,
+                    )
                 {
-                    let preview = validated(serde_json::from_value(data).ok()?, page);
+                    let mut preview = validated(serde_json::from_value(data).ok()?, page);
+                    preview.document = (document.navigation, document.commit);
                     if !loading && !current.live.loading {
                         self.site_previews
                             .lock()
@@ -271,8 +286,15 @@ impl AppCoordinator {
 }
 
 impl Provider for AppCoordinator {
-    fn site(&self, tab: &Tab) -> Option<Site> {
-        reader(&Url::parse(&tab.url).ok()?)
+    fn site(&self, state: &BrowserState, tab: &Tab) -> Option<Site> {
+        let page = Url::parse(&tab.url).ok()?;
+        let site = reader(&page)?;
+        if let Some(holder) = ardia_state::pin_share::holder_of(state, &tab.id)
+            && !matches_source(tab, holder, &page)
+        {
+            return None;
+        }
+        Some(site)
     }
 
     fn document(&self, tab: &Tab) -> u64 {
@@ -462,7 +484,10 @@ mod tests {
         app.dispatch_quietly(Action::ForgetPages {
             tabs: world.hidden.clone(),
         });
-        let show = || app.preview_source(id, &page, Site::Github);
+        let show = || {
+            app.preview_source(id, &page, Site::Github)
+                .map(|(id, _)| id)
+        };
         assert!(app.store().snapshot().tabs[id].pin.is_none());
         assert!(show().is_none());
         assert!(!app.store().snapshot().tabs[id].page.has_page());
@@ -538,6 +563,37 @@ mod tests {
     }
 
     #[test]
+    fn a_bare_origin_matches_its_canonical_page_but_not_another_profile() {
+        let (world, id, _) = github_world();
+        let app = &world.app;
+        app.dispatch_quietly(ardia_state::Action::UpdatePage {
+            tab: id.clone(),
+            update: ardia_state::actions::PageUpdate {
+                url: Some("https://github.com".into()),
+                ..Default::default()
+            },
+        });
+        let state = app.store().snapshot();
+        let tab = &state.tabs[&id];
+        let page = Url::parse("https://github.com/").unwrap();
+        assert_eq!(app.site(&state, tab), Some(Site::Github));
+        assert!(app.preview_tab(&id, &page, Site::Github).is_some());
+        let mut holder = tab.as_ref().clone();
+        holder.profile_id = ProfileId::new("other");
+        assert!(!matches_source(tab, &holder, &page));
+    }
+
+    #[test]
+    fn a_null_result_before_the_wake_commit_is_transient() {
+        let null = serde_json::Value::Null;
+        assert!(awaiting_page(&null, false, Some(2), 2));
+        assert!(awaiting_page(&null, true, Some(2), 3));
+        assert!(!awaiting_page(&null, false, Some(2), 3));
+        assert!(!awaiting_page(&null, false, None, 2));
+        assert!(!awaiting_page(&json!({"rows":[]}), false, Some(2), 2));
+    }
+
+    #[test]
     fn a_discarded_preview_reloads_the_existing_engine_tab_in_the_background() {
         use ardia_engine::BrowserEngine;
         let (world, id, page) = github_world();
@@ -547,7 +603,8 @@ mod tests {
         let app = &world.app;
         assert!(app.store().snapshot().tabs[&id].live.discarded);
         assert_eq!(
-            app.preview_source(&id, &page, Site::Github),
+            app.preview_source(&id, &page, Site::Github)
+                .map(|(id, _)| id),
             Some(id.clone())
         );
         world.pump();
@@ -584,7 +641,8 @@ mod tests {
         assert!(!before.tabs[&id].live.discarded);
         assert!(world.engine.tab_info(engine).unwrap().discarded);
         assert_eq!(
-            app.preview_source(&id, &page, Site::Github),
+            app.preview_source(&id, &page, Site::Github)
+                .map(|(id, _)| id),
             Some(id.clone())
         );
         world.pump();
@@ -622,7 +680,11 @@ mod tests {
             .values()
             .find(|t| t.id != id && t.url == page.as_str())
             .expect("mirrored pin");
-        assert_eq!(app.preview_source(&copy.id, &page, Site::Github), Some(id));
+        assert_eq!(
+            app.preview_source(&copy.id, &page, Site::Github)
+                .map(|(id, _)| id),
+            Some(id)
+        );
         assert!(!app.store().snapshot().tabs[&copy.id].page.has_page());
     }
 }

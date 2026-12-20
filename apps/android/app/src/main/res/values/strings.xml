@@ -2,6 +2,7 @@
 <resources>
     <bool name="ardia_sync_offered">true</bool>
     <string name="app_name">Ardia Rust</string>
+    <string name="widget_update_failed">Widget settings saved. The home screen could not be updated.</string>
     <string name="widget_customize_title">Customize Search</string>
     <string name="widget_customize_reset">Reset</string>
     <string name="widget_customize_back">Back</string>

@@ -30,7 +30,6 @@ import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.components.CircleIconButton
-import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.updateAppWidgetState
@@ -77,11 +76,10 @@ object ArdiaWidgets {
     suspend fun publishSearch(context: Context, appWidgetId: Int): Boolean {
         if (!isSearchWidget(context, appWidgetId)) return false
         return try {
-            val manager = AppWidgetManager.getInstance(context)
             val id = GlanceAppWidgetManager(context).getGlanceIdBy(appWidgetId)
-            val views = SearchWidget().compose(context, id, manager.getAppWidgetOptions(appWidgetId))
+            updateRevision(context, id)
             if (!isSearchWidget(context, appWidgetId)) return false
-            manager.updateAppWidget(appWidgetId, views)
+            SearchWidget().update(context, id)
             true
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -101,9 +99,13 @@ object ArdiaWidgets {
         for (id in ids) refreshOne(context, widget, id)
     }
 
+    private suspend fun updateRevision(context: Context, id: GlanceId) {
+        updateAppWidgetState(context, id) { it[REVISION] = (it[REVISION] ?: 0L) + 1L }
+    }
+
     private suspend fun refreshOne(context: Context, widget: GlanceAppWidget, id: GlanceId) {
         try {
-            updateAppWidgetState(context, id) { it[REVISION] = (it[REVISION] ?: 0L) + 1L }
+            updateRevision(context, id)
             widget.update(context, id)
         } catch (cancelled: CancellationException) {
             throw cancelled

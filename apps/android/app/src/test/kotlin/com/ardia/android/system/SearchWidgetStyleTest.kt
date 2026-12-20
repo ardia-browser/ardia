@@ -18,6 +18,13 @@ class SearchWidgetStyleTest {
     }
 
     @Test
+    fun `mid red uses black when both preferred inks fall below AA`() {
+        val red = WidgetColors.custom(0xFFED1D1D.toInt()).day
+        assertEquals(Color.Black, red.ink)
+        assertTrue(ColorMath.contrast(red.capsule, red.ink) >= 4.5)
+    }
+
+    @Test
     fun `saved options round trip`() {
         val style = SearchWidgetStyle(
             icon = SearchWidgetIcon.Plum,

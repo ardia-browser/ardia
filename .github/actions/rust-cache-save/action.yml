@@ -15,6 +15,10 @@ inputs:
       ~/.cargo/registry/cache
       ~/.cargo/git/db
       target
+  metal_stamp:
+    default: ""
+  xcode_build:
+    default: ""
   record_times:
     default: "true"
   times_file:
@@ -34,16 +38,19 @@ runs:
         fi
         if [ "$RUNNER_OS" = macOS ]; then
           find target/debug/build -type d -path '*/out/*.dSYM' -prune -exec rm -rf {} + 2>/dev/null || true
-          if [ -d target/debug/build ]; then
-            du -sk target/debug/build/* 2>/dev/null | sort -rn | sed -n '1,12p' || true
-          fi
         elif [ "$RUNNER_OS" = Windows ]; then
           rm -f target/debug/*.d target/debug/*.rcgu.o target/debug/*.rcgu.obj || true
         fi
-        if [ "$RUNNER_OS" = macOS ] || [ "$RUNNER_OS" = Windows ]; then
-          du -sh ~/.cargo/registry/index ~/.cargo/registry/cache ~/.cargo/git/db target/debug/* target/debug/.fingerprint 2>/dev/null || true
+    - name: Record GPUI Metal inputs
+      if: runner.os == 'macOS' && inputs.save == 'true' && inputs.metal_stamp != ''
+      shell: bash
+      env:
+        XCODE: ${{ inputs.xcode_build }}
+        METAL_STAMP: ${{ inputs.metal_stamp }}
+      run: |
+        if [[ -d target ]]; then
+          python3 -I scripts/ci/metal-inputs.py record "$METAL_STAMP"
         fi
-        du -sh target 2>/dev/null || true
     - name: Record cached source timestamps
       if: inputs.save == 'true' && inputs.record_times == 'true'
       shell: bash

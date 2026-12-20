@@ -17,6 +17,7 @@ on:
       - "scripts/linux/ardia-update"
       - "scripts/linux/linux-update.pem"
       - "scripts/linux/update-verify.sh"
+      - "scripts/lib/cargo-path.sh"
       - "scripts/linux/update-helper-test.sh"
       - "scripts/linux/package.py"
       - "scripts/linux/linux_formats.py"
@@ -40,6 +41,7 @@ on:
       - "scripts/ci/rustup.sh"
       - "scripts/ci/tune-runner.sh"
       - "scripts/linux/apt-install.sh"
+      - ".config/nextest.toml"
   push:
     branches: [main]
     paths: *rust
@@ -137,6 +139,8 @@ jobs:
               - "scripts/ci/gpui-cache-times.py"
               - "scripts/ci/rustup.sh"
               - "scripts/ci/tune-runner.sh"
+              - ".config/nextest.toml"
+              - "scripts/lib/cargo-path.sh"
             core_macos:
               - "packages/core-rs/**"
               - "packages/import/ios/Core/**"
@@ -160,6 +164,7 @@ jobs:
               - "scripts/ci/gpui-cache-times.py"
               - "scripts/ci/rustup.sh"
               - "scripts/ci/tune-runner.sh"
+              - ".config/nextest.toml"
             update_helper:
               - "packages/core-rs/Cargo.*"
               - "packages/core-rs/rust-toolchain.toml"
@@ -172,6 +177,7 @@ jobs:
               - ".github/actions/tune-runner/**"
               - "scripts/ci/rustup.sh"
               - "scripts/ci/tune-runner.sh"
+              - "scripts/lib/cargo-path.sh"
 
   core-linux:
     name: core-rs (ubuntu-latest)
@@ -194,6 +200,7 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.config/nextest.toml
             /.github/actions/tune-runner/
             /.github/workflows/release.yml
             /engine/ardiacore-linux/copies.tsv
@@ -218,6 +225,7 @@ jobs:
             /scripts/windows/sign-update.mjs
             /scripts/windows/sign-update.test.mjs
             /scripts/windows/windows-update.pem
+            /scripts/lib/cargo-path.sh
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -342,7 +350,7 @@ jobs:
           node-version: 24
       - name: Test, vectors and header drift
         run: |
-          cargo nextest run --locked --all-features
+          cargo nextest run --locked --all-features --config-file ../../.config/nextest.toml --profile ci
           cargo test --locked --all-features --doc
       - name: Release static libraries
         run: |
@@ -391,6 +399,7 @@ jobs:
             /scripts/ci/gpui-cache-times.py
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
+            /scripts/lib/cargo-path.sh
             /scripts/linux/apt-install.sh
             /scripts/linux/linux-update.pem
             /scripts/windows/windows-update.pem
@@ -524,6 +533,7 @@ jobs:
             /packages/core-rs/
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
+            /scripts/lib/cargo-path.sh
             /scripts/linux/apt-install.sh
       - uses: ./.github/actions/tune-runner
         with:
@@ -636,6 +646,7 @@ jobs:
             /scripts/ci/gpui-cache-times.py
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
+            /scripts/lib/cargo-path.sh
             /scripts/security/hostile-inputs.mjs
       - uses: ./.github/actions/tune-runner
       - id: rustup-key
@@ -751,11 +762,13 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.config/nextest.toml
             /.github/actions/tune-runner/
             /packages/core-rs/
             /scripts/ci/gpui-cache-times.py
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
+            /scripts/lib/cargo-path.sh
             /scripts/linux/linux-update.pem
             /scripts/security/hostile-inputs.mjs
             /scripts/windows/windows-update.pem
@@ -822,8 +835,8 @@ jobs:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         run: |
-          cargo nextest run --locked --all-features --no-run
-          cargo nextest run --locked -p ardia-shell-migration -p ardia-update-verify
+          cargo nextest run --locked --all-features --no-run --config-file ../../.config/nextest.toml --profile ci
+          cargo nextest run --locked -p ardia-shell-migration -p ardia-update-verify --config-file ../../.config/nextest.toml --profile ci
           cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
       - name: Record cached source timestamps
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}
@@ -860,6 +873,7 @@ jobs:
             /scripts/linux/
             /packages/core-rs/
             /engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png
+            /scripts/lib/cargo-path.sh
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"

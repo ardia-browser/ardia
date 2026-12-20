@@ -104,6 +104,11 @@ mod macos {
             material_motion_submits_on_the_first_display_link_callback();
             return;
         }
+        if std::env::args().any(|arg| arg == "--parked-pages") {
+            a_parked_unseen_window_keeps_placing_its_pages();
+            println!("attached_macos: parked pages placed");
+            return;
+        }
         if std::env::args().any(|arg| arg == "--layout-cycle") {
             layout_cycle::run();
             a11y_window_teardown_preserves_kvo_observers();
@@ -206,11 +211,14 @@ mod macos {
         own_window_keeps_material_changes_for_the_frame_that_presents_them();
         material_motion_submits_on_the_first_display_link_callback();
         a_parked_window_awaits_no_presentation();
+        a_parked_unseen_window_keeps_placing_its_pages();
         own_window_presents_each_layout_with_its_frame_behind_a_stalled_gpu();
         a_closed_window_presents_nothing_its_stalled_gpu_schedules_later();
         a_natively_closed_window_presents_nothing_its_stalled_gpu_schedules_later();
         a_closed_host_presents_nothing_its_stalled_gpu_schedules_later();
         a_deferred_frame_sets_the_layer_opacity_as_it_presents();
+        a_page_wakes_behind_the_shown_page_while_frames_wait_for_the_gpu();
+        a_woken_page_stays_warming_over_queued_frames_that_showed_it();
         a_deferred_gesture_frame_looks_for_the_pointer_as_it_presents();
         own_window_renders_its_last_scene_to_an_image();
         own_deep_color_window_draws_half_floats_without_edr();
@@ -737,6 +745,11 @@ mod macos {
         let points = |x: f32, y: f32, width: f32, height: f32| {
             scaled(x * scale, y * scale, width * scale, height * scale)
         };
+        let present = |scene: &Scene| {
+            if window.draw(scene) {
+                finish_single_present(&*window);
+            }
+        };
         let draw = |with_sidebar: bool| {
             let mut scene = Scene::default();
             if with_sidebar {
@@ -747,14 +760,14 @@ mod macos {
             scene.insert_liquid_glass(region(3, points(40., 450., 60., 60.), Some(5)));
             scene.insert_liquid_glass(region(4, points(120., 450., 60., 60.), Some(5)));
             scene.finish();
-            window.draw(&scene);
+            present(&scene);
         };
 
         let mut bare = Scene::default();
         bare.insert_primitive(page_view(0, points(0., 0., 800., 600.)));
         bare.finish();
         window.set_native_view_corner_radius(page_id, px(0.).into());
-        window.draw(&bare);
+        present(&bare);
         assert_eq!(
             shown_classes(content_view),
             [
@@ -789,7 +802,7 @@ mod macos {
             Hsla::default(),
         ));
         transparent_scene.finish();
-        window.draw(&transparent_scene);
+        present(&transparent_scene);
         assert!(
             shown_classes(content_view)
                 .iter()
@@ -809,7 +822,7 @@ mod macos {
                 "transparent native container is not opaque"
             );
         }
-        window.draw(&bare);
+        present(&bare);
         unsafe {
             let hit: *const AnyObject =
                 msg_send![content_view, hitTest: Point { x: 400., y: 300. }];
@@ -880,8 +893,8 @@ mod macos {
         );
 
         let empty = Scene::default();
-        window.draw(&empty);
-        window.draw(&empty);
+        present(&empty);
+        present(&empty);
         let pooled = subviews(content_view)
             .into_iter()
             .filter(|view| class_name(*view).starts_with("GPUILiquidGlass"))
@@ -3515,16 +3528,20 @@ mod macos {
         let mut handed_off = 0;
         for x in positions {
             handed_off += usize::from(objc2::rc::autoreleasepool(|_| step(x)));
+            let state = window.debug_state();
+            let renderer = &state["renderer"];
+            assert_eq!(
+                renderer["transaction_presents_handed_off"], handed_off,
+                "at {x}"
+            );
+            assert_eq!(
+                renderer["deferred_presents_presented"], handed_off,
+                "at {x}"
+            );
+            assert_eq!(renderer["deferred_presents_pending"], 0, "at {x}");
+            assert_eq!(renderer["layouts_held_for_present"], 0, "at {x}");
+            assert_eq!(renderer["deferred_presents_superseded"], 0, "at {x}");
         }
-        let state = window.debug_state();
-        let renderer = &state["renderer"];
-        assert!(
-            handed_off < positions.len(),
-            "every draw waited a run-loop turn"
-        );
-        assert_eq!(renderer["deferred_presents_presented"], handed_off);
-        assert_eq!(renderer["layouts_held_for_present"], 0);
-        assert_eq!(renderer["deferred_presents_superseded"], 0);
         let stall = gpui_macos::stall_gpu_queue(&*window).expect("stall the first steady frame");
         draw(9., true);
         let during_handoff = layer_contents(layer);
@@ -3587,6 +3604,15 @@ mod macos {
         }
     }
 
+    fn finish_single_present(window: &dyn PlatformWindow) {
+        let pending = || window.debug_state()["renderer"]["deferred_presents_pending"].clone();
+        if pending() != 0 {
+            assert_eq!(pending(), 1);
+            gpui_macos::wait_for_last_frame(window).expect("rendered deferred frame");
+            assert!(run_main_queue_until(|| pending() == 0));
+        }
+    }
+
     fn own_window_presents_material_changes_with_the_transaction() {
         let platform = MacPlatform::new_attached();
         let handle = WindowHandle::<Blank>::new(WindowId::from(63)).into();
@@ -3628,6 +3654,7 @@ mod macos {
         let mut count = before;
         for (step, glass, material, added) in steps {
             draw(glass, material);
+            finish_single_present(&*window);
             count += added;
             assert_eq!(presents(&*window), count, "{step}");
         }
@@ -3673,6 +3700,7 @@ mod macos {
         let mut count = before;
         for (step, x, added) in steps {
             draw_at(x);
+            finish_single_present(&*window);
             count += added;
             assert_eq!(presents(&*window), count, "{step}");
         }
@@ -5311,6 +5339,177 @@ mod macos {
         run_main_queue(0.2);
     }
 
+    fn park_unseen(window: &dyn PlatformWindow) {
+        let ns_window = gpui_ns_window(window);
+        unsafe {
+            let _: () = msg_send![ns_window, orderOut: ptr::null_mut::<AnyObject>()];
+            let delegate: *mut AnyObject = msg_send![ns_window, delegate];
+            let _: () = msg_send![
+                delegate,
+                windowDidChangeOcclusionState: ptr::null_mut::<AnyObject>()
+            ];
+        }
+        run_main_queue(0.2);
+        let parked = window.debug_state()["renderer"]["layer"]["drawable_size"]
+            .as_array()
+            .is_some_and(|size| size.iter().all(|side| side.as_f64() == Some(1.)));
+        assert!(
+            parked,
+            "an unseen window parks its drawables: {}",
+            window.debug_state()
+        );
+    }
+
+    fn page_frame_in_points(page: &AnyObject, window: &dyn PlatformWindow) -> [f64; 4] {
+        let content_view: *mut AnyObject =
+            unsafe { msg_send![gpui_ns_window(window), contentView] };
+        let content: Rect = unsafe { msg_send![content_view, bounds] };
+        let frame: Rect = unsafe {
+            let bounds: Rect = msg_send![page, bounds];
+            msg_send![page, convertRect: bounds, toView: ptr::null_mut::<AnyObject>()]
+        };
+        [
+            frame.x,
+            content.height - frame.y - frame.height,
+            frame.width,
+            frame.height,
+        ]
+    }
+
+    fn a_parked_unseen_window_keeps_placing_its_pages() {
+        let platform = MacPlatform::new_attached();
+        let handle = WindowHandle::<Blank>::new(WindowId::from(114)).into();
+        let window: Rc<dyn PlatformWindow> = platform
+            .open_window(handle, window_params(None))
+            .expect("a GPUI window of its own")
+            .into();
+        let page: Retained<AnyObject> = unsafe { msg_send![class!(NSView), new] };
+        let attachment = unsafe {
+            window.attach_native_view(
+                NativeViewId::for_test(78),
+                NonNull::from(&*page).cast::<c_void>(),
+            )
+        }
+        .expect("native views attach to a GPUI window");
+        let mut empty = Scene::default();
+        empty.finish();
+        window.draw(&empty);
+        park_unseen(&*window);
+        let scale = window.scale_factor();
+        for (step, [x, y, width, height]) in [
+            ("the first page fills the content", [200., 60., 560., 500.]),
+            ("the sidebar closes", [9., 60., 751., 500.]),
+            ("the window narrows the page", [9., 60., 400., 300.]),
+        ] {
+            let mut scene = Scene::default();
+            scene.insert_primitive(page_view(
+                78,
+                scaled(x * scale, y * scale, width * scale, height * scale),
+            ));
+            scene.finish();
+            assert!(
+                !window.draw(&scene),
+                "{step}: a parked window draws nothing"
+            );
+            run_main_queue(0.05);
+            assert_eq!(
+                page_frame_in_points(&page, &*window),
+                [
+                    f64::from(x),
+                    f64::from(y),
+                    f64::from(width),
+                    f64::from(height)
+                ],
+                "{step}: an unseen page still takes the size its layout gives it: {}",
+                window.debug_state()
+            );
+        }
+        drop(attachment);
+        drop(window);
+        run_main_queue(0.2);
+        a_layout_waiting_on_the_gpu_reaches_a_window_parked_meanwhile();
+    }
+
+    fn a_layout_waiting_on_the_gpu_reaches_a_window_parked_meanwhile() {
+        let platform = MacPlatform::new_attached();
+        let handle = WindowHandle::<Blank>::new(WindowId::from(115)).into();
+        let window: Rc<dyn PlatformWindow> = platform
+            .open_window(handle, window_params(None))
+            .expect("a GPUI window of its own")
+            .into();
+        window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
+        let page: Retained<AnyObject> = unsafe { msg_send![class!(NSView), new] };
+        let attachment = unsafe {
+            window.attach_native_view(
+                NativeViewId::for_test(79),
+                NonNull::from(&*page).cast::<c_void>(),
+            )
+        }
+        .expect("native views attach to a GPUI window");
+        let scale = window.scale_factor();
+        let mut scene = Scene::default();
+        scene.insert_liquid_glass(region(1, scaled(40., 40., 200., 200.), None));
+        scene.insert_primitive(page_view(
+            79,
+            scaled(200. * scale, 60. * scale, 560. * scale, 500. * scale),
+        ));
+        scene.finish();
+        let scene = Rc::new(scene);
+        let (redraws, mut redrew) = counter();
+        window.on_request_frame(Box::new({
+            let window = Rc::downgrade(&window);
+            let scene = scene.clone();
+            move |_| {
+                if let Some(window) = window.upgrade() {
+                    window.draw(&scene);
+                    redrew();
+                }
+            }
+        }));
+        let pending = |window: &dyn PlatformWindow| {
+            window.debug_state()["renderer"]["deferred_presents_pending"]
+                .as_u64()
+                .expect("the window counts its deferred presents")
+        };
+        let stall = gpui_macos::stall_gpu_queue(&*window).expect("a stalled GPU queue");
+        assert!(window.draw(&scene), "the frame is submitted behind the GPU");
+        assert_eq!(pending(&*window), 1, "{}", window.debug_state());
+        run_main_queue(0.3);
+        assert!(
+            pending(&*window) >= 1,
+            "the frames wait behind the stalled GPU: {}",
+            window.debug_state()
+        );
+        assert_eq!(page_frame_in_points(&page, &*window)[2], 0.);
+        park_unseen(&*window);
+        run_main_queue(0.3);
+        assert_eq!(pending(&*window), 0, "parking hands the layouts on");
+        let drawn_before = redraws.get();
+        assert_eq!(
+            page_frame_in_points(&page, &*window)[2],
+            0.,
+            "nothing else draws the parked window after {drawn_before} redraws, so only its GPU frame can ask: {}",
+            window.debug_state()
+        );
+        stall.release();
+        assert!(
+            run_main_queue_until(|| page_frame_in_points(&page, &*window)[2] > 0.),
+            "the finished GPU frame asks the parked window for the draw that places its layout, {} redraws: {}",
+            redraws.get(),
+            window.debug_state()
+        );
+        assert!(redraws.get() > drawn_before);
+        assert_eq!(
+            page_frame_in_points(&page, &*window),
+            [200., 60., 560., 500.],
+            "{}",
+            window.debug_state()
+        );
+        drop(attachment);
+        drop(window);
+        run_main_queue(0.2);
+    }
+
     fn material_motion_submits_on_the_first_display_link_callback() {
         check_material_onset(false, false);
         check_material_onset(true, false);
@@ -5345,6 +5544,10 @@ mod macos {
             scene
         };
         assert!(window.draw(&sliding_fade(SLIDE_STEPS - 2, scale)));
+        if window.debug_state()["renderer"]["deferred_presents_pending"] == 1 {
+            assert_eq!(placed(&*window), 0);
+        }
+        finish_single_present(&*window);
         assert_eq!(
             placed(&*window),
             1,
@@ -5597,6 +5800,9 @@ mod macos {
         ];
         for (step, glass, fails, drew, added, shown) in steps {
             assert_eq!(draw(glass, fails), drew, "{step}: submitted");
+            if drew {
+                finish_single_present(&*window);
+            }
             assert_eq!(
                 presents(),
                 before + added,
@@ -5843,6 +6049,171 @@ mod macos {
             "the blank frame makes the layer opaque as it presents"
         );
         drop(attachment);
+        drop(window);
+        run_main_queue(0.2);
+    }
+
+    fn a_page_wakes_behind_the_shown_page_while_frames_wait_for_the_gpu() {
+        let platform = MacPlatform::new_attached();
+        let handle = WindowHandle::<Blank>::new(WindowId::from(78)).into();
+        let window = platform
+            .open_window(handle, window_params(None))
+            .expect("a GPUI window of its own");
+        window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+        let (shown_id, woken_id) = (NativeViewId::for_test(78), NativeViewId::for_test(79));
+        let shown: Retained<AnyObject> = unsafe { msg_send![page_class(), new] };
+        let woken: Retained<AnyObject> = unsafe { msg_send![page_class(), new] };
+        let shown_attachment =
+            unsafe { window.attach_native_view(shown_id, NonNull::from(&*shown).cast()) }
+                .expect("native views attach to GPUI windows");
+        let woken_attachment =
+            unsafe { window.attach_native_view(woken_id, NonNull::from(&*woken).cast()) }
+                .expect("native views attach to GPUI windows");
+        let pending = || {
+            window.debug_state()["renderer"]["deferred_presents_pending"]
+                .as_u64()
+                .expect("the window reports its pending presents")
+        };
+        let settle = || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while pending() > 0 && std::time::Instant::now() < deadline {
+                run_main_queue(0.02);
+            }
+            assert_eq!(pending(), 0);
+        };
+        let shown_frame = |x: f32| {
+            let mut scene = Scene::default();
+            scene.insert_primitive(page_view(78, scaled(x, 0., 1600. - x, 1200.)));
+            scene.finish();
+            scene
+        };
+        assert!(window.draw_first_frame(&shown_frame(0.)));
+        settle();
+        let container_of =
+            |page: &AnyObject| -> *mut AnyObject { unsafe { msg_send![page, superview] } };
+        let (shown_container, woken_container) = (container_of(&shown), container_of(&woken));
+        let is_hidden = |container: *mut AnyObject| {
+            let hidden: Bool = unsafe { msg_send![container, isHidden] };
+            hidden.as_bool()
+        };
+        let woken_behind_shown = || {
+            let order = subviews(unsafe { msg_send![shown_container, superview] });
+            let place = |container| order.iter().position(|view| *view == container);
+            matches!(
+                (place(woken_container), place(shown_container)),
+                (Some(woken), Some(shown)) if woken < shown
+            )
+        };
+        assert!(is_hidden(woken_container));
+        let stall = gpui_macos::stall_gpu_queue(&*window).expect("a stalled GPU queue");
+        for x in [100., 200.] {
+            assert!(
+                window.draw(&shown_frame(x)),
+                "the frame at {x} is submitted"
+            );
+        }
+        assert_eq!(pending(), 2, "both frames wait for the stalled GPU");
+        assert!(
+            window.wake_native_view_behind(woken_id, shown_id),
+            "a page wakes behind the shown one while earlier frames wait for the GPU"
+        );
+        assert!(!is_hidden(woken_container));
+        assert!(woken_behind_shown());
+        stall.release();
+        settle();
+        assert!(
+            !is_hidden(woken_container),
+            "frames planned before the wake leave the woken page placed"
+        );
+        assert!(woken_behind_shown());
+        assert!(!is_hidden(shown_container));
+        drop(woken_attachment);
+        drop(shown_attachment);
+        drop(window);
+        run_main_queue(0.2);
+    }
+
+    fn a_woken_page_stays_warming_over_queued_frames_that_showed_it() {
+        let platform = MacPlatform::new_attached();
+        let handle = WindowHandle::<Blank>::new(WindowId::from(80)).into();
+        let window = platform
+            .open_window(handle, window_params(None))
+            .expect("a GPUI window of its own");
+        window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+        let (shown_id, woken_id) = (NativeViewId::for_test(80), NativeViewId::for_test(81));
+        let shown: Retained<AnyObject> = unsafe { msg_send![page_class(), new] };
+        let woken: Retained<AnyObject> = unsafe { msg_send![page_class(), new] };
+        let shown_attachment =
+            unsafe { window.attach_native_view(shown_id, NonNull::from(&*shown).cast()) }
+                .expect("native views attach to GPUI windows");
+        let woken_attachment =
+            unsafe { window.attach_native_view(woken_id, NonNull::from(&*woken).cast()) }
+                .expect("native views attach to GPUI windows");
+        let pending = || {
+            window.debug_state()["renderer"]["deferred_presents_pending"]
+                .as_u64()
+                .expect("the window reports its pending presents")
+        };
+        let settle = || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while pending() > 0 && std::time::Instant::now() < deadline {
+                run_main_queue(0.02);
+            }
+            assert_eq!(pending(), 0);
+        };
+        let frame = |x: f32, with_woken: bool| {
+            let mut scene = Scene::default();
+            if with_woken {
+                scene.insert_primitive(page_view(81, scaled(0., 0., x, 1200.)));
+            }
+            scene.insert_primitive(page_view(80, scaled(x, 0., 1600. - x, 1200.)));
+            scene.finish();
+            scene
+        };
+        assert!(window.draw_first_frame(&frame(0., false)));
+        settle();
+        let woken_view = page_view_ptr(&woken);
+        let woken_container: *mut AnyObject = unsafe { msg_send![&*woken, superview] };
+        let shown_container: *mut AnyObject = unsafe { msg_send![&*shown, superview] };
+        let content_view: *mut AnyObject = unsafe { msg_send![shown_container, superview] };
+        let accessibility_hidden = || {
+            let hidden: Bool = unsafe { msg_send![woken_container, isAccessibilityHidden] };
+            hidden.as_bool()
+        };
+        let woken_behind_shown = || {
+            let order = subviews(content_view);
+            let place = |container| order.iter().position(|view| *view == container);
+            matches!(
+                (place(woken_container), place(shown_container)),
+                (Some(woken), Some(shown)) if woken < shown
+            )
+        };
+        assert_eq!(shown_alpha(woken_view, content_view), 0.);
+        let stall = gpui_macos::stall_gpu_queue(&*window).expect("a stalled GPU queue");
+        assert!(
+            window.draw(&frame(100., true)),
+            "the frame showing the page"
+        );
+        assert!(
+            window.draw(&frame(200., false)),
+            "the frame hiding it again"
+        );
+        assert_eq!(pending(), 2, "both frames wait for the stalled GPU");
+        assert!(window.wake_native_view_behind(woken_id, shown_id));
+        stall.release();
+        settle();
+        assert_eq!(
+            shown_alpha(woken_view, content_view),
+            0.,
+            "a queued frame that showed the page before the wake cannot reveal it"
+        );
+        assert!(
+            accessibility_hidden(),
+            "the woken page stays warming until a frame after the wake places it"
+        );
+        assert!(woken_behind_shown());
+        drop(woken_attachment);
+        drop(shown_attachment);
         drop(window);
         run_main_queue(0.2);
     }

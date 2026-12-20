@@ -10,6 +10,7 @@ use ardia_state::windows::WindowKind;
 use crate::coordinator::AppCoordinator;
 use crate::maps::ProfileOwner;
 
+#[path = "policy/new_browser.rs"]
 mod new_browser;
 
 pub use ardia_ui::keybindings::MENU_RESERVED as RESERVED_COMMANDS;
@@ -217,7 +218,9 @@ const VIRTUAL_ESCAPE_KEY_CODE: u16 = 0x1b;
 fn escape_key_code(backend: ardia_engine::EngineBackend) -> u16 {
     match backend {
         ardia_engine::EngineBackend::Mac => MAC_ESCAPE_KEY_CODE,
-        ardia_engine::EngineBackend::Mock if cfg!(target_os = "macos") => MAC_ESCAPE_KEY_CODE,
+        ardia_engine::EngineBackend::Mock if ardia_platform::OsKind::current().is_mac() => {
+            MAC_ESCAPE_KEY_CODE
+        }
         _ => VIRTUAL_ESCAPE_KEY_CODE,
     }
 }
@@ -734,55 +737,6 @@ impl AppCoordinator {
                 )
             }),
             _ => true,
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub fn reserved_chords(bar: &ardia_engine::macos::menu::MenuBar) -> Vec<KeyChord> {
-    bar.commands()
-        .into_iter()
-        .filter(|item| RESERVED_COMMANDS.contains(&item.command.as_str()))
-        .filter_map(|item| {
-            let shortcut = item.shortcut.as_ref()?;
-            Some(KeyChord::new(
-                shortcut.key.clone(),
-                ardia_engine::Modifiers(shortcut.modifiers),
-            ))
-        })
-        .chain(std::iter::once(mac_safe_mode_chord()))
-        .collect()
-}
-
-#[cfg(all(test, target_os = "macos"))]
-mod reserved_tests {
-    use super::*;
-    use ardia_engine::Modifiers;
-
-    #[test]
-    fn a_focused_page_never_takes_the_old_apps_reserved_shortcuts() {
-        let bar = ardia_engine::macos::menu::dia_menu_bar(&Default::default());
-        let reserved = reserved_chords(&bar);
-        for (chord, what) in [
-            (KeyChord::new("\u{9}", Modifiers::CONTROL), "⌃Tab"),
-            (
-                KeyChord::new("\u{9}", Modifiers::CONTROL | Modifiers::SHIFT),
-                "⌃⇧Tab",
-            ),
-            (
-                KeyChord::new("c", Modifiers::SHIFT | Modifiers::COMMAND),
-                "⇧⌘C",
-            ),
-            (
-                KeyChord::new("a", Modifiers::SHIFT | Modifiers::COMMAND),
-                "⇧⌘A",
-            ),
-            (mac_safe_mode_chord(), "⌥⇧⌘R"),
-        ] {
-            assert!(
-                reserved.contains(&chord),
-                "{what} isn't reserved: {reserved:?}"
-            );
         }
     }
 }

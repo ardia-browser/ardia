@@ -1,9 +1,4 @@
-#[cfg(target_os = "macos")]
-#[path = "boot/macos.rs"]
-mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "boot/other.rs"]
-mod platform;
+use crate::platform::boot as platform;
 
 #[cfg(any(unix, windows))]
 mod ipc;
@@ -322,7 +317,7 @@ fn launch(mut config: LaunchConfig) -> anyhow::Result<i32> {
     platform::launch(config, adopts)
 }
 
-fn launch_standalone(config: LaunchConfig, adopts: bool) -> anyhow::Result<i32> {
+pub(crate) fn launch_standalone(config: LaunchConfig, adopts: bool) -> anyhow::Result<i32> {
     let (engine, real) = standalone_engine();
     if !real && !config.scratch {
         return Ok(crate::adopt::refuse_without_engine(

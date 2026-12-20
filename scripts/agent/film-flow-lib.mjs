@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import { INJECTION_ENTITLEMENTS, markAppCopyForgotten, prepareApp } from "../lib/app-copy.mjs";
 import { installedCopy } from "../lib/launchservices.mjs";
+import { appStatus, resolveSha } from "./warm-main-lib.mjs";
 
 export const DEFAULT_FPS = 60;
 export const CONTROL_PROTOCOL = 4;
@@ -16,6 +17,9 @@ export const MAX_DATA_DIR_BYTES = 82;
 export const DEFAULT_FRAME = [80, 80, 1280, 800];
 export const MODES = ["dark", "light", "both"];
 export const LAUNCHSERVICES_HELPER = fileURLToPath(new URL("../lib/launchservices.sh", import.meta.url));
+
+const DECIDED_TELEMETRY = Object.freeze({ sharing: false, installId: null, decidedAt: 1, askDoneAt: 1 });
+const UNDECIDED_TELEMETRY = Object.freeze({ sharing: false, installId: null });
 
 const INSTALLED_ROOTS = [/^\/applications(\/|$)/i, /^\/system(\/|$)/i];
 
@@ -35,6 +39,18 @@ const holdSwipeBack = (label) => [
     params: { actions: Array.from({ length: 10 }, () => swipeStep("changed", 8)) },
     label: `${label}-pull`,
   },
+];
+
+const MEDIA_PAGE = new URL("./film-flow-media.html", import.meta.url).href;
+const tabListAt = { x: 130, y: 360 };
+const listStep = (phase, dy) => ({ type: "scroll", native: true, ...tabListAt, dx: 0, dy, phase });
+const scrollTabList = (label) => [
+  { type: "rpc", method: "input", params: { actions: [listStep("mayBegin", 0), listStep("began", -4)] }, label: `${label}-touch` },
+  ...Array.from({ length: 20 }, (_, n) => [
+    { type: "wait", ms: 100, label: `${label}-hold-${n}` },
+    { type: "rpc", method: "input", params: { actions: [listStep("changed", n < 10 ? -10 : 10)] }, label: `${label}-move-${n}` },
+  ]).flat(),
+  { type: "rpc", method: "input", params: { actions: [listStep("ended", 0)] }, label: `${label}-lift` },
 ];
 
 export const SCENARIOS = Object.freeze({
@@ -168,6 +184,32 @@ export const SCENARIOS = Object.freeze({
       { label: "entered-page", atSec: 4.75 },
     ],
   },
+  "ntp-whats-sent": {
+    name: "ntp-whats-sent",
+    description: "Click What's Sent in the New Tab sharing ask and watch Settings open to the What's sent row",
+    route: "ardia://newtab",
+    fps: DEFAULT_FPS,
+    window: "settings",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar" },
+      telemetry: UNDECIDED_TELEMETRY,
+      releaseNotesSeen: true,
+      env: {},
+    },
+    actions: [
+      { type: "wait", ms: 1500, label: "settle-new-tab" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 279, y: 723 }, { type: "down", x: 279, y: 723 }] }, label: "press-whats-sent" },
+      { type: "wait", ms: 90, label: "hold-whats-sent" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "up", x: 279, y: 723 }] }, label: "release-whats-sent" },
+      { type: "wait", ms: 4000, label: "settle-settings" },
+    ],
+    keyframes: [
+      { label: "opened", atSec: 1.6 },
+      { label: "lit", atSec: 2.1 },
+      { label: "settled", atSec: 4.0 },
+    ],
+  },
   "settings-updates": {
     name: "settings-updates",
     description: "Open Settings General pane and scroll to the Updates section",
@@ -230,6 +272,27 @@ export const SCENARIOS = Object.freeze({
     keyframes: [
       { label: "top", atSec: 0.3 },
       { label: "scrolled", atSec: 0.85 },
+    ],
+  },
+  "settings-strip-modes": {
+    name: "settings-strip-modes",
+    description: "Open Settings Tabs with top tabs and watch the Simple and Genius strip previews loop",
+    route: "ardia://settings/tabs",
+    fps: DEFAULT_FPS,
+    window: "settings",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "top" },
+      env: {},
+    },
+    actions: [
+      { type: "rpc", method: "open_url", params: { url: "ardia://settings/tabs" }, label: "open-settings-tabs" },
+      { type: "wait", ms: 4200, label: "watch-previews" },
+    ],
+    keyframes: [
+      { label: "opened", atSec: 0.4 },
+      { label: "genius-folding", atSec: 1.6 },
+      { label: "genius-playing", atSec: 3.2 },
     ],
   },
   "split-view": {
@@ -362,6 +425,40 @@ export const SCENARIOS = Object.freeze({
       { label: "restored", atSec: 1.3 },
     ],
   },
+  "media-marquee": {
+    name: "media-marquee",
+    description: "Play a silent clip with a long title in a background tab so the sidebar player's title scrolls, then scroll the tab list: an ambient loop holds still through the gesture and resumes where it stopped",
+    route: "ardia://newtab",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar", addressBar: "sidebar" },
+      env: {},
+    },
+    actions: [
+      { type: "wait", ms: 1200, label: "settle-start" },
+      ...Array.from({ length: 16 }, (_, n) => ({
+        type: "rpc",
+        method: "new_tab",
+        params: { url: "ardia://newtab", background: true },
+        label: `open-filler-${n}`,
+      })),
+      { type: "rpc", method: "new_tab", params: { url: MEDIA_PAGE }, saveAs: "media", label: "open-media" },
+      { type: "wait", ms: 1500, label: "settle-media" },
+      { type: "rpc", method: "tabs.click", params: { tab: "$media.tab", x: 320, y: 240, force: true }, label: "play" },
+      { type: "wait", ms: 600, label: "settle-play" },
+      { type: "rpc", method: "activate_tab", params: { tab: "tab-ff-1" }, label: "background-media" },
+      { type: "wait", ms: 3500, label: "marquee-scrolling", capture: "scrolling" },
+      ...scrollTabList("tab-list"),
+      { type: "wait", ms: 2500, label: "settle-resumed", capture: "resumed" },
+    ],
+    keyframes: [
+      { label: "scrolling", atSec: 6.3 },
+      { label: "held", atSec: 8.0 },
+      { label: "resumed", atSec: 10.5 },
+    ],
+  },
 });
 
 export class UsageError extends Error {
@@ -461,6 +558,7 @@ export function parseArgs(argv) {
     list: false,
     scenario: null,
     before: null,
+    base: "origin/main",
     after: null,
     out: null,
     mode: "dark",
@@ -482,6 +580,7 @@ export function parseArgs(argv) {
     else if (flag === "--list") options.list = true;
     else if (flag === "--scenario") options.scenario = nextValue();
     else if (flag === "--before") options.before = nextValue();
+    else if (flag === "--base") options.base = nextValue();
     else if (flag === "--after") options.after = nextValue();
     else if (flag === "--out") options.out = nextValue();
     else if (flag === "--mode") options.mode = nextValue();
@@ -505,10 +604,30 @@ export function parseArgs(argv) {
   if (!MODES.includes(options.mode)) {
     throw new UsageError(`--mode must be one of ${MODES.join("|")}, got "${options.mode}"`);
   }
+  if (options.before === WARM_MAIN_BEFORE) options.before = resolveWarmBefore(options.base);
   options.before = checkAppPath(options.before, { requireExists: !options.dryRun });
   options.after = checkAppPath(options.after, { requireExists: !options.dryRun });
   options.out = resolve(options.out);
   return options;
+}
+
+export const WARM_MAIN_BEFORE = "main";
+
+export function resolveWarmBefore(base = "origin/main", { env = process.env, home = homedir(), cwd = process.cwd() } = {}) {
+  const sha = resolveSha(base, { cwd });
+  if (!sha) throw new UsageError(`--base ${base} isn't a commit here; fetch it or pass --before <app-path>`);
+  const status = appStatus({ env, home, sha });
+  if (!status.matches) {
+    const found = status.present ? `is stamped ${status.sha ?? "with nothing"}` : "doesn't exist";
+    throw new UsageError(`--before main needs the prebuilt ${status.path} built from ${sha}, but it ${found}; run scripts/agent/warm-main --sync --app or pass --before <app-path>`);
+  }
+  return status.path;
+}
+
+export function clampKeyframeSec(atSec, lastFrameSec) {
+  const rounded = Math.round(Math.max(0, atSec) * 1000) / 1000;
+  if (typeof lastFrameSec !== "number" || !Number.isFinite(lastFrameSec) || lastFrameSec < 0) return rounded;
+  return Math.min(rounded, Math.floor(lastFrameSec * 1000) / 1000);
 }
 
 export function resolveModes(mode) {
@@ -829,6 +948,8 @@ function buildSidePlan({ runScratch, mode, sideKey, sourceApp, scenario, home })
     openCommand: ["open", ...openArgs],
     openArgs,
     sessionSeed: buildSessionSeed({ scenario, mode }),
+    telemetrySeed: scenario.seed?.telemetry ?? DECIDED_TELEMETRY,
+    seesReleaseNotes: scenario.seed?.releaseNotesSeen === true,
   };
 }
 
@@ -1274,6 +1395,13 @@ export function defaultDeps() {
       }
     },
     pickTapVideo,
+    lastFrameSec: (videoPath) => {
+      try {
+        return probeFrameTimes(videoPath).at(-1) ?? null;
+      } catch {
+        return null;
+      }
+    },
     checkFrameProbe: () => {
       const result = spawnSync("ffprobe", ["-version"], { encoding: "utf8", timeout: 5000 });
       if (result.status !== 0) throw new Error(`Motion checks require ffprobe before recording: ${result.error?.message ?? result.stderr?.trim() ?? result.signal}`);
@@ -1342,7 +1470,18 @@ function seedDataDir(side, deps) {
   deps.mkdir(side.frameTapDir, { recursive: true, mode: 0o700 });
   deps.writeFile(join(side.dataDir, "session.json"), JSON.stringify(side.sessionSeed, null, 2));
   deps.writeFile(join(side.dataDir, "onboarding.json"), JSON.stringify({ version: 1, completedAt: 1 }));
-  deps.writeFile(join(side.dataDir, "telemetry.json"), JSON.stringify({ sharing: false, installId: null, decidedAt: 1, askDoneAt: 1 }));
+  deps.writeFile(join(side.dataDir, "telemetry.json"), JSON.stringify(side.telemetrySeed ?? DECIDED_TELEMETRY));
+}
+
+export function bundleShortVersion(infoPlist) {
+  const match = /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/.exec(String(infoPlist ?? ""));
+  return match ? match[1].trim() : null;
+}
+
+function seedSeenReleaseNotes(side, copy, deps) {
+  const version = bundleShortVersion(deps.readFile(join(copy, "Contents", "Info.plist")));
+  if (!version) throw new Error(`${copy} has no CFBundleShortVersionString to mark its release notes seen`);
+  deps.writeFile(join(side.dataDir, "release-notes.json"), JSON.stringify({ version: 1, lastVersion: version, versionSource: "app" }));
 }
 
 async function waitForSocket(socketPath, deadlineMs, deps) {
@@ -1407,6 +1546,7 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
   seedDataDir(side, deps);
   const copy = deps.prepareAppCopy(side.sourceApp, side.appCopyDir);
   createdCopies.add(copy);
+  if (side.seesReleaseNotes) seedSeenReleaseNotes(side, copy, deps);
   const beforePids = new Set(deps.listPids(copy));
   let client = null;
   let launchedPids = [];
@@ -1565,6 +1705,7 @@ export async function executePlan(plan, customDeps = {}) {
         ...(checkMotion ? { motion: { before: beforeRun.intervals, after: afterRun.intervals } } : {}),
       });
       const leadShiftSec = Math.max(0, syncAnchor.leadInSec - sync.anchorOutputSec);
+      const lastFrameSec = deps.lastFrameSec(pass.sideBySide.outPath);
       for (const kf of pass.keyframes) {
         const before = beforeRun.captures.get(kf.label);
         const after = afterRun.captures.get(kf.label);
@@ -1575,8 +1716,9 @@ export async function executePlan(plan, customDeps = {}) {
           if (end <= start) throw new Error(`No shared capture interval for ${kf.label}`);
           time = sync.anchorOutputSec + (start + (end - start) * 0.75) / 1000;
         }
-        const atSec = Math.round(Math.max(0, time) * 1000) / 1000;
+        const atSec = clampKeyframeSec(time, lastFrameSec);
         deps.runFfmpeg(buildKeyframeArgs({ videoPath: pass.sideBySide.outPath, atSec, outPath: kf.outPath }));
+        if (!deps.pathExists(kf.outPath)) throw new Error(`ffmpeg wrote no ${kf.label} keyframe at ${atSec}s of ${pass.sideBySide.outPath}`);
         outputs.keyframes.push({ mode: pass.mode, label: kf.label, atSec, path: kf.outPath });
       }
     }

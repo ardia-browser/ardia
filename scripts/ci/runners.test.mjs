@@ -23,7 +23,7 @@ const BLACKSMITH_ALLOWED = {
   "gpui.yml": {
     lint: "blacksmith-4vcpu-ubuntu-2404",
     linux: "blacksmith-8vcpu-ubuntu-2404",
-    macos: "blacksmith-12vcpu-macos-27",
+    macos: "blacksmith-6vcpu-macos-27",
     bundle: "blacksmith-6vcpu-macos-27",
     "windows-lint": "blacksmith-4vcpu-ubuntu-2404",
     "windows-build": "blacksmith-8vcpu-windows-2025",
@@ -39,7 +39,6 @@ const BLACKSMITH_ALLOWED = {
   "windows.yml": { "gpui-x64-build": "blacksmith-8vcpu-windows-2025", "gpui-arm64-build": "blacksmith-8vcpu-windows-2025" },
   "release.yml": {
     build: "blacksmith-12vcpu-macos-27",
-    "appcast-deltas": "blacksmith-6vcpu-macos-27",
     "intel-build": "blacksmith-12vcpu-macos-27",
     "intel-launch": "blacksmith-6vcpu-macos-27",
   },
@@ -174,7 +173,11 @@ test("GPUI macOS lint stays on free macos-26", () => {
 
 test("Mac release signing and packaging stay on free GitHub macOS runners", () => {
   const { jobs } = YAML.parse(readFileSync(join(WORKFLOWS, "release.yml"), "utf8"));
-  for (const id of ["sign-package", "intel-sign-package"]) assert.deepEqual(runnerLabels(jobs[id]), ["macos-26"]);
+  for (const id of ["build", "intel-build"]) {
+    assert.deepEqual(runnerLabels(jobs[id]), ["blacksmith-12vcpu-macos-27"]);
+    assert.equal(jobs[id].env.ARDIA_DEFER_SIGNING, "1");
+  }
+  for (const id of ["sign-package", "intel-sign-package", "appcast-deltas", "intel-appcast-deltas"]) assert.deepEqual(runnerLabels(jobs[id]), ["macos-26"]);
 });
 
 test("the land gate and the bots never run on a paid runner", () => {

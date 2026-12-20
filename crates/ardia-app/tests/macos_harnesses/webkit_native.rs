@@ -112,7 +112,9 @@ mod macos {
             }
         }
         let (status, kind, extra, content): (&str, &str, &str, Vec<u8>) = match path.as_str() {
-            "/" | "/again" | "/third" | "/held" => ("200 OK", "text/html", "", INDEX.as_bytes().to_vec()),
+            "/" | "/again" | "/third" | "/held" | "/restored-waits" | "/restored-closed" => {
+                ("200 OK", "text/html", "", INDEX.as_bytes().to_vec())
+            }
             "/hsts" => (
                 "200 OK",
                 "text/html",
@@ -1073,6 +1075,25 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         page::close(&tab);
     }
 
+    fn save_tab_history(scratch: &Path, tab: &TabId, url: &str) {
+        let hex = |text: &str| text.bytes().map(|b| format!("{b:02X}")).collect::<String>();
+        let folder = scratch
+            .join("Chromium")
+            .join("WebKit Tab History")
+            .join(format!("p{}", hex("native-test")));
+        let _ = std::fs::create_dir_all(&folder);
+        let saved = serde_json::json!({
+            "version": 1,
+            "url": url,
+            "state": "bm90LWEtc2Vzc2lvbg==",
+        });
+        let _ = std::fs::write(folder.join(hex(tab.as_str())), saved.to_string());
+    }
+
+    fn requested(server: &Server, path: &str) -> bool {
+        server.requests.lock().is_ok_and(|r| r.contains(path))
+    }
+
     fn never_loaded(web: &AnyObject) -> bool {
         unsafe {
             let url: *mut AnyObject = msg_send![web, URL];
@@ -1472,6 +1493,45 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
                 |view| unsafe { objc2::rc::Retained::retain(view.0.cast::<AnyObject>()) },
             );
         page::close(&early_tab);
+        let restored_seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let restored_closed_tab = TabId::new("native-restored-closed");
+        let restored_tab = TabId::new("native-restored-waits");
+        save_tab_history(
+            &scratch,
+            &restored_closed_tab,
+            &format!("{base}/restored-closed"),
+        );
+        save_tab_history(&scratch, &restored_tab, &format!("{base}/restored-waits"));
+        let restored_closed_view: Option<objc2::rc::Retained<AnyObject>> = page::open(spec(
+            &restored_closed_tab,
+            format!("{base}/restored-closed"),
+            &restored_seen,
+        ))
+        .and_then(|view| unsafe { objc2::rc::Retained::retain(view.0.cast::<AnyObject>()) });
+        page::close(&restored_closed_tab);
+        let restored_view: Option<objc2::rc::Retained<AnyObject>> = page::open(spec(
+            &restored_tab,
+            format!("{base}/restored-waits"),
+            &restored_seen,
+        ))
+        .and_then(|view| unsafe { objc2::rc::Retained::retain(view.0.cast::<AnyObject>()) });
+        let restored_waited = restored_view.as_deref().is_some_and(never_loaded);
+        let typed_seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let typed_tab = TabId::new("native-typed-waits");
+        let typed_view: Option<objc2::rc::Retained<AnyObject>> =
+            page::open(spec(&typed_tab, String::new(), &typed_seen)).and_then(|view| unsafe {
+                objc2::rc::Retained::retain(view.0.cast::<AnyObject>())
+            });
+        page::load(&typed_tab, &format!("{base}/typed-older"));
+        page::load(&typed_tab, &format!("{base}/typed-newer"));
+        let typed_waited = typed_view.as_deref().is_some_and(never_loaded);
+        let typed_closed_tab = TabId::new("native-typed-closed");
+        let typed_closed_view: Option<objc2::rc::Retained<AnyObject>> =
+            page::open(spec(&typed_closed_tab, String::new(), &typed_seen)).and_then(
+                |view| unsafe { objc2::rc::Retained::retain(view.0.cast::<AnyObject>()) },
+            );
+        page::load(&typed_closed_tab, &format!("{base}/typed-closed"));
+        page::close(&typed_closed_tab);
         let first_load_decided = wait(5, || content_rules::loads_waiting() == 0);
         if rules_waiting {
             run.check(
@@ -1487,6 +1547,56 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             eprintln!("skip a tab closed before its first load (rules were ready at once)");
         }
         drop(kept_view);
+        if rules_waiting {
+            run.check(
+                "a tab restored with its history waits for the content rules before loading",
+                restored_waited,
+            );
+            run.check(
+                "a restored tab closed before its first load never sends its request",
+                first_load_decided
+                    && restored_closed_view.as_deref().is_some_and(never_loaded)
+                    && !requested(&server, "/restored-closed"),
+            );
+        } else {
+            eprintln!(
+                "skip restored tabs waiting for the content rules (rules were ready at once)"
+            );
+        }
+        run.check(
+            "a restored tab loads its page once the content rules settle",
+            wait(20, || requested(&server, "/restored-waits")),
+        );
+        page::close(&restored_tab);
+        drop(restored_closed_view);
+        drop(restored_view);
+        if rules_waiting {
+            run.check(
+                "a typed URL waits for the content rules before loading",
+                typed_waited,
+            );
+            run.check(
+                "a tab closed while its typed URL waits never sends it",
+                first_load_decided
+                    && typed_closed_view.as_deref().is_some_and(never_loaded)
+                    && !requested(&server, "/typed-closed"),
+            );
+        } else {
+            eprintln!("skip typed URLs waiting for the content rules (rules were ready at once)");
+        }
+        run.check(
+            "the newest typed URL loads once the content rules settle",
+            wait(20, || requested(&server, "/typed-newer")),
+        );
+        if rules_waiting {
+            run.check(
+                "a typed URL replaced while waiting for the content rules never goes out",
+                !requested(&server, "/typed-older"),
+            );
+        }
+        page::close(&typed_tab);
+        drop(typed_closed_view);
+        drop(typed_view);
         let seen: Seen = Arc::new(Mutex::new(Vec::new()));
         let tab = TabId::new("native-tab");
         run.check(

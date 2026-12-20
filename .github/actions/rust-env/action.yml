@@ -30,11 +30,14 @@ inputs:
   use_mold:
     default: "false"
   metal:
+    description: "true installs during restore. if-needed returns metal_stamp for the caller to verify after checkout."
     default: "false"
   cache_toolchain:
     default: "true"
   restore_cargo_cache:
     default: "true"
+  skip_defender:
+    default: "false"
   restore_times:
     default: "true"
   times_file:
@@ -44,8 +47,12 @@ outputs:
     value: ${{ steps.cache.outputs.cache-hit || steps.main-cache.outputs.cache-hit }}
   matched_key:
     value: ${{ steps.main-cache.outputs.cache-matched-key || steps.cache.outputs.cache-matched-key }}
+  metal_stamp:
+    value: ${{ runner.os == 'macOS' && inputs.metal == 'if-needed' && 'target/gpui-metal-inputs.sha256' || '' }}
   xcode_build:
     value: ${{ steps.xcode.outputs.build }}
+  cache_suffix:
+    value: ${{ steps.key.outputs.suffix }}
   key_prefix:
     value: ${{ steps.key.outputs.base }}
   lock:
@@ -54,6 +61,8 @@ outputs:
     value: ${{ steps.key.outputs.main_scope }}
   save:
     value: ${{ steps.policy.outputs.save }}
+  fallback_lock_hit:
+    value: ${{ steps.policy.outputs.fallback_lock_hit }}
   main_lock_hit:
     value: ${{ steps.policy.outputs.main_lock_hit }}
 runs:
@@ -111,6 +120,7 @@ runs:
           fi
         fi
         {
+          echo "suffix=$suffix"
           echo "base=$PREFIX$suffix"
           if [ -n "${FALLBACK_PREFIX:-}" ]; then
             echo "fallback_base=$FALLBACK_PREFIX$suffix"
@@ -119,7 +129,7 @@ runs:
           echo "main_scope=$main_scope"
         } >> "$GITHUB_OUTPUT"
     - name: Exclude Rust and the workspace from Windows Defender
-      if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+      if: runner.os == 'Windows' && inputs.skip_defender != 'true'
       shell: powershell
       run: |
         if ((Get-Service WinDefend -ErrorAction SilentlyContinue).Status -ne "Running") {
@@ -235,6 +245,7 @@ runs:
       shell: bash
       env:
         BASE: ${{ steps.key.outputs.base }}
+        FALLBACK_BASE: ${{ steps.key.outputs.fallback_base }}
         LOCK: ${{ inputs.lock_hash }}
         HIT: ${{ steps.cache.outputs.cache-hit || steps.main-cache.outputs.cache-hit }}
         MATCHED: ${{ steps.main-cache.outputs.cache-matched-key || steps.cache.outputs.cache-matched-key }}
@@ -261,8 +272,10 @@ runs:
           echo "main_lock_hit=$main_lock_hit" >> "$GITHUB_OUTPUT"
           exit 0
         fi
-        if [[ "$MATCHED" == "$BASE-main-$LOCK-"* ]]; then
+        if [[ -n "$LOCK" && "$MATCHED" == "$BASE-main-$LOCK-"* ]]; then
           main_lock_hit=true
+        elif [[ -n "$LOCK" && -n "${FALLBACK_BASE:-}" && "$MATCHED" == "$FALLBACK_BASE-main-$LOCK-"* ]]; then
+          echo "fallback_lock_hit=true" >> "$GITHUB_OUTPUT"
         fi
         why="the exact key is already saved"
         if [ "$HIT" != true ]; then
@@ -410,6 +423,18 @@ runs:
       uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
       with:
         tool: cargo-nextest@0.9.114
+    - name: Stage cargo-nextest for caching
+      if: inputs.nextest == 'true' && steps.nextest-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        binary=cargo-nextest
+        if [ "$RUNNER_OS" = Windows ]; then binary+=.exe; fi
+        installed=$(command -v "$binary")
+        mkdir -p "$HOME/.cargo/bin"
+        if [[ ! "$installed" -ef "$HOME/.cargo/bin/$binary" ]]; then
+          cp "$installed" "$HOME/.cargo/bin/$binary"
+        fi
     - if: inputs.nextest == 'true' && steps.nextest-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:

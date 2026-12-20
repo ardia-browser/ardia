@@ -27,6 +27,17 @@ test("no untrusted run in this repository can write a cache a trusted run restor
   assert.deepEqual(checkRepo(ROOT), []);
 });
 
+test("Mac release toolchains only write the Intel key on a main miss after an enabled restore", () => {
+  const { jobs } = parse(readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8"));
+  assert.equal(jobs.preflight.outputs.cache_scope, "${{ github.ref == 'refs/heads/main' }}");
+  const saves = (job) => jobs[job].steps.filter((step) => step.uses?.startsWith("actions/cache/save@") && step.with.path === "${{ steps.cargo-inputs.outputs.path }}");
+  assert.deepEqual(saves("build"), []);
+  const intel = saves("intel-build");
+  assert.equal(intel.length, 1);
+  assert.equal(intel[0].if, "needs.preflight.outputs.cache_scope == 'true' && steps.rustup-cache.outcome == 'success' && steps.rustup-cache.outputs.cache-hit != 'true'");
+  assert.equal(intel[0].with.key, "${{ steps.rustup-cache.outputs.cache-primary-key }}");
+});
+
 test("a matching main lock skips the immutable PR key and only a miss enables the PR restore", () => {
   const action = (name) => parse(readFileSync(new URL(`../../.github/actions/${name}/action.yml`, import.meta.url), "utf8"));
   const rust = action("rust-env");
@@ -104,7 +115,15 @@ test("Linux saves the restored Flatpak paths only after a trusted cache miss and
     assert.equal(save.with.path, restore.with.path);
     assert.equal(save.with.key, "${{ steps.tools-cache.outputs.cache-primary-key }}");
     for (const step of [prune, save]) assert.equal(evaluate(step.if, "pull_request"), false);
-    const miss = prune.if.replace("success()", "true").replace("steps.tools-cache.outputs.cache-hit", "'false'");
+    let miss = prune.if.replace("success()", "true").replace("steps.tools-cache.outputs.cache-hit", "'false'");
+    if (id !== "gpui-install") {
+      const recheck = steps.find((step) => step.id === "tools-recheck");
+      assert.equal(recheck.with["lookup-only"], true);
+      assert.equal(recheck.with.key, save.with.key);
+      assert.equal(recheck.with.path, save.with.path);
+      assert.equal(evaluate(miss.replace("steps.tools-recheck.outputs.cache-hit", "'true'"), "push"), false);
+      miss = miss.replace("steps.tools-recheck.outputs.cache-hit", "'false'");
+    }
     assert.equal(evaluate(miss.replace("matrix.suite", "'flatpak-ubuntu'"), "push"), true);
     if (id === "gpui-install") assert.equal(evaluate(miss.replace("matrix.suite", "'flatpak-fedora'"), "push"), false);
     assert.equal(evaluate(prune.if.replace("steps.tools-cache.outputs.cache-hit", "'true'"), "push"), false);

@@ -16,17 +16,20 @@ on:
       - "packages/phone/android/**"
       - "packages/phone/src/materialSchemes.ts"
       - "scripts/mobile/build-android-core.sh"
+      - "scripts/lib/cargo-path.sh"
       - "packages/core/src/tlds.ts"
       - "packages/core/src/bangList.json"
       - "packages/core/src/androidRelease.ts"
       - "scripts/phonon/**"
       - "crates/ardia-mobile/**"
+      - "crates/ardia-browsing-core/**"
       - "crates/ardia-mobile-store/**"
       - "crates/ardia-mobile-sync/**"
       - "crates/ardia-omnibox/**"
       - "crates/ardia-theme/**"
       - "crates/ardia-content-rules/**"
       - "crates/ardia-sync-merge/**"
+      - "crates/ardia-sync-protocol/**"
       - "crates/ardia-uniffi-bindgen/**"
       - "packages/core-rs/Cargo.toml"
       - "packages/core-rs/crates/ardia-ffi/**"
@@ -42,6 +45,7 @@ on:
       - "deny.toml"
       - "rust-toolchain.toml"
       - ".github/workflows/mobile-core.yml"
+      - ".config/nextest.toml"
   push:
     branches: [main]
     paths: *mobile
@@ -56,7 +60,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  MOBILE_CRATES: -p ardia-mobile -p ardia-content-rules -p ardia-mobile-store -p ardia-mobile-sync -p ardia-omnibox -p ardia-sync-merge -p ardia-uniffi-bindgen
+  MOBILE_CRATES: -p ardia-mobile -p ardia-browsing-core -p ardia-content-rules -p ardia-mobile-store -p ardia-mobile-sync -p ardia-omnibox -p ardia-sync-merge -p ardia-sync-protocol -p ardia-uniffi-bindgen
 
 jobs:
   gate:
@@ -141,12 +145,14 @@ jobs:
               - "packages/core/src/tlds.ts"
               - "packages/core/src/bangList.json"
               - "crates/ardia-mobile/**"
+              - "crates/ardia-browsing-core/**"
               - "crates/ardia-mobile-store/**"
               - "crates/ardia-mobile-sync/**"
               - "crates/ardia-omnibox/**"
               - "crates/ardia-theme/**"
               - "crates/ardia-content-rules/**"
               - "crates/ardia-sync-merge/**"
+              - "crates/ardia-sync-protocol/**"
               - "crates/ardia-uniffi-bindgen/**"
               - "packages/core-rs/Cargo.toml"
               - "packages/core-rs/crates/ardia-ffi/**"
@@ -160,6 +166,7 @@ jobs:
               - "deny.toml"
               - "rust-toolchain.toml"
               - ".github/workflows/mobile-core.yml"
+              - ".config/nextest.toml"
             ios_native:
               - "apps/iphone/App/**"
               - "apps/iphone/Ardia.xcodeproj/**"
@@ -175,6 +182,7 @@ jobs:
               - "crates/ardia-mobile/**"
               - "crates/ardia-uniffi-bindgen/**"
               - "scripts/mobile/build-core.sh"
+              - "scripts/lib/cargo-path.sh"
               - ".github/workflows/mobile-core.yml"
             android_native:
               - "apps/android/**"
@@ -186,6 +194,7 @@ jobs:
               - "crates/ardia-mobile/**"
               - "crates/ardia-uniffi-bindgen/**"
               - "scripts/mobile/build-android-core.sh"
+              - "scripts/lib/cargo-path.sh"
               - ".github/workflows/mobile-core.yml"
 
   rust:
@@ -209,11 +218,13 @@ jobs:
           persist-credentials: false
           filter: blob:none
           sparse-checkout: |
+            .config
             .github/actions
             crates
             packages/core
             packages/core-rs
             scripts/ci
+            scripts/lib
             scripts/security
             third_party
       - uses: ./.github/actions/tune-runner
@@ -238,7 +249,7 @@ jobs:
       - name: Test
         run: |
           read -ra crates <<< "$MOBILE_CRATES"
-          cargo nextest run --locked "${crates[@]}"
+          cargo nextest run --locked --profile ci "${crates[@]}"
           cargo test --locked --doc "${crates[@]}"
       - name: Install cargo-deny
         env:
@@ -299,6 +310,7 @@ jobs:
             third_party
             scripts/mobile
             scripts/ci
+            scripts/lib
       - uses: ./.github/actions/tune-runner
       - name: Pre-boot iOS Simulator
         run: |
@@ -312,7 +324,7 @@ jobs:
             packages/mobile-core/ArdiaMobileFFI.xcframework
             packages/mobile-core/Sources/ArdiaMobile/ArdiaMobile.swift
             packages/mobile-core/.inputs-hash
-          key: mobile-core-xcframework-sim-mobile-ci-v1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/mobile/build-core.sh', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
+          key: mobile-core-xcframework-sim-mobile-ci-v1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/mobile/build-core.sh', 'scripts/lib/cargo-path.sh', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
       - id: cas-key
         env:
           PREBUILT_KEY: ${{ steps.prebuilt.outputs.cache-primary-key }}
@@ -472,6 +484,7 @@ jobs:
             packages/mobile-core
             packages/phone
             scripts/ci
+            scripts/lib
             scripts/mobile
             scripts/phonon
             third_party
@@ -486,7 +499,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: packages/mobile-core/android/core
-          key: mobile-core-android-prebuilt-arm64-mobile-ci-v1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/mobile/build-android-core.sh', 'packages/mobile-core/android/uniffi.toml', 'packages/mobile-core/android/core.properties', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
+          key: mobile-core-android-prebuilt-arm64-mobile-ci-v1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/mobile/build-android-core.sh', 'scripts/lib/cargo-path.sh', 'packages/mobile-core/android/uniffi.toml', 'packages/mobile-core/android/core.properties', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
       - id: env
         if: steps.prebuilt.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust-env

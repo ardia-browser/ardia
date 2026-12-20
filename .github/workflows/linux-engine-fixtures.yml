@@ -17,6 +17,7 @@ on:
       - "packages/ardiacore/scripts/**"
       - "crates/ardia-app/src/content_blocker/scripts.rs"
       - "crates/ardia-app/src/control_signals.rs"
+      - "crates/ardia-app/src/control_signals/**"
       - "crates/ardia-app/src/ipc.rs"
       - "crates/ardia-app/src/launch_open.rs"
       - "crates/ardia-app/src/linux_update_kind.rs"
@@ -55,6 +56,7 @@ on:
       - "engine/chromium/**"
       - "engine/patches/**"
       - "engine/engine-key.*"
+      - "engine/desktop-unsupported-ops.json"
       - "scripts/engine/linux-fixtures.sh"
       - "scripts/ci/tsx-test-loader.mjs"
       - "scripts/ci/linux-fixture-scope.mjs"
@@ -220,6 +222,7 @@ jobs:
             /apps/site/src/content/release-notes/
             /crates/ardia-app/src/*.rs
             /crates/ardia-app/src/content_blocker/scripts.rs
+            /crates/ardia-app/src/control_signals/
             /crates/ardia-app/src/live/
             /crates/ardia-app/src/notifications/
             /crates/ardia-app/src/system_setup/

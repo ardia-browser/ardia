@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,22 @@ class MacosLintTest(unittest.TestCase):
         }
         self.packages["crates/ardia-app"]["dependencies"].append({"path": str(planner.ROOT / "crates/ardia-ui")})
 
+    def test_only_warm_app_scopes_use_the_clippy_feature_unifier(self):
+        packages = planner.cargo_packages()
+        full = planner.plan(packages, [], full=True)
+        for platform, path, scoped in (
+            ("macos", "crates/ardia-webkit/src/lib.rs", "macos_lint_crates_csv"),
+            ("linux", "crates/ardia-app/src/lib.rs", "crates_csv"),
+            ("windows", "crates/ardia-app/src/windows/view.rs", "windows_lint_crates_csv"),
+        ):
+            warm = f"warm_{platform}_lint_crates_csv"
+            partial = planner.plan(packages, [path], land=True)
+            self.assertIn("ardia-app", partial[scoped].split(","))
+            self.assertEqual(partial[warm], partial[scoped] + ",ardia-test-features")
+            self.assertEqual(full[warm], full[scoped])
+            self.assertEqual(planner.plan(packages, [])[warm], "none")
+        self.assertEqual(planner.warm_lint_crates_csv({"ardia-hotpatch"}, "all"), "all")
+
     def test_planner_changes_run_only_the_planner_and_preserve_mixed_scopes(self):
         paths = ["scripts/ci/gpui-plan.py", "scripts/ci/gpui-plan.test.py", "scripts/ci/gpui-tests.test.py"]
         for other in ([], ["crates/ardia-app/src/view_mac.rs"]):
@@ -38,7 +55,7 @@ class MacosLintTest(unittest.TestCase):
 
     def test_package_builds_ignore_test_and_mac_inputs_but_keep_production_sources(self):
         for platform in ("windows", "linux"):
-            paths = ["crates/ardia-app-host/tests/fake_engine.rs", "crates/ardia-engine/src/tests.rs",
+            paths = ["crates/ardia-app-host/tests/fake_engine/main.rs", "crates/ardia-engine/src/tests.rs",
                      f"crates/ardia-engine/src/{platform}_tests.rs", "engine/ardiacore-linux/tests/test.py",
                      "crates/ardia-engine/src/macos/bridge.mm", "engine/Panel.swift", "engine/View.mm"]
             self.assertEqual(planner.package_cfg_candidates(platform, paths), [])
@@ -46,6 +63,16 @@ class MacosLintTest(unittest.TestCase):
             self.assertTrue(planner.package_depth(platform, paths + ["crates/ardia-engine/src/lib.rs"])["build"])
             linux = ["engine/ardiacore-linux/src/view.cc"]
             self.assertEqual(planner.package_depth(platform, linux)["full"], platform == "linux")
+
+    def test_every_scripts_lib_helper_a_package_workflow_triggers_on_is_a_package_build_input(self):
+        for platform in ("linux", "windows"):
+            workflow = (planner.ROOT / f".github/workflows/{platform}.yml").read_text()
+            triggers = workflow.split("\n  push:")[0]
+            helpers = re.findall(r'^ +- "(scripts/lib/[^"*]+)"$', triggers, re.MULTILINE)
+            self.assertIn("scripts/lib/instance.mjs", helpers, platform)
+            for helper in helpers:
+                self.assertTrue(planner.package_depth(platform, [helper])["build"], f"{platform}: {helper}")
+        self.assertTrue(planner.package_depth("linux", ["scripts/lib/cargo-path.sh"])["build"])
 
     def test_engine_service_registration_is_a_shared_build_input(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -69,6 +96,65 @@ class MacosLintTest(unittest.TestCase):
         scope = planner.plan(planner.cargo_packages(), [], full=True)
         self.assertTrue(scope["run_macos_lint"])
         self.assertEqual(scope["macos_lint_crates_csv"], "ardia-app,ardia-engine,ardia-hotpatch,ardia-webkit")
+
+    def test_mixed_local_file_change_keeps_native_inventory_and_warm_features(self):
+        packages = planner.cargo_packages()
+        portable = "crates/ardia-omnibox/src/local_file.rs"
+        native = "crates/ardia-app/src/shared_folders/macos.rs"
+        for land in (False, True):
+            scope = planner.plan(packages, [portable, native], changes={native: {"macos"}}, land=land)
+            self.assertTrue(scope["run_linux_portable"] and scope["run_macos"])
+            self.assertFalse(scope["macos_all_tests"])
+            self.assertEqual(scope["macos_lint_crates_csv"], "ardia-app")
+            self.assertEqual(scope["warm_macos_lint_crates_csv"], "ardia-app,ardia-test-features")
+            unified = scope["macos_unify_crates_csv"].split(",")
+            self.assertIn("ardia-app", unified)
+            self.assertIn("gpui_macos", unified)
+            self.assertNotIn("ardia-omnibox", unified)
+            self.assertIn("ardia-omnibox", scope["linux_crates_csv"].split(","))
+            self.assertEqual(scope["macos_crates_csv"].split(","), [
+                "ardia-app", "ardia-browsing-core", "ardia-dev-dylib", "ardia-import-readers",
+                "ardia-omnibox", "ardia-state", "ardia-sync", "ardia-ui", "ardia-webkit",
+            ])
+
+    def test_macos_inputs_follow_cfg_land_workspace_and_standalone_runs(self):
+        native = "crates/ardia-app/src/view_mac.rs"
+        engine = "crates/ardia-engine/src/lib.rs"
+        for path in (engine, "crates/ardia-webkit/src/lib.rs", "crates/ardia-ui/src/lib.rs"):
+            paths = [native, path]
+            for changes, land, included in (({}, False, False), ({path: {"macos"}}, False, True),
+                                            ({}, True, True), ({path: {"windows"}}, True, False)):
+                scope = planner.plan(self.packages, paths, changes=changes, land=land)
+                self.assertEqual(path.split("/")[1] in scope["macos_unify_crates_csv"].split(","), included)
+                self.assertIn("ardia-app", scope["macos_unify_crates_csv"].split(","))
+        for paths, full in (([native], False), ([native, engine], True), (["Cargo.toml"], False)):
+            scope = planner.plan(self.packages, paths, full=full)
+            self.assertEqual(scope["macos_all_tests"], paths == [native])
+            self.assertIn("ardia-app", scope["macos_crates_csv"].split(","))
+            if scope["full"]:
+                self.assertEqual(scope["macos_crates_csv"].split(","), sorted(p["name"] for p in self.packages.values()))
+
+    def test_macos_only_builds_the_host_for_direct_stub_edits(self):
+        packages = planner.cargo_packages()
+        stub = "crates/ardia-app-host/src/unsupported.rs"
+        for paths in ([], ["crates/ardia-app/src/view_mac.rs"], ["crates/ardia-ui/src/lib.rs"],
+                      ["third_party/gpui/gpui/src/lib.rs"], [stub], [stub, "crates/ardia-ui/src/lib.rs"]):
+            with self.subTest(paths=paths):
+                scope = planner.plan(packages, paths, full=not paths, land=True)
+                self.assertTrue(scope["run_macos"])
+                for key in ("macos_crates_csv", "macos_unify_crates_csv"):
+                    names = scope[key].split(",")
+                    self.assertEqual("ardia-app-host" in names, stub in paths)
+                    if stub not in paths:
+                        self.assertIn("ardia-app", names)
+
+    def test_non_macos_scopes_keep_the_host_and_skip_the_dev_dylib(self):
+        scope = planner.plan(planner.cargo_packages(), [], full=True)
+        self.assertIn("ardia-dev-dylib", scope["macos_crates_csv"].split(","))
+        for key in ("linux_crates_csv", "linux_unify_crates_csv", "windows_test_crates_csv",
+                    "windows_unify_crates_csv", "windows_lint_crates_csv", "crates_csv", "main_lint_crates_csv"):
+            self.assertIn("ardia-app-host", scope[key].split(","), key)
+            self.assertNotIn("ardia-dev-dylib", scope[key].split(","), key)
 
     def test_app_only_lint_can_reuse_the_main_package_set_without_expanding_tests(self):
         scope = planner.plan(self.packages, ["crates/ardia-app/src/view_mac.rs"])

@@ -670,7 +670,7 @@ impl<'a> Tx<'a> {
                 .map(|_| ()),
             Action::SetSiteMuted { tab, muted } => self.set_site_muted(&tab, muted),
             Action::SetZoom { tab, zoom } => {
-                if !(zoom.is_finite() && (0.25..=5.0).contains(&zoom)) {
+                if !crate::zoom::in_range(zoom) {
                     return Err(ActionError::Invalid("zoom must be between 25% and 500%"));
                 }
                 self.edit_tab(&tab, Topics::TABS, false, |t| t.zoom = zoom)
@@ -1121,7 +1121,7 @@ impl BrowserState {
         plain: bool,
     ) -> Outcome {
         let next = self;
-        if crate::auto_clean_up::settle_changes(next, prev, now, plain) {
+        if crate::auto_clean_up::settle_changes(next, prev, now) {
             out.changes.note(Topics::CLOSED, false);
         }
         if let Some(groups) = crate::shown_tabs::settle_shown_tabs(next, prev) {
@@ -1135,6 +1135,11 @@ impl BrowserState {
         if let Some(settled) = peek::settle_stranded_peeks(next) {
             out.changes.note_settled(next, &settled);
             *next = settled;
+        }
+        for window in &out.changes.windows {
+            if changes::settle_selection(next, window) {
+                out.changes.topics = out.changes.topics | Topics::CHROME;
+            }
         }
         if changes::settle_cast_popovers(
             prev,

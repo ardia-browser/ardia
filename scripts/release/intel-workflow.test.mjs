@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +27,17 @@ test("the Intel engine is fetched with the release checkout's bundler from the t
   const check = step(build, "Intel engine");
   assert.match(check, /echo "ARDIACORE_ENGINE_TABLE=\$table" >> "\$GITHUB_ENV"/);
   assert.match(check, /\$GITHUB_WORKSPACE\/packages\/ardiacore\/prebuilt-engines-mac-x64\.tsv/);
-  const fetch = step(build, "Fetch the Intel engine");
+  assert.match(check, /git -C "\$tree" rev-parse HEAD\)" = "\$PORT_SHA"/);
+  const fetch = step(build, "Start Intel engine download");
+  assert.ok(fetch.indexOf('git fetch') < fetch.indexOf('release_key='));
+  assert.ok(fetch.indexOf('[ "$release_key" = "$key" ]') < fetch.indexOf("start_bg engine"));
+  assert.match(fetch, /key=\$\("\$GPUI_TREE\/engine\/engine-key.sh" --platform macos\)/);
+  assert.match(step(build, "Start Rust toolchain setup"), /start_rustup x86_64-apple-darwin/);
+  const finish = step(build, "Fetch the Intel engine");
+  assert.match(finish, /wait_bg engine\s+framework=\$\(cat "\$prep\/engine.out"\)/);
+  assert.match(finish, /release-eligible.sh --dir/);
+  assert.match(finish, /engine-symbols-published.sh --cpu x64 "\$engine_tag" "\$framework"/);
+  for (const pid of ["p_times", "p_elig", "p_sym"]) assert.ok(finish.includes('wait "$' + pid + '"'));
   assert.match(fetch, /PORT_SHA: \$\{\{ needs\.preflight\.outputs\.port_sha \}\}/);
   assert.match(fetch, /git fetch --no-tags --depth 1 origin "\$PORT_SHA"/);
   assert.match(fetch, /release_key=\$\(engine\/engine-key\.sh --platform macos "\$PORT_SHA"\)\n\s+\[ "\$release_key" = "\$key" \]/);
@@ -56,47 +67,77 @@ test("only fresh Mac packaging jobs import Developer ID and notarize once per ta
     assert.ok(restore >= 0 && keys > restore && pack > keys && cleanup > pack);
     assert.equal(steps[keys].env.ALLOW_MISSING_NOTARY, "${{ inputs.dry_run && '1' || '0' }}");
     const script = steps[pack].run;
-    const prefetch = script.indexOf("prefetch_pid=$!");
-    const notarize = script.indexOf("scripts/release/notarize.sh");
-    const join = script.indexOf('wait "$prefetch_pid"');
-    assert.ok(prefetch > 0 && prefetch < notarize && notarize < join);
-    assert.match(script, /if \[ "\$arch" = x86_64 \] && .*base_feed/);
+    assert.match(steps[restore].run, /finish-archive\.sh .* --developer-id/);
+    assert.doesNotMatch(steps[restore].run, /codesign/);
+    assert.match(script, /export-sign\.sh .*\n.*verify\.sh /);
     assert.equal(steps[pack].if, "steps.signing.outcome == 'success'");
     assert.equal(steps[pack].run.match(/scripts\/release\/notarize\.sh/g)?.length, 1, "single notarization per arch");
     assert.match(steps[pack].run, /xcrun stapler staple "\$app"/);
-    if (name === "sign-package") {
-      assert.doesNotMatch(JSON.stringify(jobs[name]), /SPARKLE_ED_PRIVATE_KEY|appcast\.sh/);
-      assert.ok(!steps.some((s) => s.run?.includes("check-sparkle.sh")));
-    } else {
-      assert.equal(jobs[name].env.APPCAST_DELTA_SKIP_FIRST_APPLY, "1");
-      const appcast = steps.findIndex((s) => s.run?.includes("scripts/release/appcast.sh"));
-      assert.ok(pack < appcast && appcast < cleanup);
-      assert.ok(steps.some((s) => s.run?.includes("check-sparkle.sh")));
-    }
+    assert.doesNotMatch(JSON.stringify(jobs[name]), /SPARKLE_ED_PRIVATE_KEY|appcast\.sh|check-sparkle\.sh|prefetch_pid/);
     assert.ok(steps.some((s) => s.run?.includes("check-packages.sh") && s.env.REQUIRE_STAPLE));
     assert.ok(steps.some((s) => s.with?.name === (name === "sign-package" ? "release-symbols" : "intel-release-symbols")));
   }
 });
 
-test("arm64 deltas use only the Sparkle key and verify updates before upload", () => {
-  const deltas = jobs["appcast-deltas"];
-  assert.equal(deltas["runs-on"], "blacksmith-6vcpu-macos-27");
-  assert.deepEqual(deltas.needs, ["preflight", "sign-package"]);
-  assert.equal(deltas.env.APPCAST_DELTA_SKIP_FIRST_APPLY, "1");
-  assert.doesNotMatch(JSON.stringify(deltas), /MACOS_CERTIFICATE_P12|MACOS_CERTIFICATE_PASSWORD|MACOS_PROVISIONING_PROFILE|NOTARY_KEY/);
-  assert.ok(!deltas.steps.some((s) => s.uses?.includes("actions/cache")));
-  const sparkleKey = deltas.steps.findIndex((s) => s.run === ".github/release/signing.sh sparkle");
-  const buildDeltas = deltas.steps.findIndex((s) => s.run?.includes("scripts/release/appcast.sh"));
-  const deltaCleanup = deltas.steps.findIndex((s) => s.run === ".github/release/signing.sh cleanup");
-  const checkSparkle = deltas.steps.findIndex((s) => s.run?.includes("check-sparkle.sh"));
-  const uploadRelease = deltas.steps.findIndex((s) => s.uses?.includes("upload-artifact") && s.with?.name === "release");
-  assert.ok(sparkleKey >= 0 && buildDeltas > sparkleKey && deltaCleanup > buildDeltas && checkSparkle > deltaCleanup && uploadRelease > checkSparkle);
-  assert.equal(deltas.steps[buildDeltas].if, "steps.sparkle.outcome == 'success'");
+test("Developer ID seals the app only after its unsigned Chromium framework and Swift shims", () => {
+  const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
+  assert.match(read("export-sign.sh"), /export-developer-id\.sh" .*\\\n.*com\.ardia\.browser "\$dist"/);
+  const exporter = read("../lib/export-developer-id.sh");
+  assert.match(exporter, /libardia_translate\.dylib.*libardia_popovers\.dylib.*continue/);
+  assert.match(exporter, /prepare-export\.sh[\s\S]*sign --options runtime --entitlements[\s\S]*codesign --verify --strict/);
+  assert.match(read("prepare-export.sh"), /sign_as "\$identity" "\$fw"[\s\S]*sign_as "\$identity" --options runtime "\$shim_dylib"/);
+  assert.match(read("verify.sh"), /codesign --verify --deep --strict "\$app"/);
 });
+
+test("both ZIP and DMG checks must succeed after key cleanup and before any upload", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "release-layout-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "scripts/release"), { recursive: true });
+  for (const tool of ["package.sh", "check-packages.sh"]) {
+    writeFileSync(join(dir, "scripts/release", tool), `#!/bin/bash
+set -eu
+action="$(basename "$0"):\${!#}"
+echo "$REQUIRE_STAPLE" > "$action"
+[ "$action" != "$FAIL" ]
+`, { mode: 0o755 });
+  }
+  const layout = runStep("sign-package", "Package layout");
+  for (const id of ["sign-package", "intel-sign-package"]) {
+    const { steps } = jobs[id];
+    const index = steps.indexOf(layout);
+    assert.ok(index > steps.findIndex((s) => s.name === "Remove signing"));
+    assert.ok(index < steps.findIndex((s) => s.uses?.includes("upload-artifact")));
+  }
+  for (const FAIL of ["", "package.sh:--zip-only", "check-packages.sh:--dmg-only", "check-packages.sh:--zip-only"]) {
+    const result = spawnSync("bash", ["-ec", layout.run], {
+      cwd: dir, encoding: "utf8", env: { ...process.env, FAIL, DIST: dir, VERSION: "1.2.3", REQUIRE_STAPLE: "1" },
+    });
+    assert.equal(result.status, FAIL ? 1 : 0, result.stderr);
+    assert.equal(readFileSync(join(dir, "check-packages.sh:--dmg-only"), "utf8").trim(), "1");
+  }
+});
+
+for (const prefix of ["", "intel-"]) {
+  test(prefix + "appcast deltas use only the Sparkle key and verify updates before upload", () => {
+    const deltas = jobs[prefix + "appcast-deltas"];
+    assert.equal(deltas["runs-on"], "macos-26");
+    assert.deepEqual(deltas.needs, ["preflight", prefix + "sign-package"]);
+    assert.equal(deltas.env.APPCAST_DELTA_SKIP_FIRST_APPLY, "1");
+    assert.doesNotMatch(JSON.stringify(deltas), /MACOS_CERTIFICATE_P12|MACOS_CERTIFICATE_PASSWORD|MACOS_PROVISIONING_PROFILE|NOTARY_KEY/);
+    assert.ok(!deltas.steps.some((s) => s.uses?.includes("actions/cache")));
+    const sparkleKey = deltas.steps.findIndex((s) => s.run === ".github/release/signing.sh sparkle");
+    const buildDeltas = deltas.steps.findIndex((s) => s.run?.includes("scripts/release/appcast.sh"));
+    const deltaCleanup = deltas.steps.findIndex((s) => s.run === ".github/release/signing.sh cleanup");
+    const checkSparkle = deltas.steps.findIndex((s) => s.run?.includes("check-sparkle.sh"));
+    const uploadRelease = deltas.steps.findIndex((s) => s.uses?.includes("upload-artifact") && s.with?.name === prefix + "release");
+    assert.ok(sparkleKey >= 0 && buildDeltas > sparkleKey && deltaCleanup > buildDeltas && checkSparkle > deltaCleanup && uploadRelease > checkSparkle);
+    assert.equal(deltas.steps[buildDeltas].if, "steps.sparkle.outcome == 'success'");
+  });
+}
 
 test("each identity is removed even on failure before any signed artifact upload", () => {
   const imports = Object.values(jobs).filter((candidate) => candidate.steps?.some((s) => s.run?.includes(".github/release/signing.sh ")));
-  assert.equal(imports.length, 5);
+  assert.equal(imports.length, 6);
   for (const { steps } of imports) {
     const setup = steps.findIndex((s) => s.run?.includes(".github/release/signing.sh "));
     const cleanup = steps.findIndex((s) => s.run === ".github/release/signing.sh cleanup");
@@ -144,23 +185,48 @@ test("release Cargo caches scope on main, fall back to main read-only, and hash 
       });
       assert.equal(result.status, 0, result.stderr);
       const value = readFileSync(output, "utf8").trim();
-      assert.match(value, /^hash=[0-9a-f]{64}$/);
-      return value;
+      const fields = Object.fromEntries(value.split("\n").map((line) => line.split("=")));
+      assert.match(fields.hash, /^[0-9a-f]{64}$/);
+      const toolchain = readFileSync(join(tree, "rust-toolchain.toml"));
+      const digest = createHash("sha256").update(toolchain).digest();
+      assert.equal(fields.toolchain_hash, createHash("sha256").update(digest).digest("hex"));
+      assert.equal(fields.channel, toolchain.toString().match(/channel = "(.*)"/)[1]);
+      assert.equal(fields.path, (process.env.RUSTUP_HOME || "~/.rustup") + "/toolchains/" + fields.channel + "-*");
+      return fields.hash;
     };
     for (const tree of [dir, port]) {
       writeFileSync(join(tree, "Cargo.lock"), "lock");
-      writeFileSync(join(tree, "rust-toolchain.toml"), "toolchain");
+      writeFileSync(join(tree, "rust-toolchain.toml"), 'channel = "1.100.0"');
     }
     const original = hash(dir);
     assert.equal(hash(port), original);
     for (const input of ["Cargo.lock", "rust-toolchain.toml"]) {
-      writeFileSync(join(port, input), "changed");
+      writeFileSync(join(port, input), 'channel = "1.100.1"');
       assert.equal(hash(dir), original);
       assert.notEqual(hash(port), original);
       writeFileSync(join(port, input), readFileSync(join(dir, input)));
     }
     const restore = steps.find((s) => s.id === "gpui-cache");
-    const save = steps.find((s) => s.uses?.startsWith("actions/cache/save@"));
+    const save = steps.find((s) => s.id === "save-gpui-cache");
+    assert.match(save.uses, /^actions\/cache\/save@/);
+    const rust = steps.find((s) => s.id === "rustup-cache");
+    const rustSave = steps.find((s) => s.id === "save-rustup-cache");
+    const toolchainKey = (target) => "rust-toolchain-v2-macOS-ARM64-" + target + "-${{ steps.cargo-inputs.outputs.channel }}-${{ steps.cargo-inputs.outputs.toolchain_hash }}";
+    assert.equal(rust.with.key, toolchainKey(name === "build" ? "host" : "x86_64-apple-darwin"));
+    assert.equal(rust.with.path, "${{ steps.cargo-inputs.outputs.path }}");
+    if (name === "intel-build") {
+      const start = steps.find((s) => s.run?.includes("start_bg engine"));
+      const metal = steps.find((s) => s.id === "metal");
+      for (const s of [hashStep, rust, start, restore, metal, save]) assert.match(s.if, /steps.engine.outputs.available == 'true'/);
+      assert.ok(steps.indexOf(start) < steps.indexOf(rust) && steps.indexOf(rust) < steps.indexOf(restore));
+      assert.match(metal.run, /metal-inputs.py cached/);
+      assert.equal(jobs[name].env.METAL_PROFILE, "x86_64-apple-darwin/release");
+      assert.equal(rust.with["restore-keys"], toolchainKey("host"));
+      assert.equal(rustSave.with.key, "${{ steps.rustup-cache.outputs.cache-primary-key }}");
+      assert.equal(rustSave.with.path, rust.with.path);
+    } else {
+      assert.equal(rustSave, undefined);
+    }
     const scoped = prefix + "-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-";
     const main = prefix + "-true-${{ steps.xcode.outputs.build }}-";
     const locked = "${{ steps.cargo-inputs.outputs.hash }}-";
@@ -174,13 +240,17 @@ test("publish requires every primary gate or promotion, folds Intel in without b
   const { publish } = jobs;
   assert.equal(jobs["intel-publish"], undefined);
   const gates = ["checks", "checks-macos", "sign-package", "appcast-deltas", "gpui-invariants", "gpui-smoke", "gpui-update-smoke"];
-  for (const id of ["preflight", ...gates, "intel-sign-package", "intel-launch"]) assert.ok(publish.needs.includes(id));
+  for (const id of ["preflight", ...gates, "intel-sign-package", "intel-appcast-deltas", "intel-launch"]) assert.ok(publish.needs.includes(id));
   const required = gates.map((id) => "needs." + id + ".result == 'success'").join(" && ");
   assert.equal(publish.if, "${{ !cancelled() && needs.preflight.result == 'success' && ((" + required + ") || needs.preflight.outputs.promoted == 'true') }}");
   const download = runStep("publish", "Download release artifacts in parallel");
   assert.equal(download.env.SOURCE_RUN_ID, "${{ needs.preflight.outputs.source_run_id || github.run_id }}");
   const intelStep = runStep("publish", "Publish the Intel app");
-  assert.equal(intelStep.if, "${{ (needs.intel-sign-package.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel == 'true') }}");
+  assert.equal(intelStep.if, "${{ (needs.intel-sign-package.result == 'success' && needs.intel-appcast-deltas.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel == 'true') }}");
+  assert.equal(runStep("publish", "Check Intel release artifacts").if, intelStep.if);
+  assert.equal(download.env.HAS_INTEL, intelStep.if);
+  for (const key of ["HAS_INTEL_ZIP", "HAS_INTEL_SYMBOLS"]) assert.match(download.env[key], /needs.intel-appcast-deltas.result == 'success'/);
+  assert.equal(jobs["intel-appcast-deltas"].if, jobs["intel-launch"].if);
   assert.equal(intelStep.env.ARDIA_ARCH, "x86_64");
   assert.match(intelStep.run, /--dry-run/);
 });
@@ -191,7 +261,7 @@ test("failed Intel dry runs report validation without claiming publication", (t)
   const summary = join(dir, "summary");
   const report = runStep("publish", "Report missing Intel assets");
   assert.equal(report.if, "${{ failure() && steps.publish-arm64.outcome == 'success' }}");
-  const result = spawnSync("bash", ["-ec", report.run], {
+  const result = spawnSync("bash", ["--norc", "-ec", report.run], {
     env: { DRY_RUN: "true", GITHUB_STEP_SUMMARY: summary },
   });
   assert.equal(result.status, 0);

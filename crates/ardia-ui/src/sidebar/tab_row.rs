@@ -171,7 +171,7 @@ pub(crate) fn row_frame(id: ElementId, indent: f32) -> gpui::Stateful<gpui::Div>
         .relative()
         .flex_none()
         .pl(px(sidebar::ROW_CONTENT_LEFT + indent))
-        .pr(px(sidebar::ROW_TRAILING))
+        .pr(px(row_look::close_inset()))
         .gap(px(TITLE_GAP))
 }
 
@@ -413,7 +413,7 @@ fn title_element_with(
                 max_width: (c.layout.sidebar_width
                     - 2.0 * sidebar::INSET
                     - sidebar::ROW_CONTENT_LEFT
-                    - sidebar::ROW_TRAILING
+                    - row_look::close_inset()
                     - row_look::icon_size(c)
                     - TITLE_GAP)
                     .max(0.0),
@@ -834,7 +834,6 @@ fn close_slot(c: &Chrome, tab: &Tab, active: bool, renaming: bool, hovered: bool
         .when(!renaming && hovered, |this| {
             this.child(
                 div()
-                    .debug_selector(|| "row-close".into())
                     .absolute()
                     .right_0()
                     .top_0()
@@ -843,7 +842,7 @@ fn close_slot(c: &Chrome, tab: &Tab, active: bool, renaming: bool, hovered: bool
                     .opacity(0.)
                     .group_hover(ROW_GROUP, |style| style.opacity(1.))
                     .items_center()
-                    .child(close_button(c, tab)),
+                    .child(close_button(c, tab).selector("row-close")),
             )
         })
         .into_any_element()
@@ -928,18 +927,13 @@ fn keyed_row_wrapper(
         .on_drag_move::<TabDrag>(move |event, window, cx| target.moved(event, window, cx))
         .on_drop(move |drag: &TabDrag, window, cx| drops.drop(drag, window, cx))
         .on_drop({
-            let emit = c.emit.clone();
-            let window_id = c.window.id.clone();
             let shown = c.state.windows.get(&c.window.id).cloned();
             let row = tab.id.clone();
-            move |paths: &gpui::ExternalPaths, window, cx| {
-                let index = shown
+            drag::files_drop(c, move || {
+                shown
                     .as_ref()
-                    .and_then(|w| w.tab_ids.iter().position(|t| t == &row));
-                if let Some(msg) = drag::file_drop(&window_id, index, paths) {
-                    emit.send(msg, window, cx);
-                }
-            }
+                    .and_then(|w| w.tab_ids.iter().position(|t| t == &row))
+            })
         })
         .on_drag_move::<gpui::ExternalItems>({
             let key = c.window.id.as_str().to_owned();
@@ -1079,7 +1073,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
             }
         }))
         .pl(px(sidebar::ROW_CONTENT_LEFT + indent))
-        .pr(px(sidebar::ROW_TRAILING))
+        .pr(px(row_look::close_inset()))
         .rounded(px(row_look::chrome_radius()))
         .flex()
         .items_center()
@@ -1383,12 +1377,17 @@ pub struct PaneShape {
 
 pub fn split_pane_shape() -> PaneShape {
     let height = sidebar::row_height() - PANE_INSET * 2.0;
-    let corner = (row_look::chrome_radius() - PANE_INSET).max(0.0);
+    let outer = row_look::chrome_radius();
+    let close_box = height - PANE_CLOSE_INSET * 2.0;
     PaneShape {
         height,
-        corner,
-        close_box: height - PANE_CLOSE_INSET * 2.0,
-        close_corner: (corner - PANE_CLOSE_INSET).max(0.0),
+        corner: ardia_theme::tokens::concentric(outer, PANE_INSET),
+        close_box,
+        close_corner: ardia_theme::tokens::icon_button::nested_radius(
+            outer,
+            PANE_INSET + PANE_CLOSE_INSET,
+            close_box,
+        ),
     }
 }
 
@@ -1584,7 +1583,7 @@ fn pane_speaker(
             SpeakerBadge {
                 id: "pane-mute",
                 size: (width, side),
-                radius: row_look::close_radius(),
+                radius: row_look::close_radius().min(ardia_theme::tokens::capsule(side)),
                 backing: None,
             },
             glyph,
@@ -2158,15 +2157,7 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
             );
         })
         .on_drop(move |drag: &TabDrag, window, cx| drops.drop(drag, window, cx))
-        .on_drop({
-            let emit = c.emit.clone();
-            let window_id = c.window.id.clone();
-            move |paths: &gpui::ExternalPaths, window, cx| {
-                if let Some(msg) = drag::file_drop(&window_id, None, paths) {
-                    emit.send(msg, window, cx);
-                }
-            }
-        })
+        .on_drop(drag::files_drop(c, || None))
         .on_drag_move::<gpui::ExternalItems>({
             let key = c.window.id.as_str().to_owned();
             move |event, window, _| {
@@ -2289,7 +2280,7 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
                 .child(
                     div()
                         .absolute()
-                        .right(px(sidebar::ROW_TRAILING))
+                        .right(px(row_look::close_inset()))
                         .top_0()
                         .bottom_0()
                         .flex()
@@ -2302,6 +2293,7 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
                                     })
                                     .child(
                                         IconButton::new("new-tab-overflow", Icon::ChevronDown, c.p)
+                                            .selector("new-tab-overflow")
                                             .glyph(ardia_theme::tokens::icon_button::S.glyph)
                                             .square(
                                                 row_look::CLOSE_BOX,
@@ -2337,7 +2329,7 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
 
 pub fn new_tab_press_right(show_tab_menu_button: bool) -> f32 {
     if show_tab_menu_button {
-        sidebar::ROW_TRAILING + row_look::CLOSE_BOX + sidebar::ROW_TRAILING
+        row_look::close_inset() + row_look::CLOSE_BOX + sidebar::ROW_TRAILING
     } else {
         sidebar::ROW_TRAILING * 2.0
     }

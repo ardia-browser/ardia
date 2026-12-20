@@ -194,6 +194,16 @@
       "checks": []
     },
     {
+      "id": "chromium-page-message:pipCaptions",
+      "detected": false,
+      "source": "frame",
+      "guard": "macOS consumes captions locally for the active video PiP session from the main or a known live media frame. JSON is capped at 8192 UTF-16 units and plain text at 1024. A displayed cue stays bound to its sender until cleared.",
+      "checks": [
+        "crates/ardia-engine/src/macos/pip/ACPiPHost.mm",
+        "crates/ardia-engine/tests/pip_document_window.mm"
+      ]
+    },
+    {
       "id": "chromium-page-message:nowPlaying",
       "source": "frame",
       "guard": "Held with a byte cap; drives the media UI only",
@@ -514,7 +524,7 @@
         "crates/ardia-webkit/src/context_menu.rs#pub fn file_stem",
         "crates/ardia-webkit/src/context_menu.rs#pub fn frame_file_name",
         "crates/ardia-webkit/src/context_menu.rs#pub fn png_of_data_url",
-        "crates/ardia-app/src/context_menu_share.rs#fn shared_images_get_a_safe_name_and_only_the_newest_stay",
+        "crates/ardia-app/src/context_menu_share/tests.rs#fn shared_images_get_a_safe_name_and_only_the_newest_stay",
         "crates/ardia-app/src/webkit/context_menu.rs#fn the_shared_hostile_inputs_give_a_plain_png_name_and_decode_only_png_data_urls"
       ]
     },
@@ -784,10 +794,10 @@
         "crates/ardia-app/src/relaunch/mod.rs#pub(crate) fn from_launch(",
         "crates/ardia-app/src/relaunch/tests.rs#fn restart_uses_the_last_explicit_selector_before_the_engine_separator",
         "crates/ardia-app/src/relaunch/windows.rs#fn windows_forwards_only_effective_restart_flags_as_literal_arguments",
-        "crates/ardia-app/src/relaunch/unix.rs#fn linux_program(",
+        "crates/ardia-app/src/relaunch/linux.rs#fn linux_program(",
         "crates/ardia-app/src/relaunch/unix.rs#fn start(",
         "crates/ardia-app/src/relaunch/windows.rs#fn start(",
-        "crates/ardia-app/src/relaunch/tests.rs#fn linux_uses_the_running_package_and_rejects_unsafe_images",
+        "crates/ardia-app/src/relaunch/linux.rs#fn linux_uses_the_running_package_and_rejects_unsafe_images",
         "crates/ardia-app/src/relaunch/windows.rs#fn windows_requires_an_executable_and_passes_the_folder_literally"
       ],
       "detected": false
@@ -1316,7 +1326,7 @@
       "checks": [
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_open_urls.cc#Activation LinkActivation(",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_launch_urls.cc#linux_open_urls::LinkActivation(",
-        "crates/ardia-engine/src/bridge_event.rs#external_links_accept_only_bounded_activation_tokens_and_honor_no_focus",
+        "crates/ardia-engine/src/platform/linux.rs#external_links_accept_only_bounded_activation_tokens_and_honor_no_focus",
         "crates/ardia-app/src/coordinator/tests.rs#external_activation_follows_the_routed_window_unless_focus_is_suppressed",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#Outcome ClaimEngine(",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#Outcome HandOffAfterSingleton(",
@@ -1454,7 +1464,7 @@
         "crates/ardia-app/src/control_peer/mod.rs#pub fn acts_for_others(&self)",
         "crates/ardia-app/src/control_peer/mod.rs#a_macos_relay_or_code_host_is_never_remembered_by_identifier_team_or_cdhash",
         "crates/ardia-app/tests/integration/control_doorbell.rs#a_relay_or_code_host_can_only_be_let_in_once_and_asks_again_next_time",
-        "crates/ardia-app/tests/integration/control_doorbell.rs#macos_nc_reaching_the_socket_is_named_by_its_signature_and_only_ever_let_in_once"
+        "crates/ardia-app/tests/integration/macos_integration/real_peers.rs#macos_nc_reaching_the_socket_is_named_by_its_signature_and_only_ever_let_in_once"
       ],
       "detected": false
     },
@@ -1884,36 +1894,40 @@
       ]
     },
     {
-      "id": "rust-external-drop:ardia-ui/src/window/browser_window.rs",
+      "id": "rust-external-drop:ardia-ui/src/window/file_drop.rs",
       "source": "other-app",
-      "guard": "Files dropped on a regular window or on a page owned by a regular profile: crx_paths installs only when every dropped path is an absolute path to a regular .crx file (a mixed, missing, folder or socket drop installs nothing), never in a private window; on a worker thread stage_dropped_crx opens each file once, checks that descriptor is a regular file of at most 1 GiB and copies from it into a new folder made relative to the DroppedExtensions folder's descriptor, which must be ours, 0700 and not a link; leftovers are reclaimed at launch, and only that staged copy reaches the engine's CrxInstaller, which always shows its install prompt",
+      "guard": "Files dropped on window chrome no closer target claims (root_drop, set on the browser window's root), or on a page owned by a regular profile: sort_dropped_files runs off the UI thread and sends a drop to the installer only when crx_paths finds every dropped path an absolute path to a regular .crx file (a mixed, missing, folder or socket drop installs nothing), never in a private window (FileDrop::message); any other drop opens only regular files, never folders or app bundles, as hostless file:// URLs (see rust-external-drop:ardia-ui/src/window/page_overlays.rs) in new tabs, the first in front; on a worker thread stage_dropped_crx opens each file once, checks that descriptor is a regular file of at most 1 GiB and copies from it into a new folder made relative to the DroppedExtensions folder's descriptor, which must be ours, 0700 and not a link; leftovers are reclaimed at launch, and only that staged copy reaches the engine's CrxInstaller, which always shows its install prompt",
       "checks": [
         "crates/ardia-app/src/extensions.rs#pub(crate) fn install_crx_dropped_on_page",
         "crates/ardia-ui/src/host_data.rs#pub fn crx_paths",
         "crates/ardia-app/src/extensions.rs#pub(crate) fn install_dropped_crx",
         "crates/ardia-ui/src/tests/media.rs#a_drop_installs_nothing_unless_every_file_is_a_crx_on_disk",
+        "crates/ardia-ui/src/window/file_drop.rs#pub fn sort_dropped_files",
+        "crates/ardia-ui/src/tests/file_drop.rs#extensions_dropped_on_the_sidebar_install_only_outside_private_windows",
         "crates/ardia-app/src/extensions/staging/unix.rs#pub fn stage_dropped_crx"
       ],
-      "count": 1
+      "count": 2
     },
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/drag.rs",
       "source": "other-app",
-      "guard": "Drops on the sidebar: file_drop, items_drop and pinned_items_drop (reached from sidebar_link_drop and tile_link_drop) turn files into file:// URLs with file_url (absolute paths only, percent-encoded) and links into http(s) URLs with is_web_drop, read the drag's plain text only when it carries no link, drop repeats with distinct_urls, at most MAX_DROPPED_TABS, and open them as tabs",
+      "guard": "Drops on the sidebar: files_drop (reached from sidebar_file_drop, tab rows and the tab strip) hands file drops to file_drop::open_dropped_files, which keeps only regular files as hostless file:// URLs and sends extensions to the installer (see rust-external-drop:ardia-ui/src/window/file_drop.rs); items_drop and pinned_items_drop (reached from sidebar_link_drop and tile_link_drop) turn files into file:// URLs with file_url (absolute paths only, percent-encoded) and links into http(s) URLs with is_web_drop, read the drag's plain text only when it carries no link, drop repeats with distinct_urls, at most MAX_DROPPED_TABS, and open them as tabs",
       "checks": [
+        "crates/ardia-ui/src/sidebar/drag.rs#pub fn files_drop",
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn dropped_file_urls",
         "crates/ardia-ui/src/sidebar/drag.rs#fn is_web_drop",
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn distinct_urls",
         "crates/ardia-ui/src/window/page_overlays.rs#pub fn file_url"
       ],
-      "count": 11
+      "count": 12
     },
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/mod.rs",
       "source": "other-app",
-      "guard": "The empty sidebar area only tracks where a link drag would land (drag::external_moved); link drops on the docked and floating sidebar panels go through drag::sidebar_link_drop and drag::items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
+      "guard": "The empty sidebar area only tracks where a link drag would land (drag::external_moved); link drops on the docked and floating sidebar panels go through drag::sidebar_link_drop and drag::items_drop, and file drops through drag::sidebar_file_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
       "checks": [
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn sidebar_link_drop",
+        "crates/ardia-ui/src/sidebar/drag.rs#pub fn sidebar_file_drop",
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn items_drop"
       ],
       "count": 1
@@ -1931,33 +1945,35 @@
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/tab_row.rs",
       "source": "other-app",
-      "guard": "Drops on a tab row go through drag::file_drop and drag::items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
+      "guard": "Drops on a tab row go through drag::files_drop and drag::items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
       "checks": [
-        "crates/ardia-ui/src/sidebar/drag.rs#pub fn file_drop",
+        "crates/ardia-ui/src/sidebar/drag.rs#pub fn files_drop",
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn items_drop"
       ],
-      "count": 6
+      "count": 4
     },
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/tab_strip.rs",
       "source": "other-app",
-      "guard": "Drops on the top tab strip go through drag::file_drop and drag::items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
+      "guard": "Drops on the top tab strip go through drag::files_drop and drag::items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
       "checks": [
-        "crates/ardia-ui/src/sidebar/drag.rs#pub fn file_drop",
+        "crates/ardia-ui/src/sidebar/drag.rs#pub fn files_drop",
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn items_drop"
       ],
-      "count": 4
+      "count": 3
     },
     {
       "id": "rust-external-drop:ardia-ui/src/window/page_overlays.rs",
       "source": "other-app",
-      "guard": "Drops on the new tab page: dropped_file_entries keeps existing absolute files as file:// URLs and reads .webloc and .url link files, dropped_entries keeps http(s) links through web_url, at most MAX_DROPPED_TABS, and dropped_inputs passes only local file URLs and trimmed text to the address bar's resolver",
+      "guard": "Drops on the new tab page or an empty split pane: dropped_file_entries keeps only regular files (never folders or app bundles) at absolute paths as hostless file:// URLs built by local_file::local_file_url_of_path (POSIX or Windows drive paths, every byte outside the URL path set percent-encoded, UNC hosts refused) and reads .webloc and .url link files only at paths that pass that same check, dropped_entries keeps http(s) links through web_url, at most MAX_DROPPED_TABS, and dropped_inputs passes only local file URLs and trimmed text to the address bar's resolver",
       "checks": [
         "crates/ardia-ui/src/window/page_overlays.rs#pub fn dropped_file_entries",
+        "crates/ardia-omnibox/src/local_file.rs#pub fn local_file_url_of_path",
+        "crates/ardia-ui/src/tests/file_drop.rs#missing_relative_and_folder_paths_open_nothing",
         "crates/ardia-ui/src/window/page_overlays.rs#pub fn web_url",
         "crates/ardia-ui/src/window/page_overlays.rs#pub fn dropped_inputs"
       ],
-      "count": 4
+      "count": 3
     },
     {
       "id": "rust-external-drop:ardia-ui/src/primitives/text_input.rs",
@@ -2321,7 +2337,7 @@
         "crates/ardia-app/src/ipc.rs#pub(crate) fn control_admits",
         "crates/ardia-app/src/control_ops.rs#pub fn openable_url",
         "crates/ardia-app/src/ipc.rs#fn alias_url",
-        "crates/ardia-app/tests/integration/coordinator.rs#the_socket_aliases_take_only_what_tabs_navigate_takes",
+        "crates/ardia-app/tests/integration/coordinator/macos.rs#the_socket_aliases_take_only_what_tabs_navigate_takes",
         "crates/ardia-app/src/control_ops/tab_engine.rs#pub fn checked_input",
         "crates/ardia-app/src/control_ops/tab_engine_act.rs#pub fn checked_act_params",
         "crates/ardia-app/src/control_ops/redact.rs#pub fn redact_text",
@@ -2702,7 +2718,7 @@
         "crates/ardia-app/src/control_ops/dev.rs#pub fn refusal",
         "crates/ardia-app/src/dev_hot_tokens/mod.rs#pub fn allowed",
         "crates/ardia-app/src/dev_hot_tokens/tests.rs#fn dev_tokens_methods_are_refused_without_the_hot_reload_switch",
-        "crates/ardia-app/tests/dev_hot_tokens.rs#fn dev_tokens_set_applies_and_reloads_windows_within_the_ceiling"
+        "crates/ardia-app/tests/integration/dev_hot_tokens.rs#fn dev_tokens_set_applies_and_reloads_windows_within_the_ceiling"
       ],
       "count": 3
     },
@@ -3775,12 +3791,13 @@
     {
       "id": "engine-bridge:resizeAck",
       "source": "page",
-      "guard": "A page decides how long its own resizes take to acknowledge, so the resizeAck timing is page-influenced. ArdiaCore measures it itself (ResizeAckWatch, from Chromium sending a width change to that same widget's next visual-properties ack, dropped on navigation, renderer exit, hiding or a new main frame, and the first ack after a hide that interrupted a resize is discarded rather than reported); the page never supplies the number. decode_bridge_value drops a resizeAck whose ms is missing, not a number, negative or not finite, and ResizeAcks caps a sample at 60 s and forgets it when the tab navigates to a new document, its renderer exits, it closes or is unbound, and an event overflow forgets every sample (resync) or those of unbound tabs. The only effect is choosing which of two layouts a dock slide uses for that page (held at one width or resized every frame); it never reaches the page, the network or telemetry beyond a bucketed timing",
+      "guard": "A page decides how long its own resizes take to acknowledge, so the resizeAck timing is page-influenced. ArdiaCore measures it itself (ResizeAckWatch, from Chromium sending a width change to that same widget's next visual-properties ack, dropped on navigation, renderer exit, hiding or a new main frame, and the first ack after a hide that interrupted a resize is discarded rather than reported); the page never supplies the number. decode_bridge_value drops a resizeAck whose ms is missing, not a number, negative or not finite, and ResizeAcks caps a sample at 60 s and forgets it when the tab navigates to a new document, its renderer exits, it closes or is unbound, and an event overflow forgets every sample (resync) or those of unbound tabs. Only a page shown alone can use its own timing to skip intermediate layouts during a dock slide. Split panes always resize together independently of page timings. Pages never receive the sample. Only a bucketed timing can reach consented telemetry.",
       "checks": [
         "engine/ardiacore/src/ardia/core/ac_resize_acks.cc#DropPending",
         "crates/ardia-engine/src/bridge_event.rs#\"resizeAck\" => EngineEvent::ResizeAcked",
         "crates/ardia-app/src/resize_acks.rs#LONGEST_ACK",
-        "crates/ardia-ui/src/window/browser_window.rs#fn slowest_resize_ack("
+        "crates/ardia-ui/src/window/dock_motion.rs#fn single_page_resize_ack(",
+        "crates/ardia-ui/src/tests/interactive_motion.rs#fn dock_slide_split_widths_are_independent_of_pane_latency("
       ],
       "detected": false
     },

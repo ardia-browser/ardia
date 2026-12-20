@@ -26,6 +26,7 @@
 #include "ardia/desktop/ac_desktop_extension_view.h"
 #include "ardia/desktop/ac_desktop_extension_view_policy.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
+#include "ardia/desktop/ac_desktop_ruleset_hold.h"
 #include "ardia/desktop/ac_desktop_profile_ops.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
@@ -160,6 +161,7 @@
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "ui/aura/client/capture_client.h"
 #include "ui/aura/env.h"
 #include "ui/aura/window.h"
 #include "ui/base/base_window.h"
@@ -615,6 +617,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
 
     TheLifecycle().BeginStart(std::this_thread::get_id());
+    ardia::desktop::InstallDesktopNavigationHold();
     ac_engine_set_event_sink(&LinuxAppHost::OnEngineServiceEvent, nullptr);
     ardia::desktop::InstallDesktopExtensionInstallPrompt(base::BindRepeating(
         [](base::WeakPtr<LinuxAppHost> host, base::DictValue event) {
@@ -1791,7 +1794,23 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
   }
 
+  static void ReleaseBrowserCapture(Browser* browser) {
+    ui::BaseWindow* window = browser ? browser->GetWindow() : nullptr;
+    aura::Window* native = window ? window->GetNativeWindow() : nullptr;
+    aura::Window* root = native ? native->GetRootWindow() : nullptr;
+    aura::client::CaptureClient* capture_client =
+        root ? aura::client::GetCaptureClient(root) : nullptr;
+    if (!capture_client) {
+      return;
+    }
+    aura::Window* capture = capture_client->GetCaptureWindow();
+    if (capture && root->Contains(capture)) {
+      capture_client->ReleaseCapture(capture);
+    }
+  }
+
   void HidePage(Browser* browser, HostedBrowser& hosted, bool reparent_to_root) {
+    ReleaseBrowserCapture(browser);
     if (hosted.parent != 0) {
       auto wanted = keyboard_wanted_.find(hosted.parent);
       if (wanted != keyboard_wanted_.end() && wanted->second == hosted.shown) {

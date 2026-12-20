@@ -127,7 +127,7 @@ object ZapScripts {
 (function (selectors, target) {
   var root = document.documentElement;
   if (!root) return 0;
-  var valid = selectors.filter(function (s) { try { document.querySelector(s); return true; } catch (e) { return false; } });
+  var valid = selectors.filter(function (s) { try { document.querySelector(s); document.querySelector(s + " *"); return true; } catch (e) { return false; } });
   var previous = window.__ardiaHiddenSheet;
   if (previous) {
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(function (sheet) { return sheet !== previous; });

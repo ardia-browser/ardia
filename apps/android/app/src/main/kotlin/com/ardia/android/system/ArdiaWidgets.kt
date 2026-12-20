@@ -70,9 +70,7 @@ class SearchWidgetUpgradeReceiver : BroadcastReceiver() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val provider = ComponentName(context, SearchWidgetReceiver::class.java)
         for (id in AppWidgetManager.getInstance(context).getAppWidgetIds(provider)) {
-            if (!SearchWidgetStyleStore.contains(context, id)) {
-                SearchWidgetStyleStore.write(context, id, SearchWidgetStyle())
-            }
+            SearchWidgetStyleStore.initialize(context, id)
         }
     }
 }

@@ -142,9 +142,7 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                                 !ArdiaWidgets.isSearchWidget(app, appWidgetId) -> finish()
                                 !submitted -> phase = WidgetPhase.Retry
                                 else -> {
-                                    if (firstPlacement && !SearchWidgetStyleStore.contains(app, appWidgetId)) {
-                                        SearchWidgetStyleStore.write(app, appWidgetId, SearchWidgetStyle())
-                                    }
+                                    if (firstPlacement) SearchWidgetStyleStore.initialize(app, appWidgetId)
                                     setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
                                     finish()
                                 }
@@ -228,15 +226,17 @@ private fun SearchWidgetCustomizeScreen(
     var style by remember(appWidgetId) { mutableStateOf(SearchWidgetStyleStore.read(context, appWidgetId)) }
     var resetCount by rememberSaveable { mutableIntStateOf(0) }
     val initialHsl = remember { rgbToHsl(style.customColor) }
-    var hue by remember { mutableStateOf(initialHsl.hue) }
-    var lightness by remember { mutableStateOf(initialHsl.lightness) }
+    var hue by rememberSaveable(appWidgetId) { mutableStateOf(initialHsl.hue) }
+    var lightness by rememberSaveable(appWidgetId) { mutableStateOf(initialHsl.lightness) }
+    var sliderColor by rememberSaveable(appWidgetId) { mutableIntStateOf(style.customColor) }
     DisposableEffect(context, appWidgetId) {
         val unsubscribe = SearchWidgetStyleStore.observe(context, appWidgetId) { latest ->
-            if (latest.customColor != style.customColor && latest.customColor != hslToColor(hue, CUSTOM_SATURATION, lightness)) {
+            if (latest.customColor != sliderColor && latest.customColor != hslToColor(hue, CUSTOM_SATURATION, lightness)) {
                 val hsl = rgbToHsl(latest.customColor)
                 hue = hsl.hue
                 lightness = hsl.lightness
             }
+            sliderColor = latest.customColor
             style = latest
         }
         onDispose { unsubscribe() }

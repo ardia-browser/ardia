@@ -164,10 +164,15 @@ object SearchWidgetStyleStore {
         return { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    fun write(context: Context, appWidgetId: Int, style: SearchWidgetStyle) {
-        preferences(context).edit().putString(key(appWidgetId), style.normalized.toJson()).apply()
+    fun initialize(context: Context, appWidgetId: Int) = initialize(preferences(context), appWidgetId)
+
+    @Synchronized
+    internal fun initialize(prefs: SharedPreferences, appWidgetId: Int) {
+        val key = key(appWidgetId)
+        if (!prefs.contains(key)) prefs.edit().putString(key, SearchWidgetStyle().toJson()).apply()
     }
 
+    @Synchronized
     fun remove(context: Context, appWidgetId: Int) {
         preferences(context).edit().remove(key(appWidgetId)).commit()
     }

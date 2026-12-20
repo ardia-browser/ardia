@@ -5,7 +5,6 @@ import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -42,6 +41,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
@@ -76,7 +77,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.lifecycleScope
 import com.ardia.android.ArdiaRustApp
 import com.ardia.android.R
 import com.ardia.android.theme.ArdiaRustTheme
@@ -110,45 +110,59 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
         val app = application as ArdiaRustApp
         val initial = SearchWidgetStyleStore.read(app, appWidgetId)
         val firstPlacement = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !SearchWidgetStyleStore.contains(app, appWidgetId)
-        var closing = false
-        fun closeEditor() {
-            if (closing) return
-            closing = true
-            lifecycleScope.launch {
-                pendingRefresh?.cancelAndJoin()
-                val submitted = submitWidgetUpdate { ArdiaWidgets.publishSearch(app, appWidgetId) }
-                if (ArdiaWidgets.isSearchWidget(app, appWidgetId)) {
-                    if (submitted) {
-                        if (firstPlacement) SearchWidgetStyleStore.write(app, appWidgetId, initial)
-                        setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
-                    } else {
-                        Toast.makeText(app, R.string.widget_update_failed, Toast.LENGTH_LONG).show()
-                    }
-                }
-                finish()
-            }
-        }
-        if (firstPlacement) {
-            closeEditor()
-            return
-        }
         setContent {
             ArdiaRustTheme(WidgetColors.systemTheme) {
+                var phase by rememberSaveable {
+                    mutableStateOf(if (firstPlacement) WidgetPhase.Submitting else WidgetPhase.Editing)
+                }
+                val closeEditor = { phase = WidgetPhase.Submitting }
                 BackHandler { closeEditor() }
-                SearchWidgetCustomizeScreen(initial, ::closeEditor) { style ->
-                    if (!closing && ArdiaWidgets.isSearchWidget(app, appWidgetId)) {
-                        SearchWidgetStyleStore.write(app, appWidgetId, style)
-                        pendingRefresh?.cancel()
-                        pendingRefresh = app.scope.launch {
-                            delay(150)
-                            ArdiaWidgets.publishSearch(app, appWidgetId)
+                when (phase) {
+                    WidgetPhase.Editing -> SearchWidgetCustomizeScreen(initial, closeEditor) { style ->
+                        if (ArdiaWidgets.isSearchWidget(app, appWidgetId)) {
+                            SearchWidgetStyleStore.write(app, appWidgetId, style)
+                            pendingRefresh?.cancel()
+                            pendingRefresh = app.scope.launch {
+                                delay(150)
+                                ArdiaWidgets.publishSearch(app, appWidgetId)
+                            }
                         }
                     }
+                    WidgetPhase.Submitting -> {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                        LaunchedEffect(appWidgetId) {
+                            pendingRefresh?.cancelAndJoin()
+                            val submitted = submitWidgetUpdate { ArdiaWidgets.publishSearch(app, appWidgetId) }
+                            when {
+                                !ArdiaWidgets.isSearchWidget(app, appWidgetId) -> finish()
+                                !submitted -> phase = WidgetPhase.Retry
+                                else -> {
+                                    if (firstPlacement) SearchWidgetStyleStore.write(app, appWidgetId, initial)
+                                    setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
+                                    finish()
+                                }
+                            }
+                        }
+                    }
+                    WidgetPhase.Retry -> AlertDialog(
+                        onDismissRequest = { finish() },
+                        text = { Text(stringResource(R.string.widget_update_failed)) },
+                        confirmButton = {
+                            TextButton(onClick = closeEditor) { Text(stringResource(R.string.widget_retry)) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { finish() }) { Text(stringResource(android.R.string.cancel)) }
+                        },
+                    )
                 }
             }
         }
     }
 }
+
+private enum class WidgetPhase { Editing, Submitting, Retry }
 
 internal suspend fun submitWidgetUpdate(publish: suspend () -> Boolean): Boolean {
     if (publish()) return true

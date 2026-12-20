@@ -2,6 +2,7 @@
 <resources>
     <bool name="ardia_sync_offered">true</bool>
     <string name="app_name">Ardia Rust</string>
+    <string name="widget_retry">Retry</string>
     <string name="widget_update_failed">Could not update the Search widget. Please try again.</string>
     <string name="widget_customize_title">Customize Search</string>
     <string name="widget_customize_reset">Reset</string>

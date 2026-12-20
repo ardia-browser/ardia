@@ -15,6 +15,20 @@ rule:
         inside:
           stopBy: end
           kind: function_item
-          regex: \bkeyWindow\b
+          has:
+            stopBy: end
+            any:
+              - kind: macro_invocation
+                has:
+                  stopBy: end
+                  kind: identifier
+                  regex: ^keyWindow$
+              - kind: call_expression
+                has:
+                  field: function
+                  kind: field_expression
+                  has:
+                    field: field
+                    regex: ^keyWindow$
     - not:
         matches: in-test-code

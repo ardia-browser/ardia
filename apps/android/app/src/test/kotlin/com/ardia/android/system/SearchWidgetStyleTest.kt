@@ -13,6 +13,21 @@ import org.junit.Test
 
 class SearchWidgetStyleTest {
     @Test
+    fun `a deleted widget cannot acquire a fallback record`() {
+        val prefs = MemorySharedPreferences()
+        assertEquals(false, SearchWidgetStyleStore.recordFallback(prefs, 7) { false })
+        assertTrue(SearchWidgetStyleStore.recoveryIds(prefs).isEmpty())
+        assertEquals(0, prefs.writes)
+    }
+
+    @Test
+    fun `basic layout waits for confirmed recovery work and must submit successfully`() = runTest {
+        assertEquals(false, deferWidgetPlacement({ true }, { false }) { error("unscheduled") })
+        assertEquals(false, deferWidgetPlacement({ true }, { true }) { false })
+        assertTrue(deferWidgetPlacement({ true }, { true }) { true })
+    }
+
+    @Test
     fun `keeping a widget requires a saved recovery record and confirmed work`() = runTest {
         assertEquals(false, deferWidgetPlacement({ false }, { error("missing recovery record") }))
         assertEquals(false, deferWidgetPlacement({ true }, { false }))
@@ -23,7 +38,7 @@ class SearchWidgetStyleTest {
     fun `fallback recovery survives failed publication without any appearance edits`() {
         val prefs = MemorySharedPreferences()
         val before = SearchWidgetStyleStore.snapshot(prefs, 7)
-        assertTrue(SearchWidgetStyleStore.recordFallback(prefs, 7))
+        assertTrue(SearchWidgetStyleStore.recordFallback(prefs, 7) { true })
         SearchWidgetStyleStore.initialize(prefs, 7)
         val current = SearchWidgetStyleStore.snapshot(prefs, 7)
         assertEquals(null, current.version)
@@ -37,7 +52,7 @@ class SearchWidgetStyleTest {
     @Test
     fun `a fallback and a later edit need only one recovery request`() {
         val prefs = MemorySharedPreferences()
-        SearchWidgetStyleStore.recordFallback(prefs, 7)
+        SearchWidgetStyleStore.recordFallback(prefs, 7) { true }
         SearchWidgetStyleStore.update(prefs, 7) { it.copy(transparency = 45) }
         assertEquals(setOf(7), SearchWidgetStyleStore.recoveryIds(prefs))
         assertTrue(SearchWidgetStyleStore.submit(prefs, 7, SearchWidgetStyleStore.snapshot(prefs, 7)) {})

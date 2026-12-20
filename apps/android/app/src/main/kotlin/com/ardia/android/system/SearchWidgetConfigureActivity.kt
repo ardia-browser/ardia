@@ -46,6 +46,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -108,7 +109,6 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
             return
         }
         val app = application as ArdiaRustApp
-        val initial = SearchWidgetStyleStore.read(app, appWidgetId)
         val firstPlacement = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !SearchWidgetStyleStore.contains(app, appWidgetId)
         setContent {
             ArdiaRustTheme(WidgetColors.systemTheme) {
@@ -118,9 +118,9 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                 val closeEditor = { phase = WidgetPhase.Submitting }
                 BackHandler { closeEditor() }
                 when (phase) {
-                    WidgetPhase.Editing -> SearchWidgetCustomizeScreen(initial, closeEditor) { style ->
+                    WidgetPhase.Editing -> SearchWidgetCustomizeScreen(appWidgetId, closeEditor) { change ->
                         if (ArdiaWidgets.isSearchWidget(app, appWidgetId)) {
-                            SearchWidgetStyleStore.write(app, appWidgetId, style)
+                            if (!SearchWidgetStyleStore.update(app, appWidgetId, change)) return@SearchWidgetCustomizeScreen
                             pendingRefresh?.cancel()
                             pendingRefresh = app.scope.launch {
                                 delay(150)
@@ -142,7 +142,9 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                                 !ArdiaWidgets.isSearchWidget(app, appWidgetId) -> finish()
                                 !submitted -> phase = WidgetPhase.Retry
                                 else -> {
-                                    if (firstPlacement) SearchWidgetStyleStore.write(app, appWidgetId, initial)
+                                    if (firstPlacement && !SearchWidgetStyleStore.contains(app, appWidgetId)) {
+                                        SearchWidgetStyleStore.write(app, appWidgetId, SearchWidgetStyle())
+                                    }
                                     setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
                                     finish()
                                 }
@@ -217,16 +219,27 @@ private fun hslToColor(hue: Float, saturation: Float, lightness: Float): Int {
 }
 
 @Composable
-private fun SearchWidgetCustomizeScreen(initial: SearchWidgetStyle, onBack: () -> Unit, onSave: (SearchWidgetStyle) -> Unit) {
-    var style by remember { mutableStateOf(initial) }
+private fun SearchWidgetCustomizeScreen(
+    appWidgetId: Int,
+    onBack: () -> Unit,
+    update: ((SearchWidgetStyle) -> SearchWidgetStyle) -> Unit,
+) {
+    val context = LocalContext.current
+    var style by remember(appWidgetId) { mutableStateOf(SearchWidgetStyleStore.read(context, appWidgetId)) }
     var resetCount by rememberSaveable { mutableIntStateOf(0) }
-    val initialHsl = remember { rgbToHsl(initial.customColor) }
-    var hue by rememberSaveable { mutableStateOf(initialHsl.hue) }
-    var lightness by rememberSaveable { mutableStateOf(initialHsl.lightness) }
-    fun update(next: SearchWidgetStyle) {
-        if (next == style) return
-        style = next
-        onSave(next)
+    val initialHsl = remember { rgbToHsl(style.customColor) }
+    var hue by remember { mutableStateOf(initialHsl.hue) }
+    var lightness by remember { mutableStateOf(initialHsl.lightness) }
+    DisposableEffect(context, appWidgetId) {
+        val unsubscribe = SearchWidgetStyleStore.observe(context, appWidgetId) { latest ->
+            if (latest.customColor != style.customColor && latest.customColor != hslToColor(hue, CUSTOM_SATURATION, lightness)) {
+                val hsl = rgbToHsl(latest.customColor)
+                hue = hsl.hue
+                lightness = hsl.lightness
+            }
+            style = latest
+        }
+        onDispose { unsubscribe() }
     }
     fun reset() {
         val defaults = SearchWidgetStyle()
@@ -234,9 +247,8 @@ private fun SearchWidgetCustomizeScreen(initial: SearchWidgetStyle, onBack: () -
         hue = hsl.hue
         lightness = hsl.lightness
         resetCount++
-        update(defaults)
+        update { defaults }
     }
-    val context = LocalContext.current
     val dark = isSystemInDarkTheme()
     val look = remember(context) { SystemStore.shared(context).loadSnapshot().look }
     val colors = remember(context, look, style, dark) { WidgetColors.search(context, look, style).resolve(dark) }
@@ -279,21 +291,21 @@ private fun SearchWidgetCustomizeScreen(initial: SearchWidgetStyle, onBack: () -
                     key(resetCount) {
                         CustomizeSection(stringResource(R.string.widget_customize_icon)) {
                             IconChooser(style.icon, style.iconStyle) { icon, variant ->
-                                update(style.copy(icon = icon, iconStyle = variant))
+                                update { it.copy(icon = icon, iconStyle = variant) }
                             }
                         }
                         CustomizeSection(stringResource(R.string.widget_customize_theme)) {
-                            ThemeChooser(style, look, dark) { update(style.copy(theme = it)) }
+                            ThemeChooser(style, look, dark) { theme -> update { it.copy(theme = theme) } }
                         }
                     }
                     if (style.theme == SearchWidgetTheme.Custom) {
                         CustomColorSliders(hue, lightness) { nextHue, nextLightness ->
                             hue = nextHue
                             lightness = nextLightness
-                            update(style.copy(customColor = hslToColor(hue, CUSTOM_SATURATION, lightness)))
+                            update { it.copy(customColor = hslToColor(hue, CUSTOM_SATURATION, lightness)) }
                         }
                     }
-                    TransparencyChooser(style.transparency) { update(style.copy(transparency = it)) }
+                    TransparencyChooser(style.transparency) { alpha -> update { it.copy(transparency = alpha) } }
                 }
             }
         }

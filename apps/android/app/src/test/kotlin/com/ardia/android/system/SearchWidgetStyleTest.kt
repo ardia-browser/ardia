@@ -1,6 +1,7 @@
 package com.ardia.android.system
 
 import androidx.compose.ui.graphics.Color
+import com.ardia.android.testing.MemorySharedPreferences
 import com.ardia.design.ColorMath
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
@@ -11,6 +12,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchWidgetStyleTest {
+    @Test
+    fun `interleaved editor changes preserve the other editors latest fields`() {
+        val prefs = MemorySharedPreferences()
+        val changeTheme = { style: SearchWidgetStyle -> style.copy(theme = SearchWidgetTheme.Dark) }
+        SearchWidgetStyleStore.update(prefs, 7) { it.copy(transparency = 45) }
+        SearchWidgetStyleStore.update(prefs, 7, changeTheme)
+        SearchWidgetStyleStore.update(prefs, 7) {
+            assertEquals(SearchWidgetStyle(theme = SearchWidgetTheme.Dark, transparency = 45), it)
+            it
+        }
+        assertEquals(2, prefs.writes)
+    }
+
     @Test
     fun `widget configuration is private to the Android mediated handoff`() {
         val xml = DocumentBuilderFactory.newInstance().newDocumentBuilder()

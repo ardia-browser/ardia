@@ -141,6 +141,29 @@ object SearchWidgetStyleStore {
     fun read(context: Context, appWidgetId: Int): SearchWidgetStyle =
         SearchWidgetStyle.fromJson(preferences(context).getString(key(appWidgetId), null))
 
+    fun update(context: Context, appWidgetId: Int, change: (SearchWidgetStyle) -> SearchWidgetStyle): Boolean =
+        update(preferences(context), appWidgetId, change)
+
+    @Synchronized
+    internal fun update(prefs: SharedPreferences, appWidgetId: Int, change: (SearchWidgetStyle) -> SearchWidgetStyle): Boolean {
+        val key = key(appWidgetId)
+        val latest = SearchWidgetStyle.fromJson(prefs.getString(key, null))
+        val next = change(latest).normalized
+        if (next == latest) return false
+        prefs.edit().putString(key, next.toJson()).apply()
+        return true
+    }
+
+    fun observe(context: Context, appWidgetId: Int, onChange: (SearchWidgetStyle) -> Unit): () -> Unit {
+        val prefs = preferences(context)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
+            if (changed == key(appWidgetId)) onChange(read(context, appWidgetId))
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onChange(read(context, appWidgetId))
+        return { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     fun write(context: Context, appWidgetId: Int, style: SearchWidgetStyle) {
         preferences(context).edit().putString(key(appWidgetId), style.normalized.toJson()).apply()
     }

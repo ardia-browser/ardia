@@ -169,6 +169,13 @@
                 android:value="false" />
         </service>
         <receiver
+            android:name=".system.SearchWidgetUpgradeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <receiver
             android:name="com.ardia.browser.android.system.SearchWidgetReceiver"
             android:exported="true"
             android:label="@string/widget_search">

@@ -587,8 +587,6 @@ fn encloses_gpui_view(responder: *mut AnyObject, gpui_view: *mut AnyObject) -> b
     if responder.is_null() || gpui_view.is_null() {
         return false;
     }
-    // SAFETY: `responder` is a live object AppKit passed as a responder, and the
-    // GPUI view lives as long as its window state.
     unsafe {
         let is_view: bool = msg_send![responder, isKindOfClass: class!(NSView)];
         is_view && msg_send![gpui_view, isDescendantOf: responder]
@@ -3196,7 +3194,6 @@ unsafe fn reclaim_root_input_before_key_down(
     window: &AnyObject,
     event: *mut AnyObject,
 ) {
-    // SAFETY: The caller guarantees that `window` and `event` are live.
     unsafe {
         let event_type: NSEventType = msg_send![event, type];
         if event_type != NSEventType::KeyDown {

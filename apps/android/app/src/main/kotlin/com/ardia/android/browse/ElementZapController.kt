@@ -404,7 +404,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             val result = try {
                 val script = ZapScripts.forDocument(url, ZapScripts.hideSelection(selector, rules))
                 val applied = withTimeoutOrNull(500L) { evaluateNow(target, script) }
-                if (applied?.toIntOrNull() != rules.size) {
+                if ((applied?.toIntOrNull() ?: -1) < 1) {
                     if (session === current && showing(target, current.host)) browser.notice("Couldn’t hide this item on this page.")
                     return@mutate null
                 }

@@ -116,18 +116,14 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
             closing = true
             lifecycleScope.launch {
                 pendingRefresh?.cancelAndJoin()
-                val submitted = ArdiaWidgets.publishSearch(app, appWidgetId)
+                val submitted = submitWidgetUpdate { ArdiaWidgets.publishSearch(app, appWidgetId) }
                 if (ArdiaWidgets.isSearchWidget(app, appWidgetId)) {
-                    if (firstPlacement) SearchWidgetStyleStore.write(app, appWidgetId, initial)
-                    if (!submitted) {
-                        app.scope.launch {
-                            delay(1000)
-                            if (!ArdiaWidgets.publishSearch(app, appWidgetId) && ArdiaWidgets.isSearchWidget(app, appWidgetId)) {
-                                Toast.makeText(app, R.string.widget_update_failed, Toast.LENGTH_LONG).show()
-                            }
-                        }
+                    if (submitted) {
+                        if (firstPlacement) SearchWidgetStyleStore.write(app, appWidgetId, initial)
+                        setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
+                    } else {
+                        Toast.makeText(app, R.string.widget_update_failed, Toast.LENGTH_LONG).show()
                     }
-                    setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
                 }
                 finish()
             }
@@ -152,6 +148,12 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
             }
         }
     }
+}
+
+internal suspend fun submitWidgetUpdate(publish: suspend () -> Boolean): Boolean {
+    if (publish()) return true
+    delay(1000)
+    return publish()
 }
 
 private const val CUSTOM_SATURATION = 0.85f

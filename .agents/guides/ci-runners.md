@@ -141,6 +141,9 @@ execution environment.
 - On warm focused macOS builds, `attached_macos` runs while Cargo compiles the rest of the batch. Join it before
   running libtest chunks, WebKit, headless or foreground tests so Core Animation can service its run loop on time.
   Keep tests that can take focus or show foreground windows in the serial group.
+  Cargo can emit an integration test before it promotes the package binaries named by `CARGO_BIN_EXE_*`.
+  Stream that test only after the package's enabled non-test bin artifacts arrive or Cargo succeeds.
+  A cached path can still hold an older build, and a bin test harness has its own executable.
   On macOS and Windows test cache saves, compare Cargo fingerprint stems with workspace metadata to retire
   deleted test and binary targets. Keep every selected unit and its transitive inputs. Before retaining
   untouched targets, propagate deleted and superseded inputs to inactive consumers. A different profile,

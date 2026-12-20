@@ -984,6 +984,7 @@ def build_all_tests(
     active_artifacts=None,
     target_flags=("--lib", "--bins", "--tests"),
     manifest_names=None,
+    workspace=None,
     on_executable=None,
     cancelled=None,
 ):
@@ -991,8 +992,15 @@ def build_all_tests(
         *cargo_test_command(flags, "--no-run", "--message-format=json-render-diagnostics"), *target_flags,
     ]
     print("+", *(str(part) for part in command[:14]), flush=True)
+    if on_executable is not None and workspace is None:
+        workspace = workspace_packages()
     if manifest_names is None:
-        manifest_names = workspace_manifest_names()
+        manifest_names = workspace_manifest_names(workspace)
+    unlinked = {
+        pkg: {item["name"]: item.get("required-features", ()) for item in metadata["targets"] if "bin" in item["kind"]}
+        for pkg, metadata in (workspace or {}).items()
+    }
+    deferred = {}
     harnesses = {}
     standard = []
     translate_builds = []
@@ -1028,25 +1036,45 @@ def build_all_tests(
         elif reason == "compiler-artifact" and message.get("executable"):
             profile = message.get("profile") or {}
             target = message.get("target") or {}
-            if not profile.get("test"):
+            kinds = tuple(target.get("kind", ()))
+            if not profile.get("test") and (on_executable is None or "bin" not in kinds):
                 return
             manifest = Path(message["manifest_path"]).resolve()
             pkg_name = manifest_names.get(manifest)
             if not pkg_name:
                 return
+            bins = unlinked.get(pkg_name, {})
+            if not profile.get("test"):
+                bins.pop(target["name"], None)
+                if not bins:
+                    for args in deferred.pop(pkg_name, ()):
+                        on_executable(*args)
+                return
             exe = Path(message["executable"])
-            kinds = tuple(target.get("kind", ()))
             if "test" in kinds:
                 harnesses[(pkg_name, target["name"])] = (exe, manifest.parent)
             standard.append((pkg_name, target["name"], kinds, exe, manifest.parent))
             if on_executable is not None:
-                on_executable((pkg_name, target["name"]), (exe, manifest.parent), kinds)
+                args = (pkg_name, target["name"]), (exe, manifest.parent), kinds
+                if "test" in kinds and bins:
+                    features = message.get("features", ())
+                    unlinked[pkg_name] = {
+                        name: required for name, required in bins.items()
+                        if all(feature in features or "/" in feature for feature in required)
+                    }
+                    if unlinked[pkg_name]:
+                        deferred.setdefault(pkg_name, []).append(args)
+                        return
+                on_executable(*args)
 
     if on_executable is None:
         for line in capture(command).splitlines():
             consume(line)
     else:
         stream_cargo(command, consume, cancelled)
+        for tests in deferred.values():
+            for args in tests:
+                on_executable(*args)
     if require_translate_shim:
         if not translate_builds or any("translate_shim" not in build.get("cfgs", ()) for build in translate_builds):
             raise ValueError("ardia-app must build and link the translation shim on macOS")
@@ -3109,7 +3137,7 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, st
     ):
         flags = package_flags(batch, expected)
         built, binaries = build_all_tests(
-            flags, expected, target_flags=targets, manifest_names=manifest_names, **options,
+            flags, expected, target_flags=targets, manifest_names=manifest_names, workspace=workspace, **options,
             require_translate_shim=(
                 "ardia-app" in packages and "ardia-app" in batch
                 and ("--lib" in targets or any(pkg == "ardia-app" for pkg, _ in expected))

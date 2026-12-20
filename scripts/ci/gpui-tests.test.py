@@ -2631,6 +2631,63 @@ class RunnerTest(unittest.TestCase):
                     finish.assert_called_once_with("lint")
                     self.assertCountEqual(json.loads(output.read_text())["passed"], [*selected, *(f"{pkg}/{name}/@harness" for pkg, name in pairs)])
 
+    def test_streamed_integration_waits_for_its_packages_normal_bins_in_every_order(self):
+        workspace = {
+            pkg: {"manifest_path": str(self.scratch / pkg / "Cargo.toml"), "targets": [
+                {"kind": ["bin"], "name": "tool", "test": False},
+                {"kind": ["bin"], "name": "helper", "required-features": ["extra"]},
+                {"kind": ["bin"], "name": "preview", "required-features": ["preview"]},
+            ]} for pkg in ("app", "other")
+        }
+
+        def artifact(pkg, kind, name, test):
+            return json.dumps(dict(
+                reason="compiler-artifact", manifest_path=workspace[pkg]["manifest_path"],
+                target=dict(kind=[kind], name=name), profile=dict(test=test), features=["extra"],
+                executable=str(self.scratch / pkg / name), fresh=True,
+            ))
+
+        def stream(command, consume, cancelled):
+            consume(artifact("other", "bin", "tool", False))
+            consume(artifact("app", "bin", "tool", True))
+            consume(artifact("app", "lib", "unit", True))
+            self.assertEqual(seen, [("app", "tool"), ("app", "unit")])
+            seen.clear()
+            for name in order:
+                consume(artifact("app", "test" if name == "suite" else "bin", name, name == "suite"))
+                if name != order[-1]:
+                    self.assertFalse(seen)
+            self.assertEqual(seen, [("app", "suite")])
+
+        for order in itertools.permutations(("suite", "tool", "helper")):
+            seen = []
+            with self.subTest(order=order), patch.object(gpui, "workspace_packages", return_value=workspace), \
+                    patch.object(gpui, "stream_cargo", side_effect=stream), contextlib.redirect_stdout(io.StringIO()):
+                gpui.build_all_tests([], on_executable=lambda pair, exe, kinds: seen.append(pair))
+                self.assertEqual(seen, [("app", "suite")])
+
+    def test_pending_suites_only_flush_after_successful_cargo_exit(self):
+        manifest = str(self.scratch / "Cargo.toml")
+        workspace = {"demo": {"manifest_path": manifest, "targets": [{"kind": ["bin"], "name": "tool"}]}}
+
+        def stream(command, consume, cancelled):
+            for name in ("integration", "custom"):
+                consume(json.dumps(dict(
+                    reason="compiler-artifact", manifest_path=manifest, executable=str(self.scratch / name),
+                    target=dict(kind=["test"], name=name), profile=dict(test=True),
+                )))
+            self.assertFalse(seen)
+            if failed:
+                raise subprocess.CalledProcessError(1, command)
+
+        for failed in (True, False):
+            seen = []
+            with self.subTest(failed=failed), patch.object(gpui, "stream_cargo", side_effect=stream), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(subprocess.CalledProcessError) if failed else contextlib.nullcontext():
+                    gpui.build_all_tests([], workspace=workspace, on_executable=lambda pair, exe, kinds: seen.append(pair))
+                self.assertEqual(seen, [] if failed else [("demo", "integration"), ("demo", "custom")])
+
     def test_cargo_emits_test_executables_before_exit_and_cleans_up_on_deadline(self):
         manifest = self.scratch / "Cargo.toml"
         pair = ("ardia-app", "macos_harnesses")
@@ -2668,7 +2725,8 @@ class RunnerTest(unittest.TestCase):
                 if code != 0:
                     stack.enter_context(self.assertRaises(subprocess.TimeoutExpired if code is None else subprocess.CalledProcessError))
                 try:
-                    gpui.build_all_tests([], [pair], manifest_names={manifest.resolve(): pair[0]}, on_executable=linked)
+                    gpui.build_all_tests([], [pair], workspace={pair[0]: {"manifest_path": str(manifest), "targets": []}},
+                                         on_executable=linked)
                 finally:
                     self.assertEqual(seen, [(pair, (self.scratch / "exe", self.scratch.resolve()))])
                     self.assertFalse(gpui.ACTIVE_PROCESSES)
@@ -2862,10 +2920,15 @@ class RunnerTest(unittest.TestCase):
         manifest = (self.scratch / "Cargo.toml").resolve()
         artifact = dict(reason="compiler-artifact", target=dict(kind=["test"], name=pair[1]), profile=dict(test=True),
                         manifest_path=str(manifest), executable=str(self.scratch / "exe"))
-        script = f"import threading; print({json.dumps(artifact)!r}, flush=True); threading.Event().wait(30)"
+        binary = dict(artifact, target=dict(kind=["bin"], name="ardia"), profile=dict(test=False))
+        script = (
+            f"import threading; print({json.dumps(artifact)!r}); print({json.dumps(binary)!r}, flush=True); "
+            "threading.Event().wait(30)"
+        )
         with contextlib.ExitStack() as stack:
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-            stack.enter_context(patch.object(gpui, "workspace_manifest_names", return_value={manifest: pair[0]}))
+            workspace = {pair[0]: {"manifest_path": str(manifest), "targets": [binary["target"]]}}
+            stack.enter_context(patch.object(gpui, "workspace_packages", return_value=workspace))
             stack.enter_context(patch.object(gpui, "cargo_test_command", return_value=[sys.executable, "-c", script]))
             run = stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=ValueError("harness failed")))
             kill = stack.enter_context(patch.object(gpui, "kill_test_tree", wraps=gpui.kill_test_tree))
@@ -5972,7 +6035,10 @@ class WindowsArchiveTest(unittest.TestCase):
             self.assertFalse(app.exists())
             warm = [json.loads(line) for line in cargo(capture.call_args.args[0]).splitlines()]
             self.assertTrue(app.is_file())
-            self.assertTrue(any(record.get("executable") == str(app) for record in warm))
+            self.assertTrue(any(
+                record.get("executable") == str(app) and record["target"]["kind"] == ["bin"]
+                and not record["profile"]["test"] for record in warm
+            ))
             for record in warm:
                 if record["reason"] == "compiler-artifact":
                     self.assertTrue(record["fresh"], record)

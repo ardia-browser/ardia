@@ -154,6 +154,7 @@ public final class WebSession {
     if let peek, peek.sourceID != core.id { closePeek() }
     let next = tab(for: core)
     if liveTabID != core.id {
+      if model?.shell.surface == .browsing, let opener = liveTab { next.continueBackground(from: opener) }
       liveTab?.park()
       liveTabID = core.id
     }

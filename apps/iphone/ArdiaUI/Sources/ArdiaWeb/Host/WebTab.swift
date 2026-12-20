@@ -443,7 +443,7 @@ public final class WebTab: NSObject {
     view.scrollView.contentInsetAdjustmentBehavior = .never
     view.scrollView.topEdgeEffect.isHidden = true
     view.scrollView.bottomEdgeEffect.isHidden = true
-    view.backgroundColor = .systemBackground
+    view.backgroundColor = state.backgroundColor.map(Self.color) ?? .systemBackground
     #if DEBUG
     view.isInspectable = session.isInspectable
     #endif
@@ -514,6 +514,7 @@ public final class WebTab: NSObject {
     watch(\.canGoForward) { tab, view in tab.state.canGoForward = view.canGoForward }
     watch(\.themeColor) { tab, view in tab.themeChanged(view.themeColor) }
     watch(\.underPageBackgroundColor) { tab, view in
+      guard view.url != nil || tab.state.backgroundColor == nil else { return }
       view.backgroundColor = view.underPageBackgroundColor
       let rgb = Self.rgb(view.underPageBackgroundColor.resolvedColor(with: view.traitCollection))
       if tab.state.backgroundColor != rgb { tab.state.backgroundColor = rgb }
@@ -580,6 +581,17 @@ public final class WebTab: NSObject {
     let exception = session?.certificateExceptions.covers(webView.url, isPrivate: isPrivate) ?? false
     let security = PageSecurity.of(url: webView.url, hasOnlySecureContent: webView.hasOnlySecureContent, hasCertificateException: exception)
     if state.security != security { state.security = security }
+  }
+
+  static func color(_ rgb: RGB) -> UIColor {
+    UIColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
+  }
+
+  func continueBackground(from opener: WebTab) {
+    guard !isPeek, opener.isPrivate == isPrivate, state.backgroundColor == nil, !state.hasPainted,
+      let color = opener.state.backgroundColor else { return }
+    state.backgroundColor = color
+    loadedView?.backgroundColor = Self.color(color)
   }
 
   static func rgb(_ color: UIColor) -> RGB? {

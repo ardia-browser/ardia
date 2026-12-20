@@ -47,6 +47,7 @@ public final class AppModel {
   @ObservationIgnored private var linkEpoch = 0
   @ObservationIgnored private var restoredSurface: Surface?
   @ObservationIgnored public var selectedTabLoader: ((ValidatedUrl) -> Bool)?
+  @ObservationIgnored private var incognitoBeforeNewTab: Bool?
   @ObservationIgnored public var pageCommands: (any PageCommands)?
   @ObservationIgnored public var isSyncEnabled: () -> Bool = { false }
   @ObservationIgnored public var makeSettingsSearch: () -> (any SettingsSearching)? = { nil }
@@ -142,6 +143,10 @@ public final class AppModel {
       isSearchClosing = false
       searchEpoch += 1
     }
+    if let previous = incognitoBeforeNewTab, shell.search == nil {
+      incognitoBeforeNewTab = nil
+      isIncognito = previous
+    }
     if event.endsPresentation, let origin = presentationOrigin, !origin.isShowing(in: shell) { presentationOrigin = nil }
     if wasOnboarding, !shell.isOnboarding, let held = heldLink {
       heldLink = nil
@@ -149,8 +154,17 @@ public final class AppModel {
     }
   }
 
+  public func openNewTabSearch(incognito: Bool) {
+    let keepsPage = shell.surface == .browsing && selectedTab != nil
+    incognitoBeforeNewTab = keepsPage ? isIncognito : nil
+    isIncognito = incognito
+    if !keepsPage { selectTab(id: nil) }
+    send(.openSearch(SearchSession(anchor: keepsPage ? .barPlus : .startPlus, incognito: incognito)))
+  }
+
   @discardableResult
   public func selectTab(id: String?) -> Bool {
+    incognitoBeforeNewTab = nil
     do {
       tabs = try core.apply(.select(id: id), nowMs: wallClockMs())
       send(.showSelectedTab(hasPage: tabs.selected?.hasPage == true))
@@ -172,6 +186,7 @@ public final class AppModel {
 
   @discardableResult
   public func openPage(_ url: ValidatedUrl, isPrivate: Bool = false) -> Bool {
+    incognitoBeforeNewTab = nil
     do {
       tabs = try core.apply(.open(url: url.url, isPrivate: isPrivate, fromAnotherApp: url.fromAnotherApp), nowMs: wallClockMs())
       send(.showSelectedTab(hasPage: true))

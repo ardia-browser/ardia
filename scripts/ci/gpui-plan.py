@@ -835,39 +835,125 @@ def brace_end(text, open_pos):
     return length
 
 
-def code_analysis(base, paths):
+def excludes_windows_on_linux(builds):
+    return any(("linux", test) in builds and ("windows", test) not in builds for test in (False, True))
+
+
+def windows_builds(builds):
+    return frozenset(build for build in builds if build[0] == "windows")
+
+
+def cfg_attr_builds(text, match):
+    args = list(cfg_args(text[match.end():balanced_parens(text, match.end() - 1)]))
+    cond = args[0] if args else ""
+    compile_builds = None
+    lint_builds = None
+    for attr in args[1:]:
+        if attr.startswith("cfg(") and attr.endswith(")"):
+            builds = cfg_builds(f"any(not({cond}), {attr[4:-1]})")
+            compile_builds = builds if compile_builds is None else (compile_builds & builds)
+        elif attr.startswith(("allow(", "expect(")):
+            lint_builds = cfg_builds(cond)
+    return compile_builds, lint_builds
+
+
+def crate_has_linux_only_code(reached_builds, contents):
+    for path, file_builds in reached_builds.items():
+        if excludes_windows_on_linux(file_builds):
+            return True
+        if not any(("linux", test) in file_builds for test in (False, True)):
+            continue
+        text = contents.get(path, "")
+        for match in CFG.finditer(text):
+            if match[2] is not None:
+                if excludes_windows_on_linux(file_builds & cfg_builds(match[2])):
+                    return True
+            elif match[0].startswith("cfg_attr("):
+                compile_builds, lint_builds = cfg_attr_builds(text, match)
+                if compile_builds is not None and excludes_windows_on_linux(file_builds & compile_builds):
+                    return True
+                if lint_builds is not None and excludes_windows_on_linux(file_builds & lint_builds):
+                    return True
+    return False
+
+
+def removes_shared_line(text, ranges):
+    for start, count in ranges:
+        if not changed_platforms(text, [(start, count)])[0]:
+            return True
+        if count > 1 and any(not changed_platforms(text, [(line, 1)])[0] for line in range(start, start + count)):
+            return True
+    return False
+
+
+def adds_windows_excluding_cfg(text, ranges, base_builds):
+    added = {line for start, count in ranges for line in range(start, start + count)}
+    win_before = windows_builds(base_builds)
+    for match in CFG.finditer(text):
+        if match[2] is not None:
+            cond_builds = cfg_builds(match[2])
+            end_pos = match.end()
+        elif match[0].startswith("cfg_attr("):
+            cond_builds, _ = cfg_attr_builds(text, match)
+            if cond_builds is None:
+                continue
+            end_pos = balanced_parens(text, match.end() - 1) + 1
+        else:
+            continue
+        if not (windows_builds(base_builds & cond_builds) < win_before):
+            continue
+        start_line = text.count("\n", 0, match.start()) + 1
+        end_line = text.count("\n", 0, end_pos) + 1
+        if any(line in added for line in range(start_line, end_line + 1)):
+            return True
+    return False
+
+
+def _analyze_code(base, paths, *, detect_windows_lint=False):
     paths = [path for path in paths if not platform_path(path) and matches(path, ("*.rs", "*Cargo.toml"))]
     if not paths:
-        return {}, {}, {}
+        return {}, {}, {}, set()
     changes = {}
     file_only = {}
     test_builds = {}
+    windows_lint_paths = set()
     trees = {rev: git_tree(rev) for rev in (base, "HEAD")}
     sources = {}
     needed = set()
+    crates_by_rev = {}
     for revision, tree in trees.items():
         changed = tree.keys() & paths
         needed.update(tree[path] for path in changed)
-        crates = {crate_dir_for(path, tree) for path in changed if path.endswith(".rs")}
-        for crate_dir in crates:
+        crates_by_rev[revision] = {crate_dir_for(path, tree) for path in changed if path.endswith(".rs")}
+    if detect_windows_lint:
+        crates_by_rev["HEAD"] |= crates_by_rev[base]
+    for revision, tree in trees.items():
+        for crate_dir in crates_by_rev[revision]:
             files = crate_sources(crate_dir, tree)
             sources[revision, crate_dir] = files
             needed.update(tree[path] for path in files)
     blob_cache = read_blobs(needed)
     reached_cache = {}
     complete_cache = {}
+    crate_linux_only = {}
+
+    def crate_contents(revision, crate_dir):
+        tree_files = trees[revision]
+        return {name: blob_cache[tree_files[name]] for name in sources.get((revision, crate_dir), ()) if tree_files[name] in blob_cache}
+
+    def builds_for(revision, crate_dir):
+        key = (revision, crate_dir)
+        if key not in reached_cache:
+            contents = crate_contents(revision, crate_dir)
+            complete_cache[key] = len(contents) == len(sources.get(key, ()))
+            reached_cache[key] = module_reached_builds(revision, crate_dir, trees[revision], contents=contents)
+        return reached_cache[key]
 
     def file_builds(revision, path):
         tree_files = trees[revision]
         if not path.endswith(".rs") or path not in tree_files:
             return frozenset()
-        crate_dir = crate_dir_for(path, tree_files)
-        key = (revision, crate_dir)
-        if key not in reached_cache:
-            contents = {name: blob_cache[tree_files[name]] for name in sources[key] if tree_files[name] in blob_cache}
-            complete_cache[key] = len(contents) == len(sources[key])
-            reached_cache[key] = module_reached_builds(revision, crate_dir, tree_files, contents=contents)
-        return reached_cache[key].get(path, frozenset())
+        return builds_for(revision, crate_dir_for(path, tree_files)).get(path, frozenset())
 
     def file_gate(revision, path, *, prefer_production=True):
         builds = file_builds(revision, path)
@@ -876,6 +962,13 @@ def code_analysis(base, paths):
         allowed = build_platforms(builds, prefer_production=prefer_production)
         return set(allowed) if allowed and allowed != ALL_OS else set()
 
+    def head_crate_is_linux_only(crate_dir):
+        if crate_dir not in crate_linux_only:
+            crate_linux_only[crate_dir] = crate_has_linux_only_code(
+                builds_for("HEAD", crate_dir), crate_contents("HEAD", crate_dir),
+            )
+        return crate_linux_only[crate_dir]
+
     for path in paths:
         diff = subprocess.check_output(
             ["git", "diff", "--no-renames", "--no-color", "-U0", base, "HEAD", "--", path], cwd=ROOT,
@@ -883,12 +976,16 @@ def code_analysis(base, paths):
         hunks = HUNK.findall(diff.decode("utf-8", "replace"))
         platforms = set()
         tested = set()
-        for side, revision in ((0, base), (2, "HEAD")):
+        side_ranges = {}
+        side_texts = {}
+        for side, label, revision in ((0, "base", base), (2, "head", "HEAD")):
             ranges = [(int(h[side]), int(h[side + 1] or 1)) for h in hunks if h[side + 1] != "0"]
+            side_ranges[label] = ranges
             if ranges:
                 text = blob_cache.get(trees[revision].get(path))
                 if text is None:
                     text = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=ROOT).decode("utf-8", "replace")
+                side_texts[label] = text
                 edited, edited_tests = changed_platforms(text, ranges)
                 builds = file_builds(revision, path)
                 compiled = build_platforms(builds)
@@ -920,7 +1017,28 @@ def code_analysis(base, paths):
                 strict_allowed |= gate
             if seen_any and strict_known and len(strict_allowed) == 1:
                 file_only[path] = next(iter(strict_allowed))
+        if detect_windows_lint and path.endswith(".rs") and not matches(path, MOBILE_ONLY_PATHS) and path in trees[base]:
+            crate_dir = crate_dir_for(path, trees[base])
+            base_builds = builds_for(base, crate_dir).get(path, frozenset())
+            if windows_builds(base_builds) and head_crate_is_linux_only(crate_dir):
+                removed_shared = "base" in side_texts and (
+                    path not in trees["HEAD"]
+                    or removes_shared_line(side_texts["base"], side_ranges["base"])
+                )
+                gated_off = "head" in side_texts and adds_windows_excluding_cfg(side_texts["head"], side_ranges["head"], base_builds)
+                if removed_shared or gated_off:
+                    windows_lint_paths.add(path)
+    return changes, file_only, test_builds, windows_lint_paths
+
+
+def code_analysis(base, paths):
+    changes, file_only, test_builds, _ = _analyze_code(base, paths, detect_windows_lint=False)
     return changes, file_only, test_builds
+
+
+def analyze_code_changes(base, paths, *, detect_windows_lint=True):
+    changes, _, _, windows_lint_paths = _analyze_code(base, paths, detect_windows_lint=detect_windows_lint)
+    return changes, windows_lint_paths
 
 
 def code_changes(base, paths):
@@ -987,7 +1105,7 @@ def is_gpui_input(packages, path):
     return matches(path, GPUI_INPUTS) or any(path.startswith(pkg + "/") for pkg in packages)
 
 
-def plan(packages, paths, full=False, changes=None, land=False, file_only=None, refresh_windows=False, test_builds=None):
+def plan(packages, paths, full=False, changes=None, land=False, file_only=None, refresh_windows=False, test_builds=None, windows_lint_paths=None):
     packages = {path: pkg for path, pkg in packages.items() if pkg["name"] not in MOBILE_ONLY | {"ardia-test-features"}}
     workspace_names = {pkg["name"] for pkg in packages.values()}
     ignored_paths = MOBILE_ONLY_PATHS + PLANNER_ONLY
@@ -1052,10 +1170,10 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None, 
             )
         )
     )
-    windows_ui_inputs = [
+    windows_ui_inputs = {
         path for path in build_paths
         if (full or land) and path.startswith("crates/ardia-ui/") and only[path] in (None, "windows")
-    ]
+    }
     def names_for(platform, scope):
         excluded = set().union(*BACKENDS.values()) - BACKENDS[platform]
         if platform != "macos":
@@ -1068,9 +1186,15 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None, 
         owners = set().union(*(roots[path] for path in build_paths if platform in test_builds.get(path, ())))
         return names_for(platform, owners & packages.keys())
 
+    windows_lint_extra = {
+        path for path in (windows_lint_paths or ())
+        if path in roots
+        and any(path.startswith(pkg + "/") for pkg in packages)
+        and lint_crates_csv(names_for("windows", reverse_closure(packages, roots[path]) & packages.keys())) != "none"
+    }
     windows_native_lint = workspace or clippy_only or gpui or desktop_harness or "windows" in native
     windows_test_names = names_testing("windows")
-    windows_lint = windows_native_lint or bool(windows_ui_inputs or windows_test_names)
+    windows_lint = windows_native_lint or bool(windows_ui_inputs or windows_test_names or windows_lint_extra)
     windows_tests_run = (
         workspace or gpui or desktop_harness or rustdoc or "windows" in native
         if (full or land)
@@ -1078,7 +1202,6 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None, 
     )
     windows_refresh = refresh_windows and any(impacts_platform(path, only, changes, test_builds, "windows") for path in build_paths)
     windows_tests_run = windows_tests_run or windows_refresh
-    windows_any = windows_lint or windows_tests_run
     run_linux_clippy = linux or clippy_only or checks_script
     run_lint = linux or windows_lint or macos or lint_only or clippy_only or checks_script
 
@@ -1106,25 +1229,29 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None, 
 
     macos_scope = macos_scope_for(macos_inputs)
     macos_lint_scope = macos_scope_for(macos_native_inputs)
-    windows_scope = set(packages) if (rustdoc or windows_refresh) else (affected(
+    windows_test_scope = set(packages) if (rustdoc or windows_refresh) else (affected(
         path for path in build_paths if only[path] == "windows" or "windows" in changes.get(path, ()) or path in windows_checked or gpui or desktop_harness
-    ) if (windows_tests_run or (windows_native_lint and not clippy_only)) else set())
+    ) if windows_tests_run else set())
+    windows_lint_scope = affected(
+        path for path in build_paths
+        if only[path] == "windows" or "windows" in changes.get(path, ()) or path in windows_checked or gpui or desktop_harness or path in windows_ui_inputs or path in windows_lint_extra
+    ) if ((windows_native_lint or windows_ui_inputs or windows_lint_extra) and not clippy_only) else set()
     linux_names = names_for("linux", linux_scope)
     linux_lint_names = names_for("linux", packages) if (clippy_only or checks_script) else linux_names
     macos_lint = macos_clippy_crates(workspace_names) if (clippy_only or checks_script) else macos_clippy_crates(
         names_for("macos", macos_lint_scope) | names_testing("macos")
     )
-    windows_names = names_for("windows", windows_scope)
-    if windows_tests_run or (windows_lint and not clippy_only):
+    windows_names = names_for("windows", windows_test_scope)
+    if windows_tests_run:
         windows_names.update(pkg["name"] for pkg in packages.values() if pkg["name"] == "gpui_windows")
     windows_lint_names = names_for("windows", packages) if clippy_only else (
-        windows_names | windows_test_names | (names_for("windows", affected(windows_ui_inputs)) if windows_ui_inputs else set())
+        names_for("windows", windows_lint_scope) | windows_test_names
     )
     linux_unify_names = names_for("linux", unify_scope_for(linux_scope)) if linux else set()
     macos_unify_names = names_for("macos", unify_scope_for(macos_scope)) if macos else set()
     windows_tests = "focused" if windows_tests_run else "none"
     linux_shards = shard_list(linux_names, LINUX_SHARDS, full=full) if linux else [1]
-    windows_unify_names = windows_names | names_for("windows", unify_scope_for(windows_scope)) if windows_tests_run else set()
+    windows_unify_names = windows_names | names_for("windows", unify_scope_for(windows_test_scope)) if windows_tests_run else set()
     main_lint = lint_crates_csv(names_for("linux", packages))
     main_macos_lint = lint_crates_csv(macos_clippy_crates(workspace_names))
     return {
@@ -1280,7 +1407,7 @@ def main():
             depth.update(full=True, build=True)
         print(json.dumps(depth))
         return
-    changes, file_only, test_builds = code_analysis(args.base, paths) if (args.base and not use_full) else ({}, {}, {})
+    changes, file_only, test_builds, windows_lint_paths = _analyze_code(args.base, paths, detect_windows_lint=True) if (args.base and not use_full) else ({}, {}, {}, set())
     data = plan(
         cargo_packages(), paths, use_full,
         changes,
@@ -1288,6 +1415,7 @@ def main():
         file_only=file_only,
         refresh_windows=args.refresh_windows,
         test_builds=test_builds,
+        windows_lint_paths=windows_lint_paths,
     )
     print(json.dumps(data, indent=2))
     if output := os.environ.get("GITHUB_OUTPUT"):

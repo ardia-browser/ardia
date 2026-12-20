@@ -56,7 +56,7 @@ fun ElementZapLayer(app: ArdiaRustApp) {
     val selected by browser.selectedTab.collectAsState()
     ArdiaRustTheme(remember(values) { appearanceOf(values) }, incognito = selected?.isPrivate == true) {
         ElementZapOverlay(controller)
-        interrupted?.let { edit ->
+        interrupted?.takeIf { it.privateMode == selected?.isPrivate }?.let { edit ->
             val notices = remember(edit) { SnackbarHostState() }
             LaunchedEffect(edit) {
                 val result = notices.showSnackbar(

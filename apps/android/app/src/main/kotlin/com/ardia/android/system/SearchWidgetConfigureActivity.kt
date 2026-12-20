@@ -86,6 +86,7 @@ import com.ardia.android.theme.WidgetWallpaper
 import com.ardia.design.ArdiaSymbols
 import com.ardia.design.Corners
 import com.ardia.design.ProfileLook
+import java.util.UUID
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -135,33 +136,30 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                         }
                         LaunchedEffect(appWidgetId, phase) {
                             pendingRefresh?.cancelAndJoin()
-                            suspend fun recover(basic: Boolean): Boolean = deferWidgetPlacement(
-                                record = {
-                                    withContext(Dispatchers.IO) { SearchWidgetStyleStore.recordFallback(app, appWidgetId) }
-                                },
-                                schedule = { SearchWidgetRetry.scheduleRecovery(app, appWidgetId) },
-                                submit = { !basic || ArdiaWidgets.publishInitialSearch(app, appWidgetId) },
-                            )
                             val submitted = when (phase) {
-                                WidgetPhase.Deferring -> recover(basic = false)
-                                WidgetPhase.Basic -> recover(basic = true)
-                                else -> submitWidgetUpdate(
-                                    fallback = {
-                                        if (firstPlacement) {
-                                            recover(basic = true)
-                                        } else {
-                                            if (ArdiaWidgets.isSearchWidget(app, appWidgetId)) {
-                                                SearchWidgetRetry.enqueue(app, appWidgetId)
+                                WidgetPhase.Deferring, WidgetPhase.Basic -> {
+                                    val token = UUID.randomUUID().toString()
+                                    deferWidgetPlacement(
+                                        record = {
+                                            withContext(Dispatchers.IO) {
+                                                SearchWidgetStyleStore.recordFallback(app, appWidgetId, token)
                                             }
-                                            false
-                                        }
-                                    },
-                                    publish = { ArdiaWidgets.publishSearch(app, appWidgetId) },
-                                )
+                                        },
+                                        schedule = { SearchWidgetRetry.scheduleRecovery(app, appWidgetId) },
+                                        submit = {
+                                            phase == WidgetPhase.Deferring ||
+                                                SearchWidgetStyleStore.submitFallback(app, appWidgetId, token)
+                                        },
+                                    )
+                                }
+                                else -> submitWidgetUpdate { ArdiaWidgets.publishSearch(app, appWidgetId) }
                             }
                             when {
                                 !ArdiaWidgets.isSearchWidget(app, appWidgetId) -> finish()
-                                !submitted -> phase = WidgetPhase.Retry
+                                !submitted -> {
+                                    if (phase == WidgetPhase.Submitting) SearchWidgetRetry.enqueue(app, appWidgetId)
+                                    phase = WidgetPhase.Retry
+                                }
                                 else -> {
                                     if (firstPlacement) SearchWidgetStyleStore.initialize(app, appWidgetId)
                                     setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
@@ -175,7 +173,7 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                         text = {
                             Column {
                                 Text(stringResource(if (legacyHost) R.string.widget_placement_failed else R.string.widget_update_failed))
-                                if (legacyHost && !firstPlacement) {
+                                if (legacyHost) {
                                     Text(stringResource(R.string.widget_basic_warning))
                                     TextButton(onClick = { phase = WidgetPhase.Basic }) {
                                         Text(stringResource(R.string.widget_use_basic))
@@ -209,13 +207,10 @@ internal suspend fun deferWidgetPlacement(
     submit: () -> Boolean = { true },
 ): Boolean = record() && schedule() && submit()
 
-internal suspend fun submitWidgetUpdate(
-    fallback: suspend () -> Boolean = { false },
-    publish: suspend () -> Boolean,
-): Boolean {
+internal suspend fun submitWidgetUpdate(publish: suspend () -> Boolean): Boolean {
     if (publish()) return true
     delay(1000)
-    return publish() || fallback()
+    return publish()
 }
 
 @Composable

@@ -15,7 +15,7 @@ class SearchWidgetStyleTest {
     @Test
     fun `a deleted widget cannot acquire a fallback record`() {
         val prefs = MemorySharedPreferences()
-        assertEquals(false, SearchWidgetStyleStore.recordFallback(prefs, 7) { false })
+        assertEquals(false, SearchWidgetStyleStore.recordFallback(prefs, 7, "attempt") { false })
         assertTrue(SearchWidgetStyleStore.recoveryIds(prefs).isEmpty())
         assertEquals(0, prefs.writes)
     }
@@ -38,7 +38,7 @@ class SearchWidgetStyleTest {
     fun `fallback recovery survives failed publication without any appearance edits`() {
         val prefs = MemorySharedPreferences()
         val before = SearchWidgetStyleStore.snapshot(prefs, 7)
-        assertTrue(SearchWidgetStyleStore.recordFallback(prefs, 7) { true })
+        assertTrue(SearchWidgetStyleStore.recordFallback(prefs, 7, "attempt") { true })
         SearchWidgetStyleStore.initialize(prefs, 7)
         val current = SearchWidgetStyleStore.snapshot(prefs, 7)
         assertEquals(null, current.version)
@@ -52,7 +52,7 @@ class SearchWidgetStyleTest {
     @Test
     fun `a fallback and a later edit need only one recovery request`() {
         val prefs = MemorySharedPreferences()
-        SearchWidgetStyleStore.recordFallback(prefs, 7) { true }
+        SearchWidgetStyleStore.recordFallback(prefs, 7, "attempt") { true }
         SearchWidgetStyleStore.update(prefs, 7) { it.copy(transparency = 45) }
         assertEquals(setOf(7), SearchWidgetStyleStore.recoveryIds(prefs))
         assertTrue(SearchWidgetStyleStore.submit(prefs, 7, SearchWidgetStyleStore.snapshot(prefs, 7)) {})
@@ -153,17 +153,24 @@ class SearchWidgetStyleTest {
     }
 
     @Test
-    fun `initial placement falls back only after both managed attempts fail`() = runTest {
-        val calls = mutableListOf<String>()
-        assertTrue(submitWidgetUpdate(
-            fallback = { calls.add("direct") },
-            publish = {
-                calls.add("managed")
-                false
-            },
-        ))
-        assertEquals(listOf("managed", "managed", "direct"), calls)
-        assertTrue(submitWidgetUpdate(fallback = { error("unexpected fallback") }) { true })
+    fun `a late basic layout cannot replace a recovered widget or a newer attempt`() {
+        val prefs = MemorySharedPreferences()
+        SearchWidgetStyleStore.recordFallback(prefs, 7, "first") { true }
+        SearchWidgetStyleStore.recordFallback(prefs, 7, "second") { true }
+        assertEquals(false, SearchWidgetStyleStore.submitFallback(prefs, 7, "first") { error("superseded") })
+        val current = SearchWidgetStyleStore.snapshot(prefs, 7)
+        assertTrue(SearchWidgetStyleStore.submit(prefs, 7, current) {})
+        assertEquals(false, SearchWidgetStyleStore.submitFallback(prefs, 7, "second") { error("already recovered") })
+    }
+
+    @Test
+    fun `a basic layout submitted first retains recovery until the normal view publishes`() {
+        val prefs = MemorySharedPreferences()
+        SearchWidgetStyleStore.recordFallback(prefs, 7, "attempt") { true }
+        assertTrue(SearchWidgetStyleStore.submitFallback(prefs, 7, "attempt") { true })
+        assertEquals(setOf(7), SearchWidgetStyleStore.recoveryIds(prefs))
+        assertTrue(SearchWidgetStyleStore.submit(prefs, 7, SearchWidgetStyleStore.snapshot(prefs, 7)) {})
+        assertTrue(SearchWidgetStyleStore.recoveryIds(prefs).isEmpty())
     }
 
     @Test

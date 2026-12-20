@@ -494,6 +494,44 @@ struct SearchQueryTests {
     #expect(query.rows.compactMap(\.queryText) == ["two"])
   }
 
+  @Test func `asking for Incognito again while it folds undoes a switch to normal made in the field`() async {
+    let session = SearchSession(anchor: nil, incognito: true)
+    let fetcher = FakeFetcher()
+    let omnibox = FakeOmnibox(remote: true, warm: true)
+    let query = makeQuery(omnibox: omnibox, fetcher: fetcher, incognito: SearchQuery.privacy(for: session, appIncognito: true))
+    query.setIncognito(false)
+    query.update("swift")
+    await settle { sleeper.pending == 1 }
+    query.cancel()
+    await settle { sleeper.pending == 0 }
+    query.resume(requestedIncognito: SearchQuery.privacy(for: session, appIncognito: true))
+    #expect(query.incognito)
+    for _ in 0..<100 { await Task.yield() }
+    #expect(sleeper.pending == 0)
+    #expect(fetcher.requests.isEmpty)
+    #expect(query.remoteFetches == 0)
+    guard case .open(_, let incognito) = query.commitTyped() else {
+      Issue.record("expected a search to open")
+      return
+    }
+    #expect(incognito)
+  }
+
+  @Test func `catching the fold by tapping it keeps the privacy chosen in the field`() {
+    let query = makeQuery(incognito: true)
+    query.setIncognito(false)
+    query.update("swift")
+    query.cancel()
+    query.resume()
+    #expect(!query.incognito)
+  }
+
+  @Test func `a reused stage takes the privacy a new stage would`() {
+    #expect(SearchQuery.privacy(for: SearchSession(anchor: nil, incognito: true), appIncognito: false))
+    #expect(SearchQuery.privacy(for: SearchSession(anchor: nil, incognito: false), appIncognito: true))
+    #expect(!SearchQuery.privacy(for: SearchSession(anchor: nil, incognito: false), appIncognito: false))
+  }
+
   @Test func `incognito searches open on the incognito side`() {
     let query = makeQuery(incognito: true)
     query.update("swift")

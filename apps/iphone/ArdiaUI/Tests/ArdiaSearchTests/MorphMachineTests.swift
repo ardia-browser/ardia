@@ -34,6 +34,19 @@ struct MorphMachineTests {
     #expect(machine.phase == .open)
   }
 
+  @Test func `a reopen asked for after the fold landed opens the field again`() {
+    var machine = MorphMachine()
+    _ = machine.settled(machine.generation)
+    _ = machine.close()
+    #expect(machine.settled(machine.generation) == .handBack)
+    #expect(machine.phase == .gone)
+    #expect(machine.reopen() == .expand)
+    #expect(machine.target == 1)
+    #expect(machine.acceptsInput)
+    #expect(machine.settled(machine.generation) == .none)
+    #expect(machine.phase == .open)
+  }
+
   @Test func `repeated closes and reopens only act on a real change`() {
     var machine = MorphMachine()
     #expect(machine.reopen() == .none)

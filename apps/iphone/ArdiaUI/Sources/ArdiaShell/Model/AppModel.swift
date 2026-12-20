@@ -130,6 +130,7 @@ public final class AppModel {
 
   public func send(_ event: ShellEvent) {
     if isSearchClosing, case .openSearch(let requested) = event, requested == shell.search {
+      isSearchClosing = false
       searchResumeRequests += 1
       return
     }

@@ -48,7 +48,7 @@ struct SearchStage: View {
       core: model.core,
       makeSettingsSearch: model.makeSettingsSearch,
       context: SearchContext(currentPage: page, browseForMeAvailable: true),
-      incognito: session.incognito || model.isIncognito
+      incognito: SearchQuery.privacy(for: session, appIncognito: model.isIncognito)
     ))
   }
 
@@ -111,7 +111,9 @@ struct SearchStage: View {
       Text("“\(text)” will be removed from your history on this iPhone.")
     }
     .onAppear(perform: open)
-    .onChange(of: model.searchResumeRequests) { reopen() }
+    .onChange(of: model.searchResumeRequests) {
+      turnAround(requestedIncognito: SearchQuery.privacy(for: session, appIncognito: model.isIncognito))
+    }
     .onChange(of: session.query) { _, text in
       query.update(text)
       if query.context.currentPage != nil { selectAllToken += 1 }
@@ -490,9 +492,14 @@ struct SearchStage: View {
   }
 
   private func reopen() {
-    guard let closeEpoch, model.resumeSearch(closeEpoch), machine.reopen() == .expand else { return }
-    self.closeEpoch = nil
-    query.resume()
+    guard let closeEpoch, model.resumeSearch(closeEpoch) else { return }
+    turnAround(requestedIncognito: nil)
+  }
+
+  private func turnAround(requestedIncognito: Bool?) {
+    guard machine.reopen() == .expand else { return }
+    closeEpoch = nil
+    query.resume(requestedIncognito: requestedIncognito)
     wantsFocus = true
     if reduceMotion {
       backdropShown = true

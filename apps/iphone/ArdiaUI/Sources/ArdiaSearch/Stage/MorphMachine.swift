@@ -37,7 +37,7 @@ nonisolated struct MorphMachine: Equatable {
   }
 
   mutating func reopen() -> Effect {
-    guard phase == .closing else { return .none }
+    guard phase == .closing || phase == .gone else { return .none }
     phase = .opening
     generation += 1
     return .expand

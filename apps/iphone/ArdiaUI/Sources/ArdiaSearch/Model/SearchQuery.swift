@@ -188,7 +188,16 @@ public final class SearchQuery {
     generation += 1
   }
 
-  public func resume() {
+  public static func privacy(for session: SearchSession, appIncognito: Bool) -> Bool {
+    session.incognito || appIncognito
+  }
+
+  public func resume(requestedIncognito: Bool? = nil) {
+    if let requestedIncognito, requestedIncognito != incognito {
+      setIncognito(requestedIncognito)
+      reoffer()
+      return
+    }
     guard interrupted else { return }
     interrupted = false
     refresh(preventInline: completion.isEmpty)

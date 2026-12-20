@@ -44,12 +44,26 @@ struct PresentationOriginTests {
     model.send(.openSearch(session))
     #expect(model.searchResumeRequests == requests + 1)
     #expect(model.searchEpoch == epoch)
-    #expect(model.resumeSearch(epoch))
+    #expect(!model.isSearchClosing)
+    #expect(!model.resumeSearch(epoch))
     #expect(model.shell.search == session)
     let current = model.beginSearchClose()
     model.finishSearchClose(current)
     #expect(model.shell.search == nil)
     #expect(!model.isSearchClosing)
+  }
+
+  @Test func `a fold that lands after the same search was asked for again leaves it open`() {
+    let session = SearchSession(anchor: .startPlus, incognito: false)
+    model.send(.openSearch(session))
+    let folding = model.beginSearchClose()
+    model.send(.openSearch(session))
+    model.finishSearchClose(folding)
+    #expect(model.shell.search == session)
+    #expect(!model.isSearchClosing)
+    let next = model.beginSearchClose()
+    model.finishSearchClose(next)
+    #expect(model.shell.search == nil)
   }
 
   @Test func `a different search asked for while one folds replaces it`() {

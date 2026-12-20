@@ -441,6 +441,16 @@ impl BrowserWindowView {
             cx.observe_global_in::<crate::look::DisplayOptions>(window, |this, window, cx| {
                 this.restyle(window, cx)
             }),
+            cx.observe_global::<crate::theme_editor::LiveTheme>(|this, cx| {
+                if cx
+                    .global::<crate::theme_editor::LiveTheme>()
+                    .profile
+                    .as_ref()
+                    == this.shown_profile.as_str()
+                {
+                    cx.notify();
+                }
+            }),
             cx.observe_global_in::<crate::window::ThemeKeyLookHold>(window, |this, window, cx| {
                 this.sync_theme_key_look(window, cx)
             }),
@@ -5301,7 +5311,13 @@ impl BrowserWindowView {
             self.look
                 .backdrop_gradients([f32::from(viewport.width), f32::from(viewport.height)]),
         );
-        let fading = self.backdrop.apply(window, now);
+        let fading = crate::theme_editor::LiveTheme::apply(
+            &mut self.backdrop,
+            self.shown_profile.as_str(),
+            window,
+            cx,
+            now,
+        );
         let alpha = layout.lights_alpha(strip_cover);
         let origin = layout
             .shown_lights(strip_cover)

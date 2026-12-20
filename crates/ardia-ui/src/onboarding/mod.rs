@@ -602,17 +602,23 @@ impl OnboardingWindowView {
         }
         let ink = self.ink();
         let editor = crate::theme_editor::ThemeEditor {
+            host: self.host.clone(),
+            shown: {
+                let dark = self.look.app_dark(&self.state);
+                Rc::new(move |theme| {
+                    theme.shown(dark, ardia_theme::profile_theme::LookSource::Utility)
+                })
+            },
             id: "onboarding-theme".into(),
             subject: SharedString::from(self.profile().as_str().to_owned()),
             theme: editing,
             start: Some(original),
             selected: self.theme_stop,
-            stacked: true,
+            presets: Self::theme_presets(profile.color.preset(), cx),
             p: self.look.p,
             on_change,
             on_select,
             on_reset,
-            host: self.host.clone(),
             on_texture,
             native_form: false,
         }
@@ -1450,7 +1456,14 @@ impl OnboardingWindowView {
             .place_lights(traffic_light_origin(lights::SETTINGS_CENTER), window);
         self.backdrop.fit(&self.look, window);
         let now = crate::sidebar::motion_clock::now();
-        if self.backdrop.apply(window, now) {
+        let profile = self.profile();
+        if crate::theme_editor::LiveTheme::apply(
+            &mut self.backdrop,
+            profile.as_str(),
+            window,
+            cx,
+            now,
+        ) {
             window.request_animation_frame();
         }
         let ink = self.ink();

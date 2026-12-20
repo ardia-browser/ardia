@@ -202,7 +202,7 @@ private fun WidgetPanel(colors: WidgetColors.DayNight, label: String, modifier: 
     }
 }
 
-class SearchWidget : GlanceAppWidget() {
+class SearchWidget(private val snapshot: SearchWidgetStyle? = null) : GlanceAppWidget() {
     override val sizeMode = SizeMode.Responsive(setOf(SMALL, MEDIUM))
 
     override suspend fun onDelete(context: Context, glanceId: GlanceId) {
@@ -212,7 +212,7 @@ class SearchWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
-        provideContent { key(currentState(ArdiaWidgets.REVISION) ?: 0L, appWidgetId) { SearchWidgetContent(appWidgetId) } }
+        provideContent { key(currentState(ArdiaWidgets.REVISION) ?: 0L, appWidgetId) { SearchWidgetContent(snapshot ?: SearchWidgetStyleStore.read(context, appWidgetId)) } }
     }
 
     companion object {
@@ -222,11 +222,10 @@ class SearchWidget : GlanceAppWidget() {
 }
 
 @Composable
-private fun SearchWidgetContent(appWidgetId: Int) {
+private fun SearchWidgetContent(style: SearchWidgetStyle) {
     val context = LocalContext.current
     val isSmall = LocalSize.current.width < SearchWidget.MEDIUM.width
     val look = SystemStore.shared(context).loadSnapshot().look
-    val style = SearchWidgetStyleStore.read(context, appWidgetId)
     ArdiaWidgets.logUpdate(context, "search", look)
     val colors = WidgetColors.search(context, look, style)
     val inkProvider = ArdiaWidgets.both(colors) { it.ink }

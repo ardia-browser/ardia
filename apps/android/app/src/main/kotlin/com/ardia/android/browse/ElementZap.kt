@@ -191,6 +191,27 @@ object ZapScripts {
     (document.documentElement || document.body).appendChild(canvas);
     return canvas;
   };
+  var clipFor = function (parent, cache, viewport) {
+    if (!parent || parent === document.documentElement) return viewport;
+    if (cache.has(parent)) return cache.get(parent);
+    var clip = clipFor(parent.parentElement, cache, viewport);
+    var style = getComputedStyle(parent);
+    var x = style.overflowX !== "visible", y = style.overflowY !== "visible";
+    if ((x || y) && parent.getClientRects().length) {
+      var box = parent.getBoundingClientRect();
+      var sx = parent.offsetWidth ? box.width / parent.offsetWidth : 1;
+      var sy = parent.offsetHeight ? box.height / parent.offsetHeight : 1;
+      var left = box.left + parent.clientLeft * sx, top = box.top + parent.clientTop * sy;
+      clip = {
+        left: x ? Math.max(clip.left, left) : clip.left,
+        top: y ? Math.max(clip.top, top) : clip.top,
+        right: x ? Math.min(clip.right, left + parent.clientWidth * sx) : clip.right,
+        bottom: y ? Math.min(clip.bottom, top + parent.clientHeight * sy) : clip.bottom
+      };
+    }
+    cache.set(parent, clip);
+    return clip;
+  };
   var paint = function () {
     frame = 0;
     if (!outlined.length) { if (canvas) { canvas.remove(); canvas = null; } return; }
@@ -202,10 +223,16 @@ object ZapScripts {
     var cw = Math.round(w * scale), ch = Math.round(h * scale);
     var resized = c.width !== cw || c.height !== ch;
     if (resized) { c.width = cw; c.height = ch; }
-    var rects = outlined.map(function (el) { return el.getBoundingClientRect(); });
+    var clips = new Map(), viewport = {left:0, top:0, right:w, bottom:h};
+    var rects = outlined.map(function (el) {
+      return {box:el.getBoundingClientRect(), clip:clipFor(el.parentElement, clips, viewport)};
+    });
     var changed = rects.some(function (r, i) {
       var last = previousRects[i];
-      return !last || last.x !== r.x || last.y !== r.y || last.width !== r.width || last.height !== r.height;
+      return !last || last.box.x !== r.box.x || last.box.y !== r.box.y ||
+        last.box.width !== r.box.width || last.box.height !== r.box.height ||
+        last.clip.left !== r.clip.left || last.clip.top !== r.clip.top ||
+        last.clip.right !== r.clip.right || last.clip.bottom !== r.clip.bottom;
     });
     if (!resized && !changed) return;
     previousRects = rects;
@@ -214,12 +241,16 @@ object ZapScripts {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.clearRect(0, 0, w, h);
     for (var i = 0; i < outlined.length; i++) {
-      var r = rects[i];
-      if (r.width < 2 || r.height < 2 || r.bottom <= 0 || r.top >= h || r.right <= 0 || r.left >= w) continue;
+      var r = rects[i].box, clip = rects[i].clip;
+      if (r.width < 2 || r.height < 2 || clip.right <= clip.left || clip.bottom <= clip.top ||
+          r.bottom <= clip.top || r.top >= clip.bottom || r.right <= clip.left || r.left >= clip.right) continue;
       var pad = 2;
       var x = r.left - pad, y = r.top - pad, rw = r.width + pad * 2, rh = r.height + pad * 2;
       var rad = Math.min(14, Math.max(6, Math.min(rw, rh) * 0.22));
       ctx.save();
+      ctx.beginPath();
+      ctx.rect(clip.left, clip.top, clip.right - clip.left, clip.bottom - clip.top);
+      ctx.clip();
       ctx.beginPath();
       if (ctx.roundRect) ctx.roundRect(x, y, rw, rh, rad); else ctx.rect(x, y, rw, rh);
       ctx.fillStyle = "rgba(71, 127, 234, 0.05)";

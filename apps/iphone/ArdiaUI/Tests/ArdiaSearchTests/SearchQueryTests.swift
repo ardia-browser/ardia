@@ -1,3 +1,4 @@
+import ArdiaDesign
 import ArdiaShell
 import CoreGraphics
 import Foundation
@@ -133,6 +134,38 @@ struct SearchQueryTests {
     sleeper.advance()
     await settle { query.rows.first?.queryText == "swif" }
     #expect(query.rows.map(\.queryText) == ["swif"])
+  }
+
+  @Test func `reopening a folding search reruns the suggestions its close cancelled`() async {
+    let omnibox = FakeOmnibox(remote: false, warm: false)
+    let query = makeQuery(omnibox: omnibox)
+    query.update("swi")
+    await settle { sleeper.pending == 1 }
+    query.cancel()
+    await settle { sleeper.pending == 0 }
+    #expect(query.rows.isEmpty)
+    query.resume()
+    await settle { sleeper.pending == 1 }
+    sleeper.advance()
+    await settle { !query.rows.isEmpty }
+    #expect(omnibox.calls.map(\.query) == ["swi"])
+    #expect(query.rows.first?.queryText == "swi")
+    #expect(query.text == "swi")
+  }
+
+  @Test func `reopening after the suggestions finished asks nothing again`() async {
+    let omnibox = FakeOmnibox(remote: false, warm: false)
+    let query = makeQuery(omnibox: omnibox)
+    query.update("swi")
+    await settle { sleeper.pending == 1 }
+    sleeper.advance()
+    await settle { !query.rows.isEmpty }
+    let rows = query.rows
+    query.cancel()
+    query.resume()
+    #expect(omnibox.warmCalls.count == 1)
+    #expect(sleeper.pending == 0)
+    #expect(query.rows == rows)
   }
 
   @Test func `a late answer for older text never replaces newer rows`() async {
@@ -544,15 +577,16 @@ struct SearchGeometryTests {
     #expect(frame.height >= 0)
   }
 
-  @Test func `a tap on the field while it folds lands on the fold path`() {
+  @Test func `a tap catches the folding field where it is drawn, not the band it travels through`() {
     let plus = CGRect(x: 120, y: 800, width: 160, height: 48)
-    let lowered = CGRect(x: 16, y: 770, width: 370, height: 52)
-    let path = SearchGeometry.foldPath(lead: plus, field: lowered, keyboardTop: 538)
-    #expect(path.contains(CGPoint(x: 201, y: 505)))
-    #expect(path.contains(CGPoint(x: 201, y: 650)))
-    #expect(path.contains(CGPoint(x: 201, y: 828)))
-    #expect(!path.contains(CGPoint(x: 201, y: 120)))
-    #expect(!SearchGeometry.foldPath(lead: plus, field: lowered, keyboardTop: nil).contains(CGPoint(x: 201, y: 505)))
+    let lowered = CGRect(x: 8, y: 770, width: 386, height: 52)
+    let halfway = SearchGeometry.morphFrame(from: plus, to: lowered, progress: 0.5)
+    let target = SearchGeometry.foldTarget(halfway)
+    #expect(target.contains(CGPoint(x: halfway.midX, y: halfway.midY)))
+    #expect(target.contains(CGPoint(x: halfway.minX - SearchGeometry.foldSlop + 1, y: halfway.midY)))
+    #expect(!target.contains(CGPoint(x: 201, y: 505)))
+    #expect(!target.contains(CGPoint(x: lowered.minX + 1, y: lowered.midY)))
+    #expect(SearchGeometry.foldTarget(lowered) == lowered.insetBy(dx: -SearchGeometry.foldSlop, dy: -SearchGeometry.foldSlop))
   }
 
   @Test func `the plus never shows over the field text or the sheet`() {
@@ -560,13 +594,56 @@ struct SearchGeometryTests {
       let progress = Double(step) / 100
       let glyph = SearchMorph.glyphOpacity(progress)
       let content = SearchMorph.contentOpacity(progress)
-      #expect(glyph + content <= 1, "progress \(progress): glyph \(glyph), content \(content)")
+      #expect(glyph == 0 || content == 0, "progress \(progress): glyph \(glyph), content \(content)")
       #expect(SearchMorph.companionOpacity(progress) == 0 || glyph == 0, "the sheet shows while the plus is still visible at \(progress)")
     }
     #expect(SearchMorph.glyphOpacity(0) == 1)
     #expect(SearchMorph.contentOpacity(0) == 0)
     #expect(SearchMorph.glyphOpacity(1) == 0)
     #expect(SearchMorph.contentOpacity(1) == 1)
+  }
+
+  @Test func `the sheet fades on one curve whichever way the field travels`() {
+    #expect(SearchMorph.companionOpacity(0) == 0)
+    #expect(SearchMorph.companionOpacity(SearchMorph.companionStart) == 0)
+    #expect(SearchMorph.companionOpacity(1) == 1)
+    var last = 0.0
+    for step in 0...100 {
+      let opacity = SearchMorph.companionOpacity(Double(step) / 100)
+      #expect(opacity >= last)
+      last = opacity
+    }
+  }
+
+  @Test func `the command panel stays hidden until the field starts to travel`() {
+    #expect(SearchMorph.commandRise(0, reduceMotion: false).opacity == 0)
+    #expect(SearchMorph.commandRise(SearchMorph.companionStart, reduceMotion: false).opacity == 0)
+    #expect(SearchMorph.commandRise(1, reduceMotion: false).opacity == 1)
+    #expect(SearchMorph.commandRise(1, reduceMotion: false).scale == 1)
+    #expect(SearchMorph.commandRise(0, reduceMotion: true).opacity == 0)
+    #expect(SearchMorph.commandRise(0.5, reduceMotion: true).opacity == 0.5)
+    #expect(SearchMorph.commandRise(0.5, reduceMotion: true).scale == 1)
+  }
+
+  @Test func `a rotation during search folds toward the anchor where it now is`() {
+    let portrait = CGSize(width: 402, height: 874)
+    let landscape = CGSize(width: 874, height: 402)
+    let pressed = CGRect(x: 120, y: 800, width: 160, height: 48)
+    let moved = CGRect(x: 360, y: 340, width: 160, height: 48)
+    let resting = RestingAnchor(frame: pressed, screen: portrait)
+    #expect(RestingAnchor.frame(resting, screen: portrait, live: moved) == pressed)
+    #expect(RestingAnchor.frame(resting, screen: landscape, live: moved) == moved)
+    #expect(RestingAnchor.frame(nil, screen: portrait, live: moved) == moved)
+    #expect(RestingAnchor.frame(resting, screen: landscape, live: nil) == nil)
+  }
+
+  @Test func `a private search that replaces a public one gets its own stage`() {
+    let open = SearchSession(anchor: nil, query: "", incognito: false)
+    let privateReplacement = SearchSession(anchor: nil, query: "", incognito: true)
+    let typed = SearchSession(anchor: nil, query: "swift", incognito: false)
+    #expect(SearchStageIdentity(session: open, epoch: 3) != SearchStageIdentity(session: privateReplacement, epoch: 3))
+    #expect(SearchStageIdentity(session: open, epoch: 3) == SearchStageIdentity(session: typed, epoch: 3))
+    #expect(SearchStageIdentity(session: open, epoch: 3) != SearchStageIdentity(session: open, epoch: 4))
   }
 
   @Test func `the plus starts centered in its capsule and lands where the text begins`() {

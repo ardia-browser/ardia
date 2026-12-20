@@ -174,8 +174,12 @@ UI
   page lays out inside the safe area and draws its background and overflow into the margin, as Safari does (#4640).
   `PageSideInsets` switches the scroll view to `.always` only there and takes the safe top and bottom back out of
   `contentInset`, so the top and bottom stay where they were. Upright iPhones keep `.never`.
-- The search morph is the system Liquid Glass morph (`glassEffectID` in a `GlassEffectContainer`). The UIKit
-  SearchStage animation was not ported.
+- The search morph is one progress value (`MorphingField`, `SearchMorph`): the field frame, the anchor glyph and
+  tint, the text and the sheet are all functions of it, so a fold retraces the open on the same curves.
+  `MorphMachine` (opening, open, closing, departing, gone) carries a generation so a stale completion never hands
+  the field back after a reopen. The open starts on `keyboardWillShow` with a 300 ms fallback. Asking for the same
+  search while it folds, or tapping the folding field, turns that stage around (`AppModel.resumeSearch`); a session
+  with different privacy always gets a fresh stage (`SearchStageIdentity`).
 - Glass Clarity is a slider from Frosted (0) to Clear (1) in hundredths, like Expo, and the stored value is kept as is.
   Standard (0.5) uses `Glass.regular` with a black shade behind the controls (28% in dark mode, 8% in light).
   The shade fades to zero at both ends. Below Standard, `Glass.regular` gets a frost veil. Above Standard,

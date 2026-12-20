@@ -19,8 +19,7 @@ struct SearchStage: View {
   @State private var morph: CGFloat = 0
   @State private var crossfade: Double = 0
   @State private var closeEpoch: Int?
-  @State private var restingAnchor: CGRect?
-  @State private var raisedKeyboard = RaisedKeyboard()
+  @State private var restingAnchor: RestingAnchor?
   @State private var backdropShown = false
   @State private var wantsFocus = true
   @State private var drag: CGFloat = 0
@@ -72,9 +71,6 @@ struct SearchStage: View {
       ZStack(alignment: .bottom) {
         backdrop
         ZStack(alignment: .topLeading) {
-          if machine.isFolding {
-            foldCatcher(lead: lead, field: field)
-          }
           if let bar {
             commandPanel(bar, field: field, height: proxy.size.height)
           } else if hasPhonePanel {
@@ -121,8 +117,7 @@ struct SearchStage: View {
       if query.context.currentPage != nil { selectAllToken += 1 }
     }
     #if canImport(UIKit)
-    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
-      if let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect { raisedKeyboard.top = end.minY }
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
       launchOpen()
     }
     #endif
@@ -182,7 +177,7 @@ struct SearchStage: View {
       .clipShape(panel)
       .clarityGlass(panelGlass, clarity: clarity, in: panel)
       .padding(.bottom, -tuck)
-      .modifier(MorphOpacity(progress: reduceMotion ? 1 : morph, from: machine.isFolding ? SearchMorph.companionFoldEnd : SearchMorph.companionStart, to: 1))
+      .modifier(MorphOpacity(progress: reduceMotion ? 1 : morph))
       .opacity((reduceMotion ? crossfade : 1) * companionOpacity(height: container.height))
       .allowsHitTesting(machine.isLive)
       .frame(height: panelHeight, alignment: .bottom)
@@ -190,19 +185,18 @@ struct SearchStage: View {
   }
 
   private func commandPanel(_ bar: DuoMetrics.CommandBarPlacement, field: CGRect, height: CGFloat) -> some View {
-    let rise = DuoMetrics.commandBarRise(machine.isLive ? 1 : 0, reduceMotion: reduceMotion)
     let panel = RoundedRectangle(cornerRadius: Radius.panel, style: .continuous)
     let below = max(bar.maxHeight - field.height - SearchGeometry.fieldGap, 0)
     return companion(opensDownward: true)
-      .opacity(machine.isLive ? companionOpacity(height: height) : 0)
+      .opacity(companionOpacity(height: height))
+      .allowsHitTesting(machine.isLive)
       .frame(width: bar.width, height: below)
       .padding(.top, field.height + SearchGeometry.fieldGap)
       .background {
         panel.fill(Material.searchBackdrop(clarity: searchClarity))
       }
       .clipShape(panel)
-      .scaleEffect(rise.scale, anchor: .top)
-      .opacity(rise.opacity)
+      .modifier(MorphRise(progress: reduceMotion ? crossfade : morph, reduceMotion: reduceMotion))
       .frame(width: bar.width, height: bar.maxHeight, alignment: .top)
       .position(x: bar.left + bar.width / 2, y: bar.top + bar.maxHeight / 2)
   }
@@ -232,7 +226,7 @@ struct SearchStage: View {
   }
 
   private var anchorFrame: CGRect? {
-    restingAnchor ?? liveAnchor
+    RestingAnchor.frame(restingAnchor, screen: screenSpace.size, live: liveAnchor)
   }
 
   private var liveAnchor: CGRect? {
@@ -290,6 +284,7 @@ struct SearchStage: View {
       glyphWidth: glyphWidth,
       glyphRest: glyphRest,
       insidePanel: hasPhonePanel && machine.isLive,
+      catchesFold: machine.isFolding,
       glass: fieldGlass,
       content: fieldContent,
       glyph: leadGlyph
@@ -306,6 +301,7 @@ struct SearchStage: View {
       glyphWidth: glyphWidth,
       glyphRest: glyphRest,
       insidePanel: false,
+      catchesFold: false,
       glass: fieldGlass,
       content: Color.clear,
       glyph: leadGlyph
@@ -412,20 +408,9 @@ struct SearchStage: View {
       }
   }
 
-  private func foldCatcher(lead: CGRect, field: CGRect) -> some View {
-    let path = SearchGeometry.foldPath(lead: lead, field: field, keyboardTop: raisedKeyboard.top)
-    return Button(action: reopen) {
-      Color.clear.contentShape(.rect)
-    }
-    .buttonStyle(.ardiaGlyphOnGlass)
-    .frame(width: path.width, height: path.height)
-    .position(x: path.midX, y: path.midY)
-    .accessibilityHidden(true)
-  }
-
   private func open() {
     guard model.shell.search == session else { return }
-    restingAnchor = liveAnchor
+    restingAnchor = liveAnchor.map { RestingAnchor(frame: $0, screen: screenSpace.size) }
     if !session.query.isEmpty {
       query.update(session.query)
       if query.context.currentPage != nil { selectAllToken += 1 }
@@ -507,6 +492,7 @@ struct SearchStage: View {
   private func reopen() {
     guard let closeEpoch, model.resumeSearch(closeEpoch), machine.reopen() == .expand else { return }
     self.closeEpoch = nil
+    query.resume()
     wantsFocus = true
     if reduceMotion {
       backdropShown = true
@@ -599,7 +585,12 @@ struct SearchStage: View {
   }
 }
 
-@MainActor
-private final class RaisedKeyboard {
-  var top: CGFloat?
+nonisolated struct RestingAnchor: Equatable {
+  let frame: CGRect
+  let screen: CGSize
+
+  static func frame(_ resting: RestingAnchor?, screen: CGSize, live: CGRect?) -> CGRect? {
+    guard let resting, resting.screen == screen else { return live }
+    return resting.frame
+  }
 }

@@ -50,6 +50,7 @@ public final class SearchQuery {
   @ObservationIgnored private let nowMs: () -> Int64
   @ObservationIgnored private var work: Task<Void, Never>?
   @ObservationIgnored private var generation = 0
+  @ObservationIgnored private var interrupted = false
   @ObservationIgnored private var scopeFrom = ""
 
   public init(
@@ -181,9 +182,17 @@ public final class SearchQuery {
   }
 
   public func cancel() {
+    interrupted = interrupted || work != nil
     work?.cancel()
     work = nil
     generation += 1
+  }
+
+  public func resume() {
+    guard interrupted else { return }
+    interrupted = false
+    refresh(preventInline: completion.isEmpty)
+    reoffer()
   }
 
   public func moveHighlight(up: Bool, rowsBelowField: Bool = false) {
@@ -278,6 +287,7 @@ public final class SearchQuery {
   }
 
   private func refresh(preventInline: Bool) {
+    interrupted = false
     work?.cancel()
     generation += 1
     let current = generation
@@ -302,12 +312,19 @@ public final class SearchQuery {
       }
       work = Task { [weak self] in
         try? await self?.fetchRemote(query: query, generation: current, preventInline: preventInline)
+        self?.finished(current)
       }
       return
     }
     work = Task { [weak self] in
       await self?.run(query: query, generation: current, preventInline: preventInline)
+      self?.finished(current)
     }
+  }
+
+  private func finished(_ current: Int) {
+    guard generation == current else { return }
+    work = nil
   }
 
   private func run(query: String, generation current: Int, preventInline: Bool) async {

@@ -47,14 +47,10 @@ nonisolated enum SearchGeometry {
     return CGRect(x: field.midX - width / 2, y: field.minY + tuckDrop, width: width, height: field.height)
   }
 
-  static func foldPath(lead: CGRect, field: CGRect, keyboardTop: CGFloat?) -> CGRect {
-    let raisedTop = keyboardTop.map { $0 - fieldGap - field.height } ?? field.minY
-    let top = min(lead.minY, field.minY, raisedTop)
-    let bottom = max(lead.maxY, field.maxY)
-    let left = min(lead.minX, field.minX)
-    let right = max(lead.maxX, field.maxX)
-    let slop = HitTarget.minimum / 2
-    return CGRect(x: left, y: top, width: right - left, height: bottom - top).insetBy(dx: -slop, dy: -slop)
+  static let foldSlop: CGFloat = HitTarget.minimum / 2
+
+  static func foldTarget(_ frame: CGRect) -> CGRect {
+    frame.insetBy(dx: -foldSlop, dy: -foldSlop)
   }
 
   static func morphFrame(from lead: CGRect, to field: CGRect, progress: CGFloat) -> CGRect {

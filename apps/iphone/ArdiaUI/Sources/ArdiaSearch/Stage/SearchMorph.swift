@@ -3,11 +3,10 @@ import SwiftUI
 
 nonisolated enum SearchMorph {
   static let glyphFadeEnd = 0.45
-  static let contentFadeStart = 0.3
+  static let contentFadeStart = glyphFadeEnd
   static let contentFadeEnd = 0.85
   static let glyphShrink = 0.72
   static let companionStart = 0.55
-  static let companionFoldEnd = 0.15
   static let tintFadeEnd = 0.6
   static let travel = Motion.snap
   static let keyboardFallback: Duration = .milliseconds(300)
@@ -38,6 +37,10 @@ nonisolated enum SearchMorph {
     ramp(progress, from: companionStart, to: 1)
   }
 
+  static func commandRise(_ progress: Double, reduceMotion: Bool) -> DuoMetrics.Rise {
+    DuoMetrics.commandBarRise(CGFloat(reduceMotion ? progress : companionOpacity(progress)), reduceMotion: reduceMotion)
+  }
+
   static func anchorTint(_ progress: Double) -> Double {
     1 - ramp(progress, from: 0, to: tintFadeEnd)
   }
@@ -56,6 +59,7 @@ struct MorphingField<Content: View, Glyph: View>: View, Animatable {
   let glyphWidth: CGFloat?
   let glyphRest: CGFloat?
   let insidePanel: Bool
+  let catchesFold: Bool
   let glass: (Double) -> Glass
   let content: Content
   let glyph: Glyph
@@ -101,14 +105,20 @@ struct MorphingField<Content: View, Glyph: View>: View, Animatable {
       .background {
         Capsule().fill(.clear).clarityGlass(glass(p), clarity: clarity, in: .capsule).opacity(1 - filled)
       }
+      .background {
+        if catchesFold {
+          let target = SearchGeometry.foldTarget(frame)
+          Color.clear
+            .frame(width: target.width, height: target.height)
+            .contentShape(.capsule)
+        }
+      }
       .position(x: frame.midX, y: frame.midY)
   }
 }
 
 struct MorphOpacity: ViewModifier, Animatable {
   var progress: CGFloat
-  let from: Double
-  let to: Double
 
   var animatableData: CGFloat {
     get { progress }
@@ -116,6 +126,23 @@ struct MorphOpacity: ViewModifier, Animatable {
   }
 
   func body(content: Content) -> some View {
-    content.opacity(SearchMorph.ramp(Double(progress), from: from, to: to))
+    content.opacity(SearchMorph.companionOpacity(Double(progress)))
+  }
+}
+
+struct MorphRise: ViewModifier, Animatable {
+  var progress: CGFloat
+  let reduceMotion: Bool
+
+  var animatableData: CGFloat {
+    get { progress }
+    set { progress = newValue }
+  }
+
+  func body(content: Content) -> some View {
+    let rise = SearchMorph.commandRise(Double(progress), reduceMotion: reduceMotion)
+    content
+      .scaleEffect(rise.scale, anchor: .top)
+      .opacity(rise.opacity)
   }
 }

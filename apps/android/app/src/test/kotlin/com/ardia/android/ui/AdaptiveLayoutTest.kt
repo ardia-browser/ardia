@@ -16,10 +16,14 @@ class AdaptiveLayoutTest {
         assertTrue("Suggestions must yield space to the field", ".weight(1f, fill = false)" in suggestions)
 
         val deck = ui.resolve("TabDeck.kt").readText()
-        assertTrue("WindowInsets.ime.exclude(WindowInsets.navigationBars)" in deck)
+        val declaration = "val imeAboveNavigation = WindowInsets.ime.exclude(WindowInsets.navigationBars)"
+        assertTrue(declaration in deck)
         val bar = deck.substringAfter("BarPlace(", "").substringBefore("DeckBar(", "")
         val layer = bar.substringAfter("Modifier.graphicsLayer {", "").substringBefore("}")
         assertTrue("Translate the bar with the live IME", "translationY = -imeAboveNavigation.getBottom(" in layer)
+        val outsideLayer = deck.replaceFirst(declaration, "").replaceFirst("Modifier.graphicsLayer {$layer}", "")
+        val liveIme = Regex("""\b(WindowInsets\s*\.\s*ime|imeAboveNavigation)\b""")
+        assertFalse("Read the live IME only in the bar layer", liveIme.containsMatchIn(outsideLayer))
 
         val padding = deck.substringAfter("contentPadding =", "").substringBefore("horizontalArrangement")
         assertTrue("Reserve the final keyboard height", "WindowInsets.imeAnimationTarget" in padding)

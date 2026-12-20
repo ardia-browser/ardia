@@ -351,7 +351,7 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | downloads | `downloads.list {profile?, state?, limit?, offset?}` (live progress for running downloads, optional `failureReason` such as `accessDenied` or `diskFull` for failed downloads), `downloads.settings {profile?}` | `downloads.pause`, `downloads.resume`, `downloads.cancel`, `downloads.keep`, `downloads.open`, `downloads.reveal`, `downloads.remove`, `downloads.clear`, `downloads.setSettings` |
 | settings | `settings.get {keys?}`, `settings.schema` | `settings.set {values}`, `settings.reset {keys}` |
 | search | `search.engines` (`default` is the engine searches use, an extension's when one controls it, with `controlledBy`) | `search.setDefault {id}` (`refused` while an extension controls it, as Settings disables the picker; so is `settings.set {searchEngine}`), `search.add`, `search.update`, `search.remove` |
-| sites | `sites.origins {profile?}`, `sites.get {origin, profile?}`, `sites.zoomLevels {profile?}`, `sites.adBlocker` → `{enabled, allowedSites}` | `sites.set {origin, type, value}`, `sites.reset {origin}`, `sites.setZoom {host, zoom}`, `sites.clearData {site}`, `sites.allowAds {site}` → `{site, trusted, covers, enabled, allowedSites}` and `sites.blockAds {site}` → `{site, removed, trusted, coveredBy?, enabled, allowedSites}`: the built-in uBlock Origin's trusted sites, the list Site Controls' Block Ads & Trackers switch edits (shared by every profile, from the next load). `allowAds` trusts the site and its subdomains, as the switch does (`covers` says so); the site can't be a public suffix (Chromium's list, private section included) or an IP address, so `co.uk`, `github.io` and `s3.amazonaws.com` are refused, while a name under a top-level domain the list doesn't know, like `wiki.intranet.corp`, counts as one site, as Chromium counts it. `blockAds` takes out exactly that entry (`contentBlocker.removeAllowed`): never a broader entry or one uBlock ships with; it answers `removed`, and `trusted` with `coveredBy` when a broader entry still lets the site through, and is refused naming the broader entry when the site itself isn't listed. An Ardia whose host lacks these calls (Linux until its engine has them) refuses both with `refused` |
+| sites | `sites.origins {profile?}`, `sites.get {origin, profile?}`, `sites.zoomLevels {profile?}`, `sites.adBlocker` → `{enabled, allowedSites}` | `sites.set {origin, type, value}`, `sites.reset {origin}`, `sites.setZoom {host, zoom}`, `sites.clearData {site}`, `sites.allowAds {site}` → `{site, trusted, covers, enabled, allowedSites}` and `sites.blockAds {site}` → `{site, removed, trusted, coveredBy?, enabled, allowedSites}`: the built-in uBlock Origin's trusted sites, the list Site Controls' Block Ads & Trackers switch edits (shared by every profile, from the next load). `allowAds` trusts the site and its subdomains, as the switch does (`covers` says so); the site can't be a public suffix (Chromium's list, private section included) or an IP address, so `co.uk`, `github.io` and `s3.amazonaws.com` are refused, while a name under a top-level domain the list doesn't know, like `wiki.intranet.corp`, counts as one site, as Chromium counts it. `blockAds` takes out exactly that entry (`contentBlocker.removeAllowed`): never a broader entry or one uBlock ships with; it answers `removed`, and `trusted` with `coveredBy` when a broader entry still lets the site through, and is refused naming the broader entry when the site itself isn't listed. An Ardia whose host lacks these calls refuses both with `refused` |
 | extensions | `extensions.list {profile?}` | `extensions.install {profile?, webStore}` (the user adds it on the store page; `folder` is refused), `extensions.configure {id, siteAccess \| incognito \| userScripts}` (exactly one; `specificSites` is refused), `extensions.setEnabled {id, enabled}`, `extensions.setPinned`, `extensions.reload`, `extensions.uninstall` (Ardia asks the user first) |
 | media | `media.list` | `media.control {tab, action, seconds?}` |
 | sync | `sync.status`, `sync.devices {profile?}` | `sync.now`, `sync.setType {type, on}`, `sync.setProfile {profile, on}`, `sync.setOpenTabs {profile, on}`, `sync.addRemoteProfile {syncId}`, `sync.removeRemoteProfile {syncId}`, `sync.sendTab {tab, device}` |
@@ -407,7 +407,7 @@ Each area is its own file: `socketPins.ts`, `socketFavicons.ts`, `socketSharedFo
   icon database (`faviconsFor`), with `{found, mime, data}` (base64). It never fetches from the network, so reading
   icons can't tell a site the page is open.
 - **Shared folders** (`state/sharedFolders`). `sharedFolders.list` reads the sidebar's folders backed by a folder on
-  disk, with each one's path, file URL, groups, link count and sync state; nothing over the socket writes to a shared
+  disk, with each one's path, file URL (null when the path has none), groups, link count and sync state; nothing over the socket writes to a shared
   folder yet (see Next). The sidebar's own sync goes through the native layer (`SharedFolderDirectory.swift`), which
   opens the root once with `O_NOFOLLOW`, checks its device and inode, and does every scan, read, write, rename, mkdir
   and unlink relative to folder descriptors it holds while descending (`openat`, `fstatat`, `renameatx_np`,
@@ -781,6 +781,17 @@ page is full screen in the window, `failed` if the window didn't get there. None
 window events they already listen to. `PLATFORM_FEATURES.windowGeometry` is on for macOS only: Linux needs the same
 four calls in `engine/ardiacore-linux` (an engine change, so a new engine), and Windows in the WebUI host
 (`scripts/windows/engine/src/ardia/win/webui`); until then the methods are `refused` there.
+
+### Window health
+
+`debug.windows` (read-only, no params) answers `{windows: [...]}` with one row per open window, private ones included:
+`category` (`main`, `little`, `private`, `settings`, `onboarding`, `import`, `intro`, `inspector`), `platform_key`, `platform_main`, `gpui_active`, `ardia_focused`,
+`visible`, `display_link_attached`, `drawables_parked`, `pending_presents`, `first_frame_drawn`, `frame_count`,
+`last_frame_age_ms` and `queued_keys`. A row never carries a window id, tab, URL, title or profile, so a private window is
+only the category `private`. Plugins can't call it, whatever their grants: a row of a private window would reach a plugin without the Private Windows grant. Rows come from `ardia_profile::expect`'s health table, which the shell refreshes at most
+every 250 ms while it pumps, on every activation change and just before an expectation's deadline; the platform fields
+come from GPUI's `Window::presentation_health` (key, main, on screen, display link, parked drawables, pending presents on
+the Mac; GPUI's active and visibility state elsewhere). The same fields ride on the `app_stuck` event.
 
 ### Clearing site data is per site
 

@@ -125,6 +125,7 @@ test("release archives strip Ardia after capturing dSYM and preserve UUID and co
   compileMachO(releaseDir, "engine-stub", "int main(void) { return 0; }\n", ["-arch", "arm64"]);
   runTool("dsymutil", [ardiaBin, "-o", join(releaseDir, "ardia.dSYM")]);
   const unstrippedArdiaSize = statSync(ardiaBin).size;
+  assert.match(runTool("nm", ["-a", ardiaBin]), /helper_symbol_for_strip_test/);
 
   const sparkleRoot = join(work, "sparkle-src");
   const sparkleVer = join(sparkleRoot, "Sparkle.framework/Versions/B");
@@ -226,7 +227,14 @@ codesign --force --sign - "$app/MacOS/ardia"
   const archivedArdia = join(archivedApp, "Contents/MacOS/Ardia");
   const archivedDsym = join(dist, "Ardia.xcarchive/dSYMs/Ardia.app.dSYM/Contents/Resources/DWARF/Ardia");
 
-  assert.ok(statSync(archivedArdia).size < unstrippedArdiaSize, "archived Ardia should be smaller after stripping");
+  runTool("codesign", ["--verify", "--strict", archivedApp]);
+  const unsignedSize = (binary) => {
+    const copy = join(work, "unsigned");
+    copyFileSync(binary, copy);
+    runTool("codesign", ["--remove-signature", copy]);
+    return statSync(copy).size;
+  };
+  assert.ok(unsignedSize(archivedArdia) < unsignedSize(ardiaBin), "archived Ardia should be smaller after stripping");
 
   const nmArdia = runTool("nm", ["-a", archivedArdia]);
   assert.doesNotMatch(nmArdia, /helper_symbol_for_strip_test/);
@@ -354,7 +362,7 @@ test("an Intel archive refuses binaries without an x86_64 slice", onMac, (t) => 
   assert.match(result.stderr, /Contents\/MacOS\/ardia is arm64, with no x86_64 slice for the x86_64 app/);
 });
 
-test("both signing jobs restore and sign the target bundle and keep its dSYM on an arm64 host", onMac, (t) => {
+test("both signing jobs restore the target bundle for Developer ID and keep its dSYM on an arm64 host", onMac, (t) => {
   if (!canBuildIntel()) return t.skip("this Mac's compiler can't build x86_64");
   const { jobs } = YAML.parse(readFileSync(join(root, ".github/workflows/release.yml"), "utf8"));
   const sha = runTool("git", ["rev-parse", "HEAD"], { cwd: root }).trim();
@@ -375,15 +383,22 @@ test("both signing jobs restore and sign the target bundle and keep its dSYM on 
     const env = { ...process.env, ARDIA_HOST_ARCH: "arm64", RUNNER_TEMP: work, GITHUB_WORKSPACE: root, GITHUB_ENV: join(work, "env"), PORT_SHA: sha, VERSION: "0.2.52-nightly.1", SPARKLE_HOME: sdk };
     const pack = build.steps.find((s) => s.name === "Pack unsigned archive");
     runTool("bash", ["-ec", pack.run], { cwd: root, env: { ...env, DIST: dist } });
+    const wait = build.steps.find((s) => s.name === "Finish packing unsigned archive");
+    runTool("bash", ["-ec", wait.run], { cwd: root, env });
     mkdirSync(join(work, "unsigned"));
-    copyFileSync(join(work, "build.tar"), join(work, "unsigned/build.tar"));
+    copyFileSync(join(work, "build.tar.zst"), join(work, "unsigned/build.tar.zst"));
     const restore = sign.steps.find((s) => s.run?.includes("unpack-build.py"));
     runTool("bash", ["-ec", restore.run], { cwd: root, env: { ...env, DIST: restored, ARDIA_ARCH: sign.env.ARDIA_ARCH } });
-    assert.equal(readFileSync(env.GITHUB_ENV, "utf8"), `ARDIACORE_FRAMEWORK_ENGINE=${key}\nSPARKLE_BIN=${sdk}/bin\n`);
+    assert.equal(readFileSync(env.GITHUB_ENV, "utf8"), `ARDIACORE_FRAMEWORK_ENGINE=${key}\n`);
     const app = join(restored, bundle);
-    runTool("codesign", ["--verify", "--deep", "--strict", app]);
+    assert.notEqual(spawnSync("codesign", ["--verify", "--deep", "--strict", app]).status, 0);
+    runTool("codesign", ["--verify", "--deep", "--strict", join(app, "Contents/Frameworks/Sparkle.framework")]);
     assert.equal(runTool("lipo", ["-archs", join(app, "Contents/MacOS/Ardia")]).trim(), arch);
     runTool(join(root, "scripts/lib/pack-symbols.sh"), ["--app", app, join(restored, "Ardia.xcarchive/dSYMs"), join(work, "symbols.tar.xz"), join(work, "uuids")]);
     assert.ok(readFileSync(join(work, "uuids"), "utf8").includes(`\t${arch}\t`));
   }
+});
+
+test("the signing runner enforces the same archive checks on plain tar and zstd", () => {
+  runTool("python3", ["-I", join(root, ".github/release/unpack-build.test.py")]);
 });

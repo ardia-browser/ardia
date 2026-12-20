@@ -573,7 +573,9 @@ impl AppCoordinator {
             return reply;
         }
         let me = self.weak();
+        let change = self.begin_site_change();
         self.spawn(async move {
+            let _change = change;
             let cleanup_only = engine_profile.is_none();
             let loaded = match engine_profile {
                 Some(profile) => Ok(profile),
@@ -1113,9 +1115,14 @@ mod tests {
         }
 
         fn reserve(&self, ep: EngineProfileId) -> HiddenReservation {
-            self.app()
-                .reserve_hidden(ep, Purpose::Offscreen, || None, |_| true)
-                .unwrap()
+            futures::executor::block_on(self.app().reserve_hidden(
+                ep,
+                Purpose::Offscreen,
+                Rect::default(),
+                self.app().clock_now() + LONGEST_RETRY,
+                || Ok(()),
+            ))
+            .unwrap()
         }
 
         fn tick_hidden(&self) {

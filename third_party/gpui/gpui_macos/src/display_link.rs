@@ -310,36 +310,8 @@ fn unsubscribe(display_id: CGDirectDisplayID, subscriber_id: SubscriberId) {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct FrameDemand {
-    pending: Cell<bool>,
-    continuous_capture: Cell<bool>,
-}
-
-impl FrameDemand {
-    pub(crate) fn for_capture(films_while_hidden: bool) -> Self {
-        Self {
-            continuous_capture: Cell::new(films_while_hidden),
-            ..Self::default()
-        }
-    }
-
-    pub(crate) fn use_frame_waker(&self) {
-        self.continuous_capture.set(false);
-    }
-
-    pub(crate) fn request(&self) -> bool {
-        !self.pending.replace(true)
-    }
-
-    pub(crate) fn pending(&self) -> bool {
-        self.pending.get() || self.continuous_capture.get()
-    }
-
-    pub(crate) fn take(&self) -> bool {
-        self.pending.replace(false) || self.continuous_capture.get()
-    }
-}
+mod demand;
+pub(crate) use demand::FrameDemand;
 
 #[derive(Default)]
 pub struct MetalFrames {
@@ -405,8 +377,7 @@ impl GestureFrames {
     }
 
     fn watch_display(&self, drawable: &ProtocolObject<dyn CAMetalDrawable>) {
-        let committed = Arc::new(AtomicU64::new(0));
-        self.frame_committed.replace(committed.clone());
+        let committed = self.frame_committed.borrow().clone();
         let displayed = self.displayed.clone();
         let has_displayed = self.has_displayed.clone();
         let handler = RcBlock::new(move |presented: *mut AnyObject| {
@@ -646,14 +617,21 @@ impl MetalFrames {
                 .may_present(now, gesture.refresh_interval.get())
     }
 
-    /// Starts a gesture draw into `drawable`, logging its presentation.
-    pub fn begin_gesture_frame(&self, drawable: &ProtocolObject<dyn CAMetalDrawable>) {
+    pub(crate) fn watch_gesture_display(&self, drawable: &ProtocolObject<dyn CAMetalDrawable>) {
+        if let Some(gesture) = &self.gesture
+            && gesture.presenter.borrow().is_active()
+        {
+            gesture.watch_display(drawable);
+        }
+    }
+
+    pub(crate) fn begin_gesture_frame(&self) {
         let now = host_time_seconds();
         self.begin_frame();
         if let Some(gesture) = &self.gesture {
             gesture.wanted.set(false);
             gesture.frame_started.set(now);
-            gesture.watch_display(drawable);
+            gesture.frame_committed.replace(Arc::default());
         }
         if let Some(log) = &*self.latency_log.borrow() {
             let frame = FrameTimes {
@@ -779,7 +757,22 @@ impl MetalFrames {
         }
     }
 
+    pub(crate) fn has_follow_up(&self) -> bool {
+        self.demand.has_follow_up(
+            self.source
+                .borrow()
+                .as_ref()
+                .is_some_and(MetalFrameSource::is_paused),
+        )
+    }
+
+    pub(crate) fn retry_update(&self) {
+        self.demand.reset_link();
+        self.wake();
+    }
+
     pub fn replace(&self, source: Option<MetalFrameSource>) {
+        self.demand.reset_link();
         let previous = std::mem::replace(&mut *self.source.borrow_mut(), source);
         drop(previous);
         if self.demand.pending()
@@ -872,7 +865,7 @@ impl MetalFrames {
     }
 
     pub fn end_update(&self, used_drawable: bool, retry: bool) -> bool {
-        let pause = !self.demand.pending();
+        let pause = self.demand.end_update(used_drawable);
         if pause && let Some(source) = self.source.borrow().as_ref() {
             source.set_paused(true);
         }
@@ -1225,6 +1218,38 @@ mod tests {
         assert_eq!(tick_delay(0.004, 0.0), 0.001);
         assert_eq!(tick_delay(f64::NAN, 1.0 / 60.0), 1.0 / 60.0);
         assert!(tick_delay(0.004, f64::NAN).is_finite());
+    }
+
+    #[test]
+    fn only_a_successful_link_frame_with_continuing_demand_can_take_a_commit() {
+        let frames = MetalFrames::default();
+        frames.wake();
+        assert!(!frames.has_follow_up());
+        for _ in 0..120 {
+            frames.begin_frame();
+            frames.wake();
+            frames.end_frame(true);
+            assert!(frames.has_follow_up());
+        }
+        frames.retry_update();
+        assert!(!frames.has_follow_up());
+        assert!(frames.demand.pending());
+        frames.begin_frame();
+        frames.wake();
+        frames.end_frame(true);
+        frames.begin_frame();
+        frames.wake();
+        frames.end_update(false, true);
+        assert!(!frames.has_follow_up());
+        frames.begin_frame();
+        frames.end_frame(true);
+        frames.wake();
+        assert!(!frames.has_follow_up());
+        frames.begin_frame();
+        frames.wake();
+        frames.end_frame(true);
+        frames.replace(None);
+        assert!(!frames.has_follow_up());
     }
 
     fn gesture_frames() -> MetalFrames {

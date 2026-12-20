@@ -1,9 +1,15 @@
+use ardia_state::shortcuts::ShiftLayer;
+
 use crate::coordinator::AppCoordinator;
 
 pub const WORKS_FROM_OTHER_APPS: bool = false;
 
-pub(super) fn app_in_front() -> bool {
+pub fn live_shift_layer() -> ShiftLayer {
+    ShiftLayer::us()
+}
+
+pub(crate) fn app_in_front() -> bool {
     true
 }
 
-pub(super) fn sync(_: &AppCoordinator) {}
+pub(crate) fn sync(_: &AppCoordinator) {}

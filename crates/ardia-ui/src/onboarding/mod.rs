@@ -46,7 +46,6 @@ use crate::scale::px;
 use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
 
-use crate::swipe_pager::Phase;
 use flow::{Context as FlowContext, Effect, Flow, QuestionId, Source};
 use parts::{
     BAR_HEIGHT, COLUMN, COLUMN_PAD, Click, Ink, PEEK_OPACITY, PREVIEW_BELOW, SECTION_GAP, TITLE_BAR,
@@ -140,6 +139,7 @@ pub struct OnboardingWindowView {
     arriving: Option<i32>,
     placed_section: Option<usize>,
     focus: FocusHandle,
+    pins_focus: FocusHandle,
     backdrop: BackdropDriver,
     _focus_lost: gpui::Subscription,
     _appearance: gpui::Subscription,
@@ -183,6 +183,7 @@ impl OnboardingWindowView {
             host.host_signal(),
             crate::host_data::HostTopics::PLUGINS
                 | crate::host_data::HostTopics::FILE_ICONS
+                | crate::host_data::HostTopics::APP_ICONS
                 | crate::host_data::HostTopics::IMPORT,
             window,
             cx,
@@ -250,6 +251,7 @@ impl OnboardingWindowView {
             arriving: None,
             placed_section: None,
             focus: cx.focus_handle(),
+            pins_focus: cx.focus_handle(),
             backdrop: BackdropDriver::default(),
             _focus_lost: cx.on_focus_lost(window, |_, window, cx| {
                 if let Some(target) = window.focus_lost_restore_target(cx) {
@@ -616,11 +618,10 @@ impl OnboardingWindowView {
         }
         .render();
         Some(
-            parts::card_face(
+            parts::editor_face(
                 parts::panel(&ink)
                     .id("onboarding-theme-card")
                     .p(px(ardia_theme::tokens::space::XL)),
-                parts::CardState::Editor,
                 &ink,
             )
             .opacity(t)
@@ -995,21 +996,7 @@ impl OnboardingWindowView {
             cx.notify();
             return;
         }
-        let phase = match event.gesture_phase {
-            gpui::ScrollPhase::MayBegin => Some(Phase::Prepare),
-            gpui::ScrollPhase::Began => Some(Phase::Started),
-            gpui::ScrollPhase::Changed | gpui::ScrollPhase::Stationary => Some(Phase::Moved),
-            gpui::ScrollPhase::Ended => Some(Phase::Ended),
-            gpui::ScrollPhase::Cancelled => Some(Phase::Cancelled),
-            gpui::ScrollPhase::None => match (event.delta, event.touch_phase) {
-                (gpui::ScrollDelta::Pixels(_), gpui::TouchPhase::Started) => Some(Phase::Started),
-                (gpui::ScrollDelta::Pixels(_), gpui::TouchPhase::Ended) => Some(Phase::Ended),
-                (gpui::ScrollDelta::Pixels(_), gpui::TouchPhase::Moved) if self.pager.engaged() => {
-                    Some(Phase::Moved)
-                }
-                _ => None,
-            },
-        };
+        let phase = crate::swipe_pager::gesture_phase(event, || self.pager.engaged());
         let turn = match phase {
             Some(phase) => self
                 .pager
@@ -1055,13 +1042,21 @@ impl OnboardingWindowView {
         if keystroke.modifiers.platform || keystroke.modifiers.control || keystroke.modifiers.alt {
             return;
         }
-        let native_desktop = crate::platform::capabilities(cx).native_onboarding_desktop();
         match keystroke.key.as_str() {
-            "tab" if self.current() == Some(QuestionId::Default) && native_desktop => {
+            "tab" => {
+                let scope = match self.current() {
+                    Some(QuestionId::Pins) => &self.pins_focus,
+                    Some(QuestionId::Default)
+                        if crate::platform::capabilities(cx).native_onboarding_desktop() =>
+                    {
+                        &self.focus
+                    }
+                    _ => return,
+                };
                 if keystroke.modifiers.shift {
-                    window.focus_prev_in(&self.focus, cx);
+                    window.focus_prev_in(scope, cx);
                 } else {
-                    window.focus_next_in(&self.focus, cx);
+                    window.focus_next_in(scope, cx);
                 }
             }
             "escape" => self.dismiss_preview(window, cx),
@@ -1356,7 +1351,7 @@ impl OnboardingWindowView {
                     cx: &mut Context<Self>|
          -> Option<AnyElement> {
             let (_, _, id) = *sections.get(index)?;
-            let body = this.section(id, flow_cx, cx);
+            let body = this.section(id, flow_cx, None, cx);
             let reachable =
                 index < active || (index == active + 1 && this.can_key_forward_in(flow_cx));
             let go = this.listen(cx, move |this, window, cx| {
@@ -1393,7 +1388,7 @@ impl OnboardingWindowView {
         let current = sections
             .get(active)
             .copied()
-            .map(|(_, _, id)| self.section(id, flow_cx, cx));
+            .map(|(_, _, id)| self.section(id, flow_cx, Some(window), cx));
         let active_opacity = 1.0 - lift;
         div()
             .id("onboarding-sections")

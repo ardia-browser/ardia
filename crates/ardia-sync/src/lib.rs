@@ -10,9 +10,9 @@ pub mod links;
 pub mod oauth;
 pub mod outside;
 pub mod owner_check;
-#[cfg(windows)]
-mod owner_check_windows;
 pub mod pin_choices;
+#[cfg_attr(target_os = "macos", path = "platform/macos.rs")]
+mod platform;
 pub mod policy;
 pub mod profile_sync;
 pub mod remote_tab;

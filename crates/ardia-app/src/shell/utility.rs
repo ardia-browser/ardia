@@ -1,5 +1,6 @@
 use super::{
-    AnyWindowHandle, App, Shell, ShellBackend, UiHost, UtilityWindowKind, open_placeholder,
+    AnyWindowHandle, App, Shell, ShellBackend, UiHost, UtilityWindowKind,
+    open_placeholder_with_focus,
 };
 
 pub(super) fn title(kind: UtilityWindowKind) -> &'static str {
@@ -13,11 +14,11 @@ pub(super) fn title(kind: UtilityWindowKind) -> &'static str {
 }
 
 impl Shell {
-    pub(super) fn focus_window(handle: AnyWindowHandle, cx: &mut App) {
+    pub(super) fn focus_window(handle: AnyWindowHandle, token: Option<&str>, cx: &mut App) {
         let _ = handle.update(cx, |_, window, cx| {
             Self::restore_minimized(window);
             Self::activate_app(cx);
-            window.activate_window();
+            window.activate_window_with_token(token);
         });
     }
 
@@ -33,6 +34,7 @@ impl Shell {
         match ardia_ui::little_search::open(ui, background, cx) {
             Ok(handle) => {
                 ardia_telemetry::counts::count("little_ardia_search_bar_opens");
+                crate::window_watch::little_search_opened(handle, &self.coordinator);
                 if !background {
                     let _ = handle.update(cx, |_, window, _| window.activate_window());
                 }
@@ -86,10 +88,12 @@ impl Shell {
         }
         .map(ardia_profile::window_opening);
         let opened = match kind {
-            UtilityWindowKind::Settings => match Self::utility_placement(kind) {
-                Some(placement) => ardia_ui::open_settings_window_unshown(ui, placement, cx),
-                None => ardia_ui::open_settings_window(ui, cx),
-            },
+            UtilityWindowKind::Settings => ardia_ui::open_settings_window_with_focus(
+                ui,
+                Self::utility_placement(kind),
+                activates,
+                cx,
+            ),
             UtilityWindowKind::Import => match Self::utility_placement(kind) {
                 Some(placement) => ardia_ui::open_import_window_unshown(ui, placement, cx),
                 None => ardia_ui::open_import_window(ui, cx),
@@ -101,6 +105,7 @@ impl Shell {
         if let Some(opening) = opening {
             opening.opened(opened.as_ref().map_or(0, |h| h.window_id().as_u64()));
         }
+
         let handle = match opened {
             Ok(handle) => {
                 crate::window_roles::bring_app_forward(activates, cx);
@@ -121,7 +126,14 @@ impl Shell {
             }
             Err(problem) => {
                 log::info!("ardia-ui didn't open {kind:?} ({problem}), so a placeholder stands in");
-                match open_placeholder(cx, &self.coordinator, None, title(kind), None) {
+                match open_placeholder_with_focus(
+                    cx,
+                    &self.coordinator,
+                    None,
+                    title(kind),
+                    None,
+                    activates,
+                ) {
                     Ok(handle) => {
                         let _ = handle.update(cx, |_, window, _| {
                             crate::window_roles::float_utility(window, kind)
@@ -135,6 +147,7 @@ impl Shell {
                 }
             }
         };
+        crate::window_watch::utility_opened(handle, kind, cx);
         self.observe_utility(kind, handle, cx);
         crate::window_roles::restack_utilities(&self.coordinator, cx);
         self.utility.insert(kind, handle);

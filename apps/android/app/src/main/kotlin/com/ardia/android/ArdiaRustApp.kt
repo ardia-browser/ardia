@@ -80,6 +80,7 @@ class ArdiaRustApp : EngineApplication(), SyncOwner {
     override fun onCreate() {
         super.onCreate()
         if (engineChild) return
+        SystemEntryPoints.watchWallpaper(this, scope)
         com.ardia.logins.NativeLogins.install(this)
         FaviconCache.install(this)
         com.ardia.browser.SystemTrust.watch(this)

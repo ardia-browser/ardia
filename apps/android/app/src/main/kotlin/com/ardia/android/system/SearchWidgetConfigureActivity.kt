@@ -9,7 +9,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,7 +35,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,12 +56,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -79,17 +75,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
 import com.ardia.android.ArdiaRustApp
 import com.ardia.android.R
 import com.ardia.android.theme.ArdiaRustTheme
 import com.ardia.android.theme.MaterialType
 import com.ardia.android.ui.Symbol
+import com.ardia.android.theme.WidgetWallpaper
 import com.ardia.design.ArdiaSymbols
+import com.ardia.design.Corners
 import com.ardia.design.ProfileLook
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -102,26 +102,27 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setResult(RESULT_CANCELED)
         val appWidgetId = intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID) ?: AppWidgetManager.INVALID_APPWIDGET_ID
-        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+        if (!ArdiaWidgets.isSearchWidget(this, appWidgetId)) {
             finish()
             return
         }
         val app = application as ArdiaRustApp
         val initial = SearchWidgetStyleStore.read(app, appWidgetId)
-        setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
-        fun refresh(delayMillis: Long) {
-            pendingRefresh?.cancel()
-            pendingRefresh = app.scope.launch {
-                delay(delayMillis)
-                ArdiaWidgets.refreshSearch(app, appWidgetId)
+        val firstPlacement = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !SearchWidgetStyleStore.contains(app, appWidgetId)
+        var closing = false
+        fun closeEditor() {
+            if (closing) return
+            closing = true
+            lifecycleScope.launch {
+                pendingRefresh?.cancelAndJoin()
+                if (ArdiaWidgets.publishSearch(app, appWidgetId)) {
+                    if (firstPlacement) SearchWidgetStyleStore.write(app, appWidgetId, initial)
+                    setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
+                }
+                finish()
             }
         }
-        fun closeEditor() {
-            refresh(0)
-            finish()
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !SearchWidgetStyleStore.contains(app, appWidgetId)) {
-            SearchWidgetStyleStore.write(app, appWidgetId, initial)
+        if (firstPlacement) {
             closeEditor()
             return
         }
@@ -129,8 +130,14 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
             ArdiaRustTheme(WidgetColors.systemTheme) {
                 BackHandler { closeEditor() }
                 SearchWidgetCustomizeScreen(initial, ::closeEditor) { style ->
-                    SearchWidgetStyleStore.write(app, appWidgetId, style)
-                    refresh(150)
+                    if (!closing && ArdiaWidgets.isSearchWidget(app, appWidgetId)) {
+                        SearchWidgetStyleStore.write(app, appWidgetId, style)
+                        pendingRefresh?.cancel()
+                        pendingRefresh = app.scope.launch {
+                            delay(150)
+                            ArdiaWidgets.publishSearch(app, appWidgetId)
+                        }
+                    }
                 }
             }
         }
@@ -175,30 +182,6 @@ private fun hslToColor(hue: Float, saturation: Float, lightness: Float): Int {
     val g = ((g1 + m) * 255f).roundToInt().coerceIn(0, 255)
     val b = ((b1 + m) * 255f).roundToInt().coerceIn(0, 255)
     return AndroidColor.rgb(r, g, b) or SearchWidgetStyle.OPAQUE
-}
-
-@Composable
-private fun Wallpaper(modifier: Modifier) {
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        drawRect(Brush.verticalGradient(listOf(Color(0xFF947ACC), Color(0xFFEFAFBA), Color(0xFFFFDCAA))))
-        drawCircle(Color(0xFFFFF0CD), h * 0.16f, Offset(w * 0.75f, h * 0.30f))
-        fun ridge(color: Color, start: Float, crest: Float, valley: Float, end: Float) {
-            val path = Path().apply {
-                moveTo(0f, h * start)
-                cubicTo(w * 0.32f, h * crest, w * 0.53f, h * valley, w, h * end)
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
-            }
-            drawPath(path, color)
-        }
-        ridge(Color(0xFFC38DA7), 0.47f, 0.24f, 0.89f, 0.43f)
-        ridge(Color(0xFF976DA2), 0.41f, 0.48f, 0.98f, 0.49f)
-        ridge(Color(0xFF63548E), 0.73f, 0.98f, 0.49f, 0.72f)
-        ridge(Color(0xFF454378), 0.78f, 0.55f, 1.12f, 0.66f)
-    }
 }
 
 @Composable
@@ -251,10 +234,10 @@ private fun SearchWidgetCustomizeScreen(initial: SearchWidgetStyle, onBack: () -
                     }
                 }
                 Box(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(previewHeight).clip(RoundedCornerShape(24.dp)),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(previewHeight).clip(Corners.panel),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Wallpaper(Modifier.fillMaxSize())
+                    WidgetWallpaper(Modifier.fillMaxSize())
                     SearchWidgetPreview(style, colors)
                 }
                 Column(
@@ -324,7 +307,7 @@ private fun SearchWidgetPreview(style: SearchWidgetStyle, colors: WidgetColors) 
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .height(48.dp)
-            .clip(RoundedCornerShape(28.dp))
+            .clip(Corners.pill)
             .background(colors.capsule)
             .padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -407,7 +390,7 @@ private fun ThemeChooser(style: SearchWidgetStyle, look: ProfileLook, dark: Bool
             }
             Column(
                 Modifier
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(Corners.tile)
                     .selectable(
                         selected = active,
                         role = Role.RadioButton,

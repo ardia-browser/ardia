@@ -3,7 +3,7 @@ package com.ardia.android.system
 import android.content.Context
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import com.ardia.design.ColorMath
 import com.ardia.android.theme.ThemeChoice
 import com.ardia.android.theme.schemeFor
 import com.ardia.design.ProfileLook
@@ -66,9 +66,10 @@ data class WidgetColors(
             monogramFill = scheme.surfaceContainerHighest,
         )
 
-        private fun custom(color: Int): DayNight {
+        internal fun custom(color: Int): DayNight {
             val capsule = Color(color or SearchWidgetStyle.OPAQUE)
-            val ink = if (capsule.luminance() > 0.36f) Color(0xFF0E0F10) else Color.White
+            val dark = INK_ON_LIGHT.copy(alpha = 1f)
+            val ink = if (ColorMath.contrast(capsule, dark) > ColorMath.contrast(capsule, Color.White)) dark else Color.White
             val same = WidgetColors(
                 backdrop = listOf(capsule),
                 panelTop = capsule,

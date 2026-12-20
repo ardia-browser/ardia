@@ -30,6 +30,7 @@ import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.components.CircleIconButton
+import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.updateAppWidgetState
@@ -67,9 +68,27 @@ object ArdiaWidgets {
 
     suspend fun refreshSearch(context: Context) = refresh(context, SearchWidget(), SearchWidgetReceiver::class.java)
 
-    suspend fun refreshSearch(context: Context, appWidgetId: Int) {
-        val id = runCatching { GlanceAppWidgetManager(context).getGlanceIdBy(appWidgetId) }.getOrNull() ?: return
-        refreshOne(context, SearchWidget(), id)
+    fun isSearchWidget(context: Context, appWidgetId: Int): Boolean =
+        appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID && runCatching {
+            AppWidgetManager.getInstance(context).getAppWidgetInfo(appWidgetId)?.provider ==
+                ComponentName(context, SearchWidgetReceiver::class.java)
+        }.getOrDefault(false)
+
+    suspend fun publishSearch(context: Context, appWidgetId: Int): Boolean {
+        if (!isSearchWidget(context, appWidgetId)) return false
+        return try {
+            val manager = AppWidgetManager.getInstance(context)
+            val id = GlanceAppWidgetManager(context).getGlanceIdBy(appWidgetId)
+            val views = SearchWidget().compose(context, id, manager.getAppWidgetOptions(appWidgetId))
+            if (!isSearchWidget(context, appWidgetId)) return false
+            manager.updateAppWidget(appWidgetId, views)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("ArdiaWidgets", "Could not publish search widget", error)
+            false
+        }
     }
 
     suspend fun refreshMacTabs(context: Context) = refresh(context, MacTabsWidget(), MacTabsWidgetReceiver::class.java)

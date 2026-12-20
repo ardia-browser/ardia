@@ -1,9 +1,22 @@
 package com.ardia.android.system
 
+import androidx.compose.ui.graphics.Color
+import com.ardia.design.ColorMath
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchWidgetStyleTest {
+    @Test
+    fun `custom ink maximizes contrast on default blue and extreme colors`() {
+        val blue = WidgetColors.custom(SearchWidgetStyle.DEFAULT_CUSTOM_COLOR).day
+        val dark = WidgetColors.INK_ON_LIGHT.copy(alpha = 1f)
+        assertEquals(dark, blue.ink)
+        assertTrue(ColorMath.contrast(blue.capsule, blue.ink) >= 4.5)
+        assertEquals(Color.White, WidgetColors.custom(0).night.ink)
+        assertEquals(dark, WidgetColors.custom(-1).day.ink)
+    }
+
     @Test
     fun `saved options round trip`() {
         val style = SearchWidgetStyle(

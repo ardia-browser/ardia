@@ -1,5 +1,7 @@
 package com.ardia.android.browse
 
+import com.ardia.browser.Page
+import java.lang.reflect.Proxy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -164,6 +166,56 @@ class ElementZapTest {
         val second = requireNotNull(writes.interruptedRestore.value)
         assertEquals(listOf("#second"), second.selectors)
         assertEquals(writes.version(host), second.sequence)
+    }
+
+    @Test
+    fun unsupportedStoredRulesRemainRemovableWithoutReachingTheRenderer() {
+        val selector = "ul > li"
+        val review = ZapState("a.example", reviewing = true).withHidden(listOf(selector))
+        assertTrue(review.canClear)
+        assertEquals(listOf(selector), review.hidden)
+        assertTrue(review.concealed.isEmpty())
+        assertEquals(review, review.toggleHighlight(selector))
+        val cleared = review.record(ZapChange.Cleared(review.hidden))
+        assertFalse(cleared.canReview)
+        assertTrue(cleared.afterUndo().concealed.isEmpty())
+    }
+
+    @Test
+    fun clearAllSupersedesOlderRecoveryOnlyForItsSite() {
+        val writes = ZapWrites()
+        val host = "a.example"
+        writes.offer(InterruptedRestore(host, listOf("#old"), 0L))
+        writes.deferUndo(host, ZapChange.Cleared(listOf("#blocked")))
+        writes.offer(InterruptedRestore("b.example", listOf("#other"), 0L))
+        assertTrue(writes.begin(host))
+        val next = writes.commit(host, listOf("#new"), clearedSite = true)
+        writes.offer(InterruptedRestore(host, listOf("#new"), next))
+        writes.finish(host)
+        val other = requireNotNull(writes.interruptedRestore.value)
+        assertEquals("b.example", other.host)
+        writes.dismiss(other)
+        val latest = requireNotNull(writes.interruptedRestore.value)
+        assertEquals(listOf("#new"), latest.selectors)
+        writes.dismiss(latest)
+        assertNull(writes.interruptedRestore.value)
+    }
+
+    @Test
+    fun deferredUndoKeepsItsOriginThroughRetriesAndUnrelatedEdits() {
+        val type = Page::class.java
+        val page = Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, _, _ -> null } as Page
+        val writes = ZapWrites()
+        val host = "a.example"
+        writes.deferUndo(host, ZapChange.Cleared(listOf("#old")), page)
+        val edit = requireNotNull(writes.interruptedRestore.value)
+        assertTrue(writes.begin(host))
+        writes.retry(edit, atCapacity = true)
+        writes.finish(host)
+        assertTrue(writes.begin(host))
+        writes.commit(host, listOf("#other"))
+        writes.finish(host)
+        assertTrue(writes.interruptedRestore.value?.origin === page)
     }
 
     @Test

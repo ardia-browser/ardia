@@ -1,6 +1,11 @@
 package com.ardia.android.system
 
+import android.content.Context
+import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import com.ardia.android.theme.ThemeChoice
+import com.ardia.android.theme.schemeFor
 import com.ardia.design.ProfileLook
 import com.ardia.design.WidgetPalette
 
@@ -16,11 +21,14 @@ data class WidgetColors(
     val accent: Color,
     val monogramFill: Color,
 ) {
-    data class DayNight(val day: WidgetColors, val night: WidgetColors)
+    data class DayNight(val day: WidgetColors, val night: WidgetColors) {
+        fun resolve(dark: Boolean): WidgetColors = if (dark) night else day
+    }
 
     enum class Resolver { Launcher, App }
 
     companion object {
+        internal val systemTheme = ThemeChoice(color = null, wallpaperColors = true, scheme = "system")
         const val CAPSULE_SHARE = 0.08f
         const val LIGHT_SOFTENING = 0.72f
         const val DARK_SOFTENING = 0.55f
@@ -31,6 +39,58 @@ data class WidgetColors(
 
         fun dayNight(look: ProfileLook, themed: Boolean, softened: Boolean = false): DayNight =
             DayNight(of(look, dark = false, themed = themed, softened = softened), of(look, dark = true, themed = themed, softened = softened))
+
+        fun search(context: Context, look: ProfileLook, style: SearchWidgetStyle): DayNight {
+            val base = when (style.theme) {
+                SearchWidgetTheme.System -> DayNight(
+                    fromScheme(schemeFor(context, systemTheme, dark = false)),
+                    fromScheme(schemeFor(context, systemTheme, dark = true)),
+                )
+                SearchWidgetTheme.Light -> of(look, dark = false, themed = true).let { DayNight(it, it) }
+                SearchWidgetTheme.Dark -> of(look, dark = true, themed = true).let { DayNight(it, it) }
+                SearchWidgetTheme.Custom -> custom(style.customColor)
+            }
+            return base.withCapsuleAlpha(1f - style.transparency.coerceIn(0, 100) / 100f)
+        }
+
+        private fun fromScheme(scheme: ColorScheme): WidgetColors = WidgetColors(
+            backdrop = listOf(scheme.surfaceContainer, scheme.surfaceContainerLow),
+            panelTop = scheme.surfaceContainerHigh,
+            panelBottom = scheme.surfaceContainer,
+            panelDiagonal = false,
+            ink = scheme.onSurface,
+            capsule = scheme.secondaryContainer,
+            label = scheme.onSurface,
+            secondaryLabel = scheme.onSurfaceVariant,
+            accent = scheme.primary,
+            monogramFill = scheme.surfaceContainerHighest,
+        )
+
+        private fun custom(color: Int): DayNight {
+            val capsule = Color(color or SearchWidgetStyle.OPAQUE)
+            val ink = if (capsule.luminance() > 0.36f) Color(0xFF0E0F10) else Color.White
+            val same = WidgetColors(
+                backdrop = listOf(capsule),
+                panelTop = capsule,
+                panelBottom = capsule,
+                panelDiagonal = false,
+                ink = ink,
+                capsule = capsule,
+                label = ink,
+                secondaryLabel = ink.copy(alpha = 0.72f),
+                accent = ink,
+                monogramFill = capsule,
+            )
+            return DayNight(same, same)
+        }
+
+        private fun DayNight.withCapsuleAlpha(alpha: Float): DayNight {
+            val clamped = alpha.coerceIn(0f, 1f)
+            return DayNight(
+                day.copy(capsule = day.capsule.copy(alpha = clamped)),
+                night.copy(capsule = night.capsule.copy(alpha = clamped)),
+            )
+        }
 
         fun of(look: ProfileLook, dark: Boolean, themed: Boolean, softened: Boolean = false): WidgetColors {
             val backdrop = look.backdropColors(dark, themed)

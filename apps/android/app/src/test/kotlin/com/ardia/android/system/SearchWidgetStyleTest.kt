@@ -1,0 +1,69 @@
+package com.ardia.android.system
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class SearchWidgetStyleTest {
+    @Test
+    fun `saved options round trip`() {
+        val style = SearchWidgetStyle(
+            icon = SearchWidgetIcon.Plum,
+            iconStyle = SearchWidgetIconStyle.Paint,
+            theme = SearchWidgetTheme.Custom,
+            customColor = 0xFF112233.toInt(),
+            transparency = 42,
+        )
+        assertEquals(style, SearchWidgetStyle.fromJson(style.toJson()))
+    }
+
+    @Test
+    fun `unknown and out of range options use safe fallbacks`() {
+        val parsed = SearchWidgetStyle.fromJson("""{"icon":"missing","iconStyle":"missing","theme":"missing","transparency":300}""")
+        assertEquals(SearchWidgetIcon.Default, parsed.icon)
+        assertEquals(SearchWidgetIconStyle.Minimal, parsed.iconStyle)
+        assertEquals(SearchWidgetTheme.System, parsed.theme)
+        assertEquals(SearchWidgetStyle.DEFAULT_CUSTOM_COLOR, parsed.customColor)
+        assertEquals(100, parsed.transparency)
+    }
+
+    @Test
+    fun `legacy icon keys fall back to the default app icon`() {
+        listOf("ardia", "search", "globe", "incognito").forEach { key ->
+            assertEquals(SearchWidgetIcon.Default, SearchWidgetIcon.fromKey(key))
+        }
+    }
+
+    @Test
+    fun `legacy background settings preserve the selected glyph`() {
+        val parsed = SearchWidgetStyle.fromJson("""{"icon":"noir","iconStyle":"paint","iconBackground":false}""")
+        assertEquals(SearchWidgetIcon.Noir, parsed.icon)
+        assertEquals(SearchWidgetIconStyle.Paint, parsed.iconStyle)
+    }
+
+    @Test
+    fun `device colors move to system and monochrome is the initial icon`() {
+        assertEquals(SearchWidgetTheme.System, SearchWidgetStyle.fromJson("""{"theme":"device"}""").theme)
+        assertEquals(SearchWidgetIcon.Monochrome, SearchWidgetStyle().icon)
+    }
+
+    @Test
+    fun `normalization makes custom colors opaque and clamps transparency`() {
+        val parsed = SearchWidgetStyle.fromJson("""{"color":1122867,"transparency":-5}""")
+        assertEquals(0xFF112233.toInt(), parsed.customColor)
+        assertEquals(0, parsed.transparency)
+    }
+
+    @Test
+    fun `missing or malformed json uses the default style`() {
+        assertEquals(SearchWidgetTheme.System, SearchWidgetStyle.fromJson(null).theme)
+        assertEquals(SearchWidgetStyle(), SearchWidgetStyle.fromJson(null))
+        assertEquals(SearchWidgetStyle(), SearchWidgetStyle.fromJson("not json"))
+    }
+
+    @Test
+    fun `every icon style and theme resolves by key`() {
+        SearchWidgetIcon.entries.forEach { assertEquals(it, SearchWidgetIcon.fromKey(it.key)) }
+        SearchWidgetIconStyle.entries.forEach { assertEquals(it, SearchWidgetIconStyle.fromKey(it.key)) }
+        SearchWidgetTheme.entries.forEach { assertEquals(it, SearchWidgetTheme.fromKey(it.key)) }
+    }
+}

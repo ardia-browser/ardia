@@ -17,10 +17,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import com.ardia.design.Radius
 import androidx.compose.foundation.layout.size
@@ -286,7 +288,6 @@ fun TabDeck(
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val deckBarInsets = WindowInsets.ime.union(WindowInsets.navigationBars)
-    val keyboardOrNavigation = deckBarInsets.asPaddingValues().calculateBottomPadding()
     Box(Modifier.fillMaxSize().background(scheme.surface)) {
         if (!LocalMaterialDesign.current && !incognito) ClassicDeckBackdrop(LocalProfileLook.current, LocalAppDark.current, LocalShownTheme.current, Modifier.fillMaxSize())
         BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { alpha = cardsAlpha }) {
@@ -319,7 +320,7 @@ fun TabDeck(
                     pictureRevision = pictureRevision,
                     incognito = incognito,
                     top = status + Bar.topAppBar + (TabGridGeometry.BELOW_HEADER - TabGridGeometry.TOP_FADE).dp,
-                    bottom = keyboardOrNavigation + Bar.inset + Bar.height + 16.dp,
+                    deckBarInsets = deckBarInsets,
                     groups = groups,
                     groupNames = groupNames,
                     onNewGroup = onNewGroup,
@@ -501,7 +502,7 @@ private fun TabGrid(
     pictureRevision: Long,
     incognito: Boolean,
     top: Dp,
-    bottom: Dp,
+    deckBarInsets: WindowInsets,
     groups: List<TabGroup>,
     groupNames: Map<String, String>,
     onNewGroup: (Tab) -> Unit,
@@ -535,7 +536,16 @@ private fun TabGrid(
             columns = GridCells.Fixed(g.columns),
             state = state,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = TabGridGeometry.SIDE.dp, end = TabGridGeometry.SIDE.dp, top = TabGridGeometry.TOP_PADDING.dp, bottom = bottom),
+            contentPadding = deckBarInsets.only(WindowInsetsSides.Bottom)
+                .add(
+                    WindowInsets(
+                        left = TabGridGeometry.SIDE.dp,
+                        top = TabGridGeometry.TOP_PADDING.dp,
+                        right = TabGridGeometry.SIDE.dp,
+                        bottom = Bar.inset + Bar.height + 16.dp,
+                    ),
+                )
+                .asPaddingValues(),
             horizontalArrangement = Arrangement.spacedBy(TabGridGeometry.SPACING.dp),
             verticalArrangement = Arrangement.spacedBy(TabGridGeometry.ROW_SPACING.dp),
         ) {

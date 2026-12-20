@@ -175,7 +175,7 @@ impl Store {
         host: &str,
         selectors: Vec<String>,
         now: i64,
-    ) -> StoreResult<Vec<String>> {
+    ) -> StoreResult<(bool, Vec<String>)> {
         if selectors.len()
             > usize::try_from(hidden_elements::MOST_SELECTORS_PER_HOST).unwrap_or(usize::MAX)
         {
@@ -186,11 +186,16 @@ impl Store {
         }
         let host = host.to_owned();
         self.db.write(move |tx| {
+            let before = tx.total_changes();
             for selector in selectors {
                 hidden_elements::add(tx, &host, &selector, now)?;
             }
             let items = hidden_elements::list(tx, &host)?;
-            Ok(items.into_iter().map(|item| item.selector).collect())
+            let inserted = tx.total_changes() != before;
+            Ok((
+                inserted,
+                items.into_iter().map(|item| item.selector).collect(),
+            ))
         })
     }
 

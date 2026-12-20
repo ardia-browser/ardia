@@ -1,5 +1,9 @@
 package com.ardia.android.browse
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -94,6 +98,64 @@ class ElementZapTest {
         assertEquals("#content aside:nth-of-type(2)", session.narrower())
         assertEquals("#content aside:nth-of-type(2) div.ad-slot.sticky", session.narrower())
         assertEquals("#content aside:nth-of-type(2) div.ad-slot.sticky", session.narrower())
+    }
+
+    @Test
+    fun aReadOverlappingFailedUndoRetriesAfterTheWriteFinishes() = runBlocking {
+        val writes = ZapWrites()
+        val host = "a.example"
+        val first = CompletableDeferred<Unit>()
+        val retried = CompletableDeferred<Unit>()
+        var calls = 0
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            writes.readStable(host) {
+                if (++calls == 1) {
+                    first.await()
+                    retried.complete(Unit)
+                    emptyList()
+                } else listOf("#saved")
+            }
+        }
+        assertTrue(writes.begin(host))
+        first.complete(Unit)
+        retried.await()
+        assertFalse(result.isCompleted)
+        writes.finish(host)
+        assertEquals(listOf("#saved"), result.await())
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun duplicateHidePreservesInterruptedUndo() {
+        val writes = ZapWrites()
+        val host = "a.example"
+        writes.offer(InterruptedRestore(host, listOf("#previous"), 0L))
+        assertTrue(writes.begin(host))
+        assertEquals(0L, writes.commit(host, changed = false))
+        writes.finish(host)
+        assertEquals(listOf("#previous"), writes.interruptedRestore.value?.selectors)
+    }
+
+    @Test
+    fun pickerUndoAtCapacitySurvivesFreeingSpaceOnAnotherSite() {
+        val writes = ZapWrites()
+        val host = "a.example"
+        val change = ZapChange.Cleared(listOf("#a", "#b"))
+        val picker = ZapState(host, rulesLoaded = true).record(change)
+        assertTrue(writes.begin(host))
+        writes.deferUndo(host, change)
+        assertTrue(picker.dropUndo().history.isEmpty())
+        writes.finish(host)
+        assertTrue(writes.begin("b.example"))
+        writes.commit("b.example")
+        writes.finish("b.example")
+        val retry = requireNotNull(writes.interruptedRestore.value)
+        assertTrue(retry.atCapacity)
+        assertEquals(change.selectors, retry.selectors)
+        assertTrue(writes.begin(host, retry.sequence))
+        writes.commit(host)
+        writes.finish(host)
+        assertNull(writes.interruptedRestore.value)
     }
 
     @Test

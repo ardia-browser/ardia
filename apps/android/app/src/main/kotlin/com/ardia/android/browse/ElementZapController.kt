@@ -7,6 +7,7 @@ import com.ardia.mobile.CoreException
 import com.ardia.mobile.HiddenElements
 import java.util.WeakHashMap
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -74,12 +75,14 @@ data class ZapState(
         return (if (rulesLoaded) withHidden(items) else this).copy(history = history + change)
     }
 
+    fun dropUndo() = copy(history = history.dropLast(1))
+
     fun afterUndo(): ZapState {
         val items = when (val change = history.lastOrNull() ?: return this) {
             is ZapChange.Hidden -> hidden - change.selector
             is ZapChange.Cleared -> (hidden + change.selectors).distinct()
         }
-        return (if (rulesLoaded) withHidden(items) else this).copy(history = history.dropLast(1))
+        return (if (rulesLoaded) withHidden(items) else this).dropUndo()
     }
 }
 
@@ -90,10 +93,14 @@ internal class InterruptedRestore(
     val atCapacity: Boolean = false,
 )
 
-private data class SavedRules(val selectors: List<String>, val removed: List<String> = emptyList())
+private data class SavedRules(
+    val selectors: List<String>,
+    val changed: Boolean,
+    val removed: List<String> = emptyList(),
+)
 
 internal class ZapWrites {
-    private val active = mutableSetOf<String>()
+    private val active = mutableMapOf<String, CompletableDeferred<Unit>>()
     private val versions = mutableMapOf<String, Long>()
 
     fun version(host: String) = versions[host] ?: 0L
@@ -104,15 +111,41 @@ internal class ZapWrites {
 
     fun canApplyRead(host: String, sequence: Long) = host !in active && version(host) == sequence
 
+    suspend fun <T> readStable(host: String, read: suspend () -> T): T {
+        while (true) {
+            val writing = active[host]
+            if (writing != null) {
+                writing.await()
+                continue
+            }
+            val sequence = version(host)
+            val result = try {
+                read()
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (canApplyRead(host, sequence)) throw error
+                continue
+            }
+            if (canApplyRead(host, sequence)) return result
+        }
+    }
+
     fun begin(host: String, expected: Long = version(host)): Boolean {
-        if (expected != version(host) || !active.add(host)) return false
+        if (expected != version(host) || host in active) return false
+        active[host] = CompletableDeferred()
         updateNotice()
         return true
     }
 
-    fun commit(host: String): Long {
+    fun commit(host: String, changed: Boolean = true): Long {
+        if (!changed) return version(host)
         pending.remove(host)
         return (version(host) + 1).also { versions[host] = it }
+    }
+
+    fun deferUndo(host: String, change: ZapChange.Cleared) {
+        offer(InterruptedRestore(host, change.selectors, version(host), atCapacity = true))
     }
 
     fun offer(edit: InterruptedRestore) {
@@ -129,9 +162,10 @@ internal class ZapWrites {
     }
 
     fun finish(host: String) {
-        active.remove(host)
+        val completed = active.remove(host)
         pending[host]?.let { pending[host] = InterruptedRestore(host, it.selectors, it.sequence, it.atCapacity) }
         updateNotice()
+        completed?.complete(Unit)
     }
 
     private fun updateNotice() {
@@ -184,15 +218,13 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
 
     suspend fun refreshCount(host: String?): Int {
         val site = host?.let(NightShadeController::siteOf) ?: return 0
-        val sequence = writes.version(site)
         val count = try {
-            elements.list(site).size
+            writes.readStable(site) { elements.list(site).size }
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (_: Exception) {
             return countsFlow.value[site] ?: 0
         }
-        if (!writes.canApplyRead(site, sequence)) return countsFlow.value[site] ?: 0
         countsFlow.value = countsFlow.value + (site to count)
         return count
     }
@@ -236,9 +268,10 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         if (state.value?.selector != selector) return
         mutate(current, target) {
             selectionEpoch++
-            val saved = SavedRules(elements.restoreForHost(current.host, listOf(selector)))
+            val result = elements.restoreForHost(current.host, listOf(selector))
+            val saved = SavedRules(result.selectors, result.inserted)
             if (session !== current || !showing(target, current.host)) return@mutate saved
-            stateFlow.value = state.value?.let { if (selector in it.hidden) it else it.record(ZapChange.Hidden(selector)) }
+            stateFlow.value = state.value?.let { if (!result.inserted) it else it.record(ZapChange.Hidden(selector)) }
             current.pick(emptyList())
             revision++
             evaluate(target, ZapScripts.mark(null)) {}
@@ -255,11 +288,20 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         val change = state.value?.history?.lastOrNull() ?: return
         mutate(current, target) {
             val saved = when (change) {
-                is ZapChange.Hidden -> elements.removeAndList(current.host, change.selector).remaining
-                is ZapChange.Cleared -> elements.restoreForHost(current.host, change.selectors)
+                is ZapChange.Hidden -> elements.removeAndList(current.host, change.selector).let {
+                    SavedRules(it.remaining, it.removed)
+                }
+                is ZapChange.Cleared -> try {
+                    val result = elements.restoreForHost(current.host, change.selectors)
+                    SavedRules(result.selectors, result.inserted)
+                } catch (error: CoreException.TooLarge) {
+                    writes.deferUndo(current.host, change)
+                    if (session === current) stateFlow.value = state.value?.dropUndo()
+                    return@mutate null
+                }
             }
             if (session === current) stateFlow.value = state.value?.afterUndo()
-            SavedRules(saved)
+            saved
         }
     }
 
@@ -269,7 +311,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         if (state.value?.hidden?.contains(selector) != true) return
         mutate(current, target) {
             val result = elements.removeAndList(current.host, selector)
-            SavedRules(result.remaining, if (result.removed) listOf(selector) else emptyList())
+            SavedRules(result.remaining, result.removed, if (result.removed) listOf(selector) else emptyList())
         }
     }
 
@@ -279,11 +321,12 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         val model = state.value ?: return
         if (!model.canClear) return
         mutate(current, target) {
-            SavedRules(emptyList(), elements.takeForHost(current.host))
+            val removed = elements.takeForHost(current.host)
+            SavedRules(emptyList(), removed.isNotEmpty(), removed)
         }
     }
 
-    private fun mutate(current: ZapSession, target: Page, action: suspend () -> SavedRules) {
+    private fun mutate(current: ZapSession, target: Page, action: suspend () -> SavedRules?) {
         val before = state.value ?: return
         val host = current.host
         if (before.busy || !writes.begin(host)) {
@@ -294,8 +337,8 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         scope.launch {
             try {
                 if (session !== current || page !== target || !showing(target, host)) return@launch
-                val saved = action()
-                val sequence = writes.commit(host)
+                val saved = action() ?: return@launch
+                val sequence = writes.commit(host, saved.changed)
                 if (saved.removed.isNotEmpty()) {
                     if (session === current && showing(target, host)) {
                         stateFlow.value = state.value?.record(ZapChange.Cleared(saved.removed))
@@ -325,7 +368,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             try {
                 val saved = elements.restoreForHost(edit.host, edit.selectors)
                 writes.commit(edit.host)
-                applyRules(edit.host, saved, committed = true)
+                applyRules(edit.host, saved.selectors, committed = true)
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -387,18 +430,17 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
 
     private suspend fun applyStored(target: Page) {
         val host = hostOf(target.state.value.url) ?: return
-        val sequence = writes.version(host)
         val selectors = try {
-            elements.list(host).map { it.selector }
+            writes.readStable(host) { elements.list(host).map { it.selector } }
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (_: Exception) {
-            if (!writes.canApplyRead(host, sequence) || !showing(target, host) || page !== target || session?.host != host) return
+            if (!showing(target, host) || page !== target || session?.host != host) return
             val model = state.value ?: return
             stateFlow.value = model.onReadFailure(countsFlow.value[host] ?: 0)
             return
         }
-        if (!writes.canApplyRead(host, sequence) || !showing(target, host)) return
+        if (!showing(target, host)) return
         applyRules(host, selectors, committed = false)
     }
 

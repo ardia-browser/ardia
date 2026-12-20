@@ -295,7 +295,14 @@ async fn reading_list_and_hidden_elements_round_trip_through_the_core() {
         .restore_for_host("site.example".into(), vec!["#promo".into(), ".ad".into()])
         .await
         .unwrap();
-    assert_eq!(saved, ["#existing", "#promo", ".ad"]);
+    assert!(saved.inserted);
+    assert_eq!(saved.selectors, ["#existing", "#promo", ".ad"]);
+    let duplicate = hidden
+        .restore_for_host("site.example".into(), vec!["#promo".into()])
+        .await
+        .unwrap();
+    assert!(!duplicate.inserted);
+    assert_eq!(duplicate.selectors, saved.selectors);
     let removal = hidden
         .remove_and_list("site.example".into(), "#promo".into())
         .await

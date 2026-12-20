@@ -14,6 +14,12 @@ use crate::library::Settings;
 pub const MOST_LINK_RULES: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HiddenRestore {
+    pub inserted: bool,
+    pub selectors: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct HiddenRemoval {
     pub removed: bool,
     pub remaining: Vec<String>,
@@ -272,11 +278,18 @@ impl HiddenElements {
         &self,
         host: String,
         selectors: Vec<String>,
-    ) -> CoreResult<Vec<String>> {
+    ) -> CoreResult<HiddenRestore> {
         let store = Arc::clone(&self.inner.store);
         self.inner
             .worker
-            .run(move || Ok(store.restore_hidden_selectors(&host, selectors, now_ms())?))
+            .run(move || {
+                let (inserted, selectors) =
+                    store.restore_hidden_selectors(&host, selectors, now_ms())?;
+                Ok(HiddenRestore {
+                    inserted,
+                    selectors,
+                })
+            })
             .await
     }
 

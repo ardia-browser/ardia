@@ -58,7 +58,7 @@ pub use crate::appearance::{
     read_theme, space_theme, starting_theme, theme_texture_tile, with_preset_theme,
 };
 pub use crate::browsing::{
-    AdaptiveDarkChoice, AdaptiveDarkSite, HiddenElements, HiddenRemoval, LinkRule,
+    AdaptiveDarkChoice, AdaptiveDarkSite, HiddenElements, HiddenRemoval, HiddenRestore, LinkRule,
     LinkRuleCondition, ReadingList, link_rule_problem, match_air_traffic_rule,
 };
 pub use crate::cancel::CancelToken;

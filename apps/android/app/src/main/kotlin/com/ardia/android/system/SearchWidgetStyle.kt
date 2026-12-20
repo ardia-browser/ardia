@@ -260,8 +260,7 @@ object SearchWidgetStyleStore {
         val latest = SearchWidgetStyle.fromJson(prefs.getString(key, null))
         val next = change(latest).normalized
         if (next == latest) return false
-        prefs.edit().putString(key, next.toJson()).putString(PENDING + appWidgetId, UUID.randomUUID().toString()).apply()
-        return true
+        return prefs.edit().putString(key, next.toJson()).putString(PENDING + appWidgetId, UUID.randomUUID().toString()).commit()
     }
 
     internal data class Snapshot(val style: SearchWidgetStyle, val version: String?, val fallback: String?)

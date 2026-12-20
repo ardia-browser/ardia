@@ -264,6 +264,7 @@ class Browser(
         NativePictureInPicture.bind({ engine }, { hostActivity?.get() }, ::handlePictureInPictureEvent, ::handleVideoAssistantUsage)
         engine.shownPage.visible = { setOfNotNull(shownPageState.value?.id, peekState.value?.id) }
         engine.onPrivateBrowsingEnded = {
+            ElementZapController.endPrivateSession(this)
             blocking.endPrivateBrowsing()
             clearPrivateSession()
             scope.launch { store.apply(TabAction.CloseAllPrivate) }
@@ -559,6 +560,7 @@ class Browser(
         val tab = tab(id)
         if (wasSelected && next != null) store.apply(TabAction.Select(next))
         store.apply(TabAction.Close(id))
+        if (tab?.isPrivate == true && store.snapshot.value.privates.isEmpty()) ElementZapController.endPrivateSession(this)
         forgetPage(id)
         pictures.forget(id)
         if (!wasSelected) return
@@ -571,6 +573,7 @@ class Browser(
     fun closeAll() {
         val privately = incognito.value
         val ids = visibleTabs(privately).map { it.id }
+        if (privately) ElementZapController.endPrivateSession(this)
         store.apply(if (privately) TabAction.CloseAllPrivate else TabAction.CloseAll)
         ids.forEach { forgetPage(it); pictures.forget(it) }
         if (privately) {
@@ -587,6 +590,7 @@ class Browser(
     }
 
     fun closeIncognito() {
+        ElementZapController.endPrivateSession(this)
         val ids = store.snapshot.value.privates.map { it.id }
         store.apply(TabAction.CloseAllPrivate)
         ids.forEach { forgetPage(it); pictures.forget(it) }

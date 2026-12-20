@@ -194,6 +194,27 @@ class ElementZapTest {
     }
 
     @Test
+    fun endingIncognitoRevokesPendingAndLateRecoveryOnlyForThatSession() {
+        val writes = ZapWrites()
+        val host = "a.example"
+        val generation = writes.privateSession
+        val change = ZapChange.Cleared(listOf("#old"))
+        writes.deferUndo(host, change, 100uL, true, generation)
+        assertTrue(writes.hasRecovery(host, true))
+        assertFalse(writes.hasRecovery(host, false))
+        writes.offer(InterruptedRestore(host, listOf("#regular"), 0L))
+        writes.endPrivateSession()
+        writes.showNoticesFor(true)
+        writes.deferUndo(host, change, 100uL, true, generation)
+        writes.offer(InterruptedRestore(host, listOf("#late"), 0L, privateMode = true), generation)
+        assertNull(writes.interruptedRestore.value)
+        assertFalse(writes.hasRecovery(host, true))
+        assertTrue(writes.hasRecovery(host, false))
+        writes.deferUndo(host, change, 100uL, true)
+        assertTrue(writes.hasRecovery(host, true))
+    }
+
+    @Test
     fun clearAllPreservesIndependentRecoveryInTheOtherMode() {
         for (mode in listOf(false, true)) {
             val writes = ZapWrites()

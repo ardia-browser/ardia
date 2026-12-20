@@ -2456,6 +2456,9 @@ test("Windows Cargo cache compresses distant duplicates and restores every compi
   const enable = steps[save - 1];
   assert.equal(enable.if, "steps.env.outputs.save == 'true'");
   const prune = YAML.parse(repoFile(".github/actions/rust-cache-save/action.yml")).runs.steps[0];
+  if (spawnSync("bash", ["-c", "command -v cargo && command -v zstd && command -v tar && command -v python3"]).status !== 0) {
+    return;
+  }
   const run = (script) => {
     const result = spawnSync("bash", ["-euo", "pipefail", "-c", script], {
       cwd: dir, encoding: "utf8",

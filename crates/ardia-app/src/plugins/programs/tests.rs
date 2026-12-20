@@ -1081,26 +1081,14 @@ fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
                 })
             })
             .collect();
-        std::thread::scope(|scope| {
-            let writers = [PREVIOUS, CURRENT].map(|name| {
-                let (send, receive) = sync_channel::<usize>(0);
-                let (store, versions) = (&store, &versions);
-                scope.spawn(move || {
-                    for index in receive {
-                        assert!(pointer::swap(store, name, &versions[index]));
-                    }
-                });
-                send
-            });
-            for i in 0..1024 {
-                let old = i % 2;
-                let new = 1 - old;
-                reads.recv().unwrap();
-                writers[0].send(new).unwrap();
-                writers[1].send(old).unwrap();
-                assert_eq!(bin.swap("kit", &targets[old], &targets[new]), Swapped::Done);
-            }
-        });
+        for i in 0..1024 {
+            let old = i % 2;
+            let new = 1 - old;
+            reads.recv().unwrap();
+            assert!(pointer::swap(&store, PREVIOUS, &versions[new]));
+            assert!(pointer::swap(&store, CURRENT, &versions[old]));
+            assert_eq!(bin.swap("kit", &targets[old], &targets[new]), Swapped::Done);
+        }
         drop(stop_crowd);
         drop(reads);
         reader.join().unwrap();

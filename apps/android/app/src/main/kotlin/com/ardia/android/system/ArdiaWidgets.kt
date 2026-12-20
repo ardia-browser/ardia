@@ -14,7 +14,6 @@ import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
-import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
@@ -36,7 +35,6 @@ import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.components.CircleIconButton
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
-import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.currentState
 import androidx.glance.background
@@ -102,15 +100,6 @@ object ArdiaWidgets {
             Log.w("ArdiaWidgets", "Could not publish search widget", error)
             false
         }
-    }
-
-    suspend fun hasSearchRevision(context: Context, appWidgetId: Int): Boolean = try {
-        val id = GlanceAppWidgetManager(context).getGlanceIdBy(appWidgetId)
-        SearchWidget().getAppWidgetState<Preferences>(context, id).contains(REVISION)
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        false
     }
 
     fun publishInitialSearch(context: Context, appWidgetId: Int): Boolean {

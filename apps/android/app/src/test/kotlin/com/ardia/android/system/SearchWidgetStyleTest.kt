@@ -13,6 +13,20 @@ import org.junit.Test
 
 class SearchWidgetStyleTest {
     @Test
+    fun `an older publication cannot acknowledge a newer pending edit`() {
+        val prefs = MemorySharedPreferences()
+        val old = SearchWidgetStyle(transparency = 12)
+        val latest = old.copy(transparency = 81)
+        SearchWidgetStyleStore.update(prefs, 7) { old }
+        SearchWidgetStyleStore.update(prefs, 7) { latest }
+        assertEquals(false, SearchWidgetStyleStore.published(prefs, 7, old))
+        assertTrue(SearchWidgetStyleStore.published(prefs, 7, latest))
+        assertEquals(3, prefs.writes)
+        assertTrue(SearchWidgetStyleStore.published(prefs, 7, latest))
+        assertEquals(3, prefs.writes)
+    }
+
+    @Test
     fun `interleaved color sliders keep the latest hue even through black`() {
         val prefs = MemorySharedPreferences()
         val brighten = { style: SearchWidgetStyle -> style.withSliders(lightness = 0.5f) }

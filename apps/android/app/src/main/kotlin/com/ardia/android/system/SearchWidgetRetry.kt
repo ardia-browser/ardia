@@ -15,18 +15,22 @@ class SearchWidgetRetry(context: Context, params: WorkerParameters) : CoroutineW
     override suspend fun doWork(): Result {
         val id = inputData.getInt(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         if (!ArdiaWidgets.isSearchWidget(applicationContext, id)) return Result.success()
-        if (ArdiaWidgets.publishSearch(applicationContext, id)) return Result.success()
+        val style = SearchWidgetStyleStore.read(applicationContext, id)
+        if (ArdiaWidgets.publishSearch(applicationContext, id) && SearchWidgetStyleStore.published(applicationContext, id, style)) {
+            return Result.success()
+        }
         return if (runAttemptCount < 4) Result.retry() else Result.failure()
     }
 
     companion object {
-        fun enqueue(context: Context, id: Int) {
+        fun enqueue(context: Context, id: Int, append: Boolean = false) {
             val request = OneTimeWorkRequestBuilder<SearchWidgetRetry>()
                 .setInputData(workDataOf(AppWidgetManager.EXTRA_APPWIDGET_ID to id))
                 .setInitialDelay(10, TimeUnit.SECONDS)
                 .build()
             try {
-                WorkManager.getInstance(context).enqueueUniqueWork("search-widget-$id", ExistingWorkPolicy.KEEP, request)
+                val policy = if (append) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP
+                WorkManager.getInstance(context).enqueueUniqueWork("search-widget-$id", policy, request)
             } catch (error: IllegalStateException) {
                 Log.w("ArdiaWidgets", "Could not schedule widget retry", error)
             }

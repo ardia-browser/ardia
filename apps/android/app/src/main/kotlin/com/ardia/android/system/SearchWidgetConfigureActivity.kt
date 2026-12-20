@@ -107,21 +107,17 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
             return
         }
         val app = application as ArdiaRustApp
-        val checkPlacement = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !SearchWidgetStyleStore.contains(app, appWidgetId)
         setContent {
             ArdiaRustTheme(WidgetColors.systemTheme) {
-                var firstPlacement by rememberSaveable { mutableStateOf(false) }
+                val firstPlacement = rememberSaveable(appWidgetId) {
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !SearchWidgetStyleStore.contains(app, appWidgetId)
+                }
                 var phase by rememberSaveable {
-                    mutableStateOf(if (checkPlacement) WidgetPhase.Checking else WidgetPhase.Editing)
+                    mutableStateOf(if (firstPlacement) WidgetPhase.Submitting else WidgetPhase.Editing)
                 }
                 val closeEditor = { phase = WidgetPhase.Submitting }
                 BackHandler { if (phase == WidgetPhase.Editing) closeEditor() }
                 when (phase) {
-                    WidgetPhase.Checking -> LaunchedEffect(appWidgetId) {
-                        firstPlacement = !ArdiaWidgets.hasSearchRevision(app, appWidgetId) &&
-                            !SearchWidgetStyleStore.contains(app, appWidgetId)
-                        phase = if (firstPlacement) WidgetPhase.Submitting else WidgetPhase.Editing
-                    }
                     WidgetPhase.Editing -> SearchWidgetCustomizeScreen(appWidgetId, closeEditor) { change ->
                         if (ArdiaWidgets.isSearchWidget(app, appWidgetId)) {
                             if (!SearchWidgetStyleStore.update(app, appWidgetId, change)) return@SearchWidgetCustomizeScreen
@@ -173,7 +169,7 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
     }
 }
 
-private enum class WidgetPhase { Checking, Editing, Submitting, Retry }
+private enum class WidgetPhase { Editing, Submitting, Retry }
 
 internal suspend fun submitWidgetUpdate(
     fallback: suspend () -> Boolean = { false },

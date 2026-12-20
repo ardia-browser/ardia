@@ -184,6 +184,24 @@ test("every engine mute report reaches the tab's mute mirror, asleep or not, and
   assert.doesNotMatch(mute, /t\.muted != muted\)\s*\{\s*self\.act\(Action::SetMuted/, "repeating a mute must reach the engine");
 });
 
+test("Copy Link shows its toast before asking the page anything and never waits on the engine (#12225)", () => {
+  const quote = production(read(`${app}/quote_link.rs`));
+  const toasting = block(quote, /pub\(crate\) fn toast_copied_url_of\([^{]+\{([\s\S]*?)\n    \}/, "toast_copied_url_of");
+  const pushed = toasting.indexOf("Action::PushToast");
+  assert.ok(pushed >= 0, "the copy toast is pushed by toast_copied_url_of itself");
+  assert.ok(pushed < toasting.indexOf("evaluate_page("), "push the Copied toast before asking the page for its selection");
+  assert.ok(pushed < toasting.indexOf("self.spawn("), "push the Copied toast before any async work");
+  const answered = toasting.slice(toasting.indexOf("self.spawn("));
+  assert.doesNotMatch(answered, /copied_url_toast\(/, "a late page answer may only upgrade the shown toast in place");
+  assert.match(answered, /offered_in_place\(/, "a late page answer checks the toast, tab and URL are still the copied ones");
+  const host = production(read(`${app}/coordinator/ui_host.rs`));
+  const pending = block(host, /fn awaits_first_page\(&self, tab: &TabId\) -> bool \{([\s\S]*?)\n    \}/, "awaits_first_page");
+  assert.doesNotMatch(pending, /tab_info\(|\.engine\(\)/, "Copy Link must not make a synchronous engine call on the main thread");
+  const commands = production(read(`${ui}/window/commands.rs`));
+  const copy = block(commands, /fn copy_url\([^{]+\{([\s\S]*?)\n    \}/, "copy_url");
+  assert.doesNotMatch(copy, /tab_info\(|evaluate_page\(/, "Copy Link must not wait on the engine or the page before its toast");
+});
+
 test("the overflow resync names every TabInfo field and re-reads each engine value Ardia mirrors", () => {
   const types = read("crates/ardia-engine/src/types.rs");
   const struct = block(types, /pub struct TabInfo \{([\s\S]*?)\n\}/, "TabInfo");
@@ -1292,6 +1310,22 @@ test("the tour, onboarding, toolbar and tab motion tests step the motion clock i
   ].map((path) => `${ui}/${path}`);
   const offenders = paths.filter((path) => wallClock.test(withoutComments(read(path))));
   assert.deepEqual(offenders, [], "use motion_clock::step_by_hand and motion_clock::advance so a loaded machine cannot move the card between a click's aim and its press");
+});
+
+test("GPUI rounds accessibility edges from logical bounds on draw and replay", () => {
+  for (const path of ["element.rs", "elements/div.rs", "fast/a11y.rs"]) {
+    const source = production(read(`third_party/gpui/gpui/src/${path}`));
+    assert.match(source, /node\.set_bounds\((?:crate::element::)?a11y_device_rect\(/, path);
+    assert.doesNotMatch(source, /node\.set_bounds\(accesskit::Rect\s*\{/, path);
+  }
+});
+
+test("GPUI WGPU frame completion is independent of the queue submission index", () => {
+  const frame = production(read("third_party/gpui/gpui_wgpu/src/fast/frame.rs"));
+  const renderer = production(read("third_party/gpui/gpui_wgpu/src/wgpu_renderer.rs"));
+  const record = rustFns(frame).find((fn) => fn.name === "record_frame").body;
+  assert.match(record, /record_into\([^;]+\)\?;\s*Ok\(true\)/);
+  assert.match(renderer, /if crate::fast::frame::record_frame\([^;]+\)\?\s*\{\s*return Ok\(\(\)\);/);
 });
 
 test("GPUI text caches bound raster keys, idle wrappers and character widths", () => {
@@ -4862,3 +4896,129 @@ test("the browser window root is spliced around nested views and every nested wr
   assert.ok(pagerRedraws.length >= 2, "the sidebar pager redraws are found");
   assert.deepEqual(pagerRedraws.filter((found) => !found[1]).map((found) => found[0].slice(0, 80)), [], "every pager move redrawn in the sidebar wakes the root, which tints the backdrop from it");
 });
+
+function hostedKeyboardProblems({ views, window, hosted, platform, host, appHost, observers }) {
+  const problems = [];
+  const sendEvent = functionBody(views, "route_send_event") ?? "";
+  const reclaims = sendEvent.indexOf("reclaim_root_input_before_key_down(");
+  const routes = sendEvent.indexOf("key_down_for_native_view(");
+  if (reclaims < 0 || routes < 0 || reclaims > routes) problems.push("route_send_event hands a key press held by the window root back to GPUI before routing it");
+  const reclaim = functionBody(views, "reclaim_root_input_before_key_down") ?? "";
+  if (!/reclaims_before_key_down\(/.test(reclaim) || !/reconcile_first_responder\(/.test(reclaim)) problems.push("reclaim_root_input_before_key_down reconciles when the root holds keyboard input");
+  const makeFirst = functionBody(views, "route_make_first_responder") ?? "";
+  if (/views\.is_empty\(\)/.test(makeFirst)) problems.push("route_make_first_responder reconciles windows that have no native views");
+  if (!/reconcile_first_responder\(/.test(makeFirst)) problems.push("route_make_first_responder reconciles after every request");
+  const holder = functionBody(views, "holder") ?? "";
+  if (!/encloses_gpui_view\([^)]*\)\s*\{\s*Responder::EnclosingGpuiView/.test(holder)) problems.push("holder counts a view around the GPUI view as the window root");
+  const keyStatus = functionBody(window, "window_did_change_key_status") ?? "";
+  const becomesKey = /windowDidBecomeKey:\)\s*&&\s*is_active\s*\{([\s\S]*?)\n    \}/.exec(keyStatus)?.[1] ?? "";
+  if (!/native_views::reconcile_first_responder\(&window_state\)/.test(becomesKey)) problems.push("a window that becomes key reconciles its first responder");
+  const active = functionBody(window, "active_window") ?? "";
+  const key = active.indexOf("keyWindow");
+  const main = active.indexOf("mainWindow");
+  if (key < 0 || main < 0 || !/normal_window_state\(key_window\)\s*\.or_else\(\|\| normal_window_state\(main_window\)\)/.test(active)) problems.push("MacWindow::active_window reads the key window before the main window");
+  const windows = functionBody(hosted, "key_and_main_windows") ?? "";
+  if (!/\[key, main\]/.test(windows)) problems.push("hosted_input lists the key window before the main window");
+  if (!/hosted_input::key_and_main_windows\(\)/.test(functionBody(platform, "app_key_window") ?? "")) problems.push("platform_window follows the key window");
+  if (!/fn window_activation_changed\(&self\)\s*\{\s*\}/.test(host)) problems.push("UiHost::window_activation_changed exists");
+  if (!/fn window_activation_changed\(&self\)\s*\{\s*self\.wake\(\);\s*\}/.test(appHost)) problems.push("the coordinator wakes its pump when a window's activation changes");
+  for (const [name, source] of Object.entries(observers)) {
+    const observed = /observe_window_activation\(window,[\s\S]{0,40}?\{\s*this\.host\.window_activation_changed\(\);/.test(source)
+      || /fn on_activation\([^)]*\)\s*\{\s*self\.host\.window_activation_changed\(\);/.test(source);
+    if (!observed) problems.push(`${name} tells the coordinator when its activation changes`);
+  }
+  return problems;
+}
+
+function hostedKeyboardSources() {
+  return {
+    views: maskLiterals(production(read("third_party/gpui/gpui_macos/src/window/native_views.rs"))),
+    window: production(read("third_party/gpui/gpui_macos/src/window.rs")),
+    hosted: production(read(`${app}/hosted_input.rs`)),
+    platform: production(read(`${app}/coordinator/platform/macos.rs`)),
+    host: production(read(`${ui}/host.rs`)),
+    appHost: production(read(`${app}/coordinator/ui_host.rs`)),
+    observers: {
+      browser: production(read(`${ui}/window/browser_window.rs`)),
+      little: production(read(`${ui}/little_ardia/mod.rs`)),
+      settings: production(read(`${ui}/settings/mod.rs`)),
+      search: production(read(`${ui}/little_search.rs`)),
+    },
+  };
+}
+
+test("hosted windows give key presses to GPUI's focus and Ardia follows the key window", () => {
+  assert.deepEqual(hostedKeyboardProblems(hostedKeyboardSources()), []);
+});
+
+test("the hosted keyboard check rejects each way a window can drop typing or lose the key window", () => {
+  const sources = hostedKeyboardSources();
+  const broken = (key, from, to, nested) => {
+    const source = nested ? sources[key][nested] : sources[key];
+    assert.ok(source.includes(from), `${nested ?? key} has ${from}`);
+    const changed = source.replace(from, to);
+    const next = nested ? { ...sources, [key]: { ...sources[key], [nested]: changed } } : { ...sources, [key]: changed };
+    return hostedKeyboardProblems(next);
+  };
+  assert.equal(broken("views", "reclaim_root_input_before_key_down(&window_state, this, event);", "").length, 1);
+  assert.equal(broken("views", "Responder::EnclosingGpuiView\n", "Responder::Unrelated\n").length, 1);
+  assert.equal(broken("views", "let views = &lock.native_views;\n        let gpui_view", "if lock.native_views.views.is_empty() {\n            return call_super();\n        }\n        let views = &lock.native_views;\n        let gpui_view").length, 1);
+  assert.equal(broken("window", "native_views::reconcile_first_responder(&window_state);\n        let mut lock", "let mut lock").length, 1);
+  assert.equal(broken("window", "normal_window_state(key_window)\n                .or_else(|| normal_window_state(main_window))", "normal_window_state(main_window)\n                .or_else(|| normal_window_state(key_window))").length, 1);
+  assert.equal(broken("hosted", "[key, main]", "[main, key]").length, 1);
+  assert.equal(broken("appHost", "self.wake();", "").length, 1);
+  assert.equal(broken("observers", "this.host.window_activation_changed();\n                crate::keybindings", "crate::keybindings", "browser").length, 1);
+});
+
+test("every parking queue the watchdog ages holds an ardia_profile gate for each waiter", () => {
+  const holds = [
+    ["crates/ardia-ui/src/omnibox/index.rs", "OmniboxIndex", /pending\.held\.get_or_insert_with\(\|\| hold\(Gate::OmniboxIndex\)\);/],
+    ["crates/ardia-webkit/src/content_rules/macos.rs", "ContentRules", /pub fn when_ready\(seconds: f64, then: Box<dyn FnOnce\(\)>\) \{\s*let held = ardia_profile::gate::hold\(ardia_profile::gate::Gate::ContentRules\);/],
+    ["crates/ardia-app/src/page_first.rs", "PageFirst", /_held: ardia_profile::gate::hold\(ardia_profile::gate::Gate::PageFirst\)/],
+    ["crates/ardia-app/src/coordinator/profile_waits.rs", "ProfileWaits", /\.insert\(profile, \(wait, hold\(Gate::ProfileWaits\)\)\)/],
+    ["crates/ardia-ui/src/window/switch_hold.rs", "SwitchHold", /held: ardia_profile::gate::hold\(ardia_profile::gate::Gate::SwitchHold\)/],
+  ];
+  for (const [path, gate, wired] of holds) {
+    assert.match(production(read(path)), wired, `${path} holds Gate::${gate} for each waiter it parks`);
+  }
+  assert.match(read("crates/ardia-ui/src/omnibox/index.rs"), /use ardia_profile::gate::\{Gate, Held, hold\};/, "the omnibox queue's hold is ardia_profile's gate");
+  const gates = read("crates/ardia-profile/src/expect/gates.rs");
+  const named = [...(/pub const ALL: \[Gate; GATES\] = \[([^\]]*)\]/.exec(gates)?.[1] ?? "").matchAll(/Gate::(\w+)/g)].map((m) => m[1]);
+  assert.deepEqual(named.sort(), holds.map(([, gate]) => gate).sort(), "every gate the watchdog reports is wired to the queue it names, and no queue is left unnamed");
+  assert.match(read("crates/ardia-app/src/coordinator/bridge.rs"), /pub profile_waits: super::profile_waits::ProfileWaits,/, "the bridge keeps profile waits in the gate-holding map");
+  assert.doesNotMatch(read("crates/ardia-webkit/src/content_rules/macos.rs"), /pub use mac::\{[^}]*\bwhen_ready\b/, "content rule waiters reach the engine only through the gated when_ready");
+});
+
+test("private windows register dead-click watching, not only regular ones", () => {
+  const sites = [
+    ["crates/ardia-ui/src/lib.rs", "open_browser_window"],
+    ["crates/ardia-ui/src/lib.rs", "open_little_ardia_window"],
+    ["crates/ardia-ui/src/little_search.rs", "open"],
+  ];
+  for (const [path, name] of sites) {
+    const body = functionBody(production(read(path)), name) ?? "";
+    assert.match(body, /dead_click::watch\(/, `${path} ${name} watches dead clicks`);
+    assert.doesNotMatch(body, /if regular \{[^}]*dead_click::watch\(/, `${path} ${name} watches dead clicks in private windows too`);
+  }
+});
+
+test("every window Ardia opens and tracks feeds its presented frames to the watchdog", () => {
+  const builders = [
+    "crates/ardia-ui/src/lib.rs",
+    "crates/ardia-ui/src/little_search.rs",
+    "crates/ardia-ui/src/onboarding/intro_window.rs",
+    "crates/ardia-app/src/shell/mod.rs",
+  ];
+  let opened = 0;
+  for (const path of builders) {
+    const code = production(read(path));
+    for (const open of code.matchAll(/cx\.open_window\(/g)) {
+      opened += 1;
+      const builder = code.slice(open.index, open.index + 400);
+      assert.match(builder, /window_health::watch_frames\(window\);/, `${path} installs the frame-health hook inside the window builder at offset ${open.index}`);
+    }
+  }
+  assert.ok(opened >= 9, "every tracked window builder is checked");
+  assert.doesNotMatch(production(read("crates/ardia-profile/src/record/frames.rs")), /expect::presented/, "frames reach the watchdog only through window_health::watch_frames, so profiled windows aren't counted twice");
+});
+

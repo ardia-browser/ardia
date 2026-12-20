@@ -199,6 +199,7 @@ object SearchWidgetStyleStore {
     private const val PENDING = "pending_"
 
     private const val FALLBACK = "fallback_"
+    private const val NORMAL = "normal_"
 
     fun recover(context: Context) {
         for (id in recoveryIds(preferences(context))) SearchWidgetRetry.enqueue(context, id)
@@ -223,20 +224,38 @@ object SearchWidgetStyleStore {
     fun submitFallback(context: Context, id: Int, token: String): Boolean =
         submitFallback(preferences(context), id, token) { ArdiaWidgets.publishInitialSearch(context, id) }
 
+    internal fun normalRendered(context: Context, id: Int) = normalRendered(preferences(context), id)
+
     @Synchronized
-    internal fun submitFallback(prefs: SharedPreferences, id: Int, token: String, publish: () -> Boolean): Boolean =
-        prefs.getString(FALLBACK + id, null) == token && publish()
+    internal fun normalRendered(prefs: SharedPreferences, id: Int) {
+        val token = prefs.getString(FALLBACK + id, null) ?: return
+        if (prefs.getString(NORMAL + id, null) != token) prefs.edit().putString(NORMAL + id, token).apply()
+    }
+
+    @Synchronized
+    internal fun submitFallback(prefs: SharedPreferences, id: Int, token: String, publish: () -> Boolean): Boolean {
+        val active = prefs.getString(FALLBACK + id, null)
+        if (active != null && active != token) return false
+        if (prefs.getString(NORMAL + id, null) == token) return true
+        return active == token && publish()
+    }
 
     @Synchronized
     fun update(context: Context, appWidgetId: Int, change: (SearchWidgetStyle) -> SearchWidgetStyle): Boolean {
         val prefs = preferences(context)
-        if (!update(prefs, appWidgetId, change)) return false
+        if (!update(prefs, appWidgetId, { ArdiaWidgets.isSearchWidget(context, appWidgetId) }, change)) return false
         SearchWidgetRetry.enqueue(context, appWidgetId, replace = true)
         return true
     }
 
     @Synchronized
-    internal fun update(prefs: SharedPreferences, appWidgetId: Int, change: (SearchWidgetStyle) -> SearchWidgetStyle): Boolean {
+    internal fun update(
+        prefs: SharedPreferences,
+        appWidgetId: Int,
+        isBound: () -> Boolean,
+        change: (SearchWidgetStyle) -> SearchWidgetStyle,
+    ): Boolean {
+        if (!isBound()) return false
         val key = key(appWidgetId)
         val latest = SearchWidgetStyle.fromJson(prefs.getString(key, null))
         val next = change(latest).normalized
@@ -267,7 +286,9 @@ object SearchWidgetStyleStore {
         if (snapshot(prefs, id) != expected) return false
         publish()
         if (expected.version != null || expected.fallback != null) {
-            prefs.edit().remove(PENDING + id).remove(FALLBACK + id).apply()
+            val edit = prefs.edit().remove(PENDING + id).remove(FALLBACK + id)
+            if (expected.fallback != null) edit.putString(NORMAL + id, expected.fallback)
+            edit.apply()
         }
         return true
     }
@@ -292,6 +313,6 @@ object SearchWidgetStyleStore {
 
     @Synchronized
     fun remove(context: Context, appWidgetId: Int) {
-        preferences(context).edit().remove(key(appWidgetId)).remove(PENDING + appWidgetId).remove(FALLBACK + appWidgetId).commit()
+        preferences(context).edit().remove(key(appWidgetId)).remove(PENDING + appWidgetId).remove(FALLBACK + appWidgetId).remove(NORMAL + appWidgetId).commit()
     }
 }

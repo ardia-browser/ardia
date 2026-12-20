@@ -121,8 +121,7 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                 BackHandler { if (phase == WidgetPhase.Editing) closeEditor() }
                 when (phase) {
                     WidgetPhase.Editing -> SearchWidgetCustomizeScreen(appWidgetId, closeEditor) { change ->
-                        if (ArdiaWidgets.isSearchWidget(app, appWidgetId)) {
-                            if (!SearchWidgetStyleStore.update(app, appWidgetId, change)) return@SearchWidgetCustomizeScreen
+                        if (SearchWidgetStyleStore.update(app, appWidgetId, change)) {
                             pendingRefresh?.cancel()
                             pendingRefresh = app.scope.launch {
                                 delay(150)

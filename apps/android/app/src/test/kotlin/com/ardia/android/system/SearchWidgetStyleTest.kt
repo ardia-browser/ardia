@@ -13,6 +13,28 @@ import org.junit.Test
 
 class SearchWidgetStyleTest {
     @Test
+    fun `an edit after deletion cannot recreate style or pending work`() {
+        val prefs = MemorySharedPreferences()
+        val changed = SearchWidgetStyleStore.update(prefs, 7, { false }) { error("deleted") }
+        assertEquals(false, changed)
+        assertTrue(prefs.all.isEmpty())
+    }
+
+    @Test
+    fun `managed rendering supersedes only the current basic attempt and keeps recovery scheduled`() {
+        val prefs = MemorySharedPreferences()
+        SearchWidgetStyleStore.recordFallback(prefs, 7, "first") { true }
+        SearchWidgetStyleStore.normalRendered(prefs, 7)
+        assertTrue(SearchWidgetStyleStore.submitFallback(prefs, 7, "first") { error("already rendered") })
+        assertEquals(setOf(7), SearchWidgetStyleStore.recoveryIds(prefs))
+        SearchWidgetStyleStore.recordFallback(prefs, 7, "second") { true }
+        assertEquals(false, SearchWidgetStyleStore.submitFallback(prefs, 7, "first") { error("stale") })
+        var published = false
+        assertTrue(SearchWidgetStyleStore.submitFallback(prefs, 7, "second") { published = true; true })
+        assertTrue(published)
+    }
+
+    @Test
     fun `a deleted widget cannot acquire a fallback record`() {
         val prefs = MemorySharedPreferences()
         assertEquals(false, SearchWidgetStyleStore.recordFallback(prefs, 7, "attempt") { false })
@@ -53,7 +75,7 @@ class SearchWidgetStyleTest {
     fun `a fallback and a later edit need only one recovery request`() {
         val prefs = MemorySharedPreferences()
         SearchWidgetStyleStore.recordFallback(prefs, 7, "attempt") { true }
-        SearchWidgetStyleStore.update(prefs, 7) { it.copy(transparency = 45) }
+        SearchWidgetStyleStore.update(prefs, 7, { true }) { it.copy(transparency = 45) }
         assertEquals(setOf(7), SearchWidgetStyleStore.recoveryIds(prefs))
         assertTrue(SearchWidgetStyleStore.submit(prefs, 7, SearchWidgetStyleStore.snapshot(prefs, 7)) {})
         assertTrue(SearchWidgetStyleStore.recoveryIds(prefs).isEmpty())
@@ -64,11 +86,11 @@ class SearchWidgetStyleTest {
         val prefs = MemorySharedPreferences()
         val old = SearchWidgetStyle(transparency = 12)
         val latest = old.copy(transparency = 81)
-        SearchWidgetStyleStore.update(prefs, 7) { old }
+        SearchWidgetStyleStore.update(prefs, 7, { true }) { old }
         val first = SearchWidgetStyleStore.snapshot(prefs, 7)
-        SearchWidgetStyleStore.update(prefs, 7) { latest }
+        SearchWidgetStyleStore.update(prefs, 7, { true }) { latest }
         val second = SearchWidgetStyleStore.snapshot(prefs, 7)
-        SearchWidgetStyleStore.update(prefs, 7) { old }
+        SearchWidgetStyleStore.update(prefs, 7, { true }) { old }
         val current = SearchWidgetStyleStore.snapshot(prefs, 7)
         assertEquals(first.style, current.style)
         assertEquals(false, SearchWidgetStyleStore.submit(prefs, 7, first) { error("stale") })
@@ -85,10 +107,10 @@ class SearchWidgetStyleTest {
     fun `interleaved color sliders keep the latest hue even through black`() {
         val prefs = MemorySharedPreferences()
         val brighten = { style: SearchWidgetStyle -> style.withSliders(lightness = 0.5f) }
-        SearchWidgetStyleStore.update(prefs, 7) { it.withSliders(lightness = 0f) }
-        SearchWidgetStyleStore.update(prefs, 7) { it.withSliders(hue = 240f) }
-        SearchWidgetStyleStore.update(prefs, 7, brighten)
-        SearchWidgetStyleStore.update(prefs, 7) {
+        SearchWidgetStyleStore.update(prefs, 7, { true }) { it.withSliders(lightness = 0f) }
+        SearchWidgetStyleStore.update(prefs, 7, { true }) { it.withSliders(hue = 240f) }
+        SearchWidgetStyleStore.update(prefs, 7, { true }, brighten)
+        SearchWidgetStyleStore.update(prefs, 7, { true }) {
             assertEquals(WidgetHsl(240f, 0.5f), it.sliders)
             assertEquals(0xFF1313EC.toInt(), it.customColor)
             it
@@ -105,9 +127,9 @@ class SearchWidgetStyleTest {
     fun `late widget initialization cannot replace a saved edit`() {
         val prefs = MemorySharedPreferences()
         SearchWidgetStyleStore.initialize(prefs, 7)
-        SearchWidgetStyleStore.update(prefs, 7) { it.copy(transparency = 45) }
+        SearchWidgetStyleStore.update(prefs, 7, { true }) { it.copy(transparency = 45) }
         SearchWidgetStyleStore.initialize(prefs, 7)
-        SearchWidgetStyleStore.update(prefs, 7) {
+        SearchWidgetStyleStore.update(prefs, 7, { true }) {
             assertEquals(45, it.transparency)
             it
         }
@@ -118,9 +140,9 @@ class SearchWidgetStyleTest {
     fun `interleaved editor changes preserve the other editors latest fields`() {
         val prefs = MemorySharedPreferences()
         val changeTheme = { style: SearchWidgetStyle -> style.copy(theme = SearchWidgetTheme.Dark) }
-        SearchWidgetStyleStore.update(prefs, 7) { it.copy(transparency = 45) }
-        SearchWidgetStyleStore.update(prefs, 7, changeTheme)
-        SearchWidgetStyleStore.update(prefs, 7) {
+        SearchWidgetStyleStore.update(prefs, 7, { true }) { it.copy(transparency = 45) }
+        SearchWidgetStyleStore.update(prefs, 7, { true }, changeTheme)
+        SearchWidgetStyleStore.update(prefs, 7, { true }) {
             assertEquals(SearchWidgetStyle(theme = SearchWidgetTheme.Dark, transparency = 45), it)
             it
         }
@@ -137,6 +159,13 @@ class SearchWidgetStyleTest {
             it.getAttribute("android:name") == editor.removePrefix("com.ardia.android")
         }
         assertEquals("false", activity.getAttribute("android:exported"))
+        val actions = activity.getElementsByTagName("action")
+        assertTrue((0 until actions.length).any {
+            (actions.item(it) as Element).getAttribute("android:name") == "android.appwidget.action.APPWIDGET_CONFIGURE"
+        })
+        val features = provider.getAttribute("android:widgetFeatures").split("|")
+        assertTrue("configuration_optional" in features)
+        assertTrue("reconfigurable" in features)
     }
 
     @Test
@@ -160,7 +189,7 @@ class SearchWidgetStyleTest {
         assertEquals(false, SearchWidgetStyleStore.submitFallback(prefs, 7, "first") { error("superseded") })
         val current = SearchWidgetStyleStore.snapshot(prefs, 7)
         assertTrue(SearchWidgetStyleStore.submit(prefs, 7, current) {})
-        assertEquals(false, SearchWidgetStyleStore.submitFallback(prefs, 7, "second") { error("already recovered") })
+        assertTrue(SearchWidgetStyleStore.submitFallback(prefs, 7, "second") { error("already recovered") })
     }
 
     @Test

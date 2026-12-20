@@ -13,7 +13,6 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.compose.ui.graphics.Color
@@ -94,6 +93,7 @@ object ArdiaWidgets {
             updateRevision(context, id)
             if (!isSearchWidget(context, appWidgetId)) return false
             SearchWidget().update(context, id)
+            SearchWidgetStyleStore.normalRendered(context, appWidgetId)
             true
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -143,6 +143,9 @@ object ArdiaWidgets {
         try {
             updateRevision(context, id)
             widget.update(context, id)
+            if (widget is SearchWidget) {
+                SearchWidgetStyleStore.normalRendered(context, GlanceAppWidgetManager(context).getAppWidgetId(id))
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
@@ -216,7 +219,6 @@ class SearchWidget(private val snapshot: SearchWidgetStyle? = null) : GlanceAppW
         provideContent {
             key(currentState(ArdiaWidgets.REVISION) ?: 0L, appWidgetId) {
                 SearchWidgetContent(snapshot ?: SearchWidgetStyleStore.read(context, appWidgetId))
-                if (snapshot == null) SideEffect { SearchWidgetStyleStore.normalRendered(context, appWidgetId) }
             }
         }
     }

@@ -110,7 +110,7 @@ impl ThemeEditor {
                 .size(px(size))
                 .rounded_full()
         };
-        let description = "Left and right change hue. Up and down change lightness. Hold Option to move just this colour. Press Return to edit its value.";
+        let description = "Left and right change hue. Up and down change lightness. Hold Option to move just this color. Press Return to edit its value.";
         let centers = frame.map(|dot| dot.map(|d| (d.stop.x, d.stop.y)));
         let dots = frame
             .into_iter()
@@ -148,7 +148,7 @@ impl ThemeEditor {
                 let secondary = edit.clone();
                 let dot = circle
                     .id(id.clone())
-                    .a11y(Role::Slider, format!("Colour {}", index + 1))
+                    .a11y(Role::Slider, format!("Color {}", index + 1))
                     .aria_description(description)
                     .on_key_down(move |e, window, cx| {
                         if e.keystroke.key == "enter" {
@@ -193,7 +193,7 @@ impl ThemeEditor {
         let context = options.clone();
         let pad = div()
             .id(SharedString::from(format!("{}-pad", self.id)))
-            .a11y(Role::Group, "Colour pad")
+            .a11y(Role::Group, "Color pad")
             .focusable()
             .relative()
             .flex_none()

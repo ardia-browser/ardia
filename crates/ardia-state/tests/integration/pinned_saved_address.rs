@@ -116,3 +116,33 @@ fn every_save_path_keeps_a_pinned_home_over_a_blank_address_and_nothing_else() {
     }
     assert_eq!(walked, pins.len() * urls.len() * homes.len());
 }
+
+#[test]
+fn duplicating_a_pinned_tab_with_a_blank_page_copies_the_blank_page_not_its_home() {
+    for blank in ["", "about:blank"] {
+        let mut w = World::new();
+        let win = w.open();
+        let tab = w.open_tab(&win, HOME);
+        w.set_pin(&tab, Some(TabPin::TILE));
+        edit(&mut w.state, &tab, |t| t.url = blank.to_owned());
+        let copy = w
+            .act(Action::DuplicateTab {
+                tab: tab.clone(),
+                background: true,
+            })
+            .tab
+            .expect("a copy");
+        let copied = &w.state.tabs[&copy];
+        assert_ne!(copy, tab);
+        assert_eq!(copied.pin, None);
+        assert_eq!(
+            copied.url, blank,
+            "the copy of {blank:?} opened the pin's home"
+        );
+        assert_eq!(
+            w.state.tabs[&tab].snapshot().url,
+            HOME,
+            "closing or parking the source still saves its home"
+        );
+    }
+}

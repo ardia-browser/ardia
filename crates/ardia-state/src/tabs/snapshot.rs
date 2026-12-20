@@ -74,7 +74,7 @@ pub struct TabSnapshot {
 
 impl TabSnapshot {
     pub fn copy_link_from(&mut self, tab: &Tab) {
-        self.url.clone_from(&tab.url);
+        tab.saved_url().clone_into(&mut self.url);
         self.opening_link = tab.opening_link;
     }
 

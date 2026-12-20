@@ -118,6 +118,13 @@ impl Tab {
     pub(crate) fn saved(&self) -> SavedTab<'_> {
         SavedTab(self)
     }
+
+    pub fn live_snapshot(&self) -> super::TabSnapshot {
+        super::TabSnapshot {
+            url: self.url.clone(),
+            ..self.snapshot()
+        }
+    }
 }
 
 impl super::TabSnapshot {

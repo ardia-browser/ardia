@@ -195,8 +195,24 @@ object SearchWidgetStyleStore {
     fun read(context: Context, appWidgetId: Int): SearchWidgetStyle =
         SearchWidgetStyle.fromJson(preferences(context).getString(key(appWidgetId), null))
 
-    fun update(context: Context, appWidgetId: Int, change: (SearchWidgetStyle) -> SearchWidgetStyle): Boolean =
-        update(preferences(context), appWidgetId, change)
+    private const val PENDING = "pending_"
+
+    fun recover(context: Context) {
+        for (key in preferences(context).all.keys) {
+            if (!key.startsWith(PENDING)) continue
+            val id = key.removePrefix(PENDING).toIntOrNull() ?: continue
+            SearchWidgetRetry.enqueue(context, id)
+        }
+    }
+
+    @Synchronized
+    fun update(context: Context, appWidgetId: Int, change: (SearchWidgetStyle) -> SearchWidgetStyle): Boolean {
+        val prefs = preferences(context)
+        val queued = prefs.contains(PENDING + appWidgetId)
+        if (!update(prefs, appWidgetId, change)) return false
+        if (!queued) SearchWidgetRetry.enqueue(context, appWidgetId, append = true)
+        return true
+    }
 
     @Synchronized
     internal fun update(prefs: SharedPreferences, appWidgetId: Int, change: (SearchWidgetStyle) -> SearchWidgetStyle): Boolean {
@@ -204,7 +220,18 @@ object SearchWidgetStyleStore {
         val latest = SearchWidgetStyle.fromJson(prefs.getString(key, null))
         val next = change(latest).normalized
         if (next == latest) return false
-        prefs.edit().putString(key, next.toJson()).apply()
+        prefs.edit().putString(key, next.toJson()).putBoolean(PENDING + appWidgetId, true).apply()
+        return true
+    }
+
+    fun published(context: Context, id: Int, style: SearchWidgetStyle): Boolean =
+        published(preferences(context), id, style)
+
+    @Synchronized
+    internal fun published(prefs: SharedPreferences, id: Int, style: SearchWidgetStyle): Boolean {
+        if (!prefs.contains(PENDING + id)) return true
+        if (SearchWidgetStyle.fromJson(prefs.getString(key(id), null)) != style) return false
+        prefs.edit().remove(PENDING + id).apply()
         return true
     }
 
@@ -228,6 +255,6 @@ object SearchWidgetStyleStore {
 
     @Synchronized
     fun remove(context: Context, appWidgetId: Int) {
-        preferences(context).edit().remove(key(appWidgetId)).commit()
+        preferences(context).edit().remove(key(appWidgetId)).remove(PENDING + appWidgetId).commit()
     }
 }

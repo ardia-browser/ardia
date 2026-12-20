@@ -186,7 +186,7 @@ private fun SettingsHomeRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val colors = ListItemDefaults.segmentedColors(containerColor = scheme.surfaceBright)
-    val padding = PaddingValues(horizontal = SettingsLayout.rowInset, vertical = 9.dp)
+    val padding = PaddingValues(horizontal = SettingsLayout.rowInset, vertical = 6.dp)
     val leading: @Composable () -> Unit = {
         SettingsIconBadge(entry.tint, tonal = true) { ink ->
             if (entry.vector == null) HalfFilledCircle(SettingsLayout.badgeIcon, ink) else Symbol(entry.vector, size = SettingsLayout.badgeIcon, tint = ink)

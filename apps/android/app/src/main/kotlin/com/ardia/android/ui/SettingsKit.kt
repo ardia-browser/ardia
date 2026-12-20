@@ -319,7 +319,7 @@ private fun SettingsSegmentedRow(
         containerColor = scheme.surfaceBright,
         disabledContainerColor = scheme.surfaceBright,
     )
-    val padding = PaddingValues(horizontal = SettingsLayout.rowInset, vertical = 9.dp)
+    val padding = PaddingValues(horizontal = SettingsLayout.rowInset, vertical = 6.dp)
     val headline: @Composable () -> Unit = {
         Text(title, style = MaterialType.bodyMedium, color = titleColor?.copy(alpha = alpha) ?: Color.Unspecified)
     }
@@ -511,7 +511,7 @@ internal fun <T> SettingsPickerRow(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 52.dp)
+                                .heightIn(min = 44.dp)
                                 .clip(Corners.tile)
                                 .selectable(selected = isSelected, role = Role.RadioButton) {
                                     open = false

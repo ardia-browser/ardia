@@ -228,13 +228,13 @@ private fun FilterListRow(list: FilterListInfo, now: Long, open: () -> Unit, tog
     val scheme = MaterialTheme.colorScheme
     val facts = FilterListWords.facts(list, now, relativeTime)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = SettingsLayout.rowInset, vertical = 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = SettingsLayout.rowInset, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f).clickable(role = Role.Button, onClick = open), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(list.title, style = MaterialType.bodyLarge, color = scheme.onSurface, maxLines = 2)
-            Text(facts.text, style = MaterialType.bodyMedium, color = if (facts.isWarning) scheme.error else scheme.onSurfaceVariant)
+            Text(list.title, style = MaterialType.bodyMedium, color = scheme.onSurface, maxLines = 2)
+            Text(facts.text, style = MaterialType.bodySmall, color = if (facts.isWarning) scheme.error else scheme.onSurfaceVariant)
         }
         if (FilterListWords.isBusy(list)) CircularProgressIndicator(Modifier.size(18.dp), color = scheme.onSurfaceVariant, strokeWidth = 2.dp)
         Box(Modifier.toggleable(list.isEnabled, role = Role.Switch, onValueChange = toggle)) { SettingsSwitch(list.isEnabled, enabled = true) }

@@ -126,12 +126,53 @@ class ElementZapTest {
     }
 
     @Test
+    fun undoingAnAlreadyClearedHideExcludesItFromRetry() {
+        val writes = ZapWrites()
+        val host = "a.example"
+        val clear = ZapChange.Cleared(listOf("#a", "#b"))
+        val picker = ZapState(host, rulesLoaded = true).record(ZapChange.Hidden("#a")).record(clear)
+        writes.deferUndo(host, clear)
+        val stale = requireNotNull(writes.interruptedRestore.value)
+        val earlier = picker.dropUndo().history.single() as ZapChange.Hidden
+        assertTrue(writes.begin(host))
+        writes.commit(host, listOf(earlier.selector))
+        writes.finish(host)
+        assertFalse(writes.begin(host, stale.sequence))
+        val retry = requireNotNull(writes.interruptedRestore.value)
+        assertTrue(retry.atCapacity)
+        assertEquals(listOf("#b"), retry.selectors)
+        assertTrue(writes.begin(host))
+        writes.commit(host, listOf("#b"))
+        writes.finish(host)
+        assertNull(writes.interruptedRestore.value)
+    }
+
+    @Test
+    fun unrelatedSameSiteEditsKeepEachInterruptedUndoAvailable() {
+        val writes = ZapWrites()
+        val host = "a.example"
+        writes.offer(InterruptedRestore(host, listOf("#first"), 0L))
+        assertTrue(writes.begin(host))
+        val version = writes.commit(host, listOf("#other"))
+        writes.offer(InterruptedRestore(host, listOf("#second"), version))
+        writes.finish(host)
+        val first = requireNotNull(writes.interruptedRestore.value)
+        assertEquals(listOf("#first"), first.selectors)
+        assertTrue(writes.begin(host, first.sequence))
+        writes.commit(host, first.selectors)
+        writes.finish(host)
+        val second = requireNotNull(writes.interruptedRestore.value)
+        assertEquals(listOf("#second"), second.selectors)
+        assertEquals(writes.version(host), second.sequence)
+    }
+
+    @Test
     fun duplicateHidePreservesInterruptedUndo() {
         val writes = ZapWrites()
         val host = "a.example"
         writes.offer(InterruptedRestore(host, listOf("#previous"), 0L))
         assertTrue(writes.begin(host))
-        assertEquals(0L, writes.commit(host, changed = false))
+        assertEquals(0L, writes.commit(host, emptyList()))
         writes.finish(host)
         assertEquals(listOf("#previous"), writes.interruptedRestore.value?.selectors)
     }
@@ -147,13 +188,13 @@ class ElementZapTest {
         assertTrue(picker.dropUndo().history.isEmpty())
         writes.finish(host)
         assertTrue(writes.begin("b.example"))
-        writes.commit("b.example")
+        writes.commit("b.example", listOf("#other"))
         writes.finish("b.example")
         val retry = requireNotNull(writes.interruptedRestore.value)
         assertTrue(retry.atCapacity)
         assertEquals(change.selectors, retry.selectors)
         assertTrue(writes.begin(host, retry.sequence))
-        writes.commit(host)
+        writes.commit(host, retry.selectors)
         writes.finish(host)
         assertNull(writes.interruptedRestore.value)
     }
@@ -173,7 +214,7 @@ class ElementZapTest {
         writes.dismiss(first)
         assertEquals(first.selectors, writes.interruptedRestore.value?.selectors)
         assertTrue(writes.begin(first.host))
-        writes.commit(first.host)
+        writes.commit(first.host, first.selectors)
         writes.finish(first.host)
         assertEquals(second, writes.interruptedRestore.value)
     }
@@ -200,7 +241,7 @@ class ElementZapTest {
         assertTrue(writes.begin(host))
         assertFalse(writes.canApplyRead(host, sequence))
         assertTrue(writes.canApplyRead("b.example", 0L))
-        val committed = writes.commit(host)
+        val committed = writes.commit(host, listOf("#item"))
         writes.finish(host)
         assertFalse(writes.canApplyRead(host, sequence))
         assertTrue(writes.canApplyRead(host, committed))
@@ -219,7 +260,7 @@ class ElementZapTest {
         assertTrue(writes.begin(host))
         assertFalse(writes.begin(host, edit))
         assertTrue(writes.begin("other.example"))
-        writes.commit(host)
+        writes.commit(host, listOf("#item"))
         writes.finish(host)
         assertFalse(writes.begin(host, edit))
         assertTrue(writes.begin(host))

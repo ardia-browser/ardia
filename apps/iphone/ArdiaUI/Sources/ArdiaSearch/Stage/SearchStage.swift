@@ -262,6 +262,10 @@ struct SearchStage: View {
     session.anchor.flatMap { model.searchAnchors[$0]?.tint }
   }
 
+  private var anchorScheme: ColorScheme? {
+    session.anchor.flatMap { model.searchAnchors[$0]?.scheme }
+  }
+
   private func fieldGlass(progress: Double) -> Glass {
     let search = usesSearchTint ? GlassTokens.searchFieldTint.resolved(for: fieldScheme).color : nil
     let fade = SearchMorph.anchorTint(progress)
@@ -311,6 +315,7 @@ struct SearchStage: View {
       insidePanel: SearchMorph.fieldInPanel(hasPanel: hasPhonePanel, machine: machine),
       catchesFold: machine.isFolding,
       glass: fieldGlass,
+      anchorScheme: incognito ? nil : anchorScheme,
       content: fieldContent,
       glyph: leadGlyph
     )
@@ -328,6 +333,7 @@ struct SearchStage: View {
       insidePanel: false,
       catchesFold: false,
       glass: fieldGlass,
+      anchorScheme: incognito ? nil : anchorScheme,
       content: Color.clear,
       glyph: leadGlyph
     )

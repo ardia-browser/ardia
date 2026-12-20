@@ -26,6 +26,7 @@ nonisolated public protocol SearchAnchor: Sendable {
   var shape: SearchAnchorShape { get }
   var glyph: SearchAnchorGlyph { get }
   var tint: RGBA? { get }
+  var scheme: ColorScheme? { get }
 }
 
 nonisolated public struct ResolvedSearchAnchor: SearchAnchor, Hashable {
@@ -34,13 +35,22 @@ nonisolated public struct ResolvedSearchAnchor: SearchAnchor, Hashable {
   public let shape: SearchAnchorShape
   public let glyph: SearchAnchorGlyph
   public let tint: RGBA?
+  public let scheme: ColorScheme?
 
-  public init(id: SearchAnchorID, frame: CGRect, shape: SearchAnchorShape, glyph: SearchAnchorGlyph, tint: RGBA? = nil) {
+  public init(
+    id: SearchAnchorID,
+    frame: CGRect,
+    shape: SearchAnchorShape,
+    glyph: SearchAnchorGlyph,
+    tint: RGBA? = nil,
+    scheme: ColorScheme? = nil
+  ) {
     self.id = id
     self.frame = frame
     self.shape = shape
     self.glyph = glyph
     self.tint = tint
+    self.scheme = scheme
   }
 }
 
@@ -50,9 +60,10 @@ nonisolated public struct SearchAnchorSource {
   public let shape: SearchAnchorShape
   public let glyph: SearchAnchorGlyph
   public let tint: RGBA?
+  public let scheme: ColorScheme?
 
   public func resolved(in proxy: GeometryProxy) -> ResolvedSearchAnchor {
-    ResolvedSearchAnchor(id: id, frame: proxy[bounds], shape: shape, glyph: glyph, tint: tint)
+    ResolvedSearchAnchor(id: id, frame: proxy[bounds], shape: shape, glyph: glyph, tint: tint, scheme: scheme)
   }
 }
 
@@ -70,8 +81,20 @@ nonisolated extension EnvironmentValues {
 
 extension View {
   public func searchAnchor(_ id: SearchAnchorID, shape: SearchAnchorShape, glyph: SearchAnchorGlyph, tint: RGBA? = nil) -> some View {
-    anchorPreference(key: SearchAnchorPreferenceKey.self, value: .bounds) { bounds in
-      [id: SearchAnchorSource(id: id, bounds: bounds, shape: shape, glyph: glyph, tint: tint)]
+    modifier(SearchAnchorReport(id: id, shape: shape, glyph: glyph, tint: tint))
+  }
+}
+
+private struct SearchAnchorReport: ViewModifier {
+  let id: SearchAnchorID
+  let shape: SearchAnchorShape
+  let glyph: SearchAnchorGlyph
+  let tint: RGBA?
+  @Environment(\.colorScheme) private var scheme
+
+  func body(content: Content) -> some View {
+    content.anchorPreference(key: SearchAnchorPreferenceKey.self, value: .bounds) { [id, shape, glyph, tint, scheme] bounds in
+      [id: SearchAnchorSource(id: id, bounds: bounds, shape: shape, glyph: glyph, tint: tint, scheme: scheme)]
     }
   }
 }

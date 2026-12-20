@@ -69,9 +69,13 @@ struct MorphingField<Content: View, Glyph: View>: View, Animatable {
   let insidePanel: Bool
   let catchesFold: Bool
   let glass: (Double) -> Glass
+  let anchorScheme: ColorScheme?
   let content: Content
   let glyph: Glyph
   @Environment(\.glassClarity) private var clarity
+  @Environment(\.colorScheme) private var scheme
+
+  private var handsOverLook: Bool { anchorScheme.map { $0 != scheme } ?? false }
 
   var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGRect.AnimatableData, CGRect.AnimatableData>> {
     get { AnimatablePair(progress, AnimatablePair(lead.animatableData, field.animatableData)) }
@@ -86,6 +90,7 @@ struct MorphingField<Content: View, Glyph: View>: View, Animatable {
     let frame = SearchGeometry.morphFrame(from: lead, to: field, progress: progress)
     let p = Double(progress)
     let filled = SearchMorph.fieldFill(p, inPanel: insidePanel)
+    let anchorLook = handsOverLook ? SearchMorph.anchorTint(p) : 0
     content
       .frame(width: field.width, height: field.height)
       .opacity(SearchMorph.contentOpacity(p))
@@ -102,6 +107,7 @@ struct MorphingField<Content: View, Glyph: View>: View, Animatable {
             rest: glyphRest,
             landing: SearchGeometry.glyphLanding
           ))
+          .environment(\.colorScheme, handsOverLook ? anchorScheme ?? scheme : scheme)
           .allowsHitTesting(false)
           .accessibilityHidden(true)
       }
@@ -111,7 +117,15 @@ struct MorphingField<Content: View, Glyph: View>: View, Animatable {
         Capsule().fill(.fill.secondary).opacity(filled)
       }
       .background {
-        Capsule().fill(.clear).clarityGlass(glass(p), clarity: clarity, in: .capsule).opacity(1 - filled)
+        ZStack {
+          Capsule().fill(.clear).clarityGlass(glass(p), clarity: clarity, in: .capsule).opacity(1 - anchorLook)
+          if anchorLook > 0 {
+            Capsule().fill(.clear).clarityGlass(glass(p), clarity: clarity, in: .capsule)
+              .environment(\.colorScheme, anchorScheme ?? scheme)
+              .opacity(anchorLook)
+          }
+        }
+        .opacity(1 - filled)
       }
       .background {
         if catchesFold {

@@ -131,3 +131,25 @@ fn minimal_top_tabs_open_the_command_bar_floating(cx: &mut TestAppContext) {
         Variant::Panel
     );
 }
+
+#[test]
+fn bars_in_minimalism_s_freed_row_give_lower_split_panes_no_toolbar_row() {
+    use crate::content::toolbar::has_lower_row;
+    use crate::window::layout::{AddressChrome, LayoutInput, chrome_layout};
+    for layout in [EffectiveLayout::TopStrip, EffectiveLayout::Sidebar] {
+        for (address, lower_row) in [(AddressChrome::Field, true), (AddressChrome::Bare, false)] {
+            let mut laid = chrome_layout(LayoutInput {
+                address,
+                dock: 1.0,
+                ..LayoutInput::for_tests(layout)
+            });
+            laid.toolbar += crate::bookmarks_bar::fit::HEIGHT;
+            assert_eq!(
+                has_lower_row(&laid, 200.0),
+                lower_row,
+                "{layout:?} {address:?}"
+            );
+            assert!(!has_lower_row(&laid, 0.0), "{layout:?} {address:?}");
+        }
+    }
+}

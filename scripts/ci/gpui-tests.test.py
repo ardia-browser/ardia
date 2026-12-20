@@ -4551,9 +4551,17 @@ class WindowsArchiveTest(unittest.TestCase):
             self.assertIn(b"rustdoc", probe)
 
     def test_pack_and_doctests_overlap_and_join_before_publishing_either_manifest(self):
-        for platform, failure in itertools.product(("linux", "windows"), (None, "pack", "docs")):
-            with self.subTest(platform=platform, failure=failure), contextlib.ExitStack() as stack:
-                out = self.root / f"{platform}-{failure}"
+        cases = [
+            ("linux", None, failure) for failure in (None, "pack", "docs")
+        ] + [
+            ("linux", "/usr/bin/strip", failure) for failure in (None, "pack", "docs")
+        ] + [
+            ("windows", None, failure) for failure in (None, "pack", "docs")
+        ]
+        for platform, strip_bin, failure in cases:
+            with self.subTest(platform=platform, strip_bin=strip_bin, failure=failure), contextlib.ExitStack() as stack:
+                tag = "staged" if strip_bin else "plain"
+                out = self.root / f"{platform}-{tag}-{failure}"
                 manifest = out / "manifest.json"
                 together = threading.Barrier(2, timeout=5)
                 finished = []
@@ -4565,7 +4573,9 @@ class WindowsArchiveTest(unittest.TestCase):
                     if task == failure:
                         raise ValueError(task)
 
-                def pack(*args):
+                def pack(*args, **kwargs):
+                    if strip_bin:
+                        self.assertIsNotNone(kwargs.get("stage"))
                     meet("pack")
                     return ""
 
@@ -4574,6 +4584,8 @@ class WindowsArchiveTest(unittest.TestCase):
                     return 89, 10
 
                 stack.enter_context(patch.object(gpui, "build_all_tests", return_value=({}, [])))
+                if platform == "linux":
+                    stack.enter_context(patch.object(gpui, "strip_program", return_value=strip_bin))
                 stack.enter_context(patch.object(gpui, f"pack_{platform}_tests", side_effect=pack))
                 stack.enter_context(patch.object(gpui, "run_doctests", side_effect=docs))
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))

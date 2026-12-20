@@ -1437,6 +1437,10 @@ impl UiHost for AppCoordinator {
         crate::telemetry_events::launch_mark_arrived();
     }
 
+    fn window_became_key(&self) {
+        self.wake();
+    }
+
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle) {
         crate::telemetry_events::mark_first_window();
         self.post(|c| c.release_approval_notices());

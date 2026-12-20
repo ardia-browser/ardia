@@ -47,6 +47,7 @@ pub mod sync_api;
 pub mod theme_editor;
 pub mod updater_types;
 pub mod window;
+pub mod window_health;
 pub mod winter_icon;
 
 #[cfg(test)]

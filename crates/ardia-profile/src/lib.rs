@@ -1,3 +1,4 @@
+pub mod expect;
 mod hist;
 mod names;
 #[cfg_attr(target_os = "macos", path = "platform/macos.rs")]
@@ -6,6 +7,8 @@ pub mod report;
 use platform::{freeze, record, runloop};
 pub mod strict;
 pub mod trace;
+
+pub use expect::gate;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -93,6 +96,7 @@ pub(crate) fn wake_reporter() {
 }
 
 pub fn notify_consent_change() {
+    expect::consent_changed();
     wake_reporter();
 }
 
@@ -124,6 +128,9 @@ pub fn start(mode: Mode, data_dir: Option<&Path>) -> bool {
     }
     if mode == Mode::Trace {
         trace::start(trace::CAPACITY);
+    }
+    if let Some(dir) = data_dir {
+        expect::launched(dir, wall_ms());
     }
     if strict::enabled() {
         log::info!(target: "ardia::strict", "strict mode on: main-thread blocking, frames over {} ms and allocation-heavy frames are logged (ARDIA_STRICT=0 silences)", strict::FRAME_LIMIT_US / 1_000);
@@ -190,6 +197,7 @@ fn write_trace(write: fn(&Path) -> std::io::Result<usize>) {
 
 pub fn stop() {
     STOPPING.store(true, Ordering::SeqCst);
+    expect::quitting(wall_ms());
     freeze::stop_watching();
     wake_reporter();
     write_trace(trace::finish);
@@ -204,6 +212,40 @@ pub(crate) fn reset_telemetry_for_tests() {
     if let Ok(mut slot) = TELEMETRY.lock() {
         *slot = None;
     }
+}
+
+fn wall_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+fn sooner(wait: Option<Duration>, due_ns: Option<u64>) -> Option<Duration> {
+    match (wait, due_ns.map(Duration::from_nanos)) {
+        (Some(wait), Some(due)) => Some(wait.min(due)),
+        (wait, due) => wait.or(due),
+    }
+}
+
+fn send_expectations(now_ns: u64) -> usize {
+    let events = expect::drain(now_ns);
+    if events.is_empty() {
+        return 0;
+    }
+    let wired = TELEMETRY.lock().ok().and_then(|slot| slot.clone());
+    let Some((consent, sink)) = wired else {
+        return 0;
+    };
+    let Some(epoch) = consent().filter(|epoch| !epoch.is_empty()) else {
+        return 0;
+    };
+    let sent = events.len();
+    for (name, fields) in events {
+        sink(name, fields, &epoch);
+    }
+    sent
 }
 
 fn wait_report_wake(timeout: Option<Duration>) -> bool {
@@ -235,10 +277,11 @@ fn run_report_loop(mode: Mode, started: Instant, interval: Duration) {
                 Some(mode.tick().saturating_sub(last_diagnostic.elapsed()))
             }
         };
-        let woken = wait_report_wake(wait);
+        let woken = wait_report_wake(sooner(wait, expect::due_in_ns(now_ns())));
         if STOPPING.load(Ordering::Acquire) {
             break;
         }
+        send_expectations(now_ns());
         let diagnostic_due = last_diagnostic.elapsed() >= mode.tick();
         if diagnostic_due {
             last_diagnostic = Instant::now();

@@ -60,14 +60,15 @@ impl Surface {
             Self::Browser(id) => {
                 let state = store?.try_snapshot_for(Duration::ZERO)?;
                 let browser = state.window(id.as_str())?;
-                if browser.profile_id.is_incognito()
-                    || state
-                        .active_tab(id.as_str())
-                        .is_some_and(|tab| tab.is_incognito() || tab.live.loading)
-                {
+                let active = state.active_tab(id.as_str());
+                if active.is_some_and(|tab| tab.live.loading) {
                     return None;
                 }
+                let private = browser.profile_id.is_incognito()
+                    || active.is_some_and(|tab| tab.is_incognito());
                 match browser.kind {
+                    WindowKind::Incognito => Some("private"),
+                    WindowKind::Main | WindowKind::LittleArdia if private => Some("private"),
                     WindowKind::Main => Some("main"),
                     WindowKind::LittleArdia => Some("little"),
                     _ => None,
@@ -79,7 +80,11 @@ impl Surface {
             Self::Inspector => Some("inspector"),
             Self::LittleSearch => {
                 let state = store?.try_snapshot_for(Duration::ZERO)?;
-                (!state.last_active_profile().is_incognito()).then_some("little")
+                Some(if state.last_active_profile().is_incognito() {
+                    "private"
+                } else {
+                    "little"
+                })
             }
         }
     }
@@ -229,6 +234,9 @@ pub(crate) fn watch(window: &Window, store: Option<&Arc<BrowserStore>>, surface:
                     }
                     *last = Some(now);
                     drop(last);
+                    if attempt.attempts >= 2 {
+                        ardia_profile::expect::note(ardia_profile::expect::Signal::DeadClickRepeat);
+                    }
                     ardia_telemetry::capture_urgent_for(
                         EVENT,
                         attempt.fields(kind, dispatched),
@@ -332,12 +340,27 @@ mod tests {
     }
 
     #[test]
-    fn private_and_missing_windows_are_not_reportable() {
+    fn private_windows_report_as_private_and_missing_windows_stay_quiet() {
         let host = MockUiHost::fresh();
         let private = host.open_window(WindowKind::Incognito, None).unwrap();
-        for id in [private, WindowId::new("unknown")] {
-            assert!(Surface::Browser(id).ready(Some(host.store())).is_none());
-        }
+        assert_eq!(
+            Surface::Browser(private).ready(Some(host.store())),
+            Some("private")
+        );
+        assert!(
+            Surface::Browser(WindowId::new("unknown"))
+                .ready(Some(host.store()))
+                .is_none()
+        );
+        let missed = click(&mut Tracker::default(), FIND_CLOSE, false, Instant::now()).unwrap();
+        let fields = Value::Object(missed.fields("private", false));
+        assert_eq!(fields["window_kind"], "private");
+        let mut keys: Vec<_> = fields.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            ["attempts", "control", "reason", "wait_ms", "window_kind"]
+        );
     }
 
     struct Broken;

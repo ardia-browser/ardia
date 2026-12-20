@@ -104,6 +104,9 @@ impl Shell {
         if let Some(opening) = opening {
             opening.opened(opened.as_ref().map_or(0, |h| h.window_id().as_u64()));
         }
+        if let (UtilityWindowKind::Settings, Ok(handle)) = (kind, &opened) {
+            crate::window_watch::opened(*handle, ardia_profile::expect::Category::Settings, cx);
+        }
         let handle = match opened {
             Ok(handle) => {
                 crate::window_roles::bring_app_forward(activates, cx);

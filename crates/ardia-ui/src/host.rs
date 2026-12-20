@@ -13,8 +13,10 @@ use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image, Window};
 pub use crate::onboarding::OnboardingRecord;
 use crate::pages::reader::ReaderStatus;
 pub use dispatched_new_tab::DispatchedNewTab;
+pub use window_corner::WindowCorner;
 
 mod dispatched_new_tab;
+mod window_corner;
 
 pub type PipTabs = smallvec::SmallVec<[TabId; 1]>;
 
@@ -29,21 +31,6 @@ pub struct HostTabView {
     pub tab_id: TabId,
     pub page_view: Option<NativeViewHandle>,
     pub devtools_view: Option<NativeViewHandle>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WindowCorner {
-    pub current: f32,
-    pub windowed: f32,
-}
-
-impl WindowCorner {
-    pub const fn same(radius: f32) -> Self {
-        WindowCorner {
-            current: radius,
-            windowed: radius,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -335,6 +322,7 @@ pub trait UiHost: Send + Sync + 'static {
     }
     fn request_window_close(&self, window_id: WindowId);
     fn note_usable_window(&self) {}
+    fn window_became_key(&self) {}
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle);
     fn unregister_gpui_window(&self, window_id: WindowId);
     fn raise_window(&self, _window_id: WindowId) {}

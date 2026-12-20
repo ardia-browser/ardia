@@ -1,0 +1,353 @@
+use std::collections::BTreeSet;
+
+use serde_json::{Map, Value, json};
+
+use super::frustration::{Frustration, read_exit_marker};
+use super::gates::Gates;
+use super::registry::{Began, COOLDOWN_NS, Registry, SESSION_CAP, SLOTS};
+use super::*;
+
+mod walk;
+
+const MS: u64 = 1_000_000;
+const T0: u64 = 1_000 * MS;
+
+const STUCK_FIELDS: [&str; 17] = [
+    "kind",
+    "stage",
+    "held_bucket_ms",
+    "window_kind",
+    "health_known",
+    "platform_key",
+    "platform_main",
+    "gpui_active",
+    "ardia_focused",
+    "visible",
+    "display_link_attached",
+    "drawables_parked",
+    "pending_presents",
+    "first_frame_drawn",
+    "frame_count",
+    "last_frame_age_ms",
+    "queued_keys",
+];
+
+fn surface(category: Category, window: u64) -> Surface {
+    Surface { category, window }
+}
+
+fn named<'a>(
+    events: &'a [(&'static str, Map<String, Value>)],
+    name: &str,
+) -> Vec<&'a Map<String, Value>> {
+    events
+        .iter()
+        .filter(|(event, _)| *event == name)
+        .map(|(_, fields)| fields)
+        .collect()
+}
+
+fn only_allowed_fields(fields: &Map<String, Value>) {
+    let allowed: BTreeSet<&str> = STUCK_FIELDS.into_iter().collect();
+    for (name, value) in fields {
+        assert!(allowed.contains(name.as_str()), "{name} is not allowed");
+        assert!(
+            value.is_boolean() || value.is_number() || value.is_null() || name_is_enum(name, value),
+            "{name} carries free text: {value}"
+        );
+    }
+}
+
+fn name_is_enum(name: &str, value: &Value) -> bool {
+    let allowed: &[&str] = match name {
+        "kind" => &["window_first_frame", "focus_follow", "submit_navigate"],
+        "stage" => &["started", "queued", "dispatched"],
+        "window_kind" => &["main", "little", "private", "settings"],
+        _ => &[],
+    };
+    value.as_str().is_some_and(|text| allowed.contains(&text))
+}
+
+#[test]
+fn a_private_window_that_draws_in_time_reports_nothing() {
+    let mut watchdog = Watchdog::new();
+    watchdog.window_opened(7, Category::Private, T0);
+    watchdog.presented(7, T0 + 1_900 * MS);
+    assert!(watchdog.drain(T0 + 10_000 * MS).is_empty());
+    assert_eq!(watchdog.registry.tally().fulfilled, 1);
+}
+
+#[test]
+fn a_private_window_with_no_first_frame_is_reported_once_at_two_seconds() {
+    let mut watchdog = Watchdog::new();
+    watchdog.window_opened(7, Category::Private, T0);
+    watchdog.health.update(7, |health| {
+        health.platform.key = true;
+        health.focus.gpui_active = true;
+        health.queued_keys = 3;
+    });
+    assert!(watchdog.drain(T0 + 1_999 * MS).is_empty());
+    let events = watchdog.drain(T0 + 2_000 * MS);
+    let stuck = named(&events, STUCK_EVENT);
+    assert_eq!(stuck.len(), 1);
+    only_allowed_fields(stuck[0]);
+    assert_eq!(stuck[0]["kind"], "window_first_frame");
+    assert_eq!(stuck[0]["window_kind"], "private");
+    assert_eq!(stuck[0]["held_bucket_ms"], 2_000);
+    assert_eq!(stuck[0]["first_frame_drawn"], false);
+    assert_eq!(stuck[0]["platform_key"], true);
+    assert_eq!(stuck[0]["ardia_focused"], false);
+    assert_eq!(stuck[0]["queued_keys"], 3);
+    assert_eq!(stuck[0]["last_frame_age_ms"], Value::Null);
+    assert!(watchdog.drain(T0 + 60_000 * MS).is_empty());
+}
+
+#[test]
+fn focus_follow_is_fulfilled_by_ardia_focus_or_reported_after_half_a_second() {
+    let mut watchdog = Watchdog::new();
+    let main = surface(Category::Main, 3);
+    watchdog.expect(Kind::FocusFollow, main, T0);
+    watchdog
+        .registry
+        .fulfil_where(Kind::FocusFollow, |surface| surface.window == 3);
+    assert!(watchdog.drain(T0 + 600 * MS).is_empty());
+
+    watchdog.expect(Kind::FocusFollow, main, T0 + 1_000 * MS);
+    assert!(watchdog.drain(T0 + 1_499 * MS).is_empty());
+    let events = watchdog.drain(T0 + 1_500 * MS);
+    let stuck = named(&events, STUCK_EVENT);
+    assert_eq!(stuck.len(), 1);
+    assert_eq!(stuck[0]["kind"], "focus_follow");
+    assert_eq!(stuck[0]["window_kind"], "main");
+    assert_eq!(stuck[0]["health_known"], false);
+    assert_eq!(stuck[0]["held_bucket_ms"], 500);
+}
+
+#[test]
+fn submit_navigate_is_fulfilled_at_the_coordinator_or_reported_with_its_stage() {
+    let mut watchdog = Watchdog::new();
+    let private = surface(Category::Private, 9);
+    let token = watchdog
+        .expect(Kind::SubmitNavigate, private, T0)
+        .expect("token");
+    assert!(watchdog.registry.fulfil(token));
+    assert!(!watchdog.registry.fulfil(token));
+    assert!(watchdog.drain(T0 + 5_000 * MS).is_empty());
+
+    let token = watchdog
+        .expect(Kind::SubmitNavigate, private, T0 + 6_000 * MS)
+        .expect("token");
+    watchdog.registry.advance(token, Stage::Queued);
+    assert_eq!(
+        watchdog.expect(Kind::SubmitNavigate, private, T0 + 6_400 * MS),
+        Some(token)
+    );
+    assert!(named(&watchdog.drain(T0 + 6_999 * MS), STUCK_EVENT).is_empty());
+    let events = watchdog.drain(T0 + 7_000 * MS);
+    let stuck = named(&events, STUCK_EVENT);
+    assert_eq!(stuck.len(), 1);
+    assert_eq!(stuck[0]["kind"], "submit_navigate");
+    assert_eq!(stuck[0]["stage"], "queued");
+    assert_eq!(stuck[0]["window_kind"], "private");
+    assert!(!watchdog.registry.fulfil(token));
+}
+
+#[test]
+fn a_second_enter_before_the_first_lands_is_a_frustration_tagged_with_the_expectation() {
+    let mut watchdog = Watchdog::new();
+    let main = surface(Category::Main, 1);
+    watchdog.expect(Kind::SubmitNavigate, main, T0);
+    watchdog.expect(Kind::SubmitNavigate, main, T0 + 100 * MS);
+    let events = watchdog.drain(T0 + 200 * MS);
+    assert_eq!(
+        named(&events, FRUSTRATION_EVENT),
+        [&Map::from_iter([
+            ("signal".into(), json!("enter_repeat")),
+            ("during".into(), json!("submit_navigate")),
+        ])]
+    );
+}
+
+#[test]
+fn reports_cool_down_per_kind_and_stop_at_the_session_cap() {
+    let mut registry = Registry::new();
+    let mut reported = 0;
+    let mut now = T0;
+    for window in 0..40 {
+        registry.expect(Kind::FocusFollow, surface(Category::Main, window), now);
+        now += Kind::FocusFollow.deadline_ns();
+        registry.tick(now, |stuck| reported += usize::from(stuck.reported));
+    }
+    assert_eq!(reported, 1);
+    for round in 0..(u64::from(SESSION_CAP) * 2) {
+        now += COOLDOWN_NS;
+        let kind = Kind::ALL[(round % 3) as usize];
+        registry.expect(kind, surface(Category::Little, 100 + round), now);
+        registry.tick(now + kind.deadline_ns(), |stuck| {
+            reported += usize::from(stuck.reported)
+        });
+    }
+    assert_eq!(reported, usize::from(SESSION_CAP));
+    assert_eq!(registry.live(), 0);
+}
+
+#[test]
+fn a_full_registry_refuses_instead_of_growing() {
+    let mut registry = Registry::new();
+    for window in 0..SLOTS as u64 {
+        assert!(matches!(
+            registry.expect(Kind::WindowFirstFrame, surface(Category::Main, window), T0),
+            Began::New(_)
+        ));
+    }
+    assert_eq!(
+        registry.expect(Kind::WindowFirstFrame, surface(Category::Main, 99), T0),
+        Began::Full
+    );
+    assert_eq!(registry.tally().refused, 1);
+    assert_eq!(registry.window_closed(3), 1);
+    assert_eq!(registry.consent_changed(), SLOTS - 1);
+    assert_eq!(registry.live(), 0);
+}
+
+#[test]
+fn a_gate_reports_its_oldest_waiter_once_with_depth() {
+    let mut gates = Gates::new();
+    let first = gates.enter(Gate::OmniboxIndex, T0);
+    gates.enter(Gate::OmniboxIndex, T0 + 500 * MS);
+    let mut sent = Vec::new();
+    gates.tick(T0 + 1_999 * MS, |fields| sent.push(fields));
+    assert!(sent.is_empty());
+    assert_eq!(gates.next_due(), Some(T0 + gate::STUCK_AFTER_NS));
+    gates.tick(T0 + 2_000 * MS, |fields| sent.push(fields));
+    assert_eq!(
+        Value::Array(sent.drain(..).map(Value::Object).collect()),
+        json!([{"gate": "omnibox_pending_index", "oldest_ms": 2000, "depth": 2}])
+    );
+    gates.tick(T0 + 9_000 * MS, |fields| sent.push(fields));
+    assert!(sent.is_empty());
+    gates.leave(Gate::OmniboxIndex, first);
+    assert_eq!(gates.depth(Gate::OmniboxIndex), 1);
+    gates.tick(T0 + 9_000 * MS, |fields| sent.push(fields));
+    assert!(sent.is_empty(), "the next waiter is inside the cooldown");
+    for _ in 0..gates::TRACKED + 4 {
+        gates.enter(Gate::SwitchHold, T0);
+    }
+    assert_eq!(gates.depth(Gate::SwitchHold), gates::TRACKED as u32 + 4);
+}
+
+#[test]
+fn closing_a_window_soon_after_opening_it_and_quitting_after_a_stuck_window_are_noted() {
+    let mut watchdog = Watchdog::new();
+    watchdog.window_opened(5, Category::Main, T0);
+    watchdog.presented(5, T0 + 10 * MS);
+    watchdog.window_closed(5, T0 + 4_000 * MS);
+    watchdog.window_opened(6, Category::Little, T0);
+    watchdog.window_closed(6, T0 + 6_000 * MS);
+    let events = watchdog.drain(T0 + 6_000 * MS);
+    let noted = named(&events, FRUSTRATION_EVENT);
+    assert_eq!(noted.len(), 1);
+    assert_eq!(noted[0]["signal"], "close_soon_after_open");
+    assert!(named(&events, STUCK_EVENT).is_empty());
+
+    assert!(!watchdog.stuck_recently(T0));
+    watchdog.window_opened(8, Category::Main, T0);
+    watchdog.drain(T0 + 2_000 * MS);
+    assert!(watchdog.stuck_recently(T0 + 11_999 * MS));
+    assert!(!watchdog.stuck_recently(T0 + 12_000 * MS));
+
+    let marker = frustration::exit_marker(50_000, true);
+    assert_eq!(
+        read_exit_marker(&marker, 59_999),
+        [
+            Some(Signal::QuitAfterStuck),
+            Some(Signal::RelaunchAfterQuit)
+        ]
+    );
+    assert_eq!(
+        read_exit_marker(&marker, 60_000),
+        [Some(Signal::QuitAfterStuck), None]
+    );
+    assert_eq!(read_exit_marker("garbage", 0), [None, None]);
+    assert_eq!(
+        read_exit_marker(&frustration::exit_marker(50_000, false), 40_000),
+        [None, None]
+    );
+}
+
+#[test]
+fn frustration_counts_stay_bounded_per_signal() {
+    let mut frustration = Frustration::new();
+    let mut sent = 0;
+    for _ in 0..100 {
+        frustration.note(Signal::DockWhileActive, None);
+        frustration.drain(|_| sent += 1);
+    }
+    assert_eq!(sent, 20);
+}
+
+#[test]
+fn health_rows_list_every_window_by_category_without_ids() {
+    let mut table = health::Table::new();
+    table.opened(11, Category::Settings);
+    table.opened(12, Category::Private);
+    table.opened(13, Category::Main);
+    table.presented(13, T0);
+    table.presented(13, T0 + 16 * MS);
+    table.closed(11);
+    let rows = table.all(T0 + 116 * MS);
+    let categories: Vec<_> = rows.iter().map(|row| row["category"].clone()).collect();
+    assert_eq!(categories, [json!("main"), json!("private")]);
+    assert_eq!(rows[0]["frame_count"], 2);
+    assert_eq!(rows[0]["last_frame_age_ms"], 100);
+    let text = serde_json::to_string(&rows).unwrap();
+    for id in ["11", "12", "13"] {
+        assert!(!text.contains(&format!(":{id}")), "{text}");
+    }
+}
+
+#[test]
+fn the_reporter_thread_sends_app_stuck_through_the_consented_sink() {
+    let _guard = crate::tests::GLOBALS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    crate::record::reset_for_tests();
+    reset_for_tests();
+    let clock = crate::record::freeze_clock(T0);
+    let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = std::sync::Arc::clone(&sent);
+    crate::set_telemetry(
+        std::sync::Arc::new(|| Some("epoch".to_owned())),
+        std::sync::Arc::new(move |name, fields, _| seen.lock().unwrap().push((name, fields))),
+    );
+    window_opened(42, Category::Private);
+    let started = std::time::Instant::now();
+    let reporter = std::thread::spawn(move || {
+        crate::run_report_loop(crate::Mode::On, started, crate::TELEMETRY_INTERVAL)
+    });
+    clock.advance(std::time::Duration::from_millis(2_000));
+    crate::wake_reporter();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline
+        && !sent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(name, _)| *name == STUCK_EVENT)
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    crate::STOPPING.store(true, std::sync::atomic::Ordering::Release);
+    crate::wake_reporter();
+    reporter.join().expect("the reporter exits");
+    crate::reset_telemetry_for_tests();
+    reset_for_tests();
+    let sent = sent.lock().unwrap();
+    let stuck: Vec<_> = sent
+        .iter()
+        .filter(|(name, _)| *name == STUCK_EVENT)
+        .collect();
+    assert_eq!(stuck.len(), 1);
+    assert_eq!(stuck[0].1["window_kind"], "private");
+    assert_eq!(stuck[0].1["kind"], "window_first_frame");
+}

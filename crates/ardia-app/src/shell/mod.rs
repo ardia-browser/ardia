@@ -154,6 +154,7 @@ fn open_placeholder_with_focus(
 
 fn watch_closed_windows(coordinator: Arc<AppCoordinator>, cx: &mut App) {
     cx.on_window_closed(move |cx, closed| {
+        crate::window_watch::closed(closed);
         Shell::window_closed(&coordinator, closed);
         if let Some(window) = coordinator.state_window_for_gpui(closed) {
             coordinator.unregister_gpui_window(window);
@@ -179,6 +180,7 @@ pub struct Shell {
     onboarding_waits: Option<UtilityWindowKind>,
     pending_focus: Option<(WindowId, Option<String>)>,
     interface_scale: f32,
+    health_refreshed: Option<std::time::Instant>,
 }
 
 pub(crate) const INPUT_WINDOWS: [&str; 5] = [
@@ -204,6 +206,7 @@ impl Shell {
             onboarding_waits: None,
             pending_focus: None,
             interface_scale: ardia_ui::scale::current(),
+            health_refreshed: None,
         }
     }
 
@@ -246,6 +249,7 @@ impl Shell {
 
     pub fn run_pump(&mut self, cx: &mut App) -> bool {
         follow_platform_focus(&self.coordinator, cx);
+        crate::window_watch::pumped(&self.coordinator, &mut self.health_refreshed, cx);
         self.follow_key_utility(cx);
         self.follow_interface_scale(cx);
         if self.apply_effects(cx) {
@@ -345,6 +349,9 @@ impl Shell {
             _ => ardia_ui::open_browser_window(ui, target.clone(), cx),
         };
         opening.opened(opened.as_ref().map_or(0, |h| h.window_id().as_u64()));
+        if let Ok(handle) = &opened {
+            crate::window_watch::opened(*handle, crate::window_watch::category(kind), cx);
+        }
         let handle = match opened {
             Ok(handle) => handle,
             Err(problem) => {

@@ -1,5 +1,6 @@
 use super::{CommandPanel, HostsCache, IndexCache, IndexKey, IndexedState};
 use super::{OpenTabRow, PanelKey};
+use ardia_profile::gate::{Gate, Held, hold};
 use ardia_state::history::History;
 use ardia_state::{BrowserState, WindowId};
 use std::sync::{Arc, OnceLock};
@@ -11,6 +12,7 @@ impl gpui::EventEmitter<IndexReady> for super::TextInput {}
 #[derive(Default)]
 pub(super) struct PendingIndex {
     keys: Vec<PanelKey>,
+    held: Option<Held>,
     pub selection: Option<usize>,
     pub keyword: Option<ardia_state::omnibox::site_search::KeywordBySpace>,
 }
@@ -253,7 +255,14 @@ impl CommandPanel {
             return false;
         };
         pending.keys.push(key);
+        pending.held.get_or_insert_with(|| hold(Gate::OmniboxIndex));
         true
+    }
+
+    pub(crate) fn queued_keys(&self) -> usize {
+        self.pending_index
+            .as_ref()
+            .map_or(0, |pending| pending.keys.len())
     }
 
     pub(crate) fn resume_index(
@@ -268,6 +277,7 @@ impl CommandPanel {
         self.prepare_suggestions(state, window, cx)?;
         let pending = self.pending_index.as_mut()?;
         let keys = std::mem::take(&mut pending.keys);
+        pending.held = None;
         let selection = pending.selection;
         let now = ardia_state::store::now_ms();
         if pending.keyword.is_some() {

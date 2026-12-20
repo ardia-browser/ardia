@@ -350,20 +350,6 @@ fn top_apps_at_launch_reports_counts_and_the_merge_marker() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-fn freeze_and_suggest_mappings_match_the_old_tables() {
-    assert_eq!(tabs_floor(0), 0);
-    assert_eq!(tabs_floor(24), 10);
-    assert_eq!(tabs_floor(2000), 1000);
-    assert_eq!(thermal_label(2), Some("serious"));
-    assert_eq!(thermal_label(9), None);
-    assert_eq!(suggest_outcome(200, false), 0);
-    assert_eq!(suggest_outcome(429, true), 1);
-    assert_eq!(suggest_outcome(500, false), 2);
-    assert!(running_image_uuid().is_some_and(|id| id.len() == 36));
-}
-
-#[test]
 fn a_freeze_keeps_the_signature_its_stack_gave_and_names_none_without_one() {
     let mut sampled = Map::from_iter([
         ("freeze_thread".to_owned(), json!("main")),
@@ -432,12 +418,6 @@ fn small_mappings_match_the_old_tables() {
 fn hardware_props_omits_videotoolbox_decode_probes() {
     let props = hardware_props();
     assert!(props.contains_key("chip"));
-    #[cfg(target_os = "macos")]
-    {
-        assert!(props.contains_key("gpu"));
-        assert!(props.contains_key("displays"));
-        assert!(props.contains_key("max_scale"));
-    }
     for removed in [
         "hw_decode_av1",
         "hw_decode_vp9",

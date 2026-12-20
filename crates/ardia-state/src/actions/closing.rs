@@ -429,6 +429,7 @@ impl Tx<'_> {
                 e.url = kept.url.clone();
                 e.title = kept.title.clone();
                 e.favicon = kept.favicon.clone();
+                e.pinned_favicon = kept.pinned_favicon.clone();
                 if matches!(
                     e.page.kind,
                     PageKind::Idle | PageKind::Asleep | PageKind::Frozen { .. }
@@ -597,7 +598,6 @@ impl Tx<'_> {
                 } else {
                     win.tab_ids.retain(|t| !gone.contains(t));
                 }
-                win.chrome.selection.retain(|t| !gone.contains(t));
                 for (profile, source) in returned {
                     win.chrome.strip_detours.shift_remove(&profile);
                     win.chrome.strip_returns.insert(profile, source);

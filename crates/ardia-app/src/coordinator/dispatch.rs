@@ -33,6 +33,7 @@ impl AppCoordinator {
             Action::DeleteProfile { .. }
             | Action::SwitchProfile { .. }
             | Action::OpenWindow { .. }
+            | Action::OpenBackgroundWindow { .. }
             | Action::ReopenClosed { .. }
             | Action::RestoreClosed { .. }
             | Action::DeleteContainer { .. }
@@ -93,6 +94,7 @@ impl AppCoordinator {
             }
         }
         match &action {
+            Action::SetMuted { tab, .. } => self.send_mute_again(tab),
             Action::RemoveHistory { profile, url } => {
                 self.forget_history_in_engine(profile, std::slice::from_ref(url))
             }
@@ -325,28 +327,14 @@ impl AppCoordinator {
                         {
                             let mut bridge = self.bridge.lock();
                             if bridge.profile_keys.contains_key(&profile) {
-                                bridge
-                                    .profile_keys
-                                    .insert(profile.clone(), current_key.clone());
+                                bridge.profile_keys.insert(profile.clone(), current_key);
                             }
                             bridge.history_loaded.remove(&profile);
                         }
-                        if let Some(previous_history) = state.history.get(&previous_key) {
-                            let existing: Vec<ardia_state::history::HistoryEntry> = state
-                                .history
-                                .get(&current_key)
-                                .map(|history| history.entries().cloned().collect())
-                                .unwrap_or_default();
-                            let carried: Vec<ardia_state::history::HistoryEntry> =
-                                previous_history.entries().cloned().collect();
-                            if !carried.is_empty() {
-                                self.dispatch_quietly(Action::ReplaceHistory {
-                                    entries: crate::history_sync::merged_history(
-                                        carried, &existing,
-                                    ),
-                                    profile,
-                                });
-                            }
+                        if let Some(previous) = state.history.get(&previous_key)
+                            && !previous.is_empty()
+                        {
+                            self.carry_alias_history(&state, &profile, previous.clone());
                         }
                         self.signal.emit(ardia_ui::host_data::HostTopics::SYNC);
                     }
@@ -359,6 +347,7 @@ impl AppCoordinator {
         match action {
             Action::SwitchProfile { profile, .. }
             | Action::ShareProfileData { profile, .. }
+            | Action::OpenBackgroundWindow { profile, .. }
             | Action::OpenWindow {
                 profile: Some(profile),
                 ..
@@ -447,7 +436,9 @@ impl Intent {
             Action::Navigate { tab, .. } => Intent::Navigate(tab.clone()),
             Action::SetPinnedUrl { url: Some(_), .. } => Intent::NavigateIfMoved,
             Action::DuplicateTab { tab, .. } => Intent::Duplicate(tab.clone()),
-            Action::SwitchProfile { .. } | Action::OpenWindow { .. } => Intent::ShowsProfile,
+            Action::SwitchProfile { .. }
+            | Action::OpenWindow { .. }
+            | Action::OpenBackgroundWindow { .. } => Intent::ShowsProfile,
             Action::ReopenClosed { .. }
             | Action::RestoreClosed { .. }
             | Action::OpenLastWindowOrNew => Intent::MayRevealProfile(

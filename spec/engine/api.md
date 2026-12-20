@@ -74,7 +74,7 @@ exports live in `crates/ardia-app-host` (#5494), a cdylib over `ardia-app`, whic
   windows and drops the app, then removes the event sink, cancels every host and service reply still waiting, and
   unwatches its fds and drops its queued tasks, so nothing calls the table after it returns. The quit flow itself
   (`terminateRequested`, `askBeforeTerminating`, `answerTerminate`) is #5463's.
-- `crates/ardia-app-host/tests/fake_engine.rs` loads the built library, hands it a fake table, pumps a loop (Xvfb on
+- `crates/ardia-app-host/tests/fake_engine/main.rs` loads the built library, hands it a fake table, pumps a loop (Xvfb on
   Linux, a Win32 message loop with `ArdiaAppPreTranslateMessage` on Windows) and checks a window attaches, a `bridge`
   `openUrls` event opens a tab with `tab.create` and `tab.show` in that window, closing that last window detaches it
   without quitting, and stop leaves no calls behind
@@ -603,8 +603,10 @@ changes:
   profile, `""`), and adopting an offer never mints a profile.
 - Ids in one event must belong together. When an event names a tab key and a window handle, the tab must be in that
   window, or in the window it is being moved to while that `tab.create {key}` is in flight; when it names a tab key and a profile, the tab must be in that profile; a `tab.opened` offer's `opener`
-  must be in the offer's profile. Otherwise the event is dropped (`devToolsChanged`, `passwordPrompt` and
-  `autofillPrompt` carry a tab and a window; `extensionInstallPrompt` a tab and a profile).
+  must be in the offer's profile. Otherwise the event is dropped. Both `passwordPrompt` and `autofillPrompt` carry
+  a tab and a window. An `extensionInstallPrompt` carries a tab and a profile.
+- For `devToolsChanged`, the desktop tab observer sends the inspected tab's `key` and `open` flag. The bridge resolves
+  its current window from that key when `windowHandle` is absent. An explicit handle still has to match.
 - A numeric `tab` or `window` the engine sends itself is ignored, so an engine-side id never names an app tab.
 - A 64-bit field that isn't a number or a decimal string, or a typed payload that doesn't decode, drops the event
   ([Names on the wire](#names-on-the-wire)).

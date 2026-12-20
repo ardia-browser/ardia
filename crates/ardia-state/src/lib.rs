@@ -71,6 +71,7 @@ pub mod tidy;
 pub mod tile_letters;
 pub mod unread;
 pub mod windows;
+pub mod zoom;
 
 pub use actions::{
     Action, ActionError, ChangeSet, GroupPatch, NewTab, Outcome, PageUpdate, ProfilePatch, Topics,
@@ -83,3 +84,6 @@ pub use model::Millis;
 pub use persistence::{DataDir, PersistError};
 pub use state::BrowserState;
 pub use store::{BrowserStore, Interest, Subscription, Update, UpdateStamp};
+
+#[cfg(kani)]
+mod proofs;

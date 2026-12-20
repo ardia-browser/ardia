@@ -1,4 +1,4 @@
-use crate::wire_engine::macos::{
+use crate::platform::wire::{
     checked_container, checked_sleep_seconds, field_mac as field, tab_id, typed_mac as typed,
     validate_profile_folder,
 };
@@ -953,6 +953,7 @@ impl BrowserEngine for MacEngine {
     fn open_extension_view(
         &self,
         window: EngineWindowId,
+        _source: EngineTabId,
         url: &str,
         profile: EngineProfileId,
         kind: ExtensionViewKind,

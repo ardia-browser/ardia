@@ -10,8 +10,7 @@ use crate::cli::{self, CliOutcome, LaunchConfig};
 use crate::coordinator::AppCoordinator;
 use crate::shell::{self, ShellMode};
 
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
-mod platform;
+use crate::platform::hosted_desktop as platform;
 
 struct Hosted {
     instance: crate::instance::InstanceLock,
@@ -199,11 +198,15 @@ pub fn stop() -> bool {
             crate::windows_updates::session_ending,
             channel,
         );
-        crate::windows_updates::reopen_after_refused_install(
-            install,
-            crate::windows_updates::session_ending,
-        );
-        platform::relaunch_into_update(&coordinator);
+        if install == crate::windows_updates::QuitInstall::NothingHeld {
+            crate::relaunch::if_chosen(&coordinator);
+        } else {
+            crate::windows_updates::reopen_after_refused_install(
+                &coordinator,
+                install,
+                crate::windows_updates::session_ending,
+            );
+        }
         crate::updater::flush_settings(
             crate::windows_updates::PREFS_FLUSH_AT_QUIT
                 .min(deadline.saturating_duration_since(std::time::Instant::now())),

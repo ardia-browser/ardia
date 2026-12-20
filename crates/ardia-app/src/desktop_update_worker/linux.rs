@@ -1,8 +1,12 @@
 use parking_lot::Mutex;
 
-use super::{UpdateWorker, WorkerState};
+use crate::desktop_update_worker::{UpdateWorker, WorkerState};
 
-pub(super) type Install<I> = Option<I>;
+#[path = "install.rs"]
+mod install;
+pub(crate) use install::WorkerActivity;
+
+pub(crate) type Install<I> = Option<I>;
 
 impl<R, I> UpdateWorker<R, I> {
     pub(crate) fn state(&self) -> &Mutex<WorkerState<R, I>> {

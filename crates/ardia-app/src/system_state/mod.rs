@@ -1,11 +1,4 @@
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(windows, path = "windows.rs")]
-#[cfg_attr(
-    not(any(target_os = "linux", target_os = "macos", windows)),
-    path = "stub.rs"
-)]
-mod platform;
+use crate::platform::system_state as platform;
 
 #[cfg(any(windows, test))]
 mod windows_values;
@@ -82,7 +75,7 @@ pub fn low_power_forced(scratch: bool, test: Option<&str>) -> bool {
 
 type Listener = Arc<dyn Fn() + Send + Sync>;
 
-struct WatchHub {
+pub(crate) struct WatchHub {
     refresh_lock: Mutex<()>,
     state: Mutex<SystemState>,
     listeners: Mutex<Vec<(u64, Listener)>>,
@@ -94,7 +87,15 @@ struct WatchHub {
 static WATCH_HUB: OnceLock<WatchHub> = OnceLock::new();
 
 impl WatchHub {
-    fn new(initial: SystemState) -> Self {
+    pub(crate) fn existing() -> Option<&'static Self> {
+        WATCH_HUB.get()
+    }
+
+    pub(crate) fn snapshot(&self) -> SystemState {
+        *self.state.lock()
+    }
+
+    pub(crate) fn new(initial: SystemState) -> Self {
         WatchHub {
             refresh_lock: Mutex::new(()),
             state: Mutex::new(initial),
@@ -120,7 +121,7 @@ impl WatchHub {
         });
     }
 
-    fn refresh_with(&self, reader: impl FnOnce() -> SystemState) {
+    pub(crate) fn refresh_with(&self, reader: impl FnOnce() -> SystemState) {
         let changed = {
             let _refresh = self.refresh_lock.lock();
             let next = reader();
@@ -149,7 +150,7 @@ impl WatchHub {
         }
     }
 
-    fn subscribe(&self, listener: Listener) -> u64 {
+    pub(crate) fn subscribe(&self, listener: Listener) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.listeners.lock().push((id, listener));
         id
@@ -191,12 +192,12 @@ pub fn is_watching() -> bool {
 }
 
 pub fn current_for(force_low_power: bool) -> SystemState {
-    current_for_hub(WATCH_HUB.get(), force_low_power)
+    current_for_hub(WatchHub::existing(), force_low_power)
 }
 
 fn current_for_hub(hub: Option<&WatchHub>, force_low_power: bool) -> SystemState {
     let mut state = match hub {
-        Some(hub) if hub.active.load(Ordering::Acquire) => *hub.state.lock(),
+        Some(hub) if hub.active.load(Ordering::Acquire) => hub.snapshot(),
         _ => read(),
     };
     state.low_power_mode |= force_low_power;
@@ -217,8 +218,8 @@ mod tests {
 
     #[test]
     fn only_a_scratch_mac_test_instance_can_fake_low_power_mode() {
-        let test_build =
-            cfg!(target_os = "macos") && !crate::control_peer::signed_for_distribution();
+        let test_build = ardia_platform::OsKind::current().is_mac()
+            && !crate::control_peer::signed_for_distribution();
         assert_eq!(low_power_forced(true, Some("lowPowerMode")), test_build);
         assert_eq!(
             low_power_forced(true, Some("appMenu, lowPowerMode=1")),

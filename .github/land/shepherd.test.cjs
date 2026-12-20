@@ -176,6 +176,7 @@ const greptileNode = { __typename: "CheckRun", databaseId: 2, name: "Greptile Re
 const failedNode = { __typename: "CheckRun", databaseId: 3, name: "GPUI crates", status: "COMPLETED", conclusion: "FAILURE", checkSuite: { databaseId: 30, app: { slug: "github-actions" }, workflowRun: { databaseId: 77, event: "pull_request", workflow: { name: "GPUI" } } } };
 const gateNode = (status = "COMPLETED", conclusion = "SUCCESS", databaseId = 9) => ({ __typename: "CheckRun", databaseId, name: gate.GATE, status, conclusion, title: "", checkSuite: { databaseId: 90, app: { slug: "github-actions" }, workflowRun: null } });
 const passing = [conventionsNode, greptileNode, gateNode()];
+const codexSummary = (head) => ({ author: { __typename: "Bot", login: "chatgpt-codex-connector" }, body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${head}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"}} -->` });
 
 function node({ number = 1, updatedAt = ago(45), mergeable = "MERGEABLE", base = "main", baseOid = "9".repeat(40), threads = [], totalThreads, labels = ["vouch:trusted", "land"], author = "mantrakp04", autoMerge = true, contexts = passing, hasNextPage = false, state = "OPEN", body = "Closes #12", bodyHTML = `<p>${body}</p>`, closing = [12], files = [], moreFiles = false } = {}) {
   const head = String(number).repeat(40).slice(0, 40);
@@ -200,6 +201,7 @@ function node({ number = 1, updatedAt = ago(45), mergeable = "MERGEABLE", base =
     author: { __typename: "User", login: author },
     autoMergeRequest: autoMerge ? { enabledAt: ago(60) } : null,
     labels: { totalCount: labels.length, nodes: labels.map((name) => ({ name })) },
+    comments: { totalCount: 1, nodes: [codexSummary(head)] },
     reviewThreads: { totalCount: totalThreads === undefined ? threads.length : totalThreads, nodes: threads.map((isResolved) => ({ isResolved })) },
     commits: { nodes: [{ commit: { oid: head, checkSuites: { totalCount: 0, nodes: [] }, statusCheckRollup: { contexts: { pageInfo: { hasNextPage, endCursor: hasNextPage ? "c" : null }, nodes: contexts } } } }] },
   };
@@ -789,7 +791,7 @@ test("the board judges UI surface sign-off as the gate does, caches it per head+
   const firstGithub = fakeGithub({ pages: [[pull1, pull2]], prFiles: { 1: pill, 2: pill } });
   const board1 = await shepherd.run({ github: firstGithub, context, core, now: NOW, appToken: "", dryRun: true });
   assert.equal(board1.prs.find((entry) => entry.number === 1).gate, "failure");
-  assert.match(board1.prs.find((entry) => entry.number === 1).gateReasons.join("\n"), /Needs owner UI sign-off \(`ui-approved` label\)/);
+  assert.match(board1.prs.find((entry) => entry.number === 1).gateReasons.join("\n"), /Needs human UI sign-off \(`ui-approved` label\)/);
   assert.equal(board1.prs.find((entry) => entry.number === 2).gate, "success");
   assert.deepEqual(firstGithub.calls.filter((call) => call.kind === "listFiles").map((call) => call.params.pull_number), [1]);
   const cacheKey = `1:${pull1.headRefOid}:${pull1.baseRefOid}`;
@@ -804,7 +806,7 @@ test("the board judges UI surface sign-off as the gate does, caches it per head+
   const outside = { ...node({ number: 79, files: ui, bodyHTML: video }), headRefOid: shown.headRefOid };
   const shared = await shepherd.run({ github: fakeGithub({ pages: [[shown]], siblings: { [shown.headRefOid]: [outside] }, prFiles: { 79: pill } }), context, core, now: NOW, appToken: "", dryRun: true });
   assert.equal(shared.prs.find((entry) => entry.number === 3).gate, "failure");
-  assert.match(shared.prs.find((entry) => entry.number === 3).gateReasons.join("\n"), /#79: Needs owner UI sign-off/);
+  assert.match(shared.prs.find((entry) => entry.number === 3).gateReasons.join("\n"), /#79: Needs human UI sign-off/);
 
   const movedMain = await shepherd.run({
     github: fakeGithub({ pages: [[pull1]], prFiles: { 1: pill }, revisions: { 1: { headRefOid: "b".repeat(40), baseRefOid: pull1.baseRefOid } } }),

@@ -26,6 +26,7 @@ members = [
   "crates/ardia-mobile",
   "crates/ardia-uniffi-bindgen",
   "crates/ardia-hotpatch",
+  "crates/ardia-test-features",
   "crates/ardia-dev-dylib",
   "third_party/gpui/gpui",
   "third_party/gpui/gpui_macos",
@@ -43,7 +44,7 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("boringssl"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(feature, values("boringssl"))'] }
 clashing_extern_declarations = "deny"
 
 [workspace.lints.clippy]
@@ -153,6 +154,15 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 2
 debug = 0
+
+[profile.test.package.ardia-state]
+opt-level = 2
+
+[profile.test.package.ardia-sync]
+opt-level = 2
+
+[profile.test.package.ardia-sync-merge]
+opt-level = 2
 
 [profile.dev-hot]
 inherits = "dev"

@@ -71,16 +71,95 @@ const KEEP_REVEALING_WINDOW: std::time::Duration = std::time::Duration::from_mil
 
 type ScrollMemo = (ScrollHandle, Option<Revealed>);
 
+pub(crate) const STALE_STRIP_WIDTHS_KEPT: usize = 512;
+
+type WidthKey = (String, u32);
+
+#[derive(Default)]
+struct StripWidths {
+    widths: HashMap<WidthKey, (f32, u64)>,
+    shown: HashMap<WindowId, Vec<WidthKey>>,
+    clock: u64,
+}
+
+impl StripWidths {
+    fn width(&self, key: &WidthKey) -> Option<f32> {
+        self.widths.get(key).map(|(width, _)| *width)
+    }
+
+    fn note(&mut self, key: WidthKey, width: f32) {
+        self.clock += 1;
+        self.widths.insert(key, (width, self.clock));
+        let shown: usize = self.shown.values().map(Vec::len).sum();
+        if self.widths.len() > shown + STALE_STRIP_WIDTHS_KEPT {
+            self.forget_stale();
+        }
+    }
+
+    fn show(&mut self, window: &WindowId, keys: Vec<WidthKey>) {
+        if self.shown.get(window) == Some(&keys) {
+            return;
+        }
+        self.clock += 1;
+        for key in &keys {
+            if let Some((_, used)) = self.widths.get_mut(key) {
+                *used = self.clock;
+            }
+        }
+        self.shown.insert(window.clone(), keys);
+        self.forget_stale();
+    }
+
+    fn forget_window(&mut self, window: &WindowId) {
+        if self.shown.remove(window).is_some() {
+            self.forget_stale();
+        }
+    }
+
+    fn forget_stale(&mut self) {
+        let shown: HashSet<&WidthKey> = self.shown.values().flatten().collect();
+        let mut stale: Vec<(u64, WidthKey)> = self
+            .widths
+            .iter()
+            .filter(|(key, _)| !shown.contains(key))
+            .map(|(key, (_, used))| (*used, key.clone()))
+            .collect();
+        if stale.len() <= STALE_STRIP_WIDTHS_KEPT {
+            return;
+        }
+        let excess = stale.len() - STALE_STRIP_WIDTHS_KEPT * 3 / 4;
+        stale.sort_unstable_by_key(|(used, _)| *used);
+        for (_, key) in stale.into_iter().take(excess) {
+            self.widths.remove(&key);
+        }
+    }
+}
+
 thread_local! {
-    static MEASURED: RefCell<HashMap<(String, u32), f32>> = RefCell::new(HashMap::new());
+    static MEASURED: RefCell<StripWidths> = RefCell::new(StripWidths::default());
     static SCROLLS: RefCell<HashMap<WindowId, ScrollMemo>> = RefCell::new(HashMap::new());
 }
 
-fn measured(text: &str, size: f32) -> Option<f32> {
-    MEASURED.with(|m| m.borrow().get(&(text.to_owned(), size.to_bits())).copied())
+fn width_key(text: &str, size: f32) -> WidthKey {
+    (text.to_owned(), size.to_bits())
 }
 
-fn measure_probe(texts: Vec<(String, f32)>) -> AnyElement {
+fn measured(text: &str, size: f32) -> Option<f32> {
+    MEASURED.with(|m| m.borrow().width(&width_key(text, size)))
+}
+
+fn note_measured(text: String, size: f32, width: f32) {
+    MEASURED.with(|m| m.borrow_mut().note((text, size.to_bits()), width));
+}
+
+#[cfg(test)]
+pub(crate) fn measured_widths() -> usize {
+    MEASURED.with(|m| m.borrow().widths.len())
+}
+
+fn measure_probe(window: &WindowId, texts: Vec<(String, f32)>) -> AnyElement {
+    let keys = texts.iter().map(|(t, s)| width_key(t, *s)).collect();
+    MEASURED.with(|m| m.borrow_mut().show(window, keys));
     let missing: Vec<(String, f32)> = texts
         .into_iter()
         .filter(|(t, s)| measured(t, *s).is_none())
@@ -106,7 +185,7 @@ fn measure_probe(texts: Vec<(String, f32)>) -> AnyElement {
                     .shape_line(SharedString::from(text.clone()), px(*size), &[run], None)
                     .width;
                 let width = (crate::scale::points(width) * 2.0).ceil() / 2.0;
-                MEASURED.with(|m| m.borrow_mut().insert((text.clone(), size.to_bits()), width));
+                note_measured(text.clone(), *size, width);
             }
             window.request_animation_frame();
         },
@@ -1360,12 +1439,19 @@ fn favicon_speaker_badge(
     }
 }
 
+const RENAME_MIN_WIDTH: f32 = 60.0;
+
 fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> AnyElement {
     let active = c.is_active(&tab.id);
     let surface = c.surface();
     let c = if active { &surface } else { c };
     let p = *c.p;
-    let compact = tuck.is_none() && chip_compact(active, width);
+    let renaming = c.renaming_tab(&tab.id);
+    let compact = !renaming && tuck.is_none() && chip_compact(active, width);
+    let editor_room = width - CHIP_PAD_LEFT - CHIP_PAD_RIGHT - RENAME_MIN_WIDTH;
+    let show_icon = !renaming || editor_room >= FAVICON + CHIP_LABEL_GAP;
+    let show_speaker =
+        !compact && (!renaming || editor_room >= FAVICON + SPEAKER_BOX + 2.0 * CHIP_LABEL_GAP);
     let closable = active || tuck.is_some() || width >= CLOSE_MIN_CHIP;
     let band = if active && !floating() {
         site_band(c, tab)
@@ -1385,7 +1471,7 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     let marks = crate::sidebar::row_look::shown_marks(c.state, tab, active, hovered);
     let favicon = c.favicon(tab);
     let ink = marks.title_ink(ink);
-    let closing = closable && !compact && hovered;
+    let closing = closable && !compact && !renaming && hovered;
     let inset = compact.then(|| (width - FAVICON) / 2.0);
     let mute = ardia_state::mute::mute_state(c.state, tab);
     let sound = tab.live.audible || mute.is_some();
@@ -1401,7 +1487,6 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
             .then(|| crate::keybindings::hint(c.state, "closeTab"))
             .flatten(),
     );
-    let renaming = c.renaming_tab(&tab.id);
     let container = row_look::container_mark(c.state, tab);
     let surface_wash =
         container.filter(|_| active && !floating() && c.state.split_of(tab.id.as_str()).is_none());
@@ -1429,6 +1514,7 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
                 let id = tab.id.clone();
                 move || format!("strip-icon:{id}")
             })
+            .when(!show_icon, |icon| icon.hidden())
             .flex_none()
             .relative()
             .when(marks.icon_dimmed(), |this| {
@@ -1454,7 +1540,7 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
                 },
             ),
     )
-    .when(!compact && speaker_frame.visible(), |this| {
+    .when(show_speaker && speaker_frame.visible(), |this| {
         let glyph = crate::sidebar::tab_row::animated_speaker_glyph(
             speaker_frame,
             11.,
@@ -1489,11 +1575,16 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
                 .child(glyph)
                 .into_any_element()
         };
+        let reserved = if renaming {
+            1.0
+        } else {
+            speaker_frame.presence
+        };
         this.child(
             div()
                 .flex_none()
-                .ml(px(CHIP_LABEL_GAP * speaker_frame.presence))
-                .w(px(SPEAKER_BOX * speaker_frame.presence))
+                .ml(px(CHIP_LABEL_GAP * reserved))
+                .w(px(SPEAKER_BOX * reserved))
                 .h(px(SPEAKER_BOX))
                 .when(!sound, |d| d.overflow_hidden())
                 .flex()
@@ -1509,8 +1600,8 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
         this.child(
             div()
                 .flex_1()
-                .min_w(px(60.))
-                .ml(px(CHIP_LABEL_GAP))
+                .min_w_0()
+                .when(show_icon, |editor| editor.ml(px(CHIP_LABEL_GAP)))
                 .debug_selector(|| "rename-input".into())
                 .child(c.rename_input.clone()),
         )
@@ -2137,7 +2228,7 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
     };
     let revealed = expanded || open > 1e-3;
     let start = chip + MEMBERS_INSET;
-    let tail = width - (TAIL_EXPANDED - 2.25);
+    let tail = width - GROUP_TAIL_WIDTH;
     let shown_offset = shown.map_or(0.0, |i| place_of(i, &members[i]).1);
     let shown_edge = width + shown_offset - TAIL_COLLAPSED;
     let shown_members: Vec<AnyElement> = members
@@ -2231,14 +2322,16 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
                 div()
                     .absolute()
                     .opacity(open)
-                    .left(px(width - TAIL_EXPANDED + 2.25))
+                    .left(px(tail))
+                    .right(px(ardia_theme::tokens::centered_inset(
+                        ITEM_HEIGHT,
+                        CLOSE_BOX,
+                    )))
                     .top(px(ITEM_TOP))
                     .h(px(ITEM_HEIGHT))
                     .flex()
                     .items_center()
-                    .gap(px(GROUP_CLOSE_CENTRE
-                        - GROUP_DIVIDER_WIDTH
-                        - CLOSE_BOX / 2.0))
+                    .justify_between()
                     .child(
                         div()
                             .w(px(GROUP_DIVIDER_WIDTH))
@@ -2545,14 +2638,16 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
                 this.relative()
                     .child(control_glass(c.look, tab_radius(), GlassState::Rest))
             } else {
-                this.bg(p.pinned_resting)
-                    .border(px(CHIP_HAIRLINE))
-                    .border_color(p.pinned_resting_stroke)
+                this.relative().bg(p.pinned_resting).child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(tab_radius()))
+                        .border(px(CHIP_HAIRLINE))
+                        .border_color(p.pinned_resting_stroke),
+                )
             }
         })
-        .flex()
-        .items_center()
-        .gap(px(PINNED_SPACING))
         .on_drag_move(dock_moved::<TabDrag>(c))
         .on_drag_move(dock_moved::<FolderCellDrag>(c))
         .on_drop({
@@ -2593,6 +2688,7 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
             }) = &tab.pin
             {
                 return Some(dock_slot(
+                    index,
                     dock_folder_cell(c, folder, index, cells),
                     offset,
                     lifted,
@@ -2683,6 +2779,7 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
             let face = press_handlers_in(c, tab, face, Some((index, cells)), drag_payload(c, tab))
                 .on_drop(folder_cell_drop(c));
             Some(dock_slot(
+                index,
                 div()
                     .flex_none()
                     .relative()
@@ -2714,11 +2811,11 @@ fn dock_cells(c: &Chrome, ids: &[TabId]) -> Vec<Vec<TabId>> {
         .collect()
 }
 
-fn dock_slot(cell: AnyElement, offset: f32, lifted: bool) -> AnyElement {
+fn dock_slot(index: usize, cell: AnyElement, offset: f32, lifted: bool) -> AnyElement {
     div()
-        .flex_none()
-        .relative()
-        .left(px(offset))
+        .absolute()
+        .top(px(CHIP_HAIRLINE))
+        .left(px(index as f32 * DOCK_PITCH + offset))
         .when(lifted, |this| this.opacity(0.))
         .child(cell)
         .into_any_element()
@@ -2811,33 +2908,42 @@ pub fn folder_members(c: &Chrome, folder: &str) -> Vec<Arc<Tab>> {
         .collect()
 }
 
-fn strip_mosaic(c: &Chrome, members: &[Arc<Tab>]) -> AnyElement {
+fn mosaic_rows<T>(items: &[T], cell: impl Fn(&T) -> gpui::Div) -> AnyElement {
     let side = STRIP_MOSAIC_PAD * 2.0 + STRIP_MOSAIC_CELL * 2.0 + STRIP_MOSAIC_GAP;
     div()
-        .w(px(side))
-        .h(px(side))
-        .p(px(STRIP_MOSAIC_PAD))
+        .size(px(side))
+        .flex_none()
         .flex()
-        .flex_wrap()
-        .content_center()
+        .flex_col()
+        .items_center()
         .justify_center()
         .gap(px(STRIP_MOSAIC_GAP))
-        .children(members.iter().take(4).map(|tab| {
+        .children(items.chunks(2).take(2).map(|row| {
             div()
                 .flex_none()
-                .size(px(STRIP_MOSAIC_CELL))
-                .debug_selector({
-                    let id = tab.id.clone();
-                    move || format!("strip-mosaic-icon:{}", id.as_str())
-                })
-                .child(crate::sidebar::member_icon::member_icon(
-                    c,
-                    tab,
-                    row_look::row_marks(c.state, tab),
-                    STRIP_MOSAIC_CELL,
-                ))
+                .flex()
+                .gap(px(STRIP_MOSAIC_GAP))
+                .children(row.iter().map(&cell))
         }))
         .into_any_element()
+}
+
+fn strip_mosaic(c: &Chrome, members: &[Arc<Tab>]) -> AnyElement {
+    mosaic_rows(members, |tab| {
+        div()
+            .flex_none()
+            .size(px(STRIP_MOSAIC_CELL))
+            .debug_selector({
+                let id = tab.id.clone();
+                move || format!("strip-mosaic-icon:{}", id.as_str())
+            })
+            .child(crate::sidebar::member_icon::member_icon(
+                c,
+                tab,
+                row_look::row_marks(c.state, tab),
+                STRIP_MOSAIC_CELL,
+            ))
+    })
 }
 
 #[derive(Clone)]
@@ -2892,23 +2998,12 @@ fn mosaic_of(
     favicons: &[crate::primitives::favicon::Favicon],
     p: &crate::look::Palette,
 ) -> AnyElement {
-    let side = STRIP_MOSAIC_PAD * 2.0 + STRIP_MOSAIC_CELL * 2.0 + STRIP_MOSAIC_GAP;
-    div()
-        .w(px(side))
-        .h(px(side))
-        .p(px(STRIP_MOSAIC_PAD))
-        .flex()
-        .flex_wrap()
-        .content_center()
-        .justify_center()
-        .gap(px(STRIP_MOSAIC_GAP))
-        .children(favicons.iter().take(4).map(|favicon| {
-            div()
-                .flex_none()
-                .size(px(STRIP_MOSAIC_CELL))
-                .child(render_favicon(favicon, STRIP_MOSAIC_CELL, p))
-        }))
-        .into_any_element()
+    mosaic_rows(favicons, |favicon| {
+        div()
+            .flex_none()
+            .size(px(STRIP_MOSAIC_CELL))
+            .child(render_favicon(favicon, STRIP_MOSAIC_CELL, p))
+    })
 }
 
 fn dock_folder_cell(
@@ -3337,7 +3432,9 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
         })
     };
     let needs = |t: &TabId| {
-        if even {
+        if c.renaming_tab(t) {
+            true
+        } else if even {
             !folded.contains(t)
         } else {
             needs_set.contains(t)
@@ -3590,9 +3687,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                 m.layout = Some(key);
             }
             if tabs_changed && c.state.tabs.len() < had_tabs {
-                crate::sidebar::tab_badge_motion::retain_tabs(c.window.id.as_str(), |id| {
-                    c.state.tab(id.as_str()).is_some()
-                });
+                crate::window::forget::forget_closed_tabs(c.window.id.as_str(), c.state);
             }
             if !still {
                 m.settle_landed(landed_shown, now);
@@ -3629,8 +3724,6 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     }
     let local_hidden = crate::sidebar::strip_drag::local_hidden_slot(&c.window.id);
     let local_moving = crate::sidebar::strip_drag::local_moving(&c.window.id, now);
-    let content = end + GAP + room_for_new_tab;
-    let strength = crate::sidebar::strip_motion::edge_strength(scrolled, page_width, content);
     let clip_shown = if scrolled < 0.5 { 0.0 } else { flare };
     let items_right = if pinned {
         flare + room_for_new_tab + count_room
@@ -3726,7 +3819,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             .map(|(e, slot)| match e {
                 Entry::Member(Member::Tab(id)) => {
                     let reflow = reflows.get(id.as_str());
-                    let glide = glide_widths && reflow.is_none();
+                    let glide = glide_widths && reflow.is_none() && !c.renaming_tab(id);
                     let glided = m.chip_width(id.as_str(), ctx.width_of(id), now, glide);
                     reflow.map_or(glided, |reflow| reflow.1.max(0.0))
                 }
@@ -3796,6 +3889,15 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             })
             .collect()
     };
+    let drawn_end = drawn_bounds
+        .last()
+        .map_or(end, |(left, width)| left + width);
+    let strength = crate::sidebar::strip_motion::edge_strength(
+        scrolled,
+        viewport,
+        drawn_end,
+        (!pinned).then_some(room_for_new_tab),
+    );
     let allow_strip_glide = c.state.settings.sliding_tab_highlight
         && !still
         && local_hidden.is_none()
@@ -4060,14 +4162,10 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             }
         })
         .on_drop({
-            let emit = c.emit.clone();
             let window = c.window.id.clone();
-            move |paths: &gpui::ExternalPaths, w, cx| {
-                let index = crate::sidebar::strip_drag::external_dropped(&window);
-                if let Some(msg) = crate::sidebar::drag::file_drop(&window, index, paths) {
-                    emit.send(msg, w, cx);
-                }
-            }
+            crate::sidebar::drag::files_drop(c, move || {
+                crate::sidebar::strip_drag::external_dropped(&window)
+            })
         })
         .on_drop({
             let emit = c.emit.clone();
@@ -4118,7 +4216,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             c.window.id.as_str().to_owned(),
             swipe,
         ))
-        .child(measure_probe(probes))
+        .child(measure_probe(&c.window.id, probes))
         .child(bounds_probe(
             c.window.id.clone(),
             c.state.focus_order.clone(),
@@ -4274,7 +4372,7 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
                 platform,
                 false,
                 frame,
-                c.layout.caption_corner.is_some(),
+                crate::window::caption_fit::corner_holds_captions(c, platform),
             )
             .len(),
         )
@@ -4359,6 +4457,7 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
 
 pub fn forget_window(window: &WindowId) {
     SCROLLS.with(|s| s.borrow_mut().remove(window));
+    MEASURED.with(|m| m.borrow_mut().forget_window(window));
     peek::forget(window);
     crate::sidebar::strip_motion::forget(window);
     crate::sidebar::strip_modes::forget(window);
@@ -4369,6 +4468,71 @@ pub fn forget_window(window: &WindowId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_buttons_leave_a_fade_until_the_last_tab_is_visible() {
+        use crate::sidebar::strip_modes::{EVEN_CHIP_MIN, STRIP_COUNT_BOX};
+        use crate::sidebar::strip_motion::edge_strength;
+        for menu in [false, true] {
+            for count in [0.0, STRIP_COUNT_BOX + GAP] {
+                let buttons = new_tab_room(menu) + count;
+                for page in (320..=1600).step_by(8) {
+                    let viewport = reveal_viewport(page as f32, true, buttons);
+                    for tabs in 1..=32 {
+                        let end = tabs as f32 * (EVEN_CHIP_MIN + GAP) - GAP;
+                        let last = (end - viewport).max(0.0);
+                        for offset in [
+                            0.0,
+                            (last - STRIP_COUNT_BOX).max(0.0),
+                            (last - 0.5).max(0.0),
+                            last,
+                        ] {
+                            assert_eq!(
+                                edge_strength(offset, viewport, end, None).1 > 0.0,
+                                end > offset + page as f32 - buttons
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn measured_strip_widths_stay_bounded_however_many_names_were_shown() {
+        for i in 0..10 * STALE_STRIP_WIDTHS_KEPT {
+            note_measured(format!("Group {i}"), 12.0, 40.0);
+        }
+        assert!(measured_widths() <= STALE_STRIP_WIDTHS_KEPT);
+        let last = format!("Group {}", 10 * STALE_STRIP_WIDTHS_KEPT - 1);
+        assert_eq!(measured(&last, 12.0), Some(40.0));
+    }
+
+    fn many_labels(count: usize) -> Vec<WidthKey> {
+        (0..count)
+            .map(|i| (format!("Folder {i}"), 12f32.to_bits()))
+            .collect()
+    }
+
+    #[test]
+    fn a_strip_keeps_every_label_it_shows_and_caps_the_ones_it_dropped() {
+        let window = WindowId::new("crowded-strip");
+        let shown = many_labels(2 * STALE_STRIP_WIDTHS_KEPT);
+        let mut widths = StripWidths::default();
+        widths.show(&window, shown.clone());
+        for key in &shown {
+            widths.note(key.clone(), 40.0);
+        }
+        for _ in 0..3 {
+            widths.show(&window, shown.clone());
+            assert!(shown.iter().all(|key| widths.width(key).is_some()));
+        }
+        widths.show(&window, shown[..10].to_vec());
+        assert!(shown[..10].iter().all(|key| widths.width(key).is_some()));
+        assert!(widths.widths.len() <= 10 + STALE_STRIP_WIDTHS_KEPT);
+        widths.forget_window(&window);
+        assert!(widths.widths.len() <= STALE_STRIP_WIDTHS_KEPT);
+    }
 
     #[test]
     fn floating_tabs_use_the_shadow_edge_on_light_backgrounds() {
@@ -4474,15 +4638,56 @@ mod tests {
 
     struct Probe;
 
+    struct CrowdedProbe;
+
+    impl gpui::Render for CrowdedProbe {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let labels = many_labels(2 * STALE_STRIP_WIDTHS_KEPT)
+                .into_iter()
+                .map(|(text, _)| (text, 12.0))
+                .collect();
+            div()
+                .size_full()
+                .child(measure_probe(&WindowId::new("crowded-probe"), labels))
+        }
+    }
+
+    #[gpui::test]
+    fn a_strip_with_more_labels_than_the_cap_stops_asking_for_frames(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_, cx) = cx.add_window_view(|_, _| CrowdedProbe);
+        cx.update(|window, _| window.refresh());
+        let mut frames = 0;
+        loop {
+            cx.run_until_parked();
+            if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
+                break;
+            }
+            frames += 1;
+            assert!(frames < 4, "the crowded strip keeps asking for frames");
+        }
+        assert!(
+            many_labels(2 * STALE_STRIP_WIDTHS_KEPT)
+                .iter()
+                .all(|(text, _)| measured(text, 12.0).is_some())
+        );
+    }
+
     impl gpui::Render for Probe {
         fn render(
             &mut self,
             _: &mut gpui::Window,
             _: &mut gpui::Context<Self>,
         ) -> impl IntoElement {
-            div()
-                .size_full()
-                .child(measure_probe(vec![("Strip Probe Group".into(), 12.0)]))
+            div().size_full().child(measure_probe(
+                &WindowId::new("strip-probe"),
+                vec![("Strip Probe Group".into(), 12.0)],
+            ))
         }
     }
 

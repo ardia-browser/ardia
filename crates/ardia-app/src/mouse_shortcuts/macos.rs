@@ -1,7 +1,8 @@
 use std::sync::Weak;
 
-use super::{MouseEventKind, coordinator, handle, ns_window_of};
 use crate::coordinator::AppCoordinator;
+use crate::host_window::backend::ns_window_of;
+use crate::mouse_shortcuts::{MouseEventKind, coordinator, handle};
 
 pub fn window_number_of(window: &gpui::Window) -> Option<isize> {
     let ns_window = ns_window_of(window)?;

@@ -96,6 +96,10 @@ fn minimal_top_tabs_hang_the_bookmarks_bar_from_the_card_top(cx: &mut TestAppCon
     let card = browser.drawn(cx, "content-card");
     assert_eq!(bar.top(), card.top());
     assert!((layout.toolbar - crate::bookmarks_bar::fit::HEIGHT).abs() < 0.5);
+    assert!(
+        loading_glow_room(&layout, false),
+        "the bookmarks bar carries no address field, so the page keeps its loading glow"
+    );
 }
 
 #[gpui::test]

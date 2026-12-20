@@ -87,7 +87,7 @@ impl TabSnapshot {
 impl Tab {
     pub fn snapshot(&self) -> TabSnapshot {
         TabSnapshot {
-            url: self.url.clone(),
+            url: self.saved_url().to_owned(),
             opening_link: self.opening_link,
             title: self.title.clone(),
             favicon: self.favicon.clone(),

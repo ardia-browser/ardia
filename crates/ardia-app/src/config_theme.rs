@@ -546,7 +546,8 @@ pub fn wired(coordinator: &Arc<AppCoordinator>, config_dir: PathBuf) -> Arc<Conf
             return Vec::new();
         };
         let state = c.store().snapshot();
-        let read = crate::config_settings::read(doc, &state.settings, &state.profile_order);
+        let sources = state.shortcut_sources(ardia_state::shortcuts::Platform::current());
+        let read = crate::config_settings::read(doc, &state.settings, &sources);
         let file_settings = doc.get("settings").cloned();
         let file_changed = {
             let mut last = last_read_settings.lock();

@@ -1,10 +1,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use ardia_state::ProfileId;
 use ardia_state::persistence::session::LoadOptions;
 use ardia_state::settings::{RETIRED_SETTING_KEYS, Settings};
-use ardia_state::shortcuts::{Platform, Shortcut, default_sources};
+use ardia_state::shortcuts::{Platform, Shortcut, ShortcutSource, default_sources};
 use serde_json::{Map, Value};
 
 use crate::plugins::defaults::{CONFIG_FILE, CONFIG_SETTING_KEYS, same_value};
@@ -208,7 +207,7 @@ fn described(key: &str) -> &'static str {
 pub fn read(
     doc: &Map<String, Value>,
     settings: &Settings,
-    profiles: &[ProfileId],
+    sources: &[ShortcutSource],
 ) -> ConfigSettings {
     let Some(given) = doc.get("settings") else {
         return ConfigSettings::default();
@@ -219,14 +218,14 @@ pub fn read(
             problems: vec![format!("{CONFIG_FILE}: settings must be an object")],
         };
     };
-    checked(CONFIG_FILE, given, settings, profiles)
+    checked(CONFIG_FILE, given, settings, sources)
 }
 
 pub fn checked(
     label: &str,
     given: &Map<String, Value>,
     settings: &Settings,
-    profiles: &[ProfileId],
+    sources: &[ShortcutSource],
 ) -> ConfigSettings {
     let mut out = ConfigSettings::default();
     for (key, value) in given {
@@ -247,7 +246,7 @@ pub fn checked(
                 .ok()
                 .and_then(|v| v.as_object().cloned())
                 .unwrap_or_default();
-            let (overrides, problems) = config_shortcuts(label, value, &current, profiles);
+            let (overrides, problems) = config_shortcuts(label, value, &current, sources);
             out.problems.extend(problems);
             out.values.push((key.clone(), Value::Object(overrides)));
             continue;
@@ -457,7 +456,7 @@ pub fn config_shortcuts(
     file: &str,
     given: &Value,
     current: &Overrides,
-    profiles: &[ProfileId],
+    sources: &[ShortcutSource],
 ) -> (Overrides, Vec<String>) {
     let Some(given) = given.as_object() else {
         return (
@@ -467,9 +466,7 @@ pub fn config_shortcuts(
             )],
         );
     };
-    let platform = Platform::current();
-    let statics = default_sources(platform, &[]);
-    let known = default_sources(platform, profiles);
+    let statics = default_sources(Platform::current(), &[]);
     let mut overrides = current.clone();
     let mut problems = Vec::new();
     for (id, value) in given {
@@ -479,7 +476,7 @@ pub fn config_shortcuts(
             .map(|s| s.keys.clone())
             .or_else(|| {
                 per_profile(id).map(|_| {
-                    known
+                    sources
                         .iter()
                         .find(|s| s.id == *id)
                         .map(|s| s.keys.clone())

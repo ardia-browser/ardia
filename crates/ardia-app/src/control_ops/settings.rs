@@ -388,7 +388,8 @@ fn apply(
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let base = with_values(settings, &from_rules);
-    let checked = crate::config_settings::checked(label, &plain, &base, &before.profile_order);
+    let sources = before.shortcut_sources(ardia_state::shortcuts::Platform::current());
+    let checked = crate::config_settings::checked(label, &plain, &base, &sources);
     let mut problems = checked.problems;
     problems.extend(rule_problems.into_iter().map(|p| format!("{label}: {p}")));
     let mut merged = from_rules;

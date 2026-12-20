@@ -163,3 +163,38 @@ fn launch_restore_choices_are_read_from_the_file_at_launch() {
     assert_eq!(read(r#"{"settings":[]}"#), (None, None));
     assert_eq!(read("not json"), (None, None));
 }
+
+#[test]
+fn a_profile_shortcut_is_kept_unless_it_is_the_default_among_shown_profiles() {
+    let [hidden, shown] = ["hidden", "shown"].map(ardia_state::ProfileId::new);
+    let mut state = ardia_state::BrowserState::default();
+    for id in [&hidden, &shown] {
+        let profile = ardia_state::profiles::Profile {
+            hidden: *id == hidden,
+            ..ardia_state::profiles::Profile::new(
+                id.clone(),
+                "Profile",
+                ardia_theme::ProfileColor::Green,
+                1,
+            )
+        };
+        std::sync::Arc::make_mut(&mut state.profiles)
+            .insert(id.clone(), std::sync::Arc::new(profile));
+    }
+    state.profile_order = std::sync::Arc::new(vec![hidden, shown]);
+    let sources = state.shortcut_sources(Platform::current());
+    let modifier = if cfg!(target_os = "macos") {
+        "ctrl"
+    } else {
+        "alt"
+    };
+    for (digit, kept) in [("1", false), ("2", true)] {
+        let doc = json!({ "settings": { "shortcuts": {
+            "switchProfile:shown": format!("{modifier}+{digit}")
+        }}});
+        let read = read(doc.as_object().unwrap(), &Settings::default(), &sources);
+        assert!(read.problems.is_empty(), "{:?}", read.problems);
+        let overrides = &read.values[0].1;
+        assert_eq!(overrides.get("switchProfile:shown").is_some(), kept);
+    }
+}

@@ -127,6 +127,30 @@ internal fun zapPageVisible(surface: Surface, selectedId: String?, pageId: Strin
 internal fun zapNoticeMode(surface: Surface, selectedPrivate: Boolean?, incognito: Boolean): Boolean? =
     if (surface == Surface.Browsing) selectedPrivate else incognito
 
+internal class ZapCaptureGate<T : Any> {
+    private data class Pending(val load: Long, val ready: CompletableDeferred<Boolean>)
+    private val pending = WeakHashMap<T, Pending>()
+
+    fun begin(target: T, load: Long): (Boolean) -> Unit {
+        val entry = Pending(load, CompletableDeferred())
+        pending.put(target, entry)?.ready?.complete(false)
+        return { success ->
+            if (success && pending[target] === entry) pending.remove(target)
+            entry.ready.complete(success)
+        }
+    }
+
+    suspend fun awaitFrame(target: T, load: Long): Boolean {
+        val entry = pending[target] ?: return true
+        if (entry.load != load) {
+            pending.remove(target)
+            entry.ready.complete(false)
+            return true
+        }
+        return withTimeoutOrNull(500L) { entry.ready.await() } == true && pending[target] == null
+    }
+}
+
 internal class ZapWrites {
     private val active = mutableMapOf<String, CompletableDeferred<Unit>>()
     private val versions = mutableMapOf<String, Long>()
@@ -264,6 +288,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
 
     private var session: ZapSession? = null
     private var page: Page? = null
+    private val cleanup = ZapCaptureGate<Page>()
     private var polling: Job? = null
     private var revision = 0
     private var selectionEpoch = 0L
@@ -502,8 +527,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         revision++
         polling?.cancel()
         polling = null
-        clearHighlights()
-        page?.let { evaluate(it, ZapScripts.STOP) {} }
+        page?.let { finishPicker(it, state.value) }
         page = null
         session = null
         stateFlow.value = null
@@ -527,6 +551,28 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         if (next === model || hostOf(target.state.value.url) != model.host) return
         stateFlow.value = next
         render(target, next, selector.takeIf { it in next.highlighted }, reduced)
+    }
+
+    private fun finishPicker(target: Page, model: ZapState?) {
+        val web = target.view.value as? WebView ?: return
+        val document = target.state.value
+        val url = document.url ?: return
+        if (model == null || hostOf(url) != model.host) return
+        val complete = cleanup.begin(target, document.loadCompletions)
+        val rules = model.hidden.filter(ZapSelector::isClean)
+        val restore = if (model.highlighted.isEmpty()) "true" else "(${ZapScripts.hide(rules)}) === ${rules.size}"
+        val script = ZapScripts.forDocument(url, "${ZapScripts.STOP}; $restore")
+        web.evaluateJavascript(script) { result ->
+            if (result != "true" || target.view.value !== web) {
+                complete(false)
+            } else {
+                web.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        complete(target.view.value === web && target.state.value.url == url)
+                    }
+                })
+            }
+        }
     }
 
     private fun clearHighlights() {
@@ -648,6 +694,11 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     companion object {
         private const val POLL_MILLIS = 200L
         private val controllers = WeakHashMap<Browser, ElementZapController>()
+
+        internal suspend fun readyForCapture(browser: Browser, target: Page): Boolean {
+            val controller = synchronized(controllers) { controllers[browser] } ?: return true
+            return controller.cleanup.awaitFrame(target, target.state.value.loadCompletions) && controller.page !== target
+        }
 
         internal fun closePicker(browser: Browser) {
             val controller = synchronized(controllers) { controllers[browser] } ?: return

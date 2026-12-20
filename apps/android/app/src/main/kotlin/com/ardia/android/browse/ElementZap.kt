@@ -123,9 +123,10 @@ object ZapScripts {
   var root = document.documentElement;
   if (!root) return 0;
   var valid = selectors.filter(function (s) { try { document.querySelector(s); return true; } catch (e) { return false; } });
-  if (window.__ardiaHiddenWatch) {
-    window.__ardiaHiddenWatch.disconnect();
-    delete window.__ardiaHiddenWatch;
+  var previous = window.__ardiaHiddenSheet;
+  if (previous) {
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter(function (sheet) { return sheet !== previous; });
+    delete window.__ardiaHiddenSheet;
   }
   var style = document.getElementById("$STYLE_ID");
   if (!valid.length) { if (style) style.remove(); return 0; }
@@ -134,40 +135,14 @@ object ZapScripts {
   var applied = false;
   try { applied = !!(style.sheet && style.sheet.cssRules && style.sheet.cssRules.length === valid.length); } catch (e) { applied = false; }
   if (!applied) {
-    var previous = new Map();
-    var restore = function (el) {
-      var saved = previous.get(el);
-      if (el.style.display === "none" && el.style.getPropertyPriority("display") === "important") {
-        if (saved.value) el.style.setProperty("display", saved.value, saved.priority);
-        else el.style.removeProperty("display");
-      }
-      previous.delete(el);
-    };
-    var conceal = function (el) {
-      var value = el.style.display, priority = el.style.getPropertyPriority("display");
-      if (value === "none" && priority === "important") {
-        if (!previous.has(el)) previous.set(el, {value:value, priority:priority});
-        return;
-      }
-      previous.set(el, {value:value, priority:priority});
-      el.style.setProperty("display", "none", "important");
-    };
-    var inline = function () {
-      previous.forEach(function (_, el) { if (!el.isConnected) restore(el); });
-      valid.forEach(function (selector) { document.querySelectorAll(selector).forEach(conceal); });
-    };
-    var observer = new MutationObserver(function (records) {
-      if (records.some(function (record) { return record.type === "childList"; })) return inline();
-      records.forEach(function (record) {
-        if (previous.has(record.target) && record.target.isConnected) conceal(record.target);
-      });
-    });
-    window.__ardiaHiddenWatch = {disconnect:function () {
-      observer.disconnect();
-      previous.forEach(function (_, el) { restore(el); });
-    }};
-    inline();
-    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
+    try {
+      var sheet = new CSSStyleSheet();
+      sheet.replaceSync(style.textContent);
+      if (sheet.cssRules.length !== valid.length) return -1;
+      document.adoptedStyleSheets = document.adoptedStyleSheets.concat(sheet);
+      window.__ardiaHiddenSheet = sheet;
+      style.remove();
+    } catch (e) { return -1; }
   }
   return valid.length;
 })(${jsArray(selectors)})

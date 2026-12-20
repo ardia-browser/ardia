@@ -19,6 +19,30 @@ class ElementZapTest {
     private val chain = listOf(ad, aside, main, body)
 
     @Test
+    fun captureWaitsForTheCurrentCleanupFrame() = runBlocking {
+        val gate = ZapCaptureGate<String>()
+        val old = gate.begin("tab", 1)
+        val first = async(start = CoroutineStart.UNDISPATCHED) { gate.awaitFrame("tab", 1) }
+        assertFalse(first.isCompleted)
+        val current = gate.begin("tab", 1)
+        assertFalse(first.await())
+        old(true)
+        val second = async(start = CoroutineStart.UNDISPATCHED) { gate.awaitFrame("tab", 1) }
+        assertFalse(second.isCompleted)
+        assertTrue(gate.awaitFrame("other", 1))
+        current(true)
+        assertTrue(second.await())
+    }
+
+    @Test
+    fun failedCleanupSkipsTheThumbnailUntilReload() = runBlocking {
+        val gate = ZapCaptureGate<String>()
+        gate.begin("tab", 1)(false)
+        assertFalse(gate.awaitFrame("tab", 1))
+        assertTrue(gate.awaitFrame("tab", 2))
+    }
+
+    @Test
     fun segmentsPreferIdsThenCleanClassesThenPosition() {
         assertEquals("#content", ZapSelector.segment(main))
         assertEquals("div.ad-slot.sticky", ZapSelector.segment(ad))
@@ -467,7 +491,8 @@ class ElementZapTest {
         assertEquals("[\"div.ad\",\"#x\"]", ZapScripts.jsArray(listOf("div.ad", "#x")))
         val hide = ZapScripts.hide(listOf("div.ad"))
         assertTrue(hide.contains("ardia-hidden-elements"))
-        assertTrue(hide.contains("setProperty(\"display\", \"none\", \"important\")"))
+        assertTrue(hide.contains("document.adoptedStyleSheets"))
+        assertFalse(hide.contains("style.setProperty"))
         assertTrue(hide.endsWith("([\"div.ad\"])"))
         assertTrue(ZapScripts.mark(null).contains("mark(\"\")"))
         listOf(hide, ZapScripts.picker, ZapScripts.POLL, ZapScripts.STOP).forEach { script ->

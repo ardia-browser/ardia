@@ -811,6 +811,7 @@ class Browser(
         val id = page.id
         scope.launch {
             val started = pictures.imageGeneration
+            if (!ElementZapController.readyForCapture(this@Browser, page)) return@launch
             val width = TabPictures.captureWidth(page.view.value)
             val shot = runCatching { page.snapshot(width, true) }.getOrNull() ?: return@launch
             val file = pictures.save(id, shot.bitmap, started) ?: return@launch

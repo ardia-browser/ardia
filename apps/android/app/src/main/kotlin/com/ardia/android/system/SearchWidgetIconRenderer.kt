@@ -7,7 +7,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
-import android.util.LruCache
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.glance.ImageProvider
 
 object SearchWidgetIconRenderer {
@@ -15,16 +16,15 @@ object SearchWidgetIconRenderer {
     private const val GLYPH_END = 0.86f
     private const val WIDGET_GLYPH_SIZE = 160
 
-    private val glyphs = LruCache<String, Bitmap>(16)
-
+    @Composable
     fun widgetProvider(context: Context, style: SearchWidgetStyle): ImageProvider =
-        ImageProvider(glyphBitmap(context, style.icon, style.iconStyle, WIDGET_GLYPH_SIZE))
+        remember(context, style.icon, style.iconStyle) {
+            ImageProvider(glyphBitmap(context, style.icon, style.iconStyle, WIDGET_GLYPH_SIZE))
+        }
 
     fun glyphBitmap(context: Context, icon: SearchWidgetIcon, style: SearchWidgetIconStyle, size: Int): Bitmap {
         val resource = icon.glyph(style)
         val side = size.coerceAtLeast(1)
-        val key = "$resource:$side"
-        glyphs.get(key)?.let { return it }
         val source = BitmapFactory.decodeResource(
             context.resources,
             resource,
@@ -45,7 +45,6 @@ object SearchWidgetIconRenderer {
             )
             source.recycle()
         }
-        glyphs.put(key, bitmap)
         return bitmap
     }
 }

@@ -691,10 +691,12 @@ impl AppCoordinator {
                     ..PageUpdate::default()
                 }
             }
-            EngineEvent::UrlChanged { url, .. } => PageUpdate {
-                url: Some(url.clone()),
-                ..PageUpdate::default()
-            },
+            EngineEvent::UrlChanged { tab, url } if !self.keeps_pin_address(*tab, url) => {
+                PageUpdate {
+                    url: Some(url.clone()),
+                    ..PageUpdate::default()
+                }
+            }
             EngineEvent::LoadingChanged { loading, .. } => PageUpdate {
                 loading: Some(*loading),
                 ..PageUpdate::default()
@@ -2240,7 +2242,7 @@ impl AppCoordinator {
                     self.route_page_link(
                         tab,
                         &state_window,
-                        opener.as_ref(),
+                        opener.as_ref().map(|id| (id, container.as_ref())),
                         disposition,
                         &info.url,
                         None,

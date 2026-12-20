@@ -64,6 +64,7 @@ Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a
 | [`scripts/linux/release-assets.sh`](release-assets.sh) | Checks a Linux release folder can ship and lists its uploads: the packages and their `.sha256` files, the signed `.rpm` and, for a stable, its repository |
 | [`scripts/linux/flatpak-install-test.sh`](flatpak-install-test.sh) | Installs, runs and uninstalls the Flatpak bundle, or CI's exported OSTree repository, in Ubuntu 24.04 and Fedora 43 containers; `--drm` also plays Widevine video in the first |
 | [`scripts/linux/drm-check.mjs`](drm-check.mjs) | Proves a package plays Widevine video: the component updater installs the CDM, and after a restart [`widevine-check.html`](widevine-check.html) plays Shaka's "Angel One" stream |
+| [`scripts/linux/reauth-check.mjs`](reauth-check.mjs) | Proves a package without the polkit policy asks for the login password before it shows the sync recovery phrase ([Reauth check](#reauth-check)) |
 | [`scripts/linux/arch/`](arch) | The Arch package `ardia-bin`: PKGBUILD and `.SRCINFO`, `update-pkgbuild.sh` to point them at a release, `publish-aur.sh` to push them to the AUR |
 
 ## Engine archives
@@ -163,16 +164,23 @@ package job red after almost every merge.
 
   On failure it uploads every check's log.
 - **`gpui-x64` and `gpui-arm64`.** The paid runners compile `libardia_app_host.so` and `ardia-update-verify`
-  in parallel, then upload `linux-ci-bins-<cpu>`. Each architecture starts its own consumers immediately.
+  in parallel, then upload `linux-bins.tar.zst` as `linux-ci-bins-<cpu>`. Verification, install tests and both
+  release packaging jobs extract the same archive. Each architecture starts its own consumers immediately.
   Unversioned builds use the `ci-package` profile. Versioned builds keep the separate `release` profile.
   Only the short smoke run sets `FAST_CI=1` to link against the host. Full CI and releases use cargo-zigbuild
   and enforce glibc 2.28 so the same library can run on AlmaLinux 9.
 - **Releases.** On free native Ubuntu runners, `release-packages-<cpu>` and `release-flatpak-<cpu>` independently
-  stage the same binaries, exact engine, pinned CLI and uBlock Origin with `release.sh`. The first builds and checks
-  the native packages while the second exports the Flatpak repository. Both bundles run on free x64 Ubuntu.
-  The x64 export job also runs the Flatpak install and DRM tests alongside bundling. The arm64 export job passes
-  its repository to `release-bundle-arm64`. The assembly jobs join the results and record the bundle checksum or
-  omission in provenance. The release caller checks the arm64 bundle before publishing.
+  stage the same binaries, exact engine, pinned CLI and uBlock Origin with `release.sh`. The native matrix splits
+  tarball and deb from RPM and AppImage. Each check waits for its format's completion marker before taking a
+  browser slot or starting its timeout. On free x64 Ubuntu, `release-native-<cpu>` checks both lanes' identities
+  and checksums and merges provenance while Flatpak exports and bundles run independently.
+  These 4-vCPU runners render every Ardia on llvmpipe, so the package smokes and the DRM check each run
+  through [`browser_slot.py`](browser_slot.py), which lets half the CPUs' worth of Ardias run at once (two
+  here) and queues the rest. Started all at once, six Ardias starve each other's control servers and page loads.
+  `browser-slot.test.mjs` fails any background `smoke-gpui.mjs` or `drm-check.mjs` launch that skips it.
+  Each export job sends its repository to `release-bundle-<cpu>`. Two more free x64 runners install the same
+  x64 export on Ubuntu 24.04 with Widevine and on Fedora 43. Assembly requires both install steps to pass before
+  accepting the x64 bundle and records its checksum or omission in provenance. The release caller checks the arm64 bundle before publishing.
 - **Packaging and verification.** The free jobs run these checks according to the selected depth and CPU.
   1. Restore uBlock Origin and fetch the exact engine for a release or the nearest for CI.
   2. Run `scripts/linux/package.py --out <engine> --app-lib <libardia_app_host.so>
@@ -180,9 +188,12 @@ package job red after almost every merge.
      --rpm <path> --appimage <path> --fast` (a release runs `scripts/linux/release.sh`, which also adds `--version` and
      the pinned `ardia` command). `--fast` compresses every format at its quickest level (`xz -0`, a zstd `-1` `.deb`,
      AppImage and `.rpm`), since CI packages are tested and thrown away; `release.sh` never passes it, so releases keep
-     `xz -6`, `dpkg-deb -Zxz`, zstd 19 squashfs and `w19T.zstdio`. package.py prints how long each format took.
-  3. Run `scripts/linux/smoke-gpui.mjs` on the tarball under Xvfb and, at the same time, on a headless sway with
-     `--wayland` (each with its own display, scratch data folder and output folder): the layout, then `hello`, `status`, a loaded tab,
+     `xz -6`, `dpkg-deb -Zxz`, zstd 19 squashfs and `w9T.zstdio`. package.py prints how long each format took.
+  3. For unversioned CI, separate X11 and Wayland jobs package the same compiled binaries and run
+     `scripts/linux/smoke-gpui.mjs` under Xvfb and headless sway (`--wayland`) respectively. Only X11 builds
+     the AppImage, runs `scripts/linux/reauth-check.mjs` on the tarball and the AppImage once the engine loads `libardia_app.so` (see
+     [Reauth check](#reauth-check))
+     and runs optional DRM verification. Each job checks the layout, then `hello`, `status`, a loaded tab,
      that tab's solid-colour page on the X screen (`scripts/linux/screen_color.py` reads the root window; a tab can
      finish loading while its page never draws) and `quit` over `ArdiaControl.sock` (layout only while the engine
      can't load `libardia_app.so`). An unpainted page fails the smoke unless the engine is the nearest published one
@@ -209,7 +220,8 @@ package job red after almost every merge.
      (dependencies resolve, every library is found, `chrome-sandbox` is setuid root, the AppArmor profile only where
      the 4.0 ABI is, `apt purge` leaves nothing); a failure blocks CI or drops the release .deb.
   6. Upload the packages, their SHA-256 files and `provenance.txt` as the `linux` artifact, and the smoke report,
-     with both smoke videos and their `recorder.log`, as `smoke-gpui-linux-x64`, for 14 days.
+     videos and recorder logs for 14 days. Unversioned CI keeps X11 results in `smoke-gpui-linux-<cpu>` and
+     Wayland results in `smoke-gpui-linux-<cpu>-wayland` so both survive a failure.
 - **Distribution packages.** On full non-release runs, the six `gpui-install` jobs start host apt after restoring
   its cache. Only that step passes eatmydata through sudo. Artifact downloads, other cache restores and container
   preparation overlap apt, and packaging waits for apt and the engine. The sparse checkout includes the files
@@ -296,7 +308,27 @@ fails `window-state`. `old` fails the gate unless
 
 It takes about 8 s without the CLI, and writes `results.json`, the launch logs and `cli.log`.
 
-A headless smoke can't cover focus, GPU, keyring or desktop dialogs, and no automated check here does.
+A headless smoke can't cover focus, GPU, keyring or desktop dialogs; the [reauth check](#reauth-check) covers the keyring and the login-password dialog.
+
+## Reauth check
+
+`node scripts/linux/reauth-check.mjs --package <tar.xz|.deb|.rpm|.AppImage> --out <dir>` proves that a package which
+can't install `dev.ardia.linux.reauthenticate` (an AppImage, an extracted tarball) still asks before it shows the
+sync recovery phrase, through the engine's login-password dialog ([linux-port.md](linux-port.md) › Passwords, cards
+and system authentication). It launches Ardia in the foreground (a background instance never asks) under Xvfb, in its
+own D-Bus session with an unlocked gnome-keyring (Sync's key store) and `DBUS_SYSTEM_BUS_ADDRESS` pointing at a
+missing socket, turns Sync on through Settings search and opens Connect Another Device. Then Show Code must open
+"Confirm It's You" (`xwininfo -name`) three times: its Cancel button must log the engine's `Denied` and leave the
+code's box dark; a wrong password must make it ask again in a new window, then Escape must log `Denied`; and with `ARDIA_LOGIN_PASSWORD`, the
+password must log `Granted` and draw the code. CI gives its throwaway runner user a random password for that last case
+(`chpasswd`); never set it for a real account, since it is typed for real. Without it the case reports `SKIP`. That case runs in a second launch with its own profile: after a wrong password, a
+later reauth in the same launch can lose its answer (#12259).
+
+A Show Code that opens no window fails, saying whether the owner check answered without asking (the app asking
+polkit alone, or an engine that can't show the dialog: #10233) or never ran (the click missed because the Settings
+layout moved). It writes a capture per step beside `reauth-check.md`, `results.json` and `ardia.log`. Not covered: a
+system bus with polkit running but no policy, the polkit prompt of a `.deb` or `.rpm` install, closing the dialog
+through a window manager, and a mounted AppImage (the check runs the extracted `AppRun`).
 
 ## Widevine check
 

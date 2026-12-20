@@ -32,6 +32,9 @@ pub enum ShellEffect {
     },
     OpenUtility(UtilityWindowKind),
     OpenOnboardingPicker,
+    IntroClosed {
+        was_active: bool,
+    },
     UtilityCommand {
         kind: UtilityWindowKind,
         command: String,
@@ -40,17 +43,8 @@ pub enum ShellEffect {
         destination: Option<ardia_ui::settings::SettingsDestination>,
         activate: bool,
     },
-    #[cfg(not(target_os = "macos"))]
-    ChooseSyncFolder {
-        id: uuid::Uuid,
-        prompt: &'static str,
-    },
+    Platform(crate::shell::PlatformEffect),
     OpenPluginSettings(String),
-    #[cfg(target_os = "linux")]
-    UpdateNotice(
-        crate::linux_update_kind::UpdateNotice,
-        crate::counted::Carried,
-    ),
     ConfirmCloseWithDownloads {
         window: Option<WindowId>,
         request: u64,
@@ -67,6 +61,7 @@ pub enum ShellEffect {
     PluginPageMenu(TabId),
     InstallMenu,
     Copy(String),
+    CopyImage(Vec<u8>),
     Quit,
     WindowsRanOut,
     SyntheticInput {
@@ -102,8 +97,6 @@ pub enum ShellEffect {
     },
     DisplayOptions(ardia_ui::look::DisplayOptions),
     SystemReduceMotion(bool),
-    #[cfg(not(target_os = "macos"))]
-    ApplyAppIcon,
     ScreenLocked,
     ToggleKeepOnTop {
         window: WindowId,
@@ -111,7 +104,9 @@ pub enum ShellEffect {
     ShowAbout,
     MinimizeAll,
     ArrangeInFront,
-    ToggleLittleSearch,
+    ToggleLittleSearch {
+        activation: Option<String>,
+    },
     TrimMemory,
 }
 

@@ -1535,7 +1535,7 @@ function dropRepeatedSteps(state            , launch        ) {
       const prior = latest.get(id);
       const alike = prior && !!prior.batch.ok === !!batch.ok && !!prior.batch.r === !!batch.r;
       if (alike && prior.step[0] === step[0] && prior.step[1] === step[1]) {
-        if (batch.r && batch.at > prior.batch.at) {
+        if (batch.at > prior.batch.at) {
           const existing = split.get(prior.batch)?.get(batch.at);
           if (!existing && Object.keys(prior.batch.k).length === 1) prior.batch.at = batch.at;
           else {
@@ -2918,7 +2918,7 @@ const MAX_BOOKMARK_DEPTH = 100;
                                                                                           
 
                                                                                                                                  
-                                                                                                                   
+                                                                                                                                            
                                                                                       
                                                                          
                                                                              
@@ -2992,7 +2992,7 @@ function deviceTabs(scope                        , me        , devices          
       tabs.push({ url, title });
     }
     if (!tabs.length) continue;
-    out.push({ deviceId, deviceName: device.name || str(value.n) || "Unknown Device", kind: value.k ? kindOf(value.k) : device.kind, tabs });
+    out.push({ deviceId, deviceName: device.name || str(value.n) || "Unknown Device", kind: value.k ? kindOf(value.k) : device.kind, tabs, lastSeen: device.lastSeen });
   }
   return out.sort((a, z) => (devices.get(z.deviceId) .lastSeen ?? 0) - (devices.get(a.deviceId) .lastSeen ?? 0) || (a.deviceId < z.deviceId ? -1 : 1));
 }

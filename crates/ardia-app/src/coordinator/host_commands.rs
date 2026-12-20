@@ -10,15 +10,8 @@ use super::AppCoordinator;
 use crate::prompts::RequestKind;
 
 fn press_clock_seconds() -> f64 {
-    #[cfg(target_os = "macos")]
-    {
-        let mut now = libc::timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        };
-        if unsafe { libc::clock_gettime(libc::CLOCK_UPTIME_RAW, &mut now) } == 0 {
-            return now.tv_sec as f64 + now.tv_nsec as f64 / 1e9;
-        }
+    if let Some(seconds) = super::platform::press_uptime_seconds() {
+        return seconds;
     }
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -85,10 +78,7 @@ impl AppCoordinator {
                 }
                 self.with_engine_tab(&tab, "stop", |engine, id| engine.stop(id));
             }
-            HostCommand::RecoverCrashedPage(tab) => {
-                self.recover_crashed(&tab);
-                self.reload(tab, false);
-            }
+            HostCommand::RecoverCrashedPage(tab) => self.reload(tab, false),
             HostCommand::ResolveUnresponsive(tab, exit) => self.resolve_unresponsive_in(&tab, exit),
             HostCommand::SetMuted(tab, muted) => self.dispatch(Action::SetMuted { tab, muted }),
             HostCommand::SetZoom(tab, factor) => {

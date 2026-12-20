@@ -4,11 +4,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ardia_engine::LinkActivation;
+use ardia_platform::OsKind;
 
 use crate::cli::LaunchConfig;
 
 #[cfg(unix)]
-mod unix;
+pub(crate) mod unix;
 #[cfg(windows)]
 mod windows;
 
@@ -20,6 +21,8 @@ use windows as platform;
 pub use platform::{claim_queued, discard_queued, enqueue, take_queued};
 #[cfg(unix)]
 pub use unix::SYSTEM_ALIASES;
+#[cfg(unix)]
+pub(crate) use unix::window as forward_window;
 #[cfg(all(test, windows))]
 pub(crate) use windows::forward_pipe_links;
 
@@ -172,17 +175,17 @@ pub fn hand_off_with(
     let folder = config.data_dir.display();
     if config.startup.ipc {
         #[cfg(unix)]
-        if cfg!(target_os = "macos")
+        if OsKind::current().is_mac()
             && let Some(window) = crate::launch_open::launch_window_switch(&config.switches)
         {
-            return platform::window(config, window, wait, queue, &who).unwrap_or_else(|message| {
+            return forward_window(config, window, wait, queue, &who).unwrap_or_else(|message| {
                 eprintln!("{message}");
                 1
             });
         }
         let asked = config.open_urls.len();
         let mut deliveries = vec![LinkDelivery::Pending; asked];
-        let activation = if cfg!(target_os = "linux") {
+        let activation = if OsKind::current().is_linux() {
             launch_activation(
                 config.background || config.switches.iter().any(|s| s == "--open-in-background"),
                 |key| std::env::var(key).ok(),
@@ -430,7 +433,6 @@ mod tests {
         assert_eq!(read("abc", "other", true), LinkActivation::Background);
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_token_crosses_the_socket_once_without_changing_legacy_params() {
         let mut reader = io::Cursor::new(
@@ -453,7 +455,12 @@ mod tests {
             .map(|line| crate::control_protocol::parse_request(line).unwrap());
         let first = requests.next().unwrap();
         assert_eq!(first.params, serde_json::json!({"url":"https://a/"}));
-        assert_eq!(first.activation, activation);
+        let expected = if OsKind::current().is_linux() {
+            activation
+        } else {
+            LinkActivation::Normal
+        };
+        assert_eq!(first.activation, expected);
         assert_eq!(requests.next().unwrap().activation, LinkActivation::Normal);
     }
 

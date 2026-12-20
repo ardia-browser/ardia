@@ -310,36 +310,8 @@ fn unsubscribe(display_id: CGDirectDisplayID, subscriber_id: SubscriberId) {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct FrameDemand {
-    pending: Cell<bool>,
-    continuous_capture: Cell<bool>,
-}
-
-impl FrameDemand {
-    pub(crate) fn for_capture(films_while_hidden: bool) -> Self {
-        Self {
-            continuous_capture: Cell::new(films_while_hidden),
-            ..Self::default()
-        }
-    }
-
-    pub(crate) fn use_frame_waker(&self) {
-        self.continuous_capture.set(false);
-    }
-
-    pub(crate) fn request(&self) -> bool {
-        !self.pending.replace(true)
-    }
-
-    pub(crate) fn pending(&self) -> bool {
-        self.pending.get() || self.continuous_capture.get()
-    }
-
-    pub(crate) fn take(&self) -> bool {
-        self.pending.replace(false) || self.continuous_capture.get()
-    }
-}
+mod demand;
+pub(crate) use demand::FrameDemand;
 
 #[derive(Default)]
 pub struct MetalFrames {
@@ -405,8 +377,7 @@ impl GestureFrames {
     }
 
     fn watch_display(&self, drawable: &ProtocolObject<dyn CAMetalDrawable>) {
-        let committed = Arc::new(AtomicU64::new(0));
-        self.frame_committed.replace(committed.clone());
+        let committed = self.frame_committed.borrow().clone();
         let displayed = self.displayed.clone();
         let has_displayed = self.has_displayed.clone();
         let handler = RcBlock::new(move |presented: *mut AnyObject| {
@@ -559,7 +530,7 @@ impl MetalFrames {
             gesture
                 .presenter
                 .borrow_mut()
-                .presented(frame.started.max(committed), committed);
+                .presented_after_handoff(frame.started, committed);
         }
     }
 
@@ -646,14 +617,21 @@ impl MetalFrames {
                 .may_present(now, gesture.refresh_interval.get())
     }
 
-    /// Starts a gesture draw into `drawable`, logging its presentation.
-    pub fn begin_gesture_frame(&self, drawable: &ProtocolObject<dyn CAMetalDrawable>) {
+    pub(crate) fn watch_gesture_display(&self, drawable: &ProtocolObject<dyn CAMetalDrawable>) {
+        if let Some(gesture) = &self.gesture
+            && gesture.presenter.borrow().is_active()
+        {
+            gesture.watch_display(drawable);
+        }
+    }
+
+    pub(crate) fn begin_gesture_frame(&self) {
         let now = host_time_seconds();
         self.begin_frame();
         if let Some(gesture) = &self.gesture {
             gesture.wanted.set(false);
             gesture.frame_started.set(now);
-            gesture.watch_display(drawable);
+            gesture.frame_committed.replace(Arc::default());
         }
         if let Some(log) = &*self.latency_log.borrow() {
             let frame = FrameTimes {
@@ -678,6 +656,11 @@ impl MetalFrames {
                 .presenter
                 .borrow_mut()
                 .presented(gesture.frame_started.get(), committed);
+        } else if deferred {
+            gesture
+                .presenter
+                .borrow_mut()
+                .claimed(gesture.frame_started.get());
         }
         if let Some(log) = &*self.latency_log.borrow() {
             log.end_frame(used_drawable, !used_drawable && !gesture.wanted.get());
@@ -779,7 +762,22 @@ impl MetalFrames {
         }
     }
 
+    pub(crate) fn has_follow_up(&self) -> bool {
+        self.demand.has_follow_up(
+            self.source
+                .borrow()
+                .as_ref()
+                .is_some_and(MetalFrameSource::is_paused),
+        )
+    }
+
+    pub(crate) fn retry_update(&self) {
+        self.demand.reset_link();
+        self.wake();
+    }
+
     pub fn replace(&self, source: Option<MetalFrameSource>) {
+        self.demand.reset_link();
         let previous = std::mem::replace(&mut *self.source.borrow_mut(), source);
         drop(previous);
         if self.demand.pending()
@@ -872,7 +870,7 @@ impl MetalFrames {
     }
 
     pub fn end_update(&self, used_drawable: bool, retry: bool) -> bool {
-        let pause = !self.demand.pending();
+        let pause = self.demand.end_update(used_drawable);
         if pause && let Some(source) = self.source.borrow().as_ref() {
             source.set_paused(true);
         }
@@ -1227,6 +1225,38 @@ mod tests {
         assert!(tick_delay(0.004, f64::NAN).is_finite());
     }
 
+    #[test]
+    fn only_a_successful_link_frame_with_continuing_demand_can_take_a_commit() {
+        let frames = MetalFrames::default();
+        frames.wake();
+        assert!(!frames.has_follow_up());
+        for _ in 0..120 {
+            frames.begin_frame();
+            frames.wake();
+            frames.end_frame(true);
+            assert!(frames.has_follow_up());
+        }
+        frames.retry_update();
+        assert!(!frames.has_follow_up());
+        assert!(frames.demand.pending());
+        frames.begin_frame();
+        frames.wake();
+        frames.end_frame(true);
+        frames.begin_frame();
+        frames.wake();
+        frames.end_update(false, true);
+        assert!(!frames.has_follow_up());
+        frames.begin_frame();
+        frames.end_frame(true);
+        frames.wake();
+        assert!(!frames.has_follow_up());
+        frames.begin_frame();
+        frames.wake();
+        frames.end_frame(true);
+        frames.replace(None);
+        assert!(!frames.has_follow_up());
+    }
+
     fn gesture_frames() -> MetalFrames {
         MetalFrames {
             gesture: Some(GestureFrames::default()),
@@ -1381,6 +1411,54 @@ mod tests {
         frames.record_deferred_gesture_present(first);
         assert_ne!(committed.load(Ordering::Relaxed), 0);
         assert_eq!(gesture.frame_committed.borrow().load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_frame_presented_after_its_gpu_handoff_keeps_its_refresh_slot() {
+        let interval = 1.0 / 120.0;
+        for handoff in [0.0015, 0.004, 0.007] {
+            let frames = gesture_frames();
+            frames.begin_dispatch();
+            frames.end_dispatch(true);
+            frames.gesture_after_event(GesturePhase::Moving);
+            let gesture = frames.gesture.as_ref().unwrap();
+            let started = host_time_seconds() - handoff;
+            gesture.frame_started.set(started);
+            frames.record_deferred_gesture_present(frames.deferred_gesture().unwrap());
+            let presenter = gesture.presenter.borrow();
+            assert!(
+                presenter.may_present(started + interval, interval),
+                "{handoff}"
+            );
+            assert!(!presenter.may_present(started + interval - 0.002, interval));
+            assert!(
+                (presenter.next_present_at(started + 0.0001, interval) - (started + interval))
+                    .abs()
+                    < 1e-9,
+                "a {handoff} s handoff pushed the next refresh slot"
+            );
+        }
+    }
+
+    #[test]
+    fn a_frame_still_with_the_gpu_holds_its_refresh_slot() {
+        let interval = 1.0 / 120.0;
+        let frames = gesture_frames();
+        frames.begin_dispatch();
+        frames.end_dispatch(true);
+        frames.gesture_after_event(GesturePhase::Moving);
+        let gesture = frames.gesture.as_ref().unwrap();
+        frames.begin_gesture_frame();
+        let started = gesture.frame_started.get();
+        frames.end_gesture_frame(false, true);
+        let presenter = gesture.presenter.borrow();
+        for elapsed in [0.0, 0.002, 0.005, interval - 0.0015] {
+            assert!(
+                !presenter.may_present(started + elapsed, interval),
+                "a second frame {elapsed} s into the refresh would replace one the GPU hasn't shown"
+            );
+        }
+        assert!(presenter.may_present(started + interval, interval));
     }
 
     #[test]

@@ -650,13 +650,18 @@ impl App {
     }
 
     pub(crate) fn replay_dependencies(&mut self, dependencies: &RenderDependencies) {
-        self.replay_with_states(dependencies, &dependencies.states);
+        self.replay_with_states(
+            dependencies,
+            &dependencies.states,
+            &dependencies.offset_reads,
+        );
     }
 
     pub(crate) fn replay_with_states(
         &mut self,
         dependencies: &RenderDependencies,
         states: &[(StateVersion, u64)],
+        offset_reads: &crate::fast::layers::invalidate::OffsetReads,
     ) {
         let start = LogRanges {
             entities: self.entities.access_log.len()..0,
@@ -677,8 +682,7 @@ impl App {
                 .state_read_log
                 .borrow_mut()
                 .extend_from_slice(states);
-            let offset_reads =
-                crate::fast::layers::invalidate::replay_offset_reads(&dependencies.offset_reads);
+            let offset_reads = crate::fast::layers::invalidate::replay_offset_reads(offset_reads);
             let ranges = LogRanges {
                 entities: start.entities.start..self.entities.access_log.len(),
                 globals: start.globals.start..self.dependencies.global_read_log.borrow_mut().len(),
@@ -1443,6 +1447,14 @@ fn unique_states(states: &[(StateVersion, u64)]) -> Rc<[(StateVersion, u64)]> {
 }
 
 impl RenderDependencies {
+    #[cfg(test)]
+    pub(crate) fn state_read_count(&self, version: &StateVersion) -> usize {
+        self.states
+            .iter()
+            .filter(|(read, _)| read.id() == version.id())
+            .count()
+    }
+
     /// The same dependencies, but for the entities, which are `entities`.
     pub(crate) fn with_entities(&self, entities: Rc<[EntityId]>) -> Self {
         Self {
@@ -1543,6 +1555,7 @@ impl RenderDependencies {
         if other.entities.is_empty() && other.globals.is_empty() && other.states.is_empty() {
             return Self {
                 offset_reads,
+                writes: self.writes.union(&other.writes),
                 ..self.clone()
             };
         }

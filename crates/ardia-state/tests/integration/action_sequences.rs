@@ -619,8 +619,20 @@ proptest! {
                 let tabs: Vec<_> = w.state.tabs.iter().map(|(id, tab)| (id.clone(), (**tab).clone())).collect();
                 (w.state.clone(), tabs)
             });
+            let restored_into = match &action {
+                Action::RestoreLayout { window, .. } if matches!(op, Op::RestoreCrafted(..)) && !has_split_unpinned_group(&w.state, window) => Some(window.clone()),
+                _ => None,
+            };
             match w.try_act(action) {
-                Ok(_) => check_invariants(&w.state),
+                Ok(_) => {
+                    check_invariants(&w.state);
+                    if let Some(window) = restored_into
+                        && !has_split_across_groups(&w.state, &window)
+                        && !has_multiple_splits_with_loose_and_grouped_panes(&w.state, &window)
+                    {
+                        prop_assert!(!has_split_unpinned_group(&w.state, &window), "{} cut a group in two", shown);
+                    }
+                }
                 Err(_) => prop_assert_eq!(&w.state.session_json(), &before, "{} failed but changed the state", shown),
             }
             if let Some((held, tabs)) = held {
@@ -736,6 +748,37 @@ fn restores_each_window_unchanged(ops: &[Op]) -> Result<(), TestCaseError> {
         }
     }
     Ok(())
+}
+
+fn has_split_across_groups(state: &BrowserState, window: &WindowId) -> bool {
+    state
+        .splits
+        .values()
+        .filter(|s| s.window_id == *window)
+        .any(|s| {
+            let panes = s.tab_ids();
+            let mut groups = panes.iter().filter_map(|id| state.group_of(id.as_str()));
+            groups
+                .next()
+                .is_some_and(|first| groups.any(|g| g.id != first.id))
+        })
+}
+
+fn has_multiple_splits_with_loose_and_grouped_panes(
+    state: &BrowserState,
+    window: &WindowId,
+) -> bool {
+    state
+        .splits
+        .values()
+        .filter(|s| s.window_id == *window)
+        .filter(|s| {
+            let panes = s.tab_ids();
+            let grouped = |id: &TabId| state.group_of(id.as_str()).is_some();
+            panes.iter().any(grouped) && !panes.iter().all(grouped)
+        })
+        .nth(1)
+        .is_some()
 }
 
 fn has_split_unpinned_group(state: &BrowserState, window: &WindowId) -> bool {
@@ -976,4 +1019,51 @@ fn with_tabs_shared_a_duplicated_folder_torn_off_and_moved_keeps_each_tab_in_one
         TearOff(vec![181]),
         MoveGroup(127, None, false, None),
     ]);
+}
+
+#[test]
+fn deleting_a_profile_two_windows_show_through_one_mirrored_tile_moves_both_off_it() {
+    let mut w = World::new();
+    let first = w.open();
+    let tile = w.open_tab(&first, "a.example");
+    w.act(Action::SetPin {
+        tab: tile.clone(),
+        pin: Some(TabPin::TILE),
+    });
+    w.open_tab(&first, "b.example");
+    let second = w.open();
+    w.open_tab(&second, "c.example");
+    w.act(Action::ActivateTab { tab: tile });
+    let mirror = w.state.windows[&second]
+        .tab_ids
+        .iter()
+        .find(|t| w.state.in_pinned_container(t.as_str()))
+        .cloned()
+        .expect("the tile's mirror in the second window");
+    w.act(Action::ActivateTab { tab: mirror });
+    w.act(Action::CreateProfile {
+        name: "P1".into(),
+        color: None,
+        icon: None,
+    });
+    let profile = w
+        .state
+        .profile_order
+        .iter()
+        .find(|p| p.as_str() != "default")
+        .cloned()
+        .expect("the new profile");
+    for window in [&first, &second] {
+        w.act(Action::SwitchProfile {
+            window: window.clone(),
+            profile: profile.clone(),
+        });
+    }
+    w.act(Action::DeleteProfile {
+        profile: profile.clone(),
+    });
+    check_invariants(&w.state);
+    for window in [&first, &second] {
+        assert_ne!(w.state.windows[window].profile_id, profile);
+    }
 }

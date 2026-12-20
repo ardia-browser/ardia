@@ -7,14 +7,11 @@ use ardia_platform::OsKind;
 use crate::cli_args::{
     is_cocoa_default, is_single_dash_launch_window, is_single_dash_user_data_dir,
 };
+use crate::platform::cli as platform;
 
 mod folders;
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(windows, path = "windows.rs")]
-#[cfg_attr(all(unix, not(target_os = "macos")), path = "linux.rs")]
-mod platform;
 #[cfg(unix)]
-mod unix;
+pub(crate) mod unix;
 mod urls;
 
 pub use folders::{
@@ -91,6 +88,7 @@ pub struct LaunchConfig {
     pub open_urls: Vec<String>,
     pub switches: Vec<String>,
     pub framework: Option<PathBuf>,
+    pub named_engine_dir: Option<PathBuf>,
     pub kept_engine_dir: Option<PathBuf>,
 }
 
@@ -344,7 +342,7 @@ pub fn parse(
     let data_dir = named.unwrap_or(installed);
     let kept_engine_dir = kept_engine_dir_for(
         EngineFolderChoice {
-            linux: platform::KEEP_LINUX_WEBUI_PROFILE,
+            linux: matches!(crate::platform::DESKTOP_OS, Some(OsKind::Linux)),
             scratch,
             data_dir_from_env,
             named_engine_dir: named_engine.as_deref(),
@@ -393,6 +391,7 @@ pub fn parse(
         open_urls,
         switches,
         framework,
+        named_engine_dir: named_engine,
         kept_engine_dir,
     }))
 }

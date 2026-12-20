@@ -8,7 +8,8 @@ usage="usage: apt-install.sh <package>...
   they never outlive a week's cache key; afterwards it keeps the lists, when they were fetched and every .deb in the
   folder for the cache to save. Single-install jobs can set ARDIA_APT_OFFLINE=1 to cache just the verified archives
   and resolve dependencies from them without loading mirror indexes. On disposable CI hosts, ARDIA_APT_EATMYDATA=1
-  skips documentation except copyright files and uses eatmydata when installed. Prints sizes and apt timings."
+  uses eatmydata when installed. ARDIA_APT_NO_DOCS defaults to ARDIA_APT_EATMYDATA and skips documentation
+  except copyright files when set to 1. Prints sizes and apt timings."
 [ "$#" -gt 0 ] || { echo "$usage" >&2; exit 2; }
 cache="${ARDIA_APT_CACHE:-}"
 log="$(mktemp "${RUNNER_TEMP:-/tmp}/apt-install.XXXXXX")"
@@ -26,25 +27,28 @@ apt_options=(
   -o Acquire::IndexTargets::deb::DEP-11-icons-small::DefaultEnabled=false
   -o Acquire::IndexTargets::deb::DEP-11-icons-hidpi::DefaultEnabled=false
   -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
-  -o DPkg::Options::=--force-unsafe-io
 )
 
 package_command=(sudo DEBIAN_FRONTEND=noninteractive)
+dpkg_options=(--force-unsafe-io)
 offline=0
 if [ -n "$cache" ] && [ "${ARDIA_APT_OFFLINE:-0}" = 1 ]; then
   offline=1
   package_command+=(NEEDRESTART_SUSPEND=1)
 fi
-if [ "${ARDIA_APT_EATMYDATA:-0}" = 1 ]; then
-  apt_options+=(
-    -o 'DPkg::Options::=--path-exclude=/usr/share/doc/*'
-    -o 'DPkg::Options::=--path-include=/usr/share/doc/*/copyright'
-    -o 'DPkg::Options::=--path-exclude=/usr/share/man/*'
-    -o 'DPkg::Options::=--path-exclude=/usr/share/info/*'
+if [ "${ARDIA_APT_NO_DOCS:-${ARDIA_APT_EATMYDATA:-0}}" = 1 ]; then
+  dpkg_options+=(
+    '--path-exclude=/usr/share/doc/*'
+    '--path-include=/usr/share/doc/*/copyright'
+    '--path-exclude=/usr/share/man/*'
+    '--path-exclude=/usr/share/info/*'
   )
-  if [ -x /usr/bin/eatmydata ]; then
-    package_command+=(/usr/bin/eatmydata)
-  fi
+fi
+for option in "${dpkg_options[@]}"; do
+  apt_options+=(-o "DPkg::Options::=$option")
+done
+if [ "${ARDIA_APT_EATMYDATA:-0}" = 1 ] && [ -x /usr/bin/eatmydata ]; then
+  package_command+=(/usr/bin/eatmydata)
 fi
 
 apt_get() {
@@ -83,7 +87,23 @@ cache_matches() {
   [ -s "$cache/manifest" ] && archive_manifest | cmp -s - "$cache/manifest"
 }
 
+offline_dpkg_install() {
+  [ -z "${ARDIA_APT_CACHE_EXTRA:-}" ] || return 1
+  local started=$SECONDS status=0 package
+  if [ "${ARDIA_APT_REPLACE_OSS:-0}" = 1 ] && compgen -G "$cache/debs/libasound2t64_*.deb" >/dev/null &&
+      [ "$(dpkg-query -W -f='${db:Status-Status}' liboss4-salsa-asound2 2>/dev/null)" = installed ]; then
+    sudo dpkg --purge --force-depends liboss4-salsa-asound2 || return 1
+  fi
+  { "${package_command[@]}" dpkg "${dpkg_options[@]}" --auto-deconfigure --refuse-downgrade -i "$cache/debs/"*.deb; } >"$log" 2>&1 || status=$?
+  echo "  dpkg offline: $((SECONDS - started)) s (exit $status)"
+  [ "$status" = 0 ] || return 1
+  for package in "$@"; do
+    [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" = installed ] || return 1
+  done
+}
+
 offline_install() {
+  offline_dpkg_install "$@" && return 0
   local deb sources=()
   for deb in "$cache/debs/"*.deb; do
     sources+=(--with-source "$deb")

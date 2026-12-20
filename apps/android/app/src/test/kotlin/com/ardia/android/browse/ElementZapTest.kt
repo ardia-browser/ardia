@@ -1,12 +1,8 @@
 package com.ardia.android.browse
 
-import com.ardia.browser.Page
-import com.ardia.browser.PageState
-import java.lang.reflect.Proxy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -204,12 +200,12 @@ class ElementZapTest {
     }
 
     @Test
-    fun deferredUndoKeepsItsOriginThroughRetriesAndUnrelatedEdits() {
-        val type = Page::class.java
-        val page = Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, _ -> method.name == "isPrivate" } as Page
+    fun deferredUndoKeepsItsBrowsingModeThroughRetriesAndUnrelatedEdits() {
         val writes = ZapWrites()
         val host = "a.example"
-        writes.deferUndo(host, ZapChange.Cleared(listOf("#old")), 5000uL, page)
+        writes.deferUndo(host, ZapChange.Cleared(listOf("#old")), 5000uL, privateMode = true)
+        assertNull(writes.interruptedRestore.value)
+        writes.showNoticesFor(true)
         val edit = requireNotNull(writes.interruptedRestore.value)
         assertTrue(writes.begin(host))
         writes.retry(edit, limit = 5000uL)
@@ -217,7 +213,6 @@ class ElementZapTest {
         assertTrue(writes.begin(host))
         writes.commit(host, listOf("#other"))
         writes.finish(host)
-        assertTrue(writes.interruptedRestore.value?.origin === page)
         assertTrue(writes.interruptedRestore.value?.privateMode == true)
     }
 
@@ -227,7 +222,7 @@ class ElementZapTest {
         val host = "a.example"
         writes.deferUndo(host, ZapChange.Cleared(listOf("#a")), 100uL)
         val edit = requireNotNull(writes.interruptedRestore.value)
-        assertTrue(edit.message.contains("affected site"))
+        assertTrue(edit.message.contains(host))
         assertTrue(writes.begin(host))
         writes.retry(edit, 5000uL)
         writes.finish(host)
@@ -235,28 +230,17 @@ class ElementZapTest {
     }
 
     @Test
-    fun commitsReachOtherLiveTabsOnTheSiteOnce() {
-        fun tab(id: String, host: String, live: Boolean = true, privateMode: Boolean = false): Page {
-            val type = Page::class.java
-            val state = MutableStateFlow(PageState(url = host, isLive = live))
-            return Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, _ ->
-                when (method.name) {
-                    "isPrivate" -> privateMode
-                    "getId" -> id
-                    "getState" -> state
-                    else -> error(method.name)
-                }
-            } as Page
-        }
-        val host = "a.example"
-        val shown = tab("shown", host)
-        val origin = tab("origin", host)
-        val pages = sequenceOf(
-            origin, shown, tab("third", host), origin, tab("other", "b.example"),
-            tab("closed", host, false), tab("private", host, privateMode = true),
-        )
-        assertEquals(listOf("origin", "third"), matchingBackgroundPages(pages, shown, false, host) { it }.map { it.id }.toList())
-        assertEquals(listOf("private"), matchingBackgroundPages(pages, shown, true, host) { it }.map { it.id }.toList())
+    fun promptsIdentifyTheirSiteAndStayInTheOriginatingMode() {
+        val writes = ZapWrites()
+        writes.offer(InterruptedRestore("private.example", listOf("#a"), 0L, privateMode = true))
+        writes.offer(InterruptedRestore("regular.example", listOf("#b"), 0L))
+        assertTrue(requireNotNull(writes.interruptedRestore.value).message.contains("regular.example"))
+        writes.showNoticesFor(null)
+        assertNull(writes.interruptedRestore.value)
+        writes.showNoticesFor(true)
+        assertTrue(requireNotNull(writes.interruptedRestore.value).message.contains("private.example"))
+        writes.showNoticesFor(false)
+        assertEquals("regular.example", writes.interruptedRestore.value?.host)
     }
 
     @Test

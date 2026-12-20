@@ -5,7 +5,6 @@ import com.ardia.browser.BrowserUrl
 import com.ardia.browser.Page
 import com.ardia.mobile.CoreException
 import com.ardia.mobile.HiddenElements
-import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
@@ -92,24 +91,20 @@ internal class InterruptedRestore(
     val selectors: List<String>,
     val sequence: Long,
     val limit: ULong? = null,
-    origin: Page? = null,
-    val privateMode: Boolean = origin?.isPrivate ?: false,
+    val privateMode: Boolean = false,
 ) {
     val atCapacity get() = limit != null
     val message get() = when (limit) {
-        null -> "Hidden items restored"
-        100uL -> "Site limit reached. Restore individual items on the affected site, then retry."
-        else -> "Total limit reached. Restore items on any site, then retry."
+        null -> "Hidden items restored on $host"
+        100uL -> "Limit reached on $host. Restore individual items there, then retry."
+        else -> "To undo on $host, restore items on any site, then retry."
     }
-
-    private val source = WeakReference(origin)
-    val origin get() = source.get()
 
     fun renewed(
         items: List<String> = selectors,
         version: Long = sequence,
         blocked: ULong? = limit,
-    ) = InterruptedRestore(host, items, version, blocked, origin, privateMode)
+    ) = InterruptedRestore(host, items, version, blocked, privateMode)
 }
 
 private data class SavedRules(
@@ -119,23 +114,20 @@ private data class SavedRules(
     val clearedSite: Boolean = false,
 )
 
-internal fun matchingBackgroundPages(
-    pages: Sequence<Page>,
-    shown: Page?,
-    privateMode: Boolean,
-    host: String,
-    hostOf: (String?) -> String?,
-): Sequence<Page> = pages.filter { candidate ->
-    candidate !== shown && candidate.isPrivate == privateMode && candidate.state.value.let { it.isLive && hostOf(it.url) == host }
-}.distinctBy { it.id }
-
 internal class ZapWrites {
     private val active = mutableMapOf<String, CompletableDeferred<Unit>>()
     private val versions = mutableMapOf<String, Long>()
 
     fun version(host: String) = versions[host] ?: 0L
 
+    private var noticeMode: Boolean? = false
     private val pending = mutableListOf<InterruptedRestore>()
+
+    fun showNoticesFor(privateMode: Boolean?) {
+        noticeMode = privateMode
+        updateNotice()
+    }
+
     private val notice = MutableStateFlow<InterruptedRestore?>(null)
     val interruptedRestore = notice.asStateFlow()
 
@@ -184,8 +176,8 @@ internal class ZapWrites {
         return next
     }
 
-    fun deferUndo(host: String, change: ZapChange.Cleared, limit: ULong, origin: Page? = null) {
-        offer(InterruptedRestore(host, change.selectors, version(host), limit = limit, origin = origin))
+    fun deferUndo(host: String, change: ZapChange.Cleared, limit: ULong, privateMode: Boolean = false) {
+        offer(InterruptedRestore(host, change.selectors, version(host), limit = limit, privateMode = privateMode))
     }
 
     fun offer(edit: InterruptedRestore) {
@@ -215,7 +207,7 @@ internal class ZapWrites {
     }
 
     private fun updateNotice() {
-        val available = pending.filterNot { it.host in active }
+        val available = pending.filter { it.privateMode == noticeMode && it.host !in active }
         notice.value = available.firstOrNull { !it.atCapacity } ?: available.firstOrNull()
     }
 }
@@ -227,6 +219,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     private val countsFlow = MutableStateFlow<Map<String, Int>>(emptyMap())
     val hiddenCounts: StateFlow<Map<String, Int>> = countsFlow.asStateFlow()
 
+    private val lastSaved = mutableMapOf<String, List<String>>()
     private val writes = ZapWrites()
     internal val interruptedRestore = writes.interruptedRestore
 
@@ -241,6 +234,9 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun watch() {
+        scope.launch {
+            browser.selectedTab.collect { writes.showNoticesFor(it?.isPrivate) }
+        }
         scope.launch {
             browser.shownPage
                 .flatMapLatest { shown -> shown?.state?.map { Triple(shown, it.url, it.loadCompletions) } ?: emptyFlow() }
@@ -311,7 +307,8 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         val current = session ?: return
         val target = page ?: return
         val selector = current.selector ?: return
-        if (state.value?.selector != selector) return
+        val url = target.state.value.url ?: return
+        if (hostOf(url) != current.host || state.value?.selector != selector) return
         mutate(current, target) {
             selectionEpoch++
             val result = elements.restoreForHost(current.host, listOf(selector))
@@ -322,7 +319,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             revision++
             evaluate(target, ZapScripts.mark(null)) {}
             publish(current, 0)
-            val particles = withTimeoutOrNull(500L) { evaluateNow(target, ZapScripts.dissolve(selector)) }
+            val particles = withTimeoutOrNull(500L) { evaluateNow(target, ZapScripts.forDocument(url, ZapScripts.dissolve(selector))) }
             if ((particles?.toIntOrNull() ?: 0) > 0) delay(95L)
             saved
         }
@@ -341,7 +338,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
                     val result = elements.restoreForHost(current.host, change.selectors)
                     SavedRules(result.selectors, change.selectors)
                 } catch (error: CoreException.TooLarge) {
-                    writes.deferUndo(current.host, change, error.limit, target)
+                    writes.deferUndo(current.host, change, error.limit, target.isPrivate)
                     if (session === current) stateFlow.value = state.value?.dropUndo()
                     return@mutate null
                 }
@@ -389,10 +386,10 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
                     if (session === current && showing(target, host)) {
                         stateFlow.value = state.value?.record(ZapChange.Cleared(saved.removed))
                     } else {
-                        writes.offer(InterruptedRestore(host, saved.removed, sequence, origin = target))
+                        writes.offer(InterruptedRestore(host, saved.removed, sequence, privateMode = target.isPrivate))
                     }
                 }
-                applyRules(host, saved.selectors, privateMode = target.isPrivate, origin = target)
+                applyRules(host, saved.selectors, privateMode = target.isPrivate)
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -405,6 +402,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     }
 
     internal fun finishRestoreNotice(edit: InterruptedRestore, undo: Boolean) {
+        if (browser.selectedTab.value?.isPrivate != edit.privateMode) return
         if (!undo) return writes.dismiss(edit)
         if (writes.interruptedRestore.value !== edit || !writes.begin(edit.host, edit.sequence)) {
             browser.notice("Undo unavailable while hidden items are changing.")
@@ -414,7 +412,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             try {
                 val saved = elements.restoreForHost(edit.host, edit.selectors)
                 writes.commit(edit.host, edit.selectors)
-                applyRules(edit.host, saved.selectors, privateMode = edit.privateMode, origin = edit.origin)
+                applyRules(edit.host, saved.selectors, privateMode = edit.privateMode)
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -484,7 +482,9 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (_: Exception) {
-            if (!showing(target, host) || page !== target || session?.host != host) return
+            if (!showing(target, host)) return
+            lastSaved[host]?.let { return applyRules(host, it) }
+            if (page !== target || session?.host != host) return
             val model = state.value ?: return
             stateFlow.value = model.onReadFailure(countsFlow.value[host] ?: 0)
             return
@@ -493,20 +493,12 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         applyRules(host, selectors)
     }
 
-    private fun applyRules(host: String, saved: List<String>, privateMode: Boolean? = null, origin: Page? = null) {
+    private fun applyRules(host: String, saved: List<String>, privateMode: Boolean? = null) {
         val selectors = saved.filter(ZapSelector::isClean)
         countsFlow.value = countsFlow.value + (host to saved.size)
         val target = browser.shownPage.value
-        val script by lazy(LazyThreadSafetyMode.NONE) { ZapScripts.hide(selectors) }
-        if (privateMode != null) {
-            val tabs = browser.snapshot.value
-            val existing = (if (privateMode) tabs.privates else tabs.open).asSequence().mapNotNull { browser.pageOf(it.id) }
-            val pages = sequenceOf(origin, browser.peek.value?.page).filterNotNull() + existing
-            matchingBackgroundPages(pages, target, privateMode, host, ::hostOf).forEach {
-                evaluateRules(it, host, script) {}
-            }
-            if (target?.isPrivate != privateMode) return
-        }
+        if (privateMode != null || host in lastSaved) lastSaved[host] = saved
+        if (privateMode != null && target?.isPrivate != privateMode) return
         if (target == null || !showing(target, host)) return
         val model = state.value
         if (page === target && model?.host == host) {
@@ -514,7 +506,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             stateFlow.value = next
             if (model.highlighted.isNotEmpty() || (privateMode != null && model.selector == null)) return render(target, next)
         }
-        evaluateRules(target, host, script) {}
+        evaluateRules(target, host, ZapScripts.hide(selectors)) {}
     }
 
     private fun evaluateRules(target: Page, host: String, script: String, then: (String?) -> Unit) {
@@ -555,7 +547,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         val request = ++revision
         val selector = current.selector
         val script = if (selector == null) ZapScripts.mark(null) else ZapScripts.markSelection(selector, current.depth)
-        evaluate(target, script) { result ->
+        evaluateRules(target, current.host, script) { result ->
             if (revision == request) publish(current, result?.toIntOrNull() ?: 0)
         }
     }

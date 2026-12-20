@@ -224,10 +224,12 @@ impl Registry {
 
     pub fn consent_changed(&mut self) -> usize {
         self.last_stuck_ns = None;
+        self.reported = 0;
+        self.last_report_ns = [None; KINDS];
         self.end_where(End::Cancelled, |_| true)
     }
 
-    pub fn tick(&mut self, now_ns: u64, mut found: impl FnMut(Stuck)) -> usize {
+    pub fn tick(&mut self, now_ns: u64, sharing: bool, mut found: impl FnMut(Stuck)) -> usize {
         let mut ended = 0;
         for index in 0..SLOTS {
             let Some(live) = self.slots[index] else {
@@ -240,7 +242,7 @@ impl Registry {
             self.tally.stuck += 1;
             self.last_stuck_ns = Some(now_ns);
             ended += 1;
-            let reported = self.admit(live.kind, now_ns);
+            let reported = sharing && self.admit(live.kind, now_ns);
             found(Stuck {
                 kind: live.kind,
                 stage: live.stage,

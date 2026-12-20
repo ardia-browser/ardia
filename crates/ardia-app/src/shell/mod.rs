@@ -140,7 +140,8 @@ fn open_placeholder_with_focus(
         window,
         title: SharedString::from(title.to_owned()),
     };
-    let handle = cx.open_window(options, move |_, cx| {
+    let handle = cx.open_window(options, move |window, cx| {
+        ardia_ui::window_health::watch_frames(window);
         cx.new(move |cx| {
             cx.on_release(|view: &mut PlaceholderView, _| {
                 crate::window_roles::forget_floating(view.window.as_ref())

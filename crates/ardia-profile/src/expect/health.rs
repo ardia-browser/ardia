@@ -39,7 +39,7 @@ pub struct Frames {
 #[derive(Clone, Copy, Debug)]
 struct Row {
     window: u64,
-    category: Category,
+    category: Option<Category>,
     health: Health,
     frames: Frames,
 }
@@ -64,16 +64,21 @@ impl Table {
         self.rows.len()
     }
 
-    pub fn opened(&mut self, window: u64, category: Category) {
-        let row = Row {
-            window,
-            category,
-            health: Health::default(),
-            frames: Frames::default(),
-        };
+    pub fn opened(&mut self, window: u64, category: Category) -> bool {
         match self.row(window) {
-            Some(slot) => *slot = row,
-            None => self.rows.push(row),
+            Some(row) => {
+                row.category = Some(category);
+                row.frames.count > 0
+            }
+            None => {
+                self.rows.push(Row {
+                    window,
+                    category: Some(category),
+                    health: Health::default(),
+                    frames: Frames::default(),
+                });
+                false
+            }
         }
     }
 
@@ -98,26 +103,40 @@ impl Table {
     }
 
     pub fn presented(&mut self, window: u64, at_ns: u64) {
-        if let Some(row) = self.row(window) {
+        if self.row(window).is_none() {
+            self.rows.push(Row {
+                window,
+                category: None,
+                health: Health::default(),
+                frames: Frames::default(),
+            });
+        }
+        if let Some(row) = self.row(window).filter(|row| at_ns > row.frames.last_ns) {
             row.frames.count = row.frames.count.saturating_add(1);
             row.frames.last_ns = at_ns;
         }
     }
 
     pub fn category(&self, window: u64) -> Option<Category> {
-        self.find(window).map(|row| row.category)
+        self.find(window).and_then(|row| row.category)
     }
 
     pub fn snapshot(&self, window: u64, now_ns: u64) -> Option<Map<String, Value>> {
-        self.find(window).map(|row| describe(row, now_ns))
+        self.find(window)
+            .filter(|row| row.category.is_some())
+            .map(|row| describe(row, now_ns))
     }
 
     pub fn all(&self, now_ns: u64) -> Vec<Map<String, Value>> {
-        let mut rows: Vec<&Row> = self.rows.iter().collect();
+        let mut rows: Vec<&Row> = self
+            .rows
+            .iter()
+            .filter(|row| row.category.is_some())
+            .collect();
         rows.sort_by_key(|row| {
             Category::ALL
                 .iter()
-                .position(|category| *category == row.category)
+                .position(|category| Some(*category) == row.category)
         });
         rows.into_iter().map(|row| describe(row, now_ns)).collect()
     }
@@ -141,7 +160,10 @@ fn describe(row: &Row, now_ns: u64) -> Map<String, Value> {
     let drawn = row.frames.count > 0;
     let last_frame_age_ms = drawn.then(|| now_ns.saturating_sub(row.frames.last_ns) / 1_000_000);
     Map::from_iter([
-        ("category".into(), row.category.name().into()),
+        (
+            "category".into(),
+            row.category.map_or("unknown", Category::name).into(),
+        ),
         ("platform_key".into(), platform.key.into()),
         ("platform_main".into(), platform.main.into()),
         ("gpui_active".into(), focus.gpui_active.into()),

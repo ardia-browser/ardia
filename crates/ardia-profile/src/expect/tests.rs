@@ -33,6 +33,12 @@ const STUCK_FIELDS: [&str; 17] = [
     "queued_keys",
 ];
 
+fn sharing() -> Watchdog {
+    let mut watchdog = Watchdog::new();
+    watchdog.drain(1, ON);
+    watchdog
+}
+
 fn surface(category: Category, window: u64) -> Surface {
     Surface { category, window }
 }
@@ -80,7 +86,7 @@ fn name_is_enum(name: &str, value: &Value) -> bool {
 
 #[test]
 fn a_private_window_that_draws_in_time_reports_nothing() {
-    let mut watchdog = Watchdog::new();
+    let mut watchdog = sharing();
     watchdog.window_opened(7, Category::Private, T0);
     watchdog.presented(7, T0 + 1_900 * MS);
     assert!(watchdog.drain(T0 + 10_000 * MS, ON).is_empty());
@@ -89,7 +95,7 @@ fn a_private_window_that_draws_in_time_reports_nothing() {
 
 #[test]
 fn a_private_window_with_no_first_frame_is_reported_once_at_two_seconds() {
-    let mut watchdog = Watchdog::new();
+    let mut watchdog = sharing();
     watchdog.window_opened(7, Category::Private, T0);
     watchdog.health.update(7, |health| {
         health.platform.key = true;
@@ -114,7 +120,7 @@ fn a_private_window_with_no_first_frame_is_reported_once_at_two_seconds() {
 
 #[test]
 fn focus_follow_is_fulfilled_by_ardia_focus_or_reported_after_half_a_second() {
-    let mut watchdog = Watchdog::new();
+    let mut watchdog = sharing();
     let main = surface(Category::Main, 3);
     watchdog.expect(Kind::FocusFollow, main, T0);
     watchdog
@@ -135,7 +141,7 @@ fn focus_follow_is_fulfilled_by_ardia_focus_or_reported_after_half_a_second() {
 
 #[test]
 fn submit_navigate_is_fulfilled_at_the_coordinator_or_reported_with_its_stage() {
-    let mut watchdog = Watchdog::new();
+    let mut watchdog = sharing();
     let private = surface(Category::Private, 9);
     let token = watchdog
         .expect(Kind::SubmitNavigate, private, T0)
@@ -164,7 +170,7 @@ fn submit_navigate_is_fulfilled_at_the_coordinator_or_reported_with_its_stage() 
 
 #[test]
 fn a_second_enter_before_the_first_lands_is_a_frustration_tagged_with_the_expectation() {
-    let mut watchdog = Watchdog::new();
+    let mut watchdog = sharing();
     let main = surface(Category::Main, 1);
     watchdog.expect(Kind::SubmitNavigate, main, T0);
     watchdog.expect(Kind::SubmitNavigate, main, T0 + 100 * MS);
@@ -186,14 +192,14 @@ fn reports_cool_down_per_kind_and_stop_at_the_session_cap() {
     for window in 0..40 {
         registry.expect(Kind::FocusFollow, surface(Category::Main, window), now);
         now += Kind::FocusFollow.deadline_ns();
-        registry.tick(now, |stuck| reported += usize::from(stuck.reported));
+        registry.tick(now, true, |stuck| reported += usize::from(stuck.reported));
     }
     assert_eq!(reported, 1);
     for round in 0..(u64::from(SESSION_CAP) * 2) {
         now += COOLDOWN_NS;
         let kind = Kind::ALL[(round % 3) as usize];
         registry.expect(kind, surface(Category::Little, 100 + round), now);
-        registry.tick(now + kind.deadline_ns(), |stuck| {
+        registry.tick(now + kind.deadline_ns(), true, |stuck| {
             reported += usize::from(stuck.reported)
         });
     }
@@ -226,19 +232,19 @@ fn a_gate_reports_its_oldest_waiter_once_with_depth() {
     let first = gates.enter(Gate::OmniboxIndex, T0);
     gates.enter(Gate::OmniboxIndex, T0 + 500 * MS);
     let mut sent = Vec::new();
-    gates.tick(T0 + 1_999 * MS, |fields| sent.push(fields));
+    gates.tick(T0 + 1_999 * MS, true, |fields| sent.push(fields));
     assert!(sent.is_empty());
     assert_eq!(gates.next_due(), Some(T0 + gate::STUCK_AFTER_NS));
-    gates.tick(T0 + 2_000 * MS, |fields| sent.push(fields));
+    gates.tick(T0 + 2_000 * MS, true, |fields| sent.push(fields));
     assert_eq!(
         Value::Array(sent.drain(..).map(Value::Object).collect()),
         json!([{"gate": "omnibox_pending_index", "oldest_ms": 2000, "depth": 2}])
     );
-    gates.tick(T0 + 9_000 * MS, |fields| sent.push(fields));
+    gates.tick(T0 + 9_000 * MS, true, |fields| sent.push(fields));
     assert!(sent.is_empty());
     gates.leave(Gate::OmniboxIndex, first);
     assert_eq!(gates.depth(Gate::OmniboxIndex), 1);
-    gates.tick(T0 + 9_000 * MS, |fields| sent.push(fields));
+    gates.tick(T0 + 9_000 * MS, true, |fields| sent.push(fields));
     assert!(sent.is_empty(), "the next waiter is inside the cooldown");
     for _ in 0..gates::TRACKED + 4 {
         gates.enter(Gate::SwitchHold, T0);
@@ -248,7 +254,7 @@ fn a_gate_reports_its_oldest_waiter_once_with_depth() {
 
 #[test]
 fn closing_a_window_soon_after_opening_it_and_quitting_after_a_stuck_window_are_noted() {
-    let mut watchdog = Watchdog::new();
+    let mut watchdog = sharing();
     watchdog.window_opened(5, Category::Main, T0);
     watchdog.presented(5, T0 + 10 * MS);
     watchdog.window_closed(5, T0 + 4_000 * MS);
@@ -303,7 +309,7 @@ fn a_consent_change_drops_gate_waiters_entered_before_it() {
     assert_eq!(gates.depth(Gate::SwitchHold), 0);
     assert_eq!(gates.next_due(), None);
     let mut sent = Vec::new();
-    gates.tick(T0 + 10_000 * MS, |fields| sent.push(fields));
+    gates.tick(T0 + 10_000 * MS, true, |fields| sent.push(fields));
     assert!(
         sent.is_empty(),
         "work seen before consent is never reported"
@@ -312,7 +318,7 @@ fn a_consent_change_drops_gate_waiters_entered_before_it() {
     gates.leave(Gate::PageFirst, earlier);
     gates.leave(Gate::SwitchHold, untracked_earlier);
     assert_eq!(gates.depth(Gate::PageFirst), 1);
-    gates.tick(T0 + 12_000 * MS, |fields| sent.push(fields));
+    gates.tick(T0 + 12_000 * MS, true, |fields| sent.push(fields));
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0]["gate"], "page_first");
     assert_eq!(sent[0]["depth"], 1);
@@ -398,7 +404,7 @@ fn debug_windows_keeps_a_row_for_every_open_window_past_any_fixed_limit() {
 
 #[test]
 fn a_cancelled_queued_submit_never_reports_after_its_deadline() {
-    let mut watchdog = Watchdog::new();
+    let mut watchdog = sharing();
     let main = surface(Category::Main, 21);
     watchdog.expect(Kind::SubmitNavigate, main, T0);
     watchdog
@@ -419,7 +425,7 @@ fn releasing_a_reported_gate_waiter_exposes_the_next_overdue_one() {
     let first = gates.enter(Gate::OmniboxIndex, T0);
     gates.enter(Gate::OmniboxIndex, T0 + 100 * MS);
     let mut sent = Vec::new();
-    gates.tick(T0 + 2_000 * MS, |fields| sent.push(fields));
+    gates.tick(T0 + 2_000 * MS, true, |fields| sent.push(fields));
     assert_eq!(sent.len(), 1);
     assert_eq!(gates.next_due(), None, "the reported waiter hides the rest");
     gates.leave(Gate::OmniboxIndex, first);
@@ -434,6 +440,7 @@ fn dropping_a_reported_gate_waiter_wakes_the_reporter_for_the_next_one() {
     crate::record::reset_for_tests();
     reset_for_tests();
     let clock = crate::record::freeze_clock(T0);
+    drain(crate::now_ns(), ON);
     let first = gate::hold(Gate::ContentRules);
     clock.advance(std::time::Duration::from_millis(100));
     let second = gate::hold(Gate::ContentRules);
@@ -458,7 +465,7 @@ fn frustration_counts_stay_bounded_per_signal() {
     let mut sent = 0;
     for _ in 0..100 {
         frustration.note(Signal::DockWhileActive, None);
-        frustration.drain(|_| sent += 1);
+        frustration.drain(true, |_| sent += 1);
     }
     assert_eq!(sent, 20);
 }
@@ -497,6 +504,7 @@ fn the_reporter_thread_sends_app_stuck_through_the_consented_sink() {
         std::sync::Arc::new(|| Some("epoch".to_owned())),
         std::sync::Arc::new(move |name, fields, _| seen.lock().unwrap().push((name, fields))),
     );
+    drain(T0, Delivery::On("epoch"));
     window_opened(42, Category::Private);
     let started = std::time::Instant::now();
     let reporter = std::thread::spawn(move || {
@@ -527,4 +535,108 @@ fn the_reporter_thread_sends_app_stuck_through_the_consented_sink() {
     assert_eq!(stuck.len(), 1);
     assert_eq!(stuck[0].1["window_kind"], "private");
     assert_eq!(stuck[0].1["kind"], "window_first_frame");
+}
+
+#[test]
+fn a_new_consent_epoch_seen_at_drain_drops_earlier_observations_atomically() {
+    let mut watchdog = sharing();
+    watchdog.gates.enter(Gate::PageFirst, T0);
+    watchdog.expect(Kind::FocusFollow, surface(Category::Private, 2), T0);
+    watchdog.note(Signal::DockWhileActive);
+    assert!(
+        watchdog
+            .drain(T0 + 5_000 * MS, Delivery::On("next"))
+            .is_empty(),
+        "everything seen before the reporter learned the new epoch is dropped with it"
+    );
+    watchdog.gates.enter(Gate::PageFirst, T0 + 5_000 * MS);
+    let events = watchdog.drain(T0 + 7_000 * MS, Delivery::On("next"));
+    assert_eq!(named(&events, GATE_EVENT).len(), 1);
+}
+
+#[test]
+fn misses_while_sharing_is_off_spend_no_report_budget() {
+    let mut registry = Registry::new();
+    let mut now = T0;
+    for window in 0..u64::from(SESSION_CAP) * 2 {
+        registry.expect(Kind::FocusFollow, surface(Category::Main, window), now);
+        now += COOLDOWN_NS;
+        registry.tick(now, false, |stuck| assert!(!stuck.reported));
+    }
+    registry.expect(Kind::FocusFollow, surface(Category::Main, 99), now);
+    let mut reported = 0;
+    registry.tick(now + COOLDOWN_NS, true, |stuck| {
+        reported += usize::from(stuck.reported)
+    });
+    assert_eq!(reported, 1);
+
+    let mut watchdog = Watchdog::new();
+    watchdog.note(Signal::DockWhileActive);
+    assert!(watchdog.drain(T0, Delivery::Off).is_empty());
+    assert!(!watchdog.frustration.has_pending());
+}
+
+#[test]
+fn a_consent_change_frees_the_gate_slots_its_earlier_waiters_held() {
+    let mut gates = Gates::new();
+    for _ in 0..gates::TRACKED {
+        gates.enter(Gate::SwitchHold, T0);
+    }
+    gates.consent_changed();
+    let fresh: Vec<_> = (0..gates::TRACKED)
+        .map(|_| gates.enter(Gate::SwitchHold, T0 + 1_000 * MS))
+        .collect();
+    assert_eq!(gates.depth(Gate::SwitchHold), gates::TRACKED as u32);
+    let mut sent = Vec::new();
+    gates.tick(T0 + 3_000 * MS, true, |fields| sent.push(fields));
+    assert_eq!(sent[0]["oldest_ms"], 2_000);
+    for entry in fresh {
+        gates.leave(Gate::SwitchHold, entry);
+    }
+    assert_eq!(gates.depth(Gate::SwitchHold), 0);
+}
+
+#[test]
+fn a_launch_window_that_drew_before_it_was_registered_is_not_reported() {
+    let mut watchdog = sharing();
+    watchdog.presented(9, T0);
+    watchdog.window_opened(9, Category::Main, T0 + MS);
+    assert!(watchdog.drain(T0 + 5_000 * MS, ON).is_empty());
+    let row = watchdog.health.snapshot(9, T0 + 5_000 * MS).unwrap();
+    assert_eq!(row["frame_count"], 1);
+    assert_eq!(row["first_frame_drawn"], true);
+    assert!(watchdog.health.snapshot(10, T0).is_none());
+    watchdog.presented(10, T0);
+    assert!(
+        watchdog.health.all(T0).len() == 1,
+        "a window seen only through its frames isn't listed until it is registered"
+    );
+}
+
+#[test]
+fn launch_marker_signals_never_borrow_a_new_window_expectation() {
+    let marker = frustration::exit_marker(50_000, true, "epoch").unwrap();
+    let mut watchdog = sharing();
+    watchdog.window_opened(3, Category::Main, T0);
+    watchdog.carry(read_exit_marker(&marker, 55_000), T0);
+    let events = watchdog.drain(T0 + MS, ON);
+    let noted = named(&events, FRUSTRATION_EVENT);
+    assert_eq!(noted.len(), 2);
+    assert!(noted.iter().all(|fields| fields["during"] == "none"));
+}
+
+#[test]
+fn a_repeated_enter_on_a_silent_provider_is_still_reported() {
+    let mut watchdog = sharing();
+    let main = surface(Category::Main, 31);
+    watchdog.expect(Kind::SubmitNavigate, main, T0);
+    watchdog
+        .registry
+        .advance_where(Kind::SubmitNavigate, Stage::Provider, |s| s.window == 31);
+    watchdog.expect(Kind::SubmitNavigate, main, T0 + 400 * MS);
+    let events = watchdog.drain(T0 + 1_000 * MS, ON);
+    let stuck = named(&events, STUCK_EVENT);
+    assert_eq!(stuck.len(), 1);
+    assert_eq!(stuck[0]["stage"], "provider");
+    assert_eq!(named(&events, FRUSTRATION_EVENT).len(), 1);
 }

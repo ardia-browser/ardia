@@ -4985,3 +4985,24 @@ test("private windows register dead-click watching, not only regular ones", () =
     assert.doesNotMatch(body, /if regular \{[^}]*dead_click::watch\(/, `${path} ${name} watches dead clicks in private windows too`);
   }
 });
+
+test("every window Ardia opens and tracks feeds its presented frames to the watchdog", () => {
+  const builders = [
+    "crates/ardia-ui/src/lib.rs",
+    "crates/ardia-ui/src/little_search.rs",
+    "crates/ardia-ui/src/onboarding/intro_window.rs",
+    "crates/ardia-app/src/shell/mod.rs",
+  ];
+  let opened = 0;
+  for (const path of builders) {
+    const code = production(read(path));
+    for (const open of code.matchAll(/cx\.open_window\(/g)) {
+      opened += 1;
+      const builder = code.slice(open.index, open.index + 400);
+      assert.match(builder, /window_health::watch_frames\(window\);/, `${path} installs the frame-health hook inside the window builder at offset ${open.index}`);
+    }
+  }
+  assert.ok(opened >= 9, "every tracked window builder is checked");
+  assert.doesNotMatch(production(read("crates/ardia-profile/src/record/frames.rs")), /expect::presented/, "frames reach the watchdog only through window_health::watch_frames, so profiled windows aren't counted twice");
+});
+

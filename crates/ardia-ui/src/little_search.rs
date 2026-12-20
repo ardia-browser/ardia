@@ -136,6 +136,7 @@ pub fn open(
         if regular {
             crate::profiled::watch_window(ardia_profile::FrameSlot::Little, window, cx);
         }
+        crate::window_health::watch_frames(window);
         crate::press_telemetry::dead_click::watch(
             window,
             Some(host.store()),

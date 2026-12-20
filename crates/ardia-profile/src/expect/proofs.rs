@@ -49,7 +49,7 @@ fn every_expectation_ends_at_most_once_without_leaks() {
                 let by: u64 = kani::any();
                 kani::assume(by <= 3_000_000_000);
                 now += by;
-                registry.tick(now, |_| {});
+                registry.tick(now, true, |_| {});
             }
             4 => {
                 let window: u64 = kani::any();

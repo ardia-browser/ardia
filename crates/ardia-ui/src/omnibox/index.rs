@@ -379,6 +379,42 @@ mod submit_wait_tests {
     }
 
     #[gpui::test]
+    fn a_second_enter_while_a_provider_answers_keeps_the_first_submit_waiting(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let window = u64::MAX - 10;
+            let mut panel = CommandPanel::new(cx);
+            panel.scope = Some(ardia_state::omnibox::site_search::SearchScope {
+                kind: ardia_state::omnibox::site_search::ScopeKind::Provider,
+                name: "provider".into(),
+                host: String::new(),
+                url: String::new(),
+                engine_id: None,
+                provider_id: Some("provider".into()),
+                custom_site_id: None,
+                brand_color: None,
+            });
+            panel.typed = "query".into();
+            let surface = Surface {
+                category: Category::Main,
+                window,
+            };
+            for _ in 0..2 {
+                expect::expect(Kind::SubmitNavigate, surface).expect("the registry has room");
+                assert!(panel.wait_for_provider_on_enter(super::super::Disposition::Current));
+                assert_eq!(panel.submit_waiting(), Some(expect::Stage::Provider));
+                panel.await_submit(window);
+            }
+            assert_eq!(
+                expect::cancel_window(Kind::SubmitNavigate, window),
+                1,
+                "replacing the provider wait must not cancel the submit it carries"
+            );
+        });
+    }
+
+    #[gpui::test]
     fn dismissing_or_resetting_the_bar_cancels_the_submit_its_queue_held(
         cx: &mut gpui::TestAppContext,
     ) {

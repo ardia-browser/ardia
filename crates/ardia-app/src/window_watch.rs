@@ -34,7 +34,7 @@ pub(crate) fn utility_category(kind: UtilityWindowKind) -> Category {
 pub(crate) fn utility_opened(handle: AnyWindowHandle, kind: UtilityWindowKind, cx: &mut App) {
     match kind {
         UtilityWindowKind::Settings => opened(handle, Category::Settings, cx),
-        _ => expect::window_tracked(handle.window_id().as_u64(), utility_category(kind)),
+        _ => tracked(handle, utility_category(kind)),
     }
 }
 
@@ -49,6 +49,10 @@ pub(crate) fn little_search_opened(handle: AnyWindowHandle, coordinator: &AppCoo
     } else {
         Category::Little
     };
+    tracked(handle, category);
+}
+
+fn tracked(handle: AnyWindowHandle, category: Category) {
     expect::window_tracked(handle.window_id().as_u64(), category);
 }
 

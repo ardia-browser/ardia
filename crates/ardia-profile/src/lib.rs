@@ -96,7 +96,6 @@ pub(crate) fn wake_reporter() {
 }
 
 pub fn notify_consent_change() {
-    expect::consent_changed();
     wake_reporter();
 }
 

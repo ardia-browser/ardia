@@ -430,7 +430,6 @@ pub(crate) fn record_frame(slot: FrameSlot, window: u64, frame: &PresentedFrame,
     offer_culprit(Culprit::Frame(slot), total_us);
     settle_opens(window, end_ns, deciding.is_some());
     drop(deciding);
-    crate::expect::presented(window, end_ns);
     if trace::on() {
         let draw_start = ns_at(frame.draw_start);
         trace::push(slot.trace_name(FrameMetric::Frame), draw_start, total);

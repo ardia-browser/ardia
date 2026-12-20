@@ -66,6 +66,7 @@ impl BrowserWindowView {
         }
         let end = SubmitEnd::of(submitted, &Outcome::Stay, self.panel.submit_waiting());
         self.finish_submit(end, window);
+        self.note_queued_keys(window);
         true
     }
 
@@ -84,8 +85,11 @@ impl BrowserWindowView {
             }
             SubmitEnd::Untouched => {}
         }
+    }
+
+    fn note_queued_keys(&self, window: &Window) {
         let queued = u32::try_from(self.panel.queued_keys()).unwrap_or(u32::MAX);
-        expect::update_health(number, |health| health.queued_keys = queued);
+        expect::update_health(window_number(window), |health| health.queued_keys = queued);
     }
 
     pub(super) fn run_submitted(
@@ -103,6 +107,7 @@ impl BrowserWindowView {
         if end == SubmitEnd::Reached {
             self.finish_submit(end, window);
         }
+        self.note_queued_keys(window);
     }
 }
 

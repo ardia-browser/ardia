@@ -126,6 +126,7 @@ pub fn open_browser_window(
         if regular {
             profiled::watch_main_window(id.as_str(), window, cx);
         }
+        crate::window_health::watch_frames(window);
         dead_click::watch(
             window,
             Some(view_host.store()),
@@ -200,6 +201,7 @@ pub fn open_little_ardia_window(
         if regular {
             profiled::watch_window(ardia_profile::FrameSlot::Little, window, cx);
         }
+        crate::window_health::watch_frames(window);
         dead_click::watch(
             window,
             Some(view_host.store()),
@@ -290,6 +292,7 @@ pub fn open_settings_window_with_focus(
     settings::section_telemetry::note_open_asked();
     let handle = cx.open_window(options, move |window, cx| {
         profiled::watch_window(ardia_profile::FrameSlot::Settings, window, cx);
+        crate::window_health::watch_frames(window);
         dead_click::watch(window, Some(host.store()), Surface::Settings);
         cx.new(|cx| settings::SettingsWindowView::new(host, window, cx))
     })?;
@@ -320,6 +323,7 @@ pub fn open_plugin_inspector_window(cx: &mut App) -> anyhow::Result<AnyWindowHan
     );
     let handle = cx.open_window(options, |window, cx| {
         profiled::watch_window(ardia_profile::FrameSlot::Settings, window, cx);
+        crate::window_health::watch_frames(window);
         dead_click::watch(window, None, Surface::Inspector);
         cx.new(plugins::inspector::PluginInspectorView::new)
     })?;
@@ -361,6 +365,7 @@ fn open_import(
     options.kind = window::floating_kind_on(crate::platform::current(cx));
     let handle = cx.open_window(options, move |window, cx| {
         profiled::watch_window(ardia_profile::FrameSlot::Settings, window, cx);
+        crate::window_health::watch_frames(window);
         dead_click::watch(window, Some(host.store()), Surface::Import);
         cx.new(|cx| import::ImportWindowView::new(host, window, cx))
     })?;
@@ -410,6 +415,7 @@ fn open_setup(
     }
     let handle = cx.open_window(options, move |window, cx| {
         profiled::watch_window(ardia_profile::FrameSlot::Onboarding, window, cx);
+        crate::window_health::watch_frames(window);
         dead_click::watch(window, Some(host.store()), Surface::Onboarding);
         cx.new(|cx| onboarding::OnboardingWindowView::open(host, picker, window, cx))
     })?;

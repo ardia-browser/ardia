@@ -1288,12 +1288,13 @@ impl CommandPanel {
         };
         let consent = ardia_telemetry::counts::consent_in_scope();
         ardia_telemetry::counts::add_for(consent.as_ref(), "omnibox_provider_enter_waits", 1);
+        let submit = self.provider_enter.take().map(|earlier| earlier.submit);
         self.provider_enter = Some(ProviderEnter {
             typed: self.typed.clone(),
             scope: scope.clone(),
             disposition,
             consent,
-            submit: index::SubmitWait::default(),
+            submit: submit.unwrap_or_default(),
         });
         true
     }

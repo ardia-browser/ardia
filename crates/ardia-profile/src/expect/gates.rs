@@ -118,9 +118,13 @@ impl Gates {
 
     pub fn consent_changed(&mut self) {
         self.period = self.period.wrapping_add(1);
+        self.reported = 0;
         for queue in &mut self.queues {
+            queue.entries = [None; TRACKED];
             queue.untracked_earlier = queue.untracked_earlier.saturating_add(queue.untracked);
             queue.untracked = 0;
+            queue.reported_serial = None;
+            queue.last_report_ns = None;
         }
     }
 
@@ -176,7 +180,7 @@ impl Gates {
             .min()
     }
 
-    pub fn tick(&mut self, now_ns: u64, mut found: impl FnMut(Map<String, Value>)) {
+    pub fn tick(&mut self, now_ns: u64, sharing: bool, mut found: impl FnMut(Map<String, Value>)) {
         let period = self.period;
         for gate in Gate::ALL {
             let queue = &mut self.queues[gate as usize];
@@ -188,7 +192,8 @@ impl Gates {
                 continue;
             }
             queue.reported_serial = Some(serial);
-            if self.reported >= SESSION_CAP
+            if !sharing
+                || self.reported >= SESSION_CAP
                 || queue
                     .last_report_ns
                     .is_some_and(|last| now_ns.saturating_sub(last) < COOLDOWN_NS)

@@ -83,7 +83,7 @@ impl World {
             }
             Op::Tick(by) => {
                 self.now += by;
-                self.registry.tick(self.now, |_| stuck += 1);
+                self.registry.tick(self.now, true, |_| stuck += 1);
             }
             Op::Close(window) => {
                 self.registry.window_closed(window);

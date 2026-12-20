@@ -183,6 +183,7 @@ pub(crate) fn watch(window: &Window, store: Option<&Arc<BrowserStore>>, surface:
     let mut tracker = Tracker::default();
     let mut pending = None;
     let last = Arc::new(parking_lot::Mutex::new(None));
+    let repeated = Arc::new(parking_lot::Mutex::new(None));
     window
         .on_control_click(move |event, window, cx| {
             drop(pending.take());
@@ -216,6 +217,7 @@ pub(crate) fn watch(window: &Window, store: Option<&Arc<BrowserStore>>, surface:
             let wait = cx.background_executor().timer(GRACE);
             let scope = ardia_telemetry::scope::Carried::here();
             let last = Arc::clone(&last);
+            let repeated = Arc::clone(&repeated);
             let store = store.clone();
             pending = Some(cx.background_executor().spawn(async move {
                 wait.await;
@@ -229,7 +231,9 @@ pub(crate) fn watch(window: &Window, store: Option<&Arc<BrowserStore>>, surface:
                     {
                         return;
                     }
-                    if attempt.attempts == REPEATED {
+                    if attempt.attempts >= REPEATED
+                        && repeated.lock().replace(attempt.began) != Some(attempt.began)
+                    {
                         ardia_profile::expect::note(ardia_profile::expect::Signal::DeadClickRepeat);
                     }
                     let mut last = last.lock();

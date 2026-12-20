@@ -44,6 +44,7 @@ pub(crate) struct Watchdog {
     carried: Option<frustration::Carried>,
     carried_until_ns: u64,
     carried_retry_ns: Option<u64>,
+    epoch: Option<String>,
 }
 
 impl Watchdog {
@@ -56,7 +57,21 @@ impl Watchdog {
             carried: None,
             carried_until_ns: 0,
             carried_retry_ns: None,
+            epoch: None,
         }
+    }
+
+    fn follow_consent(&mut self, delivery: Delivery<'_>) -> bool {
+        let sharing = match delivery {
+            Delivery::Unwired => return false,
+            Delivery::Off => None,
+            Delivery::On(epoch) => Some(epoch),
+        };
+        if self.epoch.as_deref() != sharing {
+            self.consent_changed();
+            self.epoch = sharing.map(str::to_owned);
+        }
+        sharing.is_some()
     }
 
     fn carry(&mut self, carried: Option<frustration::Carried>, now_ns: u64) {
@@ -79,7 +94,7 @@ impl Watchdog {
         match delivery {
             Delivery::On(epoch) if epoch == carried.epoch => {
                 for signal in carried.signals.into_iter().flatten() {
-                    self.note(signal);
+                    self.frustration.note(signal, None);
                 }
             }
             Delivery::On(_) => {}
@@ -118,10 +133,12 @@ impl Watchdog {
     }
 
     fn window_opened(&mut self, window: u64, category: Category, now_ns: u64) {
-        self.health.opened(window, category);
+        let drawn = self.health.opened(window, category);
         self.frustration.window_opened(window, now_ns);
-        self.registry
-            .expect(Kind::WindowFirstFrame, Surface { category, window }, now_ns);
+        if !drawn {
+            self.registry
+                .expect(Kind::WindowFirstFrame, Surface { category, window }, now_ns);
+        }
     }
 
     fn window_closed(&mut self, window: u64, now_ns: u64) {
@@ -143,18 +160,19 @@ impl Watchdog {
         now_ns: u64,
         delivery: Delivery<'_>,
     ) -> Vec<(&'static str, Map<String, Value>)> {
+        let sharing = self.follow_consent(delivery);
         self.deliver_carried(now_ns, delivery);
         let mut events = Vec::new();
         let health = &self.health;
-        self.registry.tick(now_ns, |stuck| {
+        self.registry.tick(now_ns, sharing, |stuck| {
             if stuck.reported {
                 events.push((STUCK_EVENT, stuck_fields(&stuck, health, now_ns)));
             }
         });
         self.gates
-            .tick(now_ns, |fields| events.push((GATE_EVENT, fields)));
+            .tick(now_ns, sharing, |fields| events.push((GATE_EVENT, fields)));
         self.frustration
-            .drain(|fields| events.push((FRUSTRATION_EVENT, fields)));
+            .drain(sharing, |fields| events.push((FRUSTRATION_EVENT, fields)));
         events
     }
 
@@ -319,14 +337,12 @@ pub fn windows_json() -> Value {
     Value::Array(rows.into_iter().map(Value::Object).collect())
 }
 
-pub(crate) fn presented(window: u64, at_ns: u64) {
-    if window != 0 {
-        WATCHDOG.lock().presented(window, at_ns);
+pub fn frame_presented(window: u64, submitted_at: std::time::Instant) {
+    if ENABLED && window != 0 {
+        WATCHDOG
+            .lock()
+            .presented(window, crate::record::ns_at(submitted_at));
     }
-}
-
-pub(crate) fn consent_changed() {
-    WATCHDOG.lock().consent_changed();
 }
 
 pub(crate) fn due_in_ns(now_ns: u64) -> Option<u64> {

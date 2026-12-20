@@ -61,6 +61,7 @@ impl Frustration {
     pub fn consent_changed(&mut self) {
         self.pending = [None; PENDING];
         self.opened = [None; OPEN_WINDOWS];
+        self.sent = [0; SIGNALS];
     }
 
     pub fn has_pending(&self) -> bool {
@@ -68,15 +69,13 @@ impl Frustration {
     }
 
     pub fn note(&mut self, signal: Signal, during: Option<Kind>) -> bool {
-        let sent = &mut self.sent[signal as usize];
-        if *sent >= PER_SIGNAL_CAP {
+        if self.sent[signal as usize] >= PER_SIGNAL_CAP {
             return false;
         }
         let Some(slot) = self.pending.iter_mut().find(|slot| slot.is_none()) else {
             self.dropped = self.dropped.saturating_add(1);
             return false;
         };
-        *sent += 1;
         *slot = Some((signal, during));
         true
     }
@@ -110,14 +109,20 @@ impl Frustration {
         now_ns.saturating_sub(opened_at) < CLOSE_SOON_NS
     }
 
-    pub fn drain(&mut self, mut found: impl FnMut(Map<String, Value>)) {
+    pub fn drain(&mut self, sharing: bool, mut found: impl FnMut(Map<String, Value>)) {
         for slot in &mut self.pending {
-            if let Some((signal, during)) = slot.take() {
-                found(Map::from_iter([
-                    ("signal".into(), signal.name().into()),
-                    ("during".into(), during.map_or("none", Kind::name).into()),
-                ]));
+            let Some((signal, during)) = slot.take() else {
+                continue;
+            };
+            let sent = &mut self.sent[signal as usize];
+            if !sharing || *sent >= PER_SIGNAL_CAP {
+                continue;
             }
+            *sent += 1;
+            found(Map::from_iter([
+                ("signal".into(), signal.name().into()),
+                ("during".into(), during.map_or("none", Kind::name).into()),
+            ]));
         }
     }
 }

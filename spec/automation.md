@@ -544,6 +544,13 @@ the data dir (`air-traffic.json`, version 2: an ordered `rules` list and a `fall
   in the rule's profile, and its row in Settings says the group isn't open. A copy of the group in a window that is closing
   doesn't count. The parser drops a `groupKey` without a profile or with another `open`, so the rule keeps working as a
   plain tab.
+- **Which window.** A rule that opens a profile as a plain tab opens it in the main window used last, the one a link no
+  rule takes lands in, and pages that window to the profile when it shows another. A background window that already
+  shows the profile doesn't take the link and doesn't come forward (#2649: with the older window in use on one profile
+  and a newer one on the rule's profile, the link used to land in the newer one). Everything Else's plain tab and a
+  route hook's that names no window do the same. Three things keep their own window: a tab group rule keeps the group's
+  copy above, a route hook that names a window keeps it, and a private window in front still takes a web link that
+  Everything Else would send (a rule beats it). With no main window open a new one opens with the link.
 - **No approval.** The user makes these rules in Settings, so they count as approved. hooks.json route hooks still need
   approval in Advanced › Automation; the pane lists them read-only with their state.
 - **The hold.** An enabled rule or an Everything Else choice turns the incoming-link hold on, reported again on every

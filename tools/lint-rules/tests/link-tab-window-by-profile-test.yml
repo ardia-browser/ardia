@@ -1,0 +1,13 @@
+id: link-tab-window-by-profile
+valid:
+  - "fn tab(state: &BrowserState, profile: ProfileId) -> LinkPlan { match state.main_window_for(None) { Some(window) => LinkPlan::NewTab { window: window.clone(), profile, group: None }, None => LinkPlan::NewWindow { kind: WindowKind::Main, profile } } }"
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn shown(state: &BrowserState, profile: &ProfileId) -> Option<WindowId> {
+            state.main_window_for(Some(profile)).cloned()
+        }
+    }
+invalid:
+  - "fn plan(state: &BrowserState, profile: ProfileId) -> Option<WindowId> { state.main_window_for(Some(&profile)).cloned() }"
+  - "fn plan(state: &BrowserState, profile: ProfileId) -> Option<WindowId> { window.or_else(|| state.main_window_for(Some(&profile)).cloned()) }"

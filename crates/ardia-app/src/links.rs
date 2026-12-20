@@ -272,18 +272,22 @@ pub fn plan_link(
                     group: Some(group.id.clone()),
                 };
             }
-            match state.main_window_for(Some(&profile)) {
-                Some(window) => LinkPlan::NewTab {
-                    window: window.clone(),
-                    profile,
-                    group: None,
-                },
-                None => LinkPlan::NewWindow {
-                    kind: WindowKind::Main,
-                    profile,
-                },
-            }
+            tab_in_window_used_last(state, profile)
         }
+    }
+}
+
+pub fn tab_in_window_used_last(state: &BrowserState, profile: ProfileId) -> LinkPlan {
+    match state.main_window_for(None) {
+        Some(window) => LinkPlan::NewTab {
+            window: window.clone(),
+            profile,
+            group: None,
+        },
+        None => LinkPlan::NewWindow {
+            kind: WindowKind::Main,
+            profile,
+        },
     }
 }
 
@@ -355,17 +359,7 @@ pub fn revalidated(state: &BrowserState, plan: LinkPlan, opened: &BatchOpened) -
                     group,
                 });
             }
-            Some(match state.main_window_for(Some(&profile)) {
-                Some(window) => LinkPlan::NewTab {
-                    window: window.clone(),
-                    profile,
-                    group: None,
-                },
-                None => LinkPlan::NewWindow {
-                    kind: WindowKind::Main,
-                    profile,
-                },
-            })
+            Some(tab_in_window_used_last(state, profile))
         }
         LinkPlan::NewWindow {
             kind: WindowKind::Incognito,
@@ -768,6 +762,14 @@ mod tests {
     }
 
     fn open_window(state: &mut BrowserState, kind: WindowKind) -> (WindowId, ProfileId) {
+        open_window_on(state, kind, None)
+    }
+
+    fn open_window_on(
+        state: &mut BrowserState,
+        kind: WindowKind,
+        profile: Option<ProfileId>,
+    ) -> (WindowId, ProfileId) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static NEXT_LAUNCH: AtomicUsize = AtomicUsize::new(0);
         let launch = format!(
@@ -778,7 +780,7 @@ mod tests {
             .apply(
                 Action::OpenWindow {
                     kind,
-                    profile: None,
+                    profile,
                     url: None,
                     frame: None,
                 },
@@ -904,6 +906,163 @@ mod tests {
             ),
             LinkPlan::NewTab { window, .. } if window == private
         ));
+    }
+
+    fn windows_on_two_profiles() -> (BrowserState, WindowId, WindowId, ProfileId) {
+        let mut s = state();
+        let work = ProfileId::new("work");
+        act(
+            &mut s,
+            Action::CreateProfileAs {
+                id: work.clone(),
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            },
+        );
+        let (older, older_profile) = open_window(&mut s, WindowKind::Main);
+        let (newer, newer_profile) = open_window_on(&mut s, WindowKind::Main, Some(work.clone()));
+        assert_ne!(older_profile, work);
+        assert_eq!(newer_profile, work);
+        focus(&mut s, &older);
+        assert_eq!(s.focus_order.first(), Some(&older));
+        (s, older, newer, work)
+    }
+
+    fn rules_sending_to(profile: &ProfileId, group_key: Option<&str>) -> AirTrafficConfig {
+        let mut rule = json!({
+            "id": "r1",
+            "enabled": true,
+            "from": null,
+            "when": {"kind": "site", "host": "news.example"},
+            "open": "tab",
+            "profileId": profile.as_str()
+        });
+        if let Some(key) = group_key {
+            rule["groupKey"] = json!(key);
+        }
+        let config = AirTrafficConfig::from_value(&json!({
+            "version": 2,
+            "rules": [rule],
+            "fallback": {"open": "tab", "profileId": profile.as_str()},
+            "fallbackChosen": true
+        }));
+        assert_eq!(config.rules.len(), 1);
+        config
+    }
+
+    #[test]
+    fn a_rules_tab_opens_in_the_window_used_last_not_in_one_already_on_its_profile() {
+        let (mut s, older, _newer, work) = windows_on_two_profiles();
+        act(
+            &mut s,
+            Action::SetAirTraffic {
+                config: rules_sending_to(&work, None),
+            },
+        );
+        for (url, by) in [
+            ("https://news.example/today", "a rule"),
+            ("https://other.example/", "Everything Else"),
+        ] {
+            assert_eq!(
+                plan_link(&s, url, &LinkSource::default(), Batch::SINGLE),
+                LinkPlan::NewTab {
+                    window: older.clone(),
+                    profile: work.clone(),
+                    group: None
+                },
+                "{by} pages the window in use to its profile instead of using the newer window"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rules_tab_group_keeps_the_window_that_holds_the_group() {
+        let (mut s, older, newer, work) = windows_on_two_profiles();
+        let grouped = s.windows[&newer].tab_ids[0].clone();
+        let group = act(
+            &mut s,
+            Action::GroupTabs {
+                tabs: vec![grouped],
+                name: "Reading".into(),
+                pinned: true,
+            },
+        )
+        .group
+        .unwrap();
+        let key = s.groups[&group].pin_key().to_owned();
+        focus(&mut s, &older);
+        act(
+            &mut s,
+            Action::SetAirTraffic {
+                config: rules_sending_to(&work, Some(key.as_str())),
+            },
+        );
+        assert_eq!(
+            plan_link(
+                &s,
+                "https://news.example/today",
+                &LinkSource::default(),
+                Batch::SINGLE
+            ),
+            LinkPlan::NewTab {
+                window: newer,
+                profile: work,
+                group: Some(group)
+            }
+        );
+    }
+
+    #[test]
+    fn a_tab_whose_window_closed_before_it_opened_lands_in_the_window_used_last() {
+        let (s, older, _newer, work) = windows_on_two_profiles();
+        assert_eq!(
+            revalidated(
+                &s,
+                LinkPlan::NewTab {
+                    window: WindowId::new("closed"),
+                    profile: work.clone(),
+                    group: None
+                }
+            ),
+            Some(LinkPlan::NewTab {
+                window: older,
+                profile: work,
+                group: None
+            })
+        );
+    }
+
+    #[test]
+    fn a_hook_route_that_names_no_window_opens_in_the_window_used_last() {
+        let (s, older, newer, work) = windows_on_two_profiles();
+        let route = |window| {
+            crate::control_decide::plan_routed(
+                &s,
+                Some(work.clone()),
+                Some(OpenAs::Tab),
+                window,
+                "https://news.example/today",
+                Batch::SINGLE,
+            )
+        };
+        assert_eq!(
+            route(None),
+            LinkPlan::NewTab {
+                window: older,
+                profile: work.clone(),
+                group: None
+            }
+        );
+        assert_eq!(
+            route(Some(newer.clone())),
+            LinkPlan::NewTab {
+                window: newer,
+                profile: work,
+                group: None
+            },
+            "a window the hook names still wins"
+        );
     }
 
     #[test]

@@ -61,7 +61,7 @@ fn toolbarless_split_with(
     let layout = browser
         .view(cx, |view| view.chrome_layout())
         .expect("laid out");
-    assert!(layout.toolbarless, "{:?} draws a toolbar", layout.layout);
+    assert!(layout.toolbarless(), "{:?} draws a toolbar", layout.layout);
     assert_eq!(layout.toolbar_row, 0.0);
     let (first, second) = split_pair(&browser, cx);
     (browser, first, second)

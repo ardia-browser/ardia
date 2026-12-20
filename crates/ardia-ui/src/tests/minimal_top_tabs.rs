@@ -34,13 +34,13 @@ fn top_tabs_toggle_the_toolbar_with_minimalism(cx: &mut TestAppContext, auto_hid
     );
     let framed = laid_out(&browser, cx);
     assert_eq!(framed.layout, EffectiveLayout::TopStrip);
-    assert!(framed.toolbar > 0.0 && !framed.toolbarless);
+    assert!(framed.toolbar > 0.0 && !framed.toolbarless());
     assert!(browser.bounds(cx, "toolbar").is_some());
     assert_eq!(framed.strip.is_some(), !auto_hide);
 
     let minimal = minimalism(&browser, cx, true);
     assert_eq!(minimal.layout, EffectiveLayout::TopStrip);
-    assert!(minimal.toolbarless, "minimalism keeps the toolbar row");
+    assert!(minimal.toolbarless(), "minimalism keeps the toolbar row");
     assert_eq!(minimal.toolbar, 0.0);
     assert_eq!(minimal.toolbar_row, 0.0);
     assert_eq!(minimal.page(), minimal.card);
@@ -89,7 +89,7 @@ fn minimal_top_tabs_hang_the_bookmarks_bar_from_the_card_top(cx: &mut TestAppCon
             .set("minimalismMode", true),
     );
     let layout = laid_out(&browser, cx);
-    assert!(layout.toolbarless);
+    assert!(layout.toolbarless());
     assert_eq!(layout.toolbar_row, 0.0);
     assert!(browser.bounds(cx, "toolbar").is_none());
     let bar = browser.drawn(cx, "bookmarks-bar");

@@ -1,7 +1,9 @@
+mod address;
 mod docked_sidebar;
 mod traffic_lights;
 pub use traffic_lights::STRIP_LANDING_FADE;
 
+pub use address::{AddressChrome, ToolbarPlace};
 pub use docked_sidebar::FloatMorph;
 
 use crate::content::held_viewport::HeldPageSpans;
@@ -59,8 +61,7 @@ pub struct LayoutInput {
     pub titled_by_desktop: bool,
     pub page_full_screen: bool,
     pub has_sidebar: bool,
-    pub field_hidden: bool,
-    pub toolbarless: bool,
+    pub address: AddressChrome,
     pub window_radius: f32,
     pub window_edge_radius: f32,
 }
@@ -81,7 +82,7 @@ pub struct ChromeLayout {
     pub first_row_top: f32,
     pub card: Rect,
     pub(crate) held: HeldPageSpans,
-    pub toolbarless: bool,
+    pub toolbar_place: ToolbarPlace,
     pub toolbar: f32,
     pub toolbar_row: f32,
     pub custom_bar: bool,
@@ -264,10 +265,6 @@ impl ChromeLayout {
         })
     }
 
-    pub fn sidebar_shows_address(&self) -> bool {
-        self.layout == EffectiveLayout::ArcSidebar
-    }
-
     pub fn shown_sidebar(&self) -> Option<Rect> {
         self.sidebar.or(self.peek)
     }
@@ -410,7 +407,9 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
     let row = toolbar::row(input.compact);
     let sidebar_width = input.sidebar_width.max(0.0);
     let arc = input.layout == EffectiveLayout::ArcSidebar;
-    let sidebar_field = arc && !input.field_hidden;
+    let sidebar_field = arc && !input.address.field_hidden();
+    let toolbar_place = ToolbarPlace::of(&input);
+    let toolbar = toolbar_place.row_height(row.height);
     let lights_y = lights::center(inset, input.compact)[1];
     let window_frame = WindowFrame {
         full_screen: input.full_screen,
@@ -437,8 +436,6 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         } else {
             0.0
         };
-        let toolbarless = input.toolbarless && input.has_sidebar;
-        let toolbar = if toolbarless { 0.0 } else { row.height };
         let top = strip_card_top(inset, strip_dock);
         let card = Rect::new(inset, top, width - 2.0 * inset, height - top - inset);
         let strip = (strip_dock > 0.0).then(|| strip_rect(width));
@@ -463,7 +460,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             first_row_top,
             card,
             held: HeldPageSpans::new(card, card.w),
-            toolbarless,
+            toolbar_place,
             toolbar,
             toolbar_row: toolbar,
             custom_bar: false,
@@ -497,7 +494,6 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             float_peek: 0.0,
         };
     }
-    let toolbarless = arc || input.toolbarless;
     let dock = ease(input.dock);
     let peek = ease(input.peek);
     let docked_left = frame.card_left_at(dock, sidebar_width);
@@ -573,9 +569,9 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         first_row_top,
         card,
         held: HeldPageSpans::new(card, (width - 2.0 * inset).max(0.0)),
-        toolbarless,
-        toolbar: if toolbarless { 0.0 } else { row.height },
-        toolbar_row: if toolbarless { 0.0 } else { row.height },
+        toolbar_place,
+        toolbar,
+        toolbar_row: toolbar,
         custom_bar: false,
         page_full_screen: false,
         window_frame,
@@ -754,8 +750,7 @@ mod fixtures {
                 titled_by_desktop: false,
                 page_full_screen: false,
                 has_sidebar: true,
-                field_hidden: false,
-                toolbarless: false,
+                address: AddressChrome::Field,
                 window_radius: WINDOW_CORNER_RADIUS,
                 window_edge_radius: WINDOW_CORNER_RADIUS,
             }
@@ -1046,7 +1041,7 @@ mod tests {
     fn a_minimal_arc_sidebar_keeps_the_header_but_drops_the_field_row() {
         crate::window::caption_buttons::draw_as(Some(ardia_state::shortcuts::Platform::Mac));
         let minimal = chrome_layout(LayoutInput {
-            field_hidden: true,
+            address: AddressChrome::FieldHidden,
             ..input(EffectiveLayout::ArcSidebar, 0.0)
         });
         assert!(minimal.sidebar_shows_address());
@@ -1056,7 +1051,7 @@ mod tests {
         assert_eq!(minimal.first_row_top, sidebar::PINNED_TOP);
         assert_eq!(minimal.card.x, 190.0);
         let docked = chrome_layout(LayoutInput {
-            field_hidden: true,
+            address: AddressChrome::FieldHidden,
             ..input(EffectiveLayout::Sidebar, 9.0)
         });
         assert!(!docked.sidebar_field);
@@ -1078,13 +1073,12 @@ mod tests {
                 };
                 let toolbar = chrome_layout(plain);
                 let minimal = chrome_layout(LayoutInput {
-                    toolbarless: true,
-                    field_hidden: true,
+                    address: AddressChrome::Bare,
                     ..plain
                 });
                 let case = format!("{platform:?} dock={dock} full={full_screen} inset={inset}");
-                assert!(toolbar.toolbar > 0.0 && !toolbar.toolbarless, "{case}");
-                assert!(minimal.toolbarless, "{case}");
+                assert!(toolbar.toolbar > 0.0 && !toolbar.toolbarless(), "{case}");
+                assert!(minimal.toolbarless(), "{case}");
                 assert_eq!(minimal.toolbar, 0.0, "{case}");
                 assert_eq!(minimal.toolbar_row, 0.0, "{case}");
                 assert_eq!(minimal.page(), minimal.card, "{case}");
@@ -1101,7 +1095,7 @@ mod tests {
                 );
                 let page_full = chrome_layout(LayoutInput {
                     page_full_screen: true,
-                    toolbarless: true,
+                    address: AddressChrome::Bare,
                     ..plain
                 });
                 assert_eq!(page_full.toolbar, 0.0, "{case}");
@@ -1129,7 +1123,11 @@ mod tests {
     fn every_tab_window_that_hides_its_toolbar_draws_no_toolbar_in_any_layout() {
         use EffectiveLayout::{ArcSidebar, Sidebar, TopStrip};
         for layout in [Sidebar, ArcSidebar, TopStrip] {
-            for toolbarless in [false, true] {
+            for address in [
+                AddressChrome::Field,
+                AddressChrome::FieldHidden,
+                AddressChrome::Bare,
+            ] {
                 for has_sidebar in [false, true] {
                     for (dock, full_screen, compact, inset) in settings_grid() {
                         for trailing in [false, true] {
@@ -1139,17 +1137,17 @@ mod tests {
                                 compact,
                                 trailing,
                                 has_sidebar,
-                                toolbarless,
+                                address,
                                 ..input(layout, inset)
                             });
                             let case = format!(
-                                "{layout:?} toolbarless={toolbarless} tabs={has_sidebar} dock={dock} full={full_screen} trailing={trailing}"
+                                "{layout:?} {address:?} tabs={has_sidebar} dock={dock} full={full_screen} trailing={trailing}"
                             );
                             let arc_field_away = layout == ArcSidebar && !has_sidebar;
-                            let wants_toolbarless =
-                                has_sidebar && (toolbarless || layout == ArcSidebar);
-                            assert_eq!(laid.toolbarless, wants_toolbarless, "{case}");
-                            assert_eq!(laid.toolbarless, laid.toolbar == 0.0, "{case}");
+                            let wants_toolbarless = has_sidebar
+                                && (address == AddressChrome::Bare || layout == ArcSidebar);
+                            assert_eq!(laid.toolbarless(), wants_toolbarless, "{case}");
+                            assert_eq!(laid.toolbarless(), laid.toolbar == 0.0, "{case}");
                             assert_eq!(laid.toolbar, laid.toolbar_row, "{case}");
                             if arc_field_away {
                                 assert!(laid.toolbar > 0.0, "{case}");

@@ -7,6 +7,7 @@ nonisolated enum SearchMorph {
   static let contentFadeEnd = 0.85
   static let glyphShrink = 0.72
   static let companionStart = 0.55
+  static let foldContentStart = 0.8
   static let tintFadeEnd = 0.6
   static let travel = Motion.snap
   static let keyboardFallback: Duration = .milliseconds(300)
@@ -35,6 +36,10 @@ nonisolated enum SearchMorph {
 
   static func companionOpacity(_ progress: Double) -> Double {
     ramp(progress, from: companionStart, to: 1)
+  }
+
+  static func companionContentOpacity(_ progress: Double, folding: Bool) -> Double {
+    ramp(progress, from: folding ? foldContentStart : companionStart, to: 1)
   }
 
   static func commandRise(_ progress: Double, reduceMotion: Bool) -> DuoMetrics.Rise {
@@ -159,6 +164,20 @@ extension MorphingField {
     Image(systemName: name)
       .font(.system(size: size, weight: .medium))
       .frame(width: slot, height: slot)
+  }
+}
+
+struct MorphContentOpacity: ViewModifier, Animatable {
+  var progress: CGFloat
+  let folding: Bool
+
+  var animatableData: CGFloat {
+    get { progress }
+    set { progress = newValue }
+  }
+
+  func body(content: Content) -> some View {
+    content.opacity(SearchMorph.companionContentOpacity(Double(progress), folding: folding))
   }
 }
 

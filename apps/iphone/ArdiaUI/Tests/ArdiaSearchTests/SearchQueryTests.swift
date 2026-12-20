@@ -626,6 +626,16 @@ struct SearchGeometryTests {
     }
   }
 
+  @Test func `the sheet's rows clear out before its glass on the way back`() {
+    for step in 0...100 {
+      let progress = Double(step) / 100
+      #expect(SearchMorph.companionContentOpacity(progress, folding: true) <= SearchMorph.companionOpacity(progress))
+      #expect(SearchMorph.companionContentOpacity(progress, folding: false) == SearchMorph.companionOpacity(progress))
+    }
+    #expect(SearchMorph.companionContentOpacity(SearchMorph.foldContentStart, folding: true) == 0)
+    #expect(SearchMorph.companionContentOpacity(1, folding: true) == 1)
+  }
+
   @Test func `the command panel stays hidden until the field starts to travel`() {
     #expect(SearchMorph.commandRise(0, reduceMotion: false).opacity == 0)
     #expect(SearchMorph.commandRise(SearchMorph.companionStart, reduceMotion: false).opacity == 0)

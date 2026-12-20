@@ -26,6 +26,8 @@ struct SearchStage: View {
   @State private var dragOrigin: CGFloat = 0
   @State private var listScroll = SearchListScroll.rest
   @State private var pinned = false
+  @State private var dragSwallowsTap = false
+  @State private var awaitsKeyboard = false
   @State private var departing = false
   @State private var selectAllToken = 0
   @State private var pendingDelete: String?
@@ -122,6 +124,7 @@ struct SearchStage: View {
     #if canImport(UIKit)
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
       launchOpen()
+      keyboardReturned()
     }
     #endif
     .onChange(of: query.scope) { was, now in
@@ -199,6 +202,7 @@ struct SearchStage: View {
     }
     .frame(width: container.width)
     .animation(Motion.snap.animation(reduceMotion: reduceMotion), value: showsPins)
+    .modifier(MorphContentOpacity(progress: reduceMotion ? 1 : morph, folding: machine.isFolding))
     .padding(.bottom, tuck)
     .clipShape(panel)
     .clarityGlass(panelGlass, clarity: clarity, in: panel)
@@ -392,14 +396,21 @@ struct SearchStage: View {
 
   private var rowActions: SearchRowActions {
     SearchRowActions(
-      open: { row in apply(query.commit(row)) },
-      fill: { row in apply(query.commit(row)) },
+      open: { row in
+        guard !dragSwallowsTap else { return }
+        apply(query.commit(row))
+      },
+      fill: { row in
+        guard !dragSwallowsTap else { return }
+        apply(query.commit(row))
+      },
       copyLink: copyLink,
       copyValue: { value in
         copy(value)
       },
       share: share,
       openOtherSide: { row in
+        guard !dragSwallowsTap else { return }
         switch query.commit(row) {
         case .open(let url, let side): apply(.open(url, incognito: !side))
         case .switchTab: if let url = row.pageURL, let validated = try? model.core.validateExternalUrl(url, source: .typed) { apply(.open(validated, incognito: !incognito)) }
@@ -423,6 +434,7 @@ struct SearchStage: View {
         }
         if !pinned {
           pinned = true
+          dragSwallowsTap = true
           rider.pin()
         }
         drag = pull - dragOrigin
@@ -431,14 +443,25 @@ struct SearchStage: View {
       .onEnded { value in
         let height = value.translation.height - dragOrigin
         dragOrigin = 0
+        releaseTapAfterDrag()
         guard machine.isLive, pinned || drag != 0 else { return }
         if SearchDismiss.shouldDismiss(translation: height, velocity: value.velocity.height, height: containerHeight) {
           close(fromDrag: true, velocity: value.velocity.height)
         } else {
           let animation = Motion.snap.animation(reduceMotion: reduceMotion)
           withAnimation(animation) { drag = 0 }
-          unpin(animation: animation)
-          wantsFocus = true
+          if wantsFocus {
+            unpin(animation: animation)
+          } else {
+            awaitsKeyboard = true
+            wantsFocus = true
+            let generation = machine.generation
+            Task { @MainActor in
+              try? await Task.sleep(for: SearchDismiss.keyboardReturnFallback)
+              guard generation == machine.generation else { return }
+              keyboardReturned()
+            }
+          }
         }
       }
   }
@@ -503,6 +526,7 @@ struct SearchStage: View {
     guard model.shell.search == session, machine.close() == .fold else { return }
     query.cancel()
     wantsFocus = false
+    awaitsKeyboard = false
     backdropShown = false
     closeEpoch = model.beginSearchClose()
     if fromDrag { model.haptics.play(.commit) }
@@ -541,6 +565,20 @@ struct SearchStage: View {
       return
     }
     travel()
+  }
+
+  private func releaseTapAfterDrag() {
+    guard dragSwallowsTap else { return }
+    Task { @MainActor in
+      try? await Task.sleep(for: SearchDismiss.tapSwallow)
+      dragSwallowsTap = false
+    }
+  }
+
+  private func keyboardReturned() {
+    guard awaitsKeyboard else { return }
+    awaitsKeyboard = false
+    unpin(animation: Motion.snap.animation(reduceMotion: reduceMotion))
   }
 
   private func unpin(animation: Animation) {
@@ -600,6 +638,7 @@ struct SearchStage: View {
   }
 
   private func openPin(_ link: PinnedLink) {
+    guard !dragSwallowsTap else { return }
     if model.pinnedTab(for: link) == nil {
       guard let validated = try? model.core.validateExternalUrl(link.url, source: .sync), validated.kind == .web else { return apply(.refused) }
     }

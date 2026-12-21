@@ -431,6 +431,9 @@ class CoverageTest(unittest.TestCase):
 
     def test_macos_focused_only_filters_inventory_for_standalone_verify(self):
         self.assertIn("ardia-platform", gpui.MACOS_ONLY_TEST_CRATES)
+        app_direct = gpui.discover_selectors("ardia-app", platform="macos")["ardia_app"][1]
+        self.assertIn(("popup_host::conformance", "native_host_matches_the_current_desktop"), app_direct)
+        self.assertIn(("host_window::conformance", "native_bridge_conforms_for_absent_windows_and_current_capabilities"), app_direct)
         packages = ["ardia-platform", "ardia-sync"]
         platform_exe = self.reports / "platform"
         sync_exe = self.reports / "sync"

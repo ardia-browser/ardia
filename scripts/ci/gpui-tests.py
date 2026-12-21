@@ -1874,6 +1874,11 @@ def discover_selectors(package, root=REPO, *, platform="macos"):
         src_prefixes.update({"atomic::", "beneath::", "file_coordination::", "opened_file::", "posix::"})
     if platform == "macos" and package == "ardia-sync":
         src_tests.add(("tests", "vault_creation_write_and_read_safety_guards"))
+    if platform == "macos" and package == "ardia-app":
+        src_tests.update({
+            ("host_window::conformance", "native_bridge_conforms_for_absent_windows_and_current_capabilities"),
+            ("popup_host::conformance", "native_host_matches_the_current_desktop"),
+        })
     targets = {package.replace("-", "_"): (src_prefixes, src_tests)}
     tests_dir = crate_dir / "tests"
     if tests_dir.exists():

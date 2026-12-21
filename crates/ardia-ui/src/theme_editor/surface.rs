@@ -180,10 +180,7 @@ impl ThemeEditor {
                         )
                     })
                     .when(!dragging, |this| this.cursor(gpui::CursorStyle::OpenHand));
-                Some(
-                    adjustable(dot, Part::Color(index), self, gesture.independent)
-                        .into_any_element(),
-                )
+                Some(adjustable(dot, Part::Color(index), self, gesture).into_any_element())
             });
         let field = div()
             .debug_selector(|| "theme-pad".into())

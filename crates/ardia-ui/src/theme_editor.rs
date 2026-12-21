@@ -259,7 +259,7 @@ impl ThemeEditor {
             .a11y(Role::Slider, title)
             .rounded(px(ardia_theme::tokens::radius::control()))
             .relative();
-        gesture.bind(adjustable(slider, part, self, false), part, self, None)
+        gesture.bind(adjustable(slider, part, self, gesture), part, self, None)
     }
 
     fn track(
@@ -276,7 +276,7 @@ impl ThemeEditor {
         let track = Slider::inset_track(id.clone(), title, format!("{:.0}%", value * 100.), THUMB)
             .debug_selector(move || id.to_string());
         gesture
-            .bind(adjustable(track, part, self, false), part, self, None)
+            .bind(adjustable(track, part, self, gesture), part, self, None)
             .child(
                 div()
                     .relative()
@@ -354,17 +354,17 @@ impl ThemeEditor {
             .into_any_element()
     }
 
-    fn hex_entry(&self) -> AnyElement {
+    fn hex_entry(&self, gesture: &Gesture) -> AnyElement {
         let index = self
             .selected
             .min(self.theme.look.stops.len().saturating_sub(1));
         let Some(stop) = self.theme.look.stops.get(index) else {
             return div().into_any_element();
         };
-        let read = self.read_theme();
+        let read = gesture.edit_base(self);
         let change = self.on_change.clone();
         let apply: hex::ApplyHex = Rc::new(move |color, settle, window, cx| {
-            let mut next = read();
+            let mut next = read(window, cx);
             if index >= next.look.stops.len() {
                 return;
             }
@@ -404,7 +404,8 @@ impl ThemeEditor {
         }
     }
 
-    fn stop_row(&self, independent: bool) -> AnyElement {
+    fn stop_row(&self, gesture: &Gesture) -> AnyElement {
+        let independent = gesture.independent;
         let count = self.theme.look.stops.len();
         let stepper =
             |id: &'static str, glyph: Icon, title: &'static str, enabled: bool, run: Action| {
@@ -420,12 +421,12 @@ impl ThemeEditor {
                 .on_click(move |_, window, cx| run(window, cx))
             };
         let remove = {
-            let read = self.read_theme();
+            let read = gesture.edit_base(self);
             let selected = self.selected;
             let change = self.on_change.clone();
             let select = self.on_select.clone();
             Rc::new(move |window: &mut Window, cx: &mut App| {
-                let mut next = read();
+                let mut next = read(window, cx);
                 let Some((look, focus)) = palette::removed(&next.look, independent, selected)
                 else {
                     return;
@@ -437,12 +438,12 @@ impl ThemeEditor {
             }) as Action
         };
         let add = {
-            let read = self.read_theme();
+            let read = gesture.edit_base(self);
             let change = self.on_change.clone();
             let select = self.on_select.clone();
             let host = self.host.clone();
             Rc::new(move |window: &mut Window, cx: &mut App| {
-                let mut next = read();
+                let mut next = read(window, cx);
                 let Some((look, index)) = palette::added(&next.look, independent) else {
                     return;
                 };
@@ -503,7 +504,7 @@ impl ThemeEditor {
             .debug_selector(move || id.to_string());
         let control = gesture
             .bind(
-                adjustable(dial, Part::Direction, self, false),
+                adjustable(dial, Part::Direction, self, gesture),
                 Part::Direction,
                 self,
                 None,
@@ -590,7 +591,7 @@ impl ThemeEditor {
             .flex()
             .flex_col()
             .gap(px(space::S))
-            .child(self.hex_entry())
+            .child(self.hex_entry(gesture))
             .child(self.lightness(gesture))
             .when(look.stops.len() > 1, |this| {
                 this.child(
@@ -670,7 +671,7 @@ impl ThemeEditor {
         let full = details.is_some();
         let tool = gesture.tool;
         let controls = if tool == Tool::Picker {
-            self.stop_row(gesture.independent)
+            self.stop_row(gesture)
         } else {
             self.tools(&options, tool, full)
         };

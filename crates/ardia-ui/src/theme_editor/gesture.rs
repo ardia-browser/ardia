@@ -316,6 +316,18 @@ impl Gesture {
         }
     }
 
+    pub(super) fn edit_base(
+        &self,
+        editor: &ThemeEditor,
+    ) -> impl Fn(&mut Window, &mut App) -> ProfileTheme + 'static {
+        let gesture = self.clone();
+        let read = editor.read_theme();
+        move |window, cx| {
+            gesture.cancel(window, cx);
+            read()
+        }
+    }
+
     pub(super) fn capture(&self) -> impl IntoElement {
         let moved = self.clone();
         let up = self.clone();
@@ -463,10 +475,11 @@ pub(super) fn adjustable(
     control: Stateful<Div>,
     part: Part,
     editor: &ThemeEditor,
-    unlinked: bool,
+    gesture: &Gesture,
 ) -> Stateful<Div> {
     let value = part.value(&editor.theme.look);
-    let read = Rc::new(editor.read_theme());
+    let unlinked = gesture.independent;
+    let read = Rc::new(gesture.edit_base(editor));
     let host = editor.host.clone();
     let change = editor.on_change.clone();
     let select = editor.on_select.clone();
@@ -474,7 +487,7 @@ pub(super) fn adjustable(
     let scale = if degrees { 1. } else { 100. };
     let step =
         move |key: &str, fine: bool, independent: bool, window: &mut Window, cx: &mut App| {
-            let before = read();
+            let before = read(window, cx);
             let Some(next) = stepped(&before, part, key, fine, unlinked || independent) else {
                 return;
             };

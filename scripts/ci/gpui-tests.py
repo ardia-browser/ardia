@@ -276,6 +276,7 @@ MACOS_ATTACHED_COMPATIBLE_MODULES = (
     "ardia-app/ardia_app/platform::update_prewarm::tests::",
 )
 MACOS_ONLY_TEST_CRATES = frozenset({"gpui_macos", "gpui_apple", "ardia-webkit", "ardia-hotpatch", "ardia-platform"})
+WINDOWS_ONLY_TEST_CRATES = frozenset({"gpui_windows", "ardia-platform"})
 LINUX_TESTS_MANIFEST = "manifest.json"
 LINUX_TESTS_ARCHIVE = "linux-tests.tar.zst"
 LINUX_ZSTD_WINDOW = "--long=30"
@@ -1886,9 +1887,11 @@ def discover_selectors(package, root=REPO, *, platform="macos"):
     src_prefixes, src_tests = scan_source_tree(crate_dir / "src", platform)
     if platform == "macos" and package == "ardia-fs":
         src_prefixes.update({"atomic::", "beneath::", "file_coordination::", "opened_file::", "posix::"})
+    if platform == "windows" and package == "ardia-fs":
+        src_prefixes.update({"atomic::", "beneath::", "opened_file::"})
     if platform == "macos" and package == "ardia-sync":
         src_tests.add(("tests", "vault_creation_write_and_read_safety_guards"))
-    if platform == "macos" and package == "ardia-app":
+    if platform in ("macos", "windows") and package == "ardia-app":
         src_tests.update({
             ("host_window::conformance", "native_bridge_conforms_for_absent_windows_and_current_capabilities"),
             ("popup_host::conformance", "native_host_matches_the_current_desktop"),
@@ -2374,7 +2377,7 @@ def unix_libtest_jobs(standard, packages, *, macos, selectors=None, cancelled=No
 
 
 def windows_libtest_jobs(standard, packages, *, focused=False, portable_packages=()):
-    unfiltered = {"gpui_windows", *portable_packages}
+    unfiltered = WINDOWS_ONLY_TEST_CRATES | set(portable_packages)
     selectors = {
         pkg: discover_selectors(pkg, platform="windows") for pkg in packages if focused and pkg not in unfiltered
     }
@@ -3036,7 +3039,7 @@ def focused_selectors(packages, platform, native, *, root=REPO):
 def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), portable_packages=(), root=REPO, **options):
     workspace = workspace_packages()
     manifest_names = workspace_manifest_names(workspace)
-    selectors = focused_selectors(packages, "windows", {"gpui_windows", *portable_packages}, root=root)
+    selectors = focused_selectors(packages, "windows", WINDOWS_ONLY_TEST_CRATES | set(portable_packages), root=root)
     standard = []
     executables = {}
     allowed = set(packages)
@@ -3085,7 +3088,7 @@ def windows_test_scope(packages, run_harnesses, portable_packages, root=REPO):
 
 
 def portable_windows_tests(standard, packages, root):
-    selectors = focused_selectors(packages, "windows", {"gpui_windows"}, root=root)
+    selectors = focused_selectors(packages, "windows", WINDOWS_ONLY_TEST_CRATES, root=root)
     return {
         exe for pkg, target, _, exe, _ in standard
         if pkg in selectors and not focused_target(selectors[pkg], target)

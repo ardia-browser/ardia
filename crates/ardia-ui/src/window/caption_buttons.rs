@@ -18,6 +18,9 @@ use crate::sidebar::header::window_menu;
 use crate::window::chrome::Chrome;
 use crate::window::place_at::PlaceAt;
 
+mod menu_look;
+pub use menu_look::MenuLook;
+
 pub const BUTTON: f32 = 16.0;
 pub const PITCH: f32 = 18.0;
 pub const GLYPH: f32 = 10.0;
@@ -1145,11 +1148,7 @@ pub fn corner_captions(
         plate.is_some(),
         c.p,
     );
-    let menu_palette = if plate.is_some() {
-        c.p
-    } else {
-        c.toolbar_palette()
-    };
+    let menu_p = plate.as_ref().map_or_else(|| c.toolbar_palette(), |_| c.p);
     let m = corner_metrics();
     let left = first[0] - m.button / 2.0;
     let top = first[1] - m.height / 2.0;
@@ -1172,16 +1171,8 @@ pub fn corner_captions(
         .children(shown.into_iter().enumerate().map(|(index, control)| {
             let center = [m.button / 2.0 + index as f32 * m.pitch, m.height / 2.0];
             if control == Control::Menu {
-                menu_element(
-                    c.emit,
-                    menu_palette,
-                    menu_look,
-                    center,
-                    [left, top],
-                    window,
-                    cx,
-                )
-                .into_any_element()
+                menu_element(c.emit, menu_p, menu_look, center, [left, top], window, cx)
+                    .into_any_element()
             } else {
                 inked_caption_button(control, center, ink, m, closes_the_browser_window(c))
             }
@@ -1206,27 +1197,6 @@ fn sized_menu_anchor(
     )
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MenuLook {
-    pub icon: Icon,
-    pub size: f32,
-    pub height: f32,
-    pub radius: f32,
-    pub glyph: f32,
-}
-
-impl MenuLook {
-    pub fn of(m: Metrics) -> MenuLook {
-        MenuLook {
-            icon: Icon::Ellipsis,
-            size: m.button,
-            height: m.height,
-            radius: m.radius,
-            glyph: m.glyph,
-        }
-    }
-}
-
 fn menu_control(
     c: &Chrome,
     m: Metrics,
@@ -1236,17 +1206,10 @@ fn menu_control(
     cx: &mut App,
 ) -> AnyElement {
     let titlebar = c.layout.sidebar.is_some() && c.layout.peek.is_none();
-    menu_element(
-        c.emit,
-        c.toolbar_palette(),
-        MenuLook::of(m),
-        center,
-        origin,
-        window,
-        cx,
-    )
-    .when(titlebar, window_menu::guard)
-    .into_any_element()
+    let p = c.toolbar_palette();
+    menu_element(c.emit, p, MenuLook::of(m), center, origin, window, cx)
+        .when(titlebar, window_menu::guard)
+        .into_any_element()
 }
 
 fn menu_element(
@@ -1360,6 +1323,7 @@ fn row_end_controls(
 ) -> Vec<AnyElement> {
     let m = caption_metrics_of(platform());
     let first = row_end_first(first_light, c.layout.sidebar_width, shown.len());
+    let p = c.toolbar_palette();
     shown
         .into_iter()
         .enumerate()
@@ -1368,12 +1332,7 @@ fn row_end_controls(
             if control == Control::Menu {
                 menu_control(c, m, center, origin, window, cx)
             } else {
-                caption_button(
-                    control,
-                    center,
-                    c.toolbar_palette(),
-                    closes_the_browser_window(c),
-                )
+                caption_button(control, center, p, closes_the_browser_window(c))
             }
         })
         .collect()
@@ -1449,6 +1408,7 @@ fn draw_controls(
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
+    let p = c.toolbar_palette();
     shown
         .into_iter()
         .enumerate()
@@ -1458,12 +1418,7 @@ fn draw_controls(
                 let m = caption_metrics_of(platform());
                 menu_control(c, m, center, origin, window, cx)
             } else {
-                caption_button(
-                    control,
-                    center,
-                    c.toolbar_palette(),
-                    closes_the_browser_window(c),
-                )
+                caption_button(control, center, p, closes_the_browser_window(c))
             }
         })
         .collect()

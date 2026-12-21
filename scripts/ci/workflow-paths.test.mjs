@@ -2203,15 +2203,42 @@ test("portable Linux shards drop Mesa and Xvfb with their own offline dpkg cache
   assert.notEqual(hashes.get("false:ardia-app"), hashes.get("true:ardia-app"));
   assert.equal(fullHashes.get("false:ardia-app"), hashes.get("true:ardia-app"));
   assert.equal(fullHashes.get("true:ardia-app"), hashes.get("true:ardia-app"));
-  const restoreKeys = packages.with["restore-keys"].trim().split("\n").map((line) => line.trim());
-  assert.deepEqual(restoreKeys, [
-    "apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-${{ steps.apt-meta.outputs.hash }}-",
-    "apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-${{ steps.apt-meta.outputs.full_hash }}-",
-  ]);
-  assert.match(start.env.ARDIA_APT_CACHE_EXTRA, /steps\.apt-meta\.outputs\.hash != steps\.apt-meta\.outputs\.full_hash/);
-  assert.match(start.env.ARDIA_APT_CACHE_EXTRA, /startsWith\(steps\.packages\.outputs\.cache-matched-key/);
-  assert.match(start.env.ARDIA_APT_CACHE_EXTRA, /'xvfb xauth mesa-vulkan-drivers'/);
-  assert.match(start.env.ARDIA_APT_CACHE_EXTRA, /matrix\.shard != 1 \|\| github\.event_name != 'push' \|\| github\.ref != 'refs\/heads\/main'/);
+  assert.equal(
+    meta.env.CACHE_WRITER,
+    "${{ matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main' }}",
+  );
+  assert.equal(packages.with["restore-keys"], "${{ steps.apt-meta.outputs.restore_keys }}");
+  for (const [writer, expectKeys] of [
+    ["false", [
+      `apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-${hashes.get("false:ardia-app")}-`,
+      `apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-${hashes.get("true:ardia-app")}-`,
+    ]],
+    ["true", []],
+  ]) {
+    const output = join(dir, `output-${writer}`);
+    const envFile = join(dir, `env-${writer}`);
+    writeFileSync(output, "");
+    writeFileSync(envFile, "");
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", meta.run], {
+      env: {
+        ...process.env,
+        GITHUB_OUTPUT: output,
+        GITHUB_ENV: envFile,
+        GPUI_CRATES: "ardia-app",
+        LINUX_OS: "false",
+        CACHE_WRITER: writer,
+      },
+    });
+    assert.equal(result.status, 0, result.stderr.toString());
+    const data = readFileSync(output, "utf8");
+    const block = data.match(/^restore_keys<<EOF\n([\s\S]*?)\nEOF$/m);
+    const actual = block ? block[1].split("\n") : [];
+    assert.deepEqual(actual, expectKeys, `writer=${writer}`);
+  }
+  assert.equal(
+    start.env.ARDIA_APT_CACHE_EXTRA,
+    "${{ (matrix.shard != 1 || github.event_name != 'push' || github.ref != 'refs/heads/main') && steps.apt-meta.outputs.hash != steps.apt-meta.outputs.full_hash && startsWith(steps.packages.outputs.cache-matched-key, format('apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-{0}-', steps.apt-meta.outputs.full_hash)) && 'xvfb xauth mesa-vulkan-drivers' || '' }}",
+  );
 });
 
 test("Windows shards overlap source checkout with artifact download and join before mapping paths", (t) => {

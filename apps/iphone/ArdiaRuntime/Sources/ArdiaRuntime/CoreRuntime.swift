@@ -38,12 +38,14 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     var legacySettled = false
     var legacyShares: (system: URL, ledger: URL)?
     var cachedTabs: TabsSnapshot?
+    var recentTabsChanges: [TabsChange] = []
     var cacheGeneration: UInt64 = 0
   }
 
   public typealias Opener = @Sendable (CoreConfig) async throws -> CoreClient
 
   static let signposter = OSSignposter(subsystem: AppIdentity.current.bundleRoot, category: "launch")
+  private static let tabsChangeLimit = 32
 
   private let state = Mutex(State())
   private let flushDelay: Duration
@@ -343,9 +345,25 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
 
   private func syncTabs(to revision: UInt64, change: TabsChange?) {
     state.withLock { state in
+      if let change, state.phase != .closed {
+        state.recentTabsChanges.append(change)
+        if state.recentTabsChanges.count > Self.tabsChangeLimit { state.recentTabsChanges.removeFirst() }
+      }
       guard let cached = state.cachedTabs, cached.revision < revision else { return }
       state.cachedTabs = change.flatMap { Self.applyDelta($0, to: cached) }
       state.cacheGeneration &+= 1
+    }
+  }
+
+  func tabsChanges(after revision: UInt64, through target: UInt64) -> [TabsChange]? {
+    guard target > revision, target - revision <= Self.tabsChangeLimit else { return nil }
+    return state.withLock { state in
+      var changes: [TabsChange] = []
+      for next in (revision + 1)...target {
+        guard let change = state.recentTabsChanges.last(where: { $0.revision == next }) else { return nil }
+        changes.append(change)
+      }
+      return changes
     }
   }
 
@@ -434,6 +452,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   static func applyDelta(_ change: TabsChange, to cached: TabsSnapshot) -> TabsSnapshot? {
     let changeMutated =
       !change.upserted.isEmpty || !change.removedIds.isEmpty || !change.endedPageIds.isEmpty || change.clearArchived || change.opened != nil
+      || change.spaces != nil
     let expectedRevision = changeMutated ? (cached.revision == .max ? .max : cached.revision + 1) : cached.revision
     guard change.revision == expectedRevision else { return nil }
     var open = cached.open
@@ -457,7 +476,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
       selectedId: change.selectedId,
       archivedCount: change.archivedCount,
       canReopen: change.canReopen,
-      spaces: cached.spaces
+      spaces: change.spaces ?? cached.spaces
     )
   }
 
@@ -552,6 +571,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
         state.waiters.removeAll()
         state.rules = nil
         state.cachedTabs = nil
+        state.recentTabsChanges.removeAll()
         state.cacheGeneration &+= 1
       }
       return (state.client, state.pump, Array(state.listeners.values), Array(state.mobileListeners.values), state.waiters)

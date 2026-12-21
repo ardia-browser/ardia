@@ -76,10 +76,7 @@ pub(crate) fn mac_page_command(
     {
         return None;
     }
-    #[cfg(target_os = "macos")]
     let map = state.shortcut_map_on(Platform::Mac, &crate::global_hotkey::live_shift_layer());
-    #[cfg(not(target_os = "macos"))]
-    let map = state.shortcut_map(Platform::Mac);
     match map.command_for(&pressed)? {
         COPY_URL_COMMAND if is_devtools_picker(&map, &pressed) && devtools_focused() => None,
         COPY_URL_COMMAND => Some(COPY_URL_COMMAND),
@@ -90,12 +87,9 @@ pub(crate) fn mac_page_command(
             if !ardia_state::actions::left_home(tab) {
                 return None;
             }
-            app.bridge
-                .try_lock()?
-                .runtime(&tab.id)
-                .engine
-                .focused_link_frame
-                .as_ref()?;
+            if !app.focused_link_frames.contains_key(&tab.id) {
+                return None;
+            }
             (ardia_ui::UiHost::page_editing_text(app, &tab.id) != Some(true))
                 .then_some("returnToPinnedUrl")
         }

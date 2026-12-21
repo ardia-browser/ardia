@@ -5,7 +5,8 @@ use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
 mod capture_fixtures;
-mod navigation;
+mod extension_tabs;
+pub mod navigation;
 mod services;
 
 use crate::BrowserEngine;
@@ -156,6 +157,7 @@ struct MockState {
     opening_tabs: HashMap<EngineTabId, (i32, Vec<EngineEvent>)>,
     defer_component_loads: bool,
     component_loads: Vec<HeldComponentLoad>,
+    navigations: navigation::MockNavigations,
     offers: HashMap<String, (TabOffer, EngineProfileId)>,
 }
 
@@ -267,6 +269,7 @@ impl MockState {
                 current: true,
             });
         }
+        self.note_request(profile, url);
         self.tabs.insert(id, tab);
         if let Some(entry) = self.windows.get_mut(&window) {
             entry.tabs.push(id);
@@ -421,6 +424,7 @@ pub struct MockBrowserEngine {
     evaluator: RwLock<Option<Evaluator>>,
     gate: crate::mock_gate::ReplyGate,
     reported_backend: RwLock<EngineBackend>,
+    presents_extension_windows: std::sync::atomic::AtomicBool,
 }
 
 impl Default for MockBrowserEngine {
@@ -455,6 +459,7 @@ impl MockBrowserEngine {
             evaluator: RwLock::new(None),
             gate: crate::mock_gate::ReplyGate::default(),
             reported_backend: RwLock::new(EngineBackend::Mock),
+            presents_extension_windows: std::sync::atomic::AtomicBool::new(false),
         };
         engine.install_builtin_services();
         engine
@@ -889,22 +894,6 @@ impl MockBrowserEngine {
         self.bus.publish(event);
     }
 
-    pub fn simulate_extension_tab(
-        &self,
-        window: EngineWindowId,
-        profile: EngineProfileId,
-        url: &str,
-    ) -> EngineResult<EngineTabId> {
-        let mut events = Vec::new();
-        let tab = {
-            let mut state = self.state.lock();
-            state.window(window)?;
-            state.add_tab(window, url, profile, false, &mut events)
-        };
-        self.publish_all(events);
-        Ok(tab)
-    }
-
     pub fn simulate_link_tab(
         &self,
         window: EngineWindowId,
@@ -1032,6 +1021,31 @@ impl MockBrowserEngine {
             audible,
             muted,
         });
+        Ok(())
+    }
+
+    pub fn simulate_page_mute(&self, tab: EngineTabId, muted: bool) -> EngineResult<()> {
+        let audible = {
+            let mut state = self.state.lock();
+            let entry = state.tab(tab)?;
+            entry.info.muted = muted;
+            entry.info.audible
+        };
+        self.bus.publish(EngineEvent::AudioChanged {
+            tab,
+            audible,
+            muted,
+        });
+        Ok(())
+    }
+
+    pub fn lose_page_mute_report(&self, tab: EngineTabId, muted: bool) -> EngineResult<()> {
+        self.state.lock().tab(tab)?.info.muted = muted;
+        Ok(())
+    }
+
+    pub fn lose_page_zoom_report(&self, tab: EngineTabId, zoom: f64) -> EngineResult<()> {
+        self.state.lock().tab(tab)?.info.zoom_factor = zoom;
         Ok(())
     }
 
@@ -1407,6 +1421,7 @@ impl BrowserEngine for MockBrowserEngine {
             },
             _ => {}
         }
+        state.note_hold(profile, &command);
         state.calls.push(MockCall::Profile(profile, command));
         Ok(())
     }
@@ -1460,11 +1475,7 @@ impl BrowserEngine for MockBrowserEngine {
         if busy {
             return Ok("busy".into());
         }
-        state
-            .profiles
-            .get_mut(&profile)
-            .expect("checked above")
-            .released = true;
+        state.mark_released(profile);
         Ok("released".into())
     }
 
@@ -1563,6 +1574,11 @@ impl BrowserEngine for MockBrowserEngine {
         Ok(state.add_window(frame))
     }
 
+    fn presents_extension_windows(&self) -> bool {
+        self.presents_extension_windows
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn window_info(&self, window: EngineWindowId) -> EngineResult<WindowInfo> {
         Ok(self.state.lock().window(window)?.info.clone())
     }
@@ -1626,6 +1642,9 @@ impl BrowserEngine for MockBrowserEngine {
                 }
                 WindowCommand::SetInternal { on } => state.window(window)?.info.internal = *on,
                 WindowCommand::SetAutomation { on } => state.window(window)?.info.automation = *on,
+                WindowCommand::ExtensionWindow { .. }
+                | WindowCommand::ExtensionWindowClosing
+                | WindowCommand::ExtensionRequestFailed { .. } => {}
                 WindowCommand::Close if state.held_window_closes.contains(&window) => {}
                 WindowCommand::Close => {
                     let tabs = state.window(window)?.tabs.clone();
@@ -1774,6 +1793,7 @@ impl BrowserEngine for MockBrowserEngine {
                 })
                 .collect();
             entry.index = entry.history.len().saturating_sub(1);
+            state.note_request(profile, &last);
             if !last.is_empty() {
                 state.finish_load(tab, &mut events);
             }
@@ -2004,6 +2024,7 @@ impl BrowserEngine for MockBrowserEngine {
                         current: true,
                     });
                     entry.index = entry.history.len() - 1;
+                    state.note_tab_request(tab, url);
                     state.finish_load(tab, &mut events);
                 }
                 TabCommand::GoBack | TabCommand::GoForward | TabCommand::GoToOffset { .. } => {

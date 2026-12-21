@@ -99,7 +99,7 @@ impl WorkerSlot {
 fn spawn_page_icon_worker() -> std::io::Result<PageIconSender> {
     let (sender, inbox) =
         mpsc::sync_channel::<crate::counted::Counted<PageIconJob>>(MAX_PAGE_ICON_JOBS);
-    crate::counted::thread_under("ardia-page-icons", None, move || {
+    crate::counted::utility_under("ardia-page-icons", None, move || {
         for job in inbox {
             job.run(|job| {
                 if job.coordinator.strong_count() == 0 {
@@ -329,7 +329,7 @@ impl AppCoordinator {
         let pages: Vec<String> = std::iter::once(listed.url.as_str())
             .chain(waiting_page)
             .chain(listed.pinned_url.as_deref())
-            .filter(|page| !page.is_empty())
+            .filter(|page| !ardia_state::tabs::is_blank_address(page))
             .map(str::to_owned)
             .collect();
         if self.forget_unanswered_page_icons(&listed.profile_id, &pages, None) {
@@ -339,10 +339,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn page_icons_profile_opened(&self) {
-        for window in self.store.snapshot().window_order.iter() {
-            self.touch(window.clone());
-        }
-        self.wake();
+        self.refresh_favicon_windows();
     }
 
     fn apply_prepared_page_icons(
@@ -365,10 +362,7 @@ impl AppCoordinator {
                 }
             }
         }
-        for window in self.store.snapshot().window_order.iter() {
-            self.touch(window.clone());
-        }
-        self.wake();
+        self.refresh_favicon_windows();
     }
 
     fn look_up_page_icons(&self) {
@@ -594,14 +588,19 @@ mod tests {
             Arc::new(ardia_engine::MockBrowserEngine::started()),
             crate::coordinator::CoordinatorConfig::default(),
         );
-        let key = page_icon_key(&ProfileId::default_profile(), "https://a.example/");
+        let profile = ProfileId::default_profile();
+        let key = page_icon_key(&profile, "https://a.example/");
+        let generation = {
+            let mut bridge = coordinator.bridge.lock();
+            bridge.cache_page_icon(key.clone(), None);
+            bridge.profile_generation(&profile)
+        };
         let before = coordinator.favicon_revision();
         let remote = coordinator.bridge.lock().icons.revision();
         let colorful = page_icon_fixture([255, 0, 0, 255], [0, 0, 255, 255]);
-        coordinator
-            .bridge
-            .lock()
-            .remember_page_icon(key, Some(colorful));
+        coordinator.apply_prepared_page_icons(&profile, generation, vec![(key, Some(colorful))]);
+        let little = ardia_state::WindowId::new(ardia_ui::little_search::WINDOW_ID);
+        assert!(coordinator.pump().repaint.contains(&little));
         assert_eq!(coordinator.bridge.lock().icons.revision(), remote);
         assert_ne!(coordinator.favicon_revision(), before);
     }
@@ -911,6 +910,60 @@ mod tests {
         ));
         assert!(matches!(
             bridge.page_icons.get(&page_icon_key(&profile, other)),
+            Some(None)
+        ));
+    }
+
+    #[test]
+    fn a_blank_pinned_home_is_not_a_page_whose_icon_gets_rechecked() {
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_ui::mock::fresh_state(),
+            ardia_state::ids::IdGen::with_launch("page-icons-blank-home"),
+        ));
+        let window = store
+            .dispatch(ardia_state::actions::Action::OpenWindow {
+                kind: ardia_state::windows::WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .unwrap();
+        let page = "https://mail.example/";
+        let tab = store
+            .dispatch(ardia_state::actions::Action::NewTab {
+                window,
+                tab: ardia_state::actions::NewTab {
+                    url: Some(page.to_owned()),
+                    pin: Some(ardia_state::model::TabPin::TILE),
+                    ..ardia_state::actions::NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        let mut state = (*store.snapshot()).clone();
+        let listed = Arc::make_mut(Arc::make_mut(&mut state.tabs).get_mut(&tab).unwrap());
+        listed.pinned_url = Some(ardia_state::tabs::BLANK_ADDRESS.to_owned());
+        let profile = listed.profile_id.clone();
+        store.replace(state);
+        let coordinator = AppCoordinator::new(
+            store,
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::coordinator::CoordinatorConfig::default(),
+        );
+        let blank = page_icon_key(&profile, ardia_state::tabs::BLANK_ADDRESS);
+        coordinator
+            .bridge
+            .lock()
+            .page_icons
+            .insert(blank.clone(), None);
+
+        coordinator.recheck_missing_page_icon(&tab, None);
+
+        assert!(matches!(
+            coordinator.bridge.lock().page_icons.get(&blank),
             Some(None)
         ));
     }

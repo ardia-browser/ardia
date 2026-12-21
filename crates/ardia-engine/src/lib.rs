@@ -5,6 +5,7 @@ pub mod commands;
 pub mod desktop;
 pub mod engine_api;
 pub mod error;
+mod event_weight;
 pub mod events;
 pub mod launch;
 pub mod loader;
@@ -18,12 +19,9 @@ pub mod services;
 pub mod types;
 mod wire_engine;
 
-#[cfg(target_os = "linux")]
-pub mod linux;
-#[cfg(target_os = "macos")]
-pub mod macos;
-#[cfg(target_os = "windows")]
-pub mod windows;
+#[cfg_attr(target_os = "macos", path = "platform/macos.rs")]
+mod platform;
+pub use platform::host::*;
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -37,8 +35,8 @@ pub use commands::{
 };
 pub use error::{EngineError, EngineResult};
 pub use events::{
-    DEFAULT_EVENT_CAPACITY, EngineEvent, EventBus, EventStamp, EventSubscription,
-    OPEN_PROMPT_LIMIT, PromptKey, UrlSender,
+    DEFAULT_EVENT_CAPACITY, EXTENSION_ACTIVATION, EngineEvent, EventBus, EventStamp,
+    EventSubscription, OPEN_PROMPT_LIMIT, PromptKey, UrlSender,
 };
 pub use launch::{LaunchOptions, is_background, merge_feature_lists};
 pub use mock::MockBrowserEngine;
@@ -155,6 +153,7 @@ pub trait BrowserEngine {
     fn detach_app_window(&self, window: EngineWindowId) {
         let _ = window;
     }
+    fn presents_extension_windows(&self) -> bool;
     fn set_tab_slot(
         &self,
         _window: EngineWindowId,

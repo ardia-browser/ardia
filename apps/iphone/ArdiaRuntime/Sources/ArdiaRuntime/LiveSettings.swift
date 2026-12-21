@@ -182,7 +182,8 @@ public final class LiveSettings: SettingsServices {
   public var passwords: PasswordsState {
     PasswordsState(
       supported: true, enabled: vault.enabled, count: vault.count, offerToSave: vault.offerToSave, neverSaved: hooks.neverSavedCount(),
-      needsPasscode: vault.needsPasscode, lockUnavailable: false, saveFailed: vault.saveFailed, leftOnPhone: false)
+      needsPasscode: vault.needsPasscode || vault.keyProblem == .passcodeRequired, lockUnavailable: vault.keyProblem == .unavailable,
+      saveFailed: vault.saveFailed, leftOnPhone: false, needsPairing: vault.keyProblem == .keyLost)
   }
 
   private var selectedLists: [String] {
@@ -215,7 +216,13 @@ public final class LiveSettings: SettingsServices {
 
   var ruleInputs: [CoreFilterList] {
     let selected = Set(selectedLists)
-    var inputs = bundledLists.filter(selected.contains).map { CoreFilterList(id: $0, source: .bundled) }
+    var inputs = BuiltInBlockRules.inputs(
+      bundled: bundledLists,
+      selected: selected,
+      adsEnabled: bool(.blockingAds),
+      trackersEnabled: bool(.blockingTrackers),
+      cookieBannersEnabled: bool(.blockingCookieBanners)
+    )
     for entry in customLists.entries where selected.contains(entry.id) {
       if let text = customLists.ruleTexts[entry.id] { inputs.append(CoreFilterList(id: entry.id, source: .filters(text: text))) }
     }

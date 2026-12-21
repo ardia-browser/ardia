@@ -5655,15 +5655,18 @@ class WindowsArchiveTest(unittest.TestCase):
         for path in (compiled, generated, fresh_orphan, modern, recent, unknown, outside, link, dangling):
             self.assertTrue(path.exists(), path)
 
-    def test_sticky_skips_orphan_build_pruning_without_fingerprint_tree(self):
+    def test_sticky_prunes_only_modern_orphans_without_legacy_fingerprint_tree(self):
         orphan = self.put(self.target / "build/core-0000000000000003/out/generated")
+        modern = self.put(self.target / "build/core/0000000000000004/out/generated")
+        os.utime(modern.parent.parent, (1, 1))
         os.utime(orphan.parent.parent, (1, 1))
         with patch.object(gpui.time, "time", return_value=86402), patch.object(gpui.subprocess, "run"):
             gpui.prune_sticky(self.root)
         self.assertTrue(orphan.exists())
+        self.assertFalse(modern.exists())
 
     def test_sticky_build_sizes_report_only_five_largest_directories(self):
-        build = self.target / "build"
+        build = self.root / "target/x86_64-unknown-linux-gnu/ci-package/build"
         for index in range(1, 7):
             self.put(build / f"crate {index}/data", b"x" * (index * 65536))
         output = io.StringIO()
@@ -5801,6 +5804,51 @@ class WindowsArchiveTest(unittest.TestCase):
             self.assertEqual([row["target"]["name"] for row in records if not row["fresh"]], [])
             app, = [row["executable"] for row in records if row["target"]["name"] == "ardia"]
             self.assertEqual(subprocess.check_output([app]), b"42\n")
+
+    def test_sticky_package_graphs_stay_fresh_after_forced_eviction(self):
+        self.put("Cargo.toml", b"""
+[package]
+name = "ardia-app-host"
+version = "0.1.0"
+edition = "2021"
+[lib]
+crate-type = ["cdylib", "rlib"]
+[[bin]]
+name = "ardia-update-verify"
+path = "src/main.rs"
+[profile.ci-package]
+inherits = "release"
+[dependencies]
+base = { path = "base" }
+unused = { path = "unused", optional = true }
+""")
+        for name in ("base", "unused"):
+            self.put(f"{name}/Cargo.toml", f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2021"'.encode())
+            self.put(f"{name}/src/lib.rs", b"pub fn check() {}")
+        self.put("src/lib.rs", b"pub fn check() { base::check() }")
+        self.put("src/main.rs", b"fn main() { base::check() }")
+        self.put("build.rs", b'fn main() { println!("cargo:rerun-if-changed=build.rs"); }')
+        cargo = self.scratch_cargo([])
+        target = cargo(["rustc", "-vV"]).split("host: ")[1].splitlines()[0]
+        flags = ["cargo", "build", "--locked", "--target", target, "--message-format=json-render-diagnostics"]
+        verify = [*flags, "--release", "--quiet", "--bin", "ardia-update-verify", "--target-dir", "core-rs-target"]
+        for profile, incremental in (("ci-package", "1"), ("release", "0")):
+            with self.subTest(profile=profile), patch.dict(os.environ, CARGO_INCREMENTAL=incremental):
+                app = [*flags, "--profile", profile, "--lib"]
+                obsolete = [Path(path) for row in map(json.loads, cargo([*app, "--features", "unused"]).splitlines())
+                            if row.get("target", {}).get("name") == "unused" for path in row["filenames"]]
+                self.assertTrue(obsolete and all(path.exists() for path in obsolete))
+                messages = [self.put(f"{name}.jsonl", cargo(command).encode()) for name, command in (("app", app), ("verify", verify))]
+                cold = self.put("target/debug/build/other/aaaaaaaaaaaaaaaa/out/old")
+                with patch.object(Path, "is_mount", return_value=True), patch.object(gpui.subprocess, "run"), \
+                        patch.object(gpui.shutil, "disk_usage", return_value=SimpleNamespace(used=1)):
+                    gpui.prune_sticky(self.root, budget=0, package_messages=messages)
+                self.assertFalse(cold.exists())
+                self.assertFalse(any(path.exists() for path in obsolete))
+                for command in (app, verify):
+                    rows = [row for row in map(json.loads, cargo(command).splitlines()) if row["reason"] == "compiler-artifact"]
+                    self.assertTrue(rows)
+                    self.assertEqual([row["target"]["name"] for row in rows if not row["fresh"]], [])
 
     def test_package_pruning_tracks_the_promoted_library_and_keeps_the_next_build_fresh(self):
         self.put("Cargo.toml", (

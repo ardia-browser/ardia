@@ -1145,6 +1145,11 @@ pub fn corner_captions(
         plate.is_some(),
         c.p,
     );
+    let menu_palette = if plate.is_some() {
+        c.p
+    } else {
+        c.toolbar_palette()
+    };
     let m = corner_metrics();
     let left = first[0] - m.button / 2.0;
     let top = first[1] - m.height / 2.0;
@@ -1167,8 +1172,16 @@ pub fn corner_captions(
         .children(shown.into_iter().enumerate().map(|(index, control)| {
             let center = [m.button / 2.0 + index as f32 * m.pitch, m.height / 2.0];
             if control == Control::Menu {
-                menu_element(c.emit, c.p, menu_look, center, [left, top], window, cx)
-                    .into_any_element()
+                menu_element(
+                    c.emit,
+                    menu_palette,
+                    menu_look,
+                    center,
+                    [left, top],
+                    window,
+                    cx,
+                )
+                .into_any_element()
             } else {
                 inked_caption_button(control, center, ink, m, closes_the_browser_window(c))
             }
@@ -1223,9 +1236,17 @@ fn menu_control(
     cx: &mut App,
 ) -> AnyElement {
     let titlebar = c.layout.sidebar.is_some() && c.layout.peek.is_none();
-    menu_element(c.emit, c.p, MenuLook::of(m), center, origin, window, cx)
-        .when(titlebar, window_menu::guard)
-        .into_any_element()
+    menu_element(
+        c.emit,
+        c.toolbar_palette(),
+        MenuLook::of(m),
+        center,
+        origin,
+        window,
+        cx,
+    )
+    .when(titlebar, window_menu::guard)
+    .into_any_element()
 }
 
 fn menu_element(
@@ -1347,7 +1368,12 @@ fn row_end_controls(
             if control == Control::Menu {
                 menu_control(c, m, center, origin, window, cx)
             } else {
-                caption_button(control, center, c.p, closes_the_browser_window(c))
+                caption_button(
+                    control,
+                    center,
+                    c.toolbar_palette(),
+                    closes_the_browser_window(c),
+                )
             }
         })
         .collect()
@@ -1432,7 +1458,12 @@ fn draw_controls(
                 let m = caption_metrics_of(platform());
                 menu_control(c, m, center, origin, window, cx)
             } else {
-                caption_button(control, center, c.p, closes_the_browser_window(c))
+                caption_button(
+                    control,
+                    center,
+                    c.toolbar_palette(),
+                    closes_the_browser_window(c),
+                )
             }
         })
         .collect()
@@ -2996,6 +3027,65 @@ mod tests {
             sharing.taken("page_focus_returns_to_page") >= 1,
             "Escape from a focused chrome control gives focus back to the page"
         );
+    }
+
+    #[gpui::test]
+    fn caption_glyphs_take_the_wallpaper_ink_over_a_dark_tint(cx: &mut gpui::TestAppContext) {
+        let _pin = Pinned::on(Platform::Windows);
+        let browser = crate::tests::support::Browser::open_on(cx, Platform::Windows);
+        browser.patch(
+            cx,
+            ardia_state::settings::SettingsPatch::new()
+                .set("appearance", serde_json::json!("light")),
+        );
+        let host: std::sync::Arc<dyn crate::host::UiHost> = browser.host.clone();
+        let profile = browser.profile();
+        cx.update(|cx| {
+            crate::wallpaper::change(
+                &host,
+                &profile,
+                |prefs| {
+                    prefs.mode = crate::wallpaper::Mode::Solid;
+                    prefs.tint = Some(0x000000);
+                    prefs.window_background = true;
+                    prefs.match_colors = false;
+                },
+                cx,
+            )
+        });
+        browser.redraw(cx);
+        assert!(browser.view(cx, |view| view.look().ink().dark));
+        for selector in [
+            "caption-minimize",
+            "caption-maximize",
+            "caption-close",
+            "app-menu",
+        ] {
+            let bounds = browser
+                .bounds(cx, selector)
+                .unwrap_or_else(|| panic!("{selector} is drawn"));
+            let glyphs: Vec<gpui::Hsla> = cx
+                .update_window(browser.handle.into(), |_, window, _| {
+                    let bounds = bounds.scale(window.scale_factor());
+                    window
+                        .rendered_scene()
+                        .monochrome_sprites
+                        .iter()
+                        .filter(|sprite| {
+                            sprite.color.a > 0.5 && bounds.contains(&sprite.bounds.center())
+                        })
+                        .map(|sprite| sprite.color)
+                        .collect()
+                })
+                .unwrap();
+            assert!(!glyphs.is_empty(), "{selector} draws a glyph");
+            for color in glyphs {
+                assert!(
+                    color.l > 0.5,
+                    "{selector} glyph {color:?} reads on the dark wallpaper tint"
+                );
+            }
+        }
     }
 
     #[gpui::test]

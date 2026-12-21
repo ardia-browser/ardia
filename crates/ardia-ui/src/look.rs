@@ -612,7 +612,7 @@ impl Look {
         self.key.same(&other.key)
             && self.wallpaper.as_ref().map(Rc::as_ptr) == other.wallpaper.as_ref().map(Rc::as_ptr)
             && self.p == other.p
-            && self.dark == other.dark
+            && self.ink.as_ref().map(|ink| &ink.p) == other.ink.as_ref().map(|ink| &ink.p)
             && self.glass == other.glass
             && self.glass_tint == other.glass_tint
             && self.text_size == other.text_size

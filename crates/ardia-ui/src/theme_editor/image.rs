@@ -130,6 +130,11 @@ mod tests {
         browser.keys(cx, "cmd-t");
         browser.redraw(cx);
         browser.click(cx, "ntp-customize");
+        let pad = browser.drawn(cx, "theme-pad").center();
+        let mut visual = browser.visual(cx);
+        visual.simulate_mouse_down(pad, gpui::MouseButton::Right, gpui::Modifiers::none());
+        visual.simulate_mouse_up(pad, gpui::MouseButton::Right, gpui::Modifiers::none());
+        visual.run_until_parked();
         browser.click(cx, "theme-from-image");
         assert!(cx.did_prompt_for_paths());
         cx.simulate_path_prompt_response(|_| None);

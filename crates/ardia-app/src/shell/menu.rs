@@ -4,6 +4,7 @@ use futures::future::{Fuse, FusedFuture};
 use std::time::Duration;
 
 const PAGER_RECHECK: Duration = Duration::from_millis(100);
+const MENU_DEBOUNCE: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MenuSyncKey {
@@ -35,11 +36,11 @@ impl Shell {
                 if !pending.timer.is_terminated() {
                     return false;
                 }
-                let Some(left) = ardia_ui::window::hover_hold::dock_slides_left() else {
+                let Some(left) = ardia_ui::window::hover_hold::sidebar_slide_remaining() else {
                     return true;
                 };
                 ardia_telemetry::counts::count("menu_syncs_held_for_sidebar_slides");
-                pending.timer = cx.background_executor().timer(left).fuse();
+                pending.timer = cx.background_executor().timer(left + MENU_DEBOUNCE).fuse();
                 return false;
             }
             Some(_) => true,
@@ -49,7 +50,11 @@ impl Shell {
                 .as_ref()
                 .is_some_and(|last| last.active_tab != key.active_tab),
         };
-        let delay = Duration::from_millis(if switching { 150 } else { 50 });
+        let delay = if switching {
+            Duration::from_millis(150)
+        } else {
+            MENU_DEBOUNCE
+        };
         self.menus.pending = Some(PendingMenu {
             tab: key.active_tab.clone(),
             timer: cx.background_executor().timer(delay).fuse(),
@@ -63,13 +68,20 @@ impl Shell {
         state: &ardia_state::BrowserState,
         cx: &App,
     ) -> bool {
-        if !state.window_order.iter().any(|window| {
-            ardia_ui::sidebar::pager::paging(window.as_str())
-                && crate::host_window::geometry(&self.coordinator, window)
-                    .is_some_and(|frame| frame.is_visible_on_screen() && frame.is_shown_on_screen())
-        }) {
+        let Some(wait) = state.window_order.iter().find_map(|window| {
+            if let Some(age) = ardia_ui::sidebar::pager::slide_frame_age(window.as_str())
+                && age < PAGER_RECHECK
+            {
+                return Some(PAGER_RECHECK - age);
+            }
+            (ardia_ui::sidebar::pager::paging(window.as_str())
+                && crate::host_window::geometry(&self.coordinator, window).is_some_and(|frame| {
+                    frame.is_visible_on_screen() && frame.is_shown_on_screen()
+                }))
+            .then_some(PAGER_RECHECK)
+        }) else {
             return false;
-        }
+        };
         if self
             .menus
             .pending
@@ -78,7 +90,7 @@ impl Shell {
         {
             self.menus.pending = Some(PendingMenu {
                 tab: key.active_tab.clone(),
-                timer: cx.background_executor().timer(PAGER_RECHECK).fuse(),
+                timer: cx.background_executor().timer(wait).fuse(),
             });
         }
         true

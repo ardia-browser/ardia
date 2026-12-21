@@ -636,6 +636,7 @@ struct TrafficLightFrames {
     close: NSRect,
     minimize: NSRect,
     zoom: NSRect,
+    alpha: [f64; 3],
 }
 
 struct TrafficLightButtons {
@@ -798,6 +799,7 @@ pub(crate) struct MacWindowState {
     pub(crate) synthetic_drag_counter: usize,
     traffic_light_position: Option<Point<Pixels>>,
     traffic_light_alpha: f64,
+    traffic_light_fade: traffic_lights::TrafficLightFade,
     sharing_indicator_hidden_by_us: bool,
     native_titlebar_visible: bool,
     traffic_light_frames: Option<TrafficLightFrames>,
@@ -1054,13 +1056,43 @@ impl MacWindowState {
 
     fn fade_traffic_lights(&mut self) {
         self.sync_sharing_indicator();
+        if self.traffic_light_frames.is_none() && self.holds_traffic_lights_for_sheet() {
+            return;
+        }
         let Some(buttons) = self.traffic_light_buttons() else {
             return;
         };
-        for button in [&buttons.close, &buttons.minimize, &buttons.zoom] {
-            if button.alphaValue() != self.traffic_light_alpha {
-                button.setAlphaValue(self.traffic_light_alpha);
-            }
+        let moving = matches!(
+            &self.frame_source,
+            FrameSource::Metal(frames) if frames.is_in_gesture_mode()
+        );
+        self.traffic_light_fade.apply(
+            [&buttons.close, &buttons.minimize, &buttons.zoom],
+            self.traffic_light_alpha,
+            moving,
+        );
+    }
+
+    fn finish_traffic_light_fade(&mut self) {
+        if !self.traffic_light_fade.is_active()
+            || self.closed.load(Ordering::Acquire)
+            || self.is_entering_fullscreen
+            || self.traffic_light_position.is_none()
+        {
+            return;
+        }
+        if layout_writes::in_layout_or_display_callback() {
+            let state = self.state_handle.clone();
+            self.foreground_executor
+                .spawn(async move {
+                    layout_writes::after_callbacks().await;
+                    if let Some(state) = state.upgrade() {
+                        state.lock().finish_traffic_light_fade();
+                    }
+                })
+                .detach();
+        } else {
+            self.fade_traffic_lights();
         }
     }
 
@@ -1094,6 +1126,13 @@ impl MacWindowState {
     }
 
     pub(super) fn move_traffic_light(&mut self) {
+        if self.traffic_light_frames.is_none()
+            && self.traffic_light_position.is_some()
+            && (!self.is_fullscreen() || self.is_exiting_fullscreen)
+            && !self.holds_traffic_lights_for_sheet()
+        {
+            self.traffic_light_frames = self.capture_traffic_light_frames();
+        }
         self.fade_traffic_lights();
         if self.traffic_light_position.is_none()
             && self.traffic_light_frames.is_none()
@@ -1113,10 +1152,6 @@ impl MacWindowState {
             if self.is_fullscreen() && !self.is_exiting_fullscreen {
                 self.restore_traffic_light();
                 return;
-            }
-
-            if self.traffic_light_frames.is_none() {
-                self.traffic_light_frames = self.capture_traffic_light_frames();
             }
 
             let window_height = Pixels::from(self.native_window().frame().size.height);
@@ -1277,6 +1312,11 @@ impl MacWindowState {
             close: buttons.close.frame(),
             minimize: buttons.minimize.frame(),
             zoom: buttons.zoom.frame(),
+            alpha: [
+                buttons.close.alphaValue(),
+                buttons.minimize.alphaValue(),
+                buttons.zoom.alphaValue(),
+            ],
         };
         (finite_rect(frames.titlebar)
             && finite_rect(frames.close)
@@ -1312,17 +1352,22 @@ impl MacWindowState {
         }
     }
 
+    fn take_traffic_light_frames(&mut self) -> Option<TrafficLightFrames> {
+        self.traffic_light_fade
+            .take_for_restore(&mut self.traffic_light_frames)
+    }
+
     fn restore_traffic_light(&mut self) {
         if self.holds_traffic_lights_for_sheet() {
             return;
         }
-        if let Some(frames) = self.traffic_light_frames.take() {
+        if let Some(frames) = self.take_traffic_light_frames() {
             Self::restore_traffic_light_frames(self.native_window(), frames);
         }
     }
 
     fn schedule_host_button_restore(&mut self) {
-        let Some(frames) = self.traffic_light_frames.take() else {
+        let Some(frames) = self.take_traffic_light_frames() else {
             return;
         };
         let window = self.native_window().retain();
@@ -1358,6 +1403,10 @@ impl MacWindowState {
             return;
         };
 
+        traffic_lights::restore_alphas(
+            [&buttons.close, &buttons.minimize, &buttons.zoom],
+            frames.alpha,
+        );
         if buttons.close.frame() != frames.close {
             layout_writes::record_in_window(Writer::TrafficLights, window);
             buttons.close.setFrame(frames.close);
@@ -1455,6 +1504,7 @@ impl MacWindowState {
                     self.renderer.set_presents_with_transaction(false);
                     metal_frames.replace(Some(source));
                     self.renderer.set_display_link_attached(true);
+                    self.finish_traffic_light_fade();
                 }
             }
             FrameSource::DisplayLink(frame_source) => {
@@ -1609,6 +1659,7 @@ impl MacWindowState {
             metal_frames.abandon_gesture_mode();
             self.renderer.set_presents_with_transaction(false);
         }
+        self.finish_traffic_light_fade();
     }
 
     fn cancel_pending_material_motion(&mut self) {
@@ -2079,6 +2130,7 @@ impl MacWindow {
                 delivered_appearance: None,
                 pending_traffic_light_layout: false,
                 traffic_light_alpha: 1.0,
+                traffic_light_fade: traffic_lights::TrafficLightFade::default(),
                 sharing_indicator_hidden_by_us: false,
                 title_generation: 0,
                 edited_generation: 0,
@@ -2642,7 +2694,7 @@ impl MacWindow {
             if let Some(present) = this.renderer.take_deferred_present() {
                 this.last_present_deferred = true;
                 if let FrameSource::Metal(frames) = &this.frame_source {
-                    if this.in_frame_callback {
+                    if this.in_frame_callback && present.observable_drawable().is_some() {
                         native_view_layout.deferred_gesture = frames.deferred_gesture();
                     }
                     if let Some(log) = &*frames.latency_log() {
@@ -3796,6 +3848,14 @@ impl PlatformWindow for MacWindow {
 
     fn liquid_glass_available(&self) -> bool {
         liquid_glass::liquid_glass_available()
+    }
+
+    fn prepare_liquid_glass(&self, size: Size<Pixels>, corner_radius: Pixels) {
+        if self.liquid_glass_available() {
+            after_window_callbacks(&self.0, move |state| {
+                liquid_glass::prepare_control(state, size, corner_radius);
+            });
+        }
     }
 
     fn composites_liquid_glass(&self) -> bool {

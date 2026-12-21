@@ -95,6 +95,14 @@ fn check_arc_peek(cx: &mut TestAppContext, side: &str) {
             .set("showSidebarButton", true)
             .set("interfaceScale", 1.0),
     );
+    browser.redraw(cx);
+    cx.in_window(browser.handle.into(), |_, window, _| {
+        let (_, alpha) = window
+            .rendered_scene()
+            .traffic_lights
+            .expect("hidden lights");
+        assert_eq!(alpha, 0., "{side}");
+    });
     hover_edge(&browser, cx, true);
     let mut gaps = Vec::new();
     for _ in 0..STEPS {
@@ -118,6 +126,7 @@ fn check_arc_peek(cx: &mut TestAppContext, side: &str) {
             let width = f32::from(window.viewport_size().width);
             if center <= -lights::REACH || center >= width + lights::REACH {
                 assert!(f32::from(origin.x) < -lights::REACH);
+                assert_eq!(alpha, 0.);
                 return;
             }
             assert_eq!(alpha, 1.);
@@ -146,7 +155,6 @@ fn the_floating_sidebar_hides_at_the_speed_and_curve_it_reveals(cx: &mut TestApp
     let reveal = samples(&browser, cx);
     assert_eq!(reveal[0], 0.0);
     assert_eq!(*reveal.last().expect("samples"), 1.0, "{reveal:?}");
-    assert!(reveal[5] > 0.6, "the reveal starts fast: {reveal:?}");
 
     browser.redraw(cx);
     hover_edge(&browser, cx, false);
@@ -154,6 +162,8 @@ fn the_floating_sidebar_hides_at_the_speed_and_curve_it_reveals(cx: &mut TestApp
     assert_eq!(waited, Duration::ZERO);
     let hide = samples(&browser, cx);
     for (step, (shown, hidden)) in reveal.iter().zip(&hide).enumerate() {
+        let expected = ardia_theme::motion::ease_out_cubic(step as f64 / f64::from(STEPS));
+        assert!((f64::from(*shown) - expected).abs() < 1e-4, "{reveal:?}");
         assert!(
             (shown - (1.0 - hidden)).abs() < 1e-4,
             "{}ms in, the hide has covered {} of the way and the reveal {shown}: reveal {reveal:?} hide {hide:?}",

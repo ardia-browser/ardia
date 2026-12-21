@@ -7,9 +7,65 @@ use core_foundation_sys::runloop::{
 use gpui::{Pixels, Point};
 use objc2::{Message, rc::Retained};
 use objc2_app_kit::NSView;
+use objc2_quartz_core::CALayer;
 use std::{cell::Cell, rc::Rc};
 
 const FRAME_DID_CHANGE: &str = "NSViewFrameDidChangeNotification";
+
+#[derive(Default)]
+pub(super) struct TrafficLightFade {
+    using_layers: bool,
+}
+
+impl TrafficLightFade {
+    pub(super) fn is_active(&self) -> bool {
+        self.using_layers
+    }
+
+    pub(super) fn take_for_restore(
+        &mut self,
+        saved: &mut Option<super::TrafficLightFrames>,
+    ) -> Option<super::TrafficLightFrames> {
+        let frames = saved.take()?;
+        self.using_layers = false;
+        Some(frames)
+    }
+
+    pub(super) fn apply(&mut self, buttons: [&NSView; 3], alpha: f64, moving: bool) {
+        const HIT_TEST_ALPHA: f64 = 0.01;
+        let fade = moving && (HIT_TEST_ALPHA..1.0).contains(&alpha);
+        let sync = std::mem::take(&mut self.using_layers);
+        for button in buttons {
+            self.using_layers |= apply_alpha(button, alpha, fade, sync);
+        }
+    }
+}
+
+fn apply_alpha(button: &NSView, alpha: f64, fade: bool, sync: bool) -> bool {
+    let native = button.alphaValue();
+    let fade = fade && native == 1.0;
+    let layer: Option<Retained<CALayer>> = if fade || sync {
+        unsafe { objc2::msg_send![button, layer] }
+    } else {
+        None
+    };
+    let layer_only = fade && layer.is_some();
+    if !layer_only && native != alpha {
+        super::liquid_glass::with_disabled_actions(|| button.setAlphaValue(alpha));
+    }
+    if let Some(layer) = layer
+        && layer.opacity() != alpha as f32
+    {
+        super::liquid_glass::with_disabled_actions(|| layer.setOpacity(alpha as f32));
+    }
+    layer_only
+}
+
+pub(super) fn restore_alphas(buttons: [&NSView; 3], values: [f64; 3]) {
+    for (button, alpha) in buttons.into_iter().zip(values) {
+        apply_alpha(button, alpha, false, true);
+    }
+}
 
 unsafe extern "C" {
     fn CFRunLoopPerformBlock(run_loop: CFRunLoopRef, mode: CFTypeRef, block: &Block<dyn Fn()>);
@@ -200,6 +256,66 @@ mod tests {
         traffic_light_request_without_frame,
     };
     use gpui::{DevicePixels, point, px, size};
+
+    #[test]
+    fn a_reversed_fade_restores_native_alpha_and_layer_opacity() {
+        let frame = objc2_foundation::NSRect::new(
+            objc2_foundation::NSPoint::new(0., 0.),
+            objc2_foundation::NSSize::new(14., 14.),
+        );
+        let views: [Retained<NSView>; 3] = std::array::from_fn(|_| unsafe {
+            objc2::msg_send![objc2::msg_send![objc2::class!(NSView), alloc], initWithFrame: frame]
+        });
+        let buttons = views.each_ref().map(|view| &**view);
+        let mut fade = TrafficLightFade::default();
+        fade.apply(buttons, 0.5, true);
+        assert!(buttons.iter().all(|view| view.alphaValue() == 0.5));
+        assert!(!fade.is_active());
+        let layers: [Retained<CALayer>; 3] = buttons.map(|view| {
+            view.setWantsLayer(true);
+            unsafe { objc2::msg_send![view, layer] }
+        });
+        for (alpha, moving, native) in [
+            (0., true, 0.),
+            (0.25, true, 0.25),
+            (0.75, true, 0.75),
+            (0.25, true, 0.25),
+            (0., true, 0.),
+            (0.5, true, 0.5),
+            (1., true, 1.),
+            (0.25, true, 1.),
+            (0.75, true, 1.),
+            (0.5, true, 1.),
+            (0.5, false, 0.5),
+        ] {
+            fade.apply(buttons, alpha, moving);
+            assert!(buttons.iter().all(|view| view.alphaValue() == native));
+            assert!(layers.iter().all(|layer| layer.opacity() == alpha as f32));
+            assert_eq!(fade.is_active(), moving && native != alpha);
+        }
+        fade.apply(buttons, 0., true);
+        restore_alphas(buttons, [1.; 3]);
+        assert!(buttons.iter().all(|view| view.alphaValue() == 1.));
+        assert!(layers.iter().all(|layer| layer.opacity() == 1.));
+        fade.apply(buttons, 0.5, true);
+        assert!(fade.is_active());
+        assert!(fade.take_for_restore(&mut None).is_none());
+        fade.apply(buttons, 1., false);
+        assert!(layers.iter().all(|layer| layer.opacity() == 1.));
+        fade.apply(buttons, 0.5, true);
+        let mut saved = Some(crate::window::TrafficLightFrames {
+            titlebar: frame,
+            close: frame,
+            minimize: frame,
+            zoom: frame,
+            alpha: [1.; 3],
+        });
+        let restoring = fade.take_for_restore(&mut saved).unwrap();
+        restore_alphas(buttons, restoring.alpha);
+        assert!(!fade.is_active());
+        assert!(buttons.iter().all(|view| view.alphaValue() == 1.));
+        assert!(layers.iter().all(|layer| layer.opacity() == 1.));
+    }
 
     #[test]
     fn the_sharing_pill_hides_with_the_window_buttons_and_returns_only_if_we_hid_it() {

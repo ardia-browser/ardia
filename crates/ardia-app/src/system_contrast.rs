@@ -9,5 +9,5 @@ use crate::coordinator::AppCoordinator;
 pub fn install(cx: &mut App, coordinator: &Arc<AppCoordinator>) {
     platform::observe(Arc::downgrade(coordinator));
     platform::display_options().apply(cx);
-    cx.set_reduce_motion(platform::reduce_motion());
+    ardia_ui::reduce_motion::set_system(platform::reduce_motion(), cx);
 }

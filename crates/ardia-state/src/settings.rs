@@ -50,6 +50,7 @@ string_enum!(AddressBarAction { CopyLink = "copyLink", Bookmark = "bookmark", Sh
 string_enum!(MinimalismPinnedIcons { Letters = "letters", Logos = "logos" } default Letters);
 string_enum!(CommandBarPlacement { Field = "field", Centred = "centred", CentredOnClick = "centredOnClick" } default Field);
 string_enum!(PressMotion { Still = "still", Bounce = "bounce" } default Still);
+string_enum!(ReduceMotion { System = "system", On = "on", Off = "off" } default System);
 string_enum!(FolderStyle { Profile = "profile", Neutral = "neutral" } default Profile);
 string_enum!(LiveFolderIcon { Folder = "folder", Service = "service" } default Folder);
 string_enum!(EngineMode { Automatic = "automatic", Chromium = "chromium", Webkit = "webkit" } default Automatic);
@@ -496,6 +497,7 @@ settings! {
     new_tab_command_bar: "newTabCommandBar" => NewTabCommandBar = NewTabCommandBar::Expanded, any, true;
     command_bar_show_pinned: "commandBarShowPinned" => Option<bool> = None, any, true;
     press_motion: "pressMotion" => PressMotion = PressMotion::Still, any, false;
+    reduce_motion: "reduceMotion" => ReduceMotion = ReduceMotion::System, any, false;
     folder_style: "folderStyle" => FolderStyle = FolderStyle::Profile, any, false;
     live_folder_icon: "liveFolderIcon" => LiveFolderIcon = LiveFolderIcon::Folder, any, false;
     spaces_follow_appearance: "spacesFollowAppearance" => bool = true, any, false;
@@ -842,7 +844,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 165);
+        assert_eq!(SETTINGS.len(), 166);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 

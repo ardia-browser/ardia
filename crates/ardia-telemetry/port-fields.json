@@ -502,7 +502,7 @@
     "usage_counts.quits_held_for_rejected_update": "Quits that waited for a downloaded update's feed check or for Sparkle to drop a downloaded update Ardia rejected (older than the newest, or on the wrong channel)",
     "usage_counts.redo_key_recloses": "Times Redo, from its key or the Edit menu, asked to close again what Undo had reopened",
     "usage_counts.redo_key_sidebar_moves": "Times Redo, from its key or the Edit menu, applied an undone pin, folder or order change again",
-    "usage_counts.reduced_motion_still_rows": "Sidebar rows that moved to their new place without sliding because macOS Reduce Motion is on",
+    "usage_counts.reduced_motion_still_rows": "Sidebar rows that moved to their new place without sliding because Reduce Motion is on",
     "usage_counts.release_notes_held_for_first_run": "Times automatic post-update release notes were held back because first-run onboarding was still active on launch",
     "usage_counts.release_notes_opens_after_update": "Times the release notes page opened automatically in a foreground tab on the first launch after an app update",
     "usage_counts.scroll_phase_cancel_failures": "Times Ardia could not send a scroll-end event to a live Chromium view because its window was already gone or the synthetic event could not be built",

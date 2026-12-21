@@ -1114,6 +1114,13 @@
       "android": "implemented",
       "mobileKey": "reader.sizeStep"
     },
+    "reduceMotion": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
     "restoreSession": {
       "macos": "implemented",
       "windows": "implemented",

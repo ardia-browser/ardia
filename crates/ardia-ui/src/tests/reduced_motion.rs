@@ -1,7 +1,11 @@
+use std::time::Duration;
+
 use ardia_state::Action;
+use ardia_state::settings::SettingsPatch;
 use gpui::TestAppContext;
 
-use super::support::Browser;
+use super::support::{Browser, SteppedClock};
+use crate::reduce_motion::set_system;
 use crate::sidebar::{list_motion, motion_clock};
 
 fn move_to_top(browser: &Browser, cx: &mut TestAppContext, tab: &ardia_state::TabId) {
@@ -91,5 +95,56 @@ fn reduced_motion_opens_find_bar_at_resting_position_and_never_replays_when_turn
     assert_eq!(
         first_frame.origin.y, after_toggle.origin.y,
         "find bar starts at its resting top under Reduce Motion and does not replay its entrance when Reduce Motion is turned off"
+    );
+}
+
+fn cmd_s_slides(browser: &Browser, cx: &mut TestAppContext) -> bool {
+    let before = browser.drawn(cx, "page");
+    browser.keys(cx, "cmd-s");
+    browser.redraw(cx);
+    let first_frame = browser.drawn(cx, "page");
+    motion_clock::advance(Duration::from_secs(2));
+    browser.redraw(cx);
+    let landed = browser.drawn(cx, "page");
+    assert_ne!(before, landed, "Cmd+S moves the page");
+    first_frame != landed
+}
+
+#[gpui::test]
+fn cmd_s_follows_the_reduce_motion_setting_live_whatever_the_system_does(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let choose = |cx: &mut TestAppContext, value: &str| {
+        browser.patch(cx, SettingsPatch::new().set("reduceMotion", value));
+    };
+    let system = |cx: &mut TestAppContext, on: bool| cx.update(|cx| set_system(on, cx));
+
+    assert!(cmd_s_slides(&browser, cx), "the sidebar slides by default");
+    system(cx, true);
+    assert!(
+        !cmd_s_slides(&browser, cx),
+        "the default follows the system"
+    );
+
+    choose(cx, "off");
+    assert!(cmd_s_slides(&browser, cx), "off outranks the system");
+    system(cx, false);
+    system(cx, true);
+    assert!(
+        cmd_s_slides(&browser, cx),
+        "a system change leaves off alone"
+    );
+
+    choose(cx, "on");
+    system(cx, false);
+    assert!(
+        !cmd_s_slides(&browser, cx),
+        "a system change leaves on alone"
+    );
+
+    choose(cx, "system");
+    assert!(
+        cmd_s_slides(&browser, cx),
+        "back on system, the value that changed meanwhile counts"
     );
 }

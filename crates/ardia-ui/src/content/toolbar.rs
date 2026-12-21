@@ -138,7 +138,9 @@ pub fn ink_for(c: &Chrome, tab: Option<&Tab>) -> ToolbarInk {
         .filter(|tab| c.state.settings.extend_website_color && !tab.url.is_empty())
         .and_then(|tab| {
             if c.host.reader_status(&tab.id).active {
-                Some(crate::pages::reader::reader_ground(c.look.dark))
+                Some(crate::pages::reader::reader_ground(
+                    c.look.app_dark(c.state),
+                ))
             } else {
                 ardia_state::adaptive_dark::page_tint(c.state, tab, c.look.app_dark(c.state))
             }

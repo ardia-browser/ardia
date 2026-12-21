@@ -63,19 +63,6 @@ fn focus(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         let pin_holder = ardia_state::pin_share::holder_of(&state, &tab)
             .map(|holder| holder.id.clone())
             .filter(|holder| *holder != tab);
-        if state
-            .window(window.as_str())
-            .is_some_and(|w| w.profile_id != profile)
-            && let Err(problem) = c.dispatch_action(Action::SwitchProfile {
-                window: window.clone(),
-                profile,
-            })
-        {
-            return done(Err(ControlError::new(
-                "failed",
-                format!("Ardia didn't switch profiles: {problem}."),
-            )));
-        }
         if let Err(problem) = c.dispatch_action(Action::ActivateTab { tab: tab.clone() }) {
             return done(Err(ControlError::new(
                 "failed",
@@ -89,21 +76,24 @@ fn focus(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         let Some(c) = weak.upgrade() else {
             return;
         };
+        if let Err(problem) = c.control_admits(connection, "tabs.focus") {
+            return done(Err(problem));
+        }
         let state = now(&c);
-        let in_window = |id: &TabId| {
+        let in_target = |id: &TabId| {
             state
                 .tab(id.as_str())
-                .is_some_and(|shown| shown.window_id == window)
+                .is_some_and(|shown| shown.window_id == window && shown.profile_id == profile)
         };
         let swapped_to = pin_holder.filter(|holder| {
-            in_window(holder)
+            in_target(holder)
                 && state
                     .active_tab(window.as_str())
                     .is_some_and(|shown| shown.id == *holder)
         });
         let resolved_tab = match swapped_to {
             Some(holder) => holder,
-            None if in_window(&tab) => tab,
+            None if in_target(&tab) => tab,
             None => {
                 return done(Err(ControlError::new("no_window", "That tab just closed.")));
             }
@@ -116,10 +106,13 @@ fn focus(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         loop {
             let after = now(&c);
             let window_focused = c.platform_focus_window().as_ref() == Some(&window);
+            let profile_shown = after
+                .window(window.as_str())
+                .is_some_and(|shown| shown.profile_id == profile);
             let tab_active = after
                 .active_tab(window.as_str())
                 .is_some_and(|active| active.id == resolved_tab);
-            if window_focused && tab_active {
+            if window_focused && profile_shown && tab_active {
                 return done(Ok(json!({
                     "ok": true,
                     "tab": resolved_tab.as_str(),

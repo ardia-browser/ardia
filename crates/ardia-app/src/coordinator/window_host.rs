@@ -32,7 +32,9 @@ impl AppCoordinator {
 
     pub(crate) fn wait_platform_focus(&self) -> futures::channel::oneshot::Receiver<()> {
         let (tx, rx) = futures::channel::oneshot::channel();
-        self.platform_focus_waiters.lock().push(tx);
+        let mut waiters = self.platform_focus_waiters.lock();
+        waiters.retain(|sender| !sender.is_canceled());
+        waiters.push(tx);
         rx
     }
     pub(crate) fn platform_focus_window(&self) -> Option<WindowId> {

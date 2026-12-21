@@ -661,10 +661,12 @@ void DesktopHostCore::ReplaceTabContents(
   const std::string key = old_observer->key();
   const std::string profile_name = old_observer->profile_name();
   const bool was_closed_by_host = old_observer->closed_by_host();
+  const int document_count = old_observer->document_count();
   old_observer->ReleaseKey();
   tabs_[key] = new_contents;
   DesktopTabObserver* new_observer =
       DesktopTabObserver::Attach(new_contents, key, std::move(delegate));
+  new_observer->set_document_count(document_count);
   if (!profile_name.empty()) {
     new_observer->set_profile_name(profile_name);
   }

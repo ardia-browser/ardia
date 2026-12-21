@@ -32,6 +32,7 @@ namespace base {
 struct DictValue {
   std::map<std::string, std::variant<bool, double, std::string>> values;
   void Put(std::string_view key, bool value) { values[std::string(key)] = value; }
+  void Put(std::string_view key, int value) { values[std::string(key)] = static_cast<double>(value); }
   void Put(std::string_view key, double value) { values[std::string(key)] = value; }
   void Put(std::string_view key, const std::string& value) { values[std::string(key)] = value; }
   template <class T> DictValue& Set(std::string_view key, T value) & { Put(key, value); return *this; }
@@ -129,7 +130,11 @@ struct Owner {
 
 struct Commits {
   int notes = 0;
-  void Note(double, int) { ++notes; }
+  int document_count = 0;
+  void Note(double, int) {
+    ++notes;
+    ++document_count;
+  }
   void Report(base::DictValue&) const {}
 };
 
@@ -406,6 +411,27 @@ void AppHostReportsVisibleUrlChangeWhileLoading() {
   ExpectLog(w.log, {"nav:L1B0", "nav:L1B0"}, "the queued navigation reports the updated visible URL");
 }
 
+void LinuxTabBindingReportsDocumentCountAcrossReloads() {
+  content::WebContents contents;
+  Log log;
+  TabBinding binding(&contents, &log);
+  const base::DictValue before = binding.Navigation();
+  Expect(before.values.contains("documentCount") && before.Number("documentCount") == 0.0,
+         "documentCount starts at 0");
+  content::NavigationHandle first{true, true, false};
+  binding.DidFinishNavigation(&first);
+  Expect(binding.Navigation().Number("documentCount") == 1.0,
+         "first main-frame commit increments documentCount");
+  content::NavigationHandle same_doc{true, true, true};
+  binding.DidFinishNavigation(&same_doc);
+  Expect(binding.Navigation().Number("documentCount") == 1.0,
+         "same-document commit keeps documentCount");
+  content::NavigationHandle reload{true, true, false};
+  binding.DidFinishNavigation(&reload);
+  Expect(binding.Navigation().Number("documentCount") == 2.0,
+         "same-URL reload increments documentCount");
+}
+
 int main() {
   SubframeStormStaysQuiet();
   TopFrameFinishesWhileAnIframeKeepsLoading();
@@ -418,6 +444,7 @@ int main() {
   AppHostQueuedUpdatesCollapse();
   AppHostReportsIframeHistory();
   AppHostReportsVisibleUrlChangeWhileLoading();
+  LinuxTabBindingReportsDocumentCountAcrossReloads();
   if (failures) return 1;
   std::printf("tab loading scenarios passed\n");
   return 0;

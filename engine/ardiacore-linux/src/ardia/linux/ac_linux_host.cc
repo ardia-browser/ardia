@@ -8725,6 +8725,7 @@ base::DictValue TabBinding::Navigation() const {
       .Set("isLoading", shows_loading_ui);
   const GURL& committed = contents_->GetLastCommittedURL();
   if (committed.is_valid()) state.Set("committedUrl", committed.spec());
+  state.Set("documentCount", commits_.document_count);
   if (owner_ && owner_->ReportsCommits()) commits_.Report(state);
   return state;
 }

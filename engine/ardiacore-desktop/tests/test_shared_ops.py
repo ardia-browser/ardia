@@ -3640,11 +3640,13 @@ class ZoomObserver {
 namespace content {
 class NavigationEntry {
  public:
-  explicit NavigationEntry(GURL u = {}) : url(std::move(u)) {}
-  bool IsInitialEntry() const { return false; }
+  explicit NavigationEntry(GURL u = {}, bool is_initial = false)
+      : url(std::move(u)), initial(is_initial) {}
+  bool IsInitialEntry() const { return initial; }
   int GetUniqueID() const { return 1; }
   const GURL& GetURL() const { return url; }
   GURL url;
+  bool initial = false;
 };
 }
 #endif
@@ -3663,9 +3665,10 @@ enum class ReloadType { NORMAL, BYPASSING_CACHE };
 class NavigationController {
  public:
   int GetEntryCount() const { return 0; }
-  NavigationEntry* GetLastCommittedEntry() const { return nullptr; }
+  NavigationEntry* GetLastCommittedEntry() const { return last_committed; }
   bool CanGoBack() const { return false; }
   bool CanGoForward() const { return false; }
+  NavigationEntry* last_committed = nullptr;
 };
 }
 #endif
@@ -4322,6 +4325,92 @@ void TestMainFrameStartWhileLoadingUpdatesVisibleUrl() {
   base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
 }
 
+void TestDocumentCountInitialSeedingAndReplacement() {
+  const auto last_document_count = [](const std::vector<SentEvent>& sent) -> std::optional<int> {
+    for (auto it = sent.rbegin(); it != sent.rend(); ++it) {
+      const std::string* name = it->payload.FindString("name");
+      if (it->topic == "tab" && name && *name == "navigation") {
+        return it->payload.FindDict("data")->FindInt("documentCount");
+      }
+    }
+    return std::nullopt;
+  };
+
+  {
+    std::vector<SentEvent> sent;
+    DesktopTabObserverDelegate delegate;
+    delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+      sent.push_back({std::string(topic), std::move(payload)});
+    });
+    auto wc = std::make_unique<content::WebContents>(nullptr, 4);
+    content::NavigationEntry initial_entry(GURL("about:blank"), true);
+    wc->GetController().last_committed = &initial_entry;
+    DesktopTabObserver* observer =
+        DesktopTabObserver::Attach(wc.get(), "t-initial", std::move(delegate));
+    assert(observer != nullptr);
+    assert(observer->document_count() == 0);
+    observer->NoteNavigation();
+    base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+    assert(last_document_count(sent) == 0);
+    wc.reset();
+    base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+  }
+
+  {
+    std::vector<SentEvent> sent;
+    DesktopTabObserverDelegate delegate;
+    delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+      sent.push_back({std::string(topic), std::move(payload)});
+    });
+    auto wc = std::make_unique<content::WebContents>(nullptr, 5);
+    content::NavigationEntry committed_entry(GURL("https://adopted.ardia.test/"), false);
+    wc->GetController().last_committed = &committed_entry;
+    wc->main_frame_.url_ = committed_entry.url;
+    DesktopTabObserver* observer =
+        DesktopTabObserver::Attach(wc.get(), "t-adopted", std::move(delegate));
+    assert(observer != nullptr);
+    assert(observer->document_count() == 1);
+    observer->NoteNavigation();
+    base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+    assert(last_document_count(sent) == 1);
+
+    sent.clear();
+    content::NavigationHandle reload;
+    reload.url_ = committed_entry.url;
+    reload.committed = true;
+    observer->DidFinishNavigation(&reload);
+    base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+    assert(observer->document_count() == 2);
+    assert(last_document_count(sent) == 2);
+
+    sent.clear();
+    auto replacement = std::make_unique<content::WebContents>(nullptr, 6);
+    DesktopTabObserverDelegate replacement_delegate;
+    replacement_delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+      sent.push_back({std::string(topic), std::move(payload)});
+    });
+    const int previous_count = observer->document_count();
+    observer->ReleaseKey();
+    DesktopTabObserver* next = DesktopTabObserver::Attach(
+        replacement.get(), "t-adopted", std::move(replacement_delegate));
+    next->set_document_count(previous_count);
+    next->NoteNavigation();
+    base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+    assert(next->document_count() == 2);
+    assert(last_document_count(sent) == 2);
+
+    sent.clear();
+    next->DidFinishNavigation(&reload);
+    base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+    assert(next->document_count() == 3);
+    assert(last_document_count(sent) == 3);
+
+    replacement.reset();
+    wc.reset();
+    base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+  }
+}
+
 int main() {
   TestDesktopDevToolsLifetime();
   TestDesktopTabObserverMediaSession();
@@ -4329,6 +4418,7 @@ int main() {
   TestSubframeLoadsSendNoNavigation();
   TestMainFrameStartWhileLoadingUpdatesVisibleUrl();
   TestSameUrlCrashRecovery();
+  TestDocumentCountInitialSeedingAndReplacement();
   return 0;
 }
 '''

@@ -112,6 +112,12 @@ std::string PrimaryFrameOrigin(content::WebContents* contents) {
   return origin.opaque() ? std::string() : origin.Serialize();
 }
 
+int InitialDocumentCount(content::WebContents* contents) {
+  content::NavigationEntry* committed =
+      contents ? contents->GetController().GetLastCommittedEntry() : nullptr;
+  return committed && !committed->IsInitialEntry() ? 1 : 0;
+}
+
 }
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(DesktopTabObserver);
@@ -125,7 +131,7 @@ DesktopTabObserver::DesktopTabObserver(
       key_(std::move(key)),
       delegate_(std::move(delegate)),
       discarded_(contents->WasDiscarded()),
-      document_count_(contents->GetController().GetLastCommittedEntry() ? 1 : 0),
+      document_count_(InitialDocumentCount(contents)),
       last_visible_url_(contents->GetVisibleURL().spec()) {}
 
 DesktopTabObserver::~DesktopTabObserver() {

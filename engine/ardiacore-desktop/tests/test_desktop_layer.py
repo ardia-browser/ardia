@@ -1230,6 +1230,140 @@ int main() {
 """)
 
     @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_replace_tab_contents_preserves_document_count_before_navigation(self):
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        replace_fn = core[core.index('void DesktopHostCore::ReplaceTabContents('):
+                          core.index('\nbool DesktopHostCore::HandleBrowserCreated(')]
+        self.compile_and_run(r"""
+#include <cassert>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace base {
+template <typename Sig>
+class OnceCallback;
+
+template <typename R, typename... Args>
+class OnceCallback<R(Args...)> {
+ public:
+  OnceCallback() = default;
+  explicit operator bool() const { return static_cast<bool>(fn_); }
+  R Run(Args... args) && { return fn_(std::forward<Args>(args)...); }
+
+ private:
+  std::function<R(Args...)> fn_;
+};
+}
+
+namespace content {
+struct WebContents {
+  int id = 0;
+  bool discarded = false;
+  int initial_document_count = 0;
+  WebContents* GetWeakPtr() { return this; }
+  bool WasDiscarded() const { return discarded; }
+};
+}
+
+namespace performance_manager {
+struct PageLiveStateDecorator {
+  static void SetIsActiveTab(content::WebContents*, bool) {}
+};
+}
+
+struct DesktopTabObserverDelegate {};
+
+struct DesktopTabObserver {
+  content::WebContents* contents = nullptr;
+  std::string tab_key;
+  std::string profile;
+  bool closed = false;
+  int count = 0;
+  std::vector<int> reported_counts;
+
+  static std::map<content::WebContents*, std::unique_ptr<DesktopTabObserver>>& Registry() {
+    static std::map<content::WebContents*, std::unique_ptr<DesktopTabObserver>> reg;
+    return reg;
+  }
+  static int TabIdOf(content::WebContents* c) { return c->id; }
+  static DesktopTabObserver* FromWebContents(content::WebContents* c) {
+    auto it = Registry().find(c);
+    return it == Registry().end() ? nullptr : it->second.get();
+  }
+  static DesktopTabObserver* Attach(content::WebContents* c, std::string key, DesktopTabObserverDelegate) {
+    auto& slot = Registry()[c];
+    if (!slot) {
+      slot = std::make_unique<DesktopTabObserver>();
+      slot->contents = c;
+      slot->count = c->initial_document_count;
+    }
+    slot->tab_key = std::move(key);
+    return slot.get();
+  }
+  const std::string& key() const { return tab_key; }
+  const std::string& profile_name() const { return profile; }
+  void set_profile_name(std::string p) { profile = std::move(p); }
+  bool closed_by_host() const { return closed; }
+  void set_closed_by_host() { closed = true; }
+  int document_count() const { return count; }
+  void set_document_count(int next) { count = next; }
+  void ReleaseKey() { tab_key.clear(); }
+  void NotifyDiscardedIfNeeded() {}
+  void NoteNavigation() { reported_counts.push_back(count); }
+};
+
+struct DesktopOffer {
+  content::WebContents* contents = nullptr;
+};
+
+class DesktopHostCore {
+ public:
+  std::map<int, DesktopOffer> offers_;
+  std::map<std::string, content::WebContents*> tabs_;
+  void ReplaceTabContents(
+      content::WebContents* old_contents,
+      content::WebContents* new_contents,
+      bool shown_in_browser,
+      DesktopTabObserverDelegate delegate,
+      base::OnceCallback<void(content::WebContents*, bool)> sync_visibility);
+};
+""" + replace_fn + r"""
+int main() {
+  DesktopHostCore core;
+  content::WebContents old_wc{1, false, 0};
+  content::WebContents new_wc{2, true, 0};
+  auto* old_obs = DesktopTabObserver::Attach(&old_wc, "tab-1", {});
+  old_obs->set_document_count(3);
+  core.tabs_["tab-1"] = &old_wc;
+
+  core.ReplaceTabContents(&old_wc, &new_wc, true, {}, {});
+  auto* new_obs = DesktopTabObserver::FromWebContents(&new_wc);
+  assert(new_obs != nullptr);
+  assert(new_obs->document_count() == 3);
+  assert(new_obs->reported_counts.size() == 1);
+  assert(new_obs->reported_counts[0] == 3);
+
+  content::WebContents uncommitted_old{3, false, 0};
+  content::WebContents error_discarded_new{4, true, 1};
+  auto* err_obs = DesktopTabObserver::Attach(&uncommitted_old, "tab-2", {});
+  err_obs->set_document_count(0);
+  core.tabs_["tab-2"] = &uncommitted_old;
+
+  core.ReplaceTabContents(&uncommitted_old, &error_discarded_new, false, {}, {});
+  auto* err_next = DesktopTabObserver::FromWebContents(&error_discarded_new);
+  assert(err_next != nullptr);
+  assert(err_next->document_count() == 0);
+  assert(err_next->reported_counts.size() == 1);
+  assert(err_next->reported_counts[0] == 0);
+  return 0;
+}
+""")
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
     def test_delayed_offer_rechecks_the_original_tab_and_profile_before_click_attribution(self):
         host = (WIN / 'host.cc').read_text()
         emit = host[host.index('void Host::EmitOpened('):]

@@ -119,6 +119,8 @@ class DesktopTabObserver : public content::WebContentsObserver,
   void set_closed_by_host() { closed_by_host_ = true; }
   bool frozen() const { return frozen_; }
   void set_frozen(bool frozen) { frozen_ = frozen; }
+  int document_count() const { return document_count_; }
+  void set_document_count(int count) { document_count_ = count; }
   bool media_session_active() const { return media_session_sample_.active; }
   bool media_session_playing() const {
     return media_session_sample_.active && media_session_sample_.playing;

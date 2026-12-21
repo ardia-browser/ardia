@@ -344,7 +344,7 @@ patch("js/storage.js",
       "            if ( langs.size !== 0 ) {\n"
       "                re = new RegExp('\\\\b(?:' + Array.from(langs).join('|') + ')\\\\b');")
 patch("js/background.js", "        compiledMagic: 72,", "        compiledMagic: 174,")
-patch("js/background.js", "        selfieMagic: 72,", "        selfieMagic: 174,")
+patch("js/background.js", "        selfieMagic: 72,", "        selfieMagic: 175,")
 for engine in ("Main", "ExtFilteringEngine", "NetFilteringEngine"):
     for call in ("toCache", "fromCache"):
         patch("js/storage.js", f"io.{call}('selfie/static{engine}'", f"io.{call}('selfie/staticArdia2{engine}'")
@@ -572,10 +572,19 @@ patch("js/storage.js",
       "    return io.get(this.userFiltersPath);\n")
 patch("js/storage.js",
       "µb.compileFilters = function(rawText, details = {}) {\n",
+      "const ardiaUnbreakFilters = new Map([\n"
+      "    [ 'easyprivacy', [\n"
+      "        '@@||x.com/i/api/1.1/graphql/app_context.json^$xhr,1p',\n"
+      "        '@@||x.com/1.1/graphql/app_context.json^$xhr,1p',\n"
+      "    ].join('\\n') ],\n"
+      "]);\n"
+      "µb.ardiaWithUnbreakFilters = (rawText, assetKey) => typeof rawText === 'string' && ardiaUnbreakFilters.has(assetKey) ? `${rawText}\\n${ardiaUnbreakFilters.get(assetKey)}\\n` : rawText;\n"
+      "\n"
       "µb.compileFilters = function(rawText, details = {}) {\n"
       "    if ( details.assetKey === µb.userFiltersPath && typeof rawText === 'string' ) {\n"
       "        rawText = µb.ardiaCleanHidingRules(rawText).text;\n"
-      "    }\n")
+      "    }\n"
+      "    rawText = µb.ardiaWithUnbreakFilters(rawText, details.assetKey);\n")
 list_fixes = r'''
 const ardiaListFixes = new Map([
     [ 'ublock-filters', [

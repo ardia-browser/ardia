@@ -360,7 +360,9 @@ impl Store {
             }
             self.db
                 .writer()
-                .enqueue(move |tx| settings::write_setting(tx, key, stored.as_deref()))?;
+                .enqueue_keyed(format!("setting:{}", key.key()), move |tx| {
+                    settings::write_setting(tx, key, stored.as_deref())
+                })?;
             out
         };
         self.emit(StoreEvent::SettingsChanged { keys: vec![key] });

@@ -60,6 +60,7 @@ pub use crate::tabs::{
 };
 
 pub const LONGEST_TAB_STATE: usize = 8 * 1024 * 1024;
+const BLANK_PAGE: &str = "about:blank";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum StoreEvent {
@@ -187,8 +188,16 @@ fn check_id(id: &str) -> StoreResult<()> {
     }
 }
 
+fn check_tab_url(url: &str) -> StoreResult<()> {
+    if url == BLANK_PAGE {
+        Ok(())
+    } else {
+        check_url(url)
+    }
+}
+
 fn check_url(url: &str) -> StoreResult<()> {
-    if !url.is_empty() && is_clean_url(url) {
+    if tabs::is_syncable_url(url) && is_clean_url(url) {
         Ok(())
     } else {
         Err(StoreError::Invalid("url"))
@@ -206,16 +215,22 @@ impl Store {
                 });
             });
         let db = Database::open(&path, quick_check, on_error)?;
-        let groups = db.read(tab_groups::load)?;
-        let (open, archived, received, max_visit_id, loaded) = db.read(|conn| {
-            Ok((
-                rows::open_tabs(conn)?,
-                rows::archived_count(conn)?,
-                rows::received_receipts(conn)?,
-                history::max_id(conn)?,
-                settings::Settings::load(conn)?,
-            ))
-        })?;
+        let at_launch = |error| match error {
+            StoreError::Decode => StoreError::Corrupt,
+            error => error,
+        };
+        let groups = db.read(tab_groups::load).map_err(at_launch)?;
+        let (open, archived, received, max_visit_id, loaded) = db
+            .read(|conn| {
+                Ok((
+                    rows::open_tabs(conn)?,
+                    rows::archived_count(conn)?,
+                    rows::received_receipts(conn)?,
+                    history::max_id(conn)?,
+                    settings::Settings::load(conn)?,
+                ))
+            })
+            .map_err(at_launch)?;
         let now = now_ms();
         db.writer().enqueue(move |tx| {
             downloads::interrupt_running(tx, now)?;

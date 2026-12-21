@@ -112,6 +112,9 @@ Storage
   updates in place and falls back to add.
 - A locked store waits for protected data. A damaged store is set aside once (`CoreClient.setAsideAndReopen`) and
   reopened; a second failure shows a message. A store written by a newer Ardia fails with its own message.
+- The store writer never blocks on one bad write: transient errors retry with backoff, a step that keeps failing is
+  dropped and reported, waiting writes keep their order, and panics are caught and reported. Corruption found while
+  running closes the writer and leaves `browser.sqlite-needs-check`, so the next launch checks and sets aside.
 
 App identity
 - `ARDIA_IDENTITY` picks one of three identities. Every target's bundle id, the app group in all five entitlements,

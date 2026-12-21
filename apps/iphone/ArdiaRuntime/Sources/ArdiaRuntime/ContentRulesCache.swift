@@ -62,6 +62,9 @@ nonisolated struct ContentRulesCache: Sendable {
       case .filters(let text):
         hasher.update(data: Data("f".utf8))
         hasher.update(data: Data(text.utf8))
+      case .mine(let text):
+        hasher.update(data: Data("m".utf8))
+        hasher.update(data: Data(text.utf8))
       }
     }
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()

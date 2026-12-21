@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use ardia_mobile_sync::companion::send_state::SendState;
 use ardia_mobile_sync::engine::{CachedSnapshot, FolderCheck};
 use ardia_mobile_sync::{
-    ChainStatus, CycleOutcome, EngineOptions, HistoryRemoval, LocalBrowsing, ReceivedTab,
+    ChainStatus, CycleOutcome, EngineOptions, HistoryRemoval, Limits, LocalBrowsing, ReceivedTab,
     SyncEngine, SyncError,
 };
 use parking_lot::Mutex;
@@ -105,6 +105,7 @@ impl SyncSession {
         checked_text(&folder_identity, "folder identity")?;
         let options = EngineOptions {
             chain_seen,
+            limits: Limits::PHONE,
             ..EngineOptions::default()
         };
         let opening_device = device_id.clone();

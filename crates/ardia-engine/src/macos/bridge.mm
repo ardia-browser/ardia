@@ -2039,7 +2039,10 @@ static uint64_t OwnerWindowIdent(ArdiaCoreTab *tab) {
 }
 
 - (void)tab:(ArdiaCoreTab *)tab didChangeMediaAccess:(NSDictionary<NSString *, NSNumber *> *)access {
-  Emit(@{@"event" : @"mediaAccess", @"tab" : @(TabIdent(tab)), @"access" : access ?: @{}});
+  NSMutableDictionary *reported = [NSMutableDictionary dictionaryWithDictionary:access ?: @{}];
+  ArdiaCoreTab *sharedTab = [tab respondsToSelector:@selector(sharedTab)] ? tab.sharedTab : nil;
+  if (sharedTab) reported[@"sharedTab"] = @(TabIdent(sharedTab));
+  Emit(@{@"event" : @"mediaAccess", @"tab" : @(TabIdent(tab)), @"access" : reported});
 }
 
 @end
@@ -2575,11 +2578,6 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
       @"keepAliveState" : ^id(ArdiaCoreEngine *engine, NSDictionary *) { return engine.keepAliveState ?: @""; },
       @"pictureInPictureCloses" : ^id(ArdiaCoreEngine *engine, NSDictionary *) { return engine.pictureInPictureCloses ?: @""; },
       @"videoUpscalingState" : ^id(ArdiaCoreEngine *, NSDictionary *) { return [E videoUpscalingState] ?: @{}; },
-      @"desktopCaptureAudio" : ^id(ArdiaCoreEngine *, NSDictionary *) { return [E desktopCaptureAudio] ?: @{}; },
-      @"pagesPickDisplayMedia" : ENGINE_BOOL([E pagesPickDisplayMedia]),
-      @"nativeDisplayPicker" : ^id(ArdiaCoreEngine *, NSDictionary *) {
-        return [E respondsToSelector:@selector(nativeDisplayPicker)] ? @([E nativeDisplayPicker]) : @NO;
-      },
       @"isTracing" : ENGINE_BOOL([E isTracing]),
       @"holdTabsForCli" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
         NSMutableArray<ArdiaCoreTab *> *tabs = [NSMutableArray array];
@@ -2630,16 +2628,6 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
       @"stopCasting" : ENGINE_VOID([E stopCasting:Int(a, @"dialogId") route:Str(a, @"routeId")]),
       @"closeCastDialog" : ENGINE_VOID([E closeCastDialog:Int(a, @"dialogId")]),
       @"terminateCastRoute" : ENGINE_VOID([E terminateCastRoute:Str(a, @"routeId")]),
-      @"allowDesktopCapture" : ENGINE_VOID(
-          [E allowDesktopCapture:Str(a, @"sourceId") tab:NeedTab(a, @"tab") frame:OptStr(a, @"frame")
-                                    origin:OptStr(a, @"origin") audio:OptStr(a, @"audio")]),
-      @"closeNativeDisplaySource" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
-        if ([E respondsToSelector:@selector(closeNativeDisplaySource:)]) {
-          [E closeNativeDisplaySource:Str(a, @"sourceId")];
-        }
-        return nil;
-      },
-      @"setPagesPickDisplayMedia" : ENGINE_VOID([E setPagesPickDisplayMedia:Flag(a, @"enabled")]),
       @"setAutoPictureInPicture" : ENGINE_VOID(ardia_pip::NoteAutoPictureInPicture(Flag(a, @"enabled"));
                                                [E setAutoPictureInPicture:Flag(a, @"enabled")]),
       @"setPictureInPictureClosePausesVideo" : ENGINE_VOID([E setPictureInPictureClosePausesVideo:Flag(a, @"pauses")]),
@@ -2878,7 +2866,6 @@ NSDictionary *TabInfo(ArdiaCoreTab *tab) {
     @"zoomFactor" : @(tab.zoomFactor),
     @"pinchScale" : @(tab.pinchScale),
     @"preferredSize" : @{@"width" : @(preferred.width), @"height" : @(preferred.height)},
-    @"mediaCaptureSourceId" : tab.mediaCaptureSourceId ?: NSNull.null,
     @"hasDevTools" : @(tab.devToolsView != nil),
   };
 }
@@ -3112,13 +3099,6 @@ extern "C" bool ardia_bridge_reports_profile_acquisition(void) {
          [ABEngineDelegate instancesRespondToSelector:@selector(engineDidAcquireProfileAtPath:)];
 }
 
-extern "C" bool ardia_bridge_supports_native_display_picker(void) {
-  Class engine = EngineClass();
-  return engine && [engine respondsToSelector:@selector(nativeDisplayPicker)] &&
-         [engine respondsToSelector:@selector(pickNativeDisplaySource:completion:)] &&
-         [engine respondsToSelector:@selector(closeNativeDisplaySource:)];
-}
-
 extern "C" void ardia_bridge_set_profile_acquired(int32_t (*acquired)(const char *user_data_dir)) {
   gProfileAcquired = acquired;
 }
@@ -3200,14 +3180,6 @@ extern "C" ArdiaBridgeStatus ardia_bridge_engine_async(const char *json, uint64_
                }];
     } else if ([op isEqualToString:@"beginTracing"]) {
       [EngineClass() beginTracing:^(BOOL started) { [done finish:@{@"started" : @(started)}]; }];
-    } else if ([op isEqualToString:@"pickNativeDisplaySource"]) {
-      Class engineClass = EngineClass();
-      if ([engineClass respondsToSelector:@selector(pickNativeDisplaySource:completion:)]) {
-        [engineClass pickNativeDisplaySource:Flag(args, @"window")
-                                  completion:^(NSString *source) { [done finish:@{@"source" : source ?: NSNull.null}]; }];
-      } else {
-        [done finish:@{@"source" : NSNull.null}];
-      }
     } else if ([op isEqualToString:@"endTracing"]) {
       [EngineClass() endTracing:Flag(args, @"keep")
                      completion:^(NSString *path) { [done finish:@{@"path" : path ?: NSNull.null}]; }];

@@ -90,17 +90,6 @@ ARDIACORE_EXPORT
 + (void)resolveExternalApp:(NSString*)requestId open:(BOOL)open remember:(BOOL)remember;
 @property(class, readonly) NSArray<NSDictionary*>* testExternalLaunches;
 @property(class, readonly) NSArray<NSDictionary*>* testChooserEvents;
-+ (void)allowDesktopCapture:(NSString*)sourceId
-                        tab:(ArdiaCoreTab*)tab
-                      frame:(nullable NSString*)frameId
-                     origin:(nullable NSString*)origin
-                      audio:(nullable NSString*)audio;
-@property(class, readonly) NSDictionary<NSString*, NSNumber*>* desktopCaptureAudio;
-@property(class) BOOL pagesPickDisplayMedia;
-@property(class, readonly) BOOL nativeDisplayPicker;
-+ (void)pickNativeDisplaySource:(BOOL)window
-                     completion:(void (^)(NSString* _Nullable sourceId))completion;
-+ (void)closeNativeDisplaySource:(NSString*)sourceId;
 - (void)offTheRecordProfileFor:(ArdiaCoreProfile*)profile
                     completion:(void (^)(ArdiaCoreProfile* _Nullable offTheRecord,
                                          NSString* _Nullable error))completion;
@@ -410,7 +399,6 @@ ARDIACORE_EXPORT
 @end
 
 @interface ArdiaCoreTab (Media)
-@property(readonly, nullable) NSString* mediaCaptureSourceId;
 - (void)copyPicture:(NSTimeInterval)timeout completion:(void (^)(CGImageRef _Nullable picture))completion;
 - (BOOL)stopCapture;
 - (void)noteShownByHost:(BOOL)shown;
@@ -420,6 +408,7 @@ ARDIACORE_EXPORT
 - (void)exitPictureInPicture;
 - (void)enterPictureInPictureForClickAt:(NSTimeInterval)clickTime
                              completion:(void (^)(NSString* route, BOOL opened))completion;
+@property(readonly, nullable) ArdiaCoreTab* sharedTab;
 - (BOOL)shareThisTabInsteadFor:(ArdiaCoreTab*)capturer;
 - (BOOL)showCastDialog;
 @end

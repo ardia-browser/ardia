@@ -1,5 +1,4 @@
 use ardia_state::model::TabPin;
-use ardia_state::{Action, TabId};
 use gpui::TestAppContext;
 
 use super::support::leak;
@@ -220,12 +219,6 @@ fn display_request() -> crate::media::share::DisplayRequest {
         id: "req-1".into(),
         origin: "https://meet.example".into(),
         frame_origin: "https://meet.example".into(),
-        audio: Some(crate::media::share::AudioOffer {
-            tab: true,
-            screen: false,
-            window: None,
-        }),
-        controller: false,
     }
 }
 
@@ -237,11 +230,12 @@ fn a_page_asking_to_share_shows_the_picker_and_cancel_refuses(cx: &mut TestAppCo
     browser.redraw(cx);
     assert!(browser.bounds(cx, "share-picker").is_some());
     browser.click(cx, "share-cancel");
-    assert!(browser.host.calls().contains(&HostCall::AnswerDisplay {
-        tab,
-        source: None,
-        audio: false,
-    }));
+    assert!(
+        browser
+            .host
+            .calls()
+            .contains(&HostCall::AnswerDisplay { tab, source: None })
+    );
     browser.redraw(cx);
     assert!(browser.bounds(cx, "share-picker").is_none());
 }
@@ -254,7 +248,6 @@ fn a_shared_tab_shows_the_share_bar_until_dismissed(cx: &mut TestAppContext) {
     browser.activate_tab(cx, &tab);
     let share = crate::media::share::TabShare {
         id: 1,
-        switchable: true,
         captured: tab.clone(),
         origin: "https://meet.example".into(),
         dismissed: Default::default(),
@@ -325,7 +318,6 @@ fn share_into(
         capturer,
         crate::media::share::TabShare {
             id: 1,
-            switchable: true,
             captured: shared.clone(),
             origin: "https://meet.example".into(),
             dismissed: Default::default(),
@@ -396,188 +388,56 @@ fn escape_refuses_the_share_request(cx: &mut TestAppContext) {
     browser.redraw(cx);
     assert!(browser.bounds(cx, "share-picker").is_some());
     browser.keys(cx, "escape");
-    assert!(browser.host.calls().contains(&HostCall::AnswerDisplay {
-        tab,
-        source: None,
-        audio: false,
-    }));
-}
-
-#[gpui::test]
-fn enter_shares_this_tab_which_is_picked_first(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let tab = browser.active();
-    browser.update_page(
-        cx,
-        &tab,
-        ardia_state::PageUpdate {
-            url: Some("https://example.com/docs/start".into()),
-            ..Default::default()
-        },
-    );
-    browser.host.set_display_request(&tab, display_request());
-    browser.redraw(cx);
-    browser.keys(cx, "enter");
     assert!(
         browser
             .host
             .calls()
-            .iter()
-            .any(|call| matches!(call, HostCall::ShareTabWith { shared, .. } if *shared == tab))
+            .contains(&HostCall::AnswerDisplay { tab, source: None })
     );
 }
 
 #[gpui::test]
-fn a_webkit_page_asking_to_share_is_offered_no_tabs(cx: &mut TestAppContext) {
+fn the_share_picker_opens_on_windows_with_nothing_picked(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.update_page(
-        cx,
-        &tab,
-        ardia_state::PageUpdate {
-            url: Some("https://example.com/docs/start".into()),
-            ..Default::default()
-        },
-    );
-    browser.act(
-        cx,
-        Action::SetEngine {
-            tab: tab.clone(),
-            engine: Some(ardia_state::model::PageEngine::Webkit),
-        },
-    );
     browser.host.set_display_request(&tab, display_request());
     browser.redraw(cx);
+    assert!(browser.bounds(cx, "share-picker").is_some());
+    assert!(browser.bounds(cx, "share-open-settings").is_some());
     browser.keys(cx, "enter");
     assert!(
         !browser
             .host
             .calls()
             .iter()
-            .any(|call| matches!(call, HostCall::ShareTabWith { .. }))
-    );
-}
-
-#[gpui::test]
-fn the_share_picker_offers_no_webkit_tab_to_share(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let asking = browser.active();
-    let chromium = browser.new_tab(cx, "https://docs.example/notes");
-    let webkit = browser.new_tab(cx, "https://video.example/watch");
-    for tab in [&asking, &chromium, &webkit] {
-        browser.update_page(
-            cx,
-            tab,
-            ardia_state::PageUpdate {
-                url: Some(
-                    browser
-                        .state()
-                        .tab(tab.as_str())
-                        .map(|t| t.url.clone())
-                        .filter(|url| url.starts_with("https:"))
-                        .unwrap_or_else(|| "https://meet.example/room".into()),
-                ),
-                ..Default::default()
-            },
-        );
-    }
-    browser.act(
-        cx,
-        Action::SetEngine {
-            tab: webkit.clone(),
-            engine: Some(ardia_state::model::PageEngine::Webkit),
-        },
-    );
-    browser.activate_tab(cx, &asking);
-    browser.host.set_display_request(&asking, display_request());
-    browser.redraw(cx);
-    let card = |tab: &TabId| -> &'static str {
-        Box::leak(format!("share-card:tab:{tab}").into_boxed_str())
-    };
-    assert!(browser.bounds(cx, "share-picker").is_some());
-    assert!(browser.bounds(cx, card(&asking)).is_some());
-    assert!(browser.bounds(cx, card(&chromium)).is_some());
-    assert!(
-        browser.bounds(cx, card(&webkit)).is_none(),
-        "a tab whose page is in WebKit can't be captured, so it gets no card"
+            .any(|call| matches!(call, HostCall::AnswerDisplay { .. }))
     );
 }
 
 fn click_share_segment(browser: &Browser, cx: &mut TestAppContext, index: usize) {
     let strip = browser.drawn(cx, "share-segments");
-    let third = strip.size.width / 3.0;
+    let half = strip.size.width / 2.0;
     let point = gpui::point(
-        strip.origin.x + third * (index as f32 + 0.5),
+        strip.origin.x + half * (index as f32 + 0.5),
         strip.center().y,
     );
     browser.click_at(cx, point);
 }
 
 #[gpui::test]
-fn native_display_picker_offers_window_and_screen_cards_without_screen_recording(
-    cx: &mut TestAppContext,
-) {
+fn windows_and_screen_show_the_permission_notice_without_screen_recording(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.host.set_native_display_picker(true);
-    let mut request = display_request();
-    request.audio = Some(crate::media::share::AudioOffer {
-        tab: true,
-        screen: true,
-        window: Some("application".into()),
-    });
-    browser.host.set_display_request(&tab, request.clone());
-    browser.redraw(cx);
-
-    click_share_segment(&browser, cx, 1);
-    browser.redraw(cx);
-    assert!(browser.bounds(cx, "share-card:window:pick").is_some());
-    assert!(browser.bounds(cx, "share-open-settings").is_none());
-    assert_eq!(browser.host.display_sources_calls(), 0);
-    assert_eq!(browser.host.display_thumbnails_calls(), 0);
-    browser.keys(cx, "enter");
-    assert!(browser.host.calls().contains(&HostCall::AnswerDisplay {
-        tab: tab.clone(),
-        source: Some(crate::media::share::NATIVE_WINDOW_PICK.into()),
-        audio: false,
-    }));
-
-    request.id = "req-2".into();
-    browser.host.set_display_request(&tab, request);
-    browser.redraw(cx);
-    click_share_segment(&browser, cx, 2);
-    browser.redraw(cx);
-    assert!(browser.bounds(cx, "share-card:screen:pick").is_some());
-    assert!(browser.bounds(cx, "share-open-settings").is_none());
-    assert_eq!(browser.host.display_sources_calls(), 0);
-    assert_eq!(browser.host.display_thumbnails_calls(), 0);
-    browser.keys(cx, "enter");
-    assert!(browser.host.calls().contains(&HostCall::AnswerDisplay {
-        tab,
-        source: Some(crate::media::share::NATIVE_SCREEN_PICK.into()),
-        audio: false,
-    }));
-}
-
-#[gpui::test]
-fn without_native_display_picker_windows_and_screen_show_permission_notice(
-    cx: &mut TestAppContext,
-) {
-    let browser = Browser::open(cx);
-    let tab = browser.active();
-    browser.host.set_native_display_picker(false);
     browser.host.set_display_request(&tab, display_request());
     browser.redraw(cx);
 
+    click_share_segment(&browser, cx, 0);
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "share-open-settings").is_some());
+
     click_share_segment(&browser, cx, 1);
     browser.redraw(cx);
     assert!(browser.bounds(cx, "share-open-settings").is_some());
-    assert!(browser.bounds(cx, "share-card:window:pick").is_none());
-
-    click_share_segment(&browser, cx, 2);
-    browser.redraw(cx);
-    assert!(browser.bounds(cx, "share-open-settings").is_some());
-    assert!(browser.bounds(cx, "share-card:screen:pick").is_none());
 }
 
 fn scratch_dir(tag: &str) -> std::path::PathBuf {
@@ -1103,30 +963,25 @@ fn a_share_cards_double_click_never_spans_two_pickers() {
 }
 
 #[gpui::test]
-fn the_share_bar_offers_share_this_tab_instead_only_for_a_switchable_share(
-    cx: &mut TestAppContext,
-) {
+fn the_share_bar_offers_share_this_tab_instead_on_a_tab_it_doesnt_share(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
     let capturer = browser.new_tab(cx, "https://meet.example/room");
     let shared = browser.new_tab(cx, "https://docs.example/");
     browser.activate_tab(cx, &tab);
-    for switchable in [true, false] {
-        browser.host.set_share_bar(
-            &tab,
-            &capturer,
-            crate::media::share::TabShare {
-                id: 1,
-                switchable,
-                captured: shared.clone(),
-                origin: "https://meet.example".into(),
-                dismissed: Default::default(),
-            },
-        );
-        for _ in 0..3 {
-            browser.redraw(cx);
-        }
-        assert!(browser.bounds(cx, "share-bar").is_some());
-        assert_eq!(browser.bounds(cx, "share-instead").is_some(), switchable);
+    browser.host.set_share_bar(
+        &tab,
+        &capturer,
+        crate::media::share::TabShare {
+            id: 1,
+            captured: shared,
+            origin: "https://meet.example".into(),
+            dismissed: Default::default(),
+        },
+    );
+    for _ in 0..3 {
+        browser.redraw(cx);
     }
+    assert!(browser.bounds(cx, "share-bar").is_some());
+    assert!(browser.bounds(cx, "share-instead").is_some());
 }

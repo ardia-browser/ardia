@@ -434,6 +434,10 @@ A malformed value drops the whole event; it never decodes as 0. The same holds f
 default. A missing or `null` payload still decodes as the empty default. A present `autofillPrompt.prompt` must
 name its `id`; one without it (or with `null`) is dropped and counted rather than read as prompt 0.
 
+`mediaAccess.access` carries `camera`, `microphone` and `screen` flags. While the page shares another tab through
+Chromium's picker it also carries `sharedTab`, that tab's id, which the app's share bar is built from. Only the macOS
+engine sends it so far; an engine without it leaves the share bar off.
+
 ## Host verbs
 
 Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `tab_calls.cc` `kMethods`);
@@ -510,11 +514,10 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 
 | Op | Verb | Payload (beyond `op`) | Reply | Serves |
 |---|---|---|---|---|
-| every `EngineQuery` (`chromiumVersion`, `keepAliveState`, `pictureInPictureCloses`, `videoUpscalingState`, `desktopCaptureAudio`, `pagesPickDisplayMedia`, `nativeDisplayPicker`, `isTracing`, `testExternalLaunches`, `testChooserEvents`) | `engine.op` | none | the value | `query` |
-| every `GlobalCommand` (`resolvePermission`, `resolveExtensionInstall`, `resolveExternalApp`, `selectDevice`, `deviceChooserAction`, `startCasting`, `stopCasting`, `closeCastDialog`, `terminateCastRoute`, `allowDesktopCapture`, `closeNativeDisplaySource`, `setPagesPickDisplayMedia`, `setAutoPictureInPicture`, `setPictureInPictureClosePausesVideo`, `setVideoUpscaling`, `setVideoUpscalingTestConditions`, `reservedShortcutsChanged`, `resolveCloseWithDownloads`, `askBeforeTerminating`, `answerTerminate`) | `engine.op` | the command's fields (`tab` as a key) | `{ok}` | `global` and its 13 `resolve_*`/cast/capture/terminate wrappers |
+| every `EngineQuery` (`chromiumVersion`, `keepAliveState`, `pictureInPictureCloses`, `videoUpscalingState`, `isTracing`, `testExternalLaunches`, `testChooserEvents`) | `engine.op` | none | the value | `query` |
+| every `GlobalCommand` (`resolvePermission`, `resolveExtensionInstall`, `resolveExternalApp`, `selectDevice`, `deviceChooserAction`, `startCasting`, `stopCasting`, `closeCastDialog`, `terminateCastRoute`, `setAutoPictureInPicture`, `setPictureInPictureClosePausesVideo`, `setVideoUpscaling`, `setVideoUpscalingTestConditions`, `reservedShortcutsChanged`, `resolveCloseWithDownloads`, `askBeforeTerminating`, `answerTerminate`) | `engine.op` | the command's fields (`tab` as a key) | `{ok}` | `global` and its 13 `resolve_*`/cast/capture/terminate wrappers |
 | `setDefaultSearchEngine` (Linux only) | `engine.op` | `name`, `keyword`, `url` with `%s` for search terms | `{ok}` | Selection search in Chromium's page menu |
 | `setPageScript` | `engine.op` | `script` (string or null) | `{ok}` | `set_page_script` |
-| `pickNativeDisplaySource` | `engine.op` | `window` | `{source}`: the `DesktopMediaID` of what was picked in macOS's own picker (`screen:<session>:0:s` or `window:<session>:0:s`), `null` when cancelled; Mac only | `pick_native_display_source` |
 | `beginTracing` / `endTracing` | `engine.op` | `keep` | `{started}` / `{path}` | `begin_tracing`, `end_tracing` |
 | `holdTabsForCli` | `engine.op` | `holds` | `CliHoldsKept` | `hold_tabs_for_cli` |
 | every `ProfileCommand` (`release`, `setFlag`, `warmSpareRenderer`, `holdNavigationsUntilRulesetsOf`, `releaseNavigationHold`, `releaseNavigationHoldReady`, `watchCastRoutes`) | `profile.op` | the command's fields | `{ok}` | `profile_command` |

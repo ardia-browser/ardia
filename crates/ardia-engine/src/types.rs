@@ -602,7 +602,6 @@ pub struct TabInfo {
     pub zoom_factor: f64,
     pub pinch_scale: f64,
     pub preferred_size: Size,
-    pub media_capture_source_id: Option<String>,
     pub has_dev_tools: bool,
 }
 
@@ -853,6 +852,7 @@ pub struct MediaAccess {
     pub microphone: bool,
     #[serde(deserialize_with = "lenient_bool")]
     pub screen: bool,
+    pub shared_tab: Option<EngineTabId>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1159,7 +1159,8 @@ mod tests {
             MediaAccess {
                 camera: true,
                 microphone: false,
-                screen: true
+                screen: true,
+                shared_tab: None,
             }
         );
         let pip: PipState = serde_json::from_value(

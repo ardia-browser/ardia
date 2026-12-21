@@ -47,6 +47,7 @@ class Browser;
 class BrowserWindow;
 class Profile;
 class ScopedProfileKeepAlive;
+class TabSharingInfoBarDelegate;
 
 namespace extensions {
 class InstallPromptData;
@@ -246,6 +247,8 @@ void InstallRuleMatchedHook();
 
 void StartMediaCaptureObserver();
 bool IsCapturingScreen(content::WebContents* contents);
+TabSharingInfoBarDelegate* TabSharingDelegateFor(content::WebContents* contents,
+                                                 content::WebContents* capturer);
 
 void ConfirmQuitWithDownloads(int count, base::OnceCallback<void(bool)> callback);
 void NotifyWindowsQuitCancelled();
@@ -314,6 +317,7 @@ class TabBridge : public content::WebContentsObserver,
 
   static TabBridge* GetOrCreate(content::WebContents* contents);
   ArdiaCoreTab* tab() const { return tab_; }
+  content::WebContents* media_shared_tab() const { return media_shared_tab_.get(); }
   void set_open(OpenOrigin origin) { open_ = std::move(origin); }
   std::optional<WindowOpenDisposition> TakeOpenDisposition() {
     return std::exchange(open_.disposition, std::nullopt);
@@ -436,6 +440,7 @@ class TabBridge : public content::WebContentsObserver,
   bool discarded_ = false;
   bool frozen_ = false;
   NSDictionary* __strong media_access_;
+  base::WeakPtr<content::WebContents> media_shared_tab_;
   std::optional<std::pair<int, int>> unresponsive_;
   base::RepeatingClosure hang_monitor_restarter_;
   base::WeakPtrFactory<TabBridge> weak_factory_{this};

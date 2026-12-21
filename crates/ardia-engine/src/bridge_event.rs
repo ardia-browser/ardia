@@ -814,6 +814,19 @@ mod tests {
                         camera: true,
                         microphone: false,
                         screen: false,
+                        shared_tab: None,
+                    },
+                },
+            ),
+            (
+                json!({"event": "mediaAccess", "tab": 1, "access": {"camera": 0, "microphone": 0, "screen": 1, "sharedTab": 4}}),
+                EngineEvent::MediaAccessChanged {
+                    tab: tab(1),
+                    access: MediaAccess {
+                        camera: false,
+                        microphone: false,
+                        screen: true,
+                        shared_tab: Some(tab(4)),
                     },
                 },
             ),

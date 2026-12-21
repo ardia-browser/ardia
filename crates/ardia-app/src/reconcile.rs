@@ -396,7 +396,6 @@ impl AppCoordinator {
         self.announce_vanished_extension_windows(&state, &engine);
         self.close_vanished_tabs(&state, &engine);
         self.close_vanished_windows(&state, &engine);
-        self.settle_popup_shares_of_closed_tabs(&state);
         if crate::webkit::page::set_fraud_warnings(state.settings.webkit_fraud_warnings) {
             log::info!(
                 "WebKit fraud warnings are {}",
@@ -2868,7 +2867,7 @@ impl AppCoordinator {
             let mut share_idle = false;
             if closed {
                 bridge.lifecycle.forget_tab(tab);
-                share_idle = bridge.share.forget_tab(tab);
+                share_idle = bridge.share.forget_tab(tab, engine_tab);
             }
             (engine_tab, share_idle)
         };

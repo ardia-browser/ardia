@@ -21,10 +21,8 @@
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/render_frame_host.h"
-#include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
-#include "content/public/browser/web_contents_media_capture_id.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColorSpace.h"
 #include "third_party/skia/include/core/SkData.h"
@@ -37,6 +35,7 @@
 #include "ardia/core/ac_content_hooks.h"
 #include "ardia/core/ac_device_chooser.h"
 #include "ardia/core/ac_host_visibility.h"
+#include "ardia/core/ac_browser.h"
 #include "ardia/core/ac_page_channel.h"
 #include "ardia/core/ac_picture_in_picture.h"
 #import "ardia/core/ardiacore_api_internal.h"
@@ -89,48 +88,7 @@ CGImageRef CreatePicture(const SkBitmap& bitmap) {
 
 }
 
-namespace {
-
-TabSharingInfoBarDelegate* TabSharingDelegateFor(content::WebContents* contents,
-                                                 content::WebContents* capturer) {
-  auto* manager =
-      contents ? infobars::ContentInfoBarManager::FromWebContents(contents) : nullptr;
-  if (!manager || !capturer) {
-    return nullptr;
-  }
-  TabSharingInfoBarDelegate* found = nullptr;
-  for (infobars::InfoBar* infobar : manager->infobars()) {
-    if (infobar->delegate()->GetIdentifier() !=
-        infobars::InfoBarDelegate::TAB_SHARING_INFOBAR_DELEGATE) {
-      continue;
-    }
-    auto* sharing = static_cast<TabSharingInfoBarDelegate*>(infobar->delegate());
-    content::RenderFrameHost* frame =
-        content::RenderFrameHost::FromID(sharing->capturer_id());
-    if (frame && content::WebContents::FromRenderFrameHost(frame) == capturer) {
-      if (found) {
-        return nullptr;
-      }
-      found = sharing;
-    }
-  }
-  return found;
-}
-
-}
-
 @implementation ArdiaCoreTab (Media)
-
-- (NSString*)mediaCaptureSourceId {
-  content::RenderFrameHost* frame =
-      _contents ? _contents->GetPrimaryMainFrame() : nullptr;
-  if (!frame || !frame->IsRenderFrameLive()) {
-    return nil;
-  }
-  return NS(content::WebContentsMediaCaptureId(frame->GetProcess()->GetDeprecatedID(),
-                                               frame->GetRoutingID())
-                .ToString());
-}
 
 - (void)copyPicture:(NSTimeInterval)timeout completion:(void (^)(CGImageRef))completion {
   content::RenderWidgetHostView* view =
@@ -202,9 +160,16 @@ TabSharingInfoBarDelegate* TabSharingDelegateFor(content::WebContents* contents,
   return ardiacore::ShowCastDialog(_contents);
 }
 
+- (ArdiaCoreTab*)sharedTab {
+  ardiacore::TabBridge* capturer = ardiacore::TabBridge::FromWebContents(_contents);
+  content::WebContents* shared = capturer ? capturer->media_shared_tab() : nullptr;
+  ardiacore::TabBridge* bridge = shared ? ardiacore::TabBridge::FromWebContents(shared) : nullptr;
+  return bridge ? bridge->tab() : nil;
+}
+
 - (BOOL)shareThisTabInsteadFor:(ArdiaCoreTab*)capturer {
   TabSharingInfoBarDelegate* sharing =
-      TabSharingDelegateFor(_contents, capturer.contents);
+      ardiacore::TabSharingDelegateFor(_contents, capturer.contents);
   if (!sharing ||
       !(sharing->GetButtons() & TabSharingInfoBarDelegate::kShareThisTabInstead) ||
       !sharing->IsButtonEnabled(TabSharingInfoBarDelegate::kShareThisTabInstead)) {

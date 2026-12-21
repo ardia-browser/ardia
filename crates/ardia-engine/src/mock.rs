@@ -1,10 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
-mod capture_fixtures;
 mod extension_tabs;
 pub mod navigation;
 mod services;
@@ -62,9 +61,6 @@ pub enum MockCall {
         peek: String,
         split: String,
         tabs_open: usize,
-    },
-    PickNativeDisplaySource {
-        window: bool,
     },
 }
 
@@ -128,11 +124,6 @@ struct MockState {
     held_window_closes: HashSet<EngineWindowId>,
     unlistable_windows: HashSet<EngineWindowId>,
     video_upscaling: bool,
-    pages_pick_display_media: bool,
-    native_display_picker: bool,
-    native_display_picks: VecDeque<Option<String>>,
-    hold_native_display_picks: bool,
-    held_native_display_picks: VecDeque<Responder<Option<String>>>,
     tracing: bool,
     extension_popups: BTreeMap<String, String>,
     side_panels_on_action_click: HashSet<String>,
@@ -141,7 +132,6 @@ struct MockState {
     leave_prompts: BTreeMap<EngineTabId, LeaveAsker>,
     chosen_files: Vec<PathBuf>,
     refuses_popup_windows: bool,
-    refused_captures: HashSet<EngineTabId>,
     gone_frames: HashSet<String>,
     refuses_terminate_answers: bool,
     refuses_prompt_answers: bool,
@@ -515,28 +505,6 @@ impl MockBrowserEngine {
         evaluator: impl Fn(EngineTabId, &str) -> EngineResult<Option<Value>> + Send + Sync + 'static,
     ) {
         *self.evaluator.write() = Some(Arc::new(evaluator));
-    }
-
-    pub fn set_native_display_picker(&self, enabled: bool) {
-        self.state.lock().native_display_picker = enabled;
-    }
-
-    pub fn push_native_display_pick(&self, source: Option<String>) {
-        self.state.lock().native_display_picks.push_back(source);
-    }
-
-    pub fn hold_native_display_picks(&self, hold: bool) {
-        self.state.lock().hold_native_display_picks = hold;
-    }
-
-    pub fn finish_native_display_pick(&self, source: Option<String>) -> bool {
-        let pending = self.state.lock().held_native_display_picks.pop_front();
-        if let Some(responder) = pending {
-            responder.send(Ok(source));
-            true
-        } else {
-            false
-        }
     }
 
     pub fn calls(&self) -> Vec<MockCall> {
@@ -1049,12 +1017,18 @@ impl MockBrowserEngine {
         Ok(())
     }
 
-    pub fn simulate_capture(&self, tab: EngineTabId, capturing: bool) -> EngineResult<()> {
+    pub fn simulate_capture(
+        &self,
+        tab: EngineTabId,
+        capturing: bool,
+        shared_tab: Option<EngineTabId>,
+    ) -> EngineResult<()> {
         self.state.lock().tab(tab)?.capture = capturing;
         self.bus.publish(EngineEvent::MediaAccessChanged {
             tab,
             access: MediaAccess {
                 screen: capturing,
+                shared_tab,
                 ..MediaAccess::default()
             },
         });
@@ -1227,9 +1201,6 @@ impl BrowserEngine for MockBrowserEngine {
             EngineQuery::KeepAliveState => json!(if state.started { "mock" } else { "" }),
             EngineQuery::PictureInPictureCloses => json!(""),
             EngineQuery::VideoUpscalingState => json!({ "enabled": state.video_upscaling }),
-            EngineQuery::DesktopCaptureAudio => json!({ "system": false, "application": false }),
-            EngineQuery::PagesPickDisplayMedia => json!(state.pages_pick_display_media),
-            EngineQuery::NativeDisplayPicker => json!(state.native_display_picker),
             EngineQuery::IsTracing => json!(state.tracing),
             EngineQuery::TestExternalLaunches | EngineQuery::TestChooserEvents => json!([]),
         })
@@ -1264,12 +1235,6 @@ impl BrowserEngine for MockBrowserEngine {
                 state.pip_close_pauses_video = *pauses
             }
             GlobalCommand::SetVideoUpscaling { enabled } => state.video_upscaling = *enabled,
-            GlobalCommand::SetPagesPickDisplayMedia { enabled } => {
-                state.pages_pick_display_media = *enabled
-            }
-            GlobalCommand::AllowDesktopCapture { tab, .. } => {
-                state.grant_capture(*tab)?;
-            }
             GlobalCommand::AnswerTerminate { .. } if state.refuses_terminate_answers => {
                 return Err(EngineError::failed("the engine refused the answer"));
             }
@@ -1297,20 +1262,6 @@ impl BrowserEngine for MockBrowserEngine {
         let mut state = self.state.lock();
         let was = std::mem::replace(&mut state.tracing, false);
         Reply::ok((was && keep).then(|| "/mock/trace.json".to_owned()))
-    }
-
-    fn pick_native_display_source(&self, window: bool) -> Reply<Option<String>> {
-        let mut state = self.state.lock();
-        state
-            .calls
-            .push(MockCall::PickNativeDisplaySource { window });
-        if state.hold_native_display_picks {
-            let (responder, reply) = Reply::channel();
-            state.held_native_display_picks.push_back(responder);
-            return reply;
-        }
-        let next = state.native_display_picks.pop_front().flatten();
-        Reply::ok(next)
     }
 
     fn default_profile(&self) -> EngineResult<EngineProfileId> {
@@ -2291,8 +2242,18 @@ impl BrowserEngine for MockBrowserEngine {
                 }
                 TabAction::ExecuteChromeCommand { command } => *command > 0,
                 TabAction::ShareThisTabInsteadFor { capturer } => {
-                    let capturing = state.tab(*capturer)?.capture;
-                    capturing && *capturer != tab
+                    let switched = state.tab(*capturer)?.capture && *capturer != tab;
+                    if switched {
+                        events.push(EngineEvent::MediaAccessChanged {
+                            tab: *capturer,
+                            access: MediaAccess {
+                                screen: true,
+                                shared_tab: Some(tab),
+                                ..MediaAccess::default()
+                            },
+                        });
+                    }
+                    switched
                 }
                 TabAction::OpenPopupWindow { .. } if state.refuses_popup_windows => false,
                 TabAction::OpenPopupWindow { .. } => {
@@ -3314,18 +3275,7 @@ mod tests {
 
     #[test]
     fn global_resolutions_are_validated_and_recorded() {
-        let (engine, window, profile) = engine_with_window();
-        let tab = engine
-            .open_tab(
-                window,
-                OpenTab {
-                    url: "https://c.test/".into(),
-                    profile,
-                    foreground: true,
-                    container: None,
-                },
-            )
-            .unwrap();
+        let (engine, _, _) = engine_with_window();
         engine
             .resolve_permission("req-1", PermissionResult::Accept, true)
             .unwrap();
@@ -3333,20 +3283,6 @@ mod tests {
             engine
                 .resolve_permission("", PermissionResult::Deny, false)
                 .is_err()
-        );
-        engine
-            .allow_desktop_capture(
-                "screen:1:0",
-                tab,
-                None,
-                Some("https://c.test"),
-                Some("system"),
-            )
-            .unwrap();
-        engine.close(tab).unwrap();
-        assert_eq!(
-            engine.allow_desktop_capture("screen:1:0", tab, None, None, None),
-            Err(EngineError::UnknownTab(tab))
         );
         engine.set_auto_pip(true).unwrap();
         engine.set_video_upscaling(true).unwrap();
@@ -3359,7 +3295,7 @@ mod tests {
             .into_iter()
             .filter(|c| matches!(c, MockCall::Global(_)))
             .count();
-        assert_eq!(globals, 4);
+        assert_eq!(globals, 3);
     }
 
     #[test]

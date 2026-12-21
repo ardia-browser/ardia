@@ -2,11 +2,6 @@
   "linuxApiVersion": 2,
   "windowsApiVersion": 2,
   "linux": {
-    "engine.allowDesktopCapture": {
-      "status": "tracked",
-      "issue": 5077,
-      "reason": "Desktop capture source approval is not wired in LinuxAppHost::DispatchEngineOp"
-    },
     "engine.askBeforeTerminating": {
       "status": "macOS-only",
       "reason": "macOS NSApplicationDelegate::applicationShouldTerminate hook; desktop hosts run quit confirmation via app.quit"
@@ -20,14 +15,6 @@
       "status": "tracked",
       "issue": 5077,
       "reason": "Cast dialog dismissal op is not wired in LinuxAppHost::DispatchEngineOp"
-    },
-    "engine.closeNativeDisplaySource": {
-      "status": "macOS-only",
-      "reason": "macOS ScreenCaptureKit native display picker stream teardown"
-    },
-    "engine.desktopCaptureAudio": {
-      "status": "macOS-only",
-      "reason": "macOS ScreenCaptureKit system audio capture capability query"
     },
     "engine.deviceChooserAction": {
       "status": "tracked",
@@ -48,14 +35,6 @@
       "status": "tracked",
       "issue": 5077,
       "reason": "Engine tracing state query is not wired in LinuxAppHost::DispatchEngineOp"
-    },
-    "engine.nativeDisplayPicker": {
-      "status": "macOS-only",
-      "reason": "macOS ScreenCaptureKit SCContentSharingPicker availability query"
-    },
-    "engine.pagesPickDisplayMedia": {
-      "status": "macOS-only",
-      "reason": "macOS ScreenCaptureKit display media picker policy query"
     },
     "engine.pictureInPictureCloses": {
       "status": "tracked",
@@ -91,10 +70,6 @@
       "status": "tracked",
       "issue": 5077,
       "reason": "Dynamic page script update op is not wired in LinuxAppHost::DispatchEngineOp"
-    },
-    "engine.setPagesPickDisplayMedia": {
-      "status": "macOS-only",
-      "reason": "macOS ScreenCaptureKit display media picker policy setter"
     },
     "engine.setPictureInPictureGlass": {
       "status": "macOS-only",
@@ -285,11 +260,6 @@
     }
   },
   "windows": {
-    "engine.allowDesktopCapture": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Desktop capture source approval is not wired in Windows Host::DispatchEngineOp"
-    },
     "engine.answerTerminate": {
       "status": "tracked",
       "issue": 6646,
@@ -308,14 +278,6 @@
       "status": "tracked",
       "issue": 6646,
       "reason": "Cast dialog dismissal op is not wired in Windows Host::DispatchEngineOp"
-    },
-    "engine.closeNativeDisplaySource": {
-      "status": "macOS-only",
-      "reason": "macOS ScreenCaptureKit native display picker stream teardown"
-    },
-    "engine.desktopCaptureAudio": {
-      "status": "macOS-only",
-      "reason": "macOS ScreenCaptureKit system audio capture capability query"
     },
     "engine.deviceChooserAction": {
       "status": "tracked",
@@ -336,14 +298,6 @@
       "status": "tracked",
       "issue": 6646,
       "reason": "Engine tracing state query is not wired in Windows Host::DispatchEngineOp"
-    },
-    "engine.nativeDisplayPicker": {
-      "status": "macOS-only",
-      "reason": "macOS ScreenCaptureKit SCContentSharingPicker availability query"
-    },
-    "engine.pagesPickDisplayMedia": {
-      "status": "macOS-only",
-      "reason": "macOS ScreenCaptureKit display media picker policy query"
     },
     "engine.pictureInPictureCloses": {
       "status": "tracked",
@@ -383,10 +337,6 @@
       "status": "tracked",
       "issue": 6646,
       "reason": "Dynamic page script update op is not wired in Windows Host::DispatchEngineOp"
-    },
-    "engine.setPagesPickDisplayMedia": {
-      "status": "macOS-only",
-      "reason": "macOS ScreenCaptureKit display media picker policy setter"
     },
     "engine.setPictureInPictureClosePausesVideo": {
       "status": "tracked",

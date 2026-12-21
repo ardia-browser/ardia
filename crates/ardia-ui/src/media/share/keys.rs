@@ -9,8 +9,9 @@ pub fn picker_key(host: &Arc<dyn UiHost>, tab: &TabId, key: &str) -> bool {
     let Some(request) = host.display_request(tab) else {
         return false;
     };
-    let (order, columns, selected) = with_picker(tab, &request.id, |state| {
+    let (segment, order, columns, selected) = with_picker(tab, &request.id, |state| {
         (
+            state.segment,
             state.order.clone(),
             state.columns.max(1),
             state.picked.get(&state.segment).cloned(),
@@ -18,7 +19,7 @@ pub fn picker_key(host: &Arc<dyn UiHost>, tab: &TabId, key: &str) -> bool {
     });
     let at = selected
         .as_ref()
-        .and_then(|id| order.iter().position(|(card, _)| card == id));
+        .and_then(|id| order.iter().position(|card| card == id));
     let step = |delta: isize| -> Option<usize> {
         if order.is_empty() {
             return None;
@@ -34,12 +35,17 @@ pub fn picker_key(host: &Arc<dyn UiHost>, tab: &TabId, key: &str) -> bool {
                 tab: tab.clone(),
                 request: request.id,
                 source: None,
-                audio: false,
             });
             return true;
         }
         "enter" => {
-            share(host, tab, &request.id, at.map(|i| order[i].clone()));
+            share(
+                host,
+                tab,
+                &request.id,
+                segment,
+                at.map(|i| order[i].clone()),
+            );
             return true;
         }
         "left" => step(-1),
@@ -49,7 +55,7 @@ pub fn picker_key(host: &Arc<dyn UiHost>, tab: &TabId, key: &str) -> bool {
         _ => return false,
     };
     if let Some(next) = next {
-        let id = order[next].0.clone();
+        let id = order[next].clone();
         with_picker(tab, &request.id, |state| {
             let segment = state.segment;
             state.picked.insert(segment, id);

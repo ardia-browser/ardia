@@ -3350,7 +3350,6 @@ impl AppCoordinator {
                 asks_before_leaving: _,
                 pinch_scale: _,
                 preferred_size: _,
-                media_capture_source_id: _,
                 has_dev_tools: _,
             } = &info;
             self.bridge.lock().note_first_page(

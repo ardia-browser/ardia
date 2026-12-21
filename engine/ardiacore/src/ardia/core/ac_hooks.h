@@ -139,11 +139,6 @@ extern bool (*g_ardia_device_chooser)(
     base::ScopedClosureRunner* fullscreen_blocker,
     base::OnceClosure* close_closure);
 
-extern bool (*g_ardia_media_access_request)(
-    content::WebContents* web_contents,
-    const content::MediaStreamRequest& request,
-    content::MediaResponseCallback* callback);
-
 extern bool (*g_ardia_wants_cast_dialog)(content::WebContents* initiator);
 
 extern bool (*g_ardia_cast_dialog)(content::WebContents* initiator,

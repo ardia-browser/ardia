@@ -7,6 +7,7 @@
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/ui/select_file_policy/chrome_select_file_policy.h"
 #include "content/public/browser/file_select_listener.h"
+#include "content/public/browser/media_stream_request.h"
 #include "content/public/browser/render_frame_host.h"
 #include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
 #include "url/origin.h"
@@ -19,7 +20,6 @@
 #include "content/public/browser/web_contents.h"
 #include "ardia/core/ac_browser_window.h"
 #include "ardia/core/ac_contents_background.h"
-#include "ardia/core/ac_desktop_capture.h"
 #include "ardia/core/ac_fake_media.h"
 #include "ardia/core/ac_hooks.h"
 #include "ardia/core/ac_app_urls.h"
@@ -229,7 +229,6 @@ void ACWebContentsDelegate::RequestMediaAccessPermission(
     const content::MediaStreamRequest& request,
     content::MediaResponseCallback callback) {
   content::MediaStreamRequest granted(request);
-  ApplyDesktopCaptureGrant(web_contents, granted);
   KeepAudioCaptureFake(granted);
   BrowserWebContentsDelegate::RequestMediaAccessPermission(web_contents, granted,
                                                            std::move(callback));

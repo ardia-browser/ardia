@@ -104,8 +104,6 @@ pub fn share_permission(cx: &mut TestAppContext) -> Vec<Node> {
             id: "req-permission".into(),
             origin: "https://meet.example".into(),
             frame_origin: "https://meet.example".into(),
-            audio: None,
-            controller: false,
         },
     );
     browser.redraw(cx);

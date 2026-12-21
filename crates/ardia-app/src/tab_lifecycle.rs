@@ -2862,7 +2862,7 @@ pub(crate) mod tests {
             .set_soft_keeps(world.engine_tab(pinned), vec![23, 13]);
         world
             .engine
-            .simulate_capture(world.engine_tab(busy), true)
+            .simulate_capture(world.engine_tab(busy), true, None)
             .expect("capture");
         world.pump();
         world.engine.take_calls();
@@ -3507,7 +3507,7 @@ pub(crate) mod tests {
         let engine_tab = world.engine_tab(tab);
         world
             .engine
-            .simulate_capture(engine_tab, true)
+            .simulate_capture(engine_tab, true, None)
             .expect("capture");
         world.pump();
         assert!(world.app.bridge.lock().runtime(tab).media_access.is_some());

@@ -161,7 +161,7 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
 - **Mac-only modules.** These answer from `apps/desktop/src/appModuleFallbacks.ts`, either with an honest empty value or
   with `ERR_UNAVAILABLE`.
 - **Page options without a backend.** The shared UI mirrors a few settings to the engine at every launch
-  (`webView.setVideoUpscaling`, `setCommandScrollZoom`, `setDisplayMediaPicker`, `setPeekOtherSiteTabs`,
+  (`webView.setVideoUpscaling`, `setCommandScrollZoom`, `setPeekOtherSiteTabs`,
   `setLittleArdiaOpensNewTabLinks`). While a host doesn't advertise one, the shell settles that call itself with
   `null` (`PAGE_OPTION_CALLS` in `hostModules.ts`) instead of sending it to be refused with `ERR_UNKNOWN_CALL`; its
   Settings row is hidden by the same capability. A host that advertises the call gets it. The current host

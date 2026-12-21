@@ -189,7 +189,6 @@ void Options() {
   Expect(std::find(std::begin(kLinuxPageMessageRoutes), std::end(kLinuxPageMessageRoutes),
                    std::string_view("webView.setBlockAutoplayEverywhere")) != std::end(kLinuxPageMessageRoutes),
          "the host routes and advertises block autoplay everywhere");
-  Expect(!options.PageConfig(true, true).Find("displayMediaPicker"), "Chromium's own capture picker stays");
 }
 
 LinuxLinkRequest Request(uintptr_t surface, const char* key, double now) {

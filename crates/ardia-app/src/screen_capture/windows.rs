@@ -408,6 +408,5 @@ fn thumbnail(id: &str, width: f64) -> Option<Thumb> {
     match source_number(id)? {
         (SourceKind::Screen, number) => screen_thumbnail(number, width),
         (SourceKind::Window, number) => window_thumbnail(number, width),
-        (SourceKind::Tab, _) => None,
     }
 }

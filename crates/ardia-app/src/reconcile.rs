@@ -5705,7 +5705,10 @@ mod tests {
             h.app
                 .take_linux_page_shortcut(engine_window, &key(0x09, "\t", KeyEventKind::Down))
         );
-        assert!(!h.app.take_linux_page_shortcut(engine_window, &key(0x11, "", KeyEventKind::Up)));
+        assert!(
+            !h.app
+                .take_linux_page_shortcut(engine_window, &key(0x11, "", KeyEventKind::Up))
+        );
         assert_eq!(h.app.linux_page_keys_held(ctrl_tab), None);
         drop(busy);
         let effects = h.app.take_effects();

@@ -158,6 +158,8 @@ impl Vault<'_> {
             }
         }
         self.run_read_jobs(&scope_tag, &jobs, &mut out);
+        out.listing.damaged.sort_by(|a, b| a.0.cmp(&b.0));
+        out.listing.pending.sort();
         Ok(out)
     }
 
@@ -294,15 +296,11 @@ impl Vault<'_> {
                 Some(ReadOutcome::Pending(id)) => out.listing.pending.push(id),
                 Some(ReadOutcome::Missing) => {}
                 Some(ReadOutcome::TimedOut) | None => {
-                    out.listing.damaged.sort_by(|a, b| a.0.cmp(&b.0));
-                    out.listing.pending.sort();
                     out.timed_out = true;
                     return;
                 }
             }
         }
-        out.listing.damaged.sort_by(|a, b| a.0.cmp(&b.0));
-        out.listing.pending.sort();
         if state.timed_out {
             out.timed_out = true;
         }

@@ -1421,7 +1421,7 @@ test("Mac release builds overlap engine and Metal setup and join both before arc
     assert.match(prepare.run, /gpui-tests\.py prune-release "\$RUNNER_TEMP\/release-cargo\.jsonl" "\$GPUI_TARGET_DIR" "\$METAL_PROFILE"/);
     assert.match(prepare.run, /rm -rf "\$GPUI_TARGET_DIR\/gpui-ubo\/ubo"/);
     assert.match(prepare.run, /find "\$GPUI_TARGET_DIR" -maxdepth 6 -type d \\\( -name deps -o -name \.fingerprint -o -name 'gpui-\*' \\\) -prune/);
-    assert.match(prepare.run, /find "\$GPUI_TARGET_DIR" -type d \\\( -name \.fingerprint -o -name 'gpui-\*' \\\) -prune -o -type f \\\( -name '\*\.d' -o -name '\*\.rcgu\.o' \\\) -delete/);
+    assert.match(prepare.run, /find "\$GPUI_TARGET_DIR" -type d \\\( -name \.fingerprint -o -name 'gpui-\*' \\\) -prune -o -type f \\\( -name '\*\.d' -o -name '\*\.rcgu\.o' \\\) -exec rm -f \{\} \+/);
     assert.equal(prepare.if, steps[index("save-gpui-cache")].if);
     assert.equal(steps[index("enable-fast-zstd")].if, steps[index("save-gpui-cache")].if);
     assert.match(steps[index("enable-fast-zstd")].run, /exec zstd -T0 -1 "\$@"/);

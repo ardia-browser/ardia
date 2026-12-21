@@ -880,7 +880,7 @@ jobs:
           rm -rf "$GPUI_TARGET_DIR/gpui-ubo/ubo"
           rm -f "$GPUI_TARGET_DIR/$METAL_PROFILE/ardia" "$GPUI_TARGET_DIR/$METAL_PROFILE/libardia_app.rlib"
           find "$GPUI_TARGET_DIR" -maxdepth 6 -type d \( -name deps -o -name .fingerprint -o -name 'gpui-*' \) -prune -o -type d \( -name incremental -o -name doc -o \( -name '*.dSYM' ! -name ardia.dSYM ! -name 'ardia-*.dSYM' \) \) -prune -exec rm -rf {} +
-          find "$GPUI_TARGET_DIR" -type d \( -name .fingerprint -o -name 'gpui-*' \) -prune -o -type f \( -name '*.d' -o -name '*.rcgu.o' \) -delete
+          find "$GPUI_TARGET_DIR" -type d \( -name .fingerprint -o -name 'gpui-*' \) -prune -o -type f \( -name '*.d' -o -name '*.rcgu.o' \) -exec rm -f {} +
           status=0
           wait "$metal_pid" || status=1
           wait "$times_pid" || status=1

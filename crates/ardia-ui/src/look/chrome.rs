@@ -53,17 +53,21 @@ impl Look {
         }
         *self = Look::with_theme(state, self.key.clone(), theme, false);
         if let Some(background) = background {
-            let tint = background.window_background.then(|| {
-                let (ink, tint) = paint::chrome_theme(
-                    &self.theme,
-                    &background,
-                    self.key.display.reduce_transparency,
-                );
-                self.set_ink(state, ink);
-                tint
-            });
-            self.wallpaper = Some(Rc::new(paint::Layer { background, tint }));
+            self.attach_wallpaper(state, background);
         }
         true
+    }
+
+    pub(super) fn attach_wallpaper(&mut self, state: &BrowserState, background: Backdrop) {
+        let tint = background.window_background.then(|| {
+            let (ink, tint) = paint::chrome_theme(
+                &self.theme,
+                &background,
+                self.key.display.reduce_transparency,
+            );
+            self.set_ink(state, ink);
+            tint
+        });
+        self.wallpaper = Some(Rc::new(paint::Layer { background, tint }));
     }
 }

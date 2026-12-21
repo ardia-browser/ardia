@@ -160,7 +160,9 @@
     "new-tab-wallpapers": {
       "title": "Per-profile New Tab backgrounds and window tint",
       "core": "ardia-ui",
-      "desktop": "implemented",
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
       "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
       "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
     },

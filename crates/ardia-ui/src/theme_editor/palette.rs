@@ -107,7 +107,7 @@ pub(super) fn stepped(
                     (stop_lightness(s) + sign * 0.04 * amount).clamp(0., 1.),
                 )
             } else {
-                let r = (s.x - 0.5).hypot(s.y - 0.5).max(0.02);
+                let r = (s.x - 0.5).hypot(s.y - 0.5).clamp(0.02, 0.5);
                 let (sin, cos) = v.to_radians().sin_cos();
                 linked(&before.look, i, (0.5 + cos * r, 0.5 + sin * r), independent)
             };

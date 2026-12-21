@@ -119,6 +119,7 @@ struct Drag {
     part: Part,
     bounds: Bounds<Pixels>,
     before: ProfileTheme,
+    read: Rc<dyn Fn() -> ProfileTheme>,
     start: Option<ProfileTheme>,
     change: Change,
     host: Arc<dyn crate::host::UiHost>,
@@ -138,10 +139,8 @@ impl Drag {
             let (dx, dy) = self.grab.unwrap_or_default();
             let target = inside_circle((x - dx, y - dy));
             let original = &self.before.look.stops[index];
-            if self.grab.is_some()
-                && snap_point_to_start(target, (original.x, original.y), width)
-                    == (original.x, original.y)
-            {
+            let origin = inside_circle((original.x, original.y));
+            if self.grab.is_some() && snap_point_to_start(target, origin, width) == origin {
                 self.snapped = None;
                 return next;
             }
@@ -228,17 +227,14 @@ impl Drag {
 
     fn finish(mut self, point: Option<Point<Pixels>>, window: &mut Window, cx: &mut App) {
         LiveTheme::clear(self.owner, cx);
-        let next = match point {
-            Some(point) => {
-                let next = self.sample(point);
-                if matches!(self.part, Part::Color(_)) && next == self.before {
-                    return;
-                }
-                next
-            }
-            None => self.before,
-        };
-        (self.change)(next, true, window, cx);
+        let Some(point) = point else { return };
+        if (self.read)() != self.before {
+            return;
+        }
+        let next = self.sample(point);
+        if next != self.before {
+            (self.change)(next, true, window, cx);
+        }
     }
 }
 
@@ -354,7 +350,7 @@ impl Gesture {
         let bounds = Rc::new(Cell::new(Bounds::default()));
         let recorded = bounds.clone();
         let gesture = self.clone();
-        let read = editor.read_theme();
+        let read = Rc::new(editor.read_theme());
         let host = editor.host.clone();
         let subject = editor.subject.clone();
         let shown = editor.shown.clone();
@@ -426,6 +422,7 @@ impl Gesture {
                     part,
                     bounds,
                     before: before.clone(),
+                    read: read.clone(),
                     start: start.cloned(),
                     change: change.clone(),
                     host: host.clone(),
@@ -438,10 +435,7 @@ impl Gesture {
                         && grab.is_none()
                         && (pointer.1 - 0.5).abs() < 0.1,
                 };
-                if drag.horizontal {
-                    let next = drag.sample(e.position);
-                    change(next, false, window, cx);
-                } else if grab.is_none() {
+                if grab.is_none() {
                     drag.preview(e.position, cx);
                 }
                 gesture.drag.update(cx, |active, _| *active = Some(drag));

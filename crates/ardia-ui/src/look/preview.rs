@@ -5,10 +5,6 @@ use super::Look;
 use crate::primitives::theme_bridge::hsla;
 
 impl Look {
-    pub(super) fn chrome_modes(&self) -> (bool, bool) {
-        (self.dark, self.ink().dark)
-    }
-
     pub(crate) fn preview_chrome(
         &self,
         state: &ardia_state::BrowserState,
@@ -16,6 +12,9 @@ impl Look {
         cached: &mut Option<Box<Look>>,
     ) {
         let Some((profile, draft, shown)) = self.key.profile.as_ref().and_then(|profile| {
+            if self.key.incognito {
+                return None;
+            }
             let (draft, shown) = crate::theme_editor::LiveTheme::preview(profile.id.as_str(), cx)?;
             Some((profile, draft, shown))
         }) else {
@@ -23,14 +22,18 @@ impl Look {
             return;
         };
         let adaptive = state.settings.adapt_text_to_color;
-        let modes = (shown.dark, shown.sidebar_dark(adaptive));
-        if self.key.incognito || self.chrome_modes() == modes {
+        let tint = shown.look.look.opaque_tint(shown.dark);
+        let matches = |look: &Look| {
+            look.dark == shown.dark
+                && (!adaptive || (look.theme.custom.is_some() && look.theme.window_tint == tint))
+        };
+        if matches(self) {
             *cached = None;
             return;
         }
         if cached
             .as_deref()
-            .is_some_and(|look| look.key.same(&self.key) && look.chrome_modes() == modes)
+            .is_some_and(|look| look.key.same(&self.key) && matches(look))
         {
             return;
         }

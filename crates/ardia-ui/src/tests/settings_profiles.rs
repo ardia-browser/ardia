@@ -1161,7 +1161,7 @@ fn noise_slider_at_zero_preserves_untouched_clears_unsaved_and_keeps_synced_them
 
         v.update(|w, cx| {
             w.dispatch_event(mouse_event(0, high), cx);
-            assert!(theme_of(&browser.host, &profile).is_some());
+            assert!(untouched());
             w.dispatch_event(mouse_event(1, zero), cx);
             w.dispatch_event(mouse_event(2, zero), cx);
         });

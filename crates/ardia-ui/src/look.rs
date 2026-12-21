@@ -615,7 +615,7 @@ impl Look {
     pub fn same(&self, other: &Look) -> bool {
         self.key.same(&other.key)
             && self.p == other.p
-            && self.chrome_modes() == other.chrome_modes()
+            && self.ink.as_ref().map(|ink| &ink.p) == other.ink.as_ref().map(|ink| &ink.p)
             && self.glass == other.glass
             && self.glass_tint == other.glass_tint
             && self.text_size == other.text_size

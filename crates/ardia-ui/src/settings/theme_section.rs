@@ -185,7 +185,11 @@ fn preview(shown: &ShownLook, top: bool, right: bool) -> AnyElement {
             window: page.opacity(0.),
             bar: ink.opacity(opacity::MARKER),
             page,
-            field: Some(page.opacity(opacity::CAPTION_GLYPH)),
+            field: if top {
+                None
+            } else {
+                Some(page.opacity(opacity::CAPTION_GLYPH))
+            },
             accent: Some(ink.opacity(opacity::MUTED)),
             edge: None,
             closed: None,
@@ -196,13 +200,11 @@ fn preview(shown: &ShownLook, top: bool, right: bool) -> AnyElement {
     .bars(&TAB_ROWS)
     .accent(1)
     .field(if top { Field::Toolbar } else { Field::Side }, false)
-    .body(
+    .overlay(
         div()
             .debug_selector(|| "theme-preview-page".into())
-            .flex_1()
-            .min_w_0()
-            .rounded(px(radius::BADGE))
-            .bg(page)
+            .size_full()
+            .when(top, |this| this.pt(px(MEDIUM.toolbar)))
             .flex()
             .items_center()
             .justify_center()

@@ -12,8 +12,8 @@ use crate::sidebar::motion_clock;
 use ardia_state::{BrowserState, Interest, ProfileId, Topics};
 use ardia_theme::layout::lights;
 use gpui::{
-    App, Context, FocusHandle, Focusable, FontWeight, IntoElement, MouseButton, ParentElement,
-    PathPromptOptions, Render, SharedString, Styled, Window, div, prelude::*,
+    App, Context, FocusHandle, Focusable, IntoElement, ParentElement, PathPromptOptions, Render,
+    SharedString, Styled, Window, div, prelude::*,
 };
 
 use crate::host::UiHost;
@@ -26,8 +26,8 @@ use crate::look::{Look, ui_font};
 use crate::msg::{Emit, Msg};
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{
-    ButtonKind, Checkbox, MenuRow, Notice, NoticeTone, PopUp, PushButton, RadioLook, popover,
-    radio, spinner,
+    ButtonKind, Checkbox, MenuRow, Notice, NoticeTone, PopUp, PushButton, RadioLook,
+    pop_up_metrics, popover, radio, spinner,
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::pop_up_menu::{self, PopUpChoice};
@@ -35,7 +35,7 @@ use crate::primitives::shapes::Avatar;
 use crate::primitives::theme_bridge::traffic_light_origin;
 use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
-use ardia_theme::tokens::{TypeSize, space};
+use ardia_theme::tokens::{TypeSize, popover_width, space};
 
 pub const IMPORT_SIZE: [f32; 2] = [640.0, 600.0];
 pub const BROWSER_ROW: f32 = 52.0;
@@ -95,6 +95,7 @@ pub struct ImportWindowView {
     pub(crate) preferred: Option<PreferredSource>,
     pub(crate) first_setup: bool,
     focus: FocusHandle,
+    scroll: gpui::ScrollHandle,
     backdrop: BackdropDriver,
     _store: StoreLink,
     _host: HostLink,
@@ -149,6 +150,7 @@ impl ImportWindowView {
             preferred: None,
             first_setup: cx.try_global::<FirstSetupOpen>().is_some_and(|open| open.0),
             focus: cx.focus_handle(),
+            scroll: gpui::ScrollHandle::new(),
             backdrop: BackdropDriver::default(),
             _store: store,
             _host: host_link,
@@ -940,11 +942,10 @@ fn browser_row(view: &ImportWindowView, browser: &ImportBrowser) -> gpui::AnyEle
             .child(steps::app_icon(view, &browser.id, 32.)),
     )
     .child(
-        div()
+        TextRole::TitleEmphasis
+            .apply(div())
             .flex_1()
             .min_w_0()
-            .text_size(px(TypeSize::Title.points()))
-            .font_weight(FontWeight::MEDIUM)
             .child(SharedString::from(browser.name.clone())),
     )
     .when(!detail.is_empty(), |this| {
@@ -1299,32 +1300,23 @@ fn profiles_body(view: &ImportWindowView) -> gpui::AnyElement {
 
 fn target_picker(view: &ImportWindowView) -> gpui::AnyElement {
     let p = view.look.p;
-    let profiles: Vec<(ProfileId, String)> = view
-        .state
-        .profile_order
-        .iter()
-        .filter_map(|id| Some((id.clone(), view.state.profile(id.as_str())?.name.clone())))
-        .collect();
-    if profiles.len() < 2 {
-        return div().into_any_element();
-    }
-    let current = view
-        .target
-        .as_ref()
-        .and_then(|target| profiles.iter().find(|(id, _)| id == target))
-        .map(|(_, name)| name.clone())
-        .unwrap_or_default();
-    let choices: Vec<PopUpChoice> = profiles
-        .iter()
-        .map(|(id, name)| {
-            PopUpChoice::raw(
-                name.clone(),
-                view.target.as_ref() == Some(id),
-                vec![command(format!("import:target:{id}"))],
+    let choices: Vec<PopUpChoice> = pop_up_menu::profile_menu_rows(&view.state)
+        .map(|row| {
+            row.choice(
+                view.target.as_ref() == Some(row.id),
+                vec![command(format!("import:target:{}", row.id))],
             )
-            .value(id.to_string())
         })
         .collect();
+    if choices.len() < 2 {
+        return div().into_any_element();
+    }
+    let current = choices
+        .iter()
+        .find(|choice| choice.checked)
+        .map(|choice| choice.title.clone())
+        .unwrap_or_default();
+    let fallback = view.target_menu.then(|| choices.clone());
     div()
         .relative()
         .flex()
@@ -1338,8 +1330,8 @@ fn target_picker(view: &ImportWindowView) -> gpui::AnyElement {
         )
         .child(
             div().debug_selector(|| "import-target".into()).child(
-                PopUp::raw("import-target", SharedString::from(current), &p)
-                    .min_width(130.)
+                PopUp::raw("import-target", current, &p)
+                    .min_width(popover_width::COMPACT_TRIGGER)
                     .on_click(pop_up_menu::opener(
                         &view.host,
                         &view.emit,
@@ -1348,20 +1340,23 @@ fn target_picker(view: &ImportWindowView) -> gpui::AnyElement {
                     )),
             ),
         )
-        .when(view.target_menu, |this| {
+        .when_some(fallback, |this, choices| {
             this.child(
                 gpui::deferred(
-                    popover("import-target-menu", p.glass, 180., &p)
+                    popover("import-target-menu", p.glass, popover_width::COMPACT, &p)
                         .absolute()
-                        .bottom(px(26.))
+                        .bottom(px(pop_up_metrics::HEIGHT))
                         .right_0()
-                        .children(profiles.iter().map(|(id, name)| {
+                        .children(choices.into_iter().map(|choice| {
+                            let id = choice.value.expect("profile choice has an id");
                             MenuRow::raw(
                                 SharedString::from(format!("import-target:{id}")),
-                                name.clone(),
+                                choice.title,
                                 &p,
                             )
-                            .checked(view.target.as_ref() == Some(id))
+                            .check_column(true)
+                            .swatch(choice.swatch.map(crate::primitives::theme_bridge::hsla))
+                            .checked(choice.checked)
                             .on_click(view.emit.click(command(format!("import:target:{id}"))))
                         })),
                 )
@@ -1373,11 +1368,8 @@ fn target_picker(view: &ImportWindowView) -> gpui::AnyElement {
 
 pub const DONE_DELAY: Duration = ardia_theme::motion::duration::SCENE;
 pub const PAD_X: f32 = 32.0;
-pub const PAD_TOP: f32 = 46.0;
-pub const DRAG_REGION: f32 = 40.0;
 pub const CATEGORY_ROW: f32 = 44.0;
 pub const FOOTER_HEIGHT: f32 = 56.0;
-pub const DISPLAY_TITLE: f32 = 22.0;
 pub const DONE_TOP: f32 = 40.0;
 
 pub fn kind_look(key: &str) -> (&'static str, Icon) {
@@ -1467,10 +1459,9 @@ pub(crate) fn title_block(
     div()
         .mb(px(space::XXL))
         .child(
-            div()
+            TextRole::Display
+                .apply(div())
                 .debug_selector(|| "import-title".into())
-                .text_size(px(DISPLAY_TITLE))
-                .font_weight(FontWeight::BOLD)
                 .child(SharedString::from(title)),
         )
         .when_some(subtitle, |this, subtitle| {
@@ -1798,6 +1789,7 @@ impl Render for ImportWindowView {
             .place_lights(traffic_light_origin(lights::SETTINGS_CENTER), window);
         self.backdrop.apply(window, motion_clock::now());
         let p = self.look.p;
+        let canvas = window_fill(self.look.dark);
         let done = self
             .progress
             .clone()
@@ -1965,29 +1957,15 @@ impl Render for ImportWindowView {
             .on_action(cx.listener(Self::on_run_command))
             .on_action(cx.listener(Self::on_reserved))
             .on_action(cx.listener(Self::on_dismiss))
-            .bg(window_fill(self.look.dark))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(DRAG_REGION))
-                    .on_mouse_down(MouseButton::Left, |_, window, _| {
-                        crate::sidebar::header::move_window_natively(window)
-                    }),
-            )
-            .child(
-                div()
-                    .id("import-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(PAD_X))
-                    .pt(px(PAD_TOP))
-                    .pb(px(space::XXL))
-                    .child(body),
-            )
+            .bg(canvas)
+            .child(crate::primitives::sheets::window_scroll_body(
+                "import-body",
+                PAD_X,
+                &self.scroll,
+                canvas,
+                self.look.high_contrast,
+                body,
+            ))
             .child(
                 div()
                     .h(px(FOOTER_HEIGHT))

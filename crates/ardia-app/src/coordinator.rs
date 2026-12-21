@@ -34,12 +34,8 @@ mod host_commands;
 mod launch;
 mod links;
 mod new_tab;
-#[cfg(target_os = "macos")]
-#[path = "coordinator/platform/macos.rs"]
-mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "coordinator/platform/desktop.rs"]
-mod platform;
+mod profile_waits;
+use crate::platform::coordinator_platform as platform;
 mod pump;
 mod quit;
 mod spare_renderer;
@@ -80,6 +76,7 @@ pub struct CoordinatorConfig {
     pub release_notes_page: Option<String>,
     pub app_version: Option<String>,
     pub safe_mode: bool,
+    pub relaunch_flags: crate::relaunch::RelaunchFlags,
 }
 
 impl Default for CoordinatorConfig {
@@ -102,6 +99,7 @@ impl Default for CoordinatorConfig {
             release_notes_page: None,
             app_version: None,
             safe_mode: false,
+            relaunch_flags: Default::default(),
         }
     }
 }
@@ -143,21 +141,32 @@ pub struct AppCoordinator {
     pub(crate) store: Arc<BrowserStore>,
     backend: EngineBackend,
     pub(crate) config: CoordinatorConfig,
+    pub(crate) background_executor: OnceLock<gpui::BackgroundExecutor>,
     pub(crate) auto_clean_up: OnceLock<crate::auto_clean_up::AutoCleanUp>,
     pub(crate) web_notifier: OnceLock<Arc<dyn crate::notifications::Notifier>>,
-    side: MainThread<RefCell<EngineSide>>,
+    pub(crate) side: MainThread<RefCell<EngineSide>>,
     pub(crate) bridge: ardia_profile::strict::Mutex<Bridge>,
-    platform: platform::State,
+    pub(crate) engine_windows: crate::maps::RightIndex<WindowId, EngineWindowId>,
+    pub(crate) engine_tabs: crate::maps::RightIndex<ardia_state::TabId, ardia_engine::EngineTabId>,
+    pub(crate) engine_profiles: crate::maps::ProfileReader,
+    pub(crate) escape_facts: crate::maps::SharedMap<WindowId, bridge::EscapeFacts>,
+    pub(crate) focused_link_frames: crate::maps::SharedMap<ardia_state::TabId, String>,
+    pub(crate) closing_engine_windows:
+        crate::maps::SharedMap<EngineWindowId, crate::counted::Token>,
+    pub(crate) linux_page_holds: Mutex<crate::linux_page_keys::PageHolds>,
+    pub(crate) capture_possible: AtomicBool,
+    pub(crate) platform: platform::State,
     effects: Mutex<Vec<ShellEffect>>,
     pub(crate) key_history: Mutex<crate::undo_reopen::KeyHistory>,
     jobs: Mutex<VecDeque<Job>>,
     pub(crate) feed: Arc<EngineFeed>,
     waker: Mutex<Option<Waker>>,
     touched: Mutex<HashMap<WindowId, bool>>,
-    cli_active_tab_due: AtomicBool,
     spare_renderer_due: Mutex<Option<EngineProfileId>>,
     pub(crate) launch_spare_after_present: Mutex<Option<WindowId>>,
     dirty: AtomicBool,
+    pub(crate) cli_active_tab_owed: Mutex<Option<crate::cli_active_tab::PendingActiveTab>>,
+    pub(crate) app_icon_stale: AtomicBool,
     menu_revision: AtomicU64,
     pub(crate) reconcile_runs: AtomicU64,
     pub(crate) windows_waiting_to_show: AtomicBool,
@@ -181,7 +190,8 @@ pub struct AppCoordinator {
     link_batches: Mutex<crate::links::LinkBatches>,
     next_link_batch: std::sync::atomic::AtomicU64,
     platform_focus: Mutex<Option<WindowId>>,
-    key_utility: Mutex<Option<UtilityWindowKind>>,
+    platform_focus_waiters: Mutex<Vec<futures::channel::oneshot::Sender<()>>>,
+    pub(crate) key_utility: Mutex<Option<UtilityWindowKind>>,
     store_subscription: Mutex<Option<ardia_state::Subscription>>,
     pub(crate) signal: HostSignal,
     pub(crate) icon_disk: Option<crate::favicons::DiskCache>,
@@ -189,6 +199,7 @@ pub struct AppCoordinator {
     theme_bell: Arc<crate::plugins::v3::ThemeBell>,
     pub(crate) plugin_ui: Arc<crate::plugins::v3::ui::ChannelSink>,
     pub(crate) user_scripts: Mutex<Option<Arc<crate::user_scripts::UserScripts>>>,
+    pub(crate) control_gate: Arc<crate::control_doorbell::ControlGate>,
     control_socket: control_socket::ControlSocket,
     pub(crate) file_arms: Arc<crate::file_arms::FileArms>,
     pub(crate) retiring_owner: u64,
@@ -227,6 +238,7 @@ impl AppCoordinator {
             .release_notes_launch
             .clone()
             .map(crate::counted::Counted::new);
+        let bridge = Bridge::default();
         let coordinator = Arc::new_cyclic(|me: &Weak<AppCoordinator>| AppCoordinator {
             icon_disk: config.favicon_dir.clone().and_then(|dir| {
                 let me = me.clone();
@@ -241,6 +253,7 @@ impl AppCoordinator {
             store,
             backend,
             config,
+            background_executor: OnceLock::new(),
             auto_clean_up: OnceLock::new(),
             web_notifier: OnceLock::new(),
             side: MainThread::new(RefCell::new(EngineSide {
@@ -251,7 +264,15 @@ impl AppCoordinator {
                 spawner: None,
                 parked: Vec::new(),
             })),
-            bridge: ardia_profile::strict::Mutex::new(Bridge::default()),
+            engine_windows: bridge.windows.right_index(),
+            engine_tabs: bridge.tabs.right_index(),
+            engine_profiles: bridge.profiles.reader(),
+            escape_facts: bridge.escape_facts.clone(),
+            focused_link_frames: bridge.focused_link_frames.clone(),
+            closing_engine_windows: bridge.closing_windows.clone(),
+            bridge: ardia_profile::strict::Mutex::new(bridge),
+            linux_page_holds: Mutex::default(),
+            capture_possible: AtomicBool::new(false),
             platform: platform::State::default(),
             effects: Mutex::new(Vec::new()),
             key_history: Mutex::default(),
@@ -259,10 +280,11 @@ impl AppCoordinator {
             feed,
             waker: Mutex::new(None),
             touched: Mutex::new(HashMap::new()),
-            cli_active_tab_due: AtomicBool::new(false),
             spare_renderer_due: Mutex::new(None),
             launch_spare_after_present: Mutex::new(None),
             dirty: AtomicBool::new(true),
+            cli_active_tab_owed: Mutex::new(None),
+            app_icon_stale: AtomicBool::new(false),
             menu_revision: AtomicU64::new(1),
             reconcile_runs: AtomicU64::new(0),
             windows_waiting_to_show: AtomicBool::new(false),
@@ -285,6 +307,7 @@ impl AppCoordinator {
             link_batches: Mutex::new(crate::links::LinkBatches::default()),
             next_link_batch: std::sync::atomic::AtomicU64::new(1),
             platform_focus: Mutex::new(None),
+            platform_focus_waiters: Mutex::new(Vec::new()),
             key_utility: Mutex::new(None),
             store_subscription: Mutex::new(None),
             signal: HostSignal::new(),
@@ -292,6 +315,7 @@ impl AppCoordinator {
             theme_bell: Arc::default(),
             plugin_ui: Arc::default(),
             user_scripts: Mutex::new(None),
+            control_gate: Arc::default(),
             control_socket: Default::default(),
             file_arms: Arc::default(),
         });
@@ -334,6 +358,10 @@ impl AppCoordinator {
 
     pub fn backend(&self) -> EngineBackend {
         self.backend
+    }
+
+    pub fn engine_serves_page_views(&self) -> bool {
+        matches!(self.backend, EngineBackend::Mac | EngineBackend::Linux)
     }
 
     pub fn hands_out_page_views(&self) -> bool {
@@ -410,4 +438,4 @@ pub(crate) struct ContainerData {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -2,19 +2,22 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use ardia_engine::macos::menu::{
-    MenuBar, MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, dia_menu_bar,
+    MenuBar, MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, ProfileEntry, dia_menu_bar,
 };
-use ardia_state::BrowserState;
+use ardia_state::{BrowserState, TabId};
 
-use super::{AppCoordinator, TabId, focused_window};
+use crate::coordinator::AppCoordinator;
+use crate::menu_bridge::{focused_window, recently_closed_groups_in};
 
 mod keys;
+#[cfg(test)]
+mod tests;
 pub use keys::{
     apply_shortcuts, apply_shortcuts_on, commands_with_keys, keystroke, pressed_with_shift,
     shift_alias, standard_command, standard_items,
 };
 
-pub(super) fn share_url(app: &AppCoordinator, tab: &TabId, url: &str) -> bool {
+pub(crate) fn share_url(app: &AppCoordinator, tab: &TabId, url: &str) -> bool {
     use ardia_engine::macos::dialogs::{ShareItem, share};
     let anchor = app
         .window_of(tab)
@@ -28,6 +31,30 @@ pub(super) fn share_url(app: &AppCoordinator, tab: &TabId, url: &str) -> bool {
         return true;
     }
     false
+}
+
+impl AppCoordinator {
+    pub(crate) fn menu_extensions(&self, state: &BrowserState) -> Vec<MenuEntry> {
+        let Some(window) = focused_window(state) else {
+            return Vec::new();
+        };
+        let Some((profile, private)) = self.extension_profile(&window) else {
+            return Vec::new();
+        };
+        let bridge = self.bridge.lock();
+        bridge
+            .extension_lists
+            .get(&profile)
+            .into_iter()
+            .flat_map(|items| items.iter())
+            .filter(|(item, incognito)| item.enabled && item.has_action && (!private || *incognito))
+            .map(|(item, _)| MenuEntry {
+                id: item.id.clone(),
+                title: item.name.clone(),
+                current: false,
+            })
+            .collect()
+    }
 }
 
 fn menu_bookmark_rows(
@@ -116,14 +143,12 @@ pub fn menu_context(
     let in_private = focused_window.is_some_and(|w| w.kind == WindowKind::Incognito);
     MenuContext {
         app_name: "Ardia".into(),
-        profiles: state
-            .profile_order
-            .iter()
-            .filter_map(|id| state.profile(id.as_str()))
-            .map(|profile| MenuEntry {
-                id: profile.id.to_string(),
-                title: profile.name.clone(),
-                current: current_profile.as_ref() == Some(&profile.id),
+        profiles: ardia_ui::primitives::pop_up_menu::profile_menu_rows(state)
+            .map(|row| ProfileEntry {
+                id: row.id.to_string(),
+                title: row.title.to_owned(),
+                current: current_profile.as_ref() == Some(row.id),
+                swatch: row.accent.to_u32() >> 8,
             })
             .collect(),
         windows: if in_private {
@@ -149,7 +174,7 @@ pub fn menu_context(
                 current: false,
             })
             .collect(),
-        recently_closed_groups: super::recently_closed_groups_in(state, focused.as_ref())
+        recently_closed_groups: recently_closed_groups_in(state, focused.as_ref())
             .into_iter()
             .map(|(id, title)| MenuEntry {
                 id: id.to_string(),
@@ -313,6 +338,7 @@ pub fn route_undo(bar: &mut MenuBar) {
                         alternate: standard.alternate,
                         enabled: true,
                         checked: false,
+                        swatch: None,
                     });
                 }
                 MenuItem::Submenu(menu) => walk(&mut menu.items),
@@ -346,4 +372,36 @@ pub fn retitle(bar: &mut MenuBar, titles: &[(&str, &str)]) {
 
 pub fn menu_bar(context: &MenuContext) -> MenuBar {
     dia_menu_bar(context)
+}
+
+#[test]
+fn the_menu_does_not_queue_work_for_an_unloaded_extension_list() {
+    use ardia_state::ids::IdGen;
+    use ardia_state::persistence::session::{LoadOptions, SessionData};
+    use std::sync::Arc;
+
+    let state = ardia_state::BrowserState::from_session(
+        SessionData::fresh(LoadOptions::default()),
+        1_795_000_000_000,
+    );
+    let store = Arc::new(ardia_state::BrowserStore::in_memory(
+        state,
+        IdGen::with_launch("menu-extension-list"),
+    ));
+    let engine = Arc::new(ardia_engine::MockBrowserEngine::started());
+    let coordinator = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+    coordinator.set_waker(|| {});
+    coordinator.start();
+    for _ in 0..12 {
+        coordinator.poll_parked();
+        if coordinator.pump().rounds == 0 && coordinator.poll_parked() == 0 {
+            break;
+        }
+    }
+    let state = coordinator.store.snapshot();
+    assert!(crate::menu_bridge::focused_window(&state).is_some());
+    coordinator.bridge.lock().extension_lists.clear();
+
+    assert!(coordinator.menu_extensions(&state).is_empty());
+    assert!(coordinator.bridge.lock().snapshots_pending.is_empty());
 }

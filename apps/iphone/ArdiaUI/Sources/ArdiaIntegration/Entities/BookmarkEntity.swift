@@ -63,13 +63,13 @@ public nonisolated struct BookmarkEntityQuery: EntityStringQuery {
 
   @MainActor
   public func suggestedEntities() async throws -> [BookmarkEntity] {
-    guard let integration = SystemIntegration.current else { return [] }
+    guard let integration = SystemIntegration.current, integration.revealsBrowsingData else { return [] }
     return await integration.entities(Array(integration.bookmarks().prefix(Self.suggestionLimit)))
   }
 
   @MainActor
   public func entities(matching string: String) async throws -> [BookmarkEntity] {
-    guard let integration = SystemIntegration.current else { return [] }
+    guard let integration = SystemIntegration.current, integration.revealsBrowsingData else { return [] }
     return await integration.entities(BookmarkCatalog.matching(string, in: integration.bookmarks(), limit: Self.matchLimit))
   }
 }

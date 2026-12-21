@@ -310,7 +310,7 @@ fn updates_download_only_when_the_catalog_moves_and_verify_every_time() {
     assert!(bench.manager.is_verified_official("cli"));
 }
 
-fn migration_app(bench: &mut Bench) -> Arc<crate::coordinator::AppCoordinator> {
+pub fn migration_app(bench: &mut Bench) -> Arc<crate::coordinator::AppCoordinator> {
     let (store, _) =
         ardia_state::BrowserStore::open(ardia_state::DataDir::new(&bench.data), Default::default())
             .unwrap();
@@ -839,9 +839,7 @@ fn an_update_whose_receipt_cant_be_written_puts_the_earlier_copy_back() {
     bench
         .manager
         .set_official_catalog(vec![entry(&second, None)]);
-    let blocker =
-        receipts_path(&bench.data).with_extension(format!("json.{}.tmp", std::process::id()));
-    std::fs::create_dir_all(&blocker).unwrap();
+    let _refused = ardia_fs::durable::refuse_writes_to(&receipts_path(&bench.data));
     let failed = bench
         .manager
         .install_official_archive("cli", &saved(&bench, &second))

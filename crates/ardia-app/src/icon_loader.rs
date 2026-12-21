@@ -108,10 +108,13 @@ impl AppCoordinator {
         if let Some(theme) = self.custom_icon_theme(tab) {
             return Some(theme);
         }
+        if face.map_or_else(|| tab.favicon_cleared(), |face| face.icon.is_none()) {
+            return None;
+        }
         let (favicon, icon, page, live) = match face {
             Some(face) => (
                 face.favicon.clone(),
-                Some(face.icon.as_str()),
+                face.icon.as_deref(),
                 face.page.as_str(),
                 true,
             ),
@@ -119,7 +122,7 @@ impl AppCoordinator {
                 tab_favicon_of(tab),
                 tab.favicon.as_deref(),
                 tab.url.as_str(),
-                tab.live.engine_tab_id.is_some(),
+                tab.has_live_favicon(),
             ),
         };
         match favicon {
@@ -154,6 +157,21 @@ impl AppCoordinator {
         }
         self.load_stored_icon(profile, url);
         IconRequest::Started
+    }
+
+    pub(crate) fn refresh_icon(&self, profile: &ProfileId, url: &str) -> IconRequest {
+        if profile.is_incognito() || !favicons::is_remote(url) {
+            return IconRequest::FailedRecently;
+        }
+        let request = self
+            .bridge
+            .lock()
+            .icons
+            .begin_refresh(profile, url, Instant::now());
+        if request == IconRequest::Started {
+            self.fetch_remote_icon(profile, url);
+        }
+        request
     }
 
     fn load_stored_icon(&self, profile: &ProfileId, url: &str) {
@@ -235,32 +253,46 @@ impl AppCoordinator {
         }
     }
 
+    pub(crate) fn apply_settled_icon_theme(&self, tab: &TabId, downloaded: Option<IconTheme>) {
+        let theme = downloaded.unwrap_or_else(|| {
+            self.store
+                .snapshot()
+                .tab(tab.as_str())
+                .and_then(|listed| self.page_icon_theme(&listed.profile_id, &listed.url))
+                .unwrap_or(IconTheme::Default)
+        });
+        self.set_icon_theme(tab, Some(theme));
+    }
+
     fn icon_settled(&self, url: &str, entry: Option<IconEntry>) {
-        let settled = entry.as_ref().map(|entry| entry.theme);
-        let tabs: Vec<TabId> = {
+        let (settled, refresh, tabs) = {
             let mut bridge = self.bridge.lock();
-            bridge.icons.settle(url, entry, Instant::now());
-            bridge
+            let refresh = bridge.icons.settle(url, entry, Instant::now());
+            let settled = bridge.icons.get(url).map(|entry| entry.theme);
+            let tabs: Vec<TabId> = bridge
                 .tab_icons
                 .iter()
                 .filter(|(_, icon)| icon.url.as_deref() == Some(url))
                 .map(|(tab, _)| tab.clone())
-                .collect()
+                .collect();
+            (settled, refresh, tabs)
         };
         for tab in &tabs {
             self.recheck_missing_page_icon(tab, None);
+            self.apply_settled_icon_theme(tab, settled);
         }
-        let state = settled.is_none().then(|| self.store.snapshot());
-        for tab in &tabs {
-            let theme = settled.unwrap_or_else(|| {
-                state
-                    .as_ref()
-                    .and_then(|snapshot| snapshot.tab(tab.as_str()))
-                    .and_then(|listed| self.page_icon_theme(&listed.profile_id, &listed.url))
-                    .unwrap_or(IconTheme::Default)
-            });
-            self.set_icon_theme(tab, Some(theme));
+        if let Some(profile) = refresh
+            && !tabs.is_empty()
+        {
+            self.refresh_icon(&profile, url);
         }
+        self.refresh_favicon_windows();
+    }
+
+    pub(crate) fn refresh_favicon_windows(&self) {
+        self.touch(ardia_state::WindowId::new(
+            ardia_ui::little_search::WINDOW_ID,
+        ));
         for window in self.store.snapshot().window_order.iter() {
             self.touch(window.clone());
         }
@@ -331,6 +363,25 @@ mod tests {
                 },
             })
             .unwrap();
+    }
+
+    #[test]
+    fn downloaded_icons_repaint_both_browser_and_little_search_once_per_batch() {
+        let (app, _) = coordinator_with_tab("https://mail.example/");
+        let little = ardia_state::WindowId::new(ardia_ui::little_search::WINDOW_ID);
+        let state = app.store.snapshot();
+        assert!(!state.window_order.contains(&little));
+        for name in ["a", "b"] {
+            app.icon_settled(
+                &format!("https://{name}.example/icon.png"),
+                Some(entry(colourful)),
+            );
+        }
+        let repaint = app.pump().repaint;
+        assert_eq!(repaint.len(), state.window_order.len() + 1);
+        assert!(repaint.contains(&little));
+        assert!(state.window_order.iter().all(|id| repaint.contains(id)));
+        assert!(app.pump().repaint.is_empty());
     }
 
     #[test]

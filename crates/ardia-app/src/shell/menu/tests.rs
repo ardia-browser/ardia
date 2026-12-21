@@ -80,10 +80,10 @@ fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpu
         });
         cx.run_until_parked();
     };
-    let (sender, mut wakes) = futures::channel::mpsc::unbounded();
+    let (sender, mut wakes) = crate::shell::wake_channel();
     let flush = |shell: &mut super::Shell,
                  cx: &mut gpui::TestAppContext,
-                 wakes: &mut super::UnboundedReceiver<()>| {
+                 wakes: &mut super::WakeReceiver| {
         use futures::FutureExt as _;
         shell
             .wait_for_pump(wakes, |shell| sync(shell, cx))
@@ -112,7 +112,7 @@ fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpu
     assert_eq!(flush(&mut shell, cx, &mut wakes), None);
     assert_eq!(installs.get(), 1);
     advance(cx, 1);
-    sender.unbounded_send(()).unwrap();
+    sender.try_send(()).unwrap();
     assert_eq!(flush(&mut shell, cx, &mut wakes), Some(true));
     assert_eq!(installs.get(), 1);
     assert_eq!(flush(&mut shell, cx, &mut wakes), None);
@@ -394,7 +394,7 @@ fn sync_menu_skips_scroll_progress_ticks_and_updates_on_real_changes(
 #[test]
 fn localize_menus_translates_marked_and_tile_pin_items_and_keeps_user_names() {
     use ardia_engine::macos::menu::{
-        MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, MenuItem,
+        MenuBookmark, MenuBookmarks, MenuContext, MenuItem, ProfileEntry,
     };
     use ardia_ui::i18n::{Locale, with_locale};
 
@@ -432,15 +432,17 @@ fn localize_menus_translates_marked_and_tile_pin_items_and_keeps_user_names() {
     with_locale(Locale::SimplifiedChinese, || {
         let context = MenuContext {
             profiles: vec![
-                MenuEntry {
+                ProfileEntry {
                     id: "p1".into(),
                     title: "General".into(),
                     current: true,
+                    swatch: 0x112233,
                 },
-                MenuEntry {
+                ProfileEntry {
                     id: "p2".into(),
                     title: "Work".into(),
                     current: false,
+                    swatch: 0x778899,
                 },
             ],
             bookmarks: MenuBookmarks {

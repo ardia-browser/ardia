@@ -146,6 +146,7 @@ pub struct BrowserWindowView {
     pub(crate) window_id: WindowId,
     pub(crate) state: Arc<BrowserState>,
     pub(crate) look: Look,
+    preview_look: Option<Box<Look>>,
     pub(crate) emit: Emit,
     pub(crate) focus: FocusHandle,
     pub(crate) switcher_took_page_focus: bool,
@@ -455,6 +456,7 @@ impl BrowserWindowView {
                     .profile
                     .as_ref()
                     == this.shown_profile.as_str()
+                    || this.preview_look.is_some()
                 {
                     cx.notify();
                 }
@@ -565,6 +567,7 @@ impl BrowserWindowView {
             window_id,
             state: Arc::clone(&state),
             look,
+            preview_look: None,
             emit,
             focus,
             switcher_took_page_focus: false,
@@ -5789,13 +5792,15 @@ impl BrowserWindowView {
             Some((_, sections)) => Rc::clone(sections),
             None => crate::sidebar::model::shared_sections(&state, self.window_id.as_str()),
         };
+        self.look.preview_chrome(&state, cx, &mut self.preview_look);
+        let look = self.preview_look.as_deref().unwrap_or(&self.look);
         let chrome = Chrome {
             drag_source: Default::default(),
             memo: Default::default(),
             state: &state,
             window: &browser,
-            look: &self.look,
-            p: &self.look.p,
+            look,
+            p: &look.p,
             layout: &layout,
             emit: &self.emit,
             host: &host,
@@ -5851,7 +5856,7 @@ impl BrowserWindowView {
                 });
             });
         }
-        let p = self.look.p;
+        let p = look.p;
         let card = layout.card;
         let page = layout.page();
         if !self.dock_moving(now)

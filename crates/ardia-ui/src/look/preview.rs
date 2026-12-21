@@ -5,6 +5,52 @@ use super::Look;
 use crate::primitives::theme_bridge::hsla;
 
 impl Look {
+    pub(super) fn chrome_modes(&self) -> (bool, bool) {
+        (self.dark, self.ink().dark)
+    }
+
+    pub(crate) fn preview_chrome(
+        &self,
+        state: &ardia_state::BrowserState,
+        cx: &gpui::App,
+        cached: &mut Option<Box<Look>>,
+    ) {
+        let Some((profile, draft, shown)) = self.key.profile.as_ref().and_then(|profile| {
+            let (draft, shown) = crate::theme_editor::LiveTheme::preview(profile.id.as_str(), cx)?;
+            Some((profile, draft, shown))
+        }) else {
+            *cached = None;
+            return;
+        };
+        let adaptive = state.settings.adapt_text_to_color;
+        let modes = (shown.dark, shown.sidebar_dark(adaptive));
+        if self.key.incognito || self.chrome_modes() == modes {
+            *cached = None;
+            return;
+        }
+        if cached
+            .as_deref()
+            .is_some_and(|look| look.key.same(&self.key) && look.chrome_modes() == modes)
+        {
+            return;
+        }
+        let source = if state.settings.spaces_follow_appearance {
+            LookSource::App
+        } else {
+            LookSource::Own
+        };
+        let mut theme = Theme::custom_shown(draft, profile.color.preset(), shown, source, adaptive);
+        if self.high_contrast {
+            theme = theme.high_contrast();
+        }
+        *cached = Some(Box::new(Self::with_theme(
+            state,
+            self.key.clone(),
+            theme,
+            false,
+        )));
+    }
+
     pub fn profile_accent(&self) -> Hsla {
         hsla(
             self.key

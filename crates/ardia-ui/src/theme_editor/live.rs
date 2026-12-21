@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use ardia_theme::profile_theme::ShownLook;
 use ardia_theme::{CustomBackdrop, ProfileTheme, WindowTreatment};
 use gpui::{App, SharedString, Window};
 
@@ -10,6 +11,7 @@ pub(crate) struct LiveTheme {
     pub(crate) profile: SharedString,
     owner: gpui::EntityId,
     draft: Option<Arc<ProfileTheme>>,
+    shown: ShownLook,
     treatment: WindowTreatment,
 }
 
@@ -20,7 +22,7 @@ impl LiveTheme {
         owner: gpui::EntityId,
         profile: &SharedString,
         draft: Arc<ProfileTheme>,
-        shown: ardia_theme::profile_theme::ShownLook,
+        shown: ShownLook,
         cx: &mut App,
     ) {
         let custom = CustomBackdrop::of(&shown.look.look, shown.dark, shown.look.mode);
@@ -29,6 +31,7 @@ impl LiveTheme {
             owner,
             draft: Some(draft),
             treatment: WindowTreatment::custom(custom, shown.dark),
+            shown,
         });
     }
 
@@ -48,6 +51,14 @@ impl LiveTheme {
 
     pub(crate) fn draft<'a>(profile: &str, cx: &'a App) -> Option<&'a Arc<ProfileTheme>> {
         Self::active(profile, cx)?.draft.as_ref()
+    }
+
+    pub(crate) fn preview<'a>(
+        profile: &str,
+        cx: &'a App,
+    ) -> Option<(&'a Arc<ProfileTheme>, &'a ShownLook)> {
+        let live = Self::active(profile, cx)?;
+        Some((live.draft.as_ref()?, &live.shown))
     }
 
     pub(crate) fn apply(

@@ -158,6 +158,16 @@ pub struct ShownLook {
     pub dark: bool,
 }
 
+impl ShownLook {
+    pub fn sidebar_dark(&self, adaptive: bool) -> bool {
+        if adaptive {
+            sidebar_ink_color(&self.look.look.opaque_tint(self.dark), self.dark) == RgbaColor::WHITE
+        } else {
+            self.dark
+        }
+    }
+}
+
 fn clamp01(v: f64) -> f64 {
     if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) }
 }
@@ -1030,6 +1040,10 @@ pub fn ink_on(rows: &[RgbaColor], dark: bool) -> RgbaColor {
     ink_at_contrast(rows, dark, MIN_INK_CONTRAST)
 }
 
+fn sidebar_ink_color(rows: &[RgbaColor], dark: bool) -> RgbaColor {
+    ink_at_contrast(rows, dark, SIDEBAR_TEXT_CONTRAST)
+}
+
 fn ink_at_contrast(rows: &[RgbaColor], dark: bool, floor: f32) -> RgbaColor {
     let (own, other) = if dark {
         (RgbaColor::WHITE, RgbaColor::BLACK)
@@ -1221,6 +1235,16 @@ impl Theme {
         adaptive_ink: bool,
     ) -> Self {
         let shown = custom.shown(app_dark, source);
+        Self::custom_shown(custom, color, &shown, source, adaptive_ink)
+    }
+
+    pub fn custom_shown(
+        custom: &Arc<ProfileTheme>,
+        color: ProfileColor,
+        shown: &ShownLook,
+        source: LookSource,
+        adaptive_ink: bool,
+    ) -> Self {
         let dark = shown.dark;
         let look = &shown.look.look;
         let preset = Theme::preset(ThemeFamily::Preset(color), dark);
@@ -1362,7 +1386,7 @@ impl Theme {
         } else {
             RgbaColor::BLACK
         };
-        let ink = ink_at_contrast(&self.window_tint, self.roles.dark, SIDEBAR_TEXT_CONTRAST);
+        let ink = sidebar_ink_color(&self.window_tint, self.roles.dark);
         if ink == own {
             return self.clone();
         }

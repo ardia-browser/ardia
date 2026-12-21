@@ -13,8 +13,10 @@ use serde_json::{Value, json};
 use tungstenite::Message;
 use zeroize::Zeroizing;
 
+#[cfg(test)]
+pub(crate) use store::MAX_PAIRED_DEVICES;
 pub use store::PairingBundle;
-pub(crate) use store::{HostStop, MAX_PAIRED_DEVICES, ensure_loaded, pair_device, persist_current};
+pub(crate) use store::{HostStop, ensure_loaded, pair_device, persist_current};
 
 use crate::coordinator::AppCoordinator;
 use crate::remote_control::{NONCE_PART_BYTES, SessionKeys, host_auth_token, valid_id};

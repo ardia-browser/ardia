@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ $1 == unpack ]]; then
+  rm -f "$RUNNER_TEMP/cargo-cache-restore/zstd"
+fi
+
 archive=target/cargo-cache.tar
 native_tar="$(cygpath -u "${SYSTEMROOT:-C:/Windows}")/System32/tar.exe"
 windows_tar() {
@@ -65,7 +69,7 @@ done <<< "$CACHE_PATHS"
 
 if [[ $1 == pack ]]; then
   mkdir -p target
-  if [[ ${WINDOWS_CACHE_ZSTD:-0} == 1 ]] && command -v zstd.exe >/dev/null; then
+  if [[ ${WINDOWS_CACHE_ZSTD:-true} == true ]] && command -v zstd.exe >/dev/null; then
     if [[ ! -x $native_tar ]] || ! ("$native_tar" --format=pax -cf - -C "$stage" . | zstd.exe -T0 -3 --long=27 -q > "$archive.zst"); then
       tar --format=pax -cf - -C "$stage" . | zstd.exe -T0 -3 --long=27 -q > "$archive.zst"
     fi

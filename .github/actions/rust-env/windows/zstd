@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ ${ARDIA_WINDOWS_CACHE_RESTORE:-} != true || ( $* != -d && $* != "-d -d" ) ]]; then
+  exec zstd.exe "$@"
+fi
+
+native_tar="$(cygpath -u "${SYSTEMROOT:-C:/Windows}")/System32/tar.exe"
+echo "Extracting outer Cargo cache with $native_tar" >&2
+zstd.exe -dc | {
+  "$native_tar" -xf - -P -C "$GITHUB_WORKSPACE"
+  cat >/dev/null
+}
+emit_tar_end_of_archive() { dd if=/dev/zero bs=1024 count=1 2>/dev/null; }
+emit_tar_end_of_archive

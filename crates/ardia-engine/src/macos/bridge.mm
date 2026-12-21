@@ -4139,6 +4139,17 @@ NSDictionary *DescribeItem(NSMenuItem *item) {
   return described;
 }
 
+bool BelongsInWindowList(NSWindow *window) {
+  return !window.excludedFromWindowsMenu && ![window isKindOfClass:NSPanel.class] &&
+         (window.styleMask & NSWindowStyleMaskTitled) && window.title.length > 0 &&
+         (window.visible || window.miniaturized);
+}
+
+void ListOpenWindows() {
+  for (NSWindow *window in NSApp.windows)
+    if (BelongsInWindowList(window)) [NSApp addWindowsItem:window title:window.title filename:NO];
+}
+
 }
 
 extern "C" ArdiaBridgeStatus ardia_bridge_menu_install(const char *json) {
@@ -4148,7 +4159,10 @@ extern "C" ArdiaBridgeStatus ardia_bridge_menu_install(const char *json) {
     NSMenu *bar = BuildMenuBar(Parse(json), roles, NSApp.mainMenu);
     if (NSApp.mainMenu != bar) NSApp.mainMenu = bar;
     if (roles.services) NSApp.servicesMenu = roles.services;
-    if (roles.windows) NSApp.windowsMenu = roles.windows;
+    if (roles.windows) {
+      NSApp.windowsMenu = roles.windows;
+      ListOpenWindows();
+    }
     if (roles.help) NSApp.helpMenu = roles.help;
     return ARDIA_BRIDGE_OK;
   });

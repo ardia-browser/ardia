@@ -1165,6 +1165,73 @@ mod appkit {
         Ok(())
     }
 
+    fn titled_window(mtm: MainThreadMarker, title: &str) -> Retained<NSWindow> {
+        let frame = NSRect::new(NSPoint::new(-20000.0, -20000.0), NSSize::new(320.0, 200.0));
+        let window: Retained<NSWindow> = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(mtm),
+                frame,
+                NSWindowStyleMask::Titled,
+                NSBackingStoreType::Buffered,
+                true,
+            )
+        };
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setTitle(&objc2_foundation::NSString::from_str(title));
+        window
+    }
+
+    fn windows_menu_targets(app: &NSApplication, title: &str) -> Vec<*const c_void> {
+        let Some(menu) = app.windowsMenu() else {
+            return Vec::new();
+        };
+        (0..menu.numberOfItems())
+            .filter_map(|index| menu.itemAtIndex(index))
+            .filter(|item| item.title().to_string() == title)
+            .map(|item| {
+                item.target()
+                    .map_or(std::ptr::null(), |target| Retained::as_ptr(&target).cast())
+            })
+            .collect()
+    }
+
+    fn windows_titled_before_the_first_menu_install_are_listed(
+        mtm: MainThreadMarker,
+    ) -> Result<(), String> {
+        use ardia_engine::macos::menu::{MenuItem, MenuRole};
+        let app = NSApplication::sharedApplication(mtm);
+        app.setWindowsMenu(None);
+        let sleeping = titled_window(mtm, "Sleeping window");
+        sleeping.orderBack(None);
+        let closed = titled_window(mtm, "Closed window");
+        let mut bar = dia_menu_bar(&context());
+        bar.menus
+            .iter_mut()
+            .find(|menu| menu.role == Some(MenuRole::Windows))
+            .ok_or("no Window menu")?
+            .items
+            .push(MenuItem::Separator);
+        bar.install().map_err(|e| e.to_string())?;
+        let sleeping_targets = windows_menu_targets(&app, "Sleeping window");
+        let closed_targets = windows_menu_targets(&app, "Closed window");
+        sleeping.close();
+        closed.close();
+        dia_menu_bar(&context())
+            .install()
+            .map_err(|e| e.to_string())?;
+        ensure(
+            sleeping_targets == [Retained::as_ptr(&sleeping).cast::<c_void>()],
+            format!(
+                "an open window titled before the Window menu existed is listed once and opens itself ({} items)",
+                sleeping_targets.len()
+            ),
+        )?;
+        ensure(
+            closed_targets.is_empty(),
+            "a window that isn't on screen stays out of the window list",
+        )
+    }
+
     const EDIT_MENU_CHECK_CHILD: &str = "--edit-menu-child";
 
     fn character_palette_items(bar: &objc2_app_kit::NSMenu) -> Result<usize, String> {
@@ -1997,7 +2064,7 @@ mod appkit {
                 }
             };
         }
-        let checks: [(&str, Check); 24] = [
+        let checks: [(&str, Check); 25] = [
             (
                 "a reveal reaches Finder only after the caller's stack unwinds",
                 a_reveal_reaches_finder_only_after_the_callers_stack_unwinds,
@@ -2077,6 +2144,10 @@ mod appkit {
             (
                 "menu installs as the main menu",
                 menu_installs_as_the_main_menu,
+            ),
+            (
+                "windows titled before the first menu install are listed",
+                windows_titled_before_the_first_menu_install_are_listed,
             ),
             (
                 "an Edit menu rebuild keeps Emoji & Symbols",

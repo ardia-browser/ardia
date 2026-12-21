@@ -5555,3 +5555,23 @@ test("the Mac Peek's Genie plays the numbers spec/peek-motion.md gives it", () =
   ];
   assert.deepEqual(says.filter((text) => !spec.includes(text)), []);
 });
+
+test("every Windows menu install lists the windows already open", () => {
+  const sources = [
+    ...files("crates", (path) => /\.(rs|mm|m)$/.test(path)),
+    ...files("third_party/gpui", (path) => /\.(rs|mm|m)$/.test(path)),
+    ...files("engine/ardiacore/src", (path) => /\.(mm|m)$/.test(path)),
+  ];
+  const installs = sources.flatMap((path) => {
+    const text = withoutComments(read(path));
+    return [...text.matchAll(/setWindowsMenu\s*[:(]|\.windowsMenu\s*=(?!=)/g)].map((found) => ({
+      path,
+      after: text.slice(found.index, found.index + 240),
+    }));
+  });
+  assert.ok(installs.length >= 2, "the hosted bridge and the GPUI menu bar both install a Windows menu");
+  const unlisted = installs
+    .filter(({ after }) => !/ListOpenWindows\(\)|list_open_windows\(/.test(after))
+    .map(({ path }) => path);
+  assert.deepEqual(unlisted, [], "AppKit never adds windows titled before a Windows menu existed, so each install must list them");
+});

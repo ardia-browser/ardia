@@ -32,12 +32,12 @@ use objc2_app_kit::{
     NSAppearanceNameVibrantLight, NSApplication, NSApplicationActivationPolicy,
     NSApplicationOcclusionState, NSControlStateValueOn, NSCursor, NSDocumentController,
     NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel,
-    NSSavePanel, NSScroller, NSScrollerStyle, NSWorkspace, NSWorkspaceDidWakeNotification,
-    NSWorkspaceWillSleepNotification,
+    NSSavePanel, NSScroller, NSScrollerStyle, NSWindow, NSWindowStyleMask, NSWorkspace,
+    NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
-    NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSProcessInfo, NSString, NSURL,
-    NSUTF8StringEncoding,
+    NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSObjectProtocol, NSProcessInfo,
+    NSString, NSURL, NSUTF8StringEncoding,
 };
 use parking_lot::Mutex;
 use std::{
@@ -57,6 +57,24 @@ use strum::IntoEnumIterator as _;
 
 const MAC_PLATFORM_IVAR: &CStr = c"platform";
 static mut APP_CLASS: *const AnyClass = ptr::null();
+
+fn belongs_in_window_list(window: &NSWindow) -> bool {
+    !window.isExcludedFromWindowsMenu()
+        && !window.isKindOfClass(class!(NSPanel))
+        && window.styleMask().contains(NSWindowStyleMask::Titled)
+        && window.title().length() > 0
+        && (window.isVisible() || window.isMiniaturized())
+}
+
+fn list_open_windows(mtm: MainThreadMarker) {
+    let app = NSApplication::sharedApplication(mtm);
+    for window in app.windows() {
+        if belongs_in_window_list(&window) {
+            app.addWindowsItem_title_filename(&window, &window.title(), false);
+        }
+    }
+}
+
 static mut APP_DELEGATE_CLASS: *const AnyClass = ptr::null();
 
 fn ensure_classes() {
@@ -388,6 +406,7 @@ impl MacPlatform {
                 if menu_config.is_windows_menu || menu_config.name == "Window" {
                     let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
                     let _: () = msg_send![app, setWindowsMenu: &*menu];
+                    list_open_windows(self.1);
                 }
             }
 

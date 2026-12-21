@@ -14,7 +14,6 @@ nonisolated public enum SettingsItem: String, CaseIterable, Hashable, Sendable {
   case barTint
   case tintNewTabMenu
   case pageBorder
-  case pageCornerRadius
   case tabView
   case archiveInactiveTabs
   case archivedTabs
@@ -50,7 +49,6 @@ nonisolated public enum SettingsItem: String, CaseIterable, Hashable, Sendable {
     case .barTint: (.appearance, String(localized: "Bar Tint"), "drop.fill", "teal", "toolbar color")
     case .tintNewTabMenu: (.appearance, String(localized: "Tint New Tab Menu"), "plus.circle.fill", "purple", "color start page")
     case .pageBorder: (.appearance, String(localized: "Page Border"), "rectangle.inset.filled", "indigo", "margin card edge to edge iPad")
-    case .pageCornerRadius: (.appearance, String(localized: "Corner Radius"), "square.dashed", "indigo", "rounded corners card page")
     case .tabView: (.tabs, String(localized: "Tab View"), "square.stack.fill", "orange", "grid stack layout")
     case .archiveInactiveTabs: (.tabs, String(localized: "Archive Inactive Tabs"), "clock.arrow.circlepath", "orange", "close tabs after automatically old unused")
     case .archivedTabs: (.tabs, String(localized: "Archived Tabs"), "archivebox.fill", "orange", "closed restore")
@@ -83,7 +81,6 @@ nonisolated public enum SettingsItem: String, CaseIterable, Hashable, Sendable {
     case .matchMyMac: services.sync.isEnabled
     case .glassClarity: services.choice(.interfaceStyle, as: InterfaceStyle.self) == .glass
     case .pageBorder: services.offers.pageBorder
-    case .pageCornerRadius: services.offers.pageBorder && services.bool(.pageBorder)
     case .fillPasswords: services.passwords.supported
     case .offerToSavePasswords: services.passwords.supported && services.passwords.enabled
     case .popOutVideo: services.bool(.miniPlayer)

@@ -1,5 +1,4 @@
 import ArdiaDesign
-import CoreGraphics
 import Foundation
 
 nonisolated public struct StatusLine: Hashable, Sendable {
@@ -92,15 +91,6 @@ nonisolated public enum SettingsCopy {
     bordered
       ? String(localized: "The page sits in a rounded card with a margin around it.")
       : String(localized: "The page fills the screen edge to edge.")
-  }
-
-  public static func pageCornerRadiusValue(_ stored: Double) -> String {
-    String(localized: "\(Int(DuoMetrics.clampPageCornerRadius(stored))) pt")
-  }
-
-  public static func steppedPageCornerRadius(_ current: Double, increment: Bool) -> Double {
-    let base = Double(DuoMetrics.clampPageCornerRadius(current))
-    return Double(DuoMetrics.clampPageCornerRadius(base + (increment ? 1 : -1)))
   }
 
   public static func searchEngineName(_ id: String, engines: [SearchEngineRow]) -> String {

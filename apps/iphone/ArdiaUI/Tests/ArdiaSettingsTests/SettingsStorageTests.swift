@@ -13,7 +13,6 @@ import Testing
     #expect(storage.bool(.searchSuggestions))
     #expect(!storage.bool(.deckGrid))
     #expect(storage.bool(.pageBorder))
-    #expect(storage.number(.pageCornerRadius) == 16)
     #expect(storage.number(.mediaSkipSeconds) == 15)
   }
 
@@ -27,16 +26,11 @@ import Testing
     let storage = InMemorySettingsStorage()
     storage.setChoice(.interfaceStyle, InterfaceStyle.classic)
     storage.setBool(.clearDataOnExit, true)
-    storage.setBool(.pageBorder, false)
-    storage.set(.pageCornerRadius, to: .number(8))
     #expect(storage.values[.interfaceStyle] == .text("classic"))
     #expect(storage.values[.clearDataOnExit] == .bool(true))
-    #expect(storage.values[.pageBorder] == .bool(false))
-    #expect(storage.values[.pageCornerRadius] == .number(8))
     #expect(SettingsKey.interfaceStyle.rawValue == "settings.interfaceStyle")
     #expect(SettingsKey.autoArchiveInterval.rawValue == "tabs.autoArchiveInterval")
     #expect(SettingsKey.pageBorder.rawValue == "browsing.pageBorder")
-    #expect(SettingsKey.pageCornerRadius.rawValue == "browsing.pageCornerRadius")
   }
 
   @Test(arguments: [(0.0, "Frosted"), (0.37, "37%"), (0.5, "Standard"), (0.51, "51%"), (1.0, "Clear")])
@@ -51,9 +45,8 @@ import Testing
   }
 
   @Test func nonFiniteNumbersReadTheDefault() {
-    let storage = InMemorySettingsStorage([.glassClarity: .number(.nan), .pageCornerRadius: .number(.nan)])
+    let storage = InMemorySettingsStorage([.glassClarity: .number(.nan)])
     #expect(storage.number(.glassClarity) == 0.5)
-    #expect(storage.number(.pageCornerRadius) == 16)
   }
 }
 

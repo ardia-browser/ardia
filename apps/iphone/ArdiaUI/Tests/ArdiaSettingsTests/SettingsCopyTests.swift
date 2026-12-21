@@ -91,19 +91,9 @@ import Testing
     #expect((SettingsCopy.addListProblem(address) == nil) == ok)
   }
 
-  @Test func pageBorderCopyAndCornerRadiusStepping() {
+  @Test func pageBorderFooterSaysWhatThePageDoes() {
     #expect(SettingsCopy.pageBorderFooter(bordered: true) == "The page sits in a rounded card with a margin around it.")
     #expect(SettingsCopy.pageBorderFooter(bordered: false) == "The page fills the screen edge to edge.")
-    #expect(SettingsCopy.pageCornerRadiusValue(16) == "16 pt")
-    #expect(SettingsCopy.pageCornerRadiusValue(7.6) == "8 pt")
-    #expect(SettingsCopy.pageCornerRadiusValue(-4) == "0 pt")
-    #expect(SettingsCopy.pageCornerRadiusValue(40) == "24 pt")
-    #expect(SettingsCopy.pageCornerRadiusValue(.nan) == "16 pt")
-    #expect(SettingsCopy.steppedPageCornerRadius(16, increment: true) == 17)
-    #expect(SettingsCopy.steppedPageCornerRadius(16, increment: false) == 15)
-    #expect(SettingsCopy.steppedPageCornerRadius(24, increment: true) == 24)
-    #expect(SettingsCopy.steppedPageCornerRadius(0, increment: false) == 0)
-    #expect(SettingsCopy.steppedPageCornerRadius(.nan, increment: true) == 17)
   }
 }
 

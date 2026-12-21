@@ -48,8 +48,10 @@ Ardia builds on and ships third-party software under its own licenses, including
   https://huggingface.co/gradium/phonon-voices (Apache-2.0), run through Gradium's ptts package (MIT or Apache-2.0),
   https://github.com/gradium-ai/xn-ptts: the iPhone's Talk to Me voice, downloaded from
   https://github.com/ardia-browser/ardia-voices when Talk to Me is turned on. The iPhone app links ptts' compiled core,
-  PhononCore.xcframework; the licence of each Rust crate it is built from is in apps/phone/src/state/settings/
-  phononNotices.json, written by apps/phone/scripts/phonon-notices-ios and shown in the app under Settings › About
-  Ardia › Open Source Licenses › Talk to Me's Engine. The Android app carries ptts' C library,
+  PhononCore.xcframework. The Android app carries ptts' C library,
   libptts_ffi.so, built from source by scripts/phonon/build-phonon-android; the licence of each Rust crate linked
   into it is in the APK at assets/phonon/THIRD_PARTY_NOTICES.txt, written by scripts/phonon/phonon-notices.py
+- The Rust crates in the iPhone app's core, ArdiaMobileFFI.xcframework (crates/ardia-mobile): the licence of each
+  one is in apps/iphone/ArdiaUI/Sources/ArdiaSettings/Resources/RustCrateNotices.json, written by
+  scripts/mobile/core-notices.sh and shown in the app under Settings › About Ardia › Open Source Licenses ›
+  Rust Libraries

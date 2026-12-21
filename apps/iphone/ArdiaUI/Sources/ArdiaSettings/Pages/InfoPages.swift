@@ -138,6 +138,15 @@ struct LicensesPage: View {
           LabeledContent(credit.0, value: credit.1)
         }
       }
+      if let notices = try? RustCrateNotices.bundled.get() {
+        Section {
+          NavigationLink {
+            RustCrateNoticesPage(notices: notices)
+          } label: {
+            LabeledContent(RustCrateNoticesPage.title, value: notices.crates.count.formatted())
+          }
+        }
+      }
     }
     .settingsChrome(SettingsPage.licenses.title)
   }

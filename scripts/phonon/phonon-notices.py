@@ -24,9 +24,12 @@ folder or the nearest folder above it that has some. Every crate also gets the s
 exception its expression names, from the SPDX licence list at SPDX_TAG, since a crate's own files may hold only its
 copyright or, like objc2's LICENSE.md, only explain its licensing. --json writes the same as JSON for the
 iPhone's Licenses page instead: the crates, each with the numbers of its texts, and the texts in that numbering, with
---revision and --version recorded beside them. Exits 1 when a linked crate is missing from the metadata, its licence
-expression names a licence outside ALLOWED, no licence file for it is found in the crate or its repository, or its
-repository or the standard texts can't be read."""
+--revision and --version recorded beside them, and each text named by the shortest of the file names its crates
+give it. --allow LICENCE adds one licence to ALLOWED for this run. --omit-local leaves out the crates built from a
+local path, which are the project's own. --omit-proc-macros leaves out procedural macro crates and the crates only
+they need, which run at build time and aren't linked. Exits 1 when a linked crate is missing from the metadata, its
+licence expression names a licence outside ALLOWED, no licence file for it is found in the crate or its repository,
+or its repository or the standard texts can't be read."""
 
 ALLOWED = {
     "MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib",
@@ -204,6 +207,22 @@ def rust_licences(library, revision, packages, scratch):
     return files
 
 
+def runtime_closure(metadata, linked):
+    packages = {package["id"]: package for package in metadata["packages"]}
+    nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+    pending = list(metadata["workspace_members"])
+    kept = set()
+    while pending:
+        package = packages[pending.pop()]
+        if package["id"] in kept or (package["name"], package["version"]) not in linked:
+            continue
+        if any("proc-macro" in target["kind"] for target in package["targets"]):
+            continue
+        kept.add(package["id"])
+        pending.extend(dep["pkg"] for dep in nodes[package["id"]]["deps"] if any(kind["kind"] is None for kind in dep["dep_kinds"]))
+    return {(packages[key]["name"], packages[key]["version"]) for key in kept}
+
+
 def main():
     parser = argparse.ArgumentParser(description=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", required=True)
@@ -213,12 +232,17 @@ def main():
     parser.add_argument("--revision")
     parser.add_argument("--version")
     parser.add_argument("--ar", default="ar")
+    parser.add_argument("--allow", action="append", default=[], metavar="LICENCE")
+    parser.add_argument("--omit-local", action="store_true")
+    parser.add_argument("--omit-proc-macros", action="store_true")
     parser.add_argument("--archive", action="append", nargs=2, required=True, metavar=("TARGET", "FILE"))
     parser.add_argument("trees", nargs="+")
     args = parser.parse_args()
+    ALLOWED.update(args.allow)
     root = pathlib.Path(args.root).resolve()
     metadata = json.loads(pathlib.Path(args.metadata).read_text())
     by_name = {(p["name"], p["version"]): p for p in metadata["packages"]}
+    omitted = {key for key, package in by_name.items() if args.omit_local and package.get("source") is None}
     linked = set()
     for tree in args.trees:
         for line in pathlib.Path(tree).read_text().splitlines():
@@ -230,7 +254,11 @@ def main():
                 print(f"unreadable cargo tree line: {line}", file=sys.stderr)
                 return 1
             linked.add((match.group(1), match.group(2)))
-    cargo_names = {name.replace("-", "_") for name, _ in linked}
+    if args.omit_proc_macros:
+        linked = runtime_closure(metadata, linked)
+    libraries = {"lib", "rlib", "staticlib", "cdylib", "dylib"}
+    targets = {target["name"] for key in linked for target in by_name.get(key, {}).get("targets", []) if libraries & set(target["kind"])}
+    cargo_names = {name.replace("-", "_") for name in targets | {name for name, _ in linked}}
     scratch = tempfile.TemporaryDirectory()
     try:
         archives = [(target, *archive_crates(args.ar, target, archive)) for target, archive in args.archive]
@@ -248,13 +276,14 @@ def main():
             by_name[key] = package
             linked.add(key)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f"could not audit the Phonon archives: {error}", file=sys.stderr)
+        print(f"could not audit the archives: {error}", file=sys.stderr)
         return 1
     problems = []
     texts = {}
+    names = {}
     sections = []
     crates = []
-    for name, version in sorted(linked):
+    for name, version in sorted(linked - omitted):
         package = by_name.get((name, version))
         if package is None:
             problems.append(f"{name} {version}: not in the metadata")
@@ -287,6 +316,7 @@ def main():
         for label, content in files:
             text = content.strip()
             number = texts.setdefault(text, (len(texts) + 1, label))[0]
+            names.setdefault(number, set()).add(label)
             if number in numbers:
                 continue
             references.append(f"[{number}] {label}")
@@ -302,7 +332,7 @@ def main():
         return 1
     ordered = sorted(texts.items(), key=lambda item: item[1][0])
     if args.json:
-        document = {"revision": args.revision or "", "version": args.version or "", "crates": crates, "texts": [{"file": name, "text": text} for text, (_, name) in ordered]}
+        document = {"revision": args.revision or "", "version": args.version or "", "crates": crates, "texts": [{"file": min(names[number], key=lambda name: (len(name), name)), "text": text} for text, (number, _) in ordered]}
         pathlib.Path(args.out).write_text(json.dumps(document, indent=1, ensure_ascii=False) + "\n")
         print(f"third-party notices: {len(crates)} crates, {len(texts)} distinct licence texts, {pathlib.Path(args.out).stat().st_size} bytes")
         return 0

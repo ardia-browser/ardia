@@ -179,6 +179,7 @@ impl Vault<'_> {
                         String::from_utf8_lossy(&plain).into_owned(),
                         bytes,
                     ),
+                    Err(_) if max_bytes < self.limits.max_file_bytes => ReadOutcome::RetrySerial,
                     Err(_) => ReadOutcome::Damaged(job.id.clone(), job.age, bytes),
                 }
             }

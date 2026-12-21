@@ -260,8 +260,7 @@ internal class GoogleDriveClient(
 
     private fun execute(request: Request, cap: Int, media: Boolean): Reply {
         if (cancelled) throw SyncStorageUnavailable("Google Drive sync was interrupted.")
-        val opLimit = operationDeadline.get()?.let { minOf(it, deadline) } ?: deadline
-        val limit = recoveryDeadline ?: opLimit
+        val limit = recoveryDeadline ?: operationDeadline.get() ?: deadline
         val left = (limit - nanoTime()).nanoseconds.inWholeMilliseconds
         if (left <= 0L) throw SyncReadTimedOut("Google Drive took too long to respond.")
         val call = HTTP.newCall(request)

@@ -4,22 +4,37 @@ use crate::keys::SyncKeys;
 use ardia_sync_core::vault::{Name, classify, file_name};
 use ardia_sync_merge::{Listing, Millis};
 use std::collections::HashSet;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
 
 const PARALLEL_READ_WORKERS: usize = 6;
 
 struct ReadJob {
     id: String,
     path: String,
+    size: u64,
     age: i64,
 }
 
 enum ReadOutcome {
-    Plain(String, String),
-    Damaged(String, i64),
+    Plain(String, String, u64),
+    Damaged(String, i64, u64),
     Missing,
+    Pending(String),
     TimedOut,
+}
+
+struct ReadQueue {
+    remaining: u64,
+    reserved: u64,
+    in_flight: usize,
+    next_index: usize,
+    timed_out: bool,
+    outcomes: Vec<Option<ReadOutcome>>,
+}
+
+enum Claim {
+    Run(usize, u64),
+    Done,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,7 +114,6 @@ impl Vault<'_> {
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         let known: HashSet<&str> = known.iter().map(String::as_str).collect();
         let mut present: HashSet<String> = HashSet::new();
-        let mut budget = self.limits.max_read_bytes;
         let listing = &mut out.listing;
         let mut jobs = Vec::new();
         for entry in entries.iter().filter(|e| !e.directory) {
@@ -133,12 +147,12 @@ impl Vault<'_> {
                         listing.damaged.push((id, age));
                         continue;
                     }
-                    if entry.size > budget {
-                        listing.pending.push(id);
-                        continue;
-                    }
-                    budget = budget.saturating_sub(entry.size);
-                    jobs.push(ReadJob { id, path, age });
+                    jobs.push(ReadJob {
+                        id,
+                        path,
+                        size: entry.size,
+                        age,
+                    });
                 }
                 Name::Other => {}
             }
@@ -152,69 +166,132 @@ impl Vault<'_> {
             return ReadOutcome::TimedOut;
         }
         match self.folder.read(&job.path, self.limits.max_file_bytes) {
-            Ok(sealed) => match self.keys.open(&sealed, scope_tag, &job.id) {
-                Ok(plain) => {
-                    ReadOutcome::Plain(job.id.clone(), String::from_utf8_lossy(&plain).into_owned())
+            Ok(sealed) => {
+                let bytes = u64::try_from(sealed.len()).unwrap_or(u64::MAX);
+                match self.keys.open(&sealed, scope_tag, &job.id) {
+                    Ok(plain) => ReadOutcome::Plain(
+                        job.id.clone(),
+                        String::from_utf8_lossy(&plain).into_owned(),
+                        bytes,
+                    ),
+                    Err(_) => ReadOutcome::Damaged(job.id.clone(), job.age, bytes),
                 }
-                Err(_) => ReadOutcome::Damaged(job.id.clone(), job.age),
-            },
+            }
             Err(FolderError::TimedOut) => ReadOutcome::TimedOut,
             Err(FolderError::Missing) => ReadOutcome::Missing,
-            Err(_) => ReadOutcome::Damaged(job.id.clone(), job.age),
+            Err(_) => ReadOutcome::Damaged(job.id.clone(), job.age, 0),
+        }
+    }
+
+    fn claim_next(&self, queue: &Mutex<ReadQueue>, cvar: &Condvar, jobs: &[ReadJob]) -> Claim {
+        let Ok(mut state) = queue.lock() else {
+            return Claim::Done;
+        };
+        loop {
+            if self.cancel.is_cancelled() || state.timed_out {
+                state.timed_out = true;
+                cvar.notify_all();
+                return Claim::Done;
+            }
+            let Some(job) = jobs.get(state.next_index) else {
+                return Claim::Done;
+            };
+            let available = state.remaining.saturating_sub(state.reserved);
+            let fits = if job.size == 0 {
+                state.remaining > 0 || self.limits.max_read_bytes == 0
+            } else {
+                job.size <= available
+            };
+            if fits {
+                let idx = state.next_index;
+                state.next_index += 1;
+                state.reserved = state.reserved.saturating_add(job.size);
+                state.in_flight += 1;
+                return Claim::Run(idx, job.size);
+            }
+            if state.in_flight > 0 {
+                state = match cvar.wait(state) {
+                    Ok(guard) => guard,
+                    Err(_) => return Claim::Done,
+                };
+                continue;
+            }
+            let idx = state.next_index;
+            state.next_index += 1;
+            if let Some(slot) = state.outcomes.get_mut(idx) {
+                *slot = Some(ReadOutcome::Pending(job.id.clone()));
+            }
+        }
+    }
+
+    fn finish_job(
+        queue: &Mutex<ReadQueue>,
+        cvar: &Condvar,
+        idx: usize,
+        reserved: u64,
+        outcome: ReadOutcome,
+    ) {
+        if let Ok(mut state) = queue.lock() {
+            state.in_flight = state.in_flight.saturating_sub(1);
+            state.reserved = state.reserved.saturating_sub(reserved);
+            match &outcome {
+                ReadOutcome::Plain(_, _, bytes) | ReadOutcome::Damaged(_, _, bytes) => {
+                    state.remaining = state.remaining.saturating_sub(*bytes);
+                }
+                ReadOutcome::TimedOut => state.timed_out = true,
+                ReadOutcome::Missing | ReadOutcome::Pending(_) => {}
+            }
+            if let Some(slot) = state.outcomes.get_mut(idx) {
+                *slot = Some(outcome);
+            }
+            cvar.notify_all();
         }
     }
 
     fn run_read_jobs(&self, scope_tag: &str, jobs: &[ReadJob], out: &mut VaultListing) {
-        if jobs.len() <= 1 {
-            for job in jobs {
-                match self.read_one(scope_tag, job) {
-                    ReadOutcome::Plain(id, plain) => out.listing.files.push((id, plain)),
-                    ReadOutcome::Damaged(id, age) => out.listing.damaged.push((id, age)),
-                    ReadOutcome::Missing => {}
-                    ReadOutcome::TimedOut => {
-                        out.timed_out = true;
-                        return;
-                    }
-                }
-            }
+        if jobs.is_empty() {
             return;
         }
-        let next = AtomicUsize::new(0);
-        let timed_out = AtomicBool::new(false);
-        let slots: Vec<Mutex<Option<ReadOutcome>>> =
-            (0..jobs.len()).map(|_| Mutex::new(None)).collect();
-        let workers = jobs.len().min(PARALLEL_READ_WORKERS);
-        std::thread::scope(|scope| {
-            for _ in 0..workers {
-                scope.spawn(|| {
-                    loop {
-                        if self.cancel.is_cancelled() || timed_out.load(Ordering::Acquire) {
-                            timed_out.store(true, Ordering::Release);
-                            break;
-                        }
-                        let idx = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(job) = jobs.get(idx) else {
-                            break;
-                        };
-                        let outcome = self.read_one(scope_tag, job);
-                        let is_timeout = matches!(outcome, ReadOutcome::TimedOut);
-                        if let Some(cell) = slots.get(idx)
-                            && let Ok(mut slot) = cell.lock()
-                        {
-                            *slot = Some(outcome);
-                        }
-                        if is_timeout {
-                            timed_out.store(true, Ordering::Release);
-                            break;
-                        }
-                    }
-                });
-            }
+        let queue = Mutex::new(ReadQueue {
+            remaining: self.limits.max_read_bytes,
+            reserved: 0,
+            in_flight: 0,
+            next_index: 0,
+            timed_out: false,
+            outcomes: (0..jobs.len()).map(|_| None).collect(),
         });
-        for slot in slots {
-            match slot.into_inner().ok().flatten() {
-                Some(ReadOutcome::Plain(id, plain)) => out.listing.files.push((id, plain)),
-                Some(ReadOutcome::Damaged(id, age)) => out.listing.damaged.push((id, age)),
+        let cvar = Condvar::new();
+        let workers = jobs.len().min(PARALLEL_READ_WORKERS);
+        if workers == 1 {
+            while let Claim::Run(idx, reserved) = self.claim_next(&queue, &cvar, jobs) {
+                if let Some(job) = jobs.get(idx) {
+                    let outcome = self.read_one(scope_tag, job);
+                    Self::finish_job(&queue, &cvar, idx, reserved, outcome);
+                }
+            }
+        } else {
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    scope.spawn(|| {
+                        while let Claim::Run(idx, reserved) = self.claim_next(&queue, &cvar, jobs) {
+                            if let Some(job) = jobs.get(idx) {
+                                let outcome = self.read_one(scope_tag, job);
+                                Self::finish_job(&queue, &cvar, idx, reserved, outcome);
+                            }
+                        }
+                    });
+                }
+            });
+        }
+        let Ok(state) = queue.into_inner() else {
+            out.timed_out = true;
+            return;
+        };
+        for outcome in state.outcomes {
+            match outcome {
+                Some(ReadOutcome::Plain(id, plain, _)) => out.listing.files.push((id, plain)),
+                Some(ReadOutcome::Damaged(id, age, _)) => out.listing.damaged.push((id, age)),
+                Some(ReadOutcome::Pending(id)) => out.listing.pending.push(id),
                 Some(ReadOutcome::Missing) => {}
                 Some(ReadOutcome::TimedOut) | None => {
                     out.timed_out = true;
@@ -222,7 +299,7 @@ impl Vault<'_> {
                 }
             }
         }
-        if timed_out.load(Ordering::Acquire) {
+        if state.timed_out {
             out.timed_out = true;
         }
     }
@@ -294,6 +371,7 @@ mod tests {
     use super::*;
     use crate::folder::{FolderEntry, MemoryFolder};
     use std::sync::Barrier;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct ParallelCheckFolder {
         inner: MemoryFolder,
@@ -367,6 +445,136 @@ mod tests {
                 ),
             ]
         );
+        Ok(())
+    }
+
+    struct FailingPrefixFolder {
+        inner: MemoryFolder,
+        fail_names: HashSet<String>,
+        fake_sizes: std::collections::HashMap<String, u64>,
+    }
+
+    impl SyncFolder for FailingPrefixFolder {
+        fn list(&self, path: &str) -> Result<Vec<FolderEntry>, FolderError> {
+            let mut entries = self.inner.list(path)?;
+            for entry in &mut entries {
+                if let Some(&size) = self.fake_sizes.get(&entry.name) {
+                    entry.size = size;
+                }
+            }
+            Ok(entries)
+        }
+
+        fn read(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, FolderError> {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            if self.fail_names.contains(name) {
+                return Err(FolderError::Io("simulated failure".into()));
+            }
+            self.inner.read(path, max_bytes)
+        }
+
+        fn write(&self, path: &str, bytes: &[u8]) -> Result<(), FolderError> {
+            self.inner.write(path, bytes)
+        }
+
+        fn create_directory(&self, path: &str) -> Result<(), FolderError> {
+            self.inner.create_directory(path)
+        }
+
+        fn remove(&self, path: &str) -> Result<(), FolderError> {
+            self.inner.remove(path)
+        }
+    }
+
+    #[test]
+    fn failed_reads_reclaim_budget_so_later_files_still_read()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let keys = SyncKeys::from_entropy(&[5u8; 32])?;
+        let mut fail_names = HashSet::new();
+        fail_names.insert("aaaaaaaaaaaaaaaaaaaaaaaaaa.nns".to_owned());
+        fail_names.insert("bbbbbbbbbbbbbbbbbbbbbbbbbb.nns".to_owned());
+        let mut fake_sizes = std::collections::HashMap::new();
+        fake_sizes.insert("aaaaaaaaaaaaaaaaaaaaaaaaaa.nns".to_owned(), 64 * 1024);
+        fake_sizes.insert("bbbbbbbbbbbbbbbbbbbbbbbbbb.nns".to_owned(), 32 * 1024);
+        let folder = FailingPrefixFolder {
+            inner: MemoryFolder::new(),
+            fail_names,
+            fake_sizes,
+        };
+        let cancel = CancelToken::new();
+        let vault = Vault {
+            folder: &folder,
+            keys: &keys,
+            cancel: &cancel,
+            limits: Limits {
+                max_file_bytes: 64 * 1024,
+                max_read_bytes: 96 * 1024,
+            },
+            now: 1_000,
+        };
+        vault.create_chain()?;
+        vault.write("global", br#"{"n":1}"#, "aaaaaaaaaaaaaaaaaaaaaaaaaa")?;
+        vault.write("global", br#"{"n":2}"#, "bbbbbbbbbbbbbbbbbbbbbbbbbb")?;
+        vault.write("global", br#"{"n":3}"#, "cccccccccccccccccccccccccc")?;
+
+        let result = vault.read("global", &[])?;
+        assert!(!result.timed_out);
+        assert_eq!(result.listing.pending, Vec::<String>::new());
+        assert_eq!(result.listing.damaged.len(), 2);
+        assert_eq!(
+            result.listing.files,
+            vec![(
+                "cccccccccccccccccccccccccc".to_owned(),
+                r#"{"n":3}"#.to_owned()
+            )]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn stale_listed_sizes_reconcile_against_actual_read_bytes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let keys = SyncKeys::from_entropy(&[6u8; 32])?;
+        let mut fake_sizes = std::collections::HashMap::new();
+        let ids = [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "cccccccccccccccccccccccccc",
+            "dddddddddddddddddddddddddd",
+            "eeeeeeeeeeeeeeeeeeeeeeeeee",
+            "ffffffffffffffffffffffffff",
+            "gggggggggggggggggggggggggg",
+            "hhhhhhhhhhhhhhhhhhhhhhhhhh",
+        ];
+        for id in ids {
+            fake_sizes.insert(format!("{id}.nns"), 100);
+        }
+        let folder = FailingPrefixFolder {
+            inner: MemoryFolder::new(),
+            fail_names: HashSet::new(),
+            fake_sizes,
+        };
+        let cancel = CancelToken::new();
+        let payload = format!(r#"{{"p":"{}"}}"#, "x".repeat(4096));
+        let vault = Vault {
+            folder: &folder,
+            keys: &keys,
+            cancel: &cancel,
+            limits: Limits {
+                max_file_bytes: 64 * 1024,
+                max_read_bytes: 2 * 4096,
+            },
+            now: 1_000,
+        };
+        vault.create_chain()?;
+        for id in ids {
+            vault.write("global", payload.as_bytes(), id)?;
+        }
+
+        let result = vault.read("global", &[])?;
+        assert!(!result.timed_out);
+        assert_ne!(result.listing.pending, Vec::<String>::new());
+        assert!(result.listing.files.len() < ids.len());
         Ok(())
     }
 }

@@ -429,15 +429,13 @@ pub(crate) fn pair_device(
     label: Option<&str>,
 ) -> Result<Value, String> {
     ensure_loaded(coordinator);
-    let relay_url = relay.unwrap_or(DEFAULT_RELAY).trim().to_owned();
-    if !valid_relay_url(&relay_url) {
+    let requested_relay = relay.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(url) = requested_relay
+        && !valid_relay_url(url)
+    {
         return Err("relay must be a wss:// URL or a loopback ws:// URL".to_owned());
     }
-    let host_name = name
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Ardia Desktop")
-        .to_owned();
+    let requested_name = name.map(str::trim).filter(|s| !s.is_empty());
     let device_label = label
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -459,6 +457,16 @@ pub(crate) fn pair_device(
                 "maximum of {MAX_PAIRED_DEVICES} paired remote devices reached; revoke an existing device first"
             ));
         }
+        let relay_url = requested_relay
+            .or_else(|| book.relay_url())
+            .unwrap_or(DEFAULT_RELAY)
+            .to_owned();
+        if !valid_relay_url(&relay_url) {
+            return Err("relay must be a wss:// URL or a loopback ws:// URL".to_owned());
+        }
+        let host_name = requested_name
+            .unwrap_or_else(|| book.host_name())
+            .to_owned();
         let host_id = book.host_id().map(str::to_owned).unwrap_or(new_host_id);
         let host_secret = match book.secret() {
             Some(existing) => Zeroizing::new(*existing),
@@ -477,7 +485,7 @@ pub(crate) fn pair_device(
             key: Some(BASE64_URL.encode(*device_secret)),
         });
         PairingBundle {
-            relay: relay_url.clone(),
+            relay: relay_url,
             host_id,
             name: host_name,
             client_id: Some(client_id.clone()),
@@ -490,7 +498,7 @@ pub(crate) fn pair_device(
     Ok(json!({
         "hostId": bundle.host_id,
         "clientId": client_id,
-        "relay": relay_url,
+        "relay": bundle.relay,
         "pairingUri": pairing_uri,
     }))
 }

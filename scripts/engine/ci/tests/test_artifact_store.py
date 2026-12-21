@@ -1850,6 +1850,21 @@ class KeepAliveAndInlineDigestsTest(ArtifactStoreTestBase):
         self.assertEqual(list(corrupt_root.iterdir()), [])
         self.assertFalse((corrupt_parts / "listing.tsv").exists())
 
+        pub_fail_root = self.tmp / "pub-fail-root"
+        pub_fail_parts = self.tmp / "pub-fail-parts"
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "t", "TRIPWIRE_KEY": key}), \
+                mock.patch("sys.stdout", new_callable=io.StringIO), \
+                mock.patch.object(artifact_store, "iter_index_candidates", return_value=iter([good_idx_art])), \
+                mock.patch.object(artifact_store, "download", side_effect=fake_download), \
+                mock.patch.object(artifact_store, "fetch_artifact", side_effect=fake_fetch_artifact), \
+                mock.patch.object(artifact_store, "publish_index_copies", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                artifact_store.fetch_tree(
+                    prefix, pub_fail_parts, "main", check_signature=True, require_complete=True, unpack_root=pub_fail_root
+                )
+        self.assertEqual(list(pub_fail_root.iterdir()), [])
+        self.assertFalse((pub_fail_parts / "listing.tsv").exists())
+
     def test_engine_ci_wires_shallow_pr_checkout_and_streaming_mac_unpack(self):
         import subprocess
         repo_root = pathlib.Path(__file__).resolve().parents[4]

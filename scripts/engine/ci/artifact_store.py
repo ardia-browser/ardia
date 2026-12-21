@@ -1058,15 +1058,24 @@ class StreamUnpacker:
             raise RuntimeError(f"artifact_store: failed to unpack {archive_path} (zstd={zstd_rc}, tar={tar_rc})")
 
     def _decompress_listing(self, listing_path):
-        tmp_path = self.parts / ".listing.tsv.tmp"
+        with self.lock:
+            if self.aborted:
+                return
+        fd, tmp_name = tempfile.mkstemp(prefix=".listing-", suffix=".tmp", dir=self.parts)
+        tmp_path = pathlib.Path(tmp_name)
         final_path = self.parts / "listing.tsv"
-        with tmp_path.open("wb") as output:
-            proc = self._spawn([self.zstd_bin, "-d", "-q", "-c", str(listing_path)], stdout=output)
-            rc = proc.wait()
-        if rc != 0:
+        try:
+            with os.fdopen(fd, "wb") as output:
+                proc = self._spawn([self.zstd_bin, "-d", "-q", "-c", str(listing_path)], stdout=output)
+                rc = proc.wait()
+            if rc != 0:
+                raise RuntimeError(f"artifact_store: failed to decompress {listing_path} (zstd={rc})")
+            with self.lock:
+                if self.aborted:
+                    return
+                os.replace(tmp_path, final_path)
+        finally:
             remove_path(tmp_path)
-            raise RuntimeError(f"artifact_store: failed to decompress {listing_path} (zstd={rc})")
-        os.replace(tmp_path, final_path)
 
     def _wait_for_base_piece(self, piece_idx):
         with self.cond:
@@ -1168,7 +1177,7 @@ class StreamUnpacker:
         with self.lock:
             threads = list(self.threads)
         for thread in threads:
-            thread.join(timeout=10)
+            thread.join()
         clear_unpack_root(self.root, self.parts)
 
 
@@ -1429,6 +1438,9 @@ def fetch_tree(prefix, parts, branch, index_dest=None, max_candidates=MAX_INDEX_
                 )
                 if unpacker is not None:
                     unpacker.finish()
+                write_inline_digests(parts, digests_by_folder)
+                dest_dirs = [parts] + ([index_dest] if index_dest else [])
+                publish_index_copies(stage_index, dest_dirs)
             except SnapshotFetchError as error:
                 if unpacker is not None:
                     unpacker.abort()
@@ -1443,9 +1455,6 @@ def fetch_tree(prefix, parts, branch, index_dest=None, max_candidates=MAX_INDEX_
                 if unpacker is not None:
                     unpacker.abort()
                 raise
-            write_inline_digests(parts, digests_by_folder)
-            dest_dirs = [parts] + ([index_dest] if index_dest else [])
-            publish_index_copies(stage_index, dest_dirs)
             print(f"found=true\nname={candidate['name']}\nrun={run_id}")
             print(f"artifact_store: restored {candidate['name']} from run {run_id} (attempt {tried})", file=sys.stderr)
             return candidate

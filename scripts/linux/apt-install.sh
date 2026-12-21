@@ -53,29 +53,35 @@ if [ "${ARDIA_APT_EATMYDATA:-0}" = 1 ] && [ -x /usr/bin/eatmydata ]; then
 fi
 
 apt_timeout="${ARDIA_APT_TIMEOUT_SECONDS:-180}"
-run_apt_get() {
-  if [[ "$apt_timeout" =~ ^[1-9][0-9]*$ ]] && command -v timeout >/dev/null; then
-    timeout "$apt_timeout" "${package_command[@]}" apt-get "${apt_options[@]}" -q "$@"
+[[ "$apt_timeout" =~ ^[1-9][0-9]*$ ]] || { echo "ARDIA_APT_TIMEOUT_SECONDS must be a positive integer" >&2; exit 2; }
+run_with_timeout() {
+  if command -v timeout >/dev/null; then
+    timeout "$apt_timeout" "$@"
   else
-    "${package_command[@]}" apt-get "${apt_options[@]}" -q "$@"
+    "$@"
   fi
 }
 
 apt_get() {
-  local action=$1 started=$SECONDS status=0 attempt=1 max_attempts=1
+  local action=$1 started=$SECONDS status=0 attempt=1 max_attempts=1 recovery_status=0
   shift
   if [ "$action" = update ] || [ "$action" = install ]; then
     max_attempts=2
   fi
   while :; do
     status=0
-    { run_apt_get "$@"; } >"$log" 2>&1 || status=$?
+    { run_with_timeout "${package_command[@]}" apt-get "${apt_options[@]}" -q "$@"; } >"$log" 2>&1 || status=$?
     grep -E '^(Need to get|Fetched|E:|Err:|W: Failed)' "$log" | sed 's/^/    /' || true
     echo "  apt-get $action: $((SECONDS - started)) s (exit $status)"
     if [ "$status" = 124 ] && [ "$attempt" -lt "$max_attempts" ]; then
       echo "  apt-get $action timed out after ${apt_timeout}s, retrying"
       if [ "$action" = install ]; then
-        "${package_command[@]}" dpkg --configure -a >/dev/null 2>&1 || true
+        recovery_status=0
+        run_with_timeout "${package_command[@]}" dpkg --configure -a >/dev/null 2>&1 || recovery_status=$?
+        if [ "$recovery_status" = 124 ]; then
+          echo "  dpkg --configure -a timed out after ${apt_timeout}s"
+          return 124
+        fi
       fi
       attempt=$((attempt + 1))
       continue

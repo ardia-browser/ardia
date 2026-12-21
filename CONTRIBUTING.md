@@ -296,7 +296,8 @@ The fastest bug to fix is one with a screen recording. Include:
 - how many profiles and windows you have open,
 - the steps, and how often it happens if it's only sometimes,
 - the same steps recorded in Dia, if Dia behaves differently,
-- the crash report from `~/Library/Logs/DiagnosticReports`, if it crashed.
+- the crash report from `~/Library/Logs/DiagnosticReports`, if it crashed, renamed to end in `.txt` and dragged in as a
+  file: a pasted report is often longer than the 65,536 characters an issue holds.
 
 ## Claiming an issue
 

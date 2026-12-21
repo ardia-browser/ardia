@@ -44,5 +44,4 @@ body:
     id: crash-report
     attributes:
       label: Crash report
-      description: If it crashed, paste the report from ~/Library/Logs/DiagnosticReports.
-      render: text
+      description: If it crashed, drag in the report from ~/Library/Logs/DiagnosticReports. GitHub won't take a `.ips` file and caps an issue at 65,536 characters, so rename it to end in `.txt` first instead of pasting it.

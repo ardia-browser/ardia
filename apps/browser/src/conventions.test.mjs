@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1399,6 +1399,17 @@ if (ARGS.includes("--expired")) {
     assert.ok(arm, "scripts/linux/ardia-launch has one case arm that hands flags to the CLI");
     const handed = arm[1].split(" | ").filter((flag) => flag !== "--skill").sort();
     assert.deepEqual(handed, documented);
+  });
+  test("issue form text areas take attachments, so a crash report too long to paste can be dragged in", () => {
+    const formDir = REPO + ".github/ISSUE_TEMPLATE/";
+    const rendered = readdirSync(formDir)
+      .filter((name) => /\.ya?ml$/.test(name))
+      .flatMap((name) =>
+        readFileSync(formDir + name, "utf8")
+          .split("\n")
+          .flatMap((line, index) => (/^\s+render:/.test(line) ? [`.github/ISSUE_TEMPLATE/${name}:${index + 1}`] : [])),
+      );
+    assert.deepEqual(rendered, [], "A text area with render: turns off file attachments and leaves only GitHub's 65,536-character paste");
   });
   test("agent docs reference existing repository paths", () => {
     const dead = deadAgentDocPaths(REPO, agentDocFiles());

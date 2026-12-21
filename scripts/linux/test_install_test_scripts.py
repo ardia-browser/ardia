@@ -333,6 +333,45 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
             self.assertIn('run', docker_calls)
             self.assertNotIn('commit', docker_calls)
 
+    def test_host_older_rpm_helper_aborts_under_or_list_when_rpm2cpio_fails(self):
+        source = (HERE / 'rpm-install-test.sh').read_text(encoding='utf-8')
+        match = re.search(r'    build_older_on_host\(\) \{\n([\s\S]*?)\n    \}', source)
+        self.assertIsNotNone(match, 'missing build_older_on_host in rpm-install-test.sh')
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            stub_bin = root / 'bin'
+            stub_bin.mkdir()
+            packaged = root / 'packaged'
+            for name, body in {
+                'rpm': '#!/usr/bin/env bash\necho 0.2.53~nightly.2\n',
+                'rpm2cpio': '#!/usr/bin/env bash\nexit 42\n',
+                'cpio': (
+                    '#!/usr/bin/env bash\n'
+                    'mkdir -p usr/lib/ardia usr/share/ardia/apparmor\n'
+                    'printf bin > usr/lib/ardia/ardia\n'
+                    'printf "profile ardia /usr/lib/ardia/ardia {}\\n" > usr/share/ardia/apparmor/ardia\n'
+                ),
+                'python3': f'#!/usr/bin/env bash\ntouch "{packaged}"\n',
+            }.items():
+                p = stub_bin / name
+                p.write_text(body, encoding='utf-8')
+                p.chmod(0o755)
+            work = root / 'work'
+            work.mkdir()
+            script = (
+                'set -euo pipefail\n'
+                f'rpm_file="{root}/new.rpm"\nwork="{work}"\nhere="{root}"\ncpu=x64\n'
+                f'{match.group(0)}\n'
+                'rc=0\n'
+                'build_older_on_host || rc=$?\n'
+                'echo "$rc"\n'
+            )
+            env = {**os.environ, 'PATH': f'{stub_bin}:{os.environ["PATH"]}'}
+            result = subprocess.run([shutil.which('bash'), '-c', script], capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.stdout.strip().splitlines()[-1], '42', result.stdout + result.stderr)
+            self.assertFalse(packaged.exists())
+
     def test_deb_apt_archives_are_kept_separately_for_each_image(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)

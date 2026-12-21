@@ -165,12 +165,13 @@ if [ -z "$older" ]; then
   generated_older=1
   if [ "$host_can_build_older" = 1 ]; then
     build_older_on_host() {
+      bash -euo pipefail -s -- "$rpm_file" "$work" "$here" "$cpu" <<'OLDER'
+      rpm_file=$1 work=$2 here=$3 cpu=$4
       echo "== making the older build on host"
-      local version older_version
       version=$(rpm -qp --qf "%{VERSION}" "$rpm_file" 2>/dev/null)
       version=${version/\~/-}
       if [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-nightly\.([0-9]+)$ ]]; then
-        if ((BASH_REMATCH[2] > 0)); then older_version="${BASH_REMATCH[1]}-nightly.$((BASH_REMATCH[2] - 1))"; else echo "no version sorts before $version"; return 1; fi
+        if ((BASH_REMATCH[2] > 0)); then older_version="${BASH_REMATCH[1]}-nightly.$((BASH_REMATCH[2] - 1))"; else echo "no version sorts before $version"; exit 1; fi
       else
         older_version="$version-nightly.1"
       fi
@@ -180,10 +181,11 @@ if [ -z "$older" ]; then
       echo older > "$work/tree/usr/lib/ardia/older-build-only"
       cp -p "$work/tree/usr/lib/ardia/ardia" "$work/tree/usr/lib/ardia/chrome"
       sed -i "s|^profile ardia /usr/lib/ardia/ardia |profile ardia /usr/lib/ardia/chrome |" "$work/tree/usr/share/ardia/apparmor/ardia"
-      grep -q "^profile ardia /usr/lib/ardia/chrome " "$work/tree/usr/share/ardia/apparmor/ardia" || { echo "FAIL could not attach the older build's AppArmor profile to chrome"; return 1; }
+      grep -q "^profile ardia /usr/lib/ardia/chrome " "$work/tree/usr/share/ardia/apparmor/ardia" || { echo "FAIL could not attach the older build's AppArmor profile to chrome"; exit 1; }
       python3 -I "$here/linux_formats.py" rpm --cpu "$cpu" --fast --tree "$work/tree" --version "$older_version" --destination "$work/older.rpm" >/dev/null
       chmod 0644 "$work/older.rpm"
       echo "older build $older_version"
+OLDER
     }
     if [ "$host_can_sign" = 1 ]; then
       (

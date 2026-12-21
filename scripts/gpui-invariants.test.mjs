@@ -5560,11 +5560,14 @@ test("promised files and bare images reach both GPUI's hosted view and the page'
   assert.match(added, /registerForDraggedTypes:\[@\[[\s\S]*?\] arrayByAddingObjectsFromArray:ArdiaPromisedFileAndImageDragTypes\(\)\]\]/);
   const enter = added.split("[self ardiaPlacePromisedFilesInDropData:dropData")[1];
   assert.match(enter ?? "", /^\s*fromPasteboard:sender\.draggingPasteboard\];\n\s*_host->SetDropData\(dropData\);/, "placeholders are in the drop data before the page sees the drag");
-  const receive = added.split("- (BOOL)ardiaReceivePromisedFilesFromPasteboard:")[1]?.split("\n- (")[0] ?? "";
-  assert.match(receive, /receivePromisedFilesAtDestination:folder/);
+  const receive = added.split("- (BOOL)ardiaReceivePromisedFiles:")[1]?.split("\n- (")[0] ?? "";
+  assert.match(receive, /receivePromisedFilesAtDestination:/);
   assert.doesNotMatch(receive, /PerformDragOperation/, "the drop waits for every promised file");
-  const finish = added.split("- (void)ardiaPromisedFile:(NSUInteger)index")[1] ?? "";
-  assert.match(finish, /if \(_ardiaPromisesPending\.count\) \{\s*return;\s*\}[\s\S]*_host->PerformDragOperation/);
+  const finish = added.split("- (void)ardiaPromisedFile:(NSUInteger)index")[1]?.split("\n- (")[0] ?? "";
+  assert.match(finish, /if \(!found->second\.pending\.empty\(\)\) \{\s*return;\s*\}[\s\S]*if \(drop\.failed \|\| !current\) \{\s*ArdiaRemoveDropFolders\(@\[ drop\.folder \]\);[\s\S]*_host->DraggingExited\(\);[\s\S]*return;\s*\}[\s\S]*_host->PerformDragOperation/,
+    "a drop goes to the page only when every promise arrived, and a failed or abandoned one is removed");
+  assert.match(added, /\[self cancelDelayedSetWebContentsOccluded\];\n  \[self ardiaRemoveDropFolders\];\n\}/, "the view removes the folders it delivered when it goes away");
+  assert.match(added, /preferredFilenameExtension/, "a fallback name takes its extension from the promised type");
 
   const gpui = withoutComments(read("third_party/gpui/gpui_macos/src/window/external_drop.rs"));
   const registered = gpui.split("pub(super) fn dragged_types()")[1]?.split("\n}\n")[0] ?? "";

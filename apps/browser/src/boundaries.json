@@ -3295,10 +3295,11 @@
     {
       "id": "native-drop:promised-files",
       "source": "other-app",
-      "guard": "A file promise or bare image another app drags onto a page on macOS (engine/patches/chromium-promised-file-drops.patch): renderer-initiated drags and drags that already carry files or file contents never take the promise path; each promised file is named only by the last path component of the source's suggested name (never empty, /, . or .., else Untitled.<type>) and received into its own new 0700 folder under a fresh ardia-drop-<UUID> folder in the per-user temporary directory, a file the source writes under another name is moved onto that path, the page sees the files only through Chromium's normal drop once every promise has finished (DragTargetDrop grants read access to exactly those paths), and a drop whose promises all fail sends the page a drag leave instead; bare image data goes through Chromium's own image scavenger, capped at 256 MiB",
+      "guard": "A file promise or bare image another app drags onto a page on macOS (engine/patches/chromium-promised-file-drops.patch): renderer-initiated drags and drags that already carry files or file contents never take the promise path; each promised file is named only by the last path component of the source's suggested name (never empty, /, . or .., else Untitled.<type>) and received into its own new 0700 folder under a fresh ardia-drop-<UUID> folder in the per-user temporary directory, a file the source writes under another name is moved onto that path, the page sees the files only through Chromium's normal drop once every promise has arrived (DragTargetDrop grants read access to exactly those paths); a drop with any failed promise sends the page a drag leave, and its folder, like that of a drop a newer drag abandoned, is removed once its writers finish; delivered folders are removed when the page's view goes away; a fallback name takes its extension from the promised type through UTType; bare image data goes through Chromium's own image scavenger, capped at 256 MiB",
       "checks": [
         "engine/patches/chromium-promised-file-drops.patch#NSString* ArdiaPromisedFileName",
-        "scripts/gpui-invariants.test.mjs#promised files and bare images reach both"
+        "scripts/gpui-invariants.test.mjs#promised files and bare images reach both",
+        "engine/chromium/src/chrome/browser/ardia/tests/test_promised_file_drops.py#test_each_promise_lands_before_the_drop_and_every_folder_has_an_owner"
       ],
       "detected": false
     },

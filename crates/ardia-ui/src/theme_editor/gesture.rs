@@ -229,7 +229,13 @@ impl Drag {
     fn finish(mut self, point: Option<Point<Pixels>>, window: &mut Window, cx: &mut App) {
         LiveTheme::clear(self.owner, cx);
         let next = match point {
-            Some(point) => self.sample(point),
+            Some(point) => {
+                let next = self.sample(point);
+                if matches!(self.part, Part::Color(_)) && next == self.before {
+                    return;
+                }
+                next
+            }
             None => self.before,
         };
         (self.change)(next, true, window, cx);
@@ -388,13 +394,10 @@ impl Gesture {
                                 .as_ref()
                                 .and_then(|c| c.get(i).copied().flatten())
                                 .unwrap_or((s.x, s.y));
-                            let offset = (pointer.0 - x, pointer.1 - y);
-                            (
-                                i,
-                                offset,
-                                offset.0.hypot(offset.1)
-                                    * f64::from(crate::scale::points(bounds.size.width)),
-                            )
+                            let distance = (pointer.0 - x).hypot(pointer.1 - y)
+                                * f64::from(crate::scale::points(bounds.size.width));
+                            let grab = (pointer.0 - s.x, pointer.1 - s.y);
+                            (i, grab, distance)
                         })
                         .filter(|(i, _, d)| *d <= f64::from(diameter(*i) / 2. + 5.))
                         .min_by(|a, b| a.2.total_cmp(&b.2));

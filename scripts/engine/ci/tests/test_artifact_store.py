@@ -1851,6 +1851,7 @@ class KeepAliveAndInlineDigestsTest(ArtifactStoreTestBase):
         self.assertFalse((corrupt_parts / "listing.tsv").exists())
 
     def test_engine_ci_wires_shallow_pr_checkout_and_streaming_mac_unpack(self):
+        import subprocess
         repo_root = pathlib.Path(__file__).resolve().parents[4]
         workflow = (repo_root / ".github/workflows/engine-ci.yml").read_text()
         pr_tree = workflow.split("  pr-tree:\n", 1)[1].split("  pr-mac:\n", 1)[0]
@@ -1864,8 +1865,22 @@ class KeepAliveAndInlineDigestsTest(ArtifactStoreTestBase):
             self.assertIn('--unpack-root "$TREE_ROOT_MAC"', section)
             self.assertIn("--finish-preunpacked", section)
         self.assertIn("grep -- --unpack-root >/dev/null", pr_mac)
-        self.assertIn("grep -- --finish-preunpacked >/dev/null", pr_mac)
+        self.assertIn("mac_tree.sh unpack --help 2>&1 | grep -- --finish-preunpacked >/dev/null", pr_mac)
         self.assertIn("elif python3 -I scripts/engine/ci/artifact_store.py --help", pr_mac)
+        probe = subprocess.run(
+            [
+                "bash",
+                "-eo",
+                "pipefail",
+                "-c",
+                f'python3 -I "{repo_root / "scripts/engine/ci/artifact_store.py"}" --help 2>&1 | grep -- --unpack-root >/dev/null && '
+                f'"{repo_root / "scripts/engine/ci/mac_tree.sh"}" unpack --help 2>&1 | grep -- --finish-preunpacked >/dev/null && '
+                f'"{repo_root / "scripts/engine/ci/mac_tree.sh"}" --help 2>&1 | grep -- --finish-preunpacked >/dev/null',
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(probe.returncode, 0, probe.stdout + probe.stderr)
 
 
 if __name__ == "__main__":

@@ -28,6 +28,9 @@
 # Old parts aren't deleted here: base parts expire after 90 days and the others after 30.
 set -euo pipefail
 cmd=${1:-}; shift || true
+case "$cmd" in
+  -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;;
+esac
 root="" parts="" prefix="" run="" commit="" generation="" new_base=0 complete=false platform=mac-arm64 preunpacked=0
 while [ $# -gt 0 ]; do
   case "$1" in

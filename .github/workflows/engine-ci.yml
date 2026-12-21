@@ -346,7 +346,7 @@ jobs:
           env -u GH_TOKEN scripts/ci/metal-toolchain.sh &
           metal=$!
           trap 'kill "$metal" 2>/dev/null || true' EXIT
-          if python3 -I scripts/engine/ci/artifact_store.py --help 2>&1 | grep -- --unpack-root >/dev/null && scripts/engine/ci/mac_tree.sh --help 2>&1 | grep -- --finish-preunpacked >/dev/null; then
+          if python3 -I scripts/engine/ci/artifact_store.py --help 2>&1 | grep -- --unpack-root >/dev/null && scripts/engine/ci/mac_tree.sh unpack --help 2>&1 | grep -- --finish-preunpacked >/dev/null; then
             python3 -I scripts/engine/ci/artifact_store.py fetch-tree --prefix "$PREFIX" --dest "$MAC_INDEX" --parts "$MAC_PARTS" --require-complete --unpack-root "$TREE_ROOT_MAC"
             env -u GH_TOKEN scripts/engine/ci/mac_tree.sh unpack --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS" --finish-preunpacked
           elif python3 -I scripts/engine/ci/artifact_store.py --help 2>&1 | grep -w fetch-tree >/dev/null; then

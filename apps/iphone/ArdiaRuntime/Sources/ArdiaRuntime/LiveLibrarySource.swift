@@ -316,6 +316,7 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
   }
 
   public func retryDownload(id: String) async throws {
+    if actions.retryPrivateDownload(id) { return }
     let client = try await client()
     let records = (try? await client.downloads.page(before: nil, limit: Self.pageLimit)) ?? []
     guard let record = records.first(where: { $0.id == id }), let url = URL(string: record.sourceUrl),
@@ -336,6 +337,7 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
 public struct LibraryActions: Sendable {
   public var cancelDownload: @MainActor @Sendable (String) -> Void
   public var retryDownload: @MainActor @Sendable (URL) -> Void
+  public var retryPrivateDownload: @MainActor @Sendable (String) -> Bool
   public var bookmarks: @MainActor @Sendable () -> [ViewBookmark]?
   public var spaces: @MainActor @Sendable () -> SpacesState
   public var privateDownloads: @MainActor @Sendable () -> [DownloadItem]
@@ -344,6 +346,7 @@ public struct LibraryActions: Sendable {
   public init(
     cancelDownload: @escaping @MainActor @Sendable (String) -> Void,
     retryDownload: @escaping @MainActor @Sendable (URL) -> Void,
+    retryPrivateDownload: @escaping @MainActor @Sendable (String) -> Bool = { _ in false },
     bookmarks: @escaping @MainActor @Sendable () -> [ViewBookmark]? = { nil },
     spaces: @escaping @MainActor @Sendable () -> SpacesState,
     privateDownloads: @escaping @MainActor @Sendable () -> [DownloadItem] = { [] },
@@ -351,6 +354,7 @@ public struct LibraryActions: Sendable {
   ) {
     self.cancelDownload = cancelDownload
     self.retryDownload = retryDownload
+    self.retryPrivateDownload = retryPrivateDownload
     self.bookmarks = bookmarks
     self.spaces = spaces
     self.privateDownloads = privateDownloads

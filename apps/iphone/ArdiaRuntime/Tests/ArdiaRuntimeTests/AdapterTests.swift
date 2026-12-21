@@ -192,12 +192,25 @@ struct AdapterTests {
     let center = DownloadCenter(directory: downloads, privateRoot: privateRoot)
     let recorder = DownloadRecorder(runtime: runtime, forwardingTo: nil)
     center.observer = recorder
+    let model = AppModel(core: runtime)
     let library = LiveLibrarySource(
       runtime: runtime,
       downloadsDirectory: downloads,
       actions: LibraryActions(
         cancelDownload: { center.cancel(activityID: $0) },
         retryDownload: { _ in },
+        retryPrivateDownload: { id in
+          guard let url = center.retryURL(for: id),
+            let validated = try? model.core.validateExternalUrl(url.absoluteString, source: .typed)
+          else { return false }
+          let previous = model.isIncognito
+          model.isIncognito = true
+          guard model.openPage(validated, isPrivate: true) else {
+            model.isIncognito = previous
+            return false
+          }
+          return true
+        },
         spaces: { SpacesState(sync: .off) },
         privateDownloads: { LiveLibrarySource.privateItems(from: center) },
         removePrivateDownloads: { center.removePrivate(ids: $0) }
@@ -235,10 +248,27 @@ struct AdapterTests {
     center.downloadDidFinish(second)
     #expect(try await library.downloads().map(\.id) == [secondID.uuidString.lowercased()])
 
+    let failed = await webView.startDownload(using: URLRequest(url: source))
+    center.track(failed, isPrivate: true)
+    let failedID = try #require(center.items.last?.id)
+    let remote = try #require(URL(string: "https://downloads.example/retry.pdf"))
+    let remoteResponse = URLResponse(url: remote, mimeType: "application/pdf", expectedContentLength: 2048, textEncodingName: nil)
+    _ = await center.download(failed, decideDestinationUsing: remoteResponse, suggestedFilename: "retry.pdf")
+    center.download(failed, didFailWithError: URLError(.notConnectedToInternet), resumeData: nil)
+    let listedWithFailed = try await library.downloads()
+    #expect(listedWithFailed.first(where: { $0.id == failedID.uuidString.lowercased() })?.state == .failed)
+    try await library.retryDownload(id: failedID.uuidString.lowercased())
+    #expect(model.isIncognito)
+    #expect(model.tabs.tabs.contains { $0.isPrivate && $0.url == remote.absoluteString })
+    #expect(!model.tabs.tabs.contains { !$0.isPrivate && $0.url == remote.absoluteString })
+
     center.forgetPrivate()
     #expect(try await library.downloads().isEmpty)
     #expect(LiveNotifications.finishedFile(for: secondID, in: center) == nil)
     #expect(!FileManager.default.fileExists(atPath: secondTarget.path(percentEncoded: false)))
+    await #expect(throws: LibraryProblem.unavailable) {
+      try await library.retryDownload(id: failedID.uuidString.lowercased())
+    }
     await center.waitForCleanup()
     await runtime.close()
   }

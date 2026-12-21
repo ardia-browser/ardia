@@ -116,6 +116,30 @@ import WebKit
     #expect(center.finishedFile(for: normalID, allowPrivate: false) == normalTarget.resolvingSymlinksInPath().standardizedFileURL)
   }
 
+  @Test func `a failed or cancelled private download exposes its http source for retry until forgotten`() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "ardia-private-retry-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let source = folder.appending(path: "report.pdf")
+    try Data(count: 512).write(to: source)
+    let downloads = folder.appending(path: "Downloads", directoryHint: .isDirectory)
+    let privateRoot = folder.appending(path: "Private", directoryHint: .isDirectory)
+    let center = DownloadCenter(directory: downloads, privateRoot: privateRoot)
+    let webView = WKWebView()
+    let download = await webView.startDownload(using: URLRequest(url: source))
+    center.track(download, isPrivate: true)
+    let id = try #require(center.items.first?.id)
+    let remote = try #require(URL(string: "https://downloads.example/report.pdf"))
+    let response = URLResponse(url: remote, mimeType: "application/pdf", expectedContentLength: 512, textEncodingName: nil)
+    _ = await center.download(download, decideDestinationUsing: response, suggestedFilename: "report.pdf")
+    #expect(center.retryURL(for: id.uuidString.lowercased()) == nil)
+    center.download(download, didFailWithError: URLError(.notConnectedToInternet), resumeData: nil)
+    #expect(center.retryURL(for: id.uuidString.lowercased()) == remote)
+    center.forgetPrivate()
+    await center.waitForCleanup()
+    #expect(center.retryURL(for: id.uuidString.lowercased()) == nil)
+  }
+
   @Test func `a normal download lands in Downloads and outlives the end of Incognito`() async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: "ardia-normal-\(UUID().uuidString)", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -79,6 +79,19 @@ public final class LiveServices {
           guard let model, let validated = try? model.core.validateExternalUrl(url.absoluteString, source: .typed) else { return }
           model.openPage(validated)
         },
+        retryPrivateDownload: { [weak web, weak model] id in
+          guard let url = web?.downloads.retryURL(for: id),
+            let model,
+            let validated = try? model.core.validateExternalUrl(url.absoluteString, source: .typed)
+          else { return false }
+          let previous = model.isIncognito
+          model.isIncognito = true
+          guard model.openPage(validated, isPrivate: true) else {
+            model.isIncognito = previous
+            return false
+          }
+          return true
+        },
         bookmarks: { [weak sync, weak deckSource] in
           guard let profiles = sync?.view?.profiles else { return nil }
           let space = deckSource?.snapshot.currentSpaceId

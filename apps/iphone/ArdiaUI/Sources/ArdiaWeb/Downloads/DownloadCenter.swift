@@ -23,6 +23,7 @@ public final class DownloadCenter: NSObject {
     public var phase: Phase = .running
     public var site: String?
     public var finishedAt: TimeInterval?
+    public var sourceURL: URL?
   }
 
   public private(set) var items: [Item] = []
@@ -98,6 +99,23 @@ public final class DownloadCenter: NSObject {
 
   public var currentUptime: TimeInterval { now() }
 
+  public nonisolated static func retryableURL(_ url: URL?) -> URL? {
+    guard let url,
+      let scheme = url.scheme?.lowercased(),
+      scheme == "https" || scheme == "http",
+      url.absoluteString.utf8.count <= 8192
+    else { return nil }
+    return url
+  }
+
+  public func retryURL(for id: String) -> URL? {
+    guard let uuid = UUID(uuidString: id),
+      let item = items.first(where: { $0.id == uuid && $0.isPrivate }),
+      case .failed = item.phase
+    else { return nil }
+    return Self.retryableURL(item.sourceURL)
+  }
+
   public func finishedFile(for id: UUID, allowPrivate: Bool = true) -> URL? {
     guard let item = items.first(where: { $0.id == id }),
       allowPrivate || !item.isPrivate,
@@ -151,7 +169,8 @@ public final class DownloadCenter: NSObject {
     let id = UUID()
     download.delegate = self
     downloads[ObjectIdentifier(download)] = (id, download, isPrivate)
-    items.append(Item(id: id, name: DownloadName.fallback, isPrivate: isPrivate, startedAt: now(), site: site))
+    let sourceURL = Self.retryableURL(download.originalRequest?.url)
+    items.append(Item(id: id, name: DownloadName.fallback, isPrivate: isPrivate, startedAt: now(), site: site, sourceURL: sourceURL))
     let progress = download.progress
     let throttle = Mutex(DownloadProgressThrottle())
     progressWatches[id] = [
@@ -276,6 +295,7 @@ extension DownloadCenter: WKDownloadDelegate {
     if let index = items.firstIndex(where: { $0.id == id }) {
       items[index].name = name
       if response.expectedContentLength > 0 { items[index].expected = response.expectedContentLength }
+      if let source = Self.retryableURL(response.url) { items[index].sourceURL = source }
     }
     guard let url = destination(for: name, isPrivate: isPrivate) else {
       finish(id, phase: .failed(.cannotWrite))

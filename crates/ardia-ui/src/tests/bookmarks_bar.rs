@@ -234,7 +234,7 @@ fn the_tinted_bookmarks_bar_rounds_only_exposed_card_corners(cx: &mut TestAppCon
             SettingsPatch::new()
                 .set("tabLayout", tabs)
                 .set("addressBar", address)
-                .set("pageFrame", 6),
+                .set("pageFrame", 1),
         );
         browser.redraw(cx);
         let bar = browser.drawn(cx, "bookmarks-bar");
@@ -246,16 +246,20 @@ fn the_tinted_bookmarks_bar_rounds_only_exposed_card_corners(cx: &mut TestAppCon
             let scale = window.scale_factor();
             let bounds = bar.scale(scale);
             let scene = window.rendered_scene().flatten_groups();
-            let fill = scene
-                .quads
-                .iter()
-                .find(|quad| {
-                    quad.bounds == bounds
-                        && quad.content_mask.bounds.contains(&bounds.origin)
-                        && quad.background.as_solid()
-                            == Some(crate::primitives::theme_bridge::hsla(tint))
-                })
+            let pieces = scene.quads.iter().filter(|quad| {
+                quad.bounds.origin == bounds.origin
+                    && quad.bounds.size.width == bounds.size.width
+                    && quad.background.as_solid()
+                        == Some(crate::primitives::theme_bridge::hsla(tint))
+            });
+            let fill = pieces
+                .clone()
+                .find(|quad| quad.content_mask.bounds.contains(&bounds.origin))
                 .expect("site tint covering the bookmarks bar");
+            let visible = pieces
+                .map(|quad| quad.bounds.intersect(&quad.content_mask.bounds))
+                .reduce(|a, b| a.union(&b));
+            assert_eq!(visible, Some(bounds));
             let corners = fill.corner_radii;
             let top = if exposed {
                 radius * gpui::BorderStyle::CONTINUOUS_EXTENT * scale

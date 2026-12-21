@@ -1313,7 +1313,19 @@ fn focus_ring(c: &Chrome, frame: PaneFrame, area: Rect, pane: Rect) -> AnyElemen
         pane.w + 2.0 * outset,
         pane.h + 2.0 * outset,
     );
-    let corners = frame.corners(area, ring_box, outset);
+    let corners = crate::primitives::pane_frame::pane_corners(
+        Rect::new(
+            area.x + ring_box.x,
+            area.y + ring_box.y,
+            ring_box.w,
+            ring_box.h,
+        ),
+        frame.viewport,
+        c.layout.window_edge_radius,
+        frame.framed,
+        c.layout.page_corner_radius(),
+        outset,
+    );
     div()
         .id("split-focus-ring")
         .debug_selector(|| "split-focus-ring".into())

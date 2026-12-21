@@ -124,7 +124,7 @@ function Read-PeFile([string]$Path) {
     $pages = @{}
     $getPage = {
       param([int64]$pageIndex)
-      if ($pages.ContainsKey($pageIndex)) { return $pages[$pageIndex] }
+      if ($pages.ContainsKey($pageIndex)) { return ,$pages[$pageIndex] }
       $start = $pageIndex * 65536
       $len = [int][Math]::Min([int64]65536, $fileLen - $start)
       $buf = New-Object byte[] $len
@@ -141,7 +141,7 @@ function Read-PeFile([string]$Path) {
         $buf = $short
       }
       $pages[$pageIndex] = $buf
-      return $buf
+      return ,$buf
     }
     $readSlice = {
       param([int64]$offset, [int]$count)
@@ -158,7 +158,7 @@ function Read-PeFile([string]$Path) {
         [Array]::Copy($p, $inPage, $out, $copied, $take)
         $copied += $take
       }
-      return $out
+      return ,$out
     }
     $readU32 = {
       param([int64]$offset)
@@ -182,9 +182,9 @@ function Read-PeFile([string]$Path) {
     $optionalSize = [BitConverter]::ToUInt16($coff, 20)
     $optional = $header + 24
     $metaSize = [int64]$optionalSize + 40 * [int64]$sectionCount
-    if ($optionalSize -lt 2 -or ($optional + $metaSize) -gt $fileLen) { return $null }
+    if ($optionalSize -lt 2 -or ($optional + $metaSize) -gt $fileLen) { throw "PE optional header or section table is past end of file" }
     $meta = & $readSlice $optional ([int]$metaSize)
-    if ($null -eq $meta) { return $null }
+    if ($null -eq $meta) { throw "PE optional header or section table is past end of file" }
     $magic = [BitConverter]::ToUInt16($meta, 0)
     switch ($magic) {
       0x10b { $imageBase = [uint64][BitConverter]::ToUInt32($meta, 28); $directories = 96 }
@@ -273,19 +273,25 @@ function Read-PeFile([string]$Path) {
     if ($exportTable[0]) {
       $exports = & $toOffset $exportTable[0]
       $functionCount = & $readU32 ($exports + 20)
-      $functions = & $toOffset (& $readU32 ($exports + 28))
-      $seen = @{}
-      for ($i = 0; $i -lt $functionCount; $i++) {
-        $address = & $readU32 ($functions + 4 * [int64]$i)
-        if ($address -lt $exportTable[0] -or $address -ge ($exportTable[0] + $exportTable[1])) { continue }
-        $forward = & $readName $address
-        $dot = $forward.LastIndexOf('.')
-        if ($dot -le 0) { continue }
-        $module = $forward.Substring(0, $dot)
-        if (-not $module.ToLowerInvariant().EndsWith(".dll")) { $module += ".dll" }
-        if ($seen.ContainsKey($module.ToLowerInvariant())) { continue }
-        $seen[$module.ToLowerInvariant()] = $true
-        $forwarded.Add($module)
+      if ($functionCount -gt 0) {
+        $functions = & $toOffset (& $readU32 ($exports + 28))
+        $fnByteCount = 4 * [int64]$functionCount
+        if ($fnByteCount -gt $fileLen -or ($functions + $fnByteCount) -gt $fileLen) { throw "export address table is past end of file" }
+        $fnBytes = & $readSlice $functions ([int]$fnByteCount)
+        if ($null -eq $fnBytes) { throw "export address table is past end of file" }
+        $seen = @{}
+        for ($i = 0; $i -lt $functionCount; $i++) {
+          $address = [BitConverter]::ToUInt32($fnBytes, 4 * $i)
+          if ($address -lt $exportTable[0] -or $address -ge ($exportTable[0] + $exportTable[1])) { continue }
+          $forward = & $readName $address
+          $dot = $forward.LastIndexOf('.')
+          if ($dot -le 0) { continue }
+          $module = $forward.Substring(0, $dot)
+          if (-not $module.ToLowerInvariant().EndsWith(".dll")) { $module += ".dll" }
+          if ($seen.ContainsKey($module.ToLowerInvariant())) { continue }
+          $seen[$module.ToLowerInvariant()] = $true
+          $forwarded.Add($module)
+        }
       }
     }
 

@@ -189,6 +189,13 @@ try {
   $notPePath = Join-Path $scratch "not-a-pe.dll"
   [System.IO.File]::WriteAllText($notPePath, "MZ is not enough to be a program, it needs a PE header too")
   Check "paged Read-PeFile returns null for a non-PE file" $true ($null -eq (Read-PeFile $notPePath))
+
+  $truncatedPath = Join-Path $scratch "truncated-pe.dll"
+  $validBytes = New-PeBytes -Imports "KERNEL32.dll"
+  $truncatedBytes = New-Object byte[] 0x60
+  [Array]::Copy($validBytes, $truncatedBytes, 0x60)
+  Write-Pe $truncatedPath $truncatedBytes
+  Check-Throws "paged Read-PeFile throws on truncated optional header or section table" "past end of file" { Read-PeFile $truncatedPath }
 } finally {
   Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
 }

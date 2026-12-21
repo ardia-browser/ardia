@@ -88,6 +88,65 @@ pub fn open_tabs_by_use<'a>(
         .collect()
 }
 
+fn window_rank(s: &BrowserState, target: &WindowId, candidate: &WindowId) -> (bool, usize) {
+    if candidate == target {
+        return (true, 0);
+    }
+    let pos = s
+        .focus_order
+        .iter()
+        .position(|id| id == candidate)
+        .unwrap_or(usize::MAX);
+    (false, pos)
+}
+
+fn prefers_tab(s: &BrowserState, target: &WindowId, candidate: &Tab, current: &Tab) -> bool {
+    let (cand_here, cand_focus) = window_rank(s, target, &candidate.window_id);
+    let (curr_here, curr_focus) = window_rank(s, target, &current.window_id);
+    if cand_here != curr_here {
+        return cand_here;
+    }
+    if cand_focus != curr_focus {
+        return cand_focus < curr_focus;
+    }
+    (candidate.last_active_at, candidate.id.as_str())
+        > (current.last_active_at, current.id.as_str())
+}
+
+pub fn omnibox_tabs<'a>(
+    s: &'a BrowserState,
+    profile: &ProfileId,
+    window: &WindowId,
+) -> Vec<&'a Tab> {
+    let mut best: HashMap<&'a str, (&'a Tab, Millis)> = HashMap::new();
+    for tab in s
+        .tabs
+        .values()
+        .filter(|t| t.profile_id == *profile && !t.live.peek)
+    {
+        let key = tab.pin_key();
+        match best.get_mut(key) {
+            Some((chosen, used)) => {
+                *used = (*used).max(tab.last_active_at);
+                if prefers_tab(s, window, tab, chosen) {
+                    *chosen = tab;
+                }
+            }
+            None => {
+                best.insert(key, (tab, tab.last_active_at));
+            }
+        }
+    }
+    let mut rows: Vec<(&'a Tab, Millis)> = best.into_values().collect();
+    rows.sort_by(|(a, a_used), (b, b_used)| {
+        (a.window_id != *window)
+            .cmp(&(b.window_id != *window))
+            .then_with(|| b_used.cmp(a_used))
+            .then_with(|| a.id.as_str().cmp(b.id.as_str()))
+    });
+    rows.into_iter().map(|(tab, _)| tab).collect()
+}
+
 pub fn heir_window(s: &BrowserState, window: &WindowId) -> Option<WindowId> {
     s.focus_order
         .iter()

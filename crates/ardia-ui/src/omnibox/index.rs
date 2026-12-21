@@ -55,11 +55,10 @@ const BACKGROUND_ROWS: usize = 256;
 pub(super) fn tab_rows<'a>(
     state: &'a BrowserState,
     profile: &'a ardia_state::ProfileId,
+    window: &'a WindowId,
 ) -> impl Iterator<Item = OpenTabRow<'a>> {
-    state
-        .tabs
-        .values()
-        .filter(move |tab| &tab.profile_id == profile && !tab.live.peek)
+    ardia_state::tab_share::omnibox_tabs(state, profile, window)
+        .into_iter()
         .map(|tab| OpenTabRow {
             id: &tab.id,
             url: &tab.url,
@@ -208,7 +207,7 @@ impl CommandPanel {
             self.session.prepare(
                 &indexed.index,
                 &state.tabs,
-                tab_rows(state, &profile),
+                tab_rows(state, &profile, window),
                 current,
             );
         }

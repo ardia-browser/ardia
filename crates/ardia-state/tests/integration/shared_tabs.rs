@@ -377,3 +377,126 @@ fn an_outer_folder_ungrouped_in_another_window_lets_go_of_the_nested_folder_s_ne
     assert_eq!(w.state.groups[&f.inner].parent_id, None);
     assert!(w.state.groups[&f.inner].tab_ids.contains(&f.blank));
 }
+
+#[test]
+fn omnibox_tabs_prefer_the_current_window_copy_of_pinned_tabs_and_folders_when_sharing_is_off() {
+    use ardia_state::omnibox::suggest::{
+        OpenTabRow, SuggestOptions, Suggestion, SuggestionIndex, build_suggestions,
+    };
+    use ardia_state::tab_share::omnibox_tabs;
+
+    let mut w = World::new();
+    let a = w.open();
+    let b = w.open();
+    w.set_setting("shareTabsAcrossWindows", false);
+    let tile = w.open_tab(&a, "tile.example.com");
+    let row = w.open_tab(&a, "row.example.com");
+    let grouped = w.open_tab(&a, "folder.example.com");
+    let same_url_a = w.open_tab(&a, "same.example.com");
+    let same_url_b = w.open_tab(&b, "same.example.com");
+    let only_a = w.open_tab(&a, "only-a.example.com");
+    w.act(Action::PinTabs {
+        tabs: vec![tile.clone()],
+        pin: Some(ardia_state::model::TabPin::Tile { folder: None }),
+    });
+    w.act(Action::PinTabs {
+        tabs: vec![row.clone()],
+        pin: Some(ardia_state::model::TabPin::Row),
+    });
+    w.act(Action::RenameTab {
+        tab: row.clone(),
+        title: Some("Mojo Docs".into()),
+    });
+    w.act(Action::GroupTabs {
+        tabs: vec![grouped.clone()],
+        name: "Pinned Folder".into(),
+        pinned: true,
+    });
+    w.act(Action::RenameTab {
+        tab: grouped.clone(),
+        title: Some("Seed Board".into()),
+    });
+    let profile = w.state.windows[&b].profile_id.clone();
+    let tile_b = copy_of(&w, &b, "https://tile.example.com").expect("tile copy in b");
+    let row_b = copy_of(&w, &b, "https://row.example.com").expect("row copy in b");
+    let grouped_b = copy_of(&w, &b, "https://folder.example.com").expect("folder copy in b");
+    let tabs = omnibox_tabs(&w.state, &profile, &b);
+    let ids: Vec<TabId> = tabs
+        .iter()
+        .filter(|t| !t.url.is_empty())
+        .map(|t| t.id.clone())
+        .collect();
+    assert!(ids.contains(&tile_b), "missing window b tile copy: {ids:?}");
+    assert!(ids.contains(&row_b), "missing window b row copy: {ids:?}");
+    assert!(
+        ids.contains(&grouped_b),
+        "missing window b pinned folder copy: {ids:?}"
+    );
+    assert!(
+        !ids.contains(&tile),
+        "duplicate window a tile copy: {ids:?}"
+    );
+    assert!(!ids.contains(&row), "duplicate window a row copy: {ids:?}");
+    assert!(
+        !ids.contains(&grouped),
+        "duplicate window a pinned folder copy: {ids:?}"
+    );
+    assert!(ids.contains(&only_a), "other window regular tab kept");
+    assert!(ids.contains(&same_url_b), "current window regular tab kept");
+    let pos_b = ids.iter().position(|id| id == &same_url_b).unwrap();
+    let pos_a = ids.iter().position(|id| id == &same_url_a).unwrap();
+    assert!(
+        pos_b < pos_a,
+        "current window tab must precede other window tab: {ids:?}"
+    );
+
+    let open_rows: Vec<OpenTabRow<'_>> = tabs
+        .iter()
+        .map(|tab| OpenTabRow {
+            id: &tab.id,
+            url: &tab.url,
+            title: &tab.title,
+            custom_title: tab.custom_title.as_deref(),
+            favicon: tab.favicon.as_deref(),
+        })
+        .collect();
+    let index = SuggestionIndex::build(std::iter::empty(), std::iter::empty());
+    let engine = w.state.default_search_engine();
+    let mut opts = SuggestOptions::new(&engine, 50_000);
+    opts.switch_to_open_tab = true;
+    for (query, expected) in [
+        ("Mojo Docs", &row_b),
+        ("Seed Board", &grouped_b),
+        ("tile.example.com", &tile_b),
+        ("same.example.com", &same_url_b),
+        ("only-a.example.com", &only_a),
+    ] {
+        let result = build_suggestions(query, &index, &open_rows, &opts);
+        let matched: Vec<&TabId> = result
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Suggestion::Page {
+                    tab_id: Some(id), ..
+                } => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            matched,
+            vec![expected],
+            "query {query:?} expected {expected:?}, got {matched:?}"
+        );
+    }
+
+    let synthetic = WindowId::new("little-search");
+    w.act(Action::FocusWindow { window: a.clone() });
+    let focused_a = omnibox_tabs(&w.state, &profile, &synthetic);
+    assert!(focused_a.iter().any(|t| t.id == row));
+    assert!(!focused_a.iter().any(|t| t.id == row_b));
+    w.act(Action::FocusWindow { window: b.clone() });
+    let focused_b = omnibox_tabs(&w.state, &profile, &synthetic);
+    assert!(focused_b.iter().any(|t| t.id == row_b));
+    assert!(!focused_b.iter().any(|t| t.id == row));
+    check_invariants(&w.state);
+}

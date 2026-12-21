@@ -1077,7 +1077,7 @@ impl CommandPanel {
             &self.typed,
             index,
             &state.tabs,
-            index::tab_rows(state, &profile),
+            index::tab_rows(state, &profile, window),
             &options,
         )
     }
@@ -3063,5 +3063,201 @@ mod tests {
         let outcome = cx.update(|cx| panel.escape(&s, &win, 20_000, cx));
         assert_eq!(outcome, Outcome::Stay);
         assert!(panel.chosen().is_none() && panel.typed.is_empty());
+    }
+
+    #[gpui::test]
+    fn command_bar_in_window_two_picks_window_two_copy_of_pinned_tabs_when_sharing_is_off(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use ardia_state::actions::{Action, NewTab};
+        use ardia_state::model::TabPin;
+        use ardia_state::settings::SettingsPatch;
+        use ardia_state::windows::WindowKind;
+        let ids = ardia_state::IdGen::with_launch("win2-pins");
+        let mut s = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 1_000);
+        let win1 = s
+            .apply(
+                Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: None,
+                    url: None,
+                    frame: None,
+                },
+                2_000,
+                &ids,
+            )
+            .unwrap()
+            .window
+            .unwrap();
+        let win2 = s
+            .apply(
+                Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: None,
+                    url: None,
+                    frame: None,
+                },
+                3_000,
+                &ids,
+            )
+            .unwrap()
+            .window
+            .unwrap();
+        s.apply(
+            Action::UpdateSettings {
+                patch: SettingsPatch::new()
+                    .set("shareTabsAcrossWindows", serde_json::Value::Bool(false)),
+                from_sync: false,
+            },
+            4_000,
+            &ids,
+        )
+        .unwrap();
+        let pinned_w1 = s
+            .apply(
+                Action::NewTab {
+                    window: win1.clone(),
+                    tab: NewTab {
+                        url: Some("https://docs.example.com/mojo".into()),
+                        ..Default::default()
+                    },
+                },
+                5_000,
+                &ids,
+            )
+            .unwrap()
+            .tab
+            .unwrap();
+        s.apply(
+            Action::PinTabs {
+                tabs: vec![pinned_w1.clone()],
+                pin: Some(TabPin::Row),
+            },
+            6_000,
+            &ids,
+        )
+        .unwrap();
+        s.apply(
+            Action::RenameTab {
+                tab: pinned_w1.clone(),
+                title: Some("Mojo Docs".into()),
+            },
+            7_000,
+            &ids,
+        )
+        .unwrap();
+        let folder_w1 = s
+            .apply(
+                Action::NewTab {
+                    window: win1.clone(),
+                    tab: NewTab {
+                        url: Some("https://board.example.com/seed".into()),
+                        ..Default::default()
+                    },
+                },
+                8_000,
+                &ids,
+            )
+            .unwrap()
+            .tab
+            .unwrap();
+        s.apply(
+            Action::GroupTabs {
+                tabs: vec![folder_w1.clone()],
+                name: "Work".into(),
+                pinned: true,
+            },
+            9_000,
+            &ids,
+        )
+        .unwrap();
+        s.apply(
+            Action::RenameTab {
+                tab: folder_w1.clone(),
+                title: Some("Seed Board".into()),
+            },
+            10_000,
+            &ids,
+        )
+        .unwrap();
+        let dup_w1 = s
+            .apply(
+                Action::NewTab {
+                    window: win1.clone(),
+                    tab: NewTab {
+                        url: Some("https://shared-url.example.com/page".into()),
+                        ..Default::default()
+                    },
+                },
+                11_000,
+                &ids,
+            )
+            .unwrap()
+            .tab
+            .unwrap();
+        let dup_w2 = s
+            .apply(
+                Action::NewTab {
+                    window: win2.clone(),
+                    tab: NewTab {
+                        url: Some("https://shared-url.example.com/page".into()),
+                        ..Default::default()
+                    },
+                },
+                12_000,
+                &ids,
+            )
+            .unwrap()
+            .tab
+            .unwrap();
+        let pinned_w2 = s
+            .tabs
+            .values()
+            .find(|t| t.window_id == win2 && t.url == "https://docs.example.com/mojo")
+            .map(|t| t.id.clone())
+            .expect("pinned copy in win2");
+        let folder_w2 = s
+            .tabs
+            .values()
+            .find(|t| t.window_id == win2 && t.url == "https://board.example.com/seed")
+            .map(|t| t.id.clone())
+            .expect("pinned folder copy in win2");
+        assert_ne!(pinned_w1, pinned_w2);
+        assert_ne!(folder_w1, folder_w2);
+        assert_ne!(dup_w1, dup_w2);
+
+        let mut panel = cx.update(CommandPanel::new);
+        panel.open = true;
+        panel.variant = Variant::Floating;
+        panel.new_tab = Some(NewTabTarget::List);
+
+        for (query, expected_tab, other_tab) in [
+            ("Mojo Docs", &pinned_w2, &pinned_w1),
+            ("Seed Board", &folder_w2, &folder_w1),
+            ("shared-url.example.com", &dup_w2, &dup_w1),
+        ] {
+            cx.update(|cx| {
+                panel
+                    .input
+                    .update(cx, |input, cx| input.set_text(query.to_owned(), false, cx));
+                panel.refresh(&s, &win2, false, 20_000, cx);
+            });
+            let matching_ids: Vec<&TabId> = panel
+                .result
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Suggestion::Page {
+                        tab_id: Some(id), ..
+                    } => Some(id),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                matching_ids,
+                vec![expected_tab],
+                "query {query:?} expected win2 tab {expected_tab:?}, got {matching_ids:?} (other={other_tab:?})"
+            );
+        }
     }
 }

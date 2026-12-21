@@ -117,6 +117,7 @@ CFG_TOKEN = re.compile(r'\w+|"(?:[^"\\]|\\.)*"|[(),=]')
 MODULE = re.compile(r"\bmod\s+(\w+)\s*([;{])")
 INCLUDED_SOURCE = re.compile(r'\binclude!\s*\(\s*"([^"]+\.rs)"\s*\)')
 INNER_CFG = re.compile(r"#!\[cfg\(([^\]]+)\)\]")
+LEADING_INNER_ATTRS = re.compile(r"\A(?:\s*#!\[[^\]]+\])*")
 OUTER_CFG = re.compile(r"#\[cfg\(([^\]]+)\)\]")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
@@ -518,7 +519,8 @@ def module_paths(attributes, *, test_only=False):
 
 def file_inner_builds(text):
     allowed = ALL_BUILDS
-    for condition in INNER_CFG.findall(text):
+    prefix = LEADING_INNER_ATTRS.match(text).group(0)
+    for condition in INNER_CFG.findall(prefix):
         allowed = allowed & cfg_builds(condition)
     return allowed
 
@@ -795,6 +797,7 @@ def code_analysis(base, paths):
             needed.update(tree[path] for path in files)
     blob_cache = read_blobs(needed)
     reached_cache = {}
+    complete_cache = {}
 
     def file_gate(revision, path, *, prefer_production=True):
         if not path.endswith(".rs"):
@@ -806,9 +809,12 @@ def code_analysis(base, paths):
         key = (revision, crate_dir)
         if key not in reached_cache:
             contents = {name: blob_cache[tree_files[name]] for name in sources[key] if tree_files[name] in blob_cache}
+            complete_cache[key] = len(contents) == len(sources[key])
             reached_cache[key] = module_reached_builds(
                 revision, crate_dir, tree_files, brace_end, contents=contents,
             )
+        if not prefer_production and not complete_cache[key]:
+            return set()
         builds = reached_cache[key].get(path)
         if not builds:
             return set()

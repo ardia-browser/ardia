@@ -9,10 +9,6 @@ windows_tar() {
   fi
 }
 
-if [[ $1 == unpack && ${NATIVE_CACHE_TAR:-} == true ]]; then
-  rm -f cache.tar
-fi
-
 if [[ $1 == unpack && -f $archive.zst ]]; then
   archive+=.zst
 fi

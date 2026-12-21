@@ -2952,39 +2952,15 @@ test("Windows Defender timeout only terminates the matching native worker tree",
   }
 });
 
-test("Windows Cargo restores let actions/cache use System32 tar without overwriting a workspace archive", (t) => {
-  const { steps } = YAML.parse(repoFile(".github/actions/rust-env/action.yml")).runs;
-  const key = steps.find((step) => step.id === "key");
-  for (const id of ["main-cache", "cache"]) {
-    const { env } = steps.find((step) => step.id === id);
-    assert.equal(env.ProgramFiles, "${{ steps.key.outputs.cache_program_files }}");
-    assert.equal(env.PATH, "${{ steps.key.outputs.restore_path }}");
-  }
-  assert.equal(steps.find((step) => step.name === "Unpack Windows Cargo cache").env.NATIVE_CACHE_TAR, "${{ steps.key.outputs.native_cache_tar }}");
-  const dir = mkdtempSync(join(tmpdir(), "windows tar "));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const probe = (native) => {
-    const env = { ...process.env, RUNNER_OS: "Windows", SYSTEMROOT: dir, PROGRAMFILES: "C:/Program Files",
-      PREFIX: "gpui-win-app-test", LOCK: "lock", TOOLCHAIN: "1.100.0", GITHUB_OUTPUT: join(dir, "output") };
-    writeFileSync(env.GITHUB_OUTPUT, "");
-    const result = spawnSync("bash", ["-ec", key.run], { encoding: "utf8", cwd: dir, env });
-    assert.equal(result.status, 0, result.stderr);
-    const outputs = readFileSync(env.GITHUB_OUTPUT, "utf8").split("\n");
-    assert.ok(outputs.includes("cache_program_files=" + (native ? dir : env.PROGRAMFILES)));
-    assert.equal(outputs.some((line) => line.startsWith("restore_path=" + dir + "\\System32;")), native);
-    assert.equal(outputs.includes("native_cache_tar=true"), native);
-  };
-  probe(false);
-  mkdirSync(join(dir, "System32"));
-  writeFileSync(join(dir, "System32/tar.exe"), "", { mode: 0o755 });
-  probe(true);
-  writeFileSync(join(dir, "cache.tar"), "existing");
-  probe(false);
-});
-
 test("Windows package cache restores host and target fingerprints without rebuilding or hiding edits", (t) => {
   const { steps } = YAML.parse(workflow("windows.yml")).jobs["gpui-x64-build"];
   const cache = windowsCacheScripts(steps);
+  const action = YAML.parse(repoFile(".github/actions/rust-env/action.yml"));
+  const tarOptions = "--blocking-factor=2048 --read-full-records";
+  for (const id of ["main-cache", "cache"]) {
+    assert.equal(action.runs.steps.find((step) => step.id === id).env.TAR_OPTIONS,
+      "${{ runner.os == 'Windows' && '" + tarOptions + "' || env.TAR_OPTIONS }}");
+  }
   const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
   const restore = steps.find((step) => step.run?.includes("gpui-cache-times.py restore")).run;
   if (spawnSync("bash", ["-c", "command -v git && command -v tar && command -v zstd && python3 --version && cargo --version && rustc --version"]).status !== 0) {
@@ -3053,9 +3029,11 @@ PYTHON
     test -f "$HOME/.cargo/registry/cache/marker"
     tar --format=pax -cf - target | ZSTD_CLEVEL="${save.env.ZSTD_CLEVEL}" zstd -T2 -q > cache.zst
     mv target packed
-    zstd -dq --force -o cache.tar cache.zst
-    System32/tar.exe -xf cache.tar -P -C "$PWD"
-    export NATIVE_CACHE_TAR=true
+    if tar --version | grep -q "GNU tar"; then
+      TAR_OPTIONS="${tarOptions}" tar -xf cache.zst -P -C "$PWD" --force-local --use-compress-program "zstd -d"
+    else
+      zstd -dc cache.zst | tar -xf -
+    fi
     mkdir -p "$HOME/.cargo/registry/index"
     echo 0 > sources.status
     touch sources.log lib.rs build.rs
@@ -3064,7 +3042,6 @@ PYTHON
     test -f "$HOME/.cargo/git/db/repo/HEAD"
     python() { test -f target/debug/.fingerprint/legacy/dep-lib-marker && python3 "$@"; }
     ${restore}
-    test ! -e cache.tar
     metadata > after
     diff -u before after
     mv target restored

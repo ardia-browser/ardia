@@ -127,17 +127,7 @@ runs:
           if [ -n "${FALLBACK_PREFIX:-}" ]; then
             echo "fallback_base=$FALLBACK_PREFIX$suffix"
           fi
-          restore_path=$PATH
           if [[ ${RUNNER_OS:-} == Windows ]]; then
-            if command -v cygpath >/dev/null; then restore_path=$(cygpath -wp "$PATH"); fi
-            system_root=${SYSTEMROOT:-${SystemRoot:-C:/Windows}}
-            if [[ -x ${system_root//\\//}/System32/tar.exe && ! -e cache.tar && ! -L cache.tar ]]; then
-              restore_path="$system_root\System32;$restore_path"
-              echo "cache_program_files=$system_root"
-              echo "native_cache_tar=true"
-            else
-              echo "cache_program_files=${PROGRAMFILES:-${ProgramFiles:-C:/Program Files}}"
-            fi
             if [[ $PREFIX == gpui-win-app-* ]]; then
               echo "previous_base=$PREFIX$suffix-tar-v1"
               suffix+="-tar-zstd-v2"
@@ -146,7 +136,6 @@ runs:
               suffix+="-tar-v1"
             fi
           fi
-          echo "restore_path=$restore_path"
           echo "suffix=$suffix"
           echo "base=$PREFIX$suffix"
           echo "legacy=$PREFIX${XCODE:+-$XCODE}-$LOCK"
@@ -247,8 +236,6 @@ runs:
       if: inputs.restore_cargo_cache == 'true' && github.event_name == 'pull_request'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       env:
-        ProgramFiles: ${{ steps.key.outputs.cache_program_files }}
-        PATH: ${{ steps.key.outputs.restore_path }}
         TAR_OPTIONS: ${{ runner.os == 'Windows' && '--blocking-factor=2048 --read-full-records' || env.TAR_OPTIONS }}
       with:
         path: ${{ inputs.cache_path }}
@@ -258,8 +245,6 @@ runs:
       if: inputs.restore_cargo_cache == 'true' && steps.main-cache.outputs.cache-matched-key == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       env:
-        ProgramFiles: ${{ steps.key.outputs.cache_program_files }}
-        PATH: ${{ steps.key.outputs.restore_path }}
         TAR_OPTIONS: ${{ runner.os == 'Windows' && '--blocking-factor=2048 --read-full-records' || env.TAR_OPTIONS }}
       with:
         path: ${{ inputs.cache_path }}
@@ -277,7 +262,6 @@ runs:
       shell: bash
       env:
         CACHE_PATHS: ${{ inputs.cache_path }}
-        NATIVE_CACHE_TAR: ${{ steps.key.outputs.native_cache_tar }}
       run: bash "$GITHUB_ACTION_PATH/windows-cache.sh" unpack
     - id: policy
       shell: bash

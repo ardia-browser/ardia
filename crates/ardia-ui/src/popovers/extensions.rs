@@ -11,6 +11,7 @@ use crate::host_data::ExtensionPopupView;
 use crate::primitives::controls::{CardTone, card_surface};
 use crate::scale::px;
 use crate::window::chrome::Chrome;
+use crate::window::layout::Rect;
 use ardia_theme::tokens::radius;
 
 pub const POPUP_SLOT: &str = "extension-popup";
@@ -22,6 +23,15 @@ pub const WEB_STORE_URL: &str = "https://chromewebstore.google.com/category/exte
 
 crate::window::forget::window_state! {
     static ANCHORS: HashMap<(WindowId, String), Bounds<Pixels>>;
+}
+
+pub(crate) fn point_anchor(point: gpui::Point<Pixels>) -> Rect {
+    Rect::new(
+        crate::scale::points(point.x),
+        crate::scale::points(point.y),
+        0.0,
+        0.0,
+    )
 }
 
 pub fn record_anchor(window: &WindowId, slot: &str, bounds: Bounds<Pixels>) -> bool {
@@ -169,14 +179,23 @@ pub fn extension_popup(
 ) -> AnyElement {
     let (width, height) = popup_size(popup, window_scale);
     let width = fitted_width(width, window_width);
-    let anchor = anchor_of(&c.window.id, &popup.extension_id)
-        .map(|bounds| {
-            (
-                crate::scale::points(bounds.origin.x),
-                crate::scale::points(bounds.origin.y),
-                crate::scale::points(bounds.size.width),
-                crate::scale::points(bounds.size.height),
-            )
+    let active = c.active;
+    let in_split = active.is_some_and(|tab| c.state.split_of(tab.id.as_str()).is_some());
+    let anchor = popup
+        .anchor
+        .map(|anchor| (anchor.x, anchor.y, anchor.w, anchor.h))
+        .or_else(|| {
+            (!in_split)
+                .then(|| anchor_of(&c.window.id, &popup.extension_id))
+                .flatten()
+                .map(|bounds| {
+                    (
+                        crate::scale::points(bounds.origin.x),
+                        crate::scale::points(bounds.origin.y),
+                        crate::scale::points(bounds.size.width),
+                        crate::scale::points(bounds.size.height),
+                    )
+                })
         })
         .unwrap_or_else(|| fallback_anchor(c.layout, width, window_width));
     let (left, top) = popup_origin(anchor, width, window_width);
@@ -221,6 +240,7 @@ mod tests {
     fn popup(size: (f32, f32), sized: bool) -> ExtensionPopupView {
         ExtensionPopupView {
             extension_id: "x".into(),
+            anchor: None,
             name: "X".into(),
             view: None,
             size,

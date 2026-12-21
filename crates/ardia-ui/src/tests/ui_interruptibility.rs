@@ -527,31 +527,31 @@ fn unit_interruptibility_of_group_box_selected_pill_scroll_edge_profile_pager_pl
     assert!(edge.alpha(ms(65), false) < e_mid);
 
     let mut panel = SitePanelMotion::default();
-    let f0 = panel.update(Some(&Popover::SiteControls), t0, false);
+    let f0 = panel.update(Some(&Popover::SiteControls), None, t0, false);
     assert_eq!(f0.active, Some((Popover::SiteControls, 0.0)));
-    let f1 = panel.update(Some(&Popover::SiteControls), ms(25), false);
+    let f1 = panel.update(Some(&Popover::SiteControls), None, ms(25), false);
     let p_open = f1.active.as_ref().expect("opening").1;
     assert!(p_open > 0.1 && p_open < 0.9, "{p_open}");
-    let f2 = panel.update(None, ms(25), false);
+    let f2 = panel.update(None, None, ms(25), false);
     let p_close_start = f2.active.as_ref().expect("closing").1;
     assert!((p_close_start - p_open).abs() < 1e-4);
-    let f3 = panel.update(None, ms(50), false);
+    let f3 = panel.update(None, None, ms(50), false);
     let p_closing = f3.active.as_ref().expect("mid-close").1;
     assert!(p_closing < p_close_start);
-    let f4 = panel.update(Some(&Popover::SiteControls), ms(50), false);
+    let f4 = panel.update(Some(&Popover::SiteControls), None, ms(50), false);
     let p_reopen = f4.active.as_ref().expect("reopening").1;
     assert!((p_reopen - p_closing).abs() < 1e-4);
-    let _ = panel.update(Some(&Popover::SiteControls), ms(300), false);
-    let sw1 = panel.update(Some(&Popover::Zoom), ms(300), false);
+    let _ = panel.update(Some(&Popover::SiteControls), None, ms(300), false);
+    let sw1 = panel.update(Some(&Popover::Zoom), None, ms(300), false);
     assert_eq!(sw1.active, Some((Popover::Zoom, 0.0)));
     assert_eq!(sw1.leaving, Some((Popover::SiteControls, 1.0)));
-    let sw2 = panel.update(Some(&Popover::Zoom), ms(350), false);
+    let sw2 = panel.update(Some(&Popover::Zoom), None, ms(350), false);
     let site_leaving_at = sw2.leaving.as_ref().expect("site controls still closing").1;
     assert!(
         site_leaving_at > 0.1 && site_leaving_at < 0.9,
         "{site_leaving_at}"
     );
-    let sw3 = panel.update(Some(&Popover::SiteControls), ms(350), false);
+    let sw3 = panel.update(Some(&Popover::SiteControls), None, ms(350), false);
     let site_returned = sw3.active.as_ref().expect("site controls recovered").1;
     assert!(
         (site_returned - site_leaving_at).abs() < 1e-4,

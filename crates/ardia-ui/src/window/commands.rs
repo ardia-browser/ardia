@@ -229,10 +229,22 @@ impl BrowserWindowView {
             }
             return;
         }
-        let Some(tab) = page.filter(|t| !t.url.is_empty()) else {
+        if let Some(tab) = page {
+            self.copy_tab_url(&tab, markdown, window, cx);
+        }
+    }
+
+    pub(crate) fn copy_tab_url(
+        &mut self,
+        tab: &Tab,
+        markdown: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if tab.url.is_empty() {
             return;
-        };
-        let Some(text) = link_text(&[tab.as_ref()], markdown) else {
+        }
+        let Some(text) = link_text(&[tab], markdown) else {
             return;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));

@@ -21,6 +21,7 @@ pub enum MenuTarget {
     NewTab,
     CastSource(TabId),
     Extensions,
+    ToolbarExtensions(TabId, Point<Pixels>),
     Extension(String),
     CastRoutes,
     Download(String),
@@ -91,6 +92,10 @@ pub enum Msg {
     Cast(CastCommand),
     Share(TabId),
     CopyScreenshot(TabId),
+    CopyTabUrl {
+        tab: TabId,
+        markdown: bool,
+    },
     Download {
         id: String,
         command: DownloadCommand,
@@ -132,6 +137,11 @@ pub enum Msg {
     Extension {
         tab: TabId,
         extension: String,
+    },
+    ExtensionAt {
+        tab: TabId,
+        extension: String,
+        anchor: crate::window::layout::Rect,
     },
     PinExtension {
         extension: String,
@@ -190,6 +200,11 @@ pub enum Msg {
         text: Option<String>,
     },
     TogglePopover(Popover),
+    ToggleToolbarPopover {
+        tab: TabId,
+        popover: Popover,
+        anchor: crate::window::hover_hold::ToolbarPopoverAnchor,
+    },
     PickSuggestion(usize),
     Panel(crate::omnibox::PanelMsg),
     NewTabInGroup(GroupId),
@@ -208,6 +223,7 @@ pub enum Msg {
         alternate: bool,
     },
     UrlHover(bool),
+    ToolbarUrlHover(TabId, bool),
     UrlButtonsHover(bool),
     CloseOverlays,
     Menu(Option<(MenuTarget, Point<Pixels>)>),
@@ -275,6 +291,19 @@ impl Msg {
 
     pub fn command(id: &'static str) -> Msg {
         Msg::Command(SharedString::new_static(id))
+    }
+
+    pub(crate) fn at_extension_anchor(self, anchor: crate::window::layout::Rect) -> Self {
+        match self {
+            Self::Extension { tab, extension } | Self::ExtensionAt { tab, extension, .. } => {
+                Self::ExtensionAt {
+                    tab,
+                    extension,
+                    anchor,
+                }
+            }
+            other => other,
+        }
     }
 
     pub fn deliver(
@@ -360,10 +389,23 @@ impl Msg {
                 prompt,
                 action,
             }),
-            Msg::Extension { tab, extension } => {
+            Msg::Extension {
+                ref tab,
+                ref extension,
+            }
+            | Msg::ExtensionAt {
+                ref tab,
+                ref extension,
+                ..
+            } => {
+                let anchor = match self {
+                    Msg::ExtensionAt { anchor, .. } => Some(anchor),
+                    _ => None,
+                };
                 host.extension_command(crate::host::ExtensionCommand::ExecuteAction {
-                    tab,
-                    extension_id: extension,
+                    tab: tab.clone(),
+                    extension_id: extension.clone(),
+                    anchor,
                 });
             }
             Msg::PinExtension { extension, pinned } => match window {

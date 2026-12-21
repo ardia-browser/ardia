@@ -403,6 +403,7 @@ impl BrowserWindowView {
                                 crate::host::ExtensionCommand::ExecuteAction {
                                     tab: tab.id.clone(),
                                     extension_id: id,
+                                    anchor: None,
                                 },
                             );
                         }

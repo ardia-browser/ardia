@@ -1,6 +1,10 @@
 use super::*;
 
 impl MockUiHost {
+    pub fn take_extension_anchor(&self) -> Option<crate::window::layout::Rect> {
+        self.recorded.lock().last_extension_anchor.take()
+    }
+
     pub fn set_extension_install(&self, window: WindowId, install: ExtensionInstallView) {
         self.recorded.lock().installs.insert(window, install);
         self.signal.emit(HostTopics::EXTENSIONS);
@@ -38,6 +42,7 @@ impl MockUiHost {
                         popup.size,
                         popup.content_scale,
                         popup.sized,
+                        popup.anchor,
                     ),
                 ),
                 None => recorded.popups.remove(&window),

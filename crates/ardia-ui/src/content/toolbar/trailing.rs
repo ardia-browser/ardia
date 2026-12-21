@@ -363,11 +363,15 @@ fn extension_actions(
                     .on_click({
                         let emit = c.emit.clone();
                         let pressed = bar.pressed;
+                        let tab = tab.id.clone();
                         move |event, window, cx| {
                             note_press(pressed);
                             emit.send(
                                 Msg::Menu(Some((
-                                    crate::msg::MenuTarget::Extensions,
+                                    crate::msg::MenuTarget::ToolbarExtensions(
+                                        tab.clone(),
+                                        event.position(),
+                                    ),
                                     event.position(),
                                 ))),
                                 window,

@@ -6,6 +6,7 @@ use ardia_state::extension_rules::ExtensionInstallSource;
 use ardia_state::{ProfileId, TabId, WindowId};
 use ardia_ui::host_data::{ExtensionItem, ExtensionList, ExtensionPopupView, HostTopics};
 use ardia_ui::primitives::favicon::{PreparedImage, encoded_data_uri, prepared_data_uri};
+use ardia_ui::window::layout::Rect;
 use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
@@ -200,6 +201,7 @@ pub struct SidePanelEntry {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PopupEntry {
     pub extension_id: String,
+    pub anchor: Option<Rect>,
     pub name: String,
     pub engine_tab: EngineTabId,
     pub opened_on: TabId,
@@ -952,7 +954,12 @@ impl AppCoordinator {
         });
     }
 
-    pub(crate) fn run_extension_action(&self, tab: &TabId, extension_id: &str) {
+    pub(crate) fn run_extension_action(
+        &self,
+        tab: &TabId,
+        extension_id: &str,
+        anchor: Option<Rect>,
+    ) {
         let Some(window) = self.window_of(tab) else {
             return;
         };
@@ -966,9 +973,9 @@ impl AppCoordinator {
         if same {
             return;
         }
-        let Some(engine_tab) =
-            self.extension_action_tab(tab, || PendingExtension::Action(extension_id.to_owned()))
-        else {
+        let Some(engine_tab) = self.extension_action_tab(tab, || {
+            PendingExtension::Action(extension_id.to_owned(), anchor)
+        }) else {
             return;
         };
         let Some(engine) = self.engine() else {
@@ -976,7 +983,7 @@ impl AppCoordinator {
         };
         match engine.execute_extension_action(engine_tab, extension_id) {
             Ok(result) if result == "popup" => {
-                self.open_extension_popup(&window, tab, extension_id)
+                self.open_extension_popup(&window, tab, extension_id, anchor)
             }
             Ok(result) if result == "sidePanel" => {
                 self.flip_side_panel_on(&window, Some(tab.clone()), extension_id)
@@ -987,7 +994,13 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn open_extension_popup(&self, window: &WindowId, tab: &TabId, extension_id: &str) {
+    pub(crate) fn open_extension_popup(
+        &self,
+        window: &WindowId,
+        tab: &TabId,
+        extension_id: &str,
+        anchor: Option<Rect>,
+    ) {
         let (Some(engine_tab), Some(engine), Some(engine_window), Some(profile)) = (
             self.engine_tab(tab),
             self.engine(),
@@ -1066,6 +1079,7 @@ impl AppCoordinator {
                 window.clone(),
                 PopupEntry {
                     extension_id: extension_id.to_owned(),
+                    anchor,
                     name,
                     engine_tab: opened,
                     opened_on: tab.clone(),
@@ -1098,6 +1112,7 @@ impl AppCoordinator {
         });
         Some(ExtensionPopupView {
             extension_id: entry.extension_id,
+            anchor: entry.anchor,
             name: entry.name,
             view,
             size: entry.size,

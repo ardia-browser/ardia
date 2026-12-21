@@ -17,6 +17,7 @@ fn target_exists(state: &BrowserState, target: &MenuTarget) -> bool {
         | MenuTarget::Tab(tab)
         | MenuTarget::Reload(tab)
         | MenuTarget::UrlBar(tab, _)
+        | MenuTarget::ToolbarExtensions(tab, _)
         | MenuTarget::SplitPane(tab)
         | MenuTarget::CastSource(tab) => state.tab(tab.as_str()).is_some(),
         MenuTarget::Group(group) | MenuTarget::StripFolder(group) => {

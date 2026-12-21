@@ -89,7 +89,10 @@ fn actions(c: &Chrome, tab: &Tab, data: &SitePanel) -> Vec<ActionSpec> {
         symbol: "link",
         title: "Copy Clean Link",
         on: false,
-        msgs: closing(vec![Msg::command("copyUrl")]),
+        msgs: closing(vec![Msg::CopyTabUrl {
+            tab: tab.id.clone(),
+            markdown: false,
+        }]),
     });
     if web {
         actions.push(ActionSpec {
@@ -97,7 +100,7 @@ fn actions(c: &Chrome, tab: &Tab, data: &SitePanel) -> Vec<ActionSpec> {
             symbol: "text.magnifyingglass",
             title: "Find on Page",
             on: false,
-            msgs: closing(vec![Msg::Find(FindMsg::Open)]),
+            msgs: closing(vec![Msg::FindIn(tab.id.clone(), FindMsg::Open)]),
         });
     }
     if video {

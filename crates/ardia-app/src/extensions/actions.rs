@@ -1,12 +1,13 @@
 use ardia_engine::EngineTabId;
 use ardia_state::{TabId, WindowId};
+use ardia_ui::window::layout::Rect;
 
 use crate::coordinator::AppCoordinator;
 use crate::new_tab_pages::shows_bare_new_tab;
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum PendingExtension {
-    Action(String),
+    Action(String, Option<Rect>),
     SidePanel(String),
 }
 
@@ -55,7 +56,7 @@ impl AppCoordinator {
             return;
         }
         match *pending {
-            PendingExtension::Action(id) => self.run_extension_action(tab, &id),
+            PendingExtension::Action(id, anchor) => self.run_extension_action(tab, &id, anchor),
             PendingExtension::SidePanel(id) => {
                 self.flip_side_panel_on(window, Some(tab.clone()), &id)
             }
@@ -72,11 +73,11 @@ impl AppCoordinator {
             && state.shown_peek(origin.window_id.as_str()).is_none()
         {
             if active.profile_id == origin.profile_id {
-                self.run_extension_action(&active.id, extension_id);
+                self.run_extension_action(&active.id, extension_id, None);
             }
             return;
         }
-        self.run_extension_action(source, extension_id);
+        self.run_extension_action(source, extension_id, None);
     }
 
     pub(crate) fn flip_side_panel(&self, window: &WindowId, extension_id: &str) {

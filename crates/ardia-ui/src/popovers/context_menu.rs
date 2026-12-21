@@ -737,6 +737,9 @@ pub fn target_entries(c: &Chrome, target: &MenuTarget) -> Option<Vec<MenuEntry>>
             c, tab,
         )),
         MenuTarget::Extensions => Some(crate::popovers::extension_menus::overflow_entries(c)),
+        MenuTarget::ToolbarExtensions(tab, at) if c.is_active(tab) => Some(
+            crate::popovers::extension_menus::overflow_entries_at(c, Some(tab), Some(*at)),
+        ),
         MenuTarget::Extension(id) => {
             Some(crate::popovers::extension_menus::extension_entries(c, id))
         }
@@ -861,6 +864,7 @@ fn reads_outside_state(target: &MenuTarget) -> bool {
             | MenuTarget::CastSource(_)
             | MenuTarget::CastRoutes
             | MenuTarget::Extensions
+            | MenuTarget::ToolbarExtensions(..)
             | MenuTarget::Extension(_)
     )
 }

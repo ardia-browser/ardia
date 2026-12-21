@@ -1,14 +1,22 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use ardia_state::windows::Popover;
+use ardia_state::{TabId, windows::Popover};
 use gpui::Window;
 
 use crate::primitives::tokens::{Curve, duration};
+use crate::window::layout::Rect;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SitePanelAnchor {
+    pub tab: TabId,
+    pub bounds: Rect,
+}
 
 #[derive(Clone, Debug)]
 struct PanelFade {
     popover: Popover,
+    anchor: Option<SitePanelAnchor>,
     from: f32,
     to: f32,
     started: Instant,
@@ -34,6 +42,7 @@ impl PanelFade {
         };
         Self {
             popover,
+            anchor: None,
             from,
             to,
             started: now,
@@ -56,6 +65,16 @@ impl PanelFade {
     fn running(&self, now: Instant, still: bool) -> bool {
         !still && !self.span.is_zero() && now.saturating_duration_since(self.started) < self.span
     }
+
+    fn matches(&self, popover: &Popover, anchor: Option<&SitePanelAnchor>) -> bool {
+        &self.popover == popover
+            && self.anchor.as_ref().map(|anchor| &anchor.tab) == anchor.map(|anchor| &anchor.tab)
+    }
+
+    fn anchored(mut self, anchor: Option<SitePanelAnchor>) -> Self {
+        self.anchor = anchor;
+        self
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -68,13 +87,22 @@ pub struct SitePanelMotion {
 pub struct SitePanelFrame {
     pub active: Option<(Popover, f32)>,
     pub leaving: Option<(Popover, f32)>,
+    pub active_anchor: Option<SitePanelAnchor>,
+    pub leaving_anchor: Option<SitePanelAnchor>,
+    pub active_open: bool,
     pub running: bool,
 }
 
 impl SitePanelMotion {
-    pub fn update(&mut self, shown: Option<&Popover>, now: Instant, still: bool) -> SitePanelFrame {
+    pub fn update(
+        &mut self,
+        shown: Option<&Popover>,
+        anchor: Option<SitePanelAnchor>,
+        now: Instant,
+        still: bool,
+    ) -> SitePanelFrame {
         match (self.active.as_mut(), shown) {
-            (Some(cur), Some(next)) if &cur.popover == next => {
+            (Some(cur), Some(next)) if cur.matches(next, anchor.as_ref()) => {
                 if cur.to < 0.5 {
                     let at = cur.value(now, still);
                     *cur = PanelFade::start(
@@ -87,24 +115,28 @@ impl SitePanelMotion {
                         still,
                     );
                 }
+                cur.anchor = anchor;
             }
             (Some(cur), Some(next)) => {
                 let recovered = self
                     .leaving
                     .as_ref()
-                    .filter(|leaving| &leaving.popover == next)
+                    .filter(|leaving| leaving.matches(next, anchor.as_ref()))
                     .map_or(0.0, |leaving| leaving.value(now, still));
                 let at = cur.value(now, still);
                 if at > 0.0 && !still {
-                    self.leaving = Some(PanelFade::start(
-                        cur.popover.clone(),
-                        at,
-                        0.0,
-                        duration::fast(),
-                        Curve::Exit,
-                        now,
-                        still,
-                    ));
+                    self.leaving = Some(
+                        PanelFade::start(
+                            cur.popover.clone(),
+                            at,
+                            0.0,
+                            duration::fast(),
+                            Curve::Exit,
+                            now,
+                            still,
+                        )
+                        .anchored(cur.anchor.clone()),
+                    );
                 } else {
                     self.leaving = None;
                 }
@@ -116,22 +148,26 @@ impl SitePanelMotion {
                     Curve::Enter,
                     now,
                     still,
-                );
+                )
+                .anchored(anchor);
             }
             (None, Some(next)) => {
                 let recovered = self
                     .leaving
-                    .take_if(|leaving| &leaving.popover == next)
+                    .take_if(|leaving| leaving.matches(next, anchor.as_ref()))
                     .map_or(0.0, |leaving| leaving.value(now, still));
-                self.active = Some(PanelFade::start(
-                    next.clone(),
-                    recovered,
-                    1.0,
-                    duration::base(),
-                    Curve::Enter,
-                    now,
-                    still,
-                ));
+                self.active = Some(
+                    PanelFade::start(
+                        next.clone(),
+                        recovered,
+                        1.0,
+                        duration::base(),
+                        Curve::Enter,
+                        now,
+                        still,
+                    )
+                    .anchored(anchor),
+                );
             }
             (Some(cur), None) => {
                 if cur.to > 0.5 {
@@ -144,7 +180,8 @@ impl SitePanelMotion {
                         Curve::Exit,
                         now,
                         still,
-                    );
+                    )
+                    .anchored(cur.anchor.clone());
                 }
                 if !cur.running(now, still) && cur.value(now, still) <= 0.0 {
                     self.active = None;
@@ -169,6 +206,9 @@ impl SitePanelMotion {
                 .leaving
                 .as_ref()
                 .map(|p| (p.popover.clone(), p.value(now, still))),
+            active_anchor: self.active.as_ref().and_then(|fade| fade.anchor.clone()),
+            leaving_anchor: self.leaving.as_ref().and_then(|fade| fade.anchor.clone()),
+            active_open: self.active.as_ref().is_some_and(|fade| fade.to > 0.5),
             running,
         }
     }
@@ -181,6 +221,7 @@ crate::window::forget::window_state! {
 pub fn site_panels(
     window_key: &str,
     popover: Option<&Popover>,
+    anchor: Option<SitePanelAnchor>,
     immediate: bool,
     now: Instant,
     window: &mut Window,
@@ -192,10 +233,45 @@ pub fn site_panels(
             .borrow_mut()
             .entry(window_key.to_owned())
             .or_default()
-            .update(shown, now, still)
+            .update(shown, anchor, now, still)
     });
     if frame.running {
         window.request_animation_frame();
     }
     frame
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn site_controls_keep_their_latest_owner_and_anchor_when_replaced() {
+        let mut motion = SitePanelMotion::default();
+        let start = Instant::now();
+        let moved = start + Duration::from_secs(1);
+        let left = SitePanelAnchor {
+            tab: TabId::new("left"),
+            bounds: Rect::new(120., 8., 20., 20.),
+        };
+        let resized = SitePanelAnchor {
+            bounds: Rect::new(220., 8., 20., 20.),
+            ..left.clone()
+        };
+        let right = SitePanelAnchor {
+            tab: TabId::new("right"),
+            bounds: Rect::new(620., 8., 20., 20.),
+        };
+        let kind = Some(&Popover::SiteControls);
+        motion.update(kind, Some(left), start, false);
+        let open = motion.update(kind, Some(resized.clone()), moved, false);
+        assert_eq!(open.active_anchor, Some(resized.clone()));
+        let closed = motion.update(None, None, moved, false);
+        assert_eq!(closed.active_anchor, Some(resized.clone()));
+        assert!(!closed.active_open);
+        let switched = motion.update(kind, Some(right.clone()), moved, false);
+        assert_eq!(switched.leaving_anchor, Some(resized));
+        assert_eq!(switched.active_anchor, Some(right));
+        assert!(switched.active_open);
+    }
 }

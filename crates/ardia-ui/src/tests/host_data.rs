@@ -210,6 +210,7 @@ fn an_extension_popup_cuts_no_page_hole_until_it_is_sized_and_shown(cx: &mut Tes
     let browser = Browser::open_with(cx, |host| host.enable_page_slots());
     let popup = |sized| ExtensionPopupView {
         extension_id: "a".into(),
+        anchor: None,
         name: "Alpha".into(),
         view: None,
         size: (400.0, 300.0),
@@ -248,6 +249,7 @@ fn an_extension_popup_waits_for_its_size_and_closes_on_escape(cx: &mut TestAppCo
     let browser = Browser::open(cx);
     let popup = |sized| ExtensionPopupView {
         extension_id: "a".into(),
+        anchor: None,
         name: "Alpha".into(),
         view: None,
         size: (2000.0, 300.0),

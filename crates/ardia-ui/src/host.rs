@@ -101,11 +101,12 @@ pub enum ImportCommand {
     NoteStorePagesOpened,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ExtensionCommand {
     ExecuteAction {
         tab: TabId,
         extension_id: String,
+        anchor: Option<crate::window::layout::Rect>,
     },
     SetPinned {
         window: WindowId,

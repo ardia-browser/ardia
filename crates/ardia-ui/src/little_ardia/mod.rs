@@ -510,6 +510,7 @@ impl LittleArdiaWindowView {
                                 crate::host::ExtensionCommand::ExecuteAction {
                                     tab,
                                     extension_id: id,
+                                    anchor: None,
                                 },
                             );
                         }
@@ -771,6 +772,21 @@ impl LittleArdiaWindowView {
             }
             Msg::NativeMenuClosed => cx.notify(),
             Msg::Command(id) => self.run_command(&id, window, cx),
+            Msg::CopyTabUrl { tab, markdown } => {
+                if let Some(page) = self
+                    .state
+                    .active_tab(self.window_id.as_str())
+                    .filter(|page| page.id == tab)
+                {
+                    if markdown {
+                        if let Some(text) = crate::popovers::menu_items::link_text(&[page], true) {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                        }
+                    } else {
+                        self.copy_url(cx);
+                    }
+                }
+            }
             Msg::Find(find) | Msg::FindIn(_, find) => self.find(find, window, cx),
             Msg::Site(msg) => self.site_msg(msg, window, cx),
             Msg::Navigate { tab, input } => {

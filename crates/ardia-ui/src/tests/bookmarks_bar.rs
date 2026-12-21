@@ -1555,6 +1555,7 @@ fn bar_favicons_on_a_light_site_take_the_sites_ink_in_a_dark_window(cx: &mut Tes
             pressed: gpui::black(),
             pill: gpui::black(),
             divider: gpui::black(),
+            glass_fill: gpui::transparent_black(),
         },
     );
     assert_ne!(window_palette.text_secondary, secondary);

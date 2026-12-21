@@ -132,6 +132,7 @@ impl LayerFrame {
                 PaintOperation::LiquidGlass(_)
                 | PaintOperation::VisualEffect(_)
                 | PaintOperation::StartGroup(_)
+                | PaintOperation::StartWarpedGroup(_, _)
                 | PaintOperation::EndGroup => {
                     crate::fast::layers::scene::insert_effect(&mut scene, operation, delta)
                 }
@@ -655,6 +656,7 @@ fn is_effect(operation: &PaintOperation) -> bool {
         PaintOperation::LiquidGlass(_)
             | PaintOperation::VisualEffect(_)
             | PaintOperation::StartGroup(_)
+            | PaintOperation::StartWarpedGroup(_, _)
             | PaintOperation::EndGroup
             | PaintOperation::Primitive(Primitive::Group(_))
     )
@@ -698,6 +700,11 @@ pub(crate) fn translate_operation(
             }
             PaintOperation::StartGroup(style)
         }
+        PaintOperation::StartWarpedGroup(alpha, warp) => {
+            let mut warp = (**warp).clone();
+            warp.stage_bounds = translate_bounds(warp.stage_bounds, delta);
+            PaintOperation::StartWarpedGroup(*alpha, Box::new(warp))
+        }
         PaintOperation::EndGroup => PaintOperation::EndGroup,
     }
 }
@@ -711,6 +718,7 @@ pub(crate) fn insert_effect(
         PaintOperation::LiquidGlass(region) => scene.insert_liquid_glass(region),
         PaintOperation::VisualEffect(region) => scene.insert_visual_effect(region),
         PaintOperation::StartGroup(style) => scene.push_styled_group(style),
+        PaintOperation::StartWarpedGroup(alpha, warp) => scene.push_warped_group(alpha, *warp),
         PaintOperation::EndGroup => scene.pop_group(),
         _ => {}
     }
@@ -741,6 +749,7 @@ pub(crate) fn insert_effect_clipped(
             }
             scene.push_styled_group(style);
         }
+        PaintOperation::StartWarpedGroup(alpha, warp) => scene.push_warped_group(alpha, *warp),
         PaintOperation::EndGroup => scene.pop_group(),
         _ => {}
     }
@@ -776,6 +785,7 @@ pub(crate) fn replay_effect(
             target.insert_visual_effect_or(region, fallback);
         }
         PaintOperation::StartGroup(style) => target.push_styled_group(style),
+        PaintOperation::StartWarpedGroup(alpha, warp) => target.push_warped_group(alpha, *warp),
         PaintOperation::EndGroup => target.pop_group(),
         _ => {}
     }

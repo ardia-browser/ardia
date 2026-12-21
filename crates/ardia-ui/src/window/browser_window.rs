@@ -4375,9 +4375,7 @@ impl BrowserWindowView {
             }
             _ => before,
         };
-        if self.full_screen_page().is_some()
-            || self.state.shown_peek(self.window_id.as_str()).is_some()
-        {
+        if self.full_screen_page().is_some() || self.peek_moves_into(shown_now) {
             return None;
         }
         let native_page = |tab: &TabId| {
@@ -4787,9 +4785,7 @@ impl BrowserWindowView {
                 .natives
                 .attach(&tab.id, false, handle, page_bg, window, cx);
             if let Some(view) = &page {
-                view.set_scales_by_layer(tab.live.peek);
-            }
-            if let Some(view) = &page {
+                crate::window::peek_stage::back_peek_page(view, tab.live.peek, &self.look, window);
                 self.watch_page_focus(&tab.id, view, window, cx);
             }
             let is_peek = tab.live.peek && !tab.live.fullscreen;
@@ -4841,7 +4837,7 @@ impl BrowserWindowView {
                 self.natives
                     .attach(&retiring_slot, false, retiring, background, window, cx);
             if let Some(view) = &retiring {
-                view.set_scales_by_layer(tab.live.peek);
+                crate::window::peek_stage::back_peek_page(view, tab.live.peek, &self.look, window);
             }
             pane.configure(&retiring, !is_peek, hold);
             if retiring.is_some() {
@@ -5767,6 +5763,7 @@ impl BrowserWindowView {
         let report_sheet = self.report_sheet(window, cx);
         self.ui.zoom_bubble = self.site.zoom_bubble;
         self.ui.note_window(window);
+        self.ui.peek_toolbar_preview = self.peek_toolbar_preview(page_full);
         let ui = &self.ui;
         let kept = self.sidebar_state.clone();
         let sections = match &kept {
@@ -5976,11 +5973,13 @@ impl BrowserWindowView {
             .cloned()
             .unwrap_or_else(|| Arc::clone(&browser));
         let drawn_active = drawn.active_tab(self.window_id.as_str()).cloned();
+        let sidebar_ui = ui.without_peek_preview();
         let sidebar_chrome = Chrome {
             drag_source: Default::default(),
             memo: Default::default(),
             state: &drawn,
             window: &drawn_window,
+            ui: &sidebar_ui,
             active: drawn_active.as_ref(),
             sections: &drawn_sections,
             ..chrome

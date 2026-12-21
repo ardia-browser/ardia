@@ -78,6 +78,7 @@ pub(crate) fn tile_hashes(
             PaintOperation::LiquidGlass(_)
             | PaintOperation::VisualEffect(_)
             | PaintOperation::StartGroup(_)
+            | PaintOperation::StartWarpedGroup(_, _)
             | PaintOperation::EndGroup => {
                 for hasher in hashers.values_mut() {
                     hasher.write_u8(3);
@@ -148,6 +149,19 @@ pub(crate) fn part_tile_hashes(
                 if let Some(surface) = style.surface {
                     hasher.write_u64(surface.id);
                     hash_bounds(&surface.bounds, &mut hasher);
+                }
+            }
+            PaintOperation::StartWarpedGroup(alpha, warp) => {
+                hasher.write_u8(7);
+                hash_f32(*alpha, &mut hasher);
+                hasher.write_u64(warp.key);
+                hash_bounds(&warp.stage_bounds, &mut hasher);
+                hash_f32(warp.clip_radius, &mut hasher);
+                hasher.write_u32(warp.mesh.rows);
+                hasher.write_u32(warp.mesh.columns);
+                for point in warp.mesh.from.iter().chain(warp.mesh.to.iter()) {
+                    hash_f32(point.x, &mut hasher);
+                    hash_f32(point.y, &mut hasher);
                 }
             }
             PaintOperation::EndGroup => hasher.write_u8(6),

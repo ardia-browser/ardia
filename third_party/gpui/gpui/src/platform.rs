@@ -1563,6 +1563,17 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     #[allow(missing_docs)]
     fn set_traffic_light_alpha(&self, _alpha: f32) {}
     fn set_native_view_corner_radius(&self, _id: crate::NativeViewId, _radii: Corners<Pixels>) {}
+    #[cfg(target_os = "macos")]
+    #[allow(missing_docs)]
+    fn set_native_view_backing(&self, _id: crate::NativeViewId, _color: Option<crate::Rgba>) {}
+    #[allow(missing_docs)]
+    fn layer_mesh_available(&self) -> bool {
+        false
+    }
+    #[allow(missing_docs)]
+    fn accepts_layer_mesh(&self, _mesh: &crate::LayerMesh) -> bool {
+        false
+    }
     #[allow(missing_docs)]
     fn native_view_frame_shown(&self, _id: crate::NativeViewId) -> Option<bool> {
         None

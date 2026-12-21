@@ -140,6 +140,7 @@ pub(crate) fn lift(content: Scene) -> (Scene, Rc<[Primitive]>) {
             operation @ (PaintOperation::LiquidGlass(_)
             | PaintOperation::VisualEffect(_)
             | PaintOperation::StartGroup(_)
+            | PaintOperation::StartWarpedGroup(_, _)
             | PaintOperation::EndGroup) => crate::fast::layers::scene::insert_effect(
                 &mut rest,
                 &operation,

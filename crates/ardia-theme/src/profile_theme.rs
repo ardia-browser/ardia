@@ -1648,6 +1648,8 @@ mod tests {
         assert_eq!(dark.material.raw(), 29);
         assert_eq!(light.material.raw(), 13);
         assert_eq!(dark.content_fill.to_hex(), "#12121280");
+        assert!(!dark.content_fill.is_opaque());
+        assert!(dark.page_background().is_opaque());
     }
 
     #[test]

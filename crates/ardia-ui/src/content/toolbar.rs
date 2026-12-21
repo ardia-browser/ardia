@@ -25,6 +25,7 @@ use crate::primitives::theme_bridge::hsla;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
+mod band;
 mod edge_motion;
 mod incognito;
 mod little_extensions;
@@ -34,6 +35,8 @@ mod trailing;
 use crate::chrome_slots::{self, SlotId};
 use trailing::{leading_width, slot_needed, trailing, trailing_row};
 
+pub use band::{BAND_MOTION, mix};
+use band::{Band, blend_ink};
 pub use incognito::{
     IncognitoCuePlacement, floating_incognito_overlay, incognito_cue_placement,
     inline_incognito_pill, pane_owns_incognito, shows_incognito_badge,
@@ -92,12 +95,28 @@ pub struct ToolbarInk {
     pub pressed: Hsla,
     pub pill: Hsla,
     pub divider: Hsla,
+    pub glass_fill: Hsla,
+}
+
+fn dark_site_glass_tint(dark: bool) -> Hsla {
+    if dark {
+        gpui::Rgba {
+            r: 118.0 / 255.0,
+            g: 138.0 / 255.0,
+            b: 170.0 / 255.0,
+            a: DARK_SITE_GLASS_FILL,
+        }
+        .into()
+    } else {
+        gpui::transparent_black()
+    }
 }
 
 pub fn site_ink(color: ardia_theme::RgbaColor) -> ToolbarInk {
     let roles = site_toolbar_roles(color);
+    let opaque = color.opaque();
     ToolbarInk {
-        fill: Some(hsla(color.opaque())),
+        fill: Some(hsla(opaque)),
         text: hsla(roles.text),
         secondary: hsla(roles.secondary),
         icon: hsla(roles.icon),
@@ -106,6 +125,7 @@ pub fn site_ink(color: ardia_theme::RgbaColor) -> ToolbarInk {
         pressed: hsla(roles.pressed),
         pill: hsla(roles.pill),
         divider: hsla(roles.divider),
+        glass_fill: dark_site_glass_tint(!opaque.is_light()),
     }
 }
 
@@ -132,7 +152,7 @@ pub fn ink(c: &Chrome) -> ToolbarInk {
     ink_for(c, c.active.map(|tab| tab.as_ref()))
 }
 
-pub fn ink_for(c: &Chrome, tab: Option<&Tab>) -> ToolbarInk {
+fn raw_ink_for(c: &Chrome, tab: Option<&Tab>) -> ToolbarInk {
     let p = c.p;
     let site = tab
         .filter(|tab| c.state.settings.extend_website_color && !tab.url.is_empty())
@@ -156,8 +176,23 @@ pub fn ink_for(c: &Chrome, tab: Option<&Tab>) -> ToolbarInk {
             pressed: p.toolbar_pressed,
             pill: p.url_pill,
             divider: p.divider,
+            glass_fill: dark_site_glass_tint(p.text.l > 0.5),
         },
     }
+}
+
+pub fn ink_for(c: &Chrome, tab: Option<&Tab>) -> ToolbarInk {
+    let base = raw_ink_for(c, tab);
+    let Some((preview_id, blend)) = &c.ui.peek_toolbar_preview else {
+        return base;
+    };
+    if !tab.is_some_and(|current| c.is_active(&current.id)) {
+        return base;
+    }
+    let Some(preview_tab) = c.state.tab(preview_id.as_str()).map(Arc::as_ref) else {
+        return base;
+    };
+    blend_ink(base, raw_ink_for(c, Some(preview_tab)), *blend)
 }
 
 pub fn reload_enabled(tab: &Tab) -> bool {
@@ -696,17 +731,7 @@ pub fn glass_lit(ink: &ToolbarInk, look: &crate::look::Look) -> Hsla {
 }
 
 pub fn glass_rest(ink: &ToolbarInk) -> Hsla {
-    if dark_site_glass(ink) {
-        gpui::Rgba {
-            r: 118.0 / 255.0,
-            g: 138.0 / 255.0,
-            b: 170.0 / 255.0,
-            a: DARK_SITE_GLASS_FILL,
-        }
-        .into()
-    } else {
-        gpui::transparent_black()
-    }
+    ink.glass_fill
 }
 
 pub fn capture_tooltip(camera: bool, microphone: bool, screen: bool) -> String {
@@ -1406,88 +1431,6 @@ pub fn field_load_color_on(c: &Chrome, backdrop: Hsla) -> Hsla {
 }
 
 pub const DIM_MOTION: std::time::Duration = crate::primitives::tokens::duration::BASE;
-pub const BAND_MOTION: std::time::Duration = crate::primitives::tokens::duration::BASE;
-
-#[derive(Clone, Copy)]
-struct Eased {
-    from: Hsla,
-    to: Hsla,
-    start: Option<std::time::Instant>,
-}
-
-pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
-    let (a, b) = (from.to_rgb(), to.to_rgb());
-    gpui::Rgba {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-    .into()
-}
-
-#[derive(IntoElement)]
-struct Band {
-    key: SharedString,
-    color: Option<Hsla>,
-    top_left: f32,
-    top_right: f32,
-}
-
-impl gpui::RenderOnce for Band {
-    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
-        let now = motion_clock::now();
-        let clear = Hsla::transparent_black();
-        let target = self.color.unwrap_or(clear);
-        let state = window.use_keyed_state(self.key, cx, |_, _| Eased {
-            from: target,
-            to: target,
-            start: None,
-        });
-        let reduce = cx.reduce_motion();
-        let shown = state.update(cx, |eased, _| {
-            let want = match self.color {
-                Some(color) => color,
-                None => eased.to.opacity(0.0),
-            };
-            if want != eased.to {
-                let t = eased.start.map_or(1.0, |start| {
-                    crate::primitives::tokens::ease::out_cubic(
-                        now.saturating_duration_since(start).as_secs_f32()
-                            / BAND_MOTION.as_secs_f32(),
-                    )
-                });
-                eased.from = mix(eased.from, eased.to, t);
-                eased.to = want;
-                eased.start = (!reduce).then_some(now);
-            }
-            match eased.start {
-                Some(start) if now.saturating_duration_since(start) < BAND_MOTION => {
-                    let t = now.saturating_duration_since(start).as_secs_f32()
-                        / BAND_MOTION.as_secs_f32();
-                    (
-                        mix(
-                            eased.from,
-                            eased.to,
-                            crate::primitives::tokens::ease::out_cubic(t),
-                        ),
-                        true,
-                    )
-                }
-                _ => (eased.to, false),
-            }
-        });
-        if shown.1 {
-            window.request_animation_frame();
-        }
-        div()
-            .absolute()
-            .inset_0()
-            .rounded_tl(px(self.top_left))
-            .rounded_tr(px(self.top_right))
-            .bg(shown.0)
-    }
-}
 
 pub fn band_corners(radius: f32) -> (f32, f32) {
     (radius, radius)
@@ -1918,9 +1861,15 @@ fn stock_pane_bar(
         .h(px(row.height))
         .child({
             let (top_left, top_right) = band_corners(c.layout.frame.radius);
+            let band_key = if pane.in_split {
+                format!("toolbar-band:{key}")
+            } else {
+                format!("toolbar-band:{window_id}")
+            };
             Band {
-                key: SharedString::from(format!("toolbar-band:{key}")),
+                key: SharedString::from(band_key),
                 color: bar.ink.fill,
+                live: c.ui.peek_toolbar_preview.is_some(),
                 top_left,
                 top_right,
             }
@@ -2200,6 +2149,12 @@ mod tests {
             glass_rest(&site_ink(ardia_theme::RgbaColor::hex(0xF5B0AE))),
             gpui::transparent_black()
         );
+        let light = site_ink(ardia_theme::RgbaColor::hex(0xFFFFFF));
+        let dark = site_ink(ardia_theme::RgbaColor::hex(0x0D1117));
+        let start = blend_ink(light, dark, 0.05);
+        let mid = blend_ink(light, dark, 0.5);
+        assert!(glass_rest(&start).a < 0.02);
+        assert!(glass_rest(&mid).a > 0.05 && glass_rest(&mid).a < DARK_SITE_GLASS_FILL);
     }
 
     #[test]

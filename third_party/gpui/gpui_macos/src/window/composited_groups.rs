@@ -1,12 +1,16 @@
 use super::{
     drawable_budget::{FRAME_DRAWABLE_WAIT, quantize_drawable_size},
     frame_drawable::{Acquisition, FrameRequest},
+    layer_mesh,
     layout_writes::{self, Writer},
-    liquid_glass::{configure_glass, glass_class, new_glass_view, ns_color, transparent_class},
+    liquid_glass::{
+        configure_glass, glass_class, new_glass_view, ns_color, transparent_class,
+        with_disabled_actions,
+    },
 };
 use gpui::{
-    Bounds, CompositedGroup, DevicePixels, LiquidGlassRegion, LiquidGlassStyle, Rgba, ScaledPixels,
-    Size,
+    Bounds, CompositedGroup, DevicePixels, LayerMesh, LiquidGlassRegion, LiquidGlassStyle, Rgba,
+    ScaledPixels, Size,
 };
 use gpui_apple::metal_renderer::DrawablesInUse;
 use objc2::{
@@ -137,6 +141,12 @@ pub(super) struct GroupLayer {
     deadline: Instant,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ContainerWarp {
+    pub(super) clip_radius: f64,
+    pub(super) mesh: LayerMesh,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct SurfaceGlass {
     pub(super) corner_radius: f64,
@@ -207,6 +217,7 @@ pub(super) struct ContainerPlacement {
     viewport: NSRect,
     pub(super) effect_origin: [f64; 2],
     pub(super) alpha: f64,
+    pub(super) warp: Option<ContainerWarp>,
     pub(super) glass: Option<SurfaceGlass>,
     pub(super) glass_frame: Option<[f64; 4]>,
     pub(super) clipped: bool,
@@ -248,12 +259,17 @@ impl CompositedLayout {
                             || (gh - frame[3]).abs() > 0.25
                     });
                     let stage_origin = glass_frame.map_or([0., 0.], |[gx, gy, _, _]| [gx, gy]);
+                    let warp = prepared.group.warp.as_ref().map(|warp| ContainerWarp {
+                        clip_radius: f64::from(warp.clip_radius).max(0.),
+                        mesh: warp.mesh.clone(),
+                    });
                     ContainerPlacement {
                         key: prepared.group.key,
                         viewport: prepared.pixels.viewport(),
                         frame,
                         effect_origin: [x, y],
                         alpha: f64::from(prepared.group.alpha).clamp(0., 1.),
+                        warp,
                         glass: prepared.group.glass.map(|surface| SurfaceGlass {
                             corner_radius: f64::from(surface.corner_radius.0) / scale_factor,
                             tint: surface.tint,
@@ -376,6 +392,7 @@ impl CompositedLayer {
         host: &NSView,
         below: &NSView,
         reorder: bool,
+        compiled_mesh: Option<&layer_mesh::CompiledMesh>,
     ) {
         if reorder
             || unsafe { self.container.superview() }
@@ -454,6 +471,32 @@ impl CompositedLayer {
         }
         if self.container.alphaValue() != placement.alpha {
             self.container.setAlphaValue(placement.alpha);
+        }
+        let warped = placement.warp.is_some()
+            || self
+                .applied
+                .as_ref()
+                .is_some_and(|applied| applied.warp.is_some());
+        let backing: Option<Retained<objc2::runtime::AnyObject>> =
+            unsafe { msg_send![&*self.container, layer] };
+        if warped && let Some(backing) = backing {
+            with_disabled_actions(|| match (&placement.warp, compiled_mesh) {
+                (Some(warp), Some(compiled)) => {
+                    unsafe {
+                        let _: () = msg_send![&*backing, setMasksToBounds: Bool::YES];
+                        let _: () = msg_send![&*backing, setCornerRadius: warp.clip_radius];
+                    }
+                    layer_mesh::apply_compiled(&backing, compiled);
+                }
+                _ => {
+                    layer_mesh::clear(&backing);
+                    unsafe {
+                        let _: () =
+                            msg_send![&*backing, setMasksToBounds: Bool::new(placement.clipped)];
+                        let _: () = msg_send![&*backing, setCornerRadius: 0.0f64];
+                    }
+                }
+            });
         }
         if self
             .applied
@@ -569,6 +612,8 @@ impl ShownSurfaces {
                 let old = &shown.group;
                 !next.effects.is_empty()
                     || !old.effects.is_empty()
+                    || next.warp.is_some()
+                    || old.warp.is_some()
                     || old.key != next.key
                     || old.bounds != next.bounds
                     || old.alpha != next.alpha
@@ -774,11 +819,22 @@ impl CompositedHost {
             .collect()
     }
 
+    pub(super) fn placed_views(&self, layout: &CompositedLayout) -> Vec<(u64, *const NSView)> {
+        layout
+            .containers
+            .iter()
+            .filter_map(|placement| self.layers.iter().find(|layer| layer.key == placement.key))
+            .filter(|layer| layer.applied.is_some())
+            .map(|layer| (layer.key, Retained::as_ptr(&layer.container)))
+            .collect()
+    }
+
     pub(super) fn place(
         &mut self,
         layout: &CompositedLayout,
         host: &NSView,
         gpui_view: &NSView,
+        compiled_meshes: &[(u64, layer_mesh::CompiledMesh)],
     ) -> Vec<Container<'_>> {
         let mut previous = None;
         let mut reorder = false;
@@ -799,7 +855,11 @@ impl CompositedHost {
             let anchor = previous
                 .as_ref()
                 .map_or(gpui_view, |(_, view): &(u64, Retained<NSView>)| &**view);
-            layer.place(placement.clone(), host, anchor, reorder);
+            let compiled = compiled_meshes
+                .iter()
+                .find(|(key, _)| *key == placement.key)
+                .map(|(_, mesh)| mesh);
+            layer.place(placement.clone(), host, anchor, reorder, compiled);
             previous = Some((layer.key, layer.container.clone()));
         }
         self.layers
@@ -854,6 +914,31 @@ fn drawable_fits(
         && texture.pixelFormat() == format
 }
 
+pub(super) fn missing_warped_group(
+    groups: &[CompositedGroup],
+    prepared: &Prepared,
+    window: Size<DevicePixels>,
+) -> bool {
+    groups.iter().any(|group| {
+        group.warp.is_some()
+            && PixelRect::covering(group.bounds, window).is_some()
+            && !prepared
+                .groups
+                .iter()
+                .any(|ready| ready.group.key == group.key)
+    })
+}
+
+pub(super) fn compile_warps(
+    groups: &[PreparedGroup],
+) -> Result<Vec<(u64, layer_mesh::CompiledMesh)>, &'static str> {
+    groups
+        .iter()
+        .filter_map(|prepared| Some((prepared.group.key, prepared.group.warp.as_ref()?)))
+        .map(|(key, warp)| Ok((key, layer_mesh::compile_top_down(&warp.mesh)?)))
+        .collect()
+}
+
 pub(super) fn prepare(
     groups: &[CompositedGroup],
     acquire: impl FnOnce(&[CompositedGroup]) -> Vec<GroupLayer>,
@@ -897,6 +982,15 @@ mod tests {
     use super::*;
     use gpui::{point, size};
 
+    fn settled(layer: GroupLayer) -> PreparedGroup {
+        drop(
+            layer
+                .request
+                .drawable(Instant::now() + std::time::Duration::from_secs(2)),
+        );
+        layer.group
+    }
+
     #[test]
     fn a_gesture_callback_cannot_restart_the_main_drawable_budget() {
         let host = CompositedHost::default();
@@ -933,6 +1027,8 @@ mod tests {
                 tint: None,
             }),
             glass_children: Vec::new(),
+            native_views: Vec::new(),
+            warp: None,
         }
     }
 
@@ -1043,6 +1139,8 @@ mod tests {
                     effects: vec![key],
                     glass: None,
                     glass_children: Vec::new(),
+                    native_views: Vec::new(),
+                    warp: None,
                 },
                 pixels: PixelRect {
                     x: 20,
@@ -1088,6 +1186,8 @@ mod tests {
             bounds: scaled(20., 20., 200., 100.),
             alpha: 0.5,
             effects: vec![7],
+            native_views: Vec::new(),
+            warp: None,
             glass: None,
             glass_children: Vec::new(),
         };
@@ -1100,10 +1200,7 @@ mod tests {
         let prepared = composited.layers_for(std::slice::from_ref(&group), &like, 2., window);
         assert!(composited.incoming.get_mut().is_empty());
         assert!(std::ptr::eq(&*warming, &*composited.layers[0].layer));
-        let groups = prepared
-            .into_iter()
-            .map(|layer| layer.group)
-            .collect::<Vec<_>>();
+        let groups = prepared.into_iter().map(settled).collect::<Vec<_>>();
         let shown = CompositedLayout::new(
             &groups,
             2.,
@@ -1111,7 +1208,38 @@ mod tests {
             composited.preparations(),
             |rect| rect,
         );
-        drop(composited.place(&shown, &host, &gpui_view));
+        drop(composited.place(&shown, &host, &gpui_view, &[]));
+        assert_eq!(composited.placed_keys(), vec![7]);
+        let second = CompositedGroup {
+            key: 8,
+            ..group.clone()
+        };
+        let planned = |order: [&CompositedGroup; 2], composited: &mut CompositedHost| {
+            let groups = composited
+                .layers_for(&order.map(Clone::clone), &like, 2., window)
+                .into_iter()
+                .map(settled)
+                .collect::<Vec<_>>();
+            let layout = CompositedLayout::new(
+                &groups,
+                2.,
+                [0., 0., 400., 300.],
+                composited.preparations(),
+                |rect| rect,
+            );
+            drop(composited.place(&layout, &host, &gpui_view, &[]));
+            composited
+                .placed_views(&layout)
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(planned([&group, &second], &mut composited), vec![7, 8]);
+        assert_eq!(planned([&second, &group], &mut composited), vec![8, 7]);
+        composited.retire_unplaced(&CompositedLayout {
+            planned_after: composited.preparations(),
+            ..shown.clone()
+        });
         assert_eq!(composited.placed_keys(), vec![7]);
         let planned_before_the_next_fade = composited.preparations();
         composited.layers_for(std::slice::from_ref(&group), &like, 2., window);
@@ -1142,6 +1270,8 @@ mod tests {
             unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame] };
         host.addSubview(&gpui_view);
         let group = CompositedGroup {
+            native_views: Vec::new(),
+            warp: None,
             index: 0,
             key: 9,
             bounds: scaled(20., 20., 200., 100.),
@@ -1187,7 +1317,7 @@ mod tests {
             |rect| rect,
         );
         assert_eq!(layout.containers[0].glass.unwrap().corner_radius, 12.);
-        let containers = composited.place(&layout, &host, &gpui_view);
+        let containers = composited.place(&layout, &host, &gpui_view, &[]);
         let container = containers[0].view;
         let content = containers[0].content;
         let subviews = host.subviews();
@@ -1221,15 +1351,15 @@ mod tests {
         let mut moved = layout.clone();
         let writes = GLASS_STYLE_WRITES.get();
         moved.containers[0].alpha = 0.8;
-        composited.place(&moved, &host, &gpui_view);
+        composited.place(&moved, &host, &gpui_view, &[]);
         moved.containers[0].children[0].frame[0] = 12.;
         moved.containers[0].children[0].alpha = 0.75;
-        composited.place(&moved, &host, &gpui_view);
+        composited.place(&moved, &host, &gpui_view, &[]);
         assert_eq!(tile.frame().origin.x, 12.);
         assert_eq!(tile.alphaValue(), 0.75);
         assert_eq!(GLASS_STYLE_WRITES.get(), writes);
         moved.containers[0].children[0].look.corner_radius += 1.;
-        composited.place(&moved, &host, &gpui_view);
+        composited.place(&moved, &host, &gpui_view, &[]);
         assert_eq!(GLASS_STYLE_WRITES.get(), writes + 1);
     }
 
@@ -1299,8 +1429,8 @@ mod tests {
         assert_eq!(layout.containers.len(), 2);
         let mut reversed = layout.clone();
         reversed.containers.reverse();
-        drop(composited.place(&reversed, &host, &gpui_view));
-        let containers = composited.place(&layout, &host, &gpui_view);
+        drop(composited.place(&reversed, &host, &gpui_view, &[]));
+        let containers = composited.place(&layout, &host, &gpui_view, &[]);
         let subviews = host.subviews();
         assert!(std::ptr::eq(
             &*subviews.objectAtIndex(1),
@@ -1403,6 +1533,103 @@ mod tests {
     }
 
     #[test]
+    fn missing_warped_group_detects_skipped_warp_drawables() {
+        let window = size(DevicePixels(200), DevicePixels(200));
+        let mut scene = gpui::Scene::default();
+        assert!(!missing_warped_group(
+            &scene.composited_groups(),
+            &Prepared::none(),
+            window
+        ));
+        let stage = scaled(0., 0., 200., 200.);
+        let mesh = LayerMesh {
+            rows: 1,
+            columns: 1,
+            from: std::sync::Arc::from([
+                point(0., 0.),
+                point(1., 0.),
+                point(0., 1.),
+                point(1., 1.),
+            ]),
+            to: std::sync::Arc::from([point(0., 0.), point(1., 0.), point(0., 1.), point(1., 1.)]),
+        };
+        scene.push_warped_group(
+            1.,
+            gpui::GroupWarp {
+                key: 42,
+                stage_bounds: stage,
+                clip_radius: 10.,
+                mesh,
+            },
+        );
+        scene.insert_primitive(gpui::Quad {
+            order: 0,
+            border_style: gpui::BorderStyle::Solid,
+            bounds: scaled(10., 10., 50., 50.),
+            content_mask: gpui::ContentMask { bounds: stage },
+            background: gpui::red().into(),
+            border_color: gpui::transparent_black(),
+            corner_radii: gpui::Corners::default(),
+            border_widths: gpui::Edges::default(),
+        });
+        scene.pop_group();
+        scene.finish();
+        assert!(scene.has_composited_groups());
+        assert!(missing_warped_group(
+            &scene.composited_groups(),
+            &Prepared::none(),
+            window
+        ));
+    }
+
+    #[test]
+    fn a_warp_outside_the_window_does_not_hold_its_frame() {
+        let stage = scaled(500., 0., 20., 20.);
+        let corners: std::sync::Arc<[_]> =
+            std::sync::Arc::from([point(0., 0.), point(1., 0.), point(0., 1.), point(1., 1.)]);
+        let mut scene = gpui::Scene::default();
+        scene.push_warped_group(
+            1.,
+            gpui::GroupWarp {
+                key: 42,
+                stage_bounds: stage,
+                clip_radius: 0.,
+                mesh: LayerMesh {
+                    rows: 1,
+                    columns: 1,
+                    from: corners.clone(),
+                    to: corners,
+                },
+            },
+        );
+        scene.insert_primitive(gpui::Quad {
+            order: 0,
+            border_style: gpui::BorderStyle::Solid,
+            bounds: stage,
+            content_mask: gpui::ContentMask { bounds: stage },
+            background: gpui::red().into(),
+            border_color: gpui::transparent_black(),
+            corner_radii: gpui::Corners::default(),
+            border_widths: gpui::Edges::default(),
+        });
+        scene.pop_group();
+        scene.finish();
+        assert!(scene.has_composited_groups());
+        let narrow = size(DevicePixels(400), DevicePixels(300));
+        assert!(!missing_warped_group(
+            &scene.composited_groups(),
+            &Prepared::none(),
+            narrow
+        ));
+        let wide = size(DevicePixels(600), DevicePixels(300));
+        assert!(missing_warped_group(
+            &scene.composited_groups(),
+            &Prepared::none(),
+            wide
+        ));
+    }
+
+    #[test]
     fn clipped_glass_surface_masks_container_and_preserves_full_glass_frame() {
         let Some(device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
             return;
@@ -1430,6 +1657,8 @@ mod tests {
                 tint: None,
             }),
             glass_children: Vec::new(),
+            native_views: Vec::new(),
+            warp: None,
         };
         let mut composited = CompositedHost::default();
         let groups = composited
@@ -1450,7 +1679,7 @@ mod tests {
             |rect| rect,
         );
         assert!(layout.containers[0].clipped);
-        let containers = composited.place(&layout, &host, &gpui_view);
+        let containers = composited.place(&layout, &host, &gpui_view, &[]);
         let container = containers[0].view;
         let glass = container.subviews().objectAtIndex(0);
         let masks: Bool = unsafe {

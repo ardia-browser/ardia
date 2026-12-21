@@ -875,7 +875,7 @@ private fun DeckHeader(tab: Tab, title: String, visible: () -> Float, width: Dp,
     val closeFrom = with(density) { (Bar.touchTarget + 24.dp).toPx() }
     val titleReach = with(density) { 60.dp.toPx() }
     val closeShown by remember(closeFrom) { derivedStateOf { visible() >= closeFrom } }
-    Box(Modifier.width(width).height(height)) {
+    Box(Modifier.width(width).height(height).zIndex(1f)) {
         Row(
             modifier = Modifier.layoutWidth { visible() }.height(height).padding(start = 4.dp),
             verticalAlignment = Alignment.CenterVertically,

@@ -3987,8 +3987,17 @@ class ScopeTest(unittest.TestCase):
             app_selectors, "ardia_app", "popup_host::conformance::native_host_matches_the_current_desktop",
         ))
         fs_selectors = gpui.discover_selectors("ardia-fs", platform="windows")
-        for test_name in ("atomic::tests::replaces", "beneath::tests::stays_inside", "opened_file::tests::writes"):
+        for test_name in ("atomic::tests::replaces", "beneath::tests::stays_inside", "opened_file::tests::writes", "durable::tests::replaces"):
             self.assertTrue(gpui.is_selected(fs_selectors, "ardia_fs", test_name), test_name)
+        shell_selectors = gpui.discover_selectors("ardia-shell", platform="windows")
+        self.assertTrue(gpui.is_selected(
+            shell_selectors, "ardia_shell", "loader::tests::directory_source_reads_real_files_under_the_root",
+        ))
+        state_selectors = gpui.discover_selectors("ardia-state", platform="windows")
+        self.assertTrue(gpui.is_selected(state_selectors, "ardia_state", "downloads::tests::tracks_entries"))
+        self.assertTrue(gpui.is_selected(state_selectors, "ardia_state", "persistence::tests::flushes"))
+        sync_selectors = gpui.discover_selectors("ardia-sync", platform="windows")
+        self.assertTrue(gpui.is_selected(sync_selectors, "ardia_sync", "store::durable::tests::writes"))
 
     def test_reverse_closure_does_not_make_a_leaf_edit_a_ui_or_workspace_edit(self):
         self.packages["crates/ardia-import-readers"] = {"name": "ardia-import-readers", "dependencies": []}

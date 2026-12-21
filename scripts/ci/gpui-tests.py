@@ -1836,6 +1836,7 @@ def scan_source_tree(root, platform):
             for base in bases:
                 yield "::".join(filter(None, (base, *parts, *suffix)))
 
+        facade_platform_mod = False
         if "cfg_attr" in text and "path" in text:
             for match in PATH_MOD_DECL.finditer(text):
                 attrs, name = match.groups()
@@ -1844,6 +1845,8 @@ def scan_source_tree(root, platform):
                 paths = planner.module_paths(attrs, test_only=platform == "windows")
                 if any(targets != planner.ALL_OS and selects_platform(targets, platform) for _, targets in paths):
                     prefixes.update(f"{owner}::" for owner in owners(match.start(), name))
+                    if any(bases) and "test" not in attrs:
+                        facade_platform_mod = True
         for match in cfg_attr.finditer(text):
             inner, conditional, condition = match.groups()
             if conditional:
@@ -1859,10 +1862,25 @@ def scan_source_tree(root, platform):
                 break
             followed = mod_after.match(text, match.end())
             if followed:
+                if any(bases) and followed[0].endswith(";") and "test" not in condition:
+                    facade_platform_mod = True
                 for owner in owners(match.start(), followed.group(1)):
                     prefixes.add(f"{owner}::")
                     if platform == "windows" and followed[0].endswith("{"):
                         inline.append((owner, preceding_outer_attrs(text, match.start()) + followed[0][:-1] + brace_body(text, followed.end() - 1)))
+        if platform == "windows" and facade_platform_mod:
+            for match in re.finditer(r'#\[cfg\([^]]*\btest\b[^]]*\)\]', text):
+                followed = mod_after.match(text, match.end())
+                if not followed:
+                    continue
+                mod_pos = match.end() + re.search(r'(?:pub(?:\([^)]*\))?\s+)?mod\b', followed.group(0)).start()
+                attrs = preceding_outer_attrs(text, match.start()) + text[match.start():mod_pos]
+                if ("windows", True) not in planner.attr_builds(attrs):
+                    continue
+                for owner in owners(match.start(), followed.group(1)):
+                    prefixes.add(f"{owner}::")
+                    if followed[0].endswith("{"):
+                        inline.append((owner, attrs + followed[0][mod_pos - match.end():-1] + brace_body(text, followed.end() - 1)))
         if "macro_rules!" in text and f'cfg!(target_os = "{platform}")' in text:
             prefixes.update(f"{base}::" if base else "" for base in bases)
         for match in TEST_FN.finditer(text):

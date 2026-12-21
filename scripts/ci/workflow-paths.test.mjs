@@ -472,10 +472,10 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   const dir = mkdtempSync(join(tmpdir(), "gpui-bundle-cache-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const output = join(dir, "outputs");
-  function run(id, env) {
+  function run(id, env, cwd = dir) {
     writeFileSync(output, "");
-    const result = spawnSync("bash", ["-c", step(id).run], {
-      cwd: dir, encoding: "utf8",
+    const result = spawnSync("bash", ["--norc", "-c", step(id).run], {
+      cwd, encoding: "utf8",
       env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, RUNNER_ENVIRONMENT: "self-hosted", LOCK: "abc", ...env },
     });
     assert.equal(result.status, 0, result.stderr);
@@ -557,8 +557,9 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   const fullScopeExpr = "${{ needs.plan.outputs.full == 'true' && 'full' || '' }}";
   assert.equal(inputs(macos).main_scope_suffix, fullScopeExpr);
   assert.equal(inputs(windows).main_scope_suffix, fullScopeExpr);
-  const plainScope = run("key", { PREFIX: inputs(macos).cache_prefix, XCODE: "27A9275", TOOLCHAIN: "1.100.0" }).main_scope;
-  const fullScope = run("key", { PREFIX: inputs(macos).cache_prefix, XCODE: "27A9275", TOOLCHAIN: "1.100.0", MAIN_SCOPE_SUFFIX: "full" }).main_scope;
+  const plainScope = run("key", { PREFIX: inputs(macos).cache_prefix, XCODE: "27A9275", TOOLCHAIN: "1.100.0" }, REPO).main_scope;
+  const fullScope = run("key", { PREFIX: inputs(macos).cache_prefix, XCODE: "27A9275", TOOLCHAIN: "1.100.0", MAIN_SCOPE_SUFFIX: "full" }, REPO).main_scope;
+  assert.match(plainScope, /^main-abc-[0-9a-f]{12}$/);
   assert.equal(fullScope, `${plainScope}-full`);
   writeFileSync(output, "");
   const badSuffix = spawnSync("bash", ["--norc", "-c", step("key").run], {

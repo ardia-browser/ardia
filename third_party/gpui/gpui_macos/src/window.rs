@@ -2872,12 +2872,8 @@ fn fill_zoom_op(fill: bool, is_filled: bool, supports_fill: bool, can_untile: bo
     if !fill {
         return FillZoomOp::Zoom;
     }
-    if is_filled {
-        if can_untile {
-            FillZoomOp::Untile
-        } else {
-            FillZoomOp::Zoom
-        }
+    if is_filled && can_untile {
+        FillZoomOp::Untile
     } else if supports_fill {
         FillZoomOp::Fill
     } else {
@@ -7789,9 +7785,8 @@ mod tests {
                         let expected = match (fill, is_filled, supports_fill, can_untile) {
                             (false, _, _, _) => FillZoomOp::Zoom,
                             (true, true, _, true) => FillZoomOp::Untile,
-                            (true, true, _, false) => FillZoomOp::Zoom,
-                            (true, false, true, _) => FillZoomOp::Fill,
-                            (true, false, false, _) => FillZoomOp::Zoom,
+                            (true, _, true, _) => FillZoomOp::Fill,
+                            (true, _, false, _) => FillZoomOp::Zoom,
                         };
                         assert_eq!(
                             fill_zoom_op(fill, is_filled, supports_fill, can_untile),

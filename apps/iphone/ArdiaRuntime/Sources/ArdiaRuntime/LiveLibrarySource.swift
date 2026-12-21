@@ -254,7 +254,8 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
       fileURL: file.flatMap { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) ? $0 : nil })
   }
 
-  @MainActor static func privateItems(from downloads: DownloadCenter, wallClock: Date = .now) -> [DownloadItem] {
+  @MainActor static func privateItems(from downloads: DownloadCenter, showingPrivate: Bool, wallClock: Date = .now) -> [DownloadItem] {
+    guard showingPrivate else { return [] }
     let uptime = downloads.currentUptime
     return downloads.items.compactMap { item in
       guard item.isPrivate else { return nil }
@@ -286,6 +287,25 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
         fileURL: downloads.finishedFile(for: item.id)
       )
     }
+  }
+
+  @MainActor static func removePrivateDownloads(_ ids: [String], showingPrivate: Bool, from downloads: DownloadCenter) -> Set<String> {
+    guard showingPrivate else { return [] }
+    return downloads.removePrivate(ids: ids)
+  }
+
+  @MainActor static func retryPrivateDownload(_ id: String, model: AppModel, downloads: DownloadCenter) -> Bool {
+    guard model.isShowingPrivate,
+      let url = downloads.retryURL(for: id),
+      let validated = try? model.core.validateExternalUrl(url.absoluteString, source: .typed)
+    else { return false }
+    let previous = model.isIncognito
+    model.isIncognito = true
+    guard model.openPage(validated, isPrivate: true) else {
+      model.isIncognito = previous
+      return false
+    }
+    return true
   }
 
   public func downloads() async throws -> [DownloadItem] {

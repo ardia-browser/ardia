@@ -119,12 +119,16 @@ public final class LiveNotifications: NSObject {
     guard let model else { return }
     switch response {
     case .openDownload(let id):
+      if downloads.items.contains(where: { $0.id == id && $0.isPrivate }) {
+        guard Self.enterPrivateContext(model) else { return }
+      }
       guard let file = finishedFile(id), await present(file) else {
         showDownloads(model)
         return
       }
     case .showDownloadInFiles(let id):
       if downloads.items.contains(where: { $0.id == id && $0.isPrivate }) {
+        guard Self.enterPrivateContext(model) else { return }
         guard let file = finishedFile(id), await present(file) else {
           showDownloads(model)
           return
@@ -157,6 +161,18 @@ public final class LiveNotifications: NSObject {
   private func showDownloads(_ model: AppModel) {
     model.send(.closeSearch)
     model.send(.present(.library(.downloads)))
+  }
+
+  static func enterPrivateContext(_ model: AppModel) -> Bool {
+    if model.isShowingPrivate { return true }
+    guard let tab = model.tabs.tabs.first(where: \.isPrivate) else { return false }
+    let previous = model.isIncognito
+    model.isIncognito = true
+    guard model.selectTab(id: tab.id) else {
+      model.isIncognito = previous
+      return false
+    }
+    return model.isShowingPrivate
   }
 
   static func finishedFile(for id: UUID, in downloads: DownloadCenter, allowPrivate: Bool = true) -> URL? {

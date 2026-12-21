@@ -180,7 +180,7 @@ struct AdapterTests {
     #expect(pairings.load() == nil)
   }
 
-  @Test("Private downloads stay out of the store yet remain previewable and removable in-app until Incognito ends")
+  @Test("Private downloads stay out of the store and regular library yet remain previewable, retryable and removable in Incognito until it ends")
   func privateDownloadsInApp() async throws {
     let scratch = try Scratch()
     defer { scratch.remove() }
@@ -193,27 +193,19 @@ struct AdapterTests {
     let recorder = DownloadRecorder(runtime: runtime, forwardingTo: nil)
     center.observer = recorder
     let model = AppModel(core: runtime)
+    let regularTabID = try #require(try runtime.apply(.open(url: "https://regular.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1).selectedId)
+    let privateTabID = try #require(try runtime.apply(.open(url: "https://private.example/", isPrivate: true, fromAnotherApp: false), nowMs: 2).selectedId)
+    model.refreshTabs()
     let library = LiveLibrarySource(
       runtime: runtime,
       downloadsDirectory: downloads,
       actions: LibraryActions(
         cancelDownload: { center.cancel(activityID: $0) },
         retryDownload: { _ in },
-        retryPrivateDownload: { id in
-          guard let url = center.retryURL(for: id),
-            let validated = try? model.core.validateExternalUrl(url.absoluteString, source: .typed)
-          else { return false }
-          let previous = model.isIncognito
-          model.isIncognito = true
-          guard model.openPage(validated, isPrivate: true) else {
-            model.isIncognito = previous
-            return false
-          }
-          return true
-        },
+        retryPrivateDownload: { LiveLibrarySource.retryPrivateDownload($0, model: model, downloads: center) },
         spaces: { SpacesState(sync: .off) },
-        privateDownloads: { LiveLibrarySource.privateItems(from: center) },
-        removePrivateDownloads: { center.removePrivate(ids: $0) }
+        privateDownloads: { LiveLibrarySource.privateItems(from: center, showingPrivate: model.isShowingPrivate) },
+        removePrivateDownloads: { LiveLibrarySource.removePrivateDownloads($0, showingPrivate: model.isShowingPrivate, from: center) }
       )
     )
     let persistedOnly = LiveLibrarySource(runtime: runtime, downloadsDirectory: downloads, actions: .none)
@@ -225,6 +217,17 @@ struct AdapterTests {
     let firstTarget = try #require(await center.download(first, decideDestinationUsing: response, suggestedFilename: "secret.pdf"))
     try Data(count: 2048).write(to: firstTarget)
     center.downloadDidFinish(first)
+
+    model.isIncognito = false
+    #expect(model.selectTab(id: regularTabID))
+    #expect(!model.isShowingPrivate)
+    #expect(try await library.downloads().isEmpty)
+    try await library.removeDownloads(ids: [firstID.uuidString.lowercased()])
+    #expect(FileManager.default.fileExists(atPath: firstTarget.path(percentEncoded: false)))
+
+    #expect(LiveNotifications.enterPrivateContext(model))
+    #expect(model.isShowingPrivate)
+    #expect(model.selectedTab?.id == privateTabID)
 
     let listed = try await library.downloads()
     #expect(listed.count == 1)
@@ -255,6 +258,17 @@ struct AdapterTests {
     let remoteResponse = URLResponse(url: remote, mimeType: "application/pdf", expectedContentLength: 2048, textEncodingName: nil)
     _ = await center.download(failed, decideDestinationUsing: remoteResponse, suggestedFilename: "retry.pdf")
     center.download(failed, didFailWithError: URLError(.notConnectedToInternet), resumeData: nil)
+
+    model.isIncognito = false
+    #expect(model.selectTab(id: regularTabID))
+    #expect(!model.isShowingPrivate)
+    #expect(try await library.downloads().isEmpty)
+    await #expect(throws: LibraryProblem.unavailable) {
+      try await library.retryDownload(id: failedID.uuidString.lowercased())
+    }
+
+    #expect(model.selectTab(id: privateTabID))
+    #expect(model.isShowingPrivate)
     let listedWithFailed = try await library.downloads()
     #expect(listedWithFailed.first(where: { $0.id == failedID.uuidString.lowercased() })?.state == .failed)
     try await library.retryDownload(id: failedID.uuidString.lowercased())
@@ -262,6 +276,10 @@ struct AdapterTests {
     #expect(model.tabs.tabs.contains { $0.isPrivate && $0.url == remote.absoluteString })
     #expect(!model.tabs.tabs.contains { !$0.isPrivate && $0.url == remote.absoluteString })
 
+    _ = try runtime.applyMobile(.closeAllPrivate, nowMs: 3)
+    model.isIncognito = false
+    model.refreshTabs()
+    #expect(!LiveNotifications.enterPrivateContext(model))
     center.forgetPrivate()
     #expect(try await library.downloads().isEmpty)
     #expect(LiveNotifications.finishedFile(for: secondID, in: center) == nil)

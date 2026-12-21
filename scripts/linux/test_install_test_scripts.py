@@ -235,6 +235,66 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
                 else:
                     self.assertEqual(image, 'fedora:43')
 
+    def test_rpm_prepared_wait_file_joins_and_propagates_failure(self):
+        for status in ('0', '1'):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as scratch:
+                root = pathlib.Path(scratch)
+                wait_file = root / 'distro.status'
+                log_file = root / 'distro.log'
+                log_file.write_text('prepared container log\n', encoding='utf-8')
+                wait_file.write_text(f'{status}\n', encoding='utf-8')
+                result, seen, _ = run_with_stub_engine(
+                    HERE / 'rpm-install-test.sh', 'ardia.rpm', root, images=['ardia-install-rpm-alma'],
+                    ARDIA_PREFETCHED_IMAGES='ardia-install-rpm-alma python:3.13-alpine',
+                    ARDIA_RPM_PREPARED_WAIT_FILE=str(wait_file),
+                    ARDIA_RPM_PREPARED_LOG=str(log_file))
+                self.assertIn('prepared container log', result.stdout)
+                if status == '0':
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(seen.count('bash /install-check.sh'), 1)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(seen.count('bash /install-check.sh'), 0)
+
+    def test_repo_build_waits_for_older_status_and_fails_if_older_build_failed(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            stub_bin = root / 'bin'
+            stub_bin.mkdir()
+            calls = root / 'calls.log'
+            for name, body in {
+                'rpm': '#!/usr/bin/env bash\nif [ "$3" = "%{ARCH}" ]; then echo x86_64; else echo 0.2.53~nightly.2; fi\n',
+            }.items():
+                p = stub_bin / name
+                p.write_text(body, encoding='utf-8')
+                p.chmod(0o755)
+            rpm_dir = root / 'rpm'
+            rpm_dir.mkdir()
+            shutil.copy2(HERE / 'rpm/test-repo-build.sh', rpm_dir / 'test-repo-build.sh')
+            for name in ('ardia.repo', 'ardia-zypper.repo'):
+                (rpm_dir / name).write_text('[ardia]\n', encoding='utf-8')
+            for name, body in {
+                'new-signing-key.sh': f'#!/usr/bin/env bash\necho "keygen $*" >> "{calls}"\ntouch "$2" "$4"\n',
+                'sign-release.sh': f'#!/usr/bin/env bash\necho "sign $*" >> "{calls}"\n',
+            }.items():
+                p = rpm_dir / name
+                p.write_text(body, encoding='utf-8')
+                p.chmod(0o755)
+            older_status = root / 'older.status'
+            older_status.write_text('1\n', encoding='utf-8')
+            (root / 'new.rpm').write_text('rpm', encoding='utf-8')
+            env = {**os.environ, 'PATH': f'{stub_bin}:{os.environ["PATH"]}', 'ARDIA_RPM_OLDER_STATUS': str(older_status)}
+            result = subprocess.run(
+                [shutil.which('bash'), str(rpm_dir / 'test-repo-build.sh'), str(root / 'new.rpm'), str(root / 'older.rpm'), str(root / 'out')],
+                capture_output=True, text=True, env=env, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('older build failed before signing', result.stderr)
+            recorded = calls.read_text(encoding='utf-8')
+            self.assertEqual(recorded.count('keygen '), 2)
+            self.assertIn('/out/good/v0.2.53-nightly.2', recorded)
+            self.assertIn('/out/foreign/v0.2.53-nightly.2', recorded)
+            self.assertNotIn('/out/older', recorded)
+
     def test_deb_apt_archives_are_kept_separately_for_each_image(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)

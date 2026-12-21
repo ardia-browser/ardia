@@ -167,8 +167,10 @@ import Testing
   }
 
   @Test func `encoded slashes stay distinct from path separators`() throws {
-    let encoded = try #require(AppLinkMisses.key(for: try #require(URL(string: "https://example.com/a%2Fb"))))
-    let plain = try #require(AppLinkMisses.key(for: try #require(URL(string: "https://example.com/a/b"))))
+    let encodedURL = try #require(URL(string: "https://example.com/a%2Fb"))
+    let plainURL = try #require(URL(string: "https://example.com/a/b"))
+    let encoded = try #require(AppLinkMisses.key(for: encodedURL))
+    let plain = try #require(AppLinkMisses.key(for: plainURL))
     #expect(encoded != plain)
   }
 }

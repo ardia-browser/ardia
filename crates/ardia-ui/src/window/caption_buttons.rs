@@ -1148,7 +1148,7 @@ pub fn corner_captions(
         plate.is_some(),
         c.p,
     );
-    let menu_p = plate.as_ref().map_or_else(|| c.toolbar_palette(), |_| c.p);
+    let menu_p = ink.onto(c.p);
     let m = corner_metrics();
     let left = first[0] - m.button / 2.0;
     let top = first[1] - m.height / 2.0;
@@ -1171,7 +1171,7 @@ pub fn corner_captions(
         .children(shown.into_iter().enumerate().map(|(index, control)| {
             let center = [m.button / 2.0 + index as f32 * m.pitch, m.height / 2.0];
             if control == Control::Menu {
-                menu_element(c.emit, menu_p, menu_look, center, [left, top], window, cx)
+                menu_element(c.emit, &menu_p, menu_look, center, [left, top], window, cx)
                     .into_any_element()
             } else {
                 inked_caption_button(control, center, ink, m, closes_the_browser_window(c))
@@ -2981,6 +2981,71 @@ mod tests {
         assert!(
             sharing.taken("page_focus_returns_to_page") >= 1,
             "Escape from a focused chrome control gives focus back to the page"
+        );
+    }
+
+    #[gpui::test]
+    fn the_corner_menu_takes_the_same_ink_as_the_corner_caption_buttons(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _pin = Pinned::on(Platform::Linux);
+        let browser = crate::tests::support::Browser::open_on(cx, Platform::Linux);
+        browser.patch(
+            cx,
+            ardia_state::settings::SettingsPatch::new()
+                .set("appearance", serde_json::json!("light"))
+                .set("extendWebsiteColor", serde_json::json!(true)),
+        );
+        browser.toggle_sidebar(cx);
+        browser.update_page(
+            cx,
+            &browser.active(),
+            ardia_state::actions::PageUpdate {
+                url: Some("https://light.example/".to_owned()),
+                theme_color: Some(Some(ardia_theme::RgbaColor::WHITE)),
+                ..Default::default()
+            },
+        );
+        let host: std::sync::Arc<dyn crate::host::UiHost> = browser.host.clone();
+        let profile = browser.profile();
+        cx.update(|cx| {
+            crate::wallpaper::change(
+                &host,
+                &profile,
+                |prefs| {
+                    prefs.mode = crate::wallpaper::Mode::Solid;
+                    prefs.tint = Some(0x000000);
+                    prefs.window_background = true;
+                    prefs.match_colors = false;
+                },
+                cx,
+            )
+        });
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "caption-corner").is_some());
+        let glyphs = |selector: &'static str, cx: &mut gpui::TestAppContext| {
+            let bounds = browser
+                .bounds(cx, selector)
+                .unwrap_or_else(|| panic!("{selector} is drawn"));
+            cx.update_window(browser.handle.into(), |_, window, _| {
+                let bounds = bounds.scale(window.scale_factor());
+                window
+                    .rendered_scene()
+                    .monochrome_sprites
+                    .iter()
+                    .filter(|s| s.color.a > 0.5 && bounds.contains(&s.bounds.center()))
+                    .map(|s| s.color)
+                    .collect::<Vec<gpui::Hsla>>()
+            })
+            .unwrap()
+        };
+        let close = glyphs("caption-close", cx);
+        let menu = glyphs("app-menu", cx);
+        assert!(!close.is_empty() && !menu.is_empty());
+        assert!(close.iter().all(|color| color.l < 0.5), "{close:?}");
+        assert!(
+            menu.iter().all(|color| *color == close[0]),
+            "the menu {menu:?} reads like the caption buttons {close:?} on the site-coloured toolbar"
         );
     }
 

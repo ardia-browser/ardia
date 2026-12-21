@@ -1,4 +1,5 @@
-use super::Metrics;
+use super::{CaptionInk, Metrics};
+use crate::look::Palette;
 use crate::primitives::icons::Icon;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -18,6 +19,17 @@ impl MenuLook {
             height: m.height,
             radius: m.radius,
             glyph: m.glyph,
+        }
+    }
+}
+
+impl CaptionInk {
+    pub(super) fn onto(self, p: &Palette) -> Palette {
+        Palette {
+            icon: self.icon,
+            toolbar_hover: self.hover,
+            toolbar_pressed: self.pressed,
+            ..*p
         }
     }
 }

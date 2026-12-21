@@ -57,9 +57,13 @@ fn apply_resolved_shortcuts(bar: &mut MenuBar, map: &ShortcutMap) {
                 continue;
             };
             listed.insert(id.clone());
-            *primary = keys.first().map(appkit_shortcut);
-            if keys.len() > 1 && seen.insert(id) {
-                aliases.extend(keys[1..].iter().map(|key| {
+            let aliases_needed = keys.len() > 1 && seen.insert(id.clone());
+            let mut menu_keys = keys
+                .iter()
+                .filter(|key| !crate::mac_switcher_keys::option_character_command(&id, key));
+            *primary = menu_keys.next().map(appkit_shortcut);
+            if aliases_needed {
+                aliases.extend(menu_keys.map(|key| {
                     let mut alias = item.clone();
                     match &mut alias {
                         MenuItem::Command(command) => {
@@ -107,6 +111,9 @@ fn apply_resolved_shortcuts(bar: &mut MenuBar, map: &ShortcutMap) {
             continue;
         }
         for key in map.bindings(id) {
+            if crate::mac_switcher_keys::option_character_command(id, key) {
+                continue;
+            }
             let shortcut = appkit_shortcut(key);
             if taken.contains(&shortcut) {
                 continue;

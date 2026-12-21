@@ -5064,19 +5064,14 @@ extern "C" fn handle_key_event(
             // multi-stroke keybindings like `jj` from intercepting keys that the IME should compose
             // (e.g. typing 'ji' should produce 'じ', not 'jい'). If the IME doesn't handle the key,
             // it calls `doCommandBySelector:` which routes it back to keybinding matching.
+            let key = &key_down_event.keystroke;
             let is_ime_printable_key = !is_composing
-                && key_down_event
-                    .keystroke
-                    .key_char
-                    .as_ref()
-                    .is_some_and(|key_char| key_char.chars().all(|c| !c.is_control()))
-                && !key_down_event.keystroke.modifiers.control
-                && !key_down_event.keystroke.modifiers.function
-                && !key_down_event.keystroke.modifiers.platform
-                && crate::fast::ime_key::ime_sees_key_first(&key_down_event.keystroke)
-                && unsafe { is_ime_input_source_active() }
-                && with_input_handler(this, |input_handler| {
-                    input_handler.query_prefers_ime_for_printable_keys()
+                && crate::fast::ime_key::printable(key)
+                && (key.modifiers.alt || unsafe { is_ime_input_source_active() })
+                && with_input_handler(this, |handler| {
+                    crate::fast::ime_key::ime_sees_key_first(key, || {
+                        handler.query_accepts_focused_text_input()
+                    }) && handler.query_prefers_ime_for_printable_keys()
                 })
                 .unwrap_or(false);
 

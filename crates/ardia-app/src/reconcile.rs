@@ -5846,7 +5846,7 @@ mod tests {
                         || true,
                     );
                     assert_eq!(
-                        in_devtools,
+                        in_devtools.as_deref(),
                         (taken && event.key_code == f8).then_some("copyUrl")
                     );
                 }

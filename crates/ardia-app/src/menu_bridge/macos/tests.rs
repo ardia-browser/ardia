@@ -488,6 +488,38 @@ fn a_focused_page_finds_every_shortcut_typed_with_shift() {
 }
 
 #[test]
+fn option_characters_are_resolved_without_a_menu_equivalent() {
+    use ardia_engine::macos::menu::MenuContext;
+    use ardia_state::shortcuts::{Platform, Shortcut, set_override};
+
+    let mut state = ardia_state::BrowserState::default();
+    let shortcuts = &mut std::sync::Arc::make_mut(&mut state.settings).shortcuts;
+    let letter = Shortcut::parse_glyphs("⌥L").unwrap();
+    set_override(shortcuts, "toggleSidebar", Some(&letter));
+    set_override(
+        shortcuts,
+        "std:copy:",
+        Shortcut::parse_glyphs("⌥C").as_ref(),
+    );
+    let map = state.shortcut_map(Platform::Mac);
+    assert_eq!(map.command_for(&letter), Some("toggleSidebar"));
+    let mut bar = native::menu_bar(&MenuContext::default());
+    native::apply_shortcuts(&mut bar, &map);
+    let keys = native::commands_with_keys(&bar);
+    assert!(!keys.iter().any(|(_, _, chord)| chord == "alt-l"));
+    assert!(keys.iter().any(|(_, _, chord)| chord == "cmd-l"));
+    assert!(native::standard_items(&bar).iter().any(|item| {
+        item.action == "copy:"
+            && item
+                .shortcut
+                .as_ref()
+                .and_then(native::keystroke)
+                .as_deref()
+                == Some("alt-c")
+    }));
+}
+
+#[test]
 fn keys_moved_in_settings_move_in_the_menu_a_focused_page_uses() {
     use ardia_engine::macos::menu::MenuContext;
     use ardia_state::shortcuts::{Platform, Shortcut, set_override};

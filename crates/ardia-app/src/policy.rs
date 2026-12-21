@@ -331,7 +331,7 @@ impl AppCoordinator {
         else {
             return false;
         };
-        if kind == WindowKind::LittleArdia && !ardia_ui::little_ardia::handles_command(command) {
+        if kind == WindowKind::LittleArdia && !ardia_ui::little_ardia::handles_command(&command) {
             return false;
         }
         if command.starts_with("tabSwitcher:") {
@@ -340,7 +340,7 @@ impl AppCoordinator {
         self.effect(crate::coordinator::ShellEffect::RunCommand {
             window,
             window_number: None,
-            command: command.to_owned(),
+            command,
             mouse_flags: None,
         });
         true

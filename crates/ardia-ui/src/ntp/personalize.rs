@@ -1,4 +1,5 @@
 mod background;
+mod panel;
 
 use crate::primitives::a11y::Accessible;
 use crate::primitives::tokens::typography::TextRole;
@@ -15,7 +16,7 @@ use gpui::{
 
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::{IconButton, PushButton, RadioLook, Segmented, radio, tooltip};
+use crate::primitives::controls::{IconButton, RadioLook, Segmented, radio, tooltip};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::tokens::space;
 use crate::window::chrome::Chrome;
@@ -26,7 +27,6 @@ pub const GLYPH: f32 = bar_button::ICON_GLYPH;
 pub const GLYPH_DROP: f32 = 1.5;
 pub const PANEL_WIDTH: f32 = 432.0;
 pub const PANEL_PRIORITY: usize = 3;
-pub const PANEL_GAP_ABOVE_BUTTON: f32 = space::M;
 pub const PANEL_PAD: f32 = ardia_theme::tokens::space::XL;
 pub const LAYOUT_PREVIEW: f32 = 64.0;
 pub const SIDE: &str = "Sidebar on the";
@@ -483,108 +483,6 @@ fn theme_editor(
     .render()
 }
 
-fn background_entry(corner: &PersonalizeCorner, ui: gpui::Entity<PersonalizeUi>) -> AnyElement {
-    let p = &corner.p;
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .child(
-            div()
-                .text_size(px(crate::primitives::tokens::type_size::small()))
-                .text_color(p.text_secondary)
-                .child(crate::i18n::t("New Tab background")),
-        )
-        .child(
-            PushButton::new("personalize-background", "Background", p)
-                .selector("personalize-background")
-                .icon(Icon::Photo)
-                .on_click(move |_, _, cx| {
-                    ui.update(cx, |ui, cx| {
-                        ui.background = true;
-                        cx.notify();
-                    })
-                }),
-        )
-        .into_any_element()
-}
-
-fn panel(
-    corner: &PersonalizeCorner,
-    height: gpui::Pixels,
-    ui: gpui::Entity<PersonalizeUi>,
-    window: &mut Window,
-    cx: &mut App,
-    close: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let p = &corner.p;
-    let focus = ui.read(cx).focus.clone();
-    let (id, body) = if ui.read(cx).background
-        && let Some(profile) = &corner.profile
-    {
-        (
-            "background-scroll",
-            background::body(corner, profile, ui, window, cx).into_any_element(),
-        )
-    } else {
-        let selected = ui.read(cx).selected;
-        let entry = corner
-            .profile
-            .is_some()
-            .then(|| background_entry(corner, ui.clone()));
-        (
-            "personalize-scroll",
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(PANEL_PAD))
-                .child(theme_editor(corner, selected, ui))
-                .child(tab_position(corner))
-                .children(entry)
-                .into_any_element(),
-        )
-    };
-    let catcher = crate::primitives::controls::PushButton::press_target(
-        "personalize-catcher",
-        "Close Personalize",
-        move |_, window, cx| {
-            cx.stop_propagation();
-            close(window, cx);
-        },
-    )
-    .absolute()
-    .inset_0()
-    .occlude();
-    let sheet = p
-        .popover_panel("personalize-panel", radius::card())
-        .debug_selector(|| "personalize-panel".into())
-        .absolute()
-        .right(px(INSET))
-        .bottom(px(INSET + BUTTON + PANEL_GAP_ABOVE_BUTTON))
-        .w(px(corner.panel_width()))
-        .occlude()
-        .track_focus(&focus)
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            if !window.default_prevented() && focus.contains_focused(window, cx) {
-                window.focus(&focus, cx);
-            }
-            cx.stop_propagation();
-        })
-        .child(
-            div()
-                .id(id)
-                .max_h(height - px(INSET * 2. + BUTTON + PANEL_GAP_ABOVE_BUTTON))
-                .overflow_y_scroll()
-                .child(div().p(px(PANEL_PAD)).child(body)),
-        );
-    div()
-        .absolute()
-        .inset_0()
-        .child(catcher)
-        .child(sheet)
-        .into_any_element()
-}
-
 impl RenderOnce for PersonalizeCorner {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(
@@ -638,12 +536,19 @@ impl RenderOnce for PersonalizeCorner {
             .inset_0()
             .when(open, |this| {
                 this.child(
-                    gpui::deferred(panel(&self, height, editor_ui, window, cx, move |_, cx| {
-                        close.update(cx, |open, cx| {
-                            open.open = false;
-                            cx.notify();
-                        })
-                    }))
+                    gpui::deferred(panel::panel(
+                        &self,
+                        height,
+                        editor_ui,
+                        window,
+                        cx,
+                        move |_, cx| {
+                            close.update(cx, |open, cx| {
+                                open.open = false;
+                                cx.notify();
+                            })
+                        },
+                    ))
                     .with_priority(PANEL_PRIORITY),
                 )
             })

@@ -2919,7 +2919,7 @@ function checkRustStructure(paths, ceilings, source = read) {
 const crateRustPaths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates/*.rs"], { cwd: root, encoding: "utf8" })
   .split("\0").filter(Boolean).sort();
 
-const rawFileMatch = /\.file\s*\(\s*\)\s*\.\s*(?:contains|starts_with|ends_with|rsplit)\s*\(\s*(?:(?:r#*)?"[^"]*\/|\w+\s*[,)])/;
+const rawFileMatch = /\.file\s*\(\s*\)\s*\.\s*(?:contains|starts_with|ends_with|r?split(?:_once)?)\s*\(\s*(?:(?:r#*)?"[^"]*\/|'\/'|\w+\s*[,)])/;
 
 test("Location::file() paths use portable separators in Rust sources and tests", () => {
   const violations = crateRustPaths.filter((path) => rawFileMatch.test(withoutComments(read(path))));
@@ -2927,11 +2927,15 @@ test("Location::file() paths use portable separators in Rust sources and tests",
 });
 
 test("the source path guard catches slash literals and variable paths but allows bare filenames", () => {
-  for (const method of ["contains", "starts_with", "ends_with", "rsplit"]) {
+  for (const method of ["contains", "starts_with", "ends_with", "split", "rsplit", "split_once", "rsplit_once"]) {
     assert.match('site.file()\n    .' + method + '("live/card.rs")', rawFileMatch);
+  }
+  for (const method of ["split", "rsplit", "split_once", "rsplit_once"]) {
+    assert.match("l.file()\n    ." + method + "('/')", rawFileMatch);
   }
   assert.match("site.file().contains(path)", rawFileMatch);
   assert.match('site.file().rsplit(r#"/src/"#)', rawFileMatch);
+  assert.doesNotMatch("site.file().rsplit(['/', '\\\\'])", rawFileMatch);
   assert.doesNotMatch('site.file().ends_with("marquee.rs")', rawFileMatch);
   assert.doesNotMatch("site.file().replace('\\\\', \"/\").contains(path)", rawFileMatch);
 });

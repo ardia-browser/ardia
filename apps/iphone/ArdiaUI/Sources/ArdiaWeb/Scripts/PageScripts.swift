@@ -1,7 +1,10 @@
 import Foundation
 
 nonisolated public enum PageScripts {
-  static let nextFrames = "await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+  static let paintedFrames = """
+    if (document.readyState === "loading") { await new Promise(r => document.addEventListener("DOMContentLoaded", r, { once: true })) }
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+    """
 
   public static let mediaWorldName = "ArdiaMedia"
   public static let mediaHandler = "ardiaMedia"

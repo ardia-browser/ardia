@@ -6,6 +6,7 @@ import UIKit
 import WebKit
 
 public final class WebTab: NSObject {
+  static let longestPaintWait: Duration = .milliseconds(1500)
   public let state: PageState
   public private(set) var webView: WKWebView?
   public private(set) var lastShown = ContinuousClock.now
@@ -296,7 +297,7 @@ public final class WebTab: NSObject {
   }
 
   func captureSnapshot() {
-    guard !isPeek, let webView, webView.bounds.width > 0 else { return }
+    guard !isPeek, state.hasPainted, let webView, webView.bounds.width > 0 else { return }
     let configuration = WKSnapshotConfiguration()
     let scale = webView.traitCollection.displayScale > 0 ? webView.traitCollection.displayScale : 3
     configuration.snapshotWidth = NSNumber(value: Double(min(webView.bounds.width, CGFloat(TabSnapshotStore.pixelWidth) / scale)))
@@ -327,9 +328,9 @@ public final class WebTab: NSObject {
     guard screenProbe == nil, !state.isOnScreen, let webView, webView.window != nil, state.hasPainted else { return }
     screenProbe = Task { [weak self, weak webView] in
       let frames = Task {
-        _ = try? await webView?.callAsyncJavaScript(PageScripts.nextFrames, arguments: [:], in: nil, contentWorld: .defaultClient)
+        _ = try? await webView?.callAsyncJavaScript(PageScripts.paintedFrames, arguments: [:], in: nil, contentWorld: .defaultClient)
       }
-      let limit = Task { try? await Task.sleep(for: .milliseconds(600)) }
+      let limit = Task { try? await Task.sleep(for: Self.longestPaintWait) }
       await withTaskGroup(of: Void.self) { group in
         group.addTask { await frames.value }
         group.addTask { await limit.value }

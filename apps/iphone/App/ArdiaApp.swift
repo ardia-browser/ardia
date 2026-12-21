@@ -154,6 +154,7 @@ struct ArdiaApp: App {
             .environment(\.duoPageEdge, duoPageEdge)
             .readsScreenLayout(forced: BuildFlags.isTestBuild ? DuoCanvas.mode(defaults: .standard) : nil)
             .modifier(VisibleTabEntity(model: model))
+            .modifier(DeckWarmup(controller: deck, selectedId: model.tabs.selectedId))
         }
       }
       .preferredColorScheme(

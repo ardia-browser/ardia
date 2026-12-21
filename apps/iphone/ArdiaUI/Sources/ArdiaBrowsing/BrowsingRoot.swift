@@ -55,6 +55,10 @@ public struct BrowsingRoot: View {
     .onChange(of: model.tabs, initial: true) { _, tabs in
       session.sync(with: tabs)
     }
+    .onChange(of: deckTransition?.isArmed == true) { _, armed in
+      guard drag.kind == .deckPull else { return }
+      model.haptics.track(&drag.threshold, armed: armed)
+    }
     .onChange(of: reduceMotion, initial: true) { _, reduced in
       pager.reduceMotion = reduced
       deckTransition?.reduceMotion = reduced
@@ -124,14 +128,14 @@ public struct BrowsingRoot: View {
         pillWidth: $pillWidth
       )
       .environment(\.colorScheme, barScheme(shown.state))
+      .modifier(PullFade(transition: deckTransition))
       .background {
         Color.clear
           .contentShape(.rect)
           .frame(width: geometry.screen.width, height: geometry.control + BarDrag.bandPadding * 2)
           .position(x: geometry.screen.width / 2, y: geometry.row.midY)
-          .allowsHitTesting(presentation == .expanded)
+          .allowsHitTesting(presentation == .expanded && deckTransition?.bar?.handed != true)
       }
-      .modifier(PullFade(transition: deckTransition))
       .gesture(BarPanGesture(
         intent: { translation in
           BarGestureRules.intent(
@@ -143,7 +147,7 @@ public struct BrowsingRoot: View {
         onEvent: { event in barEvent(event, core: core, line: line, index: index, geometry: geometry) }
       ))
       .opacity(page.isZapping ? 0 : 1)
-      .allowsHitTesting(!page.isZapping && !isDeckAnimating)
+      .allowsHitTesting(!page.isZapping && !isDeckLanding)
       .accessibilityHidden(page.isZapping)
       .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: page.isZapping)
       miniPlayerBeside(geometry: geometry, presentation: presentation, barPage: shown.state)
@@ -176,14 +180,17 @@ public struct BrowsingRoot: View {
         frozenOrder = nil
       }
       drag.committedID = nil
-      session.show(core)
+      if !isDeckOpening { session.show(core) }
     }
     .onChange(of: PagerSpan(stride: PagerPhysics.stride(width: geometry.screen.width), before: index, after: line.count - 1 - index), initial: true) { _, span in
       pager.configure(stride: span.stride, before: span.before, after: span.after)
     }
     .task {
       await Task.yield()
-      if let selected = model.selectedTab, session.liveTabID != selected.id || session.liveTab?.state.isLive != true { session.show(selected) }
+      showSelectedWhenSettled()
+    }
+    .onChange(of: isDeckOpening) { _, opening in
+      if !opening { showSelectedWhenSettled() }
     }
     .modifier(MiniPlayerDockReport(page: page, presentation: presentation, dark: barScheme(shown.state) == .dark))
     .onChange(of: presentation, initial: true) { _, presentation in
@@ -276,17 +283,33 @@ public struct BrowsingRoot: View {
     }
   }
 
+  private var isDeckOpening: Bool {
+    if case .openingCard = deckTransition?.phase { return true }
+    return false
+  }
+
+  private func showSelectedWhenSettled() {
+    guard !isDeckOpening, model.shell.surface == .browsing, let selected = model.selectedTab else { return }
+    guard session.liveTabID != selected.id || session.liveTab?.state.isLive != true else { return }
+    session.show(selected)
+  }
+
+  private var isDeckLanding: Bool {
+    if case .landingInDeck = deckTransition?.phase { return true }
+    return false
+  }
+
   private func canStartDeckPull(page: PageState) -> Bool {
-    model.shell.search == nil && model.shell.sheet == nil && page.summary == nil && session.peek == nil && !isDeckAnimating
+    model.shell.search == nil && model.shell.sheet == nil && page.summary == nil && session.peek == nil && !isDeckLanding
   }
 
   private func barEvent(_ event: BarPanEvent, core: CoreTab, line: [CoreTab], index: Int, geometry: BarGeometry) {
     switch event {
     case .touched:
-      guard !isDeckAnimating else { return }
-      pager.hold()
+      guard !isDeckLanding else { return }
+      if !isDeckAnimating { pager.hold() }
       model.haptics.begin(&drag.threshold)
-    case .began(let kind, let slop):
+    case .began(let kind):
       if drag.kind == .deckPull, kind != .deckPull {
         deckTransition?.cancelPull()
         model.haptics.end(&drag.threshold, committed: false)
@@ -294,26 +317,26 @@ public struct BrowsingRoot: View {
         settlePager(velocity: 0, line: line, index: index)
       }
       drag.kind = kind
-      drag.slop = slop
       switch kind {
       case .pager: pager.begin()
       case .deckPull:
-        guard !isDeckAnimating else {
+        guard !isDeckLanding else {
           drag.kind = .none
           return
         }
         beginPull(core: core, geometry: geometry)
       case .none: break
       }
-    case .changed(let translation, _):
+    case .changed(let translation, let velocity):
       switch drag.kind {
       case .pager:
         pager.drag(translation.width)
         model.haptics.track(&drag.threshold, armed: pager.isArmed)
       case .deckPull:
         guard case .pulling = deckTransition?.phase else { return }
-        let travel = DeckPullDecision.travel(finger: -(translation.height + drag.slop.height))
+        let travel = DeckPullDecision.travel(finger: -translation.height)
         deckTransition?.updatePull(travel: travel, velocity: 0)
+        deckTransition?.updateDrift(translation.width, velocity: velocity.width)
         let armed = deckTransition?.isArmed ?? DeckPullDecision.isArmed(travel: travel, wasArmed: drag.threshold.isArmed)
         model.haptics.track(&drag.threshold, armed: armed)
       case .none:
@@ -330,7 +353,8 @@ public struct BrowsingRoot: View {
           model.haptics.end(&drag.threshold, committed: false)
           return
         }
-        let travel = DeckPullDecision.travel(finger: -(translation.height + drag.slop.height))
+        let travel = DeckPullDecision.travel(finger: -translation.height)
+        deckTransition?.updateDrift(translation.width, velocity: velocity.width)
         let outcome = deckTransition?.endPull(travel: travel, velocity: velocity.height)
           ?? (DeckPullDecision.lands(travel: travel, velocityY: velocity.height) ? .deck : .page)
         model.haptics.end(&drag.threshold, committed: outcome == .deck)
@@ -484,6 +508,8 @@ private struct DeckPose: ViewModifier {
       .scaleEffect(scale, anchor: .topLeading)
       .offset(x: frame.minX, y: frame.minY)
       .opacity(pose != nil && reduceMotion ? Double(1 - min(max(progress, 0), 1)) : 1)
+      .frame(width: screen.width, height: screen.height, alignment: .topLeading)
+      .mask { PageUncovered(covers: moves ? transition?.covers ?? [] : []) }
   }
 }
 
@@ -537,7 +563,6 @@ final class BarDrag {
   static let bandPadding: CGFloat = 8
 
   var kind: BarGestureKind = .none
-  var slop: CGSize = .zero
   var threshold = HapticThreshold()
   var committedID: String?
   private var snapshot: CoreTabsSnapshot?

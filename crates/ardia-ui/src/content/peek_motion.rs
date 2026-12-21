@@ -207,7 +207,7 @@ pub fn stage_geometry(o: StageInput) -> StageGeometry {
         rest: fitted.rest,
         card,
         source,
-        rest_radius: o.radius,
+        rest_radius: crate::content::peek_barless::rest_top_radius(o.buttons, o.radius, o.inset),
         rest_bottom_radius: concentric_with_card(o.radius, o.inset),
         tab_top_radius: if o.page_top > 0.0 { 0.0 } else { o.radius },
         tab_bottom_radius: o.radius,

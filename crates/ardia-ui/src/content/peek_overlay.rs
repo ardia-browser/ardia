@@ -40,6 +40,8 @@ pub struct PeekGeometry {
     pub rest: Rect,
 }
 
+pub use crate::content::peek_barless::{has_bar, peek_native_corners, peek_native_hole};
+
 pub fn side_room(buttons: PeekButtons) -> (f32, f32) {
     match buttons {
         PeekButtons::Left => (SIDE_ROOM, 0.0),
@@ -62,20 +64,21 @@ pub fn peek_geometry(
     let (room_left, room_right) = side_room(buttons);
     let left = ix.max(room_left);
     let right = ix.max(room_right);
+    let top = if has_bar(buttons) { PEEK_BAR } else { inset };
     let room_w = (width - left - right - 2.0 * inset).max(1.0);
-    let room_h = (height - 2.0 * iy - PEEK_BAR - inset).max(1.0);
+    let room_h = (height - 2.0 * iy - top - inset).max(1.0);
     let k = (room_w / page_w).min(room_h / page_h).clamp(0.05, 1.0);
     let rest_w = page_w * k;
     let rest_h = page_h * k;
     let card_w = rest_w + 2.0 * inset;
-    let card_h = rest_h + PEEK_BAR + inset;
+    let card_h = rest_h + top + inset;
     let card = Rect::new(
         left + (width - left - right - card_w) / 2.0,
         (height - card_h) / 2.0,
         card_w,
         card_h,
     );
-    let rest = Rect::new(card.x + inset, card.y + PEEK_BAR, rest_w, rest_h);
+    let rest = Rect::new(card.x + inset, card.y + top, rest_w, rest_h);
     PeekGeometry { card, rest }
 }
 
@@ -136,15 +139,7 @@ fn buttons(c: &Chrome, tab: &Tab) -> Vec<SmallButton> {
         .window(window.as_str())
         .and_then(|w| w.chrome.peek.as_ref())
         .and_then(|peek| peek.source_tab_id.clone());
-    let open_as_tab = crate::content::find_bar::with_shortcut(
-        "Open as Tab",
-        crate::keybindings::hint(c.state, "openPeekAsTab").or_else(|| {
-            Some(
-                ardia_state::shortcuts::key_text("⌘O", ardia_state::shortcuts::Platform::current())
-                    .into_owned(),
-            )
-        }),
-    );
+    let open_as_tab_label = crate::content::peek_barless::open_as_tab_tooltip(c, tab);
     let mut out = Vec::with_capacity(3);
     if let Some(source) = source {
         out.push(SmallButton {
@@ -158,7 +153,7 @@ fn buttons(c: &Chrome, tab: &Tab) -> Vec<SmallButton> {
     out.push(SmallButton {
         id: "peek-open".into(),
         glyph: Icon::Expand,
-        tooltip: open_as_tab,
+        tooltip: open_as_tab_label,
         disabled: false,
         msg: pressed_on_chrome(Msg::Store(Action::PromotePeek {
             window: window.clone(),
@@ -274,13 +269,11 @@ pub fn peek_overlay(
     let vibrancy = vibrancy_under(p.dark);
     let fill = themed_fill(&c.look.treatment, [card.w, card.h], vibrancy);
     let tint: Hsla = rgba(c.look.treatment.base_tint).into();
-    let bar_buttons = if placement == PeekButtons::Top {
-        list.len()
-    } else {
-        0
-    };
+    let bar = has_bar(placement);
+    let bar_buttons = if bar { list.len() } else { 0 };
     let field_right = SMALL_INSET + buttons_width(bar_buttons) + SMALL_FIELD_GAP;
     let label = SharedString::from(peek_label(tab));
+    let insecure = crate::content::peek_barless::is_insecure(tab);
     let chrome_alpha = f.card_alpha * f.chrome_alpha;
     let chrome_shown = chrome_alpha >= LEAST_SHOWN_OPACITY;
     let scrim_shown = f.scrim_alpha >= LEAST_SHOWN_OPACITY;
@@ -335,50 +328,53 @@ pub fn peek_overlay(
                         .rounded(px(SMALL_WINDOW_RADIUS))
                         .bg(layer.background())
                 }))
-                .child(
-                    div()
-                        .id("peek-bar")
-                        .debug_selector(|| "peek-bar".into())
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .w_full()
-                        .h(px(PEEK_BAR))
-                        .child(
-                            div()
-                                .id("peek-label")
-                                .a11y(crate::primitives::a11y::Role::Group, {
-                                    let host = crate::content::toolbar::page_host_label(&tab.url);
-                                    if host.is_empty() {
-                                        "Peek".to_owned()
-                                    } else {
-                                        format!("Peek: {host}")
-                                    }
-                                })
-                                .absolute()
-                                .left(px(SMALL_INSET))
-                                .right(px(field_right))
-                                .top(px((PEEK_BAR - SMALL_FIELD_HEIGHT) / 2.0))
-                                .h(px(SMALL_FIELD_HEIGHT))
-                                .tooltip(crate::primitives::controls::tooltip(label, p))
-                                .child(page_label(c, tab, false)),
-                        )
-                        .when(bar_buttons > 0, |this| {
-                            this.child(
+                .when(bar, |this| {
+                    this.child(
+                        div()
+                            .id("peek-bar")
+                            .debug_selector(|| "peek-bar".into())
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .w_full()
+                            .h(px(PEEK_BAR))
+                            .child(
                                 div()
+                                    .id("peek-label")
+                                    .a11y(crate::primitives::a11y::Role::Group, {
+                                        let host =
+                                            crate::content::toolbar::page_host_label(&tab.url);
+                                        if host.is_empty() {
+                                            "Peek".to_owned()
+                                        } else {
+                                            format!("Peek: {host}")
+                                        }
+                                    })
                                     .absolute()
-                                    .right(px(SMALL_INSET))
-                                    .top(px((PEEK_BAR - SMALL_BAR_BUTTON) / 2.0))
-                                    .flex()
-                                    .gap(px(SMALL_BAR_GAP))
-                                    .children(
-                                        buttons(c, tab)
-                                            .into_iter()
-                                            .map(|button| small_button(c, button)),
-                                    ),
+                                    .left(px(SMALL_INSET))
+                                    .right(px(field_right))
+                                    .top(px((PEEK_BAR - SMALL_FIELD_HEIGHT) / 2.0))
+                                    .h(px(SMALL_FIELD_HEIGHT))
+                                    .tooltip(crate::primitives::controls::tooltip(label, p))
+                                    .child(page_label(c, tab, false)),
                             )
-                        }),
-                ),
+                            .when(bar_buttons > 0, |this| {
+                                this.child(
+                                    div()
+                                        .absolute()
+                                        .right(px(SMALL_INSET))
+                                        .top(px((PEEK_BAR - SMALL_BAR_BUTTON) / 2.0))
+                                        .flex()
+                                        .gap(px(SMALL_BAR_GAP))
+                                        .children(
+                                            buttons(c, tab)
+                                                .into_iter()
+                                                .map(|button| small_button(c, button)),
+                                        ),
+                                )
+                            }),
+                    )
+                }),
         )
         .child(
             div()
@@ -399,7 +395,7 @@ pub fn peek_overlay(
                 .border(px(0.5))
                 .border_color(color(frame.outer_rim)),
         );
-    let side = (placement != PeekButtons::Top).then(|| {
+    let side = (!bar).then(|| {
         let left = if placement == PeekButtons::Left {
             card.x - SIDE_GAP - SMALL_BAR_BUTTON
         } else {
@@ -417,6 +413,13 @@ pub fn peek_overlay(
             .opacity(f.scrim_alpha.clamp(0.0, 1.0))
             .when(scrim_shown, |this| {
                 this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            })
+            .when(insecure, |this| {
+                this.child(crate::content::peek_barless::insecure_badge(
+                    p,
+                    scrim_shown,
+                    page_above,
+                ))
             })
             .children(list.into_iter().rev().map(|button| {
                 crate::primitives::controls::floating_plate(SMALL_BAR_BUTTON, p)
@@ -446,6 +449,9 @@ pub fn peek_overlay(
         .overflow_hidden()
         .bg(p.panel)
         .child(body)
+        .when(!bar && tab.live.loading, |this| {
+            this.child(crate::content::peek_barless::loading_glow(c, tab, g.page))
+        })
         .child(page_fillets(
             PageFillets {
                 card,
@@ -607,7 +613,8 @@ fn page_fillets(fillets: PageFillets, alpha: f32) -> impl IntoElement {
                 }
                 let mut color = card_fill_at(&fillets, card_point(corner[0], corner[1]));
                 color.a *= alpha.clamp(0.0, 1.0);
-                let card_corner = index >= 2;
+                let card_corner =
+                    index >= 2 || (fillets.rest.y - fillets.card.y) <= fillets.card_gap + 0.5;
                 let outline = fillet_outline(radius, fillets.card_gap, fillets.card_radius);
                 let path = match outline.filter(|_| card_corner) {
                     Some(outline) if outline.is_empty() => None,
@@ -633,48 +640,6 @@ pub fn native_corner_inside_card(gap: f32, card_radius: f32) -> f32 {
         0.0
     } else {
         reach / (sqrt2 - 1.0) + 0.5
-    }
-}
-
-pub fn peek_native_hole(shown: &PeekFrame, gap: f32) -> gpui::Corners<gpui::Pixels> {
-    let scale = shown.page.s.max(1e-3);
-    let bottom = shown.bottom_radius / scale;
-    let outside_card = shown.chrome_alpha >= LEAST_SHOWN_OPACITY
-        && fillet_outline(bottom, gap / scale, SMALL_WINDOW_RADIUS / scale)
-            .is_some_and(|outline| outline.is_empty());
-    if !outside_card {
-        return gpui::Corners::default();
-    }
-    let native = peek_native_corners(shown, gap);
-    gpui::Corners {
-        top_left: gpui::px(0.0),
-        top_right: gpui::px(0.0),
-        bottom_right: native.bottom_right,
-        bottom_left: native.bottom_left,
-    }
-}
-
-pub fn peek_native_corners(shown: &PeekFrame, gap: f32) -> gpui::Corners<gpui::Pixels> {
-    let scale = shown.page.s.max(1e-3);
-    let filleted = shown.chrome_alpha >= LEAST_SHOWN_OPACITY;
-    let inside = if filleted {
-        NATIVE_CORNER_INSIDE_FILLET
-    } else {
-        1.0
-    };
-    let top = gpui::px(shown.top_radius / scale * inside);
-    let bottom_radius = shown.bottom_radius / scale;
-    let bottom = if filleted && bottom_radius > 0.0 {
-        let floor = native_corner_inside_card(gap / scale, SMALL_WINDOW_RADIUS / scale);
-        (bottom_radius * inside).max(floor).min(bottom_radius)
-    } else {
-        bottom_radius * inside
-    };
-    gpui::Corners {
-        top_left: top,
-        top_right: top,
-        bottom_right: gpui::px(bottom),
-        bottom_left: gpui::px(bottom),
     }
 }
 
@@ -910,6 +875,7 @@ mod tests {
                 ..PeekFrame::default()
             },
             0.0,
+            true,
         );
         assert_eq!(f32::from(shown.bottom_left), SMALL_WINDOW_RADIUS);
         assert_eq!(f32::from(shown.top_left), 0.0);
@@ -923,14 +889,54 @@ mod tests {
             chrome_alpha: 1.0,
             ..PeekFrame::default()
         };
-        let thin = peek_native_corners(&frame(15.0), 1.0);
+        let thin = peek_native_corners(&frame(15.0), 1.0, true);
         assert!(f32::from(thin.bottom_left) > 15.0 * NATIVE_CORNER_INSIDE_FILLET);
         assert!(f32::from(thin.bottom_left) <= 15.0);
         assert_eq!(f32::from(thin.top_left), 15.0 * NATIVE_CORNER_INSIDE_FILLET);
-        let wide = peek_native_corners(&frame(10.0), 9.0);
+        let wide = peek_native_corners(&frame(10.0), 9.0, true);
         assert_eq!(
             f32::from(wide.bottom_left),
             10.0 * NATIVE_CORNER_INSIDE_FILLET
         );
+        let barless_thin = peek_native_corners(&frame(15.0), 1.0, false);
+        assert_eq!(barless_thin.top_left, barless_thin.bottom_left);
+        let barless_hole = peek_native_hole(
+            &PeekFrame {
+                top_radius: SMALL_WINDOW_RADIUS,
+                bottom_radius: SMALL_WINDOW_RADIUS,
+                chrome_alpha: 1.0,
+                ..PeekFrame::default()
+            },
+            0.0,
+            false,
+        );
+        assert_eq!(f32::from(barless_hole.top_left), SMALL_WINDOW_RADIUS);
+        assert_eq!(f32::from(barless_hole.bottom_left), SMALL_WINDOW_RADIUS);
+    }
+
+    #[test]
+    fn side_buttons_drop_the_title_bar_and_give_its_height_to_the_page() {
+        let top = peek_geometry(1000.0, 700.0, 0.0, 9.0, PeekButtons::Top);
+        let left = peek_geometry(1000.0, 700.0, 0.0, 9.0, PeekButtons::Left);
+        let right = peek_geometry(1000.0, 700.0, 0.0, 9.0, PeekButtons::Right);
+        assert!(has_bar(PeekButtons::Top));
+        assert!(!has_bar(PeekButtons::Left));
+        assert!(!has_bar(PeekButtons::Right));
+        assert_eq!(left.rest.y, left.card.y + 9.0);
+        assert_eq!(right.rest.y, right.card.y + 9.0);
+        assert!((left.card.h - (left.rest.h + 18.0)).abs() < 1e-3);
+        assert!(left.rest.h > top.rest.h);
+        let edge_to_edge = peek_geometry(1000.0, 700.0, 0.0, 0.0, PeekButtons::Left);
+        assert_eq!(edge_to_edge.card, edge_to_edge.rest);
+        let stage = stage_geometry(stage_input(
+            Rect::new(0.0, 0.0, 1000.0, 700.0),
+            Rect::new(0.0, 0.0, 1000.0, 700.0),
+            0.0,
+            0.0,
+            PeekButtons::Left,
+            None,
+        ));
+        assert_eq!(stage.rest_radius, SMALL_WINDOW_RADIUS);
+        assert_eq!(stage.rest_bottom_radius, SMALL_WINDOW_RADIUS);
     }
 }

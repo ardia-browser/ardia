@@ -1,0 +1,12 @@
+id: tab-title-group-rescan
+valid:
+  - "fn f() { let limit = ids.iter().map(lead).min(); for i in ids { apply(i, limit); } }"
+  - "fn f() { for ids in groups.values() { for i in ids.iter() { apply(i); } } }"
+  - "fn f() { for i in ids { words.iter().for_each(check); } }"
+  - "#[test] fn reference() { for i in ids { for j in ids { compare(i, j); } } }"
+invalid:
+  - "fn f() { for i in ids { let others = ids.iter().copied().filter(|j| different(i, j)).collect(); } }"
+  - "fn f() { for i in group { for j in group { compare(i, j); } } }"
+  - "fn f() { for &i in ids.iter() { for j in &ids { compare(i, j); } } }"
+  - "fn f() { for i in &ids { ids.iter().any(|j| different(i, j)); } }"
+  - "fn f() { rows.iter().for_each(|i| rows.iter().for_each(|j| compare(i, j))); }"

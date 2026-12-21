@@ -252,13 +252,20 @@ for step in "${steps[@]}"; do
       set_shader_flags --workspace
       cargo check --locked --workspace --all-targets ${shader_flags[@]+"${shader_flags[@]}"}
       ;;
-    lint) scripts/lint-patterns.sh --test && node scripts/lint-render-reach.mjs ;;
+    lint)
+      scripts/lint-patterns.sh --test
+      node scripts/lint-render-reach.mjs
+      ;;
     clippy)
       if [ ${#tested[@]} -eq 0 ]; then
         echo "no touched crates to lint"
       else
         set_shader_flags "${tested[@]}"
-        cargo clippy --locked --no-deps $(package_flags "${tested[@]}") ${shader_flags[@]+"${shader_flags[@]}"} --all-targets -- -D warnings
+        clippy_flags=()
+        if [ "${GPUI_MACOS_CLIPPY_INCREMENTAL:-}" = 1 ]; then
+          clippy_flags=(--config profile.dev.package.ardia-app.incremental=true --config profile.dev.package.ardia-ui.incremental=true)
+        fi
+        cargo clippy --locked --no-deps $(package_flags "${tested[@]}") ${shader_flags[@]+"${shader_flags[@]}"} --all-targets ${clippy_flags[@]+"${clippy_flags[@]}"} -- -D warnings
       fi
       ;;
     test)

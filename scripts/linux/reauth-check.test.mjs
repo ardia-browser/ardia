@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CODE_BOX, ENGINE_ANSWER, KEYRING_ENV, LOGIN_PASSWORD_ENV, OWNER_CHECK, codeDrawn, fieldChanges, launchPlan, noWindow, parseArgs, runCheck, settingsOrigin, viewableWindow } from "./reauth-check.mjs";
+import { fileURLToPath } from "node:url";
+import { CODE_BOX, ENGINE_ANSWER, KEYRING_SESSION, LOGIN_PASSWORD_ENV, OWNER_CHECK, askedAgain, codeDrawn, droppedError, fieldChanges, gapLine, launchPlan, noWindow, parseArgs, questionDropped, report, runCheck, settingsOrigin, viewableWindow } from "./reauth-check.mjs";
 import { RUN_MARKER, XVFB_ARGS } from "./smoke-gpui.mjs";
 
 test("parseArgs takes one of --app and --package and an --out", () => {
@@ -15,13 +17,35 @@ test("parseArgs takes one of --app and --package and an --out", () => {
 
 test("launchPlan runs a foreground Ardia in its own D-Bus session and keyring, with no system bus", () => {
   const base = { PATH: "/bin", ARDIA_BACKGROUND: "1", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus", XDG_DATA_HOME: "/home/me/.local/share", GNOME_KEYRING_CONTROL: "/run/user/1/keyring", ARDIA_LOG: "warn", [LOGIN_PASSWORD_ENV]: "secret12" };
-  const { command, args, env } = launchPlan({ launcher: "/pkg/AppRun", args: ["--no-onboarding"], scratch: "/s", dataDir: "/s/data", marker: "m1", keyring: "k1", base });
+  const { command, args, env } = launchPlan({ launcher: "/pkg/AppRun", args: ["--no-onboarding"], scratch: "/s", dataDir: "/s/data", marker: "m1", base });
   assert.equal(command, "xvfb-run");
-  assert.deepEqual(args.slice(0, XVFB_ARGS.length + 4), [...XVFB_ARGS, "dbus-run-session", "--", "bash", "-c"]);
-  assert.match(args[XVFB_ARGS.length + 4], new RegExp(`gnome-keyring-daemon --unlock --components=secrets >/dev/null \\|\\| exit 70; unset ${KEYRING_ENV}; exec "\\$@"`));
-  assert.deepEqual(args.slice(XVFB_ARGS.length + 5), ["bash", "/pkg/AppRun", "--no-onboarding"]);
-  assert.deepEqual([env.DBUS_SYSTEM_BUS_ADDRESS, env.ARDIA_DATA_DIR, env.ARDIA_TEST_INPUT, env.HOME, env[RUN_MARKER], env[KEYRING_ENV]], ["unix:path=/s/no-system-bus", "/s/data", "1", "/s/home", "m1", "k1"]);
+  assert.deepEqual(args, [...XVFB_ARGS, KEYRING_SESSION, "/pkg/AppRun", "--no-onboarding"]);
+  assert.equal(KEYRING_SESSION, fileURLToPath(new URL("./keyring-session", import.meta.url)));
+  assert.deepEqual([env.DBUS_SYSTEM_BUS_ADDRESS, env.ARDIA_DATA_DIR, env.ARDIA_TEST_INPUT, env.HOME, env[RUN_MARKER]], ["unix:path=/s/no-system-bus", "/s/data", "1", "/s/home", "m1"]);
   for (const name of ["ARDIA_BACKGROUND", "DBUS_SESSION_BUS_ADDRESS", "XDG_DATA_HOME", "GNOME_KEYRING_CONTROL", "ARDIA_LOG", LOGIN_PASSWORD_ENV]) assert.equal(name in env, false, name);
+});
+
+test("launchPlan execs a native launcher and a launcher script alike inside the keyring session", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "reauth-launch-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const tool = (name, body) => {
+    writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(dir, name), 0o755);
+  };
+  tool("dbus-run-session", '[ "$1" = -- ] || exit 90\nshift\nexec "$@"');
+  tool("gnome-keyring-daemon", "cat >/dev/null");
+  tool("AppRun", 'printf "script:%s" "$*"');
+  const run = (launcher) => {
+    const { args } = launchPlan({ launcher, args: ["--no-onboarding"], scratch: dir, dataDir: join(dir, "data"), marker: "m1", base: {} });
+    const [session, ...rest] = args.slice(XVFB_ARGS.length);
+    return spawnSync(session, rest, { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}` } });
+  };
+  const native = run("/bin/echo");
+  assert.equal(native.status, 0, native.stderr);
+  assert.equal(native.stdout, "--no-onboarding\n");
+  const script = run(join(dir, "AppRun"));
+  assert.equal(script.status, 0, script.stderr);
+  assert.equal(script.stdout, "script:--no-onboarding");
 });
 
 test("viewableWindow and settingsOrigin read xwininfo", () => {
@@ -78,6 +102,102 @@ test("the owner check lines the check reads are the ones linux_reauth.rs writes"
   const lines = log.match(OWNER_CHECK);
   assert.equal(lines.length, 2);
   assert.deepEqual(lines.map((line) => ENGINE_ANSWER.exec(line)?.[1]), [undefined, "Denied"]);
+});
+
+test("only a refused question the log proves the engine dropped is a gap (#13236)", () => {
+  const reauth = readFileSync(new URL("../../crates/ardia-app/src/sync_engine/actions/platform/linux_reauth.rs", import.meta.url), "utf8");
+  assert.ok(reauth.includes('"[sync] device owner check refused by the engine on Linux: {problem}"'));
+  const answer = (name) => `[sync] device owner check on Linux: the engine answered ${name}`;
+  const lost = "[sync] device owner check refused by the engine on Linux: ac_sync_owner_confirm: no reply";
+  const read = (...lines) => {
+    const checks = lines.join("\n").match(OWNER_CHECK) ?? [];
+    return { checks, answers: checks.map((line) => ENGINE_ANSWER.exec(line)?.[1]).filter(Boolean) };
+  };
+  const cancelled = answer("Denied");
+  assert.equal(questionDropped({ ...read(lost, answer("Denied")), answered: 0 }), true);
+  assert.equal(questionDropped({ ...read(cancelled, lost, answer("Denied")), answered: 1 }), true);
+  for (const [why, lines, answered] of [
+    ["denied with no lost reply", [cancelled, answer("Denied")], 1],
+    ["a wrong password accepted", [cancelled, answer("Granted")], 1],
+    ["granted after a lost reply", [cancelled, lost, answer("Granted")], 1],
+    ["not answered", [cancelled, lost, answer("Unanswered")], 1],
+    ["another engine error", [cancelled, lost.replace("no reply", "profile not loaded"), answer("Denied")], 1],
+    ["an earlier question's lost reply", [lost, cancelled, answer("Denied")], 1],
+    ["an earlier question granted", [answer("Granted"), lost, answer("Denied")], 1],
+    ["no answer yet", [cancelled, lost], 1],
+    ["more answers than questions", [cancelled, lost, answer("Denied")], 0],
+    ["no owner check at all", [], 0],
+  ]) {
+    assert.equal(questionDropped({ ...read(...lines), answered }), false, why);
+  }
+});
+
+test("a drawn code, a missing dialog and every other error stay failures even where the gap is allowed", () => {
+  const dropped = droppedError("wrong-password", { asked: true, codeShown: false });
+  assert.match(gapLine(dropped, true), /^GAP {3}wrong-password: .*issues\/13236$/);
+  assert.equal(gapLine(dropped, false), null);
+  for (const error of [
+    droppedError("wrong-password", { asked: true, codeShown: true }),
+    droppedError("cancel", { asked: true, codeShown: true }),
+    droppedError("wrong-password", { asked: false, codeShown: false }),
+    droppedError("wrong-password", { asked: false, codeShown: true }),
+    new Error(noWindow([])),
+    new Error("wrong-password: the engine answered Granted and the code was drawn"),
+    new Error("Ardia exited (code=139, signal=null)"),
+  ]) {
+    assert.equal(gapLine(error, true), null, error.message);
+  }
+  assert.equal(parseArgs(["--app", "d", "--out", "o"]).allowLostAnswer, false);
+  assert.equal(parseArgs(["--app", "d", "--out", "o", "--allow-lost-answer"]).allowLostAnswer, true);
+});
+
+test("a gap shows in the job summary and as a warning, and never hides a failure", () => {
+  const gap = gapLine(droppedError("wrong-password", { asked: true, codeShown: false }), true);
+  const hit = report(["PASS  cancel", gap]);
+  assert.match(hit.summary, /Known bug hit, not a pass:\*\* \[#13236\]\(https:\/\/github\.com\/ardia-browser\/ardia\/issues\/13236\)/);
+  assert.match(hit.annotations[0], /^::warning title=.*GAP/);
+  assert.deepEqual([hit.json.ok, hit.json.gaps, hit.annotations.length], [true, 1, 1]);
+  assert.equal(report([gap, "FAIL  login-password"]).json.ok, false);
+  const clean = report(["PASS  cancel"]);
+  assert.equal(clean.summary, "### Linux reauth check (no polkit)\n```\nPASS  cancel\n```\n");
+  assert.deepEqual([clean.json.gaps, clean.annotations.length], [0, 0]);
+});
+
+test("askedAgain reads the dialog once per probe, so a window that unmaps between reads is a miss, not a crash (#12876)", () => {
+  const first = { id: "0x200009", x: 600, y: 393, width: 400, height: 214 };
+  const replies = (...windows) => {
+    const dialog = () => (dialog.calls += 1, windows.shift() ?? null);
+    dialog.calls = 0;
+    return dialog;
+  };
+  const probe = (dialog, answers = []) => askedAgain({ answers: () => answers, answered: 0, dialog, window: first });
+  const reopened = { ...first, id: "0x20000c" };
+  const unmapping = replies(reopened, null, null);
+  assert.equal(probe(unmapping)(), reopened);
+  assert.equal(unmapping.calls, 1);
+  const closing = replies({ ...first }, null, null);
+  assert.equal(probe(closing)(), null);
+  assert.equal(closing.calls, 1);
+  const gone = replies(null, reopened);
+  assert.equal(probe(gone)(), null);
+  assert.equal(gone.calls, 1);
+  const answered = replies(reopened);
+  assert.equal(probe(answered, ["Denied"])(), "answered");
+  assert.equal(answered.calls, 0);
+});
+
+test("no script guards one call's result and then reads a fresh call's, which can return null in between", () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const listed = spawnSync("git", ["ls-files", "-z", "scripts/*.mjs", "scripts/*.js", "scripts/*.cjs"], { cwd: root, encoding: "utf8" });
+  assert.equal(listed.status, 0, listed.stderr);
+  const files = listed.stdout.split("\0").filter(Boolean);
+  assert.ok(files.includes("scripts/linux/reauth-check.mjs"));
+  const recall = /\b([A-Za-z_$][\w$]*)\(\)\?\.[\w$]+\s*&&\s*\1\(\)[.[]/;
+  assert.match(["dialog()?.id", "dialog().id !== window.id", "dialog()"].join(" && "), recall);
+  assert.match(["windows()?.length", "windows()[0]"].join(" && "), recall);
+  assert.doesNotMatch('const found = dialog(); found?.id && found.id !== window.id', recall);
+  const offenders = files.filter((file) => existsSync(join(root, file)) && recall.test(readFileSync(join(root, file), "utf8")));
+  assert.deepEqual(offenders, []);
 });
 
 test("noWindow tells an owner check that answered without asking from a click that missed", () => {

@@ -158,7 +158,16 @@ impl Tx<'_> {
         if let Some(opener) = opener {
             self.group_with_opener(&id, &opener, spec.background && !spec.opens_split);
         }
-        if adjacent.is_some() {
+        if let Some(group) = spec.group.filter(|g| self.s.groups.contains_key(g)) {
+            self.drop_into_group(group, vec![id.clone()])?;
+            if spec.index.is_some()
+                && let Some(w) = self.window_mut(window)
+            {
+                w.tab_ids.retain(|t| *t != id);
+                w.tab_ids.insert(index.min(w.tab_ids.len()), id.clone());
+            }
+            self.reorder_window(window);
+        } else if adjacent.is_some() {
             self.batch_tail = Some((id.clone(), index));
         } else {
             self.reorder_window(window);
@@ -792,9 +801,8 @@ impl Tx<'_> {
             if let Some(v) = update.can_go_forward {
                 live.can_go_forward = v;
             }
-            if let Some(v) = update.audible {
-                live.audible = v;
-            }
+            live.audible = update.audible.unwrap_or(live.audible);
+            live.in_use = update.in_use.unwrap_or(live.in_use);
             if let Some(v) = update.discarded {
                 live.discarded = v;
             }

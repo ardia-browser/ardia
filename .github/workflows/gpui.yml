@@ -1586,7 +1586,7 @@ jobs:
               echo "::warning::Defender setup exited with status $result"
             fi
           else
-            echo "::warning::Defender setup timed out after waiting 15 seconds"
+            echo "::warning::Defender setup timed out after 15 seconds (waited ${budget} seconds after setup)"
             if [[ -f defender.pid ]] && read -r pid winpid < defender.pid &&
                [[ $pid =~ ^[1-9][0-9]*$ && $winpid =~ ^[1-9][0-9]*$ ]] &&
                [[ $(cat "/proc/$pid/winpid" 2>/dev/null) == "$winpid" ]]; then

@@ -7,7 +7,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window,
 };
 
-const PRESS_DRAG_SLOP: f32 = 3.0;
+const PRESS_DRAG_SLOP: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug)]
 struct HeldPress {

@@ -3529,6 +3529,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 state.reset_pointer_scroll();
                 state.pointer_native_view = None;
                 state.pointer_native_location = None;
+                state.fast_move_gate.released();
+                state.fast_move_press = None;
                 if let Some(focused_window) = state.mouse_focused_window.clone() {
                     let input = PlatformInput::MouseExited(MouseExitEvent {
                         position: state.mouse_location.unwrap(),
@@ -3639,6 +3641,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 note_raw_press(&mut state.click, over_gpui, button_state);
                 let button = linux_button_to_gpui(button);
                 let Some(button) = button else { return };
+                if button == MouseButton::Left && button_state == wl_pointer::ButtonState::Released
+                {
+                    state.fast_move_gate.released();
+                    state.fast_move_press = None;
+                }
                 if state.mouse_focused_window.is_none() {
                     if button_state == wl_pointer::ButtonState::Pressed
                         && let Some((views, id)) = state.pointer_native_view.clone()
@@ -3731,10 +3738,6 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                             host.host.cancel_tab_drag();
                         }
                         state.button_pressed = None;
-                        if button == MouseButton::Left {
-                            state.fast_move_gate.released();
-                            state.fast_move_press = None;
-                        }
 
                         if let Some(window) = state.mouse_focused_window.clone() {
                             let input = PlatformInput::MouseUp(MouseUpEvent {

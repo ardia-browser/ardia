@@ -244,7 +244,11 @@ test("Linux hands a window move to the window manager only after a held drag pas
   assert.match(x11Client, /if crate::fast::x11_window_move::dragged_past_slop\(&window, &event\) \{\s*window\.begin_window_move\(\);\s*\}/);
   const waylandClient = production(read(`${linux}/linux/wayland/client.rs`));
   assert.match(waylandClient, /state\.fast_move_gate\.pressed\(/);
-  assert.match(waylandClient, /if button == MouseButton::Left \{\s*state\.fast_move_gate\.released\(\);\s*state\.fast_move_press = None;\s*\}/);
+  assert.match(waylandClient, /if button == MouseButton::Left && button_state == wl_pointer::ButtonState::Released\s*\{\s*state\.fast_move_gate\.released\(\);\s*state\.fast_move_press = None;\s*\}\s*if state\.mouse_focused_window\.is_none\(\)/, "a left release disarms the gate even over a native view");
+  assert.match(waylandClient, /wl_pointer::Event::Leave \{ \.\. \} => \{[\s\S]{0,200}?state\.fast_move_gate\.released\(\);\s*state\.fast_move_press = None;/, "leaving the surface drops a pending move");
+  const gateSlop = Number(read(`${linux}/fast/window_move_gate.rs`).match(/pub\(crate\) const MOVE_SLOP: f32 = ([\d.]+);/)[1]);
+  const pressSlop = Number(read("crates/ardia-ui/src/sidebar/header/press_to_drag.rs").match(/const PRESS_DRAG_SLOP: f32 = ([\d.]+);/)[1]);
+  assert.equal(pressSlop, gateSlop, "PressToDrag must commit to a drag where the Linux move gate starts one, or a short wobble loses both the click and the move");
   assert.match(waylandClient, /state\.fast_move_press = Some\(serial\);/);
   assert.match(waylandClient, /if let Some\(press\) = start_move \{\s*window\.begin_window_move\(Some\(press\)\);\s*\}/);
   assert.doesNotMatch(waylandClient, /\} else \{\s*state\.fast_move_gate\.released\(\);/, "another button's press must not drop a held left drag's pending move");

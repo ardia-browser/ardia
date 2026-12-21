@@ -62,16 +62,22 @@ fn root_point(x: xinput::Fp1616, y: xinput::Fp1616) -> (i32, i32) {
     (x >> 16, y >> 16)
 }
 
+const LEFT_BUTTON: u32 = 1;
+
 fn can_move_window(button: u32) -> bool {
     (1..=3).contains(&button)
 }
 
+fn replaces_pending(pending: Option<Press>, button: u32) -> bool {
+    can_move_window(button)
+        && !pending.is_some_and(|press| press.button == LEFT_BUTTON && button != LEFT_BUTTON)
+}
+
 pub(crate) fn pressed(window: &X11WindowStatePtr, event: &xinput::ButtonPressEvent) {
-    if !can_move_window(event.detail) {
-        return;
-    }
     let mut state = window.state.borrow_mut();
-    if state.fast_window_move.following.is_some() {
+    if state.fast_window_move.following.is_some()
+        || !replaces_pending(state.fast_window_move.last_press, event.detail)
+    {
         return;
     }
     let pointer = root_point(event.root_x, event.root_y);
@@ -348,6 +354,17 @@ mod tests {
             names: vec![(0x101, b"Openbox")],
         };
         assert!(display.ignores_moves_on(SCREEN_0));
+    }
+
+    #[test]
+    fn another_button_never_replaces_a_pending_left_press() {
+        let left = Some(PRESS);
+        assert!(!replaces_pending(left, 2));
+        assert!(!replaces_pending(left, 3));
+        assert!(replaces_pending(left, LEFT_BUTTON));
+        let right = Some(Press { button: 3, ..PRESS });
+        assert!(replaces_pending(right, LEFT_BUTTON));
+        assert!(replaces_pending(None, 2));
     }
 
     #[test]

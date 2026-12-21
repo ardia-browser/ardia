@@ -1542,11 +1542,9 @@ pub fn split_view(
         .children(panes.into_iter().map(|(tab, rect, content)| {
             let emit = c.emit.clone();
             let focus = tab.clone();
-            let (content, has_lower_toolbar) =
+            let (content, paints_top_curve) =
                 crate::content::toolbar::lower_pane(c, &tab, rect, content);
-            let clip_top = toolbar <= 0.0
-                || (rect.y > 0.5
-                    && (!has_lower_toolbar || gpui::BorderStyle::CONTINUOUS_EXTENT <= 1.0));
+            let clip_top = toolbar <= 0.0 || (rect.y > 0.5 && !paints_top_curve);
             div()
                 .id(SharedString::from(format!("pane:{tab}")))
                 .debug_selector(move || format!("pane:{tab}"))

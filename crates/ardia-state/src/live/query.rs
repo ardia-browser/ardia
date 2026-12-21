@@ -12,6 +12,7 @@ enum Term {
     Repo(String),
     Me,
     Author(String),
+    Label(Vec<String>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,6 +29,15 @@ enum Subject {
     Draft,
     Place,
     Author,
+    Label,
+}
+
+fn label_names(value: &str) -> Option<Vec<String>> {
+    let names: Vec<String> = value
+        .split(',')
+        .map(|name| name.trim_matches('"').to_owned())
+        .collect();
+    names.iter().all(|name| !name.is_empty()).then_some(names)
 }
 
 impl Term {
@@ -46,6 +56,7 @@ impl Term {
                 .map(|_| Term::Repo(value.to_owned())),
             "author" if value.eq_ignore_ascii_case("@me") => Some(Term::Me),
             "author" => Some(Term::Author(value.to_owned())),
+            "label" => label_names(value).map(Term::Label),
             _ => None,
         }
     }
@@ -55,6 +66,7 @@ impl Term {
             Term::Draft(_) => Subject::Draft,
             Term::Owner(_) | Term::Repo(_) => Subject::Place,
             Term::Me | Term::Author(_) => Subject::Author,
+            Term::Label(_) => Subject::Label,
         }
     }
 
@@ -68,6 +80,11 @@ impl Term {
             Term::Repo(repo) => pr.repo.eq_ignore_ascii_case(repo),
             Term::Me => item.section_or_authored() == PullRequestSection::Authored,
             Term::Author(author) => pr.author.eq_ignore_ascii_case(author),
+            Term::Label(names) => pr.labels.iter().any(|label| {
+                names
+                    .iter()
+                    .any(|name| label.name.eq_ignore_ascii_case(name))
+            }),
         }
     }
 }
@@ -100,6 +117,11 @@ impl PullRequestQuery {
                     .peekable();
                 asked.peek().is_none() || asked.any(matches)
             })
+            && self
+                .wanted
+                .iter()
+                .filter(|term| term.subject() == Subject::Label)
+                .all(matches)
             && !self.unwanted.iter().any(matches)
     }
 }

@@ -98,7 +98,7 @@ fn custom_filter_sheet_names_a_bad_term_then_sets_and_clears_the_query(cx: &mut 
     let resting = browser
         .bounds(cx, "filter-live-folder")
         .expect("the filter sheet");
-    browser.typed(cx, "label:bug");
+    browser.typed(cx, "milestone:v1");
     browser.keys(cx, "enter");
     let explained = browser
         .bounds(cx, "filter-live-folder")

@@ -157,7 +157,7 @@ const POPULAR_SITE_SEARCHES: readonly SiteSearch[] = [
 ];
 
 export type SearchScope = {
-  kind: "engine" | "site" | "history" | "provider";
+  kind: "engine" | "site" | "history" | "provider" | "tabs" | "bookmarks" | "visits";
   name: string;
   host: string;
   url: string;
@@ -165,6 +165,44 @@ export type SearchScope = {
   providerId?: string;
   brandColor?: string;
 };
+
+export type SourceScopeKind = "tabs" | "bookmarks" | "visits";
+export type SourceScope = SearchScope & { kind: SourceScopeKind };
+
+const SOURCE_BY_KEYWORD = new Map<string, SourceScope>([
+  ["@tabs", { kind: "tabs", name: "Tabs", host: "", url: "" }],
+  ["@bookmarks", { kind: "bookmarks", name: "Bookmarks", host: "", url: "" }],
+  ["@history", { kind: "visits", name: "History", host: "", url: "" }],
+]);
+
+export const SOURCE_SCOPES: readonly SourceScope[] = [...SOURCE_BY_KEYWORD.values()];
+
+export function sourceScope(text: string): SourceScope | null {
+  const t = text.trim().toLowerCase();
+  if (!t || /\s/.test(t)) return null;
+  return SOURCE_BY_KEYWORD.get(t) ?? null;
+}
+
+export function sourceKeyword(scope: SearchScope): string {
+  for (const [keyword, known] of SOURCE_BY_KEYWORD) if (known.kind === scope.kind) return keyword;
+  return "";
+}
+
+const SOURCE_HINT = "source-scope:";
+
+export function sourceHintId(kind: SourceScopeKind): string {
+  return SOURCE_HINT + kind;
+}
+
+export function scopeFromHint(id: string): SourceScope | null {
+  if (!id.startsWith(SOURCE_HINT)) return null;
+  const kind = id.slice(SOURCE_HINT.length);
+  return SOURCE_SCOPES.find((scope) => scope.kind === kind) ?? null;
+}
+
+export function isSourceScope(scope: SearchScope | null | undefined): scope is SourceScope {
+  return scope?.kind === "tabs" || scope?.kind === "bookmarks" || scope?.kind === "visits";
+}
 
 export type KeywordProvider = { id: string; title: string; keyword: string; host?: string; url?: string };
 
@@ -262,6 +300,8 @@ function findCustomLabelScope(
 }
 
 export function findScope(text: string, { engines, customSites = [], sites = POPULAR_SITE_SEARCHES, hosts = [], providers }: ScopeSources): SearchScope | null {
+  const builtin = sourceScope(text);
+  if (builtin) return builtin;
   const provider = providerScope(text, providers);
   if (provider) return provider;
   if (/\s/.test(text.trim())) return null;
@@ -299,13 +339,15 @@ function engineScope(e: SearchEngine): SearchScope {
 
 export function scopedSearchUrl(scope: SearchScope, query: string, defaultEngine: Pick<SearchEngine, "url">): string {
   if (scope.kind === "history") return searchUrl(defaultEngine, `site:${scope.host} ${query.trim()}`);
-  if (scope.kind === "provider" && !scope.url) return searchUrl(defaultEngine, query);
+  if (isSourceScope(scope) || (scope.kind === "provider" && !scope.url)) return searchUrl(defaultEngine, query);
   return searchUrlFor(scope.url, query);
 }
 
 export function offeredSiteSearch(typed: string, completion: string, sources: ScopeSources): SearchScope | null {
   const t = typed.trim();
   if (!t || /\s/.test(t)) return null;
+  const source = sourceScope(typed);
+  if (source) return source;
   const provider = providerScope(typed, sources.providers);
   if (provider) return provider;
   const customKeyword = findCustomKeywordScope(typed, normalize(typed), sources.engines, sources.customSites ?? []);

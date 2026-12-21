@@ -70,8 +70,7 @@ impl PanelFade {
         &self.popover == popover
             && match (&self.anchor, anchor) {
                 (Some(current), Some(next)) => current.tab == next.tab,
-                (None, _) => true,
-                (Some(_), None) => false,
+                _ => true,
             }
     }
 
@@ -291,5 +290,9 @@ mod tests {
         );
         assert!(promoted.leaving.is_none());
         assert!(promoted.active_open);
+        zoom.update(None, None, moved, false);
+        let reopened = zoom.update(Some(&Popover::Zoom), None, moved, false);
+        assert!(reopened.leaving.is_none());
+        assert!(reopened.active_open);
     }
 }

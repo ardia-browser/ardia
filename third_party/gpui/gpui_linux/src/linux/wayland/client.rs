@@ -1110,6 +1110,13 @@ impl WaylandClientStatePtr {
         self.0.upgrade().unwrap().borrow().serial_tracker.get(kind)
     }
 
+    pub(crate) fn held_window_move_press(&self) -> Option<u32> {
+        let client = self.0.upgrade()?;
+        let mut state = client.borrow_mut();
+        state.fast_move_gate.released();
+        state.fast_move_press
+    }
+
     pub(crate) fn window_move_start(&self) -> WindowMoveStart {
         let Some(client) = self.0.upgrade() else {
             return WindowMoveStart::Now(None);

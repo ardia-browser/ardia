@@ -7,7 +7,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window,
 };
 
-const PRESS_DRAG_SLOP: f32 = 6.0;
+const PRESS_DRAG_SLOP: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug)]
 struct HeldPress {
@@ -59,7 +59,7 @@ impl PressToDrag {
             dragged: true,
             ..held
         }));
-        super::move_window_natively(window);
+        super::move_window_after_drag(window);
     }
 
     fn released(&self) {

@@ -2231,6 +2231,11 @@ impl PlatformWindow for X11Window {
         self.0.begin_window_move();
     }
 
+    fn start_held_window_move(&self) {
+        crate::fast::x11_window_move::disarm(&self.0);
+        self.0.begin_window_move();
+    }
+
     fn start_window_resize(&self, edge: ResizeEdge) {
         self.send_moveresize(resize_edge_to_moveresize(edge))
             .log_err();

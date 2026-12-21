@@ -99,6 +99,10 @@ pub(crate) fn deferred(window: &X11WindowStatePtr) -> bool {
         && state.fast_window_move.gate.request() == MoveRequest::Armed
 }
 
+pub(crate) fn disarm(window: &X11WindowStatePtr) {
+    window.state.borrow_mut().fast_window_move.gate.released();
+}
+
 pub(crate) fn dragged_past_slop(window: &X11WindowStatePtr, event: &xinput::MotionEvent) -> bool {
     let mut state = window.state.borrow_mut();
     let Some(press) = state.fast_window_move.last_press else {

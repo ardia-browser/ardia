@@ -2741,6 +2741,11 @@ impl PlatformWindow for WaylandWindow {
         }
     }
 
+    fn start_held_window_move(&self) {
+        let client = self.borrow().client.clone();
+        self.0.begin_window_move(client.held_window_move_press());
+    }
+
     fn start_tab_drag(&self) -> Option<Receiver<Option<gpui::PointerTarget>>> {
         let state = self.borrow();
         state.client.start_tab_drag(&state.surface)

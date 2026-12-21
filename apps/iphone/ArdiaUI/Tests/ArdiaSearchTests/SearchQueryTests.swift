@@ -1,3 +1,4 @@
+import ArdiaDesign
 import ArdiaShell
 import CoreGraphics
 import Foundation
@@ -602,5 +603,22 @@ struct SearchGeometryTests {
     let frame = SearchGeometry.morphFrame(from: field, to: lead, progress: 1.2)
     #expect(frame.width >= 0)
     #expect(frame.height >= 0)
+  }
+
+  @Test func `clear and voice accessories share one slot width and center distance to incognito`() throws {
+    #expect(SearchGeometry.accessorySlot == HitTarget.minimum)
+    #expect(SearchGeometry.accessoryCenterDistance == HitTarget.minimum - SearchGeometry.accessoryLead / 2)
+    let sources = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Sources/ArdiaSearch")
+    let leaves = try String(contentsOf: sources.appendingPathComponent("Stage/SearchLeaves.swift"), encoding: .utf8)
+    let toggle = try String(contentsOf: sources.appendingPathComponent("Field/IncognitoToggle.swift"), encoding: .utf8)
+    #expect(leaves.contains("SearchFieldAccessoryButton("))
+    #expect(leaves.contains(#"title: "Clear Text""#))
+    #expect(!leaves.contains(".padding(.trailing,"))
+    #expect(toggle.contains("SearchFieldAccessoryButton("))
+    #expect(toggle.contains(#"title: "Voice Search""#))
   }
 }

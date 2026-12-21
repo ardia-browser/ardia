@@ -29,10 +29,15 @@ def block(text, start, end_marker=None):
 
 HARNESS = r'''#import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <copyfile.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
 #include <cstdio>
 #include <map>
 #include <memory>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -73,11 +78,15 @@ namespace {
 HELPERS
 }
 
+static NSMutableSet<NSString*>* destinations;
+
 @interface FakeReceiver : NSObject
 @property(nonatomic, copy) NSArray<NSString*>* fileTypes;
-@property(nonatomic, copy) NSString* writes;
+@property(nonatomic, copy) NSArray<NSString*>* fileNames;
+@property(nonatomic, copy) NSArray<NSString*>* writes;
 @property(nonatomic) BOOL fails;
 @property(nonatomic) BOOL symlinks;
+@property(nonatomic) BOOL swapsAfterwards;
 @property(nonatomic) double delay;
 @end
 @implementation FakeReceiver
@@ -85,21 +94,30 @@ HELPERS
                                   options:(NSDictionary*)options
                            operationQueue:(NSOperationQueue*)queue
                                    reader:(void (^)(NSURL*, NSError*))reader {
-  NSString* writes = self.writes;
+  [destinations addObject:destination.path];
+  NSArray<NSString*>* writes = self.writes;
   BOOL fails = self.fails;
   BOOL symlinks = self.symlinks;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(self.delay * NSEC_PER_SEC)),
-                 dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-    NSURL* written = [destination URLByAppendingPathComponent:writes];
-    if (symlinks) {
-      [NSFileManager.defaultManager createSymbolicLinkAtPath:written.path withDestinationPath:@"/etc/hosts" error:nil];
-    } else if (!fails) {
-      [[@"promised bytes" dataUsingEncoding:NSUTF8StringEncoding] writeToURL:written atomically:YES];
-    }
-    [queue addOperationWithBlock:^{
-      reader(written, fails ? [NSError errorWithDomain:@"test" code:1 userInfo:nil] : nil);
-    }];
-  });
+  BOOL swaps = self.swapsAfterwards;
+  double delay = self.delay;
+  [writes enumerateObjectsUsingBlock:^(NSString* name, NSUInteger order, BOOL*) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((delay * (double)(order + 1)) * NSEC_PER_SEC)),
+                   dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      NSURL* written = [destination URLByAppendingPathComponent:name];
+      if (symlinks) {
+        [NSFileManager.defaultManager createSymbolicLinkAtPath:written.path withDestinationPath:@"/etc/hosts" error:nil];
+      } else if (!fails) {
+        [[@"promised bytes" dataUsingEncoding:NSUTF8StringEncoding] writeToURL:written atomically:YES];
+      }
+      [queue addOperationWithBlock:^{
+        reader(written, fails ? [NSError errorWithDomain:@"test" code:1 userInfo:nil] : nil);
+        if (swaps) {
+          [NSFileManager.defaultManager removeItemAtURL:written error:nil];
+          [NSFileManager.defaultManager createSymbolicLinkAtPath:written.path withDestinationPath:@"/etc/hosts" error:nil];
+        }
+      }];
+    });
+  }];
 }
 @end
 
@@ -142,7 +160,8 @@ static bool Exists(NSURL* url) { return [NSFileManager.defaultManager fileExists
 static NSFilePromiseReceiver* Receiver(NSString* writes, BOOL fails, double delay) {
   FakeReceiver* receiver = [FakeReceiver new];
   receiver.fileTypes = @[ @"public.png" ];
-  receiver.writes = writes;
+  receiver.fileNames = @[];
+  receiver.writes = @[ writes ];
   receiver.fails = fails;
   receiver.delay = delay;
   return (NSFilePromiseReceiver*)receiver;
@@ -174,6 +193,7 @@ static DropData PlaceFromPasteboard(WebContentsViewCocoa* view, NSArray<NSString
 int main() {
   @autoreleasepool {
     [[NSRunLoop mainRunLoop] addPort:[NSMachPort port] forMode:NSDefaultRunLoopMode];
+    destinations = [NSMutableSet set];
     EXPECT([NameFor(@"shots/Screenshot 1.png", @"public.png") isEqualToString:@"Screenshot 1.png"]);
     EXPECT([NameFor(@"..", @"com.compuserve.gif") isEqualToString:@"Untitled.gif"]);
     EXPECT([NameFor(@"/", @"org.webmproject.webp") isEqualToString:@"Untitled.webp"]);
@@ -202,21 +222,27 @@ int main() {
            data.filenames[1].display_name == "two.png");
     NSURL* first = [NSURL fileURLWithPath:@(data.filenames[0].path.c_str())];
     NSURL* second = [NSURL fileURLWithPath:@(data.filenames[1].path.c_str())];
-    NSURL* folder = first.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
-    EXPECT([second.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent isEqual:folder]);
+    NSURL* folder = first.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
+    NSURL* staging = [folder URLByAppendingPathComponent:@"staging"];
+    EXPECT([first.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.lastPathComponent isEqualToString:@"delivered"]);
+    EXPECT([second.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent isEqual:folder]);
     EXPECT(!Exists(folder));
     EXPECT([view ardiaReceivePromisedFiles:@[ Receiver(@"one.png", NO, 0), Receiver(@"renamed by source.png", NO, 0.05) ]
                               draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
     EXPECT(WaitFor(^{ return host.performs == 1; }));
     EXPECT(host.exits == 0);
     EXPECT(Exists(first) && Exists(second));
+    EXPECT(destinations.count == 1 && [destinations containsObject:staging.path]);
+    EXPECT(WaitFor(^{ return !Exists(staging); }));
+    NSString* bytes = [NSString stringWithContentsOfURL:second encoding:NSUTF8StringEncoding error:nil];
+    EXPECT([bytes isEqualToString:@"promised bytes"]);
     NSDictionary* mode = [NSFileManager.defaultManager attributesOfItemAtPath:folder.path error:nil];
     EXPECT([mode[NSFilePosixPermissions] shortValue] == 0700);
     EXPECT(view->_ardiaPromisedDrops.empty());
 
     DropData failing = PlaceFromPasteboard(view, @[ @"ok.png", @"broken.png" ], namers);
     NSURL* failed = [[NSURL fileURLWithPath:@(failing.filenames[0].path.c_str())]
-                         .URLByDeletingLastPathComponent URLByDeletingLastPathComponent];
+                         .URLByDeletingLastPathComponent.URLByDeletingLastPathComponent URLByDeletingLastPathComponent];
     EXPECT([view ardiaReceivePromisedFiles:@[ Receiver(@"ok.png", NO, 0), Receiver(@"broken.png", YES, 0.05) ]
                               draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
     EXPECT(WaitFor(^{ return host.exits == 1; }));
@@ -225,7 +251,7 @@ int main() {
 
     DropData abandoned = PlaceFromPasteboard(view, @[ @"late.png" ], namers);
     NSURL* left = [[NSURL fileURLWithPath:@(abandoned.filenames[0].path.c_str())]
-                       .URLByDeletingLastPathComponent URLByDeletingLastPathComponent];
+                       .URLByDeletingLastPathComponent.URLByDeletingLastPathComponent URLByDeletingLastPathComponent];
     EXPECT([view ardiaReceivePromisedFiles:@[ Receiver(@"late.png", NO, 0.2) ]
                               draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
     DropData next;
@@ -238,7 +264,7 @@ int main() {
 
     DropData linked = PlaceFromPasteboard(view, @[ @"link.png" ], namers);
     NSURL* linkedFolder = [[NSURL fileURLWithPath:@(linked.filenames[0].path.c_str())]
-                               .URLByDeletingLastPathComponent URLByDeletingLastPathComponent];
+                               .URLByDeletingLastPathComponent.URLByDeletingLastPathComponent URLByDeletingLastPathComponent];
     FakeReceiver* linking = (FakeReceiver*)Receiver(@"link.png", NO, 0);
     linking.symlinks = YES;
     EXPECT([view ardiaReceivePromisedFiles:@[ (NSFilePromiseReceiver*)linking ]
@@ -247,10 +273,34 @@ int main() {
     EXPECT(host.performs == 1);
     EXPECT(WaitFor(^{ return !Exists(linkedFolder); }));
 
+    DropData several = PlaceFromPasteboard(view, @[ @"burst.png" ], namers);
+    NSURL* burst = [NSURL fileURLWithPath:@(several.filenames[0].path.c_str())];
+    FakeReceiver* many = (FakeReceiver*)Receiver(@"burst.png", NO, 0.15);
+    many.fileNames = @[ @"burst.png", @"burst 2.png" ];
+    many.writes = @[ @"burst.png", @"burst 2.png" ];
+    EXPECT([view ardiaReceivePromisedFiles:@[ (NSFilePromiseReceiver*)many ]
+                              draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
+    EXPECT(WaitFor(^{ return Exists(burst); }));
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    EXPECT(host.performs == 1);
+    EXPECT(WaitFor(^{ return host.performs == 2; }));
+
+    DropData swapped = PlaceFromPasteboard(view, @[ @"swap.png" ], namers);
+    NSURL* swappedFile = [NSURL fileURLWithPath:@(swapped.filenames[0].path.c_str())];
+    FakeReceiver* swapping = (FakeReceiver*)Receiver(@"swap.png", NO, 0);
+    swapping.swapsAfterwards = YES;
+    EXPECT([view ardiaReceivePromisedFiles:@[ (NSFilePromiseReceiver*)swapping ]
+                              draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
+    EXPECT(WaitFor(^{ return host.performs == 3; }));
+    NSDictionary* pinned = [NSFileManager.defaultManager attributesOfItemAtPath:swappedFile.path error:nil];
+    EXPECT([pinned.fileType isEqualToString:NSFileTypeRegular]);
+    EXPECT([[NSString stringWithContentsOfURL:swappedFile encoding:NSUTF8StringEncoding error:nil]
+        isEqualToString:@"promised bytes"]);
+
     DropData mismatched = PlaceFromPasteboard(view, @[ @"a.png", @"b.png" ], namers);
     EXPECT(![view ardiaReceivePromisedFiles:@[ Receiver(@"a.png", NO, 0) ]
                                draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
-    EXPECT(host.exits == 3 && host.performs == 1);
+    EXPECT(host.exits == 3 && host.performs == 3);
 
     DropData renderer;
     renderer.did_originate_from_renderer = true;
@@ -290,7 +340,7 @@ class PromisedFileDropTests(unittest.TestCase):
         methods = block(methods, '- (void)ardiaPlacePromisedFilesInDropData:', None) + '\n' + '\n'.join(
             block(text, signature) for signature in (
                 '- (BOOL)ardiaReceivePromisedFiles:', '- (void)ardiaPromisedFile:(NSUInteger)index',
-                '- (void)ardiaRemoveDropFolders {'))
+                '- (void)ardiaFinishPromisedDrop:(uint64_t)generation {', '- (void)ardiaRemoveDropFolders {'))
         source = HARNESS.replace('HELPERS', helpers).replace('METHODS', methods)
         with tempfile.TemporaryDirectory(prefix='ardia-promised-drops-') as directory:
             unit = Path(directory) / 'drops.mm'

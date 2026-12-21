@@ -1,20 +1,25 @@
 diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm
 --- a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm
 +++ b/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm
-@@ -5,7 +5,12 @@
+@@ -5,7 +5,17 @@
  #import "content/app_shim_remote_cocoa/web_contents_view_cocoa.h"
  
  #include <AppKit/AppKit.h>
 +#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
++#include <copyfile.h>
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
  
++#include <algorithm>
 +#include <map>
-+#include <set>
++#include <vector>
 +
 +#include "base/apple/foundation_util.h"
  #include "base/files/file_util.h"
  #include "base/files/scoped_temp_dir.h"
  #import "base/mac/mac_util.h"
-@@ -107,6 +112,58 @@ bool IsPathScreenShot(const base::FilePath& path) const {
+@@ -107,6 +117,87 @@ bool IsPathScreenShot(const base::FilePath& path) const {
                       gfx::ClampFloatGeometry(height - point.y));
  }
  
@@ -63,9 +68,38 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
 +  });
 +}
 +
++bool ArdiaPinPromisedFile(NSURL* written, NSURL* delivered) {
++  const int from = open(written.fileSystemRepresentation,
++                        O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
++  if (from < 0) {
++    return false;
++  }
++  struct stat status;
++  if (fstat(from, &status) != 0 || !S_ISREG(status.st_mode)) {
++    close(from);
++    return false;
++  }
++  const int to = open(delivered.fileSystemRepresentation,
++                      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
++                      S_IRUSR | S_IWUSR);
++  if (to < 0) {
++    close(from);
++    return false;
++  }
++  const bool copied = fcopyfile(from, to, nullptr, COPYFILE_DATA) == 0;
++  close(from);
++  close(to);
++  if (!copied) {
++    unlink(delivered.fileSystemRepresentation);
++  }
++  return copied;
++}
++
 +struct ArdiaPromisedDrop {
 +  NSURL* __strong folder;
-+  std::set<NSUInteger> pending;
++  NSArray<NSFilePromiseReceiver*>* __strong receivers;
++  std::vector<NSUInteger> answered;
++  std::vector<bool> delivered;
 +  bool failed = false;
 +  remote_cocoa::mojom::DraggingInfoPtr dragging_info;
 +};
@@ -73,7 +107,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
  }  // namespace
  
  ////////////////////////////////////////////////////////////////////////////////
-@@ -135,6 +192,12 @@ @implementation WebContentsViewCocoa {
+@@ -135,6 +226,12 @@ @implementation WebContentsViewCocoa {
  
    NSWindow* __weak _trackedWindow;
    BOOL _willSetWebContentsOccludedAfterDelay;
@@ -86,7 +120,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
  }
  
  + (void)initialize {
-@@ -170,6 +233,7 @@ - (void)dealloc {
+@@ -170,6 +267,7 @@ - (void)dealloc {
    }
    [[NSNotificationCenter defaultCenter] removeObserver:self];
    [self cancelDelayedSetWebContentsOccluded];
@@ -94,7 +128,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
  }
  
  - (void)enableDroppedScreenShotCopier {
-@@ -214,12 +278,12 @@ - (BOOL)allowsVibrancy {
+@@ -214,12 +312,12 @@ - (BOOL)allowsVibrancy {
  
  // Registers for the view for the appropriate drag types.
  - (void)registerDragTypes {
@@ -109,7 +143,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
  }
  
  - (void)mouseEvent:(NSEvent*)theEvent {
-@@ -391,6 +455,8 @@ - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+@@ -391,6 +489,8 @@ - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
    if (_droppedScreenShotCopier)
      _droppedScreenShotCopier->CopyScreenShotsInDropData(dropData);
  
@@ -118,7 +152,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
    _host->SetDropData(dropData);
  
    auto draggingInfo = DraggingInfo::New();
-@@ -421,11 +487,164 @@ - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+@@ -421,11 +521,190 @@ - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
      return NO;
    auto draggingInfo = DraggingInfo::New();
    [self populateDraggingInfo:draggingInfo.get() fromNSDraggingInfo:sender];
@@ -168,10 +202,11 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
 +    NSString* name = ArdiaPromisedFileName(
 +        promiseItems.count == receivers.count ? promiseItems[index] : nil,
 +        receivers[index]);
-+    NSURL* file = [[folder URLByAppendingPathComponent:@(index).stringValue
-+                                           isDirectory:YES]
-+        URLByAppendingPathComponent:name
-+                        isDirectory:NO];
++    NSURL* file = [[[folder URLByAppendingPathComponent:@"delivered"
++                                            isDirectory:YES]
++        URLByAppendingPathComponent:@(index).stringValue
++                        isDirectory:YES] URLByAppendingPathComponent:name
++                                                         isDirectory:NO];
 +    [files addObject:file];
 +    dropData.filenames.emplace_back(base::apple::NSURLToFilePath(file),
 +                                    base::apple::NSStringToFilePath(name));
@@ -194,43 +229,47 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
 +  const uint64_t generation = _ardiaDropGeneration;
 +  ArdiaPromisedDrop& drop = _ardiaPromisedDrops[generation];
 +  drop.folder = folder;
++  drop.receivers = receivers;
++  drop.answered.assign(files.count, 0);
++  drop.delivered.assign(files.count, false);
 +  drop.dragging_info = std::move(draggingInfo);
-+  for (NSUInteger index = 0; index < files.count; ++index) {
-+    drop.pending.insert(index);
++  NSFileManager* manager = NSFileManager.defaultManager;
++  NSDictionary* privateFolder = @{NSFilePosixPermissions : @0700};
++  NSURL* staging = [folder URLByAppendingPathComponent:@"staging"
++                                           isDirectory:YES];
++  BOOL ready = [manager createDirectoryAtURL:staging
++                 withIntermediateDirectories:YES
++                                  attributes:privateFolder
++                                       error:nil];
++  for (NSURL* file in files) {
++    ready = ready && [manager createDirectoryAtURL:file.URLByDeletingLastPathComponent
++                       withIntermediateDirectories:YES
++                                        attributes:privateFolder
++                                             error:nil];
++  }
++  if (!ready) {
++    drop.failed = true;
++    [self ardiaFinishPromisedDrop:generation];
++    return YES;
 +  }
 +  NSOperationQueue* queue = [[NSOperationQueue alloc] init];
 +  queue.qualityOfService = NSQualityOfServiceUserInitiated;
 +  __weak WebContentsViewCocoa* weakSelf = self;
 +  for (NSUInteger index = 0; index < files.count; ++index) {
 +    NSURL* file = files[index];
-+    if (![NSFileManager.defaultManager
-+                  createDirectoryAtURL:file.URLByDeletingLastPathComponent
-+           withIntermediateDirectories:YES
-+                            attributes:@{NSFilePosixPermissions : @0700}
-+                                 error:nil]) {
-+      [self ardiaPromisedFile:index received:NO generation:generation];
-+      continue;
-+    }
 +    [receivers[index]
-+        receivePromisedFilesAtDestination:file.URLByDeletingLastPathComponent
++        receivePromisedFilesAtDestination:staging
 +                                  options:@{}
 +                           operationQueue:queue
 +                                   reader:^(NSURL* written, NSError* error) {
-+                                     NSFileManager* manager =
-+                                         NSFileManager.defaultManager;
-+                                     BOOL received =
++                                     const bool pinned =
 +                                         !error &&
-+                                         ([manager fileExistsAtPath:file.path] ||
-+                                          [manager moveItemAtURL:written
-+                                                           toURL:file
-+                                                           error:nil]) &&
-+                                         [[manager attributesOfItemAtPath:file.path
-+                                                                    error:nil]
-+                                                 .fileType
-+                                             isEqualToString:NSFileTypeRegular];
++                                         ArdiaPinPromisedFile(written, file);
++                                     const bool failed = error != nil;
 +                                     dispatch_async(dispatch_get_main_queue(), ^{
 +                                       [weakSelf ardiaPromisedFile:index
-+                                                          received:received
++                                                         delivered:pinned
++                                                            failed:failed
 +                                                        generation:generation];
 +                                     });
 +                                   }];
@@ -239,26 +278,47 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
 +}
 +
 +- (void)ardiaPromisedFile:(NSUInteger)index
-+                 received:(BOOL)received
++                delivered:(BOOL)delivered
++                   failed:(BOOL)failed
 +               generation:(uint64_t)generation {
 +  auto found = _ardiaPromisedDrops.find(generation);
-+  if (found == _ardiaPromisedDrops.end() || !found->second.pending.erase(index)) {
++  if (found == _ardiaPromisedDrops.end()) {
 +    return;
 +  }
-+  found->second.failed = found->second.failed || !received;
-+  if (!found->second.pending.empty()) {
++  ArdiaPromisedDrop& drop = found->second;
++  ++drop.answered[index];
++  drop.delivered[index] = drop.delivered[index] || delivered;
++  drop.failed = drop.failed || failed;
++  for (NSUInteger each = 0; each < drop.answered.size(); ++each) {
++    const NSUInteger expected =
++        std::max<NSUInteger>(1, drop.receivers[each].fileNames.count);
++    if (drop.answered[each] < expected) {
++      return;
++    }
++  }
++  [self ardiaFinishPromisedDrop:generation];
++}
++
++- (void)ardiaFinishPromisedDrop:(uint64_t)generation {
++  auto found = _ardiaPromisedDrops.find(generation);
++  if (found == _ardiaPromisedDrops.end()) {
 +    return;
 +  }
 +  ArdiaPromisedDrop drop = std::move(found->second);
 +  _ardiaPromisedDrops.erase(found);
 +  const bool current = generation == _ardiaDropGeneration && _host;
-+  if (drop.failed || !current) {
++  const bool complete =
++      !drop.failed && std::find(drop.delivered.begin(), drop.delivered.end(),
++                                false) == drop.delivered.end();
++  if (!complete || !current) {
 +    ArdiaRemoveDropFolders(@[ drop.folder ]);
 +    if (current) {
 +      _host->DraggingExited();
 +    }
 +    return;
 +  }
++  ArdiaRemoveDropFolders(@[ [drop.folder URLByAppendingPathComponent:@"staging"
++                                                          isDirectory:YES] ]);
 +  if (!_ardiaDeliveredDropFolders) {
 +    _ardiaDeliveredDropFolders = [NSMutableArray array];
 +  }

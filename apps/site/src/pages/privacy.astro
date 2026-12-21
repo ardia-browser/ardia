@@ -15,7 +15,7 @@ import { pagePath } from "../data/site";
   <ul>
     <li>Your browsing (history, tabs, passwords, bookmarks, cookies) lives on your computer and your phone. We never receive it.</li>
     <li>On desktop, crash reports and usage stats are <strong>on by default after first setup</strong>. You can turn them off in Settings › General.</li>
-    <li>The app sends one anonymous “opened today” count a day, and checks for updates.</li>
+    <li>You can turn off the anonymous daily count without changing update checks.</li>
     <li>The phone apps' AI runs on the phone unless you connect your own ChatGPT plan. Then what you ask goes from your phone straight to OpenAI, never to us.</li>
     <li>This website counts its visitors on our own servers. No ad networks, no data brokers.</li>
     <li>We never sell, rent or trade personal information.</li>
@@ -43,16 +43,19 @@ import { pagePath } from "../data/site";
   <p>
     New desktop installations turn sharing on when you finish setup unless you already made a choice. Running setup again leaves that choice alone. When sharing is on, Ardia sends us crash and error reports, rough counts
     of which features get used, and how fast things are, tagged with a random ID created on your Mac. It never sends the
-    sites you visit, anything you type or search, or what's in your tabs. Settings › General › Crash reports › Details lists
+    sites you visit, anything you type or search, or what's in your tabs. Settings › General › Privacy › What’s sent lists
     every item. Turn it off any time and sending stops at once.
   </p>
   <h3>The daily count and updates</h3>
   <p>
-    Whatever you choose above, Ardia sends one anonymous “opened today” count a day with its version, update channel, your
-    macOS version and chip, and whether it's this copy's first day, week or month, and checks ardia.dev for updates. While
-    update checks are on, each launch also reads one small file from ardia.dev, the same for everyone, so we can turn off a
-    speed-up that misbehaves. These have no lasting ID and nothing about you. We use them to know roughly how many
-    people use Ardia and which versions are still out there.
+    By default, Ardia sends one anonymous count per day it runs. We use it to estimate how many people use Ardia.
+    Each count has a fresh random ID and includes the app version, update channel, platform, chip, macOS version on Mac,
+    and whether this is the first use ever, this week or this month. Turn off “Send an anonymous daily count” in
+    Settings › General › Privacy to stop sending counts and clear any waiting on this computer.
+  </p>
+  <p>
+    Update checks are separate. While they're on, each launch also reads one small file from ardia.dev, the same for
+    everyone, so we can turn off a speed-up that misbehaves.
   </p>
 
   <h3>Ardia for iPhone and Android</h3>

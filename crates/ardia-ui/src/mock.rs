@@ -432,6 +432,7 @@ struct Recorded {
     settings_values: HashMap<crate::settings::data::SettingsQuery, serde_json::Value>,
     settings_revisions: HashMap<crate::settings::data::SettingsQuery, u64>,
     settings_revision: u64,
+    daily_count_disabled: bool,
     settings_replies: Vec<(String, Result<serde_json::Value, String>)>,
     profile_flags: HashMap<ProfileId, crate::host::ProfileFlags>,
     menus: menus::Menus,
@@ -649,6 +650,15 @@ impl MockUiHost {
             .lock()
             .settings_replies
             .push((variant.to_owned(), Err(problem.to_owned())));
+    }
+
+    fn take_settings_reply(&self, variant: &str) -> Option<Result<serde_json::Value, String>> {
+        let mut recorded = self.recorded.lock();
+        let at = recorded
+            .settings_replies
+            .iter()
+            .position(|(name, _)| name == variant)?;
+        Some(recorded.settings_replies.remove(at).1)
     }
 
     pub fn settings_calls(&self) -> Vec<crate::settings::data::SettingsCall> {
@@ -2576,14 +2586,7 @@ impl UiHost for MockUiHost {
             .unwrap_or_default()
             .to_owned();
         self.record(HostCall::Settings(call));
-        let reply = {
-            let mut recorded = self.recorded.lock();
-            let at = recorded
-                .settings_replies
-                .iter()
-                .position(|(name, _)| *name == variant);
-            at.map(|at| recorded.settings_replies.remove(at).1)
-        };
+        let reply = self.take_settings_reply(&variant);
         let (answer, receiver) = futures::channel::oneshot::channel();
         let _ = answer.send(reply.unwrap_or_else(|| Ok(serde_json::json!({}))));
         receiver
@@ -2891,6 +2894,18 @@ impl UiHost for MockUiHost {
 
     fn apply_onboarding_system(&self, choice: crate::host::OnboardingSystemChoice) {
         self.record(HostCall::OnboardingSystem(choice));
+    }
+
+    fn daily_count_enabled(&self) -> Option<bool> {
+        Some(!self.recorded.lock().daily_count_disabled)
+    }
+
+    fn set_daily_count_enabled(&self, enabled: bool) -> bool {
+        if matches!(self.take_settings_reply("SetDailyCount"), Some(Err(_))) {
+            return false;
+        }
+        self.recorded.lock().daily_count_disabled = !enabled;
+        true
     }
 
     fn set_sharing(

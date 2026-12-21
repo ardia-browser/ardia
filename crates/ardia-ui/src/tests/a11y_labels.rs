@@ -291,8 +291,51 @@ fn general_settings_toggles_carry_their_row_titles(cx: &mut TestAppContext) {
             (Role::Switch, "Separate folder for each profile"),
             (Role::Switch, "Ask where to save each file"),
             (Role::Switch, crate::settings::data::SHARING_TOGGLE),
+            (Role::Switch, "Send an anonymous daily count"),
         ],
     );
+}
+
+#[gpui::test]
+fn the_daily_count_switch_can_be_turned_off_and_back_on(cx: &mut TestAppContext) {
+    let (host, handle) = super::support::open_settings(cx);
+    super::support::send_settings_command(cx, handle, "settings:reveal:general.dailyCount");
+    for enabled in [false, true] {
+        let tree = spoken(cx, handle.into());
+        let toggle = find(&tree, Role::Switch, "Send an anonymous daily count");
+        assert!(toggle.presses && !toggle.disabled);
+        let bounds = toggle.bounds.expect("daily count switch bounds");
+        handle.with_view(cx, |_, window, _| {
+            let height = f32::from(window.viewport_size().height) * window.scale_factor();
+            assert!(
+                bounds.y0 >= 0. && bounds.y1 <= f64::from(height),
+                "{bounds:?}"
+            );
+        });
+        press(cx, handle.into(), toggle.node);
+        assert_eq!(host.daily_count_enabled(), Some(enabled));
+        assert!(
+            !host
+                .calls()
+                .iter()
+                .any(|call| matches!(call, crate::mock::HostCall::Sharing(_)))
+        );
+    }
+}
+
+#[gpui::test]
+fn retrying_a_failed_daily_count_opt_out_still_turns_it_off(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let (host, handle) = super::support::open_settings(cx);
+    super::support::send_settings_command(cx, handle, "settings:reveal:general.dailyCount");
+    host.refuse_settings("SetDailyCount", "write failed");
+    for expected in [true, false] {
+        let tree = spoken(cx, handle.into());
+        let toggle = find(&tree, Role::Switch, "Send an anonymous daily count");
+        assert!(toggle.presses && !toggle.disabled);
+        press(cx, handle.into(), toggle.node);
+        assert_eq!(host.daily_count_enabled(), Some(expected));
+    }
 }
 
 #[gpui::test]

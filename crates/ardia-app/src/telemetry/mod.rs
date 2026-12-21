@@ -255,10 +255,18 @@ fn capture_top_apps_sharing(
     ardia_telemetry::capture(event, props);
 }
 
+impl crate::coordinator::AppCoordinator {
+    pub(crate) fn telemetry_client(&self) -> Option<Arc<ardia_telemetry::Client>> {
+        client_for(self.config.data_dir.as_deref()?)
+    }
+}
+
+fn client_for(dir: &Path) -> Option<Arc<ardia_telemetry::Client>> {
+    ardia_telemetry::client().filter(|client| client.data_dir() == dir)
+}
+
 pub fn shown(dir: &Path) -> Option<ardia_telemetry::choice::Shown> {
-    ardia_telemetry::client()
-        .filter(|client| client.data_dir() == dir)
-        .map(|client| client.shown())
+    client_for(dir).map(|client| client.shown())
 }
 
 pub fn set_sharing(
@@ -267,7 +275,7 @@ pub fn set_sharing(
     source: SharingSource,
     placement: Option<ardia_telemetry::AskPlacement>,
 ) -> bool {
-    match ardia_telemetry::client().filter(|client| client.data_dir() == dir) {
+    match client_for(dir) {
         Some(client) => {
             client.set_sharing(on, source, placement);
             true
@@ -277,7 +285,7 @@ pub fn set_sharing(
 }
 
 pub fn dismiss_ask(dir: &Path) -> bool {
-    match ardia_telemetry::client().filter(|client| client.data_dir() == dir) {
+    match client_for(dir) {
         Some(client) => {
             client.dismiss_ask();
             true
@@ -287,9 +295,7 @@ pub fn dismiss_ask(dir: &Path) -> bool {
 }
 
 pub fn replace_install_id(dir: &Path) -> Option<String> {
-    ardia_telemetry::client()
-        .filter(|client| client.data_dir() == dir)
-        .map(|client| ardia_telemetry::reset_anonymous_id(&client))
+    client_for(dir).map(|client| ardia_telemetry::reset_anonymous_id(&client))
 }
 
 pub fn session_ending_captures() {

@@ -99,7 +99,7 @@ fn wait_for(deadline: Duration, check: impl Fn() -> bool) -> bool {
     check()
 }
 
-fn start(dir: &Path, poster: Arc<Capture>) -> ardia_telemetry::ClientSession {
+fn start(dir: &Path, poster: Arc<dyn Poster>) -> ardia_telemetry::ClientSession {
     ardia_telemetry::start(Config {
         data_dir: dir.to_path_buf(),
         info: AppInfo {
@@ -499,6 +499,139 @@ fn perf_summaries_ride_perf_journeys_with_buckets_only() {
     assert_eq!(journeys["gpui_layout_p95"], 80);
     assert!(!journeys.keys().any(|k| k.starts_with("Not")));
     stop();
+}
+
+#[test]
+fn a_saved_daily_opt_out_prevents_collection_even_with_sharing_on() {
+    let _serial = SERIAL.lock();
+    let dir = tempfile::tempdir().expect("dir");
+    sharing_doc(dir.path(), true);
+    let path = dir.path().join(ardia_telemetry::daily::DAILY_DOC);
+    let disabled = json!({"version": 2, "enabled": false, "lastDay": null, "pending": []});
+    std::fs::write(&path, disabled.to_string()).unwrap();
+    let poster = Capture::new(200);
+    start(dir.path(), poster.clone());
+    let client = ardia_telemetry::client().expect("client");
+    assert!(client.is_sharing());
+    ardia_telemetry::daily::send_daily_ping(&client, true, Some("stable"), 1_795_512_295_184);
+    stop();
+    assert!(!poster.names().iter().any(|name| name == "daily_active"));
+    assert_eq!(ardia_telemetry::store::read_json(&path), Some(disabled));
+}
+
+#[test]
+fn opting_out_forgets_failed_counts_across_relaunch_and_never_backfills() {
+    use ardia_telemetry::daily::{DAILY_DOC, DailyResult, send_daily_ping};
+    let _serial = SERIAL.lock();
+    let dir = tempfile::tempdir().expect("dir");
+    sharing_doc(dir.path(), false);
+    let path = dir.path().join(DAILY_DOC);
+    let legacy = json!({"version": 1, "lastDay": "2026-11-22", "pending": []});
+    std::fs::write(&path, legacy.to_string()).unwrap();
+    let poster = Capture::new(503);
+    start(dir.path(), poster.clone());
+    let client = ardia_telemetry::client().unwrap();
+    let day = ardia_telemetry::ids::day_start("2026-11-22").unwrap();
+    let ping = |client: &ardia_telemetry::Client, days: i64| {
+        send_daily_ping(client, true, Some("stable"), day + days * 86_400_000)
+    };
+    assert_eq!(client.daily_count_enabled(), Some(true));
+    assert_eq!(ping(&client, 0), DailyResult::Already);
+    assert_eq!(ping(&client, 1), DailyResult::Failed);
+    assert_eq!(poster.names(), ["daily_active"]);
+    assert!(client.set_daily_count_enabled(false));
+    assert!(!client.is_sharing());
+    let saved = ardia_telemetry::store::read_json(&path).unwrap();
+    assert_eq!(saved["pending"], json!([]));
+    assert_eq!(saved["lastDay"], "2026-11-23");
+    assert_eq!(saved["enabled"], false);
+    stop();
+
+    let poster = Capture::new(200);
+    start(dir.path(), poster.clone());
+    let client = ardia_telemetry::client().unwrap();
+    assert_eq!(client.daily_count_enabled(), Some(false));
+    assert_eq!(ping(&client, 2), DailyResult::Disabled);
+    assert_eq!(ardia_telemetry::store::read_json(&path), Some(saved));
+    assert!(poster.bodies.lock().is_empty());
+    assert!(client.set_daily_count_enabled(true));
+    assert_eq!(ping(&client, 3), DailyResult::Sent);
+    assert_eq!(ping(&client, 3), DailyResult::Already);
+    assert_eq!(poster.names(), ["daily_active"]);
+    assert!(!client.is_sharing());
+    stop();
+}
+
+#[test]
+fn opting_out_during_delivery_stops_the_rest_of_the_daily_queue() {
+    use ardia_telemetry::daily::{DAILY_DOC, DailyResult, send_daily_ping};
+
+    struct OptOut(Arc<Capture>);
+    impl Poster for OptOut {
+        fn post(&self, url: &str, headers: &[(&str, &str)], body: &[u8]) -> u16 {
+            let status = self.0.post(url, headers, body);
+            assert!(
+                ardia_telemetry::client()
+                    .unwrap()
+                    .set_daily_count_enabled(false)
+            );
+            status
+        }
+    }
+
+    let _serial = SERIAL.lock();
+    let dir = tempfile::tempdir().expect("dir");
+    sharing_doc(dir.path(), false);
+    let now = 1_795_512_295_184;
+    start(dir.path(), Capture::new(503));
+    let client = ardia_telemetry::client().unwrap();
+    assert_eq!(
+        send_daily_ping(&client, true, Some("stable"), now),
+        DailyResult::Failed
+    );
+    stop();
+
+    let poster = Capture::new(200);
+    start(dir.path(), Arc::new(OptOut(poster.clone())));
+    let client = ardia_telemetry::client().unwrap();
+    assert_eq!(
+        send_daily_ping(&client, true, Some("stable"), now + 86_400_000),
+        DailyResult::Disabled
+    );
+    stop();
+    assert_eq!(poster.names(), ["daily_active"]);
+    let saved = ardia_telemetry::store::read_json(&dir.path().join(DAILY_DOC)).unwrap();
+    assert_eq!(saved["enabled"], false);
+    assert_eq!(saved["pending"], json!([]));
+}
+
+#[test]
+fn invalid_or_newer_daily_preferences_are_neither_sent_nor_overwritten() {
+    use ardia_telemetry::daily::{DAILY_DOC, DailyResult, send_daily_ping};
+    let _serial = SERIAL.lock();
+    let dir = tempfile::tempdir().expect("dir");
+    sharing_doc(dir.path(), false);
+    let path = dir.path().join(DAILY_DOC);
+    for contents in [
+        "{",
+        r#"{"version":2}"#,
+        r#"{"version":2,"enabled":"false"}"#,
+        r#"{"version":3,"enabled":true}"#,
+    ] {
+        std::fs::write(&path, contents).unwrap();
+        let poster = Capture::new(200);
+        start(dir.path(), poster.clone());
+        let client = ardia_telemetry::client().unwrap();
+        assert_eq!(client.daily_count_enabled(), None);
+        assert!(!client.set_daily_count_enabled(true));
+        assert_eq!(
+            send_daily_ping(&client, true, Some("stable"), 1_795_512_295_184),
+            DailyResult::Disabled
+        );
+        stop();
+        assert!(poster.bodies.lock().is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), contents);
+    }
 }
 
 #[test]

@@ -632,6 +632,12 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
             .and_then(|profile| view.host.download_settings(&profile))
             .map(|current| downloads_line(&current)),
         "profiles.exportBookmarks" => view.sub.bookmarks_status.clone(),
+        "general.dailyCount" if view.daily_count_save == super::DailyCountSave::Failed => {
+            Some("Couldn't save the daily count setting. Try again.".to_owned())
+        }
+        "general.dailyCount" if view.host.daily_count_enabled().is_none() => {
+            Some("The daily count is off because Ardia couldn't read its settings.".to_owned())
+        }
         "general.shareDiagnostics" => Some(
             "Crashes and anonymous usage stats. Never sites, searches, or tabs.".to_owned(),
         ),
@@ -760,7 +766,8 @@ pub(super) fn invalid_tab_address(typed: &str) -> bool {
 }
 
 fn description_warns(view: &SettingsWindowView, row: &Row) -> bool {
-    (row.id == "tabs.autoHideTabs" && auto_hide_conflicts(view).is_some())
+    (row.id == "general.dailyCount" && view.daily_count_save == super::DailyCountSave::Failed)
+        || (row.id == "tabs.autoHideTabs" && auto_hide_conflicts(view).is_some())
         || (row.id == "tabs.newTabUrl" && invalid_tab_address(&view.new_tab_typed))
 }
 
@@ -1191,6 +1198,7 @@ fn toggle_in(
                 &view.look.p,
             )
             .label(toggle_label(key))
+            .asks_first(key == "dailyCount")
             .observed_control(observed_control)
             .disabled(disabled)
             .on_toggle(move |value, window, cx| emit.send(msg(value), window, cx)),
@@ -2783,6 +2791,18 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                 "settings:keptSiteSheet",
             ))))
             .into_any_element(),
+        Custom::DailyCount => {
+            let enabled = view.host.daily_count_enabled();
+            let busy = view.daily_count_save == super::DailyCountSave::Saving;
+            toggle_in(
+                view,
+                "dailyCount",
+                enabled == Some(true),
+                busy || enabled.is_none(),
+                None,
+                |on| Msg::Command(SharedString::from(format!("settings:dailyCount:{on}"))),
+            )
+        }
         Custom::ShareDiagnostics => {
             let on = view.host.sharing();
             toggle(view, "shareDiagnostics", on, |on| {

@@ -10,7 +10,7 @@ use crate::store;
 use crate::wire::{EVENTS_SCOPE, Outcome, QueuedEvent, event_record, logs_request, outcome};
 
 pub const DAILY_DOC: &str = "telemetry-daily.json";
-pub const DAILY_VERSION: u64 = 1;
+pub const DAILY_VERSION: u64 = 2;
 pub const DAILY_EVENT: &str = "daily_active";
 pub const DAILY_LIB: &str = "ardia-daily";
 pub const FIRST_PING_DELAY: Duration = Duration::from_secs(30);
@@ -68,6 +68,7 @@ pub struct PendingPing {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DailyState {
+    pub enabled: bool,
     pub last_day: Option<String>,
     pub pending: Vec<PendingPing>,
 }
@@ -76,17 +77,20 @@ fn path(dir: &Path) -> PathBuf {
     dir.join(DAILY_DOC)
 }
 
-pub fn read_state(dir: &Path) -> DailyState {
-    let Some(Value::Object(doc)) = store::read_json(&path(dir)) else {
-        return DailyState::default();
-    };
-    if doc
-        .get("version")
-        .and_then(Value::as_u64)
-        .is_some_and(|v| v > DAILY_VERSION)
-    {
-        return DailyState::default();
+pub(crate) fn read_state(dir: &Path) -> Option<DailyState> {
+    let file = path(dir);
+    if !file.try_exists().ok()? {
+        return Some(DailyState {
+            enabled: true,
+            ..Default::default()
+        });
     }
+    let doc = store::read_json(&file)?;
+    let enabled = match doc.get("version")?.as_u64()? {
+        1 => true,
+        DAILY_VERSION => doc.get("enabled")?.as_bool()?,
+        _ => return None,
+    };
     let last_day = doc
         .get("lastDay")
         .and_then(Value::as_str)
@@ -108,7 +112,37 @@ pub fn read_state(dir: &Path) -> DailyState {
             })
         })
         .collect();
-    DailyState { last_day, pending }
+    Some(DailyState {
+        enabled,
+        last_day,
+        pending: if enabled { pending } else { Vec::new() },
+    })
+}
+
+impl Client {
+    pub fn daily_count_enabled(&self) -> Option<bool> {
+        self.daily.lock().as_ref().map(|state| state.enabled)
+    }
+
+    pub fn set_daily_count_enabled(&self, enabled: bool) -> bool {
+        let mut daily = self.daily.lock();
+        let Some(state) = daily.as_mut() else {
+            return false;
+        };
+        if state.enabled == enabled {
+            return true;
+        }
+        let next = DailyState {
+            enabled,
+            last_day: state.last_day.clone(),
+            pending: Vec::new(),
+        };
+        if !save_state(self, &next) {
+            return false;
+        }
+        *state = next;
+        true
+    }
 }
 
 fn save_state(client: &Client, state: &DailyState) -> bool {
@@ -119,6 +153,7 @@ fn save_state(client: &Client, state: &DailyState) -> bool {
 
 fn write_state(dir: &Path, state: &DailyState) -> bool {
     let doc = json!({
+        "enabled": state.enabled,
         "lastDay": state.last_day,
         "pending": state.pending.iter().map(|p| json!({
             "day": p.day, "id": p.id, "timestamp": p.timestamp, "properties": p.properties,
@@ -172,6 +207,7 @@ pub fn daily_body(info: &AppInfo, ping: &PendingPing) -> String {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DailyResult {
+    Disabled,
     Sent,
     Already,
     Failed,
@@ -183,41 +219,51 @@ pub fn send_daily_ping(
     channel: Option<&str>,
     now: i64,
 ) -> DailyResult {
-    let dir = client.data_dir();
     let info = client.info();
     let today = utc_day(now);
-    let mut state = read_state(dir);
+    let mut daily = client.daily.lock();
+    let Some(state) = daily.as_mut().filter(|s| s.enabled) else {
+        return DailyResult::Disabled;
+    };
     if let Some(flags) = daily_flags(state.last_day.as_deref(), &today, existing_install) {
-        state.pending.push(PendingPing {
+        let mut next = state.clone();
+        next.pending.push(PendingPing {
             day: today.clone(),
             id: uuidv4(),
             timestamp: iso_timestamp(now),
             properties: daily_properties(&info, flags, channel),
         });
-        let keep = state.pending.len().saturating_sub(MAX_PENDING);
-        state.pending.drain(..keep);
-        state.last_day = Some(today);
-        if !save_state(client, &state) {
+        let keep = next.pending.len().saturating_sub(MAX_PENDING);
+        next.pending.drain(..keep);
+        next.last_day = Some(today);
+        if !save_state(client, &next) {
             return DailyResult::Failed;
         }
+        *state = next;
     }
     if state.pending.is_empty() {
         return DailyResult::Already;
     }
-    let mut pending = state.pending.clone();
-    pending.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
     let mut sent = false;
-    for ping in pending {
-        match outcome(
-            client.post(PostKind::Daily, daily_body(&info, &ping).as_bytes()),
-            1,
-        ) {
+    while let Some(ping) = daily
+        .as_ref()
+        .and_then(|s| s.pending.iter().min_by_key(|p| &p.timestamp))
+    {
+        let body = daily_body(&info, ping);
+        let id = ping.id.clone();
+        drop(daily);
+        match outcome(client.post(PostKind::Daily, body.as_bytes()), 1) {
             Outcome::Retry | Outcome::Split => return DailyResult::Failed,
             result => sent |= result == Outcome::Sent,
         }
-        let mut current = read_state(dir);
-        current.pending.retain(|p| p.id != ping.id);
-        save_state(client, &current);
+        daily = client.daily.lock();
+        let Some(current) = daily.as_mut().filter(|s| s.enabled) else {
+            return DailyResult::Disabled;
+        };
+        current.pending.retain(|p| p.id != id);
+        if !save_state(client, current) {
+            return DailyResult::Failed;
+        }
     }
     if sent {
         DailyResult::Sent

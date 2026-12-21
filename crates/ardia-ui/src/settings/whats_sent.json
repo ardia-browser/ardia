@@ -373,7 +373,7 @@
   {
    "title": "Even with sharing off",
    "items": [
-    "One anonymous “opened today” count a day: app version, update channel, macOS version, chip, and whether it's this copy's first day, week or month. No persistent ID.",
+    "If “Send an anonymous daily count” is on, Ardia sends its version, update channel, platform, chip, macOS version on Mac, and whether this is the first use ever, this week or this month. No persistent ID.",
     "ardia.dev counts update checks by version and day, and whether it's this copy's first. Nothing else.",
     "While update checks are on, each launch also reads ardia.dev/switches.json: one small file, the same for everyone, that lets us turn off a speed-up that misbehaves. It sends no ID, no cookies and nothing about you."
    ]

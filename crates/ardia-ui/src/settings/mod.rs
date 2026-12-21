@@ -1,6 +1,7 @@
 pub mod automations;
 mod confirmations;
 pub mod containers;
+mod daily_count;
 pub mod data;
 mod delete_profile;
 pub mod destination;
@@ -59,6 +60,7 @@ use crate::primitives::{controls::NavigationCapsule, list::ListRow};
 use crate::settings::rows::Pane;
 use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
+use daily_count::DailyCountSave;
 
 pub const TITLEBAR: f32 = 52.0;
 pub const NAV_WIDTH: f32 = 208.;
@@ -203,6 +205,7 @@ pub struct SettingsWindowView {
     pub(crate) menu_return: Option<FocusHandle>,
     pub(crate) system: rows::System,
     pub(crate) login: Option<crate::host::LoginItemState>,
+    daily_count_save: DailyCountSave,
     pub(crate) popup: Entity<fitted_menu::Popup>,
     pub(crate) menu: Option<SharedString>,
     pub(crate) profile: Option<ardia_state::ProfileId>,
@@ -430,6 +433,7 @@ impl SettingsWindowView {
             menu_return: None,
             system: rows::System::default(),
             login: None,
+            daily_count_save: DailyCountSave::Idle,
             popup: cx.new(|_| fitted_menu::Popup::default()),
             menu: None,
             profile: requested.as_ref().and_then(|d| d.profile.clone()),
@@ -1934,6 +1938,8 @@ impl SettingsWindowView {
                     cx.notify();
                 }
             }
+            "settings:dailyCount:true" => self.set_daily_count(true, cx),
+            "settings:dailyCount:false" => self.set_daily_count(false, cx),
             "settings:sharing:true" | "settings:sharing:false" => {
                 self.host.set_sharing(
                     id.ends_with(":true"),

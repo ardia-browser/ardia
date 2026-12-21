@@ -737,6 +737,9 @@ pub const ROWS: &[Row] = &[
         .keys("version update about check for updates now engine chromium license"),
     row("general.shareDiagnostics", General, "Privacy", crate::settings::data::SHARING_TOGGLE, Control::Custom(C::ShareDiagnostics))
         .keys("telemetry analytics diagnostics crash share anonymous crash reports and usage stats"),
+    row("general.dailyCount", General, "Privacy", "Send an anonymous daily count", Control::Custom(C::DailyCount))
+        .says("Helps us count how many people use Ardia. Turning this off clears unsent counts and keeps update checks unchanged.")
+        .keys("telemetry analytics daily count opened today privacy"),
     row("general.crashDetails", General, "Privacy", "What's sent", Link(Act::Command(crate::settings::general_subpages::OPEN_CRASH_DETAILS)))
         .says("What's sent and what's kept on this computer.")
         .keys("telemetry data collection analytics usage data what's sent"),

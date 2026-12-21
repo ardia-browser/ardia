@@ -574,6 +574,15 @@ impl UiHost for AppCoordinator {
             .unwrap_or_default()
     }
 
+    fn daily_count_enabled(&self) -> Option<bool> {
+        self.telemetry_client()?.daily_count_enabled()
+    }
+
+    fn set_daily_count_enabled(&self, enabled: bool) -> bool {
+        self.telemetry_client()
+            .is_some_and(|client| client.set_daily_count_enabled(enabled))
+    }
+
     fn sharing(&self) -> bool {
         self.config
             .data_dir

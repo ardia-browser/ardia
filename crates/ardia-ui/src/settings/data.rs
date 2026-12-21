@@ -866,13 +866,13 @@ pub const RESET_BODY: &str = reset_body(crate::platform_copy::PLATFORM);
 pub const fn daily_count_short(platform: Platform) -> &'static str {
     match platform {
         Platform::Mac => {
-            "Either way, Ardia sends one anonymous “opened today” count a day, with its version and macOS version and no persistent ID."
+            "When the daily count is on, Ardia sends one anonymous “opened today” count a day, with its version and macOS version and no persistent ID."
         }
         Platform::Windows => {
-            "Either way, Ardia sends one anonymous “opened today” count a day, with its version, that it runs on Windows, and no OS version or persistent ID."
+            "When the daily count is on, Ardia sends one anonymous “opened today” count a day, with its version, that it runs on Windows, and no OS version or persistent ID."
         }
         Platform::Linux => {
-            "Either way, Ardia sends one anonymous “opened today” count a day, with its version, that it runs on Linux, and no OS version or persistent ID."
+            "When the daily count is on, Ardia sends one anonymous “opened today” count a day, with its version, that it runs on Linux, and no OS version or persistent ID."
         }
     }
 }

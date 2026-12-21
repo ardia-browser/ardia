@@ -20,7 +20,7 @@ Common filters. They are not SQL macros: paste the expression in place of the na
 -- the site, production only (the history has localhost too)
 SITE  = (source IN ('ardia-site', 'netnyahoo-site', 'posthog-cloud') AND properties['$lib'] IN ('web', 'ardia-web', 'netnyahoo-web')
          AND properties['$host'] IN ('ardia.dev', 'www.ardia.dev', 'netnyahoo.com', 'www.netnyahoo.com'))
--- the Mac app's always-on anonymous daily count (one row per copy per UTC day, a fresh random distinct_id each time)
+-- the optional desktop daily count (one row per participating copy per UTC day, a fresh random distinct_id each time)
 DAILY = (event = 'daily_active' AND source = 'ardia-app' AND properties['$lib'] = 'ardia-daily' AND properties['$environment'] = 'production')
 -- the Mac app's opted-in telemetry
 APP   = (source IN ('ardia-app', 'netnyahoo-app', 'posthog-cloud') AND properties['$lib'] IN ('ardia-telemetry', 'netnyahoo-telemetry'))
@@ -119,7 +119,7 @@ FROM exposures GROUP BY variant;
 GPUI builds 0.2.50, 0.2.51 and their nightlies sent an empty channel. To include those nightlies in daily counts, count rows with `channel = 'nightly'` or a version ending in `-nightly.N`.
 
 ```sql
--- Active users from the daily count. No ID: each copy sends one row per UTC day, flagged `first` (first ever),
+-- Active users from the daily count. Each participating copy sends one row per UTC day, flagged `first` (first ever),
 -- `weekly` (first in its ISO week) and `monthly` (first in its calendar month), so counting rows gives
 -- DAU, and counting flagged rows gives calendar-week WAU, calendar-month MAU and new installs.
 SELECT toDate(timestamp) AS day, count() AS dau, countIf(properties['first'] = 'true') AS new_installs

@@ -1230,6 +1230,9 @@ pub trait UiHost: Send + Sync + 'static {
         let _ = choice;
     }
 
+    fn daily_count_enabled(&self) -> Option<bool>;
+    fn set_daily_count_enabled(&self, enabled: bool) -> bool;
+
     fn sharing(&self) -> bool {
         false
     }
@@ -1239,9 +1242,7 @@ pub trait UiHost: Send + Sync + 'static {
         on: bool,
         source: ardia_telemetry::SharingSource,
         placement: Option<ardia_telemetry::AskPlacement>,
-    ) {
-        let _ = (on, source, placement);
-    }
+    );
 
     fn default_browser(&self) -> Option<bool> {
         None

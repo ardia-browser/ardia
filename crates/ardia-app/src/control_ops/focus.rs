@@ -42,9 +42,23 @@ fn focus(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     }
     let state = now(c);
     let tab = or_done!(tab_of(&state, params.get("tab")), done);
+    let Some(initial) = state.tab(tab.as_str()) else {
+        return done(Err(ControlError::new(
+            "no_window",
+            format!("There's no tab {tab}."),
+        )));
+    };
+    let window = initial.window_id.clone();
+    let profile = initial.profile_id.clone();
+    let initial_holder = ardia_state::pin_share::holder_of(&state, &tab)
+        .map(|holder| holder.id.clone())
+        .filter(|holder| *holder != tab);
     let weak = c.weak();
     c.spawn(async move {
         settle_pin_move(&weak, &tab).await;
+        if let Some(holder) = &initial_holder {
+            settle_pin_move(&weak, holder).await;
+        }
         let Some(c) = weak.upgrade() else {
             return;
         };
@@ -52,24 +66,30 @@ fn focus(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             return done(Err(problem));
         }
         let state = now(&c);
-        let Some(listed) = state.tab(tab.as_str()) else {
-            return done(Err(ControlError::new(
-                "no_window",
-                format!("There's no tab {tab}."),
-            )));
+        let at_target = |id: &TabId| {
+            state
+                .tab(id.as_str())
+                .is_some_and(|shown| shown.window_id == window && shown.profile_id == profile)
         };
-        let window = listed.window_id.clone();
-        let profile = listed.profile_id.clone();
-        let pin_holder = ardia_state::pin_share::holder_of(&state, &tab)
+        let target_tab = if at_target(&tab) {
+            tab.clone()
+        } else if let Some(holder) = initial_holder.as_ref().filter(|holder| at_target(holder)) {
+            holder.clone()
+        } else {
+            return done(Err(ControlError::new("no_window", "That tab just closed.")));
+        };
+        let pin_holder = ardia_state::pin_share::holder_of(&state, &target_tab)
             .map(|holder| holder.id.clone())
-            .filter(|holder| *holder != tab);
-        if let Err(problem) = c.dispatch_action(Action::ActivateTab { tab: tab.clone() }) {
+            .filter(|holder| *holder != target_tab);
+        if let Err(problem) = c.dispatch_action(Action::ActivateTab {
+            tab: target_tab.clone(),
+        }) {
             return done(Err(ControlError::new(
                 "failed",
-                format!("Ardia didn't activate tab {tab}: {problem}."),
+                format!("Ardia didn't activate tab {target_tab}: {problem}."),
             )));
         }
-        settle_pin_move(&weak, &tab).await;
+        settle_pin_move(&weak, &target_tab).await;
         if let Some(holder) = &pin_holder {
             settle_pin_move(&weak, holder).await;
         }
@@ -93,7 +113,7 @@ fn focus(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         });
         let resolved_tab = match swapped_to {
             Some(holder) => holder,
-            None if in_target(&tab) => tab,
+            None if in_target(&target_tab) => target_tab,
             None => {
                 return done(Err(ControlError::new("no_window", "That tab just closed.")));
             }

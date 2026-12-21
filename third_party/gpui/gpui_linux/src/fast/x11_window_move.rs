@@ -6,6 +6,7 @@ use x11rb::{
     },
 };
 
+use crate::fast::window_move_gate::{MOVE_SLOP, MoveGate, MoveRequest};
 use crate::linux::X11WindowStatePtr;
 
 pub(crate) const HYPRLAND_XWM_NAME: &[u8] = b"Hyprland :D";
@@ -24,10 +25,11 @@ pub(crate) struct Follow {
     placed: (i32, i32),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct WindowMove {
     last_press: Option<Press>,
     following: Option<Follow>,
+    gate: MoveGate,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -65,11 +67,39 @@ pub(crate) fn pressed(window: &X11WindowStatePtr, event: &xinput::ButtonPressEve
     if state.fast_window_move.following.is_some() {
         return;
     }
+    let pointer = root_point(event.root_x, event.root_y);
     state.fast_window_move.last_press = Some(Press {
         device: event.deviceid,
         button: event.detail,
-        pointer: root_point(event.root_x, event.root_y),
+        pointer,
     });
+    let slop = MOVE_SLOP * state.scale_factor;
+    state
+        .fast_window_move
+        .gate
+        .pressed((pointer.0 as f32, pointer.1 as f32), slop);
+}
+
+pub(crate) fn deferred(window: &X11WindowStatePtr) -> bool {
+    let mut state = window.state.borrow_mut();
+    state.fast_window_move.following.is_none()
+        && state.fast_window_move.gate.request() == MoveRequest::Armed
+}
+
+pub(crate) fn dragged_past_slop(window: &X11WindowStatePtr, event: &xinput::MotionEvent) -> bool {
+    let mut state = window.state.borrow_mut();
+    let Some(press) = state.fast_window_move.last_press else {
+        return false;
+    };
+    if event.deviceid != press.device {
+        return false;
+    }
+    let mask = event.button_mask.first().copied().unwrap_or(0);
+    let pointer = root_point(event.root_x, event.root_y);
+    state.fast_window_move.gate.moved(
+        (pointer.0 as f32, pointer.1 as f32),
+        mask & (1 << press.button) != 0,
+    )
 }
 
 pub(crate) fn started(window: &X11WindowStatePtr) -> bool {

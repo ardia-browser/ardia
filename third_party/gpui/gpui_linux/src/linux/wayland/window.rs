@@ -1200,6 +1200,14 @@ impl WaylandWindow {
 }
 
 impl WaylandWindowStatePtr {
+    pub(crate) fn begin_window_move(&self) {
+        let state = self.state.borrow();
+        let serial = state.client.get_serial(SerialKind::MousePress);
+        if let Some(toplevel) = state.surface_state.toplevel() {
+            toplevel._move(&state.globals.seat, serial.as_raw());
+        }
+    }
+
     pub(crate) fn is_floating(&self) -> bool {
         self.state.borrow().role.parented
     }
@@ -2724,11 +2732,11 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn start_window_move(&self) {
-        let state = self.borrow();
-        let serial = state.client.get_serial(SerialKind::MousePress);
-        if let Some(toplevel) = state.surface_state.toplevel() {
-            toplevel._move(&state.globals.seat, serial.as_raw());
+        let client = self.borrow().client.clone();
+        if client.defers_window_move() {
+            return;
         }
+        self.0.begin_window_move();
     }
 
     fn start_tab_drag(&self) -> Option<Receiver<Option<gpui::PointerTarget>>> {

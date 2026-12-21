@@ -410,6 +410,7 @@ pub(crate) struct WaylandClientState {
     continuous_scroll_delta: Option<Point<Pixels>>,
     discrete_scroll_delta: Option<Point<f32>>,
     fast_wheel: crate::fast::wayland_wheel::WheelScroll,
+    fast_move_gate: crate::fast::window_move_gate::MoveGate,
     vertical_modifier: f32,
     horizontal_modifier: f32,
     scroll_event_received: bool,
@@ -1100,6 +1101,13 @@ impl WaylandClientStatePtr {
 
     pub fn get_serial(&self, kind: SerialKind) -> Serial {
         self.0.upgrade().unwrap().borrow().serial_tracker.get(kind)
+    }
+
+    pub(crate) fn defers_window_move(&self) -> bool {
+        self.0.upgrade().is_some_and(|client| {
+            client.borrow_mut().fast_move_gate.request()
+                == crate::fast::window_move_gate::MoveRequest::Armed
+        })
     }
 
     pub fn activation_context(&self) -> Option<ActivationContext> {
@@ -1937,6 +1945,7 @@ impl WaylandConnection {
             continuous_scroll_delta: None,
             discrete_scroll_delta: None,
             fast_wheel: Default::default(),
+            fast_move_gate: Default::default(),
             vertical_modifier: -1.0,
             horizontal_modifier: -1.0,
             button_pressed: None,
@@ -3574,12 +3583,21 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     {
                         state.enter_token = None;
                     }
+                    let position = state.mouse_location.unwrap();
+                    let left_held = state.button_pressed == Some(MouseButton::Left);
+                    let start_move = state.fast_move_gate.moved(
+                        (f32::from(position.x), f32::from(position.y)),
+                        left_held,
+                    );
                     let input = PlatformInput::MouseMove(MouseMoveEvent {
-                        position: state.mouse_location.unwrap(),
+                        position,
                         pressed_button: state.button_pressed,
                         modifiers: state.modifiers,
                     });
                     drop(state);
+                    if start_move {
+                        window.begin_window_move();
+                    }
                     window.handle_input(input);
                 }
             }
@@ -3670,6 +3688,14 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         state.click.press(button, location, Instant::now());
 
                         state.button_pressed = Some(button);
+                        if button == MouseButton::Left {
+                            state.fast_move_gate.pressed(
+                                (f32::from(location.x), f32::from(location.y)),
+                                crate::fast::window_move_gate::MOVE_SLOP,
+                            );
+                        } else {
+                            state.fast_move_gate.released();
+                        }
 
                         if let Some(window) = state.mouse_focused_window.clone() {
                             let input = PlatformInput::MouseDown(MouseDownEvent {
@@ -3691,6 +3717,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                             host.host.cancel_tab_drag();
                         }
                         state.button_pressed = None;
+                        state.fast_move_gate.released();
 
                         if let Some(window) = state.mouse_focused_window.clone() {
                             let input = PlatformInput::MouseUp(MouseUpEvent {

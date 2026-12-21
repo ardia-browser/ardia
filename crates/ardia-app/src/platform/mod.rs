@@ -54,9 +54,6 @@ pub(crate) mod full_screen_menu_bar;
 #[cfg(test)]
 #[path = "../mouse_gestures/dispatch.rs"]
 mod gesture_dispatch;
-#[path = "../global_hotkey/platform.rs"]
-pub(crate) mod global_hotkey;
-#[cfg(test)]
 #[path = "../global_hotkey/shortcut.rs"]
 mod global_shortcut;
 #[path = "../gpu_access/platform.rs"]
@@ -119,6 +116,9 @@ pub(crate) mod plugin_dialog;
 #[cfg(unix)]
 #[path = "../plugins/v3/host/process/posix.rs"]
 pub(crate) mod plugin_process;
+#[cfg_attr(windows, path = "../pointer/windows.rs")]
+#[cfg_attr(not(windows), path = "../pointer/desktop.rs")]
+pub(crate) mod pointer_hook;
 #[path = "../policy.rs"]
 pub mod policy;
 #[path = "../private_pasteboard/platform.rs"]
@@ -135,8 +135,6 @@ pub(crate) mod recovery_kit;
 #[cfg(all(test, unix))]
 #[path = "../relaunch/bundle.rs"]
 pub(crate) mod relaunch_bundle;
-#[path = "../screen_capture/platform.rs"]
-pub(crate) mod screen_capture;
 #[path = "../scripting.rs"]
 pub mod scripting;
 #[path = "../scroll_bars/platform.rs"]
@@ -148,6 +146,9 @@ pub(crate) mod scroll_phase;
 pub(crate) mod scroll_phase_cancel;
 #[path = "../scroll_zoom/platform.rs"]
 pub(crate) mod scroll_zoom;
+#[cfg(test)]
+#[path = "../scroll_zoom/device_kinds/mod.rs"]
+pub(crate) mod scroll_zoom_device_kinds;
 #[path = "../sidebar_edge/platform.rs"]
 pub(crate) mod sidebar_edge;
 #[cfg(unix)]

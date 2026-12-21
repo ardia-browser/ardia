@@ -21,6 +21,8 @@ pub(crate) mod doorbell_admission;
 mod doorbell_tests;
 #[path = "../library_actions/unix/linux.rs"]
 pub(crate) mod file_rename;
+#[path = "../global_hotkey/linux.rs"]
+pub(crate) mod global_hotkey;
 #[cfg(test)]
 #[path = "../host_window/linux_tests.rs"]
 mod host_window_tests;
@@ -59,6 +61,9 @@ pub(crate) mod plugin_socket;
 mod popup_host;
 #[path = "../premain/linux.rs"]
 pub(crate) mod premain;
+#[cfg(test)]
+#[path = "private_bus.rs"]
+pub(crate) mod private_bus;
 #[path = "../plugins/v3/inspector/proc_stats/linux.rs"]
 pub(crate) mod proc_stats;
 #[cfg(test)]
@@ -77,6 +82,8 @@ pub(crate) mod relaunch;
 mod relaunch_environment;
 #[path = "../plugins/v3/safe_mode/platform.rs"]
 pub(crate) mod safe_mode;
+#[path = "../screen_capture/linux.rs"]
+pub(crate) mod screen_capture;
 #[path = "../system_setup/linux.rs"]
 pub(crate) mod setup_driver;
 #[path = "../shell/linux.rs"]

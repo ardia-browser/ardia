@@ -194,6 +194,8 @@ mod plugin_process_tests;
 pub(crate) mod plugin_secrets;
 #[path = "../plugins/v3/host/net/stream/unix/socket.rs"]
 pub(crate) mod plugin_socket;
+#[path = "../pointer/macos.rs"]
+pub(crate) mod pointer_input;
 #[path = "../policy/macos.rs"]
 pub mod policy;
 #[path = "../popup_host/macos.rs"]
@@ -243,6 +245,8 @@ pub(crate) mod scroll_phase;
 pub(crate) mod scroll_phase_cancel;
 #[path = "../scroll_zoom/macos.rs"]
 pub(crate) mod scroll_zoom;
+#[path = "../scroll_zoom/device_kinds/mod.rs"]
+pub(crate) mod scroll_zoom_device_kinds;
 #[path = "../sidebar_edge/macos.rs"]
 pub(crate) mod sidebar_edge;
 #[path = "../ipc/unix/macos.rs"]

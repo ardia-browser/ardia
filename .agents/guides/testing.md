@@ -10,6 +10,7 @@ first build. Each area also runs on its own:
 | --- | --- | --- |
 | `crates/` (GPUI desktop) | `scripts/gpui-checks.sh --touched fmt lint clippy test` | Formatting, pattern lint, Clippy and Rust tests for touched crates (`.agents/guides/gpui-checks.md`) |
 | Conventions & invariants | `node apps/browser/src/conventions.test.mjs` and `node --test scripts/gpui-invariants.test.mjs` | Repo-wide conventions, dead agent-doc path check, dated skips and GPUI/Rust static invariants (`.github/workflows/conventions.yml`) |
+| Verus proofs (PDD Kit) | `pdd-kit tool verus trust --crate crates/ardia-sync-merge` | Verifies each crate with `[package.metadata.verus]`, its SPOTs and refuted twins, and requires a justified trust account (`.agents/guides/formal-verification.md`, `.github/workflows/verus.yml`) |
 | `packages/core` | `pnpm --filter @ardia/core test` | `src/**/*.test.ts` |
 | `packages/sync` | `pnpm --filter @ardia/sync test` | `swift test`, `node --test`, the shared bundle check, the companion tests against that bundle (`test:bundle`), then the rename's launch migration end to end (`packages/sync/scripts/legacy-migration-e2e.mjs`) |
 | `packages/shaders` | `node packages/shaders/scripts/meadow.mjs --check` | Generated meadow shader check |
@@ -25,6 +26,8 @@ holds the rest.
 | Release smoke test | `.claude/skills/release/scripts/gpui-smoke.sh` (the `release` skill; CI's `gpui-update-smoke` job) | Every release, whole |
 | Engine patches | `python3 engine/patches/series.py check` | The patch series reproduces the Chromium tree (`spec/engine/build.md`) |
 | Native perf | `node scripts/benchmarks/desktop/native-bench.mjs --app <Release app> --out <dir>` | Launch, idle, memory, tab and window latency; the release perf gate (`scripts/benchmarks/perf/README.md`) |
+
+For plugin restore measurements, add `--control <baseline app> --only launch --seed big --seed-plugin-journal` to the native benchmark. Both sides start each launch with an identical synthetic journal of 10,000 tab changes. Measure the regular one-tab template separately with `--only launch,idle --idle-one-tab --idle 15`. Run `--only launch --sample-startup --trace-startup startup,toplevel,loading,benchmark` separately to capture the first two seconds of native stacks from process discovery alongside the Chromium startup trace. Exclude instrumented launches from timing comparisons.
 
 ## CI
 
@@ -56,14 +59,17 @@ holds the rest.
   the tests in one file one after another, and a test that blocks on `spawnSync` never overlaps another even in a
   concurrent `describe`. Node sorts the files it runs by path, so their order in `test:root` doesn't decide which
   start first.
-- `conventions.yml` runs `apps/browser/src/conventions.test.mjs` (`.agents/guides/conventions.md` › The check) and
-  `scripts/gpui-invariants.test.mjs` on every pull request and every push to `main`, with no paths filter and no
-  install, so a file in a folder no other workflow watches is checked too. `expiring-skips.yml` runs its expiry part
-  every Monday and lists skips past their date, as warnings, in the run's summary.
+- `conventions.yml` runs `apps/browser/src/conventions.test.mjs` (`.agents/guides/conventions.md` › The check),
+  `apps/videos/scripts/check-design.mjs`, and the parity, schema, App Store Connect and plugin tests on every pull
+  request and every push to `main`, with no paths filter and no install, so a file in a folder no other workflow
+  watches is checked too (`scripts/gpui-invariants.test.mjs` runs in `checks.yml` `repo` / `test:root`).
+  `expiring-skips.yml` runs its expiry part every Monday and lists skips past their date, as warnings, in the run's
+  summary.
 - CI runs on GitHub's free hosted runners; the [runner allowlist](ci-runners.md) names the Blacksmith exceptions.
   On fresh Mac releases, `gpui-smoke` and `gpui-invariants` consume the signed ZIP while `appcast-deltas` builds
   Sparkle updates on `macos-26`. Both `gpui-update-smoke` and `publish` require that feed.
-  `intel-launch` stays on `blacksmith-6vcpu-macos-27` for Rosetta 2 (#10622).
+  `intel-launch` stays on `blacksmith-6vcpu-macos-27` for Rosetta 2 (#10622). `engine-ci.yml` `main-mac` runs on
+  `blacksmith-6vcpu-macos-27` and overlaps `publish.sh` (using `AC_LOCK_ROOT=$dest/.locks`) with `mac_tree.sh pack`.
   Linux x64 uses 8 vCPUs for all `ci-package` builds, including full CI, and 16 vCPUs for versioned releases.
   Each non-release Linux display smoke runs on its own free runner.
   Versioned Linux builds fan out to three free native packaging jobs per CPU. The tar lane runs X11 and
@@ -138,7 +144,18 @@ ARDIA_RUNTIME_BENCH=1 scripts/agent/run --local -- cargo test --release -p ardia
 z3 crates/ardia-state/tests/previously_active.smt2
 z3 crates/ardia-ui/tests/store_link.smt2
 z3 crates/ardia-app/tests/renderer_sleep.smt2
+z3 crates/ardia-theme/tests/control_corners.smt2
+z3 crates/ardia-ui/tests/suggestion_layout.smt2
+z3 crates/ardia-ui/tests/chrome_layout.smt2
 ```
+
+The three desktop geometry models should print one, two and five `unsat` results respectively.
+They check bounded control corners, Split View row capacity for integral label heights from 0 to
+255 points, query and result columns after snapping, Downloads pointer clearance, the bookmark
+overflow gap, horizontal dock placement, sidebar and page corner alignment, and Page Unresponsive action placement in panes at least
+22 logical points tall before pixel rounding. Keep the model dimensions in sync with the Rust helpers.
+Run the corresponding GPUI tests when changing rendering, focus or input behavior. These models
+do not verify the renderer.
 
 The Rust suite checks five-step history traces against an ordered map and bounded tab-close sequences
 against the list-based selection rule. Z3 should return `unsat` for the separate model of candidate ranking.
@@ -315,14 +332,18 @@ On the 8-vCPU Windows runner, `GPUI Windows (x64) build` compiles the test binar
 once (`gpui-tests.py windows-build`), packs every test, harness and non-test binary, workspace cdylib and
 workspace build-script `OUT_DIR` (the `gpui_windows` debug shaders, the `fake_engine` DLL) into one zstd tar beside a
 `manifest.json` of their repo-relative paths, uploads the archive as `gpui-windows-tests`, and saves the cache.
-Windows and Linux pack the built executables while Cargo runs doctests. Both operations must finish before
-pruning the target or writing the manifest. The `GPUI Windows (x64) shard k` matrix jobs then run no Rust toolchain: each unpacks the archive
+Windows and Linux pack the built executables while Cargo runs doctests. Linux stages stripped copies as Cargo
+reports linked test executables. The final archive list still comes from the selected tests, harnesses and shared
+libraries. Both packing and doctests must finish before pruning the target or writing the manifest. Linux readers
+unmount the disposable overlay during upload and check the unmount result before sticky disk post actions.
+The `GPUI Windows (x64) shard k` matrix jobs run without a Rust toolchain. Each unpacks the archive
 into the same `D:\a\ardia\ardia` checkout (the binaries carry compiled-in `CARGO_MANIFEST_DIR` and `OUT_DIR`
 paths, so the manifest refuses any other root), lists the same chunks and runs chunk `k` of every `n`
 (`--archive ... --shard k/n`). Shard 1 reports the build's doctests, the second shard (or a lone one) runs the
 `gpui_windows` checks (window icon, foreign window shade, window frame, taskbar icon, file dialogs, shadow knockout,
 `GPUI_WINDOWS_CHECKS` in `gpui-tests.py`, each with its exact passing count) from the built lib test binary
-whenever `gpui_windows` is tested, and the last shard runs the attached harnesses. The `GPUI Windows shards` job
+whenever `gpui_windows` is tested. With two shards, the first runs `attached_windows` and the second runs the
+other harnesses. Larger matrices use `windows_shard_harnesses` to distribute them. The `GPUI Windows shards` job
 fails when the build or any shard failed, and checks the shard reports: one report from every shard, one shared
 test inventory, and every listed test passed on exactly one shard. A chunk that takes a minute or more prints its
 test names.
@@ -330,9 +351,12 @@ Every test process `gpui-tests.py` starts prints `==> start <label>` (the chunk'
 before it runs, and a heartbeat names each one still running every `GPUI_TESTS_HEARTBEAT` seconds (60). The
 Windows and Linux shard test steps and the macOS test step set `GPUI_TESTS_DEADLINE` well below their job's
 `timeout-minutes`. The budget counts from the job's first step (`GPUI_TESTS_JOB_STARTED`, set by the shared
-`job-clock` step), so setup time is included, and every child wait is capped by what remains of it. A hang therefore fails the step with
-`TIMEOUT ... hung in <test>`, the hung process tree, and the captured output, instead of a cancelled job whose
-log GitHub drops. nextest runs report slow tests by name and stop a test after five 60-second periods.
+`job-clock` step), so setup time is included. Ordinary timeouts report `TIMEOUT ... hung in <test>`, the process tree
+and captured output. Independent timers dump Python stacks and active children ten seconds after the deadline
+and force exit 124 after thirty seconds, even if cleanup stalls. Windows shards put Python in a kill-on-close
+Job Object before creating children. Only Python owns its handle, so exiting also terminates surviving descendants.
+The Windows step has its own 18-minute timeout covering shell setup and interpreter stalls.
+nextest runs report slow tests by name and stop a test after five 60-second periods.
 `gpui-tests.test.py` checks that each GPUI test step keeps its deadline at least 5 minutes under the job limit.
 The planner compares the Windows and Linux crate sets for each run. In `focused` mode, Linux covers
 all portable crates and Windows runs native tests, including `gpui_windows`. In `mixed` mode, Windows
@@ -355,16 +379,17 @@ The ten macOS app harnesses share one Cargo target. Run one with
 process on its own AppKit main thread. A harness that relaunches itself must pass its name to the child.
 As Cargo reports linked executables, finish `attached_macos` before starting any test lanes. During the
 build, up to two workers draw from the same weighted libtest queue used after Cargo exits. Up to three
-harness lanes run alongside them. Duplicate Cargo messages must never schedule a second run. Run `webkit_native`, `webkit_tab_stores` and
+harness lanes run alongside them. Both engine harnesses stream after the attached barrier. Each runs in
+its own process. `framework_load` never starts Chromium and `appkit_main_thread` orders its background
+window behind other windows with activation prohibited. Move any future foreground checks to the serial lane.
+Duplicate Cargo messages must never schedule a second run. Run `webkit_native`, `webkit_tab_stores` and
 each `scale` part (`ARDIA_SCALE_PART` selects owner with 4x, auto-hiding sidebar or tabs on top)
 in separate lanes alongside libtest and one sequential lane for the remaining foreground harnesses.
 Reserve one core per foreground lane including WebKit, with at least one libtest worker.
 Harness logs are buffered by lane, so their print order does not show when processes started.
-macOS runs Clippy beside the test build (after it on a runner
-with fewer than 6 cores, and stopped at once when the build fails) into
-`$RUNNER_TEMP/clippy-target`, cached under its own `gpui-macos-clippy-` key so the shared `target` cache stays
-lean. Add a harness to a parallel lane only when it uses its own scratch dir and port and never
-takes key focus. The GPUI crates
+macOS Clippy runs in its own scoped `GPUI lint (macOS)` job (`macos-lint`) on free `macos-26`, cached under
+`gpui-macos-clippy-v2` so the shared native test cache stays lean. Add a harness to a parallel lane only when it uses
+its own scratch dir and port and never takes key focus. The GPUI crates
 job checks the inventories against the passing reports. Tests already marked ignored are counted
 separately. `GPUI Linux (x64) build` runs on `blacksmith-8vcpu-ubuntu-2404`. Both lint jobs use
 `blacksmith-4vcpu-ubuntu-2404` and `GPUI lint (Windows)` cross-compiles with `cargo-xwin`.

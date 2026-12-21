@@ -2175,9 +2175,12 @@ test("GPUI Linux shards keep runtime source scans, harness manifests and fixture
 test("portable Linux shards drop Mesa and Xvfb with their own offline dpkg cache hash", (t) => {
   const { steps } = YAML.parse(workflow("gpui.yml")).jobs["linux-test"];
   const meta = steps.find((step) => step.id === "apt-meta");
+  const packages = steps.find((step) => step.id === "packages");
+  const start = steps.find((step) => step.name === "Start Linux runtime packages");
   const dir = mkdtempSync(join(tmpdir(), "gpui-packages-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const hashes = new Map();
+  const fullHashes = new Map();
   for (const [os, crates, full] of [["true", "ardia-app", true], ["false", "ardia-app,gpui_linux", true], ["false", "ardia-app", false]]) {
     const output = join(dir, "output");
     const envFile = join(dir, "env");
@@ -2194,9 +2197,21 @@ test("portable Linux shards drop Mesa and Xvfb with their own offline dpkg cache
     }
     assert.doesNotMatch(envText, /ARDIA_APT_CACHE_EXTRA/);
     hashes.set(`${os}:${crates}`, data.match(/^hash=(.+)$/m)[1]);
+    fullHashes.set(`${os}:${crates}`, data.match(/^full_hash=(.+)$/m)[1]);
   }
   assert.equal(hashes.get("true:ardia-app"), hashes.get("false:ardia-app,gpui_linux"));
   assert.notEqual(hashes.get("false:ardia-app"), hashes.get("true:ardia-app"));
+  assert.equal(fullHashes.get("false:ardia-app"), hashes.get("true:ardia-app"));
+  assert.equal(fullHashes.get("true:ardia-app"), hashes.get("true:ardia-app"));
+  const restoreKeys = packages.with["restore-keys"].trim().split("\n").map((line) => line.trim());
+  assert.deepEqual(restoreKeys, [
+    "apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-${{ steps.apt-meta.outputs.hash }}-",
+    "apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-${{ steps.apt-meta.outputs.full_hash }}-",
+  ]);
+  assert.match(start.env.ARDIA_APT_CACHE_EXTRA, /steps\.apt-meta\.outputs\.hash != steps\.apt-meta\.outputs\.full_hash/);
+  assert.match(start.env.ARDIA_APT_CACHE_EXTRA, /startsWith\(steps\.packages\.outputs\.cache-matched-key/);
+  assert.match(start.env.ARDIA_APT_CACHE_EXTRA, /'xvfb xauth mesa-vulkan-drivers'/);
+  assert.match(start.env.ARDIA_APT_CACHE_EXTRA, /matrix\.shard != 1 \|\| github\.event_name != 'push' \|\| github\.ref != 'refs\/heads\/main'/);
 });
 
 test("Windows shards overlap source checkout with artifact download and join before mapping paths", (t) => {

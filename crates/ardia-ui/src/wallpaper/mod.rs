@@ -262,7 +262,7 @@ pub(crate) fn pick<T: Send + 'static>(
         files: true,
         directories: false,
         multiple: false,
-        prompt: Some("Choose image".into()),
+        prompt: Some(crate::i18n::t("Choose image").into()),
     });
     window
         .spawn(cx, async move |cx| {

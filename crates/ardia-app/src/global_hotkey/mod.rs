@@ -210,6 +210,7 @@ impl AppCoordinator {
         activation: Option<String>,
     ) {
         let summon = !self.config().background && !platform::app_in_front();
+        let search_result = url.is_some();
         let summoned = match self.dispatch_action(Action::OpenWindow {
             kind: WindowKind::LittleArdia,
             profile: None,
@@ -232,6 +233,10 @@ impl AppCoordinator {
             self.effect(crate::coordinator::ShellEffect::FocusWindowWithToken {
                 window: window.clone(),
                 token,
+            });
+        } else if search_result && self.should_focus_browser_window(&window) {
+            self.effect(crate::coordinator::ShellEffect::FocusWindow {
+                window: window.clone(),
             });
         }
         self.later_under(
@@ -564,6 +569,44 @@ mod tests {
             Some(1),
             "{counts:?}"
         );
+    }
+
+    #[test]
+    fn little_search_focuses_its_result_unless_running_in_the_background() {
+        use crate::coordinator::{CoordinatorConfig, ShellEffect, tests::unstarted_app_with};
+        use ardia_state::windows::WindowKind;
+
+        for background in [false, true] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let (app, _engine) = unstarted_app_with(
+                "little-search-focus",
+                CoordinatorConfig {
+                    background,
+                    ..Default::default()
+                },
+            );
+            app.start();
+            app.pump();
+            app.take_effects();
+            app.open_little_ardia_from_search("about:blank".into());
+            app.pump();
+            let state = app.store().snapshot();
+            let result = state
+                .windows
+                .values()
+                .find(|window| window.kind == WindowKind::LittleArdia)
+                .expect("search opened Little Ardia");
+            let focus: Vec<_> = app
+                .take_effects()
+                .into_iter()
+                .filter_map(|effect| match effect {
+                    ShellEffect::FocusWindow { window }
+                    | ShellEffect::FocusWindowWithToken { window, .. } => Some(window),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(focus, (!background).then(|| result.id.clone()).as_slice());
+        }
     }
 
     #[test]

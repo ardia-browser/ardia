@@ -5179,6 +5179,15 @@ test("hosted windows give key presses to GPUI's focus and Ardia follows the key 
   assert.deepEqual(hostedKeyboardProblems(hostedKeyboardSources()), []);
 });
 
+test("explicit Little Ardia focus on macOS preserves the other windows' order", () => {
+  const focus = functionBody(production(read(`${app}/shell/utility.rs`)), "focus_window");
+  const activate = functionBody(production(read(`${app}/shell/macos.rs`)), "activate_app");
+  const summon = functionBody(production(read(`${app}/link_activation/mac/mod.rs`)), "activate_summoned");
+  assert.match(focus, /Self::activate_app\(window, cx\)[^]*?window\.activate_window_with_token/);
+  assert.match(activate, /LittleArdiaWindowView[^]*?activate_summoned\(&native\);\s*return;[^]*?cx\.activate/);
+  assert.match(summon, /order\.shortcut_at = Some[^]*?order\.opened = Some[^]*?activateIgnoringOtherApps/);
+});
+
 test("the hosted keyboard check rejects each way a window can drop typing or lose the key window", () => {
   const sources = hostedKeyboardSources();
   const broken = (key, from, to, nested) => {

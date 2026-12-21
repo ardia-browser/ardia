@@ -15,7 +15,7 @@ pub(crate) trait ShellBackend {
     fn observe_browser(&self, _: &WindowId, _: WindowKind, _: AnyWindowHandle, _: &mut App) {}
     fn observe_utility(&self, _: UtilityWindowKind, _: AnyWindowHandle, _: &mut App) {}
     fn restore_minimized(_: &mut Window) {}
-    fn activate_app(_: &mut App) {}
+    fn activate_app(_: &Window, _: &mut App) {}
     fn shown_windows() -> Vec<ShownWindow> {
         Vec::new()
     }

@@ -73,7 +73,16 @@ impl ShellBackend for Shell {
         }
     }
 
-    fn activate_app(cx: &mut App) {
+    fn activate_app(window: &gpui::Window, cx: &mut App) {
+        if window
+            .window_handle()
+            .downcast::<ardia_ui::little_ardia::LittleArdiaWindowView>()
+            .is_some()
+            && let Some(native) = crate::host_window::backend::ns_window_of(window)
+        {
+            crate::platform::link_activation::activate_summoned(&native);
+            return;
+        }
         cx.activate(true);
     }
 

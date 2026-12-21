@@ -211,7 +211,7 @@ pub fn little_opened(coordinator: &AppCoordinator, window: &ardia_state::WindowI
     });
 }
 
-fn activate_summoned(window: &AnyObject) {
+pub(crate) fn activate_summoned(window: &AnyObject) {
     let app = app();
     if app.is_null() || app_active() {
         return;

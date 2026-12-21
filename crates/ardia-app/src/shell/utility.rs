@@ -17,7 +17,7 @@ impl Shell {
     pub(super) fn focus_window(handle: AnyWindowHandle, token: Option<&str>, cx: &mut App) {
         let _ = handle.update(cx, |_, window, cx| {
             Self::restore_minimized(window);
-            Self::activate_app(cx);
+            Self::activate_app(window, cx);
             window.activate_window_with_token(token);
         });
     }

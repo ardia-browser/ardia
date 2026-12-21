@@ -212,29 +212,44 @@ static NSWindow *DocumentWindow() {
   return window;
 }
 
+static NSScreen *OutermostScreen(ArdiaPiPEdge edge) {
+  NSScreen *outermost = NSScreen.screens.firstObject;
+  for (NSScreen *screen in NSScreen.screens) {
+    if (edge == ArdiaPiPEdgeRight ? NSMaxX(screen.frame) > NSMaxX(outermost.frame) : NSMinX(screen.frame) < NSMinX(outermost.frame)) outermost = screen;
+  }
+  return outermost;
+}
+
+static bool ThrowMathAloneRefuses(NSRect rect) {
+  const auto screens = ardia_pip::ThrowScreens();
+  return ardia_pip_throw::Shortfall(ardia_pip::ThrowRect(rect), screens.data(), (int)screens.size()) > 1e-9;
+}
+
 static void CheckTuckedWindowKeepsItsPlace() {
-  NSScreen *screen = NSScreen.mainScreen;
-  const NSRect visible = screen.visibleFrame;
-  NSWindow *window = [[NSClassFromString(@"NativeWidgetMacFramelessNSWindow") alloc]
-      initWithContentRect:NSMakeRect(NSMidX(visible) - 160, NSMidY(visible) - 90, 320, 180)
-                styleMask:NSWindowStyleMaskBorderless
-                  backing:NSBackingStoreBuffered
-                    defer:NO];
+  NSRect everyScreen = NSZeroRect;
+  for (NSScreen *each in NSScreen.screens) everyScreen = NSUnionRect(everyScreen, each.frame);
+  NSWindow *window = [[NSClassFromString(@"NativeWidgetMacFramelessNSWindow") alloc] initWithContentRect:NSMakeRect(0, 0, 320, 180)
+                                                                                                styleMask:NSWindowStyleMaskBorderless
+                                                                                                  backing:NSBackingStoreBuffered
+                                                                                                    defer:NO];
   window.releasedWhenClosed = NO;
   ArdiaPiPController *controller = [[ArdiaPiPController alloc] initWithWindow:window];
-  const NSRect pastRight = NSOffsetRect(window.frame, NSMaxX(visible) - NSMinX(window.frame) - 28, 0);
-  Expect(!NSEqualRects([window constrainFrameRect:pastRight toScreen:screen], pastRight),
-         "a PiP that isn't tucked is still pulled back onto the screen");
   for (ArdiaPiPEdge edge : {ArdiaPiPEdgeRight, ArdiaPiPEdgeLeft}) {
-    [controller setStashedEdge:edge];
+    const bool right = edge == ArdiaPiPEdgeRight;
+    NSScreen *screen = OutermostScreen(edge);
+    const NSRect visible = screen.visibleFrame;
+    [window setFrame:NSMakeRect(NSMidX(visible) - 160, NSMidY(visible) - 90, 320, 180) display:NO];
     const NSRect tucked = [controller frameStashedAt:edge];
+    Expect(ThrowMathAloneRefuses(tucked), right ? "the right tuck sits past the outermost display, where the throw math alone refuses it"
+                                                : "the left tuck sits past the outermost display, where the throw math alone refuses it");
+    Expect(!NSEqualRects([window constrainFrameRect:tucked toScreen:screen], tucked),
+           right ? "a PiP that isn't tucked is still pulled back from the right edge" : "a PiP that isn't tucked is still pulled back from the left edge");
+    [controller setStashedEdge:edge];
     Expect(NSEqualRects([window constrainFrameRect:tucked toScreen:screen], tucked),
-           edge == ArdiaPiPEdgeRight ? "a PiP tucked at the right edge stays tucked when AppKit constrains it on a Space switch"
-                                     : "a PiP tucked at the left edge stays tucked when AppKit constrains it on a Space switch");
-    NSRect everyScreen = NSZeroRect;
-    for (NSScreen *each in NSScreen.screens) everyScreen = NSUnionRect(everyScreen, each.frame);
+           right ? "a PiP tucked at the right edge stays tucked when AppKit constrains it on a Space switch"
+                 : "a PiP tucked at the left edge stays tucked when AppKit constrains it on a Space switch");
     NSRect lost = tucked;
-    lost.origin.x = edge == ArdiaPiPEdgeRight ? NSMaxX(everyScreen) + 100 : NSMinX(everyScreen) - NSWidth(tucked) - 100;
+    lost.origin.x = right ? NSMaxX(everyScreen) + 100 : NSMinX(everyScreen) - NSWidth(tucked) - 100;
     Expect(!NSEqualRects([window constrainFrameRect:lost toScreen:screen], lost), "a tucked PiP pushed off every screen is still pulled back");
     [controller setStashedEdge:ArdiaPiPEdgeNone];
   }

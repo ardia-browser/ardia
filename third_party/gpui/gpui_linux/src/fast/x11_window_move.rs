@@ -62,7 +62,14 @@ fn root_point(x: xinput::Fp1616, y: xinput::Fp1616) -> (i32, i32) {
     (x >> 16, y >> 16)
 }
 
+fn is_wheel(button: u32) -> bool {
+    (4..=7).contains(&button)
+}
+
 pub(crate) fn pressed(window: &X11WindowStatePtr, event: &xinput::ButtonPressEvent) {
+    if is_wheel(event.detail) {
+        return;
+    }
     let mut state = window.state.borrow_mut();
     if state.fast_window_move.following.is_some() {
         return;
@@ -341,6 +348,12 @@ mod tests {
             names: vec![(0x101, b"Openbox")],
         };
         assert!(display.ignores_moves_on(SCREEN_0));
+    }
+
+    #[test]
+    fn wheel_clicks_never_replace_the_press_that_can_move_the_window() {
+        assert!((4..=7).all(is_wheel));
+        assert!([1, 2, 3, 8, 9].into_iter().all(|button| !is_wheel(button)));
     }
 
     #[test]

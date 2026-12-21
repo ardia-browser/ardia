@@ -30,13 +30,21 @@ struct ReadQueue {
     in_flight: usize,
     next_index: usize,
     retry_queue: std::collections::VecDeque<usize>,
+    exclusive_in_flight: bool,
     stale_metadata: bool,
     timed_out: bool,
     outcomes: Vec<Option<ReadOutcome>>,
 }
 
+struct ClaimedJob {
+    idx: usize,
+    reserved: u64,
+    max_bytes: u64,
+    exclusive: bool,
+}
+
 enum Claim {
-    Run(usize, u64, u64),
+    Run(ClaimedJob),
     Done,
 }
 
@@ -207,6 +215,13 @@ impl Vault<'_> {
             return Claim::Done;
         };
         loop {
+            if state.exclusive_in_flight {
+                state = match cvar.wait(state) {
+                    Ok(guard) => guard,
+                    Err(_) => return Claim::Done,
+                };
+                continue;
+            }
             if let Some(&retry_idx) = state.retry_queue.front() {
                 if self.cancel.is_cancelled() || state.timed_out {
                     state.timed_out = true;
@@ -228,8 +243,14 @@ impl Vault<'_> {
                         }
                         continue;
                     }
+                    state.exclusive_in_flight = true;
                     state.in_flight += 1;
-                    return Claim::Run(retry_idx, 0, self.limits.max_file_bytes);
+                    return Claim::Run(ClaimedJob {
+                        idx: retry_idx,
+                        reserved: 0,
+                        max_bytes: self.limits.max_file_bytes,
+                        exclusive: true,
+                    });
                 }
                 continue;
             }
@@ -242,7 +263,9 @@ impl Vault<'_> {
                 return Claim::Done;
             }
             let available = state.remaining.saturating_sub(state.reserved);
-            if (state.stale_metadata || job.size == 0) && state.in_flight > 0 {
+            let full_budget_single = job.size > 0 && job.size == state.remaining;
+            if (state.stale_metadata || job.size == 0 || full_budget_single) && state.in_flight > 0
+            {
                 state = match cvar.wait(state) {
                     Ok(guard) => guard,
                     Err(_) => return Claim::Done,
@@ -257,14 +280,23 @@ impl Vault<'_> {
             if fits {
                 let idx = state.next_index;
                 state.next_index += 1;
-                let cap = if state.stale_metadata || job.size == 0 {
+                let exclusive = state.stale_metadata || job.size == 0 || full_budget_single;
+                let cap = if exclusive {
                     self.limits.max_file_bytes
                 } else {
                     job.size.min(self.limits.max_file_bytes)
                 };
                 state.reserved = state.reserved.saturating_add(job.size);
                 state.in_flight += 1;
-                return Claim::Run(idx, job.size, cap);
+                if exclusive {
+                    state.exclusive_in_flight = true;
+                }
+                return Claim::Run(ClaimedJob {
+                    idx,
+                    reserved: job.size,
+                    max_bytes: cap,
+                    exclusive,
+                });
             }
             if state.in_flight > 0 {
                 state = match cvar.wait(state) {
@@ -284,21 +316,23 @@ impl Vault<'_> {
     fn finish_job(
         queue: &Mutex<ReadQueue>,
         cvar: &Condvar,
-        idx: usize,
-        reserved: u64,
+        claimed: &ClaimedJob,
         listed_size: u64,
         outcome: ReadOutcome,
     ) {
         if let Ok(mut state) = queue.lock() {
             state.in_flight = state.in_flight.saturating_sub(1);
-            state.reserved = state.reserved.saturating_sub(reserved);
+            state.reserved = state.reserved.saturating_sub(claimed.reserved);
+            if claimed.exclusive {
+                state.exclusive_in_flight = false;
+            }
             match &outcome {
                 ReadOutcome::RetrySerial { bytes_read, stale } => {
                     if *stale {
                         state.stale_metadata = true;
                     }
                     state.remaining = state.remaining.saturating_sub(*bytes_read);
-                    state.retry_queue.push_back(idx);
+                    state.retry_queue.push_back(claimed.idx);
                     cvar.notify_all();
                     return;
                 }
@@ -311,7 +345,7 @@ impl Vault<'_> {
                 ReadOutcome::TimedOut => state.timed_out = true,
                 ReadOutcome::Missing | ReadOutcome::Pending(_) => {}
             }
-            if let Some(slot) = state.outcomes.get_mut(idx) {
+            if let Some(slot) = state.outcomes.get_mut(claimed.idx) {
                 *slot = Some(outcome);
             }
             cvar.notify_all();
@@ -328,6 +362,7 @@ impl Vault<'_> {
             in_flight: 0,
             next_index: 0,
             retry_queue: std::collections::VecDeque::new(),
+            exclusive_in_flight: false,
             stale_metadata: false,
             timed_out: false,
             outcomes: (0..jobs.len()).map(|_| None).collect(),
@@ -335,22 +370,20 @@ impl Vault<'_> {
         let cvar = Condvar::new();
         let workers = jobs.len().min(PARALLEL_READ_WORKERS);
         if workers == 1 {
-            while let Claim::Run(idx, reserved, max_bytes) = self.claim_next(&queue, &cvar, jobs) {
-                if let Some(job) = jobs.get(idx) {
-                    let outcome = self.read_one(scope_tag, job, max_bytes);
-                    Self::finish_job(&queue, &cvar, idx, reserved, job.size, outcome);
+            while let Claim::Run(claimed) = self.claim_next(&queue, &cvar, jobs) {
+                if let Some(job) = jobs.get(claimed.idx) {
+                    let outcome = self.read_one(scope_tag, job, claimed.max_bytes);
+                    Self::finish_job(&queue, &cvar, &claimed, job.size, outcome);
                 }
             }
         } else {
             std::thread::scope(|scope| {
                 for _ in 0..workers {
                     scope.spawn(|| {
-                        while let Claim::Run(idx, reserved, max_bytes) =
-                            self.claim_next(&queue, &cvar, jobs)
-                        {
-                            if let Some(job) = jobs.get(idx) {
-                                let outcome = self.read_one(scope_tag, job, max_bytes);
-                                Self::finish_job(&queue, &cvar, idx, reserved, job.size, outcome);
+                        while let Claim::Run(claimed) = self.claim_next(&queue, &cvar, jobs) {
+                            if let Some(job) = jobs.get(claimed.idx) {
+                                let outcome = self.read_one(scope_tag, job, claimed.max_bytes);
+                                Self::finish_job(&queue, &cvar, &claimed, job.size, outcome);
                             }
                         }
                     });

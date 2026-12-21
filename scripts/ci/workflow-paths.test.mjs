@@ -472,10 +472,10 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   const dir = mkdtempSync(join(tmpdir(), "gpui-bundle-cache-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const output = join(dir, "outputs");
-  function run(id, env) {
+  function run(id, env, cwd = dir) {
     writeFileSync(output, "");
-    const result = spawnSync("bash", ["-c", step(id).run], {
-      cwd: dir, encoding: "utf8",
+    const result = spawnSync("bash", ["--norc", "-c", step(id).run], {
+      cwd, encoding: "utf8",
       env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, RUNNER_ENVIRONMENT: "self-hosted", LOCK: "abc", ...env },
     });
     assert.equal(result.status, 0, result.stderr);
@@ -483,7 +483,9 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   }
   const key = (FALLBACK_PREFIX) => run("key", { PREFIX: inputs(bundle).cache_prefix, FALLBACK_PREFIX, XCODE: "27A9275", TOOLCHAIN: "1.100.0" });
   assert.equal(key(action.inputs.fallback_cache_prefix.default).fallback_base, undefined);
-  const { base, fallback_base, suffix } = key(inputs(bundle).fallback_cache_prefix);
+  const { base, fallback_base, previous_base, suffix, xcode_prefix } = key(inputs(bundle).fallback_cache_prefix);
+  assert.equal(xcode_prefix, "27A9275-");
+  assert.equal(previous_base, "gpui-bundle-macos-v2-27A9275-rust-1.100.0");
   assert.equal(action.outputs.cache_suffix.value, "${{ steps.key.outputs.suffix }}");
   const probe = macos.steps.findIndex((item) => item.id === "bundle-probe");
   const [nativeSave, lookup, isolate, restoreBundle, warm, seed] = macos.steps.slice(probe - 1, probe + 5);
@@ -528,19 +530,23 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   assert.equal(seed.with.crates, "ardia-app");
   assert.equal(seed.with.key_prefix.replace("${{ steps.env.outputs.cache_suffix }}", suffix), base);
   assert.equal(lookup.with.key, seed.with.key_prefix + "-" + seed.with.main_scope);
-  assert.equal(seed.with.main_scope, "main-${{ steps.env.outputs.lock }}-bundle");
-  assert.equal(base, "gpui-bundle-macos-v2-27A9275-rust-1.100.0");
-  assert.equal(fallback_base, "gpui-macos-v3-27A9275-rust-1.100.0");
+  assert.equal(seed.with.main_scope, "main-${{ steps.env.outputs.lock }}-${{ steps.env.outputs.xcode_build }}-bundle");
+  assert.equal(base, "gpui-bundle-macos-v2-rust-1.100.0");
+  assert.equal(fallback_base, "gpui-macos-v3-rust-1.100.0");
   const restore = step("cache").with["restore-keys"].trim().split("\n");
-  assert.match(restore.at(-5), /outputs\.legacy/);
-  assert.match(restore.at(-4), /previous_base, inputs.lock_hash/);
-  assert.match(restore.at(-3), /previous_base && format/);
-  assert.match(restore.at(-2), /fallback_base && format\('\{0\}-main-\{1\}-', steps.key.outputs.fallback_base, inputs.lock_hash\)/);
+  assert.match(restore.at(-6), /outputs\.legacy/);
+  assert.match(restore.at(-5), /previous_base, inputs.lock_hash/);
+  assert.match(restore.at(-4), /previous_base && format/);
+  assert.match(restore.at(-3), /fallback_base && format\('\{0\}-main-\{1\}-\{2\}', steps.key.outputs.fallback_base, inputs.lock_hash, steps.key.outputs.xcode_prefix\)/);
+  assert.match(restore.at(-2), /fallback_base && steps.key.outputs.xcode_prefix && format\('\{0\}-main-\{1\}-', steps.key.outputs.fallback_base, inputs.lock_hash\)/);
   assert.match(restore.at(-1), /fallback_base && format\('\{0\}-main-', steps.key.outputs.fallback_base\)/);
   const policy = (MATCHED, env = {}) => run("policy", {
-    BASE: base, FALLBACK_BASE: fallback_base, MATCHED, EVENT: "pull_request", SAME_REPO: "true", HIT: "false", RESTORE_CARGO_CACHE: "true", ...env,
+    BASE: base, XCODE_PREFIX: xcode_prefix, PREVIOUS_BASE: previous_base, FALLBACK_BASE: fallback_base, MATCHED, EVENT: "pull_request", SAME_REPO: "true", HIT: "false", RESTORE_CARGO_CACHE: "true", ...env,
   });
-  assert.deepEqual(policy(`${base}-main-abc-tree`), { save: "false", main_lock_hit: "true" });
+  assert.deepEqual(policy(`${base}-main-abc-27A9275-tree`), { save: "false", main_lock_hit: "true" });
+  assert.deepEqual(policy(`${previous_base}-main-abc-tree`), { save: "false", main_lock_hit: "true" });
+  assert.deepEqual(policy(`${base}-main-abc-27A0000-tree`), { save: "true", main_lock_hit: "false" });
+  assert.deepEqual(policy(`${base}-main-abc-27A0000-tree`, { EVENT: "push" }), { save: "true", main_lock_hit: "false" });
   assert.deepEqual(policy(`${base}-pr-11811-abc`, { HIT: "true" }), { save: "false", main_lock_hit: "false" });
   const windowsKey = run("key", { PREFIX: inputs(windows).cache_prefix, RUNNER_OS: "Windows", XCODE: "", TOOLCHAIN: "1.100.0" });
   assert.equal(windowsKey.previous_base, "gpui-windows-v4-rust-1.100.0");
@@ -549,10 +555,37 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   const appKey = run("key", { PREFIX: prefix, RUNNER_OS: "Windows", XCODE: "", TOOLCHAIN: "1.100.0" });
   assert.equal(appKey.previous_base, prefix + "-rust-1.100.0-tar-v1");
   assert.equal(appKey.base, prefix + "-rust-1.100.0-tar-zstd-v2");
-  assert.deepEqual(policy(`${windowsKey.previous_base}-main-abc-tree`, { BASE: windowsKey.base, PREVIOUS_BASE: windowsKey.previous_base }),
+  assert.deepEqual(policy(`${windowsKey.previous_base}-main-abc-tree`, { BASE: windowsKey.base, XCODE_PREFIX: "", PREVIOUS_BASE: windowsKey.previous_base }),
     { save: "false", main_lock_hit: "true" });
-  const fallback = `${fallback_base}-main-abc-tree`;
+  const fallback = `${fallback_base}-main-abc-27A9275-tree`;
   assert.deepEqual(policy(fallback), { save: "true", main_lock_hit: "false", fallback_lock_hit: "true" });
+  assert.equal(step("key").env.MAIN_SCOPE_SUFFIX, "${{ inputs.main_scope_suffix }}");
+  const fullScopeExpr = "${{ needs.plan.outputs.full == 'true' && 'full' || '' }}";
+  assert.equal(inputs(macos).main_scope_suffix, fullScopeExpr);
+  assert.equal(inputs(windows).main_scope_suffix, fullScopeExpr);
+  const plainScope = run("key", { PREFIX: inputs(macos).cache_prefix, XCODE: "27A9275", TOOLCHAIN: "1.100.0" }, REPO).main_scope;
+  const fullScope = run("key", { PREFIX: inputs(macos).cache_prefix, XCODE: "27A9275", TOOLCHAIN: "1.100.0", MAIN_SCOPE_SUFFIX: "full" }, REPO).main_scope;
+  assert.match(plainScope, /^main-abc-27A9275-[0-9a-f]{12}$/);
+  assert.equal(fullScope, `${plainScope}-full`);
+  writeFileSync(output, "");
+  const badSuffix = spawnSync("bash", ["--norc", "-c", step("key").run], {
+    cwd: dir, encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      GITHUB_OUTPUT: output,
+      RUNNER_ENVIRONMENT: "self-hosted",
+      LOCK: "abc",
+      PREFIX: inputs(macos).cache_prefix,
+      XCODE: "27A9275",
+      TOOLCHAIN: "1.100.0",
+      MAIN_SCOPE_SUFFIX: "full/bad",
+    },
+  });
+  assert.notEqual(badSuffix.status, 0);
+  assert.deepEqual(
+    policy(`${fallback_base}-${plainScope}`, { BASE: fallback_base, FALLBACK_BASE: "", EVENT: "push", HIT: "false" }),
+    { save: "true", main_lock_hit: "true" },
+  );
   assert.equal(policy(fallback, { SAME_REPO: "false" }).save, "false");
   assert.equal(policy(fallback, { RUNNER_ENVIRONMENT: "github-hosted" }).save, "false");
   for (const key of ["", `${base}-main-other-tree`, `${fallback_base}-main-abcd-tree`, `${fallback_base}-pr-11811-abc`]) {
@@ -567,8 +600,7 @@ test("gpui.yml uploads a dmg of the selected macOS bundle and GPUI crates requir
   const bundle = text.match(/^  bundle:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.ok(bundle, "gpui.yml has a bundle job");
   assert.match(bundle, /mv "\$RUNNER_TEMP\/gpui-app\/Ardia\.app" "\$stage\/"\n +readme="\$stage\/README.txt"/);
-  assert.match(bundle, /diskutil image create from --format ULFO --volumeName "\$volume" "\$stage" "\$DMG" && break/);
-  assert.match(bundle, /hdiutil create -quiet -volname "\$volume" -srcfolder "\$stage\/Ardia\.app" -srcfolder "\$readme" -ov -format ULFO "\$DMG"/);
+  assert.match(bundle, /hdiutil create -quiet -volname "\$volume" -srcfolder "\$stage\/Ardia\.app" -srcfolder "\$readme" -ov -format ULFO "\$DMG" && break/);
   assert.match(bundle, /hdiutil attach -quiet -readonly -nobrowse -mountpoint "\$mount" "\$DMG"/);
   assert.match(bundle, /trap 'hdiutil detach -quiet "\$mount"' EXIT/);
   assert.match(bundle, /cmp "\$readme" "\$mount\/README.txt"/);
@@ -1363,16 +1395,38 @@ test("Mac release builds overlap engine and Metal setup and join both before arc
     assert.match(steps[fetch].run, /wait_bg rustup[\s\S]*if \[ -z "\$MATCHED" \][\s\S]*cd "\$GPUI_TREE"[\s\S]*cargo fetch --locked --target "\$target"/);
     assert.match(steps[finish].run, /start_bg symbols scripts\/lib\/engine-symbols-published/);
     assert.doesNotMatch(steps[finish].run, /wait_bg metal/);
-    assert.equal(steps[build].env.ARDIA_WAIT_FOR_METAL, "1");
+    assert.match(metal.run, /ARDIA_METAL_STATUS_FILE=\$prep\/metal\.rc/);
+    assert.match(metal.run, /ARDIA_METAL_LOG_FILE=\$prep\/metal\.log/);
+    assert.equal(steps[build].env?.ARDIA_WAIT_FOR_METAL, undefined);
+    assert.equal(steps[build].env?.GPUI_BUNDLE_MESSAGES, "${{ runner.temp }}/release-cargo.jsonl");
+    assert.match(steps[start].run, /start_bg feed /);
+    assert.match(steps[build].run, /wait_bg feed/);
+    assert.match(steps[build].run, /export APPCAST_BASE="\$prep\/base-feed\.xml"/);
+    const cacheRestore = steps[index("gpui-cache")].with["restore-keys"].trim().split("\n");
+    const targetPrefix = id === "build" ? "gpui-release-target-arm64-v4" : "gpui-release-target-x86_64-v3";
+    assert.equal(cacheRestore.at(-2), `${targetPrefix}-\${{ needs.preflight.outputs.cache_scope }}-`);
+    assert.equal(cacheRestore.at(-1), `${targetPrefix}-true-`);
+    assert.match(repoFile("scripts/ci/metal-fallback/xcrun"), /ARDIA_METAL_STATUS_FILE/);
     assert.match(repoFile("scripts/release/gpui-archive.sh"), /ARDIA_WAIT_FOR_METAL[\s\S]*wait_bg metal[\s\S]*"\$gpui\/scripts\/build-gpui-macos.sh" "\$\{build_args/);
     const archive = steps.findIndex((step) => step.run?.includes("start_bg archive"));
     const verify = steps.findIndex((step) => step.run?.includes("wait_bg symbols"));
     assert.ok(build < verify && verify < archive && archive < index("prepare-cache"));
-    assert.match(steps[verify].run, /wait_bg symbols[\s\S]*wait_bg dependencies/);
+    assert.match(steps[verify].run, /ARDIA_METAL_STATUS_FILE[\s\S]*wait_bg metal[\s\S]*wait_bg symbols[\s\S]*wait_bg dependencies/);
     assert.equal(steps[verify].env.MATCHED, steps[fetch].env.MATCHED);
-    assert.ok(build < index("prepare-cache") && index("prepare-cache") < index("save-gpui-cache"));
+    assert.ok(build < index("prepare-cache") && index("prepare-cache") < index("enable-fast-zstd") && index("enable-fast-zstd") < index("save-gpui-cache") && index("save-gpui-cache") < index("restore-default-zstd"));
     const prepare = steps[index("prepare-cache")];
+    assert.match(prepare.run, /gpui-cache-times\.py" record "\$PORT_SHA" "\$GPUI_TARGET_DIR\/gpui-source-times\.json"\) &\s+times_pid=\$!/);
+    assert.match(prepare.run, /wait "\$metal_pid"/);
+    assert.match(prepare.run, /wait "\$times_pid"/);
+    assert.match(prepare.run, /gpui-tests\.py prune-release "\$RUNNER_TEMP\/release-cargo\.jsonl" "\$GPUI_TARGET_DIR" "\$METAL_PROFILE"/);
+    assert.match(prepare.run, /rm -rf "\$GPUI_TARGET_DIR\/gpui-ubo\/ubo"/);
+    assert.match(prepare.run, /find "\$GPUI_TARGET_DIR" -maxdepth 6 -type d \\\( -name deps -o -name \.fingerprint -o -name 'gpui-\*' \\\) -prune/);
+    assert.match(prepare.run, /find "\$GPUI_TARGET_DIR" -type d \\\( -name \.fingerprint -o -name 'gpui-\*' \\\) -prune -o -type f \\\( -name '\*\.d' -o -name '\*\.rcgu\.o' \\\) -exec rm -f \{\} \+/);
     assert.equal(prepare.if, steps[index("save-gpui-cache")].if);
+    assert.equal(steps[index("enable-fast-zstd")].if, steps[index("save-gpui-cache")].if);
+    assert.match(steps[index("enable-fast-zstd")].run, /exec zstd -T0 -1 "\$@"/);
+    assert.equal(steps[index("restore-default-zstd")].if, "always()");
+    assert.match(steps[index("restore-default-zstd")].run, /rm -f "\$RUNNER_TEMP\/gpui-release-zstd\/zstdmt"/);
     assert.match(prepare.if, /success\(\).*steps.gpui-cache.outputs.cache-hit != 'true'/);
     assert.equal(prepare.env.XCODE, metal.env.XCODE);
     for (const [step, command] of [[metal, "cached"], [prepare, "record"]]) {
@@ -1401,7 +1455,7 @@ test("Mac release builds hand each unsigned archive to its matching signing job"
     const save = build.steps.findIndex((s) => s.id === "save-gpui-cache");
     const join = build.steps.findIndex((s) => s.run?.includes("wait_bg archive"));
     assert.ok(pack > 0 && pack < save && save < join && join < build.steps.indexOf(upload));
-    assert.match(repoFile(".github/release/pack-build.sh"), /COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - .* Ardia.xcarchive provenance.txt \|\s+zstd -T0 -3 -o "\$RUNNER_TEMP\/build.tar.zst"/);
+    assert.match(repoFile(".github/release/pack-build.sh"), /COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - .* Ardia.xcarchive provenance.txt \|\s+zstd -T0 -1 -o "\$RUNNER_TEMP\/build.tar.zst"/);
     for (const job of [build, sign]) assert.ok(job.steps.some((s) => s.run?.includes("command -v zstd")));
     assert.equal(download.with.name, upload.with.name);
     const assets = sign.steps.filter((s) => s.uses?.includes("upload-artifact") && s.if !== "failure()");
@@ -1938,13 +1992,13 @@ test("Linux verifies each recorded display independently and keeps both failure 
           touch "$RUNNER_TEMP/reauth-started"
           if [[ "$*" == *AppImage* ]]; then
             touch "$RUNNER_TEMP/reauth-appimage-started"
-            until [[ -f "$RUNNER_TEMP/reauth-tar-started" || $SECONDS -ge 4 ]]; do sleep 0.01; done
-            test -f "$RUNNER_TEMP/reauth-tar-started" || return 46
+            test -f "$RUNNER_TEMP/reauth-tar-done" || return 46
             return 44
           fi
-          touch "$RUNNER_TEMP/reauth-tar-started"
-          until [[ -f "$RUNNER_TEMP/reauth-appimage-started" || $SECONDS -ge 4 ]]; do sleep 0.01; done
-          test -f "$RUNNER_TEMP/reauth-appimage-started" || return 47
+          deadline=$((SECONDS + 1))
+          until [[ -f "$RUNNER_TEMP/reauth-appimage-started" || $SECONDS -ge $deadline ]]; do sleep 0.01; done
+          test ! -f "$RUNNER_TEMP/reauth-appimage-started" || return 47
+          touch "$RUNNER_TEMP/reauth-tar-done"
           return 43
         fi
         if [[ "$SMOKE_DISPLAY" == X11 ]]; then
@@ -2121,9 +2175,12 @@ test("GPUI Linux shards keep runtime source scans, harness manifests and fixture
 test("portable Linux shards drop Mesa and Xvfb with their own offline dpkg cache hash", (t) => {
   const { steps } = YAML.parse(workflow("gpui.yml")).jobs["linux-test"];
   const meta = steps.find((step) => step.id === "apt-meta");
+  const packages = steps.find((step) => step.id === "packages");
+  const start = steps.find((step) => step.name === "Start Linux runtime packages");
   const dir = mkdtempSync(join(tmpdir(), "gpui-packages-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const hashes = new Map();
+  const fullHashes = new Map();
   for (const [os, crates, full] of [["true", "ardia-app", true], ["false", "ardia-app,gpui_linux", true], ["false", "ardia-app", false]]) {
     const output = join(dir, "output");
     const envFile = join(dir, "env");
@@ -2140,9 +2197,48 @@ test("portable Linux shards drop Mesa and Xvfb with their own offline dpkg cache
     }
     assert.doesNotMatch(envText, /ARDIA_APT_CACHE_EXTRA/);
     hashes.set(`${os}:${crates}`, data.match(/^hash=(.+)$/m)[1]);
+    fullHashes.set(`${os}:${crates}`, data.match(/^full_hash=(.+)$/m)[1]);
   }
   assert.equal(hashes.get("true:ardia-app"), hashes.get("false:ardia-app,gpui_linux"));
   assert.notEqual(hashes.get("false:ardia-app"), hashes.get("true:ardia-app"));
+  assert.equal(fullHashes.get("false:ardia-app"), hashes.get("true:ardia-app"));
+  assert.equal(fullHashes.get("true:ardia-app"), hashes.get("true:ardia-app"));
+  assert.equal(
+    meta.env.CACHE_WRITER,
+    "${{ matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main' }}",
+  );
+  assert.equal(packages.with["restore-keys"], "${{ steps.apt-meta.outputs.restore_keys }}");
+  for (const [writer, expectKeys] of [
+    ["false", [
+      `apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-${hashes.get("false:ardia-app")}-`,
+      `apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-${hashes.get("true:ardia-app")}-`,
+    ]],
+    ["true", []],
+  ]) {
+    const output = join(dir, `output-${writer}`);
+    const envFile = join(dir, `env-${writer}`);
+    writeFileSync(output, "");
+    writeFileSync(envFile, "");
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", meta.run], {
+      env: {
+        ...process.env,
+        GITHUB_OUTPUT: output,
+        GITHUB_ENV: envFile,
+        GPUI_CRATES: "ardia-app",
+        LINUX_OS: "false",
+        CACHE_WRITER: writer,
+      },
+    });
+    assert.equal(result.status, 0, result.stderr.toString());
+    const data = readFileSync(output, "utf8");
+    const block = data.match(/^restore_keys<<EOF\n([\s\S]*?)\nEOF$/m);
+    const actual = block ? block[1].split("\n") : [];
+    assert.deepEqual(actual, expectKeys, `writer=${writer}`);
+  }
+  assert.equal(
+    start.env.ARDIA_APT_CACHE_EXTRA,
+    "${{ (matrix.shard != 1 || github.event_name != 'push' || github.ref != 'refs/heads/main') && steps.apt-meta.outputs.hash != steps.apt-meta.outputs.full_hash && startsWith(steps.packages.outputs.cache-matched-key, format('apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-{0}-', steps.apt-meta.outputs.full_hash)) && 'xvfb xauth mesa-vulkan-drivers' || '' }}",
+  );
 });
 
 test("Windows shards overlap source checkout with artifact download and join before mapping paths", (t) => {
@@ -2796,25 +2892,27 @@ test("Windows starts Peek after smoke navigation, joins both processes and repor
   }
 });
 
-test("native macOS saves long-distance zstd frames readable by plain unzstd and warm Cargo", (t) => {
+test("macOS Cargo saves use fast zstd and keep long-distance frames for gpui-macos-v3", (t) => {
   const { steps } = YAML.parse(repoFile(".github/actions/rust-cache-save/action.yml")).runs;
   const save = steps.findIndex((step) => step.uses?.startsWith("actions/cache/save@"));
   const setup = steps[save - 1];
-  assert.equal(setup.if, "runner.os == 'macOS' && inputs.save == 'true' && startsWith(inputs.key_prefix, 'gpui-macos-v3-')");
+  assert.equal(setup.if, "runner.os == 'macOS' && inputs.save == 'true'");
+  assert.equal(steps[save + 1].if, "always() && runner.os == 'macOS' && inputs.save == 'true'");
   const temp = mkdtempSync(join(tmpdir(), "gpui-macos-save-"));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const dir = join(temp, "workspace");
   mkdirSync(dir);
   const env = { ...process.env, GITHUB_PATH: join(temp, "path"), RUNNER_TEMP: temp, RUNNER_OS: "macOS",
+    KEY_PREFIX: "gpui-macos-v3-rust-1.100.0",
     CARGO_TARGET_DIR: join(dir, "target"), CARGO_INCREMENTAL: "1", CARGO_NET_OFFLINE: "true" };
-  const run = (command, args) => {
-    const result = spawnSync(command, args, { cwd: dir, encoding: "utf8", env });
+  const run = (command, args, extraEnv = {}) => {
+    const result = spawnSync(command, args, { cwd: dir, encoding: "utf8", env: { ...env, ...extraEnv } });
     assert.equal(result.status, 0, result.error?.message ?? result.stderr);
     return result.stdout;
   };
   run("bash", ["-ec", setup.run]);
   const bin = readFileSync(env.GITHUB_PATH, "utf8").trim();
-  assert.match(readFileSync(join(bin, "zstdmt"), "utf8"), /--long=27/);
+  assert.match(readFileSync(join(bin, "zstdmt"), "utf8"), /-T0 -1 --long=27/);
   env.PATH = bin + ":" + env.PATH;
   const tar = process.platform === "darwin" ? "gtar" : "tar";
   if (spawnSync("bash", ["-c", "command -v cargo && command -v zstd && command -v unzstd && command -v " + tar]).status === 0) {
@@ -2830,8 +2928,111 @@ test("native macOS saves long-distance zstd frames readable by plain unzstd and 
     run(tar, ["-I", "unzstd", "-xf", "../cache.tzst"]);
     assert.deepEqual(build(), [true, true, true]);
   }
+  run("bash", ["-ec", setup.run], { KEY_PREFIX: "gpui-bundle-macos-v2-rust-1.100.0" });
+  const fastWrapper = readFileSync(join(bin, "zstdmt"), "utf8");
+  assert.match(fastWrapper, /exec zstd -T0 -1 "\$@"/);
+  assert.doesNotMatch(fastWrapper, /--long=27/);
   run("bash", ["-ec", steps[save + 1].run]);
   assert.ok(!existsSync(join(bin, "zstdmt")));
+});
+
+test("rust-cache-save skips Windows-only target prune walk on macOS and overlaps metadata recording", (t) => {
+  const { steps } = YAML.parse(repoFile(".github/actions/rust-cache-save/action.yml")).runs;
+  const prune = steps.find((step) => step.name === "Prune transient Cargo artifacts");
+  assert.ok(prune);
+  assert.equal(steps.some((step) => step.name === "Record GPUI Metal inputs"), false);
+  assert.equal(steps.some((step) => step.name === "Record cached source timestamps"), false);
+  assert.equal(prune.env.METAL_STAMP, "${{ inputs.metal_stamp }}");
+  assert.equal(prune.env.RECORD_TIMES, "${{ inputs.record_times }}");
+  assert.equal(prune.env.TIMES_FILE, "${{ inputs.times_file }}");
+
+  const temp = mkdtempSync(join(tmpdir(), "rust-cache-save-prune-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const macDir = join(temp, "mac");
+  mkdirSync(join(macDir, "target/debug/incremental/a"), { recursive: true });
+  mkdirSync(join(macDir, "target/debug/deps"), { recursive: true });
+  mkdirSync(join(macDir, "target/debug/.fingerprint/pkg"), { recursive: true });
+  mkdirSync(join(macDir, "target/debug/build/x/out/foo.dSYM"), { recursive: true });
+  mkdirSync(join(macDir, "target/debug/build/pkg/hash/out/bar.dSYM"), { recursive: true });
+  mkdirSync(join(macDir, "target/debug/build/pkg/hash/out/nested/keep.dSYM"), { recursive: true });
+  mkdirSync(join(macDir, "target/doc"), { recursive: true });
+  mkdirSync(join(macDir, "scripts/ci"), { recursive: true });
+  writeFileSync(join(macDir, "target/debug/deps/libkeep.rlib"), "rlib");
+  writeFileSync(join(macDir, "target/debug/.fingerprint/pkg/invoked.timestamp"), "ts");
+  writeFileSync(join(macDir, "target/debug/keep.pdb"), "untouched-on-macos");
+  writeFileSync(join(macDir, "scripts/ci/metal-inputs.py"), "import sys, pathlib\npathlib.Path(sys.argv[2]).write_text('metal-ok')\n");
+  writeFileSync(join(macDir, "scripts/ci/gpui-cache-times.py"), "import sys, pathlib\npathlib.Path(sys.argv[3]).write_text('times-ok')\n");
+  const macRes = spawnSync("bash", ["--norc", "-c", prune.run], {
+    cwd: macDir,
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      RUNNER_OS: "macOS",
+      XCODE: "27A9275",
+      METAL_STAMP: "target/gpui-metal-inputs.sha256",
+      RECORD_TIMES: "true",
+      GITHUB_SHA: "deadbeef",
+      TIMES_FILE: "target/gpui-source-times.json",
+      SCOPED_CRATES: "ardia-app",
+    },
+  });
+  assert.equal(macRes.status, 0, macRes.stderr);
+  assert.ok(!existsSync(join(macDir, "target/debug/incremental")));
+  assert.ok(!existsSync(join(macDir, "target/debug/build/x/out/foo.dSYM")));
+  assert.ok(!existsSync(join(macDir, "target/debug/build/pkg/hash/out/bar.dSYM")));
+  assert.ok(existsSync(join(macDir, "target/debug/build/pkg/hash/out/nested/keep.dSYM")));
+  assert.ok(!existsSync(join(macDir, "target/doc")));
+  assert.ok(existsSync(join(macDir, "target/debug/deps/libkeep.rlib")));
+  assert.ok(existsSync(join(macDir, "target/debug/.fingerprint/pkg/invoked.timestamp")));
+  assert.ok(existsSync(join(macDir, "target/debug/keep.pdb")));
+  assert.match(prune.run, /-name deps -o -name \.fingerprint -o -name build/);
+  assert.match(prune.run, /find target\/debug\/build -maxdepth 4 /);
+  assert.equal(readFileSync(join(macDir, "target/gpui-metal-inputs.sha256"), "utf8"), "metal-ok");
+  assert.equal(readFileSync(join(macDir, "target/gpui-source-times.json"), "utf8"), "times-ok");
+
+  const failRes = spawnSync("bash", ["--norc", "-c", prune.run], {
+    cwd: macDir,
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      RUNNER_OS: "macOS",
+      METAL_STAMP: "target/gpui-metal-inputs.sha256",
+      RECORD_TIMES: "false",
+    },
+  });
+  assert.equal(failRes.status, 0, failRes.stderr);
+  writeFileSync(join(macDir, "scripts/ci/metal-inputs.py"), "import sys\nsys.exit(1)\n");
+  const errRes = spawnSync("bash", ["--norc", "-c", prune.run], {
+    cwd: macDir,
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      RUNNER_OS: "macOS",
+      METAL_STAMP: "target/gpui-metal-inputs.sha256",
+      RECORD_TIMES: "false",
+    },
+  });
+  assert.notEqual(errRes.status, 0);
+
+  const winDir = join(temp, "win");
+  mkdirSync(join(winDir, "target/debug"), { recursive: true });
+  mkdirSync(join(winDir, "target/x86_64-pc-windows-msvc/ci-package"), { recursive: true });
+  writeFileSync(join(winDir, "target/debug/drop.pdb"), "x");
+  writeFileSync(join(winDir, "target/debug/drop.ilk"), "x");
+  writeFileSync(join(winDir, "target/debug/drop.exp"), "x");
+  writeFileSync(join(winDir, "target/debug/drop.d"), "x");
+  writeFileSync(join(winDir, "target/debug/drop.rcgu.obj"), "x");
+  writeFileSync(join(winDir, "target/x86_64-pc-windows-msvc/ci-package/ardia_app_host.pdb"), "keep");
+  const winRes = spawnSync("bash", ["--norc", "-c", prune.run], {
+    cwd: winDir,
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, RUNNER_OS: "Windows", RECORD_TIMES: "false" },
+  });
+  assert.equal(winRes.status, 0, winRes.stderr);
+  for (const dropped of ["drop.pdb", "drop.ilk", "drop.exp", "drop.d", "drop.rcgu.obj"]) {
+    assert.ok(!existsSync(join(winDir, "target/debug", dropped)), dropped);
+  }
+  assert.ok(existsSync(join(winDir, "target/x86_64-pc-windows-msvc/ci-package/ardia_app_host.pdb")));
 });
 
 function windowsCacheScripts(steps) {
@@ -2846,7 +3047,9 @@ function windowsCacheScripts(steps) {
   assert.equal(unpack.if, "runner.os == 'Windows' && inputs.restore_cargo_cache == 'true'");
   assert.equal(pack.if, "runner.os == 'Windows' && inputs.save == 'true'");
   assert.equal(restore.runs.steps[restore.runs.steps.indexOf(unpack) - 1].id, "cache");
-  assert.equal(save.runs.steps[save.runs.steps.indexOf(pack) - 1].name, "Record cached source timestamps");
+  const prep = save.runs.steps[save.runs.steps.indexOf(pack) - 1];
+  assert.equal(prep.name, "Prune transient Cargo artifacts");
+  assert.match(prep.run, /gpui-cache-times\.py record/);
   assert.ok(save.runs.steps.indexOf(pack) < save.runs.steps.findIndex((step) => step.uses?.startsWith("actions/cache/save@")));
   for (const step of [pack, unpack]) assert.equal(step.env.CACHE_PATHS, "${{ inputs.cache_path }}");
   for (const action of [restore, save]) assert.equal(action.inputs.windows_cache_zstd.default, "true");
@@ -2957,10 +3160,10 @@ for (const os of ["macOS", "Windows"]) test(`${os} cache saves prune transient a
   const prune = steps.find((step) => step.name === "Prune transient Cargo artifacts");
   assert.equal(prune.if, "inputs.save == 'true'");
   const keep = ["deps/host.dll", "deps/test.exe", "deps/libcore.rlib", ".fingerprint/lib", "build/native/out/generated.d"];
-  const drop = ["deps/test.pdb", "deps/test.ilk", "deps/test.exp", "incremental/state", "doc/index.html", "app.dSYM/symbols"];
-  if (os === "Windows") drop.push("ardia.d", "ardia.rcgu.o", "ardia.rcgu.obj");
+  const drop = ["incremental/state", "doc/index.html", "app.dSYM/symbols"];
+  if (os === "Windows") drop.push("deps/test.pdb", "deps/test.ilk", "deps/test.exp", "ardia.d", "ardia.rcgu.o", "ardia.rcgu.obj");
   else {
-    keep.push("build/demo/123/out/demo-123", "build/demo/123/out/libdemo.dylib", "build/demo/123/fingerprint/test-lib-demo");
+    keep.push("deps/test.pdb", "deps/test.ilk", "deps/test.exp", "build/demo/123/out/demo-123", "build/demo/123/out/libdemo.dylib", "build/demo/123/fingerprint/test-lib-demo");
     drop.push("build/demo/123/out/demo.dSYM/symbols");
   }
   for (const file of [...keep, ...drop]) {

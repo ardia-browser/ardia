@@ -368,19 +368,6 @@ pub enum GlobalCommand {
     TerminateCastRoute {
         route_id: String,
     },
-    AllowDesktopCapture {
-        source_id: String,
-        tab: EngineTabId,
-        frame: Option<String>,
-        origin: Option<String>,
-        audio: Option<String>,
-    },
-    CloseNativeDisplaySource {
-        source_id: String,
-    },
-    SetPagesPickDisplayMedia {
-        enabled: bool,
-    },
     SetAutoPictureInPicture {
         enabled: bool,
     },
@@ -436,12 +423,6 @@ impl GlobalCommand {
             Self::StartCasting { sink_id, .. } if sink_id.is_empty() => {
                 Err(EngineError::bad_argument("casting needs a sink"))
             }
-            Self::AllowDesktopCapture { source_id, .. }
-            | Self::CloseNativeDisplaySource { source_id }
-                if source_id.is_empty() =>
-            {
-                Err(EngineError::bad_argument("desktop capture needs a source"))
-            }
             Self::SetVideoUpscalingTestConditions { conditions }
                 if conditions.values().any(|v| !v.is_finite()) =>
             {
@@ -478,9 +459,6 @@ pub enum EngineQuery {
     KeepAliveState,
     PictureInPictureCloses,
     VideoUpscalingState,
-    DesktopCaptureAudio,
-    PagesPickDisplayMedia,
-    NativeDisplayPicker,
     IsTracing,
     TestExternalLaunches,
     TestChooserEvents,

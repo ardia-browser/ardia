@@ -387,7 +387,6 @@ fn share(browser: &Browser, tab: &TabId, capturer: &TabId) {
         capturer,
         crate::media::share::TabShare {
             id: 1,
-            switchable: true,
             captured: tab.clone(),
             origin: "https://meet.example".into(),
             dismissed: Default::default(),

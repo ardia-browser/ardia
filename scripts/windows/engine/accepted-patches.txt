@@ -5,7 +5,6 @@ chromium-private-profile-browser-lifetime.patch
 chromium-tab-strip-colors-without-active-tab.patch
 chromium-autofill-address-bubble-window.patch
 chromium-device-chooser-hook.patch
-chromium-media-access-hook.patch
 chromium-cast-dialog-hook.patch
 chromium-side-panel-hook.patch
 chromium-page-prompt-hooks.patch
@@ -72,7 +71,6 @@ chromium-linux-devtools-authority.patch
 chromium-extension-installed-bubble.patch
 chromium-pip-overlay-window.patch
 chromium-tab-sharing-capturer.patch
-chromium-desktop-capture-window-audio.patch
 chromium-video-super-resolution.patch
 chromium-windowless-page-screen-rects.patch
 chromium-freeze-spares-live-connections.patch

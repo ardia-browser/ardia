@@ -99,7 +99,7 @@ impl DragCard {
     fn picture(&self) -> Option<Arc<Image>> {
         self.shown
             .as_ref()
-            .and_then(|tab| self.host.tab_preview(tab, true))
+            .and_then(|tab| self.host.tab_preview(tab))
     }
 }
 

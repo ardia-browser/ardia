@@ -91,18 +91,6 @@
       "checks": []
     },
     {
-      "id": "chromium-page-message:displayMedia",
-      "source": "frame",
-      "guard": "The browser re-checks the permissions policy and user activation; the user picks the source; the grant is bound to frame and origin",
-      "checks": []
-    },
-    {
-      "id": "chromium-page-message:displayMediaHello",
-      "source": "frame",
-      "guard": "Answers configuration to the same frame only",
-      "checks": []
-    },
-    {
       "id": "chromium-page-message:drm",
       "source": "frame",
       "guard": "Main frame only; offers an engine switch the user must accept",

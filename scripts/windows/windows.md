@@ -149,7 +149,7 @@ The bullets below that name the React Native app describe what it did, for an up
   in `NOT_ON_WINDOWS_YET`, which answers the Mac's empty answer and logs the method once. Those need the engine:
   `downloadImage`, `requestPictureInPicture`, `takeControlPress`, `exitPictureInPicture`, `resolvePasswordPrompt`,
   `resolveAutofillPrompt`, `answerAutofillPrompt`, `executeExtensionAction`, `resolveDisplayMedia` (Chromium's own
-  picker shows), `mediaCaptureSourceId` and `notificationAction`. A failed `tab.call` rejects with the engine's error,
+  picker shows) and `notificationAction`. A failed `tab.call` rejects with the engine's error,
   as on the Mac, an `evaluate` result, navigation list or cookie list of the wrong type rejects with `ERR_BAD_REPLY`,
   and a closed page answers the empty answer. A focus the page takes only once it shows logs `could not take focus`
   when the engine refuses it. `nativeTag` is null: a page is its own window, with no React Native tag to hand keyboard

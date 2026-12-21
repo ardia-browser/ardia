@@ -66,7 +66,6 @@ fn share(browser: &Browser, shared: &TabId, capturer: &TabId) {
         capturer,
         TabShare {
             id: 1,
-            switchable: true,
             captured: shared.clone(),
             origin: "https://meet.example".into(),
             dismissed: Default::default(),

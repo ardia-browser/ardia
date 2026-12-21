@@ -352,8 +352,8 @@ pub fn main() {
         ("tab-speakers", tab_status::shoot_tab_speakers),
         ("nested-fold", tab_motion::film_nested_fold),
         (
-            "share-native-picker",
-            site_controls::shoot_the_share_sheet_with_and_without_the_native_picker,
+            "share-recording-notice",
+            site_controls::shoot_the_share_sheet_screen_recording_notice,
         ),
         (
             "settings-auto-hide",

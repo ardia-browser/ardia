@@ -1287,7 +1287,6 @@ fn sharing_with_the_address_in_the_sidebar_keeps_hover_handles(cx: &mut TestAppC
         &second,
         crate::media::share::TabShare {
             id: 1,
-            switchable: true,
             captured: first.clone(),
             origin: "https://meet.example".into(),
             dismissed: Default::default(),

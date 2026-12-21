@@ -1,52 +1,42 @@
 use super::*;
 
-pub(super) fn shoot_the_share_sheet_with_and_without_the_native_picker() {
+pub(super) fn shoot_the_share_sheet_screen_recording_notice() {
     for look in ["light", "dark"] {
-        for native in [false, true] {
-            for (index, segment) in [(1usize, "windows"), (2usize, "screen")] {
-                let mut tabs: Vec<TabId> = Vec::new();
-                let mut shot = Shot::open(|host, window| {
-                    tabs = titled_tabs(host, window, 1);
-                    host.dispatch(Action::UpdateSettings {
-                        patch: SettingsPatch::new().set("appearance", look),
-                        from_sync: false,
-                    });
-                    host.set_native_display_picker(native);
+        for (index, segment) in [(0usize, "windows"), (1usize, "screen")] {
+            let mut tabs: Vec<TabId> = Vec::new();
+            let mut shot = Shot::open(|host, window| {
+                tabs = titled_tabs(host, window, 1);
+                host.dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("appearance", look),
+                    from_sync: false,
                 });
-                shot.host.set_display_request(
-                    &tabs[0],
-                    ardia_ui::media::share::DisplayRequest {
-                        id: format!("shot-{look}-{native}-{segment}"),
-                        origin: "https://meet.example".into(),
-                        frame_origin: "https://meet.example".into(),
-                        audio: Some(ardia_ui::media::share::AudioOffer {
-                            tab: true,
-                            screen: true,
-                            window: Some("application".into()),
-                        }),
-                        controller: false,
-                    },
-                );
-                for _ in 0..10 {
-                    shot.cx.advance_clock(std::time::Duration::from_millis(100));
-                    shot.settle();
-                }
-                let strip = bounds_of(&mut shot, "share-segments");
-                let third = strip.size.width / 3.0;
-                press(
-                    &mut shot,
-                    gpui::point(
-                        strip.origin.x + third * (index as f32 + 0.5),
-                        strip.center().y,
-                    ),
-                );
-                let state = if native { "native" } else { "notice" };
-                save_around(
-                    &mut shot,
-                    &format!("share-{segment}-{state}-{look}"),
-                    &["share-picker"],
-                );
+            });
+            shot.host.set_display_request(
+                &tabs[0],
+                ardia_ui::media::share::DisplayRequest {
+                    id: format!("shot-{look}-{segment}"),
+                    origin: "https://meet.example".into(),
+                    frame_origin: "https://meet.example".into(),
+                },
+            );
+            for _ in 0..10 {
+                shot.cx.advance_clock(std::time::Duration::from_millis(100));
+                shot.settle();
             }
+            let strip = bounds_of(&mut shot, "share-segments");
+            let half = strip.size.width / 2.0;
+            press(
+                &mut shot,
+                gpui::point(
+                    strip.origin.x + half * (index as f32 + 0.5),
+                    strip.center().y,
+                ),
+            );
+            save_around(
+                &mut shot,
+                &format!("share-{segment}-notice-{look}"),
+                &["share-picker"],
+            );
         }
     }
 }

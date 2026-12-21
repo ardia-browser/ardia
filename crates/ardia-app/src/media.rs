@@ -301,7 +301,6 @@ impl AppCoordinator {
             serde_json::from_str(&crate::peek_links::peek_config(&state, tab)).unwrap_or_default();
         let json = serde_json::json!({
             "blockAutoplay": true,
-            "displayMediaPicker": true,
             "peek": peek.get("modifier"),
             "split": peek.get("split"),
             "peekTrace": peek.get("trace"),

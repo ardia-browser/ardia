@@ -147,13 +147,6 @@ pub enum ScreenShareCommand {
         tab: TabId,
         request: String,
         source: Option<String>,
-        audio: bool,
-    },
-    ShareTabWith {
-        tab: TabId,
-        request: String,
-        shared: TabId,
-        audio: bool,
     },
     RequestRecording,
     StopSharing {
@@ -472,10 +465,6 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
-    fn native_display_picker(&self, _tab_id: &TabId) -> bool {
-        false
-    }
-
     fn display_thumbnails(
         &self,
         _ids: &[String],
@@ -528,8 +517,8 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn tab_preview(&self, tab_id: &TabId, priority: bool) -> Option<Arc<Image>> {
-        let _ = (tab_id, priority);
+    fn tab_preview(&self, tab_id: &TabId) -> Option<Arc<Image>> {
+        let _ = tab_id;
         None
     }
 

@@ -442,8 +442,6 @@ pub fn share_picker(cx: &mut TestAppContext) -> Vec<Node> {
             id: "req-1".into(),
             origin: "https://meet.example".into(),
             frame_origin: "https://meet.example".into(),
-            audio: None,
-            controller: false,
         },
     );
     browser.redraw(cx);

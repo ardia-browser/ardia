@@ -9,8 +9,6 @@
 #include <vector>
 
 #include "base/functional/bind.h"
-#include "base/json/json_reader.h"
-#include "base/json/json_writer.h"
 #include "base/task/bind_post_task.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -38,7 +36,6 @@
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
 #include "third_party/blink/public/common/permissions/permission_utils.h"
 #include "third_party/blink/public/mojom/permissions/permission_status.mojom.h"
-#include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -55,9 +52,6 @@ bool MayShowNotification(content::RenderFrameHost& frame) {
                          blink::PermissionType::NOTIFICATIONS),
                  &frame) == blink::mojom::PermissionStatus::GRANTED;
 }
-
-constexpr base::TimeDelta kDisplayMediaGestureLifespan = base::Seconds(30);
-constexpr size_t kMaxDisplayMediaGestures = 16;
 
 mojo::AssociatedRemote<mojom::ACPage> PageOf(content::RenderFrameHost* frame) {
   mojo::AssociatedRemote<mojom::ACPage> page;
@@ -87,8 +81,7 @@ PageChannel::PageChannel(content::WebContents* contents)
     : content::WebContentsObserver(contents),
       content::WebContentsUserData<PageChannel>(*contents),
       receivers_(contents, this),
-      main_document_at_(base::TimeTicks::Now()),
-      gestures_(kDisplayMediaGestureLifespan, kMaxDisplayMediaGestures) {
+      main_document_at_(base::TimeTicks::Now()) {
   contents->ForEachRenderFrameHost(
       [&](content::RenderFrameHost* frame) { FrameDocumentChanged(frame); });
 }
@@ -132,7 +125,6 @@ void PageChannel::PrimaryMainFrameRenderProcessGone(
 
 void PageChannel::PrimaryPageChanged(content::Page& page) {
   MainDocumentChanged();
-  gestures_.Clear();
   main_page_.reset();
   held_.clear();
   held_bytes_ = 0;
@@ -223,75 +215,8 @@ void PageChannel::Post(const std::string& kind, const std::string& json) {
   if (kind == "notification" && !MayShowNotification(frame)) {
     return;
   }
-  if (kind == "displayMedia" && !MayRequestDisplayMedia(frame)) {
-    RefuseDisplayMedia(frame, json);
-    return;
-  }
   if (!Deliver(frame, kind, json)) {
     Hold(frame, kind, json);
-  }
-}
-
-bool PageChannel::MayRequestDisplayMedia(content::RenderFrameHost& frame) {
-  if (!frame.IsFeatureEnabled(
-          network::mojom::PermissionsPolicyFeature::kDisplayCapture)) {
-    return false;
-  }
-  if (frame.HasTransientUserActivation()) {
-    return true;
-  }
-  const url::Origin& origin = frame.GetLastCommittedOrigin();
-  const base::TimeTicks now = base::TimeTicks::Now();
-  if (GestureAllows(origin, now)) {
-    return true;
-  }
-  content::WebContents* opener =
-      GetWebContents().GetFirstWebContentsInLiveOriginalOpenerChain();
-  PageChannel* opener_channel =
-      opener ? PageChannel::FromWebContents(opener) : nullptr;
-  return opener_channel && opener_channel->GestureAllows(origin, now);
-}
-
-void PageChannel::RefuseDisplayMedia(content::RenderFrameHost& frame,
-                                     const std::string& json) {
-  std::optional<base::DictValue> request =
-      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
-  std::optional<int> id = request ? request->FindInt("id") : std::nullopt;
-  if (!id) {
-    return;
-  }
-  std::optional<std::string> reply = base::WriteJson(base::DictValue()
-                                                         .Set("id", *id)
-                                                         .Set("sourceId", base::Value())
-                                                         .Set("audio", false));
-  if (reply) {
-    CallFrame(FrameId(&frame), "displayMedia", *reply);
-  }
-}
-
-void PageChannel::NoteGesture(const url::Origin& origin, base::TimeTicks at) {
-  gestures_.Note(origin, at);
-}
-
-bool PageChannel::GestureAllows(const url::Origin& origin,
-                                base::TimeTicks now) const {
-  return gestures_.Allows(origin, now);
-}
-
-void PageChannel::FrameReceivedUserActivation(content::RenderFrameHost* frame) {
-  if (!frame || !commits_pending_.empty() || !frame->IsActive() ||
-      !frame->GetPage().IsPrimary()) {
-    return;
-  }
-  const url::Origin& origin = frame->GetLastCommittedOrigin();
-  if (origin.opaque()) {
-    return;
-  }
-  const base::TimeTicks now = base::TimeTicks::Now();
-  NoteGesture(origin, now);
-  if (content::WebContents* opener =
-          GetWebContents().GetFirstWebContentsInLiveOriginalOpenerChain()) {
-    PageChannel::GetOrCreate(opener)->NoteGesture(origin, now);
   }
 }
 

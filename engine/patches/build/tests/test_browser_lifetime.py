@@ -253,7 +253,7 @@ class BrowserLifetime(unittest.TestCase):
         self.assertIn('WindowHost::ReleaseProfileKeepAlives(chrome_profile)', section(
             idle, '- (NSString*)unloadIdleProfile:', '@end'))
         self.assertIn('PostNonNestableTask', section(
-            mac, '- (void)releaseProfile:', '+ (void)allowDesktopCapture:'))
+            mac, '- (void)releaseProfile:', '+ (NSArray<NSDictionary*>*)testExternalLaunches'))
         windows_end = section(desktop, 'void DesktopPrivateSessions::End(', 'void DesktopPrivateSessions::Resume(')
         self.assertIn('PostNonNestableTask', windows_end)
         source = FIXTURE + '\n' + '\n'.join([

@@ -83,11 +83,6 @@ pub trait BrowserEngine {
 
     fn end_tracing(&self, keep: bool) -> Reply<Option<String>>;
 
-    fn pick_native_display_source(&self, window: bool) -> Reply<Option<String>> {
-        let _ = window;
-        Reply::err(EngineError::Unsupported("pick in macOS's share picker"))
-    }
-
     fn read_clipboard_text(&self) -> Reply<String> {
         Reply::err(EngineError::Unsupported("read the clipboard"))
     }
@@ -411,23 +406,6 @@ pub trait BrowserEngine {
         self.global(GlobalCommand::StopCasting {
             dialog_id,
             route_id: route_id.to_owned(),
-        })
-    }
-
-    fn allow_desktop_capture(
-        &self,
-        source_id: &str,
-        tab: EngineTabId,
-        frame: Option<&str>,
-        origin: Option<&str>,
-        audio: Option<&str>,
-    ) -> EngineResult<()> {
-        self.global(GlobalCommand::AllowDesktopCapture {
-            source_id: source_id.to_owned(),
-            tab,
-            frame: frame.map(str::to_owned),
-            origin: origin.map(str::to_owned),
-            audio: audio.map(str::to_owned),
         })
     }
 

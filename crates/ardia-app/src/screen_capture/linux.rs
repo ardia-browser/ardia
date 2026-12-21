@@ -307,7 +307,6 @@ impl Display {
                 let geometry = self.conn.get_geometry(window).ok()?.reply().ok()?;
                 self.image(window, 0, 0, geometry.width, geometry.height)?
             }
-            (SourceKind::Tab, _) => return None,
         };
         scaled_thumb(image.width, image.height, image.row, &image.bgra, width)
     }

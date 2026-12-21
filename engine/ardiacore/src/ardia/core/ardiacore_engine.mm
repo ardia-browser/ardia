@@ -48,7 +48,6 @@
 #include "ardia/core/ac_browser_window.h"
 #include "ardia/core/ac_cast_dialog.h"
 #include "ardia/core/ac_content_hooks.h"
-#include "ardia/core/ac_desktop_capture.h"
 #include "ardia/core/ac_device_chooser.h"
 #include "ardia/core/ac_extension_shortcuts.h"
 #include "ardia/core/ac_extension_view.h"
@@ -458,53 +457,6 @@ extern "C" __attribute__((visibility("default"))) int ArdiaCoreMain(
                               chrome_profile->GetWeakPtr()));
   content::GetUIThreadTaskRunner({})->PostNonNestableTask(FROM_HERE,
                                                        pending.callback());
-}
-
-+ (void)allowDesktopCapture:(NSString*)sourceId
-                        tab:(ArdiaCoreTab*)tab
-                      frame:(NSString*)frameId
-                     origin:(NSString*)origin
-                      audio:(NSString*)audio {
-  ardiacore::AllowDesktopCapture(tab.contents, base::SysNSStringToUTF8(sourceId ?: @""),
-                              base::SysNSStringToUTF8(frameId ?: @""),
-                              base::SysNSStringToUTF8(origin ?: @""),
-                              base::SysNSStringToUTF8(audio ?: @""));
-}
-
-+ (BOOL)pagesPickDisplayMedia {
-  return ardiacore::PagesPickDisplayMedia();
-}
-
-+ (void)setPagesPickDisplayMedia:(BOOL)pagesPick {
-  ardiacore::SetPagesPickDisplayMedia(pagesPick);
-}
-
-+ (BOOL)nativeDisplayPicker {
-  return ardiacore::IsNativeDisplayPickerAvailable();
-}
-
-+ (void)pickNativeDisplaySource:(BOOL)window
-                     completion:(void (^)(NSString* _Nullable sourceId))completion {
-  ardiacore::PickNativeDisplaySource(
-      window, base::BindOnce(
-                  [](void (^completion)(NSString*), std::string source) {
-                    completion(source.empty() ? nil : base::SysUTF8ToNSString(source));
-                  },
-                  completion));
-}
-
-+ (void)closeNativeDisplaySource:(NSString*)sourceId {
-  if (!sourceId.length) {
-    return;
-  }
-  ardiacore::CloseNativeDisplaySource(base::SysNSStringToUTF8(sourceId));
-}
-
-+ (NSDictionary<NSString*, NSNumber*>*)desktopCaptureAudio {
-  return @{
-    @"system" : @(ardiacore::IsDesktopCaptureSystemAudioSupported()),
-    @"application" : @(ardiacore::IsDesktopCaptureApplicationAudioSupported()),
-  };
 }
 
 + (NSArray<NSDictionary*>*)testExternalLaunches {

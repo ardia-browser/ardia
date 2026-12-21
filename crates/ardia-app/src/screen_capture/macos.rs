@@ -158,7 +158,6 @@ fn filter_for(source: &str, content: &SCShareableContent) -> Option<Retained<SCC
                         &NSArray::new(),
                     )
                 }),
-            SourceKind::Tab => None,
         }
     }
 }

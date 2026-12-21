@@ -248,12 +248,6 @@ pub enum HostCall {
     AnswerDisplay {
         tab: TabId,
         source: Option<String>,
-        audio: bool,
-    },
-    ShareTabWith {
-        tab: TabId,
-        shared: TabId,
-        audio: bool,
     },
     InstallCrx {
         window: WindowId,
@@ -458,7 +452,6 @@ struct Recorded {
     capture_shown: Option<crate::window::capture::CaptureShown>,
     #[cfg(test)]
     scrolled_down: std::collections::HashSet<TabId>,
-    native_display_picker: bool,
     display_sources_calls: usize,
     display_thumbnails_calls: usize,
 }
@@ -735,11 +728,6 @@ impl MockUiHost {
 
     pub fn set_display_request(&self, tab: &TabId, request: crate::media::share::DisplayRequest) {
         self.display.lock().insert(tab.clone(), request);
-        self.signal.emit(crate::host_data::HostTopics::PAGE);
-    }
-
-    pub fn set_native_display_picker(&self, enabled: bool) {
-        self.recorded.lock().native_display_picker = enabled;
         self.signal.emit(crate::host_data::HostTopics::PAGE);
     }
 
@@ -1650,10 +1638,6 @@ impl UiHost for MockUiHost {
         self.display.lock().get(tab_id).cloned()
     }
 
-    fn native_display_picker(&self, _tab_id: &TabId) -> bool {
-        self.recorded.lock().native_display_picker
-    }
-
     fn display_sources(&self) -> Vec<crate::media::share::DisplaySource> {
         self.recorded.lock().display_sources_calls += 1;
         Vec::new()
@@ -1672,17 +1656,9 @@ impl UiHost for MockUiHost {
     fn screen_share_command(&self, command: crate::host::ScreenShareCommand) {
         use crate::host::ScreenShareCommand;
         match command {
-            ScreenShareCommand::AnswerRequest {
-                tab, source, audio, ..
-            } => {
+            ScreenShareCommand::AnswerRequest { tab, source, .. } => {
                 self.display.lock().remove(&tab);
-                self.record(HostCall::AnswerDisplay { tab, source, audio });
-            }
-            ScreenShareCommand::ShareTabWith {
-                tab, shared, audio, ..
-            } => {
-                self.display.lock().remove(&tab);
-                self.record(HostCall::ShareTabWith { tab, shared, audio });
+                self.record(HostCall::AnswerDisplay { tab, source });
             }
             ScreenShareCommand::RequestRecording
             | ScreenShareCommand::StopSharing { .. }

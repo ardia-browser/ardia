@@ -148,12 +148,14 @@ import Testing
   }
 
   @Test(arguments: [
-    ("https://amazon.com/gp/help/returns", true),
+    ("https://amazon.com/gp/help/customer", true),
+    ("https://amazon.com/gp/help/customer#section", true),
+    ("https://amazon.com/gp/help/returns", false),
     ("https://amazon.com/gp/product/B000123", false),
     ("https://amazon.com/dp/B000123", false),
     ("https://amazon.com/", false),
   ])
-  func `a miss only skips pages under the same path`(address: String, skipped: Bool) throws {
+  func `a miss only skips the same URL`(address: String, skipped: Bool) throws {
     let missedURL = try #require(URL(string: "https://Amazon.com/gp/help/customer"))
     let missed = try #require(AppLinkMisses.key(for: missedURL))
     let url = try #require(URL(string: address))
@@ -162,5 +164,11 @@ import Testing
     var misses = AppLinkMisses()
     misses.insert(missed, at: start)
     #expect(misses.contains(key, at: start) == skipped)
+  }
+
+  @Test func `encoded slashes stay distinct from path separators`() throws {
+    let encoded = try #require(AppLinkMisses.key(for: try #require(URL(string: "https://example.com/a%2Fb"))))
+    let plain = try #require(AppLinkMisses.key(for: try #require(URL(string: "https://example.com/a/b"))))
+    #expect(encoded != plain)
   }
 }

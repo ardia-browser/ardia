@@ -3,13 +3,17 @@ import Foundation
 nonisolated struct AppLinkMisses: Sendable {
   static let lifetime: Duration = .seconds(600)
   static let limit = 256
-  static let prefixDepth = 2
 
   private var misses: [String: ContinuousClock.Instant] = [:]
 
   static func key(for url: URL) -> String? {
-    guard let host = url.host()?.lowercased(), !host.isEmpty else { return nil }
-    return host + "/" + url.pathComponents.filter { $0 != "/" }.prefix(prefixDepth).joined(separator: "/")
+    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: true),
+      let host = components.host?.lowercased(), !host.isEmpty
+    else { return nil }
+    components.scheme = components.scheme?.lowercased()
+    components.host = host
+    components.fragment = nil
+    return components.string
   }
 
   func contains(_ key: String, at now: ContinuousClock.Instant) -> Bool {

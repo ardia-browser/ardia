@@ -14,7 +14,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
  #include "base/files/file_util.h"
  #include "base/files/scoped_temp_dir.h"
  #import "base/mac/mac_util.h"
-@@ -107,6 +112,48 @@ bool IsPathScreenShot(const base::FilePath& path) const {
+@@ -107,6 +112,58 @@ bool IsPathScreenShot(const base::FilePath& path) const {
                       gfx::ClampFloatGeometry(height - point.y));
  }
  
@@ -26,20 +26,30 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
 +      ]];
 +}
 +
++bool ArdiaIsPlainFileName(NSString* name) {
++  NSMutableCharacterSet* separators =
++      [NSMutableCharacterSet characterSetWithRange:NSMakeRange(0, 1)];
++  [separators addCharactersInString:@"/"];
++  return name.length && ![name isEqualToString:@"."] &&
++         ![name isEqualToString:@".."] &&
++         [name rangeOfCharacterFromSet:separators].location == NSNotFound;
++}
++
 +NSString* ArdiaPromisedFileName(NSPasteboardItem* item,
 +                                NSFilePromiseReceiver* receiver) {
 +  NSString* suggested =
 +      [item stringForType:@"com.apple.pasteboard.promised-suggested-file-name"]
 +          .lastPathComponent;
-+  if (suggested.length && ![suggested isEqualToString:@"/"] &&
-+      ![suggested isEqualToString:@"."] && ![suggested isEqualToString:@".."]) {
++  if (ArdiaIsPlainFileName(suggested)) {
 +    return suggested;
 +  }
 +  NSString* type = receiver.fileTypes.firstObject;
 +  NSString* extension =
 +      type ? [UTType typeWithIdentifier:type].preferredFilenameExtension : nil;
-+  return extension.length ? [@"Untitled." stringByAppendingString:extension]
-+                          : @"Untitled";
++  NSString* fallback =
++      extension.length ? [@"Untitled." stringByAppendingString:extension]
++                       : @"Untitled";
++  return ArdiaIsPlainFileName(fallback) ? fallback : @"Untitled";
 +}
 +
 +void ArdiaRemoveDropFolders(NSArray<NSURL*>* folders) {
@@ -63,7 +73,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
  }  // namespace
  
  ////////////////////////////////////////////////////////////////////////////////
-@@ -135,6 +182,12 @@ @implementation WebContentsViewCocoa {
+@@ -135,6 +192,12 @@ @implementation WebContentsViewCocoa {
  
    NSWindow* __weak _trackedWindow;
    BOOL _willSetWebContentsOccludedAfterDelay;
@@ -76,7 +86,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
  }
  
  + (void)initialize {
-@@ -170,6 +223,7 @@ - (void)dealloc {
+@@ -170,6 +233,7 @@ - (void)dealloc {
    }
    [[NSNotificationCenter defaultCenter] removeObserver:self];
    [self cancelDelayedSetWebContentsOccluded];
@@ -84,7 +94,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
  }
  
  - (void)enableDroppedScreenShotCopier {
-@@ -214,12 +268,12 @@ - (BOOL)allowsVibrancy {
+@@ -214,12 +278,12 @@ - (BOOL)allowsVibrancy {
  
  // Registers for the view for the appropriate drag types.
  - (void)registerDragTypes {
@@ -99,7 +109,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
  }
  
  - (void)mouseEvent:(NSEvent*)theEvent {
-@@ -391,6 +445,8 @@ - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+@@ -391,6 +455,8 @@ - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
    if (_droppedScreenShotCopier)
      _droppedScreenShotCopier->CopyScreenShotsInDropData(dropData);
  
@@ -108,7 +118,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
    _host->SetDropData(dropData);
  
    auto draggingInfo = DraggingInfo::New();
-@@ -421,11 +477,160 @@ - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+@@ -421,11 +487,164 @@ - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
      return NO;
    auto draggingInfo = DraggingInfo::New();
    [self populateDraggingInfo:draggingInfo.get() fromNSDraggingInfo:sender];
@@ -213,7 +223,11 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
 +                                         ([manager fileExistsAtPath:file.path] ||
 +                                          [manager moveItemAtURL:written
 +                                                           toURL:file
-+                                                           error:nil]);
++                                                           error:nil]) &&
++                                         [[manager attributesOfItemAtPath:file.path
++                                                                    error:nil]
++                                                 .fileType
++                                             isEqualToString:NSFileTypeRegular];
 +                                     dispatch_async(dispatch_get_main_queue(), ^{
 +                                       [weakSelf ardiaPromisedFile:index
 +                                                          received:received

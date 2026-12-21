@@ -77,6 +77,7 @@ HELPERS
 @property(nonatomic, copy) NSArray<NSString*>* fileTypes;
 @property(nonatomic, copy) NSString* writes;
 @property(nonatomic) BOOL fails;
+@property(nonatomic) BOOL symlinks;
 @property(nonatomic) double delay;
 @end
 @implementation FakeReceiver
@@ -86,10 +87,13 @@ HELPERS
                                    reader:(void (^)(NSURL*, NSError*))reader {
   NSString* writes = self.writes;
   BOOL fails = self.fails;
+  BOOL symlinks = self.symlinks;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(self.delay * NSEC_PER_SEC)),
                  dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     NSURL* written = [destination URLByAppendingPathComponent:writes];
-    if (!fails) {
+    if (symlinks) {
+      [NSFileManager.defaultManager createSymbolicLinkAtPath:written.path withDestinationPath:@"/etc/hosts" error:nil];
+    } else if (!fails) {
       [[@"promised bytes" dataUsingEncoding:NSUTF8StringEncoding] writeToURL:written atomically:YES];
     }
     [queue addOperationWithBlock:^{
@@ -177,6 +181,12 @@ int main() {
     EXPECT([NameFor(@"", @"public.heic") isEqualToString:@"Untitled.heic"]);
     EXPECT([NameFor(nil, @"com.example.unknown-kind") isEqualToString:@"Untitled"]);
     EXPECT([NameFor(nil, nil) isEqualToString:@"Untitled"]);
+    EXPECT([NameFor(@"a/../../etc/passwd", @"public.png") isEqualToString:@"passwd"]);
+    EXPECT(ArdiaIsPlainFileName(@"ok.png"));
+    EXPECT(!ArdiaIsPlainFileName(nil) && !ArdiaIsPlainFileName(@"") && !ArdiaIsPlainFileName(@".") &&
+           !ArdiaIsPlainFileName(@".."));
+    EXPECT(!ArdiaIsPlainFileName(@"../escape") && !ArdiaIsPlainFileName(@"a/b"));
+    EXPECT(!ArdiaIsPlainFileName([NSString stringWithFormat:@"a%Cb", (unichar)0]));
     for (NSString* type in NSFilePromiseReceiver.readableDraggedTypes) {
       EXPECT([ArdiaPromisedFileAndImageDragTypes() containsObject:type]);
     }
@@ -226,10 +236,21 @@ int main() {
     EXPECT(host.performs == 1 && host.exits == 1);
     EXPECT(WaitFor(^{ return !Exists(left); }));
 
+    DropData linked = PlaceFromPasteboard(view, @[ @"link.png" ], namers);
+    NSURL* linkedFolder = [[NSURL fileURLWithPath:@(linked.filenames[0].path.c_str())]
+                               .URLByDeletingLastPathComponent URLByDeletingLastPathComponent];
+    FakeReceiver* linking = (FakeReceiver*)Receiver(@"link.png", NO, 0);
+    linking.symlinks = YES;
+    EXPECT([view ardiaReceivePromisedFiles:@[ (NSFilePromiseReceiver*)linking ]
+                              draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
+    EXPECT(WaitFor(^{ return host.exits == 2; }));
+    EXPECT(host.performs == 1);
+    EXPECT(WaitFor(^{ return !Exists(linkedFolder); }));
+
     DropData mismatched = PlaceFromPasteboard(view, @[ @"a.png", @"b.png" ], namers);
     EXPECT(![view ardiaReceivePromisedFiles:@[ Receiver(@"a.png", NO, 0) ]
                                draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
-    EXPECT(host.exits == 2 && host.performs == 1);
+    EXPECT(host.exits == 3 && host.performs == 1);
 
     DropData renderer;
     renderer.did_originate_from_renderer = true;

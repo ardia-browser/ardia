@@ -280,4 +280,11 @@ pub(crate) fn pick<T: Send + 'static>(
 }
 
 #[cfg(test)]
+pub(crate) fn sample_photo(dir: &std::path::Path) -> std::path::PathBuf {
+    let path = dir.join("blue-sun.png");
+    std::fs::write(&path, include_bytes!("../../assets/ntp-mark/blue-sun.png")).unwrap();
+    path
+}
+
+#[cfg(test)]
 mod tests;

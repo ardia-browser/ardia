@@ -136,12 +136,9 @@ mod tests {
         cx.run_until_parked();
         assert!(theme().is_none());
         browser.click(cx, "theme-from-image");
-        cx.simulate_path_prompt_response(|_| {
-            Some(vec![
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("assets/ntp-mark/blue-sun.png"),
-            ])
-        });
+        let pictures = tempfile::tempdir().unwrap();
+        let fixture = crate::wallpaper::sample_photo(pictures.path());
+        cx.simulate_path_prompt_response(|_| Some(vec![fixture]));
         cx.run_until_parked();
         assert!(theme().is_some());
     }

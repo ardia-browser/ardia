@@ -51,18 +51,15 @@ fn each_picture_keeps_its_own_bounded_crop() {
     assert_eq!(prefs.frame(), Frame::default());
 }
 
-fn fixture() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/ntp-mark/blue-sun.png")
-}
-
 #[test]
 fn local_photo_survives_switching_scenes_and_restarting_but_not_deletion() {
     let temp = tempfile::tempdir().unwrap();
+    let pictures = tempfile::tempdir().unwrap();
     let open = || Arc::new(Wallpapers::new(Some(temp.path())));
     let store = open();
     let profile = ProfileId::new("../Work");
     let mut entry = Entry::default();
-    let picture = Picture::jpeg(photo::import(&fixture()).unwrap()).unwrap();
+    let picture = Picture::jpeg(photo::import(&sample_photo(pictures.path())).unwrap()).unwrap();
     let id = picture.image.id;
     entry.selection.photo = Some(picture);
     let prefs = &mut entry.selection.prefs;
@@ -99,6 +96,8 @@ fn local_photo_survives_switching_scenes_and_restarting_but_not_deletion() {
 
 #[gpui::test]
 fn cancelled_or_late_photo_selection_respects_a_newer_choice(cx: &mut gpui::TestAppContext) {
+    let pictures = tempfile::tempdir().unwrap();
+    let fixture = sample_photo(pictures.path());
     let browser = Browser::open(cx);
     let profile = browser.profile();
     let host: Arc<dyn UiHost> = browser.host.clone();
@@ -113,12 +112,12 @@ fn cancelled_or_late_photo_selection_respects_a_newer_choice(cx: &mut gpui::Test
     assert_eq!(state(cx).prefs.mode, Mode::Default);
     pick(cx);
     cx.update(|cx| change(&host, &profile, |p| p.mode = Mode::Solid, cx));
-    cx.simulate_path_prompt_response(|_| Some(vec![fixture()]));
+    cx.simulate_path_prompt_response(|_| Some(vec![fixture.clone()]));
     cx.run_until_parked();
     assert_eq!(state(cx).prefs.mode, Mode::Solid);
     assert!(state(cx).photo.is_none());
     pick(cx);
-    cx.simulate_path_prompt_response(|_| Some(vec![fixture()]));
+    cx.simulate_path_prompt_response(|_| Some(vec![fixture.clone()]));
     cx.run_until_parked();
     assert_eq!(state(cx).prefs.mode, Mode::Custom);
     let private = ProfileId::incognito(&ardia_state::WindowId::new("private"), &profile);

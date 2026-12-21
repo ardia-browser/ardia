@@ -19,7 +19,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
  #include "base/files/file_util.h"
  #include "base/files/scoped_temp_dir.h"
  #import "base/mac/mac_util.h"
-@@ -107,6 +117,87 @@ bool IsPathScreenShot(const base::FilePath& path) const {
+@@ -107,6 +117,159 @@ bool IsPathScreenShot(const base::FilePath& path) const {
                       gfx::ClampFloatGeometry(height - point.y));
  }
  
@@ -29,6 +29,17 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
 +        NSPasteboardTypePNG, NSPasteboardTypeTIFF, @"public.jpeg",
 +        @"public.heic", @"com.compuserve.gif", @"org.webmproject.webp"
 +      ]];
++}
++
++bool ArdiaIsPlainFileName(NSString* name);
++
++NSString* ArdiaUntitledFileName(NSString* type) {
++  NSString* extension =
++      type ? [UTType typeWithIdentifier:type].preferredFilenameExtension : nil;
++  NSString* fallback =
++      extension.length ? [@"Untitled." stringByAppendingString:extension]
++                       : @"Untitled";
++  return ArdiaIsPlainFileName(fallback) ? fallback : @"Untitled";
 +}
 +
 +bool ArdiaIsPlainFileName(NSString* name) {
@@ -48,13 +59,45 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
 +  if (ArdiaIsPlainFileName(suggested)) {
 +    return suggested;
 +  }
-+  NSString* type = receiver.fileTypes.firstObject;
-+  NSString* extension =
-+      type ? [UTType typeWithIdentifier:type].preferredFilenameExtension : nil;
-+  NSString* fallback =
-+      extension.length ? [@"Untitled." stringByAppendingString:extension]
-+                       : @"Untitled";
-+  return ArdiaIsPlainFileName(fallback) ? fallback : @"Untitled";
++  return ArdiaUntitledFileName(receiver.fileTypes.firstObject);
++}
++
++NSString* ArdiaDroppedImageType(NSPasteboardItem* item) {
++  for (NSString* type in item.types) {
++    UTType* uttype = [UTType typeWithIdentifier:type];
++    if (uttype && [uttype conformsToType:UTTypeImage]) {
++      return type;
++    }
++  }
++  return nil;
++}
++
++bool ArdiaWriteDroppedImage(NSData* data, NSURL* delivered) {
++  constexpr NSUInteger kMaxDroppedImageBytes = 256u * 1024u * 1024u;
++  if (!data.length || data.length > kMaxDroppedImageBytes) {
++    return false;
++  }
++  const int to = open(delivered.fileSystemRepresentation,
++                      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
++                      S_IRUSR | S_IWUSR);
++  if (to < 0) {
++    return false;
++  }
++  const uint8_t* bytes = static_cast<const uint8_t*>(data.bytes);
++  NSUInteger written = 0;
++  while (written < data.length) {
++    const ssize_t step = write(to, bytes + written, data.length - written);
++    if (step <= 0) {
++      break;
++    }
++    written += static_cast<NSUInteger>(step);
++  }
++  close(to);
++  if (written != data.length) {
++    unlink(delivered.fileSystemRepresentation);
++    return false;
++  }
++  return true;
 +}
 +
 +void ArdiaRemoveDropFolders(NSArray<NSURL*>* folders) {
@@ -95,6 +138,35 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
 +  return copied;
 +}
 +
++struct ArdiaDroppedItems {
++  NSArray<NSFilePromiseReceiver*>* __strong receivers;
++  NSArray<NSPasteboardItem*>* __strong promise_items;
++  NSArray<NSPasteboardItem*>* __strong image_items;
++  NSArray<NSString*>* __strong image_types;
++};
++
++ArdiaDroppedItems ArdiaReadDroppedItems(NSPasteboard* pboard) {
++  NSSet<NSString*>* promiseTypes =
++      [NSSet setWithArray:NSFilePromiseReceiver.readableDraggedTypes];
++  NSMutableArray<NSPasteboardItem*>* promiseItems = [NSMutableArray array];
++  NSMutableArray<NSPasteboardItem*>* imageItems = [NSMutableArray array];
++  NSMutableArray<NSString*>* imageTypes = [NSMutableArray array];
++  for (NSPasteboardItem* item in pboard.pasteboardItems) {
++    if ([promiseTypes intersectsSet:[NSSet setWithArray:item.types]]) {
++      [promiseItems addObject:item];
++    } else if (NSString* type = ArdiaDroppedImageType(item)) {
++      [imageItems addObject:item];
++      [imageTypes addObject:type];
++    }
++  }
++  NSArray<NSFilePromiseReceiver*>* receivers =
++      promiseItems.count
++          ? [pboard readObjectsForClasses:@[ NSFilePromiseReceiver.class ]
++                                  options:nil]
++          : @[];
++  return {receivers ?: @[], promiseItems, imageItems, imageTypes};
++}
++
 +struct ArdiaPromisedDrop {
 +  NSURL* __strong folder;
 +  NSArray<NSFilePromiseReceiver*>* __strong receivers;
@@ -107,7 +179,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
  }  // namespace
  
  ////////////////////////////////////////////////////////////////////////////////
-@@ -135,6 +226,12 @@ @implementation WebContentsViewCocoa {
+@@ -135,6 +298,12 @@ @implementation WebContentsViewCocoa {
  
    NSWindow* __weak _trackedWindow;
    BOOL _willSetWebContentsOccludedAfterDelay;
@@ -120,7 +192,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
  }
  
  + (void)initialize {
-@@ -170,6 +267,7 @@ - (void)dealloc {
+@@ -170,6 +339,7 @@ - (void)dealloc {
    }
    [[NSNotificationCenter defaultCenter] removeObserver:self];
    [self cancelDelayedSetWebContentsOccluded];
@@ -128,7 +200,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
  }
  
  - (void)enableDroppedScreenShotCopier {
-@@ -214,12 +312,12 @@ - (BOOL)allowsVibrancy {
+@@ -214,12 +384,12 @@ - (BOOL)allowsVibrancy {
  
  // Registers for the view for the appropriate drag types.
  - (void)registerDragTypes {
@@ -143,7 +215,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
  }
  
  - (void)mouseEvent:(NSEvent*)theEvent {
-@@ -391,6 +489,8 @@ - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+@@ -391,6 +561,8 @@ - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
    if (_droppedScreenShotCopier)
      _droppedScreenShotCopier->CopyScreenShotsInDropData(dropData);
  
@@ -152,15 +224,21 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
    _host->SetDropData(dropData);
  
    auto draggingInfo = DraggingInfo::New();
-@@ -421,11 +521,190 @@ - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+@@ -421,11 +593,210 @@ - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
      return NO;
    auto draggingInfo = DraggingInfo::New();
    [self populateDraggingInfo:draggingInfo.get() fromNSDraggingInfo:sender];
 +  if (_ardiaPromisedFiles) {
-+    NSArray<NSFilePromiseReceiver*>* receivers = [sender.draggingPasteboard
-+        readObjectsForClasses:@[ NSFilePromiseReceiver.class ]
-+                      options:nil];
-+    return [self ardiaReceivePromisedFiles:receivers
++    const ArdiaDroppedItems items =
++        ArdiaReadDroppedItems(sender.draggingPasteboard);
++    NSMutableArray<NSData*>* images = [NSMutableArray array];
++    for (NSUInteger index = 0; index < items.image_items.count; ++index) {
++      NSData* data =
++          [items.image_items[index] dataForType:items.image_types[index]];
++      [images addObject:data ?: [NSData data]];
++    }
++    return [self ardiaReceivePromisedFiles:items.receivers
++                                    images:images
 +                              draggingInfo:std::move(draggingInfo)];
 +  }
    bool result = false;
@@ -173,23 +251,21 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
 +  ++_ardiaDropGeneration;
 +  _ardiaPromisedFiles = nil;
 +  _ardiaPromisedFolder = nil;
-+  if (dropData.did_originate_from_renderer || !dropData.filenames.empty() ||
-+      !dropData.file_contents.empty()) {
++  if (dropData.did_originate_from_renderer || !dropData.filenames.empty()) {
 +    return;
 +  }
-+  NSArray<NSFilePromiseReceiver*>* receivers =
-+      [pboard readObjectsForClasses:@[ NSFilePromiseReceiver.class ]
-+                            options:nil];
-+  if (!receivers.count) {
++  const ArdiaDroppedItems items = ArdiaReadDroppedItems(pboard);
++  if (items.receivers.count != items.promise_items.count ||
++      !(items.receivers.count + items.image_items.count)) {
 +    return;
 +  }
-+  NSSet<NSString*>* promiseTypes =
-+      [NSSet setWithArray:NSFilePromiseReceiver.readableDraggedTypes];
-+  NSMutableArray<NSPasteboardItem*>* promiseItems = [NSMutableArray array];
-+  for (NSPasteboardItem* item in pboard.pasteboardItems) {
-+    if ([promiseTypes intersectsSet:[NSSet setWithArray:item.types]]) {
-+      [promiseItems addObject:item];
-+    }
++  NSMutableArray<NSString*>* names = [NSMutableArray array];
++  for (NSUInteger index = 0; index < items.receivers.count; ++index) {
++    [names addObject:ArdiaPromisedFileName(items.promise_items[index],
++                                           items.receivers[index])];
++  }
++  for (NSString* type in items.image_types) {
++    [names addObject:ArdiaUntitledFileName(type)];
 +  }
 +  NSString* folderName =
 +      [@"ardia-drop-" stringByAppendingString:NSUUID.UUID.UUIDString];
@@ -198,31 +274,31 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
 +                          stringByAppendingPathComponent:folderName]
 +          isDirectory:YES];
 +  NSMutableArray<NSURL*>* files = [NSMutableArray array];
-+  for (NSUInteger index = 0; index < receivers.count; ++index) {
-+    NSString* name = ArdiaPromisedFileName(
-+        promiseItems.count == receivers.count ? promiseItems[index] : nil,
-+        receivers[index]);
++  dropData.file_contents.clear();
++  for (NSUInteger index = 0; index < names.count; ++index) {
 +    NSURL* file = [[[folder URLByAppendingPathComponent:@"delivered"
 +                                            isDirectory:YES]
 +        URLByAppendingPathComponent:@(index).stringValue
-+                        isDirectory:YES] URLByAppendingPathComponent:name
++                        isDirectory:YES] URLByAppendingPathComponent:names[index]
 +                                                         isDirectory:NO];
 +    [files addObject:file];
-+    dropData.filenames.emplace_back(base::apple::NSURLToFilePath(file),
-+                                    base::apple::NSStringToFilePath(name));
++    dropData.filenames.emplace_back(
++        base::apple::NSURLToFilePath(file),
++        base::apple::NSStringToFilePath(names[index]));
 +  }
 +  _ardiaPromisedFolder = folder;
 +  _ardiaPromisedFiles = files;
 +}
 +
 +- (BOOL)ardiaReceivePromisedFiles:(NSArray<NSFilePromiseReceiver*>*)receivers
++                           images:(NSArray<NSData*>*)images
 +                     draggingInfo:
 +                         (remote_cocoa::mojom::DraggingInfoPtr)draggingInfo {
 +  NSArray<NSURL*>* files = _ardiaPromisedFiles;
 +  NSURL* folder = _ardiaPromisedFolder;
 +  _ardiaPromisedFiles = nil;
 +  _ardiaPromisedFolder = nil;
-+  if (receivers.count != files.count) {
++  if (receivers.count + images.count != files.count) {
 +    _host->DraggingExited();
 +    return NO;
 +  }
@@ -255,7 +331,7 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
 +  NSOperationQueue* queue = [[NSOperationQueue alloc] init];
 +  queue.qualityOfService = NSQualityOfServiceUserInitiated;
 +  __weak WebContentsViewCocoa* weakSelf = self;
-+  for (NSUInteger index = 0; index < files.count; ++index) {
++  for (NSUInteger index = 0; index < receivers.count; ++index) {
 +    NSURL* file = files[index];
 +    [receivers[index]
 +        receivePromisedFilesAtDestination:staging
@@ -274,6 +350,20 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
 +                                     });
 +                                   }];
 +  }
++  for (NSUInteger image = 0; image < images.count; ++image) {
++    const NSUInteger index = receivers.count + image;
++    NSData* data = images[image];
++    NSURL* file = files[index];
++    [queue addOperationWithBlock:^{
++      const bool written = ArdiaWriteDroppedImage(data, file);
++      dispatch_async(dispatch_get_main_queue(), ^{
++        [weakSelf ardiaPromisedFile:index
++                          delivered:written
++                             failed:!written
++                         generation:generation];
++      });
++    }];
++  }
 +  return YES;
 +}
 +
@@ -291,7 +381,9 @@ diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/
 +  drop.failed = drop.failed || failed;
 +  for (NSUInteger each = 0; each < drop.answered.size(); ++each) {
 +    const NSUInteger expected =
-+        std::max<NSUInteger>(1, drop.receivers[each].fileNames.count);
++        each < drop.receivers.count
++            ? std::max<NSUInteger>(1, drop.receivers[each].fileNames.count)
++            : 1;
 +    if (drop.answered[each] < expected) {
 +      return;
 +    }

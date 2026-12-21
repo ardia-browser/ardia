@@ -124,6 +124,7 @@ static NSMutableSet<NSString*>* destinations;
 @interface WebContentsViewCocoa : NSObject
 - (void)ardiaPlacePromisedFilesInDropData:(DropData&)dropData fromPasteboard:(NSPasteboard*)pboard;
 - (BOOL)ardiaReceivePromisedFiles:(NSArray<NSFilePromiseReceiver*>*)receivers
+                           images:(NSArray<NSData*>*)images
                      draggingInfo:(remote_cocoa::mojom::DraggingInfoPtr)draggingInfo;
 - (void)ardiaRemoveDropFolders;
 @end
@@ -137,6 +138,22 @@ static NSMutableSet<NSString*>* destinations;
   NSMutableArray<NSURL*>* __strong _ardiaDeliveredDropFolders;
 }
 METHODS
+@end
+
+@interface PromiseWithData : NSFilePromiseProvider
+@end
+@implementation PromiseWithData
+- (NSArray<NSPasteboardType>*)writableTypesForPasteboard:(NSPasteboard*)pasteboard {
+  return [[super writableTypesForPasteboard:pasteboard] arrayByAddingObject:NSPasteboardTypePNG];
+}
+- (id)pasteboardPropertyListForType:(NSPasteboardType)type {
+  if ([type isEqualToString:NSPasteboardTypePNG]) return [@"png" dataUsingEncoding:NSUTF8StringEncoding];
+  return [super pasteboardPropertyListForType:type];
+}
+- (NSPasteboardWritingOptions)writingOptionsForType:(NSPasteboardType)type pasteboard:(NSPasteboard*)pasteboard {
+  if ([type isEqualToString:NSPasteboardTypePNG]) return 0;
+  return [super writingOptionsForType:type pasteboard:pasteboard];
+}
 @end
 
 @interface Namer : NSObject <NSFilePromiseProviderDelegate>
@@ -228,6 +245,7 @@ int main() {
     EXPECT([second.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent isEqual:folder]);
     EXPECT(!Exists(folder));
     EXPECT([view ardiaReceivePromisedFiles:@[ Receiver(@"one.png", NO, 0), Receiver(@"renamed by source.png", NO, 0.05) ]
+                                    images:@[]
                               draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
     EXPECT(WaitFor(^{ return host.performs == 1; }));
     EXPECT(host.exits == 0);
@@ -244,6 +262,7 @@ int main() {
     NSURL* failed = [[NSURL fileURLWithPath:@(failing.filenames[0].path.c_str())]
                          .URLByDeletingLastPathComponent.URLByDeletingLastPathComponent URLByDeletingLastPathComponent];
     EXPECT([view ardiaReceivePromisedFiles:@[ Receiver(@"ok.png", NO, 0), Receiver(@"broken.png", YES, 0.05) ]
+                                    images:@[]
                               draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
     EXPECT(WaitFor(^{ return host.exits == 1; }));
     EXPECT(host.performs == 1);
@@ -253,6 +272,7 @@ int main() {
     NSURL* left = [[NSURL fileURLWithPath:@(abandoned.filenames[0].path.c_str())]
                        .URLByDeletingLastPathComponent.URLByDeletingLastPathComponent URLByDeletingLastPathComponent];
     EXPECT([view ardiaReceivePromisedFiles:@[ Receiver(@"late.png", NO, 0.2) ]
+                                    images:@[]
                               draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
     DropData next;
     next.filenames.emplace_back("/tmp/finder.png", "finder.png");
@@ -268,6 +288,7 @@ int main() {
     FakeReceiver* linking = (FakeReceiver*)Receiver(@"link.png", NO, 0);
     linking.symlinks = YES;
     EXPECT([view ardiaReceivePromisedFiles:@[ (NSFilePromiseReceiver*)linking ]
+                                    images:@[]
                               draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
     EXPECT(WaitFor(^{ return host.exits == 2; }));
     EXPECT(host.performs == 1);
@@ -279,6 +300,7 @@ int main() {
     many.fileNames = @[ @"burst.png", @"burst 2.png" ];
     many.writes = @[ @"burst.png", @"burst 2.png" ];
     EXPECT([view ardiaReceivePromisedFiles:@[ (NSFilePromiseReceiver*)many ]
+                                    images:@[]
                               draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
     EXPECT(WaitFor(^{ return Exists(burst); }));
     [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
@@ -290,6 +312,7 @@ int main() {
     FakeReceiver* swapping = (FakeReceiver*)Receiver(@"swap.png", NO, 0);
     swapping.swapsAfterwards = YES;
     EXPECT([view ardiaReceivePromisedFiles:@[ (NSFilePromiseReceiver*)swapping ]
+                                    images:@[]
                               draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
     EXPECT(WaitFor(^{ return host.performs == 3; }));
     NSDictionary* pinned = [NSFileManager.defaultManager attributesOfItemAtPath:swappedFile.path error:nil];
@@ -297,10 +320,57 @@ int main() {
     EXPECT([[NSString stringWithContentsOfURL:swappedFile encoding:NSUTF8StringEncoding error:nil]
         isEqualToString:@"promised bytes"]);
 
+    NSPasteboard* pictures = [NSPasteboard pasteboardWithUniqueName];
+    [pictures clearContents];
+    NSPasteboardItem* picture = [NSPasteboardItem new];
+    NSData* pictureBytes = [@"png bytes" dataUsingEncoding:NSUTF8StringEncoding];
+    [picture setData:pictureBytes forType:NSPasteboardTypePNG];
+    [picture setData:[@"tiff bytes" dataUsingEncoding:NSUTF8StringEncoding] forType:NSPasteboardTypeTIFF];
+    [pictures writeObjects:@[ picture ]];
+    DropData bare;
+    bare.file_contents = {9, 9, 9};
+    [view ardiaPlacePromisedFilesInDropData:bare fromPasteboard:pictures];
+    EXPECT(bare.filenames.size() == 1 && bare.file_contents.empty());
+    EXPECT(bare.filenames.size() == 1 && bare.filenames[0].display_name == "Untitled.png");
+    NSURL* bareFile = [NSURL fileURLWithPath:@(bare.filenames[0].path.c_str())];
+    EXPECT([bareFile.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.lastPathComponent isEqualToString:@"delivered"]);
+    EXPECT([view ardiaReceivePromisedFiles:@[]
+                                    images:@[ pictureBytes ]
+                              draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
+    EXPECT(WaitFor(^{ return host.performs == 4; }));
+    EXPECT([[NSData dataWithContentsOfURL:bareFile] isEqualToData:pictureBytes]);
+    NSDictionary* bareMode = [NSFileManager.defaultManager attributesOfItemAtPath:bareFile.path error:nil];
+    EXPECT([bareMode[NSFilePosixPermissions] shortValue] == 0600);
+
+    DropData emptyImage = PlaceFromPasteboard(view, @[], namers);
+    EXPECT(emptyImage.filenames.empty());
+    DropData unreadable;
+    [view ardiaPlacePromisedFilesInDropData:unreadable fromPasteboard:pictures];
+    EXPECT(unreadable.filenames.size() == 1);
+    EXPECT([view ardiaReceivePromisedFiles:@[]
+                                    images:@[ [NSData data] ]
+                              draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
+    EXPECT(WaitFor(^{ return host.exits == 3; }));
+    EXPECT(host.performs == 4);
+    [pictures releaseGlobally];
+
+    NSPasteboard* mixed = [NSPasteboard pasteboardWithUniqueName];
+    [mixed clearContents];
+    namers[0].name = @"photo.heic";
+    PromiseWithData* withData = [[PromiseWithData alloc] initWithFileType:@"public.heic" delegate:namers[0]];
+    [mixed writeObjects:@[ withData ]];
+    DropData both;
+    both.file_contents = {1};
+    [view ardiaPlacePromisedFilesInDropData:both fromPasteboard:mixed];
+    EXPECT(both.filenames.size() == 1 && both.file_contents.empty());
+    EXPECT(both.filenames.size() == 1 && both.filenames[0].display_name == "photo.heic");
+    [mixed releaseGlobally];
+
     DropData mismatched = PlaceFromPasteboard(view, @[ @"a.png", @"b.png" ], namers);
     EXPECT(![view ardiaReceivePromisedFiles:@[ Receiver(@"a.png", NO, 0) ]
+                                     images:@[]
                                draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
-    EXPECT(host.exits == 3 && host.performs == 3);
+    EXPECT(host.exits == 4 && host.performs == 4);
 
     DropData renderer;
     renderer.did_originate_from_renderer = true;
@@ -313,7 +383,7 @@ int main() {
     DropData contents;
     contents.file_contents = {1, 2, 3};
     [view ardiaPlacePromisedFilesInDropData:contents fromPasteboard:board];
-    EXPECT(contents.filenames.empty());
+    EXPECT(contents.filenames.size() == 1 && contents.file_contents.empty());
     [board releaseGlobally];
 
     EXPECT(Exists(folder));

@@ -5570,6 +5570,10 @@ test("promised files and bare images reach both GPUI's hosted view and the page'
   const answered = added.split("- (void)ardiaPromisedFile:(NSUInteger)index")[1]?.split("\n- (")[0] ?? "";
   assert.match(answered, /std::max<NSUInteger>\(1, drop\.receivers\[each\]\.fileNames\.count\)[\s\S]*return;[\s\S]*\[self ardiaFinishPromisedDrop:generation\]/,
     "a drop waits for every file each receiver promised");
+  assert.match(added, /if \(dropData\.did_originate_from_renderer \|\| !dropData\.filenames\.empty\(\)\) \{\s*return;\s*\}/,
+    "a promise or bare image wins over file contents, which Chromium strips from a drag no renderer started");
+  assert.match(added, /bool ArdiaWriteDroppedImage\(NSData\* data, NSURL\* delivered\) \{[\s\S]*?O_CREAT \| O_EXCL \| O_NOFOLLOW/,
+    "bare image data reaches the page only as its own private file");
   const finish = added.split("- (void)ardiaFinishPromisedDrop:(uint64_t)generation {")[1]?.split("\n- (")[0] ?? "";
   assert.match(finish, /if \(!complete \|\| !current\) \{\s*ArdiaRemoveDropFolders\(@\[ drop\.folder \]\);[\s\S]*_host->DraggingExited\(\);[\s\S]*return;\s*\}[\s\S]*@"staging"[\s\S]*_host->PerformDragOperation/,
     "a drop goes to the page only when every promise arrived, staging goes once it ends, and a failed or abandoned one is removed");

@@ -2956,7 +2956,9 @@ test("Windows Cargo restores let actions/cache use System32 tar without overwrit
   const { steps } = YAML.parse(repoFile(".github/actions/rust-env/action.yml")).runs;
   const key = steps.find((step) => step.id === "key");
   for (const id of ["main-cache", "cache"]) {
-    assert.equal(steps.find((step) => step.id === id).env.PROGRAMFILES, "${{ steps.key.outputs.cache_program_files }}");
+    const { env } = steps.find((step) => step.id === id);
+    assert.equal(env.ProgramFiles, "${{ steps.key.outputs.cache_program_files }}");
+    assert.equal(env.PATH, "${{ steps.key.outputs.restore_path }}");
   }
   assert.equal(steps.find((step) => step.name === "Unpack Windows Cargo cache").env.NATIVE_CACHE_TAR, "${{ steps.key.outputs.native_cache_tar }}");
   const dir = mkdtempSync(join(tmpdir(), "windows tar "));
@@ -2969,6 +2971,7 @@ test("Windows Cargo restores let actions/cache use System32 tar without overwrit
     assert.equal(result.status, 0, result.stderr);
     const outputs = readFileSync(env.GITHUB_OUTPUT, "utf8").split("\n");
     assert.ok(outputs.includes("cache_program_files=" + (native ? dir : env.PROGRAMFILES)));
+    assert.equal(outputs.some((line) => line.startsWith("restore_path=" + dir + "\\System32;")), native);
     assert.equal(outputs.includes("native_cache_tar=true"), native);
   };
   probe(false);

@@ -1,0 +1,30 @@
+id: tab-title-group-rescan
+language: rust
+severity: error
+message: "Scanning a title group again for each member makes collision handling quadratic."
+note: "Compute the common prefix once per group, then apply it to each member."
+files:
+  - crates/ardia-state/src/strip_mode.rs
+rule:
+  all:
+    - any:
+        - pattern: $GROUP.iter()
+        - pattern: 'for $_ in &$GROUP { $$$ }'
+        - pattern: 'for $_ in $GROUP { $$$ }'
+    - inside:
+        stopBy: end
+        any:
+          - kind: block
+            inside:
+              field: body
+              any:
+                - pattern: 'for $_ in $GROUP { $$$ }'
+                - pattern: 'for $_ in &$GROUP { $$$ }'
+                - pattern: 'for $_ in $GROUP.iter() { $$$ }'
+          - kind: closure_expression
+            inside:
+              kind: arguments
+              inside:
+                pattern: $GROUP.iter().$_($$$)
+    - not:
+        matches: in-test-code

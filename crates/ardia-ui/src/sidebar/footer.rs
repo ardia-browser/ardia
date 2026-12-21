@@ -86,6 +86,7 @@ pub fn on_pixel_grid(width: f32, pixel: f32) -> f32 {
 pub fn switcher_icons(
     icons: Vec<Option<String>>,
     active: Option<usize>,
+    hovered: Option<usize>,
     room: f32,
     pixel: f32,
 ) -> Vec<Option<String>> {
@@ -99,16 +100,29 @@ pub fn switcher_icons(
     if fits(&icons) {
         return icons;
     }
-    let only_active: Vec<Option<String>> = icons
-        .into_iter()
-        .enumerate()
-        .map(|(index, icon)| if Some(index) == active { icon } else { None })
-        .collect();
-    if fits(&only_active) {
-        only_active
-    } else {
-        only_active.iter().map(|_| None).collect()
+    let keeping = |kept: &[Option<usize>]| -> Vec<Option<String>> {
+        icons
+            .iter()
+            .enumerate()
+            .map(|(index, icon)| {
+                if kept.contains(&Some(index)) {
+                    icon.clone()
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+    let hovered_icon = hovered.filter(|&i| icons.get(i).is_some_and(Option::is_some));
+    let mut tries = vec![keeping(&[active, hovered_icon])];
+    if hovered_icon.is_some() {
+        tries.push(keeping(&[hovered_icon]));
     }
+    tries.push(keeping(&[active]));
+    tries
+        .into_iter()
+        .find(|marks| fits(marks))
+        .unwrap_or_else(|| vec![None; icons.len()])
 }
 
 pub fn dots_row_room(width: f32, side_room: f32) -> f32 {
@@ -418,8 +432,17 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
         .collect();
     let pixel = 1.0 / crate::scale::current();
     let active = ids.iter().position(|id| *id == c.window.profile_id);
+    let (reorder, hovered, pressed) = with_footer(&key, |s| {
+        (s.reorder.clone(), s.hovered.clone(), s.pressed.clone())
+    });
+    let reordering = reorder.as_ref().is_some_and(|r| r.started);
+    let tab_dragging = crate::sidebar::drag::live_drag(&key).is_some();
+    let previewed = hovered
+        .as_ref()
+        .filter(|_| !reordering && !tab_dragging)
+        .and_then(|(h, _)| ids.iter().position(|id| id == h));
     let room = dots_row_room(width, side_room);
-    let icons = switcher_icons(saved, active, room, pixel);
+    let icons = switcher_icons(saved, active, previewed, room, pixel);
     let Some(widths) = fitted_cells(&icons, room, pixel) else {
         with_footer(&key, |s| s.reorder = None);
         crate::sidebar::drag::with_drag(&key, |s| {
@@ -429,11 +452,6 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
     };
     let row: f32 = widths.iter().sum();
     let now = crate::sidebar::motion_clock::now();
-    let (reorder, hovered, pressed) = with_footer(&key, |s| {
-        (s.reorder.clone(), s.hovered.clone(), s.pressed.clone())
-    });
-    let reordering = reorder.as_ref().is_some_and(|r| r.started);
-    let tab_dragging = crate::sidebar::drag::live_drag(&key).is_some();
     let shifts = reorder.as_ref().filter(|r| r.started).and_then(|r| {
         let from = ids.iter().position(|id| *id == r.id)?;
         let to = dot_drag(&widths, from, r.shift).to;
@@ -879,18 +897,21 @@ mod tests {
     #[test]
     fn icons_fall_back_to_dots_when_they_do_not_fit() {
         let icons = vec![Some("🏠".to_owned()), None];
-        assert_eq!(switcher_icons(icons.clone(), Some(0), 100.0, 1.0), icons);
-        assert_eq!(switcher_icons(icons.clone(), None, 100.0, 1.0), icons);
         assert_eq!(
-            switcher_icons(icons.clone(), Some(1), 30.0, 1.0),
+            switcher_icons(icons.clone(), Some(0), None, 100.0, 1.0),
+            icons
+        );
+        assert_eq!(switcher_icons(icons.clone(), None, None, 100.0, 1.0), icons);
+        assert_eq!(
+            switcher_icons(icons.clone(), Some(1), None, 30.0, 1.0),
             vec![None, None]
         );
         assert_eq!(
-            switcher_icons(icons.clone(), None, 30.0, 1.0),
+            switcher_icons(icons.clone(), None, None, 30.0, 1.0),
             vec![None, None]
         );
         assert_eq!(
-            switcher_icons(icons, None, 38.0, 1.0 / 0.85),
+            switcher_icons(icons, None, None, 38.0, 1.0 / 0.85),
             vec![None, None]
         );
     }
@@ -933,7 +954,7 @@ mod tests {
             );
             for active in [0, count / 2, count - 1] {
                 assert_eq!(
-                    switcher_icons(emoji(count), Some(active), default_room, 1.0),
+                    switcher_icons(emoji(count), Some(active), None, default_room, 1.0),
                     only_icon_at(count, active),
                     "{count} profiles, active {active}"
                 );
@@ -944,11 +965,11 @@ mod tests {
             side_room_beside_downloads(),
         );
         assert_eq!(
-            switcher_icons(emoji(5), Some(2), beside_downloads, 1.0),
+            switcher_icons(emoji(5), Some(2), None, beside_downloads, 1.0),
             emoji(5)
         );
         assert_eq!(
-            switcher_icons(emoji(6), Some(2), beside_downloads, 1.0),
+            switcher_icons(emoji(6), Some(2), None, beside_downloads, 1.0),
             only_icon_at(6, 2)
         );
     }
@@ -958,11 +979,11 @@ mod tests {
         let n = 11;
         let needed = switcher_cell(false) * (n - 1) as f32 + switcher_cell(true);
         assert_eq!(
-            switcher_icons(emoji(n), Some(4), needed, 1.0),
+            switcher_icons(emoji(n), Some(4), None, needed, 1.0),
             only_icon_at(n, 4)
         );
         assert_eq!(
-            switcher_icons(emoji(n), Some(4), needed - 0.5, 1.0),
+            switcher_icons(emoji(n), Some(4), None, needed - 0.5, 1.0),
             vec![None; n]
         );
     }
@@ -972,15 +993,18 @@ mod tests {
         let mut icons = emoji(9);
         icons[3] = None;
         assert_eq!(
-            switcher_icons(icons.clone(), Some(3), 172.0, 1.0),
+            switcher_icons(icons.clone(), Some(3), None, 172.0, 1.0),
             vec![None; 9]
         );
-        assert_eq!(switcher_icons(icons, None, 172.0, 1.0), vec![None; 9]);
+        assert_eq!(switcher_icons(icons, None, None, 172.0, 1.0), vec![None; 9]);
     }
 
     #[test]
     fn a_profile_that_is_not_in_the_row_keeps_no_icon() {
-        assert_eq!(switcher_icons(emoji(9), Some(9), 172.0, 1.0), vec![None; 9]);
+        assert_eq!(
+            switcher_icons(emoji(9), Some(9), None, 172.0, 1.0),
+            vec![None; 9]
+        );
     }
 
     #[test]
@@ -1067,6 +1091,51 @@ mod tests {
         assert!(
             (first - settled).abs() < 1e-3,
             "the tooltip fades in: {first} of {settled}"
+        );
+    }
+
+    fn icons_at(count: usize, at: &[usize]) -> Vec<Option<String>> {
+        (0..count)
+            .map(|i| at.contains(&i).then(|| "🏠".to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn a_hovered_dot_shows_its_icon_beside_the_active_one() {
+        let n = 11;
+        assert_eq!(
+            switcher_icons(emoji(n), Some(4), Some(8), 172.0, 1.0),
+            icons_at(n, &[4, 8])
+        );
+        assert_eq!(
+            switcher_icons(emoji(n), Some(4), Some(4), 172.0, 1.0),
+            icons_at(n, &[4])
+        );
+    }
+
+    #[test]
+    fn the_hovered_icon_wins_when_only_one_icon_fits() {
+        let n = 11;
+        let one = switcher_cell(false) * (n - 1) as f32 + switcher_cell(true);
+        assert_eq!(
+            switcher_icons(emoji(n), Some(4), Some(8), one, 1.0),
+            icons_at(n, &[8])
+        );
+        assert_eq!(
+            switcher_icons(emoji(n), Some(4), Some(8), one - 0.5, 1.0),
+            vec![None; n]
+        );
+    }
+
+    #[test]
+    fn hovering_a_profile_without_an_icon_keeps_the_active_icon() {
+        let n = 11;
+        let mut icons = emoji(n);
+        icons[8] = None;
+        let one = switcher_cell(false) * (n - 1) as f32 + switcher_cell(true);
+        assert_eq!(
+            switcher_icons(icons, Some(4), Some(8), one, 1.0),
+            icons_at(n, &[4])
         );
     }
 }

@@ -55,12 +55,15 @@ struct DownloadsList: View {
       if app.hidesPrivateContent(in: phase) { dismissPrivatePreview() }
     }
     .onChange(of: app.isShowingPrivate) { wasPrivate, isPrivate in
-      if wasPrivate && !isPrivate { dismissPrivatePreview() }
+      if wasPrivate && !isPrivate {
+        dismissPrivatePreview()
+        items = nil
+      }
     }
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
       if app.isShowingPrivate { dismissPrivatePreview() }
     }
-    .task(id: version) { await load() }
+    .task(id: DownloadsLoadKey(version: version, isPrivate: app.isShowingPrivate)) { await load() }
   }
 
   private func dismissPrivatePreview() {
@@ -96,8 +99,9 @@ struct DownloadsList: View {
   }
 
   private func load() async {
+    let showingPrivate = app.isShowingPrivate
     let result = (try? await store.source.downloads()) ?? []
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, app.isShowingPrivate == showingPrivate else { return }
     items = result
   }
 
@@ -122,6 +126,11 @@ struct DownloadsList: View {
     withAnimation { items?.removeAll { ids.contains($0.id) } }
     Task { try? await source.removeDownloads(ids: ids) }
   }
+}
+
+private struct DownloadsLoadKey: Equatable {
+  let version: Int
+  let isPrivate: Bool
 }
 
 struct DownloadRow: View {

@@ -53,23 +53,35 @@ fn only_the_two_text_panel_items_ask_whether_a_panel_shows() {
 }
 
 #[test]
-fn follows_default_zoom_when_a_page_sits_at_the_old_default_on_any_host() {
-    assert!(super::follows_default_zoom(1.0, 1.0, 1.25));
-    assert!(super::follows_default_zoom(1.0004, 1.0, 1.25));
-    assert!(super::follows_default_zoom(1.25, 1.25, 1.5));
+fn a_new_default_moves_every_page_at_the_old_default_whatever_its_host() {
+    let pages = [
+        ("site tab at the default", 1.0),
+        ("site tab with its own zoom", 1.5),
+        ("page with no host", 1.0),
+        ("page just over the default", 1.0004),
+        ("page already at the new default", 1.25),
+        ("page below the default", 0.9),
+    ];
+    let moved: Vec<_> = pages
+        .iter()
+        .filter(|(_, zoom)| follows_default_zoom(*zoom, 1.0, 1.25))
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(
+        moved,
+        [
+            "site tab at the default",
+            "page with no host",
+            "page just over the default"
+        ]
+    );
 }
 
 #[test]
-fn follows_default_zoom_leaves_a_page_with_a_zoom_of_its_own() {
-    assert!(!super::follows_default_zoom(1.5, 1.0, 1.25));
-    assert!(!super::follows_default_zoom(0.9, 1.0, 1.25));
-    assert!(!super::follows_default_zoom(1.0, 1.25, 1.5));
-}
-
-#[test]
-fn follows_default_zoom_leaves_a_page_already_at_the_new_default() {
-    assert!(!super::follows_default_zoom(1.25, 1.0, 1.25));
-    assert!(!super::follows_default_zoom(1.0, 1.0, 1.0004));
+fn a_page_follows_only_the_default_it_was_showing() {
+    assert!(follows_default_zoom(1.25, 1.25, 1.5));
+    assert!(!follows_default_zoom(1.0, 1.25, 1.5));
+    assert!(!follows_default_zoom(1.25, 1.25, 1.2504));
 }
 
 #[test]

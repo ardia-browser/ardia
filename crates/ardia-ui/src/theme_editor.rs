@@ -3,6 +3,7 @@ mod live;
 pub(crate) use live::LiveTheme;
 pub mod hex;
 mod motion;
+mod palette;
 mod presets;
 pub use presets::preset_label;
 pub(crate) use presets::profile_presets;
@@ -359,10 +360,13 @@ impl ThemeEditor {
         let Some(stop) = self.theme.look.stops.get(index) else {
             return div().into_any_element();
         };
-        let base = self.theme.clone();
+        let read = self.read_theme();
         let change = self.on_change.clone();
         let apply: hex::ApplyHex = Rc::new(move |color, settle, window, cx| {
-            let mut next = base.clone();
+            let mut next = read();
+            if index >= next.look.stops.len() {
+                return;
+            }
             next.look = next
                 .look
                 .with_stop_color(index, ThemeColor::from_rgba(color));
@@ -421,18 +425,13 @@ impl ThemeEditor {
             let select = self.on_select.clone();
             Rc::new(move |window: &mut Window, cx: &mut App| {
                 let mut next = read();
-                let last = next.look.stops.len().saturating_sub(1);
-                if last == 0 {
+                let Some((look, focus)) = palette::removed(&next.look, independent, selected)
+                else {
                     return;
-                }
-                let index = if independent {
-                    selected.min(last)
-                } else {
-                    last
                 };
-                next.look = next.look.without_stop(index);
+                next.look = look;
                 change(next, true, window, cx);
-                select(index.saturating_sub(1), window, cx);
+                select(focus, window, cx);
                 window.refresh();
             }) as Action
         };
@@ -443,11 +442,10 @@ impl ThemeEditor {
             let host = self.host.clone();
             Rc::new(move |window: &mut Window, cx: &mut App| {
                 let mut next = read();
-                let index = next.look.stops.len();
-                if index >= MAX_THEME_STOPS {
+                let Some((look, index)) = palette::added(&next.look, independent) else {
                     return;
-                }
-                next.look = gesture::add_color(&next.look, independent);
+                };
+                next.look = look;
                 gesture::Tick::AddColor.play(host.as_ref());
                 change(next, true, window, cx);
                 select(index, window, cx);

@@ -610,25 +610,28 @@ impl RenderOnce for PersonalizeCorner {
         } else {
             p.text_tertiary
         };
-        let button = match self.plate {
-            Some(card) => IconButton::toolbar_surface_on(
-                div().bg(card),
-                "ntp-customize",
-                "Personalize",
-                BUTTON,
-                capsule(BUTTON),
-                open,
-                (card.blend(p.toolbar_hover), card.blend(p.toolbar_pressed)),
-            ),
-            None => IconButton::toolbar_surface(
-                "ntp-customize",
-                "Personalize",
-                BUTTON,
-                capsule(BUTTON),
-                open,
-                &p,
-            ),
-        };
+        let button = IconButton::toolbar_surface(
+            "ntp-customize",
+            "Personalize",
+            BUTTON,
+            capsule(BUTTON),
+            open,
+            &p,
+        )
+        .aria_expanded(open)
+        .debug_selector(|| "ntp-customize".into())
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            toggle.update(cx, |open, cx| {
+                open.open = !open.open;
+                open.background = false;
+                cx.notify();
+            })
+        })
+        .tooltip(tooltip("Personalize".into(), &p))
+        .child(icon(Icon::Palette, GLYPH, glyph));
         let height = window.viewport_size().height;
         div()
             .absolute()
@@ -645,24 +648,13 @@ impl RenderOnce for PersonalizeCorner {
                 )
             })
             .child(
-                button
-                    .aria_expanded(open)
-                    .debug_selector(|| "ntp-customize".into())
+                div()
                     .absolute()
                     .right(px(INSET))
                     .bottom(px(INSET - GLYPH_DROP))
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        toggle.update(cx, |open, cx| {
-                            open.open = !open.open;
-                            open.background = false;
-                            cx.notify();
-                        })
-                    })
-                    .tooltip(tooltip("Personalize".into(), &p))
-                    .child(icon(Icon::Palette, GLYPH, glyph)),
+                    .rounded(px(capsule(BUTTON)))
+                    .when_some(self.plate, |plate, card| plate.bg(card))
+                    .child(button),
             )
             .into_any_element()
     }

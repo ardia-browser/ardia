@@ -1731,16 +1731,17 @@ jobs:
             rm -f "$logs/distro.status" "$logs/distro.status.part"
             (
               rc=0
-              (
+              bash -euo pipefail -s -- "$image" "$prepared" "$mount" "$FAMILY" <<'DISTRO' || rc=$?
+                image=$1 prepared=$2 mount=$3 family=$4
                 for attempt in 1 2 3; do
                   docker pull -q "$image" && break
                   [ "$attempt" != 3 ] || exit 1
                   sleep $((attempt * 10))
                 done
                 trap 'docker rm -f "$prepared" >/dev/null 2>&1 || true' EXIT
-                docker run --name "$prepared" -e ARDIA_DNF_CACHE_HIT -v "$mount" -v "$PWD/scripts/linux/install-test-deps.sh:/deps.sh:ro" "$image" bash /deps.sh "$FAMILY"
+                docker run --name "$prepared" -e ARDIA_DNF_CACHE_HIT -v "$mount" -v "$PWD/scripts/linux/install-test-deps.sh:/deps.sh:ro" "$image" bash /deps.sh "$family"
                 docker commit --change 'ENV ARDIA_TOOLS_READY=1' "$prepared" "$prepared"
-              ) || rc=$?
+          DISTRO
               echo "$rc" >"$logs/distro.status.part"
               mv "$logs/distro.status.part" "$logs/distro.status"
               exit "$rc"

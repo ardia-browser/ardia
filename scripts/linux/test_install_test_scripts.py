@@ -295,6 +295,44 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
             self.assertIn('/out/foreign/v0.2.53-nightly.2', recorded)
             self.assertNotIn('/out/older', recorded)
 
+    def test_linux_workflow_distro_prep_aborts_before_commit_on_run_failure(self):
+        workflow = (HERE.parent.parent / '.github/workflows/linux.yml').read_text(encoding='utf-8')
+        match = re.search(
+            r'            prepared="ardia-install-\$SUITE"\n'
+            r'([\s\S]*?)'
+            r'            distro_pid=\$!',
+            workflow,
+        )
+        self.assertIsNotNone(match, 'missing distro_pid block in linux.yml')
+        block = '\n'.join(line[10:] if line.startswith('          ') else line for line in match.group(0).splitlines())
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            stub_bin = root / 'bin'
+            stub_bin.mkdir()
+            calls = root / 'docker.log'
+            docker = stub_bin / 'docker'
+            docker.write_text(
+                f'#!/usr/bin/env bash\necho "$1" >> "{calls}"\n'
+                'if [ "$1" = "run" ]; then exit 42; fi\nexit 0\n',
+                encoding='utf-8',
+            )
+            docker.chmod(0o755)
+            logs = root / 'logs'
+            logs.mkdir()
+            script = (
+                'set -euo pipefail\n'
+                f'logs="{logs}"\nSUITE=rpm-alma\nFAMILY=rpm\nimage=almalinux:9\nmount=/tmp:/tmp\nARDIA_DNF_CACHE_HIT=false\n'
+                f'{block}\n'
+                'wait "$distro_pid" || true\n'
+            )
+            env = {**os.environ, 'PATH': f'{stub_bin}:{os.environ["PATH"]}'}
+            result = subprocess.run([shutil.which('bash'), '-c', script], capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((logs / 'distro.status').read_text(encoding='utf-8').strip(), '42')
+            docker_calls = calls.read_text(encoding='utf-8').splitlines()
+            self.assertIn('run', docker_calls)
+            self.assertNotIn('commit', docker_calls)
+
     def test_deb_apt_archives_are_kept_separately_for_each_image(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)

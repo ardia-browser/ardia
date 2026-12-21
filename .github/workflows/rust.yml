@@ -59,6 +59,9 @@ env:
   GIT_CONFIG_VALUE_0: "1000"
   GIT_CONFIG_KEY_1: http.lowSpeedTime
   GIT_CONFIG_VALUE_1: "30"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   gate:
@@ -362,7 +365,9 @@ jobs:
       - name: Record cached source timestamps
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}
         working-directory: .
-        run: python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
+        run: |
+          rm -rf packages/core-rs/target/debug/incremental packages/core-rs/target/doc packages/core-rs/target/debug/doc
+          python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
       - if: ${{ !cancelled() && github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -499,7 +504,9 @@ jobs:
       - name: Record cached source timestamps
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         working-directory: .
-        run: python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
+        run: |
+          rm -rf packages/core-rs/target/debug/incremental packages/core-rs/target/doc packages/core-rs/target/debug/doc
+          python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
       - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -724,7 +731,9 @@ jobs:
       - name: Record cached source timestamps
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}
         working-directory: .
-        run: python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
+        run: |
+          rm -rf packages/core-rs/target/debug/incremental packages/core-rs/target/doc packages/core-rs/target/debug/doc
+          python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
       - if: ${{ !cancelled() && github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -867,7 +876,10 @@ jobs:
       - name: Record cached source timestamps
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}
         working-directory: .
-        run: python -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
+        run: |
+          rm -rf packages/core-rs/target/debug/incremental packages/core-rs/target/doc packages/core-rs/target/debug/doc
+          find packages/core-rs/target -type f \( -name '*.pdb' -o -name '*.ilk' -o -name '*.exp' \) -delete 2>/dev/null || true
+          python -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
       - if: ${{ !cancelled() && github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

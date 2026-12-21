@@ -154,6 +154,12 @@ fn popover_place(
                     .bottom()
                     .min((c.layout.height - min_height).max(margin))
             }
+            Popover::Zoom => {
+                let min_height = crate::site::parts::ZOOM_BAR + 2.0 * margin;
+                anchor
+                    .bottom()
+                    .min((c.layout.height - min_height).max(margin))
+            }
             _ => anchor.bottom(),
         };
         (anchor.x + anchor.w / 2.0, y)

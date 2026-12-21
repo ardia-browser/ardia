@@ -1458,6 +1458,7 @@ impl gpui::RenderOnce for Band {
             .inset_0()
             .rounded_tl(px(self.top_left))
             .rounded_tr(px(self.top_right))
+            .continuous_corners()
             .bg(shown.0)
     }
 }
@@ -1895,7 +1896,7 @@ fn stock_pane_bar(
         .w(px(pane.width))
         .h(px(row.height))
         .child({
-            let (top_left, top_right) = band_corners(c.layout.frame.radius);
+            let (top_left, top_right) = band_corners(c.layout.page_corner_radius());
             Band {
                 key: SharedString::from(format!("toolbar-band:{key}")),
                 color: bar.ink.fill,

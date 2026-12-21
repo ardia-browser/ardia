@@ -344,13 +344,14 @@ pub fn cover_page(
     if drop <= 0.0 {
         return [Some(card_view), None];
     }
-    let band = Rect::new(card.x, cover, card.w, layout.toolbar + layout.frame.radius);
+    let radius = layout.page_corner_radius();
+    let band = Rect::new(card.x, cover, card.w, layout.toolbar + radius);
     let backdrop = SidebarBackdrop::new(
         "strip-peek-backdrop",
         c.look,
         [layout.width, layout.height],
         band,
-        layout.frame.radius,
+        radius,
     )
     .keep_active(surface.keep_active)
     .painted(surface.painted);
@@ -380,7 +381,7 @@ pub fn cover_page(
                     y: card.y - page.y,
                     ..card
                 })
-                .rounded(px(layout.frame.radius)),
+                .rounded(px(radius)),
             c,
             card,
             c.p.card,

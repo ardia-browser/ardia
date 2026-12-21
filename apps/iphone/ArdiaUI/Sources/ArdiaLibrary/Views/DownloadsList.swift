@@ -1,13 +1,17 @@
 #if os(iOS)
 import ArdiaDesign
 import ArdiaShell
+import Foundation
 import QuickLook
 import SwiftUI
+import UIKit
 
 struct DownloadsList: View {
   let version: Int
 
+  @Environment(AppModel.self) private var app
   @Environment(LibraryStore.self) private var store
+  @Environment(\.scenePhase) private var scenePhase
   @State private var items: [DownloadItem]?
   @State private var previewing: URL?
 
@@ -21,7 +25,16 @@ struct DownloadsList: View {
             ForEach(DownloadSection.group(items)) { section in
               Section {
                 ForEach(section.items) { item in
-                  DownloadRow(item: item, onOpen: { previewing = item.fileURL }, onCancel: { cancel(item) }, onRetry: { retry(item) }, onDelete: { delete([item.id]) })
+                  DownloadRow(
+                    item: item,
+                    onOpen: {
+                      guard !app.hidesPrivateContent(in: scenePhase) else { return }
+                      previewing = item.fileURL
+                    },
+                    onCancel: { cancel(item) },
+                    onRetry: { retry(item) },
+                    onDelete: { delete([item.id]) }
+                  )
                 }
                 .onDelete { offsets in delete(offsets.map { section.items[$0].id }) }
               } header: {
@@ -38,7 +51,48 @@ struct DownloadsList: View {
     }
     .preference(key: LibraryHasFilesKey.self, value: items?.contains { $0.state == .finished } ?? false)
     .quickLookPreview($previewing)
+    .onChange(of: scenePhase) { _, phase in
+      if app.hidesPrivateContent(in: phase) { dismissPrivatePreview() }
+    }
+    .onChange(of: app.isShowingPrivate) { wasPrivate, isPrivate in
+      if wasPrivate && !isPrivate { dismissPrivatePreview() }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+      if app.isShowingPrivate { dismissPrivatePreview() }
+    }
     .task(id: version) { await load() }
+  }
+
+  private func dismissPrivatePreview() {
+    guard previewing != nil else { return }
+    var transaction = Transaction()
+    transaction.disablesAnimations = true
+    withTransaction(transaction) { previewing = nil }
+    Self.dismissPresentedQuickLook()
+  }
+
+  private static func dismissPresentedQuickLook() {
+    for scene in UIApplication.shared.connectedScenes {
+      guard let windowScene = scene as? UIWindowScene else { continue }
+      for window in windowScene.windows {
+        var top = window.rootViewController
+        while let next = top?.presentedViewController {
+          if isQuickLook(next) {
+            next.dismiss(animated: false)
+            break
+          }
+          top = next
+        }
+      }
+    }
+  }
+
+  private static func isQuickLook(_ controller: UIViewController) -> Bool {
+    if controller is QLPreviewController { return true }
+    if let navigation = controller as? UINavigationController {
+      return navigation.viewControllers.contains { $0 is QLPreviewController }
+    }
+    return controller.children.contains { isQuickLook($0) }
   }
 
   private func load() async {

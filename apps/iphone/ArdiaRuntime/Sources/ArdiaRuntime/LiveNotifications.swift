@@ -18,6 +18,7 @@ public final class LiveNotifications: NSObject {
   private var forward: (any DownloadObserving)?
   private var askedThisLaunch = false
   private var preview: FilePreview?
+  private weak var privatePreviewController: UIViewController?
 
   public init(model: AppModel, downloads: DownloadCenter, center: UNUserNotificationCenter = .current(), preferences: NotificationPreferences = NotificationPreferences()) {
     self.model = model
@@ -28,6 +29,18 @@ public final class LiveNotifications: NSObject {
     center.delegate = self
     center.setNotificationCategories(SystemNotices.categories())
     state = NotificationsState(access: .notAsked, downloads: preferences.isOn(.downloads), macTabs: preferences.isOn(.macTabs))
+    NotificationCenter.default.addObserver(self, selector: #selector(appWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
+  }
+
+  @objc private func appWillResignActive() {
+    dismissPrivatePreview()
+  }
+
+  public func dismissPrivatePreview() {
+    guard let controller = privatePreviewController else { return }
+    privatePreviewController = nil
+    preview = nil
+    controller.dismiss(animated: false)
   }
 
   public func watch(_ downloads: DownloadCenter) {
@@ -119,17 +132,18 @@ public final class LiveNotifications: NSObject {
     guard let model else { return }
     switch response {
     case .openDownload(let id):
-      if downloads.items.contains(where: { $0.id == id && $0.isPrivate }) {
+      let isPrivate = downloads.items.contains(where: { $0.id == id && $0.isPrivate })
+      if isPrivate {
         guard Self.enterPrivateContext(model) else { return }
       }
-      guard let file = finishedFile(id), await present(file) else {
+      guard let file = finishedFile(id), await present(file, isPrivate: isPrivate) else {
         showDownloads(model)
         return
       }
     case .showDownloadInFiles(let id):
       if downloads.items.contains(where: { $0.id == id && $0.isPrivate }) {
         guard Self.enterPrivateContext(model) else { return }
-        guard let file = finishedFile(id), await present(file) else {
+        guard let file = finishedFile(id), await present(file, isPrivate: true) else {
           showDownloads(model)
           return
         }
@@ -183,13 +197,14 @@ public final class LiveNotifications: NSObject {
     Self.finishedFile(for: id, in: downloads, allowPrivate: allowPrivate)
   }
 
-  private func present(_ file: URL) async -> Bool {
+  private func present(_ file: URL, isPrivate: Bool) async -> Bool {
     for _ in 0..<20 {
-      if isActive, let presenter = FolderPicker.topController() {
+      if isActive, !isPrivate || model?.isShowingPrivate == true, let presenter = FolderPicker.topController() {
         let preview = FilePreview(file: file)
         self.preview = preview
         let controller = QLPreviewController()
         controller.dataSource = preview
+        if isPrivate { privatePreviewController = controller }
         presenter.present(controller, animated: true)
         return true
       }

@@ -204,14 +204,12 @@ public final class DownloadCenter: NSObject {
     let targets = Set(ids.compactMap(UUID.init(uuidString:)))
     guard !targets.isEmpty else { return [] }
     var removed: Set<String> = []
-    for entry in downloads.values where entry.isPrivate && targets.contains(entry.id) {
-      entry.download.cancel { _ in }
-      progressWatches[entry.id]?.forEach { $0.invalidate() }
-      progressWatches[entry.id] = nil
-    }
-    downloads = downloads.filter { !($0.value.isPrivate && targets.contains($0.value.id)) }
     for item in items where item.isPrivate && targets.contains(item.id) {
       removed.insert(item.id.uuidString.lowercased())
+    }
+    let runningIDs = downloads.values.filter { $0.isPrivate && targets.contains($0.id) }.map(\.id)
+    for id in runningIDs { cancel(id) }
+    for item in items where item.isPrivate && targets.contains(item.id) {
       if let file = finishedFile(for: item.id) { discard(file) }
     }
     items.removeAll { $0.isPrivate && targets.contains($0.id) }
@@ -219,12 +217,8 @@ public final class DownloadCenter: NSObject {
   }
 
   public func forgetPrivate() {
-    for entry in downloads.values where entry.isPrivate {
-      entry.download.cancel { _ in }
-      progressWatches[entry.id]?.forEach { $0.invalidate() }
-      progressWatches[entry.id] = nil
-    }
-    downloads = downloads.filter { !$0.value.isPrivate }
+    let runningIDs = downloads.values.filter(\.isPrivate).map(\.id)
+    for id in runningIDs { cancel(id) }
     items.removeAll(where: \.isPrivate)
     if let privateFolder { discard(privateFolder) }
     privateSession = UUID()

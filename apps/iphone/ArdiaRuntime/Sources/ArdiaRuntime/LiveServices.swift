@@ -190,8 +190,10 @@ public final class LiveServices {
     guard let model else { return }
     let web = web
     let nightShade = nightShade
+    let notifications = notifications
     privateBrowsingWatch = Task {
       for await hasPrivate in Observations({ model.tabs.tabs.contains(where: \.isPrivate) }) where !hasPrivate {
+        notifications.dismissPrivatePreview()
         web.sync(with: model.tabs)
         nightShade.endPrivateBrowsing()
       }
@@ -249,7 +251,10 @@ public final class LiveServices {
       Task { [notifications] in await notifications.refresh() }
       sync.sceneBecameActive()
       refreshDefaultBrowserStatus()
+    case .inactive:
+      notifications.dismissPrivatePreview()
     case .background:
+      notifications.dismissPrivatePreview()
       sync.sceneEnteredBackground()
       SyncBackground.schedule()
     default:

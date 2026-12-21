@@ -165,5 +165,44 @@ import WebKit
     #expect(center.items.first?.phase == .finished(target))
     #expect(FileManager.default.fileExists(atPath: target.path(percentEncoded: false)))
   }
+
+  @Test func `removing or forgetting a running private download notifies observers of cancellation before dropping it`() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "ardia-private-cancel-observer-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let source = folder.appending(path: "stream.bin")
+    try Data(count: 64 * 1024).write(to: source)
+    let downloads = folder.appending(path: "Downloads", directoryHint: .isDirectory)
+    let privateRoot = folder.appending(path: "Private", directoryHint: .isDirectory)
+    let center = DownloadCenter(directory: downloads, privateRoot: privateRoot)
+    let observer = RecordingDownloadObserver()
+    center.observer = observer
+    let webView = WKWebView()
+    let first = await webView.startDownload(using: URLRequest(url: source))
+    let second = await webView.startDownload(using: URLRequest(url: source))
+    center.track(first, isPrivate: true)
+    center.track(second, isPrivate: true)
+    let firstID = try #require(center.items.first?.id)
+    let secondID = try #require(center.items.last?.id)
+
+    let removed = center.removePrivate(ids: [firstID.uuidString.lowercased()])
+    #expect(removed == [firstID.uuidString.lowercased()])
+    #expect(observer.events.contains { $0.id == firstID && $0.phase == .failed(.cancelled) })
+    #expect(center.items.map(\.id) == [secondID])
+
+    center.forgetPrivate()
+    await center.waitForCleanup()
+    #expect(observer.events.contains { $0.id == secondID && $0.phase == .failed(.cancelled) })
+    #expect(center.items.isEmpty)
+    #expect(center.unseenFailures == 0)
+  }
+}
+
+private final class RecordingDownloadObserver: DownloadObserving {
+  var events: [DownloadCenter.Item] = []
+
+  func downloadChanged(_ item: DownloadCenter.Item) {
+    events.append(item)
+  }
 }
 #endif

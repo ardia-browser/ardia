@@ -2,7 +2,7 @@ mod store;
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
-use std::sync::{Arc, Weak, mpsc};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use ardia_crypto::KEY_BYTES;
@@ -14,11 +14,11 @@ use tungstenite::Message;
 use zeroize::Zeroizing;
 
 pub use store::PairingBundle;
-pub(crate) use store::{HostStop, ensure_loaded, pair_device, persist_current};
+pub(crate) use store::{HostStop, MAX_PAIRED_DEVICES, ensure_loaded, pair_device, persist_current};
 
 use crate::coordinator::AppCoordinator;
 use crate::remote_control::{NONCE_PART_BYTES, SessionKeys, host_auth_token, valid_id};
-use store::{connect_relay, fill_random};
+use store::{OutboundSender, connect_relay, fill_random, outbound_channel};
 
 const RECONNECT_DELAY: Duration = Duration::from_secs(2);
 const MAX_PENDING_REQUESTS: usize = 32;
@@ -36,7 +36,7 @@ struct SessionQueue {
     weak: Weak<AppCoordinator>,
     session_id: String,
     conn_id: u64,
-    out_tx: mpsc::Sender<crate::counted::Counted<String>>,
+    out_tx: OutboundSender,
     state: Arc<Mutex<SessionQueueState>>,
 }
 
@@ -45,7 +45,7 @@ impl SessionQueue {
         weak: Weak<AppCoordinator>,
         session_id: String,
         conn_id: u64,
-        out_tx: mpsc::Sender<crate::counted::Counted<String>>,
+        out_tx: OutboundSender,
     ) -> Self {
         Self {
             weak,
@@ -142,27 +142,42 @@ fn seal_and_send(
     app: &AppCoordinator,
     session_id: &str,
     plain: &[u8],
-    out_tx: &mpsc::Sender<crate::counted::Counted<String>>,
+    out_tx: &OutboundSender,
 ) -> bool {
-    let mut bridge = app.bridge.lock();
-    let Ok((seq, ct)) = bridge.remote_control.seal_host_frame(session_id, plain) else {
-        return false;
+    let (sent, dropped) = {
+        let mut bridge = app.bridge.lock();
+        let Ok((seq, ct)) = bridge.remote_control.seal_host_frame(session_id, plain) else {
+            return false;
+        };
+        let frame = json!({
+            "type": "frame",
+            "sessionId": session_id,
+            "dir": "h2c",
+            "seq": seq,
+            "ct": ct,
+        })
+        .to_string();
+        if out_tx.try_send(frame) {
+            (true, None)
+        } else {
+            let conn = bridge.remote_control.remove_session(session_id);
+            let runner = bridge.remote_control.host_runner_stop();
+            (false, conn.map(|c| (c, runner)))
+        }
     };
-    let frame = json!({
-        "type": "frame",
-        "sessionId": session_id,
-        "dir": "h2c",
-        "seq": seq,
-        "ct": ct,
-    })
-    .to_string();
-    out_tx.send(crate::counted::Counted::new(frame)).is_ok()
+    if let Some((conn_id, runner)) = dropped {
+        if let Some(stop) = runner {
+            stop.close_sessions(vec![session_id.to_owned()]);
+        }
+        close_remote_connection(&app.weak(), conn_id);
+    }
+    sent
 }
 
 struct RemoteEventWriter {
     weak: Weak<AppCoordinator>,
     session_id: String,
-    out_tx: mpsc::Sender<crate::counted::Counted<String>>,
+    out_tx: OutboundSender,
     buffer: Vec<u8>,
 }
 
@@ -234,7 +249,7 @@ fn run_host_loop(
         if ws.send(Message::Text(register.to_string().into())).is_err() {
             continue;
         }
-        let (out_tx, out_rx) = mpsc::channel::<crate::counted::Counted<String>>();
+        let (out_tx, out_rx) = outbound_channel();
         let mut queues: HashMap<String, SessionQueue> = HashMap::new();
         while !stop.is_stopped() {
             if stop.take_clients_dirty()
@@ -268,8 +283,11 @@ fn run_host_loop(
             if send_failed {
                 break;
             }
-            while let Ok(outbound) = out_rx.try_recv() {
-                if !outbound.run(|text| ws.send(Message::Text(text.into())).is_ok()) {
+            while let Some(outbound) = out_rx.try_recv() {
+                if !outbound.run(|text| {
+                    out_rx.release_bytes(text.len());
+                    ws.send(Message::Text(text.into())).is_ok()
+                }) {
                     send_failed = true;
                     break;
                 }
@@ -328,7 +346,7 @@ fn handle_relay_message(
     weak: &Weak<AppCoordinator>,
     host_id: &str,
     raw: &str,
-    out_tx: &mpsc::Sender<crate::counted::Counted<String>>,
+    out_tx: &OutboundSender,
     queues: &mut HashMap<String, SessionQueue>,
 ) {
     let Ok(msg) = serde_json::from_str::<Value>(raw) else {
@@ -357,7 +375,7 @@ fn handle_relay_message(
             }
             let Some(device_secret) = app.bridge.lock().remote_control.device_secret(client_id)
             else {
-                let _ = out_tx.send(crate::counted::Counted::new(
+                let _ = out_tx.try_send(
                     json!({
                         "type": "refused",
                         "sessionId": session_id,
@@ -365,7 +383,7 @@ fn handle_relay_message(
                         "reason": "remote session not authorized",
                     })
                     .to_string(),
-                ));
+                );
                 return;
             };
             let mut c_nonce = [0u8; NONCE_PART_BYTES];
@@ -413,17 +431,17 @@ fn handle_relay_message(
                         out_tx.clone(),
                     );
                     queues.insert(session_id.to_owned(), queue);
-                    let _ = out_tx.send(crate::counted::Counted::new(
+                    let _ = out_tx.try_send(
                         json!({
                             "type": "ready",
                             "sessionId": session_id,
                             "hostNonce": BASE64_URL.encode(h_nonce),
                         })
                         .to_string(),
-                    ));
+                    );
                 }
                 Err(_) => {
-                    let _ = out_tx.send(crate::counted::Counted::new(
+                    let _ = out_tx.try_send(
                         json!({
                             "type": "refused",
                             "sessionId": session_id,
@@ -431,7 +449,7 @@ fn handle_relay_message(
                             "reason": "remote session not authorized",
                         })
                         .to_string(),
-                    ));
+                    );
                 }
             }
         }
@@ -467,7 +485,7 @@ fn handle_relay_message(
                         }
                         app.bridge.lock().remote_control.remove_session(session_id);
                         close_remote_connection(weak, conn_id);
-                        let _ = out_tx.send(crate::counted::Counted::new(
+                        let _ = out_tx.try_send(
                             json!({
                                 "type": "close",
                                 "sessionId": session_id,
@@ -475,7 +493,7 @@ fn handle_relay_message(
                                 "reason": "session queue overloaded",
                             })
                             .to_string(),
-                        ));
+                        );
                     }
                 }
                 Err(_) => {

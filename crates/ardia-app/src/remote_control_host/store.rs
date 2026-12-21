@@ -1,8 +1,8 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use ardia_crypto::{Backend, KEY_BYTES};
@@ -178,6 +178,67 @@ const STORE_FILE: &str = "remote-control.json";
 const DEFAULT_RELAY: &str = "wss://relay.ardia.dev";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) const READ_POLL: Duration = Duration::from_millis(200);
+pub(crate) const MAX_PAIRED_DEVICES: usize = 64;
+const MAX_OUTBOUND_MESSAGES: usize = 256;
+const MAX_OUTBOUND_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Clone)]
+pub(super) struct OutboundSender {
+    tx: mpsc::SyncSender<crate::counted::Counted<String>>,
+    bytes: Arc<AtomicUsize>,
+}
+
+pub(super) struct OutboundReceiver {
+    rx: mpsc::Receiver<crate::counted::Counted<String>>,
+    bytes: Arc<AtomicUsize>,
+}
+
+pub(super) fn outbound_channel() -> (OutboundSender, OutboundReceiver) {
+    let (tx, rx) = mpsc::sync_channel(MAX_OUTBOUND_MESSAGES);
+    let bytes = Arc::new(AtomicUsize::new(0));
+    (
+        OutboundSender {
+            tx,
+            bytes: Arc::clone(&bytes),
+        },
+        OutboundReceiver { rx, bytes },
+    )
+}
+
+impl OutboundSender {
+    pub(super) fn try_send(&self, text: String) -> bool {
+        let len = text.len();
+        let reserved = self
+            .bytes
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
+                cur.checked_add(len)
+                    .filter(|&next| next <= MAX_OUTBOUND_BYTES)
+            })
+            .is_ok();
+        if !reserved {
+            return false;
+        }
+        if self
+            .tx
+            .try_send(crate::counted::Counted::new(text))
+            .is_err()
+        {
+            self.bytes.fetch_sub(len, Ordering::AcqRel);
+            return false;
+        }
+        true
+    }
+}
+
+impl OutboundReceiver {
+    pub(super) fn try_recv(&self) -> Option<crate::counted::Counted<String>> {
+        self.rx.try_recv().ok()
+    }
+
+    pub(super) fn release_bytes(&self, len: usize) {
+        self.bytes.fetch_sub(len, Ordering::AcqRel);
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -331,7 +392,7 @@ pub(crate) fn ensure_loaded(coordinator: &AppCoordinator) {
         saved.relay,
         Zeroizing::new(key),
     );
-    for device in saved.devices {
+    for device in saved.devices.into_iter().take(MAX_PAIRED_DEVICES) {
         if valid_id(&device.client_id) {
             bridge.remote_control.register_device(device);
         }
@@ -393,6 +454,11 @@ pub(crate) fn pair_device(
     let bundle = {
         let mut bridge = coordinator.bridge.lock();
         let book = &mut bridge.remote_control;
+        if book.devices().len() >= MAX_PAIRED_DEVICES {
+            return Err(format!(
+                "maximum of {MAX_PAIRED_DEVICES} paired remote devices reached; revoke an existing device first"
+            ));
+        }
         let host_id = book.host_id().map(str::to_owned).unwrap_or(new_host_id);
         let host_secret = match book.secret() {
             Some(existing) => Zeroizing::new(*existing),

@@ -909,5 +909,22 @@ mod tests {
             app.bridge.lock().remote_control.client_auth_hashes().len(),
             1
         );
+
+        for idx in 1..crate::remote_control_host::MAX_PAIRED_DEVICES {
+            app.answer_control("remote.pair", &json!({ "label": format!("Box {idx}") }))
+                .expect("pair within limit");
+        }
+        assert_eq!(
+            app.bridge.lock().remote_control.devices().len(),
+            crate::remote_control_host::MAX_PAIRED_DEVICES
+        );
+        let over = app
+            .answer_control("remote.pair", &json!({ "label": "Box Over" }))
+            .unwrap_err();
+        assert_eq!(over.code, "failed");
+        assert_eq!(
+            app.bridge.lock().remote_control.devices().len(),
+            crate::remote_control_host::MAX_PAIRED_DEVICES
+        );
     }
 }

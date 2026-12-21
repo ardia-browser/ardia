@@ -62,12 +62,12 @@ fn root_point(x: xinput::Fp1616, y: xinput::Fp1616) -> (i32, i32) {
     (x >> 16, y >> 16)
 }
 
-fn is_wheel(button: u32) -> bool {
-    (4..=7).contains(&button)
+fn can_move_window(button: u32) -> bool {
+    (1..=3).contains(&button)
 }
 
 pub(crate) fn pressed(window: &X11WindowStatePtr, event: &xinput::ButtonPressEvent) {
-    if is_wheel(event.detail) {
+    if !can_move_window(event.detail) {
         return;
     }
     let mut state = window.state.borrow_mut();
@@ -351,9 +351,13 @@ mod tests {
     }
 
     #[test]
-    fn wheel_clicks_never_replace_the_press_that_can_move_the_window() {
-        assert!((4..=7).all(is_wheel));
-        assert!([1, 2, 3, 8, 9].into_iter().all(|button| !is_wheel(button)));
+    fn only_pointer_buttons_replace_the_press_that_can_move_the_window() {
+        assert!((1..=3).all(can_move_window));
+        assert!(
+            [0, 4, 5, 6, 7, 8, 9, 31, 32, 255]
+                .into_iter()
+                .all(|button| !can_move_window(button))
+        );
     }
 
     #[test]

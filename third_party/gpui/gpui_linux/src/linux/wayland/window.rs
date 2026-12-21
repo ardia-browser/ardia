@@ -34,7 +34,9 @@ use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
 use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
-use crate::linux::{Globals, Output, PendingActivation, WaylandClientStatePtr, get_window};
+use crate::linux::{
+    Globals, Output, PendingActivation, WaylandClientStatePtr, WindowMoveStart, get_window,
+};
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, Corners, Decorations, DevicePixels, ExternalDragPayload,
     FrameRequestSource, GpuSpecs, Modifiers, NativeViewInputStep, Pixels, PlatformAtlas,
@@ -1200,11 +1202,12 @@ impl WaylandWindow {
 }
 
 impl WaylandWindowStatePtr {
-    pub(crate) fn begin_window_move(&self) {
+    pub(crate) fn begin_window_move(&self, press: Option<u32>) {
         let state = self.state.borrow();
-        let serial = state.client.get_serial(SerialKind::MousePress);
+        let serial =
+            press.unwrap_or_else(|| state.client.get_serial(SerialKind::MousePress).as_raw());
         if let Some(toplevel) = state.surface_state.toplevel() {
-            toplevel._move(&state.globals.seat, serial.as_raw());
+            toplevel._move(&state.globals.seat, serial);
         }
     }
 
@@ -2733,10 +2736,9 @@ impl PlatformWindow for WaylandWindow {
 
     fn start_window_move(&self) {
         let client = self.borrow().client.clone();
-        if client.defers_window_move() {
-            return;
+        if let WindowMoveStart::Now(press) = client.window_move_start() {
+            self.0.begin_window_move(press);
         }
-        self.0.begin_window_move();
     }
 
     fn start_tab_drag(&self) -> Option<Receiver<Option<gpui::PointerTarget>>> {

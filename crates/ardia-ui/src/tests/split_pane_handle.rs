@@ -902,12 +902,20 @@ fn one_click_switches_site_controls_to_another_pane(cx: &mut TestAppContext) {
         resize(&browser, cx, 1600., 600.);
         setting(&browser, cx, "addressBarButtons", "always");
         browser.host.set_native_popovers(native);
+        if !native {
+            with_win(&browser, cx, |window, _| window.activate_a11y_for_tests());
+        }
         browser.activate_tab(cx, &tabs[0]);
         browser.redraw(cx);
         let left = pane_button(&browser, cx, &tabs[0], "Site Controls").unwrap();
         let right = pane_button(&browser, cx, &tabs[2], "Site Controls").unwrap();
         browser.click_at(cx, left.center());
-        browser.redraw(cx);
+        if !native {
+            crate::sidebar::motion_clock::advance(crate::primitives::tokens::duration::LONG);
+            advance_frames(&browser, cx, 4);
+        } else {
+            browser.redraw(cx);
+        }
         assert_eq!(popover(&browser), Some(Popover::SiteControls));
         if native {
             browser

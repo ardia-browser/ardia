@@ -340,6 +340,8 @@ pub fn popover_layer(
     } else {
         crate::primitives::presence::inert(element)
     };
+    let owner = gpui::SharedString::from(format!("site-panel-owner:{}", tab.id.as_str()));
+    let element = div().id(owner).absolute().inset_0().child(element);
     Some(deferred(element).with_priority(2).into_any_element())
 }
 

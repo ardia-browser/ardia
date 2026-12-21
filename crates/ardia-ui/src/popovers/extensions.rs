@@ -190,21 +190,22 @@ pub fn extension_popup(
     let width = fitted_width(width, window_width);
     let active = c.active;
     let in_split = active.is_some_and(|tab| c.state.split_of(tab.id.as_str()).is_some());
-    let anchor = popup
-        .anchor
-        .map(|anchor| (anchor.x, anchor.y, anchor.w, anchor.h))
+    let live = (!in_split || c.layout.sidebar_shows_address())
+        .then(|| anchor_of(&c.window.id, &popup.extension_id))
+        .flatten()
+        .map(|bounds| {
+            (
+                crate::scale::points(bounds.origin.x),
+                crate::scale::points(bounds.origin.y),
+                crate::scale::points(bounds.size.width),
+                crate::scale::points(bounds.size.height),
+            )
+        });
+    let anchor = live
         .or_else(|| {
-            (!in_split || c.layout.sidebar_shows_address())
-                .then(|| anchor_of(&c.window.id, &popup.extension_id))
-                .flatten()
-                .map(|bounds| {
-                    (
-                        crate::scale::points(bounds.origin.x),
-                        crate::scale::points(bounds.origin.y),
-                        crate::scale::points(bounds.size.width),
-                        crate::scale::points(bounds.size.height),
-                    )
-                })
+            popup
+                .anchor
+                .map(|anchor| (anchor.x, anchor.y, anchor.w, anchor.h))
         })
         .unwrap_or_else(|| fallback_anchor(c.layout, width, window_width));
     let (left, top) = popup_origin(anchor, width, window_width);

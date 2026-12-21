@@ -1439,6 +1439,17 @@ impl AppCoordinator {
         response: &NotificationResponse,
         activate: impl FnOnce(&str),
     ) -> bool {
+        self.handle_notification_response_with_action(response, activate, |app, engine, action| {
+            app.act_on_web_notification(engine, action);
+        })
+    }
+
+    fn handle_notification_response_with_action(
+        &self,
+        response: &NotificationResponse,
+        activate: impl FnOnce(&str),
+        act_on: impl FnOnce(&Self, &str, &str),
+    ) -> bool {
         if response.id.starts_with("meeting:") {
             activate(&response.action);
             return true;
@@ -1467,6 +1478,9 @@ impl AppCoordinator {
             return true;
         }
         activate(&response.action);
+        if let Some(engine) = engine {
+            act_on(self, engine, &response.action);
+        }
         let state = self.store().snapshot();
         let tab = info
             .get("tabId")
@@ -1483,9 +1497,6 @@ impl AppCoordinator {
                 token: response.activation_token.clone(),
             });
             self.mark_dirty();
-        }
-        if let Some(engine) = engine {
-            self.act_on_web_notification(engine, &response.action);
         }
         true
     }
@@ -1862,6 +1873,60 @@ mod tests {
                 app.0.close_web_notification("sub-repl");
             }
         }
+
+        fn target_remains_active_after_page_focus(&self) {
+            let window = self
+                .0
+                .store()
+                .snapshot()
+                .tab(self.1.as_str())
+                .unwrap()
+                .window_id
+                .clone();
+            let other = self
+                .0
+                .dispatch_action(Action::NewTab {
+                    window,
+                    tab: ardia_state::NewTab {
+                        url: Some("https://other.example/".into()),
+                        background: true,
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            self.0
+                .dispatch_action(Action::ActivateTab { tab: other.clone() })
+                .unwrap();
+            let id = "web:click-order";
+            let post = post_visible(id, "click-order");
+            let response = NotificationResponse {
+                id: id.into(),
+                action: "click".into(),
+                activation_token: None,
+                info: vec![
+                    ("tabId".into(), self.1.to_string()),
+                    ("engineId".into(), "click-order".into()),
+                    ("postToken".into(), post.to_string()),
+                ],
+            };
+            assert!(self.0.handle_notification_response_with_action(
+                &response,
+                |_| {},
+                |app, _, _| {
+                    app.dispatch_quietly(Action::ActivateTab { tab: other });
+                },
+            ));
+            let state = self.0.store().snapshot();
+            assert_eq!(
+                state
+                    .active_tab(state.tab(&self.1.to_string()).unwrap().window_id.as_str())
+                    .unwrap()
+                    .id,
+                self.1
+            );
+        }
     }
 
     #[test]
@@ -1956,6 +2021,11 @@ mod tests {
         assert!(app.0.handle_notification_response(&plain_resp(eng, "")));
         assert!(!app.0.handle_notification_response(&other));
         assert_eq!(taken("worker_notification_responses"), 1);
+    }
+
+    #[test]
+    fn notification_click_reselects_source_after_page_focus() {
+        NotesApp::new("notification-click-order").target_remains_active_after_page_focus();
     }
 
     #[test]

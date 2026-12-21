@@ -128,6 +128,13 @@ runs:
             echo "fallback_base=$FALLBACK_PREFIX$suffix"
           fi
           if [[ ${RUNNER_OS:-} == Windows ]]; then
+            system_root=${SYSTEMROOT:-${SystemRoot:-C:/Windows}}
+            if [[ -x ${system_root//\\//}/System32/tar.exe && ! -e cache.tar && ! -L cache.tar ]]; then
+              echo "cache_program_files=$system_root"
+              echo "native_cache_tar=true"
+            else
+              echo "cache_program_files=${PROGRAMFILES:-${ProgramFiles:-C:/Program Files}}"
+            fi
             if [[ $PREFIX == gpui-win-app-* ]]; then
               echo "previous_base=$PREFIX$suffix-tar-v1"
               suffix+="-tar-zstd-v2"
@@ -235,6 +242,8 @@ runs:
     - id: main-cache
       if: inputs.restore_cargo_cache == 'true' && github.event_name == 'pull_request'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      env:
+        PROGRAMFILES: ${{ steps.key.outputs.cache_program_files }}
       with:
         path: ${{ inputs.cache_path }}
         key: ${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-latest
@@ -242,6 +251,8 @@ runs:
     - id: cache
       if: inputs.restore_cargo_cache == 'true' && steps.main-cache.outputs.cache-matched-key == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      env:
+        PROGRAMFILES: ${{ steps.key.outputs.cache_program_files }}
       with:
         path: ${{ inputs.cache_path }}
         key: ${{ steps.key.outputs.base }}-${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.event.pull_request.number, inputs.lock_hash) || steps.key.outputs.main_scope }}
@@ -258,6 +269,7 @@ runs:
       shell: bash
       env:
         CACHE_PATHS: ${{ inputs.cache_path }}
+        NATIVE_CACHE_TAR: ${{ steps.key.outputs.native_cache_tar }}
       run: bash "$GITHUB_ACTION_PATH/windows-cache.sh" unpack
     - id: policy
       shell: bash

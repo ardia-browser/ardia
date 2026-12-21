@@ -13,9 +13,11 @@ use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image, Window};
 pub use crate::onboarding::OnboardingRecord;
 use crate::pages::reader::ReaderStatus;
 pub use dispatched_new_tab::DispatchedNewTab;
+pub use replace_note::{REPLACE_NOTE_MS, ReplaceNote};
 pub use window_corner::WindowCorner;
 
 mod dispatched_new_tab;
+mod replace_note;
 mod window_corner;
 
 pub type PipTabs = smallvec::SmallVec<[TabId; 1]>;
@@ -113,6 +115,7 @@ pub enum ExtensionCommand {
         pinned: bool,
     },
     ClosePopup(WindowId),
+    FocusPopup(WindowId, ardia_engine::ViewToken),
     Remove {
         window: WindowId,
         extension_id: String,
@@ -1795,43 +1798,6 @@ impl UtilityWindowKind {
 pub fn bind_global_keybindings(cx: &mut App) {
     crate::keybindings::follow_platform_shift_layer(cx);
     crate::keybindings::bind_defaults(cx);
-}
-
-pub const REPLACE_NOTE_MS: i64 = 2200;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReplaceNote {
-    pub text: String,
-    pub error: bool,
-    pub at_ms: i64,
-}
-
-impl ReplaceNote {
-    pub fn of(field: bool, count: u32, all: bool, at_ms: i64) -> Option<ReplaceNote> {
-        if !field {
-            return Some(ReplaceNote {
-                text: "Not in a text field".to_owned(),
-                error: true,
-                at_ms,
-            });
-        }
-        if !all && count > 0 {
-            return None;
-        }
-        Some(ReplaceNote {
-            text: if count > 0 {
-                format!("{count} replaced")
-            } else {
-                "No matches".to_owned()
-            },
-            error: count == 0,
-            at_ms,
-        })
-    }
-
-    pub fn shown_at(&self, now_ms: i64) -> bool {
-        now_ms >= self.at_ms && now_ms - self.at_ms < REPLACE_NOTE_MS
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

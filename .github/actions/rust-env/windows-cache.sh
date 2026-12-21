@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ $1 == unpack ]]; then
+  rm -f "$RUNNER_TEMP/cargo-cache-restore/zstd"
+fi
+
 archive=target/cargo-cache.tar
 native_tar="$(cygpath -u "${SYSTEMROOT:-C:/Windows}")/System32/tar.exe"
 windows_tar() {
@@ -13,15 +17,23 @@ if [[ $1 == unpack && -f $archive.zst ]]; then
   archive+=.zst
 fi
 
-if [[ $1 == unpack && ! -f $archive ]]; then
+ready=""
+if [[ $1 == unpack && -d .cargo-cache-restore/ready ]]; then
+  ready=".cargo-cache-restore/ready"
+elif [[ $1 == unpack && -n ${GITHUB_WORKSPACE:-} && -d $GITHUB_WORKSPACE/.cargo-cache-restore/ready ]]; then
+  ready="$GITHUB_WORKSPACE/.cargo-cache-restore/ready"
+fi
+
+if [[ -n $ready ]]; then
+  stage="$ready"
+  trap 'rm -rf "$stage"; rmdir "$(dirname "$stage")" 2>/dev/null || true' EXIT
+elif [[ $1 == unpack && ! -f $archive ]]; then
   if [[ -f target/fingerprints.tar ]]; then
     windows_tar -xf target/fingerprints.tar
     rm target/fingerprints.tar
   fi
   exit 0
-fi
-
-if [[ $1 == unpack ]]; then
+elif [[ $1 == unpack ]]; then
   stage=$(mktemp -d ./.cargo-cache.XXXXXXXX)
   trap 'rm -rf "$stage"' EXIT
   if [[ $archive == *.zst ]]; then
@@ -65,7 +77,7 @@ done <<< "$CACHE_PATHS"
 
 if [[ $1 == pack ]]; then
   mkdir -p target
-  if [[ ${WINDOWS_CACHE_ZSTD:-0} == 1 ]] && command -v zstd.exe >/dev/null; then
+  if [[ ${WINDOWS_CACHE_ZSTD:-true} == true ]] && command -v zstd.exe >/dev/null; then
     if [[ ! -x $native_tar ]] || ! ("$native_tar" --format=pax -cf - -C "$stage" . | zstd.exe -T0 -3 --long=27 -q > "$archive.zst"); then
       tar --format=pax -cf - -C "$stage" . | zstd.exe -T0 -3 --long=27 -q > "$archive.zst"
     fi

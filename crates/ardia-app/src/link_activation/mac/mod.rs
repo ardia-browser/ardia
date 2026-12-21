@@ -194,7 +194,11 @@ pub fn little_opened(coordinator: &AppCoordinator, window: &ardia_state::WindowI
     let Some(window) = (unsafe { Retained::retain(native as *mut AnyObject) }) else {
         return;
     };
-    let window = Weak::from_retained(&window);
+    present_little(&window, summoned);
+}
+
+pub(crate) fn present_little(window: &Retained<AnyObject>, summoned: bool) {
+    let window = Weak::from_retained(window);
     let scheduled_in = with(|order| order.activation);
     soon_on_main(token(), move || {
         let Some(window) = window.load() else {
@@ -211,7 +215,7 @@ pub fn little_opened(coordinator: &AppCoordinator, window: &ardia_state::WindowI
     });
 }
 
-pub(crate) fn activate_summoned(window: &AnyObject) {
+fn activate_summoned(window: &AnyObject) {
     let app = app();
     if app.is_null() || app_active() {
         return;

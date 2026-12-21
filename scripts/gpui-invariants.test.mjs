@@ -5182,9 +5182,12 @@ test("hosted windows give key presses to GPUI's focus and Ardia follows the key 
 test("explicit Little Ardia focus on macOS preserves the other windows' order", () => {
   const focus = functionBody(production(read(`${app}/shell/utility.rs`)), "focus_window");
   const activate = functionBody(production(read(`${app}/shell/macos.rs`)), "activate_app");
-  const summon = functionBody(production(read(`${app}/link_activation/mac/mod.rs`)), "activate_summoned");
+  const activation = production(read(`${app}/link_activation/mac/mod.rs`));
+  const present = functionBody(activation, "present_little");
+  const summon = functionBody(activation, "activate_summoned");
   assert.match(focus, /Self::activate_app\(window, cx\)[^]*?window\.activate_window_with_token/);
-  assert.match(activate, /LittleArdiaWindowView[^]*?activate_summoned\(&native\);\s*return;[^]*?cx\.activate/);
+  assert.match(activate, /LittleArdiaWindowView[^]*?present_little\(&native, true\);\s*return;[^]*?cx\.activate/);
+  assert.match(present, /soon_on_main[^]*?isVisible[^]*?order\.activation\) == scheduled_in[^]*?activate_summoned/);
   assert.match(summon, /order\.shortcut_at = Some[^]*?order\.opened = Some[^]*?activateIgnoringOtherApps/);
 });
 

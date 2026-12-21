@@ -80,7 +80,7 @@ impl ShellBackend for Shell {
             .is_some()
             && let Some(native) = crate::host_window::backend::ns_window_of(window)
         {
-            crate::platform::link_activation::activate_summoned(&native);
+            crate::platform::link_activation::present_little(&native, true);
             return;
         }
         cx.activate(true);

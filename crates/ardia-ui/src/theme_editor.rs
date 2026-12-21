@@ -1,5 +1,7 @@
 pub mod hex;
+mod image;
 mod texture_picker;
+pub(crate) use image::image_theme;
 use texture_picker::TexturePicker;
 
 use std::cell::Cell;
@@ -857,7 +859,13 @@ impl ThemeEditor {
             .child(self.pad())
             .child(self.lightness())
             .child(self.hex_entry())
-            .child(self.stop_row());
+            .child(self.stop_row())
+            .child(image::ImageThemeButton {
+                subject: self.subject.clone(),
+                host: self.host.clone(),
+                change: self.on_change.clone(),
+                p: self.p,
+            });
         let controls = div()
             .flex_1()
             .min_w_0()

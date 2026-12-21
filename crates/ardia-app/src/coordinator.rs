@@ -137,6 +137,7 @@ pub const QUITS_HELD_FOR_REJECTED_UPDATE: &str = "quits_held_for_rejected_update
 pub const QUIT_HOLDS_FOR_UPDATES_TIMED_OUT: &str = "quit_holds_for_rejected_update_timed_out";
 
 pub struct AppCoordinator {
+    wallpapers: Arc<ardia_ui::wallpaper::Wallpapers>,
     me: Weak<AppCoordinator>,
     pub(crate) store: Arc<BrowserStore>,
     backend: EngineBackend,
@@ -240,6 +241,9 @@ impl AppCoordinator {
             .map(crate::counted::Counted::new);
         let bridge = Bridge::default();
         let coordinator = Arc::new_cyclic(|me: &Weak<AppCoordinator>| AppCoordinator {
+            wallpapers: Arc::new(ardia_ui::wallpaper::Wallpapers::new(
+                config.data_dir.as_deref(),
+            )),
             icon_disk: config.favicon_dir.clone().and_then(|dir| {
                 let me = me.clone();
                 crate::favicons::DiskCache::start(dir, move |result| {
@@ -369,6 +373,18 @@ impl AppCoordinator {
             self.backend,
             EngineBackend::Mac | EngineBackend::Windows | EngineBackend::Linux
         )
+    }
+
+    fn delete_wallpaper(&self, profile: &ardia_state::ProfileId) {
+        let remove = self.wallpapers.forget(profile);
+        let deletion = crate::counted::prepare_in_background(
+            self.background_executor.get(),
+            "delete-wallpaper",
+            remove,
+        );
+        self.spawn(async move {
+            let _ = deletion.await;
+        });
     }
 
     pub fn config(&self) -> &CoordinatorConfig {

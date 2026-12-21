@@ -51,18 +51,27 @@ pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App)
     let toolbar_row = spec.toolbar_row;
     let bookmarks_bar = spec.bookmarks_bar;
     let share_bar = spec.share_bar;
+    let wallpaper = crate::wallpaper::paint::toolbar(c, toolbar_row + bookmarks_bar);
+    let ink = wallpaper.as_ref().map(|_| c.ink());
+    let bar = ink.as_ref().unwrap_or(c);
     div()
         .id("content-card")
         .debug_selector(|| "content-card".into())
         .place_at(card)
         .rounded(px(c.layout.frame.radius))
         .map(|this| crate::content::split_view::card_fill(this, c, card, c.p.card))
+        .children(wallpaper)
         .when(toolbar_row > 0.0 && !spec.collapsed_toolbar, |this| {
             this.child(match c.active {
                 Some(tab) if spec.developer_bar => {
-                    gpui::hot_call!(crate::content::developer_bar::developer_bar, c, tab, card.w)
+                    gpui::hot_call!(
+                        crate::content::developer_bar::developer_bar,
+                        bar,
+                        tab,
+                        card.w
+                    )
                 }
-                _ => gpui::hot_call!(crate::content::toolbar::toolbar, c, card, None),
+                _ => gpui::hot_call!(crate::content::toolbar::toolbar, bar, card, None),
             })
         })
         .when(bookmarks_bar > 0.0, |this| {
@@ -80,7 +89,7 @@ pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App)
                         || {
                             gpui::hot_call!(
                                 crate::bookmarks_bar::bookmarks_bar,
-                                c,
+                                bar,
                                 card.w,
                                 window,
                                 cx

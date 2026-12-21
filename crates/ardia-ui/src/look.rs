@@ -13,6 +13,7 @@ use crate::primitives::glass::{GlassLook, panel_glass_tint};
 use crate::primitives::theme_bridge::{backdrop_spec, backdrop_spec_sized, hsla};
 use crate::primitives::tokens::typography::PanelText;
 
+mod chrome;
 mod preview;
 
 pub const UI_FONT: &str = ".SystemUIFont";
@@ -416,6 +417,7 @@ pub struct Look {
     pub glass_tint: f32,
     pub text_size: SidebarTextSize,
     pub high_contrast: bool,
+    pub(crate) wallpaper: Option<Rc<crate::wallpaper::paint::Layer>>,
     ink: Option<Rc<Look>>,
     surface: Option<Rc<Look>>,
 }
@@ -528,19 +530,12 @@ impl Look {
 
     fn with_theme(state: &BrowserState, key: LookKey, theme: Theme, counted: bool) -> Self {
         let ink = theme.sidebar_ink();
-        let mut look = Look::painted(state, key.clone(), theme);
+        let mut look = Look::painted(state, key, theme);
         if counted && ink.dark() != look.dark {
             ardia_telemetry::counts::count("sidebar_ink_flips");
         }
         if ink != look.theme {
-            let mut tinted = Look::painted(state, key, ink);
-            tinted.p.surface_dark = look.p.surface_dark;
-            tinted.p.tooltip_fill = look.p.tooltip_fill;
-            tinted.p.tooltip_text = look.p.tooltip_text;
-            tinted.p.tooltip_ring = look.p.tooltip_ring;
-            tinted.p.glass_panel_tint = look.p.glass_panel_tint;
-            tinted.surface = Some(Rc::new(look.clone()));
-            look.ink = Some(Rc::new(tinted));
+            look.set_ink(state, ink);
         }
         look
     }
@@ -573,6 +568,7 @@ impl Look {
             dark,
             glass,
             text_size: state.settings.sidebar_text_size,
+            wallpaper: None,
             ink: None,
             surface: None,
         }
@@ -614,6 +610,7 @@ impl Look {
 
     pub fn same(&self, other: &Look) -> bool {
         self.key.same(&other.key)
+            && self.wallpaper.as_ref().map(Rc::as_ptr) == other.wallpaper.as_ref().map(Rc::as_ptr)
             && self.p == other.p
             && self.dark == other.dark
             && self.glass == other.glass

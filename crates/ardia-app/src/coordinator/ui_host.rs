@@ -22,6 +22,10 @@ fn plugin_route(
 }
 
 impl UiHost for AppCoordinator {
+    fn wallpapers(&self) -> &Arc<ardia_ui::wallpaper::Wallpapers> {
+        &self.wallpapers
+    }
+
     fn store(&self) -> &Arc<BrowserStore> {
         &self.store
     }

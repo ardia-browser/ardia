@@ -781,6 +781,17 @@
       "detected": false
     },
     {
+      "id": "import:wallpaper",
+      "source": "import",
+      "guard": "The desktop image picker reads one regular file up to 64 MiB. Decoders bound dimensions and memory. Only a re-encoded JPEG up to 2560 pixels per side and 3 MiB can be saved with local profile preferences. Restoring checks the file size and image dimensions again.",
+      "checks": [
+        "crates/ardia-ui/src/wallpaper/photo.rs#only_bounded_photos_can_be_imported_and_restored",
+        "crates/ardia-ui/src/wallpaper/photo.rs#orientation_is_baked_into_pixels_without_carrying_exif",
+        "crates/ardia-ui/src/wallpaper/tests.rs#local_photo_survives_switching_scenes_and_restarting_but_not_deletion"
+      ],
+      "detected": false
+    },
+    {
       "id": "import:files",
       "source": "import",
       "guard": "Native readers in packages/import (profile roots, ZIP sizes, extension metadata; C11, C12); a ZIP holds at most 10,000 entries, 1 GB an entry and 4 GB in all, no entry past 200 times its compressed size above 4 MB, members that run past the file or share bytes are refused, every member is inflated exactly and its CRC checked, and its links and traversing names are never read",

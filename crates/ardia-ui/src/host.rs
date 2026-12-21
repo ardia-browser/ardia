@@ -265,6 +265,7 @@ pub type ConditionalDispatch =
 
 pub trait UiHost: Send + Sync + 'static {
     fn store(&self) -> &Arc<BrowserStore>;
+    fn wallpapers(&self) -> &Arc<crate::wallpaper::Wallpapers>;
     fn dispatch(&self, action: Action);
     fn conditional_dispatch(&self) -> ConditionalDispatch {
         let store = Arc::clone(self.store());

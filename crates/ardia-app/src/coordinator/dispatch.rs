@@ -264,6 +264,7 @@ impl AppCoordinator {
                 shared_engine,
                 shared_containers,
             } => {
+                self.delete_wallpaper(&profile);
                 for container in shared_containers {
                     self.delete_container_data(container);
                 }

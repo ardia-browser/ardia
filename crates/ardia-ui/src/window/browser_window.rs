@@ -5484,6 +5484,7 @@ impl BrowserWindowView {
             side_panel.is_some() && panel_motion.moving,
             window,
         );
+        self.sync_wallpaper(&browser, root_replaced, window, cx);
         self.pager_tint(window, cx, now);
         let strip_cover = layout.strip_cover(strip_reveal.slide);
         let fading = self.sync_platform(&layout, strip_cover, window, cx, now);
@@ -5791,11 +5792,8 @@ impl BrowserWindowView {
         };
         crate::window::chrome_look::note(self.gpui_window, &chrome);
         crate::sidebar::hover_card::run_pending_leave(self.window_id.as_str(), window, cx);
-        let backdrop_fallback = self.backdrop.fallback(window);
-        crate::sidebar::hover_card::note_painted_backdrop(
-            self.window_id.as_str(),
-            self.backdrop.panel_fallback(window),
-        );
+        let backdrop_fallback =
+            crate::wallpaper::paint::window_backdrop(&mut self.backdrop, &chrome, window);
         if crate::window::hover_hold::note(&chrome) {
             crate::sidebar::hover_card::interrupt_now(self.window_id.as_str(), window, cx);
             crate::sidebar::strip_hover::interrupt_now(self.window_id.as_str());

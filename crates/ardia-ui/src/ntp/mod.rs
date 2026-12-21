@@ -457,9 +457,9 @@ fn stock_new_tab_page(
             c.window.id.clone(),
             crate::onboarding::tour::Anchor::Page,
         ))
-        .when_some(power_up(c, tab, page, local), |this, layer| {
-            this.child(layer)
-        })
+        .children(
+            crate::wallpaper::paint::new_tab(c, tab).or_else(|| power_up(c, tab, page, local)),
+        )
         .when(show_heading, |this| this.child(incognito_heading(c, local)))
         .when(mark_room > 0.0, |this| {
             this.child(
@@ -481,7 +481,7 @@ fn stock_new_tab_page(
             if incognito {
                 div().into_any_element()
             } else {
-                personalize::PersonalizeCorner::new(c).into_any_element()
+                personalize::PersonalizeCorner::new(c, page).into_any_element()
             },
         ))
         .into_any_element()

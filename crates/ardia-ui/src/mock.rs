@@ -464,6 +464,7 @@ struct Recorded {
 }
 
 pub struct MockUiHost {
+    wallpapers: Arc<crate::wallpaper::Wallpapers>,
     store: Arc<BrowserStore>,
     recorded: Mutex<Recorded>,
     signal: HostSignal,
@@ -715,6 +716,7 @@ impl MockUiHost {
 
     pub fn new(store: Arc<BrowserStore>) -> Arc<Self> {
         Arc::new(MockUiHost {
+            wallpapers: Arc::default(),
             store,
             recorded: Mutex::new(Recorded {
                 find_matches: 3,
@@ -1619,6 +1621,10 @@ impl UiHost for MockUiHost {
         }
         let _ = answer.send(result);
         Some(reply)
+    }
+
+    fn wallpapers(&self) -> &Arc<crate::wallpaper::Wallpapers> {
+        &self.wallpapers
     }
 
     fn store(&self) -> &Arc<BrowserStore> {

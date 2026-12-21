@@ -1,3 +1,5 @@
+mod background;
+
 use crate::primitives::a11y::Accessible;
 use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
@@ -13,7 +15,7 @@ use gpui::{
 
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::{IconButton, RadioLook, Segmented, radio, tooltip};
+use crate::primitives::controls::{IconButton, PushButton, RadioLook, Segmented, radio, tooltip};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::space;
@@ -37,6 +39,7 @@ pub const SIDE: &str = "Sidebar on the";
 
 struct PersonalizeUi {
     open: bool,
+    background: bool,
     selected: usize,
     focus: gpui::FocusHandle,
 }
@@ -52,6 +55,8 @@ pub fn open_on_launch(cx: &mut App) {
 #[derive(IntoElement)]
 pub struct PersonalizeCorner {
     window: WindowId,
+    page: crate::window::layout::Rect,
+    window_aspect: f32,
     profile: Option<ProfileId>,
     chosen: Option<ProfileColor>,
     stored: Option<ardia_theme::ProfileTheme>,
@@ -66,7 +71,11 @@ pub struct PersonalizeCorner {
 }
 
 impl PersonalizeCorner {
-    pub fn new(c: &Chrome) -> Self {
+    fn panel_width(&self) -> f32 {
+        (self.page.w - INSET * 2.).clamp(0., PANEL_WIDTH)
+    }
+
+    pub fn new(c: &Chrome, page: crate::window::layout::Rect) -> Self {
         let profile = c.window.profile_id.clone();
         let shown = c.state.profile(profile.as_str());
         let stored = shown.and_then(|p| p.theme.as_deref().cloned());
@@ -77,6 +86,8 @@ impl PersonalizeCorner {
             .map(|shown| shown.color.preset());
         PersonalizeCorner {
             window: c.window.id.clone(),
+            page,
+            window_aspect: c.layout.width / c.layout.height.max(1.),
             profile: c.state.profile(profile.as_str()).map(|_| profile),
             chosen,
             stored,
@@ -416,14 +427,27 @@ fn theme_editor(
 
 fn panel(
     corner: &PersonalizeCorner,
-    selected: usize,
     ui: gpui::Entity<PersonalizeUi>,
-    focus: gpui::FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
     close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let p = &corner.p;
-    let side_on = corner.layout == TabLayout::Sidebar;
-    let side_emit = corner.emit.clone();
+    let focus = ui.read(cx).focus.clone();
+    let bottom = INSET + BUTTON + PANEL_GAP_ABOVE_BUTTON;
+    let (id, body) = if ui.read(cx).background
+        && let Some(profile) = &corner.profile
+    {
+        (
+            "background-scroll",
+            background::body(corner, profile, ui, window, cx),
+        )
+    } else {
+        (
+            "appearance-scroll",
+            appearance(corner, ui.read(cx).selected, ui),
+        )
+    };
     let catcher = crate::primitives::controls::PushButton::press_target(
         "personalize-catcher",
         "Close Personalize",
@@ -440,8 +464,8 @@ fn panel(
         .debug_selector(|| "personalize-panel".into())
         .absolute()
         .right(px(INSET))
-        .bottom(px(INSET + BUTTON + PANEL_GAP_ABOVE_BUTTON))
-        .w(px(PANEL_WIDTH))
+        .bottom(px(bottom))
+        .w(px(corner.panel_width()))
         .occlude()
         .track_focus(&focus)
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -451,6 +475,31 @@ fn panel(
             cx.stop_propagation();
         })
         .p(px(PANEL_PAD))
+        .child(
+            div()
+                .id(id)
+                .max_h(px((corner.page.h - bottom - INSET - 2. * PANEL_PAD).max(0.)))
+                .overflow_y_scroll()
+                .child(body),
+        );
+    div()
+        .absolute()
+        .inset_0()
+        .child(catcher)
+        .child(sheet)
+        .into_any_element()
+}
+
+fn appearance(
+    corner: &PersonalizeCorner,
+    selected: usize,
+    ui: gpui::Entity<PersonalizeUi>,
+) -> gpui::Div {
+    let p = &corner.p;
+    let side_on = corner.layout == TabLayout::Sidebar;
+    let side_emit = corner.emit.clone();
+    let show = ui.clone();
+    div()
         .flex()
         .flex_col()
         .gap(px(PANEL_PAD))
@@ -459,7 +508,27 @@ fn panel(
                 .flex()
                 .flex_col()
                 .gap(px(space::XS))
-                .child(TextRole::Title.apply(div()).text_color(p.text).child(TITLE))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .flex_wrap()
+                        .child(TextRole::Title.apply(div()).text_color(p.text).child(TITLE))
+                        .when(corner.profile.is_some(), |this| {
+                            this.child(
+                                PushButton::new("personalize-background", "Background", p)
+                                    .selector("personalize-background")
+                                    .icon(Icon::Photo)
+                                    .on_click(move |_, _, cx| {
+                                        show.update(cx, |ui, cx| {
+                                            ui.background = true;
+                                            cx.notify();
+                                        })
+                                    }),
+                            )
+                        }),
+                )
                 .child(
                     TextRole::Supporting
                         .apply(div())
@@ -571,13 +640,7 @@ fn panel(
                                 ),
                         ),
                 ),
-        );
-    div()
-        .absolute()
-        .inset_0()
-        .child(catcher)
-        .child(sheet)
-        .into_any_element()
+        )
 }
 
 impl RenderOnce for PersonalizeCorner {
@@ -590,13 +653,12 @@ impl RenderOnce for PersonalizeCorner {
             cx,
             |_, cx| PersonalizeUi {
                 open: cx.has_global::<OpenOnLaunch>(),
+                background: false,
                 selected: 0,
                 focus: cx.focus_handle(),
             },
         );
         let open = state.read(cx).open;
-        let selected = state.read(cx).selected;
-        let panel_focus = state.read(cx).focus.clone();
         let editor_ui = state.clone();
         let p = self.p;
         let toggle = state.clone();
@@ -607,18 +669,12 @@ impl RenderOnce for PersonalizeCorner {
             .inset_0()
             .when(open, |this| {
                 this.child(
-                    gpui::deferred(panel(
-                        &self,
-                        selected,
-                        editor_ui,
-                        panel_focus,
-                        move |_, cx| {
-                            close.update(cx, |open, cx| {
-                                open.open = false;
-                                cx.notify();
-                            })
-                        },
-                    ))
+                    gpui::deferred(panel(&self, editor_ui, window, cx, move |_, cx| {
+                        close.update(cx, |open, cx| {
+                            open.open = false;
+                            cx.notify();
+                        })
+                    }))
                     .with_priority(PANEL_PRIORITY),
                 )
             })
@@ -642,6 +698,7 @@ impl RenderOnce for PersonalizeCorner {
                     cx.stop_propagation();
                     toggle.update(cx, |open, cx| {
                         open.open = !open.open;
+                        open.background = false;
                         cx.notify();
                     })
                 })

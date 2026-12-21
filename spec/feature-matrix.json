@@ -124,6 +124,13 @@
       "iphone": "implemented",
       "android": "implemented"
     },
+    "new-tab-wallpapers": {
+      "title": "Per-profile New Tab backgrounds and window tint",
+      "core": "ardia-ui",
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
     "omnibox": {
       "title": "Omnibox URL safety, ranking, and inline completion",
       "core": "ardia-omnibox",

@@ -190,6 +190,7 @@ pub fn floating_card(
                     .painted(painted),
             ),
         )
+        .children(crate::wallpaper::paint::chrome(look, radius))
         .child(body)
         .child(raised_rim(look, radius, elevation))
 }

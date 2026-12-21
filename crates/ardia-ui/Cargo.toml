@@ -22,6 +22,7 @@ ardia-dev-dylib = { workspace = true, optional = true }
 ardia-theme.workspace = true
 ardia-state.workspace = true
 ardia-engine.workspace = true
+ardia-fs.workspace = true
 ardia-telemetry.workspace = true
 ardia-profile.workspace = true
 ardia-shell.workspace = true
@@ -58,10 +59,10 @@ serde_json.workspace = true
 ardia-theme = { workspace = true, features = ["test-hooks"] }
 gpui = { workspace = true, features = ["test-support"] }
 proptest = "1"
+tempfile = "3"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui_platform = { workspace = true, features = ["test-support", "font-kit"] }
-tempfile = "3"
 
 [[test]]
 name = "shots"

@@ -1542,12 +1542,14 @@ pub fn split_view(
         .children(panes.into_iter().map(|(tab, rect, content)| {
             let emit = c.emit.clone();
             let focus = tab.clone();
+            let (content, has_lower_toolbar) =
+                crate::content::toolbar::lower_pane(c, &tab, rect, content);
+            let clip_top = toolbar <= 0.0
+                || (rect.y > 0.5
+                    && (!has_lower_toolbar || gpui::BorderStyle::CONTINUOUS_EXTENT <= 1.0));
             div()
                 .id(SharedString::from(format!("pane:{tab}")))
-                .debug_selector({
-                    let tab = tab.clone();
-                    move || format!("pane:{tab}")
-                })
+                .debug_selector(move || format!("pane:{tab}"))
                 .group(PANE_GROUP)
                 .absolute()
                 .left(px(rect.x))
@@ -1555,9 +1557,7 @@ pub fn split_view(
                 .w(px(rect.w))
                 .h(px(rect.h))
                 .rounded_b(px(radius))
-                .when(rect.y > 0.5 || toolbar <= 0.0, |this| {
-                    this.rounded_t(px(radius))
-                })
+                .when(clip_top, |this| this.rounded_t(px(radius)))
                 .overflow_hidden()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     emit.send(
@@ -1566,7 +1566,7 @@ pub fn split_view(
                         cx,
                     );
                 })
-                .child(crate::content::toolbar::lower_pane(c, &tab, rect, content))
+                .child(content)
         }))
         .children(
             separator_rects(&rects, &dividers, framed, Raster::of(c))

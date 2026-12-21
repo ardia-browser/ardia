@@ -337,3 +337,29 @@ fn keyboard_steps_skip_colors_that_are_gone() {
     let lighter = stepped(&one, Part::Lightness(0), "right", false, false).expect("a step");
     assert_eq!(lighter.look.stops.len(), 1);
 }
+
+#[test]
+fn turning_a_stored_corner_color_keeps_it_on_the_pad_and_matching_its_hue() {
+    let mut cornered = preset_starting_theme(ProfileColor::Blue.spec().swatch);
+    let stop = &mut cornered.look.stops[0];
+    let lightness = stop_lightness(stop);
+    (stop.x, stop.y) = (1., 1.);
+    for key in ["right", "left", "end"] {
+        let turned = stepped(&cornered, Part::Color(0), key, false, false).expect("a step");
+        let stop = turned.look.stops[0];
+        assert!(
+            (stop.x - 0.5).hypot(stop.y - 0.5) <= 0.5 + 1e-9,
+            "{key}: the color stays on the pad at ({}, {})",
+            stop.x,
+            stop.y
+        );
+        assert_eq!(
+            stop.color,
+            ThemeColor {
+                a: stop.color.a,
+                ..pad_color(stop.x, stop.y, lightness)
+            },
+            "{key}: the stored position and color describe the same hue"
+        );
+    }
+}

@@ -1168,6 +1168,14 @@ fn noise_slider_at_zero_preserves_untouched_clears_unsaved_and_keeps_synced_them
         v.run_until_parked();
         assert!(theme_of(&browser.host, &profile).is_none());
 
+        click_at(&mut v, high);
+        assert!(
+            theme_of(&browser.host, &profile).is_some_and(|theme| theme.look.grain > 0.9),
+            "releasing on the grain track saves the grain"
+        );
+        set_theme(&browser.host, &profile, None);
+        v.run_until_parked();
+
         let sync_zero =
             |v: &mut VisualTestContext, rect: Bounds<Pixels>, want: &Arc<ProfileTheme>| {
                 let z = point(rect.left() + px(1.), rect.center().y);

@@ -18,7 +18,7 @@ pub(crate) struct LiveTheme {
 impl gpui::Global for LiveTheme {}
 
 impl LiveTheme {
-    pub(super) fn show(
+    pub(crate) fn show(
         owner: gpui::EntityId,
         profile: &SharedString,
         draft: Arc<ProfileTheme>,
@@ -35,7 +35,7 @@ impl LiveTheme {
         });
     }
 
-    pub(super) fn clear(owner: gpui::EntityId, cx: &mut App) {
+    pub(crate) fn clear(owner: gpui::EntityId, cx: &mut App) {
         if cx
             .try_global::<Self>()
             .is_some_and(|live| live.owner == owner && live.draft.is_some())

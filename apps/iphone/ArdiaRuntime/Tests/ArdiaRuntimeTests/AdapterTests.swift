@@ -179,6 +179,69 @@ struct AdapterTests {
     pairings.remove()
     #expect(pairings.load() == nil)
   }
+
+  @Test("Private downloads stay out of the store yet remain previewable and removable in-app until Incognito ends")
+  func privateDownloadsInApp() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let downloads = scratch.root.appending(path: "Downloads", directoryHint: .isDirectory)
+    let privateRoot = scratch.root.appending(path: "PrivateDownloads", directoryHint: .isDirectory)
+    let source = scratch.root.appending(path: "secret.pdf")
+    try Data(count: 2048).write(to: source)
+    let center = DownloadCenter(directory: downloads, privateRoot: privateRoot)
+    let recorder = DownloadRecorder(runtime: runtime, forwardingTo: nil)
+    center.observer = recorder
+    let library = LiveLibrarySource(
+      runtime: runtime,
+      downloadsDirectory: downloads,
+      actions: LibraryActions(
+        cancelDownload: { center.cancel(activityID: $0) },
+        retryDownload: { _ in },
+        spaces: { SpacesState(sync: .off) },
+        privateDownloads: { LiveLibrarySource.privateItems(from: center) },
+        removePrivateDownloads: { center.removePrivate(ids: $0) }
+      )
+    )
+    let persistedOnly = LiveLibrarySource(runtime: runtime, downloadsDirectory: downloads, actions: .none)
+    let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    let first = await webView.startDownload(using: URLRequest(url: source))
+    center.track(first, isPrivate: true)
+    let firstID = try #require(center.items.first?.id)
+    let response = URLResponse(url: source, mimeType: "application/pdf", expectedContentLength: 2048, textEncodingName: nil)
+    let firstTarget = try #require(await center.download(first, decideDestinationUsing: response, suggestedFilename: "secret.pdf"))
+    try Data(count: 2048).write(to: firstTarget)
+    center.downloadDidFinish(first)
+
+    let listed = try await library.downloads()
+    #expect(listed.count == 1)
+    #expect(listed.first?.id == firstID.uuidString.lowercased())
+    #expect(listed.first?.state == .finished)
+    #expect(listed.first?.fileURL == firstTarget.resolvingSymlinksInPath().standardizedFileURL)
+    #expect(try await persistedOnly.downloads().isEmpty)
+    #expect(LiveNotifications.finishedFile(for: firstID, in: center) == firstTarget.resolvingSymlinksInPath().standardizedFileURL)
+    #expect(LiveNotifications.finishedFile(for: firstID, in: center, allowPrivate: false) == nil)
+
+    try await library.removeDownloads(ids: [firstID.uuidString.lowercased()])
+    #expect(try await library.downloads().isEmpty)
+    #expect(LiveNotifications.finishedFile(for: firstID, in: center) == nil)
+    #expect(!FileManager.default.fileExists(atPath: firstTarget.path(percentEncoded: false)))
+
+    let second = await webView.startDownload(using: URLRequest(url: source))
+    center.track(second, isPrivate: true)
+    let secondID = try #require(center.items.first?.id)
+    let secondTarget = try #require(await center.download(second, decideDestinationUsing: response, suggestedFilename: "second.pdf"))
+    try Data(count: 2048).write(to: secondTarget)
+    center.downloadDidFinish(second)
+    #expect(try await library.downloads().map(\.id) == [secondID.uuidString.lowercased()])
+
+    center.forgetPrivate()
+    #expect(try await library.downloads().isEmpty)
+    #expect(LiveNotifications.finishedFile(for: secondID, in: center) == nil)
+    #expect(!FileManager.default.fileExists(atPath: secondTarget.path(percentEncoded: false)))
+    await center.waitForCleanup()
+    await runtime.close()
+  }
 }
 
 @Suite("Adapter rules with fakes")

@@ -124,7 +124,14 @@ public final class LiveNotifications: NSObject {
         return
       }
     case .showDownloadInFiles(let id):
-      guard let folder = finishedFile(id) ?? DownloadCenter.standardDirectory(),
+      if downloads.items.contains(where: { $0.id == id && $0.isPrivate }) {
+        guard let file = finishedFile(id), await present(file) else {
+          showDownloads(model)
+          return
+        }
+        return
+      }
+      guard let folder = finishedFile(id, allowPrivate: false) ?? DownloadCenter.standardDirectory(),
         let url = URL(string: "shareddocuments://" + folder.path(percentEncoded: true))
       else { return }
       let opened = await UIApplication.shared.open(url)
@@ -152,13 +159,12 @@ public final class LiveNotifications: NSObject {
     model.send(.present(.library(.downloads)))
   }
 
-  private func finishedFile(_ id: UUID) -> URL? {
-    guard let directory = DownloadCenter.standardDirectory()?.standardizedFileURL,
-      let item = downloads.items.first(where: { $0.id == id }), case .finished(let file) = item.phase
-    else { return nil }
-    let standard = file.standardizedFileURL
-    guard standard.deletingLastPathComponent() == directory, FileManager.default.fileExists(atPath: standard.path(percentEncoded: false)) else { return nil }
-    return standard
+  static func finishedFile(for id: UUID, in downloads: DownloadCenter, allowPrivate: Bool = true) -> URL? {
+    downloads.finishedFile(for: id, allowPrivate: allowPrivate)
+  }
+
+  private func finishedFile(_ id: UUID, allowPrivate: Bool = true) -> URL? {
+    Self.finishedFile(for: id, in: downloads, allowPrivate: allowPrivate)
   }
 
   private func present(_ file: URL) async -> Bool {

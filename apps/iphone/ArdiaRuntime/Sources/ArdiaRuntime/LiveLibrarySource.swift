@@ -1,6 +1,7 @@
 import ArdiaCoreKit
 import ArdiaLibrary
 import ArdiaShell
+import ArdiaWeb
 import Foundation
 
 nonisolated public enum LibraryProblem: Error, Hashable, Sendable {
@@ -253,10 +254,45 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
       fileURL: file.flatMap { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) ? $0 : nil })
   }
 
+  @MainActor static func privateItems(from downloads: DownloadCenter, wallClock: Date = .now) -> [DownloadItem] {
+    let uptime = downloads.currentUptime
+    return downloads.items.compactMap { item in
+      guard item.isPrivate else { return nil }
+      let state: ArdiaLibrary.DownloadState
+      let failure: String?
+      switch item.phase {
+      case .running:
+        state = .running
+        failure = nil
+      case .finished:
+        state = .finished
+        failure = nil
+      case .failed(let reason):
+        state = .failed
+        failure = reason == .cancelled ? String(localized: "Cancelled") : reason.detail
+      }
+      let startedAt = wallClock.addingTimeInterval(item.startedAt - uptime)
+      let finishedAt = item.finishedAt.map { wallClock.addingTimeInterval($0 - uptime) }
+      return DownloadItem(
+        id: item.id.uuidString.lowercased(),
+        fileName: shownFileName(name: item.name),
+        mimeType: nil,
+        expectedBytes: item.expected,
+        receivedBytes: item.received,
+        state: state,
+        failure: failure,
+        startedAt: startedAt,
+        finishedAt: finishedAt,
+        fileURL: downloads.finishedFile(for: item.id)
+      )
+    }
+  }
+
   public func downloads() async throws -> [DownloadItem] {
     let client = try await client()
     do {
-      return try await client.downloads.page(before: nil, limit: Self.pageLimit).map { Self.item($0, directory: downloadsDirectory) }
+      let persisted = try await client.downloads.page(before: nil, limit: Self.pageLimit).map { Self.item($0, directory: downloadsDirectory) }
+      return persisted + actions.privateDownloads()
     } catch {
       throw failed(error)
     }
@@ -264,9 +300,12 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
 
   public func removeDownloads(ids: [String]) async throws {
     guard !ids.isEmpty else { return }
+    let removedPrivate = actions.removePrivateDownloads(ids)
+    let remaining = ids.filter { !removedPrivate.contains($0.lowercased()) }
+    guard !remaining.isEmpty else { return }
     let client = try await client()
     do {
-      _ = try await client.downloads.remove(ids: ids)
+      _ = try await client.downloads.remove(ids: remaining)
     } catch {
       throw failed(error)
     }
@@ -299,17 +338,23 @@ public struct LibraryActions: Sendable {
   public var retryDownload: @MainActor @Sendable (URL) -> Void
   public var bookmarks: @MainActor @Sendable () -> [ViewBookmark]?
   public var spaces: @MainActor @Sendable () -> SpacesState
+  public var privateDownloads: @MainActor @Sendable () -> [DownloadItem]
+  public var removePrivateDownloads: @MainActor @Sendable ([String]) -> Set<String>
 
   public init(
     cancelDownload: @escaping @MainActor @Sendable (String) -> Void,
     retryDownload: @escaping @MainActor @Sendable (URL) -> Void,
     bookmarks: @escaping @MainActor @Sendable () -> [ViewBookmark]? = { nil },
-    spaces: @escaping @MainActor @Sendable () -> SpacesState
+    spaces: @escaping @MainActor @Sendable () -> SpacesState,
+    privateDownloads: @escaping @MainActor @Sendable () -> [DownloadItem] = { [] },
+    removePrivateDownloads: @escaping @MainActor @Sendable ([String]) -> Set<String> = { _ in [] }
   ) {
     self.cancelDownload = cancelDownload
     self.retryDownload = retryDownload
     self.bookmarks = bookmarks
     self.spaces = spaces
+    self.privateDownloads = privateDownloads
+    self.removePrivateDownloads = removePrivateDownloads
   }
 
   public static let none = LibraryActions(cancelDownload: { _ in }, retryDownload: { _ in }, spaces: { SpacesState(sync: .off) })

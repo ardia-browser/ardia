@@ -88,6 +88,13 @@ public final class LiveServices {
         spaces: { [weak sync, weak deckSource] in
           guard let sync else { return SpacesState(sync: .off) }
           return ViewMapping.spaces(view: sync.view, health: sync.health, currentSpace: deckSource?.snapshot.currentSpaceId)
+        },
+        privateDownloads: { [weak web] in
+          guard let downloads = web?.downloads else { return [] }
+          return LiveLibrarySource.privateItems(from: downloads)
+        },
+        removePrivateDownloads: { [weak web] ids in
+          web?.downloads.removePrivate(ids: ids) ?? []
         }
       )
     )

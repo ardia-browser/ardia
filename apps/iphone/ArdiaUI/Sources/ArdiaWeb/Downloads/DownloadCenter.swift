@@ -22,6 +22,7 @@ public final class DownloadCenter: NSObject {
     public var expected: Int64?
     public var phase: Phase = .running
     public var site: String?
+    public var finishedAt: TimeInterval?
   }
 
   public private(set) var items: [Item] = []
@@ -34,6 +35,7 @@ public final class DownloadCenter: NSObject {
   @ObservationIgnored private let directory: URL?
   @ObservationIgnored private let privateRoot: URL?
   @ObservationIgnored private var privateSession = UUID()
+  @ObservationIgnored private var cleanup: Task<Void, Never>?
   @ObservationIgnored private let now: () -> TimeInterval
 
   public static let keptFailures = 20
@@ -45,13 +47,69 @@ public final class DownloadCenter: NSObject {
     self.directory = directory
     self.privateRoot = privateRoot
     self.now = now
-    if let privateRoot { Self.discard(privateRoot) }
+    super.init()
+    if let privateRoot {
+      let trash = Self.privateTrashDirectory(for: privateRoot)
+      Self.quarantine(privateRoot, into: trash)
+      cleanup = Self.sweep(trash, after: nil)
+    }
   }
 
-  nonisolated static func discard(_ folder: URL) {
-    let doomed = folder.deletingLastPathComponent().appending(path: "Discarded-\(UUID().uuidString)", directoryHint: .isDirectory)
-    guard (try? FileManager.default.moveItem(at: folder, to: doomed)) != nil else { return }
-    Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: doomed) }
+  nonisolated static func privateTrashDirectory(for privateRoot: URL) -> URL {
+    privateRoot.deletingLastPathComponent().appending(path: "\(privateRoot.lastPathComponent)-Discarded", directoryHint: .isDirectory)
+  }
+
+  @discardableResult
+  nonisolated static func quarantine(_ item: URL, into trash: URL) -> URL? {
+    let fm = FileManager.default
+    guard fm.fileExists(atPath: item.path(percentEncoded: false)) else { return nil }
+    do {
+      try fm.createDirectory(at: trash, withIntermediateDirectories: true)
+      let doomed = trash.appending(path: UUID().uuidString)
+      try fm.moveItem(at: item, to: doomed)
+      return doomed
+    } catch {
+      return nil
+    }
+  }
+
+  nonisolated static func sweep(_ trash: URL, after previous: Task<Void, Never>?) -> Task<Void, Never>? {
+    guard previous != nil || FileManager.default.fileExists(atPath: trash.path(percentEncoded: false)) else { return nil }
+    return Task.detached(priority: .utility) {
+      if let previous { await previous.value }
+      let fm = FileManager.default
+      guard let entries = try? fm.contentsOfDirectory(at: trash, includingPropertiesForKeys: nil) else { return }
+      for entry in entries {
+        try? fm.removeItem(at: entry)
+      }
+    }
+  }
+
+  private func discard(_ item: URL) {
+    guard let privateRoot else { return }
+    let trash = Self.privateTrashDirectory(for: privateRoot)
+    guard Self.quarantine(item, into: trash) != nil else { return }
+    cleanup = Self.sweep(trash, after: cleanup)
+  }
+
+  func waitForCleanup() async {
+    if let cleanup { await cleanup.value }
+  }
+
+  public var currentUptime: TimeInterval { now() }
+
+  public func finishedFile(for id: UUID, allowPrivate: Bool = true) -> URL? {
+    guard let item = items.first(where: { $0.id == id }),
+      allowPrivate || !item.isPrivate,
+      case .finished(let file) = item.phase,
+      let directory = folder(isPrivate: item.isPrivate)
+    else { return nil }
+    let expected = directory.resolvingSymlinksInPath().standardizedFileURL
+    let standard = file.resolvingSymlinksInPath().standardizedFileURL
+    guard standard.deletingLastPathComponent() == expected,
+      FileManager.default.fileExists(atPath: standard.path(percentEncoded: false))
+    else { return nil }
+    return standard
   }
 
   public nonisolated static func privateDirectory() -> URL? {
@@ -122,6 +180,25 @@ public final class DownloadCenter: NSObject {
     finish(id, phase: .failed(.cancelled))
   }
 
+  @discardableResult
+  public func removePrivate(ids: [String]) -> Set<String> {
+    let targets = Set(ids.compactMap(UUID.init(uuidString:)))
+    guard !targets.isEmpty else { return [] }
+    var removed: Set<String> = []
+    for entry in downloads.values where entry.isPrivate && targets.contains(entry.id) {
+      entry.download.cancel { _ in }
+      progressWatches[entry.id]?.forEach { $0.invalidate() }
+      progressWatches[entry.id] = nil
+    }
+    downloads = downloads.filter { !($0.value.isPrivate && targets.contains($0.value.id)) }
+    for item in items where item.isPrivate && targets.contains(item.id) {
+      removed.insert(item.id.uuidString.lowercased())
+      if let file = finishedFile(for: item.id) { discard(file) }
+    }
+    items.removeAll { $0.isPrivate && targets.contains($0.id) }
+    return removed
+  }
+
   public func forgetPrivate() {
     for entry in downloads.values where entry.isPrivate {
       entry.download.cancel { _ in }
@@ -130,7 +207,7 @@ public final class DownloadCenter: NSObject {
     }
     downloads = downloads.filter { !$0.value.isPrivate }
     items.removeAll(where: \.isPrivate)
-    if let privateFolder { Self.discard(privateFolder) }
+    if let privateFolder { discard(privateFolder) }
     privateSession = UUID()
   }
 
@@ -158,7 +235,9 @@ public final class DownloadCenter: NSObject {
     observer?.downloadChanged(items[index])
     switch phase {
     case .finished:
-      lastFinishedAt = now()
+      let finished = now()
+      items[index].finishedAt = finished
+      lastFinishedAt = finished
     case .failed(let reason) where reason != .cancelled:
       unseenFailures += 1
       onFailure?(items[index].name, reason)

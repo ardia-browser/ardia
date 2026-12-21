@@ -9,7 +9,7 @@ import Testing
     let storage = InMemorySettingsStorage()
     #expect(storage.choice(.autoArchiveInterval, as: TabArchiveInterval.self) == .day)
     #expect(storage.choice(.nightShade, as: NightShadeMode.self) == .disabled)
-    #expect(storage.choice(.schemeChoice, as: SchemeChoice.self) == .matchMac)
+    #expect(storage.choice(.schemeChoice, as: SchemeChoice.self) == .system)
     #expect(storage.bool(.searchSuggestions))
     #expect(!storage.bool(.deckGrid))
     #expect(storage.number(.mediaSkipSeconds) == 15)

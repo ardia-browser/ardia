@@ -21,6 +21,7 @@ pub mod forget;
 pub mod fresh_tab;
 pub mod frozen_page;
 pub mod full_screen_restore;
+pub mod gesture_trail;
 pub mod hover_hold;
 pub mod layout;
 pub mod leaving_key;

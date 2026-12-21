@@ -315,6 +315,7 @@ source_set("linux") {
     "ac_linux_app_activation.h",
     "ac_linux_appearance.h",
     "ac_linux_pointer_regions.h",
+    "ac_linux_mouse_gestures.h",
     "ac_linux_report.cc",
     "ac_linux_report.h",
     "ac_linux_sidebar_edge.h",

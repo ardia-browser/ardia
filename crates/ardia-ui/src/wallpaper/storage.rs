@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::{Result, ensure};
+use ardia_state::settled::Settled;
 use ardia_state::{DataDir, ProfileId};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 
 use super::Entry;
 use super::model::{Picture, Preferences, Selection};
@@ -16,6 +18,34 @@ pub struct Wallpapers {
     dir: Option<DataDir>,
     pub(super) entries: Mutex<HashMap<ProfileId, Entry>>,
     io: Mutex<()>,
+    writes: Mutex<Writes>,
+    settled: Condvar,
+}
+
+#[derive(Default)]
+struct Writes {
+    running: usize,
+    failed: bool,
+}
+
+pub(super) struct Write {
+    store: Arc<Wallpapers>,
+    failed: bool,
+}
+
+impl Write {
+    pub(super) fn done(mut self, ok: bool) {
+        self.failed = !ok;
+    }
+}
+
+impl Drop for Write {
+    fn drop(&mut self) {
+        let mut writes = self.store.writes.lock();
+        writes.running -= 1;
+        writes.failed |= self.failed;
+        self.store.settled.notify_all();
+    }
 }
 
 fn filename(profile: &ProfileId) -> String {
@@ -37,6 +67,24 @@ impl Wallpapers {
 
     pub(super) fn persistent(&self) -> bool {
         self.dir.is_some()
+    }
+
+    pub(super) fn begin_write(self: &Arc<Self>) -> Write {
+        self.writes.lock().running += 1;
+        Write {
+            store: self.clone(),
+            failed: true,
+        }
+    }
+
+    pub fn saved_by(&self, deadline: Instant) -> Settled {
+        let mut writes = self.writes.lock();
+        while writes.running > 0 {
+            if self.settled.wait_until(&mut writes, deadline).timed_out() {
+                break;
+            }
+        }
+        Settled::of(writes.running == 0, !writes.failed)
     }
 
     pub(super) fn load(&self, profile: &ProfileId) -> Result<Selection> {
@@ -90,13 +138,17 @@ impl Wallpapers {
         self.entries.lock().remove(profile);
         let name = filename(profile);
         let store = self.clone();
+        let write = self.begin_write();
         move || {
             let _serial = store.io.lock();
-            if let Some(dir) = &store.dir
-                && dir.remove(&name).is_err()
-            {
+            let removed = store
+                .dir
+                .as_ref()
+                .is_none_or(|dir| dir.remove(&name).is_ok());
+            if !removed {
                 log::warn!("Could not remove a profile wallpaper");
             }
+            write.done(removed);
         }
     }
 }

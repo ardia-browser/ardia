@@ -180,6 +180,7 @@ fn persist_and_stop_by(
     let services = coordinator.stop_sync_by(deadline);
     let history = crate::webkit::page::history_saved_by(deadline);
     let app_icon = crate::app_icon_choice::saved_by(deadline);
+    let wallpapers = ardia_ui::host::UiHost::wallpapers(coordinator.as_ref()).saved_by(deadline);
     let stored = if store_saving {
         stored_rx.recv_timeout(left()).unwrap_or(Settled::RUNNING)
     } else {
@@ -189,15 +190,16 @@ fn persist_and_stop_by(
     let required = services
         .and(history)
         .and(app_icon)
+        .and(wallpapers)
         .and(stored)
         .and(Settled::of(fenced, true));
     if !required.finished {
         log::warn!(
-            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, folder closed {fenced})"
+            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, wallpapers {wallpapers:?}, session {stored:?}, folder closed {fenced})"
         );
     } else if !required.succeeded {
         log::warn!(
-            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?})"
+            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, wallpapers {wallpapers:?}, session {stored:?})"
         );
         ardia_telemetry::counts::add(budget.failed_counter, 1);
     }

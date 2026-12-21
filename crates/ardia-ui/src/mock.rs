@@ -464,7 +464,7 @@ struct Recorded {
 }
 
 pub struct MockUiHost {
-    wallpapers: Arc<crate::wallpaper::Wallpapers>,
+    wallpapers: std::sync::OnceLock<Arc<crate::wallpaper::Wallpapers>>,
     store: Arc<BrowserStore>,
     recorded: Mutex<Recorded>,
     signal: HostSignal,
@@ -716,7 +716,7 @@ impl MockUiHost {
 
     pub fn new(store: Arc<BrowserStore>) -> Arc<Self> {
         Arc::new(MockUiHost {
-            wallpapers: Arc::default(),
+            wallpapers: std::sync::OnceLock::new(),
             store,
             recorded: Mutex::new(Recorded {
                 find_matches: 3,
@@ -1181,6 +1181,11 @@ impl MockUiHost {
             .insert(page.to_owned(), image);
     }
 
+    pub fn persist_wallpapers(&self, dir: &std::path::Path) {
+        let store = Arc::new(crate::wallpaper::Wallpapers::new(Some(dir)));
+        let _ = self.wallpapers.set(store);
+    }
+
     pub fn set_reader(&self, tab: TabId, reader: ReaderStatus) {
         self.recorded.lock().readers.insert(tab, reader);
     }
@@ -1624,7 +1629,7 @@ impl UiHost for MockUiHost {
     }
 
     fn wallpapers(&self) -> &Arc<crate::wallpaper::Wallpapers> {
-        &self.wallpapers
+        self.wallpapers.get_or_init(Arc::default)
     }
 
     fn store(&self) -> &Arc<BrowserStore> {

@@ -182,8 +182,11 @@ fn edit(
     cx.refresh_windows();
     if store.persistent() {
         let profile = profile.clone();
+        let write = store.begin_write();
         let work = cx.background_spawn(async move {
-            if store.save(&profile, &revision).is_err()
+            let saved = store.save(&profile, &revision).is_ok();
+            write.done(saved);
+            if !saved
                 && let Some(entry) = store.entries.lock().get_mut(&profile)
                 && Arc::ptr_eq(&entry.revision, &revision)
             {

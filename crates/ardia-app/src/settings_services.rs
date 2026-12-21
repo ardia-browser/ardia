@@ -401,6 +401,20 @@ impl AppCoordinator {
         });
     }
 
+    pub(crate) fn note_hidden_filters_changed(&self, profile: &ProfileId) {
+        let owner = self
+            .store
+            .snapshot()
+            .profiles
+            .get(profile)
+            .and_then(|p| p.data_id.clone())
+            .map(ProfileId::new)
+            .unwrap_or_else(|| profile.clone());
+        if let Some(engine) = crate::sync_engine::ui_bridge::running(self) {
+            engine.note_hidden_filters_changed(&owner);
+        }
+    }
+
     pub(crate) fn hidden_elements_changed_for_settings(&self) {
         let stale: Vec<SettingsQuery> = self
             .bridge
@@ -458,12 +472,14 @@ impl AppCoordinator {
         };
         let (answer, reply) = oneshot::channel();
         let me = self.weak();
+        let profile = profile.clone();
         self.spawn(async move {
             let result = save.await;
             match &result {
                 Ok(_) => {
                     ardia_telemetry::counts::count("content_blocker_user_filters_saved");
                     if let Some(me) = me.upgrade() {
+                        me.note_hidden_filters_changed(&profile);
                         me.hidden_elements_changed_for_settings();
                         me.refresh_content_blocker();
                     }

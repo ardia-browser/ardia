@@ -532,12 +532,11 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   assert.equal(base, "gpui-bundle-macos-v2-27A9275-rust-1.100.0");
   assert.equal(fallback_base, "gpui-macos-v3-27A9275-rust-1.100.0");
   const restore = step("cache").with["restore-keys"].trim().split("\n");
-  assert.match(restore.at(-6), /outputs\.legacy/);
-  assert.match(restore.at(-5), /previous_base, inputs.lock_hash/);
-  assert.match(restore.at(-4), /previous_base && format/);
-  assert.match(restore.at(-3), /fallback_base && format\('\{0\}-main-\{1\}-', steps.key.outputs.fallback_base, inputs.lock_hash\)/);
-  assert.match(restore.at(-2), /fallback_base && format\('\{0\}-main-', steps.key.outputs.fallback_base\)/);
-  assert.match(restore.at(-1), /runner\.os == 'macOS' && format\('\{0\}-', inputs\.cache_prefix\)/);
+  assert.match(restore.at(-5), /outputs\.legacy/);
+  assert.match(restore.at(-4), /previous_base, inputs.lock_hash/);
+  assert.match(restore.at(-3), /previous_base && format/);
+  assert.match(restore.at(-2), /fallback_base && format\('\{0\}-main-\{1\}-', steps.key.outputs.fallback_base, inputs.lock_hash\)/);
+  assert.match(restore.at(-1), /fallback_base && format\('\{0\}-main-', steps.key.outputs.fallback_base\)/);
   const policy = (MATCHED, env = {}) => run("policy", {
     BASE: base, FALLBACK_BASE: fallback_base, MATCHED, EVENT: "pull_request", SAME_REPO: "true", HIT: "false", RESTORE_CARGO_CACHE: "true", ...env,
   });

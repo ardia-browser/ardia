@@ -253,6 +253,15 @@ test("every Windows app build links /DEBUG and keeps a matching PDB", () => {
   for (const call of releaseFiles) assert.match(call, /-AppDll "\$\{\{ runner\.temp \}\}\/win-bins\/ardia_app_host\.dll" -AppPdb "\$\{\{ runner\.temp \}\}\/win-bins\/ardia_app_host\.pdb"/);
 });
 
+test("every Windows job that runs app-symbols.mjs checks it out", () => {
+  const sources = WINDOWS_WORKFLOW.match(/WINDOWS_SOURCES: \|\n((?: {12}\S[^\n]*\n)+)/);
+  assert.ok(sources, "the build job's sparse source list");
+  assert.ok(sources[1].split("\n").map((line) => line.trim()).includes("/scripts/windows/app-symbols.mjs"), "the build job checks the DLL against its PDB");
+  const packaged = WINDOWS_WORKFLOW.match(/with: &windows-package-checkout\n[\s\S]*?sparse-checkout: \|\n((?: {12}\S[^\n]*\n)+)/);
+  assert.ok(packaged, "the package jobs' sparse checkout");
+  assert.ok(packaged[1].split("\n").map((line) => line.trim()).includes("/scripts/windows/app-symbols.mjs"), "release-files.ps1 packs the symbols with it");
+});
+
 test("Windows releases name, check and publish the symbols archive", () => {
   assert.match(RELEASE_FILES, /\[Parameter\(Mandatory = \$true\)\]\[string\]\$AppPdb/);
   assert.match(RELEASE_FILES, /"Ardia-\$\(\$stamped\.version\)-windows-\$Cpu-symbols\.zip"/);

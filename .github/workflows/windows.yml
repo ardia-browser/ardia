@@ -402,6 +402,7 @@ jobs:
             /scripts/windows/update-verify.ps1
             /scripts/windows/vc-runtime.ps1
             /scripts/windows/pe-imports.ps1
+            /scripts/windows/app-symbols.mjs
         run: |
           set -euo pipefail
           rm -f "$RUNNER_TEMP/sources.status"
@@ -716,6 +717,7 @@ jobs:
             /scripts/lib/pid.mjs
             /scripts/verify-packaged-features.mjs
             /scripts/windows/*.ps1
+            /scripts/windows/app-symbols.mjs
             /scripts/windows/installer/
             /scripts/windows/engine/prebuilt.json
             /scripts/windows/engine/inputs/Ardia.ico

@@ -5,12 +5,14 @@ nonisolated protocol SecretItems: Sendable {
   func read(_ item: KeychainItem) throws(KeychainProblem) -> Data
   func write(_ data: Data, to item: KeychainItem) throws(KeychainProblem)
   func delete(_ item: KeychainItem)
+  func accounts(in service: String) throws(KeychainProblem) -> [String]
 }
 
 nonisolated struct KeychainSecretItems: SecretItems {
   func read(_ item: KeychainItem) throws(KeychainProblem) -> Data { try item.read() }
   func write(_ data: Data, to item: KeychainItem) throws(KeychainProblem) { try item.write(data) }
   func delete(_ item: KeychainItem) { item.delete() }
+  func accounts(in service: String) throws(KeychainProblem) -> [String] { try KeychainItem.accounts(in: service) }
 }
 
 nonisolated public struct SyncSecrets: Sendable {
@@ -50,12 +52,15 @@ nonisolated public struct SyncSecrets: Sendable {
       try await seal(entropy, deviceId: deviceId)
     } catch {
       switch error {
-      case .kept(.passcodeRequired): try items.write(entropy, to: .syncEntropy(deviceId: deviceId))
+      case .kept(.passcodeRequired):
+        try items.write(entropy, to: .syncEntropy(deviceId: deviceId))
+        return
       case .kept(.unavailable): throw .unavailable
       case .kept: throw .failed(errSecInternalComponent)
       case .unsaved(let problem): throw problem
       }
     }
+    try? deleteMatchingExpo { $0 == entropy }
   }
 
   enum SealFailure: Error {
@@ -69,6 +74,7 @@ nonisolated public struct SyncSecrets: Sendable {
     do {
       entropy = try readableEntropy(deviceId: deviceId)
     } catch .missing {
+      pruneMatchingExpo(deviceId: deviceId)
       return .nothing
     } catch {
       return .unsaved(error)
@@ -80,6 +86,11 @@ nonisolated public struct SyncSecrets: Sendable {
       case .kept(let problem): return .kept(problem)
       case .unsaved(let problem): return .unsaved(problem)
       }
+    }
+    do {
+      try deleteMatchingExpo(excluding: deviceId) { $0 == entropy }
+    } catch {
+      return .unsaved(error)
     }
     deleteReadable(deviceId: deviceId)
     return .moved
@@ -118,6 +129,39 @@ nonisolated public struct SyncSecrets: Sendable {
   private func deleteReadable(deviceId: String) {
     items.delete(.syncEntropy(deviceId: deviceId))
     items.delete(.expoSyncEntropy(deviceId: deviceId))
+  }
+
+  private func pruneMatchingExpo(deviceId: String) {
+    guard (try? items.read(.sealedSyncEntropy(deviceId: deviceId))) != nil,
+      let material = try? items.read(.syncMaterial(deviceId: deviceId))
+    else { return }
+    try? deleteMatchingExpo { candidate in
+      (try? materialOf(candidate)) == material
+    }
+  }
+
+  private func deleteMatchingExpo(excluding excluded: String? = nil, matching predicate: (Data) -> Bool) throws(KeychainProblem) {
+    let accounts = try items.accounts(in: KeychainItem.syncService)
+    var toDelete: [KeychainItem] = []
+    for account in accounts where account != excluded && KeychainItem.isExpoSyncAccount(account) {
+      let item = KeychainItem.expoSyncEntropy(deviceId: account)
+      let candidate: Data
+      do {
+        candidate = try items.read(item)
+      } catch .missing {
+        continue
+      } catch .unavailable {
+        throw .unavailable
+      } catch {
+        continue
+      }
+      if predicate(candidate) {
+        toDelete.append(item)
+      }
+    }
+    for item in toDelete {
+      items.delete(item)
+    }
   }
 
   private func legacyEntropy(deviceId: String, reason: String) async throws(VaultKeyProblem) -> Data {

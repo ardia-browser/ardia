@@ -39,6 +39,14 @@ struct SyncSecretsTests {
       state.withLock { _ = $0.items.removeValue(forKey: item) }
     }
 
+    func accounts(in service: String) throws(KeychainProblem) -> [String] {
+      let result: Result<[String], KeychainProblem> = state.withLock { stored in
+        if stored.locked { return .failure(.unavailable) }
+        return .success(Array(Set(stored.items.keys.filter { $0.service == service }.map(\.account))).sorted())
+      }
+      return try result.get()
+    }
+
     subscript(item: KeychainItem) -> Data? {
       state.withLock { $0.items[item] }
     }
@@ -240,6 +248,41 @@ struct SyncSecretsTests {
     items.state.withLock { $0.failing = [] }
     #expect(await secrets.migrate(deviceId: device) == .moved)
     #expect(items[expo] == nil)
+  }
+
+  @Test("Migration deletes a matching legacy Expo phrase kept under an older device ID without touching unrelated accounts")
+  func legacyExpoUnderPreviousDeviceIdRemovedOnMigrate() async throws {
+    let previousExpo = KeychainItem.expoSyncEntropy(deviceId: "phoneoldexpo00000000000000")
+    let unrelatedExpo = KeychainItem.expoSyncEntropy(deviceId: "phoneother0000000000000000")
+    let otherEntropy = Data((32..<64).map { UInt8($0) })
+    try items.write(entropy, to: legacy)
+    try items.write(entropy, to: previousExpo)
+    try items.write(otherEntropy, to: unrelatedExpo)
+
+    #expect(await secrets.migrate(deviceId: device) == .moved)
+    #expect(items[legacy] == nil)
+    #expect(items[previousExpo] == nil)
+    #expect(items[unrelatedExpo] == otherEntropy)
+    #expect(try secrets.startSecret(deviceId: device) == (try derived(entropy)))
+    #expect(try await secrets.entropy(deviceId: device, reason: "Fill") == entropy)
+  }
+
+  @Test("Saving a new pairing and running migration after sealing both delete a lingering matching Expo phrase")
+  func lingeringExpoCleanedOnSaveAndAlreadyMigratedLaunch() async throws {
+    let previousExpo = KeychainItem.expoSyncEntropy(deviceId: "phoneoldexpo00000000000000")
+    let unrelatedExpo = KeychainItem.expoSyncEntropy(deviceId: "phoneother0000000000000000")
+    let otherEntropy = Data((32..<64).map { UInt8($0) })
+    try items.write(entropy, to: previousExpo)
+    try items.write(otherEntropy, to: unrelatedExpo)
+
+    try await secrets.save(entropy: entropy, deviceId: device)
+    #expect(items[previousExpo] == nil)
+    #expect(items[unrelatedExpo] == otherEntropy)
+
+    try items.write(entropy, to: previousExpo)
+    #expect(await secrets.migrate(deviceId: device) == .nothing)
+    #expect(items[previousExpo] == nil)
+    #expect(items[unrelatedExpo] == otherEntropy)
   }
 
   @Test("When the Face ID key is gone, sync still starts and turning sync off removes every copy")

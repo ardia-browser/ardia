@@ -7,11 +7,18 @@ final class FakeKeychain: KeychainOperations {
   var stored: Data?
   var addStatus: OSStatus = errSecSuccess
   var updateStatus: OSStatus?
+  var matchingStatus: OSStatus = errSecItemNotFound
+  var matchingResult: Any?
   private(set) var calls: [String] = []
   private(set) var accessible: String?
 
   init(stored: Data? = nil) {
     self.stored = stored
+  }
+
+  func copyMatching(_ query: [String: Any]) -> (status: OSStatus, result: Any?) {
+    calls.append("copyMatching")
+    return (matchingStatus, matchingResult)
   }
 
   func update(_ query: [String: Any], _ changes: [String: Any]) -> OSStatus {
@@ -76,6 +83,7 @@ struct KeychainItemTests {
     final class Racing: KeychainOperations {
       let inner = FakeKeychain()
       var raced = false
+      func copyMatching(_ query: [String: Any]) -> (status: OSStatus, result: Any?) { inner.copyMatching(query) }
       func update(_ query: [String: Any], _ changes: [String: Any]) -> OSStatus { inner.update(query, changes) }
       func add(_ attributes: [String: Any]) -> OSStatus {
         if !raced {
@@ -103,5 +111,29 @@ struct KeychainItemTests {
   func syncEntropyAccounts() {
     #expect(KeychainItem.syncEntropy(deviceId: "dev1").account == "native:dev1")
     #expect(KeychainItem.expoSyncEntropy(deviceId: "dev1").account == "dev1")
+    #expect(KeychainItem.isExpoSyncAccount("dev1"))
+    #expect(!KeychainItem.isExpoSyncAccount("native:dev1"))
+    #expect(!KeychainItem.isExpoSyncAccount("material.dev1"))
+    #expect(!KeychainItem.isExpoSyncAccount("sealed.dev1"))
+    #expect(!KeychainItem.isExpoSyncAccount(""))
+  }
+
+  @Test("Listing accounts returns deduplicated sorted account names and maps missing to empty")
+  func listsServiceAccounts() throws {
+    let keychain = FakeKeychain()
+    #expect(try KeychainItem.accounts(in: KeychainItem.syncService, using: keychain) == [])
+
+    keychain.matchingStatus = errSecSuccess
+    keychain.matchingResult = [
+      [kSecAttrAccount as String: "old-device"],
+      [kSecAttrAccount as String: "native:new-device"],
+      [kSecAttrAccount as String: "old-device"],
+    ]
+    #expect(try KeychainItem.accounts(in: KeychainItem.syncService, using: keychain) == ["native:new-device", "old-device"])
+
+    keychain.matchingStatus = errSecInteractionNotAllowed
+    #expect(throws: KeychainProblem.unavailable) {
+      try KeychainItem.accounts(in: KeychainItem.syncService, using: keychain)
+    }
   }
 }

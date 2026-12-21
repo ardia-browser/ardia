@@ -20,7 +20,7 @@ pub(crate) mod popup_height;
 mod popup_lost;
 mod side_panel_close;
 
-pub(crate) use icons::TabActions;
+pub(crate) use icons::{ActionIconCache, TabActions};
 mod staging;
 
 pub(crate) use actions::PendingExtension;

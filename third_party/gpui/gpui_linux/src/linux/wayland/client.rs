@@ -3585,10 +3585,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     }
                     let position = state.mouse_location.unwrap();
                     let left_held = state.button_pressed == Some(MouseButton::Left);
-                    let start_move = state.fast_move_gate.moved(
-                        (f32::from(position.x), f32::from(position.y)),
-                        left_held,
-                    );
+                    let start_move = state
+                        .fast_move_gate
+                        .moved((f32::from(position.x), f32::from(position.y)), left_held);
                     let input = PlatformInput::MouseMove(MouseMoveEvent {
                         position,
                         pressed_button: state.button_pressed,

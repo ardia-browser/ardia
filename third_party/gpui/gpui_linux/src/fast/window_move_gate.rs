@@ -204,7 +204,10 @@ mod tests {
                 }
                 assert_eq!(gate.is_armed(), requested, "{trail:?}");
             }
-            let presses = trail.iter().filter(|step| matches!(step, Step::Press)).count();
+            let presses = trail
+                .iter()
+                .filter(|step| matches!(step, Step::Press))
+                .count();
             let unpressed_requests = trail
                 .iter()
                 .filter(|step| matches!(step, Step::Request))

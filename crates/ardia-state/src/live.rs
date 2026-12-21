@@ -254,6 +254,22 @@ pub struct PullRequestLabel {
     pub color: String,
 }
 
+impl PullRequestLabel {
+    fn cleaned<'a>(raw: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<Self> {
+        raw.into_iter()
+            .filter(|(name, color)| !name.trim().is_empty() && !color.trim().is_empty())
+            .take(20)
+            .map(|(name, color)| PullRequestLabel {
+                name: name.trim().to_owned(),
+                color: color.trim().trim_start_matches('#').to_owned(),
+            })
+            .filter(|label| {
+                label.color.len() == 6 && label.color.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestInfo {

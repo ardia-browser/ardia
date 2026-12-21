@@ -268,17 +268,10 @@ fn valid_pulls_item(it: &PullsPageItem) -> bool {
 }
 
 fn clean_labels(raw: &[PullsLabel]) -> Vec<PullRequestLabel> {
-    raw.iter()
-        .filter(|label| !label.name.trim().is_empty() && !label.color.trim().is_empty())
-        .take(20)
-        .map(|label| PullRequestLabel {
-            name: label.name.trim().to_owned(),
-            color: label.color.trim().trim_start_matches('#').to_owned(),
-        })
-        .filter(|label| {
-            label.color.len() == 6 && label.color.bytes().all(|b| b.is_ascii_hexdigit())
-        })
-        .collect()
+    PullRequestLabel::cleaned(
+        raw.iter()
+            .map(|label| (label.name.as_str(), label.color.as_str())),
+    )
 }
 
 pub fn map_pulls_page(page: &PullsPage, filters: LiveFilters) -> Vec<LiveItem> {

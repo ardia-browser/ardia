@@ -797,11 +797,87 @@ fn a_query_lists_what_github_search_would() {
     assert_eq!(listed("org:nobody"), Vec::<&str>::new());
 }
 
+fn labelled(item: LiveItem, names: &[&str]) -> LiveItem {
+    let mut item = item;
+    if let Some(pr) = item.pr.as_mut() {
+        pr.labels = names
+            .iter()
+            .map(|name| PullRequestLabel {
+                name: (*name).into(),
+                color: "ededed".into(),
+            })
+            .collect();
+    }
+    item
+}
+
+#[test]
+fn a_label_query_lists_what_github_search_would() {
+    let bug = labelled(pr("bug", "acme/one", "a", "main", 1), &["Bug"]);
+    let ui_bug = labelled(pr("ui_bug", "other/two", "b", "main", 2), &["bug", "ui"]);
+    let docs = labelled(pr("docs", "acme/three", "c", "main", 3), &["documentation"]);
+    let plain = pr("plain", "acme/four", "d", "main", 4);
+    let items = [bug, ui_bug, docs, plain];
+    let listed = |text: &str| -> Vec<&str> {
+        let query = PullRequestQuery::parse(text).expect(text);
+        items
+            .iter()
+            .filter(|it| query.lists(it))
+            .map(|it| it.id.as_str())
+            .collect()
+    };
+    assert_eq!(listed("label:bug"), ["bug", "ui_bug"]);
+    assert_eq!(listed("label:bug label:ui"), ["ui_bug"]);
+    assert_eq!(listed("label:ui,documentation"), ["ui_bug", "docs"]);
+    assert_eq!(listed("label:\"ui\",\"documentation\""), ["ui_bug", "docs"]);
+    assert_eq!(listed("-label:bug"), ["docs", "plain"]);
+    assert_eq!(listed("-label:bug,documentation"), ["plain"]);
+    assert_eq!(listed("org:acme label:bug"), ["bug"]);
+    assert_eq!(listed("label:bug -repo:other/two"), ["bug"]);
+    assert_eq!(listed("label:nobody"), Vec::<&str>::new());
+}
+
+#[test]
+fn github_details_carry_their_labels() {
+    assert!(details_query().contains("labels(first: 20) { nodes { name color } }"));
+    let raw = json!({
+        "id": "PR_7",
+        "number": 7,
+        "url": "https://github.com/acme/one/pull/7",
+        "repository": {"nameWithOwner": "acme/one"},
+        "author": {"login": "sam"},
+        "labels": {"nodes": [
+            {"name": " bug ", "color": "d73a4a"},
+            {"name": "ui", "color": "#00FF00"},
+            {"name": "", "color": "ffffff"},
+            {"name": "no colour", "color": "red"},
+            {"name": "no name field"}
+        ]}
+    });
+    let mapped = pr_item(&raw, Some(PullRequestSection::Review)).expect("a pr");
+    assert_eq!(
+        mapped.pr.expect("pr info").labels,
+        [
+            PullRequestLabel {
+                name: "bug".into(),
+                color: "d73a4a".into()
+            },
+            PullRequestLabel {
+                name: "ui".into(),
+                color: "00FF00".into()
+            },
+        ]
+    );
+}
+
 #[test]
 fn a_query_names_the_term_it_cannot_read() {
     for (text, term) in [
-        ("draft:false label:bug", "label:bug"),
-        ("-label:bug", "-label:bug"),
+        ("draft:false milestone:v1", "milestone:v1"),
+        ("-milestone:v1", "-milestone:v1"),
+        ("label:", "label:"),
+        ("label:bug,", "label:bug,"),
+        ("label:,bug", "label:,bug"),
         ("crash", "crash"),
         ("draft:maybe", "draft:maybe"),
         ("org:", "org:"),

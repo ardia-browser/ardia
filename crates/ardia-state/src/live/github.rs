@@ -8,7 +8,7 @@ pub use checks::latest_checks;
 
 use super::{
     CheckState, LiveError, LiveErrorKind, LiveItem, LiveSourceId, Mergeable, PullRequestCheck,
-    PullRequestInfo, PullRequestSection, ReviewState, StackInfo,
+    PullRequestInfo, PullRequestLabel, PullRequestSection, ReviewState, StackInfo,
 };
 
 const PR_FIELDS: &str = "
@@ -18,6 +18,7 @@ const PR_FIELDS: &str = "
     additions deletions changedFiles
     repository { nameWithOwner }
     author { login avatarUrl(size: 64) }
+    labels(first: 20) { nodes { name color } }
     comments { totalCount }
     reviewThreads(first: 50) { nodes { isResolved } }
     commits(last: 1) {
@@ -64,6 +65,16 @@ fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 
 fn number(value: &Value, key: &str) -> u64 {
     value.get(key).and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn labels_of(raw: &Value) -> Vec<PullRequestLabel> {
+    let nodes = raw.pointer("/labels/nodes").and_then(Value::as_array);
+    PullRequestLabel::cleaned(
+        nodes
+            .into_iter()
+            .flatten()
+            .filter_map(|node| Some((text(node, "name")?, text(node, "color")?))),
+    )
 }
 
 pub fn parse_time(text: &str) -> i64 {
@@ -166,7 +177,7 @@ pub fn pr_item(raw: &Value, section: Option<PullRequestSection>) -> Option<LiveI
         additions: number(raw, "additions"),
         deletions: number(raw, "deletions"),
         changed_files: number(raw, "changedFiles"),
-        labels: Vec::new(),
+        labels: labels_of(raw),
         stack: None,
     };
     Some(LiveItem {

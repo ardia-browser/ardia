@@ -1955,7 +1955,7 @@
  "Shown on Ardia's windows, in the taskbar and the app switcher.": "显示在 Ardia 的窗口、任务栏和应用切换器中。",
  "Shows a Search button over text you select.": "在选中的文字上方显示搜索按钮。",
  "Shows a card once 10 or more tabs go unused.": "达到 10 个闲置标签页时显示清理提示。",
- "Shows pull requests that match draft:, org:, user:, repo: and author:, as in GitHub's search. Put - in front to leave matches out.": "显示符合 draft:、org:、user:、repo: 和 author: 的拉取请求，写法与 GitHub 搜索相同。在前面加 - 可排除匹配项。",
+ "Shows pull requests that match draft:, org:, user:, repo:, author: and label:, as in GitHub's search. Put - in front to leave matches out.": "显示符合 draft:、org:、user:、repo:、author: 和 label: 的拉取请求，写法与 GitHub 搜索相同。在前面加 - 可排除匹配项。",
  "Shows the address over the middle of the page, like Arc.": "和 Arc 一样，在网页中央显示地址栏。",
  "Shows web pages from these sites inside its panels.": "在其面板中显示这些网站的网页。",
  "Shrink while scrolling": "滚动时收缩",

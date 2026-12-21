@@ -297,7 +297,7 @@ fn query_for(kind: LiveFolderKind, value: &Value) -> Result<String, ControlError
     }
     PullRequestQuery::parse(query).map_err(|UnknownTerm(term)| {
         bad(format!(
-            "\"{term}\" isn't a filter Ardia knows. Use draft:, org:, user:, repo: and author:, with - in front to leave matches out."
+            "\"{term}\" isn't a filter Ardia knows. Use draft:, org:, user:, repo:, author: and label:, with - in front to leave matches out."
         ))
     })?;
     Ok(query.to_owned())
@@ -611,7 +611,7 @@ pub const METHODS: &[SocketMethod] = &[
                 "authored": schema::bool("Pull requests you opened"),
                 "reviewRequests": schema::bool("Reviews asked of you")
             }), &[]),
-            "query": {"type": "string", "maxLength": MAX_QUERY, "description": "Which pull requests to list, in GitHub's search syntax: draft:, org:, user:, repo: and author:, with - in front to leave matches out; empty for all"},
+            "query": {"type": "string", "maxLength": MAX_QUERY, "description": "Which pull requests to list, in GitHub's search syntax: draft:, org:, user:, repo:, author: and label:, with - in front to leave matches out; empty for all"},
             "groupStacks": schema::bool("Group stacked pull requests"),
             "showCompleted": schema::bool("Show merged, closed and reviewed items for a while")
         }), &["folder"])
@@ -686,7 +686,10 @@ mod tests {
         assert_eq!(given(json!("")), Ok(String::new()));
         assert!(given(json!(null)).is_err());
         assert!(given(json!(["draft:false"])).is_err());
-        assert!(given(json!("label:bug")).is_err_and(|message| message.contains("label:bug")));
+        assert_eq!(given(json!("label:bug")), Ok("label:bug".to_owned()));
+        assert!(
+            given(json!("milestone:v1")).is_err_and(|message| message.contains("milestone:v1"))
+        );
         let at_most = "draft:true ".repeat(MAX_QUERY / 11) + "org:a";
         assert!(at_most.chars().count() <= MAX_QUERY);
         assert!(given(json!(at_most)).is_ok());

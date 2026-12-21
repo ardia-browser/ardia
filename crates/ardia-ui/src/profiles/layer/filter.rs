@@ -116,7 +116,7 @@ impl PeopleLayer {
                     .child(dialog_title(
                         "Custom Filter",
                         Some(
-                            "Shows pull requests that match draft:, org:, user:, repo: and author:, as in GitHub's search. Put - in front to leave matches out.".into(),
+                            "Shows pull requests that match draft:, org:, user:, repo:, author: and label:, as in GitHub's search. Put - in front to leave matches out.".into(),
                         ),
                         None,
                         p,

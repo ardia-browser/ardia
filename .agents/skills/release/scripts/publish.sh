@@ -19,7 +19,7 @@ root="$(git -C "$here" rev-parse --show-toplevel)"
 . "$root/scripts/release/windows-feeds.sh"
 . "$here/publish-lock.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/ac-publish.XXXXXX")"
-trap 'wait || true; release_lock; rm -rf "$work"' EXIT
+trap 'trap "" INT TERM HUP; wait || true; release_lock; rm -rf "$work"' EXIT
 trap 'exit 130' INT TERM HUP
 
 publish_arch() {

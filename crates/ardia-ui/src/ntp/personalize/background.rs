@@ -328,6 +328,7 @@ fn colors(target: &Target, tint: bool, value: u32, p: &Palette) -> Div {
 }
 
 fn gallery(target: &Target, panel: &Panel, p: &Palette) -> impl IntoElement {
+    let corner = px(radius::control());
     let scene = |morning| {
         img(wallpaper::scene(morning))
             .size_full()
@@ -339,10 +340,11 @@ fn gallery(target: &Target, panel: &Panel, p: &Palette) -> impl IntoElement {
         let choose = mode == Mode::Custom && panel.photo.is_none();
         let content = match mode {
             Mode::Default => icon(Icon::Palette, super::GLYPH, p.icon).into_any_element(),
-            Mode::Dawn => scene(false).into_any_element(),
-            Mode::Morning => scene(true).into_any_element(),
+            Mode::Dawn => scene(false).rounded(corner).into_any_element(),
+            Mode::Morning => scene(true).rounded(corner).into_any_element(),
             Mode::Solid => div()
                 .size_full()
+                .rounded(corner)
                 .bg(hsla(RgbaColor::hex(panel.prefs.color)))
                 .into_any_element(),
             Mode::Daily => div()
@@ -354,12 +356,17 @@ fn gallery(target: &Target, panel: &Panel, p: &Palette) -> impl IntoElement {
                         .min_w_0()
                         .h_full()
                         .overflow_hidden()
-                        .child(scene(morning))
+                        .child(if morning {
+                            scene(morning).rounded_r(corner)
+                        } else {
+                            scene(morning).rounded_l(corner)
+                        })
                 }))
                 .into_any_element(),
             Mode::Custom => match panel.photo.clone() {
                 Some(photo) => img(photo)
                     .size_full()
+                    .rounded(corner)
                     .object_fit(gpui::ObjectFit::Cover)
                     .into_any_element(),
                 None => icon(Icon::Photo, super::GLYPH, p.icon).into_any_element(),
@@ -387,7 +394,7 @@ fn gallery(target: &Target, panel: &Panel, p: &Palette) -> impl IntoElement {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(radius::control()))
+                    .rounded(corner)
                     .overflow_hidden()
                     .bg(p.group_fill)
                     .child(content),
@@ -418,7 +425,7 @@ fn gallery(target: &Target, panel: &Panel, p: &Palette) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::support::Browser;
+    use crate::tests::support::{Browser, InWindow};
 
     #[gpui::test]
     fn wallpaper_gallery_selects_a_solid_color_and_restores_the_theme(
@@ -460,5 +467,46 @@ mod tests {
             browser.click(cx, action);
         }
         assert!(saved(cx).zoom > 1.);
+    }
+
+    #[gpui::test]
+    fn a_solid_color_swatch_keeps_the_tile_corners(cx: &mut gpui::TestAppContext) {
+        let browser = Browser::open(cx);
+        browser.keys(cx, "cmd-t");
+        for selector in ["ntp-customize", "personalize-background", "wallpaper-color"] {
+            browser.click(cx, selector);
+        }
+        let host: Arc<dyn UiHost> = browser.host.clone();
+        let profile = browser.profile();
+        cx.update(|cx| wallpaper::change(&host, &profile, |p| p.color = 0x873491, cx));
+        browser.redraw(cx);
+        let tile = browser.drawn(cx, "wallpaper-color");
+        let swatch = hsla(RgbaColor::hex(0x873491));
+        cx.in_window(browser.handle.into(), |_, window, _| {
+            let scale = window.scale_factor();
+            let tile = tile.scale(scale);
+            let scene = window.rendered_scene().flatten_groups();
+            let fills: Vec<_> = scene
+                .quads
+                .iter()
+                .filter(|q| {
+                    q.background.as_solid() == Some(swatch)
+                        && tile.contains(&q.bounds.origin)
+                        && q.bounds.size.width <= tile.size.width
+                        && q.bounds.size.height <= tile.size.height
+                })
+                .collect();
+            let expected = radius::control() * scale;
+            let rounded = |corner: gpui::ScaledPixels| (corner.0 - expected).abs() < 0.01;
+            assert!(
+                fills.iter().any(|fill| {
+                    let c = fill.corner_radii;
+                    [c.top_left, c.top_right, c.bottom_right, c.bottom_left]
+                        .into_iter()
+                        .all(rounded)
+                }),
+                "the swatch is painted with the tile's {expected} corners: {fills:?}"
+            );
+        });
     }
 }

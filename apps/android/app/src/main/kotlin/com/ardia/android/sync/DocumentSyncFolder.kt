@@ -361,7 +361,12 @@ class DocumentSyncFolder(
 
     private fun readLimited(id: String, limit: Long): ByteArray = timed { signal ->
         val descriptor = resolver.openFileDescriptor(document(id), "r", signal) ?: throw FileNotFoundException(id)
-        ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { readUpTo(it, limit) }
+        signal.setOnCancelListener { runCatching { descriptor.close() } }
+        try {
+            ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { readUpTo(it, limit) }
+        } finally {
+            signal.setOnCancelListener(null)
+        }
     }
 
     private fun writeDocument(id: String, bytes: ByteArray, handOver: () -> Boolean = { true }) {

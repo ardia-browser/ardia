@@ -1,4 +1,5 @@
 pub(crate) use platform::start;
+pub use signature::{signature, top_signature};
 pub(crate) use watch::*;
 
 use std::fmt::Write as _;
@@ -7,6 +8,8 @@ use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Map, Value, json};
 
+mod signature;
+
 pub const MAX_FRAMES: usize = 32;
 pub const RAW_FIELDS: [&str; 4] = [
     "freeze_frames",
@@ -14,7 +17,6 @@ pub const RAW_FIELDS: [&str; 4] = [
     "freeze_images",
     "freeze_system_cache",
 ];
-const SIGNATURE_FRAMES: usize = 3;
 const ACTIVE_UNKNOWN: u8 = 0;
 const ACTIVE_NO: u8 = 1;
 const ACTIVE_YES: u8 = 2;
@@ -174,45 +176,6 @@ fn build_of(images: &Images, image: Image) -> String {
         .range(image)
         .map(|range| uuid_text(&range.uuid))
         .unwrap_or_default()
-}
-
-pub fn signature(thread: &str, stack: &Stack, images: &Images) -> String {
-    let own: Vec<String> = stack
-        .frames()
-        .iter()
-        .filter(|frame| frame.image.is_own())
-        .take(SIGNATURE_FRAMES)
-        .map(|frame| {
-            format!(
-                "{}@{}+{:x}",
-                frame.image.name(),
-                build_of(images, frame.image),
-                frame.offset
-            )
-        })
-        .collect();
-    if own.is_empty() {
-        format!("none_{thread}")
-    } else {
-        format!("sig_{:08x}", fnv1a(&format!("{thread}|{}", own.join("|"))))
-    }
-}
-
-pub fn top_signature(thread: &str, stack: &Stack, images: &Images) -> String {
-    let top: Vec<String> = stack
-        .frames()
-        .iter()
-        .take(SIGNATURE_FRAMES)
-        .map(|frame| {
-            format!(
-                "{}@{}+{:x}",
-                frame.image.name(),
-                build_of(images, frame.image),
-                frame.offset
-            )
-        })
-        .collect();
-    format!("top_{:08x}", fnv1a(&format!("{thread}|{}", top.join("|"))))
 }
 
 fn frames_json(stack: &Stack) -> Value {

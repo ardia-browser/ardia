@@ -126,7 +126,8 @@ The Site page's **Where they clicked Download** panel splits `download_clicked` 
 
 Performance › Freezes reads `app_freeze` over the last 7 days, grouped by `signature`: people (`uniqExact(distinct_id)`),
 freezes (`count()`), time frozen (`sum(freeze_ms)`), the most common thread and job, the latest version, and the top
-three frames from Ardia's own images. Frames read as function names wherever the build's symbols are published; hover
+three frames from Ardia's own images (or, for a stall inside macOS code, the eight system frames nearest it, which stay
+raw offsets). Frames read as function names wherever the build's symbols are published; hover
 a place to see each name with its raw offset. The summary line says how many places are named. The names come from
 `sandbox.ardia_frame_symbols`, which the hourly frame-naming job fills (`.agents/guides/symbolication.md`). Errors names the native
 frames of the crashes it shows the same way, and each crash row says how many native frames were named. A browser crash that failed an engine check also lists, under **Task posted from:**, the frames of the code that queued the task it was running (`PostedTask` in `$exception_list`, up to 17), below the crash's own 40. A GPU crash from the compositor hang watchdog lists the stalled compositor thread's frames under **Stalled compositor thread:** the same way (`StalledCompositor`, up to 17, with `crash_gpu_compositor_hang` true). Hermes frames

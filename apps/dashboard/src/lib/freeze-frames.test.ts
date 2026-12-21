@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { topOwnFrames } from "./freeze-frames.ts";
+import { signatureFrames, topOwnFrames } from "./freeze-frames.ts";
 import { frameKey, frameLabel, imageUuids, nativeFrame, unnamed } from "./native-frames.ts";
 
 const APP = "6c57f7df-5c37-325c-8c92-a15c7007c150";
@@ -44,4 +44,31 @@ test("frames without a known image, or with a malformed offset, stay raw and are
   assert.equal(nativeFrame({ function: "x", module: "Chromium Framework", image_offset: "0x" + "f".repeat(14) }, images).offset, null);
   assert.equal(imageUuids("[{").size, 0);
   assert.equal(imageUuids(JSON.stringify([{ name: "Ardia", uuid: APP }, { name: "Ardia", uuid: ENGINE }])).size, 0);
+});
+
+const stored = (leafFirst: [string, number][]) =>
+  JSON.stringify(
+    leafFirst
+      .slice()
+      .reverse()
+      .map(([module, offset]) => ({ function: `${module} + 0x${offset.toString(16)}`, module, image_offset: `0x${offset.toString(16)}` })),
+  );
+
+test("a stall inside macOS code is placed by the eight system frames nearest it, whatever the stack's depth", () => {
+  const system = (n: number): [string, number][] => Array.from({ length: n }, (_, i) => ["system", 0x100 + i]);
+  const loop: [string, number][] = [["Chromium Framework", 0x4720778], ["Chromium Framework", 0x2cc368], ["Chromium Framework", 0x3df25c4]];
+  const leaf = Array.from({ length: 8 }, (_, i) => `system + 0x${(0x100 + i).toString(16)}`);
+  const images = JSON.stringify([{ name: "Chromium Framework", uuid: ENGINE }]);
+  assert.deepEqual(signatureFrames(stored([...system(21), ...loop]), images).map((f) => f.raw), leaf);
+  assert.deepEqual(signatureFrames(stored([...system(22), ...loop.slice(0, 2)])).map((f) => f.raw), leaf);
+  assert.deepEqual(signatureFrames(stored([...system(24)])).map((f) => f.raw), leaf);
+});
+
+test("a stall with an own frame among the eight nearest frames, or too few frames, keeps its top own frames", () => {
+  const own: [string, number][] = [["Ardia", 0x10], ["Chromium Framework", 0x20], ["Ardia", 0x30], ["Ardia", 0x40]];
+  const calling = stored([["system", 1], ["system", 2], ...own, ...Array.from({ length: 12 }, (_, i): [string, number] => ["system", 0x100 + i])]);
+  assert.deepEqual(signatureFrames(calling), topOwnFrames(calling));
+  assert.deepEqual(signatureFrames(calling).map((f) => f.raw), ["Ardia + 0x10", "Chromium Framework + 0x20", "Ardia + 0x30"]);
+  assert.deepEqual(signatureFrames(stored(Array.from({ length: 7 }, (_, i): [string, number] => ["system", i]))), []);
+  assert.deepEqual(signatureFrames("not json"), []);
 });

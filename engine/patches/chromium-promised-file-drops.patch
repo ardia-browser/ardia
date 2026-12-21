@@ -1,0 +1,221 @@
+diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm
+--- a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm
++++ b/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm
+@@ -6,6 +6,7 @@
+ 
+ #include <AppKit/AppKit.h>
+ 
++#include "base/apple/foundation_util.h"
+ #include "base/files/file_util.h"
+ #include "base/files/scoped_temp_dir.h"
+ #import "base/mac/mac_util.h"
+@@ -107,6 +108,30 @@ bool IsPathScreenShot(const base::FilePath& path) const {
+                      gfx::ClampFloatGeometry(height - point.y));
+ }
+ 
++NSArray<NSString*>* ArdiaPromisedFileAndImageDragTypes() {
++  return [NSFilePromiseReceiver.readableDraggedTypes
++      arrayByAddingObjectsFromArray:@[
++        NSPasteboardTypePNG, NSPasteboardTypeTIFF, @"public.jpeg",
++        @"public.heic", @"com.compuserve.gif", @"org.webmproject.webp"
++      ]];
++}
++
++NSString* ArdiaPromisedFileName(NSPasteboardItem* item,
++                                NSFilePromiseReceiver* receiver) {
++  NSString* suggested =
++      [item stringForType:@"com.apple.pasteboard.promised-suggested-file-name"]
++          .lastPathComponent;
++  if (suggested.length && ![suggested isEqualToString:@"/"] &&
++      ![suggested isEqualToString:@"."] && ![suggested isEqualToString:@".."]) {
++    return suggested;
++  }
++  NSString* type = receiver.fileTypes.firstObject;
++  if ([type hasPrefix:@"public."] && type.length > 7) {
++    return [@"Untitled." stringByAppendingString:[type substringFromIndex:7]];
++  }
++  return @"Untitled";
++}
++
+ }  // namespace
+ 
+ ////////////////////////////////////////////////////////////////////////////////
+@@ -135,6 +160,12 @@ @implementation WebContentsViewCocoa {
+ 
+   NSWindow* __weak _trackedWindow;
+   BOOL _willSetWebContentsOccludedAfterDelay;
++
++  uint64_t _ardiaDropGeneration;
++  NSArray<NSURL*>* __strong _ardiaPromisedFiles;
++  NSMutableIndexSet* __strong _ardiaPromisesPending;
++  BOOL _ardiaPromiseReceived;
++  remote_cocoa::mojom::DraggingInfoPtr _ardiaPromisedDropInfo;
+ }
+ 
+ + (void)initialize {
+@@ -214,12 +245,12 @@ - (BOOL)allowsVibrancy {
+ 
+ // Registers for the view for the appropriate drag types.
+ - (void)registerDragTypes {
+-  [self registerForDraggedTypes:@[
++  [self registerForDraggedTypes:[@[
+     NSPasteboardTypeFileURL, NSPasteboardTypeHTML, NSPasteboardTypeRTF,
+     NSPasteboardTypeString, NSPasteboardTypeURL,
+     ui::kUTTypeChromiumInitiatedDrag, ui::kUTTypeChromiumDataTransferCustomData,
+     ui::kUTTypeWebKitWebUrlsWithTitles
+-  ]];
++  ] arrayByAddingObjectsFromArray:ArdiaPromisedFileAndImageDragTypes()]];
+ }
+ 
+ - (void)mouseEvent:(NSEvent*)theEvent {
+@@ -391,6 +422,8 @@ - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+   if (_droppedScreenShotCopier)
+     _droppedScreenShotCopier->CopyScreenShotsInDropData(dropData);
+ 
++  [self ardiaPlacePromisedFilesInDropData:dropData
++                           fromPasteboard:sender.draggingPasteboard];
+   _host->SetDropData(dropData);
+ 
+   auto draggingInfo = DraggingInfo::New();
+@@ -421,11 +454,141 @@ - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+     return NO;
+   auto draggingInfo = DraggingInfo::New();
+   [self populateDraggingInfo:draggingInfo.get() fromNSDraggingInfo:sender];
++  if (_ardiaPromisedFiles) {
++    return [self
++        ardiaReceivePromisedFilesFromPasteboard:sender.draggingPasteboard
++                                   draggingInfo:std::move(draggingInfo)];
++  }
+   bool result = false;
+   _host->PerformDragOperation(std::move(draggingInfo), &result);
+   return result;
+ }
+ 
++- (void)ardiaPlacePromisedFilesInDropData:(DropData&)dropData
++                           fromPasteboard:(NSPasteboard*)pboard {
++  ++_ardiaDropGeneration;
++  _ardiaPromisedFiles = nil;
++  if (dropData.did_originate_from_renderer || !dropData.filenames.empty() ||
++      !dropData.file_contents.empty()) {
++    return;
++  }
++  NSArray<NSFilePromiseReceiver*>* receivers =
++      [pboard readObjectsForClasses:@[ NSFilePromiseReceiver.class ]
++                            options:nil];
++  if (!receivers.count) {
++    return;
++  }
++  NSSet<NSString*>* promiseTypes =
++      [NSSet setWithArray:NSFilePromiseReceiver.readableDraggedTypes];
++  NSMutableArray<NSPasteboardItem*>* promiseItems = [NSMutableArray array];
++  for (NSPasteboardItem* item in pboard.pasteboardItems) {
++    if ([promiseTypes intersectsSet:[NSSet setWithArray:item.types]]) {
++      [promiseItems addObject:item];
++    }
++  }
++  NSString* folderName =
++      [@"ardia-drop-" stringByAppendingString:NSUUID.UUID.UUIDString];
++  NSURL* folder = [NSURL
++      fileURLWithPath:[NSTemporaryDirectory()
++                          stringByAppendingPathComponent:folderName]
++          isDirectory:YES];
++  NSMutableArray<NSURL*>* files = [NSMutableArray array];
++  for (NSUInteger index = 0; index < receivers.count; ++index) {
++    NSString* name = ArdiaPromisedFileName(
++        promiseItems.count == receivers.count ? promiseItems[index] : nil,
++        receivers[index]);
++    NSURL* file = [[folder URLByAppendingPathComponent:@(index).stringValue
++                                           isDirectory:YES]
++        URLByAppendingPathComponent:name
++                        isDirectory:NO];
++    [files addObject:file];
++    dropData.filenames.emplace_back(base::apple::NSURLToFilePath(file),
++                                    base::apple::NSStringToFilePath(name));
++  }
++  _ardiaPromisedFiles = files;
++}
++
++- (BOOL)ardiaReceivePromisedFilesFromPasteboard:(NSPasteboard*)pboard
++                                   draggingInfo:
++                                       (remote_cocoa::mojom::DraggingInfoPtr)
++                                           draggingInfo {
++  NSArray<NSURL*>* files = _ardiaPromisedFiles;
++  _ardiaPromisedFiles = nil;
++  NSArray<NSFilePromiseReceiver*>* receivers =
++      [pboard readObjectsForClasses:@[ NSFilePromiseReceiver.class ]
++                            options:nil];
++  if (receivers.count != files.count) {
++    _host->DraggingExited();
++    return NO;
++  }
++  uint64_t generation = _ardiaDropGeneration;
++  _ardiaPromisedDropInfo = std::move(draggingInfo);
++  _ardiaPromisesPending = [NSMutableIndexSet
++      indexSetWithIndexesInRange:NSMakeRange(0, files.count)];
++  _ardiaPromiseReceived = NO;
++  NSOperationQueue* queue = [[NSOperationQueue alloc] init];
++  queue.qualityOfService = NSQualityOfServiceUserInitiated;
++  __weak WebContentsViewCocoa* weakSelf = self;
++  for (NSUInteger index = 0; index < files.count; ++index) {
++    NSURL* file = files[index];
++    NSURL* folder = file.URLByDeletingLastPathComponent;
++    if (![NSFileManager.defaultManager
++                  createDirectoryAtURL:folder
++           withIntermediateDirectories:YES
++                            attributes:@{NSFilePosixPermissions : @0700}
++                                 error:nil]) {
++      [self ardiaPromisedFile:index received:NO generation:generation];
++      continue;
++    }
++    [receivers[index]
++        receivePromisedFilesAtDestination:folder
++                                  options:@{}
++                           operationQueue:queue
++                                   reader:^(NSURL* written, NSError* error) {
++                                     NSFileManager* manager =
++                                         NSFileManager.defaultManager;
++                                     BOOL received =
++                                         !error &&
++                                         ([manager fileExistsAtPath:file.path] ||
++                                          [manager moveItemAtURL:written
++                                                           toURL:file
++                                                           error:nil]);
++                                     dispatch_async(dispatch_get_main_queue(), ^{
++                                       [weakSelf ardiaPromisedFile:index
++                                                          received:received
++                                                        generation:generation];
++                                     });
++                                   }];
++  }
++  return YES;
++}
++
++- (void)ardiaPromisedFile:(NSUInteger)index
++                 received:(BOOL)received
++               generation:(uint64_t)generation {
++  if (generation != _ardiaDropGeneration ||
++      ![_ardiaPromisesPending containsIndex:index]) {
++    return;
++  }
++  [_ardiaPromisesPending removeIndex:index];
++  _ardiaPromiseReceived = _ardiaPromiseReceived || received;
++  if (_ardiaPromisesPending.count) {
++    return;
++  }
++  _ardiaPromisesPending = nil;
++  remote_cocoa::mojom::DraggingInfoPtr draggingInfo =
++      std::move(_ardiaPromisedDropInfo);
++  if (!_host) {
++    return;
++  }
++  if (!_ardiaPromiseReceived) {
++    _host->DraggingExited();
++    return;
++  }
++  bool result = false;
++  _host->PerformDragOperation(std::move(draggingInfo), &result);
++}
++
+ - (void)clearViewsHostableView {
+   _viewsHostableView = nullptr;
+ }

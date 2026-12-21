@@ -101,7 +101,14 @@ fn is_separator(word: &str) -> bool {
             .all(|c| matches!(c, '-' | '–' | '—' | '|' | '·' | ':' | '•' | '»' | '/'))
 }
 
+#[cfg(test)]
+thread_local! {
+    static WORD_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn same_word(a: &str, b: &str) -> bool {
+    #[cfg(test)]
+    WORD_COMPARISONS.update(|n| n + 1);
     a.chars()
         .flat_map(char::to_lowercase)
         .eq(b.chars().flat_map(char::to_lowercase))
@@ -146,6 +153,8 @@ const COLLISION_ROUNDS: usize = 3;
 
 fn compare_words(a: &[&str], b: &[&str]) -> std::cmp::Ordering {
     for (x, y) in a.iter().zip(b.iter()) {
+        #[cfg(test)]
+        WORD_COMPARISONS.update(|n| n + 1);
         let order = x
             .chars()
             .flat_map(char::to_lowercase)
@@ -422,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn same_site_titles_for_hundreds_of_tabs_take_milliseconds() {
+    fn same_site_titles_for_hundreds_of_tabs_bound_word_comparisons() {
         let verbs = ["debounce", "throttle", "memoize"];
         let rows: Vec<(String, String)> = (0..400)
             .map(|i| {
@@ -445,13 +454,23 @@ mod tests {
                 site: "stackoverflow.com",
             })
             .collect();
-        let started = std::time::Instant::now();
+        WORD_COMPARISONS.set(0);
         let t = same_site_titles(&list);
-        let took = started.elapsed();
-        assert!(took < std::time::Duration::from_millis(500), "{took:?}");
         let distinct: std::collections::HashSet<&String> = t.values().collect();
         assert_eq!(distinct.len(), 400);
         assert_eq!(get(&t, "t7"), Some("7"));
+
+        let words: usize = list
+            .iter()
+            .map(|t| t.title.split_whitespace().count())
+            .sum();
+        let sort_levels = list.len().next_power_of_two().ilog2() as usize;
+        let budget = 2 * words * sort_levels;
+        let comparisons = WORD_COMPARISONS.get();
+        assert!(
+            (1..=budget).contains(&comparisons),
+            "{comparisons} word comparisons, budget {budget}"
+        );
     }
 
     #[test]

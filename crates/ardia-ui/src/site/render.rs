@@ -140,12 +140,21 @@ fn popover_place(
     toolbar_anchor: Option<Rect>,
 ) -> PromptPlace {
     let toolbar_button = toolbar_anchor.map(|anchor| {
-        let y = if *popover == Popover::SiteControls {
-            let min_height =
-                3.0 * SETTING_HEIGHT + 2.0 * ardia_theme::layout::panel::POPOVER_MARGIN;
-            anchor.bottom().min(c.layout.height - min_height)
-        } else {
-            anchor.bottom()
+        let margin = ardia_theme::layout::panel::POPOVER_MARGIN;
+        let y = match popover {
+            Popover::SiteControls => {
+                let min_height = 3.0 * SETTING_HEIGHT + 2.0 * margin;
+                anchor
+                    .bottom()
+                    .min((c.layout.height - min_height).max(margin))
+            }
+            Popover::BlockedPopups => {
+                let min_height = 260.0 + 2.0 * margin;
+                anchor
+                    .bottom()
+                    .min((c.layout.height - min_height).max(margin))
+            }
+            _ => anchor.bottom(),
         };
         (anchor.x + anchor.w / 2.0, y)
     });

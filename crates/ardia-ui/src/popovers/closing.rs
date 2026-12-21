@@ -68,7 +68,11 @@ impl PanelFade {
 
     fn matches(&self, popover: &Popover, anchor: Option<&SitePanelAnchor>) -> bool {
         &self.popover == popover
-            && self.anchor.as_ref().map(|anchor| &anchor.tab) == anchor.map(|anchor| &anchor.tab)
+            && match (&self.anchor, anchor) {
+                (Some(current), Some(next)) => current.tab == next.tab,
+                (None, _) => true,
+                (Some(_), None) => false,
+            }
     }
 
     fn anchored(mut self, anchor: Option<SitePanelAnchor>) -> Self {
@@ -273,5 +277,19 @@ mod tests {
         assert_eq!(switched.leaving_anchor, Some(resized));
         assert_eq!(switched.active_anchor, Some(right));
         assert!(switched.active_open);
+
+        let mut zoom = SitePanelMotion::default();
+        zoom.update(Some(&Popover::Zoom), None, start, false);
+        let promoted = zoom.update(
+            Some(&Popover::Zoom),
+            Some(SitePanelAnchor {
+                tab: TabId::new("left"),
+                bounds: Rect::new(300., 8., 20., 20.),
+            }),
+            moved,
+            false,
+        );
+        assert!(promoted.leaving.is_none());
+        assert!(promoted.active_open);
     }
 }

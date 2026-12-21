@@ -283,6 +283,7 @@ runs:
           ${{ steps.key.outputs.previous_base && format('{0}-main-', steps.key.outputs.previous_base) || '' }}
           ${{ steps.key.outputs.fallback_base && format('{0}-main-{1}-', steps.key.outputs.fallback_base, inputs.lock_hash) || '' }}
           ${{ steps.key.outputs.fallback_base && format('{0}-main-', steps.key.outputs.fallback_base) || '' }}
+          ${{ runner.os == 'macOS' && format('{0}-', inputs.cache_prefix) || '' }}
     - name: Unpack Windows Cargo cache
       if: runner.os == 'Windows' && inputs.restore_cargo_cache == 'true'
       shell: bash

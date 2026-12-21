@@ -553,6 +553,32 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
     { save: "false", main_lock_hit: "true" });
   const fallback = `${fallback_base}-main-abc-tree`;
   assert.deepEqual(policy(fallback), { save: "true", main_lock_hit: "false", fallback_lock_hit: "true" });
+  assert.equal(step("key").env.MAIN_SCOPE_SUFFIX, "${{ inputs.main_scope_suffix }}");
+  const fullScopeExpr = "${{ needs.plan.outputs.full == 'true' && 'full' || '' }}";
+  assert.equal(inputs(macos).main_scope_suffix, fullScopeExpr);
+  assert.equal(inputs(windows).main_scope_suffix, fullScopeExpr);
+  const plainScope = run("key", { PREFIX: inputs(macos).cache_prefix, XCODE: "27A9275", TOOLCHAIN: "1.100.0" }).main_scope;
+  const fullScope = run("key", { PREFIX: inputs(macos).cache_prefix, XCODE: "27A9275", TOOLCHAIN: "1.100.0", MAIN_SCOPE_SUFFIX: "full" }).main_scope;
+  assert.equal(fullScope, `${plainScope}-full`);
+  writeFileSync(output, "");
+  const badSuffix = spawnSync("bash", ["--norc", "-c", step("key").run], {
+    cwd: dir, encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      GITHUB_OUTPUT: output,
+      RUNNER_ENVIRONMENT: "self-hosted",
+      LOCK: "abc",
+      PREFIX: inputs(macos).cache_prefix,
+      XCODE: "27A9275",
+      TOOLCHAIN: "1.100.0",
+      MAIN_SCOPE_SUFFIX: "full/bad",
+    },
+  });
+  assert.notEqual(badSuffix.status, 0);
+  assert.deepEqual(
+    policy(`${fallback_base}-${plainScope}`, { BASE: fallback_base, FALLBACK_BASE: "", EVENT: "push", HIT: "false" }),
+    { save: "true", main_lock_hit: "true" },
+  );
   assert.equal(policy(fallback, { SAME_REPO: "false" }).save, "false");
   assert.equal(policy(fallback, { RUNNER_ENVIRONMENT: "github-hosted" }).save, "false");
   for (const key of ["", `${base}-main-other-tree`, `${fallback_base}-main-abcd-tree`, `${fallback_base}-pr-11811-abc`]) {

@@ -196,7 +196,15 @@ impl Vault<'_> {
             }
             Err(FolderError::TooLarge) if max_bytes < self.limits.max_file_bytes => {
                 ReadOutcome::RetrySerial {
-                    bytes_read: max_bytes.saturating_add(1),
+                    bytes_read: 0,
+                    stale: true,
+                }
+            }
+            Err(FolderError::TooLargeRead(bytes_read))
+                if max_bytes < self.limits.max_file_bytes =>
+            {
+                ReadOutcome::RetrySerial {
+                    bytes_read,
                     stale: true,
                 }
             }
@@ -272,11 +280,7 @@ impl Vault<'_> {
                 };
                 continue;
             }
-            let fits = if job.size == 0 {
-                state.remaining > 0 || self.limits.max_read_bytes == 0
-            } else {
-                job.size <= available
-            };
+            let fits = job.size <= available;
             if fits {
                 let idx = state.next_index;
                 state.next_index += 1;

@@ -1999,7 +1999,13 @@ pub(super) fn lower_pane(
             &ToolbarFeed::default(),
         ))
         .into_any_element();
-    (pane, true)
+    let paints_top_curve = gpui::BorderStyle::CONTINUOUS_EXTENT > 1.0
+        && !chrome_slots::shown_for(
+            SlotId::ToolbarRoot,
+            c.window.id.as_str(),
+            Some(tab.as_str()),
+        );
+    (pane, paints_top_curve)
 }
 
 pub fn toolbar(c: &Chrome, card: Rect, collapsed_height: Option<f32>) -> AnyElement {

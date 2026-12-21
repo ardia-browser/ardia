@@ -41,6 +41,8 @@ actor EnclavePresenceKeys: PresenceKeys {
   static let encapsulatedLength = 65
 
   private var context: LAContext?
+  private var authenticating: LAContext?
+  private var lockGeneration = 0
   private var window = PresenceWindow()
   private var asking: Task<Result<Void, VaultKeyProblem>, Never>?
 
@@ -81,6 +83,9 @@ actor EnclavePresenceKeys: PresenceKeys {
   }
 
   func lock() {
+    lockGeneration &+= 1
+    authenticating?.invalidate()
+    authenticating = nil
     context?.invalidate()
     context = nil
     window.end()
@@ -104,14 +109,21 @@ actor EnclavePresenceKeys: PresenceKeys {
 
   private func ask(reason: String) async -> Result<Void, VaultKeyProblem> {
     lock()
+    let generation = lockGeneration
     let fresh = LAContext()
     fresh.localizedFallbackTitle = ""
+    authenticating = fresh
+    defer { if authenticating === fresh { authenticating = nil } }
     do {
       guard try await fresh.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) else { return .failure(.cancelled) }
     } catch let error as LAError {
       return .failure(Self.problem(error))
     } catch {
       return .failure(.failed)
+    }
+    guard lockGeneration == generation else {
+      fresh.invalidate()
+      return .failure(.cancelled)
     }
     context = fresh
     window.begin(at: .now)

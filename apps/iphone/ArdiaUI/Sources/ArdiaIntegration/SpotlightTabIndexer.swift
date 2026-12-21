@@ -32,7 +32,8 @@ public final class SpotlightTabIndexer {
   func reindex() async {
     let current = SpotlightFingerprints.indexable(tabs())
     let fingerprints = SpotlightFingerprints.of(current)
-    let change = SpotlightFingerprints.change(from: SpotlightFingerprints.load(from: defaults), to: fingerprints)
+    let previous = SpotlightFingerprints.load(from: defaults)
+    let change = SpotlightFingerprints.change(from: previous, to: fingerprints)
     guard !change.isEmpty else { return }
     let indexed = Set(change.indexed)
     let changed = current.filter { indexed.contains($0.id) }
@@ -42,8 +43,13 @@ public final class SpotlightTabIndexer {
     do {
       if change.resetsIndex {
         try await index.deleteAppEntities(ofType: TabEntity.self)
+        SpotlightFingerprints(values: [:]).save(to: defaults)
       } else if !change.removed.isEmpty {
         try await index.deleteAppEntities(identifiedBy: change.removed, ofType: TabEntity.self)
+        if var remaining = previous?.values {
+          for id in change.removed { remaining.removeValue(forKey: id) }
+          SpotlightFingerprints(values: remaining).save(to: defaults)
+        }
       }
       let entities = changed.map { TabEntity($0, icon: rendered?.icon(for: $0.url)) }
       guard !Task.isCancelled else { return }

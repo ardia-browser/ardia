@@ -238,8 +238,16 @@ test("rust.yml disables dev and test debuginfo and incremental bloat and prunes 
     assert.ok(step?.run, `${id} records source timestamps before cache save`);
     assert.match(step.run, /rm -rf packages\/core-rs\/target\/debug\/incremental/, `${id} prunes incremental dirs`);
     assert.match(step.run, /packages\/core-rs\/target\/doc/, `${id} prunes doc dirs`);
+    const save = workflow.jobs[id].steps.find((item) => item.uses?.startsWith("actions/cache/save@") && item.with?.path?.includes("packages/core-rs/target"));
+    assert.ok(save, `${id} saves packages/core-rs/target`);
+    const restore = workflow.jobs[id].steps.find((item) => item.uses?.startsWith("actions/cache/restore@") && item.with?.path?.includes("packages/core-rs/target"));
+    assert.match(restore.with.key, /-v3-/, `${id} restores bumped v3 target cache`);
+    assert.match(save.with.key, /-v3-|cache-primary-key/, `${id} saves bumped v3 target cache`);
     if (id === "core-windows") {
       assert.match(step.run, /-name '\*\.pdb'/, "core-windows prunes pdb sidecars before cache save");
+      assert.match(step.run, /-name '\*\.ilk'/, "core-windows prunes ilk sidecars before cache save");
+      assert.match(step.run, /-name '\*\.exp'/, "core-windows prunes exp sidecars before cache save");
+      assert.match(step.run, /-delete\b/, "core-windows deletes matched sidecars before cache save");
     }
   }
 });

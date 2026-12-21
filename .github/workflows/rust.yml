@@ -263,8 +263,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
+          key: core-rs-v3-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
           restore-keys: |
+            core-rs-v3-${{ runner.os }}-
             core-rs-v2-${{ runner.os }}-
             core-rs-${{ runner.os }}-
       - name: Reuse Cargo artifacts for unchanged sources
@@ -375,7 +376,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
+          key: core-rs-v3-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
 
   core-linux-exports:
     name: core-rs exports (${{ matrix.suite }})
@@ -433,8 +434,10 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-exports${{ matrix.suite == 'workspace' && '-workspace' || '' }}-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml') }}
+          key: core-rs-exports${{ matrix.suite == 'workspace' && '-workspace' || '' }}-v3-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml') }}
           restore-keys: |
+            core-rs-exports${{ matrix.suite == 'workspace' && '-workspace' || '' }}-v3-${{ runner.os }}-
+            core-rs-v3-${{ runner.os }}-
             core-rs-exports${{ matrix.suite == 'workspace' && '-workspace' || '' }}-v2-${{ runner.os }}-
             core-rs-v2-${{ runner.os }}-
             core-rs-${{ runner.os }}-
@@ -700,8 +703,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+          key: core-rs-v3-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
           restore-keys: |
+            core-rs-v3-${{ runner.os }}-
             core-rs-v2-${{ runner.os }}-
             core-rs-${{ runner.os }}-
       - name: Reuse Cargo artifacts for unchanged sources
@@ -741,7 +745,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+          key: core-rs-v3-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
 
   core-windows:
     name: core-rs (windows-latest)
@@ -830,8 +834,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+          key: core-rs-v3-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
           restore-keys: |
+            core-rs-v3-${{ runner.os }}-
             core-rs-v2-${{ runner.os }}-
             core-rs-${{ runner.os }}-
       - name: Reuse Cargo artifacts for unchanged sources
@@ -887,7 +892,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+          key: core-rs-v3-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
 
   linux-update-helper:
     name: Linux update helper and ardia-update-verify in Debian, Ubuntu and Arch

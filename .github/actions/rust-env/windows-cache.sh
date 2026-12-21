@@ -17,15 +17,16 @@ if [[ $1 == unpack && -f $archive.zst ]]; then
   archive+=.zst
 fi
 
-if [[ $1 == unpack && ! -f $archive ]]; then
+if [[ $1 == unpack && -d $RUNNER_TEMP/cargo-cache-restore/ready ]]; then
+  stage="$RUNNER_TEMP/cargo-cache-restore/ready"
+  trap 'rm -rf "$stage"' EXIT
+elif [[ $1 == unpack && ! -f $archive ]]; then
   if [[ -f target/fingerprints.tar ]]; then
     windows_tar -xf target/fingerprints.tar
     rm target/fingerprints.tar
   fi
   exit 0
-fi
-
-if [[ $1 == unpack ]]; then
+elif [[ $1 == unpack ]]; then
   stage=$(mktemp -d ./.cargo-cache.XXXXXXXX)
   trap 'rm -rf "$stage"' EXIT
   if [[ $archive == *.zst ]]; then

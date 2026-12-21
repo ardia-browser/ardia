@@ -2729,6 +2729,8 @@ function windowsCacheScripts(steps) {
   assert.equal(pack.env.WINDOWS_CACHE_ZSTD, "${{ inputs.windows_cache_zstd }}");
   const key = restore.runs.steps.find((step) => step.id === "key");
   assert.equal(key.env.WINDOWS_CACHE_ZSTD, pack.env.WINDOWS_CACHE_ZSTD);
+  assert.equal(restore.runs.steps.find((step) => step.id === "main-cache").env.ARDIA_PACKED_CACHE, "true");
+  assert.equal(restore.runs.steps.find((step) => step.id === "cache").env.ARDIA_PACKED_CACHE, undefined);
   const prefix = steps.find((step) => step.id === "env").with.cache_prefix;
   const enableNative = restore.runs.steps.find((step) => step.name === "Enable native Windows Cargo cache extraction");
   for (const id of ["main-cache", "cache"]) {
@@ -3110,9 +3112,14 @@ PYTHON
     if tar --version | grep -q "GNU tar"; then
       ${cache.enableNative}
       (
-        export PATH="$(cat paths):$PATH" GITHUB_WORKSPACE="$PWD" ARDIA_WINDOWS_CACHE_RESTORE=true
+        export PATH="$(cat paths):$PATH" GITHUB_WORKSPACE="$PWD" ARDIA_WINDOWS_CACHE_RESTORE=true ARDIA_PACKED_CACHE=true
         tar -xf cache.zst -P -C "$PWD" --force-local --use-compress-program "zstd -d" 2> native.log
-        grep -F "Extracting outer Cargo cache" native.log
+        if grep -F "Streaming outer Cargo cache" native.log; then
+          test -d cargo-cache-restore/ready/target
+          test ! -e target
+        else
+          grep -F "Extracting outer Cargo cache with zstd.exe" native.log
+        fi
         echo invalid > broken.zst
         if tar -xf broken.zst -P -C "$PWD" --force-local --use-compress-program "zstd -d"; then exit 1; fi
       )

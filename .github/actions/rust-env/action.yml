@@ -251,6 +251,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       env:
         ARDIA_WINDOWS_CACHE_RESTORE: ${{ runner.os == 'Windows' && runner.debug != '1' }}
+        ARDIA_PACKED_CACHE: "true"
       with:
         path: ${{ inputs.cache_path }}
         key: ${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-latest

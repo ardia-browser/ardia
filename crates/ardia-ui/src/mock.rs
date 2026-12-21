@@ -306,15 +306,7 @@ pub enum HostCall {
     },
 }
 
-type PopupRecord = (
-    String,
-    String,
-    usize,
-    (f32, f32),
-    Option<f32>,
-    bool,
-    Option<crate::window::layout::Rect>,
-);
+use extensions::PopupRecord;
 type SidePanelRecord = (String, String, Option<Arc<Image>>, usize, u64);
 
 pub struct HookAsk {

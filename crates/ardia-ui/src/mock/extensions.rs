@@ -1,5 +1,15 @@
 use super::*;
 
+pub(super) type PopupRecord = (
+    String,
+    String,
+    usize,
+    (f32, f32),
+    Option<f32>,
+    bool,
+    Option<crate::window::layout::Rect>,
+);
+
 impl MockUiHost {
     pub fn take_extension_anchor(&self) -> Option<crate::window::layout::Rect> {
         self.recorded.lock().last_extension_anchor.take()

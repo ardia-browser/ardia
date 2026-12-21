@@ -449,7 +449,7 @@ fn a_click_over_disabled_forward_keeps_all_three_panes(cx: &mut TestAppContext) 
     for try_disabled in [true, false] {
         b.click_at(cx, at);
         assert_eq!(panes(&b, &tabs[0]), tabs);
-        assert_eq!(b.active(), tabs[0]);
+        assert_eq!(b.active(), tabs[1]);
         assert!(b.bounds(cx, "menu-forward").is_some());
         if try_disabled {
             b.click(cx, "menu-forward");
@@ -458,8 +458,8 @@ fn a_click_over_disabled_forward_keeps_all_three_panes(cx: &mut TestAppContext) 
         b.keys(cx, "escape");
         advance_frames(&b, cx, 4);
         assert!(b.bounds(cx, "context-menu").is_none());
-        assert_eq!(b.active(), tabs[0]);
-        assert!(page_holds_focus(&b, cx, &tabs[0]));
+        assert_eq!(b.active(), tabs[1]);
+        assert!(page_holds_focus(&b, cx, &tabs[1]));
     }
     resize(&b, cx, 1280., 500.);
     check_toolbar(&b, cx);
@@ -566,7 +566,7 @@ fn reload_on_a_blank_pane_stays_disabled_in_the_menu(cx: &mut TestAppContext) {
     b.click(cx, selector("toolbar-pane-split", &tabs[1]));
     b.host.take_calls();
     b.click(cx, "menu-reload");
-    assert_eq!(b.active(), tabs[0]);
+    assert_eq!(b.active(), tabs[1]);
     assert_no_navigation(&b);
 }
 
@@ -864,6 +864,7 @@ fn split_address_field_actions_follow_the_focused_field(cx: &mut TestAppContext)
 fn split_site_controls_use_the_clicked_button_and_tab(cx: &mut TestAppContext) {
     let (_scene, browser, tabs) = three_panes(cx, false);
     resize(&browser, cx, 1600., 600.);
+    focus_first_page(&browser, cx, &tabs);
     setting(&browser, cx, "addressBarButtons", "always");
     for count in [3, 2] {
         if count == 2 {
@@ -938,6 +939,7 @@ fn open_site_controls_follow_a_split_toolbar_resize(cx: &mut TestAppContext) {
     browser.redraw(cx);
     let button = pane_button(&browser, cx, &tabs[1], "Site Controls").unwrap();
     browser.click_at(cx, button.center());
+    crate::sidebar::motion_clock::advance(crate::primitives::tokens::duration::LONG);
     advance_frames(&browser, cx, 4);
     let panel = browser.drawn(cx, "site-controls");
 

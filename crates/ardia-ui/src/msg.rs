@@ -5,49 +5,13 @@ use ardia_state::windows::Popover;
 use ardia_state::{Action, GroupId, ProfileId, SplitId, TabId, WindowId};
 use gpui::{App, ClickEvent, Context, Pixels, Point, SharedString, WeakEntity, Window};
 
-use crate::host::{CastCommand, HostCommand, UiHost, UtilityWindowKind};
+use crate::host::{CastCommand, ExtensionCommand, HostCommand, UiHost, UtilityWindowKind};
 use crate::settings::rows::Pane;
+use crate::window::layout::Rect;
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum MenuTarget {
-    Page(TabId),
-    App,
-    SidebarOverflow,
-    StripOverflow,
-    Tab(TabId),
-    Group(GroupId),
-    StripFolder(GroupId),
-    Profile,
-    NewTab,
-    CastSource(TabId),
-    Extensions,
-    ToolbarExtensions(TabId, Point<Pixels>),
-    Extension(String),
-    CastRoutes,
-    Download(String),
-    DownloadsButton,
-    ProfileItem(ProfileId),
-    LiveFolder(String),
-    LiveItem {
-        folder: String,
-        item: String,
-        tab: Option<TabId>,
-    },
-    Reload(TabId),
-    SplitPane(TabId),
-    PaneToolbar(crate::content::toolbar_menus::PaneMenu),
-    UrlBar(TabId, Option<ardia_state::omnibox::PasteAction>),
-    Site(crate::site::menus::SiteMenu),
-    LittleProfile,
-    TileFolder(String),
-    TileFolderActions(String),
-}
+mod targets;
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum RenameTarget {
-    Tab(TabId),
-    Group(GroupId),
-}
+pub use targets::{MenuTarget, RenameTarget};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
@@ -141,7 +105,7 @@ pub enum Msg {
     ExtensionAt {
         tab: TabId,
         extension: String,
-        anchor: crate::window::layout::Rect,
+        anchor: Rect,
     },
     PinExtension {
         extension: String,
@@ -293,7 +257,7 @@ impl Msg {
         Msg::Command(SharedString::new_static(id))
     }
 
-    pub(crate) fn at_extension_anchor(self, anchor: crate::window::layout::Rect) -> Self {
+    pub(crate) fn at_extension_anchor(self, anchor: Rect) -> Self {
         match self {
             Self::Extension { tab, extension } | Self::ExtensionAt { tab, extension, .. } => {
                 Self::ExtensionAt {
@@ -389,23 +353,22 @@ impl Msg {
                 prompt,
                 action,
             }),
-            Msg::Extension {
-                ref tab,
-                ref extension,
+            Msg::Extension { tab, extension } => {
+                host.extension_command(ExtensionCommand::ExecuteAction {
+                    tab,
+                    extension_id: extension,
+                    anchor: None,
+                });
             }
-            | Msg::ExtensionAt {
-                ref tab,
-                ref extension,
-                ..
+            Msg::ExtensionAt {
+                tab,
+                extension,
+                anchor,
             } => {
-                let anchor = match self {
-                    Msg::ExtensionAt { anchor, .. } => Some(anchor),
-                    _ => None,
-                };
-                host.extension_command(crate::host::ExtensionCommand::ExecuteAction {
-                    tab: tab.clone(),
-                    extension_id: extension.clone(),
-                    anchor,
+                host.extension_command(ExtensionCommand::ExecuteAction {
+                    tab,
+                    extension_id: extension,
+                    anchor: Some(anchor),
                 });
             }
             Msg::PinExtension { extension, pinned } => match window {

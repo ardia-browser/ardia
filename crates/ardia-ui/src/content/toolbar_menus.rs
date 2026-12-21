@@ -196,11 +196,25 @@ pub struct PaneMenu {
 
 impl PaneMenu {
     pub fn same_items(&self, other: &Self) -> bool {
-        *self
-            == Self {
-                anchor: self.anchor,
-                ..other.clone()
-            }
+        let Self {
+            tab,
+            window,
+            split,
+            active,
+            anchor: _,
+            history,
+            loading,
+            buttons,
+            tools,
+        } = self;
+        *tab == other.tab
+            && *window == other.window
+            && *split == other.split
+            && *active == other.active
+            && *history == other.history
+            && *loading == other.loading
+            && *buttons == other.buttons
+            && *tools == other.tools
     }
 
     pub fn current(&self, host: &dyn crate::UiHost) -> bool {

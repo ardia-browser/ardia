@@ -241,10 +241,10 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if tab.url.is_empty() {
-            return;
-        }
-        let Some(text) = link_text(&[tab], markdown) else {
+        let Some(text) = (!tab.url.is_empty())
+            .then(|| link_text(&[tab], markdown))
+            .flatten()
+        else {
             return;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
@@ -261,11 +261,8 @@ impl BrowserWindowView {
                 .host
                 .toast_copied_url(tab.id.clone(), message.to_owned())
             {
-                self.push_toast(
-                    crate::popovers::toast::copied(message, crate::sidebar::motion_clock::now_ms()),
-                    window,
-                    cx,
-                );
+                let toast = crate::popovers::toast::copied(message, motion_clock::now_ms());
+                self.push_toast(toast, window, cx);
             }
         }
     }

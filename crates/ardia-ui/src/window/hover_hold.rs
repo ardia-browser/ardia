@@ -387,9 +387,13 @@ pub fn address_field_buttons_held(c: &Chrome) -> bool {
         _ => false,
     };
     let menu_held = match &c.ui.menu {
-        Some((MenuTarget::Extensions | MenuTarget::Extension(_) | MenuTarget::CastRoutes, _)) => {
-            sidebar
-        }
+        Some((
+            MenuTarget::Extensions
+            | MenuTarget::ToolbarExtensions(..)
+            | MenuTarget::Extension(_)
+            | MenuTarget::CastRoutes,
+            _,
+        )) => sidebar,
         _ => false,
     };
     let sidebar_overlay = sidebar && c.host.extension_popup(&c.window.id).is_some();

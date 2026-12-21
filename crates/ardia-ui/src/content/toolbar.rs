@@ -1954,21 +1954,26 @@ fn stock_pane_bar(
         .into_any_element()
 }
 
-pub fn lower_pane(c: &Chrome, tab: &TabId, rect: Rect, content: AnyElement) -> AnyElement {
+pub(super) fn lower_pane(
+    c: &Chrome,
+    tab: &TabId,
+    rect: Rect,
+    content: AnyElement,
+) -> (AnyElement, bool) {
     let shown = c
         .state
         .tab(tab.as_str())
         .filter(|_| has_lower_row(c.layout, rect.y));
     let Some(shown) = shown else {
-        return content;
+        return (content, false);
     };
     let owns_incognito = pane_owns_incognito(c, Some(shown), false);
     let bar = PaneBadges::new(shown, owns_incognito).bar_height(c.state, c.layout, rect);
     if bar == 0.0 {
         crate::window::hover_hold::retain_toolbar_fields(c.window.id.as_str(), |id| id != tab);
-        return content;
+        return (content, false);
     }
-    div()
+    let pane = div()
         .size_full()
         .relative()
         .child(
@@ -1993,7 +1998,8 @@ pub fn lower_pane(c: &Chrome, tab: &TabId, rect: Rect, content: AnyElement) -> A
             },
             &ToolbarFeed::default(),
         ))
-        .into_any_element()
+        .into_any_element();
+    (pane, true)
 }
 
 pub fn toolbar(c: &Chrome, card: Rect, collapsed_height: Option<f32>) -> AnyElement {

@@ -5,13 +5,14 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use state::actions::same_address;
 use state::groups::MAX_GROUP_DEPTH;
+use state::model::TabPin;
 use state::sync_engine::IndexMap;
 use state::sync_engine::scope::{ApplyRecords, ScopeState};
 use state::{BrowserState, ProfileId};
 
 use super::{
-    PIN_GROUP, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ROW, PIN_TAB, choice_still_out, choices,
-    place_choice_key,
+    PIN_GROUP, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ROW, PIN_TAB, ROW, TILE_FOLDER, choice_still_out,
+    choices, marked_tile, place_choice_key, synced_folder_id,
 };
 use crate::adapters::CycleContext;
 
@@ -77,6 +78,7 @@ fn claim_keys(
     }
     let pins = claim_pins(s, profile, visible, &unsynced);
     rename_tabs(s, profile, &pins);
+    adopt_presentation(s, profile, visible, pins.values());
     claimed || !pins.is_empty()
 }
 
@@ -437,6 +439,47 @@ fn claim_pins(
         .into_iter()
         .map(|(l, r)| (locals[l].key.clone(), remotes[r].key.to_owned()))
         .collect()
+}
+
+/// The row and tile-folder the other computer had for a key this one just took.
+///
+/// The presentation adapters run before the claim, so they acknowledge a parked
+/// pin under the id it was parked with. Once the pin takes the other computer's
+/// key, nothing carries that key's row or folder across, and the pin keeps
+/// whatever it was parked as.
+fn adopt_presentation<'a>(
+    s: &mut BrowserState,
+    profile: &ProfileId,
+    visible: &IndexMap<String, Value>,
+    claimed: impl Iterator<Item = &'a String>,
+) {
+    let base = |k: &str| visible.get(k).cloned();
+    for remote in claimed {
+        let row = visible
+            .get(&format!("{PIN_ROW}{remote}"))
+            .and_then(Value::as_i64);
+        let folder = synced_folder_id(visible.get(&format!("{TILE_FOLDER}{remote}")));
+        if row.is_none() && folder.is_none() {
+            continue;
+        }
+        let wanted = match row {
+            Some(value) if value == ROW => TabPin::Row,
+            _ => marked_tile(&base, remote),
+        };
+        let mine: Vec<state::TabId> = s
+            .tabs
+            .values()
+            .filter(|t| t.profile_id == *profile && t.pin.is_some() && t.pin_key() == remote)
+            .map(|t| t.id.clone())
+            .collect();
+        for id in mine {
+            if let Some(tab) = Arc::make_mut(&mut s.tabs).get_mut(&id).map(Arc::make_mut)
+                && tab.pin.as_ref() != Some(&wanted)
+            {
+                tab.pin = Some(wanted.clone());
+            }
+        }
+    }
 }
 
 fn rename_groups(s: &mut BrowserState, profile: &ProfileId, renames: &HashMap<String, String>) {

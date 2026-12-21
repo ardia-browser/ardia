@@ -20,7 +20,7 @@ enum ReadOutcome {
     Damaged(String, i64, u64),
     Missing,
     Pending(String),
-    RetrySerial,
+    RetrySerial { bytes_read: u64, stale: bool },
     TimedOut,
 }
 
@@ -179,15 +179,25 @@ impl Vault<'_> {
                         String::from_utf8_lossy(&plain).into_owned(),
                         bytes,
                     ),
-                    Err(_) if max_bytes < self.limits.max_file_bytes => ReadOutcome::RetrySerial,
+                    Err(_) if max_bytes < self.limits.max_file_bytes => ReadOutcome::RetrySerial {
+                        bytes_read: bytes,
+                        stale: false,
+                    },
                     Err(_) => ReadOutcome::Damaged(job.id.clone(), job.age, bytes),
                 }
             }
             Err(FolderError::TooLarge) if max_bytes < self.limits.max_file_bytes => {
-                ReadOutcome::RetrySerial
+                ReadOutcome::RetrySerial {
+                    bytes_read: 0,
+                    stale: true,
+                }
             }
             Err(FolderError::TimedOut) => ReadOutcome::TimedOut,
             Err(FolderError::Missing) => ReadOutcome::Missing,
+            Err(_) if max_bytes < self.limits.max_file_bytes => ReadOutcome::RetrySerial {
+                bytes_read: 0,
+                stale: false,
+            },
             Err(_) => ReadOutcome::Damaged(job.id.clone(), job.age, 0),
         }
     }
@@ -276,20 +286,24 @@ impl Vault<'_> {
         cvar: &Condvar,
         idx: usize,
         reserved: u64,
+        listed_size: u64,
         outcome: ReadOutcome,
     ) {
         if let Ok(mut state) = queue.lock() {
             state.in_flight = state.in_flight.saturating_sub(1);
             state.reserved = state.reserved.saturating_sub(reserved);
             match &outcome {
-                ReadOutcome::RetrySerial => {
-                    state.stale_metadata = true;
+                ReadOutcome::RetrySerial { bytes_read, stale } => {
+                    if *stale {
+                        state.stale_metadata = true;
+                    }
+                    state.remaining = state.remaining.saturating_sub(*bytes_read);
                     state.retry_queue.push_back(idx);
                     cvar.notify_all();
                     return;
                 }
                 ReadOutcome::Plain(_, _, bytes) | ReadOutcome::Damaged(_, _, bytes) => {
-                    if *bytes > reserved {
+                    if *bytes > listed_size {
                         state.stale_metadata = true;
                     }
                     state.remaining = state.remaining.saturating_sub(*bytes);
@@ -324,7 +338,7 @@ impl Vault<'_> {
             while let Claim::Run(idx, reserved, max_bytes) = self.claim_next(&queue, &cvar, jobs) {
                 if let Some(job) = jobs.get(idx) {
                     let outcome = self.read_one(scope_tag, job, max_bytes);
-                    Self::finish_job(&queue, &cvar, idx, reserved, outcome);
+                    Self::finish_job(&queue, &cvar, idx, reserved, job.size, outcome);
                 }
             }
         } else {
@@ -336,7 +350,7 @@ impl Vault<'_> {
                         {
                             if let Some(job) = jobs.get(idx) {
                                 let outcome = self.read_one(scope_tag, job, max_bytes);
-                                Self::finish_job(&queue, &cvar, idx, reserved, outcome);
+                                Self::finish_job(&queue, &cvar, idx, reserved, job.size, outcome);
                             }
                         }
                     });
@@ -353,7 +367,7 @@ impl Vault<'_> {
                 Some(ReadOutcome::Damaged(id, age, _)) => out.listing.damaged.push((id, age)),
                 Some(ReadOutcome::Pending(id)) => out.listing.pending.push(id),
                 Some(ReadOutcome::Missing) => {}
-                Some(ReadOutcome::RetrySerial | ReadOutcome::TimedOut) | None => {
+                Some(ReadOutcome::RetrySerial { .. } | ReadOutcome::TimedOut) | None => {
                     out.timed_out = true;
                     return;
                 }

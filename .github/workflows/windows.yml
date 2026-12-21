@@ -635,7 +635,7 @@ jobs:
           done
           [ "$failed" = 0 ] || exit 1
           [[ -f "$verifier" && -s "$verifier" ]] || { echo "::error::Missing or empty update verifier"; exit 1; }
-          stage_bin() { ln -f "$1" "$2" 2>/dev/null || cp "$1" "$2"; }
+          stage_bin() { cp -f "$1" "$2"; }
           stage_bin "$verifier" "$bins/ardia-update-verify.exe"
           stage_bin "$RUNNER_TEMP/win-verify/ardia_update_verify.pdb" "$bins/ardia_update_verify.pdb"
           stage_bin "target/$TARGET/$APP_PROFILE/ardia_app_host.dll" "$bins/ardia_app_host.dll"
@@ -1033,18 +1033,12 @@ jobs:
         run: |
           $relOut = Join-Path $env:RUNNER_TEMP "release-files.out.log"
           $relErr = Join-Path $env:RUNNER_TEMP "release-files.err.log"
-          $relArgs = @(
-            "-NoProfile", "-File", "scripts/windows/release-files.ps1",
-            "-Installer", "${{ runner.temp }}/installer-gpui",
-            "-Identity", "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json",
-            "-Cpu", $env:SLUG,
-            "-AppDll", "${{ runner.temp }}/win-bins/ardia_app_host.dll",
-            "-AppPdb", "${{ runner.temp }}/win-bins/ardia_app_host.pdb",
-            "-VerifierExe", "${{ runner.temp }}/win-bins/ardia-update-verify.exe",
-            "-VerifierPdb", "${{ runner.temp }}/win-bins/ardia_update_verify.pdb",
-            "-Out", "${{ runner.temp }}/release"
-          )
-          $relProc = Start-Process -FilePath "pwsh" -ArgumentList $relArgs -NoNewWindow -PassThru -RedirectStandardOutput $relOut -RedirectStandardError $relErr
+          $relScript = Join-Path $env:RUNNER_TEMP "run-release-files.ps1"
+          Set-Content -LiteralPath $relScript -Value @'
+          $ErrorActionPreference = "Stop"
+          scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu $env:SLUG -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -AppPdb "${{ runner.temp }}/win-bins/ardia_app_host.pdb" -VerifierExe "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -VerifierPdb "${{ runner.temp }}/win-bins/ardia_update_verify.pdb" -Out "${{ runner.temp }}/release"
+          '@
+          $relProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", $relScript) -NoNewWindow -PassThru -RedirectStandardOutput $relOut -RedirectStandardError $relErr
           $checkErr = $null
           try {
             scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe"
@@ -1490,18 +1484,12 @@ jobs:
         run: |
           $relOut = Join-Path $env:RUNNER_TEMP "release-files.out.log"
           $relErr = Join-Path $env:RUNNER_TEMP "release-files.err.log"
-          $relArgs = @(
-            "-NoProfile", "-File", "scripts/windows/release-files.ps1",
-            "-Installer", "${{ runner.temp }}/installer-gpui",
-            "-Identity", "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json",
-            "-Cpu", "arm64",
-            "-AppDll", "${{ runner.temp }}/win-bins/ardia_app_host.dll",
-            "-AppPdb", "${{ runner.temp }}/win-bins/ardia_app_host.pdb",
-            "-VerifierExe", "${{ runner.temp }}/win-bins/ardia-update-verify.exe",
-            "-VerifierPdb", "${{ runner.temp }}/win-bins/ardia_update_verify.pdb",
-            "-Out", "${{ runner.temp }}/release"
-          )
-          $relProc = Start-Process -FilePath "pwsh" -ArgumentList $relArgs -NoNewWindow -PassThru -RedirectStandardOutput $relOut -RedirectStandardError $relErr
+          $relScript = Join-Path $env:RUNNER_TEMP "run-release-files.ps1"
+          Set-Content -LiteralPath $relScript -Value @'
+          $ErrorActionPreference = "Stop"
+          scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu arm64 -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -AppPdb "${{ runner.temp }}/win-bins/ardia_app_host.pdb" -VerifierExe "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -VerifierPdb "${{ runner.temp }}/win-bins/ardia_update_verify.pdb" -Out "${{ runner.temp }}/release"
+          '@
+          $relProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", $relScript) -NoNewWindow -PassThru -RedirectStandardOutput $relOut -RedirectStandardError $relErr
           $checkErr = $null
           try {
             scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe"

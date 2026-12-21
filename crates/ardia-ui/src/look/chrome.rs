@@ -23,8 +23,17 @@ impl Look {
         state: &BrowserState,
         window: &str,
         background: Option<Backdrop>,
+        paging: bool,
     ) -> bool {
-        if self.wallpaper.as_ref().map(|layer| &layer.background) == background.as_ref() {
+        let tinted = background
+            .as_ref()
+            .is_some_and(|b| b.window_background && !paging);
+        if self
+            .wallpaper
+            .as_ref()
+            .map(|layer| (&layer.background, layer.tint.is_some()))
+            == background.as_ref().map(|b| (b, tinted))
+        {
             return false;
         }
         let mut theme = state.theme(
@@ -53,13 +62,18 @@ impl Look {
         }
         *self = Look::with_theme(state, self.key.clone(), theme, false);
         if let Some(background) = background {
-            self.attach_wallpaper(state, background);
+            self.attach_wallpaper(state, background, tinted);
         }
         true
     }
 
-    pub(super) fn attach_wallpaper(&mut self, state: &BrowserState, background: Backdrop) {
-        let tint = background.window_background.then(|| {
+    pub(super) fn attach_wallpaper(
+        &mut self,
+        state: &BrowserState,
+        background: Backdrop,
+        tinted: bool,
+    ) {
+        let tint = tinted.then(|| {
             let (ink, tint) = paint::chrome_theme(
                 &self.theme,
                 &background,

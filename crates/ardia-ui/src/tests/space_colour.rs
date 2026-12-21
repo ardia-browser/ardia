@@ -281,3 +281,45 @@ fn the_window_losing_key_mid_switch_keeps_the_profile_cross_fade_running(cx: &mu
     assert_eq!(shown, target, "the fade still settles on the restyled look");
     motion_clock::run_freely();
 }
+
+#[gpui::test]
+fn a_profile_slide_shows_the_blended_backdrop_under_a_wallpaper_tint(cx: &mut TestAppContext) {
+    let (browser, order) = three_profiles(cx);
+    let host: std::sync::Arc<dyn crate::host::UiHost> = browser.host.clone();
+    let next = order[1].clone();
+    cx.update(|cx| {
+        crate::wallpaper::panel(&host, &next, cx);
+        crate::wallpaper::change(
+            &host,
+            &next,
+            |prefs| {
+                prefs.mode = crate::wallpaper::Mode::Solid;
+                prefs.color = 0x000000;
+                prefs.tint = Some(0x000000);
+                prefs.window_background = true;
+                prefs.match_colors = false;
+            },
+            cx,
+        )
+    });
+    let tinted = |browser: &Browser, cx: &mut TestAppContext| {
+        browser.view(cx, |view| {
+            view.look()
+                .wallpaper
+                .as_ref()
+                .map(|layer| layer.tint.is_some())
+        })
+    };
+    browser.switch_profile(cx, &next);
+    browser.redraw(cx);
+    motion_clock::advance(Duration::from_millis(48));
+    browser.redraw(cx);
+    assert_eq!(
+        tinted(&browser, cx),
+        Some(false),
+        "mid-slide the pages draw over the blended backdrop, not this profile's tint"
+    );
+    settle(&browser, cx);
+    motion_clock::run_freely();
+    assert_eq!(tinted(&browser, cx), Some(true));
+}

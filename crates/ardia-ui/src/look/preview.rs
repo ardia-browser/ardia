@@ -32,7 +32,7 @@ impl Look {
         let wallpaper = |look: &Look| {
             look.wallpaper
                 .as_ref()
-                .map(|layer| layer.background.clone())
+                .map(|layer| (layer.background.clone(), layer.tint.is_some()))
         };
         let adaptive = state.settings.adapt_text_to_color;
         let tint = shown.look.look.opaque_tint(shown.dark);
@@ -62,8 +62,8 @@ impl Look {
             theme = theme.high_contrast();
         }
         let mut preview = Self::with_theme(state, self.key.clone(), theme, false);
-        if let Some(background) = wallpaper(self) {
-            preview.attach_wallpaper(state, background);
+        if let Some(layer) = &self.wallpaper {
+            preview.attach_wallpaper(state, layer.background.clone(), layer.tint.is_some());
         }
         *cached = Some(Box::new(preview));
     }
@@ -240,7 +240,7 @@ mod tests {
                 cx,
             );
             let mut look = Look::new(&state, "", WindowAppearance::Dark);
-            look.sync_wallpaper(&state, "", Some(backdrop(false)));
+            look.sync_wallpaper(&state, "", Some(backdrop(false)), false);
             let mut cached = None;
             look.preview_chrome(&state, cx, &mut cached);
             let preview = cached.as_deref().expect("the draft previews the chrome");
@@ -253,7 +253,7 @@ mod tests {
                 crate::wallpaper::paint::chrome_theme(&preview.theme, &backdrop(false), false);
             assert_eq!(layer.tint, Some(tint), "the tint follows the draft");
             assert_eq!(preview.ink().theme.roles.text_tab, ink.roles.text_tab);
-            look.sync_wallpaper(&state, "", Some(backdrop(true)));
+            look.sync_wallpaper(&state, "", Some(backdrop(true)), false);
             look.preview_chrome(&state, cx, &mut cached);
             assert!(
                 cached.is_none(),

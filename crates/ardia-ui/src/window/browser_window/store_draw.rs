@@ -189,9 +189,17 @@ impl BrowserWindowView {
         &mut self,
         browser: &ardia_state::windows::BrowserWindow,
         root_replaced: bool,
+        now: std::time::Instant,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let paging = crate::sidebar::pager::pager_position(self.window_id.as_str(), now)
+            .and_then(|position| {
+                crate::sidebar::pager::tint_between(&self.state.profile_order, position)
+            })
+            .is_some_and(|(lower, upper, _)| {
+                lower != browser.profile_id || upper != browser.profile_id
+            });
         let wallpaper = if browser.kind == ardia_state::windows::WindowKind::Main
             && !browser.profile_id.is_incognito()
             && !root_replaced
@@ -202,7 +210,7 @@ impl BrowserWindowView {
         };
         if self
             .look
-            .sync_wallpaper(&self.state, self.window_id.as_str(), wallpaper)
+            .sync_wallpaper(&self.state, self.window_id.as_str(), wallpaper, paging)
         {
             self.sync_input_styles(cx);
             self.backdrop.retarget(self.backdrop_spec(window, cx));

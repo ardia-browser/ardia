@@ -5503,7 +5503,7 @@ impl BrowserWindowView {
             side_panel.is_some() && panel_motion.moving,
             window,
         );
-        self.sync_wallpaper(&browser, root_replaced, window, cx);
+        self.sync_wallpaper(&browser, root_replaced, now, window, cx);
         self.pager_tint(window, cx, now);
         let strip_cover = layout.strip_cover(strip_reveal.slide);
         let fading = self.sync_platform(&layout, strip_cover, window, cx, now);

@@ -66,6 +66,7 @@ pub struct PersonalizeCorner {
     side: SidebarSide,
     app_dark: bool,
     follows_app: bool,
+    plate: Option<gpui::Hsla>,
     p: Palette,
     emit: Emit,
 }
@@ -97,6 +98,11 @@ impl PersonalizeCorner {
             side: c.state.settings.sidebar_side,
             app_dark: c.look.app_dark(c.state),
             follows_app: c.state.settings.spaces_follow_appearance,
+            plate: c
+                .look
+                .wallpaper
+                .as_ref()
+                .map(|_| gpui::Hsla { a: 1., ..c.p.card }),
             p: *c.p,
             emit: c.emit.clone(),
         }
@@ -663,7 +669,30 @@ impl RenderOnce for PersonalizeCorner {
         let p = self.p;
         let toggle = state.clone();
         let close = state;
-        let glyph = if open { p.icon } else { p.text_tertiary };
+        let glyph = if open || self.plate.is_some() {
+            p.icon
+        } else {
+            p.text_tertiary
+        };
+        let button = match self.plate {
+            Some(card) => IconButton::toolbar_surface_on(
+                div().bg(card),
+                "ntp-customize",
+                "Personalize",
+                BUTTON,
+                capsule(BUTTON),
+                open,
+                (card.blend(p.toolbar_hover), card.blend(p.toolbar_pressed)),
+            ),
+            None => IconButton::toolbar_surface(
+                "ntp-customize",
+                "Personalize",
+                BUTTON,
+                capsule(BUTTON),
+                open,
+                &p,
+            ),
+        };
         div()
             .absolute()
             .inset_0()
@@ -679,31 +708,24 @@ impl RenderOnce for PersonalizeCorner {
                 )
             })
             .child(
-                IconButton::toolbar_surface(
-                    "ntp-customize",
-                    "Personalize",
-                    BUTTON,
-                    capsule(BUTTON),
-                    open,
-                    &p,
-                )
-                .aria_expanded(open)
-                .debug_selector(|| "ntp-customize".into())
-                .absolute()
-                .right(px(INSET))
-                .bottom(px(INSET - GLYPH_DROP))
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    toggle.update(cx, |open, cx| {
-                        open.open = !open.open;
-                        open.background = false;
-                        cx.notify();
+                button
+                    .aria_expanded(open)
+                    .debug_selector(|| "ntp-customize".into())
+                    .absolute()
+                    .right(px(INSET))
+                    .bottom(px(INSET - GLYPH_DROP))
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        toggle.update(cx, |open, cx| {
+                            open.open = !open.open;
+                            open.background = false;
+                            cx.notify();
+                        })
                     })
-                })
-                .tooltip(tooltip("Personalize".into(), &p))
-                .child(icon(Icon::Palette, GLYPH, glyph)),
+                    .tooltip(tooltip("Personalize".into(), &p))
+                    .child(icon(Icon::Palette, GLYPH, glyph)),
             )
             .into_any_element()
     }

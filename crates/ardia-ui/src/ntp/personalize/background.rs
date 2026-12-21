@@ -509,4 +509,64 @@ mod tests {
             );
         });
     }
+
+    #[gpui::test]
+    fn the_personalize_button_stays_readable_on_a_wallpaper_that_ignores_the_theme(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let browser = Browser::open(cx);
+        browser.patch(
+            cx,
+            ardia_state::settings::SettingsPatch::new()
+                .set("appearance", serde_json::json!("light")),
+        );
+        browser.keys(cx, "cmd-t");
+        let host: Arc<dyn UiHost> = browser.host.clone();
+        let profile = browser.profile();
+        cx.update(|cx| {
+            wallpaper::change(
+                &host,
+                &profile,
+                |prefs| {
+                    prefs.mode = Mode::Solid;
+                    prefs.color = 0x000000;
+                    prefs.match_colors = false;
+                },
+                cx,
+            )
+        });
+        browser.redraw(cx);
+        assert!(!browser.view(cx, |view| view.look().dark));
+        let button = browser.drawn(cx, "ntp-customize");
+        let rgba = |color: gpui::Hsla| {
+            let c = gpui::Rgba::from(color);
+            RgbaColor::new(c.r, c.g, c.b, c.a)
+        };
+        cx.in_window(browser.handle.into(), |_, window, _| {
+            let button = button.scale(window.scale_factor());
+            let center = button.center();
+            let scene = window.rendered_scene().flatten_groups();
+            let behind = scene
+                .quads
+                .iter()
+                .filter(|q| q.bounds.contains(&center))
+                .filter_map(|q| q.background.as_solid())
+                .filter(|color| color.a > 0.99)
+                .last()
+                .map(rgba)
+                .expect("something opaque is drawn behind the button");
+            let glyphs: Vec<_> = window
+                .rendered_scene()
+                .monochrome_sprites
+                .iter()
+                .filter(|sprite| button.contains(&sprite.bounds.center()))
+                .map(|sprite| rgba(sprite.color))
+                .collect();
+            assert!(!glyphs.is_empty());
+            for glyph in glyphs {
+                let ratio = glyph.over(behind).contrast_ratio(behind);
+                assert!(ratio >= 4.5, "{glyph:?} over {behind:?}: {ratio}");
+            }
+        });
+    }
 }

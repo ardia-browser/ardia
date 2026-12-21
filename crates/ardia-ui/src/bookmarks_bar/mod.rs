@@ -1329,6 +1329,7 @@ impl RenderOnce for BarView {
             .w_full()
             .h(px(fit::HEIGHT))
             .rounded_t(px(self.top_radius))
+            .continuous_corners()
             .when_some(ink.fill, |this, fill| this.bg(fill))
             .flex()
             .items_center()

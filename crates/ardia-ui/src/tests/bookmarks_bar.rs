@@ -240,7 +240,7 @@ fn the_tinted_bookmarks_bar_rounds_only_exposed_card_corners(cx: &mut TestAppCon
         let bar = browser.drawn(cx, "bookmarks-bar");
         let card = browser.drawn(cx, "content-card");
         assert_eq!(bar.top() == card.top(), exposed);
-        let radius = browser.view(cx, |view| view.layout.unwrap().frame.radius);
+        let radius = browser.view(cx, |view| view.layout.unwrap().page_corner_radius());
         assert!(radius > 0.0);
         cx.in_window(browser.handle.into(), |_, window, _| {
             let scale = window.scale_factor();
@@ -257,7 +257,11 @@ fn the_tinted_bookmarks_bar_rounds_only_exposed_card_corners(cx: &mut TestAppCon
                 })
                 .expect("site tint covering the bookmarks bar");
             let corners = fill.corner_radii;
-            let top = if exposed { radius * scale } else { 0.0 };
+            let top = if exposed {
+                radius * gpui::BorderStyle::CONTINUOUS_EXTENT * scale
+            } else {
+                0.0
+            };
             assert_eq!(corners.top_left.0, top);
             assert_eq!(corners.top_right.0, top);
             assert_eq!(corners.bottom_left.0, 0.0);

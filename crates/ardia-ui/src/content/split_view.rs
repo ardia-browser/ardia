@@ -1326,6 +1326,7 @@ fn focus_ring(c: &Chrome, frame: PaneFrame, area: Rect, pane: Rect) -> AnyElemen
         .rounded_tr(px(corners.top_right))
         .rounded_bl(px(corners.bottom_left))
         .rounded_br(px(corners.bottom_right))
+        .continuous_corners()
         .border(px(ring_width))
         .border_color(ring)
         .into_any_element()
@@ -1350,9 +1351,9 @@ pub fn card_fill(
 ) -> gpui::Stateful<gpui::Div> {
     let split = c.active.and_then(|tab| c.state.split_of(tab.id.as_str()));
     let Some(split) = split else {
-        return card.bg(fill);
+        return card.continuous_corners().bg(fill);
     };
-    let radius = c.layout.frame.radius;
+    let radius = c.layout.page_corner_radius();
     let toolbar = c.layout.toolbar.max(0.0);
     let page_h = (rect.h - toolbar).max(0.0);
     let panes = card_panes(
@@ -1372,6 +1373,7 @@ pub fn card_fill(
             .w(px(pane.w))
             .h(px(pane.h))
             .rounded(px(radius))
+            .continuous_corners()
             .bg(fill)
     }))
 }

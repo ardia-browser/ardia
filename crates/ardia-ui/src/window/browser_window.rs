@@ -4738,7 +4738,7 @@ impl BrowserWindowView {
         let held = self.settle_switch_hold(window);
         let mut out = HashMap::new();
         let background = self.look.page_background();
-        let radius = layout.frame.radius;
+        let radius = layout.page_corner_radius();
         let top = if layout.toolbar > 0.0 { 0.0 } else { radius };
         let corners = SlotCorners {
             top,
@@ -5064,7 +5064,7 @@ impl BrowserWindowView {
         let page = chrome.layout.page();
         let held_origin = held_page.unwrap_or(page);
         let raster = Raster::new(window.scale_factor());
-        let radius = chrome.layout.frame.radius;
+        let radius = chrome.layout.page_corner_radius();
         let corners = SlotCorners {
             top: if chrome.layout.toolbar > 0.0 {
                 0.0

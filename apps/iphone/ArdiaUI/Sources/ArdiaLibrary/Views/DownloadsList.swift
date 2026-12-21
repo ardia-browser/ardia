@@ -67,20 +67,21 @@ struct DownloadsList: View {
   }
 
   private func dismissPrivatePreview() {
-    guard previewing != nil else { return }
-    var transaction = Transaction()
-    transaction.disablesAnimations = true
-    withTransaction(transaction) { previewing = nil }
-    Self.dismissPresentedQuickLook()
+    if previewing != nil {
+      var transaction = Transaction()
+      transaction.disablesAnimations = true
+      withTransaction(transaction) { previewing = nil }
+    }
+    Self.dismissPresentedPrivateControllers()
   }
 
-  private static func dismissPresentedQuickLook() {
+  private static func dismissPresentedPrivateControllers() {
     for scene in UIApplication.shared.connectedScenes {
       guard let windowScene = scene as? UIWindowScene else { continue }
       for window in windowScene.windows {
         var top = window.rootViewController
         while let next = top?.presentedViewController {
-          if isQuickLook(next) {
+          if isPrivatePresentation(next) {
             next.dismiss(animated: false)
             break
           }
@@ -90,12 +91,12 @@ struct DownloadsList: View {
     }
   }
 
-  private static func isQuickLook(_ controller: UIViewController) -> Bool {
-    if controller is QLPreviewController { return true }
+  private static func isPrivatePresentation(_ controller: UIViewController) -> Bool {
+    if controller is QLPreviewController || controller is UIActivityViewController { return true }
     if let navigation = controller as? UINavigationController {
-      return navigation.viewControllers.contains { $0 is QLPreviewController }
+      return navigation.viewControllers.contains { isPrivatePresentation($0) }
     }
-    return controller.children.contains { isQuickLook($0) }
+    return controller.children.contains { isPrivatePresentation($0) }
   }
 
   private func load() async {

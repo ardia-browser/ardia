@@ -11,6 +11,8 @@ use crate::coordinator::AppCoordinator;
 pub const QUOTE_OFFER: &str = "Share a link directly to this text instead?";
 pub const QUOTE_COPIED: &str = "Copied Quote Link";
 pub const QUOTE_COPIED_DETAIL: &str = "Links directly to the selected text.";
+pub const QUOTE_UNMADE: &str = "Couldn't Copy Quote Link";
+pub const QUOTE_UNMADE_DETAIL: &str = "No link opens on exactly the selected text.";
 
 fn on_the_web(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
@@ -125,6 +127,15 @@ impl AppCoordinator {
             };
             let Some(link) = link else {
                 ardia_telemetry::counts::add_for(consent.as_ref(), "quote_links_unmade", 1);
+                let _ = me.dispatch_quietly(Action::PushToast {
+                    window,
+                    toast: toast(
+                        format!("{QUOTE_UNMADE}\n{QUOTE_UNMADE_DETAIL}"),
+                        ToastKind::Error,
+                        None,
+                        ardia_state::store::now_ms(),
+                    ),
+                });
                 return;
             };
             ardia_telemetry::counts::add_for(consent.as_ref(), "quote_links_copied", 1);
@@ -244,6 +255,39 @@ mod tests {
         assert_eq!(
             toasts(&app, &tab).back().map(|t| t.message.clone()),
             Some("Copied Quote Link\nLinks directly to the selected text.".into())
+        );
+    }
+
+    #[test]
+    fn a_selection_no_link_can_name_copies_nothing_and_says_so() {
+        let (app, mock, tab) = app();
+        let selected = (0..14)
+            .map(|n| format!("w{n}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        mock.set_evaluator(move |_, _| {
+            Ok(Some(json!({
+                "selected": selected,
+                "before": "",
+                "after": "",
+                "pageText": "nothing like it",
+            })))
+        });
+        app.take_effects();
+        assert!(app.quote_link_command(&format!("{QUOTE_LINK_ACTION}{tab}")));
+        settle(&app);
+        let copied = app
+            .take_effects()
+            .into_iter()
+            .filter(|e| matches!(e, crate::coordinator::ShellEffect::Copy(_)))
+            .count();
+        assert_eq!(copied, 0);
+        let shown = toasts(&app, &tab);
+        let told = shown.back().expect("a toast");
+        assert_eq!(told.kind, ToastKind::Error);
+        assert_eq!(
+            told.message,
+            "Couldn't Copy Quote Link\nNo link opens on exactly the selected text."
         );
     }
 

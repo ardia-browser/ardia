@@ -11,6 +11,7 @@ import Testing
     #expect(storage.choice(.nightShade, as: NightShadeMode.self) == .disabled)
     #expect(storage.choice(.schemeChoice, as: SchemeChoice.self) == .system)
     #expect(storage.bool(.searchSuggestions))
+    #expect(storage.bool(.switchToOpenTabs))
     #expect(!storage.bool(.deckGrid))
     #expect(storage.number(.mediaSkipSeconds) == 15)
   }
@@ -25,10 +26,14 @@ import Testing
     let storage = InMemorySettingsStorage()
     storage.setChoice(.interfaceStyle, InterfaceStyle.classic)
     storage.setBool(.clearDataOnExit, true)
+    storage.setBool(.switchToOpenTabs, false)
     #expect(storage.values[.interfaceStyle] == .text("classic"))
     #expect(storage.values[.clearDataOnExit] == .bool(true))
+    #expect(storage.values[.switchToOpenTabs] == .bool(false))
+    #expect(!storage.bool(.switchToOpenTabs))
     #expect(SettingsKey.interfaceStyle.rawValue == "settings.interfaceStyle")
     #expect(SettingsKey.autoArchiveInterval.rawValue == "tabs.autoArchiveInterval")
+    #expect(SettingsKey.switchToOpenTabs.rawValue == "browsing.switchToOpenTabs")
   }
 
   @Test(arguments: [(0.0, "Frosted"), (0.37, "37%"), (0.5, "Standard"), (0.51, "51%"), (1.0, "Clear")])

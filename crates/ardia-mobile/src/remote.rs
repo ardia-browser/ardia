@@ -199,6 +199,7 @@ pub enum SettingKey {
     SwipeNavigation,
     AppLinks,
     SearchSuggestions,
+    SwitchToOpenTabs,
     SearchEngine,
     CustomSiteSearches,
     CollapseBottomBar,

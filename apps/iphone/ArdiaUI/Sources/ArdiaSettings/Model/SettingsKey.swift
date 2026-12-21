@@ -16,6 +16,7 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
   case pageBorder = "browsing.pageBorder"
   case pageCornerRadius = "browsing.pageCornerRadius"
   case searchSuggestions = "browsing.searchSuggestions"
+  case switchToOpenTabs = "browsing.switchToOpenTabs"
   case searchEngine = "browsing.searchEngine"
   case autoOpenSearch = "settings.autoOpenKeyboard"
   case collapseBottomBar = "settings.collapseBottomBar"
@@ -50,6 +51,7 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
     case .pageBorder: .bool(true)
     case .pageCornerRadius: .number(16)
     case .searchSuggestions: .bool(true)
+    case .switchToOpenTabs: .bool(true)
     case .searchEngine: .text("google")
     case .autoOpenSearch: .bool(false)
     case .collapseBottomBar: .bool(true)

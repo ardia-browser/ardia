@@ -266,3 +266,42 @@ fn from_pairs_insert_loaded_and_unset_work_cleanly() {
         SettingValue::Text("disabled".into())
     );
 }
+
+#[test]
+fn switch_to_open_tabs_defaults_true_and_validates_booleans() {
+    let mut settings = Settings::default();
+    assert_eq!(SettingKey::SwitchToOpenTabs.key(), "browsing.switchToOpenTabs");
+    assert_eq!(
+        SettingKey::from_key("browsing.switchToOpenTabs"),
+        Some(SettingKey::SwitchToOpenTabs)
+    );
+    assert_eq!(
+        settings.get(SettingKey::SwitchToOpenTabs),
+        SettingValue::Bool(true)
+    );
+    assert!(!settings.is_explicit(SettingKey::SwitchToOpenTabs));
+    assert_eq!(
+        settings.set(SettingKey::SwitchToOpenTabs, &SettingValue::Bool(false)),
+        Ok(Some("false".into()))
+    );
+    assert!(settings.is_explicit(SettingKey::SwitchToOpenTabs));
+    assert_eq!(
+        settings.get(SettingKey::SwitchToOpenTabs),
+        SettingValue::Bool(false)
+    );
+    assert_eq!(
+        settings.set(
+            SettingKey::SwitchToOpenTabs,
+            &SettingValue::Text("yes".into())
+        ),
+        Err(SettingError::InvalidValue)
+    );
+    assert_eq!(
+        settings.set(SettingKey::SwitchToOpenTabs, &SettingValue::Unset),
+        Ok(None)
+    );
+    assert_eq!(
+        settings.get(SettingKey::SwitchToOpenTabs),
+        SettingValue::Bool(true)
+    );
+}

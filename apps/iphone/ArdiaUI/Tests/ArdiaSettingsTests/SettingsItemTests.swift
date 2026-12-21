@@ -87,6 +87,17 @@ extension SettingsKey {
     #expect(suggestion.path == "Settings › Privacy")
   }
 
+  @Test func switchToOpenTabsIsIndexedUnderSearch() throws {
+    #expect(routes("switch to open tabs first") == ["setting:switchToOpenTabs"])
+    #expect(routes("switch to tab").first == "setting:switchToOpenTabs")
+    #expect(routes("duplicate tab") == ["setting:switchToOpenTabs"])
+    #expect(routes("pinned tabs") == ["setting:switchToOpenTabs"])
+    let row = try #require(SettingsRootRow.rows(matching: "Switch to Open Tabs First", in: DemoSettingsServices()).first)
+    #expect(row.title == "Switch to Open Tabs First")
+    #expect(row.path == "Settings › Search")
+    #expect(row.page == .search)
+  }
+
   @Test func exactNamesRankAboveOtherTitlesAndTitlesAboveKeywords() {
     #expect(routes("night shade") == ["setting:nightShade", "siteSettings"])
     #expect(routes("mini player") == ["setting:miniPlayer"])

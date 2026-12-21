@@ -260,6 +260,18 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
 
   func receive(_ event: MobileEvent) {
     if case .tabsChanged(let revision, let change) = event { syncTabs(to: revision, change: change) }
+    switch event {
+    case .settingsChanged(let keys) where keys.contains(where: { $0 == .searchEngine || $0 == .searchSuggestions || $0 == .switchToOpenTabs }):
+      if let client {
+        configureOmnibox(client, customEngines: syncView?.search?.customEngines ?? [])
+      }
+    case .resync:
+      if let client {
+        configureOmnibox(client, customEngines: syncView?.search?.customEngines ?? [])
+      }
+    default:
+      break
+    }
     let mobileListeners = state.withLock { Array($0.mobileListeners.values) }
     for listener in mobileListeners { listener.yield(event) }
     guard let shellEvent = CoreMapping.event(event) else { return }
@@ -353,9 +365,12 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     var engine = "google"
     if case .text(let id) = client.settings.get(key: .searchEngine) { engine = id }
     if case .bool(let on) = client.settings.get(key: .searchSuggestions) { setRemoteSuggestions(on) }
-    let config = SearchConfig(engineId: engine, customEngines: customEngines, websiteFirst: false, switchToOpenTab: true)
+    var switchToOpenTab = true
+    if case .bool(let on) = client.settings.get(key: .switchToOpenTabs) { switchToOpenTab = on }
+    let config = SearchConfig(engineId: engine, customEngines: customEngines, websiteFirst: false, switchToOpenTab: switchToOpenTab)
     if (try? client.omnibox.configure(config: config)) == nil {
-      try? client.omnibox.configure(config: SearchConfig(engineId: "google", customEngines: customEngines, websiteFirst: false, switchToOpenTab: true))
+      try? client.omnibox.configure(
+        config: SearchConfig(engineId: "google", customEngines: customEngines, websiteFirst: false, switchToOpenTab: switchToOpenTab))
     }
   }
 

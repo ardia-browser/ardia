@@ -1,6 +1,7 @@
 import ArdiaCoreKit
 import ArdiaLibrary
 @testable import ArdiaRuntime
+import ArdiaSettings
 import ArdiaShell
 import Foundation
 import Testing
@@ -184,6 +185,82 @@ struct CoreRuntimeTests {
     await #expect(throws: ArdiaShell.CoreError.cancelled) { try await cancelled.value }
     await reopened.close()
     #expect(omnibox.suggestWarm("swif", options: options) == nil)
+  }
+
+  @Test("Switch to open tabs first configures omnibox on launch, LiveSettings toggle, and external settings change")
+  @MainActor
+  func switchToOpenTabsSetting() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let now = Date().unixMilliseconds
+    let swiftTab = try #require(try runtime.apply(.open(url: "https://swift.org/", isPrivate: false, fromAnotherApp: false), nowMs: now).selectedId)
+    _ = try await runtime.commitNavigation(
+      CoreNavigationCommit(
+        tabId: swiftTab, navigationId: 1, url: "https://swift.org/", title: "Swift", faviconUrl: nil, transition: .typed, canGoBack: false,
+        canGoForward: false, committedMs: now))
+    let otherTab = try #require(
+      try runtime.apply(.open(url: "https://example.org/", isPrivate: false, fromAnotherApp: false), nowMs: now + 1).selectedId)
+    let options = OmniboxSuggestOptions(limit: 8, nowMs: now + 2, currentTabId: otherTab, currentUrl: "https://example.org/")
+
+    let sync = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "Test iPhone")
+    let vault = LiveLoginVault(sync: sync, currentSpace: { nil })
+    let settings = LiveSettings(runtime: runtime, sync: sync, vault: vault, bundledLists: [], offers: SettingsOffers())
+    settings.reload()
+    #expect(settings.bool(.switchToOpenTabs))
+
+    let omnibox = LiveOmnibox(runtime: runtime)
+    let defaultOn = try await omnibox.suggest("swift.org", options: options)
+    #expect(firstPageTabId(defaultOn.items) == swiftTab)
+
+    settings.set(.switchToOpenTabs, to: .bool(false))
+    #expect(!settings.bool(.switchToOpenTabs))
+    let toggledOff = try await omnibox.suggest("swift.org", options: options)
+    #expect(firstPageTabId(toggledOff.items) == nil)
+    #expect(containsTabSwitch(toggledOff.items.dropFirst(), tabId: swiftTab))
+
+    await runtime.close()
+
+    let (reopened, report) = await scratch.openRuntime()
+    try #require(report.phase == .open)
+    let reopenedOmnibox = LiveOmnibox(runtime: reopened)
+    let persistedOff = try await reopenedOmnibox.suggest("swift.org", options: options)
+    #expect(firstPageTabId(persistedOff.items) == nil)
+    #expect(containsTabSwitch(persistedOff.items.dropFirst(), tabId: swiftTab))
+
+    let reopenedSync = SyncCoordinator(runtime: reopened, paths: scratch.paths, deviceName: "Test iPhone")
+    let reopenedVault = LiveLoginVault(sync: reopenedSync, currentSpace: { nil })
+    let reopenedSettings = LiveSettings(runtime: reopened, sync: reopenedSync, vault: reopenedVault, bundledLists: [], offers: SettingsOffers())
+    reopenedSettings.reload()
+    #expect(!reopenedSettings.bool(.switchToOpenTabs))
+    reopenedSettings.set(.switchToOpenTabs, to: .bool(true))
+    #expect(reopenedSettings.bool(.switchToOpenTabs))
+    let toggledOn = try await reopenedOmnibox.suggest("swift.org", options: options)
+    #expect(firstPageTabId(toggledOn.items) == swiftTab)
+
+    let client = try #require(reopened.client)
+    var events = reopened.mobileEvents().makeAsyncIterator()
+    try client.settings.set(key: .switchToOpenTabs, value: .bool(false))
+    while let event = await events.next() {
+      if case .settingsChanged(let keys) = event, keys.contains(.switchToOpenTabs) { break }
+    }
+    let externalOff = try await reopenedOmnibox.suggest("swift.org", options: options)
+    #expect(firstPageTabId(externalOff.items) == nil)
+    #expect(containsTabSwitch(externalOff.items.dropFirst(), tabId: swiftTab))
+
+    await reopened.close()
+  }
+
+  private func firstPageTabId(_ items: [OmniboxSuggestion]) -> String? {
+    guard case .page(_, _, _, _, let tabId) = items.first else { return nil }
+    return tabId
+  }
+
+  private func containsTabSwitch(_ items: ArraySlice<OmniboxSuggestion>, tabId: String) -> Bool {
+    items.contains {
+      if case .page(_, _, _, _, let id) = $0 { return id == tabId }
+      return false
+    }
   }
 
   @Test("Typed tab deltas keep the cached snapshot identical to the store across mutations")

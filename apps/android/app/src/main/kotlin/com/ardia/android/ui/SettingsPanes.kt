@@ -304,6 +304,7 @@ internal fun PictureInPicturePane(browser: Browser) {
 internal fun SearchPane(browser: Browser, open: (SettingsPane) -> Unit) {
     val engineId = settingText(browser, SettingKey.SEARCH_ENGINE, "google")
     val suggestions = settingFlag(browser, SettingKey.SEARCH_SUGGESTIONS, true)
+    val switchToOpenTabs = settingFlag(browser, SettingKey.SWITCH_TO_OPEN_TABS, true)
     val opensOnLaunch = settingFlag(browser, SettingKey.AUTO_OPEN_KEYBOARD, false)
     val engineName = remember(engineId) { browser.store.omnibox.currentEngine().name }
     val siteCount = remember { runCatching { browser.store.omnibox.siteSearches().size }.getOrDefault(0) }
@@ -329,6 +330,15 @@ internal fun SearchPane(browser: Browser, open: (SettingsPane) -> Unit) {
                 leading = { SettingsIconBadge(ArdiaSymbols.sparkles, SettingsBadgeTints.sky) },
             ) {
                 browser.store.setFlag(SettingKey.SEARCH_SUGGESTIONS, it)
+            }
+        }
+        item {
+            SettingsToggleRow(
+                "Switch to open tabs first",
+                switchToOpenTabs,
+                leading = { SettingsIconBadge(ArdiaSymbols.squareOnSquare, SettingsBadgeTints.sky) },
+            ) {
+                browser.store.setFlag(SettingKey.SWITCH_TO_OPEN_TABS, it)
             }
         }
         item {

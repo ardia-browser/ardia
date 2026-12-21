@@ -490,11 +490,12 @@
       "android": "desktop-only:desktop-pointer-and-keyboard-ux"
     },
     "commandBarSwitchToTab": {
-      "macos": "implemented",
-      "windows": "implemented",
-      "linux": "implemented",
-      "iphone": "tracked:#12925",
-      "android": "tracked:#12925"
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
+      "iphone": "shared",
+      "android": "shared",
+      "mobileKey": "browsing.switchToOpenTabs"
     },
     "commandScrollZoom": {
       "macos": "implemented",

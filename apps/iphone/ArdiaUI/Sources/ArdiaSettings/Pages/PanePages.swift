@@ -166,6 +166,7 @@ struct SearchPage: View {
       Section {
         SettingsPageLink(page: .searchEngine, value: services.syncedEngine ?? SettingsCopy.searchEngineName(services.text(.searchEngine) ?? "google", engines: services.engines))
         SettingToggle(.searchSuggestions, isOn: services.binding(.searchSuggestions))
+        SettingToggle(.switchToOpenTabs, isOn: services.binding(.switchToOpenTabs))
         SettingsPageLink(page: .siteSearches, value: SiteSearchCopy.summary(siteSearchCount))
       } footer: {
         Text(SiteSearchCopy.footer)

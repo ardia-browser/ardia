@@ -202,6 +202,44 @@ test("Copy Link shows its toast before asking the page anything and never waits 
   assert.doesNotMatch(copy, /tab_info\(|evaluate_page\(/, "Copy Link must not wait on the engine or the page before its toast");
 });
 
+test("every sidebar and bookmarks bar overlay that takes the keyboard gives it back when it closes (#12607)", () => {
+  const view = production(read(`${ui}/window/browser_window.rs`));
+  const restore = block(
+    view,
+    /(let sidebar_editor_open =[\s\S]*?self\.overlay_state\.keyboard_overlay_open = keyboard_overlay_open;)/,
+    "the keyboard overlay restore in BrowserWindowView::render",
+  );
+  assert.match(restore, /if self\.overlay_state\.keyboard_overlay_open && !keyboard_overlay_open \{[\s\S]*?refocus_page\(/);
+  const takers = ["sidebar", "bookmarks_bar"].flatMap((dir) =>
+    files(`${ui}/${dir}`, (path) => path.endsWith(".rs")).filter((path) => /\bfocus_input\(/.test(production(read(path)))),
+  );
+  assert.ok(takers.some((path) => path.includes("/bookmarks_bar/")), "the bookmarks bar dialog still focuses its name field");
+  for (const path of takers) {
+    const module = path.slice(ui.length + 1).replace(/(?:\/mod)?\.rs$/, "").split("/");
+    const named = module[0] === "bookmarks_bar" ? "crate::bookmarks_bar::holds_keyboard(" : `crate::${module.join("::")}::`;
+    assert.ok(
+      restore.includes(named),
+      `${path} focuses a text field, so name it in keyboard_overlay_open in BrowserWindowView::render, or its close leaves the keyboard on a removed field and every window shortcut stops working`,
+    );
+  }
+  const bar = production(read(`${ui}/bookmarks_bar/mod.rs`));
+  const holds = block(bar, /pub fn holds_keyboard\(&self\) -> bool \{([\s\S]*?)\n    \}/, "BarUi::holds_keyboard");
+  for (const field of ["dialog", "prompt"]) {
+    assert.match(holds, new RegExp(`self\\.${field}\\.is_some\\(\\)`), `BarUi::holds_keyboard covers ${field}`);
+  }
+});
+
+test("keys a focused page hands to Ardia never wait on or give up for the bridge lock (#12753)", () => {
+  const policy = production(read("crates/ardia-app/src/policy.rs"));
+  for (const name of ["take_mac_page_key", "take_mac_safe_mode_key", "take_linux_page_shortcut", "run_page_key", "step_linux_page_hold", "linux_page_keys_held"]) {
+    const body = block(policy, new RegExp(`(fn ${name}\\([\\s\\S]*?\\n    \\}\\n)`), name);
+    assert.doesNotMatch(body, /\bbridge\b/, `${name} reads the bridge, so a reconcile holding it drops the key: use engine_windows and linux_page_holds`);
+  }
+  const bridge = production(read("crates/ardia-app/src/coordinator/bridge.rs"));
+  assert.match(bridge, /pub windows: crate::maps::MirroredBiMap<WindowId, EngineWindowId>,/);
+  assert.doesNotMatch(bridge, /linux_page_holds/);
+});
+
 test("the overflow resync names every TabInfo field and re-reads each engine value Ardia mirrors", () => {
   const types = read("crates/ardia-engine/src/types.rs");
   const struct = block(types, /pub struct TabInfo \{([\s\S]*?)\n\}/, "TabInfo");
@@ -3514,6 +3552,13 @@ const sharedSeatReverts = [
   ["a copy on a shared display goes to the host that owns the data device", /if write_clipboard_through_host\(host, &item\) \{\s*return;\s*\}\s*/],
 ];
 
+test("Wayland tab drags start on the host device while the pointer is grabbed", () => {
+  const client = read(waylandClient);
+  assert.match(client, /get_pointer_window\(&mut state, &origin\)/);
+  assert.match(client, /host\.start_tab_drag\(\s*surface\.id\(\)\.as_ptr\(\)[^,]+,\s*origin\.as_ptr\(\)/);
+  assert.doesNotMatch(client, /refresh_hyprland_pointer|pointer_after_release/);
+});
+
 test("GPUI on Chromium's shared Wayland display leaves the seat one data device, Chromium's, and copies through it", () => {
   assert.deepEqual(sharedSeatDeviceBreaks(read(waylandClient)), [], "mutter keeps only a client's last wl_data_device and Hyprland only its first, so a second device in the shared connection starves one side of every selection (#8794, #7658)");
 });
@@ -5278,5 +5323,39 @@ test("every uBlock Origin bridge answers once uBO filters, never only when its s
     const ubo = read(path);
     assert.match(ubo, /"    µb\.readyToFilter = true;\\n"\n\s+"    ardiaFilteringReady\(\);\\n"\)/, `${path} resolves µb.ardiaFilteringReady the moment uBO starts filtering`);
     assert.match(ubo, /"        return µb\.isReadyPromise\.then\(\( \) => \{\\n",\n\s+"    case 'getLists':\\n"\n\s+"        return µb\.ardiaFilteringReady\.then\(\( \) => \{\\n"\)/, `${path} answers uBO's dashboard getLists once uBO filters, not when its whole start sequence settles`);
+  }
+});
+
+test("a desktop engine serves page views exactly when its host answers the nativeView op, so page focus never waits on a view that cannot come", () => {
+  const coordinator = withoutComments(read("crates/ardia-app/src/coordinator.rs"));
+  const serves = coordinator.match(/pub fn engine_serves_page_views\(&self\) -> bool \{\s*matches!\(self\.backend,([^)]*)\)/);
+  assert.ok(serves, "coordinator.rs names the engines that serve page views in engine_serves_page_views");
+  const named = new Set(matches(serves[1], /EngineBackend::(\w+)/g));
+  assert.ok(named.has("Mac"), "the Mac engine serves page views through its bridge");
+  const hosts = { Linux: "engine/ardiacore-linux/src", Windows: "scripts/windows/engine/src" };
+  for (const [backend, dir] of Object.entries(hosts)) {
+    const registers = files(dir, (path) => /\.(cc|h|mm)$/.test(path))
+      .some((path) => /\bhooks\.native_view\s*=/.test(withoutComments(read(path))));
+    assert.equal(named.has(backend), registers,
+      `${backend}: engine_serves_page_views says ${named.has(backend)} but its host ${registers ? "registers" : "never registers"} hooks.native_view`);
+  }
+  const view = withoutComments(read("crates/ardia-ui/src/window/browser_window.rs"));
+  assert.match(view, /page_views_never_attach\(\)\s*\{[\s\S]*?focus_engine_page/,
+    "refocus_page asks a viewless engine for page focus instead of waiting for a native view");
+  const refocusers = files("crates/ardia-ui/src", (path) => path.endsWith(".rs") && !path.includes("/tests/"))
+    .filter((path) => /\bfn refocus_page\s*\(/.test(withoutComments(read(path))));
+  assert.ok(refocusers.includes("crates/ardia-ui/src/little_ardia/page_focus.rs"), "Little Ardia's refocus_page is scanned");
+  for (const path of refocusers) {
+    const bodies = withoutComments(read(path)).split(/\bfn (?=refocus_page\w*\s*\()/).slice(1)
+      .map((rest) => rest.split(/\n    (?:pub(?:\([^)]*\))?\s+)?fn /)[0]).join("\n");
+    assert.match(bodies, /page_views_never_attach\(\)/,
+      `${path}: refocus_page must ask a viewless engine for page focus instead of waiting for a native view that never comes`);
+  }
+  const findOpeners = files("crates/ardia-ui/src", (path) => path.endsWith(".rs") && !path.includes("/tests/"))
+    .filter((path) => /focus_input\(&self\.find(?:_input|\.input)\b/.test(withoutComments(read(path))));
+  assert.ok(findOpeners.includes("crates/ardia-ui/src/little_ardia/find.rs"), "Little Ardia's find bar is scanned");
+  for (const path of findOpeners) {
+    assert.match(withoutComments(read(path)), /take_keyboard_from_page\(/,
+      `${path}: a find bar must take the keyboard from a page that holds it before focusing its field, or typing goes to the page`);
   }
 });

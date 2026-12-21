@@ -1232,6 +1232,13 @@ impl WaylandWindowStatePtr {
         state.parent = Some(parent);
     }
 
+    pub(crate) fn pointer_target(&self, position: Point<Pixels>) -> Option<gpui::PointerTarget> {
+        let state = self.state.borrow();
+        Bounds::new(Point::default(), state.bounds.size)
+            .contains(&position)
+            .then_some((state.handle, position))
+    }
+
     pub fn handle(&self) -> AnyWindowHandle {
         self.state.borrow().handle
     }
@@ -2724,8 +2731,9 @@ impl PlatformWindow for WaylandWindow {
         }
     }
 
-    fn pointer_after_release(&self) -> Option<Receiver<Option<gpui::PointerTarget>>> {
-        self.borrow().client.pointer_after_release()
+    fn start_tab_drag(&self) -> Option<Receiver<Option<gpui::PointerTarget>>> {
+        let state = self.borrow();
+        state.client.start_tab_drag(&state.surface)
     }
 
     fn can_start_external_drag(&self) -> bool {

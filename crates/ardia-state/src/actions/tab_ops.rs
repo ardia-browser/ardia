@@ -1,4 +1,5 @@
 use super::*;
+use crate::tabs::pins::pin_address;
 
 impl NewTab {
     pub const PROFILE_MOVED: &'static str = "the window shows another profile now";
@@ -88,8 +89,7 @@ impl Tx<'_> {
             if let Some(home) = spec
                 .pinned_url
                 .as_deref()
-                .map(|u| self.resolve_url(u))
-                .filter(|u| !u.is_empty())
+                .and_then(|u| pin_address(&self.resolve_url(u)))
             {
                 tab.pinned_url = Some(home);
             } else if tab.pinned_url.is_none() {
@@ -158,7 +158,16 @@ impl Tx<'_> {
         if let Some(opener) = opener {
             self.group_with_opener(&id, &opener, spec.background && !spec.opens_split);
         }
-        if adjacent.is_some() {
+        if let Some(group) = spec.group.filter(|g| self.s.groups.contains_key(g)) {
+            self.drop_into_group(group, vec![id.clone()])?;
+            if spec.index.is_some()
+                && let Some(w) = self.window_mut(window)
+            {
+                w.tab_ids.retain(|t| *t != id);
+                w.tab_ids.insert(index.min(w.tab_ids.len()), id.clone());
+            }
+            self.reorder_window(window);
+        } else if adjacent.is_some() {
             self.batch_tail = Some((id.clone(), index));
         } else {
             self.reorder_window(window);
@@ -929,7 +938,7 @@ impl Tx<'_> {
         let snapshot = TabSnapshot {
             pin: None,
             engine: page_holder.engine,
-            ..tab.snapshot()
+            ..tab.live_snapshot()
         };
         let new = self.new_tab(
             &window,
@@ -984,7 +993,7 @@ impl Tx<'_> {
 
     pub(super) fn return_to_pinned(&mut self, id: &TabId) -> Result<(), ActionError> {
         let tab = self.require_tab(id)?;
-        let Some(home) = tab.pinned_url.clone().filter(|h| !h.is_empty()) else {
+        let Some(home) = tab.pinned_url.as_deref().and_then(pin_address) else {
             return Err(ActionError::Invalid("this tab has no pinned address"));
         };
         if let Some(t) = self.tab_mut(id) {

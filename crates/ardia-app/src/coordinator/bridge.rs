@@ -32,6 +32,16 @@ impl Default for Applied {
     }
 }
 
+impl Applied {
+    pub fn for_fresh_page(zoom: f64, kept: Applied) -> Self {
+        Self {
+            zoom,
+            asleep: kept.asleep,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabSwitchTicket {
     pub tab: TabId,
@@ -211,9 +221,8 @@ impl Bridge {
 
 #[derive(Default)]
 pub struct Bridge {
-    pub linux_page_holds: crate::linux_page_keys::PageHolds,
     pub path_pickers: crate::path_picker::PathPickers,
-    pub windows: BiMap<WindowId, EngineWindowId>,
+    pub windows: crate::maps::MirroredBiMap<WindowId, EngineWindowId>,
     pub tabs: BiMap<TabId, EngineTabId>,
     pub tab_bindings: HashMap<TabId, TabBinding>,
     pub(crate) tab_runtime: HashMap<TabId, TabRuntime>,

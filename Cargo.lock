@@ -266,6 +266,7 @@ dependencies = [
 name = "ardia-app"
 version = "0.3.0"
 dependencies = [
+ "anstream",
  "anyhow",
  "ardia-crypto",
  "ardia-dev-dylib",
@@ -714,6 +715,7 @@ dependencies = [
  "arc-swap",
  "ardia-browsing-core",
  "ardia-import-core",
+ "ardia-mobile-store",
  "ardia-omnibox",
  "ardia-platform",
  "ardia-profile",

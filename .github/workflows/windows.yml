@@ -402,6 +402,7 @@ jobs:
             /scripts/windows/update-verify.ps1
             /scripts/windows/vc-runtime.ps1
             /scripts/windows/pe-imports.ps1
+            /scripts/windows/app-symbols.mjs
         run: |
           set -euo pipefail
           rm -f "$RUNNER_TEMP/sources.status"
@@ -499,13 +500,6 @@ jobs:
           cat "$RUNNER_TEMP/sources.log"
           [[ -f "$status" ]] || { echo "::error::Windows source checkout timed out"; exit 1; }
           [[ $(<"$status") == 0 ]] || { echo "::error::Windows source checkout failed"; exit 1; }
-          if [[ -f target/fingerprints.tar ]]; then
-            native_tar="$(cygpath -u "${SYSTEMROOT:-C:/Windows}")/System32/tar.exe"
-            if [[ ! -x "$native_tar" ]] || ! "$native_tar" -xf target/fingerprints.tar; then
-              tar -xf target/fingerprints.tar
-            fi
-            rm target/fingerprints.tar
-          fi
           python -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" target/gpui-source-times.json
       - &restore-verifier
         id: verifier
@@ -546,6 +540,8 @@ jobs:
           bins="$RUNNER_TEMP/win-bins"
           mkdir -p "$work" "$bins"
           echo "Building ardia-app-host ($SLUG) with --profile $APP_PROFILE" >> "$GITHUB_STEP_SUMMARY"
+          profile_env=$(printf '%s' "$APP_PROFILE" | tr 'a-z-' 'A-Z_')
+          export "CARGO_PROFILE_${profile_env}_STRIP=none"
           cargo build --locked --profile "$APP_PROFILE" -p ardia-app-host --target "$TARGET" --message-format=json-render-diagnostics >"$work/app.jsonl" 2>"$work/app.log" &
           builds=("app:$!")
           verifier="$RUNNER_TEMP/win-verify/ardia-update-verify.exe"
@@ -568,6 +564,8 @@ jobs:
           [[ -f "$verifier" && -s "$verifier" ]] || { echo "::error::Missing or empty update verifier"; exit 1; }
           cp "$verifier" "$bins/ardia-update-verify.exe"
           cp "target/$TARGET/$APP_PROFILE/ardia_app_host.dll" "$bins/ardia_app_host.dll"
+          cp "target/$TARGET/$APP_PROFILE/ardia_app_host.pdb" "$bins/ardia_app_host.pdb"
+          node scripts/windows/app-symbols.mjs check "$bins/ardia_app_host.dll" "$bins/ardia_app_host.pdb"
       - &prune-windows-cache
         name: Prune superseded Cargo units
         if: env.PACKAGE_BUILD == 'true' && steps.env.outputs.save == 'true'
@@ -583,29 +581,13 @@ jobs:
         run: |
           $profileDir = "target\$env:TARGET\$env:APP_PROFILE"
           if (Test-Path -LiteralPath $profileDir) {
-            Get-ChildItem -LiteralPath $profileDir -Recurse -Filter "ardia_app_host*.dll" -File -ErrorAction SilentlyContinue | Remove-Item -Force
+            Get-ChildItem -LiteralPath $profileDir -Recurse -Include "ardia_app_host*.dll", "ardia_app_host*.pdb" -File -ErrorAction SilentlyContinue | Remove-Item -Force
           }
-      - &windows-compression
-        shell: bash
-        name: Pack Cargo fingerprints and enable long-distance compression
-        if: env.PACKAGE_BUILD == 'true' && steps.env.outputs.save == 'true'
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          fingerprints=()
-          for profile in "target/$APP_PROFILE" "target/$TARGET/$APP_PROFILE"; do
-            fingerprints+=("$profile"/build/*/*/fingerprint)
-            if [[ -d "$profile/.fingerprint" ]]; then fingerprints+=("$profile/.fingerprint"); fi
-          done
-          if (( ${#fingerprints[@]} )); then
-            printf '%s\0' "${fingerprints[@]}" | tar --format=pax -cf target/fingerprints.tar --null -T -
-            printf '%s\0' "${fingerprints[@]}" | xargs -0 -n 64 rm -rf
-          fi
-          if command -v zstd.exe >/dev/null; then
-            echo "$GITHUB_WORKSPACE/.github/actions/rust-cache-save/windows" >> "$GITHUB_PATH"
-          fi
       - uses: ./.github/actions/rust-cache-save
         if: env.PACKAGE_BUILD == 'true'
+        env:
+          WINDOWS_CACHE_ZSTD: "1"
+          ZSTD_CLEVEL: "1"
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}
@@ -640,7 +622,7 @@ jobs:
             export PATH="/c/ProgramData/chocolatey/bin:$PATH"
           fi
           cd "$RUNNER_TEMP/win-bins"
-          zstd -T0 -1 ardia_app_host.dll ardia-update-verify.exe
+          zstd -T0 -1 ardia_app_host.dll ardia_app_host.pdb ardia-update-verify.exe
       - if: ${{ success() && env.PACKAGE_BUILD == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -736,6 +718,7 @@ jobs:
             /scripts/lib/pid.mjs
             /scripts/verify-packaged-features.mjs
             /scripts/windows/*.ps1
+            /scripts/windows/app-symbols.mjs
             /scripts/windows/installer/
             /scripts/windows/engine/prebuilt.json
             /scripts/windows/engine/inputs/Ardia.ico
@@ -759,7 +742,7 @@ jobs:
             export PATH="/c/ProgramData/chocolatey/bin:$PATH"
           fi
           cd "$RUNNER_TEMP/win-bins"
-          zstd -d ardia_app_host.dll.zst ardia-update-verify.exe.zst
+          zstd -d ardia_app_host.dll.zst ardia_app_host.pdb.zst ardia-update-verify.exe.zst
       - id: ubo
         if: env.PACKAGE_BUILD == 'true'
         uses: ./.github/actions/ubo
@@ -950,7 +933,7 @@ jobs:
         id: release-files
         if: ${{ success() && steps.installer-check.outcome == 'success' }}
         shell: pwsh
-        run: scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu $env:SLUG -Out "${{ runner.temp }}/release"
+        run: scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu $env:SLUG -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -AppPdb "${{ runner.temp }}/win-bins/ardia_app_host.pdb" -Out "${{ runner.temp }}/release"
       - if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.prep.outputs.engine_ok == 'true' && steps.engine-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -1198,9 +1181,11 @@ jobs:
           }
       - *prune-windows-cache
       - *exclude-windows-host-dll
-      - *windows-compression
       - uses: ./.github/actions/rust-cache-save
         if: env.PACKAGE_BUILD == 'true'
+        env:
+          WINDOWS_CACHE_ZSTD: "1"
+          ZSTD_CLEVEL: "1"
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}
@@ -1360,7 +1345,7 @@ jobs:
         id: release-files
         if: ${{ success() && steps.installer-check.outcome == 'success' }}
         shell: pwsh
-        run: scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu arm64 -Out "${{ runner.temp }}/release"
+        run: scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu arm64 -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -AppPdb "${{ runner.temp }}/win-bins/ardia_app_host.pdb" -Out "${{ runner.temp }}/release"
       - if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.prep.outputs.engine_ok == 'true' && steps.engine-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

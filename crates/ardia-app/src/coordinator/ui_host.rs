@@ -34,6 +34,10 @@ impl UiHost for AppCoordinator {
         super::new_tab::dispatch(self, action);
     }
 
+    fn conditional_dispatch(&self) -> ardia_ui::host::ConditionalDispatch {
+        self.conditional_dispatcher()
+    }
+
     fn dispatch_new_tab(
         &self,
         window: WindowId,
@@ -240,6 +244,10 @@ impl UiHost for AppCoordinator {
     fn tracks_page_slots(&self) -> bool {
         self.engine()
             .is_some_and(|engine| engine.app_owns_windows())
+    }
+
+    fn page_views_never_attach(&self) -> bool {
+        self.tracks_page_slots() && !self.engine_serves_page_views()
     }
 
     fn page_slots(

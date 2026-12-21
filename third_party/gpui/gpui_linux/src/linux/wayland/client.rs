@@ -416,7 +416,7 @@ pub(crate) struct WaylandClientState {
     enter_token: Option<()>,
     button_pressed: Option<MouseButton>,
     mouse_focused_window: Option<WaylandWindowStatePtr>,
-    release_target: Option<oneshot::Sender<Option<gpui::PointerTarget>>>,
+    outside_drop: Option<OutsideDrop>,
     keyboard_focused_window: Option<WaylandWindowStatePtr>,
     pending_keyboard_leave: Option<WaylandWindowStatePtr>,
     last_active_window: Option<WaylandWindowStatePtr>,
@@ -1110,12 +1110,46 @@ impl WaylandClientStatePtr {
             .activation_context()
     }
 
-    pub fn pointer_after_release(&self) -> Option<oneshot::Receiver<Option<gpui::PointerTarget>>> {
+    pub fn start_tab_drag(
+        &self,
+        surface: &wl_surface::WlSurface,
+    ) -> Option<oneshot::Receiver<Option<gpui::PointerTarget>>> {
         let client = self.get_client();
         let mut state = client.borrow_mut();
+        let origin = state.fast_composition_input_surfaces.focused.clone()?;
+        if state.button_pressed != Some(MouseButton::Left)
+            || crate::fast::composition::wayland::get_pointer_window(&mut state, &origin)?.surface()
+                != *surface
+        {
+            return None;
+        }
+        let host = state.host.as_ref()?.host.clone();
+        let serial = state.serial_tracker.get(SerialKind::MousePress).as_raw();
+        drop(state);
         let (send, receive) = oneshot::channel();
-        state.release_target = Some(send);
-        Some(receive)
+        let weak = self.0.clone();
+        let finish = Box::new(move |surface: u64, x: f32, y: f32| {
+            let Some(client) = weak.upgrade() else { return };
+            let mut state = client.borrow_mut();
+            if surface == 0 {
+                let Some(host) = &state.host else { return };
+                let sync = host.connection.display().sync(&state.globals.qh, DropSync);
+                state.outside_drop = Some(OutsideDrop { sync, send });
+                flush_state_host(&state);
+                return;
+            }
+            let position = point(px(x), px(y));
+            if let Some((window, position)) = tab_target(&state, surface as usize, position) {
+                let _ = send.send(window.pointer_target(position));
+            }
+        });
+        host.start_tab_drag(
+            surface.id().as_ptr() as usize as u64,
+            origin.as_ptr() as usize as u64,
+            serial,
+            finish,
+        )
+        .then_some(receive)
     }
 
     pub fn can_start_external_drag(&self) -> bool {
@@ -1396,9 +1430,6 @@ impl WaylandClientStatePtr {
             let Ok(mut state) = client.try_borrow_mut() else {
                 return;
             };
-            if let Some(send) = state.release_target.take() {
-                let _ = send.send(None);
-            }
             let Some(window) = state.pending_keyboard_leave.take() else {
                 return;
             };
@@ -1910,7 +1941,7 @@ impl WaylandConnection {
             horizontal_modifier: -1.0,
             button_pressed: None,
             mouse_focused_window: None,
-            release_target: None,
+            outside_drop: None,
             keyboard_focused_window: None,
             pending_keyboard_leave: None,
             last_active_window: None,
@@ -2563,6 +2594,53 @@ delegate_noop!(WaylandClientStatePtr: ignore wp_viewporter::WpViewporter);
 delegate_noop!(WaylandClientStatePtr: ignore wp_viewport::WpViewport);
 delegate_noop!(WaylandClientStatePtr: ignore wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1);
 
+fn tab_target(
+    state: &WaylandClientState,
+    surface: usize,
+    position: Point<Pixels>,
+) -> Option<(WaylandWindowStatePtr, Point<Pixels>)> {
+    if let Some((_, window)) = state
+        .windows
+        .iter()
+        .find(|(id, _)| id.as_ptr() as usize == surface)
+    {
+        return Some((window.clone(), position));
+    }
+    if let Some((views, id)) = super::native_views::owner_of(surface) {
+        let parent = state.windows.get(&views.parent_surface())?;
+        return Some((parent.clone(), views.window_position(id, position)?));
+    }
+    crate::fast::composition::wayland::tab_target(state, surface, position)
+}
+
+struct DropSync;
+
+struct OutsideDrop {
+    sync: WlCallback,
+    send: oneshot::Sender<Option<gpui::PointerTarget>>,
+}
+
+impl Dispatch<WlCallback, DropSync> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        callback: &WlCallback,
+        _: wl_callback::Event,
+        _: &DropSync,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let client = this.get_client();
+        let mut state = client.borrow_mut();
+        finish_outside_drop(&mut state.outside_drop, callback);
+    }
+}
+
+fn finish_outside_drop(pending: &mut Option<OutsideDrop>, callback: &WlCallback) {
+    if let Some(drop) = pending.take_if(|drop| &drop.sync == callback) {
+        let _ = drop.send.send(None);
+    }
+}
+
 impl Dispatch<WlCallback, ObjectId> for WaylandClientStatePtr {
     fn event(
         state: &mut WaylandClientStatePtr,
@@ -3098,6 +3176,19 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 };
                 let repeat_id = plan.repeat_id;
                 let keysym = plan.keysym;
+                if keysym == xkb::Keysym::Escape
+                    && key_state == wl_keyboard::KeyState::Pressed
+                    && (state.outside_drop.take().is_some()
+                        || state
+                            .host
+                            .as_ref()
+                            .is_some_and(|h| h.host.cancel_tab_drag()))
+                {
+                    if let Some(host) = &state.host {
+                        host.host.claim_native_key(time, key);
+                    }
+                    return;
+                }
                 let keymap_state = state.keymap_state.as_ref().unwrap();
 
                 if focused_window.native_keyboard() {
@@ -3381,17 +3472,6 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     &mut state,
                     &surface.id(),
                 );
-                if let Some(send) = state.release_target.take() {
-                    let target = window.as_ref().map(|w| (w.handle(), position)).or_else(|| {
-                        let (views, id) = state.pointer_native_view.as_ref()?;
-                        let parent = state.windows.get(&views.parent_surface())?;
-                        Some((
-                            parent.handle(),
-                            views.window_position(*id, state.pointer_native_location?)?,
-                        ))
-                    });
-                    let _ = send.send(target);
-                }
                 if let Some(window) = window {
                     state.mouse_focused_window = Some(window.clone());
 
@@ -3604,6 +3684,12 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         }
                     }
                     wl_pointer::ButtonState::Released => {
+                        if button == MouseButton::Left
+                            && state.button_pressed == Some(button)
+                            && let Some(host) = &state.host
+                        {
+                            host.host.cancel_tab_drag();
+                        }
                         state.button_pressed = None;
 
                         if let Some(window) = state.mouse_focused_window.clone() {
@@ -4318,6 +4404,35 @@ mod tests {
             at += (header >> 16) as usize;
         }
         requests
+    }
+
+    #[test]
+    fn an_outside_drop_waits_for_escape_and_ignores_a_previous_drags_sync() {
+        let (client, _server) = UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let queue = connection.new_event_queue::<WaylandClientStatePtr>();
+        let sync = || connection.display().sync(&queue.handle(), DropSync);
+        let stale = sync();
+        for escape in [false, true] {
+            let (send, mut receive) = oneshot::channel();
+            let done = sync();
+            let mut pending = Some(OutsideDrop {
+                sync: done.clone(),
+                send,
+            });
+            finish_outside_drop(&mut pending, &stale);
+            assert!(receive.try_recv().unwrap().is_none());
+            if escape {
+                pending.take();
+            }
+            finish_outside_drop(&mut pending, &done);
+            assert!(pending.is_none());
+            if escape {
+                assert!(receive.try_recv().is_err());
+            } else {
+                assert!(matches!(receive.try_recv(), Ok(Some(None))));
+            }
+        }
     }
 
     #[test]

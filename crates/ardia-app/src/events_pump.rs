@@ -25,6 +25,7 @@ use crate::tab_offers::is_chromium_new_tab_page;
 use ardia_ui::UiHost;
 use ardia_ui::host_data::HostTopics;
 
+mod activation;
 mod downloads;
 mod new_tab_home;
 mod recovery;
@@ -1048,30 +1049,10 @@ impl AppCoordinator {
             EngineEvent::RendererGone { .. } => {}
             EngineEvent::TabActivated { window, tab } => self.on_tab_activated(window, tab),
             EngineEvent::ActivationRequested {
-                tab: engine_tab, ..
-            } => {
-                {
-                    let mut bridge = self.bridge.lock();
-                    if bridge.leave_states.get(&engine_tab)
-                        == Some(&crate::coordinator::LeaveState::Asking)
-                    {
-                        bridge
-                            .leave_states
-                            .insert(engine_tab, crate::coordinator::LeaveState::Prompting);
-                    }
-                }
-                if let Some(tab) = self.state_tab(engine_tab) {
-                    self.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
-                    if let Some(window) = self.window_of(&tab) {
-                        if !self.store.read(|state| focused_already(state, &window)) {
-                            self.dispatch_quietly(Action::FocusWindow {
-                                window: window.clone(),
-                            });
-                        }
-                        self.effect(ShellEffect::FocusWindow { window });
-                    }
-                }
-            }
+                tab: engine_tab,
+                reason,
+                ..
+            } => self.on_activation_requested(engine_tab, &reason),
             EngineEvent::TabWillClose { tab } => {
                 self.finish_adopting_offer(tab, false);
                 self.hidden_tab_will_close(tab);
@@ -3655,15 +3636,6 @@ impl Drop for RestoreAhead<'_> {
 
 fn trims_after_close(ours: bool, shutting_down: bool) -> bool {
     !ours && !shutting_down
-}
-
-fn focused_already(state: &ardia_state::BrowserState, window: &WindowId) -> bool {
-    state.focus_order.first() == Some(window)
-        && state.window(window.as_str()).is_some_and(|listed| {
-            listed.kind != WindowKind::Main
-                || listed.profile_id.is_incognito()
-                || state.last_profile_id.as_ref() == Some(&listed.profile_id)
-        })
 }
 
 fn touches_the_ledger(event: &EngineEvent) -> bool {

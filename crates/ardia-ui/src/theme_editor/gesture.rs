@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use super::*;
-use crate::window::swipe_overlay::SwipeHaptic;
+use crate::window::swipe_overlay::{DetentWeight, SwipeHaptic};
 
 pub(super) enum Tick {
     AddColor,
@@ -18,16 +18,12 @@ impl Tick {
         if cfg!(test) || crate::window::keeps_key_look() {
             return;
         }
-        let (pattern, _level) = match self {
+        let (pattern, level) = match self {
             Self::AddColor => (SwipeHaptic::Generic, 0.),
             Self::Snap => (SwipeHaptic::Alignment, 0.),
             Self::Mark(level) => (SwipeHaptic::Generic, level),
         };
-        #[cfg(target_os = "macos")]
-        if super::actuator::click(_level) {
-            return;
-        }
-        host.swipe_haptic(pattern);
+        host.detent_haptic(pattern, DetentWeight::of(level));
     }
 }
 

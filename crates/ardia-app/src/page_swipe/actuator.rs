@@ -4,13 +4,15 @@ use std::ptr::NonNull;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use ardia_ui::sidebar::motion_clock;
+use ardia_ui::window::swipe_overlay::DetentWeight;
 use objc2_core_foundation::{CFRetained, CFType};
 
-use crate::sidebar::motion_clock;
+const RETRY_AFTER: Duration = Duration::from_secs(2);
 
 unsafe extern "C" {
-    fn CFArrayGetCount(array: &CFType) -> isize;
-    fn CFArrayGetValueAtIndex(array: &CFType, index: isize) -> *const c_void;
+    fn CFArrayGetCount(array: *const c_void) -> isize;
+    fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
 }
 
 type Devices = unsafe extern "C" fn() -> *mut CFType;
@@ -57,8 +59,9 @@ impl Driver {
     fn connect(&self) -> Option<CFRetained<CFType>> {
         let list = NonNull::new(unsafe { (self.devices)() })?;
         let devices = unsafe { CFRetained::from_raw(list) };
-        let mut actuators = (0..unsafe { CFArrayGetCount(&devices) }).filter_map(|index| {
-            let device = unsafe { CFArrayGetValueAtIndex(&devices, index) };
+        let array: *const c_void = std::ptr::from_ref::<CFType>(&devices).cast();
+        let mut actuators = (0..unsafe { CFArrayGetCount(array) }).filter_map(|index| {
+            let device = unsafe { CFArrayGetValueAtIndex(array, index) };
             let mut id = 0;
             if device.is_null() || unsafe { (self.device_id)(device, &mut id) } != 0 {
                 return None;
@@ -78,17 +81,22 @@ struct Actuator {
     last_attempt: Option<Instant>,
 }
 
-pub(super) fn click(level: f64) -> bool {
+fn actuation(weight: DetentWeight) -> i32 {
+    match weight {
+        DetentWeight::Light => 3,
+        DetentWeight::Medium => 4,
+        DetentWeight::Strong => 6,
+    }
+}
+
+fn retry_due(last_attempt: Option<Instant>, now: Instant) -> bool {
+    last_attempt.is_none_or(|last| now.saturating_duration_since(last) >= RETRY_AFTER)
+}
+
+pub(super) fn click(weight: DetentWeight) -> bool {
     if unsafe { libc::pthread_main_np() } == 0 {
         return false;
     }
-    let strength = if level < 1. / 3. {
-        3
-    } else if level < 2. / 3. {
-        4
-    } else {
-        6
-    };
     static DRIVER: OnceLock<Option<Driver>> = OnceLock::new();
     thread_local! {
         static ACTUATOR: RefCell<Actuator> = RefCell::default();
@@ -98,22 +106,49 @@ pub(super) fn click(level: f64) -> bool {
     };
     ACTUATOR.with_borrow_mut(|state| {
         if state.opened.is_none() {
-            if state
-                .last_attempt
-                .is_some_and(|last| motion_clock::since(last) < Duration::from_secs(2))
-            {
+            let now = motion_clock::now();
+            if !retry_due(state.last_attempt, now) {
                 return false;
             }
-            state.last_attempt = Some(motion_clock::now());
+            state.last_attempt = Some(now);
             state.opened = driver.connect();
         }
         let Some(actuator) = &state.opened else {
             return false;
         };
-        if unsafe { (driver.actuate)(actuator, strength, 0, 0., 0.) } == 0 {
+        if unsafe { (driver.actuate)(actuator, actuation(weight), 0, 0., 0.) } == 0 {
             return true;
         }
         state.opened = None;
         false
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heavier_detents_ask_for_stronger_actuations() {
+        let strengths = [
+            DetentWeight::Light,
+            DetentWeight::Medium,
+            DetentWeight::Strong,
+        ]
+        .map(actuation);
+        assert_eq!(strengths, [3, 4, 6]);
+    }
+
+    #[test]
+    fn a_missing_actuator_is_looked_up_again_only_after_the_retry_window() {
+        let start = motion_clock::now();
+        assert!(retry_due(None, start));
+        assert!(!retry_due(Some(start), start));
+        assert!(!retry_due(
+            Some(start),
+            start + RETRY_AFTER - Duration::from_millis(1)
+        ));
+        assert!(retry_due(Some(start), start + RETRY_AFTER));
+        assert!(!retry_due(Some(start + RETRY_AFTER), start));
+    }
 }

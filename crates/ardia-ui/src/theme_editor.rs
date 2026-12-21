@@ -1,5 +1,3 @@
-#[cfg(target_os = "macos")]
-mod actuator;
 mod gesture;
 mod live;
 pub(crate) use live::LiveTheme;

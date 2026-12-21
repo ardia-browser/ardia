@@ -1863,8 +1863,8 @@ class KeepAliveAndInlineDigestsTest(ArtifactStoreTestBase):
         for section in (pr_mac, main_mac):
             self.assertIn('--unpack-root "$TREE_ROOT_MAC"', section)
             self.assertIn("--finish-preunpacked", section)
-        self.assertIn("grep -q -- --unpack-root", pr_mac)
-        self.assertIn("grep -q -- --finish-preunpacked", pr_mac)
+        self.assertIn("grep -- --unpack-root >/dev/null", pr_mac)
+        self.assertIn("grep -- --finish-preunpacked >/dev/null", pr_mac)
         self.assertIn("elif python3 -I scripts/engine/ci/artifact_store.py --help", pr_mac)
 
 

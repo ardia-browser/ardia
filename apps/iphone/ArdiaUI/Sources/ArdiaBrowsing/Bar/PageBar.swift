@@ -47,6 +47,7 @@ struct PageBar: View {
   @Environment(\.searchMorphNamespace) private var morph
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.glassClarity) private var clarity
+  @State private var pillDownloadWidth: CGFloat = 0
   @State private var labelWidth: CGFloat = 100
   @State private var labelSlot: CGFloat = 200
 
@@ -332,9 +333,13 @@ struct PageBar: View {
     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
   }
 
+  private var pillLabelWidth: CGFloat {
+    BarLabel.fittedWidth(measured: labelWidth, downloadWidth: pillDownloadWidth)
+  }
+
   private var sharedLabel: some View {
     addressLabel(siteIcon: fold) { HostText(host: page.barHost).fixedFont(.barHost) }
-      .frame(width: fold == 1 ? labelWidth : labelSlot, alignment: fold == 1 ? .leading : .center)
+      .frame(width: fold == 1 ? pillLabelWidth : labelSlot, alignment: fold == 1 ? .leading : .center)
       .scaleEffect(fold == 1 ? BarLabel.pillScale : 1, anchor: .leading)
       .padding(.leading, fold == 1 ? BarLabel.pillLeading : geometry.control)
       .allowsHitTesting(false)
@@ -349,9 +354,11 @@ struct PageBar: View {
   }
 
   private var pillContent: some View {
-    HStack(spacing: 6) {
-      Color.clear.frame(width: labelWidth * BarLabel.pillScale, height: 1)
+    HStack(spacing: BarLabel.spacing) {
+      Color.clear.frame(width: pillLabelWidth * BarLabel.pillScale, height: 1)
       DownloadIndicator(downloads: downloads, size: .pill, accent: Color(rgb: lineColor), visible: fold == 1 && hiddenAnchor != .address, open: actions.openDownloads)
+        .fixedSize()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pillDownloadWidth = $0 }
     }
     .padding(.horizontal, BarLabel.pillLeading)
     .frame(height: BarGeometry.pillHeight)
@@ -410,12 +417,6 @@ private struct PullSearchGhost: View {
     .padding(.horizontal, Spacing.page)
     .frame(maxWidth: .infinity, alignment: .leading)
   }
-}
-
-private enum BarLabel {
-  static let pillLeading: CGFloat = Spacing.small
-  static let pillScale = FixedFont.pillHost.size / FixedFont.barHost.size
-  static let spacing: CGFloat = 6
 }
 
 private enum BarGlyph {

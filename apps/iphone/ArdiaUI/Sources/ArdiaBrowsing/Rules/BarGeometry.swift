@@ -89,3 +89,14 @@ nonisolated public struct BarGeometry: Hashable, Sendable {
 
   public var foldedPageBottomSlot: CGFloat { insets.bottom + Self.pillHeight + Spacing.tight }
 }
+
+nonisolated enum BarLabel {
+  static let pillLeading: CGFloat = Spacing.small
+  static let pillScale: CGFloat = FixedFont.pillHost.size / FixedFont.barHost.size
+  static let spacing: CGFloat = 6
+
+  static func fittedWidth(measured: CGFloat, downloadWidth: CGFloat) -> CGFloat {
+    let available = BarGeometry.pillMaxWidth - 2 * pillLeading - spacing - downloadWidth
+    return min(measured, max(0, available) / pillScale)
+  }
+}

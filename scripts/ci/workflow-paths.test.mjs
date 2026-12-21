@@ -3168,7 +3168,6 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.equal(steps.find((step) => step.id === "env").with.cache_path, steps[save].with.cache_path);
     assert.doesNotMatch(JSON.stringify(steps.slice(save + 1)), /(?<!core-rs\/)\btarget\b/);
     assert.equal(steps[save].env.ZSTD_CLEVEL, "1");
-    assert.doesNotMatch(JSON.stringify(steps.slice(0, save)), /ardia_app_host\*\.dll/);
     const cratesRestore = steps.find((step) => step.id === "crates-cache");
     assert.match(cratesRestore.uses, /^actions\/cache\/restore@/);
     assert.equal(cratesRestore.with.path, "~/.cargo/registry/cache");
@@ -3191,6 +3190,8 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.match(steps[start].run, /Get-Service WinDefend.*Status -ne "Running"/);
     assert.match(steps[start].run, /GITHUB_JOB -like "gpui-\*-build"[^}]+CARGO_HOME[^}]+RUSTUP_HOME[^}]+git\.exe[^}]+rustc\.exe[^}]+lld-link\.exe/);
     const build = steps.findIndex((step) => step.id === "build");
+    assert.match(steps[build].run, /if \[\[ -f "\$profile\/deps\/ardia_app_host\.dll" && ! -s "\$profile\/ardia_app_host\.pdb" \]\]; then[\s\S]*Remove-Item[\s\S]*fi\nprofile_env=/);
+    assert.doesNotMatch(JSON.stringify(steps.slice(build + 1, save)), /ardia_app_host\*\.dll/);
     assert.match(steps[build].run, /--profile "\$APP_PROFILE".*--message-format=json-render-diagnostics/);
     assert.equal(steps[save].with.save, "${{ steps.env.outputs.save }}");
     assert.doesNotMatch(JSON.stringify(steps), /rust-cache-save\/windows/);

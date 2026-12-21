@@ -6,10 +6,16 @@ if [[ ${ARDIA_WINDOWS_CACHE_RESTORE:-} != true || ( $* != -d && $* != "-d -d" ) 
 fi
 
 native_tar="$(cygpath -u "${SYSTEMROOT:-C:/Windows}")/System32/tar.exe"
-echo "Extracting outer Cargo cache with $native_tar" >&2
-zstd.exe -dc | {
-  "$native_tar" -xf - -P -C "$GITHUB_WORKSPACE"
-  cat >/dev/null
-}
+unset ARDIA_WINDOWS_CACHE_RESTORE
 emit_tar_end_of_archive() { dd if=/dev/zero bs=1024 count=1 2>/dev/null; }
+if emit_tar_end_of_archive | zstd.exe -q | "$native_tar" -tf - >/dev/null 2>&1; then
+  echo "Extracting outer Cargo cache directly with $native_tar" >&2
+  "$native_tar" -xf - -P -C "$GITHUB_WORKSPACE"
+else
+  echo "Extracting outer Cargo cache with zstd.exe and $native_tar" >&2
+  zstd.exe -dc | {
+    "$native_tar" -xf - -P -C "$GITHUB_WORKSPACE"
+    cat >/dev/null
+  }
+fi
 emit_tar_end_of_archive

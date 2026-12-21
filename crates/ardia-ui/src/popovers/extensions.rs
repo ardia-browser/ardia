@@ -145,6 +145,15 @@ pub fn fitted_width(width: f32, window_width: f32) -> f32 {
     }
 }
 
+pub fn fitted_top(top: f32, height: f32, window_height: f32) -> f32 {
+    let top = top.max(POPUP_EDGE);
+    if window_height <= 0.0 || top + POPUP_MIN.1 + POPUP_EDGE <= window_height {
+        return top;
+    }
+    let fitted = height.min((window_height - 2.0 * POPUP_EDGE).max(POPUP_MIN.1));
+    (window_height - fitted - POPUP_EDGE).max(POPUP_EDGE)
+}
+
 pub fn fitted_height(height: f32, top: f32, window_height: f32) -> f32 {
     height
         .min(window_height - top - POPUP_EDGE)
@@ -185,7 +194,7 @@ pub fn extension_popup(
         .anchor
         .map(|anchor| (anchor.x, anchor.y, anchor.w, anchor.h))
         .or_else(|| {
-            (!in_split)
+            (!in_split || c.layout.sidebar_shows_address())
                 .then(|| anchor_of(&c.window.id, &popup.extension_id))
                 .flatten()
                 .map(|bounds| {
@@ -199,6 +208,7 @@ pub fn extension_popup(
         })
         .unwrap_or_else(|| fallback_anchor(c.layout, width, window_width));
     let (left, top) = popup_origin(anchor, width, window_width);
+    let top = fitted_top(top, height, c.layout.height);
     let height = fitted_height(height, top, c.layout.height);
     let sized = popup.sized;
     let card = card_surface(div(), CardTone::Page, c.p)
@@ -386,5 +396,15 @@ mod tests {
             popup_origin((1180.0, 10.0, 28.0, 28.0), 300.0, 1200.0),
             (892.0, 44.0)
         );
+    }
+
+    #[test]
+    fn native_anchors_below_a_short_window_stay_inside_the_viewport() {
+        let (_, raw_top) = popup_origin((200.0, 410.0, 28.0, 32.0), 280.0, 800.0);
+        let top = fitted_top(raw_top, 220.0, 400.0);
+        let height = fitted_height(220.0, top, 400.0);
+        assert!(top >= POPUP_EDGE);
+        assert!(top + height <= 400.0 - POPUP_EDGE + 0.01);
+        assert_eq!(fitted_top(48.0, 400.0, 400.0), 48.0);
     }
 }

@@ -95,12 +95,17 @@ fn actions(c: &Chrome, tab: &Tab, data: &SitePanel) -> Vec<ActionSpec> {
         }]),
     });
     if web {
+        let find = if c.state.shown_peek(c.window.id.as_str()).is_some() {
+            Msg::Find(FindMsg::Open)
+        } else {
+            Msg::FindIn(tab.id.clone(), FindMsg::Open)
+        };
         actions.push(ActionSpec {
             id: "site-find",
             symbol: "text.magnifyingglass",
             title: "Find on Page",
             on: false,
-            msgs: closing(vec![Msg::FindIn(tab.id.clone(), FindMsg::Open)]),
+            msgs: closing(vec![find]),
         });
     }
     if video {

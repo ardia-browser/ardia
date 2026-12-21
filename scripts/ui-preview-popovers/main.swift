@@ -97,7 +97,7 @@ final class Preview: NSObject, NSApplicationDelegate {
       ], chip: SiteChip(id: "Connection", symbol: "lock.fill", title: "Secure", tone: "normal"),
       more: "More")
     let panel = SitePanel(
-      body: body, press: action, pressExtension: { id, _ in action(id) }, secondary: action)
+      body: body, press: action, pressExtension: { id, _ in self.action(id) }, secondary: action)
     show(site, panel.makeController(glass: glass.state == .on))
   }
 

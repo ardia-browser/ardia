@@ -175,8 +175,10 @@ struct FakeThemes: ThemeMaker {
 
   @Test func lightOrDarkAndAThemeModeDecideTheScheme() {
     #expect(services().appliedDark(syncEnabled: false, macAppearance: "dark") == nil)
-    #expect(services().appliedDark(syncEnabled: true, macAppearance: "dark") == true)
-    #expect(services().appliedDark(syncEnabled: true, macAppearance: "auto") == nil)
+    #expect(services().appliedDark(syncEnabled: true, macAppearance: "dark") == nil)
+    #expect(services([.schemeChoice: .text("matchMac")]).appliedDark(syncEnabled: false, macAppearance: "dark") == nil)
+    #expect(services([.schemeChoice: .text("matchMac")]).appliedDark(syncEnabled: true, macAppearance: "dark") == true)
+    #expect(services([.schemeChoice: .text("matchMac")]).appliedDark(syncEnabled: true, macAppearance: "auto") == nil)
     #expect(services([.schemeChoice: .text("light")]).appliedDark(syncEnabled: true, macAppearance: "dark") == false)
     #expect(services([.schemeChoice: .text("dark")]).appliedDark(syncEnabled: false, macAppearance: nil) == true)
     #expect(services([.schemeChoice: .text("system")]).appliedDark(syncEnabled: true, macAppearance: "dark") == nil)
@@ -187,8 +189,8 @@ struct FakeThemes: ThemeMaker {
     #expect(forced.appliedDark(syncEnabled: false, macAppearance: nil) == true)
     #expect(forced.chosenDark(syncEnabled: false, macAppearance: nil) == nil)
     let mac = { (dark: Bool) in FakeThemes.theme(FakeThemes.forcedDark, dark: dark) }
-    #expect(services().appliedDark(syncEnabled: true, macAppearance: nil, macTheme: mac) == true)
-    #expect(services().appliedDark(syncEnabled: false, macAppearance: nil, macTheme: mac) == nil)
+    #expect(services([.schemeChoice: .text("matchMac")]).appliedDark(syncEnabled: true, macAppearance: nil, macTheme: mac) == true)
+    #expect(services([.schemeChoice: .text("matchMac")]).appliedDark(syncEnabled: false, macAppearance: nil, macTheme: mac) == nil)
     #expect(services([.color: .text("blue")]).appliedDark(syncEnabled: true, macAppearance: nil, macTheme: mac) == nil)
   }
 

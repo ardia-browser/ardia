@@ -25,7 +25,10 @@ impl Look {
         let tint = shown.look.look.opaque_tint(shown.dark);
         let matches = |look: &Look| {
             look.dark == shown.dark
-                && (!adaptive || (look.theme.custom.is_some() && look.theme.window_tint == tint))
+                && look.theme.window_tint == tint
+                && look.theme.custom.as_ref().is_some_and(|previous| {
+                    previous.look.stops == draft.look.stops && previous.dark == draft.dark
+                })
         };
         if matches(self) {
             *cached = None;

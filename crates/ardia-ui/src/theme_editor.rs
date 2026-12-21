@@ -200,6 +200,7 @@ pub(crate) fn bmp(width: usize, height: usize, bgra: &[u8]) -> Vec<u8> {
 pub struct ThemeEditor {
     pub id: SharedString,
     pub subject: SharedString,
+    pub editing_dark: Option<bool>,
     pub theme: ProfileTheme,
     pub start: Option<ProfileTheme>,
     pub selected: usize,
@@ -840,8 +841,8 @@ struct EditorView {
 impl RenderOnce for EditorView {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = SharedString::from(format!(
-            "{}-gesture:{}",
-            self.editor.id, self.editor.subject
+            "{}-gesture:{:?}:{}",
+            self.editor.id, self.editor.editing_dark, self.editor.subject
         ));
         let options = window.use_keyed_state(
             SharedString::from(format!("{}-options-state", self.editor.id)),

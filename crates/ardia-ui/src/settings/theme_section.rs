@@ -474,6 +474,11 @@ pub fn editor(
         },
         id: "settings-theme".into(),
         subject: SharedString::from(target.profile.as_str().to_owned()),
+        editing_dark: target
+            .stored
+            .as_ref()
+            .and_then(|t| t.dark.as_ref())
+            .map(|_| target.edits_dark()),
         theme: editing,
         start: Some(target.original.clone()),
         selected,

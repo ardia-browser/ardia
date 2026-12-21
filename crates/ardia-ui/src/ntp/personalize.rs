@@ -353,10 +353,10 @@ fn theme_editor(
         .stored
         .as_ref()
         .is_some_and(|stored| stored.requested_dark(corner.app_dark, source));
-    let theme = match corner.stored.as_ref() {
-        Some(stored) if stored.dark.is_some() => stored.resolved(edits_dark),
-        Some(stored) => stored.clone(),
-        None => original.clone(),
+    let (theme, editing_dark) = match corner.stored.as_ref() {
+        Some(stored) if stored.dark.is_some() => (stored.resolved(edits_dark), Some(edits_dark)),
+        Some(stored) => (stored.clone(), None),
+        None => (original.clone(), None),
     };
     let change_emit = corner.emit.clone();
     let change_profile = corner.profile.clone();
@@ -380,6 +380,7 @@ fn theme_editor(
             })
         },
         id: SharedString::from(format!("personalize-theme:{}", corner.window.as_str())),
+        editing_dark,
         subject: SharedString::from(
             corner
                 .profile

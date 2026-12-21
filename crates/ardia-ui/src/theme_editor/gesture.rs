@@ -114,6 +114,7 @@ fn local(point: Point<Pixels>, bounds: Bounds<Pixels>) -> Position {
 struct Drag {
     owner: gpui::EntityId,
     profile: SharedString,
+    editing_dark: Option<bool>,
     shown: ResolveLook,
     draft: Option<Arc<ProfileTheme>>,
     part: Part,
@@ -228,6 +229,18 @@ impl Drag {
     fn finish(mut self, point: Option<Point<Pixels>>, window: &mut Window, cx: &mut App) {
         LiveTheme::clear(self.owner, cx);
         let Some(point) = point else { return };
+        if let Some(editing_dark) = self.editing_dark {
+            let state = self.host.store().snapshot();
+            let app_dark = state.app_dark(crate::look::system_dark(window.appearance()));
+            let source = if state.settings.spaces_follow_appearance {
+                ardia_theme::LookSource::App
+            } else {
+                ardia_theme::LookSource::Own
+            };
+            if self.before.requested_dark(app_dark, source) != editing_dark {
+                return;
+            }
+        }
         if (self.read)() != self.before {
             return;
         }
@@ -353,6 +366,7 @@ impl Gesture {
         let read = Rc::new(editor.read_theme());
         let host = editor.host.clone();
         let subject = editor.subject.clone();
+        let editing_dark = editor.editing_dark;
         let shown = editor.shown.clone();
         let select = editor.on_select.clone();
         let change = editor.on_change.clone();
@@ -417,6 +431,7 @@ impl Gesture {
                 let mut drag = Drag {
                     owner: gesture.drag.entity_id(),
                     profile: subject.clone(),
+                    editing_dark,
                     shown: shown.clone(),
                     draft: None,
                     part,

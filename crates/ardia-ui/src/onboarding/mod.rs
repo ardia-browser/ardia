@@ -522,11 +522,7 @@ impl OnboardingWindowView {
         let profile = self.state.profile(subject.as_str())?;
         let original =
             crate::theme_editor::preset_starting_theme(profile.color.preset().spec().swatch);
-        let editing = profile
-            .theme
-            .as_deref()
-            .cloned()
-            .unwrap_or_else(|| original.clone());
+        let editing = profile.theme.as_deref().unwrap_or(&original).clone();
         let started = *self
             .editor_shown
             .get_or_insert_with(crate::sidebar::motion_clock::now);
@@ -612,6 +608,7 @@ impl OnboardingWindowView {
             },
             id: "onboarding-theme".into(),
             subject: SharedString::from(self.profile().as_str().to_owned()),
+            editing_dark: None,
             theme: editing,
             start: Some(original),
             selected: self.theme_stop,

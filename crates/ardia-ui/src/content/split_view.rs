@@ -24,7 +24,7 @@ use crate::primitives::icons::{Icon, icon};
 use crate::primitives::pane_frame::{PaneFrame, pane_card_in_page};
 use crate::primitives::tokens::space;
 use crate::window::chrome::{Chrome, TabDrag};
-use crate::window::layout::Rect;
+use crate::window::layout::{ChromeLayout, Rect};
 use crate::window::page_overlays::{HudShape, NOTICE_HEIGHT, hud_plate};
 
 mod motion;
@@ -1173,13 +1173,20 @@ impl RenderOnce for PaneDropTargets {
     }
 }
 
+fn pane_frame(layout: &ChromeLayout) -> PaneFrame {
+    let mut painted = *layout;
+    painted.frame.radius = layout.page_corner_radius();
+    PaneFrame::new(&painted)
+}
+
 pub(super) fn drop_preview(
     frame: PaneFrame,
     area: Rect,
     (rect, side, stacked): Landing,
     appear: f32,
 ) -> impl IntoElement {
-    let corners = if side.fills_pane() {
+    let whole_pane = side.fills_pane();
+    let corners = if whole_pane {
         frame.corners(area, rect, 0.0)
     } else {
         gpui::Corners::all(DROP_PREVIEW_RADIUS)
@@ -1196,6 +1203,7 @@ pub(super) fn drop_preview(
         .rounded_tr(px(corners.top_right))
         .rounded_bl(px(corners.bottom_left))
         .rounded_br(px(corners.bottom_right))
+        .when(whole_pane, |this| this.continuous_corners())
         .bg(gpui::Rgba {
             r: 18.0 / 255.0,
             g: 20.0 / 255.0,
@@ -1279,7 +1287,7 @@ fn card_drop_targets(c: &Chrome, panes: Vec<(TabId, Rect)>) -> AnyElement {
             exposed[0] = exposed[0].max(sidebar.right() - page.x);
         }
     }
-    let frame = PaneFrame::new(c.layout);
+    let frame = pane_frame(c.layout);
     let area = Rect::new(page.x, page.y - toolbar, page.w, page.h + toolbar);
     let focus = panes
         .iter()
@@ -1313,19 +1321,7 @@ fn focus_ring(c: &Chrome, frame: PaneFrame, area: Rect, pane: Rect) -> AnyElemen
         pane.w + 2.0 * outset,
         pane.h + 2.0 * outset,
     );
-    let corners = crate::primitives::pane_frame::pane_corners(
-        Rect::new(
-            area.x + ring_box.x,
-            area.y + ring_box.y,
-            ring_box.w,
-            ring_box.h,
-        ),
-        frame.viewport,
-        c.layout.window_edge_radius,
-        frame.framed,
-        c.layout.page_corner_radius(),
-        outset,
-    );
+    let corners = frame.corners(area, ring_box, outset);
     div()
         .id("split-focus-ring")
         .debug_selector(|| "split-focus-ring".into())
@@ -1530,7 +1526,7 @@ pub fn split_view(
     hovered: Option<&TabId>,
 ) -> AnyElement {
     let p = c.p;
-    let frame = PaneFrame::new(c.layout);
+    let frame = pane_frame(c.layout);
     let toolbar = frame.toolbar;
     let framed = frame.framed;
     let rects: Vec<(TabId, Rect)> = panes.iter().map(|(t, r, _)| (t.clone(), *r)).collect();

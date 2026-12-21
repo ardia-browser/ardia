@@ -1,20 +1,20 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 
-use super::SyncEngine;
 use crate::coordinator::AppCoordinator;
 use crate::folder_watch::FolderWatcher;
+use crate::sync_engine::SyncEngine;
 
 #[derive(Default)]
 struct WatchState {
     watcher: Option<Arc<FolderWatcher>>,
-    watched: Option<String>,
+    requested: Option<String>,
     closed: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct SyncFolderWatch {
     inner: Arc<Mutex<WatchState>>,
 }
@@ -22,22 +22,43 @@ pub(crate) struct SyncFolderWatch {
 pub(crate) struct StopHandle(Arc<Mutex<WatchState>>);
 
 impl SyncFolderWatch {
-    pub(crate) fn start(&mut self, engine: &Arc<SyncEngine>) {
-        let mut state = self.inner.lock();
-        if state.closed {
-            return;
-        }
+    pub(crate) fn start(&self, engine: &Arc<SyncEngine>) {
+        self.register(engine, || Self::watcher(engine));
+    }
+
+    fn watcher(engine: &Arc<SyncEngine>) -> Arc<FolderWatcher> {
         let weak = Arc::downgrade(engine);
-        let watcher = Arc::new(FolderWatcher::with_changed_paths(
+        Arc::new(FolderWatcher::with_changed_paths(
             Duration::from_millis(50),
             Box::new(move |paths| {
                 if let Some(engine) = weak.upgrade() {
                     engine.note_folder_changed_paths(&paths);
                 }
             }),
-        ));
-        state.watcher = Some(watcher);
-        state.watched = None;
+        ))
+    }
+
+    fn register(&self, engine: &SyncEngine, mut build: impl FnMut() -> Arc<FolderWatcher>) {
+        for attempt in 0..2 {
+            if self.inner.lock().closed {
+                return;
+            }
+            let watcher = build();
+            let target = engine.watched_folder();
+            let mut state = self.inner.lock();
+            if state.closed {
+                return;
+            }
+            state.watcher = Some(watcher);
+            state.requested = None;
+            if Self::watch_target(&mut state, target) || attempt != 0 {
+                return;
+            }
+            state.requested = None;
+            let failed = state.watcher.take();
+            drop(state);
+            drop(failed);
+        }
     }
 
     pub(crate) fn sync_coordinator(coordinator: &AppCoordinator, engine: &SyncEngine) {
@@ -52,30 +73,37 @@ impl SyncFolderWatch {
     }
 
     fn sync_inner(inner: &Mutex<WatchState>, engine: &SyncEngine) {
-        Self::watch_target(inner, engine.watched_folder());
+        let target = engine.watched_folder();
+        Self::watch_target(&mut inner.lock(), target);
     }
 
-    fn watch_target(inner: &Mutex<WatchState>, target: Option<String>) {
-        let mut state = inner.lock();
+    fn watch_target(guard: &mut MutexGuard<'_, WatchState>, target: Option<String>) -> bool {
+        let state = &mut **guard;
         if state.closed {
-            return;
+            return false;
         }
-        let Some(watcher) = state.watcher.clone() else {
-            state.watched = target;
-            return;
+        let Some(watcher) = state.watcher.as_ref() else {
+            return false;
         };
-        let live = watcher.watching();
-        if state.watched == target && (target.is_none() || live) {
-            return;
+        if state.requested == target && (target.is_none() || watcher.watching()) {
+            return true;
         }
-        if state.watched != target {
+        if state.requested.is_some() && state.requested != target {
             watcher.stop();
-            state.watched = None;
         }
-        watcher.watch(target.iter().cloned().collect());
-        if target.is_none() || watcher.watching() {
-            state.watched = target;
-        }
+        state.requested = target;
+        let Some(path) = &state.requested else {
+            return true;
+        };
+        watcher.watch(vec![path.clone()]);
+        watcher.watching()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn watched(&self) -> Option<String> {
+        let state = self.inner.lock();
+        let path = state.requested.as_ref()?;
+        state.watcher.as_ref()?.watching().then(|| path.clone())
     }
 
     pub(crate) fn stop_handle(&self) -> StopHandle {
@@ -85,7 +113,7 @@ impl SyncFolderWatch {
     pub(crate) fn stop(handle: StopHandle) {
         let mut state = handle.0.lock();
         state.closed = true;
-        state.watched = None;
+        state.requested = None;
         if let Some(watcher) = state.watcher.take() {
             watcher.stop();
         }
@@ -153,13 +181,14 @@ mod tests {
         engine_b.run_cycle_now(false, false);
         engine_a.run_cycle_now(false, false);
 
-        let mut watch = SyncFolderWatch::default();
-        watch.start(&engine_b);
-        SyncFolderWatch::sync_inner(&watch.inner, &engine_b);
-        assert_eq!(
-            watch.inner.lock().watched.as_deref(),
-            Some(folder_str.as_str())
-        );
+        let watch = SyncFolderWatch::default();
+        let mut builds = 0;
+        watch.register(&engine_b, || {
+            builds += 1;
+            SyncFolderWatch::watcher(&engine_b)
+        });
+        assert_eq!(builds, 1);
+        assert_eq!(watch.watched().as_deref(), Some(folder_str.as_str()));
         engine_b.start_loop();
 
         let target_device = engine_b
@@ -206,43 +235,56 @@ mod tests {
         SyncFolderWatch::stop(watch.stop_handle());
         SyncFolderWatch::sync_inner(&watch.inner, &engine_b);
         watch.start(&engine_b);
-        assert!(watch.inner.lock().watched.is_none() && watch.inner.lock().watcher.is_none());
+        assert!(watch.watched().is_none() && watch.inner.lock().watcher.is_none());
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
+    pub(super) fn enabled_engine(
+        data: &std::path::Path,
+        folder: &std::path::Path,
+    ) -> (Arc<ardia_state::BrowserStore>, Arc<SyncEngine>) {
+        std::fs::write(
+            data.join("sync.json"),
+            serde_json::json!({"v": 1, "enabled": true, "folder": folder, "deviceId": "dev-1"})
+                .to_string(),
+        )
+        .unwrap();
+        test_engine(data, "Startup")
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn failed_switch_to_a_new_folder_drops_the_old_stream_and_retries() {
-        let old_dir = tempfile::tempdir().unwrap();
-        let new_dir = tempfile::tempdir().unwrap();
-        let old_folder = old_dir.path().to_string_lossy().into_owned();
-        let new_folder = new_dir.path().to_string_lossy().into_owned();
-        let watcher = Arc::new(FolderWatcher::with_changed_paths(
-            Duration::from_millis(25),
-            Box::new(|_| {}),
-        ));
+    fn shutdown_during_construction_prevents_stream_registration() {
+        let data = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let (_store, engine) = enabled_engine(data.path(), folder.path());
+        assert_eq!(engine.watched_folder().as_deref(), folder.path().to_str());
         let watch = SyncFolderWatch::default();
-        watch.inner.lock().watcher = Some(watcher.clone());
-
-        SyncFolderWatch::watch_target(&watch.inner, Some(old_folder.clone()));
-        assert_eq!(
-            watch.inner.lock().watched.as_deref(),
-            Some(old_folder.as_str())
-        );
-        assert!(watcher.watching());
-
-        watcher.refuse_streams(true);
-        SyncFolderWatch::watch_target(&watch.inner, Some(new_folder.clone()));
-        assert!(watch.inner.lock().watched.is_none());
+        let watcher = SyncFolderWatch::watcher(&engine);
+        watch.register(&engine, || {
+            assert!(watch.inner.try_lock().is_some());
+            SyncFolderWatch::stop(watch.stop_handle());
+            watcher.clone()
+        });
         assert!(!watcher.watching());
+        assert!(watch.inner.lock().watcher.is_none());
+    }
 
-        watcher.refuse_streams(false);
-        SyncFolderWatch::watch_target(&watch.inner, Some(new_folder.clone()));
-        assert_eq!(
-            watch.inner.lock().watched.as_deref(),
-            Some(new_folder.as_str())
-        );
-        assert!(watcher.watching());
-        watcher.stop();
+    #[cfg(unix)]
+    #[test]
+    fn disabled_sync_does_not_schedule_a_watch_retry() {
+        let data = tempfile::tempdir().unwrap();
+        let (_store, engine) = test_engine(data.path(), "Disabled");
+        let watch = SyncFolderWatch::default();
+        let mut builds = 0;
+        watch.register(&engine, || {
+            builds += 1;
+            SyncFolderWatch::watcher(&engine)
+        });
+        assert_eq!(builds, 1);
+        assert!(watch.watched().is_none());
+        SyncFolderWatch::stop(watch.stop_handle());
+        watch.register(&engine, || panic!("shutdown must prevent registration"));
     }
 
     #[test]

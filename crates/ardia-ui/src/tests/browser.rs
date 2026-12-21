@@ -329,6 +329,7 @@ impl H {
             filename: name.into(),
             path: path.into(),
             state: DownloadState::Downloading,
+            failure_reason: None,
             paused: false,
             dangerous: None,
             received,
@@ -343,6 +344,7 @@ impl H {
             extra: Default::default(),
         });
         self.act(cx, Action::UpsertDownload { download });
+        self.land_downloads(cx);
     }
 }
 
@@ -674,6 +676,7 @@ fn a_new_tab_command_bar_that_replaces_the_copied_one_still_hints(cx: &mut TestA
 
 #[gpui::test]
 fn the_shortcut_hint_reads_its_message_and_keys_to_assistive_tech(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let b = H::open(cx);
     b.keys(cx, "cmd-l");
     b.keys(cx, "cmd-c");
@@ -861,6 +864,56 @@ fn suggestions_complete_inline_respect_scopes_and_navigate(cx: &mut TestAppConte
     b.keys_all(cx, "down up enter");
     let calls = b.host.calls();
     assert!(b.active_tab().url.contains("github.com"), "{calls:?}");
+}
+
+#[gpui::test]
+fn tab_fills_a_title_match_and_leaves_the_url_editable(cx: &mut TestAppContext) {
+    let url = "https://github.com/example/shadowroom/tree/main?view=full#guide";
+    let b = H::open_gh(cx, &[(url, "Shadowroom guide")], "shadowroom");
+    let before = b.active_tab().url;
+    assert_eq!(b.panel_text(cx), "shadowroom");
+    b.keys(cx, "tab");
+    assert_eq!(b.panel_text(cx), url);
+    assert_eq!(b.active_tab().url, before);
+    b.typed(cx, "-two");
+    assert_eq!(b.panel_text(cx), format!("{url}-two"));
+    b.keys(cx, "enter");
+    assert_eq!(b.active_tab().url, format!("{url}-two"));
+}
+
+#[gpui::test]
+fn tab_fills_the_highlighted_open_tab_without_switching(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    let first = b.active();
+    b.visit(cx, ARDIA_GH, "Ardia on GitHub");
+    b.new_tab(cx, "https://github.com/");
+    let target = b.new_tab(cx, ARDIA_GH);
+    b.activate(cx, &first);
+    b.keys(cx, "cmd-l");
+    b.typed(cx, "github");
+    let index = b.view(cx, |v| {
+        use ardia_state::omnibox::suggest::Suggestion;
+        v.panel()
+            .result
+            .items
+            .iter()
+            .position(
+                |row| matches!(row, Suggestion::Page { tab_id: Some(id), .. } if id == &target),
+            )
+            .expect("the open tab is a suggestion")
+    });
+    assert!(
+        index > 0,
+        "the open page must be below the site search offer"
+    );
+    for _ in 0..index {
+        b.keys(cx, "down");
+    }
+    assert_eq!(b.panel_sel(cx), index);
+    b.keys(cx, "tab");
+    assert_eq!(b.panel_text(cx), ARDIA_GH);
+    assert_eq!(b.view(cx, |v| v.panel().typed().to_owned()), ARDIA_GH);
+    assert_eq!(b.active(), first);
 }
 
 #[gpui::test]
@@ -1110,9 +1163,7 @@ fn a_calendar_alert_sits_beside_the_tile_then_in_the_page_corner_once_the_sideba
     browser.activate_tab(cx, &page);
     assert_eq!(browser.active(), page);
     cx.executor()
-        .advance_clock(std::time::Duration::from_millis(
-            crate::live::views::ALERT_APPEAR_MS + 1,
-        ));
+        .advance_clock(crate::live::views::ALERT_APPEAR + std::time::Duration::from_millis(1));
     browser.redraw(cx);
     browser.redraw(cx);
 
@@ -1180,9 +1231,7 @@ fn with_top_tabs_and_no_calendar_tile_the_alert_sits_below_the_toolbar_in_the_pa
     });
     browser.keys(cx, "shift-cmd-s");
     cx.executor()
-        .advance_clock(std::time::Duration::from_millis(
-            crate::live::views::ALERT_APPEAR_MS + 1,
-        ));
+        .advance_clock(crate::live::views::ALERT_APPEAR + std::time::Duration::from_millis(1));
     browser.redraw(cx);
     browser.redraw(cx);
     assert!(browser.bounds(cx, "tab-strip").is_some());

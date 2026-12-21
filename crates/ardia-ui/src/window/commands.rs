@@ -494,13 +494,11 @@ impl BrowserWindowView {
     ) {
         match target {
             Some(target) => {
-                for tab in tabs {
-                    self.host.dispatch(Action::MoveTab {
-                        tab,
-                        window: target.clone(),
-                        index: usize::MAX,
-                    });
-                }
+                self.host.dispatch(Action::MoveTabs {
+                    tabs,
+                    window: target,
+                    before: None,
+                });
             }
             None => {
                 self.host
@@ -1455,7 +1453,11 @@ impl BrowserWindowView {
             Command::MoveTabDown => self.move_tab_by(1, window, cx),
             Command::MoveTabUp => self.move_tab_by(-1, window, cx),
             Command::OpenProfileMenu => {
-                let at = gpui::point(gpui::px(80.), gpui::px(40.));
+                let anchor = crate::sidebar::header::PROFILE_BUTTON_ANCHOR;
+                let button = crate::popovers::drawn_anchor::bounds(&self.window_id, anchor);
+                let at = button.map_or(gpui::point(gpui::px(80.), gpui::px(40.)), |b| {
+                    b.bottom_left()
+                });
                 self.handle(
                     Msg::Menu(Some((crate::msg::MenuTarget::Profile, at))),
                     window,
@@ -1490,21 +1492,14 @@ impl BrowserWindowView {
                     .iter()
                     .filter(|id| **id != window_id)
                     .filter_map(|id| self.state.window(id.as_str()).cloned())
-                    .filter(|w| w.kind == WindowKind::Main)
+                    .filter(|w| w.kind == WindowKind::Main && !w.tab_ids.is_empty())
                     .collect();
-                let mut index = self
-                    .state
-                    .window(window_id.as_str())
-                    .map_or(0, |w| w.tab_ids.len());
                 for other in others {
-                    for moving in other.tab_ids.iter() {
-                        self.host.dispatch(Action::MoveTab {
-                            tab: moving.clone(),
-                            window: window_id.clone(),
-                            index,
-                        });
-                        index += 1;
-                    }
+                    self.host.dispatch(Action::MoveTabs {
+                        tabs: other.tab_ids.clone(),
+                        window: window_id.clone(),
+                        before: None,
+                    });
                 }
                 self.on_store(ardia_state::Topics::ALL, window, cx);
             }

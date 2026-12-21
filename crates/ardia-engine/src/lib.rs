@@ -5,6 +5,7 @@ pub mod commands;
 pub mod desktop;
 pub mod engine_api;
 pub mod error;
+mod event_weight;
 pub mod events;
 pub mod launch;
 pub mod loader;
@@ -12,33 +13,30 @@ pub mod mock;
 pub mod mock_gate;
 mod page_script;
 pub mod policy;
+pub mod recent;
 pub mod reply;
 pub mod services;
 pub mod types;
 mod wire_engine;
 
-#[cfg(target_os = "linux")]
-pub mod linux;
-#[cfg(target_os = "macos")]
-pub mod macos;
-#[cfg(target_os = "windows")]
-pub mod windows;
+#[cfg_attr(target_os = "macos", path = "platform/macos.rs")]
+mod platform;
+pub use platform::host::*;
 
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use serde_json::Value;
 use zeroize::Zeroizing;
 
+pub use bridge_event::LinkActivation;
 pub use capture::{CaptureArea, CaptureFrame, CapturedImage};
 pub use commands::{
     EngineQuery, GlobalCommand, ProfileCommand, TabAction, TabCommand, WindowCommand,
 };
 pub use error::{EngineError, EngineResult};
 pub use events::{
-    DEFAULT_EVENT_CAPACITY, EngineEvent, EventBus, EventStamp, EventSubscription,
-    OPEN_PROMPT_LIMIT, PromptKey, UrlSender,
+    DEFAULT_EVENT_CAPACITY, EXTENSION_ACTIVATION, EngineEvent, EventBus, EventStamp,
+    EventSubscription, OPEN_PROMPT_LIMIT, PromptKey, UrlSender,
 };
 pub use launch::{LaunchOptions, is_background, merge_feature_lists};
 pub use mock::MockBrowserEngine;
@@ -155,6 +153,7 @@ pub trait BrowserEngine {
     fn detach_app_window(&self, window: EngineWindowId) {
         let _ = window;
     }
+    fn presents_extension_windows(&self) -> bool;
     fn set_tab_slot(
         &self,
         _window: EngineWindowId,
@@ -174,6 +173,7 @@ pub trait BrowserEngine {
     fn open_extension_view(
         &self,
         window: EngineWindowId,
+        source: EngineTabId,
         url: &str,
         profile: EngineProfileId,
         kind: ExtensionViewKind,

@@ -4,7 +4,7 @@ use ardia_engine::{
 };
 use ardia_state::actions::Action;
 use ardia_state::{ProfileId, TabId, WindowId};
-use ardia_ui::{HostTabView, UtilityWindowKind};
+use ardia_ui::HostTabView;
 
 use super::{AppCoordinator, HostedWindow, Owner, Presentation, platform};
 use crate::maps::ProfileOwner;
@@ -23,13 +23,20 @@ impl AppCoordinator {
             if let (Some(_), Some(hub)) = (window, crate::live::hub()) {
                 hub.note_focus();
             }
+            self.sync_extension_windows_now();
+            for waiter in self.platform_focus_waiters.lock().drain(..) {
+                let _ = waiter.send(());
+            }
         }
     }
 
-    pub fn follow_key_utility(&self, kind: Option<UtilityWindowKind>) {
-        *self.key_utility.lock() = kind;
+    pub(crate) fn wait_platform_focus(&self) -> futures::channel::oneshot::Receiver<()> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let mut waiters = self.platform_focus_waiters.lock();
+        waiters.retain(|sender| !sender.is_canceled());
+        waiters.push(tx);
+        rx
     }
-
     pub(crate) fn platform_focus_window(&self) -> Option<WindowId> {
         self.platform_focus.lock().clone()
     }
@@ -173,11 +180,11 @@ impl AppCoordinator {
     }
 
     pub fn held_prompts(&self) -> Vec<ardia_engine::EngineEvent> {
-        self.bridge.lock().prompts.held()
+        self.bridge.lock().prompts.held().cloned().collect()
     }
 
     pub fn blocked_popups(&self, tab: &TabId) -> Vec<ardia_engine::BlockedPopup> {
-        self.bridge.lock().prompts.blocked_popups(tab).to_vec()
+        self.bridge.lock().prompts.blocked_popups(tab)
     }
 
     pub fn open_blocked_popup(&self, tab: &TabId, popup_id: &str, always: bool) -> bool {
@@ -251,14 +258,7 @@ impl AppCoordinator {
     }
 
     pub fn should_focus_browser_window(&self, window: &WindowId) -> bool {
-        if self.config.background {
-            return false;
-        }
-        let state = self.store.snapshot();
-        match state.focus_order.first() {
-            Some(focused) => focused == window,
-            None => crate::reconcile::primary_browser_window(&state).as_ref() == Some(window),
-        }
+        self.window_presentation(window) == Presentation::Activate
     }
 
     pub fn present_window(&self, window: &WindowId) -> Presentation {

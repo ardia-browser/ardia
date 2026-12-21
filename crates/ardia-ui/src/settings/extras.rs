@@ -1,15 +1,16 @@
+use crate::primitives::tokens::typography::TextRole;
 mod programs;
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ardia_state::model::TabPin;
 use ardia_state::omnibox::url::host_of;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, BrowserState, NewTab, ProfileId, WindowId};
 use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, FontWeight, IntoElement, ParentElement,
-    SharedString, Styled, Subscription, Window, div, prelude::*,
+    AnyElement, ClipboardItem, Context, Entity, IntoElement, ParentElement, SharedString, Styled,
+    Subscription, Window, div, prelude::*,
 };
 
 use crate::host::{OfficialPlugin, OfficialPluginState, PluginCommand, PluginDetail, UiHost};
@@ -37,7 +38,7 @@ pub const CONTROL_PLUGIN: &str = "cli";
 pub const NO_ACCESS_SYMBOL: &str = "checkmark.shield";
 pub const NO_ACCESS_LINE: &str = "No special access: it only keeps its own data";
 pub const UNSAVED: &str = "plugins.json couldn't be saved. Try again.";
-pub const COPIED_FOR: Duration = Duration::from_millis(2000);
+pub use ardia_theme::motion::COPY_FEEDBACK as COPIED_FOR;
 pub const SETUP_FIELD_WIDTH: f32 = 170.0;
 pub const MANAGER_POPUP_WIDTH: f32 = 210.0;
 pub const PLUGIN_ICON: f32 = 14.0;
@@ -218,7 +219,7 @@ pub fn pinned_hosts(state: &BrowserState, window: &WindowId) -> Vec<String> {
         .filter(|t| {
             t.profile_id == w.profile_id && (t.pin.is_some() || grouped.contains(&t.id.as_str()))
         })
-        .map(|t| host_of(t.pinned_url.as_deref().unwrap_or(&t.url)))
+        .map(|t| host_of(t.pin_home()))
         .filter(|h| !h.is_empty())
         .collect()
 }
@@ -545,10 +546,9 @@ fn official_row(view: &SettingsWindowView, plugin: &OfficialPlugin) -> AnyElemen
             )
         });
     let description = (!shown.coming_soon && !line.is_empty()).then(|| {
-        div()
+        TextRole::Caption
+            .apply(div())
             .mt(px(space::XXS))
-            .text_size(px(crate::primitives::tokens::type_size::caption()))
-            .line_height(px(crate::primitives::tokens::line_height::caption()))
             .text_color(if failed {
                 p.destructive
             } else {
@@ -557,7 +557,16 @@ fn official_row(view: &SettingsWindowView, plugin: &OfficialPlugin) -> AnyElemen
             .when(!failed, |this| this.line_clamp(2))
             .child(line)
     });
+    let searched = match name.as_str() {
+        CONTROL_PLUGIN => "plugins.cli",
+        "ai" => "plugins.ai",
+        _ => "plugins.official",
+    };
     let mut built = row(format!("official:{name}"), &p)
+        .reveal(
+            view.flash_glow(searched)
+                .max(view.flash_glow("plugins.official")),
+        )
         .title_element(title)
         .label(label)
         .icon(
@@ -896,12 +905,11 @@ pub fn plugin_title(view: &SettingsWindowView) -> Option<SharedString> {
 }
 
 pub(crate) fn section(_: &crate::look::Palette, title: &'static str) -> AnyElement {
-    div()
+    TextRole::Label
+        .apply(div())
         .mt(px(subpages::SECTION_TOP))
         .mb(px(space::S))
         .px(px(space::S))
-        .text_size(px(crate::primitives::tokens::type_size::body()))
-        .font_weight(FontWeight::SEMIBOLD)
         .child(crate::i18n::t(title))
         .into_any_element()
 }
@@ -1129,11 +1137,10 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
 }
 
 fn intro(p: &crate::look::Palette, text: &str) -> AnyElement {
-    div()
+    TextRole::Supporting
+        .apply(div())
         .px(px(space::S))
         .mb(px(space::XS))
-        .text_size(px(crate::primitives::tokens::type_size::small()))
-        .line_height(px(crate::primitives::tokens::line_height::small()))
         .text_color(p.text_secondary)
         .child(text.to_owned())
         .into_any_element()
@@ -1732,10 +1739,15 @@ pub fn password_app_needs_pairing() -> bool {
     )
 }
 
+#[path = "extras/pairing_probe.rs"]
+pub(super) mod pairing_probe;
+
 pub fn pairing_rows(view: &SettingsWindowView, extension_id: &str) -> Vec<AnyElement> {
     use crate::platform_copy::{PLATFORM, Platform};
     let p = view.look.p;
-    if !ONE_PASSWORD_EXTENSIONS.contains(&extension_id) || !password_app_needs_pairing() {
+    if !ONE_PASSWORD_EXTENSIONS.contains(&extension_id)
+        || !pairing_probe::cached_password_app_needs_pairing()
+    {
         return Vec::new();
     }
     let button = if PLATFORM == Platform::Linux {
@@ -2268,7 +2280,7 @@ mod tests {
             Some("Version 0.7.0 is ready. Review what it gets to update.")
         );
         assert_eq!(ready.action, Some("update"));
-        let refused = official_view(&update, None, false, Some("Cancelled."), None);
+        let refused = official_view(&update, None, false, Some("Canceled."), None);
         assert_eq!(refused.action, Some("update"));
         assert!(refused.failed);
         let updating_on_its_own = official_view(

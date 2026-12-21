@@ -10,7 +10,7 @@ use gpui::{
     WindowDecorations, WindowKind, WindowParams, WindowVisibility, popup::PopupNotSupportedError,
     px,
 };
-use gpui_wgpu::{CompositorGpuHint, WgpuRenderer, WgpuSurfaceConfig};
+use gpui_wgpu::{CompositorGpuHint, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 
 use collections::FxHashSet;
 use gpui_util::{ResultExt, maybe};
@@ -277,7 +277,7 @@ pub struct X11WindowState {
     pub(crate) counter_id: sync::Counter,
     pub(crate) last_sync_counter: Option<sync::Int64>,
     bounds: Bounds<Pixels>,
-    scale_factor: f32,
+    pub(crate) scale_factor: f32,
     /// Taken when the window is dropped. Its GPU objects use the X connection, so they mustn't
     /// outlive the window, which a display mode switch relies on.
     pub(crate) renderer: Option<WgpuRenderer>,
@@ -293,11 +293,9 @@ pub struct X11WindowState {
     maximized_horizontal: bool,
     hidden: bool,
     active: bool,
-    /// Owned by the client's `WindowRef`, which combines the mapped state with
-    /// `VisibilityNotify`; this is the last value it reported.
     visibility: WindowVisibility,
     hovered: bool,
-    force_render_after_recovery: bool,
+    redraw_requested: bool,
     fullscreen: bool,
     kept_on_top: bool,
     mapped_by_client: bool,
@@ -574,7 +572,7 @@ impl X11WindowState {
                     visual.depth,
                     x_window,
                     visual_set.root,
-                    bounds.origin.x.0 + 2,
+                    bounds.origin.x.0,
                     bounds.origin.y.0,
                     bounds.size.width.0,
                     bounds.size.height.0
@@ -584,7 +582,7 @@ impl X11WindowState {
                 visual.depth,
                 x_window,
                 visual_set.root,
-                (bounds.origin.x.0 + 2) as i16,
+                bounds.origin.x.0 as i16,
                 bounds.origin.y.0 as i16,
                 bounds.size.width.0 as u16,
                 bounds.size.height.0 as u16,
@@ -609,19 +607,6 @@ impl X11WindowState {
                 ),
             )?;
 
-            let reply = get_reply(|| "X11 GetGeometry failed.", xcb.get_geometry(x_window))?;
-            if reply.x == 0 && reply.y == 0 {
-                bounds.origin.x.0 += 2;
-                // Work around a bug where our rendered content appears
-                // outside the window bounds when opened at the default position
-                // (14px, 49px on X + Gnome + Ubuntu 22).
-                let x = bounds.origin.x.0;
-                let y = bounds.origin.y.0;
-                check_reply(
-                    || format!("X11 ConfigureWindow failed. x: {}, y: {}", x, y),
-                    xcb.configure_window(x_window, &xproto::ConfigureWindowAux::new().x(x).y(y)),
-                )?;
-            }
             if let Some(titlebar) = params.titlebar
                 && let Some(title) = titlebar.title
             {
@@ -813,7 +798,7 @@ impl X11WindowState {
                     // If the window appearance changes, then the renderer will get updated
                     // too
                     transparent: false,
-                    preferred_present_mode: None,
+                    preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
                 };
                 WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
             };
@@ -882,7 +867,7 @@ impl X11WindowState {
                 // The window is not mapped until the client sees `MapNotify`.
                 visibility: WindowVisibility::Hidden,
                 hovered: false,
-                force_render_after_recovery: false,
+                redraw_requested: false,
                 fullscreen: false,
                 kept_on_top: false,
                 mapped_by_client: false,
@@ -1099,20 +1084,34 @@ impl X11Window {
     }
 
     fn send_moveresize(&self, flag: u32) -> anyhow::Result<()> {
-        let state = self.0.state.borrow();
+        self.0.send_moveresize(flag)
+    }
+}
+
+impl X11WindowStatePtr {
+    pub(crate) fn begin_window_move(&self) {
+        if crate::fast::x11_window_move::started(self) {
+            return;
+        }
+        const MOVERESIZE_MOVE: u32 = 8;
+        self.send_moveresize(MOVERESIZE_MOVE).log_err();
+    }
+
+    pub(crate) fn send_moveresize(&self, flag: u32) -> anyhow::Result<()> {
+        let state = self.state.borrow();
 
         check_reply(
             || "X11 UngrabPointer before move/resize of window failed.",
-            self.0.xcb.ungrab_pointer(x11rb::CURRENT_TIME),
+            self.xcb.ungrab_pointer(x11rb::CURRENT_TIME),
         )?;
 
         let pointer = get_reply(
             || "X11 QueryPointer before move/resize of window failed.",
-            self.0.xcb.query_pointer(self.0.x_window),
+            self.xcb.query_pointer(self.x_window),
         )?;
         let message = ClientMessageEvent::new(
             32,
-            self.0.x_window,
+            self.x_window,
             state.atoms._NET_WM_MOVERESIZE,
             [
                 pointer.root_x as u32,
@@ -1124,7 +1123,7 @@ impl X11Window {
         );
         check_reply(
             || "X11 SendEvent to move/resize window failed.",
-            self.0.xcb.send_event(
+            self.xcb.send_event(
                 false,
                 state.x_root_window,
                 xproto::EventMask::SUBSTRUCTURE_REDIRECT | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
@@ -1132,12 +1131,10 @@ impl X11Window {
             ),
         )?;
 
-        xcb_flush(&self.0.xcb);
+        xcb_flush(&self.xcb);
         Ok(())
     }
-}
 
-impl X11WindowStatePtr {
     pub(crate) fn kept_on_top(&self) -> bool {
         self.state.try_borrow().is_ok_and(|state| state.kept_on_top)
     }
@@ -1340,13 +1337,21 @@ impl X11WindowStatePtr {
         }
     }
 
+    fn request_redraw(&self) {
+        self.state.borrow_mut().redraw_requested = true;
+    }
+
     pub fn refresh(&self, mut request_frame_options: RequestFrameOptions) {
+        if !self.state.borrow().visibility.is_visible() {
+            self.request_redraw();
+            return;
+        }
         let callback = self.callbacks.borrow_mut().request_frame.take();
         if let Some(mut fun) = callback {
             // Expose events can present a frame before the refresh timer runs,
             // so every frame request must rebuild stale atlas references after recovery.
             request_frame_options.force_render |=
-                std::mem::take(&mut self.state.borrow_mut().force_render_after_recovery);
+                std::mem::take(&mut self.state.borrow_mut().redraw_requested);
             fun(request_frame_options);
             self.callbacks.borrow_mut().request_frame = Some(fun);
         }
@@ -1561,6 +1566,10 @@ impl X11WindowStatePtr {
         }
     }
 
+    pub(super) fn is_hidden_by_wm(&self) -> bool {
+        self.state.borrow().hidden
+    }
+
     pub fn set_visibility(&self, visibility: WindowVisibility) {
         if std::mem::replace(&mut self.state.borrow_mut().visibility, visibility) == visibility {
             return;
@@ -1618,7 +1627,7 @@ impl X11Window {
                 }
             }
 
-            inner.force_render_after_recovery = true;
+            inner.redraw_requested = true;
             self.0.frame_demand.request();
             return false;
         }
@@ -1630,7 +1639,7 @@ impl X11Window {
         let drew = renderer.draw(scene);
 
         if renderer.needs_redraw() {
-            inner.force_render_after_recovery = true;
+            inner.redraw_requested = true;
             self.0.frame_demand.request();
         }
         drew
@@ -2216,11 +2225,15 @@ impl PlatformWindow for X11Window {
     }
 
     fn start_window_move(&self) {
-        if crate::fast::x11_window_move::started(&self.0) {
+        if crate::fast::x11_window_move::deferred(&self.0) {
             return;
         }
-        const MOVERESIZE_MOVE: u32 = 8;
-        self.send_moveresize(MOVERESIZE_MOVE).log_err();
+        self.0.begin_window_move();
+    }
+
+    fn start_held_window_move(&self) {
+        crate::fast::x11_window_move::disarm(&self.0);
+        self.0.begin_window_move();
     }
 
     fn start_window_resize(&self, edge: ResizeEdge) {

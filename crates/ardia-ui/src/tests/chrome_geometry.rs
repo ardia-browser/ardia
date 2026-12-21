@@ -5,7 +5,7 @@ use crate::window::layout::{
     ChromeLayout, LayoutInput, PEEK_OVERRUN, Rect, STRIP_PEEK_HEIGHT, WINDOW_CORNER_RADIUS,
     chrome_layout, strip_peek_rect,
 };
-use crate::window::motion::{Curve, DOCK_SLIDE_MS, PEEK_MOVE, dock_move};
+use crate::window::motion::{Curve, PEEK_MOVE, dock_move};
 
 const LAYOUTS: [EffectiveLayout; 3] = [
     EffectiveLayout::ArcSidebar,
@@ -18,7 +18,7 @@ const SIZES: [(f32, f32); 4] = [
     (1512.0, 949.0),
     (2560.0, 1440.0),
 ];
-const INSETS: [f32; 6] = [0.0, 1.0, 2.0, 4.0, 9.0, 12.0];
+const INSETS: [f32; 7] = [0.0, 1.0, 2.0, 4.0, 9.0, 10.0, 12.0];
 const WINDOW_RADII: [f32; 3] = [10.0, WINDOW_CORNER_RADIUS, 26.0];
 const STEPS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 const EXACT: f32 = 0.01;
@@ -38,7 +38,7 @@ fn base(layout: EffectiveLayout, (width, height): (f32, f32), inset: f32) -> Lay
         titled_by_desktop: false,
         page_full_screen: false,
         has_sidebar: true,
-        field_hidden: false,
+        address: crate::window::layout::AddressChrome::Field,
         window_radius: WINDOW_CORNER_RADIUS,
         window_edge_radius: WINDOW_CORNER_RADIUS,
     }
@@ -158,6 +158,11 @@ fn every_floating_card_rests_one_even_inset_from_the_window_with_a_concentric_co
         assert_eq!(peek, laid.resting_peek(), "{case}");
         let [left, top, right, bottom] = window_edge_gaps(peek, &laid);
         let side = if input.trailing { right } else { left };
+        if near(side, laid.frame.inset) {
+            assert_eq!(laid.sidebar_peek_radius(), laid.frame.radius, "{case}");
+        } else {
+            assert_eq!(laid.sidebar_peek_radius(), want_radius.max(8.0), "{case}");
+        }
         for (name, edge) in [("side", side), ("top", top), ("bottom", bottom)] {
             assert!(
                 near(edge, gap.left),
@@ -227,16 +232,36 @@ fn every_layout_docks_through_strictly_monotonic_rects_never_a_jump() {
                 "{case}: card heights {heights:?}"
             );
             assert!(cards.iter().all(|card| near(card.x, cards[0].x)), "{case}");
-            let strips: Vec<f32> = steps[1..]
+            for laid in &steps[1..] {
+                assert_eq!(
+                    laid.strip,
+                    Some(Rect::new(0.0, 0.0, laid.width, tab_strip::CARD_TOP)),
+                    "{case}: the strip holds still while the card uncovers it"
+                );
+                assert_eq!(
+                    laid.controls,
+                    Some(lights::TOP_STRIP_CENTER),
+                    "{case}: the window controls hold still"
+                );
+            }
+            let alphas: Vec<f32> = steps
                 .iter()
-                .map(|laid| laid.strip.expect("a sliding strip").y)
+                .map(|step| step.lights_alpha(step.strip_cover(0.0)))
                 .collect();
-            assert!(strictly_rising(&strips), "{case}: strip tops {strips:?}");
-            let lights: Vec<f32> = steps[1..]
-                .iter()
-                .map(|laid| laid.controls.expect("the strip carries the controls")[1])
-                .collect();
-            assert!(strictly_rising(&lights), "{case}: controls {lights:?}");
+            assert!(
+                alphas.windows(2).all(|pair| pair[1] >= pair[0]),
+                "{case}: the lights only grow clearer as the card uncovers them: {alphas:?}"
+            );
+            assert_eq!(
+                alphas[0],
+                if input.full_screen || input.page_full_screen {
+                    1.0
+                } else {
+                    0.0
+                },
+                "{case}"
+            );
+            assert_eq!(*alphas.last().expect("a docked step"), 1.0, "{case}");
             let shown = steps.last().expect("a docked step");
             assert!(near(shown.card.y, tab_strip::CARD_TOP), "{case}");
             assert_eq!(
@@ -316,7 +341,7 @@ fn the_strip_and_sidebar_share_one_reveal_and_dock_motion() {
         assert_eq!(
             dock_move(open, true, true, false),
             crate::window::motion::DockMove::Slide,
-            "the classic strip docks with the sidebar's {DOCK_SLIDE_MS}ms slide"
+            "the classic strip docks on its own critically damped spring"
         );
     }
 }

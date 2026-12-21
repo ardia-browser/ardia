@@ -120,6 +120,14 @@ impl AppCoordinator {
                 ran
             }
             BridgeCommand::About => self.show_about(),
+            BridgeCommand::RestartArdia => {
+                if self.bridge.lock().relaunch.is_none() {
+                    return Err("Ardia can't restart this launch".to_owned());
+                }
+                ardia_telemetry::counts::count("page_launch_failed_restarts_chosen");
+                self.request_quit_to_relaunch();
+                ran
+            }
             BridgeCommand::App(Command::MinimizeAll) => {
                 self.arrange_windows(ShellEffect::MinimizeAll)
             }
@@ -149,7 +157,7 @@ impl AppCoordinator {
                     Some(section) => {
                         let destination =
                             ardia_ui::settings::SettingsDestination::from_section(section, profile);
-                        self.effect(ShellEffect::OpenSettings(destination));
+                        self.effect(ShellEffect::open_settings(destination));
                     }
                     None => self.effect(ShellEffect::OpenUtility(UtilityWindowKind::Settings)),
                 }
@@ -207,7 +215,7 @@ impl AppCoordinator {
                 self.toggle_setting("openLinksInLittleArdia")
             }
             BridgeCommand::App(Command::SearchWithLittleArdia) => {
-                self.toggle_little_search();
+                self.toggle_little_search(None);
                 ran
             }
             BridgeCommand::App(Command::CloseTab) => {
@@ -411,10 +419,10 @@ impl AppCoordinator {
                     .filter(|t| t.url.is_empty() && !t.is_pinned() && t.id != tab)
                     .map(|t| t.id.clone())
                     .collect();
-                act(Action::MoveTab {
-                    tab,
+                act(Action::MoveTabs {
+                    tabs: vec![tab],
                     window: target,
-                    index: usize::MAX,
+                    before: None,
                 })?;
                 if !blank.is_empty() && arg.is_none_or(|a| a == "new") {
                     self.dispatch_quietly(Action::CloseTabs {
@@ -425,22 +433,7 @@ impl AppCoordinator {
                 ran
             }
             BridgeCommand::App(Command::MergeAllWindows) => {
-                let target = need_window()?;
-                let moving: Vec<TabId> = state
-                    .window_order
-                    .iter()
-                    .filter(|w| **w != target)
-                    .filter_map(|w| state.window(w.as_str()))
-                    .filter(|w| w.kind == WindowKind::Main)
-                    .flat_map(|w| w.tab_ids.clone())
-                    .collect();
-                for tab in moving {
-                    self.dispatch_quietly(Action::MoveTab {
-                        tab,
-                        window: target.clone(),
-                        index: usize::MAX,
-                    });
-                }
+                self.merge_windows_into(&need_window()?);
                 ran
             }
             BridgeCommand::App(Command::SwitchProfile) => act(Action::SwitchProfile {

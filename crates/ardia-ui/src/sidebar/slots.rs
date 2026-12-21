@@ -15,6 +15,7 @@ pub(super) fn header(c: &Chrome) -> AnyElement {
 
 pub(super) fn page_requires_live_render(window: &str) -> bool {
     tile_transition::in_motion(window)
+        || pinned_grid::glide::in_motion(window)
         || [
             SlotId::SidebarTabRow,
             SlotId::SidebarGroupRow,
@@ -152,7 +153,7 @@ fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
         pager_moving || tile_transition::in_motion(&window_key),
         footer_moving(&window_key, now),
     );
-    let swipe: SwipeHandler = std::rc::Rc::new(swipe_handler(c, c.layout.sidebar_width));
+    let swipe: SwipeHandler = std::rc::Rc::new(swipe_handler(c, c.layout.sidebar_width, index));
     let surface = c;
     let ink = c.ink();
     let c = &ink;

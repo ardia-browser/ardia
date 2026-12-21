@@ -75,7 +75,7 @@ internal class DriveSyncFolder(
         }
     }
 
-    override fun read(path: String, maxBytes: ULong): ByteArray = guarded(path) { parts ->
+    override fun read(path: String, maxBytes: ULong): ByteArray = guarded(path, perOperationBudget = true) { parts ->
         if (!isFile(parts)) throw SyncFolderException.Missing()
         val cached = synchronized(cacheLock) { scopes[parts.take(2)]?.get(parts[2]) }
         val copies = (cached ?: drive.list(fileKey(parts), prefix = false)).sortedBy(GoogleDriveClient.Entry::id)
@@ -189,11 +189,11 @@ internal class DriveSyncFolder(
 
     private fun fileKey(parts: List<String>): String = "${key(parts.take(2))}.${parts[2]}"
 
-    private fun <T> guarded(path: String, block: (List<String>) -> T): T {
+    private fun <T> guarded(path: String, perOperationBudget: Boolean = false, block: (List<String>) -> T): T {
         val parts = parts(path) ?: throw SyncFolderException.Missing()
         if (cancelled) throw SyncFolderException.TimedOut()
         try {
-            return drive.withOperationBudget { block(parts) }
+            return if (perOperationBudget) drive.withOperationBudget { block(parts) } else block(parts)
         } catch (error: SyncFolderException) {
             throw error
         } catch (error: DriveAccessRequired) {

@@ -608,7 +608,7 @@ if [[ $skip_build -eq 0 ]]; then
     fi
     run ${slot[@]+"${slot[@]}"} env ${empty_rustflags_unset[@]+"${empty_rustflags_unset[@]}"} CARGO_TARGET_DIR="$target_dir" ${release_rustflags[@]+"${release_rustflags[@]}"} ARDIA_LINK_CHROMIUM_FRAMEWORK="$link_fw" MACOSX_DEPLOYMENT_TARGET="$deployment_target" cargo "${cargo_flags[@]}" --manifest-path "$repo/Cargo.toml"
   )
-  if [[ $dry -eq 0 && $release -eq 1 && $brand == release && ${ARDIA_DEFER_SIGNING:-0} == 1 ]]; then
+  if [[ $dry -eq 0 ]]; then
     build_app &
     cargo_pid=$!
   else

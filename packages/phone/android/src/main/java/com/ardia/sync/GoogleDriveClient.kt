@@ -42,8 +42,9 @@ internal class GoogleDriveClient(
     private val callLock = Any()
     private val activeCalls = HashSet<Call>()
     private val throttleLock = Any()
+    private val operationDeadline = ThreadLocal<Long>()
     @Volatile private var cancelled = false
-    private var deadline = nanoTime() + CYCLE_BUDGET
+    @Volatile private var deadline = nanoTime() + CYCLE_BUDGET
     private var recoveryDeadline: Long? = null
     private var recoveryTimeLeft = RECOVERY_BUDGET
     private var retryAt = 0L
@@ -51,12 +52,18 @@ internal class GoogleDriveClient(
 
     fun resume() {
         cancelled = false
-        refreshBudget()
-    }
-
-    fun refreshBudget() {
         deadline = nanoTime() + CYCLE_BUDGET
         recoveryTimeLeft = RECOVERY_BUDGET
+    }
+
+    fun <T> withOperationBudget(block: () -> T): T {
+        val previous = operationDeadline.get()
+        operationDeadline.set(nanoTime() + CYCLE_BUDGET)
+        return try {
+            block()
+        } finally {
+            if (previous == null) operationDeadline.remove() else operationDeadline.set(previous)
+        }
     }
 
     val isCancelled: Boolean get() = cancelled
@@ -249,7 +256,8 @@ internal class GoogleDriveClient(
 
     private fun execute(request: Request, cap: Int, media: Boolean): Reply {
         if (cancelled) throw SyncStorageUnavailable("Google Drive sync was interrupted.")
-        val left = ((recoveryDeadline ?: deadline) - nanoTime()).nanoseconds.inWholeMilliseconds
+        val limit = recoveryDeadline ?: operationDeadline.get() ?: deadline
+        val left = (limit - nanoTime()).nanoseconds.inWholeMilliseconds
         if (left <= 0L) throw SyncReadTimedOut("Google Drive took too long to respond.")
         val call = HTTP.newCall(request)
         call.timeout().timeout(minOf(12_000L, left), TimeUnit.MILLISECONDS)

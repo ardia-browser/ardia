@@ -192,9 +192,8 @@ internal class DriveSyncFolder(
     private fun <T> guarded(path: String, block: (List<String>) -> T): T {
         val parts = parts(path) ?: throw SyncFolderException.Missing()
         if (cancelled) throw SyncFolderException.TimedOut()
-        drive.refreshBudget()
         try {
-            return block(parts)
+            return drive.withOperationBudget { block(parts) }
         } catch (error: SyncFolderException) {
             throw error
         } catch (error: DriveAccessRequired) {

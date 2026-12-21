@@ -402,7 +402,7 @@ private fun PinnedTile(tile: ViewPinnedTile, modifier: Modifier, menu: String?, 
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(Corners.field)
+                .clip(Corners.topOf(Corners.field))
                 .combinedClickable(
                     onClick = { if (folder != null) onMenu(key) else actions.open(tab.url, title, tab.key) },
                     onLongClick = { onMenu(key) },

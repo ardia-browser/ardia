@@ -51,6 +51,10 @@ internal class GoogleDriveClient(
 
     fun resume() {
         cancelled = false
+        refreshBudget()
+    }
+
+    fun refreshBudget() {
         deadline = nanoTime() + CYCLE_BUDGET
         recoveryTimeLeft = RECOVERY_BUDGET
     }

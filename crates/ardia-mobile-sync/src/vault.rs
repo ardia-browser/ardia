@@ -188,14 +188,14 @@ impl Vault<'_> {
             return Claim::Done;
         };
         loop {
+            let Some(job) = jobs.get(state.next_index) else {
+                return Claim::Done;
+            };
             if self.cancel.is_cancelled() || state.timed_out {
                 state.timed_out = true;
                 cvar.notify_all();
                 return Claim::Done;
             }
-            let Some(job) = jobs.get(state.next_index) else {
-                return Claim::Done;
-            };
             let available = state.remaining.saturating_sub(state.reserved);
             let fits = if job.size == 0 {
                 state.remaining > 0 || self.limits.max_read_bytes == 0
@@ -294,11 +294,15 @@ impl Vault<'_> {
                 Some(ReadOutcome::Pending(id)) => out.listing.pending.push(id),
                 Some(ReadOutcome::Missing) => {}
                 Some(ReadOutcome::TimedOut) | None => {
+                    out.listing.damaged.sort_by(|a, b| a.0.cmp(&b.0));
+                    out.listing.pending.sort();
                     out.timed_out = true;
                     return;
                 }
             }
         }
+        out.listing.damaged.sort_by(|a, b| a.0.cmp(&b.0));
+        out.listing.pending.sort();
         if state.timed_out {
             out.timed_out = true;
         }

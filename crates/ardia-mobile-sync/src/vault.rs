@@ -20,6 +20,7 @@ enum ReadOutcome {
     Damaged(String, i64, u64),
     Missing,
     Pending(String),
+    RetrySerial,
     TimedOut,
 }
 
@@ -28,13 +29,14 @@ struct ReadQueue {
     reserved: u64,
     in_flight: usize,
     next_index: usize,
+    retry_queue: std::collections::VecDeque<usize>,
     stale_metadata: bool,
     timed_out: bool,
     outcomes: Vec<Option<ReadOutcome>>,
 }
 
 enum Claim {
-    Run(usize, u64),
+    Run(usize, u64, u64),
     Done,
 }
 
@@ -164,11 +166,11 @@ impl Vault<'_> {
         Ok(out)
     }
 
-    fn read_one(&self, scope_tag: &str, job: &ReadJob) -> ReadOutcome {
+    fn read_one(&self, scope_tag: &str, job: &ReadJob, max_bytes: u64) -> ReadOutcome {
         if self.cancel.is_cancelled() {
             return ReadOutcome::TimedOut;
         }
-        match self.folder.read(&job.path, self.limits.max_file_bytes) {
+        match self.folder.read(&job.path, max_bytes) {
             Ok(sealed) => {
                 let bytes = u64::try_from(sealed.len()).unwrap_or(u64::MAX);
                 match self.keys.open(&sealed, scope_tag, &job.id) {
@@ -179,6 +181,9 @@ impl Vault<'_> {
                     ),
                     Err(_) => ReadOutcome::Damaged(job.id.clone(), job.age, bytes),
                 }
+            }
+            Err(FolderError::TooLarge) if max_bytes < self.limits.max_file_bytes => {
+                ReadOutcome::RetrySerial
             }
             Err(FolderError::TimedOut) => ReadOutcome::TimedOut,
             Err(FolderError::Missing) => ReadOutcome::Missing,
@@ -191,6 +196,32 @@ impl Vault<'_> {
             return Claim::Done;
         };
         loop {
+            if let Some(&retry_idx) = state.retry_queue.front() {
+                if self.cancel.is_cancelled() || state.timed_out {
+                    state.timed_out = true;
+                    cvar.notify_all();
+                    return Claim::Done;
+                }
+                if state.in_flight > 0 {
+                    state = match cvar.wait(state) {
+                        Ok(guard) => guard,
+                        Err(_) => return Claim::Done,
+                    };
+                    continue;
+                }
+                state.retry_queue.pop_front();
+                if let Some(job) = jobs.get(retry_idx) {
+                    if state.remaining == 0 && self.limits.max_read_bytes > 0 {
+                        if let Some(slot) = state.outcomes.get_mut(retry_idx) {
+                            *slot = Some(ReadOutcome::Pending(job.id.clone()));
+                        }
+                        continue;
+                    }
+                    state.in_flight += 1;
+                    return Claim::Run(retry_idx, 0, self.limits.max_file_bytes);
+                }
+                continue;
+            }
             let Some(job) = jobs.get(state.next_index) else {
                 return Claim::Done;
             };
@@ -215,9 +246,14 @@ impl Vault<'_> {
             if fits {
                 let idx = state.next_index;
                 state.next_index += 1;
+                let cap = if state.stale_metadata || job.size == 0 {
+                    self.limits.max_file_bytes
+                } else {
+                    job.size.min(self.limits.max_file_bytes)
+                };
                 state.reserved = state.reserved.saturating_add(job.size);
                 state.in_flight += 1;
-                return Claim::Run(idx, job.size);
+                return Claim::Run(idx, job.size, cap);
             }
             if state.in_flight > 0 {
                 state = match cvar.wait(state) {
@@ -245,6 +281,12 @@ impl Vault<'_> {
             state.in_flight = state.in_flight.saturating_sub(1);
             state.reserved = state.reserved.saturating_sub(reserved);
             match &outcome {
+                ReadOutcome::RetrySerial => {
+                    state.stale_metadata = true;
+                    state.retry_queue.push_back(idx);
+                    cvar.notify_all();
+                    return;
+                }
                 ReadOutcome::Plain(_, _, bytes) | ReadOutcome::Damaged(_, _, bytes) => {
                     if *bytes > reserved {
                         state.stale_metadata = true;
@@ -270,6 +312,7 @@ impl Vault<'_> {
             reserved: 0,
             in_flight: 0,
             next_index: 0,
+            retry_queue: std::collections::VecDeque::new(),
             stale_metadata: false,
             timed_out: false,
             outcomes: (0..jobs.len()).map(|_| None).collect(),
@@ -277,9 +320,9 @@ impl Vault<'_> {
         let cvar = Condvar::new();
         let workers = jobs.len().min(PARALLEL_READ_WORKERS);
         if workers == 1 {
-            while let Claim::Run(idx, reserved) = self.claim_next(&queue, &cvar, jobs) {
+            while let Claim::Run(idx, reserved, max_bytes) = self.claim_next(&queue, &cvar, jobs) {
                 if let Some(job) = jobs.get(idx) {
-                    let outcome = self.read_one(scope_tag, job);
+                    let outcome = self.read_one(scope_tag, job, max_bytes);
                     Self::finish_job(&queue, &cvar, idx, reserved, outcome);
                 }
             }
@@ -287,9 +330,11 @@ impl Vault<'_> {
             std::thread::scope(|scope| {
                 for _ in 0..workers {
                     scope.spawn(|| {
-                        while let Claim::Run(idx, reserved) = self.claim_next(&queue, &cvar, jobs) {
+                        while let Claim::Run(idx, reserved, max_bytes) =
+                            self.claim_next(&queue, &cvar, jobs)
+                        {
                             if let Some(job) = jobs.get(idx) {
-                                let outcome = self.read_one(scope_tag, job);
+                                let outcome = self.read_one(scope_tag, job, max_bytes);
                                 Self::finish_job(&queue, &cvar, idx, reserved, outcome);
                             }
                         }
@@ -307,7 +352,7 @@ impl Vault<'_> {
                 Some(ReadOutcome::Damaged(id, age, _)) => out.listing.damaged.push((id, age)),
                 Some(ReadOutcome::Pending(id)) => out.listing.pending.push(id),
                 Some(ReadOutcome::Missing) => {}
-                Some(ReadOutcome::TimedOut) | None => {
+                Some(ReadOutcome::RetrySerial | ReadOutcome::TimedOut) | None => {
                     out.timed_out = true;
                     return;
                 }
@@ -568,7 +613,7 @@ mod tests {
             "hhhhhhhhhhhhhhhhhhhhhhhhhh",
         ];
         for id in ids {
-            fake_sizes.insert(format!("{id}.nns"), 0);
+            fake_sizes.insert(format!("{id}.nns"), 100);
         }
         let folder = FailingPrefixFolder {
             inner: MemoryFolder::new(),

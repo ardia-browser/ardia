@@ -260,7 +260,8 @@ internal class GoogleDriveClient(
 
     private fun execute(request: Request, cap: Int, media: Boolean): Reply {
         if (cancelled) throw SyncStorageUnavailable("Google Drive sync was interrupted.")
-        val limit = recoveryDeadline ?: operationDeadline.get() ?: deadline
+        val opLimit = operationDeadline.get()?.let { minOf(it, deadline) } ?: deadline
+        val limit = recoveryDeadline ?: opLimit
         val left = (limit - nanoTime()).nanoseconds.inWholeMilliseconds
         if (left <= 0L) throw SyncReadTimedOut("Google Drive took too long to respond.")
         val call = HTTP.newCall(request)
@@ -309,9 +310,13 @@ internal class GoogleDriveClient(
                 backoffEpoch++
                 val next = now + delay.coerceAtMost(Long.MAX_VALUE - now)
                 retryAt = maxOf(retryAt, next)
-            } else if (cappedHint > 0L) {
-                val next = now + cappedHint.coerceAtMost(Long.MAX_VALUE - now)
-                retryAt = maxOf(retryAt, next)
+            } else {
+                val floor = if (now >= retryAt) jitter(1000L) else 0L
+                val delay = maxOf(floor, cappedHint)
+                if (delay > 0L) {
+                    val next = now + delay.coerceAtMost(Long.MAX_VALUE - now)
+                    retryAt = maxOf(retryAt, next)
+                }
             }
         }
     }

@@ -1576,8 +1576,7 @@ jobs:
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
-      - &install_apt_start
-        name: Start host install tools
+      - name: Start host install tools
         id: apt-start
         env:
           ARDIA_APT_EATMYDATA: "1"
@@ -2086,7 +2085,20 @@ jobs:
       - *install_apt_meta
       - *install_apt_cache
       - *release_tune
-      - *install_apt_start
+      - name: Start host install tools
+        id: apt-start
+        env:
+          ARDIA_APT_OFFLINE: "1"
+          ARDIA_APT_CACHE_READ_ONLY: ${{ steps.apt-cache.outputs.cache-hit == 'true' || github.event_name == 'pull_request' }}
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/apt-install.status"
+          nohup bash -s -- binutils rpm cpio createrepo-c gnupg openssl xz-utils zstd curl >"$RUNNER_TEMP/apt-install.log" 2>&1 <<'EOF' &
+          rc=0
+          scripts/linux/apt-install.sh "$@" || rc=$?
+          echo "$rc" >"$RUNNER_TEMP/apt-install.status.part"
+          mv "$RUNNER_TEMP/apt-install.status.part" "$RUNNER_TEMP/apt-install.status"
+          EOF
       - *install_distro_cache
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:

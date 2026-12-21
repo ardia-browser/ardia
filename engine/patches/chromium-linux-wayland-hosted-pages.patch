@@ -475,7 +475,7 @@ diff --git a/ui/ozone/platform/wayland/host/wayland_hosted_window.cc b/ui/ozone/
 new file mode 100644
 --- /dev/null
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
-@@ -0,0 +1,674 @@
+@@ -0,0 +1,708 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -864,15 +864,46 @@ new file mode 100644
 +}
 +
 +void WaylandHostedWindow::ExpectCommit(uint64_t seq) {
-+  const gfx::Size size_px = GetLatestRequestedState().size_px;
++  const PlatformWindowDelegate::State latest = GetLatestRequestedState();
++  const gfx::Size size_px = latest.size_px;
 +  if (!applied_size_px_.IsEmpty() && applied_clip_dip_ == clip_dip_ &&
 +      applied_size_px_ == size_px) {
 +    expected_commit_seq_ = 0;
++    expected_commit_bounds_dip_ = gfx::Size();
 +    NoteCommitted(seq);
 +    return;
 +  }
 +  expected_commit_seq_ = seq;
 +  expected_commit_size_px_ = size_px;
++  expected_commit_bounds_dip_ = latest.bounds_dip.size();
++  expected_commit_window_scale_ = latest.window_scale;
++  expected_commit_ui_scale_ = latest.ui_scale;
++}
++
++void WaylandHostedWindow::RefreshExpectedCommitSize() {
++  if (expected_commit_seq_ == 0 || expected_commit_bounds_dip_.IsEmpty()) {
++    return;
++  }
++  const PlatformWindowDelegate::State latest = GetLatestRequestedState();
++  const auto refresh = [this](const PlatformWindowDelegate::State& state) {
++    if ((state.window_scale == expected_commit_window_scale_ &&
++         state.ui_scale == expected_commit_ui_scale_) ||
++        state.bounds_dip.size() != expected_commit_bounds_dip_ ||
++        state.size_px.IsEmpty()) {
++      return false;
++    }
++    expected_commit_size_px_ = state.size_px;
++    expected_commit_window_scale_ = state.window_scale;
++    expected_commit_ui_scale_ = state.ui_scale;
++    return true;
++  };
++  if (!refresh(latest)) {
++    const PlatformWindowDelegate::State& latched = latched_state();
++    if (latched.window_scale == latest.window_scale &&
++        latched.ui_scale == latest.ui_scale) {
++      refresh(latched);
++    }
++  }
 +}
 +
 +void WaylandHostedWindow::NoteCommitted(uint64_t seq) {
@@ -897,6 +928,9 @@ new file mode 100644
 +  gfx::Rect clip = clip_dip_;
 +  if (!buffer_size_px.IsEmpty()) {
 +    const bool held = expected_commit_seq_ != 0;
++    if (held) {
++      RefreshExpectedCommitSize();
++    }
 +    const bool matches_held = held && buffer_size_px == expected_commit_size_px_;
 +    if (held && !matches_held) {
 +      clip = applied_clip_dip_;
@@ -1152,7 +1186,7 @@ new file mode 100644
 +}
 --- /dev/null
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.h
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,155 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1253,6 +1287,7 @@ new file mode 100644
 +  gfx::PointF PointInPage(const gfx::PointF& point) const;
 +  bool IsSurfaceConfigured() override;
 +  void FallBackIfStillFailing();
++  void RefreshExpectedCommitSize();
 +  void NoteCommitted(uint64_t seq);
 +  void UpdateWindowMask() override;
 +
@@ -1265,6 +1300,9 @@ new file mode 100644
 +  gfx::Rect clip_dip_;
 +  uint64_t expected_commit_seq_ = 0;
 +  gfx::Size expected_commit_size_px_;
++  gfx::Size expected_commit_bounds_dip_;
++  float expected_commit_window_scale_ = 1.f;
++  float expected_commit_ui_scale_ = 1.f;
 +  gfx::Size applied_size_px_;
 +  gfx::Rect applied_clip_dip_;
 +  bool visible_ = false;

@@ -163,6 +163,11 @@ test("xcode-cache-build reads version.plist without invoking xcodebuild and fall
 <plist version="1.0"><dict><key>ProductBuildVersion</key><string>27C47</string></dict></plist>
 `,
   );
+  writeFileSync(
+    join(bin, "plutil"),
+    `#!/bin/bash\n[ "$1" = -extract ] && [ "$3" = raw ] || exit 1\nexec env -u DEVELOPER_DIR python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[2], "rb"))[sys.argv[1]])' "$2" "$4"\n`,
+    { mode: 0o755 },
+  );
   const calls = join(dir, "xcodebuild.calls");
   writeFileSync(
     join(bin, "xcodebuild"),

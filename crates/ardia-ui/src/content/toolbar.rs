@@ -1413,8 +1413,8 @@ pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
 struct Band {
     key: SharedString,
     color: Option<Hsla>,
-    top_left: f32,
-    top_right: f32,
+    radius: f32,
+    height: f32,
 }
 
 impl gpui::RenderOnce for Band {
@@ -1463,14 +1463,48 @@ impl gpui::RenderOnce for Band {
         if shown.1 {
             window.request_animation_frame();
         }
-        div()
-            .absolute()
-            .inset_0()
-            .rounded_tl(px(self.top_left))
-            .rounded_tr(px(self.top_right))
-            .continuous_corners()
-            .bg(shown.0)
+        top_band(
+            div().absolute().inset_0(),
+            self.height,
+            self.radius,
+            shown.0,
+        )
     }
+}
+
+pub(crate) fn top_band<E: Styled + ParentElement>(
+    band: E,
+    height: f32,
+    radius: f32,
+    fill: Hsla,
+) -> E {
+    if fill.a == 0.0 {
+        return band;
+    }
+    let (left, right) = band_corners(radius);
+    let extent = gpui::BorderStyle::CONTINUOUS_EXTENT;
+    let diameter = 2.0 * radius * extent;
+    if extent <= 1.0 || height >= diameter {
+        return band
+            .rounded_tl(px(left))
+            .rounded_tr(px(right))
+            .continuous_corners()
+            .bg(fill);
+    }
+    band.child(
+        div().absolute().inset_0().overflow_hidden().child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .h(px(diameter).ceil())
+                .rounded_tl(px(left))
+                .rounded_tr(px(right))
+                .continuous_corners()
+                .bg(fill),
+        ),
+    )
 }
 
 pub fn band_corners(radius: f32) -> (f32, f32) {
@@ -1906,14 +1940,11 @@ fn stock_pane_bar(
         .top_0()
         .w(px(pane.width))
         .h(px(row.height))
-        .child({
-            let (top_left, top_right) = band_corners(c.layout.page_corner_radius());
-            Band {
-                key: SharedString::from(format!("toolbar-band:{key}")),
-                color: bar.ink.fill,
-                top_left,
-                top_right,
-            }
+        .child(Band {
+            key: SharedString::from(format!("toolbar-band:{key}")),
+            color: bar.ink.fill,
+            radius: c.layout.page_corner_radius(),
+            height: row.height,
         })
         .child(Dimmed {
             key: SharedString::from(format!("toolbar-dim:{key}")),

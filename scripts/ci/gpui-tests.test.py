@@ -5805,6 +5805,39 @@ class WindowsArchiveTest(unittest.TestCase):
             app, = [row["executable"] for row in records if row["target"]["name"] == "ardia"]
             self.assertEqual(subprocess.check_output([app]), b"42\n")
 
+    def test_legacy_fingerprint_layout_preserves_promoted_library_units(self):
+        profile = self.root / "target" / "x86_64-unknown-linux-gnu" / "release"
+        lib_digest = "1111111111111111"
+        dep_digest = "2222222222222222"
+        stale_digest = "3333333333333333"
+        dep_fp = 0x0102030405060708
+        lib_fp = 0x1112131415161718
+        stale_fp = 0x2122232425262728
+        for pkg, digest, stem, fp, deps in (
+            ("base", dep_digest, "lib-base", dep_fp, []),
+            ("ardia-app-host", lib_digest, "lib-ardia_app_host", lib_fp, [[0, "base", 0, dep_fp]]),
+            ("unused", stale_digest, "lib-unused", stale_fp, []),
+        ):
+            fp_dir = profile / ".fingerprint" / f"{pkg}-{digest}"
+            fp_dir.mkdir(parents=True, exist_ok=True)
+            (fp_dir / f"{stem}.json").write_text(
+                json.dumps({"profile": 1, "compile_kind": 0, "deps": deps}), encoding="utf-8",
+            )
+            (fp_dir / stem).write_text(fp.to_bytes(8, "little").hex(), encoding="utf-8")
+        (profile / "deps").mkdir(parents=True, exist_ok=True)
+        promoted_so = profile / "libardia_app_host.so"
+        promoted_so.write_bytes(b"elf-host")
+        (profile / "deps" / f"libardia_app_host-{lib_digest}.so").write_bytes(b"elf-host")
+        (profile / "deps" / f"libbase-{dep_digest}.rlib").write_bytes(b"rlib-base")
+        (profile / "deps" / f"libunused-{stale_digest}.rlib").write_bytes(b"rlib-unused")
+        gpui.prune_stale_artifacts({promoted_so}, [profile], complete_graph=True)
+        self.assertTrue((profile / ".fingerprint" / f"ardia-app-host-{lib_digest}").is_dir())
+        self.assertTrue((profile / ".fingerprint" / f"base-{dep_digest}").is_dir())
+        self.assertTrue((profile / "deps" / f"libardia_app_host-{lib_digest}.so").is_file())
+        self.assertTrue((profile / "deps" / f"libbase-{dep_digest}.rlib").is_file())
+        self.assertFalse((profile / ".fingerprint" / f"unused-{stale_digest}").exists())
+        self.assertFalse((profile / "deps" / f"libunused-{stale_digest}.rlib").exists())
+
     def test_sticky_package_graphs_stay_fresh_after_forced_eviction(self):
         self.put("Cargo.toml", b"""
 [package]

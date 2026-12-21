@@ -449,14 +449,14 @@ def workspace_executable_targets():
 
 def cargo_units(directory, active, *, test_cache=False):
     outputs = {path if path.name == "out" else path.parent for path in active}
-    promoted = {
-        "lib-" + path.stem.removeprefix("lib"): path for path in active
-        if path.parent == directory and path.suffix == ".rlib"
-    }
-    promoted.update({
-        "bin-" + path.stem: path for path in active
-        if path.parent == directory and path.suffix in ("", ".exe")
-    })
+    promoted = {}
+    for path in active:
+        if path.parent != directory:
+            continue
+        if path.suffix in (".rlib", ".so", ".dylib", ".dll", ".a", ".lib"):
+            promoted.setdefault("lib-" + path.stem.removeprefix("lib"), []).append(path)
+        elif path.suffix in ("", ".exe"):
+            promoted.setdefault("bin-" + path.stem, []).append(path)
     deps = {
         match[1] for path in active
         if path.parent == directory / "deps" and (match := LEGACY_ARTIFACT.search(path.name))
@@ -468,7 +468,7 @@ def cargo_units(directory, active, *, test_cache=False):
                 unit = folder.parent
                 package, digest = unit.parent.name, unit.name
                 selected = unit / "out" in outputs
-                if artifact := promoted.get(path.stem):
+                for artifact in promoted.get(path.stem, ()):
                     copy = unit / "out" / artifact.name.replace("-", "_")
                     if copy.is_file() and (
                         copy.samefile(artifact) or filecmp.cmp(copy, artifact, shallow=False)
@@ -484,6 +484,18 @@ def cargo_units(directory, active, *, test_cache=False):
                     or directory / "build" / folder.name in outputs
                     or directory / "build" / folder.name / "out" in outputs
                 )
+                if not selected:
+                    for artifact in promoted.get(path.stem, ()):
+                        candidates = (
+                            directory / "deps" / f"{artifact.stem.replace('-', '_')}-{digest}{artifact.suffix}",
+                            directory / "deps" / artifact.name.replace("-", "_"),
+                        )
+                        if any(
+                            copy.is_file() and (copy.samefile(artifact) or filecmp.cmp(copy, artifact, shallow=False))
+                            for copy in candidates
+                        ):
+                            selected = True
+                            break
             if not package or not re.fullmatch("[0-9a-f]{16}", digest):
                 continue
             if path.resolve() != path:

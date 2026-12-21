@@ -28,6 +28,7 @@ struct ReadQueue {
     reserved: u64,
     in_flight: usize,
     next_index: usize,
+    stale_metadata: bool,
     timed_out: bool,
     outcomes: Vec<Option<ReadOutcome>>,
 }
@@ -199,6 +200,13 @@ impl Vault<'_> {
                 return Claim::Done;
             }
             let available = state.remaining.saturating_sub(state.reserved);
+            if (state.stale_metadata || job.size == 0) && state.in_flight > 0 {
+                state = match cvar.wait(state) {
+                    Ok(guard) => guard,
+                    Err(_) => return Claim::Done,
+                };
+                continue;
+            }
             let fits = if job.size == 0 {
                 state.remaining > 0 || self.limits.max_read_bytes == 0
             } else {
@@ -238,6 +246,9 @@ impl Vault<'_> {
             state.reserved = state.reserved.saturating_sub(reserved);
             match &outcome {
                 ReadOutcome::Plain(_, _, bytes) | ReadOutcome::Damaged(_, _, bytes) => {
+                    if *bytes > reserved {
+                        state.stale_metadata = true;
+                    }
                     state.remaining = state.remaining.saturating_sub(*bytes);
                 }
                 ReadOutcome::TimedOut => state.timed_out = true,
@@ -259,6 +270,7 @@ impl Vault<'_> {
             reserved: 0,
             in_flight: 0,
             next_index: 0,
+            stale_metadata: false,
             timed_out: false,
             outcomes: (0..jobs.len()).map(|_| None).collect(),
         });
@@ -454,6 +466,7 @@ mod tests {
         inner: MemoryFolder,
         fail_names: HashSet<String>,
         fake_sizes: std::collections::HashMap<String, u64>,
+        bytes_read: std::sync::atomic::AtomicU64,
     }
 
     impl SyncFolder for FailingPrefixFolder {
@@ -472,7 +485,12 @@ mod tests {
             if self.fail_names.contains(name) {
                 return Err(FolderError::Io("simulated failure".into()));
             }
-            self.inner.read(path, max_bytes)
+            let bytes = self.inner.read(path, max_bytes)?;
+            self.bytes_read.fetch_add(
+                u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                Ordering::SeqCst,
+            );
+            Ok(bytes)
         }
 
         fn write(&self, path: &str, bytes: &[u8]) -> Result<(), FolderError> {
@@ -502,6 +520,7 @@ mod tests {
             inner: MemoryFolder::new(),
             fail_names,
             fake_sizes,
+            bytes_read: std::sync::atomic::AtomicU64::new(0),
         };
         let cancel = CancelToken::new();
         let vault = Vault {
@@ -549,22 +568,24 @@ mod tests {
             "hhhhhhhhhhhhhhhhhhhhhhhhhh",
         ];
         for id in ids {
-            fake_sizes.insert(format!("{id}.nns"), 100);
+            fake_sizes.insert(format!("{id}.nns"), 0);
         }
         let folder = FailingPrefixFolder {
             inner: MemoryFolder::new(),
             fail_names: HashSet::new(),
             fake_sizes,
+            bytes_read: std::sync::atomic::AtomicU64::new(0),
         };
         let cancel = CancelToken::new();
         let payload = format!(r#"{{"p":"{}"}}"#, "x".repeat(4096));
+        let budget = 2 * 4096;
         let vault = Vault {
             folder: &folder,
             keys: &keys,
             cancel: &cancel,
             limits: Limits {
                 max_file_bytes: 64 * 1024,
-                max_read_bytes: 2 * 4096,
+                max_read_bytes: budget,
             },
             now: 1_000,
         };
@@ -575,8 +596,9 @@ mod tests {
 
         let result = vault.read("global", &[])?;
         assert!(!result.timed_out);
-        assert_ne!(result.listing.pending, Vec::<String>::new());
-        assert!(result.listing.files.len() < ids.len());
+        assert_eq!(result.listing.files.len(), 2);
+        assert_eq!(result.listing.pending.len(), ids.len() - 2);
+        assert!(folder.bytes_read.load(Ordering::SeqCst) <= budget + 4096);
         Ok(())
     }
 }

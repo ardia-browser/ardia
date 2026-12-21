@@ -49,6 +49,7 @@ internal class GoogleDriveClient(
     private var recoveryTimeLeft = RECOVERY_BUDGET
     private var retryAt = 0L
     private var rateFailures = 0
+    private var backoffEpoch = 0L
 
     fun resume() {
         cancelled = false
@@ -209,7 +210,10 @@ internal class GoogleDriveClient(
         configure: Request.Builder.() -> Unit = {},
     ): Reply {
         check(url.host == origin.host && url.port == origin.port && url.scheme == origin.scheme)
-        if (synchronized(throttleLock) { clock() < retryAt }) throw rateLimited()
+        val admittedEpoch = synchronized(throttleLock) {
+            if (clock() < retryAt) throw rateLimited()
+            backoffEpoch
+        }
         val recoveryLimit = recoveryDeadline
         val bearer = if (recoveryLimit == null) token() else {
             if (recoveryLimit - nanoTime() < TimeUnit.MILLISECONDS.toNanos(1)) throw recoveryTimeout()
@@ -230,7 +234,7 @@ internal class GoogleDriveClient(
             }
             val reasons = if (reply.status == 403) errorReasons(reply.bytes) else emptySet()
             if (reply.status == 429 || reasons.any { it in RATE_REASONS }) {
-                recordBackoff(reply.retryAfter)
+                recordBackoff(reply.retryAfter, admittedEpoch)
                 throw rateLimited()
             }
             if (reasons.any { it in QUOTA_REASONS }) throw SyncStorageUnavailable("Google Drive’s storage or daily quota was reached.")
@@ -240,7 +244,7 @@ internal class GoogleDriveClient(
             }
             if (reply.status in 200..299 || reply.status in allowed || media && reply.status == 404) {
                 synchronized(throttleLock) {
-                    if (clock() >= retryAt) {
+                    if (admittedEpoch == backoffEpoch && clock() >= retryAt) {
                         rateFailures = 0
                         retryAt = 0
                     }
@@ -291,17 +295,24 @@ internal class GoogleDriveClient(
         }
     }
 
-    private fun recordBackoff(retryAfter: String?) {
+    private fun recordBackoff(retryAfter: String?, admittedEpoch: Long) {
         synchronized(throttleLock) {
             val now = clock()
             val hinted = retryAfter?.trim()?.let { header ->
                 header.toLongOrNull()?.coerceIn(0, Long.MAX_VALUE / 1000)?.times(1000)
                     ?: runCatching { ZonedDateTime.parse(header, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - now }.getOrNull()
             } ?: 0L
-            val delay = maxOf(jitter(1000L shl rateFailures.coerceAtMost(6)), hinted.coerceAtMost(TimeUnit.DAYS.toMillis(1)))
-            rateFailures = (rateFailures + 1).coerceAtMost(7)
-            val next = now + delay.coerceAtMost(Long.MAX_VALUE - now)
-            retryAt = maxOf(retryAt, next)
+            val cappedHint = hinted.coerceAtMost(TimeUnit.DAYS.toMillis(1))
+            if (admittedEpoch == backoffEpoch) {
+                val delay = maxOf(jitter(1000L shl rateFailures.coerceAtMost(6)), cappedHint)
+                rateFailures = (rateFailures + 1).coerceAtMost(7)
+                backoffEpoch++
+                val next = now + delay.coerceAtMost(Long.MAX_VALUE - now)
+                retryAt = maxOf(retryAt, next)
+            } else if (cappedHint > 0L) {
+                val next = now + cappedHint.coerceAtMost(Long.MAX_VALUE - now)
+                retryAt = maxOf(retryAt, next)
+            }
         }
     }
 

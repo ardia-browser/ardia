@@ -285,18 +285,28 @@ class DocumentSyncFolder(
 
     private fun readLimited(id: String, limit: Long): ByteArray = timed { signal ->
         val descriptor = resolver.openFileDescriptor(document(id), "r", signal) ?: throw FileNotFoundException(id)
-        ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { readUpTo(it, limit) }
+        signal.setOnCancelListener { runCatching { descriptor.close() } }
+        try {
+            ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { readUpTo(it, limit) }
+        } finally {
+            signal.setOnCancelListener(null)
+        }
     }
 
     private fun writeDocument(id: String, bytes: ByteArray) {
         timed<Unit> { signal ->
             val descriptor = resolver.openFileDescriptor(document(id), "wt", signal) ?: throw FileNotFoundException(id)
-            descriptor.use {
-                FileOutputStream(it.fileDescriptor).let { out ->
-                    out.write(bytes)
-                    out.flush()
-                    runCatching { it.fileDescriptor.sync() }
+            signal.setOnCancelListener { runCatching { descriptor.close() } }
+            try {
+                descriptor.use {
+                    FileOutputStream(it.fileDescriptor).let { out ->
+                        out.write(bytes)
+                        out.flush()
+                        runCatching { it.fileDescriptor.sync() }
+                    }
                 }
+            } finally {
+                signal.setOnCancelListener(null)
             }
         }
     }

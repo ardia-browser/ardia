@@ -196,7 +196,7 @@ impl Vault<'_> {
             }
             Err(FolderError::TooLarge) if max_bytes < self.limits.max_file_bytes => {
                 ReadOutcome::RetrySerial {
-                    bytes_read: 0,
+                    bytes_read: max_bytes.saturating_add(1),
                     stale: true,
                 }
             }

@@ -210,6 +210,17 @@ echo "ditto $*" >> "$STATE/calls"
   assert.ok(!box.calls().some((line) => line.startsWith("ditto ")));
 
   writeFileSync(join(box.state, "calls"), "");
+  mkdirSync(join(dist, "dmg", "Ardia.app"), { recursive: true });
+  writeFileSync(join(dist, "dmg", "Ardia.app", "stale-partial"), "partial");
+  const runRetry = spawnSync("bash", [packageScript, dist, "1.2.3", "Developer ID Application: Test", "--dmg-only"], {
+    encoding: "utf8",
+    env: box.env({ ARDIA_ARCH: "arm64", DMG_MNT: join(dist, "dmg-mnt"), FAIL_CLONE: "0" }),
+  });
+  assert.equal(runRetry.status, 0, runRetry.stderr);
+  assert.ok(box.calls().includes("cp -cpR"));
+  assert.ok(!existsSync(join(dist, "dmg", "Ardia.app", "Ardia.app")));
+
+  writeFileSync(join(box.state, "calls"), "");
   const runFallback = spawnSync("bash", [packageScript, dist, "1.2.3", "Developer ID Application: Test", "--dmg-only"], {
     encoding: "utf8",
     env: box.env({ ARDIA_ARCH: "arm64", DMG_MNT: join(dist, "dmg-mnt"), FAIL_CLONE: "1" }),
@@ -225,5 +236,8 @@ test("export-developer-id.sh uses APFS clone staging with ditto fallback and ver
   const verify = readFileSync(join(root, "scripts", "release", "verify.sh"), "utf8");
   assert.match(verify, /codesign --verify --deep --strict "\$app" > "\$verify_work\/deep\.log" 2>&1 &/);
   assert.match(verify, /official-plugins\.py" fixtures "\$pinned"[\s\S]*official-signatures\.sh" "\$pinned"[\s\S]*> "\$verify_work\/plugins\.log" 2>&1 &/);
-  assert.match(verify, /wait "\$deep_pid" \|\| deep_rc=\$\?[\s\S]*wait "\$plugins_pid" \|\| plugins_rc=\$\?/);
+  assert.match(
+    verify,
+    /wait "\$deep_pid" \|\| deep_rc=\$\?[\s\S]*if \[ "\$deep_rc" != 0 \]; then[\s\S]*cat "\$verify_work\/deep\.log" >&2[\s\S]*exit "\$deep_rc"[\s\S]*wait "\$plugins_pid" \|\| plugins_rc=\$\?[\s\S]*if \[ "\$plugins_rc" != 0 \]; then[\s\S]*cat "\$verify_work\/plugins\.log" >&2[\s\S]*exit "\$plugins_rc"/,
+  );
 });

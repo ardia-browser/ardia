@@ -152,3 +152,61 @@ impl Wallpapers {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::Wallpapers;
+    use crate::host::UiHost;
+    use crate::tests::support::Browser;
+    use crate::wallpaper::{Mode, change};
+
+    #[gpui::test]
+    fn a_queued_wallpaper_edit_holds_the_quit_drain_until_it_is_written(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let browser = Browser::open_with(cx, |host| host.persist_wallpapers(temp.path()));
+        let profile = browser.profile();
+        let host: Arc<dyn UiHost> = browser.host.clone();
+        cx.run_until_parked();
+        let store = host.wallpapers().clone();
+        let now = std::time::Instant::now;
+        assert_eq!(store.saved_by(now()), ardia_state::settled::Settled::DONE);
+        cx.update(|cx| change(&host, &profile, |p| p.mode = Mode::Solid, cx));
+        assert!(
+            !store.saved_by(now()).finished,
+            "a quit right after the edit waits for its write"
+        );
+        cx.run_until_parked();
+        assert_eq!(store.saved_by(now()), ardia_state::settled::Settled::DONE);
+        let restored = Wallpapers::new(Some(temp.path())).load(&profile).unwrap();
+        assert_eq!(restored.prefs.mode, Mode::Solid);
+        drop(browser);
+    }
+
+    #[test]
+    fn the_quit_drain_reports_writes_in_flight_and_writes_that_never_ran() {
+        let store = Arc::new(Wallpapers::default());
+        let now = std::time::Instant::now;
+        let write = store.begin_write();
+        assert_eq!(
+            store.saved_by(now()),
+            ardia_state::settled::Settled::RUNNING
+        );
+        let (waiting, waited) = std::sync::mpsc::channel();
+        let drain = {
+            let store = store.clone();
+            std::thread::spawn(move || {
+                waiting.send(()).unwrap();
+                store.saved_by(now() + std::time::Duration::from_secs(30))
+            })
+        };
+        waited.recv().unwrap();
+        write.done(true);
+        assert_eq!(drain.join().unwrap(), ardia_state::settled::Settled::DONE);
+        drop(store.begin_write());
+        assert_eq!(store.saved_by(now()), ardia_state::settled::Settled::FAILED);
+    }
+}

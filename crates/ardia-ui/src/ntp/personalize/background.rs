@@ -549,10 +549,10 @@ mod tests {
             let behind = scene
                 .quads
                 .iter()
+                .rev()
                 .filter(|q| q.bounds.contains(&center))
                 .filter_map(|q| q.background.as_solid())
-                .filter(|color| color.a > 0.99)
-                .last()
+                .find(|color| color.a > 0.99)
                 .map(rgba)
                 .expect("something opaque is drawn behind the button");
             let glyphs: Vec<_> = window

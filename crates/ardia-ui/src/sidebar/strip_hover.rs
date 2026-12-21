@@ -467,12 +467,13 @@ pub fn overlay(c: &Chrome, strip_bottom: f32) -> Option<AnyElement> {
         c.layout.width,
     );
     let top = strip_bottom + CARD_GAP;
+    let surface = c.surface();
     let body = TabHoverCard::new(
         tab,
-        c.favicon(tab),
+        surface.favicon(tab),
         crate::sidebar::strip_layout::FAVICON,
         c.state.settings.show_full_url_in_tab_hover_menu,
-        c.p,
+        surface.p,
     )
     .body();
     let panel_frame = crate::sidebar::peek_backdrop::measured_panel(
@@ -490,7 +491,7 @@ pub fn overlay(c: &Chrome, strip_bottom: f32) -> Option<AnyElement> {
             })),
         c,
         panel_frame,
-        crate::chrome_surfaces::hover(c, &tab.id, body),
+        crate::chrome_surfaces::hover(&surface, &tab.id, body),
     );
     let animated = FadingStripCard {
         window_key: key.to_owned(),

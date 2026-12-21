@@ -367,3 +367,87 @@ fn the_hover_card_is_one_native_glass_surface_above_the_page_through_the_whole_f
         "fade out: the card leaves as native glass over several frames: {fading_out:?}"
     );
 }
+
+#[gpui::test]
+fn the_tab_hover_card_inks_its_contents_for_its_own_backdrop_under_a_wallpaper_tint(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    browser.patch(
+        cx,
+        ardia_state::settings::SettingsPatch::new()
+            .set("appearance", serde_json::json!("light"))
+            .set("interfaceStyle", serde_json::json!("classic")),
+    );
+    let first = browser.new_tab(cx, "https://example.org/");
+    browser.new_tab(cx, "https://example.net/");
+    let host: std::sync::Arc<dyn crate::host::UiHost> = browser.host.clone();
+    let profile = browser.profile();
+    cx.update(|cx| {
+        crate::wallpaper::change(
+            &host,
+            &profile,
+            |prefs| {
+                prefs.mode = crate::wallpaper::Mode::Solid;
+                prefs.tint = Some(0x000000);
+                prefs.window_background = true;
+                prefs.match_colors = false;
+            },
+            cx,
+        )
+    });
+    browser.settle_rows(cx);
+    assert!(browser.view(cx, |view| view.look().ink().dark));
+    let row_selector: &'static str =
+        Box::leak(format!("tab-row:{}", first.as_str()).into_boxed_str());
+    let row = browser.drawn(cx, row_selector);
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(row.center(), None, Modifiers::none());
+    visual.run_until_parked();
+    visual.simulate_mouse_move(
+        row.center() + point(px(2.), px(0.)),
+        None,
+        Modifiers::none(),
+    );
+    let mut waited = 0;
+    let card = loop {
+        visual.executor().advance_clock(Duration::from_millis(10));
+        visual.run_until_parked();
+        waited += 10;
+        if let Some(card) = visual.debug_bounds("tab-hover-card") {
+            break card;
+        }
+        assert!(waited < 2000, "the card shows once the pointer rests");
+    };
+    step(cx, &browser, 400);
+    let glyphs = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        window
+            .rendered_scene()
+            .monochrome_sprites
+            .iter()
+            .filter(|sprite| sprite.color.a > 0.5)
+            .filter(|sprite| {
+                let center = sprite.bounds.center();
+                let (x, y) = (center.x.0 / scale, center.y.0 / scale);
+                x >= f32::from(card.left())
+                    && x <= f32::from(card.right())
+                    && y >= f32::from(card.top())
+                    && y <= f32::from(card.bottom())
+            })
+            .map(|sprite| sprite.color)
+            .collect::<Vec<gpui::Hsla>>()
+    });
+    assert!(
+        !glyphs.is_empty(),
+        "the card draws its title, address and actions"
+    );
+    for glyph in glyphs {
+        assert!(
+            glyph.l < 0.5,
+            "{glyph:?} is inked for the light card it sits on, not the dark wallpaper tint"
+        );
+    }
+}

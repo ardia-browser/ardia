@@ -82,13 +82,11 @@ impl ThemeEditor {
             Neutral, Pink, Red, Orange, Yellow, Green, Blue, Purple, Plum,
         ];
         let chosen = self.presets.chosen;
-        let current = colors
-            .iter()
-            .position(|&c| Some(c) == chosen)
-            .unwrap_or_default();
         let edited = (self.start.as_ref() != Some(&self.theme)).then(|| hsla(self.theme.accent()));
-        let arrow = |key: &'static str, glyph: Icon, title: &'static str, index: usize| {
+        let arrow = |key: &'static str, glyph: Icon, title: &'static str, offset: usize| {
             let choose = self.presets.choose.clone();
+            let host = self.host.clone();
+            let subject = self.subject.clone();
             IconButton::new(
                 SharedString::from(format!("{}-{key}", self.id)),
                 glyph,
@@ -97,7 +95,17 @@ impl ThemeEditor {
             .size(icon_button::M)
             .label(title)
             .tooltip(title, &self.p)
-            .on_click(move |_, window, cx| choose(colors[index % colors.len()], window, cx))
+            .on_click(move |_, window, cx| {
+                let state = host.store().snapshot();
+                let Some(profile) = state.profile(subject.as_ref()) else {
+                    return;
+                };
+                let current = colors
+                    .iter()
+                    .position(|&color| color == profile.color.preset())
+                    .unwrap_or_default();
+                choose(colors[(current + offset) % colors.len()], window, cx);
+            })
         };
         div()
             .flex()
@@ -107,7 +115,7 @@ impl ThemeEditor {
                 "previous",
                 Icon::ChevronLeft,
                 "Previous color",
-                current + colors.len() - 1,
+                colors.len() - 1,
             ))
             .child(
                 div()
@@ -128,7 +136,7 @@ impl ThemeEditor {
                         )
                     })),
             )
-            .child(arrow("next", Icon::ChevronRight, "Next color", current + 1))
+            .child(arrow("next", Icon::ChevronRight, "Next color", 1))
             .into_any_element()
     }
 }

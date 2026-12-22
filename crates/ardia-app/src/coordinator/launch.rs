@@ -1,9 +1,13 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use super::{AppCoordinator, PLUGIN_START_MS, ShellEffect, platform};
 use crate::launch_open::LaunchWindow;
-use crate::plugins::v3::Launch;
+use crate::plugins::v3::event_journal::purges::on_disk_within;
+use crate::plugins::v3::launch_gap::LaunchGap;
+use crate::plugins::v3::safe_mode::{self, LaunchDecision, SafeModeReason};
+use crate::plugins::v3::{Launch, Manager};
 
 impl AppCoordinator {
     pub fn start_user_scripts(self: &Arc<Self>, data_dir: &std::path::Path) {
@@ -35,42 +39,93 @@ impl AppCoordinator {
         loading: Option<std::thread::JoinHandle<Launch>>,
     ) {
         let started = std::time::Instant::now();
-        crate::plugins::after_update::take_quit_stops(
-            data_dir,
-            &crate::counted::token()
-                .map(|c| c.epoch().to_owned())
-                .unwrap_or_default(),
-        );
-        let config_dir = crate::plugins::folders::config_dir_for(data_dir, scratch);
+        self.plugins_retired.store(false, Ordering::Release);
         crate::control_events::record_launch(&self.store().snapshot());
-        let launch = loading
-            .map(|task| {
-                task.join()
-                    .unwrap_or_else(|error| std::panic::resume_unwind(error))
-            })
-            .unwrap_or_else(|| Launch::loader(self, data_dir, scratch)());
-        self.start_plugins_v3(data_dir, launch);
+        self.finish_loading_plugins(data_dir, scratch, loading);
         crate::config_problems::start(self);
-        crate::config_theme::start(self, config_dir);
+        crate::config_theme::start(
+            self,
+            crate::plugins::folders::config_dir_for(data_dir, scratch),
+        );
         ardia_telemetry::counts::add(
             PLUGIN_START_MS,
             started.elapsed().as_millis().min(u128::from(u32::MAX)) as u64,
         );
     }
 
-    fn start_plugins_v3(
+    fn finish_loading_plugins(
         self: &Arc<Self>,
         data_dir: &std::path::Path,
-        Launch { manager, active }: Launch,
+        scratch: bool,
+        loading: Option<std::thread::JoinHandle<Launch>>,
     ) {
-        manager.start_journal_watch();
+        let load = Launch::loader(self, data_dir, scratch);
+        let asked = safe_mode::asked_at_launch(self.config.safe_mode, self.config.background);
+        let gap = LaunchGap::open(self.store(), data_dir);
+        *self.plugin_purge.lock() = Some(gap.purge_path().to_path_buf());
+        *self.plugin_gap.lock() = Some(gap);
+        let token = crate::counted::token();
+        let period = token
+            .as_ref()
+            .map(|consent| consent.epoch().to_owned())
+            .unwrap_or_default();
+        let data_dir = data_dir.to_owned();
+        let me = self.weak();
+        let posted = token.clone();
+        let spawned = crate::counted::thread_under("ardia-plugins-v3-launch", token, move || {
+            let loaded = match loading {
+                Some(loading) => loading.join(),
+                None => std::panic::catch_unwind(std::panic::AssertUnwindSafe(load)),
+            };
+            let Ok(Launch { manager, active }) = loaded else {
+                log::error!("the plugin loader stopped, so plugins stay off until the next launch");
+                return;
+            };
+            crate::plugins::after_update::take_quit_stops(&data_dir, &period);
+            let decision = crate::plugins::v3::launch_safe_mode(asked, active, &data_dir);
+            let Some(gap) = me.upgrade().and_then(|app| app.plugin_gap.lock().take()) else {
+                return;
+            };
+            manager.start_journal_watch_from(gap);
+            if let Some(app) = me.upgrade() {
+                app.post_effect_under(posted, move |app| app.start_plugins_v3(manager, decision));
+            }
+        });
+        if let Err(problem) = spawned {
+            log::error!("plugins stay off until the next launch: {problem}");
+        }
+    }
+
+    pub(crate) fn cleared_history_kept_from_plugins(
+        &self,
+        wait: Duration,
+    ) -> futures::channel::oneshot::Receiver<bool> {
+        let store = Arc::clone(self.store());
+        let file = self.plugin_purge.lock().clone();
+        crate::counted::prepare_in_background(None, "ardia-plugin-purge", move || {
+            let deadline = std::time::Instant::now() + wait;
+            store.delivered_within(wait)
+                && file.is_none_or(|file| {
+                    let left = deadline.saturating_duration_since(std::time::Instant::now());
+                    on_disk_within(&file, left)
+                })
+        })
+    }
+
+    fn start_plugins_v3(&self, manager: Arc<Manager>, mut decision: LaunchDecision) {
+        if self.plugins_retired.load(Ordering::Acquire) {
+            return;
+        }
+        if ardia_ui::chrome_slots::latched() {
+            decision.pause_plugins(SafeModeReason::Chord);
+        }
         manager.hold_until_launch_is_saved();
         let previous = self.plugins_v3.lock().replace(Arc::clone(&manager));
         if let Some(previous) = previous {
             previous.shutdown();
         }
-        let safe_mode = crate::plugins::v3::launch_safe_mode(self, active, data_dir);
-        crate::plugins::v3::start_in_background(&manager, safe_mode);
+        crate::plugins::v3::start_in_background(&manager, decision);
+        self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
     }
 
     pub fn plugins_v3(&self) -> Option<Arc<crate::plugins::v3::Manager>> {
@@ -88,6 +143,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn retire_plugins_v3(&self) {
+        self.plugins_retired.store(true, Ordering::Release);
         let programmable = self.plugins_v3.lock().take();
         if let Some(programmable) = programmable {
             programmable.shutdown();
@@ -180,3 +236,6 @@ impl AppCoordinator {
         self.mark_dirty();
     }
 }
+
+#[cfg(test)]
+mod plugin_tests;

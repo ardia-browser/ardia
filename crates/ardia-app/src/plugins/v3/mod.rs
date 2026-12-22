@@ -20,6 +20,7 @@ pub mod image_loader;
 pub mod inspector;
 pub mod journal;
 pub mod lane;
+pub mod launch_gap;
 pub mod manager;
 pub mod manifest;
 pub mod migrate;
@@ -230,18 +231,11 @@ impl Launch {
 }
 
 pub fn launch_safe_mode(
-    coordinator: &Arc<AppCoordinator>,
+    asked: safe_mode::LaunchAsk,
     active: bool,
     data_dir: &Path,
 ) -> safe_mode::LaunchDecision {
-    let config = coordinator.config();
-    safe_mode::decide_at_launch(
-        data_dir,
-        config.safe_mode,
-        config.background,
-        active,
-        ardia_shell::diagnostics::now_ms(),
-    )
+    safe_mode::decide_with(data_dir, asked, active, ardia_shell::diagnostics::now_ms())
 }
 
 fn begin_launch(manager: &Arc<Manager>, decision: safe_mode::LaunchDecision) -> bool {

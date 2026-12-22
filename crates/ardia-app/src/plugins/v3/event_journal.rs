@@ -20,6 +20,8 @@ pub const MAX_JOURNAL_FILE_BYTES: u64 = 8 * 1024 * 1024;
 pub const MAX_JOURNAL_LINE_BYTES: usize = 256 * 1024;
 const MAX_NAV_TITLE_BYTES: usize = 4 * 1024;
 const MAX_NAV_URL_BYTES: usize = 32 * 1024;
+pub mod purges;
+
 const PURGE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 pub const DEFAULT_SINCE_LIMIT: usize = 500;
 pub const MAX_SINCE_LIMIT: usize = 2_000;
@@ -147,6 +149,7 @@ enum DiskOp {
         data_dir: PathBuf,
         profile: String,
     },
+    Forget(Vec<PathBuf>),
     Flush(mpsc::Sender<()>),
 }
 
@@ -847,6 +850,11 @@ fn run_disk_op(
                 if !guard.contains(&item) {
                     guard.push(item);
                 }
+            }
+        }
+        DiskOp::Forget(files) => {
+            if !rewrite_dirty.load(Ordering::Acquire) && pending_wipes.lock().is_empty() {
+                purges::forget(&files);
             }
         }
         DiskOp::Flush(done) => {

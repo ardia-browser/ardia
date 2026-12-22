@@ -277,7 +277,7 @@ diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fa
  #include "third_party/blink/renderer/platform/testing/task_environment.h"
  #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
  
-@@ -352,6 +355,98 @@ TEST(HTMLDocumentParserFastpathTest, Cha
+@@ -354,6 +357,98 @@ TEST(HTMLDocumentParserFastpathTest, Cha
      }
    }
  }

@@ -897,7 +897,6 @@ test("compile_styled_icon caches compiled Assets.car and icns under CARGO_TARGET
     join(binDir, "xcrun"),
     `#!/usr/bin/env bash
 if [ "$1" = "actool" ]; then
-  echo "$*" >> "${actoolLog}"
   out=""
   name=""
   while [ $# -gt 0 ]; do
@@ -908,6 +907,7 @@ if [ "$1" = "actool" ]; then
       *) shift ;;
     esac
   done
+  echo "compile:$name" >> "${actoolLog}"
   printf 'car-bytes' > "$out/Assets.car"
   printf 'icns-bytes' > "$out/$name.icns"
   exit 0
@@ -925,15 +925,21 @@ exec /usr/bin/xcrun "$@"
   const first = pack("out-1");
   assert.equal(first.status, 0, first.stderr);
   assert.equal(readFileSync(actoolLog, "utf8").trim().split("\n").length, 1);
-  const cacheDir = join(targetDir, "gpui-app-icon", "styled-AppIcon-Dev");
+  const iconRoot = join(targetDir, "gpui-app-icon");
+  const generations = () => readdirSync(iconRoot).filter((entry) => entry.startsWith("styled-AppIcon-Dev-"));
+  assert.equal(generations().length, 1);
+  const cacheDir = join(iconRoot, generations()[0]);
   assert.equal(readFileSync(join(cacheDir, "Assets.car"), "utf8"), "car-bytes");
   assert.equal(readFileSync(join(cacheDir, "AppIcon-Dev.icns"), "utf8"), "icns-bytes");
   const second = pack("out-2");
   assert.equal(second.status, 0, second.stderr);
   assert.equal(readFileSync(actoolLog, "utf8").trim().split("\n").length, 1);
   assert.equal(readFileSync(join(work, "out-2", "Ardia.app", "Contents", "Resources", "Assets.car"), "utf8"), "car-bytes");
-  writeFileSync(join(cacheDir, ".stamp"), "stale-stamp\n");
+  rmSync(cacheDir, { recursive: true, force: true });
+  mkdirSync(join(iconRoot, "styled-AppIcon-Dev-stale"), { recursive: true });
   const third = pack("out-3");
   assert.equal(third.status, 0, third.stderr);
   assert.equal(readFileSync(actoolLog, "utf8").trim().split("\n").length, 2);
+  assert.equal(existsSync(join(iconRoot, "styled-AppIcon-Dev-stale")), false);
+  assert.equal(generations().length, 1);
 });

@@ -82,7 +82,13 @@ test("the test downloader removes corrupt fallback bytes from its cache", async 
 
 for (const ci of [false, true]) {
   test(`the shared download deadline ${ci ? "fails CI" : "allows an offline skip locally"}`, async (t) => {
-    t.mock.property(process, "env", { ...process.env, CI: ci ? "true" : "" });
+    const previousCI = process.env.CI;
+    t.after(() => {
+      if (previousCI === undefined) delete process.env.CI;
+      else process.env.CI = previousCI;
+    });
+    if (ci) process.env.CI = "true";
+    else delete process.env.CI;
     const root = mkdtempSync(join(tmpdir(), "ubo-offline-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const deadline = new AbortController();

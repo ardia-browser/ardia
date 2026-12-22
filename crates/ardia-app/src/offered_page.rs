@@ -8,21 +8,23 @@ use crate::coordinator::AppCoordinator;
 
 pub(crate) type OfferedPages = HashMap<WindowId, (EngineWindowId, Option<(String, String)>)>;
 
-fn on_the_web(url: &str) -> bool {
-    url.split_once("://").is_some_and(|(scheme, _)| {
-        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
-    })
+fn web_address_without_credentials(url: &str) -> Option<String> {
+    let mut address = url::Url::parse(url).ok()?;
+    if !matches!(address.scheme(), "http" | "https") {
+        return None;
+    }
+    address.set_username("").ok()?;
+    address.set_password(None).ok()?;
+    Some(address.into())
 }
 
 fn page_to_offer(state: &BrowserState, window: &BrowserWindow) -> Option<(String, String)> {
     let tab = state.active_tab(window.id.as_str())?;
-    let private = window.profile_id.is_incognito() || tab.profile_id.is_incognito();
-    (!private && on_the_web(&tab.url)).then(|| {
-        (
-            tab.url.clone(),
-            crate::scripting::tab_title(state, tab.id.as_str()),
-        )
-    })
+    if window.profile_id.is_incognito() || tab.profile_id.is_incognito() {
+        return None;
+    }
+    let address = web_address_without_credentials(&tab.url)?;
+    Some((address, crate::scripting::tab_title(state, tab.id.as_str())))
 }
 
 impl AppCoordinator {

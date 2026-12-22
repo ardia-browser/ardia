@@ -1,9 +1,10 @@
-use super::stored;
+use crate::control_peer::tests::stored;
 use crate::control_peer::{
-    ControlPeer, Policy, Verdict, acts_for_others, alive, launched_from_own_install, linux,
+    ControlPeer, Policy, Verdict, acts_for_others, alive, launched_from_own_install,
     own_executable, peer_token, remember_own_executable, resolve, resolve_self, started_of,
     token_for,
 };
+use crate::platform::control_peer as linux;
 
 #[test]
 fn the_install_folder_is_the_one_the_app_started_from_not_where_an_update_moved_it() {
@@ -99,7 +100,8 @@ pub(crate) mod programs {
 
     use sha2::{Digest, Sha256};
 
-    use crate::control_peer::{PeerToken, linux, token_for};
+    use super::linux;
+    use crate::control_peer::{PeerToken, token_for};
 
     pub(crate) struct Program {
         child: Child,
@@ -200,6 +202,44 @@ pub(crate) mod programs {
             .expect("spawn");
         program(child)
     }
+}
+
+#[test]
+fn appimage_relaunches_require_the_same_browser_across_mounts() {
+    let root = tempfile::tempdir().unwrap();
+    let own = programs::install_as(&root.path().join(".mount_Ardia123456/lib/ardia"), "ardia");
+    let other = programs::install_as(&root.path().join(".mount_Ardia654321/lib/ardia"), "ardia");
+    let matches = |peer: &ControlPeer| linux::matches_appimage(own.to_str().unwrap(), peer, &own);
+    let running = programs::run(&other);
+    let mut peer = resolve(&running.token);
+    assert!(matches(&peer));
+    assert!(!linux::matches_appimage(
+        "/usr/lib/ardia/ardia",
+        &peer,
+        &own
+    ));
+    assert!(!linux::matches_appimage(
+        own.to_str().unwrap(),
+        &peer,
+        root.path().join("missing")
+    ));
+    drop(running);
+    for (path, accepted) in [
+        ("/tmp/appimage_extracted_123/lib/ardia/ardia", true),
+        ("/opt/lib/ardia/ardia", false),
+        (".mount_Ardia/lib/ardia/ardia", false),
+        ("/tmp/.mount_Ardia/lib/ardia/chrome-sandbox", false),
+        ("/tmp/.mount_Ardia/other/lib/ardia/ardia", false),
+    ] {
+        peer.path = Some(path.to_owned());
+        assert_eq!(matches(&peer), accepted, "{path}");
+    }
+    peer.path = Some(other.to_str().unwrap().to_owned());
+    peer.cdhash = None;
+    assert!(!matches(&peer));
+    programs::change(&other);
+    let changed = programs::run(&other);
+    assert!(!matches(&resolve(&changed.token)));
 }
 
 #[test]
@@ -479,4 +519,40 @@ fn hashing_refuses_special_unlinked_and_oversized_files() {
     let mut unlinked = std::fs::File::open(&path).expect("open");
     std::fs::remove_file(&path).expect("remove");
     assert_eq!(linux::executable_digest(&mut unlinked, 8 << 20), None);
+}
+
+#[test]
+fn repeated_linux_peer_resolution_hits_digest_cache() {
+    use std::io::Write;
+    use std::time::Instant;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let path = programs::install(dir.path());
+    let mut padded = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .expect("open");
+    let block = vec![0x90u8; 1024 * 1024];
+    for _ in 0..32 {
+        padded.write_all(&block).expect("pad");
+    }
+    drop(padded);
+
+    let running = programs::run(&path);
+    let cold_start = Instant::now();
+    let first = linux::resolve_checking(&running.token, &|_, _| Some(false));
+    let cold_us = cold_start.elapsed().as_micros();
+
+    let warm_start = Instant::now();
+    let iters = 200u128;
+    for _ in 0..iters {
+        let again = linux::resolve_checking(&running.token, &|_, _| Some(false));
+        assert_eq!(again, first);
+    }
+    let warm_us = warm_start.elapsed().as_micros() as f64 / iters as f64;
+    assert!(first.cdhash.is_some());
+    assert!(
+        warm_us < cold_us as f64 / 10.0,
+        "expected warm resolve ({warm_us:.1}us) to be >10x faster than cold ({cold_us}us)"
+    );
 }

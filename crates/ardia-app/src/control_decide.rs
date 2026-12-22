@@ -673,7 +673,7 @@ pub fn answer(connection: u64, params: &Value) -> Result<Value, ControlError> {
             }
             ardia_telemetry::counts::count("cli_decide_answers_refused");
             return Err(bad(format!(
-                "{id} isn't waiting for an answer from this connection (late, answered, cancelled or someone else's)"
+                "{id} isn't waiting for an answer from this connection (late, answered, canceled or someone else's)"
             )));
         }
     };
@@ -1422,8 +1422,8 @@ pub fn passing_gate<R>(run: impl FnOnce() -> R) -> R {
 }
 
 pub enum Gated {
-    Proceed(Action),
-    Done(Outcome),
+    Proceed(Box<Action>),
+    Done(Box<Outcome>),
     Fail(ardia_state::ActionError),
 }
 
@@ -1451,13 +1451,13 @@ impl AppCoordinator {
 
     pub(crate) fn gate_opening_action(&self, action: Action) -> Gated {
         if PASSED.get() {
-            return Gated::Proceed(action);
+            return Gated::Proceed(Box::new(action));
         }
         match action {
             Action::Navigate { tab, input } => {
                 let state = self.store().snapshot();
                 let Some(listed) = state.tab(tab.as_str()) else {
-                    return Gated::Proceed(Action::Navigate { tab, input });
+                    return Gated::Proceed(Box::new(Action::Navigate { tab, input }));
                 };
                 let url = ardia_state::omnibox::url::resolve_input(
                     &input,
@@ -1488,12 +1488,12 @@ impl AppCoordinator {
                     }
                 });
                 match settled {
-                    None => Gated::Done(Outcome::default()),
-                    Some(Some(Opening::Cancel)) => Gated::Done(Outcome::default()),
+                    None => Gated::Done(Box::default()),
+                    Some(Some(Opening::Cancel)) => Gated::Done(Box::default()),
                     Some(Some(Opening::Url(target))) => {
-                        Gated::Proceed(Action::Navigate { tab, input: target })
+                        Gated::Proceed(Box::new(Action::Navigate { tab, input: target }))
                     }
-                    Some(None) => Gated::Proceed(Action::Navigate { tab, input }),
+                    Some(None) => Gated::Proceed(Box::new(Action::Navigate { tab, input })),
                 }
             }
             Action::NewTab { window, tab }
@@ -1534,7 +1534,7 @@ impl AppCoordinator {
                     }
                 })
             }
-            other => Gated::Proceed(other),
+            other => Gated::Proceed(Box::new(other)),
         }
     }
 }
@@ -1936,7 +1936,7 @@ mod tests {
         assert!(
             wrong
                 .message
-                .ends_with("(late, answered, cancelled or someone else's)")
+                .ends_with("(late, answered, canceled or someone else's)")
         );
         assert_eq!(
             answer(

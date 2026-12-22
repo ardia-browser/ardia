@@ -455,9 +455,17 @@ fn moved_deferred_home_window_tab_never_gains_home_marker() {
         })
         .expect("sleep pin");
     f.pump();
+    let window_openings = || {
+        f.decides()
+            .into_iter()
+            .filter(|ask| {
+                ask["data"]["via"] == "newTab" && ask["data"]["url"] == "https://ask.test/home"
+            })
+            .collect::<Vec<_>>()
+    };
     let open_held = |idx: usize| {
         let _ = f.app.run_command_at("newWindow", None, None, None);
-        f.wait_for(Duration::from_secs(3), |_| f.decides().len() > idx);
+        f.wait_for(Duration::from_secs(3), |_| window_openings().len() > idx);
         let state = f.app.store().snapshot();
         let origin = state.window_order.last().unwrap().clone();
         let tab = state.active_tab(origin.as_str()).unwrap().id.clone();
@@ -515,7 +523,7 @@ fn moved_deferred_home_window_tab_never_gains_home_marker() {
     let approve = |idx: usize| {
         crate::control_decide::answer(
             f.connection,
-            &json!({"decide": f.decides()[idx]["decide"], "answer": null}),
+            &json!({"decide": window_openings()[idx]["decide"], "answer": null}),
         )
         .expect("approve");
         f.pump();
@@ -568,4 +576,45 @@ fn moved_deferred_home_window_tab_never_gains_home_marker() {
             .new_tab_home
             .is_some()
     );
+}
+
+#[test]
+fn a_page_sync_opens_a_window_for_passes_the_same_rules_held_or_not() {
+    let rewritten = "https://ask.test/rewritten";
+    for held in [false, true] {
+        for (home, late, expected) in [
+            ("https://blocked.test/home", None, ""),
+            (HOME, Some(json!({"cancel": true})), ""),
+            (HOME, Some(json!({"url": rewritten})), rewritten),
+            (HOME, Some(Value::Null), HOME),
+        ] {
+            let _scope = ControlScope::isolated();
+            let f = asking();
+            f.settings(SettingsPatch::new().set("newTabUrl", home));
+            let first = f.app.store().snapshot().window_order[0].clone();
+            if held {
+                f.app.held_windows.lock().insert(first);
+            }
+            let sent = f.app.dispatch_from_sync(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: Some(ardia_state::ProfileId::new("default")),
+                url: Some(home.into()),
+                frame: None,
+            });
+            let sent = sent.unwrap();
+            let (window, tab) = (sent.window.unwrap(), sent.tab.unwrap());
+            if let Some(verdict) = late {
+                f.wait_for(Duration::from_secs(3), |_| !f.decides().is_empty());
+                answer(&f, verdict);
+            }
+            f.pump();
+            assert_eq!(f.app.holds_window(&window), held, "{home}");
+            assert_eq!(f.app.engine_window(&window).is_none(), held, "{home}");
+            f.app.show_held_windows();
+            f.pump();
+            assert!(f.app.engine_window(&window).is_some(), "{home}");
+            let state = f.app.store().snapshot();
+            assert_eq!(state.tabs[&tab].url, expected, "held {held}, {home}");
+        }
+    }
 }

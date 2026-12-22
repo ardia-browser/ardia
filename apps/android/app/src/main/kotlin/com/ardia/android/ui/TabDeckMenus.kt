@@ -375,7 +375,7 @@ internal fun SpaceSwitcherPill(
                 pendingCommitId = null
                 liveOffset = 0f
                 dragOffset.snapTo(0f)
-                if (switchGate.canCommit(token, latestCanCommit)) latestSelect(targetId)
+                if (switchGate.canCommit(token, latestCanCommit) && latestProfiles.any { it.syncId == targetId }) latestSelect(targetId)
                 return@launch
             }
             dragHorizontal = horizontal
@@ -385,7 +385,7 @@ internal fun SpaceSwitcherPill(
                 if (direction >= 0) -span else span,
                 tween(220, easing = EmphasizedDecelerate),
             )
-            if (!switchGate.canCommit(token, latestCanCommit)) {
+            if (!switchGate.canCommit(token, latestCanCommit) || latestProfiles.none { it.syncId == targetId }) {
                 dragOffset.snapTo(0f)
                 dragPreviewId = null
                 return@launch
@@ -467,7 +467,7 @@ internal fun SpaceSwitcherPill(
                                         val initialVelocity = velocity.coerceIn(-span * 12f, span * 12f)
                                         dragOffset.animateTo(target, settleSpring, initialVelocity)
                                     }
-                                    if (!switchGate.canCommit(token, latestCanCommit) || latestProfiles.none { it.id == nextId }) {
+                                    if (!switchGate.canCommit(token, latestCanCommit) || latestProfiles.none { it.syncId == nextId }) {
                                         dragOffset.snapTo(0f)
                                         dragPreviewId = null
                                         return@launch

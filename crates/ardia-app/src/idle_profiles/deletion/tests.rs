@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use ardia_engine::mock::MockCall;
-use ardia_engine::{BrowserEngine as _, EngineError, MockBrowserEngine};
+use ardia_engine::{BrowserEngine as _, EngineBackend, EngineError, MockBrowserEngine};
 use ardia_state::actions::Action;
 use ardia_state::persistence::DataDir;
 use ardia_state::persistence::session::{LoadOptions, SESSION};
@@ -892,4 +892,41 @@ fn a_failed_save_deletes_nothing_says_so_once_and_tries_again() {
             }
         }
     }
+}
+
+#[test]
+fn an_unopened_profile_is_looked_for_under_the_name_its_folder_has_on_disk() {
+    let computer = Computer::new(true);
+    let engine = MockBrowserEngine::started().reporting(EngineBackend::Windows);
+    engine.set_profile_root(computer.path("Chromium").to_str().unwrap());
+    let missing = || super::super::folder_known_missing(&engine, "Profile unopened");
+    std::fs::create_dir_all(computer.path("Chromium/Profile unopened")).unwrap();
+    assert!(missing());
+    std::fs::create_dir_all(computer.path("Chromium/Ardia unopened")).unwrap();
+    assert!(!missing());
+}
+
+#[test]
+fn a_container_the_engine_kept_in_a_windows_folder_is_not_taken_for_gone() {
+    let _scope = ControlScope::isolated();
+    let computer = Computer::new(false);
+    let container = &computer.containers[0];
+    let chromium = computer.path("Chromium");
+    std::fs::rename(chromium.join("Profile side"), chromium.join("Ardia side")).unwrap();
+    let engine = Arc::new(MockBrowserEngine::started().reporting(EngineBackend::Windows));
+    engine.set_profile_root(chromium.to_str().unwrap());
+    engine.set_service_handler(DELETE_CONTAINER, |_, _| Err(EngineError::Cancelled));
+    let run = computer.start(engine);
+    run.delete_container(container);
+    run.live(&Life::of(FOREVER));
+    assert_eq!(
+        run.toasts(),
+        ["Some data of “Personal” will be deleted when you restart Ardia"]
+    );
+    run.die();
+    let saved = computer.saved();
+    assert_eq!(
+        saved.persisted.data_to_delete[0].containers,
+        [container.clone()]
+    );
 }

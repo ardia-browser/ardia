@@ -11,7 +11,9 @@ use futures::channel::oneshot::Receiver;
 use futures::future::{LocalBoxFuture, join_all};
 use futures::{FutureExt as _, StreamExt as _};
 
-use super::folders::{container_folder, data_folder, is_linked_folder, same_folder_in};
+use super::folders::{
+    container_folder, data_folder, folder_on_disk, is_linked_folder, same_folder_in,
+};
 use crate::coordinator::{AppCoordinator, ContainerData};
 use crate::reconcile::{canonical_profile_folder, chromium_profile_folder};
 
@@ -336,13 +338,10 @@ impl AppCoordinator {
             self.engine()
                 .is_some_and(|engine| engine.profile_info(*id).is_ok())
         });
-        let data = self
+        let on_disk = self
             .engine()
-            .and_then(|engine| data_folder(engine.as_ref()));
-        let on_disk = data.map(|data| {
-            data.join(&container.folder)
-                .join(container_folder(container.container.as_str()))
-        });
+            .and_then(|engine| folder_on_disk(engine.as_ref(), &container.folder))
+            .map(|folder| folder.join(container_folder(container.container.as_str())));
         let deleted = self.delete_container_data(container);
         async move {
             let answer = deleted.await.unwrap_or(Err(EngineError::Cancelled));

@@ -41,17 +41,16 @@ pub(crate) enum ContainerWork {
 }
 
 pub(crate) fn folder_known_missing(engine: &dyn ardia_engine::BrowserEngine, folder: &str) -> bool {
-    engine
-        .default_profile()
-        .ok()
-        .and_then(|id| engine.profile_info(id).ok())
-        .and_then(|info| {
-            std::path::Path::new(&info.path)
-                .parent()
-                .filter(|dir| dir.is_absolute())
-                .map(|dir| dir.join(folder))
-        })
-        .is_some_and(|path| matches!(path.try_exists(), Ok(false)))
+    folder_on_disk(engine, folder).is_some_and(|path| matches!(path.try_exists(), Ok(false)))
+}
+
+pub(super) fn folder_on_disk(
+    engine: &dyn ardia_engine::BrowserEngine,
+    folder: &str,
+) -> Option<std::path::PathBuf> {
+    let windows = engine.backend() == ardia_engine::EngineBackend::Windows;
+    let name = ardia_engine::desktop::profile_folder_on_disk(folder, windows);
+    data_folder(engine).map(|data| data.join(name))
 }
 
 pub(crate) fn data_folder(engine: &dyn ardia_engine::BrowserEngine) -> Option<std::path::PathBuf> {

@@ -371,7 +371,7 @@ impl TabHoverCard {
                 .flatten()
                 .map(pinned_line),
             full_url,
-            sleeping: tab.page.is_asleep(),
+            sleeping: crate::sidebar::pin_share::is_page_unloaded(tab),
             favicon,
             icon_side,
             p: *p,

@@ -73,6 +73,31 @@ fn deleting_a_profile_forgets_the_engines_its_extensions_added() {
 }
 
 #[test]
+fn moving_a_profile_to_other_data_forgets_the_engines_its_extensions_added() {
+    let (mut w, work) = world_with_finder_in_work();
+    let personal = w.default_profile();
+    let share = Action::ShareProfileData {
+        profile: work.clone(),
+        with: personal,
+    };
+
+    w.act(share.clone());
+    assert!(w.state.settings.extension_search_engines.is_empty());
+    assert_eq!(w.state.default_search_engine(&work).id, "google");
+
+    w.set_setting(
+        "extensionSearchEngines",
+        json!([{
+            "profile": work.as_str(), "extensionId": "bbb", "extensionName": "Seeker",
+            "name": "Seeker", "keyword": "seek", "url": "https://seek.example/?q=%s",
+            "isDefault": true,
+        }]),
+    );
+    w.act(share);
+    assert_eq!(w.state.default_search_engine(&work).name, "Seeker");
+}
+
+#[test]
 fn picking_an_extensions_engine_keeps_other_profiles_on_their_last_choice() {
     let (mut w, work) = world_with_finder_in_work();
     let personal = w.default_profile();

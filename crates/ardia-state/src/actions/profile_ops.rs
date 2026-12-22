@@ -475,7 +475,14 @@ impl Tx<'_> {
             .get_mut(id)
             .map(Arc::make_mut)
             .ok_or_else(|| ActionError::NoProfile(id.to_string()))?;
-        profile.data_id = Some(data_id);
+        let previous = profile.data_id.replace(data_id.clone());
+
+        if previous.as_deref().unwrap_or(id.as_str()) != data_id {
+            Arc::make_mut(&mut self.s.settings)
+                .extension_search_engines
+                .retain(|e| e.profile != id.as_str());
+            self.out.changes.note(Topics::SETTINGS, false);
+        }
         self.out.changes.note(Topics::PROFILES, false);
         push_unique(&mut self.out.changes.profiles, id);
         Ok(())

@@ -844,27 +844,30 @@ impl OnboardingWindowView {
 
     pub(crate) fn chosen_engine(&self, fcx: &flow::Context) -> SearchEngine {
         let chosen = self.flow.resolve_str("searchEngine", fcx);
-        let profile = self.state.last_active_profile();
+        let profile = self.profile();
+        let controlled = self.state.controlling_search_extension(&profile).is_some();
 
         self.state
             .search_engines(&profile)
             .into_iter()
-            .find(|e| e.id == chosen)
+            .find(|e| !controlled && e.id == chosen)
             .unwrap_or_else(|| self.state.default_search_engine(&profile))
     }
 
     fn engine_section(&mut self, fcx: &flow::Context, cx: &mut Context<Self>) -> AnyElement {
         let ink = self.ink();
         let current = self.chosen_engine(fcx).id;
+        let profile = self.profile();
+        let controlled = self.state.controlling_search_extension(&profile).is_some();
         #[expect(
             clippy::needless_collect,
             reason = "the collect ends the borrow of self before the &mut self and cx calls below"
         )]
         let engines: Vec<_> = self
             .state
-            .search_engines(&self.state.last_active_profile())
+            .search_engines(&profile)
             .into_iter()
-            .filter(|e| copy::ENGINES.contains(&e.id.as_str()) || e.id == current)
+            .filter(|e| e.id == current || (!controlled && copy::ENGINES.contains(&e.id.as_str())))
             .collect();
         let dark = self.look.dark;
         let grid = parts::tile_grid()

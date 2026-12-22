@@ -1,0 +1,532 @@
+package com.ardia.android.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ardia.android.theme.MaterialType
+import com.ardia.design.ArdiaSpring
+import com.ardia.design.ArdiaSymbols
+import com.ardia.design.Corners
+import com.ardia.design.LocalArdiaDarkTheme
+import com.ardia.design.LocalReduceMotion
+import com.ardia.design.SwiftEasing
+import com.ardia.design.ToastTokens
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+enum class ToastTone {
+    Neutral,
+    Warning,
+}
+
+enum class ToastLength(val durationMillis: Long) {
+    Standard(2400L),
+    Long(3200L),
+}
+
+enum class ToastOutcome {
+    Success,
+    Warning,
+    Error,
+}
+
+@Immutable
+data class ToastAction(
+    val title: String,
+    val perform: () -> Unit,
+) {
+    override fun equals(other: Any?): Boolean = other is ToastAction && other.title == title
+    override fun hashCode(): Int = title.hashCode()
+}
+
+@Immutable
+data class ArdiaToast(
+    val key: String,
+    val title: String,
+    val detail: String? = null,
+    val icon: ImageVector = ArdiaSymbols.checkmark,
+    val tone: ToastTone = ToastTone.Neutral,
+    val length: ToastLength = ToastLength.Standard,
+    val action: ToastAction? = null,
+    val outcome: ToastOutcome? = null,
+) {
+    val shownIcon: ImageVector
+        get() = if (tone == ToastTone.Warning) ArdiaSymbols.exclamationmarkTriangleFill else icon
+
+    val durationMillis: Long
+        get() = if (action != null) ACTION_DURATION_MILLIS else length.durationMillis
+
+    val announcement: String
+        get() = if (detail.isNullOrBlank()) title else "$title, $detail"
+
+    companion object {
+        const val ACTION_DURATION_MILLIS = 5000L
+    }
+}
+
+@Stable
+class ToastCenter(
+    private val scope: CoroutineScope,
+    private val sleep: suspend (Long) -> Unit = { delay(it) },
+    private val onHaptic: (ToastOutcome) -> Unit = {},
+) {
+    var current by mutableStateOf<ArdiaToast?>(null)
+        private set
+
+    var isHeld by mutableStateOf(false)
+        private set
+
+    var generation by mutableIntStateOf(0)
+        private set
+
+    private var timer: Job? = null
+
+    fun show(toast: ArdiaToast) {
+        val isUpdate = current?.key == toast.key
+        current = toast
+        generation += 1
+        val outcome = toast.outcome
+        if (outcome != null && !isUpdate) onHaptic(outcome)
+        if (!isHeld) startTimer()
+    }
+
+    fun dismiss() {
+        timer?.cancel()
+        timer = null
+        isHeld = false
+        current = null
+    }
+
+    fun dismiss(key: String) {
+        if (current?.key != key) return
+        dismiss()
+    }
+
+    fun hold() {
+        if (current == null) return
+        isHeld = true
+        timer?.cancel()
+        timer = null
+    }
+
+    fun release() {
+        if (!isHeld) return
+        isHeld = false
+        if (current != null) startTimer()
+    }
+
+    fun runAction() {
+        val action = current?.action ?: return
+        dismiss()
+        action.perform()
+    }
+
+    private fun startTimer() {
+        timer?.cancel()
+        val toast = current ?: return
+        val expected = generation
+        timer = scope.launch {
+            sleep(toast.durationMillis)
+            if (generation != expected || isHeld) return@launch
+            current = null
+            timer = null
+        }
+    }
+}
+
+val LocalToastCenter = staticCompositionLocalOf<ToastCenter?> { null }
+
+internal fun toastShouldDismiss(
+    translationPx: Float,
+    projectedPx: Float,
+    distancePx: Float,
+    projectionPx: Float,
+): Boolean = translationPx > distancePx || projectedPx > projectionPx
+
+internal fun toastDragOffset(rawTranslationPx: Float): Float =
+    if (rawTranslationPx < 0f) rawTranslationPx * ToastTokens.upwardResistance else rawTranslationPx
+
+internal fun noticeToToast(text: String): ArdiaToast {
+    val lower = text.lowercase()
+    val warning = lower.contains("couldn’t") ||
+        lower.contains("couldn't") ||
+        lower.contains("can’t") ||
+        lower.contains("can't") ||
+        lower.contains("unavailable") ||
+        lower.contains("no app") ||
+        lower.contains("isn’t") ||
+        lower.contains("isn't") ||
+        lower.contains("failed")
+    if (warning) {
+        return ArdiaToast(
+            key = "notice:$text",
+            title = text,
+            tone = ToastTone.Warning,
+            length = if (text.length > 44) ToastLength.Long else ToastLength.Standard,
+            outcome = ToastOutcome.Warning,
+        )
+    }
+    val icon = when {
+        lower.contains("copied") -> ArdiaSymbols.link
+        lower.contains("downloaded") -> ArdiaSymbols.arrowDownCircleFill
+        lower.contains("no open tabs") -> ArdiaSymbols.squareOnSquare
+        lower.contains("new tab") -> ArdiaSymbols.plus
+        lower.contains("cleared") || lower.contains("removed") -> ArdiaSymbols.trash
+        lower.contains("queued for") || lower.contains("tab from") || lower.contains("tabs from") -> ArdiaSymbols.arrowUpForwardSquare
+        else -> ArdiaSymbols.checkmark
+    }
+    return ArdiaToast(
+        key = "notice:$text",
+        title = text,
+        icon = icon,
+        tone = ToastTone.Neutral,
+        length = if (text.length > 44) ToastLength.Long else ToastLength.Standard,
+        outcome = ToastOutcome.Success,
+    )
+}
+
+private val ToastLayoutSpring = ArdiaSpring(response = 0.26f, dampingFraction = 1f)
+private val ToastHandoffSpring = ArdiaSpring(response = 0.3f, dampingFraction = 1f)
+
+@Composable
+fun rememberToastCenter(): ToastCenter {
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val latestHaptics by rememberUpdatedState(haptics)
+    return remember(scope) {
+        ToastCenter(
+            scope = scope,
+            onHaptic = { outcome ->
+                val type = when (outcome) {
+                    ToastOutcome.Success -> HapticFeedbackType.TextHandleMove
+                    ToastOutcome.Warning, ToastOutcome.Error -> HapticFeedbackType.LongPress
+                }
+                latestHaptics.performHapticFeedback(type)
+            },
+        )
+    }
+}
+
+@Composable
+fun ArdiaToastHost(
+    center: ToastCenter,
+    bottomAnchor: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val reduceMotion = LocalReduceMotion.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+    val statusTopPx = WindowInsets.statusBars.getTop(density)
+    val keyboardHeightDp = with(density) { (imeBottomPx - navBottomPx).coerceAtLeast(0).toDp() }
+    val statusTopDp = with(density) { statusTopPx.toDp() }
+    val navBottomDp = with(density) { navBottomPx.toDp() }
+    var keyboardWasUpOnArrival by remember { mutableStateOf(false) }
+    var displayed by remember { mutableStateOf<ArdiaToast?>(null) }
+
+    val current = center.current
+    if (current != null) displayed = current
+
+    LaunchedEffect(center.generation) {
+        keyboardWasUpOnArrival = keyboardHeightDp > 0.dp
+    }
+
+    DisposableEffect(lifecycleOwner, center) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> center.release()
+                Lifecycle.Event.ON_PAUSE -> center.hold()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val placeAtTop = keyboardWasUpOnArrival && keyboardHeightDp > 0.dp
+    val bottomPadding = if (keyboardHeightDp > 0.dp) {
+        maxOf(navBottomDp + bottomAnchor, navBottomDp + keyboardHeightDp + ToastTokens.barGap)
+    } else {
+        navBottomDp + bottomAnchor
+    }
+
+    val enterOffsetPx = with(density) { ToastTokens.enterOffset.toPx().roundToInt() }
+    val exitDropPx = with(density) { ToastTokens.exitDrop.toPx().roundToInt() }
+    val enterTransition = if (reduceMotion) {
+        fadeIn(tween(150, easing = SwiftEasing.easeOut))
+    } else {
+        slideInVertically(ToastLayoutSpring.spec()) { if (placeAtTop) -enterOffsetPx else enterOffsetPx } +
+            scaleIn(
+                animationSpec = ToastLayoutSpring.spec(),
+                initialScale = ToastTokens.enterScale,
+                transformOrigin = TransformOrigin(0.5f, if (placeAtTop) 0f else 1f),
+            ) +
+            fadeIn(tween(150, easing = SwiftEasing.easeOut))
+    }
+    val exitTransition = if (reduceMotion) {
+        fadeOut(tween(150, easing = SwiftEasing.easeOut))
+    } else {
+        slideOutVertically(ToastLayoutSpring.spec()) { if (placeAtTop) -exitDropPx else exitDropPx } +
+            fadeOut(tween(140, easing = SwiftEasing.easeOut))
+    }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = if (placeAtTop) Alignment.TopCenter else Alignment.BottomCenter,
+    ) {
+        AnimatedVisibility(
+            visible = current != null,
+            enter = enterTransition,
+            exit = exitTransition,
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxWidth()
+                .padding(horizontal = Bar.edge)
+                .padding(
+                    top = if (placeAtTop) statusTopDp + ToastTokens.keyboardTopGap else 0.dp,
+                    bottom = if (placeAtTop) 0.dp else bottomPadding,
+                ),
+        ) {
+            val toast = current ?: displayed
+            if (toast != null) {
+                ArdiaToastCard(
+                    toast = toast,
+                    corner = ToastTokens.defaultCorner,
+                    onAction = { center.runAction() },
+                    onDismiss = { center.dismiss() },
+                    onHold = { center.hold() },
+                    onRelease = { center.release() },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ArdiaToastCard(
+    toast: ArdiaToast,
+    modifier: Modifier = Modifier,
+    corner: Dp = ToastTokens.defaultCorner,
+    onAction: (() -> Unit)? = null,
+    onDismiss: (() -> Unit)? = null,
+    onHold: (() -> Unit)? = null,
+    onRelease: (() -> Unit)? = null,
+) {
+    val dark = LocalArdiaDarkTheme.current
+    val scheme = MaterialTheme.colorScheme
+    val reduceMotion = LocalReduceMotion.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val dragOffset = remember(toast.key) { Animatable(0f) }
+    val outerShape = Corners.of(corner)
+    val plateColor = scheme.surfaceContainerHigh
+    val shadowColor = ToastTokens.shadow.resolve(dark)
+    val textColor = scheme.onSurface
+    val detailColor = scheme.onSurfaceVariant
+    val iconTint = if (toast.tone == ToastTone.Warning) scheme.error else scheme.onSurfaceVariant
+    val distancePx = with(density) { ToastTokens.dismissDistance.toPx() }
+    val projectionPx = with(density) { ToastTokens.dismissProjection.toPx() }
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val latestOnHold by rememberUpdatedState(onHold)
+    val latestOnRelease by rememberUpdatedState(onRelease)
+
+    val dragModifier = if (onDismiss != null) {
+        Modifier.pointerInput(toast.key, distancePx, projectionPx) {
+            var totalY = 0f
+            val tracker = VelocityTracker()
+            detectVerticalDragGestures(
+                onDragStart = {
+                    totalY = 0f
+                    tracker.resetTracking()
+                    latestOnHold?.invoke()
+                },
+                onDragEnd = {
+                    val velocity = tracker.calculateVelocity().y
+                    val projected = velocity * ToastTokens.projectionFactor
+                    if (toastShouldDismiss(totalY, projected, distancePx, projectionPx)) {
+                        latestOnDismiss?.invoke()
+                    } else {
+                        scope.launch {
+                            val spec = if (reduceMotion) tween<Float>(150, easing = SwiftEasing.easeOut) else ToastHandoffSpring.spec<Float>()
+                            dragOffset.animateTo(0f, spec)
+                        }
+                        latestOnRelease?.invoke()
+                    }
+                    totalY = 0f
+                },
+                onDragCancel = {
+                    totalY = 0f
+                    scope.launch {
+                        val spec = if (reduceMotion) tween<Float>(150, easing = SwiftEasing.easeOut) else ToastHandoffSpring.spec<Float>()
+                        dragOffset.animateTo(0f, spec)
+                    }
+                    latestOnRelease?.invoke()
+                },
+            ) { change, dragAmount ->
+                change.consume()
+                totalY += dragAmount
+                tracker.addPosition(change.uptimeMillis, Offset(0f, totalY))
+                scope.launch { dragOffset.snapTo(toastDragOffset(totalY)) }
+            }
+        }
+    } else {
+        Modifier
+    }
+
+    Row(
+        modifier = modifier
+            .graphicsLayer { translationY = dragOffset.value }
+            .shadow(
+                elevation = ToastTokens.shadowElevation,
+                shape = outerShape,
+                ambientColor = shadowColor,
+                spotColor = shadowColor,
+            )
+            .clip(outerShape)
+            .background(plateColor, outerShape)
+            .then(dragModifier)
+            .heightIn(min = ToastTokens.minHeight)
+            .padding(
+                start = ToastTokens.horizontalPadding + 2.dp,
+                end = if (toast.action != null) ToastTokens.padding else ToastTokens.horizontalPadding + 2.dp,
+                top = ToastTokens.padding,
+                bottom = ToastTokens.padding,
+            )
+            .semantics(mergeDescendants = true) {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = toast.announcement
+                val actions = buildList {
+                    val toastAction = toast.action
+                    if (toastAction != null && onAction != null) {
+                        add(CustomAccessibilityAction(toastAction.title) { onAction(); true })
+                    }
+                    if (onDismiss != null) {
+                        add(CustomAccessibilityAction("Dismiss") { onDismiss(); true })
+                    }
+                }
+                if (actions.isNotEmpty()) customActions = actions
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ToastTokens.spacing),
+    ) {
+        Symbol(toast.shownIcon, size = ToastTokens.iconSize, tint = iconTint)
+        AnimatedContent(
+            targetState = toast.title to toast.detail,
+            transitionSpec = {
+                fadeIn(tween(150, easing = SwiftEasing.easeInOut)) togetherWith fadeOut(tween(150, easing = SwiftEasing.easeInOut))
+            },
+            modifier = Modifier.weight(1f),
+            label = "toastText",
+        ) { (title, detail) ->
+            Column(verticalArrangement = Arrangement.spacedBy(ToastTokens.textSpacing)) {
+                Text(
+                    text = title,
+                    style = MaterialType.titleSmall,
+                    color = textColor,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!detail.isNullOrBlank()) {
+                    Text(
+                        text = detail,
+                        style = MaterialType.bodySmall,
+                        color = detailColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        val action = toast.action
+        if (action != null) {
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                FilledTonalButton(
+                    onClick = { onAction?.invoke() ?: action.perform() },
+                    contentPadding = PaddingValues(
+                        horizontal = ToastTokens.actionHorizontalPadding,
+                        vertical = ToastTokens.actionVerticalPadding,
+                    ),
+                    modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = ToastTokens.actionMinHeight),
+                ) {
+                    Text(
+                        text = action.title,
+                        style = MaterialType.labelMedium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}

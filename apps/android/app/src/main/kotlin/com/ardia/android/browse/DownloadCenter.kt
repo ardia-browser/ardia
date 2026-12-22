@@ -23,6 +23,8 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
+data class FinishedDownload(val fileName: String, val isPrivate: Boolean)
+
 class DownloadCenter internal constructor(
     scope: CoroutineScope,
     private val system: SystemDownloads,

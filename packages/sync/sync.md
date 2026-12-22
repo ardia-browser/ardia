@@ -566,7 +566,8 @@ It covers profiles that share another's data (tabs are each profile's own).
   Tab page instead of closing. A close that times out or fails is left unapplied, so the tab stays and is not published
   again under the same key. A tab brought back from Recently Cleaned, or one that takes a live record because it is
   already open at that page, takes that record's title and group before it publishes. It joins the
-  record's group where that group sits here, so a group this Mac has just moved keeps its place.
+  record's group where that group sits here, so a group this Mac has just moved keeps its place. A restored tab the
+  user has put in another group since, or taken out of its group, stays there and publishes that instead.
 - **Quiet profiles.** When no main window here shows or holds the profile (its last window closed, the app windowless,
   a launch without session restore), its adapter publishes only the closes it has recorded and applies nothing. Every
   sync with a window for the profile checks for live records that have no local tab and weren't closed here, and opens

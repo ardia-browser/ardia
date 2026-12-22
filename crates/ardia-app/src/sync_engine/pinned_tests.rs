@@ -1276,6 +1276,27 @@ fn a_restored_tab_that_navigated_keeps_the_new_pages_title() {
 }
 
 #[test]
+fn a_restored_tab_grouped_before_the_next_sync_stays_in_its_new_group() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("r", 1);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("r1")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    b.restore_closed("https://r1.example/", true, "wB");
+    let restored = {
+        let s = b.state();
+        let tab = s.tabs.values().find(|t| t.pin_key() == "r1").unwrap();
+        tab.id.clone()
+    };
+    create_group(&b, restored.as_str(), "Mine");
+    sync_both(&folder, &mut b, &mut a);
+    for (device, tab) in [(&b, restored.as_str()), (&a, "r1")] {
+        let s = device.state();
+        assert_eq!(s.group_of(tab).map(|g| g.name.as_str()), Some("Mine"));
+    }
+}
+
+#[test]
 fn a_restored_tab_pinned_before_the_install_keeps_its_own_details() {
     let (folder, mut a, mut b, _) = open_tabs_with_idle("p", 1);
     b.dispatch(Action::CleanUpTabs {

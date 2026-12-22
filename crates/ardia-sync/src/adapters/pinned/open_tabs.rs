@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use ardia_state::actions::Action;
-use ardia_state::groups::{self, GroupColor, Groups, TabGroup};
+use ardia_state::groups::{self, ClosedGroupInfo, GroupColor, Groups, TabGroup};
 use ardia_state::model::{PageKind, TabPage};
 use ardia_state::state::order_sections;
 use ardia_state::sync_engine::canonical;
@@ -209,7 +209,7 @@ pub fn regular_chain(all: &Groups, tab: &str) -> Vec<Arc<TabGroup>> {
 pub struct Pages {
     pub seen: HashMap<String, String>,
     pub from_sync: HashMap<String, HashSet<String>>,
-    pub cleaned_last: HashSet<String>,
+    pub cleaned_last: HashMap<String, Option<ClosedGroupInfo>>,
 }
 
 #[derive(Default)]
@@ -323,12 +323,27 @@ fn switched_later(state: &ScopeState, on: bool, flag: Option<&str>) -> bool {
 }
 
 pub fn cleaned_up_here(s: &BrowserState, profile: &ProfileId) -> HashSet<String> {
+    cleaned_groups(s, profile).into_keys().collect()
+}
+
+fn cleaned_groups(
+    s: &BrowserState,
+    profile: &ProfileId,
+) -> HashMap<String, Option<ClosedGroupInfo>> {
     s.closed
         .cleaned_tabs
         .iter()
         .filter(|c| c.tab.profile_id == *profile)
-        .filter_map(cleaned_key)
+        .filter_map(|c| Some((cleaned_key(c)?, c.group.clone())))
         .collect()
+}
+
+fn still_where_restored(groups: &Groups, tab: &TabId, cleaned: Option<&ClosedGroupInfo>) -> bool {
+    match (groups::innermost_group_of(groups, tab.as_str()), cleaned) {
+        (Some(group), Some(info)) => group == info.id,
+        (Some(_), None) => false,
+        (None, cleaned) => cleaned.is_none_or(|info| info.auto_ungroup),
+    }
 }
 
 fn cleaned_key(c: &ardia_state::closed::ClosedTab) -> Option<String> {
@@ -442,14 +457,14 @@ fn join_recorded_group(
 
 fn with_recorded_details(
     s: &BrowserState,
-    updates: &[(TabId, &OpenTabValue)],
+    updates: &[(TabId, &OpenTabValue, bool)],
     group_values: &IndexMap<String, OpenGroupValue>,
 ) -> Option<BrowserState> {
     let mut next = s.clone();
     let mut all: Groups = (*s.groups).clone();
     let mut retitled = false;
     let mut touched: Vec<WindowId> = Vec::new();
-    for (id, value) in updates {
+    for (id, value, takes_group) in updates {
         let Some(tab) = s.tabs.get(id) else {
             continue;
         };
@@ -459,6 +474,9 @@ fn with_recorded_details(
         {
             Arc::make_mut(tab).title = value.t.clone();
             retitled = true;
+        }
+        if !takes_group {
+            continue;
         }
         join_recorded_group(&mut all, tab, value.g.as_deref(), group_values, value.a);
         if !touched.contains(&tab.window_id) {
@@ -476,32 +494,40 @@ fn with_recorded_details(
 fn with_restored_details(
     s: &BrowserState,
     profile: &ProfileId,
-    restored: &HashMap<String, OpenTabValue>,
+    restored: &HashMap<String, (OpenTabValue, Option<ClosedGroupInfo>)>,
     group_values: &IndexMap<String, OpenGroupValue>,
 ) -> Option<BrowserState> {
     let local = local_open_tabs(s, profile);
-    let updates: Vec<(TabId, &OpenTabValue)> = local
+    let updates: Vec<(TabId, &OpenTabValue, bool)> = local
         .by_key
         .iter()
         .filter_map(|(key, copies)| Some((copies, restored.get(key)?)))
-        .flat_map(|(copies, value)| copies.iter().map(move |tab| (tab.id.clone(), value)))
+        .flat_map(|(copies, (value, cleaned))| {
+            let takes_group = copies
+                .iter()
+                .any(|tab| still_where_restored(&s.groups, &tab.id, cleaned.as_ref()));
+            copies
+                .iter()
+                .map(move |tab| (tab.id.clone(), value, takes_group))
+        })
         .collect();
     with_recorded_details(s, &updates, group_values)
 }
 
 fn take_live_details(cx: &CycleContext, profile: &ProfileId, state: &ScopeState) {
     let s = cx.host.state();
-    let cleaned_now = cleaned_up_here(&s, profile);
-    let restored: HashMap<String, OpenTabValue> = with_pages(cx, profile, |pages| {
-        std::mem::replace(&mut pages.cleaned_last, cleaned_now.clone())
-    })
-    .into_iter()
-    .filter(|key| !cleaned_now.contains(key))
-    .filter_map(|key| {
-        let record = state.records.get(&format!("{OPEN_TAB}{key}"))?;
-        Some((key, open_tab_value(Some(&record.v))?))
-    })
-    .collect();
+    let cleaned_now = cleaned_groups(&s, profile);
+    let restored: HashMap<String, (OpenTabValue, Option<ClosedGroupInfo>)> =
+        with_pages(cx, profile, |pages| {
+            std::mem::replace(&mut pages.cleaned_last, cleaned_now.clone())
+        })
+        .into_iter()
+        .filter(|(key, _)| !cleaned_now.contains_key(key))
+        .filter_map(|(key, group)| {
+            let record = state.records.get(&format!("{OPEN_TAB}{key}"))?;
+            Some((key, (open_tab_value(Some(&record.v))?, group)))
+        })
+        .collect();
     if restored.is_empty() {
         return;
     }
@@ -571,13 +597,13 @@ fn adopted_tabs(
     }
     let value_of: HashMap<&str, &OpenTabValue> =
         missing.iter().map(|(k, v)| (k.as_str(), v)).collect();
-    let updates: Vec<(TabId, &OpenTabValue)> = renamed
+    let updates: Vec<(TabId, &OpenTabValue, bool)> = renamed
         .iter()
         .flat_map(|(key, to)| {
             let value = value_of[to.as_str()];
             local.by_key[key]
                 .iter()
-                .map(move |tab| (tab.id.clone(), value))
+                .map(move |tab| (tab.id.clone(), value, true))
         })
         .collect();
     Some(with_recorded_details(&next, &updates, &recorded_groups(state)).unwrap_or(next))

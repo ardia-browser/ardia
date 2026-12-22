@@ -466,6 +466,7 @@ struct PendingSave {
   let origin: LoginOrigin
   let username: String
   let password: String
+  let profile: String?
   let heldAt: TimeInterval
 }
 
@@ -492,10 +493,10 @@ extension WebSession {
     Task { _ = try? await navigation.commitNavigation(commit) }
   }
 
-  func holdPendingSave(_ offer: SaveOffer, password: String) {
+  func holdPendingSave(_ offer: SaveOffer, password: String, profile: String?) {
     let now = ProcessInfo.processInfo.systemUptime
     pendingSaves = pendingSaves.filter { now - $0.value.heldAt < LoginArming.keptFor }
-    pendingSaves[offer.id] = PendingSave(origin: offer.origin, username: offer.username, password: password, heldAt: now)
+    pendingSaves[offer.id] = PendingSave(origin: offer.origin, username: offer.username, password: password, profile: profile, heldAt: now)
   }
 
   func commitPendingSave(_ offer: SaveOffer) {
@@ -504,7 +505,7 @@ extension WebSession {
     else { return }
     let vault = loginVault
     Task { [weak self] in
-      switch await vault.save(origin: pending.origin, username: pending.username, password: pending.password) {
+      switch await vault.save(origin: pending.origin, username: pending.username, password: pending.password, profile: pending.profile) {
       case .saved: self?.haptics?.play(.success)
       case .cancelled: break
       case .failed: self?.model?.toasts.show(Toast(key: "password-save-failed", title: "Ardia couldn’t save this password.", tone: .warning, outcome: .error))

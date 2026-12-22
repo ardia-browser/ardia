@@ -273,7 +273,7 @@ public final class LiveDeckSource: DeckSource {
     let runtime = runtime
     let url = tab.url
     let title = tab.title
-    let space = currentSpaceId
+    let space = snapshot.spaces.contains { $0.id == currentSpaceId } ? currentSpaceId : nil
     Task { [weak model] in
       let added: Bool
       if let client = await runtime.openedClient() {

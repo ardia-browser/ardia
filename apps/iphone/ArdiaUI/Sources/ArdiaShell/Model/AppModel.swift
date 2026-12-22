@@ -175,7 +175,11 @@ public final class AppModel {
       tabs = try core.apply(
         .open(url: url.url, isPrivate: isPrivate, fromAnotherApp: url.fromAnotherApp, openerId: openerId), nowMs: wallClockMs())
       if inBackground, let previous {
-        tabs = try core.apply(.select(id: previous), nowMs: wallClockMs())
+        do {
+          tabs = try core.apply(.select(id: previous), nowMs: wallClockMs())
+        } catch {
+          reportStorage(error)
+        }
       } else {
         followSpace(tabs.selectedId, false)
       }

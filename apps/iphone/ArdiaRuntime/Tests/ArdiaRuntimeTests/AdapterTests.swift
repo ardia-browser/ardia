@@ -169,14 +169,17 @@ struct AdapterTests {
     let space = { (url: String) in runtime.tabsSnapshot().tabs.first { $0.url == url }?.spaceId }
 
     web.openInNewTab(try #require(URL(string: "https://unviewed.example/")), from: page, background: true)
+    #expect(model.tabs.selectedId == page.id)
     #expect(space("https://unviewed.example/") == "work")
     #expect(source.perform(.selectSpace(id: "home")))
     web.openInNewTab(try #require(URL(string: "https://viewed.example/")), from: page, background: true)
+    #expect(model.tabs.selectedId == page.id)
     #expect(space("https://viewed.example/") == "work")
     #expect(source.snapshot.currentSpaceId == "home")
     web.peek(try #require(URL(string: "https://peek.example/")), from: page)
     let peek = try #require(web.peek).tab
     web.openInNewTab(try #require(URL(string: "https://peeked.example/")), from: peek, background: true)
+    #expect(model.tabs.selectedId == page.id)
     #expect(space("https://peeked.example/") == "work")
     web.closePeek()
     await runtime.close()

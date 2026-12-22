@@ -1,6 +1,5 @@
 use ardia_state::commands::Command;
 use ardia_state::model::{SidebarSide, TabLayout, TabPin};
-use ardia_state::omnibox::url::clean_url;
 use ardia_state::settings::{AddressBar, BookmarksBar, NewTabOpens, SettingsPatch};
 use ardia_state::splits::{PaneDirection, SplitSide};
 use ardia_state::tabs::Tab;
@@ -231,39 +230,6 @@ impl BrowserWindowView {
         }
         if let Some(tab) = page {
             self.copy_tab_url(&tab, markdown, window, cx);
-        }
-    }
-
-    pub(crate) fn copy_tab_url(
-        &mut self,
-        tab: &Tab,
-        markdown: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(text) = (!tab.url.is_empty())
-            .then(|| link_text(&[tab], markdown))
-            .flatten()
-        else {
-            return;
-        };
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        ardia_telemetry::counts::count("url_copies");
-        if self.host.awaits_first_page(&tab.id) {
-            ardia_telemetry::counts::count("url_copies_while_pending");
-        }
-        if !markdown {
-            if clean_url(&tab.url) != tab.url {
-                ardia_telemetry::counts::count("url_copies_cleaned");
-            }
-            let message = crate::popovers::menu_items::copied_link_message(&tab.url);
-            if !self
-                .host
-                .toast_copied_url(tab.id.clone(), message.to_owned())
-            {
-                let toast = crate::popovers::toast::copied(message, motion_clock::now_ms());
-                self.push_toast(toast, window, cx);
-            }
         }
     }
 

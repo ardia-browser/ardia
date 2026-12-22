@@ -39,6 +39,20 @@ impl MockUiHost {
         self.signal.emit(HostTopics::EXTENSIONS);
     }
 
+    pub(super) fn extension_popup_view(&self, window_id: &WindowId) -> Option<ExtensionPopupView> {
+        let (extension_id, name, view, size, content_scale, sized, anchor) =
+            self.recorded.lock().popups.get(window_id).cloned()?;
+        Some(ExtensionPopupView {
+            extension_id,
+            anchor,
+            name,
+            view: (view != 0).then_some(NativeViewHandle(view as *mut c_void)),
+            size,
+            content_scale,
+            sized,
+        })
+    }
+
     pub fn set_extension_popup(&self, window: WindowId, popup: Option<ExtensionPopupView>) {
         {
             let mut recorded = self.recorded.lock();

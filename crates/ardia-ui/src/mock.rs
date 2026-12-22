@@ -2297,17 +2297,7 @@ impl UiHost for MockUiHost {
     }
 
     fn extension_popup(&self, window_id: &WindowId) -> Option<ExtensionPopupView> {
-        let (extension_id, name, view, size, content_scale, sized, anchor) =
-            self.recorded.lock().popups.get(window_id).cloned()?;
-        Some(ExtensionPopupView {
-            extension_id,
-            anchor,
-            name,
-            view: (view != 0).then_some(NativeViewHandle(view as *mut c_void)),
-            size,
-            content_scale,
-            sized,
-        })
+        self.extension_popup_view(window_id)
     }
 
     fn side_panel(&self, window_id: &WindowId) -> Option<crate::host_data::SidePanelView> {

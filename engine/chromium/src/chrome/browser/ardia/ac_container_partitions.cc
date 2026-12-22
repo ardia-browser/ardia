@@ -222,18 +222,33 @@ void FinishObliterating(ObliteratingPartition obliterated,
   ReportAllSucceeded(std::move(done), std::move(outcomes));
 }
 
-std::vector<std::string> ContainerDomainsOnDisk(base::FilePath root) {
-  std::vector<std::string> domains;
+struct ContainersOnDisk {
+  std::set<std::string> kept;
+  std::set<std::string> deleted;
+};
+
+ContainersOnDisk FindContainersOnDisk(base::FilePath root) {
+  ContainersOnDisk found;
   base::FileEnumerator listed(root, false, base::FileEnumerator::DIRECTORIES);
   for (base::FilePath path = listed.Next(); !path.empty();
        path = listed.Next()) {
     const std::string name = path.BaseName().MaybeAsASCII();
-    if (IsContainerPartitionDomain(name) &&
-        !content::ArdiaIsContainerNoted(path)) {
-      domains.push_back(name);
+    if (IsContainerPartitionDomain(name)) {
+      (content::ArdiaIsContainerNoted(path) ? found.deleted : found.kept)
+          .insert(name);
     }
   }
-  return domains;
+  return found;
+}
+
+void DropNoteUnlessCleared(base::WeakPtr<Profile> profile,
+                           std::string domain,
+                           base::RepeatingCallback<void(bool)> done,
+                           bool cleared) {
+  if (!cleared && profile) {
+    content::ArdiaUseContainer(profile.get(), domain);
+  }
+  done.Run(cleared);
 }
 
 void ClearContainerDomains(base::WeakPtr<Profile> profile,
@@ -242,12 +257,12 @@ void ClearContainerDomains(base::WeakPtr<Profile> profile,
                            base::Time begin,
                            std::string site_domain,
                            base::OnceCallback<void(bool)> done,
-                           std::vector<std::string> on_disk) {
+                           ContainersOnDisk on_disk) {
   if (!profile) {
     std::move(done).Run(false);
     return;
   }
-  std::set<std::string> domains(on_disk.begin(), on_disk.end());
+  std::set<std::string> domains = std::move(on_disk.kept);
   profile->ForEachLoadedStoragePartition(
       [&domains](content::StoragePartition* partition) {
         const std::string& domain = partition->GetConfig().partition_domain();
@@ -265,16 +280,21 @@ void ClearContainerDomains(base::WeakPtr<Profile> profile,
   base::RepeatingCallback<void(bool)> barrier = base::BarrierCallback<bool>(
       domains.size(), base::BindOnce(&ReportAllSucceeded, std::move(done)));
   for (const std::string& domain : domains) {
+    const bool deleted = on_disk.deleted.contains(domain);
     content::StoragePartition* partition =
-        content::ArdiaUseContainer(profile.get(), domain)
-            ? profile->GetStoragePartition(DomainConfig(profile.get(), domain))
+        deleted || content::ArdiaUseContainer(profile.get(), domain)
+            ? profile->GetStoragePartition(DomainConfig(profile.get(), domain),
+                                           !deleted)
             : nullptr;
     if (!partition) {
       barrier.Run(false);
       continue;
     }
-    ClearPartition(partition, mask, clear_cache, begin, base::Time::Max(),
-                   site_domain, barrier);
+    ClearPartition(
+        partition, mask, clear_cache, begin, base::Time::Max(), site_domain,
+        deleted ? base::BindOnce(&DropNoteUnlessCleared, profile, domain,
+                                 barrier)
+                : base::OnceCallback<void(bool)>(barrier));
   }
 }
 
@@ -456,7 +476,7 @@ void ClearContainerPartitionsWithOutcome(
       profile->GetPath().AppendASCII("Storage").AppendASCII("ext");
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-      base::BindOnce(&ContainerDomainsOnDisk, root),
+      base::BindOnce(&FindContainersOnDisk, root),
       base::BindOnce(&ClearContainerDomains, profile->GetWeakPtr(), mask,
                      clear_cache, begin, domain, std::move(done)));
 }

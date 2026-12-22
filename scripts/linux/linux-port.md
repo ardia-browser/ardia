@@ -2141,8 +2141,9 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
     `ardia-default-search-engine`: Chrome resolves the default engine's searches by keyword, so Ardia's own shortcut
     could otherwise send them to another engine that shares it, an extension's say.
   - GPUI sends the user's choice. Chromium preserves policy and extension overrides in each affected profile
-    without copying them into other profiles. The request is checked first (name up to 256
-    characters, keyword up to 256, an http or https URL up to 2048 with `%s`, no control characters).
+    without copying them into other profiles. The desktop service accepts saved names, shortcuts and full
+    HTTP(S) templates with `%s`, and rejects control characters. Only the legacy shell's `search.setEngineName`
+    caps the name and keyword at 256 Unicode code points each and the template at 2048 bytes.
 - **Suggestions from extension engines.** A provider's `suggest_url` gets suggestions, as on macOS. Besides the
   built-in engines' endpoints, `CanFetchSuggestions` (`ac_linux_suggest.cc`) accepts the suggestions endpoint (https
   origin and path, then `?`) of an engine an extension controls in a loaded regular profile's TemplateURLService.
@@ -2632,8 +2633,10 @@ Mac leaves `source` out too when it doesn't know.
   as on the Mac.
 - **`--incognito` and `--new-window` (GPUI app).** The app library adds `--no-startup-window`, so Chromium opens no
   window of its own for either switch. At launch the app reads them from its launch arguments (`take_launch` in
-  `crates/ardia-app/src/launch_open.rs`): once the restored windows are up, `--incognito` opens an Ardia private window
-  holding all the launch's links, which never reach a regular window or Little Ardia, and `--new-window` with links
+  `crates/ardia-app/src/launch_open.rs`): a cold `--incognito` launch shows only an Ardia private window
+  holding all the launch's links, which never reach a regular window or Little Ardia. The session loads, saves and syncs
+  as usual, but its regular windows are held (`crates/ardia-app/src/held_windows.rs`): no native window, no page and no
+  auto clean-up until something asks for a regular window. `--new-window` with links
   opens them all in a new window after `tab.opening` decides its first link, as for a link from another app. A second
   launch with either switch reaches a running Ardia through Chromium's singleton. `ShellWindowFor`
   (`ac_linux_open_urls.cc`) turns it into a window request with `private` set for `--incognito` and the launch's links

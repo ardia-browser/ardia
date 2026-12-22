@@ -233,7 +233,7 @@ impl Shell {
         }
         use crate::menu_bridge::native;
         let menu_revision = self.coordinator.menu_revision();
-        let state = self.coordinator.store().snapshot();
+        let state = self.coordinator.shown_state();
         let key = self.menu_sync_key(menu_revision, &state);
         let windowless = self.coordinator.has_key_utility()
             || match active_has_key_window {

@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.ElementZapController
 import com.ardia.android.browse.Surface as BrowserSurface
 import com.ardia.android.media.MiniPlayerRules
 import com.ardia.android.media.MiniPlayerScene
@@ -131,8 +132,17 @@ fun rememberMiniPlayer(browser: Browser, covered: Boolean): MiniPlayerView {
 
 @Composable
 fun BoxScope.MiniPlayerHost(browser: Browser, view: MiniPlayerView, surface: BrowserSurface) {
+    val zap = remember(browser) { ElementZapController.of(browser) }
+    val zapState by zap.state.collectAsState()
+    val zapOverlayHeight by zap.overlayHeight.collectAsState()
+    val zapping = zapState != null
     val collapsed by browser.barCollapsed.collectAsState()
-    val beside = surface == BrowserSurface.Browsing && collapsed
+    val beside = surface == BrowserSurface.Browsing && collapsed && !zapping
+    val bottomPadding = if (zapping && zapOverlayHeight > 0) {
+        with(LocalDensity.current) { zapOverlayHeight.toDp() }
+    } else {
+        Bar.inset + Bar.height + MiniPlayerSize.gap
+    }
     val media = view.media
     LaunchedEffect(view.shows, media?.pageId, media?.startedAtWallMs) {
         if (view.shows && media != null) browser.nowPlaying.noteShown(media)
@@ -143,7 +153,7 @@ fun BoxScope.MiniPlayerHost(browser: Browser, view: MiniPlayerView, surface: Bro
         modifier = Modifier
             .align(Alignment.BottomCenter)
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(start = Bar.edge, end = Bar.edge, bottom = Bar.inset + Bar.height + MiniPlayerSize.gap)
+            .padding(start = Bar.edge, end = Bar.edge, bottom = bottomPadding)
             .widthIn(max = MiniPlayerSize.maxWidth)
             .fillMaxWidth(),
         enter = fadeIn(tween(MiniPlayerSize.IN_MS, easing = EmphasizedDecelerate)) + slideInVertically(tween(MiniPlayerSize.IN_MS, easing = EmphasizedDecelerate)) { it / 7 },

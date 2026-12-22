@@ -268,6 +268,8 @@ private fun BrowsingScaffold(
     val reduceMotion = LocalReduceMotion.current
     val zap = remember(browser) { ElementZapController.of(browser) }
     val zapState = zap.state.collectAsState()
+    val zapOverlayHeight by zap.overlayHeight.collectAsState()
+    val zapping = zapState.value != null
     val trayScheme = LocalBarLook.current.scheme ?: MaterialTheme.colorScheme
     var lastTrayColor by remember { mutableStateOf(trayColor) }
     if (docked) lastTrayColor = trayColor
@@ -553,7 +555,7 @@ internal fun BrowsingBar(
     }
     if (presentation == BarPresentation.HIDDEN && !finding) return
     val collapsed = presentation == BarPresentation.FOLDED
-    ReportBarCollapsed(browser, collapsed)
+    ReportBarCollapsed(browser, collapsed && !barHidden)
     val recent = remember(snapshot, tab.id) {
         line.filter { it.id != tab.id }.sortedByDescending { it.lastActiveMs }.take(5).map { it.id to it.title.ifBlank { shownHost(it.url) } }
     }

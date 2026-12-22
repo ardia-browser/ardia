@@ -538,6 +538,30 @@ class ElementZapTest {
     }
 
     @Test
+    fun cleanupOutcomeSeparatesPickerRemovalFromIneffectiveRules() {
+        assertEquals(ZapCleanupResult.Failed, parseZapCleanupResult(null))
+        assertEquals(ZapCleanupResult.Failed, parseZapCleanupResult("null"))
+        assertEquals(ZapCleanupResult.Failed, parseZapCleanupResult("false"))
+        assertEquals(ZapCleanupResult.Cleaned, parseZapCleanupResult("0"))
+        assertEquals(ZapCleanupResult.Cleaned, parseZapCleanupResult("3"))
+        assertEquals(ZapCleanupResult.CleanedWithIneffectiveRules, parseZapCleanupResult("-1"))
+    }
+
+    @Test
+    fun hideScriptSkipsDescendantsUnderDisplayNoneAncestors() {
+        val hide = ZapScripts.hide(listOf("#ad"))
+        assertTrue(hide.contains("matches[i].children"))
+        assertTrue(hide.contains("if (child.display === \"none\") continue;"))
+        assertFalse(hide.contains("matches[i].querySelectorAll"))
+    }
+
+    @Test
+    fun pickerClearResetsPendingChainAndPickedElement() {
+        assertTrue(ZapScripts.picker.contains("clear: function ()"))
+        assertTrue(ZapScripts.CLEAR.contains(".clear()"))
+    }
+
+    @Test
     fun scriptsEmbedSelectorsAsSafeJavaScriptStrings() {
         assertEquals("\"a[title=\\\"x\\\"]\"", ZapScripts.jsString("a[title=\"x\"]"))
         assertEquals("\"\\u003c/script>\\\\\"", ZapScripts.jsString("</script>\\"))
@@ -548,7 +572,7 @@ class ElementZapTest {
         assertFalse(hide.contains("style.setProperty"))
         assertTrue(hide.endsWith("([\"div.ad\"])"))
         assertTrue(ZapScripts.mark(null).contains("mark(\"\")"))
-        listOf(hide, ZapScripts.picker, ZapScripts.POLL, ZapScripts.STOP).forEach { script ->
+        listOf(hide, ZapScripts.picker, ZapScripts.POLL, ZapScripts.CLEAR, ZapScripts.STOP).forEach { script ->
             assertFalse(script.contains("//"))
             assertFalse(script.contains("/*"))
         }

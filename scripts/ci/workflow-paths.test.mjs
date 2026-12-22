@@ -4920,6 +4920,27 @@ test("release preflight waits boundedly for in-progress checks and engine main-m
   assert.match(plan, /RELEASE_PREFLIGHT_WAIT_INTERVAL:-20/);
   assert.match(plan, /RELEASE_PREFLIGHT_WAIT_BUDGET:-360/);
   assert.ok(plan.indexOf("has failed checks:") < plan.indexOf("while [ -n \"$unfinished\" ]"));
+  const filterDef = plan.match(/filter_runs\(\) \{\n[\s\S]*?\n\s*\}/)?.[0];
+  assert.ok(filterDef, "release preflight defines filter_runs");
+  const sample = [
+    "1\tqueued\tnull\tDelete the scratch branch\thttps://github.com/o/r/actions/runs/100/job/1",
+    "2\tqueued\tnull\tnudge\thttps://github.com/o/r/actions/runs/101/job/2",
+    "3\tqueued\tnull\tlabels\thttps://github.com/o/r/actions/runs/102/job/3",
+    "4\tqueued\tnull\tevaluate\thttps://github.com/o/r/actions/runs/103/job/4",
+    "5\tqueued\tnull\tCommand\thttps://github.com/o/r/actions/runs/104/job/5",
+    "6\tqueued\tnull\tLand gate\thttps://github.com/o/r/runs/6",
+    "7\tcompleted\tsuccess\tGPUI crates\thttps://github.com/o/r/actions/runs/105/job/7",
+    "8\tin_progress\tnull\tLinux GPUI (x64)\thttps://github.com/o/r/actions/runs/106/job/8",
+  ].join("\n");
+  const filtered = spawnSync("bash", ["--norc", "-euo", "pipefail", "-c", `${filterDef}\nfilter_runs "" "" "" "$SAMPLE"`], {
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, SAMPLE: sample },
+  });
+  assert.equal(filtered.status, 0, filtered.stderr);
+  assert.deepEqual(filtered.stdout.trim().split("\n").sort(), [
+    "completed success GPUI crates",
+    "in_progress null Linux GPUI (x64)",
+  ]);
 
   const engine = YAML.parse(workflow("engine-ci.yml"));
   assert.equal(engine.jobs["main-mac"]["runs-on"], "blacksmith-6vcpu-macos-27");

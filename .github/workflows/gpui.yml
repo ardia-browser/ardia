@@ -1265,14 +1265,19 @@ jobs:
           verify_pid=$!
           mount=$(mktemp -d "$RUNNER_TEMP/mount.XXXXXX")
           attach_rc=0
-          (
-            hdiutil attach -quiet -readonly -nobrowse -noverify -mountpoint "$mount" "$DMG"
-            cmp "$readme" "$mount/README.txt"
-            codesign --verify --deep --strict "$mount/Ardia.app"
-          ) || attach_rc=$?
+          if hdiutil attach -quiet -readonly -nobrowse -noverify -mountpoint "$mount" "$DMG"; then
+            if cmp "$readme" "$mount/README.txt"; then
+              codesign --verify --deep --strict "$mount/Ardia.app" || attach_rc=$?
+            else
+              attach_rc=$?
+            fi
+          else
+            attach_rc=$?
+          fi
           verify_rc=0
           wait "$verify_pid" || verify_rc=$?
-          [ "$attach_rc" = 0 ] && [ "$verify_rc" = 0 ]
+          if [ "$attach_rc" != 0 ]; then exit "$attach_rc"; fi
+          if [ "$verify_rc" != 0 ]; then exit "$verify_rc"; fi
           {
             echo "### macOS dmg: $ARTIFACT, $(du -h "$DMG" | awk '{ print $1 }')"
             echo

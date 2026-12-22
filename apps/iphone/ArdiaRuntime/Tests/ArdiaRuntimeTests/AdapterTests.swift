@@ -173,6 +173,7 @@ struct AdapterTests {
     #expect(source.perform(.selectSpace(id: "home")))
     web.openInNewTab(try #require(URL(string: "https://viewed.example/")), from: page, background: true)
     #expect(space("https://viewed.example/") == "work")
+    #expect(source.snapshot.currentSpaceId == "home")
     web.peek(try #require(URL(string: "https://peek.example/")), from: page)
     let peek = try #require(web.peek).tab
     web.openInNewTab(try #require(URL(string: "https://peeked.example/")), from: peek, background: true)
@@ -203,6 +204,8 @@ struct AdapterTests {
     #expect(try open("https://launch.example/", false)?.spaceId == "work")
 
     #expect(source.perform(.selectSpace(id: "home")))
+    model.handle(.resync)
+    #expect(source.snapshot.currentSpaceId == "home")
     let home = try #require(try open("https://home.example/", false))
     #expect(home.spaceId == "home")
     model.selectTab(id: work)
@@ -214,6 +217,11 @@ struct AdapterTests {
     #expect(source.perform(.selectSpace(id: "home")))
     model.closeTab(id: home.id)
     #expect(source.snapshot.currentSpaceId == "home")
+
+    #expect(source.perform(.moveToSpace(id: work, spaceId: "deleted")))
+    #expect(source.perform(.selectSpace(id: "work")))
+    model.selectTab(id: work)
+    #expect(source.currentSpaceId == "home")
     await runtime.close()
   }
 

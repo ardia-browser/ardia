@@ -54,7 +54,7 @@ public final class AppModel {
   @ObservationIgnored public var canSearchByVoice: () -> Bool = { true }
   @ObservationIgnored public var restoreArchivedTab: (String) -> Bool = { _ in false }
   @ObservationIgnored public var airTraffic: AirTrafficStore?
-  @ObservationIgnored public var followSpace: (_ tabID: String?) -> Void = { _ in }
+  @ObservationIgnored public var followSpace: (_ tabID: String?, _ atLaunch: Bool) -> Void = { _, _ in }
   @ObservationIgnored public var moveTabToSpace: (_ tabID: String, _ spaceID: String) -> Bool = { _, _ in false }
 
   public init(
@@ -149,7 +149,7 @@ public final class AppModel {
   public func selectTab(id: String?) -> Bool {
     do {
       tabs = try core.apply(.select(id: id), nowMs: wallClockMs())
-      followSpace(id)
+      followSpace(id, false)
       send(.showSelectedTab(hasPage: tabs.selected?.hasPage == true))
       return true
     } catch {
@@ -168,12 +168,17 @@ public final class AppModel {
   }
 
   @discardableResult
-  public func openPage(_ url: ValidatedUrl, isPrivate: Bool = false, openerId: String? = nil) -> Bool {
+  public func openPage(_ url: ValidatedUrl, isPrivate: Bool = false, openerId: String? = nil, inBackground: Bool = false) -> Bool {
     do {
+      let previous = selectedTab?.id
       tabs = try core.apply(
         .open(url: url.url, isPrivate: isPrivate, fromAnotherApp: url.fromAnotherApp, openerId: openerId), nowMs: wallClockMs())
-      followSpace(tabs.selectedId)
-      send(.showSelectedTab(hasPage: true))
+      if inBackground, let previous {
+        tabs = try core.apply(.select(id: previous), nowMs: wallClockMs())
+      } else {
+        followSpace(tabs.selectedId, false)
+      }
+      send(.showSelectedTab(hasPage: tabs.selected?.hasPage == true))
       return true
     } catch {
       reportStorage(error)
@@ -409,7 +414,7 @@ public final class AppModel {
   private func hydrate() {
     let opening = core.isOpening
     reloadTabs()
-    if hydrationPending { followSpace(tabs.selectedId) }
+    if hydrationPending { followSpace(tabs.selectedId, true) }
     if !opening {
       stopAwaitingHydration()
       let links = launchLinks

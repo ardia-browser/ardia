@@ -26,7 +26,10 @@ public final class LiveDeckSource: DeckSource {
     self.runtime = runtime
     self.model = model
     self.wallClockMs = wallClockMs
-    model.followSpace = { [weak self] in self?.followSpace(of: $0) }
+    model.followSpace = { [weak self] id, atLaunch in
+      guard let self, !atLaunch || currentSpaceId == nil else { return }
+      followSpace(of: id)
+    }
     followSpace(of: model.tabs.selectedId)
   }
 
@@ -286,9 +289,11 @@ public final class LiveDeckSource: DeckSource {
   }
 
   private func followSpace(of id: String?) {
-    guard let id, let tab = runtime.tabsSnapshot().tabs.first(where: { $0.id == id }), !tab.isPrivate, tab.spaceId != currentSpaceId
-    else { return }
-    currentSpaceId = tab.spaceId
+    guard let id, let tab = runtime.tabsSnapshot().tabs.first(where: { $0.id == id }), !tab.isPrivate else { return }
+    let deck = snapshot
+    let space = deck.spaces.isEmpty ? tab.spaceId : deck.tabs.first { $0.id == id }?.spaceId
+    guard space != currentSpaceId else { return }
+    currentSpaceId = space
     if let look = snapshot.currentSpace?.look { model?.syncedLook = look }
   }
 

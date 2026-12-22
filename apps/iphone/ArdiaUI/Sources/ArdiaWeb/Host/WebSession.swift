@@ -401,10 +401,8 @@ public final class WebSession {
     guard let model, NavigationPolicy.isWebPage(url) else { return }
     do {
       let validated = try model.core.validateExternalUrl(url.absoluteString, source: .page)
-      let previous = model.selectedTab?.id
       let openerId = peek.flatMap { $0.tab === tab ? $0.sourceID : nil } ?? tab.id
-      model.openPage(validated, isPrivate: tab.isPrivate, openerId: openerId)
-      if background, let previous { model.selectTab(id: previous) }
+      model.openPage(validated, isPrivate: tab.isPrivate, openerId: openerId, inBackground: background)
     } catch {
       model.toasts.show(.noAppCanOpen())
     }

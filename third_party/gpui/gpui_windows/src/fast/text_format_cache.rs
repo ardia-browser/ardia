@@ -1,7 +1,4 @@
 use std::cell::Cell;
-use std::ops::Deref;
-#[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Result;
 use collections::HashMap;
@@ -12,9 +9,7 @@ use windows::{
     core::Interface,
 };
 
-use crate::direct_write::{
-    DirectWriteComponents, DirectWriteState, DirectWriteTextSystem, glyphless_layout,
-};
+use crate::direct_write::{DirectWriteTextSystem, FontInfo, glyphless_layout};
 
 const MAX_FORMATS: usize = 256;
 
@@ -29,8 +24,6 @@ pub(crate) struct TextFormatCache {
     formats: HashMap<FormatKey, IDWriteTextFormat1>,
     #[cfg(test)]
     formats_created: usize,
-    #[cfg(test)]
-    read_path_hits: AtomicUsize,
 }
 
 impl TextFormatCache {
@@ -39,88 +32,54 @@ impl TextFormatCache {
     }
 }
 
-pub(crate) enum Shaper<'a> {
-    Read(&'a DirectWriteState),
-    Write(&'a mut DirectWriteState),
-}
-
-impl Deref for Shaper<'_> {
-    type Target = DirectWriteState;
-
-    fn deref(&self) -> &Self::Target {
-        match self {
-            Self::Read(state) => state,
-            Self::Write(state) => state,
-        }
-    }
-}
-
-pub(crate) enum ShapeError {
-    NeedsWrite,
-    Failed(anyhow::Error),
-}
-
-impl From<windows::core::Error> for ShapeError {
-    fn from(error: windows::core::Error) -> Self {
-        Self::Failed(error.into())
-    }
-}
-
 thread_local! {
     static TEXT_SCRATCH: Cell<Vec<u16>> = const { Cell::new(Vec::new()) };
 }
 
-pub(crate) fn format<'a>(
-    shaper: &'a mut Shaper<'_>,
-    components: &DirectWriteComponents,
+pub(crate) fn format(
+    system: &DirectWriteTextSystem,
+    font_info: &FontInfo,
     font_id: FontId,
     font_size: Pixels,
-) -> Result<&'a IDWriteTextFormat1, ShapeError> {
+) -> Result<IDWriteTextFormat1> {
     let key = FormatKey {
         font_id,
         font_size_bits: font_size.as_f32().to_bits(),
     };
-    let state = match shaper {
-        Shaper::Read(state) => {
-            return state
-                .text_formats
-                .formats
-                .get(&key)
-                .ok_or(ShapeError::NeedsWrite);
-        }
-        Shaper::Write(state) => &mut **state,
-    };
-    let cache = &mut state.text_formats;
-    if !cache.formats.contains_key(&key) {
-        let font_info = &state.fonts[font_id.0];
-        let format = unsafe {
-            let format: IDWriteTextFormat1 = components
-                .factory
-                .CreateTextFormat(
-                    &font_info.font_family_h,
-                    &font_info.font_collection,
-                    font_info.font_face.GetWeight(),
-                    font_info.font_face.GetStyle(),
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    font_size.as_f32(),
-                    &components.locale,
-                )?
-                .cast()?;
-            if let Some(ref fallbacks) = font_info.fallbacks {
-                format.SetFontFallback(fallbacks)?;
-            }
-            format
-        };
-        #[cfg(test)]
-        {
-            cache.formats_created += 1;
-        }
-        if cache.formats.len() >= MAX_FORMATS {
-            cache.formats.clear();
-        }
-        cache.formats.insert(key, format);
+    let cached = system.state.read().text_formats.formats.get(&key).cloned();
+    if let Some(format) = cached {
+        return Ok(format);
     }
-    Ok(&cache.formats[&key])
+    let format = unsafe {
+        let format: IDWriteTextFormat1 = system
+            .components
+            .factory
+            .CreateTextFormat(
+                &font_info.font_family_h,
+                &font_info.font_collection,
+                font_info.font_face.GetWeight(),
+                font_info.font_face.GetStyle(),
+                DWRITE_FONT_STRETCH_NORMAL,
+                font_size.as_f32(),
+                &system.components.locale,
+            )?
+            .cast()?;
+        if let Some(ref fallbacks) = font_info.fallbacks {
+            format.SetFontFallback(fallbacks)?;
+        }
+        format
+    };
+    let mut state = system.state.write();
+    let cache = &mut state.text_formats;
+    #[cfg(test)]
+    {
+        cache.formats_created += 1;
+    }
+    if cache.formats.len() >= MAX_FORMATS {
+        cache.formats.clear();
+    }
+    cache.formats.insert(key, format.clone());
+    Ok(format)
 }
 
 pub(crate) fn layout_line(
@@ -129,70 +88,16 @@ pub(crate) fn layout_line(
     font_size: Pixels,
     runs: &[FontRun],
 ) -> LineLayout {
-    let state = system.state.read();
-    let shaped = shape_with_scratch(
-        &mut Shaper::Read(&state),
-        &system.components,
-        text,
-        font_size,
-        runs,
-    );
-    #[cfg(test)]
-    if shaped.is_ok() {
-        state
-            .text_formats
-            .read_path_hits
-            .fetch_add(1, Ordering::Relaxed);
-    }
-    drop(state);
-    let layout = match shaped {
-        Ok(layout) => Ok(layout),
-        Err(ShapeError::Failed(error)) => Err(error),
-        Err(ShapeError::NeedsWrite) => {
-            system
-                .state
-                .write()
-                .layout_line(&system.components, text, font_size, runs)
-        }
-    };
-    layout
+    let mut text_wide = TEXT_SCRATCH.take();
+    let shaped = system.shape_line(text, font_size, runs, &mut text_wide);
+    TEXT_SCRATCH.set(text_wide);
+    shaped
         .log_err()
         .unwrap_or_else(|| glyphless_layout(text, font_size))
 }
 
-fn shape_with_scratch(
-    shaper: &mut Shaper<'_>,
-    components: &DirectWriteComponents,
-    text: &str,
-    font_size: Pixels,
-    runs: &[FontRun],
-) -> Result<LineLayout, ShapeError> {
-    let mut text_wide = TEXT_SCRATCH.take();
-    let shaped =
-        DirectWriteState::shape_line(shaper, components, text, font_size, runs, &mut text_wide);
-    TEXT_SCRATCH.set(text_wide);
-    shaped
-}
-
-impl DirectWriteState {
-    fn layout_line(
-        &mut self,
-        components: &DirectWriteComponents,
-        text: &str,
-        font_size: Pixels,
-        runs: &[FontRun],
-    ) -> Result<LineLayout> {
-        match shape_with_scratch(&mut Shaper::Write(self), components, text, font_size, runs) {
-            Ok(layout) => Ok(layout),
-            Err(ShapeError::Failed(error)) => Err(error),
-            Err(ShapeError::NeedsWrite) => unreachable!("already holding the write lock"),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::Ordering;
     use std::sync::{Barrier, mpsc};
     use std::time::Duration;
 
@@ -282,7 +187,7 @@ mod tests {
     struct CacheStats {
         formats: usize,
         created: usize,
-        read_hits: usize,
+        known_faces: usize,
     }
 
     fn cache_stats(system: &DirectWriteTextSystem) -> CacheStats {
@@ -291,12 +196,12 @@ mod tests {
         CacheStats {
             formats: cache.formats.len(),
             created: cache.formats_created,
-            read_hits: cache.read_path_hits.load(Ordering::Relaxed),
+            known_faces: state.font_info_cache.len(),
         }
     }
 
     #[test]
-    fn warm_lines_shape_under_the_read_lock_exactly_as_under_the_write_lock() -> Result<()> {
+    fn warm_lines_write_nothing_and_shape_exactly_as_uncached_lines() -> Result<()> {
         let warm = DirectWriteTextSystem::new()?;
         let font_size = px(16.0);
         let regular = font("Segoe UI", FontWeight::NORMAL);
@@ -346,26 +251,13 @@ mod tests {
             let shared = warm.layout_line(&text, font_size, &runs);
             assert_eq!(
                 cache_stats(&warm),
-                CacheStats {
-                    read_hits: before.read_hits + 1,
-                    ..before
-                },
-                "{label}: a warm line takes only the read lock"
+                before,
+                "{label}: a warm line writes nothing"
             );
-
-            let exclusive =
-                warm.state
-                    .write()
-                    .layout_line(&warm.components, &text, font_size, &runs)?;
-            assert_same_layout(label, &shared, &exclusive);
-            assert_same_fonts(label, &shared, &exclusive);
 
             let cold = DirectWriteTextSystem::new()?;
             let cold_runs = runs_in(&cold)?;
-            let uncached =
-                cold.state
-                    .write()
-                    .layout_line(&cold.components, &text, font_size, &cold_runs)?;
+            let uncached = cold.shape_line(&text, font_size, &cold_runs, &mut Vec::new())?;
             assert_same_layout(label, &shared, &uncached);
             for (shared_run, uncached_run) in shared.runs.iter().zip(&uncached.runs) {
                 assert_eq!(
@@ -422,27 +314,26 @@ mod tests {
             "hello",
             system.font_id(&font("Segoe UI", FontWeight::NORMAL))?,
         );
+        let formats = || {
+            let stats = cache_stats(&system);
+            (stats.formats, stats.created)
+        };
         let shape = |text: &str| {
             system.layout_line(text, px(16.0), &runs);
-            cache_stats(&system)
-        };
-        let stats = |formats, created, read_hits| CacheStats {
-            formats,
-            created,
-            read_hits,
+            formats()
         };
 
-        assert_eq!(shape("hello"), stats(1, 1, 0));
-        assert_eq!(shape("world"), stats(1, 1, 1));
+        assert_eq!(shape("hello"), (1, 1));
+        assert_eq!(shape("world"), (1, 1));
 
         system.add_fonts(Vec::new())?;
-        assert_eq!(cache_stats(&system), stats(0, 1, 1));
-        assert_eq!(shape("hello"), stats(1, 2, 1));
-        assert_eq!(shape("world"), stats(1, 2, 2));
+        assert_eq!(formats(), (0, 1));
+        assert_eq!(shape("hello"), (1, 2));
+        assert_eq!(shape("world"), (1, 2));
 
         let missing = system.font_id(&font("ArdiaNoSuchFontFamily", FontWeight::NORMAL));
         assert!(missing.is_err());
-        assert_eq!(cache_stats(&system), stats(0, 2, 2));
+        assert_eq!(formats(), (0, 2));
         Ok(())
     }
 
@@ -463,7 +354,7 @@ mod tests {
         let after_overflow = cache_stats(&system);
         assert_eq!(after_overflow.formats, 1);
         system.layout_line("world", size(MAX_FORMATS), &runs);
-        assert_eq!(cache_stats(&system).read_hits, after_overflow.read_hits + 1);
+        assert_eq!(cache_stats(&system), after_overflow);
         Ok(())
     }
 
@@ -566,11 +457,8 @@ mod tests {
         });
         assert_eq!(
             cache_stats(&system),
-            CacheStats {
-                read_hits: before.read_hits + 2 * ROUNDS * corpus.len(),
-                ..before
-            },
-            "every concurrent line takes only the read lock"
+            before,
+            "concurrent warm lines write nothing"
         );
         Ok(())
     }

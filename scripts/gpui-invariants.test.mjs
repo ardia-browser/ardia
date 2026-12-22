@@ -2228,6 +2228,30 @@ test("Apple text keeps every UI font style in a sixteen-slot move-to-front threa
   assert.doesNotMatch(text, /entries\.remove\(0\)|entries\.push\(/, "evicting the oldest insert ignores hits; go through MruSlots");
 });
 
+test("Windows text releases the text system lock before DirectWrite draws or shapes", () => {
+  const text = production(read("third_party/gpui/gpui_windows/src/direct_write.rs"));
+  const body = (name) => rustFns(text).find((fn) => fn.name === name)?.body ?? "";
+  for (const [entry, draw] of [["glyph_raster_bounds", "raster_bounds"], ["rasterize_glyph", "rasterize_glyph"]]) {
+    assert.match(body(entry), new RegExp(`let font = self\\.state\\.read\\(\\)\\.fonts\\[params\\.font_id\\.0\\]\\.clone\\(\\);\\s*font\\.${draw}\\(&self\\.components,`), `${entry} must keep the font and drop the guard before drawing`);
+    assert.equal(body(entry).match(/\.state\b/g)?.length, 1);
+  }
+  const formats = production(read("third_party/gpui/gpui_windows/src/fast/text_format_cache.rs"));
+  const formatBody = (name) => rustFns(formats).find((fn) => fn.name === name)?.body ?? "";
+  for (const caller of [body("layout_line"), body("shape_line"), formatBody("layout_line")]) {
+    assert.match(caller, /shape_line|text_format_cache::layout_line/);
+    assert.doesNotMatch(caller, /\bstate\b/, "a guard held across a whole line stalls every glyph behind text shaping");
+  }
+  assert.match(formatBody("format"), /let cached = system\.state\.read\(\)[^;]*\.cloned\(\);[^]*CreateTextFormat[^]*let mut state = system\.state\.write\(\);/, "a missing format is made between the lookup and the insert, with no guard");
+  assert.equal(formatBody("format").match(/\.state\b/g)?.length, 2);
+  const shape = body("shape_line_without_separators");
+  assert.match(shape, /= \{\s*let state = self\.state\.read\(\);[^{}]*\};/, "keep the runs' fonts in a block that ends the guard before shaping");
+  assert.equal(shape.match(/\.state\b/g)?.length, 1);
+  const locked = text.split(/^(?=impl\b)/m).filter((block) => block.startsWith("impl DirectWriteState {")).map((block) => block.split(/^\}/m)[0]).join("\n");
+  assert.match(locked, /fn select_and_cache_font\(/);
+  assert.doesNotMatch(formats, /^impl DirectWriteState\b/m, "shaping on the locked state holds the guard for the whole line");
+  assert.doesNotMatch(locked, /CreateGlyphRunAnalysis|TranslateColorGlyphRun|CreateAlphaTexture|CreateTextLayout|\.Draw\(/, "methods on the locked state must not draw or shape");
+});
+
 test("Apple glyph rasterization releases the text system lock before CoreGraphics draws", () => {
   const text = production(read("third_party/gpui/gpui_apple/src/text_system.rs"));
   const entry = rustFns(text).find((fn) => fn.name === "rasterize_glyph" && /&self/.test(fn.body.split("{")[0]))?.body ?? "";

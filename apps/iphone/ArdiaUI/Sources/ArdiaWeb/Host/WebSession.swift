@@ -466,7 +466,7 @@ struct PendingSave {
   let origin: LoginOrigin
   let username: String
   let password: String
-  let profile: String?
+  let profile: String
   let heldAt: TimeInterval
 }
 
@@ -493,7 +493,7 @@ extension WebSession {
     Task { _ = try? await navigation.commitNavigation(commit) }
   }
 
-  func holdPendingSave(_ offer: SaveOffer, password: String, profile: String?) {
+  func holdPendingSave(_ offer: SaveOffer, password: String, profile: String) {
     let now = ProcessInfo.processInfo.systemUptime
     pendingSaves = pendingSaves.filter { now - $0.value.heldAt < LoginArming.keptFor }
     pendingSaves[offer.id] = PendingSave(origin: offer.origin, username: offer.username, password: password, profile: profile, heldAt: now)

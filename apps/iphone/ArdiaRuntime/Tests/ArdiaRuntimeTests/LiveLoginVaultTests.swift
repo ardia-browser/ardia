@@ -138,6 +138,7 @@ struct LiveLoginVaultTests {
     #expect(decide("work") == .update(profile: "work"))
     #expect(decide("home") == .save(profile: "home"))
     #expect(decide(nil) == .save(profile: "home"))
+    #expect(LiveLoginVault.decision(in: nil, space: "work", origin: origin, username: "w@example.com") == .none)
   }
 
   @Test("A password is saved to the profile its prompt was for")
@@ -158,14 +159,14 @@ struct LiveLoginVaultTests {
 }
 
 @MainActor private final class RecordingVault: LoginVault {
-  var onSave: (String?) -> Void = { _ in }
+  var onSave: (String) -> Void = { _ in }
   let offersToSave = true
 
   func logins(for origin: LoginOrigin) async -> [SavedLogin] { [] }
   func decide(origin: LoginOrigin, username: String, password: String) async -> SaveDecision { .none }
   func password(for login: SavedLogin, origin: LoginOrigin) async -> String? { nil }
 
-  func save(origin: LoginOrigin, username: String, password: String, profile: String?) async -> SaveOutcome {
+  func save(origin: LoginOrigin, username: String, password: String, profile: String) async -> SaveOutcome {
     onSave(profile)
     return .saved
   }

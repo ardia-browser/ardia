@@ -179,6 +179,7 @@ public final class AppModel {
           tabs = try core.apply(.select(id: previous), nowMs: wallClockMs())
         } catch {
           reportStorage(error)
+          followSpace(tabs.selectedId, false)
         }
       } else {
         followSpace(tabs.selectedId, false)

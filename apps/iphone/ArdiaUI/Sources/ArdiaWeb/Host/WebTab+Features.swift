@@ -144,7 +144,7 @@ extension WebTab {
       guard vault.offersToSave, !session.neverSave.contains(origin) else { return }
       Task { [weak self] in
         let decision = await vault.decide(origin: origin, username: username, password: password)
-        let profile: String?
+        let profile: String
         let isUpdate: Bool
         switch decision {
         case .none: return

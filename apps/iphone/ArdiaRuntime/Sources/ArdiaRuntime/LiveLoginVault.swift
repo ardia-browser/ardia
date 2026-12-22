@@ -105,10 +105,6 @@ public final class LiveLoginVault: LoginVault {
 
   public var offersToSave: Bool { enabled && offerToSave && sync.session != nil }
 
-  private func profile() -> ViewProfile? {
-    sync.view.flatMap { Self.profile(in: $0, space: currentSpace()) }
-  }
-
   nonisolated static func profile(in view: SyncView, space: String?) -> ViewProfile? {
     view.profiles.first { $0.syncId == space } ?? view.profiles.first(where: \.isDefault) ?? view.profiles.first
   }
@@ -140,18 +136,15 @@ public final class LiveLoginVault: LoginVault {
   }
 
   nonisolated static func decision(in view: SyncView?, space: String?, origin: String, username: String) -> SaveDecision {
-    guard let view, let profile = profile(in: view, space: space) else { return .save(profile: nil) }
+    guard let view, let profile = profile(in: view, space: space) else { return .none }
     let existing = logins(in: view, space: profile.syncId, origin: origin).contains { $0.login.username == username }
     return existing ? .update(profile: profile.syncId) : .save(profile: profile.syncId)
   }
 
-  private func profile(offered id: String?) -> ViewProfile? {
-    guard let id else { return profile() }
-    return sync.view?.profiles.first { $0.syncId == id }
-  }
-
-  public func save(origin: LoginOrigin, username: String, password: String, profile offered: String?) async -> SaveOutcome {
-    guard offersToSave, let session = sync.session, let profile = profile(offered: offered), let deviceId = sync.pairing?.deviceId else { return .failed }
+  public func save(origin: LoginOrigin, username: String, password: String, profile id: String) async -> SaveOutcome {
+    guard offersToSave, let session = sync.session, let profile = sync.view?.profiles.first(where: { $0.syncId == id }),
+      let deviceId = sync.pairing?.deviceId
+    else { return .failed }
     let entropy: Data
     do {
       entropy = try await sync.secrets.entropy(deviceId: deviceId, reason: String(localized: "Save your password"))

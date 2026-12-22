@@ -9,8 +9,10 @@ use serde_json::{Map, Value};
 
 use crate::plugins::defaults::{CONFIG_FILE, CONFIG_SETTING_KEYS, same_value};
 use excluded::EXCLUDED;
+use glyphs::{key_glyph, word_glyphs};
 
 mod excluded;
+mod glyphs;
 
 const MAX_PROVIDERS: usize = 32;
 const MAX_PROVIDER_ROWS: usize = 200;
@@ -370,57 +372,6 @@ pub(crate) fn launch_action_problem(entry: &str) -> Option<String> {
         }),
         _ => None,
     }
-}
-
-fn modifier_glyph(word: &str) -> Option<&'static str> {
-    Some(match word {
-        "cmd" | "command" => "⌘",
-        "opt" | "option" | "alt" => "⌥",
-        "ctrl" | "control" => "⌃",
-        "shift" => "⇧",
-        "fn" => "🌐",
-        _ => return None,
-    })
-}
-
-fn key_glyph(word: &str) -> Option<String> {
-    let lower = word.to_lowercase();
-    let named = match lower.as_str() {
-        "space" => "Space",
-        "tab" => "⇥",
-        "return" => "↩",
-        "escape" => "⎋",
-        "delete" => "⌫",
-        "up" => "↑",
-        "down" => "↓",
-        "left" => "←",
-        "right" => "→",
-        "home" => "↖",
-        "end" => "↘",
-        "pageup" => "⇞",
-        "pagedown" => "⇟",
-        _ => {
-            let digits = lower.strip_prefix('f')?;
-            let function = !digits.is_empty()
-                && digits.len() <= 2
-                && digits.chars().all(|c| c.is_ascii_digit());
-            return function.then(|| lower.to_uppercase());
-        }
-    };
-    Some(named.to_owned())
-}
-
-fn word_glyphs(text: &str) -> Option<String> {
-    let (words, key) = text.rsplit_once('+')?;
-    if key.is_empty() {
-        return None;
-    }
-    let mut glyphs = String::new();
-    for word in words.split('+') {
-        glyphs.push_str(modifier_glyph(&word.to_lowercase())?);
-    }
-    glyphs.push_str(&key_glyph(key).unwrap_or_else(|| key.to_owned()));
-    Some(glyphs)
 }
 
 pub fn parse_config_shortcut(text: &str) -> Option<Shortcut> {

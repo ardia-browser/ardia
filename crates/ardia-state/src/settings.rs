@@ -84,33 +84,6 @@ impl Settings {
     }
 }
 
-impl SleepUnusedTabsAfter {
-    pub const fn minutes(self) -> Option<u64> {
-        match self {
-            SleepUnusedTabsAfter::Never => None,
-            SleepUnusedTabsAfter::FiveMinutes => Some(5),
-            SleepUnusedTabsAfter::FifteenMinutes => Some(15),
-            SleepUnusedTabsAfter::ThirtyMinutes => Some(30),
-            SleepUnusedTabsAfter::OneHour => Some(60),
-            SleepUnusedTabsAfter::FourHours => Some(240),
-            SleepUnusedTabsAfter::TwelveHours => Some(720),
-            SleepUnusedTabsAfter::OneDay => Some(1440),
-        }
-    }
-}
-
-impl UnloadProfilesAfter {
-    pub const fn minutes(self) -> Option<u32> {
-        match self {
-            UnloadProfilesAfter::Never => None,
-            UnloadProfilesAfter::FiveMinutes => Some(5),
-            UnloadProfilesAfter::FifteenMinutes => Some(15),
-            UnloadProfilesAfter::OneHour => Some(60),
-            UnloadProfilesAfter::TwoHours => Some(120),
-        }
-    }
-}
-
 pub const INTERFACE_SCALE_MIN: f64 = 0.8;
 pub const INTERFACE_SCALE_MAX: f64 = 1.5;
 pub const TAB_CORNERS_MAX: f64 = 20.0;
@@ -295,6 +268,7 @@ fn empty_array() -> Value {
     Value::Array(Vec::new())
 }
 
+mod durations;
 mod serialization;
 pub use serialization::to_json;
 

@@ -3,7 +3,7 @@ package com.ardia.logins
 class CsvLogin(val origin: String, val username: String, val password: CharArray)
 
 sealed interface PasswordCsvRead {
-    class Logins(val logins: List<CsvLogin>, val skipped: Int) : PasswordCsvRead
+    class Logins(val logins: List<CsvLogin>, val skipped: Int, val overflow: Int) : PasswordCsvRead
 
     data object NotPasswords : PasswordCsvRead
 }
@@ -18,8 +18,8 @@ object PasswordCsv {
     private val PASSWORD_KEYS = listOf("password", "login_password", "pass")
 
     fun read(text: String): PasswordCsvRead {
-        val rows = rows(text)
-        val header = rows.firstOrNull()?.map { it.trim().lowercase() } ?: return PasswordCsvRead.NotPasswords
+        val rows = rows(text).iterator()
+        val header = if (rows.hasNext()) rows.next().map { it.trim().lowercase() } else return PasswordCsvRead.NotPasswords
         fun column(keys: List<String>) = keys.firstNotNullOfOrNull { key -> header.indexOf(key).takeIf { it >= 0 } }
         val url = column(URL_KEYS) ?: return PasswordCsvRead.NotPasswords
         val password = column(PASSWORD_KEYS) ?: return PasswordCsvRead.NotPasswords
@@ -28,17 +28,27 @@ object PasswordCsv {
         val logins = ArrayList<CsvLogin>()
         val seen = HashSet<Pair<String, String>>()
         var skipped = 0
-        for (row in rows.drop(1)) {
+        var overflow = 0
+        for (row in rows) {
             val formLogin = realm?.let(row::getOrNull).isNullOrEmpty()
             val login = if (formLogin) login(row.getOrNull(url), user?.let(row::getOrNull).orEmpty(), row.getOrNull(password)) else null
-            if (login != null && seen.add(login.origin to login.username)) {
-                logins += login
-            } else {
-                login?.password?.fill('\u0000')
+            if (login == null) {
                 skipped += 1
+                continue
             }
+            val key = login.origin to login.username
+            when {
+                key in seen -> skipped += 1
+                logins.size < LoginRows.MOST_LOGINS -> {
+                    seen += key
+                    logins += login
+                    continue
+                }
+                else -> overflow += 1
+            }
+            login.password.fill('\u0000')
         }
-        return PasswordCsvRead.Logins(logins, skipped)
+        return PasswordCsvRead.Logins(logins, skipped, overflow)
     }
 
     private fun login(url: String?, username: String, password: String?): CsvLogin? {
@@ -54,15 +64,14 @@ object PasswordCsv {
         return if (pathAt < 0) url.lowercase() else url.substring(0, pathAt).lowercase() + url.substring(pathAt)
     }
 
-    private fun rows(text: String): List<List<String>> {
-        val rows = ArrayList<List<String>>()
+    private fun rows(text: String): Sequence<List<String>> = sequence {
         var row = ArrayList<String>()
         val field = StringBuilder()
         var quoted = false
-        fun endRow() {
+        suspend fun SequenceScope<List<String>>.endRow() {
             row += field.toString()
             field.clear()
-            if (!(row.size == 1 && row[0].isEmpty())) rows += row
+            if (!(row.size == 1 && row[0].isEmpty())) yield(row)
             row = ArrayList()
         }
         val body = text.removePrefix("\uFEFF")
@@ -95,6 +104,5 @@ object PasswordCsv {
             }
         }
         if (field.isNotEmpty() || row.isNotEmpty()) endRow()
-        return rows
     }
 }

@@ -9,6 +9,7 @@ import com.ardia.sync.LoginImport
 import com.ardia.sync.LoginImportSink
 import com.ardia.sync.LoginImports
 import com.ardia.sync.LoginRoom
+import com.ardia.sync.LoginsShown
 import com.ardia.sync.SyncedLogin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
@@ -25,13 +26,16 @@ class PasswordImportTest {
 
     private class FakeSink(
         val capacity: Int = 64,
-        val publishes: (List<SyncedLogin>) -> Int = { it.size },
+        var view: LoginsShown = LoginsShown(emptySet(), LoginRoom(0, 0, false)),
+        val publishes: FakeSink.(List<SyncedLogin>) -> Int = { it.size },
         val alive: () -> Boolean = { true },
     ) : LoginImportSink {
         val batches = ArrayList<Int>()
         private var queued = 0
 
         override fun live() = alive()
+
+        override fun shown() = view
 
         override fun seal(login: CsvLogin) = SyncedLogin(login.origin, login.username, "sealed:${String(login.password)}")
 
@@ -44,7 +48,9 @@ class PasswordImportTest {
         override suspend fun publish(batch: List<SyncedLogin>): Int {
             batches += batch.size
             queued = 0
-            return publishes(batch)
+            val held = batch.take(publishes(batch))
+            view = LoginsShown(view.saved + held.map { it.origin to it.username }, held.fold(view.room, LoginRoom::plus))
+            return held.size
         }
     }
 
@@ -109,44 +115,55 @@ class PasswordImportTest {
     @Test
     fun publishesWheneverTheSyncQueueIsFull() = runTest {
         val sink = FakeSink(capacity = 64)
-        val result = LoginImports.run(csvLogins(150), emptySet(), empty, sink)
+        val result = LoginImports.run(csvLogins(150), sink)
         assertEquals(listOf(64, 64, 22), sink.batches)
         assertEquals(LoginImport(150, 0, 0, 0), result)
     }
 
     @Test
     fun leavesLoginsTheDesktopAlreadyHas() = runTest {
-        val sink = FakeSink()
-        val result = LoginImports.run(csvLogins(3), setOf("https://site2.example" to "u"), empty, sink)
+        val sink = FakeSink(view = LoginsShown(setOf("https://site2.example" to "u"), empty))
+        val result = LoginImports.run(csvLogins(3), sink)
         assertEquals(listOf(2), sink.batches)
         assertEquals(LoginImport(2, 1, 0, 0), result)
     }
 
     @Test
+    fun leavesADesktopLoginLearnedDuringTheImport() = runTest {
+        val sink = FakeSink(publishes = { batch ->
+            view = LoginsShown(view.saved + ("https://site65.example" to "u"), view.room)
+            batch.size
+        })
+        assertEquals(LoginImport(64, 1, 0, 0), LoginImports.run(csvLogins(65), sink))
+        assertEquals(listOf(64), sink.batches)
+    }
+
+    @Test
     fun stopsAtTheSyncedViewsRoom() = runTest {
-        val sink = FakeSink(capacity = 4)
-        val room = LoginRoom(LoginRows.MOST_LOGINS - 10, 0, false)
-        assertEquals(LoginImport(10, 0, 20, 0), LoginImports.run(csvLogins(30), emptySet(), room, sink))
+        val sink = FakeSink(capacity = 4, view = LoginsShown(emptySet(), LoginRoom(LoginRows.MOST_LOGINS - 10, 0, false)))
+        assertEquals(LoginImport(10, 0, 20, 0), LoginImports.run(csvLogins(30), sink))
     }
 
     @Test
     fun stopsAtTheSyncedViewsByteRoom() = runTest {
         val twoLogins = csvLogins(2).sumOf { LoginRows.charge(it.origin, it.username, "sealed:${String(it.password)}") }
-        val room = LoginRoom(0, LoginRows.MOST_LOGIN_BYTES.toLong() - twoLogins, false)
-        assertEquals(LoginImport(2, 0, 3, 0), LoginImports.run(csvLogins(5), emptySet(), room, FakeSink()))
+        val sink = FakeSink(view = LoginsShown(emptySet(), LoginRoom(0, LoginRows.MOST_LOGIN_BYTES.toLong() - twoLogins, false)))
+        assertEquals(LoginImport(2, 0, 3, 0), LoginImports.run(csvLogins(5), sink))
     }
 
     @Test
-    fun importsNothingIntoATruncatedView() = runTest {
-        val sink = FakeSink()
-        assertEquals(LoginImport(0, 0, 5, 0), LoginImports.run(csvLogins(5), emptySet(), LoginRoom(0, 0, true), sink))
-        assertEquals(emptyList<Int>(), sink.batches)
+    fun stopsWhenTheSyncedViewIsTruncatedMidImport() = runTest {
+        val sink = FakeSink(publishes = { batch ->
+            view = LoginsShown(view.saved, view.room.copy(truncated = true))
+            batch.size
+        })
+        assertEquals(LoginImport(64, 0, 36, 0), LoginImports.run(csvLogins(100), sink))
     }
 
     @Test
     fun stopsWhenABatchIsNotConfirmed() = runTest {
         val sink = FakeSink(publishes = { it.size - 1 })
-        val result = LoginImports.run(csvLogins(100), emptySet(), empty, sink)
+        val result = LoginImports.run(csvLogins(100), sink)
         assertEquals(listOf(64), sink.batches)
         assertEquals(LoginImport(63, 0, 0, 37), result)
     }
@@ -154,16 +171,25 @@ class PasswordImportTest {
     @Test
     fun keepsTheConfirmedCountWhenSyncClosesMidImport() = runTest {
         val reached = ArrayList<LoginImport>()
-        val sink = FakeSink(publishes = { batch -> if (reached.size > 1) throw CancellationException() else batch.size })
-        runCatching { LoginImports.run(csvLogins(100), emptySet(), empty, sink, reached::add) }
+        val sink = FakeSink(publishes = { batch -> if (reached.isNotEmpty()) throw CancellationException() else batch.size })
+        runCatching { LoginImports.run(csvLogins(100), sink, reached::add) }
         assertEquals(LoginImport(64, 0, 0, 36), reached.last())
     }
 
     @Test
     fun stopsWhenTheQueueRefusesEverything() = runTest {
         val sink = FakeSink(capacity = 0)
-        assertEquals(LoginImport(0, 0, 0, 5), LoginImports.run(csvLogins(5), emptySet(), empty, sink))
+        assertEquals(LoginImport(0, 0, 0, 5), LoginImports.run(csvLogins(5), sink))
         assertEquals(emptyList<Int>(), sink.batches)
+    }
+
+    @Test
+    fun keepsAtMostThePhonesLoginsFromAFile() {
+        val rows = (0..LoginRows.MOST_LOGINS).joinToString("") { "https://site$it.example/,u,p\n" }
+        val read = logins("url,username,password\n$rows" + ",\n".repeat(100_000))
+        assertEquals(LoginRows.MOST_LOGINS, read.logins.size)
+        assertEquals(1, read.overflow)
+        assertEquals(100_000, read.skipped)
     }
 
     @Test

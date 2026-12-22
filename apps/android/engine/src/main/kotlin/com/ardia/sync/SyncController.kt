@@ -113,10 +113,13 @@ class SyncController private constructor(private val app: Context, private val c
         val profile = shown.profiles.firstOrNull { it.isDefault } ?: shown.profiles.firstOrNull() ?: return null
         val owner = profile.loginsOwner ?: profile.syncId
         val keys = runCatching { link.keys() }.getOrNull() ?: return null
-        val saved = shown.owners.firstOrNull { it.owner == owner }?.logins.orEmpty().mapTo(HashSet()) { it.origin to it.username }
-        val room = LoginRoom.of(shown.owners.flatMap { it.logins }, shown.truncated)
-        return LoginImports.run(logins, saved, room, object : LoginImportSink {
+        return LoginImports.run(logins, object : LoginImportSink {
             override fun live() = !closed && active === this@SyncController
+
+            override fun shown() = views.value?.let { view ->
+                val saved = view.owners.firstOrNull { it.owner == owner }?.logins.orEmpty().mapTo(HashSet()) { it.origin to it.username }
+                LoginsShown(saved, LoginRoom.of(view.owners.flatMap { it.logins }, view.truncated))
+            }
 
             override fun seal(login: CsvLogin) =
                 runCatching { SyncedLogin(login.origin, login.username, keys.sealPasswordChars(login.password, login.origin, login.username)) }.getOrNull()

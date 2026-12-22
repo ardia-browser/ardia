@@ -5886,12 +5886,12 @@ impl BrowserWindowView {
             window,
             cx,
         );
-        let site_anchor = |popover: &Popover| {
-            toolbar_popovers::site_anchor_for(&chrome, active.as_ref(), popover)
-        };
+        let site_anchor =
+            |popover: &Popover| crate::site::render::toolbar_button_anchor(&chrome, popover);
         let site_panels = crate::popovers::closing::site_panels(
             self.window_id.as_str(),
             presentation.gpui,
+            active.as_ref().map(|tab| &tab.id),
             presentation.gpui.and_then(site_anchor),
             matches!(presentation.immediate, Some(Popover::SiteControls)),
             crate::sidebar::motion_clock::now_in(cx),
@@ -6387,12 +6387,8 @@ impl BrowserWindowView {
             view: self,
             chrome: &chrome,
             state: &state,
-            active: active.as_ref(),
             page,
             sidebar_toggle,
-        };
-        let site_layer = |popover: &Popover, exit: f32, anchor, open: bool| {
-            site_ctx.layer(popover, exit, anchor, open)
         };
         let body = body
             .when_some(
@@ -6566,24 +6562,22 @@ impl BrowserWindowView {
             ))
             .children(
                 [
-                    (site_panels.leaving, site_panels.leaving_anchor, false),
-                    (
-                        site_panels.active,
-                        site_panels.active_anchor,
-                        site_panels.active_open,
-                    ),
+                    (site_panels.leaving, false),
+                    (site_panels.active, site_panels.active_open),
                 ]
                 .into_iter()
-                .filter_map(|(panel, anchor, open)| {
-                    let (popover, progress) = panel?;
-                    site_layer(&popover, progress, anchor, open)
+                .filter_map(|(panel, open)| {
+                    let (panel, progress) = panel?;
+                    site_ctx.layer(&panel.popover, &panel.owner, progress, panel.anchor, open)
                 }),
             )
             .when_some(popover, |this, popover| match popover {
                 Popover::Downloads => this,
                 popover if crate::site::render::fades_when_closed(&popover) => this,
                 Popover::BlockedPopups | Popover::Custom(_) => {
-                    this.children(site_layer(&popover, 1.0, site_anchor(&popover), true))
+                    this.children(active.as_ref().and_then(|tab| {
+                        site_ctx.layer(&popover, &tab.id, 1.0, site_anchor(&popover), true)
+                    }))
                 }
                 Popover::Cast(tab, _)
                     if active

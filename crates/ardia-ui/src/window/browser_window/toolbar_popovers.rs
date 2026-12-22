@@ -6,9 +6,9 @@ use gpui::{Bounds, Context, Pixels, Point, Window};
 
 use super::BrowserWindowView;
 use crate::msg::MenuTarget;
-use crate::popovers::closing::SitePanelAnchor;
 use crate::window::chrome::Chrome;
 use crate::window::hover_hold::{self, ToolbarPopoverAnchor};
+use crate::window::layout::Rect;
 
 impl BrowserWindowView {
     pub(super) fn reconcile_toolbar_popover(
@@ -218,24 +218,11 @@ impl BrowserWindowView {
     }
 }
 
-pub(super) fn site_anchor_for(
-    chrome: &Chrome<'_>,
-    active: Option<&Arc<ardia_state::tabs::Tab>>,
-    popover: &Popover,
-) -> Option<SitePanelAnchor> {
-    let bounds = crate::site::render::toolbar_button_anchor(chrome, popover)?;
-    Some(SitePanelAnchor {
-        tab: active?.id.clone(),
-        bounds,
-    })
-}
-
 pub(super) struct SiteLayerContext<'a> {
     pub(super) view: &'a BrowserWindowView,
     pub(super) chrome: &'a Chrome<'a>,
     pub(super) state: &'a BrowserState,
-    pub(super) active: Option<&'a Arc<ardia_state::tabs::Tab>>,
-    pub(super) page: crate::window::layout::Rect,
+    pub(super) page: Rect,
     pub(super) sidebar_toggle: bool,
 }
 
@@ -243,15 +230,12 @@ impl SiteLayerContext<'_> {
     pub(super) fn layer(
         &self,
         popover: &Popover,
+        owner: &TabId,
         exit: f32,
-        anchor: Option<SitePanelAnchor>,
+        anchor: Option<Rect>,
         open: bool,
     ) -> Option<gpui::AnyElement> {
-        let tab = match &anchor {
-            Some(anchor) => self.state.tab(anchor.tab.as_str()),
-            None => self.active,
-        };
-        tab.and_then(|tab| {
+        self.state.tab(owner.as_str()).and_then(|tab| {
             crate::site::render::popover_layer(
                 self.chrome,
                 &self.view.site,
@@ -265,7 +249,7 @@ impl SiteLayerContext<'_> {
                         .view
                         .overlay_stage
                         .shift(&crate::window::overlay_stage::StageKey::Zoom),
-                    toolbar_anchor: anchor.map(|anchor| anchor.bounds),
+                    toolbar_anchor: anchor,
                     open,
                 },
             )

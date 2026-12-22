@@ -730,7 +730,10 @@ mod tests {
         assert!(!single.timed_out);
         assert_eq!(single.listing.pending, Vec::<String>::new());
         assert_eq!(single.listing.damaged.len(), 1);
-        assert_eq!(single.listing.damaged[0].0, "aaaaaaaaaaaaaaaaaaaaaaaaaa");
+        assert_eq!(
+            single.listing.damaged.first().map(|entry| entry.0.as_str()),
+            Some("aaaaaaaaaaaaaaaaaaaaaaaaaa")
+        );
 
         let folder2 = MemoryFolder::new();
         let vault2 = Vault {
@@ -757,7 +760,10 @@ mod tests {
         let first = vault2.read("global", &[])?;
         assert!(!first.timed_out);
         assert_eq!(first.listing.damaged.len(), 1);
-        assert_eq!(first.listing.damaged[0].0, "aaaaaaaaaaaaaaaaaaaaaaaaaa");
+        assert_eq!(
+            first.listing.damaged.first().map(|entry| entry.0.as_str()),
+            Some("aaaaaaaaaaaaaaaaaaaaaaaaaa")
+        );
         assert_eq!(
             first.listing.pending,
             vec!["bbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned()]
@@ -767,7 +773,10 @@ mod tests {
         assert!(!second.timed_out);
         assert_eq!(second.listing.pending, Vec::<String>::new());
         assert_eq!(second.listing.damaged.len(), 1);
-        assert_eq!(second.listing.damaged[0].0, "bbbbbbbbbbbbbbbbbbbbbbbbbb");
+        assert_eq!(
+            second.listing.damaged.first().map(|entry| entry.0.as_str()),
+            Some("bbbbbbbbbbbbbbbbbbbbbbbbbb")
+        );
         Ok(())
     }
 

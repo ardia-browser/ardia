@@ -1396,8 +1396,8 @@ test("Mac release checkouts omit unrelated media and skip release videos before 
       "packages/sync/sync.md",
       "scripts/benchmarks/desktop/speedometer.mjs",
       "scripts/agent/run",
-      "spec/dia-spec.md",
-      "infra/README.md",
+      "spec/example.md",
+      "infra/example.md",
     ];
     assert.deepEqual(bootstrap(id, [...setup, "crates/ardia-app/src/control_ops/features.rs", ...excluded]), setup);
     assert.deepEqual(selected(id, [...required, ...excluded]), required);

@@ -1351,7 +1351,7 @@ test("appcast generation and Intel launch check out their scripts without build 
   assert.deepEqual(selected("intel-launch", [...launch, ...excluded]), launch);
 });
 
-test("Mac release checkouts omit unrelated media and restore referenced videos before building", (t) => {
+test("Mac release checkouts omit unrelated media and skip release videos before building", (t) => {
   const { jobs } = YAML.parse(workflow("release.yml"));
   const bootstrap = sparseSelection(t, (id) => jobs[id].steps.find((s) => s.uses?.startsWith("actions/checkout@")).with);
   const selected = sparseSelection(t, (id) => ({
@@ -1385,7 +1385,8 @@ test("Mac release checkouts omit unrelated media and restore referenced videos b
     assert.match(steps[start].run, /start_bg sources .*printenv RELEASE_SOURCES \| git sparse-checkout set --no-cone --stdin/);
     assert.equal(steps[start].if, "steps.paths.outcome == 'success'");
     assert.ok(steps.findIndex((s) => s.run?.includes("start_bg engine")) < start && start < steps.findIndex((s) => s.id === "rustup-cache"));
-    assert.ok(steps.findIndex((s) => s.id === "metal") < finish && finish < video && video < steps.findIndex((s) => s.name === "Build"));
+    assert.equal(video, -1, `${id} skips release videos`);
+    assert.ok(steps.findIndex((s) => s.id === "metal") < finish && finish < steps.findIndex((s) => s.name === "Build"));
     assert.match(steps[finish].run, /wait_bg sources[\s\S]*gpui-cache-times\.py" restore[\s\S]*p_times=\$![\s\S]*wait "\$p_times"/);
   }
 });

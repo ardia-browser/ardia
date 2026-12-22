@@ -61,6 +61,14 @@ pub fn partners_active(c: &crate::window::chrome::Chrome, tab: &ardia_state::Tab
     split_partner(c.state, c.active.map(|active| &active.id), tab)
 }
 
+pub fn row_selected(
+    c: &crate::window::chrome::Chrome,
+    tab: &ardia_state::TabId,
+    active: bool,
+) -> bool {
+    !active && (c.is_selected(tab) || partners_active(c, tab))
+}
+
 pub fn tile_selected(
     c: &crate::window::chrome::Chrome,
     tab: &ardia_state::TabId,

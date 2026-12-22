@@ -170,9 +170,7 @@ fn faces(
 ) -> Vec<(f32, f32, f32, f32, gpui::Background, f32)> {
     let element = browser.bounds(cx, selector).expect("drawn");
     let (quads, scale) = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
+        .update_window(browser.handle.into(), |_, window, _| {
             (window.painted_quads(), window.scale_factor())
         })
         .expect("the window is open");
@@ -239,5 +237,72 @@ fn a_top_app_split_with_a_tab_draws_the_other_pane_as_part_of_the_selection(
     assert_ne!(
         partner, control,
         "the tab in the split draws apart from an idle row"
+    );
+}
+
+struct MixedSplit {
+    app: TabId,
+    page: TabId,
+    idle_tile: TabId,
+    idle_row: TabId,
+    outside: TabId,
+}
+
+fn mixed_split(browser: &Browser, cx: &mut TestAppContext) -> MixedSplit {
+    let tiles = top_apps(browser, cx, &["https://app.test/", "https://idle.test/"]);
+    let page = browser.new_tab(cx, "https://page.test/");
+    let idle_row = browser.new_tab(cx, "https://idle-row.test/");
+    let outside = browser.new_tab(cx, "https://outside.test/");
+    split(browser, cx, &[&tiles[0], &page]);
+    MixedSplit {
+        app: tiles[0].clone(),
+        page,
+        idle_tile: tiles[1].clone(),
+        idle_row,
+        outside,
+    }
+}
+
+#[gpui::test]
+fn switching_away_from_a_split_clears_the_mark_on_its_row(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tabs = mixed_split(&browser, cx);
+    let (row, idle) = (
+        selector("tab-row", tabs.page.as_str()),
+        selector("tab-row", tabs.idle_row.as_str()),
+    );
+    focus(&browser, cx, &tabs.app);
+    assert_ne!(faces(&browser, cx, row), faces(&browser, cx, idle));
+    browser.activate_tab(cx, &tabs.outside);
+    assert_eq!(
+        faces(&browser, cx, row),
+        faces(&browser, cx, idle),
+        "the row draws idle once its split is off screen"
+    );
+}
+
+#[gpui::test]
+fn switching_away_from_a_split_clears_the_mark_on_its_tile(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tabs = mixed_split(&browser, cx);
+    let (tile, idle) = (
+        selector("tile", tabs.app.as_str()),
+        selector("tile", tabs.idle_tile.as_str()),
+    );
+    let sorted = |browser: &Browser, cx: &mut TestAppContext, selector: &'static str| {
+        let mut shapes: Vec<String> = faces(browser, cx, selector)
+            .iter()
+            .map(|face| format!("{face:?}"))
+            .collect();
+        shapes.sort();
+        shapes
+    };
+    focus(&browser, cx, &tabs.page);
+    assert_ne!(sorted(&browser, cx, tile), sorted(&browser, cx, idle));
+    browser.activate_tab(cx, &tabs.outside);
+    assert_eq!(
+        sorted(&browser, cx, tile),
+        sorted(&browser, cx, idle),
+        "the tile draws idle once its split is off screen"
     );
 }

@@ -293,7 +293,9 @@ fn empty_array() -> Value {
     Value::Array(Vec::new())
 }
 
+mod kept_rows;
 mod serialization;
+pub use kept_rows::KeptRows;
 pub use serialization::to_json;
 
 fn parse_value<T: DeserializeOwned>(value: &Value, valid: fn(&T) -> bool) -> Option<T> {
@@ -316,6 +318,7 @@ macro_rules! settings {
         #[derive(Clone, Debug, PartialEq)]
         pub struct Settings {
             $(pub $field: $ty,)+
+            pub kept_rows: KeptRows,
             pub extra: Fields,
         }
 
@@ -323,7 +326,7 @@ macro_rules! settings {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 use serde::ser::SerializeMap;
                 let mut map = serializer.serialize_map(None)?;
-                $(map.serialize_entry($key, &to_json(&self.$field))?;)+
+                $(map.serialize_entry($key, &self.with_kept_rows($key, to_json(&self.$field)))?;)+
                 for (key, value) in &self.extra {
                     if !matches!(key.as_str(), $($key)|+) {
                         map.serialize_entry(key, value)?;
@@ -335,7 +338,7 @@ macro_rules! settings {
 
         impl Default for Settings {
             fn default() -> Self {
-                Settings { $($field: $default,)+ extra: Fields::new() }
+                Settings { $($field: $default,)+ kept_rows: KeptRows::new(), extra: Fields::new() }
             }
         }
 
@@ -620,7 +623,7 @@ impl Settings {
                 }
             }
         }
-        settings.keep_site_shortcuts_off_engines();
+        settings.read_search_lists(fields);
         if fields.get("hideBookmarksBarImport") == Some(&Value::Bool(true)) {
             settings.bookmarks_import_dismissed = true;
         }
@@ -754,10 +757,6 @@ impl Settings {
         } else {
             self.split_link_modifier
         }
-    }
-
-    pub fn to_value(&self) -> Value {
-        Value::Object(self.to_fields())
     }
 
     pub fn apply(

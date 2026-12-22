@@ -86,6 +86,7 @@ mod tidy_undo;
 mod tile_folders;
 mod top_app_mirror;
 mod top_app_split_copies;
+mod unreadable_searches;
 mod window_frames;
 mod window_hand_over_folders;
 mod window_hand_over_pins;

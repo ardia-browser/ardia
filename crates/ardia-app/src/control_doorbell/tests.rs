@@ -16,7 +16,22 @@ fn a_closed_write_half_has_left_but_only_a_full_close_has_hung_up() {
     assert!(!peer_hung_up(&ours), "it still waits for the answer");
     drop(theirs);
     assert!(peer_left(&ours));
-    assert!(peer_hung_up(&ours), "nobody is left to answer");
+    assert!(
+        hung_up_once_inherited_copies_close(&ours),
+        "nobody is left to answer"
+    );
+}
+
+#[cfg(unix)]
+fn hung_up_once_inherited_copies_close(ours: &Stream) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while !peer_hung_up(ours) {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    true
 }
 
 #[test]
@@ -260,6 +275,36 @@ fn an_ask_stopped_by_turning_control_off_counts_under_the_consent_of_that_write(
     );
     assert!(gate.state.lock().doorbell.open_asks().is_empty());
     assert_eq!(stopped(), 0, "control was turned off while sharing was off");
+}
+
+#[test]
+fn an_ask_another_app_stops_at_the_same_time_never_counts_in_a_labs_period() {
+    let lab = crate::race_lab::Lab::new(crate::race_lab::LabOptions {
+        telemetry: true,
+        ..crate::race_lab::LabOptions::default()
+    });
+    let field = doorbell_outcome_field(Outcome::Stopped).expect("stops are counted");
+    let period = ardia_telemetry::consent_now();
+    assert!(period.is_some());
+    let _ = ardia_telemetry::counts::take(period.as_ref());
+    std::thread::spawn(|| {
+        let (app, gate) = settling_rig();
+        let a = peer("a");
+        let _ = asked(gate.state.lock().doorbell.ring(
+            1,
+            &a,
+            a.approval_key(),
+            token(1),
+            now_seconds(),
+        ));
+        app.retire_control_programs();
+        assert!(gate.state.lock().doorbell.open_asks().is_empty());
+    })
+    .join()
+    .expect("the other app");
+    let counts = ardia_telemetry::counts::take(period.as_ref());
+    assert_eq!(counts.get(field), None);
+    drop(lab);
 }
 
 #[test]

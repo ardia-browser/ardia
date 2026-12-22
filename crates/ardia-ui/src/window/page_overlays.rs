@@ -68,6 +68,7 @@ pub const AGENT_EDGE: f32 = 2.0;
 pub struct ControlCaller {
     pub name: String,
     pub app: Option<String>,
+    pub title: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -85,11 +86,13 @@ pub fn control_line(caller: Option<&ControlCaller>) -> (String, String, String) 
             String::new(),
             " is controlling Ardia".to_owned(),
         ),
-        Some(caller) => (
-            String::new(),
-            caller.name.clone(),
-            " is controlling Ardia".to_owned(),
-        ),
+        Some(caller) => {
+            let suffix = match caller.title.as_deref() {
+                Some(title) if !title.is_empty() => format!(" is controlling Ardia — {title}"),
+                _ => " is controlling Ardia".to_owned(),
+            };
+            (String::new(), caller.name.clone(), suffix)
+        }
     }
 }
 
@@ -245,7 +248,7 @@ pub const LOADING_GLOW_HEIGHT: f32 = 48.0;
 pub const LOADING_GLOW_EDGE_SHARE: f32 = 0.4;
 
 pub fn loading_glow_room(layout: &ChromeLayout, toolbar_collapsed: bool) -> bool {
-    let field_in_toolbar = layout.toolbar > 0.0 && !toolbar_collapsed;
+    let field_in_toolbar = layout.toolbar_row > 0.0 && !toolbar_collapsed;
     let field_in_sidebar = layout.sidebar_field && layout.sidebar.is_some();
     !field_in_toolbar && !field_in_sidebar
 }
@@ -398,18 +401,8 @@ pub fn fit_left(want: f32, room: f32, width: f32) -> f32 {
     want.min(room - width - space::M).max(space::M)
 }
 
-pub const MAX_DROPPED_TABS: usize = 50;
-
 pub fn file_url(path: &std::path::Path) -> Option<String> {
     ardia_state::omnibox::local_file::local_file_url_of_path(path.to_str()?)
-}
-
-pub fn dropped_urls(paths: &[std::path::PathBuf]) -> Vec<String> {
-    paths
-        .iter()
-        .filter_map(|path| file_url(path))
-        .take(MAX_DROPPED_TABS)
-        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -518,7 +511,7 @@ fn read_link_file(path: &std::path::Path) -> Option<String> {
 pub fn dropped_file_entries(paths: &[std::path::PathBuf]) -> Vec<DroppedEntry> {
     paths
         .iter()
-        .take(MAX_DROPPED_TABS)
+        .take(crate::sidebar::drag::MAX_DROPPED_TABS)
         .filter_map(|path| {
             let url = file_url(path)?;
             if is_link_file(path) {
@@ -539,7 +532,7 @@ pub fn dropped_entries(items: &gpui::ExternalItems, any_text: bool) -> Vec<Dropp
         .urls()
         .iter()
         .filter_map(|url| web_url(url))
-        .take(MAX_DROPPED_TABS)
+        .take(crate::sidebar::drag::MAX_DROPPED_TABS)
         .map(DroppedEntry::Url)
         .collect();
     if !links.is_empty() {
@@ -2381,9 +2374,30 @@ mod tests {
             caller: Some(ControlCaller {
                 name: "Agent".into(),
                 app: None,
+                title: Some("Settings QA".into()),
             }),
             hidden: false,
         };
+        assert_eq!(
+            control_line(on.caller.as_ref()),
+            (
+                String::new(),
+                "Agent".to_owned(),
+                " is controlling Ardia — Settings QA".to_owned()
+            )
+        );
+        assert_eq!(
+            control_line(Some(&ControlCaller {
+                name: "Agent".into(),
+                app: None,
+                title: None,
+            })),
+            (
+                String::new(),
+                "Agent".to_owned(),
+                " is controlling Ardia".to_owned()
+            )
+        );
         pill.sync(&on, false, start);
         assert!(pill.live);
         assert_eq!(pill.shown.as_ref().map(|s| s.connected), Some(true));
@@ -2701,22 +2715,6 @@ mod tests {
     }
 
     #[test]
-    fn dropped_files_become_file_urls() {
-        let paths = vec![
-            std::path::PathBuf::from("/Users/me/My File#1.html"),
-            std::path::PathBuf::from("relative.txt"),
-        ];
-        assert_eq!(
-            dropped_urls(&paths),
-            vec!["file:///Users/me/My%20File%231.html".to_owned()]
-        );
-        let many: Vec<_> = (0..60)
-            .map(|i| std::path::PathBuf::from(format!("/f{i}")))
-            .collect();
-        assert_eq!(dropped_urls(&many).len(), MAX_DROPPED_TABS);
-    }
-
-    #[test]
     fn the_command_bar_shows_once_over_each_empty_card() {
         let mut overlays = PaneOverlays::default();
         assert!(overlays.first_time_over_empty_card(&TabId::new("a")));
@@ -2795,7 +2793,7 @@ mod tests {
             titled_by_desktop: false,
             page_full_screen: false,
             has_sidebar: true,
-            field_hidden: true,
+            address: crate::window::layout::AddressChrome::Bare,
             window_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
             window_edge_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
         })
@@ -2809,6 +2807,11 @@ mod tests {
         let arc_minimal = minimal_layout_of(EffectiveLayout::ArcSidebar);
         assert!(arc_minimal.sidebar.is_some() && !arc_minimal.sidebar_field);
         assert!(loading_glow_room(&arc_minimal, false));
+        for kind in [EffectiveLayout::ArcSidebar, EffectiveLayout::TopStrip] {
+            let mut under_bars = minimal_layout_of(kind);
+            under_bars.toolbar += crate::bookmarks_bar::fit::HEIGHT;
+            assert!(loading_glow_room(&under_bars, false), "{kind:?}");
+        }
         let arc_hidden = layout_of(EffectiveLayout::ArcSidebar, 0.0, 0.0);
         assert!(loading_glow_room(&arc_hidden, false));
         let toolbar = layout_of(EffectiveLayout::Sidebar, 1.0, 0.0);

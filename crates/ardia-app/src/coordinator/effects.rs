@@ -61,6 +61,7 @@ pub enum ShellEffect {
     PluginPageMenu(TabId),
     InstallMenu,
     Copy(String),
+    CopyImage(Vec<u8>),
     Quit,
     WindowsRanOut,
     SyntheticInput {
@@ -103,7 +104,9 @@ pub enum ShellEffect {
     ShowAbout,
     MinimizeAll,
     ArrangeInFront,
-    ToggleLittleSearch,
+    ToggleLittleSearch {
+        activation: Option<String>,
+    },
     TrimMemory,
 }
 

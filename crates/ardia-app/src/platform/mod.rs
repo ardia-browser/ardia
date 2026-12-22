@@ -54,9 +54,6 @@ pub(crate) mod full_screen_menu_bar;
 #[cfg(test)]
 #[path = "../mouse_gestures/dispatch.rs"]
 mod gesture_dispatch;
-#[path = "../global_hotkey/platform.rs"]
-pub(crate) mod global_hotkey;
-#[cfg(test)]
 #[path = "../global_hotkey/shortcut.rs"]
 mod global_shortcut;
 #[path = "../gpu_access/platform.rs"]
@@ -93,8 +90,6 @@ pub mod menu_swatch;
 pub(crate) mod mouse_gestures;
 #[path = "../mouse_shortcuts/platform.rs"]
 pub(crate) mod mouse_shortcuts;
-#[path = "../menu_bridge/native.rs"]
-pub mod native_menu;
 #[path = "../native_ui/shell/platform.rs"]
 pub(crate) mod native_shell;
 #[path = "../native_ui/platform.rs"]
@@ -138,8 +133,6 @@ pub(crate) mod recovery_kit;
 #[cfg(all(test, unix))]
 #[path = "../relaunch/bundle.rs"]
 pub(crate) mod relaunch_bundle;
-#[path = "../screen_capture/platform.rs"]
-pub(crate) mod screen_capture;
 #[path = "../scripting.rs"]
 pub mod scripting;
 #[path = "../scroll_bars/platform.rs"]
@@ -210,7 +203,7 @@ pub(crate) mod webkit {
 }
 
 pub(crate) use backend::*;
-pub use backend::{os_secrets, updater};
+pub use backend::{native_menu, os_secrets, updater};
 
 pub(crate) fn gpui_window_handle(window: &gpui::Window) -> ardia_platform::HostWindowHandle {
     ardia_platform::HostWindowHandle::from_raw(window.window_handle().window_id().as_u64() as usize)

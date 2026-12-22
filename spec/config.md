@@ -50,6 +50,14 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   `websiteEngines`, `protectedVideoInWebKit`, `offerWebKitForProtectedVideo`, `engineSwitchKeepsPage`,
   `engineSwitchAsksAboutUnsavedWork`, `engineSwitchCarriesSiteData`, `webKitFraudWarnings`. `searchEngine` must name an engine that already exists (built in, or
   one the user added in Settings).
+- `switchToExistingTab` controls **Settings › Tabs › Links › Switch to existing tabs**. It defaults to `off`.
+  Use `sameWindow` to look for an open tab in the link’s destination window or `everywhere` to include other
+  windows in the same profile and container. Links routed to Peek, Little Ardia or installed apps keep their usual
+  behavior. A window specified by a `link.opening` hook limits the search to that window. A URL rewritten by a
+  `tab.opening` hook requires an exact match.
+  For ordinary links, a page that adds a query within ten seconds of opening without adding a history entry can
+  still match its original address. Changing the path, query or fragment route (such as `#/inbox`) ends that match.
+  Jumping to a section of the same page keeps it.
 - `interfaceScale` (0.8 to 1.5 in steps of 0.05, default 1; this Mac only, not synced) is Settings › Appearance ›
   Interface size: it scales the whole app's UI, not web pages, and applies live.
 - `sidebarTextSize` (`default`, `large`, `larger`, or a whole number of points from 11 to 20; this Mac only, not
@@ -107,9 +115,9 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
 - `theme` is a theme name (`^[a-z0-9][a-z0-9_-]*$`, the file `themes/<name>.json`) or `null`. A bad value, or a
   `config.json` that doesn't parse, keeps the theme that is showing.
 - `sidebarMediaControls` (the sidebar's media card and a pinned tab's media controls) and `adaptTextToColor`
-  (an edited theme colour's text follows its colours), both `true` by default, `pageScrollBars` (`"system"`
-  by default, following the OS, or `"thin"` for slim overlay scroll bars even with a mouse plugged in, except
-  when macOS is set to show scroll bars Always)
+  (an edited theme colour's text follows its colours), both `true` by default, `pageScrollBars` (`"thin"`
+  by default, slim overlay scroll bars even with a mouse plugged in, except when macOS is set to show scroll
+  bars Always, or `"system"` to follow the OS; only macOS applies it, Linux and Windows pages always follow the OS)
   and `bookmarksImportDismissed` have no row in Settings. They keep a choice made in 0.2.46, whose Settings had
   them (the last as `hideBookmarksBarImport`); this file is the way to change them now.
 - `addressBarAction` (`"copyLink"` by default, or `"bookmark"`, `"share"`, `"findOnPage"`) is Settings ›

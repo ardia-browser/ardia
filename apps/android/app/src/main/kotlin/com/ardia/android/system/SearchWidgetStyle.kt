@@ -235,11 +235,23 @@ object SearchWidgetStyleStore {
     }
 
     @Synchronized
-    fun update(context: Context, appWidgetId: Int, change: (SearchWidgetStyle) -> SearchWidgetStyle): Boolean {
+    fun update(context: Context, appWidgetId: Int, change: (SearchWidgetStyle) -> SearchWidgetStyle): SearchWidgetSaveResult {
         val prefs = preferences(context)
-        if (!update(prefs, appWidgetId, { ArdiaWidgets.isSearchWidget(context, appWidgetId) }, change)) return false
-        SearchWidgetRetry.enqueue(context, appWidgetId, replace = true)
-        return true
+        val result = update(prefs, appWidgetId, { ArdiaWidgets.isSearchWidget(context, appWidgetId) }, change)
+        if (result == SearchWidgetSaveResult.Saved) SearchWidgetRetry.enqueue(context, appWidgetId, replace = true)
+        return result
+    }
+
+    @Synchronized
+    fun ensureSaved(context: Context, appWidgetId: Int): Boolean {
+        val prefs = preferences(context)
+        return ensureSaved(prefs, appWidgetId) { ArdiaWidgets.isSearchWidget(context, appWidgetId) }
+    }
+
+    @Synchronized
+    internal fun ensureSaved(prefs: SharedPreferences, appWidgetId: Int, isBound: () -> Boolean): Boolean {
+        if (uncommitted[prefs]?.contains(appWidgetId) != true) return true
+        return update(prefs, appWidgetId, isBound) { it } != SearchWidgetSaveResult.Failed
     }
 
     @Synchronized
@@ -248,23 +260,23 @@ object SearchWidgetStyleStore {
         appWidgetId: Int,
         isBound: () -> Boolean,
         change: (SearchWidgetStyle) -> SearchWidgetStyle,
-    ): Boolean {
-        if (!isBound()) return false
+    ): SearchWidgetSaveResult {
+        if (!isBound()) return SearchWidgetSaveResult.Unchanged
         val key = key(appWidgetId)
         val latest = SearchWidgetStyle.fromJson(prefs.getString(key, null))
         val next = change(latest).normalized
         val retryNeeded = uncommitted[prefs]?.contains(appWidgetId) == true
-        if (next == latest && !retryNeeded) return false
+        if (next == latest && !retryNeeded) return SearchWidgetSaveResult.Unchanged
         val committed = prefs.edit()
             .putString(key, next.toJson())
             .putString(PENDING + appWidgetId, UUID.randomUUID().toString())
             .commit()
         if (committed) {
             uncommitted[prefs]?.remove(appWidgetId)
-        } else {
-            uncommitted.getOrPut(prefs) { mutableSetOf() }.add(appWidgetId)
+            return SearchWidgetSaveResult.Saved
         }
-        return committed
+        uncommitted.getOrPut(prefs) { mutableSetOf() }.add(appWidgetId)
+        return SearchWidgetSaveResult.Failed
     }
 
     internal data class Snapshot(val style: SearchWidgetStyle, val version: String?, val fallback: String?)
@@ -321,3 +333,5 @@ object SearchWidgetStyleStore {
         prefs.edit().remove(key(appWidgetId)).remove(PENDING + appWidgetId).remove(FALLBACK + appWidgetId).remove(NORMAL + appWidgetId).commit()
     }
 }
+
+enum class SearchWidgetSaveResult { Unchanged, Saved, Failed }

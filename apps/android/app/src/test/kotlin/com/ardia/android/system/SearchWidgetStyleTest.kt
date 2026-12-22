@@ -16,7 +16,7 @@ class SearchWidgetStyleTest {
     fun `an edit after deletion cannot recreate style or pending work`() {
         val prefs = MemorySharedPreferences()
         val changed = SearchWidgetStyleStore.update(prefs, 7, { false }) { error("deleted") }
-        assertEquals(false, changed)
+        assertEquals(SearchWidgetSaveResult.Unchanged, changed)
         assertTrue(prefs.all.isEmpty())
     }
 
@@ -42,11 +42,18 @@ class SearchWidgetStyleTest {
         val prefs = MemorySharedPreferences()
         prefs.failCommits = true
         val edit = { style: SearchWidgetStyle -> style.copy(transparency = 45) }
-        assertEquals(false, SearchWidgetStyleStore.update(prefs, 7, { true }, edit))
+        assertEquals(SearchWidgetSaveResult.Failed, SearchWidgetStyleStore.update(prefs, 7, { true }, edit))
         assertEquals(45, SearchWidgetStyle.fromJson(prefs.getString("widget_7", null)).transparency)
+        assertEquals(false, SearchWidgetStyleStore.ensureSaved(prefs, 7) { true })
         prefs.failCommits = false
-        assertTrue(SearchWidgetStyleStore.update(prefs, 7, { true }, edit))
-        assertEquals(false, SearchWidgetStyleStore.update(prefs, 7, { true }, edit))
+        assertTrue(SearchWidgetStyleStore.ensureSaved(prefs, 7) { true })
+        assertEquals(SearchWidgetSaveResult.Unchanged, SearchWidgetStyleStore.update(prefs, 7, { true }, edit))
+        prefs.failCommits = true
+        val second = { style: SearchWidgetStyle -> style.copy(transparency = 60) }
+        assertEquals(SearchWidgetSaveResult.Failed, SearchWidgetStyleStore.update(prefs, 7, { true }, second))
+        prefs.failCommits = false
+        assertEquals(SearchWidgetSaveResult.Saved, SearchWidgetStyleStore.update(prefs, 7, { true }, second))
+        assertEquals(SearchWidgetSaveResult.Unchanged, SearchWidgetStyleStore.update(prefs, 7, { true }, second))
     }
 
     @Test

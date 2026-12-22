@@ -854,7 +854,10 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   assert.match(body(metal, "present"), /self\.chrome_surfaces\.present_frame\(self\.frame\)/);
   assert.match(body(metal, "allocate"), /IOSurfaceRef::new\([\s\S]*?newTextureWithDescriptor_iosurface_plane\(/);
   assert.match(body(metal, "target"), /frame\.spares[\s\S]*?!surface\.is_in_use\(\)[\s\S]*?swap_remove/);
-  assert.match(body(metal, "draw"), /if chrome \{\s*texture = self\s*\.chrome_surfaces\s*\.target\([\s\S]*?target\.texture = self\.chrome_surfaces\.target\([\s\S]*?render_frame_inner\(/, "base and overlay must render directly into independent textures");
+  assert.match(body(metal, "draw"), /if chrome \{\s*texture = self\s*\.chrome_surfaces\s*\.target\([\s\S]*?composited\.retain\(\|target\| target\.backing\.is_chrome\(\) == chrome\);[\s\S]*?render_frame_inner\(/, "base and overlay must render directly into independent textures");
+  assert.match(body(metal, "chrome_target"), /self\.chrome_surfaces\.target\(\s*layer,/, "an overlay's texture comes from its own layer's surfaces");
+  assert.match(body(`${mac}/composited_groups.rs`, "layers_for"), /if let Some\(renderer\) = chrome \{\s*GroupSource::Chrome\(layer\.clone\(\), renderer\.chrome_target\(layer\)\?\)\s*\} else \{\s*if !surface\.in_use\.has_free_drawable\(/, "chrome glass must not wait for a drawable it never shows");
+  assert.match(draw, /set_chrome_transaction\(chrome_transaction\);\s*if link_callback\s*&& this\.renderer\.uses_chrome_surfaces\(\)\s*&& this\.deferred_presents\.len\(\) >= frame_drawable::MAX_DEFERRED_DRAWABLES\s*\{[^}]*return false;\s*\}/, "display-link chrome frames still with the GPU stay bounded");
   const frame = body(metal, "present_frame");
   assert.doesNotMatch(frame, /restore_queues/, "steady frames must not re-expose a pre-motion drawable");
   const surfaces = frame.split("TransactionFrame::Chrome(images) => images,")[1];

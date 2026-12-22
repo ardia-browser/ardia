@@ -2111,9 +2111,20 @@ test("Linux verifies each recorded display independently and keeps both failure 
   assert.equal(strategy["fail-fast"], false);
   assert.deepEqual(strategy.matrix.include, [{ display: "X11", suffix: "" }, { display: "Wayland", suffix: "-wayland" }]);
   assert.equal(steps.find((step) => step.uses?.startsWith("actions/upload-artifact@")).with.name, "smoke-gpui-linux-${{ env.CPU }}${{ matrix.suffix }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}");
+  const restore = steps.find((step) => step.id === "appimage-cache");
+  const save = steps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.path === restore.with.path);
+  assert.equal(restore.if, "matrix.display == 'Wayland'");
+  assert.match(save.if, /matrix\.display == 'Wayland' && steps\.appimage-cache\.outputs\.cache-hit != 'true'/);
+  const pack = steps.find((step) => step.id === "ci-package");
+  assert.match(pack.run, /if \[ "\$\{\{ matrix\.display \}\}" = Wayland \]; then\s+args\+=\(--appimage /);
   const smoke = steps.find((step) => step.id === "smoke");
   assert.equal(smoke.env.SMOKE_DISPLAY, "${{ matrix.display }}");
-  for (const { display } of strategy.matrix.include) {
+  for (const { display, loader = true, wayland = true, expected } of [
+    { display: "X11", expected: [["x11", "41"], ["reauth-tar", "43"]] },
+    { display: "Wayland", expected: [["wayland", "42"], ["reauth-appimage", "44"]] },
+    { display: "Wayland", wayland: false, expected: [["reauth-appimage", "44"]] },
+    { display: "Wayland", loader: false, expected: [] },
+  ]) {
     const dir = mkdtempSync(join(tmpdir(), "linux-smoke-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const summary = join(dir, "summary");
@@ -2123,22 +2134,21 @@ test("Linux verifies each recorded display independently and keeps both failure 
       sudo() { [[ $1 == chpasswd ]] && cat >/dev/null; }
       openssl() { echo fixture; }
       timeout() {
-        if [[ "$*" == *reauth-check* ]]; then
-          touch "$RUNNER_TEMP/reauth-started"
-          if [[ "$*" == *AppImage* ]]; then
-            touch "$RUNNER_TEMP/reauth-appimage-started"
-            test -f "$RUNNER_TEMP/reauth-tar-done" || return 46
-            return 44
+        if [[ "$HAS_LOADER" == true && "$HAS_WAYLAND" == true ]]; then
+          if [[ "$*" == *reauth-check* ]]; then
+            touch "$RUNNER_TEMP/reauth-started"
+          else
+            touch "$RUNNER_TEMP/smoke-started"
           fi
-          deadline=$((SECONDS + 1))
-          until [[ -f "$RUNNER_TEMP/reauth-appimage-started" || $SECONDS -ge $deadline ]]; do sleep 0.01; done
-          test ! -f "$RUNNER_TEMP/reauth-appimage-started" || return 47
-          touch "$RUNNER_TEMP/reauth-tar-done"
-          return 43
+          until [[ -f "$RUNNER_TEMP/reauth-started" && -f "$RUNNER_TEMP/smoke-started" ]]; do
+            (( SECONDS < 5 )) || return 45
+            sleep 0.01
+          done
         fi
-        if [[ "$SMOKE_DISPLAY" == X11 ]]; then
-          until [[ -f "$RUNNER_TEMP/reauth-started" || $SECONDS -ge 4 ]]; do sleep 0.01; done
-          test -f "$RUNNER_TEMP/reauth-started" || return 45
+        if [[ "$*" == *reauth-check* ]]; then
+          if [[ "$*" == *"--package $RUNNER_TEMP/linux/Ardia-test-linux-x64.AppImage "* ]]; then return 44; fi
+          if [[ "$*" == *"--package $RUNNER_TEMP/linux/Ardia-test-linux-x64.tar.xz "* ]]; then return 43; fi
+          return 46
         fi
         echo "$HOME $XDG_RUNTIME_DIR $*"
         if [[ "$*" == *--wayland* ]]; then return 42; fi
@@ -2148,15 +2158,21 @@ test("Linux verifies each recorded display independently and keeps both failure 
     const result = spawnSync("bash", ["-c", mock + smoke.run], {
       encoding: "utf8", timeout: 10000,
       env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, VERSION: "test", CPU: "x64",
-        SMOKE_DISPLAY: display, HAS_LOADER: "true", HAS_WAYLAND: "true", ENGINE_EXACT: "true", DRM_CHECK: "false" },
+        SMOKE_DISPLAY: display, HAS_LOADER: String(loader), HAS_WAYLAND: String(wayland),
+        HAS_WAYLAND_LIB: String(wayland), HAS_WAYLAND_SWITCH: String(wayland), ENGINE_EXACT: "true", DRM_CHECK: "false" },
     });
-    assert.equal(result.status, 1, result.stdout + result.stderr);
-    const kind = display.toLowerCase();
-    assert.ok(result.stdout.includes(`${dir}/${kind}-home ${dir}/${kind}-runtime`));
-    assert.match(result.stdout, /--require-ubo .*--record/);
+    assert.equal(result.status, expected.length ? 1 : 0, result.stdout + result.stderr);
+    const skipped = display === "Wayland" && (!loader || !wayland);
+    assert.equal(existsSync(join(dir, "smoke-logs", "wayland.skipped")), skipped);
+    if (skipped) {
+      assert.match(result.stdout, /::notice::Skipping native Wayland/);
+    } else {
+      const kind = display.toLowerCase();
+      assert.ok(result.stdout.includes(`${dir}/${kind}-home ${dir}/${kind}-runtime`));
+      assert.match(result.stdout, /--require-ubo .*--record/);
+    }
     const rows = [...readFileSync(summary, "utf8").matchAll(/\| ([\w-]+) \| \d+ \| (\d+) \|/g)];
-    assert.deepEqual(rows.map((row) => row.slice(1)), display === "X11"
-      ? [[kind, "41"], ["reauth-tar", "43"], ["reauth-appimage", "44"]] : [[kind, "42"]]);
+    assert.deepEqual(rows.map((row) => row.slice(1)), expected);
   }
 });
 

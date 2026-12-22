@@ -13,6 +13,7 @@ use ardia_state::live::{
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+use url::Url;
 
 use crate::net::{NetError, Reply, Transport, encode, form};
 use crate::secrets::{SecretRead, SecretStore};
@@ -303,27 +304,6 @@ fn base64(text: &str) -> String {
         });
     }
     out
-}
-
-pub fn site_base(site: Option<&str>) -> String {
-    let base = site.unwrap_or_default().trim().trim_end_matches('/');
-    if base.starts_with("http://") || base.starts_with("https://") {
-        base.to_owned()
-    } else {
-        format!("https://{base}")
-    }
-}
-
-pub fn https_site(site: Option<&str>) -> Result<String, LiveError> {
-    let base = site_base(site);
-    if base.starts_with("https://") {
-        Ok(base)
-    } else {
-        Err(LiveError::new(
-            LiveErrorKind::Other,
-            "The site has to start with https://",
-        ))
-    }
 }
 
 pub fn basic(user: &str, secret: &str) -> String {
@@ -1526,14 +1506,33 @@ pub fn fetch_notion(net: &Net, state: &LiveState) -> Result<Vec<LiveItem>, LiveE
     Ok(map_notion(&pages, users.as_ref(), workspace.as_deref()))
 }
 
-pub fn fetch_confluence(net: &Net, state: &LiveState) -> Result<Vec<LiveItem>, LiveError> {
-    let site = state.config.confluence_site.clone();
-    if site.is_empty() {
-        return Err(LiveError::new(
-            LiveErrorKind::NotConfigured,
-            "No Confluence site",
-        ));
+pub const SITE_NEEDS_HTTPS: &str =
+    "Use an address that starts with https://, like https://your-team.atlassian.net";
+pub const SITE_ADDRESS_HAS_SIGN_IN: &str = "Leave the user name and password out of the address";
+
+pub fn atlassian_site(typed: &str) -> Result<String, LiveError> {
+    let refused = |message| LiveError::new(LiveErrorKind::NotConfigured, message);
+    let typed = typed.trim();
+    let names_a_scheme = typed
+        .split_once(':')
+        .is_some_and(|(_, rest)| !rest.starts_with(|c: char| c.is_ascii_digit()));
+    let address = if names_a_scheme {
+        typed.to_owned()
+    } else {
+        format!("https://{typed}")
+    };
+    let url = Url::parse(&address)
+        .ok()
+        .filter(|url| url.scheme() == "https")
+        .ok_or_else(|| refused(SITE_NEEDS_HTTPS))?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(refused(SITE_ADDRESS_HAS_SIGN_IN));
     }
+    Ok(url.as_str().trim_end_matches('/').to_owned())
+}
+
+pub fn fetch_confluence(net: &Net, state: &LiveState) -> Result<Vec<LiveItem>, LiveError> {
+    let site = atlassian_site(&state.config.confluence_site)?;
     let auth = basic(
         &state.config.confluence_email,
         &net.secret(state, LiveSourceId::Confluence)?,
@@ -1558,13 +1557,13 @@ pub fn fetch_jira(
     let Some(jql) = jira_jql(folder.filters) else {
         return Ok(Vec::new());
     };
-    let site = state.config.jira_site.clone();
-    if site.is_empty() {
+    if state.config.jira_site.is_empty() {
         return Err(LiveError::new(
             LiveErrorKind::NotConfigured,
             "No Jira site connected",
         ));
     }
+    let site = atlassian_site(&state.config.jira_site)?;
     let auth = basic(
         &state.config.jira_email,
         &net.secret(state, LiveSourceId::Jira)?,

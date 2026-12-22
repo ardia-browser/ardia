@@ -641,6 +641,132 @@ fn addresses_save_through_the_sheet(cx: &mut TestAppContext) {
     let saved = saved.expect("an address was saved");
     assert_eq!(saved["name"], "Ada");
     assert_eq!(saved["street"], "1 Main St");
+    assert!(handle.read_view(cx, |view, _| view.sub.sheet.is_none()));
+}
+
+fn address_editor(cx: &mut TestAppContext) -> (Arc<MockUiHost>, WindowHandle<SettingsWindowView>) {
+    let (host, handle) = settings(cx);
+    let profile = profile(&host);
+    host.set_settings_value(SettingsQuery::Addresses(profile), json!({"addresses": []}));
+    click(cx, handle.into(), "settings-pane:Profiles");
+    send(cx, handle, crate::settings::subpages::OPEN_ADDRESSES);
+    click_collection_add(cx, handle);
+    (host, handle)
+}
+
+fn type_a_name(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<SettingsWindowView>,
+    name: &'static str,
+) {
+    let fields = handle.read_view(cx, |view, _| view.sub.fields.clone());
+    cx.update(|cx| fields[0].update(cx, |input, cx| input.set_text(name, false, cx)));
+}
+
+fn open_address(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<SettingsWindowView>,
+) -> Option<(bool, bool, String)> {
+    handle.read_view(cx, |view, cx| match &view.sub.sheet {
+        Some(Sheet::Address { busy, error, .. }) => {
+            let name = view.sub.fields[0].read(cx).text().to_string();
+            Some((*busy, error.is_some(), name))
+        }
+        _ => None,
+    })
+}
+
+#[gpui::test]
+fn an_address_that_was_not_saved_keeps_the_editor_and_what_was_typed(cx: &mut TestAppContext) {
+    let (host, handle) = address_editor(cx);
+    type_a_name(cx, handle, "Ada");
+    host.refuse_settings("SaveAddress", "the change wasn't saved");
+    send(cx, handle, "settings:sub:sheetSave");
+    assert_eq!(
+        open_address(cx, handle),
+        Some((false, true, "Ada".to_owned()))
+    );
+    send(cx, handle, "settings:sub:sheetSave");
+    assert_eq!(
+        open_address(cx, handle),
+        None,
+        "a save that works closes the editor"
+    );
+}
+
+#[gpui::test]
+fn text_typed_while_an_address_saves_stays_and_updates_the_same_address(cx: &mut TestAppContext) {
+    let (host, handle) = address_editor(cx);
+    type_a_name(cx, handle, "Ada");
+    host.hold_settings();
+    send(cx, handle, "settings:sub:sheetSave");
+    type_a_name(cx, handle, "Ada Lane");
+    host.answer_held_settings(0, Ok(json!({"id": "a1"})));
+    cx.run_until_parked();
+    assert_eq!(
+        open_address(cx, handle),
+        Some((false, false, "Ada Lane".to_owned()))
+    );
+    send(cx, handle, "settings:sub:sheetSave");
+    let sent: Vec<_> = host
+        .settings_calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            SettingsCall::SaveAddress { address, .. } => Some((
+                address["id"].as_str().map(str::to_owned),
+                address["name"].clone(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (None, json!("Ada")),
+            (Some("a1".to_owned()), json!("Ada Lane"))
+        ]
+    );
+    host.answer_held_settings(0, Ok(json!({"id": "a1"})));
+    cx.run_until_parked();
+    assert_eq!(open_address(cx, handle), None);
+}
+
+#[gpui::test]
+fn a_late_answer_never_touches_another_address_editor(cx: &mut TestAppContext) {
+    for navigates_away in [false, true] {
+        for answer in [Ok(json!({"id": "a1"})), Err("late".to_owned())] {
+            let (host, handle) = address_editor(cx);
+            type_a_name(cx, handle, "Ada");
+            host.hold_settings();
+            send(cx, handle, "settings:sub:sheetSave");
+            if navigates_away {
+                send(cx, handle, crate::settings::subpages::OPEN_ADDRESSES);
+                assert_eq!(open_address(cx, handle), None);
+            } else {
+                send(cx, handle, "settings:sub:sheetClose");
+            }
+            click_collection_add(cx, handle);
+            type_a_name(cx, handle, "Grace");
+            let typing = Some((false, false, "Grace".to_owned()));
+            assert_eq!(open_address(cx, handle), typing);
+            host.answer_held_settings(0, answer);
+            cx.run_until_parked();
+            assert_eq!(open_address(cx, handle), typing);
+            send(cx, handle, "settings:sub:sheetSave");
+            let sent = host
+                .settings_calls()
+                .into_iter()
+                .rev()
+                .find_map(|call| match call {
+                    SettingsCall::SaveAddress { address, .. } => Some(address),
+                    _ => None,
+                });
+            assert!(sent.expect("a second save").get("id").is_none());
+            host.answer_held_settings(0, Ok(json!({"id": "a2"})));
+            cx.run_until_parked();
+            assert_eq!(open_address(cx, handle), None);
+        }
+    }
 }
 
 #[gpui::test]
@@ -824,6 +950,54 @@ fn filter_lists_and_try_again_update_when_blocker_answers_on_site_topic(cx: &mut
             .map(|(_, text)| text.clone())
     });
     assert_eq!(loaded.as_deref(), Some("example.com##.ad"));
+}
+
+#[gpui::test]
+fn settings_opened_on_an_unanswering_blocker_asks_it_again_once(cx: &mut TestAppContext) {
+    use crate::site::model::{BlockerStats, ContentBlockerCommand, ContentBlockerView};
+
+    cx.update(crate::bind_global_keybindings);
+    let host = MockUiHost::fresh();
+    host.open_window(WindowKind::Main, Some("https://example.com"))
+        .expect("a main window");
+    host.set_content_blocker(Some(ContentBlockerView {
+        stats: BlockerStats {
+            error: Some("the launch read timed out".into()),
+            ..BlockerStats::default()
+        },
+        ..ContentBlockerView::default()
+    }));
+    let shared: Arc<dyn UiHost> = host.clone();
+    let handle = super::support::settings_window(cx, shared);
+    cx.run_until_parked();
+    let refreshes = |host: &MockUiHost| {
+        blocker_calls(host)
+            .iter()
+            .filter(|call| matches!(call, ContentBlockerCommand::Refresh))
+            .count()
+    };
+    assert_eq!(
+        refreshes(&host),
+        1,
+        "a reopened Settings asks uBlock Origin again"
+    );
+    handle.update(cx, |_, _, cx| cx.notify()).unwrap();
+    cx.run_until_parked();
+    assert_eq!(refreshes(&host), 1, "redraws never ask again on their own");
+    send(
+        cx,
+        handle,
+        crate::settings::general_subpages::OPEN_FILTER_LISTS,
+    );
+    assert!(shown(cx, handle.into(), "blocker-retry-button"));
+    let after_opening_lists = refreshes(&host);
+    handle.update(cx, |_, _, cx| cx.notify()).unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        refreshes(&host),
+        after_opening_lists,
+        "redraws of Filter lists never ask again on their own"
+    );
 }
 
 #[gpui::test]
@@ -1154,6 +1328,28 @@ fn saving_an_edit_updates_the_opening_profiles_password(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn a_password_edit_that_fails_keeps_the_editor_open_and_says_so(cx: &mut TestAppContext) {
+    let (host, handle, _) = revealed_sheet_then_focus_work(cx);
+    let editor = |cx: &mut TestAppContext| {
+        handle.read_view(cx, |view, _| match &view.sub.sheet {
+            Some(Sheet::Password {
+                editing,
+                busy,
+                error,
+                ..
+            }) => Some((*editing, *busy, error.is_some())),
+            _ => None,
+        })
+    };
+    send(cx, handle, "settings:sub:pwEdit");
+    host.refuse_settings("UpdatePassword", "the store didn't take the change");
+    send(cx, handle, "settings:sub:sheetSave");
+    assert_eq!(editor(cx), Some((true, false, true)));
+    send(cx, handle, "settings:sub:sheetSave");
+    assert_eq!(editor(cx), None, "a save that works closes the editor");
+}
+
+#[gpui::test]
 fn bundled_content_blocker_detail_options_open_filter_lists(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
     let first = profile(&host);
@@ -1329,4 +1525,46 @@ fn a_site_zoom_reset_asks_for_the_default_instead_of_sending_a_level(cx: &mut Te
         profile,
         host: "maps.example".into(),
     }));
+}
+
+#[gpui::test]
+fn a_checkbox_row_caption_lines_up_with_the_checkbox_label(cx: &mut TestAppContext) {
+    use crate::site::model::{BlockerList, BlockerStats, ContentBlockerView};
+    let (host, handle) = settings(cx);
+    host.set_content_blocker(Some(ContentBlockerView {
+        enabled: true,
+        version: "1.60".into(),
+        lists: vec![BlockerList {
+            id: "easylist".into(),
+            title: "EasyList".into(),
+            category: "ads".into(),
+            enabled: true,
+            default_on: true,
+            filters: 70,
+            failed: false,
+        }],
+        stats: BlockerStats {
+            ready: true,
+            enabled: true,
+            ..BlockerStats::default()
+        },
+        ..ContentBlockerView::default()
+    }));
+    send(
+        cx,
+        handle,
+        crate::settings::general_subpages::OPEN_FILTER_LISTS,
+    );
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    let check = visual
+        .debug_bounds("check:list:easylist")
+        .expect("the list's checkbox");
+    let caption = visual
+        .debug_bounds("list:easylist:detail")
+        .expect("the list's caption");
+    assert_eq!(
+        f32::from(caption.left() - check.left()),
+        crate::primitives::controls::check_label_inset()
+    );
 }

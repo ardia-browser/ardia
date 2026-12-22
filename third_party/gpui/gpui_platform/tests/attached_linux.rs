@@ -16,9 +16,9 @@ mod linux_host {
         AppContext as _, Bounds, ContentMask, Context, Corners, DispatchEventResult, FocusHandle,
         Focusable as _, HitboxId, Hsla, InteractiveElement as _, IntoElement, MouseButton,
         NativeView, NativeViewId, NativeViewInputStep, PaintNativeView, ParentElement as _, Pixels,
-        Platform, PlatformInput, PlatformWindow, Point, Render, ScaledPixels, Scene, Styled as _,
-        Window, WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions, WindowParams, div,
-        point, px, size,
+        Platform, PlatformInput, PlatformWindow, Point, Quad, Render, ScaledPixels, Scene,
+        Styled as _, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowId,
+        WindowKind, WindowOptions, WindowParams, div, point, px, rgba, size,
     };
     use gpui_platform::{ATTACHED_NEEDS_X11, FdInterest, HostLoop, HostWatch};
     use raw_window_handle::RawWindowHandle;
@@ -392,6 +392,7 @@ mod linux_host {
         a_switch_between_unpainted_translucent_pages_stays_opaque(
             &host, &platform, &engine, required,
         );
+        a_window_builds_no_pipelines_until_it_draws(&host, &platform, &engine);
         if window_manager_runs(&engine) {
             assert!(
                 !required,
@@ -401,6 +402,7 @@ mod linux_host {
                 "attached_linux: placement checks skipped, a window manager places windows here"
             );
         } else {
+            a_window_opens_at_the_origin_it_asked_for(&host, &platform, &engine);
             a_window_moved_and_resized_at_once_reports_where_it_is(&host, &platform, &engine);
             a_framed_window_reports_its_place_on_the_screen(&host, &platform, &engine);
             a_pointer_move_between_two_window_moves_lands_where_the_pointer_was(
@@ -1501,6 +1503,49 @@ mod linux_host {
         engine.sync().unwrap();
     }
 
+    fn a_window_builds_no_pipelines_until_it_draws(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+    ) {
+        let start = gpui_wgpu::pipelines_built_on_this_thread();
+        let built = || gpui_wgpu::pipelines_built_on_this_thread() - start;
+        let (window, xid) = open_window(platform, 41);
+        window.set_background_appearance(WindowBackgroundAppearance::Transparent);
+        assert_eq!(built(), 0, "opening a window builds no pipelines");
+        host.pump_until(|| is_viewable(engine, xid), "the GPUI window to map");
+
+        let canvas = scaled([0., 0., 800., 600.], window.scale_factor());
+        let shows = |color: u32| {
+            let mut scene = Scene::default();
+            scene.insert_primitive(Quad {
+                bounds: canvas,
+                content_mask: ContentMask { bounds: canvas },
+                background: Hsla::from(rgba(color)).into(),
+                ..Default::default()
+            });
+            scene.finish();
+            window.draw(&scene);
+            let image = engine
+                .get_image(xproto::ImageFormat::Z_PIXMAP, xid, 40, 40, 1, 1, !0)
+                .unwrap()
+                .reply()
+                .expect("the window's pixels");
+            image.data[..3] == color.to_le_bytes()[1..]
+        };
+        host.pump_until(|| shows(0x2060C0FF), "a transparent window's first frame");
+        assert!(built() <= 2, "the first frame builds only what it draws");
+        window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+        host.pump_until(
+            || shows(0xC06020FF),
+            "a new frame after the window turns opaque",
+        );
+        assert!(built() <= 4, "a new opacity rebuilds only what is drawn");
+
+        drop(window);
+        host.pump_for(Duration::from_millis(50));
+    }
+
     fn transient_for(engine: &RustConnection, window: xproto::Window) -> Option<xproto::Window> {
         engine
             .get_property(
@@ -1626,6 +1671,40 @@ mod linux_host {
             )
             .unwrap();
         engine.sync().unwrap();
+    }
+
+    fn a_window_opens_at_the_origin_it_asked_for(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+    ) {
+        let requested = [120., 90., 400., 300.];
+        let (window, xid) = open_window_with(
+            platform,
+            41,
+            WindowParams {
+                bounds: Bounds::new(
+                    point(px(requested[0]), px(requested[1])),
+                    size(px(requested[2]), px(requested[3])),
+                ),
+                ..window_params()
+            },
+        );
+        host.pump_until(|| is_viewable(engine, xid), "the GPUI window to map");
+        let expected = device(requested, window.scale_factor());
+        let screen_root = engine.setup().roots[0].root;
+        assert_eq!(
+            rect_in(engine, xid, screen_root),
+            expected,
+            "the X server holds the window where it was asked to open"
+        );
+        assert_eq!(
+            device_bounds(window.as_ref()),
+            expected,
+            "the window reports the place it was asked to open at"
+        );
+        drop(window);
+        host.pump_for(Duration::from_millis(20));
     }
 
     fn a_window_moved_and_resized_at_once_reports_where_it_is(

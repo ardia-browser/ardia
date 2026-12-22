@@ -12,6 +12,9 @@ use crate::coordinator::AppCoordinator;
 
 type Waiter = Box<dyn FnOnce(Option<Arc<SyncEngine>>) + Send>;
 
+mod at_quit;
+pub use at_quit::{save_returned_choices_by, shutdown_by, stop_before_returned_choices_by};
+
 pub struct HeldChoice {
     choice: SyncChoice,
     ack: Option<ChoiceAck>,
@@ -55,12 +58,12 @@ impl Drop for FinishColdStart {
 #[derive(Default)]
 pub struct SyncInit {
     building: bool,
-    pub(super) closed: bool,
+    pub(crate) closed: bool,
     waiters: Vec<Waiter>,
     choices: Vec<HeldChoice>,
     cold_start: Option<Arc<ColdStart>>,
     drain_save: Arc<parking_lot::Mutex<()>>,
-    pub(super) folder_watch: super::folder_watch::SyncFolderWatch,
+    pub(crate) folder_watch: super::folder_watch::SyncFolderWatch,
 }
 
 impl SyncInit {
@@ -266,7 +269,7 @@ fn warm(coordinator: &AppCoordinator) {
         return;
     };
     let cold_start = Arc::new(ColdStart::default());
-    {
+    let folder_watch = {
         let mut bridge = coordinator.bridge.lock();
         if bridge.sync_init.closed
             || !can_build(coordinator)
@@ -277,7 +280,8 @@ fn warm(coordinator: &AppCoordinator) {
         }
         bridge.sync_init.building = true;
         bridge.sync_init.cold_start = Some(cold_start.clone());
-    }
+        bridge.sync_init.folder_watch.clone()
+    };
     let scratch = coordinator.config.scratch;
     let store = coordinator.store.clone();
     let me = coordinator.weak();
@@ -298,7 +302,10 @@ fn warm(coordinator: &AppCoordinator) {
                 super::device_name(),
                 super::this_device_details(crate::cli::current_app_version()),
             );
-            ardia_telemetry::counts::counting_under(consent.clone(), || engine.prepare());
+            ardia_telemetry::counts::counting_under(consent.clone(), || {
+                engine.prepare();
+                folder_watch.start(&engine);
+            });
             let shared =
                 crate::shared_folders::SharedFolders::new(&data_dir, scratch, store, me.clone());
             ardia_telemetry::counts::add_for(
@@ -308,7 +315,7 @@ fn warm(coordinator: &AppCoordinator) {
             );
             ardia_telemetry::counts::add_for(consent.as_ref(), "sync_cold_inits", 1);
             if let Some(coordinator) = me.upgrade() {
-                coordinator.post(move |coordinator| install(coordinator, engine, shared));
+                coordinator.post_under(consent, move |app| install(app, engine, shared));
             }
         });
     if let Err(problem) = spawned {
@@ -352,9 +359,9 @@ fn install(
         return;
     }
     let me = coordinator.weak();
-    engine.set_sink(Arc::new(move |engine| {
+    engine.set_sink(Arc::new(move |_| {
         if let Some(coordinator) = me.upgrade() {
-            super::folder_watch::SyncFolderWatch::sync_coordinator(&coordinator, engine);
+            super::folder_watch::SyncFolderWatch::sync_coordinator(&coordinator);
             coordinator.signal.emit(HostTopics::SYNC);
         }
     }));
@@ -362,10 +369,8 @@ fn install(
         let mut bridge = coordinator.bridge.lock();
         bridge.sync_engine = Some(engine.clone());
         bridge.shared_folders = Some(shared.clone());
-        bridge.sync_init.folder_watch.start(&engine);
         std::mem::take(&mut bridge.sync_init.choices)
     };
-    super::folder_watch::SyncFolderWatch::sync_coordinator(coordinator, &engine);
     for choice in held {
         apply_choice(&engine, choice);
     }
@@ -379,17 +384,6 @@ fn install(
 
 pub fn running(coordinator: &AppCoordinator) -> Option<Arc<SyncEngine>> {
     coordinator.bridge.lock().sync_engine.clone()
-}
-
-pub fn shutdown_by(
-    coordinator: &AppCoordinator,
-    deadline: std::time::Instant,
-) -> ardia_state::settled::Settled {
-    shutdown_saving_choices_by(
-        coordinator,
-        leaving_time_to_save_choices(deadline),
-        deadline,
-    )
 }
 
 pub fn shutdown_saving_choices_by(
@@ -407,19 +401,19 @@ pub fn shutdown_saving_choices_by(
             bridge.sync_init.folder_watch.stop_handle(),
         )
     };
-    super::folder_watch::SyncFolderWatch::stop(folder_watcher);
     if let Some(engine) = running(coordinator) {
         engine.host().stop_waiting_for_main();
     }
     let built_in_time =
         cold_start_finished_by(cold_start.as_deref(), choices_by.min(deadline), false).finished;
-    let (mut choices_saved, unretried_error) = {
+    let (mut choices_saved, mut unretried_error) = {
         let _serial = drain_save.lock();
         let held = take_choices(coordinator);
         let saved = save_choices_then(coordinator, held, true);
         restore_choices(coordinator, saved.remaining);
         (saved.ok, saved.unretried_error)
     };
+    super::folder_watch::SyncFolderWatch::stop(folder_watcher);
     let cold_start_settled = if built_in_time {
         Settled::DONE
     } else {
@@ -429,6 +423,7 @@ pub fn shutdown_saving_choices_by(
             let pending = take_choices(coordinator);
             let saved = save_choices_then(coordinator, pending, true);
             restore_choices(coordinator, saved.remaining);
+            unretried_error |= saved.unretried_error;
             choices_saved = !unretried_error && saved.ok;
         }
         late
@@ -436,19 +431,15 @@ pub fn shutdown_saving_choices_by(
     let folders =
         shared_folders(coordinator).map_or(Settled::DONE, |shared| shared.stop_by(deadline));
     let engine = running(coordinator).map_or(Settled::DONE, |engine| engine.shutdown_by(deadline));
-    Settled::of(true, choices_saved)
+    let tried_again_later =
+        !unretried_error && !coordinator.bridge.lock().sync_init.choices.is_empty();
+    Settled::of(true, choices_saved || tried_again_later)
         .and(cold_start_settled)
         .and(folders)
         .and(engine)
 }
 
 pub const COLD_STARTS_PENDING_AT_QUIT: &str = "sync_cold_inits_pending_at_quit";
-const CHOICES_SAVE_TIME: std::time::Duration = std::time::Duration::from_secs(1);
-
-fn leaving_time_to_save_choices(deadline: std::time::Instant) -> std::time::Instant {
-    let left = deadline.saturating_duration_since(std::time::Instant::now());
-    deadline - CHOICES_SAVE_TIME.min(left / 2)
-}
 
 pub fn note_cold_start_at_quit(coordinator: &AppCoordinator) {
     let still_building = coordinator
@@ -722,6 +713,53 @@ mod deferred_choice_tests {
     use crate::sync_engine::keys::FileKeyStore;
     use crate::sync_engine::store::RealFs;
     use ardia_state::{BrowserState, BrowserStore, IdGen};
+
+    #[test]
+    fn the_sync_folder_is_watched_before_the_main_thread_installs_the_engine() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(
+            data.path().join("sync.json"),
+            serde_json::json!({"v": 1, "enabled": true, "folder": folder.path(), "deviceId": "dev-1"})
+                .to_string(),
+        )
+        .unwrap();
+        let app = AppCoordinator::new(
+            Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+                "sync-watch",
+            ))),
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::CoordinatorConfig {
+                data_dir: Some(data.path().to_owned()),
+                scratch: true,
+                ..Default::default()
+            },
+        );
+        warm(&app);
+        let cold = app.bridge.lock().sync_init.cold_start.clone().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        assert!(cold.wait_by(deadline));
+        assert!(running(&app).is_none());
+        let watch = app.bridge.lock().sync_init.folder_watch.clone();
+        watch.settle();
+        assert_eq!(watch.watched().as_deref(), folder.path().to_str());
+        let (saved, receipt) = std::sync::mpsc::channel();
+        let during_save = watch.clone();
+        choose_then(
+            &app,
+            SyncChoice::Type("history".into(), false),
+            Some(ChoiceAck::new(move |landed| {
+                saved.send((landed, during_save.watched())).unwrap();
+            })),
+        );
+        shutdown_by(&app, deadline);
+        let (landed, watched) = receipt.try_recv().unwrap();
+        assert!(landed);
+        assert_eq!(watched.as_deref(), folder.path().to_str());
+        watch.wait_for_end();
+        assert!(watch.watched().is_none());
+    }
 
     #[test]
     fn store_watcher_releases_cleared_history() {

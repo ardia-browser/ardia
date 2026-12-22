@@ -63,6 +63,7 @@ fn ensure_classes() {
     static REGISTERED: Once = Once::new();
     REGISTERED.call_once(|| unsafe { build_classes() });
     crate::window::ensure_classes();
+    crate::window::native_views::container_class();
 }
 
 unsafe fn build_classes() {
@@ -873,6 +874,12 @@ impl Platform for MacPlatform {
         Some(MacWindow::ordered_windows())
     }
 
+    fn trim_memory(&self) {
+        MacWindow::trim_memory_all();
+        let renderer_context = self.0.lock().renderer_context.clone();
+        renderer_context.lock().shrink_if_every_user_idle();
+    }
+
     fn open_window(
         &self,
         handle: AnyWindowHandle,
@@ -921,6 +928,13 @@ impl Platform for MacPlatform {
                 };
                 NSAppearance::appearanceNamed(name)
             });
+            let current: Option<Retained<NSAppearance>> = msg_send![app, appearance];
+            if crate::window_appearance::same_appearance(
+                current.as_deref(),
+                ns_appearance.as_deref(),
+            ) {
+                return;
+            }
             let _: () = msg_send![app, setAppearance: ns_appearance.as_deref()];
             crate::window::bump_appearance_generation();
         }

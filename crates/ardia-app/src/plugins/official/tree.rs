@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::platform::{self, TreeEntryKind, file_stamp_kind, remove_sealed_file};
-use super::{Pinned, PinnedFile, digest_lines, is_reparse, random_suffix, sha256_file};
+use super::{
+    Limits, Pinned, PinnedFile, digest_lines, is_real_folder, is_reparse, random_suffix,
+    sha256_file,
+};
 use crate::fs_modes::{KEEPS_EXECUTE_BITS, mode_of, pinned_executable, set_mode};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,33 +60,44 @@ pub fn tree_stamp(root: &Path) -> Option<TreeStamp> {
 }
 
 #[cfg(test)]
-static TREE_HASHES: std::sync::Mutex<BTreeMap<std::path::PathBuf, usize>> =
-    std::sync::Mutex::new(BTreeMap::new());
+static TREE_HASHES: std::sync::Mutex<Vec<(std::path::PathBuf, std::thread::ThreadId)>> =
+    std::sync::Mutex::new(Vec::new());
 
 #[cfg(test)]
-pub fn tree_hashes_beneath(root: &Path) -> usize {
+pub fn tree_hashes_so_far() -> usize {
+    TREE_HASHES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .len()
+}
+
+#[cfg(test)]
+pub fn threads_that_hashed(root: &Path, since: usize) -> Vec<std::thread::ThreadId> {
     TREE_HASHES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
+        .skip(since)
         .filter(|(hashed, _)| hashed.starts_with(root))
-        .map(|(_, passes)| passes)
-        .sum()
+        .map(|(_, thread)| *thread)
+        .collect()
 }
 
 pub fn tree_pinned(root: &Path) -> Option<Pinned> {
     #[cfg(test)]
-    {
-        *TREE_HASHES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(root.to_path_buf())
-            .or_default() += 1;
-    }
+    TREE_HASHES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((root.to_path_buf(), std::thread::current().id()));
     tree_pinned_as(root, KEEPS_EXECUTE_BITS)
 }
 
 pub(super) fn tree_pinned_as(root: &Path, keeps_execute_bits: bool) -> Option<Pinned> {
+    if !is_real_folder(root) {
+        return None;
+    }
+    let limits = Limits::default();
+    let mut remaining = limits.expanded;
     let mut lines = Vec::new();
     let mut files = BTreeMap::new();
     let mut pending = vec![String::new()];
@@ -99,10 +113,17 @@ pub(super) fn tree_pinned_as(root: &Path, keeps_execute_bits: bool) -> Option<Pi
             };
             let path = root.join(&name);
             let meta = std::fs::symlink_metadata(&path).ok()?;
+            if is_reparse(&meta)
+                || lines.len() >= limits.entries
+                || !super::archive::portable_piece(leaf)
+            {
+                return None;
+            }
             if meta.is_dir() {
                 lines.push((name.clone(), format!("d {name}\n")));
                 pending.push(name);
             } else if meta.is_file() {
+                remaining = remaining.checked_sub(meta.len())?;
                 let digest = sha256_file(&path)?;
                 let executable = pinned_executable(u64::from(mode_of(&meta)), keeps_execute_bits);
                 let mode = if executable { "755" } else { "644" };

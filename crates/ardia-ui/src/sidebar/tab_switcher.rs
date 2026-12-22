@@ -1,5 +1,4 @@
 use crate::primitives::theme_bridge::hsla;
-use ardia_theme::tokens::SPECULAR;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -21,19 +20,20 @@ use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
 use ardia_state::{Action, BrowserState, Millis, TabId};
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, FontWeight, GlobalElementId, Hsla,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseMoveEvent, ParentElement, Pixels,
-    ScrollEvent, SharedString, Styled, Window, div, prelude::*, rgba,
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId,
+    IntoElement, LayoutId, MouseButton, MouseMoveEvent, ParentElement, Pixels, ScrollEvent,
+    SharedString, Styled, Window, div, prelude::*,
 };
 
 use crate::msg::{Emit, Msg};
 use crate::primitives::icons::{Icon, icon};
+use crate::primitives::tokens::typography::TextRole;
 use crate::window::chrome::Chrome;
 
 pub const COMMIT_ID: &str = "tabSwitcherCommit";
 pub const CLOSE_ROW_ID: &str = "tabSwitcherCloseRow";
 pub const KEY_ID: &str = "tabSwitcherKey";
-pub const SHOW_AFTER: Duration = Duration::from_millis(140);
+pub use ardia_theme::motion::TAB_SWITCHER_DELAY as SHOW_AFTER;
 pub const DECK_HOVER_SLOP: f32 = 24.0;
 pub const CARD: f32 = 168.0;
 pub const SHOT_ASPECT: f32 = 1.6;
@@ -45,31 +45,23 @@ pub const LABEL_INSET: f32 = ardia_theme::tokens::space::XXS;
 pub const CARD_INSET: f32 = ardia_theme::tokens::space::XS;
 pub const WINDOW_MARGIN: f32 = 80.0;
 pub const MAX_CARDS: usize = 7;
-pub const PANEL_RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
-pub const CARD_RADIUS: f32 = ardia_theme::tokens::radius::CARD;
-pub const PREVIEW_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
 pub const RING_FOCUSED: f32 = 2.0;
 pub const RING_REST: f32 = 1.0;
 pub const ICON_PREVIEW: f32 = 30.0;
 pub const ICON_LABEL: f32 = 13.0;
 pub const ICON_GLOBE: f32 = 12.0;
 pub const PANE_GAP: f32 = ardia_theme::tokens::space::XXS;
-pub const PANE_RADIUS: f32 = ardia_theme::tokens::radius::BADGE;
 pub const PANE_LABEL_GAP: f32 = ardia_theme::tokens::space::ML;
-pub fn title_size() -> f32 {
-    crate::primitives::tokens::type_size::small()
-}
 pub const LIST_WIDTH: f32 = 380.0;
 pub const LIST_ROW: f32 = 40.0;
 pub const LIST_MAX_ROWS: usize = 8;
 pub const LIST_ICON: f32 = 16.0;
 pub const LIST_GAP: f32 = ardia_theme::tokens::space::ML;
-pub const LIST_INSET: f32 = ardia_theme::tokens::space::ML;
 pub const LIST_LINE_GAP: f32 = 1.0;
 pub const STALE_AFTER_MS: Millis = 12 * 60 * 60 * 1000;
 pub const PICTURE_LOOK_AHEAD: usize = 2;
 pub const MAX_ASKED_CARDS: usize = MAX_CARDS + 1 + 2 * PICTURE_LOOK_AHEAD;
-const SCRUB_GESTURE_IDLE: Duration = Duration::from_millis(240);
+const SCRUB_GESTURE_QUIET: Duration = Duration::from_millis(240);
 
 pub fn keys_held(binding: Modifiers, control: bool, command: bool, option: bool) -> bool {
     (binding.control && control) || (binding.command && command) || (binding.option && option)
@@ -151,39 +143,41 @@ pub fn is_light(color: [f32; 3]) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SwitcherColors {
-    pub fill: u32,
-    pub focus_fill: u32,
-    pub rest_ring: u32,
-    pub blank_fill: u32,
-    pub on_panel: u32,
-    pub on_page: u32,
-    pub on_dark: u32,
-    pub title: u32,
+    deck: ardia_theme::tokens::switcher::DeckColors,
+    pub focus_fill: Hsla,
+    pub rest_ring: Hsla,
+    pub blank_fill: Hsla,
+    pub on_panel: Hsla,
+    pub on_page: Hsla,
+    pub on_dark: Hsla,
+    pub title: Hsla,
 }
 
+pub const FOCUS_FILL_ALPHA_DARK: f32 = 0.14;
+pub const FOCUS_FILL_ALPHA_LIGHT: f32 = 0.18;
+pub const ON_PAGE_INK: f32 = 0.65;
+pub const ON_DARK_PAGE_INK: f32 = 0.7;
+
+#[cfg(test)]
 pub fn switcher_colors(dark: bool) -> SwitcherColors {
-    if dark {
-        SwitcherColors {
-            fill: 0x1C1C1EF2,
-            focus_fill: 0xFFFFFF24,
-            rest_ring: 0xFFFFFF1F,
-            blank_fill: 0x3A3A3CFF,
-            on_panel: 0xFFFFFFB3,
-            on_page: 0x000000A6,
-            on_dark: 0xFFFFFFB3,
-            title: 0xFFFFFFFF,
-        }
-    } else {
-        SwitcherColors {
-            fill: 0xF2F2F7F2,
-            focus_fill: 0x0000002E,
-            rest_ring: 0x0000001A,
-            blank_fill: 0xD1D1D6FF,
-            on_panel: 0x000000A6,
-            on_page: 0x000000A6,
-            on_dark: 0xFFFFFFB3,
-            title: 0x000000D9,
-        }
+    colors_for(ardia_theme::tokens::roles(dark))
+}
+
+fn colors_for(roles: &ardia_theme::tokens::ColorRoles) -> SwitcherColors {
+    let dark = roles.dark;
+    SwitcherColors {
+        deck: ardia_theme::tokens::switcher::DeckColors::from_roles(roles),
+        focus_fill: hsla(roles.text_primary.with_alpha(if dark {
+            FOCUS_FILL_ALPHA_DARK
+        } else {
+            FOCUS_FILL_ALPHA_LIGHT
+        })),
+        rest_ring: hsla(roles.popover_border),
+        blank_fill: hsla(roles.badge_fill.over(roles.panel)),
+        on_panel: hsla(roles.text_tab),
+        on_page: hsla(ardia_theme::tokens::SHADE.with_alpha(ON_PAGE_INK)),
+        on_dark: hsla(ardia_theme::tokens::SPECULAR.with_alpha(ON_DARK_PAGE_INK)),
+        title: hsla(roles.tab_selected_text),
     }
 }
 
@@ -207,7 +201,7 @@ fn switchable(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
     in_scope(state, window, tab)
         && !tab.page.is_asleep()
         && !ardia_state::pin_share::is_unloaded_pin(state, &tab.id)
-        && super::model::has_sidebar_row(state, tab)
+        && super::model::is_open_tab(state, tab)
 }
 
 fn append<'a>(
@@ -497,7 +491,7 @@ pub fn in_order_tab_ids(state: &BrowserState, window: &str) -> Vec<TabId> {
     let mut stops: Vec<TabId> = Vec::new();
     let mut stops_seen: HashSet<TabId> = HashSet::new();
     let mut groups_seen: HashSet<ardia_state::GroupId> = HashSet::new();
-    for id in sections.ordered_tabs() {
+    for id in sections.ordered_open_tabs() {
         let Some(tab) = state.tab(id.as_str()) else {
             continue;
         };
@@ -787,14 +781,13 @@ pub fn note_closed_after_asking(state: &BrowserState, window: &str) {
     });
 }
 
-pub fn late_pictures(
+fn late_pictures<'a>(
     at_show: &HashSet<TabId>,
     asked_at_show: &HashSet<TabId>,
     already_late: &HashSet<TabId>,
-    pictured: &HashSet<TabId>,
+    pictured: impl Iterator<Item = &'a TabId>,
 ) -> Vec<TabId> {
     pictured
-        .iter()
         .filter(|id| {
             asked_at_show.contains(*id) && !at_show.contains(*id) && !already_late.contains(*id)
         })
@@ -817,10 +810,9 @@ pub fn note_late_pictures<'a>(
             open.asked_at_show = asked.iter().cloned().collect();
             return;
         };
-        for id in pictured {
-            if open.asked_at_show.contains(id) && !at_show.contains(id) && !open.late.contains(id) {
+        for id in late_pictures(at_show, &open.asked_at_show, &open.late, pictured) {
+            if open.late.insert(id) {
                 ardia_telemetry::counts::count("tab_switcher_pictures_late");
-                open.late.insert(id.clone());
             }
         }
     });
@@ -882,6 +874,7 @@ crate::window::forget::window_state! {
 
 thread_local! {
     static KEY_TARGETS: RefCell<HashMap<gpui::WindowId, (Arc<str>, Emit)>> = RefCell::new(HashMap::new());
+    static KEY_HOLDERS: RefCell<HashMap<gpui::WindowId, Arc<str>>> = RefCell::new(HashMap::new());
     static THEME_PANEL_CACHE: RefCell<Option<CachedThemePanel>> = const { RefCell::new(None) };
     static SESSION_START: Millis = ardia_state::store::now_ms();
 }
@@ -893,6 +886,21 @@ pub(crate) fn peek(window: &str) -> Option<Switcher> {
 
 pub fn is_open(window: &str) -> bool {
     SWITCHERS.with(|s| s.borrow().contains_key(window))
+}
+
+pub fn hold_keys_in(gpui_window: gpui::WindowId, window: &str) {
+    KEY_HOLDERS.with(|holders| {
+        holders.borrow_mut().insert(gpui_window, Arc::from(window));
+    });
+}
+
+pub fn holds_keys_in(gpui_window: gpui::WindowId) -> bool {
+    KEY_HOLDERS.with(|holders| {
+        holders
+            .borrow()
+            .get(&gpui_window)
+            .is_some_and(|window| is_open(window))
+    })
 }
 
 fn panel_drawn(window: &str) -> bool {
@@ -1082,19 +1090,31 @@ pub fn forget_window(window: &str) {
             .borrow_mut()
             .retain(|_, (key, _)| key.as_ref() != window)
     });
+    KEY_HOLDERS.with(|holders| holders.borrow_mut().retain(|_, key| key.as_ref() != window));
 }
 
 #[cfg(test)]
 pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![(
-        "tab_switcher::KEY_TARGETS",
-        KEY_TARGETS.with(|m| {
-            m.borrow()
-                .values()
-                .filter(|(key, _)| key.as_ref() == window)
-                .count()
-        }),
-    )]
+    vec![
+        (
+            "tab_switcher::KEY_TARGETS",
+            KEY_TARGETS.with(|m| {
+                m.borrow()
+                    .values()
+                    .filter(|(key, _)| key.as_ref() == window)
+                    .count()
+            }),
+        ),
+        (
+            "tab_switcher::KEY_HOLDERS",
+            KEY_HOLDERS.with(|m| {
+                m.borrow()
+                    .values()
+                    .filter(|key| key.as_ref() == window)
+                    .count()
+            }),
+        ),
+    ]
 }
 
 fn sync_tabs(state: &BrowserState, window: &str) {
@@ -1285,17 +1305,17 @@ fn backdrop(c: &Chrome, tab: &Tab, colors: &SwitcherColors) -> (Hsla, Hsla) {
             } else {
                 colors.on_dark
             };
-            (fill, rgba(icon).into())
+            (fill, icon)
         }
         None => {
-            let fill: Hsla = rgba(colors.blank_fill).into();
+            let fill = colors.blank_fill;
             let rgb = gpui::Rgba::from(fill);
             let icon = if is_light([rgb.r, rgb.g, rgb.b]) {
                 colors.on_page
             } else {
                 colors.on_dark
             };
-            (fill, rgba(icon).into())
+            (fill, icon)
         }
     }
 }
@@ -1455,7 +1475,7 @@ pub(crate) fn wheel(
                 } else {
                     let stale = open
                         .scrub_at
-                        .is_some_and(|at| now.saturating_duration_since(at) >= SCRUB_GESTURE_IDLE);
+                        .is_some_and(|at| now.saturating_duration_since(at) >= SCRUB_GESTURE_QUIET);
                     if stale {
                         open.scrub_focus = None;
                     }
@@ -1486,7 +1506,7 @@ pub(crate) fn pane_shot(
     tab: &Tab,
     colors: &SwitcherColors,
     picture: Option<std::sync::Arc<gpui::RenderImage>>,
-    radius: f32,
+    [left, right]: [f32; 2],
 ) -> gpui::Div {
     let (fill, glyph_color) = backdrop(c, tab, colors);
     div()
@@ -1494,7 +1514,8 @@ pub(crate) fn pane_shot(
         .flex_1()
         .min_w_0()
         .h_full()
-        .rounded(px(radius))
+        .rounded_l(px(left))
+        .rounded_r(px(right))
         .overflow_hidden()
         .bg(fill)
         .flex()
@@ -1506,7 +1527,8 @@ pub(crate) fn pane_shot(
                     .absolute()
                     .inset_0()
                     .size_full()
-                    .rounded(px(radius))
+                    .rounded_l(px(left))
+                    .rounded_r(px(right))
                     .object_fit(gpui::ObjectFit::Cover),
             ),
             None => this.child(tab_glyph(c, tab, ICON_PREVIEW, glyph_color)),
@@ -1514,12 +1536,11 @@ pub(crate) fn pane_shot(
 }
 
 pub(crate) fn pane_ink(tab: &Tab, entry: &TabId, colors: &SwitcherColors) -> Hsla {
-    rgba(if tab.id == *entry {
+    if tab.id == *entry {
         colors.title
     } else {
         colors.on_panel
-    })
-    .into()
+    }
 }
 
 fn pictured_panes(state: &BrowserState, window: &str, entry: &TabId) -> Vec<TabId> {
@@ -1542,14 +1563,10 @@ pub(crate) fn pane_label(c: &Chrome, tab: &Tab, ink: Hsla, colors: &SwitcherColo
         .flex()
         .items_center()
         .gap(px(LABEL_GAP))
-        .child(tab_glyph(c, tab, ICON_LABEL, rgba(colors.on_panel).into()))
+        .child(tab_glyph(c, tab, ICON_LABEL, colors.on_panel))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(title_size()))
-                .font_weight(FontWeight::SEMIBOLD)
+            TextRole::SupportingStrong
+                .apply(div().flex_1().min_w_0().truncate())
                 .text_color(ink)
                 .child(SharedString::from(crate::window::chrome::display_title(
                     tab,
@@ -1578,7 +1595,7 @@ fn list_pane(
         .flex()
         .items_center()
         .gap(px(LIST_GAP))
-        .child(tab_glyph(c, tab, LIST_ICON, rgba(colors.on_panel).into()))
+        .child(tab_glyph(c, tab, LIST_ICON, colors.on_panel))
         .child(
             div()
                 .flex_1()
@@ -1587,25 +1604,22 @@ fn list_pane(
                 .flex_col()
                 .gap(px(LIST_LINE_GAP))
                 .child(
-                    div()
-                        .truncate()
-                        .text_size(px(title_size()))
-                        .font_weight(if focused {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
-                        .text_color(ink)
-                        .child(SharedString::from(crate::window::chrome::display_title(
-                            tab,
-                        ))),
+                    if focused {
+                        TextRole::SupportingStrong
+                    } else {
+                        TextRole::SupportingEmphasis
+                    }
+                    .apply(div().truncate())
+                    .text_color(ink)
+                    .child(SharedString::from(
+                        crate::window::chrome::display_title(tab),
+                    )),
                 )
                 .when(!site.is_empty(), |this| {
                     this.child(
-                        div()
-                            .truncate()
-                            .text_size(px(crate::primitives::tokens::type_size::caption()))
-                            .text_color(rgba(colors.on_panel))
+                        TextRole::Caption
+                            .apply(div().truncate())
+                            .text_color(colors.on_panel)
                             .child(SharedString::from(site)),
                     )
                 }),
@@ -1630,19 +1644,14 @@ fn list_row(
     let profile = profile_to_name(c, tab, names_profiles);
     let emit = c.emit.clone();
     let debug_id = entry.clone();
-    crate::primitives::controls::PushButton::on_press(
+    crate::primitives::controls::PushButton::option_on_press(
         SharedString::from(format!("switcher-row:{entry}")),
         entry_label(tab, profile),
         pick_on_press(Arc::clone(window_key), entry.clone(), overflows, emit),
+        LIST_ROW,
+        focused.then_some(colors.focus_fill),
     )
     .debug_selector(move || format!("switcher-row:{debug_id}"))
-    .h(px(LIST_ROW))
-    .px(px(LIST_INSET))
-    .rounded(px(CARD_RADIUS))
-    .flex()
-    .items_center()
-    .gap(px(LIST_GAP))
-    .when(focused, |this| this.bg(rgba(colors.focus_fill)))
     .on_mouse_move(highlight_on_move(Arc::clone(window_key), entry.clone()))
     .children(
         panes
@@ -1682,126 +1691,6 @@ fn deck_picture_range(
         .min(count.saturating_sub(MAX_ASKED_CARDS));
     let end = (start + MAX_ASKED_CARDS).min(count);
     start..end
-}
-
-struct SwitcherGlassLayer {
-    id: ElementId,
-    radius: Pixels,
-    tint: gpui::Rgba,
-    dark: bool,
-}
-
-impl Element for SwitcherGlassLayer {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        Some(self.id.clone())
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        let mut style = gpui::Style {
-            position: gpui::Position::Absolute,
-            ..gpui::Style::default()
-        };
-        style.inset.top = gpui::Length::Definite(gpui::DefiniteLength::Absolute(
-            gpui::AbsoluteLength::Pixels(gpui::px(0.0)),
-        ));
-        style.inset.right = style.inset.top;
-        style.inset.bottom = style.inset.top;
-        style.inset.left = style.inset.top;
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Self::PrepaintState {
-    }
-
-    fn paint(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
-        window: &mut Window,
-        _cx: &mut App,
-    ) {
-        let corner_radii = gpui::Corners::all(self.radius).clamp_radii_for_quad_size(bounds.size);
-        if crate::primitives::glass::paint_regular_glass_plate(
-            id,
-            bounds,
-            corner_radii.top_left,
-            self.tint,
-            window,
-        ) {
-            return;
-        }
-        let (top_sheen, bottom_sheen, rim_top, rim_bottom) = if self.dark {
-            (0.08, 0.03, 0.13, 0.04)
-        } else {
-            (0.46, 0.24, 0.52, 0.16)
-        };
-        window.paint_quad(gpui::quad(
-            bounds,
-            corner_radii,
-            gpui::linear_gradient(
-                180.0,
-                gpui::linear_color_stop(hsla(SPECULAR).opacity(top_sheen), 0.0),
-                gpui::linear_color_stop(hsla(SPECULAR).opacity(bottom_sheen), 1.0),
-            ),
-            gpui::Edges::default(),
-            gpui::transparent_black(),
-            gpui::BorderStyle::Solid,
-        ));
-        window.paint_quad(gpui::fill(bounds, Hsla::from(self.tint)).corner_radii(corner_radii));
-        let inset = gpui::px(0.5);
-        let stroke = gpui::px(0.75);
-        let inner_w = (bounds.size.width - inset * 2.0).max(Pixels::ZERO);
-        let inner_h = (bounds.size.height - inset * 2.0).max(Pixels::ZERO);
-        let r = (corner_radii.top_left - inset)
-            .max(Pixels::ZERO)
-            .min(inner_w / 2.0)
-            .min(inner_h / 2.0);
-        let left = bounds.origin.x + inset;
-        let top = bounds.origin.y + inset;
-        let right = left + inner_w;
-        let bottom = top + inner_h;
-        let mut path = gpui::PathBuilder::stroke(stroke);
-        path.move_to(gpui::point(left + r, top));
-        path.line_to(gpui::point(right - r, top));
-        path.curve_to(gpui::point(right, top + r), gpui::point(right, top));
-        path.line_to(gpui::point(right, bottom - r));
-        path.curve_to(gpui::point(right - r, bottom), gpui::point(right, bottom));
-        path.line_to(gpui::point(left + r, bottom));
-        path.curve_to(gpui::point(left, bottom - r), gpui::point(left, bottom));
-        path.line_to(gpui::point(left, top + r));
-        path.curve_to(gpui::point(left + r, top), gpui::point(left, top));
-        path.close();
-        if let Ok(path) = path.build() {
-            window.paint_path(
-                path,
-                gpui::linear_gradient(
-                    135.0,
-                    gpui::linear_color_stop(hsla(SPECULAR).opacity(rim_top), 0.0),
-                    gpui::linear_color_stop(hsla(SPECULAR).opacity(rim_bottom), 1.0),
-                ),
-            );
-        }
-    }
 }
 
 struct SwitcherThemeBackdrop {
@@ -1921,36 +1810,28 @@ impl Element for SwitcherThemeBackdrop {
     }
 }
 
+fn list_panel_radius(radius: f32) -> f32 {
+    radius.min(PAD * (2.0 + std::f32::consts::SQRT_2))
+}
+
 fn switcher_panel(
     c: &Chrome,
     panel_width: f32,
     panel_height: f32,
+    panel_radius: f32,
     window_active: bool,
     painted_backdrop: Option<crate::window::backdrop_fallback::PanelFallback>,
 ) -> crate::primitives::controls::PagePanel {
     if c.p.glass {
-        let shell = div()
-            .id("tab-switcher")
-            .relative()
-            .occlude()
-            .rounded(px(PANEL_RADIUS))
-            .shadow(crate::primitives::glass::glass_shadow(
-                crate::primitives::glass::GlassShadowSize::Panel,
-            ))
-            .shadow_outside_only()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .child(SwitcherGlassLayer {
-                id: ElementId::Name(SharedString::new_static(
-                    crate::primitives::glass::PANEL_GLASS_ID,
-                )),
-                radius: px(PANEL_RADIUS),
-                tint: gpui::Rgba::from(
-                    crate::primitives::glass::GlassRole::Command.tint(c.p.glass_panel_tint),
-                ),
-                dark: c.look.dark,
-            });
-        return crate::content::web_slot::page_hole_shell(shell, PANEL_RADIUS);
+        let shell = crate::primitives::glass::liquid_glass_shell(
+            panel_radius,
+            crate::primitives::glass::GlassRole::Command.tint(c.p.glass_panel_tint),
+        )
+        .id("tab-switcher")
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+        return crate::content::web_slot::page_hole_shell(shell, panel_radius);
     }
     let grain = painted_backdrop.and_then(|painted| painted.grain);
     let include_mean_grain = grain.is_none();
@@ -2005,13 +1886,13 @@ fn switcher_panel(
         .id("tab-switcher")
         .relative()
         .occlude()
-        .rounded(px(PANEL_RADIUS))
+        .rounded(px(panel_radius))
         .shadow(crate::primitives::controls::panel_shadows(c.p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .child(SwitcherThemeBackdrop {
             id: ElementId::Name(SharedString::new_static("tab-switcher-backdrop")),
-            radius: px(PANEL_RADIUS),
+            radius: px(panel_radius),
             backdrop,
             vibrancy,
             tint,
@@ -2019,7 +1900,7 @@ fn switcher_panel(
             grain,
             border_color: c.p.panel_border,
         });
-    crate::content::web_slot::page_hole_shell(shell, PANEL_RADIUS)
+    crate::content::web_slot::page_hole_shell(shell, panel_radius)
 }
 
 #[derive(Clone, Copy)]
@@ -2113,12 +1994,9 @@ pub fn overlay_with_backdrop(
             ardia_telemetry::counts::count("tab_switcher_overflow_opens");
         }
     }
-    let panel_dark = if c.p.glass {
-        c.look.dark
-    } else {
-        c.look.ink().dark
-    };
-    let colors = switcher_colors(panel_dark);
+    let panel = if c.p.glass { c.look } else { c.look.ink() };
+    let panel_dark = panel.dark;
+    let colors = colors_for(&panel.theme.roles);
     let reduced_motion = crate::sidebar::motion_clock::still();
     let start = if open.offset.is_nan() {
         0.0
@@ -2204,8 +2082,17 @@ pub fn overlay_with_backdrop(
             .children(items);
         let scale = motion::entrance_scale(frame.open_t, reduced_motion);
         let lift = motion::entrance_offset_y(frame.open_t, reduced_motion);
+        let radius = list_panel_radius(ardia_theme::tokens::radius::panel());
+        let panel = switcher_panel(
+            c,
+            size.width,
+            size.height,
+            radius,
+            window_active,
+            painted_backdrop,
+        );
         return Some(
-            switcher_panel(c, size.width, size.height, window_active, painted_backdrop)
+            panel
                 .debug_selector(|| "tab-switcher".into())
                 .absolute()
                 .left(px((width - size.width) / 2.0))
@@ -2322,6 +2209,7 @@ pub fn overlay_with_backdrop(
             c,
             layout.panel_width,
             layout.panel_height,
+            ardia_theme::tokens::radius::panel(),
             window_active,
             painted_backdrop,
         )
@@ -2366,6 +2254,15 @@ pub fn overlay_with_backdrop(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_list_viewport_fits_the_panel_even_mid_scroll() {
+        for requested in 0..=256 {
+            let radius = list_panel_radius(requested as f32);
+            let distance = (radius - PAD).max(0.0);
+            assert!(distance.hypot(distance) <= radius + 0.0001);
+        }
+    }
+
     #[test]
     fn a_sync_stamp_goes_stale_when_any_input_of_the_tab_filter_changes() {
         let state = BrowserState::default();
@@ -2473,11 +2370,11 @@ mod tests {
         let asked_at_show = set(&["a", "b"]);
         let pictured = set(&["a", "b", "far"]);
         assert_eq!(
-            late_pictures(&at_show, &asked_at_show, &HashSet::new(), &pictured),
+            late_pictures(&at_show, &asked_at_show, &HashSet::new(), pictured.iter()),
             vec![id("b")],
             "a card revealed later by scrolling isn't late"
         );
-        assert!(late_pictures(&at_show, &asked_at_show, &set(&["b"]), &pictured).is_empty());
+        assert!(late_pictures(&at_show, &asked_at_show, &set(&["b"]), pictured.iter()).is_empty());
     }
 
     #[test]
@@ -2618,6 +2515,24 @@ mod tests {
                 .expect("a tab")
                 .tab
                 .expect("the new tab")
+        }
+
+        fn mark_live(&mut self, tab: &TabId) {
+            let now = self.tick();
+            self.store
+                .dispatch_at(
+                    Action::SetTabLiveItem {
+                        tab: tab.clone(),
+                        live_item: Some(ardia_state::model::LiveItem {
+                            folder_id: "pulls".into(),
+                            item_id: "github:PR_1".into(),
+                            completed: false,
+                        }),
+                        home: Some(Some("https://pr.test/".into())),
+                    },
+                    now,
+                )
+                .expect("a live folder tab");
         }
 
         fn show(&mut self, tab: &TabId) {
@@ -2948,6 +2863,64 @@ mod tests {
                 forget_window(window);
             }
         }
+    }
+
+    #[test]
+    fn ctrl_tab_toggles_an_open_live_folder_tab_in_both_profile_scopes() {
+        for across_profiles in [false, true] {
+            let mut session = Session::new();
+            let x = session.first_tab();
+            session.open("older", None, false);
+            if across_profiles {
+                let work = session.create_profile("Work");
+                session.switch_profile(&work);
+            }
+            let pr = session.open("pr", None, false);
+            session.mark_live(&pr);
+            session.show(&x);
+            if across_profiles {
+                assert_eq!(session.order(), ["x", "older"]);
+                session.set("tabSwitcherProfiles", "all");
+            }
+            let window = session.window.clone();
+            for expected in [&pr, &x, &pr] {
+                let state = session.store.snapshot();
+                assert!(matches!(
+                    step(&state, window.as_str(), false, Instant::now()),
+                    Step::Opened
+                ));
+                assert_eq!(
+                    commit(&state, window.as_str(), None).as_ref(),
+                    Some(expected)
+                );
+                session.show(expected);
+            }
+        }
+    }
+
+    #[test]
+    fn in_order_and_the_command_bar_include_only_open_live_folder_tabs() {
+        let mut session = Session::new();
+        let x = session.first_tab();
+        let pr = session.open("pr", None, false);
+        session.mark_live(&pr);
+        session.show(&x);
+        let others = |session: &Session| {
+            crate::omnibox::other_open_tabs(&session.store.snapshot(), &session.window)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(session.in_order(), ["pr", "x"]);
+        assert_eq!(others(&session), std::slice::from_ref(&pr));
+        session.split(&[&x, &pr]);
+        session.show(&x);
+        assert_eq!(session.in_order(), ["x"]);
+        assert_eq!(others(&session), std::slice::from_ref(&pr));
+        session.close(&pr);
+        assert_eq!(session.in_order(), ["x"]);
+        assert_eq!(session.session_order(), ["x"]);
+        assert!(others(&session).is_empty());
     }
 
     fn tabs_in_two_profiles() -> (Session, TabId, TabId) {

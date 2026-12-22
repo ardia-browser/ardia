@@ -3,18 +3,19 @@ pub use prompt::install_prompt_builder;
 mod text_prompt;
 pub use text_prompt::{TextPromptView, prompt_text};
 
+use crate::primitives::tokens::typography::TextRole;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
-    ParentElement, Pixels, Render, SharedString, Styled, Subscription, TitlebarOptions, Window,
-    WindowBounds, WindowHandle, WindowOptions, div, point, prelude::*, size,
+    App, AppContext as _, Bounds, Context, FocusHandle, IntoElement, KeyDownEvent, ParentElement,
+    Pixels, Render, SharedString, Styled, Subscription, TitlebarOptions, Window, WindowBounds,
+    WindowHandle, WindowOptions, div, point, prelude::*, size,
 };
 
 use crate::look::{Look, Palette};
 use crate::primitives::controls::{ButtonKind, PushButton};
-use crate::primitives::tokens::{line_height, radius, space, type_size};
+use crate::primitives::tokens::{radius, space};
 use crate::scale::px;
 
 pub const WIDTH: f32 = 260.0;
@@ -249,12 +250,10 @@ impl Render for AlertView {
             .items_center()
             .p(px(INSET))
             .child(
-                div()
+                TextRole::BodyStrong
+                    .apply(div())
                     .w_full()
                     .text_center()
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(px(type_size::body()))
-                    .line_height(px(line_height::body()))
                     .text_color(p.text)
                     .child(self.spec.title.clone()),
             )
@@ -272,7 +271,8 @@ impl Render for AlertView {
                 }
             })
             .child(
-                div()
+                TextRole::Caption
+                    .apply(div())
                     .id("alert-detail")
                     .w_full()
                     .overflow_y_scroll()
@@ -283,8 +283,6 @@ impl Render for AlertView {
                     .flex_col()
                     .gap(px(PARAGRAPH_GAP))
                     .text_center()
-                    .text_size(px(type_size::caption()))
-                    .line_height(px(line_height::caption()))
                     .text_color(p.text)
                     .children(
                         paragraphs

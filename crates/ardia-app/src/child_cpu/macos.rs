@@ -1,8 +1,15 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, OnceLock};
 
-use super::{argv_of, is_gpu_command, is_renderer_command};
 use crate::busy_tabs::CpuReading;
+use crate::child_cpu::{argv_of, is_gpu_command, is_renderer_command};
+
+#[derive(Clone, Copy)]
+struct Branch {
+    parent: i32,
+    started: Option<(u64, u64)>,
+    depth: u8,
+}
 
 const PROC_PPID_ONLY: u32 = 6;
 const MAX_CHILDREN: usize = 1024;
@@ -245,14 +252,104 @@ pub fn sample() -> Option<Vec<CpuReading>> {
     Some(rows)
 }
 
+pub fn sample_with_footprint() -> (Option<Vec<CpuReading>>, Option<u64>) {
+    let me = std::process::id() as i32;
+    let pids = children(me);
+    let Ok(mut known) = known().lock() else {
+        return (None, process_tree_footprint_bytes());
+    };
+    let own = rusage(me).map(|usage| usage.ri_phys_footprint);
+    let mut total = own.unwrap_or(0);
+    let mut seen = HashSet::new();
+    seen.insert(me);
+    let mut queue = VecDeque::new();
+    let mut alive = HashMap::new();
+    let mut rows = Vec::new();
+    for pid in pids {
+        let counted = seen.len() < MAX_CHILDREN && seen.insert(pid);
+        let Some(bsd) = bsd_info(pid).filter(|bsd| bsd.ppid == me) else {
+            continue;
+        };
+        let cached = known
+            .get(&pid)
+            .copied()
+            .filter(|k| k.bsd_started == bsd.started);
+        let renderer = match cached {
+            Some(cached) => cached.renderer,
+            None => command_line(pid).is_some_and(|line| is_renderer_command(&line)),
+        };
+        let Some(usage) = rusage(pid) else {
+            continue;
+        };
+        let Some(after) = bsd_info(pid) else {
+            continue;
+        };
+        if after.ppid != me || after.started != bsd.started {
+            continue;
+        }
+        if counted {
+            total = total.saturating_add(usage.ri_phys_footprint);
+            queue.push_back(Branch {
+                parent: pid,
+                started: Some(bsd.started),
+                depth: 1,
+            });
+        }
+        let started = match cached {
+            Some(cached) if cached.renderer && usage.ri_proc_start_abstime != cached.started => {
+                continue;
+            }
+            Some(cached) => cached.started,
+            None => usage.ri_proc_start_abstime,
+        };
+        alive.insert(
+            pid,
+            Known {
+                started,
+                bsd_started: bsd.started,
+                renderer,
+            },
+        );
+        if renderer {
+            let ticks = usage.ri_user_time.wrapping_add(usage.ri_system_time);
+            rows.push(CpuReading {
+                pid,
+                started: started as f64,
+                cpu_ms: ticks as f64 * ticks_to_nanos() / 1_000_000.0,
+            });
+        }
+    }
+    *known = alive;
+    drop(known);
+    let footprint = own.map(|_| {
+        add_descendants(&mut total, &mut seen, queue);
+        total
+    });
+    (Some(rows), footprint)
+}
+
 pub fn process_tree_footprint_bytes() -> Option<u64> {
     let me = std::process::id() as i32;
     let mut total = rusage(me)?.ri_phys_footprint;
     let mut seen = HashSet::new();
     seen.insert(me);
     let mut queue = VecDeque::new();
-    queue.push_back((me, None::<(u64, u64)>, 0u8));
-    while let Some((parent, expected_started, depth)) = queue.pop_front() {
+    queue.push_back(Branch {
+        parent: me,
+        started: None,
+        depth: 0,
+    });
+    add_descendants(&mut total, &mut seen, queue);
+    Some(total)
+}
+
+fn add_descendants(total: &mut u64, seen: &mut HashSet<i32>, mut queue: VecDeque<Branch>) {
+    while let Some(Branch {
+        parent,
+        started: expected_started,
+        depth,
+    }) = queue.pop_front()
+    {
         if depth >= 3 || seen.len() >= MAX_CHILDREN {
             continue;
         }
@@ -277,9 +374,79 @@ pub fn process_tree_footprint_bytes() -> Option<u64> {
             if after.ppid != parent || after.started != before.started {
                 continue;
             }
-            total = total.saturating_add(usage.ri_phys_footprint);
-            queue.push_back((pid, Some(before.started), depth + 1));
+            *total = total.saturating_add(usage.ri_phys_footprint);
+            queue.push_back(Branch {
+                parent: pid,
+                started: Some(before.started),
+                depth: depth + 1,
+            });
         }
     }
-    Some(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::child_cpu::{
+        gpu_processes, process_tree_footprint_bytes, sample, sample_and_share_footprint,
+        take_shared_footprint,
+    };
+
+    #[test]
+    fn sampling_this_process_works_without_children() {
+        assert!(sample().is_some());
+        assert!(gpu_processes().is_empty());
+        assert!(process_tree_footprint_bytes().is_some_and(|bytes| bytes > 0));
+    }
+
+    #[test]
+    fn one_shared_pass_reads_the_same_tree_as_the_separate_probes_and_only_pages_are_rows() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("5")
+            .spawn()
+            .expect("spawn child");
+        let separate_rows = sample().expect("separate sample");
+        let separate_bytes = process_tree_footprint_bytes().expect("separate footprint");
+        let (rows, shared) = sample_and_share_footprint();
+        let shared_bytes = process_tree_footprint_bytes().expect("shared footprint");
+        drop(shared);
+        let again = sample().expect("sample after the shared pass");
+        let _ = child.kill();
+        let _ = child.wait();
+        let pid = child.id() as i32;
+        let rows = rows.expect("shared sample");
+        assert!(rows.iter().all(|row| row.pid != pid));
+        assert!(again.iter().all(|row| row.pid != pid));
+        assert_eq!(rows.len(), separate_rows.len());
+        assert!(shared_bytes > 0);
+        let drift = shared_bytes.abs_diff(separate_bytes);
+        assert!(
+            drift < separate_bytes / 2,
+            "shared {shared_bytes} vs separate {separate_bytes}"
+        );
+        assert_eq!(take_shared_footprint(), None);
+        let endless_loop = |args: &[&str]| {
+            let mut command = std::process::Command::new("/bin/sh");
+            command.args(["-c", "while :; do :; done", "sh"]).args(args);
+            command
+        };
+        crate::platform::child_counters::assert_only_the_page_is_read(
+            &mut endless_loop(&["--type=renderer"]),
+            &mut endless_loop(&[]),
+        );
+    }
+
+    #[test]
+    fn sampling_caches_child_classification_across_ticks() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("5")
+            .spawn()
+            .expect("spawn child");
+        let first = sample().expect("first sample");
+        let second = sample().expect("second sample");
+        let _ = child.kill();
+        let _ = child.wait();
+        let pid = child.id() as i32;
+        assert!(first.iter().all(|row| row.pid != pid));
+        assert!(second.iter().all(|row| row.pid != pid));
+    }
 }

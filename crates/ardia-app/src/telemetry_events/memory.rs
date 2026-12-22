@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -5,7 +6,8 @@ use ardia_telemetry::{Consent, still_valid};
 use serde_json::{Map, Value, json};
 
 use super::{
-    HANGS, HOUR_MS, MAIN_WORK, STARTED_AT, coordinator, now_ms, platform, process_cpu_fields,
+    HANGS, HOUR_MS, MAIN_WORK, STARTED_AT, WorkSample, coordinator, now_ms, platform,
+    process_cpu_fields, work_fields, work_share,
 };
 use crate::coordinator::AppCoordinator;
 
@@ -41,15 +43,27 @@ fn mb(bytes: f64) -> i64 {
 
 pub fn memory_fields(tasks: &[Task]) -> Option<Map<String, Value>> {
     let (mut total, mut browser, mut gpu, mut renderers) = (0.0, 0.0, 0.0, 0);
-    for task in tasks {
-        let memory = task.memory.max(0.0);
+    let mut count = |kind: &str, memory: f64| {
         total += memory;
-        match task.kind.as_str() {
+        match kind {
             "browser" => browser += memory,
             "gpu" => gpu += memory,
             "renderer" => renderers += 1,
             _ => {}
         }
+    };
+    let mut processes = HashMap::with_capacity(tasks.len());
+    for task in tasks {
+        let memory = task.memory.max(0.0);
+        if let Some(pid) = task.pid.filter(|pid| *pid > 0) {
+            let (_, peak) = processes.entry(pid).or_insert((task.kind.as_str(), memory));
+            *peak = peak.max(memory);
+        } else {
+            count(&task.kind, memory);
+        }
+    }
+    for (kind, memory) in processes.into_values() {
+        count(kind, memory);
     }
     if total <= 0.0 {
         return None;
@@ -63,27 +77,12 @@ pub fn memory_fields(tasks: &[Task]) -> Option<Map<String, Value>> {
 }
 
 fn main_process_work(now: i64) -> Map<String, Value> {
-    let Some((cpu_ms, wakeups)) = platform::cpu_and_wakeups() else {
+    let Some(work) = platform::process_work() else {
         return Map::new();
     };
-    let before = MAIN_WORK.lock().replace((now, cpu_ms, wakeups));
-    let Some((at, cpu_before, wakeups_before)) = before else {
-        return Map::new();
-    };
-    let seconds = (now - at) as f64 / 1000.0;
-    if seconds < 60.0 || cpu_ms < cpu_before {
-        return Map::new();
-    }
-    Map::from_iter([
-        (
-            "browser_cpu_pct".to_owned(),
-            json!((((cpu_ms - cpu_before) / (seconds * 1000.0)) * 1000.0).round() / 10.0),
-        ),
-        (
-            "browser_wakeups_per_s".to_owned(),
-            json!((((wakeups - wakeups_before) / seconds) * 10.0).round() / 10.0),
-        ),
-    ])
+    let after = WorkSample { at: now, work };
+    let before = MAIN_WORK.lock().replace(after);
+    work_fields(before.and_then(|before| work_share(before, after)))
 }
 
 pub(super) fn take_hangs(consent: Option<&Consent>) -> Map<String, Value> {

@@ -1,8 +1,9 @@
+use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use ardia_state::{ProfileId, extension_rules};
 use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, FontWeight, IntoElement, ParentElement,
-    SharedString, Styled, Subscription, Window, div, prelude::*,
+    AnyElement, ClipboardItem, Context, Entity, IntoElement, ParentElement, SharedString, Styled,
+    Subscription, Window, div, prelude::*,
 };
 use serde_json::Value;
 
@@ -33,7 +34,7 @@ pub const OPEN_SITES: &str = "settings:sub:open:sites";
 pub const OPEN_SITE_SEARCH: &str = "settings:sub:open:siteSearch";
 pub const OPEN_OTHER_ENGINES: &str = "settings:sub:open:otherEngines";
 pub const EXPORT_BOOKMARKS: &str = "settings:sub:exportBookmarks";
-pub const SECTION_TOP: f32 = 20.0;
+pub const SECTION_TOP: f32 = space::XXL;
 pub const SUBPAGE_TOP: f32 = 35.0;
 pub const FIELD_WIDTH: f32 = 250.0;
 pub const SEARCH_WIDTH: f32 = 200.0;
@@ -55,6 +56,8 @@ pub enum Sheet {
     },
     Address {
         saved: Option<SavedAddress>,
+        busy: bool,
+        error: Option<String>,
     },
     Card {
         saved: Option<SavedCard>,
@@ -319,13 +322,8 @@ pub(crate) trait TitleLine {
 impl TitleLine for Row {
     fn title_line(self, title: impl Into<SharedString>) -> Self {
         let title: SharedString = title.into();
-        self.title_element(
-            div()
-                .text_size(px(crate::primitives::tokens::type_size::body()))
-                .line_height(px(crate::primitives::tokens::line_height::body()))
-                .child(title.clone()),
-        )
-        .label(title)
+        self.title_element(TextRole::Body.apply(div()).child(title.clone()))
+            .label(title)
     }
 }
 
@@ -547,29 +545,22 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
                 .debug_selector(|| "passwords-locked".into())
                 .mt(px(EMPTY_TOP))
                 .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(space::M))
-                .child(icon(Icon::LockFill, 26., p.text_tertiary))
                 .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::title()))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(crate::i18n::t("Passwords are locked")),
+                    crate::primitives::list::empty_state(
+                        Icon::LockFill,
+                        crate::i18n::t("Passwords are locked"),
+                        Some(
+                            crate::i18n::t(passwords_locked_detail(crate::platform_copy::PLATFORM))
+                                .into(),
+                        ),
+                        &p,
+                    )
+                    .child(tagged(
+                        "passwords-unlock".into(),
+                        button(view, "passwords-unlock", "Unlock", sub("unlock"))
+                            .kind(ButtonKind::Primary),
+                    )),
                 )
-                .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::small()))
-                        .text_color(p.text_secondary)
-                        .child(crate::i18n::t(passwords_locked_detail(
-                            crate::platform_copy::PLATFORM,
-                        ))),
-                )
-                .child(tagged(
-                    "passwords-unlock".into(),
-                    button(view, "passwords-unlock", "Unlock", sub("unlock"))
-                        .kind(ButtonKind::Primary),
-                ))
                 .into_any_element(),
         );
         return div().children(out).into_any_element();
@@ -1334,11 +1325,11 @@ fn extension_image(
     let frame = div().flex_none().size(px(side));
     match image {
         Some(image) => frame
-            .child(
-                gpui::img(image)
-                    .size(px(side))
-                    .opacity(if ext.enabled { 1. } else { 0.5 }),
-            )
+            .child(gpui::img(image).size(px(side)).opacity(if ext.enabled {
+                1.
+            } else {
+                ardia_theme::tokens::opacity::HALF
+            }))
             .into_any_element(),
         None => frame
             .flex()
@@ -1670,12 +1661,7 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
     );
     let header_row = row("ext-head", &p)
         .icon(extension_icon(&ext, DETAILS_ICON))
-        .title_element(
-            div()
-                .text_size(px(crate::primitives::tokens::type_size::title()))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(ext.name.clone()),
-        )
+        .title_element(TextRole::Title.apply(div()).child(ext.name.clone()))
         .description(ext.version_line())
         .child(toggle_control(
             view,
@@ -1690,10 +1676,9 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
         .child(group(&p, [header_row]))
         .when(!ext.description.is_empty(), |this| {
             this.child(
-                div()
-                    .mt(px(14.))
-                    .text_size(px(crate::primitives::tokens::type_size::body()))
-                    .line_height(px(crate::primitives::tokens::line_height::body()))
+                TextRole::Body
+                    .apply(div())
+                    .mt(px(space::XL))
                     .text_color(p.text_secondary)
                     .child(ext.description.clone()),
             )
@@ -1746,6 +1731,9 @@ fn call(
     .detach();
 }
 
+const NOT_CONFIRMED: &str =
+    "Couldn't confirm that the change was saved. It may still appear in the list in a moment.";
+
 fn fire(
     view: &mut SettingsWindowView,
     settings_call: SettingsCall,
@@ -1777,7 +1765,8 @@ fn new_field(
             InputEvent::Cancel => view.dismiss_top(window, cx),
             InputEvent::Changed { .. } => {
                 match view.sub.sheet.as_mut() {
-                    Some(Sheet::Card { error, .. })
+                    Some(Sheet::Address { error, .. })
+                    | Some(Sheet::Card { error, .. })
                     | Some(Sheet::Engine { error, .. })
                     | Some(Sheet::SiteSearch { error, .. }) => *error = None,
                     Some(Sheet::AddSite {
@@ -1845,6 +1834,12 @@ pub fn close_sheet(
     view.sub.fields.clear();
     window.focus(&view.focus, cx);
     cx.notify();
+}
+
+fn typed_address(view: &SettingsWindowView, cx: &Context<SettingsWindowView>) -> Vec<String> {
+    (0..data::ADDRESS_FIELDS.len())
+        .map(|index| field_text(view, index, cx))
+        .collect()
 }
 
 pub(crate) fn field_text(
@@ -2039,22 +2034,55 @@ fn save_sheet(
                     Err(_) => {
                         if let Some(Sheet::Password { busy, error, .. }) = view.sub.sheet.as_mut() {
                             *busy = false;
-                            *error = Some("Couldn't confirm that the change was saved. It may still appear in the list in a moment.".to_owned());
+                            *error = Some(crate::i18n::t(NOT_CONFIRMED).to_owned());
                         }
                     }
                 },
             );
         }
-        Some(Sheet::Address { saved }) => {
-            let values: Vec<String> = (0..data::ADDRESS_FIELDS.len())
-                .map(|index| field_text(view, index, cx))
-                .collect();
+        Some(Sheet::Address {
+            saved, busy: false, ..
+        }) => {
+            let values = typed_address(view, cx);
             if values.iter().all(|v| v.trim().is_empty()) {
                 return;
             }
             let address = data::address_input(saved.as_ref().map(|s| s.id.as_str()), &values);
-            fire(view, SettingsCall::SaveAddress { profile, address }, cx);
-            close_sheet(view, window, cx);
+            if let Some(Sheet::Address { busy, error, .. }) = view.sub.sheet.as_mut() {
+                *busy = true;
+                *error = None;
+            }
+            let editor = view.sub.fields.first().cloned();
+            let reply = view
+                .host
+                .settings_call(SettingsCall::SaveAddress { profile, address });
+            cx.spawn_in(window, async move |this, cx| {
+                let result = reply.await;
+                let _ = this.update_in(cx, |view, window, cx| {
+                    if view.sub.fields.first() != editor.as_ref()
+                        || !matches!(view.sub.sheet, Some(Sheet::Address { .. }))
+                    {
+                        return;
+                    }
+                    let unchanged = typed_address(view, cx) == values;
+                    let answer = result.ok().and_then(Result::ok);
+                    if answer.is_some() && unchanged {
+                        return close_sheet(view, window, cx);
+                    }
+                    let Some(Sheet::Address { saved, busy, error }) = view.sub.sheet.as_mut()
+                    else {
+                        return;
+                    };
+                    *busy = false;
+                    match answer.as_ref().and_then(|answer| answer["id"].as_str()) {
+                        Some(id) => saved.get_or_insert_default().id = id.to_owned(),
+                        None => *error = Some(crate::i18n::t(NOT_CONFIRMED).to_owned()),
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            cx.notify();
         }
         Some(Sheet::Card {
             saved,
@@ -2612,7 +2640,9 @@ pub fn run(
             );
         }
         "autofillDelete" => match view.sub.sheet.clone() {
-            Some(Sheet::Address { saved: Some(saved) }) => ask_delete(
+            Some(Sheet::Address {
+                saved: Some(saved), ..
+            }) => ask_delete(
                 view,
                 "Delete this address?".to_owned(),
                 "It won't be offered in forms any more.",
@@ -2753,7 +2783,12 @@ fn run_parameterised(
             .flatten();
         let values = saved.clone().unwrap_or_default().field_values();
         let fields: Vec<(&str, String)> = values.into_iter().map(|text| ("", text)).collect();
-        open_sheet(view, Sheet::Address { saved }, &fields, window, cx);
+        let sheet = Sheet::Address {
+            saved,
+            busy: false,
+            error: None,
+        };
+        open_sheet(view, sheet, &fields, window, cx);
         name_fields(view, data::ADDRESS_FIELDS.map(|(_, title)| title), cx);
     } else if let Some(id) = rest.strip_prefix("card:") {
         let saved = (id != "new")
@@ -2925,7 +2960,7 @@ fn run_parameterised(
     } else if rest == "ext:allowSubdomains" {
         allow_subdomains(view, cx);
     } else if rest == "ext:more" {
-        open_more_menu(view, profile, window, cx);
+        super::add_extension::open_more_menu(view, profile, window, cx);
     }
 }
 
@@ -3028,6 +3063,12 @@ pub fn site_change_reason(problem: &str, fallback: &str) -> String {
 
 pub fn extensions_header(view: &SettingsWindowView, title: &'static str) -> AnyElement {
     let more = div()
+        .relative()
+        .child(super::panes::menu_trigger(
+            view,
+            "extensions-more".into(),
+            false,
+        ))
         .debug_selector(|| "extensions-more".into())
         .child(glyph_button(
             view,
@@ -3038,99 +3079,6 @@ pub fn extensions_header(view: &SettingsWindowView, title: &'static str) -> AnyE
         ))
         .into_any_element();
     header(&view.look.p, title, None, Some(more))
-}
-
-pub fn more_menu_items() -> Vec<crate::host::NativeMenuItem> {
-    vec![
-        crate::host::NativeMenuItem::new("link", "Add from a Link…", "link"),
-        crate::host::NativeMenuItem::new("unpacked", "Load Unpacked Extension…", "folder"),
-    ]
-}
-
-fn open_more_menu(
-    view: &mut SettingsWindowView,
-    profile: ProfileId,
-    window: &mut Window,
-    cx: &mut Context<SettingsWindowView>,
-) {
-    let Some(choice) = view.host.show_menu(more_menu_items()) else {
-        return;
-    };
-    cx.spawn_in(window, async move |this, cx| {
-        let Ok(Some(choice)) = choice.await else {
-            return;
-        };
-        let _ = this.update_in(cx, |view, window, cx| {
-            pick_more(view, profile, &choice, window, cx);
-        });
-    })
-    .detach();
-}
-
-pub fn pick_more(
-    view: &mut SettingsWindowView,
-    profile: ProfileId,
-    choice: &str,
-    window: &mut Window,
-    cx: &mut Context<SettingsWindowView>,
-) {
-    let settings_call = match choice {
-        "link" => SettingsCall::AddExtensionFromLink(profile),
-        "unpacked" => SettingsCall::ChooseUnpackedExtension(profile),
-        _ => return,
-    };
-    let reply = view.host.settings_call(settings_call);
-    cx.spawn_in(window, async move |this, cx| {
-        let result = reply
-            .await
-            .unwrap_or_else(|_| Err("the browser didn't answer".to_owned()));
-        let _ = this.update_in(cx, |view, window, cx| {
-            if let Some(sheet) = install_sheet_for(&result) {
-                open_sheet(view, sheet, &[], window, cx);
-            }
-        });
-    })
-    .detach();
-}
-
-pub fn install_sheet_for(result: &Result<Value, String>) -> Option<Sheet> {
-    let failed = |error: String| Sheet::ExtensionInstall {
-        name: String::new(),
-        icon: None,
-        warnings: Vec::new(),
-        path: String::new(),
-        error: Some(error),
-        busy: false,
-    };
-    match result {
-        Err(problem) => Some(failed(problem.clone())),
-        Ok(info) => {
-            if let Some(error) = info.get("error").and_then(Value::as_str) {
-                return Some(failed(error.to_owned()));
-            }
-            let path = info.get("path").and_then(Value::as_str)?.to_owned();
-            let text = |key: &str| info.get(key).and_then(Value::as_str).map(str::to_owned);
-            Some(Sheet::ExtensionInstall {
-                name: text("name")
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| "Extension".into()),
-                icon: text("icon"),
-                warnings: info
-                    .get("warnings")
-                    .and_then(Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                path,
-                error: None,
-                busy: false,
-            })
-        }
-    }
 }
 
 const SEARCH_FIELD_NAMES: [&str; 4] = [
@@ -3405,9 +3353,39 @@ fn sheet_row(p: &Palette, id: String, title: &str, control: AnyElement) -> AnyEl
         .into_any_element()
 }
 
+thread_local! {
+    static INSTALL_SHEET: std::cell::RefCell<crate::primitives::presence::Presence<Sheet>> =
+        std::cell::RefCell::new(Default::default());
+}
+
+fn install_sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
+    let installing = view
+        .sub
+        .sheet
+        .as_ref()
+        .filter(|sheet| matches!(sheet, Sheet::ExtensionInstall { .. }));
+    let now = crate::sidebar::motion_clock::now_in(cx);
+    let still = crate::sidebar::motion_clock::still();
+    let (present, running) = INSTALL_SHEET.with_borrow_mut(|presence| {
+        let present = presence.update(installing, now, still);
+        (present, presence.running(now))
+    });
+    let present = present.filter(|_| installing.is_some() || view.sub.sheet.is_none())?;
+    Some(
+        div()
+            .size_full()
+            .child(install_dialog(view, present)?)
+            .child(crate::primitives::presence::ticking(running))
+            .into_any_element(),
+    )
+}
+
 pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
     use crate::primitives::sheets::{Dialog, dialog_actions, dialog_title};
     use crate::primitives::tokens::SheetSize;
+    if let Some(install) = install_sheet(view, cx) {
+        return Some(install);
+    }
     let sheet = view.sub.sheet.clone()?;
     let p = view.look.p;
     let profile = profile_of(view)?;
@@ -3428,14 +3406,7 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
     let cancel = button(view, "sub-sheet-cancel", "Cancel", sub("sheetClose")).into_any_element();
     let element = match sheet {
         Sheet::ResetId { done } => crate::settings::general_subpages::reset_sheet(view, done),
-        Sheet::ExtensionInstall {
-            name,
-            icon,
-            warnings,
-            path,
-            error,
-            busy,
-        } => install_dialog(view, &name, icon, &warnings, &path, error, busy),
+        Sheet::ExtensionInstall { .. } => return None,
         Sheet::AddSite {
             name,
             error,
@@ -3628,7 +3599,7 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                 .child(dialog_actions(Some(delete), None, buttons, &p))
                 .into_any_element()
         }
-        Sheet::Address { saved } => {
+        Sheet::Address { saved, busy, error } => {
             let empty = fields.iter().all(|f| f.read(cx).text().trim().is_empty());
             let rows: Vec<AnyElement> = data::ADDRESS_FIELDS
                 .iter()
@@ -3660,10 +3631,13 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                     &p,
                 ))
                 .child(div().mt(px(space::XXL)).child(group(&p, rows)))
+                .when_some(error, |this, error| {
+                    this.child(crate::primitives::sheets::sheet_note(p.destructive).child(error))
+                })
                 .child(dialog_actions(
                     delete,
                     None,
-                    [cancel, save("Save", empty)],
+                    [cancel, save("Save", empty || busy)],
                     &p,
                 ))
                 .into_any_element()
@@ -3902,13 +3876,20 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
 
 fn install_dialog(
     view: &SettingsWindowView,
-    name: &str,
-    icon: Option<String>,
-    warnings: &[String],
-    path: &str,
-    error: Option<String>,
-    busy: bool,
-) -> AnyElement {
+    install: crate::primitives::presence::Present<Sheet>,
+) -> Option<AnyElement> {
+    let showing = install.showing;
+    let Sheet::ExtensionInstall {
+        name,
+        icon,
+        warnings,
+        path,
+        error,
+        busy,
+    } = install.item
+    else {
+        return None;
+    };
     use crate::popovers::extension_dialogs::{
         EXTENSION_ICON, NO_PERMISSIONS, PERMISSIONS_MAX_HEIGHT,
     };
@@ -3926,7 +3907,7 @@ fn install_dialog(
     };
     let close_emit = view.emit.clone();
     let dialog = Dialog::new("extension-install-sheet", SheetSize::S, &p)
-        .animated(true)
+        .showing(showing)
         .on_dismiss(move |window, cx| {
             if !busy {
                 close_emit.send(sub("sheetClose"), window, cx)
@@ -3949,7 +3930,8 @@ fn install_dialog(
                 [primary_pill("install-ok", "OK", &p, send("sheetClose"))],
                 &p,
             ))
-            .into_any_element();
+            .into_any_element()
+            .into();
     }
     let glyph = icon
         .as_deref()
@@ -4032,4 +4014,5 @@ fn install_dialog(
         )
         .child(dialog_actions(None, None, [cancel, add], &p))
         .into_any_element()
+        .into()
 }

@@ -40,6 +40,7 @@ data class PageState(
     val isScrolledToTop: Boolean = true,
     val blockedRequests: Int = 0,
     val isLive: Boolean = false,
+    val isRestoringHistory: Boolean = false,
     val loadCompletions: Long = 0,
     val visibleCommits: Long = 0,
     val navigationGeneration: Long = 0,

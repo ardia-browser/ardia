@@ -147,7 +147,9 @@ class SyncedSpaceRowsTest {
     fun pinnedTileOuterColumnDoesNotClipBottomLabelCorners() {
         val source = syncedLibrarySpacesSource()
         val pinnedTile = source.substringAfter("private fun PinnedTile(")
-        val outerColumnHeader = pinnedTile.substringAfter("Column(").substringBefore(") {")
+        val outerColumn = pinnedTile.substringAfter("Column(")
+        assertTrue("PinnedTile inner tile Box not found", "Box(" in outerColumn)
+        val outerColumnHeader = outerColumn.substringBefore("Box(")
         val allCornersClip = Regex("""\.clip\(\s*Corners\.(?:control|tile|field|card|panel|sheet|pill)\s*\)""")
         assertFalse("PinnedTile outer Column must not clip bottom corners over the label", allCornersClip.containsMatchIn(outerColumnHeader))
         assertTrue("PinnedTile outer Column must use pinnedTileContainerShape", ".clip(pinnedTileContainerShape)" in outerColumnHeader)

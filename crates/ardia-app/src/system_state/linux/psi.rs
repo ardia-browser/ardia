@@ -105,16 +105,35 @@ fn classify_averages(totals: PsiTotals, current: MemoryPressure) -> MemoryPressu
 pub(super) struct PsiTracker {
     level: MemoryPressure,
     baseline: Option<(PsiTotals, u64)>,
+    watched_from: Option<u64>,
+    last_seen: Option<u64>,
     measuring: bool,
 }
 
 impl PsiTracker {
+    fn watching_from(before: PsiTotals) -> Self {
+        Self {
+            watched_from: Some(before.some),
+            last_seen: Some(before.some),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn observe(
         &mut self,
         totals: PsiTotals,
         now_us: u64,
         triggered: bool,
     ) -> MemoryPressure {
+        let went_back = self
+            .last_seen
+            .replace(totals.some)
+            .is_some_and(|last| totals.some < last);
+        let stalled_while_watched =
+            !went_back && self.watched_from.is_none_or(|from| totals.some > from);
+        if went_back || self.watched_from.is_none() {
+            self.watched_from = Some(totals.some);
+        }
         if triggered {
             if let Some((base, base_us)) = self.baseline {
                 let full_went_back =
@@ -131,7 +150,9 @@ impl PsiTracker {
                     }
                 }
             }
-            self.level = worse(self.level, MemoryPressure::Warning);
+            if stalled_while_watched {
+                self.level = worse(self.level, MemoryPressure::Warning);
+            }
             self.baseline = Some((totals, now_us));
             self.measuring = true;
             return self.level;
@@ -232,12 +253,12 @@ pub(super) struct PsiSource {
 }
 
 pub(super) fn open_psi(path: &Path) -> Option<PsiSource> {
-    let source = |file, armed| PsiSource {
+    let source = |file, armed, before| PsiSource {
         path: path.to_path_buf(),
         file,
         armed,
         triggered: false,
-        tracker: PsiTracker::default(),
+        tracker: PsiTracker::watching_from(before),
     };
     if let Ok(file) = OpenOptions::new()
         .read(true)
@@ -245,18 +266,18 @@ pub(super) fn open_psi(path: &Path) -> Option<PsiSource> {
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
         .open(path)
         && pressure_filesystem(&file)
-        && read_psi(&file).is_some()
+        && let Some(before) = read_psi(&file)
         && arm(&file)
     {
-        return Some(source(file, true));
+        return Some(source(file, true, before));
     }
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
         .ok()?;
-    read_psi(&file)?;
-    Some(source(file, false))
+    let before = read_psi(&file)?;
+    Some(source(file, false, before))
 }
 
 fn sampled_psi_pressure() -> Option<MemoryPressure> {
@@ -345,11 +366,18 @@ mod tests {
         assert_eq!(tracker.wait_ms(false), POLLED_WAIT_MS);
         assert_eq!(
             tracker.observe(totals(0, 0.0, 0), 1_000, true),
+            MemoryPressure::Normal,
+            "the kernel can fire a fresh trigger before anything stalled"
+        );
+        assert_eq!(tracker.wait_ms(true), MEASURE_WAIT_MS);
+        let fired = 150_000;
+        assert_eq!(
+            tracker.observe(totals(fired, 0.0, 0), 1_000, true),
             MemoryPressure::Warning
         );
         assert_eq!(tracker.wait_ms(true), MEASURE_WAIT_MS);
         assert_eq!(
-            tracker.observe(totals(10, 0.0, 0), 100_000, false),
+            tracker.observe(totals(fired + 10, 0.0, 0), 100_000, false),
             MemoryPressure::Warning
         );
         let steps = [
@@ -363,7 +391,7 @@ mod tests {
         for (second, (some, full, expected)) in (1u64..).zip(steps) {
             let now_us = second * 1_000_000 + 1_000;
             assert_eq!(
-                tracker.observe(totals(some, 0.0, full), now_us, false),
+                tracker.observe(totals(fired + some, 0.0, full), now_us, false),
                 expected,
                 "{second}"
             );
@@ -372,6 +400,58 @@ mod tests {
         assert_eq!(
             tracker.observe(totals(5, 0.0, 0), 7_001_000, false),
             MemoryPressure::Critical
+        );
+    }
+
+    #[test]
+    fn a_trigger_warns_for_a_stall_split_by_a_routine_sample_but_not_for_a_counter_reset() {
+        let mut tracker = PsiTracker::default();
+        let samples = [
+            (1_000_000, 0, false, MemoryPressure::Normal),
+            (1_080_000, 60_000_000, false, MemoryPressure::Normal),
+            (1_120_000, 60_100_000, false, MemoryPressure::Normal),
+            (1_100_000, 60_200_000, true, MemoryPressure::Normal),
+            (1_040_000, 60_300_000, true, MemoryPressure::Normal),
+            (10, 60_400_000, true, MemoryPressure::Normal),
+            (80_010, 120_000_000, false, MemoryPressure::Normal),
+            (160_010, 120_300_000, true, MemoryPressure::Warning),
+        ];
+        for (some, now_us, triggered, expected) in samples {
+            assert_eq!(
+                tracker.observe(totals(some, 0.0, 0), now_us, triggered),
+                expected,
+                "{now_us}"
+            );
+        }
+
+        let mut tracker = PsiTracker::default();
+        tracker.observe(totals(0, 0.0, 0), 0, false);
+        tracker.observe(totals(150_000, 0.0, 0), 60_000_000, false);
+        assert_eq!(
+            tracker.observe(totals(150_000, 0.0, 0), 60_001_000, true),
+            MemoryPressure::Warning,
+            "the whole stall was already in the last routine sample"
+        );
+
+        let mut tracker = PsiTracker::watching_from(totals(0, 0.0, 0));
+        tracker.observe(totals(150_000, 0.0, 0), 1_000, false);
+        assert_eq!(
+            tracker.observe(totals(150_000, 0.0, 0), 2_000, true),
+            MemoryPressure::Warning,
+            "the whole stall fell between arming and the first sample"
+        );
+
+        let mut tracker = PsiTracker::watching_from(totals(9_000_000, 0.0, 0));
+        for now_us in [1_000, 2_000] {
+            assert_eq!(
+                tracker.observe(totals(9_000_000, 0.0, 0), now_us, true),
+                MemoryPressure::Normal,
+                "stalls from before the watch began are not new ones"
+            );
+        }
+        assert_eq!(
+            tracker.observe(totals(9_150_000, 0.0, 0), 3_000, true),
+            MemoryPressure::Warning
         );
     }
 

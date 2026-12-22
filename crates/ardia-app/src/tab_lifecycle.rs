@@ -925,12 +925,14 @@ fn delay_then(
 struct LifecycleTicker {
     boot_until: Instant,
     last_queued: Option<Instant>,
+    read_system: fn(bool) -> SystemState,
 }
 
 impl LifecycleTicker {
-    fn new(boot_until: Instant) -> Self {
+    fn new(boot_until: Instant, read_system: fn(bool) -> SystemState) -> Self {
         Self {
             boot_until,
+            read_system,
             last_queued: None,
         }
     }
@@ -951,7 +953,7 @@ impl LifecycleTicker {
             } else if now_instant < self.boot_until {
                 Some(self.boot_until.saturating_duration_since(now_instant))
             } else {
-                let system = crate::system_state::current_for(coordinator.config.force_low_power);
+                let system = (self.read_system)(coordinator.config.force_low_power);
                 let now = ardia_state::store::now_ms();
                 let state = coordinator.store().snapshot();
                 coordinator.next_lifecycle_wait(&state, system, now, now_instant)
@@ -961,7 +963,7 @@ impl LifecycleTicker {
         let Some(coordinator) = self.after_min_gap(me, wake) else {
             return me.strong_count() > 0;
         };
-        let system = crate::system_state::current_for(coordinator.config.force_low_power);
+        let system = (self.read_system)(coordinator.config.force_low_power);
         let now = ardia_state::store::now_ms();
         let state = coordinator.store().snapshot();
         coordinator.note_seen_since_wake(wake, &state, now);
@@ -1135,7 +1137,10 @@ impl AppCoordinator {
             .name("ardia-tab-lifecycle-tick".into())
             .spawn(move || {
                 ardia_platform::scheduling::ThreadRole::Utility.apply();
-                let mut ticker = LifecycleTicker::new(Instant::now() + LIFECYCLE_TICK);
+                let mut ticker = LifecycleTicker::new(
+                    Instant::now() + LIFECYCLE_TICK,
+                    crate::system_state::current_for,
+                );
                 let mut on_queue = |coordinator: &Arc<AppCoordinator>| {
                     coordinator.post(|coordinator| {
                         coordinator.drain_lifecycle_tick();
@@ -4504,6 +4509,13 @@ pub(crate) mod tests {
 
     const LOOP_TEST_TICK_CAP: usize = 25;
 
+    fn steady_system(_force_low_power: bool) -> SystemState {
+        SystemState {
+            physical_memory: 16 << 30,
+            ..SystemState::default()
+        }
+    }
+
     fn spawn_lifecycle_loop_for_test(app: &std::sync::Arc<AppCoordinator>) -> LoopUnderTest {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let wake = std::sync::Arc::new(LifecycleWake::default());
@@ -4511,8 +4523,7 @@ pub(crate) mod tests {
             let mut bridge = app.bridge.lock();
             bridge.lifecycle.wake_signal = std::sync::Arc::clone(&wake);
             bridge.lifecycle.watch.wake = Some(std::sync::Arc::clone(&wake));
-            bridge.lifecycle.system =
-                Some(crate::system_state::current_for(app.config.force_low_power));
+            bridge.lifecycle.system = Some(steady_system(false));
         }
         app.dispatch_quietly(Action::UpdateSettings {
             patch: ardia_state::settings::SettingsPatch::new()
@@ -4528,7 +4539,7 @@ pub(crate) mod tests {
         let loop_wake = std::sync::Arc::clone(&wake);
         let (exited_tx, exited) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let mut ticker = LifecycleTicker::new(Instant::now());
+            let mut ticker = LifecycleTicker::new(Instant::now(), steady_system);
             let mut on_queue = move |coordinator: &std::sync::Arc<AppCoordinator>| {
                 let count = counter.fetch_add(1, Ordering::AcqRel) + 1;
                 if count <= LOOP_TEST_TICK_CAP {

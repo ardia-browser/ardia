@@ -962,6 +962,25 @@ fn open_site_controls_follow_a_split_toolbar_resize(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn closing_a_split_panel_over_its_field_leaves_no_single_pane_hover(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = three_panes(cx, false);
+    resize(&b, cx, 1600., 600.);
+    setting(&b, cx, "addressBarButtons", "hover");
+    let field = pane_button(&b, cx, &tabs[0], "Edit Address").unwrap();
+    move_to(&b, cx, field.center(), None);
+    let button = pane_button(&b, cx, &tabs[0], "Site Controls").unwrap();
+    b.click_at(cx, button.center());
+    b.redraw(cx);
+    assert_eq!(popover(&b), Some(Popover::SiteControls));
+    b.click_at(cx, field.center());
+    b.redraw(cx);
+    assert_eq!(popover(&b), None);
+    move_to(&b, cx, point(px(400.), px(300.)), None);
+    assert!(b.view(cx, |view| view.ui().toolbar_url_hover.is_none()));
+    assert!(!b.view(cx, |view| view.ui().url_hover));
+}
+
+#[gpui::test]
 fn hovering_a_single_field_action_keeps_its_target(cx: &mut TestAppContext) {
     let (_scene, b, tabs) = three_panes(cx, true);
     let tab = tabs[1].clone();

@@ -186,7 +186,9 @@ impl BrowserWindowView {
         let next = (promotes_bubble || current.as_ref() != Some(&popover)).then_some(popover);
         self.ui.toolbar_popover = next
             .as_ref()
-            .and_then(|popover| source.map(|(tab, anchor)| (tab, popover.clone(), anchor)));
+            .zip(source)
+            .filter(|(_, (tab, _))| !promotes_bubble || self.state.split_of(tab.as_str()).is_some())
+            .map(|(popover, (tab, anchor))| (tab, popover.clone(), anchor));
         self.ui.menu = None;
         self.dispatch(
             Action::SetPopover {
@@ -211,8 +213,9 @@ impl BrowserWindowView {
                 hover_hold::pointer_in_sidebar_field_actions(self.window_id.as_str(), pos);
         } else if toolbar_address_visible {
             self.ui.url_hover = active.is_some_and(|tab| {
-                hover_hold::toolbar_field_bounds(self.window_id.as_str(), &tab.id)
-                    .is_some_and(|bounds| bounds.contains(&pos))
+                self.state.split_of(tab.id.as_str()).is_none()
+                    && hover_hold::toolbar_field_bounds(self.window_id.as_str(), &tab.id)
+                        .is_some_and(|bounds| bounds.contains(&pos))
             });
         }
     }

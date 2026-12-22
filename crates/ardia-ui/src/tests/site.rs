@@ -609,6 +609,28 @@ fn clicking_the_zoom_indicator_under_the_bubble_keeps_the_popover_open(cx: &mut 
 }
 
 #[gpui::test]
+fn clicking_the_zoom_badge_keeps_the_open_bubble_in_place(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, _tab) = web_browser(cx);
+    crate::tests::support::apply_settings_and_redraw(
+        &browser,
+        cx,
+        SettingsPatch::new()
+            .set("addressBar", "toolbar")
+            .set("addressBarButtons", "always"),
+    );
+    send(&browser, cx, Msg::command("zoomIn"));
+    motion_clock::advance(crate::primitives::tokens::duration::LONG);
+    browser.redraw(cx);
+    let bubble = browser.drawn(cx, "site-zoom-panel");
+    browser.click(cx, "url-zoom");
+    browser.redraw(cx);
+    assert_eq!(open_popover(&browser), Some(Popover::Zoom));
+    assert!(!browser.view(cx, |view| view.site.zoom_bubble()));
+    assert_eq!(browser.drawn(cx, "site-zoom-panel"), bubble);
+}
+
+#[gpui::test]
 fn command_scroll_zoom_shows_the_zoom_bubble(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let (browser, tab) = web_browser(cx);

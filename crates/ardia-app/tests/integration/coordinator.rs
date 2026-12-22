@@ -4150,3 +4150,24 @@ fn a_page_on_another_site_drops_the_old_icon_theme() {
         Some(IconTheme::Blur { .. })
     ));
 }
+
+#[test]
+fn page_title_reordering_does_not_escape_into_the_tab_switcher() {
+    let h = Harness::new();
+    let url = "https://titles.example/";
+    let tab = h.open(&h.window(), url);
+    let live = h.live(&tab);
+    h.engine.emit(EngineEvent::TitleChanged {
+        tab: live,
+        title: "a\u{202e}b".into(),
+    });
+    h.pump();
+    assert_eq!(h.state().tab(tab.as_str()).unwrap().title, "ab");
+    h.engine.emit(EngineEvent::ShownTitleChanged {
+        tab: live,
+        url: url.into(),
+        title: "c\u{2067}d".into(),
+    });
+    h.pump();
+    assert_eq!(h.state().tab(tab.as_str()).unwrap().title, "cd");
+}

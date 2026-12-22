@@ -1,5 +1,6 @@
 use super::*;
 use crate::tabs::pins::pin_address;
+use ardia_omnibox::safety::clean_title;
 
 impl NewTab {
     pub const PROFILE_MOVED: &'static str = "the window shows another profile now";
@@ -726,6 +727,7 @@ impl Tx<'_> {
         mut update: PageUpdate,
     ) -> Result<(), ActionError> {
         update.url = update.url.map(crate::tabs::app_new_tab_address);
+        update.title = update.title.as_deref().map(clean_title);
         if update.new_tab_home.flatten().is_some() && !self.s.can_mark_new_tab_home(id) {
             update.new_tab_home = None;
         }

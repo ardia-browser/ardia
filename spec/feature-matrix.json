@@ -525,7 +525,7 @@
     },
     "containerIndicator": {
       "macos": "implemented",
-      "windows": "tracked:#9792",
+      "windows": "implemented",
       "linux": "implemented",
       "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
       "android": "desktop-only:desktop-sidebar-and-toolbar-layout"

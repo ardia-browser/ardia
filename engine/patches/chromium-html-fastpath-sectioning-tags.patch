@@ -10,7 +10,7 @@ diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fa
  #include "third_party/blink/renderer/core/html/html_image_element.h"
  #include "third_party/blink/renderer/core/html/html_li_element.h"
  #include "third_party/blink/renderer/core/html/html_olist_element.h"
-@@ -310,30 +312,47 @@ bool SpanMatchesLowercase(base::span<con
+@@ -310,30 +312,47 @@ bool SpanMatchesLowercase(base::span<const Char> span,
  // free to reach out to owners of bug 1407201 for help.
  template <class Char, size_t n>
  constexpr uint32_t TagnameHash(base::span<const Char, n> s) {
@@ -60,7 +60,16 @@ diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fa
    V(Ul)
  
  using UCharLiteralBufferType = UCharLiteralBuffer<32>;
-@@ -477,6 +496,12 @@ class HTMLFastPathParser {
+@@ -472,11 +491,21 @@ class HTMLFastPathParser {
+           if (behavior.Has(HTMLFragmentParsingBehavior::
+                                kStripInitialWhitespaceForBody)) {
+             SkipWhitespace();
++            if (pos_ != end_ && GetNext() == '&') {
++              return Fail(HtmlFastPathResult::kFailedParsingCharacterReference,
++                          false);
++            }
+           }
+           ParseCompleteInput<typename TagInfo::Body>();
            return !failed_;
          }
          break;
@@ -73,7 +82,7 @@ diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fa
  #define TAG_CASE(Tagname)                                           \
    case TagnameHash(TagInfo::Tagname::tagname):                      \
      DCHECK(base::span(std::string_view(                             \
-@@ -517,6 +542,7 @@ class HTMLFastPathParser {
+@@ -517,6 +546,7 @@ class HTMLFastPathParser {
  
    bool failed_ = false;
    bool inside_of_tag_a_ = false;
@@ -81,7 +90,7 @@ diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fa
    bool inside_of_tag_li_ = false;
    // Used to limit how deep a hierarchy can be created. Also note that
    // HTMLConstructionSite ends up flattening when this depth is reached.
-@@ -645,6 +671,16 @@ class HTMLFastPathParser {
+@@ -645,6 +675,16 @@ class HTMLFastPathParser {
          : ContainsPhrasingContentTag<HTMLButtonElement,
                                       PermittedParents::kPhrasingOrFlowContent> {
        static constexpr auto tagname = base::span_from_cstring("button");
@@ -98,7 +107,7 @@ diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fa
      };
  
      struct Div : ContainerTag<HTMLDivElement, PermittedParents::kFlowContent> {
-@@ -749,6 +785,52 @@ class HTMLFastPathParser {
+@@ -749,6 +789,52 @@ class HTMLFastPathParser {
          return self.ParseSpecificElements<Li>();
        }
      };
@@ -151,7 +160,7 @@ diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fa
    };
  
    template <class ParentTag>
-@@ -789,6 +871,10 @@ class HTMLFastPathParser {
+@@ -789,6 +875,10 @@ class HTMLFastPathParser {
             ('0' <= c && c <= '9');
    }
  
@@ -162,7 +171,7 @@ diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fa
    bool IsCharAfterTagnameOrAttribute(Char c) {
      return c == ' ' || c == '>' || IsWhitespace(c) || c == '/';
    }
-@@ -945,7 +1031,7 @@ class HTMLFastPathParser {
+@@ -945,7 +1035,7 @@ class HTMLFastPathParser {
      while (pos_ != end_) {
        // SAFETY: safe when pos_ != end_.
        Char cur = UNSAFE_BUFFERS(source_.data()[pos_]);
@@ -171,7 +180,7 @@ diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fa
          break;
        }
        ++pos_;
-@@ -964,7 +1050,7 @@ class HTMLFastPathParser {
+@@ -964,7 +1054,7 @@ class HTMLFastPathParser {
          Char c = UNSAFE_BUFFERS(source_.data()[pos_]);
          if ('A' <= c && c <= 'Z') {
            c = c - ('A' - 'a');
@@ -180,7 +189,18 @@ diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fa
            break;
          }
          ++pos_;
-@@ -1537,6 +1623,11 @@ class HTMLFastPathParser {
+@@ -1182,6 +1272,10 @@ class HTMLFastPathParser {
+           }
+           uchar_buffer_.AddChar('\n');
+           ++pos_;
++        } else if (GetNext() == '\0') [[unlikely]] {
++          return Fail(
++              HtmlFastPathResult::kFailedParsingQuotedEscapedAttributeValue,
++              USpan{});
+         } else {
+           // SAFETY: safe when pos_ != end_.
+           uchar_buffer_.AddChar(UNSAFE_BUFFERS(source_.data()[pos_]));
+@@ -1537,6 +1631,11 @@ class HTMLFastPathParser {
          // This is for the "is" attribute case.
          return Fail(HtmlFastPathResult::kFailedParsingAttributes);
        }
@@ -192,7 +212,7 @@ diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fa
        if (GetNext() != '=') {
          SkipWhitespace();
        }
-@@ -1632,11 +1723,28 @@ class HTMLFastPathParser {
+@@ -1632,11 +1731,28 @@ class HTMLFastPathParser {
                             typename TagInfo::AWithPhrasingContent>();
          }
          break;
@@ -222,7 +242,7 @@ diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fa
        TAG_CASE(I)
        TAG_CASE(Input)
        case TagnameHash(TagInfo::Li::tagname):
-@@ -1657,12 +1765,17 @@ class HTMLFastPathParser {
+@@ -1657,12 +1773,17 @@ class HTMLFastPathParser {
          }
          break;
        TAG_CASE(Label)
@@ -240,7 +260,7 @@ diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fa
        TAG_CASE(Ul)
  #undef TAG_CASE
        default:
-@@ -1766,9 +1879,10 @@ bool CanUseFastPath(Document& document,
+@@ -1766,9 +1887,10 @@ bool CanUseFastPath(Document& document,
    // See HTMLConstructionSite::InitFragmentParsing() and
    // HTMLConstructionSite::CreateElement() for the corresponding code on the
    // slow-path.
@@ -277,11 +297,10 @@ diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fa
  #include "third_party/blink/renderer/platform/testing/task_environment.h"
  #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
  
-@@ -354,6 +357,98 @@ TEST(HTMLDocumentParserFastpathTest, Cha
-     }
+@@ -355,6 +358,98 @@ TEST(HTMLDocumentParserFastpathTest, CharacterReferencesMatchTokenizer) {
    }
  }
-+
+ 
 +TEST(HTMLDocumentParserFastpathTest, HandlesSectioningHeadingAndPhrasingTags) {
 +  test::TaskEnvironment task_environment;
 +  ScopedNullExecutionContext execution_context;
@@ -373,6 +392,51 @@ diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fa
 +    }
 +  }
 +}
- 
++
  TEST(HTMLDocumentParserFastpathTest, NullMappedToReplacementChar) {
    test::TaskEnvironment task_environment;
+   ScopedNullExecutionContext execution_context;
+@@ -372,6 +467,20 @@ TEST(HTMLDocumentParserFastpathTest, NullMappedToReplacementChar) {
+   // Null chars are generally mapped to \uFFFD (at least this test should
+   // trigger the replacement).
+   EXPECT_EQ(AtomicString(String(u"x\uFFFDy")), new_div->GetNameAttribute());
++
++  for (bool wide : {false, true}) {
++    String markup(
++        base::span_from_cstring("<section title='a&amp;b\0c'></section>"
++                                "<div title='a&amp;b\0c'></div>"));
++    if (wide) {
++      markup.Ensure16Bit();
++    }
++    div->SetInnerHTMLWithoutTrustedTypes(markup);
++    for (Node* child : {div->firstChild(), div->lastChild()}) {
++      EXPECT_EQ(To<Element>(child)->FastGetAttribute(html_names::kTitleAttr),
++                AtomicString(String(u"a&b\uFFFDc")));
++    }
++  }
+ }
+ 
+ // Verifies DOMParser uses the fast path parser.
+@@ -399,6 +508,22 @@ TEST(HTMLDocumentParserFastpathTest, BodyWithLeadingWhitespace) {
+   ASSERT_TRUE(first_child);
+ }
+ 
++TEST(HTMLDocumentParserFastpathTest, BodyWithLeadingWhitespaceReference) {
++  test::TaskEnvironment task_environment;
++  V8TestingScope scope;
++  auto* parser = DOMParser::Create(scope.GetScriptState());
++  auto* div = MakeGarbageCollected<HTMLDivElement>(scope.GetDocument());
++  for (const char* markup :
++       {"&#32;<h1>x</h1>", "&#10;<h1>x</h1>", "&#x20;<h1>x</h1>",
++        " \n&#32;<h1>x</h1>", "&#32;<div>x</div>"}) {
++    Document* document = parser->ParseFromStringWithoutTrustedTypes(
++        markup, V8SupportedType(V8SupportedType::Enum::kTextHtml));
++    EXPECT_TRUE(document->body()->firstChild()->IsElementNode()) << markup;
++    div->SetInnerHTMLWithoutTrustedTypes(markup);
++    EXPECT_TRUE(div->firstChild()->IsTextNode()) << markup;
++  }
++}
++
+ TEST(HTMLDocumentParserFastpathTest, BodyWithLeadingAndTrailingWhitespace) {
+   test::TaskEnvironment task_environment;
+   V8TestingScope scope;

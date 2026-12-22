@@ -245,9 +245,9 @@ impl Shell {
         };
         let window_changed = self
             .menus
-            .shortcuts
-            .as_ref()
-            .is_some_and(|(old, _)| old.windowless != windowless);
+            .signature
+            .and_then(|(_, shortcuts)| shortcuts)
+            .is_some_and(|installed| installed.windowless != windowless);
         if !window_changed
             && self.menus.signature.is_some()
             && self.menus.sync_key.as_ref() == Some(&key)

@@ -69,24 +69,28 @@ fn hosted_menu_restores_option_shortcuts_when_no_window_can_receive_keys(
         shortcut: Shortcut::parse_glyphs("⌥N"),
     })
     .unwrap();
+    let reject_next = std::cell::Cell::new(false);
     let mut check = |cx: &mut gpui::TestAppContext, active_has_key_window, windowless| {
-        let mut installed = None;
+        let mut offered = None;
         cx.update(|cx| {
             shell.sync_menu_with(cx, active_has_key_window, |bar, _, changed, _| {
                 assert!(changed);
                 let keys = crate::menu_bridge::native::commands_with_keys(bar);
-                installed = Some(
+                offered = Some(
                     keys.iter()
                         .any(|(id, _, key)| id == "newWindow" && key == "alt-n"),
                 );
-                true
+                !reject_next.replace(false)
             })
         });
-        assert_eq!(installed, Some(windowless));
+        assert_eq!(offered, Some(windowless));
     };
     check(cx, None, false);
-    check(cx, Some(false), true);
-    check(cx, Some(true), false);
+    for (has_key, windowless) in [(false, true), (true, false)] {
+        reject_next.set(true);
+        check(cx, Some(has_key), windowless);
+        check(cx, Some(has_key), windowless);
+    }
     let window = app.store().snapshot().window_order[0].clone();
     app.dispatch_action(Action::CloseWindow { window }).unwrap();
     world.pump();

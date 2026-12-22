@@ -2,14 +2,19 @@ use gpui::{Keystroke, Modifiers, MouseButton};
 use objc2_app_kit::NSEventType;
 use serde_json::Value;
 
-use super::key_codes::{native_key_characters, native_key_code};
-use super::{NativeKey, NativeMouse, NativeScroll, NativeText, Step};
+use crate::platform::synthetic_input_characters::native_key_characters;
+use crate::synthetic_input::key_codes::native_key_code;
+use crate::synthetic_input::{NativeKey, NativeMouse, NativeScroll, NativeText, Step};
 
 mod native_view;
 
-pub(super) const SUPPORTS_CURSOR_UPDATE: bool = true;
+pub(crate) const SUPPORTS_CURSOR_UPDATE: bool = true;
 
-pub(super) fn add_status(status: &mut Value) {
+pub(crate) fn needs_mixed_scroll_sequence(steps: &[Step]) -> bool {
+    steps.iter().any(|s| s.native().is_some()) && steps.iter().any(|s| s.native().is_none())
+}
+
+pub(crate) fn add_status(status: &mut Value) {
     status["cursorUpdates"] = Value::from(native_view::completed());
 }
 
@@ -30,7 +35,7 @@ fn modifier_flags(modifiers: Modifiers) -> objc2_app_kit::NSEventModifierFlags {
     flags
 }
 
-pub(super) fn native_key_flags(keystroke: &Keystroke) -> objc2_app_kit::NSEventModifierFlags {
+fn native_key_flags(keystroke: &Keystroke) -> objc2_app_kit::NSEventModifierFlags {
     use objc2_app_kit::NSEventModifierFlags as Flags;
     let mut flags = modifier_flags(keystroke.modifiers);
     if matches!(keystroke.key.as_str(), "up" | "down" | "left" | "right") {
@@ -468,3 +473,6 @@ fn post_native_mouse(
     let _: () = unsafe { msg_send![window, sendEvent: &*ns_event] };
     true
 }
+
+#[cfg(test)]
+mod tests;

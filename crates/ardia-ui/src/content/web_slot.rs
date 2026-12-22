@@ -948,22 +948,24 @@ pub(crate) fn web_slot(
             page
         };
     };
+    let frame = div()
+        .size_full()
+        .rounded_t(px(corners.top))
+        .rounded_b(px(corners.bottom))
+        .overflow_hidden();
     if let (Some(devtools), Some(layout)) = (&devtools, devtools_layout)
         && layout.devtools.width > 0.0
         && layout.devtools.height > 0.0
     {
         let dt = layout.devtools;
         let pg = layout.page;
-        return div()
-            .size_full()
+        return frame
             .relative()
-            .rounded_t(px(corners.top))
-            .rounded_b(px(corners.bottom))
-            .overflow_hidden()
             .child(
                 div()
                     .id(SharedString::from(format!("devtools-pane:{}", tab.id)))
                     .debug_selector(|| "devtools-pane".into())
+                    .key_context(crate::keybindings::DEVTOOLS_CONTEXT)
                     .absolute()
                     .left(gpui::px(dt.x as f32))
                     .top(gpui::px(dt.y as f32))
@@ -985,12 +987,8 @@ pub(crate) fn web_slot(
             )
             .into_any_element();
     }
-    div()
-        .size_full()
+    frame
         .flex()
-        .rounded_t(px(corners.top))
-        .rounded_b(px(corners.bottom))
-        .overflow_hidden()
         .child(
             div()
                 .flex_1()
@@ -1004,6 +1002,7 @@ pub(crate) fn web_slot(
             this.child(
                 div()
                     .flex_none()
+                    .key_context(crate::keybindings::DEVTOOLS_CONTEXT)
                     .w(relative(DOCKED_DEVTOOLS_SHARE))
                     .h_full()
                     .border_l(px(1.))
@@ -2158,6 +2157,60 @@ mod tests {
         })
     }
 
+    type PaneBody = fn(
+        &crate::window::chrome::Chrome,
+        &CardSpec,
+        &mut Window,
+        &mut gpui::App,
+    ) -> gpui::AnyElement;
+
+    #[derive(Clone, Copy)]
+    struct Growing {
+        height: f32,
+        pane: Option<gpui::EntityId>,
+        part: Option<gpui::EntityId>,
+    }
+
+    const UNGROWN: Growing = Growing {
+        height: 20.0,
+        pane: None,
+        part: None,
+    };
+
+    thread_local! {
+        static GROWING: std::cell::Cell<Growing> = const { std::cell::Cell::new(UNGROWN) };
+    }
+
+    fn part_above_a_row(
+        c: &crate::window::chrome::Chrome,
+        _: &CardSpec,
+        _: &mut Window,
+        _: &mut gpui::App,
+    ) -> gpui::AnyElement {
+        let pane = crate::window::panes::drawing_pane();
+        div()
+            .flex()
+            .flex_col()
+            .child(crate::window::parts::sidebar_part(
+                c,
+                "growing",
+                0,
+                false,
+                move |_| {
+                    let part = crate::window::parts::drawing_part();
+                    let height = GROWING.get().height;
+                    GROWING.set(Growing { height, pane, part });
+                    div().h(gpui::px(height)).into_any_element()
+                },
+            ))
+            .child(
+                div()
+                    .h(gpui::px(10.0))
+                    .debug_selector(|| "below-part".into()),
+            )
+            .into_any_element()
+    }
+
     impl gpui::Render for PanedHoleProbe {
         fn render(
             &mut self,
@@ -2168,6 +2221,7 @@ mod tests {
                 .expect("the mock host tracks page slots");
             let chrome = crate::window::chrome::Chrome {
                 drag_source: Default::default(),
+                memo: Default::default(),
                 state: &self.state,
                 window: &self.browser,
                 look: &self.look,
@@ -2190,9 +2244,12 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn a_deferred_hole_in_a_cached_pane_and_part_is_still_cut_on_the_next_frame(
+    fn open_paned_probe(
         cx: &mut gpui::TestAppContext,
+        body: PaneBody,
+    ) -> (
+        Arc<crate::mock::MockUiHost>,
+        gpui::WindowHandle<PanedHoleProbe>,
     ) {
         let browser =
             crate::tests::support::Browser::open_with(cx, |host| host.enable_page_slots());
@@ -2227,7 +2284,7 @@ mod tests {
             sections: Rc::new(crate::sidebar::model::Sections::default()),
             rename: cx.new(|cx| crate::primitives::text_input::TextInput::new("Name", cx)),
             emit: crate::msg::Emit::new(cx.weak_entity(), PanedHoleProbe::ignore),
-            pane: crate::window::panes::PaneSlot::new(card_in_a_part, cx),
+            pane: crate::window::panes::PaneSlot::new(body, cx),
         });
         let visual = gpui::VisualTestContext::from_window(probe.into(), cx);
         visual.simulate_resize(gpui::size(gpui::px(800.0), gpui::px(600.0)));
@@ -2239,6 +2296,38 @@ mod tests {
             })
             .expect("the probe is open");
         cx.run_until_parked();
+        (mock, probe)
+    }
+
+    #[gpui::test]
+    fn a_cached_part_that_outgrows_its_size_moves_the_row_below_it(cx: &mut gpui::TestAppContext) {
+        GROWING.set(UNGROWN);
+        let (_, probe) = open_paned_probe(cx, part_above_a_row);
+        let mut visual = gpui::VisualTestContext::from_window(probe.into(), cx);
+        let row_top = |visual: &mut gpui::VisualTestContext| {
+            visual.debug_bounds("below-part").expect("the row").top()
+        };
+        assert_eq!(row_top(&mut visual), gpui::px(20.0));
+        let drawn = GROWING.get();
+        GROWING.set(Growing {
+            height: 60.0,
+            ..drawn
+        });
+        visual.update(|_, cx| {
+            cx.notify(drawn.part.expect("drawn in a part"));
+            cx.notify(drawn.pane.expect("drawn in a pane"));
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.simulate_next_frame(cx));
+        visual.run_until_parked();
+        assert_eq!(row_top(&mut visual), gpui::px(60.0));
+    }
+
+    #[gpui::test]
+    fn a_deferred_hole_in_a_cached_pane_and_part_is_still_cut_on_the_next_frame(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (mock, probe) = open_paned_probe(cx, card_in_a_part);
         let cut = |mock: &crate::mock::MockUiHost| {
             mock.measured_page_holes_for(&TabId::new("page"))
                 .iter()

@@ -6,6 +6,8 @@ use ardia_ui::host::{PendingUpdate, UpdateChannel, UpdateCommand, UpdaterState};
 use crate::update_cadence::{self, Cadence};
 
 mod channel;
+#[path = "desktop/lifecycle.rs"]
+pub mod lifecycle;
 mod menu_check;
 mod pending;
 mod schedule;
@@ -24,24 +26,8 @@ pub use crate::updater_progress::{
     SWITCH_RETRY_EVERY, SWITCH_RETRY_LIMIT, SwitchCheck, SwitchEvent, SwitchRetry, SwitchStep,
 };
 
-#[cfg(target_os = "macos")]
-pub(crate) mod driver;
-#[cfg(target_os = "macos")]
-#[path = "macos.rs"]
-pub(crate) mod platform;
-
-#[cfg(any(target_os = "linux", target_os = "windows", test))]
-#[path = "desktop/mod.rs"]
-pub(crate) mod updater_desktop;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-pub(crate) use updater_desktop as platform;
-
-#[cfg(target_os = "linux")]
-pub(crate) use crate::linux_update_kind::{present_notice, relaunch_into_update};
-
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-#[path = "unsupported.rs"]
-mod platform;
+pub use platform::STARTS_ON_LAUNCH;
+pub(crate) use platform::prepare_install;
 
 #[cfg(test)]
 mod tests;
@@ -114,18 +100,16 @@ pub fn peek_backend_start() -> Option<BackendStart> {
     })
 }
 
-pub const STARTS_ON_LAUNCH: bool = cfg!(any(
-    target_os = "macos",
-    target_os = "windows",
-    target_os = "linux"
-));
-
 pub fn build_configured() -> bool {
     configured_from(platform::info_string)
 }
 
 pub fn build_configured_peek() -> bool {
     configured_from(platform::info_string_peek)
+}
+
+pub fn running_build() -> Option<String> {
+    platform::info_string_peek("CFBundleVersion")
 }
 
 fn configured_from(info: impl Fn(&str) -> Option<String>) -> bool {
@@ -233,23 +217,6 @@ pub(crate) fn command(isolated: bool, background: bool, command: UpdateCommand) 
     }
 }
 
-pub(crate) fn prepare_install() {
-    #[cfg(target_os = "macos")]
-    if !retries_stopped()
-        && pending_update().is_some_and(|update| update.downloaded)
-        && !staging::staged_action_waiting()
-        && !staging::INSTALLING.with(|slot| slot.borrow().is_some())
-    {
-        UPDATER.with(|cell| {
-            if let Ok(slot) = cell.try_borrow()
-                && let Some(sparkle) = slot.as_ref().and_then(|updater| updater.sparkle.as_ref())
-            {
-                sparkle.refresh_prewarm();
-            }
-        });
-    }
-}
-
 pub fn with<T>(isolated: bool, background: bool, run: impl FnOnce(&mut Updater) -> T) -> T {
     UPDATER.with(|cell| {
         let mut cell = cell.borrow_mut();
@@ -306,8 +273,8 @@ pub fn remember_install_failure(build: u64) {
     platform::remember_install_failure(build);
 }
 
-pub fn flush_settings(wait_at_most: Duration) {
-    platform::flush_settings(wait_at_most);
+pub fn flush_settings(wait_at_most: Duration) -> bool {
+    platform::flush_settings(wait_at_most)
 }
 
 pub fn current_channel() -> UpdateChannel {
@@ -317,7 +284,7 @@ pub fn current_channel() -> UpdateChannel {
 }
 
 impl Updater {
-    fn new(isolated: bool, background: bool) -> Self {
+    pub(crate) fn new(isolated: bool, background: bool) -> Self {
         let mut updater = Updater {
             isolated,
             background,
@@ -392,9 +359,11 @@ impl Updater {
     }
 
     fn remember_channel(&self) {
-        if platform::default_string(CHANNEL_DEFAULTS_KEY).is_none() {
-            platform::set_default_string(CHANNEL_DEFAULTS_KEY, channel_name(Self::build_channel()));
-        }
+        remember_build_channel(
+            Self::build_channel(),
+            platform::default_string,
+            platform::set_default_string,
+        );
     }
 
     fn can_offer_restart(&self) -> bool {

@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 
 use ardia_engine::{BrowserEngine, EngineError, EngineProfileId};
 use ardia_state::actions::{Action, ActionError, Outcome};
-use ardia_state::platform::Platform;
 use ardia_state::profiles::ProfileDataToDelete;
 use ardia_state::windows::ToastKind;
 use ardia_state::{BrowserState, ProfileId};
@@ -96,7 +95,6 @@ impl FolderUse {
         });
         ProfileFolder {
             deletes: DeletedData::decide(
-                Platform::current(),
                 self.name == "Default",
                 shared || self.said_to_stay,
                 self.has_containers,

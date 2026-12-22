@@ -302,20 +302,35 @@ fn plain_segment(segment: &str) -> bool {
     !segment.is_empty() && !segment.starts_with('.')
 }
 
+fn stays_inside(path: &str, slash: char) -> bool {
+    path.split(slash)
+        .all(|part| !matches!(part, "" | "." | ".."))
+}
+
 pub fn installed_program(path: &str) -> Option<InstalledProgram<'_>> {
     let slash = separator(path);
     let marker = format!("{slash}{}{slash}", crate::plugins::v3::programs::STORE);
     let start = path.rfind(&marker)? + marker.len();
     let (plugin, rest) = path[start..].split_once(slash)?;
     let (version, inside) = rest.split_once(slash)?;
-    let walks_out = inside
-        .split(slash)
-        .any(|part| part.is_empty() || part == "." || part == "..");
-    (plain_segment(plugin) && plain_segment(version) && !walks_out).then(|| InstalledProgram {
-        plugin_store: &path[..start + plugin.len()],
-        version,
-        inside,
+    (plain_segment(plugin) && plain_segment(version) && stays_inside(inside, slash)).then(|| {
+        InstalledProgram {
+            plugin_store: &path[..start + plugin.len()],
+            version,
+            inside,
+        }
     })
+}
+
+fn nix_store_program(path: &str) -> Option<(&str, &str)> {
+    let (entry, inside) = path.strip_prefix("/nix/store/")?.split_once('/')?;
+    let (hash, _) = entry.split_once('-')?;
+    let store_hash = hash.len() == 32
+        && hash
+            .bytes()
+            .all(|b| b"0123456789abcdfghijklmnpqrsvwxyz".contains(&b));
+    let name = inside.rsplit('/').next()?;
+    (store_hash && stays_inside(inside, '/')).then_some((entry, name))
 }
 
 fn code_key(key: &str) -> Option<(&str, &str)> {
@@ -329,14 +344,20 @@ pub fn carries_over(stored: &str, peer: &str, installed: &InstalledVersion) -> b
     else {
         return false;
     };
-    let (Some(kept), Some(now)) = (installed_program(kept_path), installed_program(path)) else {
+    if kept_hash != hash {
         return false;
-    };
-    kept_hash == hash
-        && kept.plugin_store == now.plugin_store
-        && kept.inside == now.inside
-        && kept.version != now.version
-        && installed(std::path::Path::new(now.plugin_store)).as_deref() == Some(now.version)
+    }
+    if let (Some(kept), Some(now)) = (installed_program(kept_path), installed_program(path)) {
+        return kept.plugin_store == now.plugin_store
+            && kept.inside == now.inside
+            && kept.version != now.version
+            && installed(std::path::Path::new(now.plugin_store)).as_deref() == Some(now.version);
+    }
+    matches!(
+        (nix_store_program(kept_path), nix_store_program(path)),
+        (Some((kept_entry, kept_name)), Some((entry, name)))
+            if kept_entry != entry && kept_name == name
+    )
 }
 
 pub fn truthy(value: &str) -> bool {

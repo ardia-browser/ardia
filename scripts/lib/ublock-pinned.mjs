@@ -90,7 +90,12 @@ const quietTimer = () => ({ on() {}, onidle() {}, offon() {}, off() {}, ongoing:
 
 export async function pinnedUblock() {
   const { root: unpacked, tree: root } = unpackedFresh(await verifiedZip());
-  globalThis.vAPI ??= { defer: { create: quietTimer, once: () => Promise.resolve() }, webextFlavor: { env: ["chromium", "ublock", "native_css_has"] } };
+  globalThis.vAPI ??= {
+    canWASM: true,
+    defer: { create: quietTimer, once: () => Promise.resolve() },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    webextFlavor: { env: ["chromium", "ublock", "native_css_has"] },
+  };
   const remove = () => rmSync(unpacked, { recursive: true, force: true });
   const load = (file) => import(pathToFileURL(join(root, file)).href);
   try {

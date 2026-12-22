@@ -1,5 +1,6 @@
 use super::{ChromeLayout, WINDOW_CORNER_RADIUS};
 use crate::host::WindowCorner;
+use crate::primitives::pane_frame::PaneFrame;
 
 pub fn window_corner_in(measured: Option<WindowCorner>) -> WindowCorner {
     let plausible = |radius: f32| radius.is_finite() && radius >= 0.0;
@@ -14,6 +15,12 @@ pub fn window_corner_in(measured: Option<WindowCorner>) -> WindowCorner {
 }
 
 impl ChromeLayout {
+    pub(crate) fn pane_frame(&self) -> PaneFrame {
+        let mut painted = *self;
+        painted.frame.radius = self.page_corner_radius();
+        PaneFrame::new(&painted)
+    }
+
     pub(crate) fn page_corner_radius(&self) -> f32 {
         const CONTINUOUS_INSET_CORRECTION: f32 = 0.04;
         let radius = self.frame.radius;

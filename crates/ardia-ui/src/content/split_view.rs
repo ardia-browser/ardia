@@ -24,7 +24,7 @@ use crate::primitives::icons::{Icon, icon};
 use crate::primitives::pane_frame::{PaneFrame, pane_card_in_page};
 use crate::primitives::tokens::space;
 use crate::window::chrome::{Chrome, TabDrag};
-use crate::window::layout::{ChromeLayout, Rect};
+use crate::window::layout::Rect;
 use crate::window::page_overlays::{HudShape, NOTICE_HEIGHT, hud_plate};
 
 mod motion;
@@ -1173,12 +1173,6 @@ impl RenderOnce for PaneDropTargets {
     }
 }
 
-fn pane_frame(layout: &ChromeLayout) -> PaneFrame {
-    let mut painted = *layout;
-    painted.frame.radius = layout.page_corner_radius();
-    PaneFrame::new(&painted)
-}
-
 pub(super) fn drop_preview(
     frame: PaneFrame,
     area: Rect,
@@ -1287,7 +1281,7 @@ fn card_drop_targets(c: &Chrome, panes: Vec<(TabId, Rect)>) -> AnyElement {
             exposed[0] = exposed[0].max(sidebar.right() - page.x);
         }
     }
-    let frame = pane_frame(c.layout);
+    let frame = c.layout.pane_frame();
     let area = Rect::new(page.x, page.y - toolbar, page.w, page.h + toolbar);
     let focus = panes
         .iter()
@@ -1526,11 +1520,8 @@ pub fn split_view(
     hovered: Option<&TabId>,
 ) -> AnyElement {
     let p = c.p;
-    let frame = pane_frame(c.layout);
-    let toolbar = frame.toolbar;
-    let framed = frame.framed;
+    let frame = c.layout.pane_frame();
     let rects: Vec<(TabId, Rect)> = panes.iter().map(|(t, r, _)| (t.clone(), *r)).collect();
-    let mark = p.mark;
     div()
         .id("split-view")
         .debug_selector(|| "split-view".into())
@@ -1544,7 +1535,7 @@ pub fn split_view(
             let focus = tab.clone();
             let (content, paints_top_curve) =
                 crate::content::toolbar::lower_pane(c, &tab, rect, content);
-            let clip_top = toolbar <= 0.0 || (rect.y > 0.5 && !paints_top_curve);
+            let clip_top = frame.toolbar <= 0.0 || (rect.y > 0.5 && !paints_top_curve);
             div()
                 .id(SharedString::from(format!("pane:{tab}")))
                 .debug_selector(move || format!("pane:{tab}"))
@@ -1567,14 +1558,14 @@ pub fn split_view(
                 .child(content)
         }))
         .children(
-            separator_rects(&rects, &dividers, framed, Raster::of(c))
+            separator_rects(&rects, &dividers, frame.framed, Raster::of(c))
                 .into_iter()
                 .map(|(kind, rect)| pane_separator(kind, rect, p.hairline)),
         )
         .children(
             dividers
                 .into_iter()
-                .map(|divider| divider_handle(c, split, divider, page, mark)),
+                .map(|divider| divider_handle(c, split, divider, page, p.mark)),
         )
         .children(crate::content::pane_handle::pane_handles(
             c, &rects, page, hovered,

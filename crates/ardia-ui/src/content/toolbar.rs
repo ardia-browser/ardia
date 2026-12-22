@@ -26,6 +26,7 @@ use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
 mod actions;
+mod band;
 mod edge_motion;
 mod incognito;
 mod little_extensions;
@@ -39,6 +40,8 @@ pub use actions::{PageAction, page_action, send_all, translate_tooltip};
 use crate::chrome_slots::{self, SlotId};
 use trailing::{leading_width, slot_needed, trailing, trailing_row};
 
+pub use band::band_corners;
+pub(crate) use band::top_band;
 pub use incognito::{
     IncognitoCuePlacement, floating_incognito_overlay, incognito_cue_placement,
     inline_incognito_pill, pane_owns_incognito, shows_incognito_badge,
@@ -1453,52 +1456,9 @@ impl gpui::RenderOnce for Band {
         if shown.1 {
             window.request_animation_frame();
         }
-        top_band(
-            div().absolute().inset_0(),
-            self.height,
-            self.radius,
-            shown.0,
-        )
+        let band = div().absolute().inset_0();
+        top_band(band, self.height, self.radius, shown.0)
     }
-}
-
-pub(crate) fn top_band<E: Styled + ParentElement>(
-    band: E,
-    height: f32,
-    radius: f32,
-    fill: Hsla,
-) -> E {
-    if fill.a == 0.0 {
-        return band;
-    }
-    let (left, right) = band_corners(radius);
-    let extent = gpui::BorderStyle::CONTINUOUS_EXTENT;
-    let diameter = 2.0 * radius * extent;
-    if extent <= 1.0 || height >= diameter {
-        return band
-            .rounded_tl(px(left))
-            .rounded_tr(px(right))
-            .continuous_corners()
-            .bg(fill);
-    }
-    band.child(
-        div().absolute().inset_0().overflow_hidden().child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .w_full()
-                .h(px(diameter).ceil())
-                .rounded_tl(px(left))
-                .rounded_tr(px(right))
-                .continuous_corners()
-                .bg(fill),
-        ),
-    )
-}
-
-pub fn band_corners(radius: f32) -> (f32, f32) {
-    (radius, radius)
 }
 
 #[derive(IntoElement)]
@@ -1999,13 +1959,7 @@ pub(super) fn lower_pane(
             &ToolbarFeed::default(),
         ))
         .into_any_element();
-    let paints_top_curve = gpui::BorderStyle::CONTINUOUS_EXTENT > 1.0
-        && !chrome_slots::shown_for(
-            SlotId::ToolbarRoot,
-            c.window.id.as_str(),
-            Some(tab.as_str()),
-        );
-    (pane, paints_top_curve)
+    (pane, band::paints_top_curve(c, tab))
 }
 
 pub fn toolbar(c: &Chrome, card: Rect, collapsed_height: Option<f32>) -> AnyElement {

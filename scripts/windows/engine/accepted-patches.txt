@@ -118,6 +118,7 @@ chromium-lean-mode-loader-hook.patch
 chromium-ardia-container-partitions.patch
 chromium-adaptive-dark-web-content.patch
 chromium-hidden-document-pip-focus.patch
+chromium-pip-document-observer-ends-with-its-window.patch
 chromium-extension-tab-opener.patch
 chromium-user-script-listener-per-profile.patch
 chromium-hidden-window-navigate.patch
@@ -130,6 +131,7 @@ chromium-blink-memory-monitor-off.patch
 chromium-selector-token-collector-fast-path.patch
 chromium-html-fastpath-character-references.patch
 chromium-viz-compositor-hang-watchdog.patch
+chromium-regexp-interpreter-fallback.patch
 chromium-value-store-bloom-filter.patch
 chromium-selection-direction-fast-return.patch
 chromium-html-fastpath-sectioning-tags.patch

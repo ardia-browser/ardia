@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MenuItemShapes
 import androidx.compose.material3.SelectableDropdownMenuItem
@@ -38,13 +39,19 @@ internal class MenuItems {
             if (selected == null) {
                 DropdownMenuItem(onClick = onClick, text = text, shape = shapes.shape, leadingIcon = leadingIcon, enabled = enabled)
             } else {
+                val scheme = MaterialTheme.colorScheme
                 SelectableDropdownMenuItem(
                     selected = selected,
                     onClick = onClick,
                     text = text,
                     shapes = shapes,
+                    colors = MenuDefaults.selectableItemColors(
+                        selectedContainerColor = scheme.secondaryContainer,
+                        selectedTextColor = scheme.onSecondaryContainer,
+                        selectedLeadingIconColor = scheme.onSecondaryContainer,
+                    ),
                     leadingIcon = leadingIcon,
-                    selectedLeadingIcon = { Symbol(ArdiaSymbols.checkmark, size = 18.dp) },
+                    selectedLeadingIcon = { Symbol(ArdiaSymbols.checkmark, size = 18.dp, tint = scheme.onSecondaryContainer) },
                     enabled = enabled,
                 )
             }

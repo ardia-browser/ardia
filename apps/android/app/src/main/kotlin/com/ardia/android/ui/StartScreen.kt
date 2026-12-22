@@ -66,6 +66,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.SearchOrigin
+import com.ardia.android.browse.Surface
 import com.ardia.android.theme.LocalAppDark
 import com.ardia.android.theme.LocalMaterialDesign
 import com.ardia.android.theme.LocalShownTheme
@@ -78,7 +79,6 @@ import com.ardia.design.Spacing
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
 import com.ardia.mobile.StoredTheme
-import com.ardia.mobile.TabSpaces
 import com.ardia.mobile.ViewProfile
 import com.ardia.mobile.spaceTheme
 import kotlinx.coroutines.launch
@@ -89,6 +89,7 @@ private data class StartLeading(val glyph: ImageVector, val label: String, val o
 fun StartScreen(browser: Browser, searchProgress: State<Float>) {
     val incognito by browser.incognito.collectAsState()
     val snapshot by browser.snapshot.collectAsState()
+    val surface by browser.surface.collectAsState()
     val search by browser.search.collectAsState()
     val values by browser.store.settingValues.collectAsState()
     val syncState = syncStateOf(rememberAndroidSync())
@@ -184,9 +185,40 @@ fun StartScreen(browser: Browser, searchProgress: State<Float>) {
                     onOpen = browser::newTab,
                 )
             }
-            if (!incognito) StartShelf(browser, startPreferences, shownSpace, plate, ink, Modifier.fillMaxWidth().heightIn(max = shelfMax).padding(bottom = Spacing.page))
+            if (!incognito) StartShelf(browser, startPreferences, shownSpace, plate, ink, Modifier.fillMaxWidth().heightIn(max = shelfMax).padding(bottom = if (paged) Spacing.page + 16.dp else Spacing.page))
         }
         if (!incognito) {
+            if (!hasTabs && syncState?.isEnabled == true && currentSpace != null) {
+                val pillModifier = Modifier
+                    .align(Alignment.TopStart)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(Spacing.page)
+                    .hiddenWhile(obscured)
+                    .graphicsLayer { alpha = 1f - searchProgress.value }
+                if (spaces.size > 1) {
+                    SpaceSwitcherPill(
+                        current = currentSpace,
+                        profiles = spaces,
+                        onSelectSpace = { id -> chooseSpace(browser, spaces, id) },
+                        modifier = pillModifier,
+                        containerColor = plate,
+                        contentColor = ink,
+                        iconTint = ink.copy(alpha = 0.72f),
+                        externalPage = pager.currentPage,
+                        externalOffsetFraction = pager.currentPageOffsetFraction,
+                        active = !obscured && surface == Surface.Start,
+                        canCommit = { browser.surface.value == Surface.Start },
+                    )
+                } else {
+                    SingleSpacePill(
+                        profile = currentSpace,
+                        modifier = pillModifier,
+                        containerColor = plate,
+                        contentColor = ink,
+                        iconTint = ink.copy(alpha = 0.72f),
+                    )
+                }
+            }
             StartCustomizeButton(
                 plate,
                 ink,
@@ -401,9 +433,3 @@ private fun Modifier.hiddenWhile(hidden: Boolean): Modifier = if (hidden) clearA
 
 private fun spaceLook(colorChoice: String?, space: ViewProfile): ProfileLook =
     ProfileLook.forApp(colorChoice, syncEnabled = true, profileColor = space.color, profileThemeColors = space.theme?.colors.orEmpty(), profileDarkThemeColors = space.theme?.darkColors)
-
-private fun chooseSpace(browser: Browser, spaces: List<ViewProfile>, id: String) {
-    val fallback = spaces.firstOrNull { it.isDefault } ?: spaces.firstOrNull() ?: return
-    runCatching { browser.store.tabs.setSpaces(TabSpaces(current = id, defaultId = fallback.syncId, known = spaces.map { it.syncId })) }
-    browser.store.refreshTabs()
-}

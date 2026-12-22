@@ -1806,7 +1806,7 @@ test("Linux releases fan out from each compiler to native packaging and Flatpak 
 function workflowEnvWithoutSleeps(t) {
   const bin = mkdtempSync(join(tmpdir(), "workflow-bin-"));
   t.after(() => rmSync(bin, { recursive: true, force: true }));
-  writeFileSync(join(bin, "sleep"), '#!/bin/sh\necho "sleep $1"\n', { mode: 0o755 });
+  writeFileSync(join(bin, "sleep"), '#!/bin/sh\necho "sleep $*"\n', { mode: 0o755 });
   return { ...process.env, PATH: `${bin}:${process.env.PATH}` };
 }
 
@@ -2467,10 +2467,11 @@ test("Windows shards overlap source checkout with artifact download and join bef
   const run = (script) => spawnSync("bash", ["-c", script], {
     cwd: dir, encoding: "utf8", timeout: 10000, env: { ...env, RUNNER_TEMP: dir, ...steps[start].env },
   });
+  const retryDelays = () => readFileSync(join(dir, "sources.log"), "utf8").match(/^sleep .*$/gm);
   const failure = run(steps[start].run + "\n" + steps[finish].run);
   assert.equal(failure.status, 1, failure.stderr);
   assert.match(failure.stdout, /::error::Windows source checkout failed/);
-  assert.deepEqual(failure.stdout.match(/^sleep \d+$/gm), ["sleep 1", "sleep 2"]);
+  assert.deepEqual(retryDelays(), ["sleep 1", "sleep 2"]);
   assert.equal(failure.stdout.match(/Sparse checkout attempt/g)?.length, 3);
   const setup = run(`
     set -e
@@ -2494,7 +2495,7 @@ exec "$REAL_GIT" "$@"
   const success = run('export REAL_GIT="$(command -v git)" PATH="$PWD:$PATH"\n' + steps[start].run + "\n" + steps[finish].run);
   assert.equal(success.status, 0, success.stdout + success.stderr);
   assert.match(success.stdout, /Sparse checkout attempt 1 failed \(142\)/);
-  assert.deepEqual(success.stdout.match(/^sleep \d+$/gm), ["sleep 1"]);
+  assert.deepEqual(retryDelays(), ["sleep 1"]);
   for (const path of ["scripts/ci/gpui-plan.py", "scripts/ci/gpui-tests.py", "crates/ardia-app/src/main.rs"]) {
     assert.ok(existsSync(join(dir, path)), path);
   }

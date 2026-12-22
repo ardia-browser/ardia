@@ -23,14 +23,17 @@ fn the_three_new_settings_take_mains_defaults_values_and_sync_rules() {
         SleepUnusedTabsAfter::FourHours
     );
     assert_eq!(defaults.page_scroll_bars, PageScrollBars::System);
+    assert!(defaults.reveal_keyboard_tab);
     let info = |key: &str| Settings::info(key).unwrap_or_else(|| panic!("{key}"));
     assert!(info("pinnedTabsReopenAtPinnedUrl").synced);
     assert!(!info("sleepUnusedTabsAfter").synced);
     assert!(info("pageScrollBars").synced);
+    assert!(info("revealKeyboardTab").synced);
     for key in [
         "pinnedTabsReopenAtPinnedUrl",
         "sleepUnusedTabsAfter",
         "pageScrollBars",
+        "revealKeyboardTab",
     ] {
         assert!(info(key).config_file, "{key}");
     }
@@ -51,7 +54,7 @@ fn the_three_new_settings_take_mains_defaults_values_and_sync_rules() {
     assert_eq!(odd.sleep_unused_tabs_after, SleepUnusedTabsAfter::FourHours);
     assert_eq!(odd.page_scroll_bars, PageScrollBars::System);
     assert!(odd.pinned_tabs_reopen_at_pinned_url);
-    assert_eq!(SETTINGS.len(), 165);
+    assert_eq!(SETTINGS.len(), 166);
 }
 
 #[test]

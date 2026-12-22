@@ -403,6 +403,7 @@ settings! {
     tab_switcher_order: "tabSwitcherOrder" => TabSwitcherOrder = TabSwitcherOrder::Recent, any, true;
     tab_switcher_profiles: "tabSwitcherProfiles" => TabSwitcherProfiles = TabSwitcherProfiles::Current, any, true;
     tab_switcher_view: "tabSwitcherView" => TabSwitcherView = TabSwitcherView::Thumbnails, any, true;
+    reveal_keyboard_tab: "revealKeyboardTab" => bool = true, any, true;
     pinned_tabs_reopen_at_pinned_url: "pinnedTabsReopenAtPinnedUrl" => bool = true, any, true;
     tab_reorder_haptics: "tabReorderHaptics" => bool = true, any, true;
     swipe_between_tabs: "swipeBetweenTabs" => bool = true, any, true;
@@ -852,7 +853,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 165);
+        assert_eq!(SETTINGS.len(), 166);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 20);
     }
 
@@ -893,6 +894,17 @@ mod tests {
             assert!(settings.set("switchToExistingTab", &json!(true)).is_err());
             assert_eq!(settings.switch_to_existing_tab, *scope);
         }
+    }
+
+    #[test]
+    fn revealing_keyboard_selected_tabs_is_enabled_by_default_and_persisted() {
+        let mut settings = Settings::default();
+        assert!(settings.reveal_keyboard_tab);
+        settings
+            .set("revealKeyboardTab", &serde_json::json!(false))
+            .unwrap();
+        let loaded = Settings::from_value(Some(&settings.to_value()));
+        assert!(!loaded.reveal_keyboard_tab);
     }
 
     #[test]

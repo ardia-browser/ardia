@@ -2136,6 +2136,8 @@
  "Tab group": "标签页组",
  "Tab layout": "标签页布局",
  "Tab switcher shows": "标签页切换器显示",
+ "Reveal tab after keyboard switch": "键盘切换后显示标签页",
+ "Scroll the sidebar to keep the active tab in view after a keyboard switch.": "键盘切换后滚动侧边栏，让当前标签页保持可见。",
  "Tab to the left": "左侧的标签页",
  "Tab to the right": "右侧的标签页",
  "Tabs": "标签页",

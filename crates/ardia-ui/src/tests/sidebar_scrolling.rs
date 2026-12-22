@@ -46,6 +46,61 @@ fn an_overflowing_tab_list_scrolls_by_wheel_and_draws_no_scroll_bar(cx: &mut Tes
 }
 
 #[gpui::test]
+fn keyboard_tab_selection_reveals_the_active_sidebar_row_when_enabled(cx: &mut TestAppContext) {
+    use ardia_state::settings::SettingsPatch;
+
+    fn advance_frames(browser: &Browser, cx: &mut TestAppContext) {
+        for _ in 0..2 {
+            browser.update(cx, |_, window, cx| {
+                window.simulate_next_frame(cx);
+            });
+            cx.run_until_parked();
+        }
+    }
+
+    let browser = Browser::open(cx);
+    let tabs: Vec<TabId> = (0..40)
+        .map(|i| browser.new_tab(cx, &format!("https://keyboard-reveal-{i}.test/")))
+        .collect();
+    browser.activate_tab(cx, &tabs[0]);
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    browser.redraw(cx);
+
+    let handle = scroll_edge::handle(&format!(
+        "{}:{}",
+        browser.window.as_str(),
+        browser.profile()
+    ));
+    assert_eq!(handle.offset().y, px(0.0));
+
+    browser.run(cx, "selectLastTab");
+    advance_frames(&browser, cx);
+    browser.redraw(cx);
+    assert_eq!(browser.active(), *tabs.last().expect("the final tab"));
+    assert!(
+        f32::from(handle.offset().y) < 0.0,
+        "keyboard selection scrolls the active row into view"
+    );
+
+    browser.patch(
+        cx,
+        SettingsPatch::new().set("revealKeyboardTab", serde_json::json!(false)),
+    );
+    handle.set_offset(point(px(0.0), px(0.0)));
+    browser.redraw(cx);
+    assert_eq!(handle.offset().y, px(0.0));
+    browser.run(cx, "selectLastTab");
+    advance_frames(&browser, cx);
+    browser.redraw(cx);
+    assert_eq!(
+        handle.offset().y,
+        px(0.0),
+        "turning the setting off keeps the sidebar position"
+    );
+}
+
+#[gpui::test]
 fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
     cx: &mut TestAppContext,
 ) {

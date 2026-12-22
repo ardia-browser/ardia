@@ -927,6 +927,9 @@ pub const ROWS: &[Row] = &[
     row("tabs.tabSwitcherView", Tabs, "Switching tabs", "Tab switcher shows", CardChoice("tabSwitcherView", SWITCHER_VIEWS))
         .says("Page previews, a compact list of titles, or nothing at all while you switch.")
         .keys("tab switcher switcher compact list list thumbnails previews page previews pictures overlay hud none ctrl tab control tab"),
+    row("tabs.revealKeyboardTab", Tabs, "Switching tabs", "Reveal tab after keyboard switch", Toggle("revealKeyboardTab"))
+        .says("Scroll the sidebar to keep the active tab in view after a keyboard switch.")
+        .keys("keyboard shortcut selected active tab sidebar scroll reveal visible"),
     row("tabs.slidingTabHighlight", Tabs, "Switching tabs", "Slide the selected tab highlight", Toggle("slidingTabHighlight"))
         .keys("sliding tab indicator selected active tab animation motion glide move highlight"),
     row("tabs.afterClosingTab", Tabs, "Switching tabs", "After closing a tab", Control::Custom(C::AfterClosing))

@@ -313,6 +313,15 @@
   "synced": true
  },
  {
+  "key": "revealKeyboardTab",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "appLinksFirst",
   "schema": {
    "type": "boolean"

@@ -864,6 +864,12 @@ mod tests {
     #[test]
     fn setting_schemas_match_writability_reasons_and_sync_policy() {
         assert!(setting_keys().count() >= 130);
+        for key in CONFIG_SETTING_KEYS {
+            assert!(
+                setting_row(key).is_some(),
+                "missing config setting schema {key}"
+            );
+        }
         for key in setting_keys() {
             let info = Settings::info(key).unwrap_or_else(|| panic!("unknown setting {key}"));
             let row = setting_row(key).expect("setting schema");

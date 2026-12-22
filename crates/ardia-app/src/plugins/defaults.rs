@@ -22,6 +22,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "newTabButtonPosition",
     "tabStripMode",
     "showTabMenuButton",
+    "revealKeyboardTab",
     "appLinksFirst",
     "newTabOpens",
     "warnBeforeClosingLastTab",

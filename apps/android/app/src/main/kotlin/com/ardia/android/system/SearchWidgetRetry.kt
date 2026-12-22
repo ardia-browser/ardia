@@ -3,9 +3,6 @@ package com.ardia.android.system
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.util.Log
-import androidx.datastore.preferences.core.emptyPreferences
-import androidx.glance.appwidget.GlanceAppWidgetManager
-import androidx.glance.appwidget.compose
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -21,29 +18,7 @@ class SearchWidgetRetry(context: Context, params: WorkerParameters) : CoroutineW
     override suspend fun doWork(): Result {
         val id = inputData.getInt(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         if (!ArdiaWidgets.isSearchWidget(applicationContext, id)) return Result.success()
-        val context = applicationContext
-        val snapshot = SearchWidgetStyleStore.snapshot(context, id)
-        val submitted = try {
-            recoverSearchWidget(
-                publishManaged = { ArdiaWidgets.publishSearch(context, id) },
-                submitSnapshot = {
-                    val manager = AppWidgetManager.getInstance(context)
-                    val glanceId = GlanceAppWidgetManager(context).getGlanceIdBy(id)
-                    val views = SearchWidget(snapshot.style).compose(
-                        context, glanceId, manager.getAppWidgetOptions(id), state = emptyPreferences(),
-                    )
-                    if (!ArdiaWidgets.isSearchWidget(context, id)) return@recoverSearchWidget true
-                    SearchWidgetStyleStore.submit(context, id, snapshot) {
-                        manager.updateAppWidget(id, views)
-                    }
-                },
-            )
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Log.w("ArdiaWidgets", "Could not submit widget snapshot", error)
-            false
-        }
+        val submitted = ArdiaWidgets.publishSearch(applicationContext, id)
         return if (submitted) Result.success() else if (runAttemptCount < 4) Result.retry() else Result.failure()
     }
 
@@ -75,12 +50,4 @@ class SearchWidgetRetry(context: Context, params: WorkerParameters) : CoroutineW
             }
         }
     }
-}
-
-internal suspend fun recoverSearchWidget(
-    publishManaged: suspend () -> Boolean,
-    submitSnapshot: suspend () -> Boolean,
-): Boolean {
-    publishManaged()
-    return submitSnapshot()
 }

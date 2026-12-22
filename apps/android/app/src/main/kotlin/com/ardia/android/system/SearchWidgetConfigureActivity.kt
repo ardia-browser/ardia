@@ -96,6 +96,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class SearchWidgetConfigureActivity : ComponentActivity() {
+    private var pendingUpdate: Job? = null
     private var pendingRefresh: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -121,11 +122,18 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                 BackHandler { if (phase == WidgetPhase.Editing) closeEditor() }
                 when (phase) {
                     WidgetPhase.Editing -> SearchWidgetCustomizeScreen(appWidgetId, closeEditor) { change ->
-                        if (SearchWidgetStyleStore.update(app, appWidgetId, change)) {
-                            pendingRefresh?.cancel()
-                            pendingRefresh = app.scope.launch {
-                                delay(150)
-                                ArdiaWidgets.publishSearch(app, appWidgetId)
+                        val previous = pendingUpdate
+                        pendingUpdate = app.scope.launch {
+                            previous?.join()
+                            val saved = withContext(Dispatchers.IO) {
+                                SearchWidgetStyleStore.update(app, appWidgetId, change)
+                            }
+                            if (saved) {
+                                pendingRefresh?.cancel()
+                                pendingRefresh = app.scope.launch {
+                                    delay(150)
+                                    ArdiaWidgets.publishSearch(app, appWidgetId)
+                                }
                             }
                         }
                     }
@@ -134,6 +142,7 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                             CircularProgressIndicator()
                         }
                         LaunchedEffect(appWidgetId, phase) {
+                            pendingUpdate?.join()
                             pendingRefresh?.cancelAndJoin()
                             val submitted = when (phase) {
                                 WidgetPhase.Deferring, WidgetPhase.Basic -> {
@@ -146,8 +155,9 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                                         },
                                         schedule = { SearchWidgetRetry.scheduleRecovery(app, appWidgetId) },
                                         submit = {
-                                            phase == WidgetPhase.Deferring ||
+                                            phase == WidgetPhase.Deferring || withContext(Dispatchers.IO) {
                                                 SearchWidgetStyleStore.submitFallback(app, appWidgetId, token)
+                                            }
                                         },
                                     )
                                 }
@@ -203,7 +213,7 @@ private enum class WidgetPhase { Editing, Submitting, Deferring, Basic, Retry }
 internal suspend fun deferWidgetPlacement(
     record: suspend () -> Boolean,
     schedule: suspend () -> Boolean,
-    submit: () -> Boolean = { true },
+    submit: suspend () -> Boolean = { true },
 ): Boolean = record() && schedule() && submit()
 
 internal suspend fun submitWidgetUpdate(publish: suspend () -> Boolean): Boolean {

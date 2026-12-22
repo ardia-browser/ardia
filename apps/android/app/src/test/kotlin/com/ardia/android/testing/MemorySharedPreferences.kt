@@ -6,6 +6,7 @@ class MemorySharedPreferences : SharedPreferences {
     private val values = HashMap<String, Any?>()
     var writes = 0
         private set
+    var failCommits = false
 
     override fun getAll(): Map<String, *> = HashMap(values)
 
@@ -54,7 +55,7 @@ class MemorySharedPreferences : SharedPreferences {
             if (clearing) values.clear()
             for ((key, value) in changes) if (value == null) values.remove(key) else values[key] = value
             writes += 1
-            return true
+            return !failCommits
         }
 
         override fun apply() {

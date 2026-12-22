@@ -6,6 +6,7 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import com.ardia.android.R
 import java.util.UUID
+import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.json.JSONObject
@@ -200,6 +201,7 @@ object SearchWidgetStyleStore {
 
     private const val FALLBACK = "fallback_"
     private const val NORMAL = "normal_"
+    private val uncommitted = WeakHashMap<SharedPreferences, MutableSet<Int>>()
 
     fun recover(context: Context) {
         for (id in recoveryIds(preferences(context))) SearchWidgetRetry.enqueue(context, id)
@@ -219,18 +221,10 @@ object SearchWidgetStyleStore {
 
     @Synchronized
     internal fun recordFallback(prefs: SharedPreferences, id: Int, token: String, isBound: () -> Boolean): Boolean =
-        isBound() && prefs.edit().putString(FALLBACK + id, token).commit()
+        isBound() && prefs.edit().putString(FALLBACK + id, token).remove(NORMAL + id).commit()
 
     fun submitFallback(context: Context, id: Int, token: String): Boolean =
         submitFallback(preferences(context), id, token) { ArdiaWidgets.publishInitialSearch(context, id) }
-
-    internal fun normalRendered(context: Context, id: Int) = normalRendered(preferences(context), id)
-
-    @Synchronized
-    internal fun normalRendered(prefs: SharedPreferences, id: Int) {
-        val token = prefs.getString(FALLBACK + id, null) ?: return
-        if (prefs.getString(NORMAL + id, null) != token) prefs.edit().putString(NORMAL + id, token).apply()
-    }
 
     @Synchronized
     internal fun submitFallback(prefs: SharedPreferences, id: Int, token: String, publish: () -> Boolean): Boolean {
@@ -259,8 +253,18 @@ object SearchWidgetStyleStore {
         val key = key(appWidgetId)
         val latest = SearchWidgetStyle.fromJson(prefs.getString(key, null))
         val next = change(latest).normalized
-        if (next == latest) return false
-        return prefs.edit().putString(key, next.toJson()).putString(PENDING + appWidgetId, UUID.randomUUID().toString()).commit()
+        val retryNeeded = uncommitted[prefs]?.contains(appWidgetId) == true
+        if (next == latest && !retryNeeded) return false
+        val committed = prefs.edit()
+            .putString(key, next.toJson())
+            .putString(PENDING + appWidgetId, UUID.randomUUID().toString())
+            .commit()
+        if (committed) {
+            uncommitted[prefs]?.remove(appWidgetId)
+        } else {
+            uncommitted.getOrPut(prefs) { mutableSetOf() }.add(appWidgetId)
+        }
+        return committed
     }
 
     internal data class Snapshot(val style: SearchWidgetStyle, val version: String?, val fallback: String?)
@@ -312,6 +316,8 @@ object SearchWidgetStyleStore {
 
     @Synchronized
     fun remove(context: Context, appWidgetId: Int) {
-        preferences(context).edit().remove(key(appWidgetId)).remove(PENDING + appWidgetId).remove(FALLBACK + appWidgetId).remove(NORMAL + appWidgetId).commit()
+        val prefs = preferences(context)
+        uncommitted[prefs]?.remove(appWidgetId)
+        prefs.edit().remove(key(appWidgetId)).remove(PENDING + appWidgetId).remove(FALLBACK + appWidgetId).remove(NORMAL + appWidgetId).commit()
     }
 }

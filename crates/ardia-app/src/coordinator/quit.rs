@@ -4,6 +4,7 @@ use super::{AppCoordinator, QuitAttempt, ShellEffect};
 
 static QUIT_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 
+pub(crate) mod saving;
 mod updates;
 #[cfg(windows)]
 mod windows;
@@ -15,6 +16,7 @@ impl AppCoordinator {
         crate::window_frames::flush_all();
         self.flush_all_deferred_visits();
         if first {
+            self.invalidate_autoplay();
             crate::control_events::emit_quitting();
         }
         self.wake_lifecycle();
@@ -240,23 +242,32 @@ impl AppCoordinator {
             }
             return self.quit_now();
         }
+        if self.system_quit.lock().is_saving_for(attempt.id) {
+            return;
+        }
         let decided = self.system_quit.lock().app_decided(attempt.id, true);
-        let Some(engine_attempt) =
-            decided.filter(|engine_attempt| self.engine_quit_is_open(engine_attempt))
-        else {
+        if decided.is_none_or(|engine_attempt| !self.engine_quit_is_open(&engine_attempt)) {
             let ended = self.system_quit.lock().answer_refused();
             self.take_quit_attempt(|open| open.id == attempt.id);
             self.apply_quit_end(ended);
             ardia_telemetry::counts::count("quit_answers_for_ended_attempts");
             log::info!("the system quit was answered after the engine had already ended it");
             return;
-        };
+        }
         self.mark_quit_handed(attempt.id);
         self.hold_for_quit();
-        if !self.store.flush(crate::events_pump::SHUTDOWN_FLUSH) {
-            log::warn!("the session didn't finish saving before quitting");
-        }
-        if !self.answer_engine_quit(true, &engine_attempt) {
+        saving::then_answer(self, attempt.id);
+    }
+
+    fn answer_saved_quit(&self, id: u64) {
+        let Some(engine_attempt) = self.system_quit.lock().saved(id) else {
+            ardia_telemetry::counts::count("quit_answers_for_ended_attempts");
+            log::info!("the session was saved for a quit that had already ended");
+            return;
+        };
+        if !self.engine_quit_is_open(&engine_attempt)
+            || !self.answer_engine_quit(true, &engine_attempt)
+        {
             let ended = self.system_quit.lock().answer_refused();
             self.take_quit_attempt(|_| true);
             self.apply_quit_end(ended);
@@ -290,7 +301,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn holds_system_quit(&self) -> bool {
-        self.system_quit.lock().is_asking()
+        self.system_quit.lock().is_held()
     }
 
     pub(crate) fn end_quit_attempt(&self, id: u64) {
@@ -401,6 +412,7 @@ impl AppCoordinator {
         self.system_quit.lock().will_shut_down();
         self.take_quit_attempt(|open| !open.handed_to_engine);
         self.shutting_down.store(true, Ordering::Release);
+        self.invalidate_autoplay();
         crate::webkit::page::flush_history();
     }
 
@@ -550,7 +562,7 @@ impl AppCoordinator {
     }
 
     pub fn flush(&self) -> bool {
-        self.store.flush(crate::events_pump::SHUTDOWN_FLUSH)
+        self.store.is_shut_down() || saving::finish(&self.store)
     }
 }
 

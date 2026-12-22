@@ -182,6 +182,35 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     }
   }
 
+  class ToggleEvent extends Event {
+    constructor(type, init = {}) {
+      super(type, init);
+      this._newState = init.newState ?? "closed";
+      this._oldState = init.oldState ?? "closed";
+    }
+    get newState() {
+      return this._newState;
+    }
+    get oldState() {
+      return this._oldState;
+    }
+  }
+
+  class CSSStyleDeclaration {
+    constructor() {
+      this._props = new Map();
+    }
+    setProperty(name, value, priority = "") {
+      this._props.set(String(name), { value: String(value), priority: String(priority) });
+    }
+    getPropertyValue(name) {
+      return this._props.get(String(name))?.value ?? "";
+    }
+    getPropertyPriority(name) {
+      return this._props.get(String(name))?.priority ?? "";
+    }
+  }
+
   class DataTransfer {
     constructor(dropEffect = "none") {
       this._dropEffect = dropEffect;
@@ -202,12 +231,27 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   }
 
   class Node extends EventTarget {
-    constructor({ nodeType = 1, baseURI = "https://site.example/dir/page", parentElement = null } = {}) {
+    constructor({ nodeType = 1, baseURI = "https://site.example/dir/page", parentElement = null, children = [] } = {}) {
       super();
       this._nodeType = nodeType;
       this._baseURI = baseURI;
       this._parentElement = parentElement;
       this._connected = true;
+      this._children = [];
+      for (const child of children) this.appendChild(child);
+    }
+    appendChild(child) {
+      const prev = this._children[this._children.length - 1] ?? null;
+      if (prev) prev._nextSibling = child;
+      child._nextSibling = null;
+      this._children.push(child);
+      return child;
+    }
+    get firstChild() {
+      return this._children[0] ?? null;
+    }
+    get nextSibling() {
+      return this._nextSibling ?? null;
     }
     get nodeType() {
       return this._nodeType;
@@ -224,12 +268,16 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   }
 
   class Element extends Node {
-    constructor({ localName, namespaceURI = XHTML_NS, baseURI, attrs = {}, nsAttrs = {}, parentElement = null } = {}) {
+    constructor({ localName, namespaceURI = XHTML_NS, baseURI, attrs = {}, nsAttrs = {}, parentElement = null, shadowRoot = null } = {}) {
       super({ nodeType: 1, baseURI, parentElement });
       this._localName = localName;
       this._namespaceURI = namespaceURI;
       this._attrs = new Map(Object.entries(attrs));
       this._nsAttrs = new Map(Object.entries(nsAttrs));
+      this._shadowRoot = shadowRoot;
+    }
+    get shadowRoot() {
+      return this._shadowRoot;
     }
     get localName() {
       return this._localName;
@@ -266,6 +314,10 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     constructor(init = {}) {
       super(init);
       this._contentEditable = !!init.isContentEditable;
+      this._inlineStyle = new CSSStyleDeclaration();
+    }
+    get style() {
+      return this._inlineStyle;
     }
     get isContentEditable() {
       return this._contentEditable;
@@ -335,7 +387,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       this._activeElement = element;
     }
     get pointerLockElement() {
-      return null;
+      return this._pointerLockElement ?? null;
     }
     get fullscreenElement() {
       return null;
@@ -435,11 +487,50 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     }
   }
 
+  const attrObservers = new Map();
+  const notifyAttribute = (target, name) => {
+    const watchers = attrObservers.get(target);
+    if (!watchers) return;
+    for (const watcher of [...watchers]) {
+      if (watcher.filter && !watcher.filter.includes(name)) continue;
+      if (watcher.pending) continue;
+      watcher.pending = true;
+      queueMicrotask(() => {
+        watcher.pending = false;
+        if (watcher.active) watcher.cb([{ type: "attributes", target, attributeName: name }], watcher.observer);
+      });
+    }
+  };
   class MutationObserver {
+    #cb;
+    #entries = [];
+    constructor(cb) {
+      this.#cb = cb;
+    }
     observe(target, options) {
       observed.push({ target, options });
+      if (options?.attributes && typeof this.#cb === "function") {
+        const entry = {
+          target,
+          cb: this.#cb,
+          observer: this,
+          filter: options.attributeFilter,
+          active: true,
+          pending: false,
+        };
+        this.#entries.push(entry);
+        let set = attrObservers.get(target);
+        if (!set) attrObservers.set(target, (set = new Set()));
+        set.add(entry);
+      }
     }
-    disconnect() {}
+    disconnect() {
+      for (const entry of this.#entries) {
+        entry.active = false;
+        attrObservers.get(entry.target)?.delete(entry);
+      }
+      this.#entries.length = 0;
+    }
   }
 
   const document = new Document();
@@ -458,11 +549,14 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     },
     document,
     navigator,
+    __notifyAttr: notifyAttribute,
     EventTarget,
     Event,
     MouseEvent,
     WheelEvent,
     PageTransitionEvent,
+    ToggleEvent,
+    CSSStyleDeclaration,
     DataTransfer,
     DragEvent,
     Node,
@@ -1230,6 +1324,107 @@ test("the playing element's volume rides along with now playing, and a page's ow
   }
 });
 
+function captionPage(overrides = {}) {
+  const env = loadPageScript({ top: false, overrides });
+  const target = (props) => Object.assign(new env.sandbox.EventTarget(), props);
+  const tracks = target({ items: [], [Symbol.iterator]() { return this.items.values(); } });
+  const video = target({ tagName: "VIDEO", textTracks: tracks });
+  const command = (action, session) => env.receive("media", JSON.stringify({ action: action + "PictureInPictureCaptions", session }));
+  const reports = () => env.messages.filter((m) => m.kind === "pipCaptions").map((m) => m.data);
+  return { env, target, tracks, video, command, reports };
+}
+
+test("PiP captions wait for the actual video, follow showing cues and detach on exit", () => {
+  const { env, target, tracks, video, command, reports } = captionPage();
+  const track = target({ kind: "subtitles", mode: "showing", activeCues: [{ getCueAsHTML: () => ({ textContent: "Hello" }) }, { text: "World" }] });
+  tracks.items.push(track, target({ kind: "metadata", mode: "showing", activeCues: [{ text: "private" }] }));
+  command("watch", "a");
+  assert.deepEqual(reports(), []);
+  env.document.pictureInPictureElement = video;
+  env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("enterpictureinpicture", video));
+  track.dispatchEvent({ type: "cuechange" });
+  track.mode = "hidden";
+  tracks.dispatchEvent({ type: "change" });
+  const next = target({ kind: "captions", mode: "showing", activeCues: [{ text: "Bonjour" }] });
+  tracks.items.push(next);
+  tracks.dispatchEvent({ type: "addtrack" });
+  next.activeCues = [];
+  next.dispatchEvent({ type: "cuechange" });
+  assert.deepEqual(reports().map((m) => m.text), ["Hello\nWorld", "", "Bonjour", ""]);
+  command("watch", "b");
+  command("stop", "a");
+  next.activeCues = [{ text: "x".repeat(2000) }];
+  next.dispatchEvent({ type: "cuechange" });
+  assert.deepEqual(reports().at(-1), { session: "b", text: "x".repeat(1024) });
+  tracks.items.pop();
+  tracks.dispatchEvent({ type: "removetrack" });
+  video.dispatchEvent({ type: "leavepictureinpicture" });
+  tracks.items.push(next);
+  tracks.dispatchEvent({ type: "addtrack" });
+  assert.equal(reports().at(-1).text, "");
+});
+
+test("PiP caption handoff clears the previous video and follows only the new video's cues", () => {
+  const { env, target, tracks, video, command, reports } = captionPage();
+  const first = target({ kind: "subtitles", mode: "showing", activeCues: [{ text: "First" }] });
+  tracks.items.push(first);
+  env.document.pictureInPictureElement = video;
+  command("watch", "same");
+  env.document.pictureInPictureElement = null;
+  video.dispatchEvent({ type: "leavepictureinpicture" });
+  const second = target({ kind: "captions", mode: "showing", activeCues: [{ text: "Second" }] });
+  const replacement = target({ tagName: "VIDEO", textTracks: target({ [Symbol.iterator]: () => [second].values() }) });
+  env.document.pictureInPictureElement = replacement;
+  env.dispatchAlong([env.sandbox, env.document, replacement], mediaEvent("enterpictureinpicture", replacement));
+  first.dispatchEvent({ type: "cuechange" });
+  second.activeCues = [{ text: "Next" }];
+  second.dispatchEvent({ type: "cuechange" });
+  command("stop", "same");
+  env.document.pictureInPictureElement = video;
+  env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("enterpictureinpicture", video));
+  assert.deepEqual(reports().map((m) => m.text), ["First", "", "Second", "Next"]);
+});
+
+test("YouTube PiP follows replacement lines in the video player, CC state and native cue priority", () => {
+  let observer;
+  class MutationObserver {
+    constructor(callback) {
+      this.callback = callback;
+    }
+    observe(root, options) {
+      observer = { root, options, mutate: this.callback };
+    }
+    disconnect() {
+      observer = null;
+    }
+  }
+  const { env, target, tracks, video, command, reports } = captionPage({ MutationObserver });
+  env.sandbox.location.hostname = "www.youtube.com";
+  let lines = ["one", "two"];
+  let off = false;
+  const player = {
+    querySelector: () => off ? {} : null,
+    querySelectorAll: (selector) => selector === "#ytp-caption-window-container .caption-visual-line" ? lines.map((textContent) => ({ textContent })) : [],
+  };
+  video.closest = () => player;
+  env.document.pictureInPictureElement = video;
+  command("watch", "yt");
+  assert.equal(observer.root, player);
+  const { options, mutate } = observer;
+  assert.ok(options.subtree && options.childList && options.characterData);
+  lines = ["trois"];
+  mutate();
+  off = true;
+  mutate();
+  off = false;
+  tracks.items.push(target({ kind: "captions", mode: "showing", activeCues: [{ text: "native" }] }));
+  tracks.dispatchEvent({ type: "addtrack" });
+  mutate();
+  command("stop", "yt");
+  assert.equal(observer, null);
+  assert.deepEqual(reports().map((m) => m.text), ["one two", "trois", "", "native"]);
+});
+
 test("the sidebar's volume command sets the playing element's volume and unmutes it, and refuses anything outside 0 to 1", () => {
   const env = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });
   const video = playingVideo(env);
@@ -1330,6 +1525,13 @@ test("a video paused and hidden but kept on the page stays in the player as paus
 });
 
 const TOP_FRAME_ONLY_MESSAGES = ["theme", "scroll", "selection", "pinch"];
+const TOP_FRAME_ONLY_LISTENERS = ["scroll", "transitionend", "resize"];
+
+test("the top frame does listen for scroll, transitionend and resize, so the subframe check below can fail", () => {
+  const env = loadPageScript({ idle: true });
+  const types = env.listenerTypes(env.sandbox);
+  for (const type of TOP_FRAME_ONLY_LISTENERS) assert.ok(types.includes(type), type);
+});
 
 test("a subframe runs none of the top frame's theme, scroll, selection or pinch work", () => {
   const env = loadPageScript({ top: false, idle: true });
@@ -1342,11 +1544,23 @@ test("a subframe runs none of the top frame's theme, scroll, selection or pinch 
   assert.deepEqual(env.pendingDelays().filter((ms) => ms >= 300), []);
   assert.equal(env.listenerTypes(env.document).includes("selectionchange"), false);
   assert.equal(env.listenerTypes(env.sandbox).includes("load"), false);
+  for (const target of [env.sandbox, env.document]) {
+    assert.deepEqual(env.listenerTypes(target).filter((type) => TOP_FRAME_ONLY_LISTENERS.includes(type)), []);
+  }
   env.flushTimers();
   env.runIdle();
   env.runFrames();
   assert.equal(env.layoutReads(), 0);
   assert.deepEqual(env.messages.filter((m) => TOP_FRAME_ONLY_MESSAGES.includes(m.kind)), []);
+});
+
+test("a subframe with login fields on adds only the key placement's scroll and resize listeners, never the theme's", () => {
+  const counts = (env, target) => Object.fromEntries(TOP_FRAME_ONLY_LISTENERS.map((type) => [type, env.listenerTypes(target).filter((t) => t === type).length]));
+  const env = loadPageScript({ top: false, idle: true });
+  env.receive("fieldProvider", JSON.stringify({ login: true, generation: 1 }));
+  env.flushTimers();
+  assert.deepEqual(counts(env, env.sandbox), { scroll: 1, transitionend: 0, resize: 1 });
+  assert.deepEqual(counts(env, env.document), { scroll: 0, transitionend: 0, resize: 0 });
 });
 
 test("the top frame reports its theme right after its first paint and watches the page for changes", () => {
@@ -1496,7 +1710,8 @@ function scrollingPage(scriptPath) {
   reads.hits = 0;
   reads.xs = [];
   const scrollStates = () => env.messages.filter((m) => m.kind === "scroll").map((m) => m.data.state);
-  const page = { env, reads, gesture, settle, scrollStates, framesAsked: 0 };
+  const moveTo = (top) => void (y = top);
+  const page = { env, reads, gesture, settle, scrollStates, moveTo, framesAsked: 0 };
   return page;
 }
 
@@ -1559,6 +1774,95 @@ test("a page back from the cache or out of a prerender asks for the scroll direc
   page.gesture(10, 40);
   page.settle(400);
   assert.deepEqual(page.scrollStates(), ["down"]);
+});
+
+const openedPage = ({ type, top = 0, readyState = "complete" }) => {
+  const page = scrollingPage();
+  page.env.sandbox.performance.getEntriesByType = (kind) => (kind === "navigation" ? [{ type }] : []);
+  page.env.document.readyState = readyState;
+  page.moveTo(top);
+  return page;
+};
+
+test("a newly opened page says it starts at the top, once, even when its address points further down", () => {
+  for (const top of [0, 900]) {
+    const page = openedPage({ type: "navigate", top, readyState: "loading" });
+    assert.deepEqual(page.scrollStates(), [], "nothing is said while the setting is off");
+    page.env.receive("scrollDirection", "true");
+    assert.deepEqual(page.scrollStates(), ["top"]);
+    page.env.receive("scrollDirection", "false");
+    page.env.receive("scrollDirection", "true");
+    assert.deepEqual(page.scrollStates(), ["top"]);
+    page.gesture(10, 40);
+    assert.deepEqual(page.scrollStates(), ["top", "down"]);
+  }
+});
+
+test("a reloaded page or one gone back to says it is at the top only when it is, once its place is restored", () => {
+  for (const type of ["reload", "back_forward"]) {
+    for (const [top, said] of [[0, ["top"]], [900, []]]) {
+      const page = openedPage({ type, readyState: "loading" });
+      page.env.receive("scrollDirection", "true");
+      page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("load", { isTrusted: false }));
+      page.settle(100);
+      assert.deepEqual(page.scrollStates(), [], "a page's own load event is ignored");
+      page.moveTo(top);
+      page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("load"));
+      page.settle(100);
+      assert.deepEqual(page.scrollStates(), said, `${type} at ${top}`);
+    }
+  }
+});
+
+test("a page back from the cache says it is at the top only when it is, whether or not it was listening", () => {
+  for (const listening of [true, false]) {
+    for (const [top, said] of [[0, ["top"]], [900, []]]) {
+      const page = openedPage({ type: "navigate" });
+      if (listening) page.env.receive("scrollDirection", "true");
+      const before = page.scrollStates().length;
+      page.moveTo(top);
+      page.env.sandbox.dispatchEvent(new page.env.sandbox.PageTransitionEvent("pageshow", { persisted: true }));
+      page.env.receive("scrollDirection", "true");
+      assert.deepEqual(page.scrollStates().slice(before), said, `listening ${listening} at ${top}`);
+    }
+  }
+});
+
+test("a page back from the cache whose content scrolls in its own area counts as scrolled down", () => {
+  for (const known of [true, false]) {
+    for (const [top, said] of [[900, []], [0, ["top"]]]) {
+      const page = openedPage({ type: "navigate" });
+      const { HTMLElement, WheelEvent, Event, PageTransitionEvent } = page.env.sandbox;
+      const area = new HTMLElement({ localName: "main" });
+      Object.assign(area, { scrollTop: 0, scrollHeight: 9000, clientHeight: 700, clientWidth: 1000 });
+      const inside = new HTMLElement({ localName: "p", parentElement: area });
+      page.env.document.elementFromPoint = () => (known ? null : inside);
+      if (known) {
+        page.env.receive("scrollDirection", "true");
+        page.env.sandbox.dispatchEvent(new WheelEvent("wheel", { deltaY: 40 }));
+        area.scrollTop = 40;
+        page.env.sandbox.dispatchEvent(new Event("scroll", { target: area }));
+        page.settle(400);
+      }
+      area.scrollTop = top;
+      const before = page.scrollStates().length;
+      page.env.sandbox.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      page.env.receive("scrollDirection", "true");
+      assert.deepEqual(page.scrollStates().slice(before), said, `scroller known ${known}, at ${top}`);
+    }
+  }
+});
+
+test("a jump inside the page or an address change without a load says nothing about the toolbar", () => {
+  const page = openedPage({ type: "navigate" });
+  page.env.receive("scrollDirection", "true");
+  page.gesture(10, 40);
+  assert.deepEqual(page.scrollStates(), ["top", "down"]);
+  page.settle(2000);
+  page.moveTo(1500);
+  for (const type of ["hashchange", "popstate", "scroll"]) page.env.sandbox.dispatchEvent(new page.env.sandbox.Event(type));
+  page.settle(400);
+  assert.deepEqual(page.scrollStates(), ["top", "down"]);
 });
 
 test("the toolbar tint is sampled at once when the page returns to the top and never mid-page without a translucent header", () => {
@@ -1830,8 +2134,15 @@ const EYE_PAGE = `
   class HTMLInputElement extends HTMLElement {
     constructor() {
       super({ localName: "input" });
-      this.type = "text";
+      this._type = "text";
       this.value = "";
+    }
+    get type() {
+      return this._type;
+    }
+    set type(value) {
+      this._type = value;
+      __notifyAttr(this, "type");
     }
     getBoundingClientRect() {
       return { width: 240, height: 32, left: 0, right: 240, top: 0, bottom: 32 };
@@ -1853,9 +2164,12 @@ const EYE_PAGE = `
   eye;
 `;
 
+const fieldEvent = (env, target, type) =>
+  env.dispatchAlong([env.sandbox, env.document, target], new env.sandbox.Event(type, { target }));
+
 const typeIntoFocused = (env, input, value) => {
   input.value = value;
-  env.document.dispatchEvent(new env.sandbox.Event("input", { target: input }));
+  fieldEvent(env, input, "input");
 };
 
 test("a focused text field that turns into a password field still gets the reveal eye once typed into", () => {
@@ -1863,11 +2177,70 @@ test("a focused text field that turns into a password field still gets the revea
   const eye = vm.runInContext(EYE_PAGE, env.context);
   const input = vm.runInContext("new HTMLInputElement()", env.context);
   env.document.activeElement = input;
-  env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: input }));
+  fieldEvent(env, input, "focusin");
   input.type = "password";
   typeIntoFocused(env, input, "hunter2");
   assert.ok(eye.host, "the eye was created");
   assert.equal(eye.host.style.display, "block");
+});
+
+test("a page stopping focusin during window capture still gets the reveal eye once typed into", () => {
+  const env = loadPageScript();
+  const eye = vm.runInContext(EYE_PAGE, env.context);
+  vm.runInContext('addEventListener("focusin", (e) => e.stopImmediatePropagation(), true);', env.context);
+  const input = vm.runInContext("new HTMLInputElement()", env.context);
+  input.type = "password";
+  env.document.activeElement = input;
+  fieldEvent(env, input, "focusin");
+  typeIntoFocused(env, input, "hunter2");
+  assert.ok(eye.host, "the eye was created despite window focusin suppression");
+  assert.equal(eye.host.style.display, "block");
+});
+
+test("synthetic clicks use one window listener and leave the password input listener idle", () => {
+  const env = loadPageScript();
+  vm.runInContext(EYE_PAGE, env.context);
+  const input = vm.runInContext("new HTMLInputElement()", env.context);
+  input.type = "checkbox";
+  const inputCount = () => [env.sandbox, env.document].flatMap(env.listenerTypes).filter((type) => type === "input").length;
+  assert.equal(env.listenerTypes(env.sandbox).filter((type) => type === "click").length, 1);
+  assert.equal(inputCount(), 0);
+  let clicks = 0;
+  input.addEventListener("click", () => clicks++);
+  input.click();
+  assert.equal(clicks, 1);
+  assert.equal(inputCount(), 0);
+  env.document.activeElement = input;
+  fieldEvent(env, input, "focusin");
+  assert.equal(inputCount(), 1);
+  env.document.activeElement = null;
+  fieldEvent(env, input, "input");
+  assert.equal(inputCount(), 0, "an unfocused input clears the listener after a silent detach");
+});
+
+test("stopping document input or window focusout cannot break reveal or pin its input listener", () => {
+  const env = loadPageScript();
+  const eye = vm.runInContext(EYE_PAGE, env.context);
+  vm.runInContext(
+    `
+      document.addEventListener("input", (e) => e.stopImmediatePropagation(), true);
+      addEventListener("focusout", (e) => e.stopImmediatePropagation(), true);
+    `,
+    env.context,
+  );
+  const input = vm.runInContext("new HTMLInputElement()", env.context);
+  input.type = "password";
+  env.document.activeElement = input;
+  fieldEvent(env, input, "focusin");
+  typeIntoFocused(env, input, "hunter2");
+  assert.equal(eye.host.style.display, "block");
+  eye.button.handlers.click({ preventDefault() {}, stopPropagation() {} });
+  assert.equal(input.type, "text");
+  env.document.activeElement = null;
+  fieldEvent(env, input, "focusout");
+  env.flushTimers();
+  assert.equal(input.type, "password");
+  assert.equal(env.listenerTypes(env.sandbox).includes("input"), false);
 });
 
 const PAGE_LISTENER_OVERRIDES = {
@@ -1892,7 +2265,7 @@ for (const [style, windowOverride] of Object.entries(PAGE_LISTENER_OVERRIDES))
     const input = vm.runInContext("new HTMLInputElement()", env.context);
     input.type = "password";
     env.document.activeElement = input;
-    env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: input }));
+    fieldEvent(env, input, "focusin");
     typeIntoFocused(env, input, "hunter2");
     eye.button.handlers.click({ preventDefault() {}, stopPropagation() {} });
     assert.equal(input.type, "text", "the eye revealed the password");
@@ -1905,7 +2278,7 @@ for (const [style, windowOverride] of Object.entries(PAGE_LISTENER_OVERRIDES))
     assert.equal(input.type, "password", "leaving the page hides it again");
     eye.button.handlers.click({ preventDefault() {}, stopPropagation() {} });
     env.document.activeElement = null;
-    env.document.dispatchEvent(new env.sandbox.Event("focusout", { target: input }));
+    fieldEvent(env, input, "focusout");
     env.flushTimers();
     assert.equal(input.type, "password", "focus leaving the field hides it again");
   });
@@ -1919,9 +2292,9 @@ test("an eye shown for a field the page swapped back to a password while focus m
   q.type = "password";
   const focus = (el) => {
     env.document.activeElement = el;
-    env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: el }));
+    fieldEvent(env, el, "focusin");
   };
-  const blur = (el) => env.document.dispatchEvent(new env.sandbox.Event("focusout", { target: el }));
+  const blur = (el) => fieldEvent(env, el, "focusout");
   focus(p);
   typeIntoFocused(env, p, "secret");
   blur(p);
@@ -1988,7 +2361,7 @@ test("a page's own capture listeners stopping submit or pagehide can't keep a re
   const input = vm.runInContext("new HTMLInputElement()", env.context);
   input.type = "password";
   env.document.activeElement = input;
-  env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: input }));
+  fieldEvent(env, input, "focusin");
   typeIntoFocused(env, input, "hunter2");
   eye.button.handlers.click({ preventDefault() {}, stopPropagation() {} });
   assert.equal(input.type, "text", "the eye revealed the password");
@@ -2623,6 +2996,69 @@ test("a pane cached as small is measured again on the next wheel gesture after i
 
 const linuxScriptPath = new NativeURL("../../../packages/ardiacore/ios/page_script.js", import.meta.url);
 
+for (const scriptPath of [defaultScriptPath, linuxScriptPath]) {
+  const platform = scriptPath === defaultScriptPath ? "GPUI" : "Linux";
+  test(`${platform} ordinary same-origin frames do no background scanning or teardown IPC`, () => {
+    let maps = 0;
+    class CountedMap extends WeakMap {
+      constructor() {
+        super();
+        maps++;
+      }
+    }
+    const env = loadPageScript({ scriptPath, top: false, overrides: { WeakMap: CountedMap } });
+    const { Event, MouseEvent, HTMLElement } = env.sandbox;
+    const target = new HTMLElement({ localName: "button" });
+    env.receive("fieldProvider", "null");
+    assert.equal(env.listenerTypes(env.sandbox).filter((type) => type === "click").length, 1);
+    for (let i = 0; i < 100; i++) {
+      for (const type of ["focusin", "input", "focusout"]) {
+        env.dispatchAlong([env.sandbox, env.document, target], new Event(type, { target, isTrusted: false }));
+      }
+      env.sandbox.dispatchEvent(new MouseEvent("click", { target, isTrusted: false }));
+    }
+    env.sandbox.dispatchEvent(new Event("pagehide"));
+    assert.deepEqual(env.messages.map((m) => m.kind), ["hello"]);
+    assert.ok(maps <= 3, "only display capture and DRM need maps before a field provider is enabled");
+    assert.deepEqual(env.observed, []);
+    assert.deepEqual(env.pendingDelays(), []);
+    assert.equal(env.frames.length, 0);
+    assert.equal(env.layoutReads(), 0);
+  });
+
+  test(`${platform} a frame that took pointer lock still releases its hold on trusted teardown`, () => {
+    const env = loadPageScript({ scriptPath, top: false });
+    const { Event } = env.sandbox;
+    env.document._pointerLockElement = env.document.body;
+    env.document.dispatchEvent(new Event("pointerlockchange"));
+    env.sandbox.dispatchEvent(new Event("pagehide", { isTrusted: false }));
+    assert.deepEqual(env.messages.map((m) => m.kind), ["hello", "exclusive"]);
+    env.sandbox.dispatchEvent(new Event("pagehide"));
+    assert.deepEqual(env.messages.map((m) => m.kind), ["hello", "exclusive", "peekGone"]);
+  });
+
+  test(`${platform} provider focus reports are top-frame only and coalesce deferred reads`, () => {
+    for (const top of [true, false]) {
+      const env = loadPageScript({ scriptPath, top });
+      env.flushTimers();
+      vm.runInContext("WeakSet = WeakMap = Set = class { constructor() { throw new Error('replaced after installation'); } }", env.context);
+      env.receive("fieldProvider", JSON.stringify({ login: true, generation: 1 }));
+      for (let i = 0; i < 10; i++) {
+        env.sandbox.dispatchEvent(new env.sandbox.Event("focus"));
+        env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: env.document.body }));
+      }
+      assert.deepEqual(env.pendingDelays(), top ? [0] : []);
+      env.flushTimers();
+      env.receive("fieldFocusQuery", JSON.stringify({ query: "check" }));
+      assert.deepEqual(env.messages.filter((m) => m.kind === "fieldFocus").map((m) => m.data.query), top ? [undefined, "check"] : []);
+      env.receive("fieldProvider", "null");
+      env.sandbox.dispatchEvent(new env.sandbox.Event("blur"));
+      env.document.dispatchEvent(new env.sandbox.Event("focusout", { target: env.document.body }));
+      assert.deepEqual(env.pendingDelays(), []);
+    }
+  });
+}
+
 test("Linux ignores synthetic wheel input before a programmatic scroll", () => {
   const page = scrollingPage(linuxScriptPath);
   page.gesture(3, 40, page.env.document, false);
@@ -2728,4 +3164,192 @@ test("a click's live activation still asks for the screen", () => {
   const { mediaDevices, asks } = displayMediaPage({ active: true, everActive: true });
   mediaDevices.getDisplayMedia({ video: true });
   assert.equal(asks().length, 1);
+});
+
+test("the Linux password eye keeps the document input listener off on plain text fields and tracks type flips", async () => {
+  const env = loadPageScript({ scriptPath: linuxScriptPath, top: false });
+  const eye = vm.runInContext(EYE_PAGE, env.context);
+  const inputCount = () => env.listenerTypes(env.document).filter((t) => t === "input").length;
+  const tick = () => new Promise((resolve) => queueMicrotask(resolve));
+
+  const input = vm.runInContext("new HTMLInputElement()", env.context);
+  env.document.activeElement = input;
+  env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: input }));
+  assert.equal(inputCount(), 0, "typing into a plain text field registers no document input listener");
+
+  input.type = "password";
+  await tick();
+  assert.equal(inputCount(), 1, "flipping a focused text field to password attaches input");
+  typeIntoFocused(env, input, "hunter2");
+  assert.equal(eye.host.style.display, "block");
+
+  input.type = "text";
+  await tick();
+  assert.equal(eye.host.style.display, "none");
+  assert.equal(inputCount(), 0, "flipping an unrevealed password field back to text detaches input");
+
+  env.document.activeElement = null;
+  env.document.dispatchEvent(new env.sandbox.Event("focusout", { target: input }));
+  env.flushTimers();
+  env.document.activeElement = input;
+  env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: input }));
+  assert.equal(inputCount(), 0, "a previously typed field refocused as text skips the input listener");
+
+  input.type = "password";
+  await tick();
+  assert.equal(eye.host.style.display, "block");
+  assert.equal(inputCount(), 1, "flipping back to password while showing the eye re-attaches input");
+  typeIntoFocused(env, input, "");
+  assert.equal(eye.host.style.display, "none");
+
+  const broken = loadPageScript({
+    scriptPath: linuxScriptPath,
+    top: false,
+    overrides: {
+      MutationObserver: class {
+        observe() {
+          throw new Error("blocked");
+        }
+        disconnect() {}
+      },
+    },
+  });
+  vm.runInContext(EYE_PAGE, broken.context);
+  const fallbackInput = vm.runInContext("new HTMLInputElement()", broken.context);
+  broken.document.activeElement = fallbackInput;
+  broken.document.dispatchEvent(new broken.sandbox.Event("focusin", { target: fallbackInput }));
+  assert.equal(broken.listenerTypes(broken.document).filter((t) => t === "input").length, 1, "observer failure falls back to the input listener");
+});
+
+const linuxSitePeekClick = ({ scripted }) => {
+  const env = loadPageScript({ scriptPath: linuxScriptPath, top: true });
+  env.receive("peekConfig", JSON.stringify({ otherSites: true }));
+  vm.runInContext(`addEventListener("click", (e) => { if (!e.isTrusted) e.stopImmediatePropagation(); }, true);`, env.context);
+  const away = env.createHtmlLink({ href: "https://other.example/story" });
+  const path = [away, env.document, env.sandbox];
+  const along = [env.sandbox, env.document, away];
+  env.sandbox.dispatchEvent(new env.sandbox.MouseEvent("mousedown", { path, target: away, timeStamp: 10 }));
+  env.sandbox.dispatchEvent(new env.sandbox.MouseEvent("mouseup", { path, target: away, timeStamp: 12 }));
+  if (scripted) env.dispatchAlong(along, new env.sandbox.MouseEvent("click", { path, target: away, isTrusted: false, timeStamp: 12 }));
+  const click = new env.sandbox.MouseEvent("click", { path, target: away, isTrusted: true, timeStamp: 12 });
+  click.bubbles = true;
+  env.dispatchAlong(along, click);
+  env.flushTimers();
+  return { click, peeks: env.messages.filter((m) => m.kind === "peek") };
+};
+
+test("a trusted Linux site link click through capture and bubbling peeks the other site", () => {
+  const { click, peeks } = linuxSitePeekClick({ scripted: false });
+  assert.equal(click.defaultPrevented, true);
+  assert.equal(peeks.length, 1);
+  assert.equal(peeks[0].data.url, "https://other.example/story");
+});
+
+test("a scripted click cancels a pending Linux site peek at window capture ahead of page stopImmediatePropagation", () => {
+  const { click, peeks } = linuxSitePeekClick({ scripted: true });
+  assert.equal(click.defaultPrevented, false);
+  assert.deepEqual(peeks, []);
+});
+
+test("iCloud Passwords manual popovers disable page CSS transitions and animations before opening", () => {
+  const env = loadPageScript({ top: true });
+  const { Node, HTMLElement, ToggleEvent } = env.sandbox;
+  for (const id of ["pejdijmoenmkgeppbflobdenhhabjlaj", "mfbcdcnpokpoajjciilocoachedjkima"]) {
+    const iframe = new HTMLElement({
+      localName: "iframe",
+      attrs: { src: `chrome-extension://${id}/completion_list.html?username=&isDark=true` },
+    });
+    const shadowRoot = new Node({ nodeType: 11, children: [iframe] });
+    const host = new HTMLElement({
+      localName: "div",
+      attrs: { popover: "manual" },
+      shadowRoot,
+    });
+    const event = new ToggleEvent("beforetoggle", { target: host, newState: "open", isTrusted: true });
+    env.dispatchAlong([env.sandbox, env.document, host], event);
+    assert.equal(host.style.getPropertyValue("transition"), "none");
+    assert.equal(host.style.getPropertyPriority("transition"), "important");
+    assert.equal(host.style.getPropertyValue("animation"), "none");
+    assert.equal(host.style.getPropertyPriority("animation"), "important");
+  }
+});
+
+test("site popovers, spoofed iframes, closed toggles, and synthetic beforetoggle events stay untouched", () => {
+  const env = loadPageScript({ top: true });
+  const { Node, Element, HTMLElement, ToggleEvent } = env.sandbox;
+  const makeHost = ({ localName = "div", namespaceURI = XHTML_NS, popover = "manual", src = null, withShadow = true, extraLeading = 0 } = {}) => {
+    const children = [];
+    for (let i = 0; i < extraLeading; i++) children.push(new Node({ nodeType: 3 }));
+    if (src !== null) children.push(new HTMLElement({ localName: "iframe", attrs: { src } }));
+    const shadowRoot = withShadow ? new Node({ nodeType: 11, children }) : null;
+    const attrs = popover === null ? {} : { popover };
+    return namespaceURI === XHTML_NS
+      ? new HTMLElement({ localName, namespaceURI, attrs, shadowRoot })
+      : new Element({ localName, namespaceURI, attrs, shadowRoot });
+  };
+  const icloudSrc = "chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/completion_list.html?isDark=true";
+  const cases = [
+    [makeHost({ withShadow: false }), { newState: "open", isTrusted: true }],
+    [makeHost({ src: "https://evil.example/chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/completion_list.html" }), { newState: "open", isTrusted: true }],
+    [makeHost({ src: "chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/page_popup.html" }), { newState: "open", isTrusted: true }],
+    [makeHost({ src: "chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/completion_list.html.evil" }), { newState: "open", isTrusted: true }],
+    [makeHost({ src: "chrome-extension://otherextensionid0000000000000000/completion_list.html" }), { newState: "open", isTrusted: true }],
+    [makeHost({ popover: "auto", src: icloudSrc }), { newState: "open", isTrusted: true }],
+    [makeHost({ popover: null, src: icloudSrc }), { newState: "open", isTrusted: true }],
+    [makeHost({ localName: "section", src: icloudSrc }), { newState: "open", isTrusted: true }],
+    [makeHost({ namespaceURI: SVG_NS, src: icloudSrc }), { newState: "open", isTrusted: true }],
+    [makeHost({ src: icloudSrc }), { newState: "closed", isTrusted: true }],
+    [makeHost({ src: icloudSrc }), { newState: "open", isTrusted: false }],
+    [makeHost({ src: icloudSrc, extraLeading: 8 }), { newState: "open", isTrusted: true }],
+  ];
+  for (const [host, init] of cases) {
+    const event = new ToggleEvent("beforetoggle", { target: host, ...init });
+    env.dispatchAlong([env.sandbox, env.document, host], event);
+    if (host.style) {
+      assert.equal(host.style.getPropertyValue("transition"), "");
+      assert.equal(host.style.getPropertyValue("animation"), "");
+    }
+  }
+  const subframe = loadPageScript({ top: false });
+  assert.equal(subframe.listenerTypes(subframe.sandbox).includes("beforetoggle"), false);
+});
+
+test("iCloud Passwords popover transition guard survives hostile page prototype overrides", () => {
+  const env = loadPageScript({ top: true });
+  const { Node, HTMLElement, ToggleEvent } = env.sandbox;
+  vm.runInContext(
+    `
+    Element.prototype.getAttribute = () => "tampered";
+    Object.defineProperty(Element.prototype, "localName", { get: () => "span" });
+    Object.defineProperty(Element.prototype, "namespaceURI", { get: () => "urn:tampered" });
+    Object.defineProperty(Element.prototype, "shadowRoot", { get: () => null });
+    Object.defineProperty(Node.prototype, "nodeType", { get: () => 3 });
+    Object.defineProperty(Node.prototype, "firstChild", { get: () => null });
+    Object.defineProperty(Node.prototype, "nextSibling", { get: () => null });
+    Object.defineProperty(HTMLElement.prototype, "style", { get: () => null });
+    CSSStyleDeclaration.prototype.setProperty = () => { throw new Error("tampered"); };
+    Object.defineProperty(ToggleEvent.prototype, "newState", { get: () => "closed" });
+    Object.defineProperty(Event.prototype, "target", { get: () => null });
+    RegExp.prototype.exec = () => null;
+    RegExp.prototype.test = () => false;
+    `,
+    env.context,
+  );
+  const iframe = new HTMLElement({
+    localName: "iframe",
+    attrs: { src: "chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/completion_list.html#anchor" },
+  });
+  const textNode = new Node({ nodeType: 3 });
+  const shadowRoot = new Node({ nodeType: 11, children: [textNode, iframe] });
+  const host = new HTMLElement({
+    localName: "div",
+    attrs: { popover: "MANUAL" },
+    shadowRoot,
+  });
+  const event = new ToggleEvent("beforetoggle", { target: host, newState: "open", isTrusted: true });
+  env.dispatchAlong([env.sandbox, env.document, host], event);
+  assert.equal(host._inlineStyle.getPropertyValue("transition"), "none");
+  assert.equal(host._inlineStyle.getPropertyPriority("transition"), "important");
+  assert.equal(host._inlineStyle.getPropertyValue("animation"), "none");
+  assert.equal(host._inlineStyle.getPropertyPriority("animation"), "important");
 });

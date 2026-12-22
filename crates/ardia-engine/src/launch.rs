@@ -1,7 +1,10 @@
+mod allow_origins;
 mod js_flags;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+
+use crate::platform::launch as platform;
 
 pub const BACKGROUND_ENV: &str = "ARDIA_BACKGROUND";
 pub const DATA_DIR_ENV: &str = "ARDIA_DATA_DIR";
@@ -11,9 +14,10 @@ pub const TAB_FREEZING_ENV: &str = "ARDIA_TAB_FREEZING";
 pub const TAB_FREEZING: &str = "InfiniteTabsFreezing";
 
 pub const FROZEN_TAB_MEMORY_POLL: &str = "MemoryMeasurementInFreezingPolicy";
-const DISABLED_FEATURES: &str = "MacAppCodeSignClone,DevToolsAcceptDebuggingConnections,AutofillAiWalletPrivatePasses,SettingsGlowupJourneys,AsyncLiveResize,MemoryMeasurementInFreezingPolicy,\
+const DISABLED_FEATURES: &str = "EnableHangWatcher,EnableHangWatcherOnGpuProcess,MacAppCodeSignClone,DevToolsAcceptDebuggingConnections,AutofillAiWalletPrivatePasses,SettingsGlowupJourneys,AsyncLiveResize,MemoryMeasurementInFreezingPolicy,\
 OptimizationGuideModelDownloading,OptimizationGuideOnDeviceModel,OptimizationHints,OptimizationTargetPrediction,HistoryEmbeddings,SegmentationPlatform,\
-LensOverlay,Compose,TabOrganization,ShoppingList,BrowsingTopics,InterestGroupStorage,AttributionReportingCrossAppWeb,ScalableFrameEviction,TabHoverCardImages";
+LensOverlay,Compose,TabOrganization,ShoppingList,BrowsingTopics,InterestGroupStorage,AttributionReportingCrossAppWeb,ScalableFrameEviction,TabHoverCardImages,\
+PartitionAllocLargeEmptySlotSpanRing,PartitionAllocLargeThreadCacheSize,PartitionAllocAdjustSizeWhenInForeground";
 const ENABLED_FEATURES: &str = "WebContentsDiscard,BrowserInitiatedAutomaticPictureInPicture,MacOcclusionForceShutoff,HoldCompositorWhileOccluded:hold_for/120s,V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,\
 ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true,CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s,\
 LazyKeyedServiceInstantiation,DeferSpellcheckInitialization";
@@ -117,10 +121,7 @@ impl LaunchOptions {
             ENERGY_SAVER_KEEPS_FULL_FRAME_RATE.into(),
             disk_cache_size_switch(),
         ];
-        if cfg!(target_os = "macos") {
-            args.push("--enable-features=AlignWakeUps,TimerSlackMac".into());
-            args.push(format!("--disable-features={PWA_NAVIGATION_CAPTURING}"));
-        }
+        platform::append_features(&mut args);
         if self.native_share_picker {
             args.push(format!("--enable-features={NATIVE_SHARE_PICKER}"));
         }
@@ -152,12 +153,7 @@ impl LaunchOptions {
                 .map(|arg| as_chromium_reads(arg))
                 .filter(|switch| !self.refuses(switch)),
         );
-        if self.mock_keychain
-            && let Some(port) = self.remote_debugging_port
-        {
-            args.push(format!("--remote-debugging-port={port}"));
-            args.push("--remote-allow-origins=*".into());
-        }
+        args.extend(allow_origins::debugging_switches(self));
         if self.mock_keychain {
             if let Some(tail) = forwarded_tail {
                 terminated = true;
@@ -441,6 +437,11 @@ pub fn merge_feature_lists(args: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MACOS: bool = matches!(
+        crate::loader::Platform::current(),
+        crate::loader::Platform::Mac
+    );
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
@@ -731,6 +732,16 @@ mod tests {
         for built_in in ENABLED_FEATURES.split(',') {
             assert!(well_formed_enable_entry(built_in), "{built_in}");
         }
+    }
+
+    #[test]
+    fn macos_and_windows_defer_canvas_flush_unless_disabled() {
+        let (mut options, f) = (hidden_test_launch(), "Canvas2dDeferredFlush".to_owned());
+        let defer = MACOS || cfg!(windows);
+        assert_eq!(enabled_features(&options.to_args()).contains(&f), defer);
+        options.passthrough = strings(&["--disable-features=Canvas2dDeferredFlush"]);
+        let args = options.to_args();
+        assert!(!enabled_features(&args).contains(&f) && disabled_features(&args).contains(&f));
     }
 
     #[test]
@@ -1045,7 +1056,7 @@ mod tests {
         assert!(!args.contains(&"--ardia-background".to_string()));
         assert_eq!(
             disabled_features(&args).contains(&PWA_NAVIGATION_CAPTURING.to_owned()),
-            cfg!(target_os = "macos"),
+            MACOS,
             "{args:?}"
         );
     }
@@ -1075,4 +1086,5 @@ mod tests {
 
     mod freezing;
     mod middle_click_autoscroll;
+    mod renderer;
 }

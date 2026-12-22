@@ -33,13 +33,11 @@ impl SidebarEdge {
             let _ = sender.unbounded_send(event);
         });
         let events = cx.spawn_in(window, async move |view, cx| {
+            let mut missed_one = false;
             while let Some(event) = receiver.next().await {
-                if view
-                    .update_in(cx, |view, window, cx| {
-                        view.native_sidebar_edge(event, window, cx)
-                    })
-                    .is_err()
-                {
+                if !crate::store_link::deliver(&view, cx, &mut missed_one, |view, window, cx| {
+                    view.native_sidebar_edge(event, window, cx)
+                }) {
                     break;
                 }
             }
@@ -525,7 +523,7 @@ impl BrowserWindowView {
             let reduce = self.reduce_motion(cx);
             let (duration, curve) = crate::window::motion::PEEK_MOVE;
             if !reduce {
-                window.hold_interactive_motion();
+                crate::window::motion::begin_chrome_motion(window);
             }
             if wanted {
                 if !reduce && cx.power_mode() == gpui::PowerMode::LowPower {

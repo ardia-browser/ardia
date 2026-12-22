@@ -4,6 +4,7 @@ pub mod backdrop;
 pub mod backdrop_fallback;
 pub mod browser_window;
 pub mod caption_buttons;
+pub mod caption_fit;
 pub mod capture;
 mod card_change;
 pub mod chrome;
@@ -15,17 +16,20 @@ mod control_pill_hide;
 pub mod dock_motion;
 pub mod dock_rails;
 pub mod extension_new_tab_keys;
+pub mod file_drop;
 pub mod forget;
 pub mod fresh_tab;
 pub mod frozen_page;
 pub mod full_screen_restore;
 pub mod hover_hold;
+pub(crate) mod keyboard_claim;
 pub mod layout;
 pub mod leaving_key;
 pub mod motion;
 pub mod native_views;
 pub mod new_tab_linger;
 pub mod ntp_reveal;
+pub mod overlay_layers;
 pub mod overlay_stage;
 pub mod page_full_screen;
 pub mod page_overlays;
@@ -36,6 +40,7 @@ pub mod place_at;
 pub mod preview_hooks;
 pub mod profile_pager;
 pub mod retiring_page;
+pub(crate) mod root_wake;
 pub mod saved_frame;
 pub mod sidebar_peek;
 pub mod slide_frames;
@@ -255,8 +260,7 @@ pub const fn offers_keep_on_top_button_on(
     wayland: bool,
 ) -> bool {
     match platform {
-        ardia_state::shortcuts::Platform::Mac => false,
-        ardia_state::shortcuts::Platform::Windows => true,
+        ardia_state::shortcuts::Platform::Mac | ardia_state::shortcuts::Platform::Windows => true,
         ardia_state::shortcuts::Platform::Linux => !wayland,
     }
 }
@@ -280,44 +284,6 @@ pub fn window_options(spec: WindowSpec) -> WindowOptions {
         app_id: Some(spec.class.app_id()),
         host_window: spec.host_window,
         ..WindowOptions::default()
-    }
-}
-
-impl BrowserWindowView {
-    pub(super) fn drop_extensions(&self, paths: Vec<String>, cx: &mut gpui::Context<Self>) {
-        if !crate::host_data::crx_candidates(&paths) {
-            return;
-        }
-        let Some(browser) = self.state.window(self.window_id.as_str()) else {
-            return;
-        };
-        let profile = browser.profile_id.clone();
-        if profile.is_incognito() {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            let paths = cx
-                .background_executor()
-                .spawn(async move { crate::host_data::crx_paths(&paths).then_some(paths) })
-                .await;
-            let Some(paths) = paths else { return };
-            let _ = this.update(cx, |view, _| {
-                let state = view.host.store().snapshot();
-                if state
-                    .window(view.window_id.as_str())
-                    .is_some_and(|w| w.profile_id == profile)
-                {
-                    for path in paths {
-                        view.host
-                            .extension_command(crate::host::ExtensionCommand::InstallCrx {
-                                window: view.window_id.clone(),
-                                path,
-                            });
-                    }
-                }
-            });
-        })
-        .detach();
     }
 }
 
@@ -405,10 +371,7 @@ mod tests {
             !offers_keep_on_top_button_on(Linux, true),
             "Wayland has no protocol to keep a window above other apps"
         );
-        assert!(
-            !offers_keep_on_top_button_on(Mac, false),
-            "the Mac keeps Keep Window on Top in its Window menu"
-        );
+        assert!(offers_keep_on_top_button_on(Mac, false));
     }
 
     #[test]

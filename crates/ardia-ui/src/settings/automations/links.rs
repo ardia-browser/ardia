@@ -164,6 +164,9 @@ fn rules_group(view: &SettingsWindowView, hooks: &[LinkHookRow]) -> AnyElement {
         .description(match rules.len() + hooks.len() {
             0 => Some("Add one to send links from an app, or links to a site, to a profile."),
             1 => None,
+            _ if rules.len() > 1 => {
+                Some("The first rule that matches a link decides where it opens. Drag to reorder.")
+            }
             _ => Some("The first rule that matches a link decides where it opens."),
         });
     if !hooks.is_empty() {
@@ -369,24 +372,13 @@ fn app_links(view: &SettingsWindowView) -> AnyElement {
     let p = view.look.p;
     let profile = app_links_profile(view);
     let picker = (view.state.profile_order.len() >= 2).then(|| {
-        popup(
+        crate::settings::panes::profile_popup(
             view,
             "auto:appLinksProfile",
+            "Profile",
+            profile.as_str(),
             120.,
-            false,
-            view.state
-                .profile_order
-                .iter()
-                .filter_map(|id| view.state.profiles.get(id).map(|p| (id, p)))
-                .map(|(id, record)| {
-                    Choice::new(
-                        record.name.clone(),
-                        *id == profile,
-                        command("appLinksProfile", id.as_str()),
-                    )
-                    .verbatim()
-                })
-                .collect(),
+            |id| command("appLinksProfile", id),
         )
     });
     let header = section_header_with(

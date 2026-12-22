@@ -15,7 +15,6 @@ use crate::look::Palette;
 use crate::msg::{Emit, Msg};
 use crate::primitives::controls::{IconButton, RadioLook, Segmented, radio, tooltip};
 use crate::primitives::icons::{Icon, icon};
-use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::space;
 use crate::window::chrome::Chrome;
 
@@ -27,12 +26,7 @@ pub const PANEL_WIDTH: f32 = 432.0;
 pub const PANEL_PRIORITY: usize = 3;
 pub const PANEL_GAP_ABOVE_BUTTON: f32 = space::M;
 pub const PANEL_PAD: f32 = ardia_theme::tokens::space::XL;
-pub const SWATCH: f32 = 28.0;
-pub const SWATCH_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const LAYOUT_PREVIEW: f32 = 64.0;
-pub const TITLE: &str = "Make it yours";
-pub const SUBTITLE: &str = "Pick the theme color and layout that feel right for you.";
-pub const LAYOUTS: &str = "Choose how you would like to view your tabs:";
 pub const SIDE: &str = "Sidebar on the";
 
 struct PersonalizeUi {
@@ -90,43 +84,6 @@ impl PersonalizeCorner {
             emit: c.emit.clone(),
         }
     }
-}
-
-fn swatch(
-    color: ProfileColor,
-    selected: bool,
-    profile: Option<ProfileId>,
-    emit: &Emit,
-    p: &Palette,
-) -> AnyElement {
-    let fill = hsla(color.spec().swatch);
-    let emit = emit.clone();
-    crate::primitives::controls::PushButton::solid_swatch(
-        SharedString::from(format!("personalize-color:{}", color.key())),
-        color.spec().name,
-        fill,
-        selected,
-        SWATCH,
-    )
-    .debug_selector(move || format!("personalize-color:{}", color.key()))
-    .tooltip(tooltip(color.spec().name.into(), p))
-    .on_click(move |_, window, cx| {
-        if let Some(profile) = profile.clone() {
-            emit.send(
-                Msg::Store(Action::UpdateProfile {
-                    profile,
-                    patch: ProfilePatch {
-                        color: Some(color),
-                        theme: Some(None),
-                        ..ProfilePatch::default()
-                    },
-                }),
-                window,
-                cx,
-            );
-        }
-    })
-    .into_any_element()
 }
 
 fn mini_window(kind: TabLayout, side: SidebarSide, p: &Palette) -> AnyElement {
@@ -252,6 +209,87 @@ fn layout_card(
         .into_any_element()
 }
 
+fn tab_position(corner: &PersonalizeCorner) -> AnyElement {
+    let p = &corner.p;
+    let side_on = corner.layout == TabLayout::Sidebar;
+    let side_emit = corner.emit.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(space::ML))
+        .child(
+            div()
+                .id("personalize-tab-layout")
+                .a11y(crate::primitives::a11y::Role::RadioGroup, "Tab layout")
+                .flex()
+                .gap(px(space::ML))
+                .child(layout_card(
+                    "personalize-layout-sidebar",
+                    TabLayout::Sidebar,
+                    corner.side,
+                    "Sidebar",
+                    "Tabs down the side",
+                    side_on,
+                    corner.window.clone(),
+                    &corner.emit,
+                    p,
+                ))
+                .child(layout_card(
+                    "personalize-layout-top",
+                    TabLayout::Top,
+                    SidebarSide::Left,
+                    "Classic",
+                    "Tabs along the top",
+                    !side_on,
+                    corner.window.clone(),
+                    &corner.emit,
+                    p,
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .when(!side_on, |this| {
+                            this.opacity(ardia_theme::tokens::opacity::DIMMED)
+                        })
+                        .text_size(px(crate::primitives::tokens::type_size::small()))
+                        .text_color(p.text_secondary)
+                        .child(SIDE),
+                )
+                .child(
+                    Segmented::new(
+                        "personalize-side",
+                        usize::from(corner.side == SidebarSide::Right),
+                        p,
+                    )
+                    .label(SIDE)
+                    .selector("personalize-side")
+                    .disabled(!side_on)
+                    .option("Left", None)
+                    .option("Right", None)
+                    .on_select(move |index, window, cx| {
+                        if !side_on {
+                            return;
+                        }
+                        let side = if index == 1 { "right" } else { "left" };
+                        side_emit.send(
+                            Msg::Store(Action::UpdateSettings {
+                                patch: SettingsPatch::new().set("sidebarSide", side),
+                                from_sync: false,
+                            }),
+                            window,
+                            cx,
+                        );
+                    }),
+                ),
+        )
+        .into_any_element()
+}
+
 fn write_theme(
     emit: &Emit,
     profile: &Option<ProfileId>,
@@ -301,8 +339,7 @@ fn theme_editor(
     ui: gpui::Entity<PersonalizeUi>,
 ) -> AnyElement {
     use crate::theme_editor::{
-        ThemeEditor, is_untouched, preset_starting_theme, should_write_theme, texture_menu_items,
-        with_texture,
+        ThemeEditor, is_untouched, preset_starting_theme, should_write_theme, with_texture,
     };
     use ardia_theme::profile_theme::LookSource;
     use std::rc::Rc;
@@ -316,10 +353,10 @@ fn theme_editor(
         .stored
         .as_ref()
         .is_some_and(|stored| stored.requested_dark(corner.app_dark, source));
-    let theme = match corner.stored.as_ref() {
-        Some(stored) if stored.dark.is_some() => stored.resolved(edits_dark),
-        Some(stored) => stored.clone(),
-        None => original.clone(),
+    let (theme, editing_dark) = match corner.stored.as_ref() {
+        Some(stored) if stored.dark.is_some() => (stored.resolved(edits_dark), Some(edits_dark)),
+        Some(stored) => (stored.clone(), None),
+        None => (original.clone(), None),
     };
     let change_emit = corner.emit.clone();
     let change_profile = corner.profile.clone();
@@ -331,10 +368,19 @@ fn theme_editor(
     let reset_profile = corner.profile.clone();
     let menu_emit = corner.emit.clone();
     let menu_profile = corner.profile.clone();
-    let menu_texture = theme.look.texture;
     let host = std::sync::Arc::clone(&corner.host);
     ThemeEditor {
+        host: corner.host.clone(),
+        shown: {
+            let stored = corner.stored.clone();
+            let app_dark = corner.app_dark;
+            Rc::new(move |theme| {
+                merged_personalize_theme(stored.as_ref(), edits_dark, theme.clone())
+                    .shown(app_dark, source)
+            })
+        },
         id: SharedString::from(format!("personalize-theme:{}", corner.window.as_str())),
+        editing_dark,
         subject: SharedString::from(
             corner
                 .profile
@@ -344,7 +390,12 @@ fn theme_editor(
         theme,
         start: Some(original),
         selected,
-        stacked: true,
+        presets: crate::theme_editor::profile_presets(
+            "personalize-color:",
+            corner.chosen,
+            corner.profile.clone(),
+            &corner.emit,
+        ),
         native_form: false,
         p: corner.p,
         on_change: Rc::new(move |next, _, window, cx| {
@@ -380,52 +431,36 @@ fn theme_editor(
                     write_theme(&reset_emit, &reset_profile, None, window, cx)
                 })
             }),
-        on_texture_menu: Rc::new(move |window, cx| {
-            let Some(reply) = host.show_menu(texture_menu_items(menu_texture)) else {
+        on_texture: Rc::new(move |texture, window, cx| {
+            let Some(profile_id) = menu_profile.as_ref() else {
                 return;
             };
-            let emit = menu_emit.clone();
-            let profile = menu_profile.clone();
-            let menu_host = std::sync::Arc::clone(&host);
-            window
-                .spawn(cx, async move |cx| {
-                    if let Ok(Some(id)) = reply.await
-                        && let Some(texture) = ardia_theme::ThemeTexture::from_key(&id)
-                        && let Some(profile_id) = profile
-                    {
-                        let _ = cx.update(|window, cx| {
-                            let state = menu_host.store().snapshot();
-                            let Some(live_profile) = state.profile(profile_id.as_str()) else {
-                                return;
-                            };
-                            let stored = live_profile.theme.as_deref();
-                            let original =
-                                preset_starting_theme(live_profile.color.preset().spec().swatch);
-                            let source = if state.settings.spaces_follow_appearance {
-                                LookSource::App
-                            } else {
-                                LookSource::Own
-                            };
-                            let system_dark = crate::look::system_dark(window.appearance());
-                            let app_dark = state.app_dark(system_dark);
-                            let edits_dark =
-                                stored.is_some_and(|s| s.requested_dark(app_dark, source));
-                            let current = match stored {
-                                Some(s) if s.dark.is_some() => s.resolved(edits_dark),
-                                Some(s) => s.clone(),
-                                None => original.clone(),
-                            };
-                            let next = with_texture(&current, texture);
-                            let merged = merged_personalize_theme(stored, edits_dark, next);
-                            let kept = (!is_untouched(&merged, &original)).then_some(merged);
-                            if stored.is_none() && kept.is_none() {
-                                return;
-                            }
-                            write_theme(&emit, &Some(profile_id), kept, window, cx)
-                        });
-                    }
-                })
-                .detach();
+            let state = host.store().snapshot();
+            let Some(live_profile) = state.profile(profile_id.as_str()) else {
+                return;
+            };
+            let stored = live_profile.theme.as_deref();
+            let original = preset_starting_theme(live_profile.color.preset().spec().swatch);
+            let source = if state.settings.spaces_follow_appearance {
+                LookSource::App
+            } else {
+                LookSource::Own
+            };
+            let system_dark = crate::look::system_dark(window.appearance());
+            let app_dark = state.app_dark(system_dark);
+            let edits_dark = stored.is_some_and(|s| s.requested_dark(app_dark, source));
+            let current = match stored {
+                Some(s) if s.dark.is_some() => s.resolved(edits_dark),
+                Some(s) => s.clone(),
+                None => original.clone(),
+            };
+            let next = with_texture(&current, texture);
+            let merged = merged_personalize_theme(stored, edits_dark, next);
+            let kept = (!is_untouched(&merged, &original)).then_some(merged);
+            if stored.is_none() && kept.is_none() {
+                return;
+            }
+            write_theme(&menu_emit, &menu_profile, kept, window, cx)
         }),
     }
     .render()
@@ -433,14 +468,13 @@ fn theme_editor(
 
 fn panel(
     corner: &PersonalizeCorner,
+    height: gpui::Pixels,
     selected: usize,
     ui: gpui::Entity<PersonalizeUi>,
     focus: gpui::FocusHandle,
     close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let p = &corner.p;
-    let side_on = corner.layout == TabLayout::Sidebar;
-    let side_emit = corner.emit.clone();
     let catcher = crate::primitives::controls::PushButton::press_target(
         "personalize-catcher",
         "Close Personalize",
@@ -467,126 +501,19 @@ fn panel(
             }
             cx.stop_propagation();
         })
-        .p(px(PANEL_PAD))
-        .flex()
-        .flex_col()
-        .gap(px(PANEL_PAD))
         .child(
             div()
-                .flex()
-                .flex_col()
-                .gap(px(space::XS))
-                .child(TextRole::Title.apply(div()).text_color(p.text).child(TITLE))
-                .child(
-                    TextRole::Supporting
-                        .apply(div())
-                        .text_color(p.text_secondary)
-                        .child(SUBTITLE),
-                ),
-        )
-        .child(div().flex().flex_wrap().gap(px(SWATCH_GAP)).children(
-            ProfileColor::ALL.into_iter().map(|color| {
-                swatch(
-                    color,
-                    corner.chosen == Some(color),
-                    corner.profile.clone(),
-                    &corner.emit,
-                    p,
-                )
-            }),
-        ))
-        .child(theme_editor(corner, selected, ui))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(space::M))
+                .id("personalize-scroll")
+                .max_h(height - px(INSET * 2. + BUTTON + PANEL_GAP_ABOVE_BUTTON))
+                .overflow_y_scroll()
                 .child(
                     div()
-                        .text_size(px(crate::primitives::tokens::type_size::small()))
-                        .text_color(p.text_secondary)
-                        .child(LAYOUTS),
-                )
-                .child(
-                    div()
+                        .p(px(PANEL_PAD))
                         .flex()
                         .flex_col()
-                        .gap(px(space::ML))
-                        .child(
-                            div()
-                                .id("personalize-tab-layout")
-                                .a11y(crate::primitives::a11y::Role::RadioGroup, "Tab layout")
-                                .flex()
-                                .gap(px(space::ML))
-                                .child(layout_card(
-                                    "personalize-layout-sidebar",
-                                    TabLayout::Sidebar,
-                                    corner.side,
-                                    "Sidebar",
-                                    "Tabs down the side",
-                                    side_on,
-                                    corner.window.clone(),
-                                    &corner.emit,
-                                    p,
-                                ))
-                                .child(layout_card(
-                                    "personalize-layout-top",
-                                    TabLayout::Top,
-                                    SidebarSide::Left,
-                                    "Classic",
-                                    "Tabs along the top",
-                                    !side_on,
-                                    corner.window.clone(),
-                                    &corner.emit,
-                                    p,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .when(!side_on, |this| {
-                                            this.opacity(ardia_theme::tokens::opacity::DIMMED)
-                                        })
-                                        .text_size(
-                                            px(crate::primitives::tokens::type_size::small()),
-                                        )
-                                        .text_color(p.text_secondary)
-                                        .child(SIDE),
-                                )
-                                .child(
-                                    Segmented::new(
-                                        "personalize-side",
-                                        usize::from(corner.side == SidebarSide::Right),
-                                        p,
-                                    )
-                                    .label(SIDE)
-                                    .selector("personalize-side")
-                                    .disabled(!side_on)
-                                    .option("Left", None)
-                                    .option("Right", None)
-                                    .on_select(
-                                        move |index, window, cx| {
-                                            if !side_on {
-                                                return;
-                                            }
-                                            let side = if index == 1 { "right" } else { "left" };
-                                            side_emit.send(
-                                                Msg::Store(Action::UpdateSettings {
-                                                    patch: SettingsPatch::new()
-                                                        .set("sidebarSide", side),
-                                                    from_sync: false,
-                                                }),
-                                                window,
-                                                cx,
-                                            );
-                                        },
-                                    ),
-                                ),
-                        ),
+                        .gap(px(PANEL_PAD))
+                        .child(theme_editor(corner, selected, ui))
+                        .child(tab_position(corner)),
                 ),
         );
     div()
@@ -626,6 +553,7 @@ impl RenderOnce for PersonalizeCorner {
                 this.child(
                     gpui::deferred(panel(
                         &self,
+                        window.viewport_size().height,
                         selected,
                         editor_ui,
                         panel_focus,

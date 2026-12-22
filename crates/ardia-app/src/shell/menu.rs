@@ -1,6 +1,6 @@
-use super::{App, AppCoordinator, MenuCommand, Shell, ShellMode, UnboundedReceiver, WindowId};
+use crate::shell::{App, AppCoordinator, MenuCommand, Shell, ShellMode, WakeReceiver, WindowId};
+use futures::FutureExt as _;
 use futures::future::{Fuse, FusedFuture};
-use futures::{FutureExt as _, StreamExt as _};
 use std::time::Duration;
 
 const PAGER_RECHECK: Duration = Duration::from_millis(100);
@@ -84,21 +84,21 @@ impl Shell {
         true
     }
 
-    pub(super) async fn wait_for_pump(
+    pub(in crate::platform::app_shell) async fn wait_for_pump(
         &mut self,
-        wakes: &mut UnboundedReceiver<()>,
+        wakes: &mut WakeReceiver,
         mut flush: impl FnMut(&mut Self),
     ) -> bool {
         while let Some(pending) = &mut self.menus.pending
             && !pending.timer.is_terminated()
         {
             futures::select_biased! {
-                wake = wakes.next().fuse() => return wake.is_some(),
+                wake = wakes.recv().fuse() => return wake.is_some(),
                 () = &mut pending.timer => {}
             }
             flush(self);
         }
-        wakes.next().await.is_some()
+        wakes.recv().await.is_some()
     }
 }
 
@@ -136,10 +136,11 @@ pub(super) fn install_hosted(
 pub(super) struct ShortcutKey {
     signature: u64,
     shift_layer_epoch: u64,
+    windowless: bool,
 }
 
 #[derive(Default)]
-pub(super) struct MenuState {
+pub(in crate::platform::app_shell) struct MenuState {
     pub(super) signature: Option<(u64, Option<ShortcutKey>)>,
     pub(super) shortcuts: Option<(ShortcutKey, ardia_state::shortcuts::ShortcutMap)>,
     pub(super) pending: Option<PendingMenu>,
@@ -150,11 +151,14 @@ pub(super) struct MenuState {
     pub(super) deferred: bool,
 }
 
-impl Shell {
-    pub(super) fn invalidate_menu(&mut self) {
-        self.menus.signature = None;
-        self.menus.sync_key = None;
+impl MenuState {
+    pub(in crate::platform::app_shell) fn invalidate(&mut self) {
+        self.signature = None;
+        self.sync_key = None;
     }
+}
+
+impl Shell {
     pub fn menu_rebuilds(&self) -> u64 {
         self.menus.rebuilds
     }
@@ -205,13 +209,18 @@ impl Shell {
         }
     }
 
-    pub(super) fn sync_menu(&mut self, cx: &mut App) {
-        self.sync_menu_with(cx, install_hosted);
+    pub(in crate::platform::app_shell) fn sync_menu(&mut self, cx: &mut App) {
+        let active_has_key_window = objc2::MainThreadMarker::new().and_then(|mtm| {
+            let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+            app.isActive().then(|| app.keyWindow().is_some())
+        });
+        self.sync_menu_with(cx, active_has_key_window, install_hosted);
     }
 
     pub(super) fn sync_menu_with(
         &mut self,
         cx: &mut App,
+        active_has_key_window: Option<bool>,
         install: impl FnOnce(
             &ardia_engine::macos::menu::MenuBar,
             &ardia_engine::macos::menu::Menu,
@@ -224,9 +233,22 @@ impl Shell {
         }
         use crate::menu_bridge::native;
         let menu_revision = self.coordinator.menu_revision();
-        let state = self.coordinator.store().snapshot();
+        let state = self.coordinator.shown_state();
         let key = self.menu_sync_key(menu_revision, &state);
-        if self.menus.signature.is_some() && self.menus.sync_key.as_ref() == Some(&key) {
+        let windowless = self.coordinator.has_key_utility()
+            || match active_has_key_window {
+                Some(has_key_window) => !has_key_window,
+                None => state.window_order.is_empty() && cx.windows().is_empty(),
+            };
+        let window_changed = self
+            .menus
+            .signature
+            .and_then(|(_, shortcuts)| shortcuts)
+            .is_some_and(|installed| installed.windowless != windowless);
+        if !window_changed
+            && self.menus.signature.is_some()
+            && self.menus.sync_key.as_ref() == Some(&key)
+        {
             self.menus.pending = None;
             if !crate::popup_host::menu_open() {
                 self.menus.deferred = false;
@@ -245,6 +267,7 @@ impl Shell {
         let on_top = key.on_top;
         if self.mode == ShellMode::Hosted
             && (self.menus.signature.is_some() || self.presented_browser)
+            && !window_changed
             && (self.menu_waits_for_pager(&key, &state, cx) || !self.menu_idle(&key, cx))
         {
             self.menus.deferred = true;
@@ -283,6 +306,7 @@ impl Shell {
         let shortcuts = (!draws_its_own_menus).then(|| ShortcutKey {
             signature: ardia_ui::keybindings::signature(&state),
             shift_layer_epoch: key.shift_layer_epoch,
+            windowless,
         });
         let signature = (signature, shortcuts);
         if self.menus.signature == Some(signature) {
@@ -307,7 +331,7 @@ impl Shell {
                     state.shortcut_map_on(ardia_state::shortcuts::Platform::Mac, &layer),
                 )
             });
-            native::apply_shortcuts_on(&mut bar, map, &layer);
+            native::apply_shortcuts_on(&mut bar, map, &layer, windowless);
         } else {
             native::apply_availability(&mut bar, &available);
         }
@@ -490,4 +514,5 @@ pub(super) fn bind_menu_keys(cx: &mut App) {
 }
 
 #[cfg(test)]
+#[path = "menu/tests.rs"]
 mod tests;

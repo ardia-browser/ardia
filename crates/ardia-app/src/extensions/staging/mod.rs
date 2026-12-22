@@ -51,16 +51,15 @@ impl AppCoordinator {
         slot
     }
 
-    pub(super) fn probe_page_drop(&self, profile: ProfileId, tab: EngineTabId, paths: &[String]) {
+    pub(super) fn probe_page_drop(&self, profile: ProfileId, tab: EngineTabId, paths: Vec<String>) {
         let Some(slot) = self.reserve_crx_install() else {
             return;
         };
-        let paths = paths.to_vec();
         let me = self.weak();
         let token = crate::counted::token();
         let posted = token.clone();
         let started = crate::counted::thread_under("crx-probe", token, move || {
-            if ardia_ui::host_data::crx_paths(&paths)
+            if !ardia_ui::host_data::crx_paths(&paths).is_empty()
                 && let Some(me) = me.upgrade()
             {
                 me.post_under(posted, move |me| {

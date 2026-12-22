@@ -196,6 +196,7 @@ chromium chromium-html-fastpath-attribute-reuse.patch
 chromium chromium-viz-compositor-hang-watchdog.patch
 chromium chromium-value-store-bloom-filter.patch
 chromium chromium-selection-direction-fast-return.patch
+chromium chromium-html-fastpath-sectioning-tags.patch
 
 layer engine/chromium
 layer engine/ardiacore mac

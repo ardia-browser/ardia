@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { snapshotSaved, storeBytes, uboBlobDir, uboLogBytes, uboStoreDir } from "./ubo-cache.mjs";
+import { snapshotPublished, snapshotSaved, storeBytes, uboBlobDir, uboLogBytes, uboStoreDir } from "./ubo-cache.mjs";
 
 export const STARTUP_COMPONENTS = {
   hfnkpimlhhgieaddgfemjhofmfblmnib: "CertificateRevocation",
@@ -90,6 +90,7 @@ export function templateProblems(record, limits = TEMPLATE_LIMITS) {
     : record.uboSeeded
       ? { uboStoreMB: limits.uboSeededStoreMB, uboBlobsMB: limits.uboSeededBlobsMB }
       : { uboStoreMB: limits.uboStoreMB, uboBlobsMB: limits.uboBlobsMB };
+  if (snapshotPublished(record.uboSelfies) && !snapshotSaved(record.uboSelfies)) problems.push("uBO's current snapshot isn't stored whole and exactly once");
   if (outside(sizes.uboStoreMB, store)) problems.push(`uBO's store is ${sizes.uboStoreMB.toFixed(1)} MB, outside ${store.join("–")} MB`);
   if (outside(sizes.uboBlobsMB, blobs)) problems.push(`uBO's IndexedDB blobs are ${sizes.uboBlobsMB.toFixed(1)} MB, outside ${blobs.join("–")} MB`);
   if (sizes.uboLogMB > limits.uboLogMB) problems.push(`uBO's store has ${sizes.uboLogMB.toFixed(1)} MB still in its LevelDB log (a write wasn't flushed)`);

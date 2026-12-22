@@ -166,7 +166,7 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
         disk[key] = plain(value);
       },
       fromCache: async (key) => (disk[key] === undefined ? "" : vm.runInContext(`(${JSON.stringify(disk[key])})`, context)),
-      remove: (pattern) => {
+      remove: async (pattern) => {
         for (const key of Object.keys(disk)) if (pattern.test(key)) delete disk[key];
       },
     },

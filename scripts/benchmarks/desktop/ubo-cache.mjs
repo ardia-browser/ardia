@@ -49,13 +49,20 @@ export const uboSettled = (dataDir) => uboLogBytes(dataDir) < UBO_LOG_FLUSHED_BY
 
 const UBO_IDB_NAME = "uBlock0CacheStorage";
 
-export const snapshotSaved = ({ pointer, generations = [] } = {}) => typeof pointer === "string" && generations.every((generation) => generation === pointer);
+export const snapshotPublished = ({ pointer } = {}) => typeof pointer === "string";
 
-export const engineSaved = ({ local = [], indexedDB = [], ...snapshot } = {}) =>
-  snapshotSaved(snapshot) || UBO_ENGINE_KEY_SETS.some((keys) => keys.every((key) => local.includes(key) && indexedDB.includes(key)));
+export const snapshotSaved = ({ local = [], indexedDB = [], pointer, generations = [] } = {}) =>
+  snapshotPublished({ pointer }) && generations.every((generation) => generation === pointer) && local.length + indexedDB.length === 0;
+
+export const engineSaved = (stored = {}) => {
+  if (snapshotPublished(stored)) return snapshotSaved(stored);
+  const { local = [], indexedDB = [] } = stored;
+  return UBO_ENGINE_KEY_SETS.some((keys) => keys.every((key) => local.includes(key) && indexedDB.includes(key)));
+};
 
 export const STORED_KEYS = `(async () => {
-  const wanted = ${JSON.stringify(UBO_ENGINE_KEY_SETS.flat())};
+  const older = ${JSON.stringify(UBO_ENGINE_KEY_SETS.flat())};
+  const wanted = [...older, ...${JSON.stringify(UBO_SNAPSHOT_KEYS)}];
   const area = chrome.storage.local;
   const local = typeof area.getKeys === "function"
     ? (await area.getKeys()).filter((key) => wanted.includes(key))
@@ -67,7 +74,7 @@ export const STORED_KEYS = `(async () => {
   try {
     if (!db.objectStoreNames.contains(${JSON.stringify(UBO_IDB_NAME)})) return { local, indexedDB: [] };
     const store = db.transaction(${JSON.stringify(UBO_IDB_NAME)}, "readonly").objectStore(${JSON.stringify(UBO_IDB_NAME)});
-    const found = await Promise.all(wanted.map((key) => new Promise((ok) => { const q = store.getKey(key); q.onsuccess = () => ok(q.result === undefined ? null : key); q.onerror = () => ok(null); })));
+    const found = await Promise.all(older.map((key) => new Promise((ok) => { const q = store.getKey(key); q.onsuccess = () => ok(q.result === undefined ? null : key); q.onerror = () => ok(null); })));
     const generations = await Promise.all(${JSON.stringify(UBO_SNAPSHOT_KEYS)}.map((key) => new Promise((ok) => { const q = store.get(key); q.onsuccess = () => ok(q.result?.value?.generation ?? null); q.onerror = () => ok(null); })));
     return { local, indexedDB: found.filter(Boolean), pointer, generations };
   } finally {
@@ -124,5 +131,5 @@ export async function waitForUboEngine({ port, dataDir, deadlineMs = 120_000, qu
   }
   const secs = (Date.now() - start) / 1000;
   log(`uBO saved its compiled engine and its storage is settled (${Math.round(storeBytes(uboStoreDir(dataDir)) / 1048576)} MB store, ${Math.round(storeBytes(uboBlobDir(dataDir), true) / 1048576)} MB blobs, ${secs.toFixed(1)} s)`);
-  return { secs, selfies: stored };
+  return { secs, selfies: (await storedKeys(port)) ?? stored };
 }

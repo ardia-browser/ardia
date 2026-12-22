@@ -215,6 +215,17 @@ patch("js/cachestorage.js",
             return snapshotWork;
         },
 
+        async removeOldSnapshots() {
+            const keys = [ '', 'Ardia1', 'Ardia2' ].flatMap(format =>
+                snapshotKeys.map(key => key.replace('Ardia3', format))
+            );
+            const removed = await Promise.all([
+                idbStorage.remove(keys),
+                extensionStorage.remove(keys).then(( ) => true, ubolog),
+            ]);
+            return removed.every(done => done === true);
+        },
+
         async seedFilteringEngines(storage) {
             const engines = {};
             const settings = { ...storage };
@@ -247,6 +258,29 @@ patch("js/cachestorage.js",
             transaction.oncomplete = ( ) => {
                 resolve(true);
             };
+""")
+patch("js/cachestorage.js",
+      """            const transaction = db.transaction(STORAGE_NAME, 'readwrite');
+            transaction.oncomplete =
+            transaction.onerror =
+            transaction.onabort = ( ) => {
+                resolve();
+            };
+            const table = transaction.objectStore(STORAGE_NAME);
+            for ( const key of keys ) {
+                table.delete(key);
+""",
+      """            const transaction = db.transaction(STORAGE_NAME, 'readwrite');
+            transaction.oncomplete = ( ) => {
+                resolve(true);
+            };
+            transaction.onerror =
+            transaction.onabort = ( ) => {
+                resolve();
+            };
+            const table = transaction.objectStore(STORAGE_NAME);
+            for ( const key of keys ) {
+                table.delete(key);
 """)
 patch("js/cachestorage.js",
       """            const results = await Promise.all([
@@ -537,7 +571,9 @@ patch("js/storage.js",
       """        µb.selfieIsInvalid = true;
         const invalidated = Promise.all([
             cacheStorage.invalidateSnapshot(),
-            options.janitor && io.remove(/^selfie\\/static(?!Ardia3)/, options),
+            options.janitor && io.remove(/^selfie\\/static(?!Ardia3)/, options).then(( ) =>
+                cacheStorage.removeOldSnapshots()
+            ),
         ]);
         ubolog('Filtering engine selfie marked for invalidation');
 """)
@@ -550,8 +586,11 @@ patch("js/storage.js",
     };
 """)
 patch("js/start.js",
-      "    µb.selfieManager.destroy({ janitor: true });\n",
-      "    await µb.selfieManager.destroy({ janitor: true });\n")
+      "    µb.selfieManager.destroy({ janitor: true });\n"
+      "    cacheStorage.set(µb.systemSettings);\n",
+      "    const [ , oldSnapshotsGone ] = await µb.selfieManager.destroy({ janitor: true });\n"
+      "    const { compiledMagic } = µb.systemSettings;\n"
+      "    cacheStorage.set(oldSnapshotsGone ? µb.systemSettings : { compiledMagic });\n")
 hiding_cleanup = r'''
 const ardiaOldHidingRule = /^[a-z0-9.-]+##[^+^\s][^\n{}]*$/;
 const ardiaOldHidingRuleLength = 1024;

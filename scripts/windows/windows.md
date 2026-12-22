@@ -576,7 +576,7 @@ hard-link copy (`New-GpuiTestCopy`) so the engine opens `ARDIA_REMOTE_DEBUGGING_
 stays unmarked, `assemble-webui.ps1` writes it only with `-TestBuild` and refuses it
 with `-Shippable`, `make-installer.ps1` refuses a folder that holds it and `installer-check.ps1` fails when an install
 carries it. The smoke's own uBlock Origin check needs no test key, so it also runs on an unmarked build
-(`smoke-gpui.ps1 -NoFeatures -App <installed folder>`): it waits for `features.status` to report uBlock Origin loaded,
+(`smoke-gpui.ps1 -NoFeatures -App <installed folder> -Out <report folder>`): it waits for `features.status` to report uBlock Origin loaded,
 ready and on, then opens a local page and requires that its `/ads/cbr.js` script never reaches the server while its
 `/own.js` does, and writes the status row and both request counts to `content-blocker.json` in `-Out`.
 `installer-check.ps1` requires the same status row (`adblock.settings`) of the installed copy. So a build installed

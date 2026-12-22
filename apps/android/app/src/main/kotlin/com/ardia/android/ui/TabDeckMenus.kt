@@ -216,7 +216,7 @@ private fun DeckHeaderTitle(
     header: DeckHeaderState,
     active: Boolean,
     canCommit: () -> Boolean,
-    onSelectSpace: (String) -> Unit,
+    onSelectSpace: (String) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -283,7 +283,7 @@ internal fun SingleSpacePill(
 internal fun SpaceSwitcherPill(
     current: ViewProfile,
     profiles: List<ViewProfile>,
-    onSelectSpace: (String) -> Unit,
+    onSelectSpace: (String) -> Boolean,
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
@@ -392,7 +392,11 @@ internal fun SpaceSwitcherPill(
                 return@launch
             }
             pendingCommitId = targetId
-            latestSelect(targetId)
+            if (!latestSelect(targetId)) {
+                pendingCommitId = null
+                dragPreviewId = null
+                dragOffset.snapTo(0f)
+            }
         }
     }
     val stepSpace: (Int, Boolean) -> Boolean = { delta, horizontal ->
@@ -474,7 +478,11 @@ internal fun SpaceSwitcherPill(
                                         return@launch
                                     }
                                     pendingCommitId = nextId
-                                    latestSelect(nextId)
+                                    if (!latestSelect(nextId)) {
+                                        pendingCommitId = null
+                                        dragPreviewId = null
+                                        dragOffset.snapTo(0f)
+                                    }
                                 } else {
                                     val spec = if (latestReduceMotion) BrowserMotion.fade.spec() else settleSpring
                                     dragOffset.animateTo(0f, spec, velocity.coerceIn(-span * 10f, span * 10f))

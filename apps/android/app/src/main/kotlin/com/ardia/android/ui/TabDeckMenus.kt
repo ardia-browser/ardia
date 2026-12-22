@@ -111,7 +111,9 @@ fun deckCardMenuModel(
 ): DeckCardMenuModel {
     val isWeb = isWebUrl(tab.url)
     val allowedSend = if (isWeb && syncEnabled && !tab.isPrivate) sendDevices else emptyList()
-    val tabSpaceId = tab.spaceId ?: currentSpaceId
+    val tabSpaceId = tab.spaceId?.takeIf { id -> profiles.any { it.syncId == id } }
+        ?: profiles.firstOrNull { it.isDefault }?.syncId
+        ?: currentSpaceId
     val otherSpaces = if (isWeb && syncEnabled && !tab.isPrivate) {
         profiles.filter { it.syncId != tabSpaceId }
     } else {

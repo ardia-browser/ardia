@@ -158,18 +158,26 @@ class DeckCardMenuTest {
     }
 
     @Test
-    fun `tab with null spaceId falls back to currentSpaceId for move to space`() {
+    fun `tab with null or unknown spaceId resolves to default space for move to space`() {
         val personal = profile("personal", "Personal", isDefault = true)
         val work = profile("work", "Work")
 
-        val model = deckCardMenuModel(
+        val unassigned = deckCardMenuModel(
             tab = tab(spaceId = null),
             syncEnabled = true,
             profiles = listOf(personal, work),
             currentSpaceId = "work",
             groups = emptyList(),
         )
+        assertEquals(listOf(work), unassigned.otherSpaces)
 
-        assertEquals(listOf(personal), model.otherSpaces)
+        val unknown = deckCardMenuModel(
+            tab = tab(spaceId = "deleted-space"),
+            syncEnabled = true,
+            profiles = listOf(personal, work),
+            currentSpaceId = "work",
+            groups = emptyList(),
+        )
+        assertEquals(listOf(work), unknown.otherSpaces)
     }
 }

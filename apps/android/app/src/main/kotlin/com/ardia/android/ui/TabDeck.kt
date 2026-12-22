@@ -114,6 +114,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.input.pointer.positionChange
 import com.ardia.android.browse.SearchOrigin
@@ -604,6 +605,7 @@ private fun GridTile(
     val scope = rememberCoroutineScope()
     var menu by remember(tab.id) { mutableStateOf(false) }
     var menuOffset by remember(tab.id) { mutableStateOf(Offset.Zero) }
+    var pressOffset by remember(tab.id) { mutableStateOf<Offset?>(null) }
     val swipe = remember(tab.id) { Animatable(0f) }
     val reduceMotion = LocalReduceMotion.current
     LaunchedEffect(exiting, swipe) {
@@ -694,7 +696,9 @@ private fun GridTile(
                     .pointerInput(tab.id) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            menuOffset = down.position
+                            pressOffset = down.position
+                            waitForUpOrCancellation()
+                            pressOffset = null
                         }
                     }
                     .combinedClickable(
@@ -703,6 +707,7 @@ private fun GridTile(
                         onLongClick = {
                             if (!exiting) {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                menuOffset = pressOffset ?: Offset.Zero
                                 menu = true
                             }
                         },

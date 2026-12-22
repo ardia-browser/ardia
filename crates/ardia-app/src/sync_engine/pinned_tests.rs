@@ -1209,6 +1209,48 @@ fn a_restored_tab_joins_its_group_where_this_mac_moved_it() {
 }
 
 #[test]
+fn a_restored_tab_whose_group_is_past_the_depth_limit_joins_the_deepest_one_kept() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("d", 2);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("d2")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    let outer = create_group(&a, "d1", "Outer");
+    let inner = create_group(&a, "d2", "Inner");
+    let outer_key = a.state().groups[&outer].pin_key().to_owned();
+    a.dispatch(Action::MoveGroup {
+        group: inner,
+        before: None,
+        pinned: false,
+        parent: Some(outer),
+    });
+    sync_both(&folder, &mut a, &mut b);
+    let outer = b.group_keyed(&outer_key);
+    b.edit(|s| {
+        let all = Arc::make_mut(&mut s.groups);
+        let mut parent = None;
+        for level in 0..MAX_GROUP_DEPTH {
+            let id = GroupId::new(format!("level-{level}"));
+            let (window, tabs) = (WindowId::new("wB"), vec![TabId::new("d1")]);
+            let mut group = TabGroup::new(id.clone(), window, profile(), tabs, NOW);
+            group.parent_id = parent.replace(id.clone());
+            all.insert(id, Arc::new(group));
+        }
+        Arc::make_mut(all.get_mut(&outer).unwrap()).parent_id = parent;
+    });
+    assert!(b.within_the_limit());
+    b.restore_closed("https://d2.example/", true, "wB");
+    pinned::prepare_scope(&b.cx, &profile(), &mut b.scope);
+    assert!(b.within_the_limit());
+    let s = b.state();
+    let restored = s.tabs.values().find(|t| t.pin_key() == "d2").unwrap();
+    assert_eq!(
+        s.group_of(restored.id.as_str()).map(|g| g.id.clone()),
+        Some(outer)
+    );
+}
+
+#[test]
 fn a_restored_tab_that_navigated_keeps_the_new_pages_title() {
     let (folder, mut a, mut b, _) = open_tabs_with_idle("n", 1);
     b.dispatch(Action::CleanUpTabs {

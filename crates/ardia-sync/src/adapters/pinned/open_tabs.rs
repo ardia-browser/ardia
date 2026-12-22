@@ -467,6 +467,7 @@ fn with_recorded_details(
     }
     let regrouped = all != *s.groups;
     if regrouped {
+        groups::fold_past_the_limit(&mut all);
         install_groups(&mut next, all, touched);
     }
     (retitled || regrouped).then_some(next)

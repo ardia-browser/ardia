@@ -958,6 +958,9 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     let shell = if c.p.glass {
         c.p.passive_command_panel("command-panel", outline)
             .p(px(inset))
+    } else if crate::look::vibrancy_shown(&c.state.settings) {
+        c.p.passive_command_panel("command-panel", outline)
+            .when(variant.hero(), |this| this.p(px(HERO_INSET)))
     } else {
         crate::content::web_slot::page_hole_shell(
             surface(c, variant, outline).id("command-panel"),

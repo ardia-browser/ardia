@@ -29,6 +29,7 @@ thread_local! {
     static PROFILE_LOOKS: std::cell::RefCell<std::collections::HashMap<ProfileId, Rc<Look>>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
     static LIQUID_GLASS_AVAILABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    static VIBRANCY_AVAILABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PAGE_CSS: std::cell::RefCell<std::collections::HashMap<u64, Rc<str>>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
@@ -66,8 +67,13 @@ pub fn note_liquid_glass_available(available: bool) {
     LIQUID_GLASS_AVAILABLE.with(|cell| cell.set(available));
 }
 
+pub fn note_vibrancy_available(available: bool) {
+    VIBRANCY_AVAILABLE.set(available);
+}
+
 pub fn note_window_glass(window: &gpui::Window) {
     note_liquid_glass_available(window.liquid_glass_available());
+    note_vibrancy_available(window.composites_visual_effects());
 }
 
 thread_local! {
@@ -102,6 +108,10 @@ pub fn glass_permitted() -> bool {
 
 pub fn liquid_glass_available() -> bool {
     LIQUID_GLASS_AVAILABLE.get() && glass_permitted()
+}
+
+pub fn vibrancy_shown(settings: &Settings) -> bool {
+    glass_shown(settings, VIBRANCY_AVAILABLE.get() && glass_permitted())
 }
 
 pub fn glass_shown(settings: &Settings, available: bool) -> bool {

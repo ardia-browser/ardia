@@ -1177,79 +1177,54 @@ async fn withdrawals_loop(
 
     enum Event {
         Changed(bool),
-        Done(Option<(Backend, u32, bool)>),
+        Done(Option<(Backend, u32, CloseOutcome)>),
         Timer,
     }
 
-    let mut in_flight = [HashSet::new(), HashSet::new()];
+    let mut running = [0usize; 2];
     let mut tasks = futures::stream::FuturesUnordered::new();
     let mut channel_open = true;
     loop {
         let now = Instant::now();
-        let (ready_by_backend, earliest) = {
-            let mut due = schedule.lock();
-            let mut ready = [Vec::new(), Vec::new()];
-            let mut earliest: Option<Instant> = None;
-            for backend in Backend::ALL {
-                let idx = backend.index();
-                let mut available = MAX_IN_FLIGHT_CLOSES.saturating_sub(in_flight[idx].len());
-                let mut due_servers: Vec<u32> = due.due[idx]
+        let mut earliest: Option<Instant> = None;
+        for backend in Backend::ALL {
+            let idx = backend.index();
+            let state = shared.state(backend);
+            let mut finished = Vec::new();
+            {
+                let mut schedule = schedule.lock();
+                let due = &mut schedule.due[idx];
+                let mut due_servers: Vec<u32> = due
                     .iter()
                     .filter_map(|(&server, &at)| (at <= now).then_some(server))
                     .collect();
                 due_servers.sort_unstable();
-                let mut ready_servers = Vec::new();
-                for server in due_servers {
-                    if in_flight[idx].contains(&server) {
-                        due.due[idx].remove(&server);
-                        continue;
-                    }
-                    if available == 0 {
-                        break;
-                    }
-                    due.due[idx].remove(&server);
-                    ready_servers.push(server);
-                    available -= 1;
-                }
-                for &at in due.due[idx].values() {
-                    if at > now {
-                        earliest = Some(earliest.map_or(at, |prev| prev.min(at)));
-                    }
-                }
-                ready[idx] = ready_servers;
-            }
-            (ready, earliest)
-        };
-        for backend in Backend::ALL {
-            let idx = backend.index();
-            let ready_servers = &ready_by_backend[idx];
-            if ready_servers.is_empty() {
-                continue;
-            }
-            let state = shared.state(backend);
-            let owner = state.service.lock().owner.clone();
-            let mut finished = Vec::new();
-            {
+                let owner = state.service.lock().owner.clone();
                 let mut tracked = state.tracked.lock();
-                for &server in ready_servers {
-                    if !tracked.withdrawals.contains_key(&server) {
-                        finished.push(server);
+                for server in due_servers {
+                    if tracked.closing_requests.contains_key(&server) {
+                        due.remove(&server);
                         continue;
                     }
-                    if in_flight[idx].contains(&server) {
-                        continue;
-                    }
-                    let Some(owner) = owner.clone() else {
+                    let Some(owner) = owner
+                        .clone()
+                        .filter(|_| tracked.withdrawals.contains_key(&server))
+                    else {
+                        due.remove(&server);
                         finished.push(server);
                         continue;
                     };
+                    if running[idx] == MAX_IN_FLIGHT_CLOSES {
+                        continue;
+                    }
+                    due.remove(&server);
+                    running[idx] += 1;
                     let claim = NEXT_WITHDRAWAL.fetch_add(1, Ordering::Relaxed);
                     tracked.closing_requests.insert(server, claim);
-                    in_flight[idx].insert(server);
                     let shared = shared.clone();
                     let connection = connection.clone();
                     tasks.push(Box::pin(async move {
-                        let (_, retry) = close_server(
+                        let outcome = close_server(
                             shared.state(backend),
                             &connection,
                             backend,
@@ -1259,9 +1234,15 @@ async fn withdrawals_loop(
                             CLOSE_ATTEMPTS,
                         )
                         .await;
-                        (backend, server, retry)
+                        (backend, server, outcome)
                     }));
                 }
+                earliest = due
+                    .values()
+                    .copied()
+                    .filter(|&at| at > now)
+                    .chain(earliest)
+                    .min();
             }
             for server in finished {
                 jobs.explicit_withdrawal_finished(backend, server);
@@ -1307,9 +1288,12 @@ async fn withdrawals_loop(
                     }
                 }
             }
-            Event::Done(Some((backend, server, retry))) => {
-                in_flight[backend.index()].remove(&server);
-                if retry {
+            Event::Done(Some((backend, server, outcome))) => {
+                running[backend.index()] -= 1;
+                if outcome == CloseOutcome::Superseded {
+                    continue;
+                }
+                if outcome == CloseOutcome::Retry {
                     schedule.lock().schedule_server(
                         backend,
                         server,
@@ -1323,6 +1307,13 @@ async fn withdrawals_loop(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CloseOutcome {
+    Finished,
+    Retry,
+    Superseded,
+}
+
 async fn close_server(
     state: &BackendState,
     connection: &zbus::Connection,
@@ -1331,11 +1322,11 @@ async fn close_server(
     server: u32,
     claim: u64,
     attempts: usize,
-) -> (bool, bool) {
+) -> CloseOutcome {
     let mut closed = false;
     for attempt in 0..attempts {
         if state.tracked.lock().closing_requests.get(&server) != Some(&claim) {
-            return (false, false);
+            break;
         }
         match within_wait(CALL_WAIT, close(connection, backend, owner, server)).await {
             Some(Ok(())) => {
@@ -1352,15 +1343,16 @@ async fn close_server(
         }
     }
     let mut tracked = state.tracked.lock();
-    let still_claimed = tracked.closing_requests.get(&server) == Some(&claim);
-    if still_claimed {
+    if tracked.closing_requests.get(&server) == Some(&claim) {
         tracked.closing_requests.remove(&server);
-        if closed {
-            tracked.forget_server(server);
+        if !closed {
+            return CloseOutcome::Retry;
         }
+        tracked.forget_server(server);
+    } else if tracked.withdrawals.contains_key(&server) {
+        return CloseOutcome::Superseded;
     }
-    let retry = !closed && still_claimed && tracked.withdrawals.contains_key(&server);
-    (closed, retry)
+    CloseOutcome::Finished
 }
 
 enum EvictionAttempt {
@@ -3220,6 +3212,41 @@ mod tests {
         assert!(!t.withdrawals.contains_key(&1));
         assert!(!t.closing_requests.contains_key(&1));
         assert!(t.withdrawals.contains_key(&(MAX_WITHDRAWALS as u32 + 2)));
+    }
+
+    #[test]
+    fn overdue_removals_behind_a_full_batch_of_retired_ids_are_still_sent() {
+        let env = Env::single(Desktop, false);
+        let conn = env.conn();
+        env.adopt(&conn, Desktop);
+        env.tracked(Desktop).queue_withdrawal(2000, "live".into());
+        let mut withdrawals =
+            Withdrawals::start(env.notifier.shared.clone(), Arc::default(), conn).unwrap();
+        let retired = 1..=MAX_IN_FLIGHT_CLOSES as u32;
+        let servers: Vec<u32> = retired.chain([2000]).collect();
+        withdrawals.schedule_servers(Desktop, &servers, Instant::now());
+        env.heard.close_in(SHORT_WAIT, 2000);
+        env.wait_withdrawals(Desktop);
+    }
+
+    #[test]
+    fn a_new_daemon_reusing_an_id_gets_its_close_while_the_old_one_is_pending() {
+        let env = Env::single(Desktop, false);
+        let conn = env.conn();
+        env.adopt(&conn, Desktop);
+        let mut withdrawals =
+            Withdrawals::start(env.notifier.shared.clone(), Arc::default(), conn.clone()).unwrap();
+        env.call(Desktop, "HoldClose");
+        env.tracked(Desktop).queue_withdrawal(42, "old".into());
+        withdrawals.schedule(Desktop, Instant::now());
+        env.heard.close(42);
+        env.call(Desktop, "ReleaseAndClick");
+        let replacement = env.spawn(Desktop);
+        env.adopt(&conn, Desktop);
+        env.tracked(Desktop).queue_withdrawal(42, "new".into());
+        withdrawals.schedule(Desktop, Instant::now());
+        replacement.close_in(SHORT_WAIT, 42);
+        env.wait_withdrawals(Desktop);
     }
 
     #[test]

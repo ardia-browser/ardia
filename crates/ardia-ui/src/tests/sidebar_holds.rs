@@ -369,10 +369,8 @@ fn a_flicked_extension_lands_where_it_is_dropped(cx: &mut TestAppContext) {
     let _ = sharing.taken();
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
-    for _ in 0..2 {
-        visual.simulate_mouse_move(to, gpui::MouseButton::Left, Modifiers::none());
-        visual.run_until_parked();
-    }
+    visual.simulate_mouse_move(to, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
     super::support::release(&mut visual, to);
     assert_eq!(sharing.take_one("toolbar_extension_moves"), 1);
     assert_eq!(moves(&browser), [("c".to_owned(), 0)]);

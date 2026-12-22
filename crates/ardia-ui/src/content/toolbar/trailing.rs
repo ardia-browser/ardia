@@ -335,6 +335,7 @@ fn extension_actions(
                 let pitch = row.extension_button + row.item_gap;
                 let shown = items.actions.min(actions.len());
                 move |_: &crate::content::toolbar_extensions::ExtensionDrag, window, cx| {
+                    crate::content::toolbar_extensions::drag_released(window);
                     if let Some((id, from, dx)) = crate::content::toolbar_extensions::drag_ended()
                         && let Some(to) =
                             crate::content::toolbar_extensions::drop_target(from, dx, pitch, shown)

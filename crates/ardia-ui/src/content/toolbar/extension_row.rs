@@ -1,6 +1,6 @@
 use super::{Bar, ToolbarAction, action_button, ink_for, sidebar_field_row};
 use crate::content::toolbar_extensions::{
-    ExtensionDrag, feed_from_host, grid_drag_ended, grid_shift,
+    ExtensionDrag, drag_released, feed_from_host, grid_drag_ended, grid_shift,
 };
 use crate::msg::Msg;
 use crate::scale::px;
@@ -167,6 +167,7 @@ pub fn extension_row(c: &Chrome, width: f32) -> Option<AnyElement> {
                         }),
                 )
                 .on_drop(move |_: &ExtensionDrag, window, cx| {
+                    drag_released(window);
                     if let Some((extension, to)) =
                         grid_drag_ended(grid.columns, grid.pitch(), count)
                     {

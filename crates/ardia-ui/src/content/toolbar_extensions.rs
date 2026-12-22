@@ -129,6 +129,11 @@ pub fn drag_moved(x: f32, y: f32) {
     });
 }
 
+pub fn drag_released(window: &Window) {
+    let at = window.mouse_position();
+    drag_moved(crate::scale::points(at.x), crate::scale::points(at.y));
+}
+
 pub fn drag_of(window: &WindowId) -> Option<(String, usize, f32)> {
     DRAG.with(|drag| {
         drag.borrow()

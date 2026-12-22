@@ -182,7 +182,7 @@ def missing_from_base(steps, present):
 
 
 def missing_messages(missing):
-    return [f"error: {path} (changed by {step}) isn't in the series base: {REPACK}" for path, step in sorted(missing.items())]
+    return [f"error: {path} (changed by {step}) isn't in the series base: pin it in scripts/engine/series-extensions.tsv, or {REPACK}" for path, step in sorted(missing.items())]
 
 
 def check_tree(steps, tree, env=None, report=print):

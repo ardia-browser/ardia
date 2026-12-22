@@ -151,10 +151,11 @@ test("an installed pre-push hook still blocks pushing another branch to main whe
   assert.equal(gitResult(tree, ["config", "--get", "ardia.agentGuards"]).status, 1);
 
   const before = execFileSync("git", ["--git-dir", origin, "rev-parse", "main"], { encoding: "utf8", env: quietEnv() }).trim();
-  for (const args of [["push"], ["push", "-u", "origin", "feat/test"]]) {
+  for (const args of [["push"], ["push", "origin", "feat/test"], ["push", "-u", "origin", "feat/test"]]) {
     const pushed = gitResult(side, args, guardsOff);
     assert.notEqual(pushed.status, 0, `git ${args.join(" ")}`);
     assert.match(pushed.stderr, /Blocked: this push would update origin's main from branch feat\/test/, `git ${args.join(" ")}`);
+    assert.match(pushed.stderr, /`git push origin <branch>`/, `git ${args.join(" ")}`);
     assert.equal(execFileSync("git", ["--git-dir", origin, "rev-parse", "main"], { encoding: "utf8", env: quietEnv() }).trim(), before);
   }
   const own = gitResult(side, ["push", "-q", "-u", "origin", "HEAD:feat/test"], guardsOff);

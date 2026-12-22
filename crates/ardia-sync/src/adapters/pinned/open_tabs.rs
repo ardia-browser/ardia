@@ -532,9 +532,15 @@ fn take_live_details(cx: &CycleContext, profile: &ProfileId, state: &ScopeState)
         return;
     }
     let groups = recorded_groups(state);
-    let _ = cx
+    let installed = cx
         .host
         .update_state(|s| (with_restored_details(s, profile, &restored, &groups), ()));
+    if installed.is_none() {
+        with_pages(cx, profile, |pages| {
+            let waiting = restored.into_iter().map(|(key, (_, group))| (key, group));
+            pages.cleaned_last.extend(waiting);
+        });
+    }
 }
 
 fn adopt_matching_tabs(
@@ -834,6 +840,7 @@ impl OpenTabsAdapter {
         let recorded = super::recorded_folds(&self.cx, &self.profile, cx.state(), OPEN_GROUP);
         let remote_parent =
             |g: &str| open_group_value(cx.remote(&format!("{OPEN_GROUP}{g}"))).and_then(|v| v.p);
+        let cleaned_now = cleaned_up_here(&s, &self.profile);
         let mut values: IndexMap<String, Value> = IndexMap::new();
         values.insert(OPEN_TABS_ON.to_owned(), json!({ "on": true }));
         with_pages(&self.cx, &self.profile, |pages| {
@@ -856,6 +863,10 @@ impl OpenTabsAdapter {
                 }
             }
             for (key, tab) in &local.synced {
+                let details_waiting = pages.cleaned_last.contains_key(key);
+                if details_waiting && !cleaned_now.contains(key) {
+                    continue;
+                }
                 let was = base_tab(key);
                 let before = pages.seen.get(key).cloned();
                 let navigated_here = before.as_ref().is_some_and(|b| *b != tab.url)

@@ -1276,6 +1276,30 @@ fn a_restored_tab_that_navigated_keeps_the_new_pages_title() {
 }
 
 #[test]
+fn a_restored_tab_is_not_published_until_its_live_details_are_installed() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("w", 1);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("w1")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    a.edit_tab("w1", |t| t.title = "remote".into());
+    sync_both(&folder, &mut a, &mut b);
+    b.restore_closed("https://w1.example/", true, "wB");
+    *b.cx.host.before_install.lock() = Some(Box::new(|store: &BrowserStore| {
+        store.replace((*store.snapshot()).clone());
+    }));
+    b.sync(&folder);
+    *b.cx.host.before_install.lock() = None;
+    assert_eq!(b.record(&format!("{OPEN_TAB}w1"))["t"], json!("remote"));
+    sync_both(&folder, &mut b, &mut a);
+    for device in [&a, &b] {
+        let s = device.state();
+        let tab = s.tabs.values().find(|t| t.pin_key() == "w1").unwrap();
+        assert_eq!(tab.title, "remote");
+    }
+}
+
+#[test]
 fn a_restored_tab_grouped_before_the_next_sync_stays_in_its_new_group() {
     let (folder, mut a, mut b, _) = open_tabs_with_idle("r", 1);
     b.dispatch(Action::CleanUpTabs {

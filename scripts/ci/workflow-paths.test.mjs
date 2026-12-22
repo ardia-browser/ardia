@@ -105,14 +105,14 @@ function assertRepoJobStartsOnNamedPaths(repo, files, root = REPO) {
 test("Checks starts on the paths its jobs read, the same on pull requests and on main", () => {
   const text = workflow("checks.yml");
   const filters = changeFilters(text);
-  assert.deepEqual(Object.keys(filters).sort(), ["code", "docs", "pin", "repo", "translate", "vault"]);
+  assert.deepEqual(Object.keys(filters).sort(), ["code", "docs", "github_tests", "pin", "prerender_posts", "repo", "translate", "vault"]);
   assertTriggersMatchFilters(triggerPaths(text, "pull_request"), filters, ".github/workflows/checks.yml");
   assert.match(text, /^  push:\n    branches: \[main\]\n    paths: \*inputs$/m);
 });
 
 test("every Checks job runs when its filter matches, when the filter can't tell and when the changes job fails", () => {
   const text = workflow("checks.yml");
-  for (const name of ["code", "docs", "repo", "pin", "vault", "translate"]) {
+  for (const name of ["code", "docs", "repo", "pin", "prerender_posts", "github_tests", "vault", "translate"]) {
     const fallback = `      ${name}: \${{ steps.filter.outcome != 'success' || steps.filter.outputs.${name} == 'true' }}`;
     assert.ok(text.includes(fallback), `${name} falls back to running`);
   }
@@ -3861,20 +3861,17 @@ print(json.dumps([p for p in paths if not planner.is_gpui_input(packages, p)]))
   assert.match(workflow("release.yml"), /if \(sub\(\/\^!\/, ""\)\) print ":\(exclude,glob\)" \$0; else print ":\(glob\)" \$0;/, "release preflight translates negated gpui paths into git exclude pathspecs");
 });
 
-test("Checks keeps every root test and downloads release movies only on shard one", (t) => {
+test("Checks keeps every root test and skips release movies on every shard", (t) => {
   const checkout = YAML.parse(workflow("checks.yml")).jobs.repo.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
-  const rules = checkout["sparse-checkout"];
-  const conditional = /\$\{\{ matrix.shard == 1 && '([^']+)' \|\| '([^']+)' \}\}/;
-  assert.match(rules, conditional);
-  const selected = sparseSelection(t, (id) => ({ ...checkout, "sparse-checkout": rules.replace(conditional, id === "one" ? "$1" : "$2") }));
+  assert.doesNotMatch(checkout["sparse-checkout"], /matrix\.shard/);
+  const selected = sparseSelection(t, () => checkout);
   const files = tracked();
   const tests = readRootTestGlobs().map(globToRegExp);
   const required = files.filter((file) => tests.some((pattern) => pattern.test(file)));
   const videos = files.filter((file) => /^apps\/site\/public\/release-videos\/.*\.mp4$/.test(file));
   assert.ok(required.length > 100 && videos.length > 0);
   const probe = [...required, ...videos, "apps/videos/public/launch/daybreak.mp4", "apps/iphone/store/screenshots/phone/example.png"];
-  assert.deepEqual(selected("one", probe), [...required, ...videos]);
-  assert.deepEqual(selected("others", probe), required);
+  assert.deepEqual(selected("repo", probe), required);
 
   const checkCheckout = YAML.parse(workflow("checks.yml")).jobs.check.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
   assert.equal(checkCheckout.filter, "blob:none");
@@ -3901,6 +3898,7 @@ test("Checks keeps every root test and downloads release movies only on shard on
 
   const convCheckout = YAML.parse(workflow("conventions.yml")).jobs.conventions.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
   assert.equal(convCheckout.filter, "blob:none");
+  assert.equal(convCheckout["fetch-depth"], "${{ github.event_name == 'pull_request' && 2 || 1 }}");
   const convSelected = sparseSelection(t, () => convCheckout);
   const convRequired = [
     "apps/browser/src/conventions.test.mjs",
@@ -3912,6 +3910,25 @@ test("Checks keeps every root test and downloads release movies only on shard on
   assert.deepEqual(
     convSelected("conv", [...convRequired, "apps/videos/public/launch/daybreak.mp4", "apps/site/public/release-videos/release-0246.mp4"]),
     convRequired,
+  );
+
+  const verusCheckout = YAML.parse(workflow("verus.yml")).jobs["trust-gate"].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+  assert.equal(verusCheckout.filter, "blob:none");
+  const verusSelected = sparseSelection(t, () => verusCheckout);
+  const verusRequired = [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/ardia-sync-merge/Cargo.toml",
+    "crates/ardia-sync-merge/src/hlc.rs",
+    "packages/core-rs/crates/ardia-sync-core/Cargo.toml",
+    "third_party/gpui/gpui/Cargo.toml",
+    ".github/pdd-kit/trust-gate.mjs",
+    "scripts/ci/linux-node24.sh",
+    "scripts/ci/rustup.sh",
+  ];
+  assert.deepEqual(
+    verusSelected("verus", [...verusRequired, "apps/videos/public/launch/daybreak.mp4", "engine/patches/series", "assets/brand/ardia/source/app-icon.svg", "spec/dia-parity.md", "extras/plugins/cloud-vault/package.json", "infra/site/wrangler.toml"]),
+    verusRequired,
   );
 });
 
@@ -3957,6 +3974,98 @@ test("the conventions check runs on every pull request and push to main, with no
   assert.match(text, /^on:\n  pull_request:\n  push:\n    branches: \[main\]\n\n/m, "no paths filter, so a file in a new folder is checked too");
   assert.match(text, /apps\/browser\/src\/conventions\.test\.mjs/);
   assert.doesNotMatch(text, /pnpm install|npm ci|paths:/);
+});
+
+test("Conventions parity-table diff disables rename detection and fails closed on diff error", (t) => {
+  const step = YAML.parse(workflow("conventions.yml")).jobs.conventions.steps.find((s) => s.name === "Tracked parity gaps point at open issues");
+  assert.match(step.run, /git diff --no-renames --name-only/);
+  assert.match(step.run, /\[ "\$diff_rc" -eq 0 \] && \[ -z "\$changed" \]/);
+  const probeScript = step.run.replace(
+    "node scripts/parity-open-issues.mjs",
+    'printf "TABLES_CHANGED=%s\\n" "${TABLES_CHANGED:-unset}"',
+  );
+  const dir = mkdtempSync(join(tmpdir(), "conv-parity-diff-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", ...args], { encoding: "utf8" });
+  assert.equal(git("init", "-q", "-b", "main").status, 0);
+  const stubsDir = join("spec", "desktop-stubs");
+  mkdirSync(join(dir, stubsDir), { recursive: true });
+  writeFileSync(join(dir, stubsDir, "a.json"), '{"stubs":{"a":"tracked:#1"}}\n');
+  writeFileSync(join(dir, "note.txt"), "base\n");
+  assert.equal(git("add", "-A").status, 0);
+  assert.equal(git("commit", "-qm", "base").status, 0);
+  const base = git("rev-parse", "HEAD").stdout.trim();
+
+  assert.equal(git("checkout", "-qb", "unchanged").status, 0);
+  writeFileSync(join(dir, "note.txt"), "updated\n");
+  assert.equal(git("commit", "-qam", "note").status, 0);
+  const unchangedHead = git("rev-parse", "HEAD").stdout.trim();
+  assert.equal(git("checkout", "-q", "main").status, 0);
+  assert.equal(git("checkout", "-qB", "merge-unchanged").status, 0);
+  assert.equal(git("merge", "-q", "--no-ff", "--no-edit", "unchanged").status, 0);
+  const unchangedRun = spawnSync("bash", ["--norc", "-c", probeScript], {
+    cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, BASE_SHA: base, HEAD_SHA: unchangedHead },
+  });
+  assert.equal(unchangedRun.status, 0, unchangedRun.stderr);
+  assert.equal(unchangedRun.stdout.trim(), "TABLES_CHANGED=false");
+
+  assert.equal(git("checkout", "-qB", "renamed", "main").status, 0);
+  assert.equal(git("mv", join(stubsDir, "a.json"), join(stubsDir, "b.json")).status, 0);
+  writeFileSync(join(dir, stubsDir, "b.json"), '{"stubs":{"a":"tracked:#2"}}\n');
+  assert.equal(git("commit", "-qam", "rename-edit").status, 0);
+  const renamedHead = git("rev-parse", "HEAD").stdout.trim();
+  assert.equal(git("checkout", "-q", "main").status, 0);
+  assert.equal(git("checkout", "-qB", "merge-renamed").status, 0);
+  assert.equal(git("merge", "-q", "--no-ff", "--no-edit", "renamed").status, 0);
+  const renamedRun = spawnSync("bash", ["--norc", "-c", probeScript], {
+    cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, BASE_SHA: base, HEAD_SHA: renamedHead },
+  });
+  assert.equal(renamedRun.status, 0, renamedRun.stderr);
+  assert.equal(renamedRun.stdout.trim(), "TABLES_CHANGED=unset");
+
+  const fakeBin = join(dir, "fake-bin");
+  mkdirSync(fakeBin, { recursive: true });
+  writeFileSync(join(fakeBin, "git"), `#!/bin/bash
+if [ "$1" = "rev-parse" ]; then printf '%s\\n' "${unchangedHead}"; exit 0; fi
+if [ "$1" = "diff" ]; then exit 128; fi
+exec "${spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim()}" "$@"
+`, { mode: 0o755 });
+  const failedDiffRun = spawnSync("bash", ["--norc", "-c", probeScript], {
+    cwd: dir, encoding: "utf8", env: { PATH: `${fakeBin}:${process.env.PATH}`, BASE_SHA: base, HEAD_SHA: unchangedHead },
+  });
+  assert.equal(failedDiffRun.status, 0, failedDiffRun.stderr);
+  assert.equal(failedDiffRun.stdout.trim(), "TABLES_CHANGED=unset");
+});
+
+test("Checks github_tests filter covers every input loaded by the .github policy suites and triggers repo", () => {
+  const filters = changeFilters(workflow("checks.yml"));
+  const repo = filters.repo;
+  const githubTests = filters.github_tests;
+  const required = [
+    ".github/land/gate.cjs",
+    ".github/vouch/vouch.cjs",
+    ".github/workflows/land.yml",
+    "crates/ardia-ui/src/settings/whats_sent.json",
+    "apps/browser/src/boundaries.json",
+    "scripts/lib/packages.cjs",
+    "scripts/lib/worktree-deps.mjs",
+    "package.json",
+    "pnpm-lock.yaml",
+  ];
+  for (const path of required) {
+    assert.ok(matched(githubTests, path), `github_tests covers ${path}`);
+    assert.ok(matched(repo, path), `repo covers ${path}`);
+  }
+  const suiteFiles = globSync(".github/{vouch,stale,cla,land}/*.cjs", { cwd: REPO });
+  assert.ok(suiteFiles.length >= 16);
+  for (const file of suiteFiles) {
+    const src = readFileSync(join(REPO, file), "utf8");
+    for (const [, spec] of src.matchAll(/require\(["'](\.\.?\/[^"']+)["']\)/g)) {
+      const target = posix.normalize(posix.join(posix.dirname(file), spec));
+      assert.ok(matched(githubTests, target), `${file} requires ${target}, which must trigger github_tests`);
+      assert.ok(matched(repo, target), `${file} requires ${target}, which must trigger repo`);
+    }
+  }
 });
 
 test("the weekly expiry run lists skips past their date in its summary, without an install", () => {
@@ -4160,7 +4269,16 @@ test("Rust on Linux shares a complete toolchain and offline mold archives from s
   }
 });
 
-for (const [file, id] of [["rust.yml", "core-linux"], ["gpui.yml", "lint"], ["conventions.yml", "conventions"]]) test(`${id} uses Node 24 from PATH or the Ubuntu tool cache before setup-node`, (t) => {
+for (const [file, id] of [
+  ["rust.yml", "core-linux"],
+  ["gpui.yml", "lint"],
+  ["conventions.yml", "conventions"],
+  ["checks.yml", "repo"],
+  ["checks.yml", "vault"],
+  ["checks.yml", "translate"],
+  ["caches.yml", "prune"],
+  ["verus.yml", "trust-gate"],
+]) test(`${file} ${id} uses Node 24 from PATH or the Ubuntu tool cache before setup-node`, (t) => {
   const { steps, defaults } = YAML.parse(workflow(file)).jobs[id];
   const probe = steps.find((step) => step.id === "node");
   const fallback = steps.find((step) => step.uses?.startsWith("actions/setup-node@"));

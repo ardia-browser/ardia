@@ -61,15 +61,16 @@ test("warm template validation enumerates keys without loading the compiled filt
   assert.ok(engineSaved(result));
   assert.ok(engineSaved(await storedKeys({ get: async (wanted) => {
     if (wanted === UBO_SNAPSHOT_POINTER) return {};
-    assert.deepEqual([...wanted], UBO_ENGINE_KEY_SETS.flat());
+    assert.deepEqual([...wanted], [...UBO_ENGINE_KEY_SETS.flat(), ...UBO_SNAPSHOT_KEYS]);
     return Object.fromEntries(UBO_ENGINE_KEYS.map((key) => [key, true]));
   } }, records)));
 });
 
 test("a snapshot stored once counts as saved only when the browser would load it: its pointer names the generation of all three parts", async () => {
-  const saved = async (pointer, generations) => {
+  const saved = async (pointer, generations, { local = [], older = [] } = {}) => {
     const records = Object.fromEntries(generations.map((generation, i) => [UBO_SNAPSHOT_KEYS[i], { key: UBO_SNAPSHOT_KEYS[i], value: { generation, part: {} } }]));
-    return engineSaved(await storedKeys({ getKeys: async () => [], get: async () => (pointer === undefined ? {} : { [UBO_SNAPSHOT_POINTER]: pointer }) }, records));
+    for (const key of older) records[key] = {};
+    return engineSaved(await storedKeys({ getKeys: async () => ["other", ...local], get: async () => (pointer === undefined ? {} : { [UBO_SNAPSHOT_POINTER]: pointer }) }, records));
   };
   assert.equal(await saved("g2", ["g2", "g2", "g2"]), true);
   assert.equal(await saved("g2", ["g2", "g1", "g2"]), false);
@@ -78,4 +79,13 @@ test("a snapshot stored once counts as saved only when the browser would load it
   assert.equal(await saved("g2", []), false);
   assert.equal(await saved(undefined, ["g2", "g2", "g2"]), false);
   assert.equal(await saved(undefined, [undefined, undefined, undefined]), false);
+
+  const current = ["g2", "g2", "g2"];
+  assert.equal(await saved("g2", current, { local: UBO_SNAPSHOT_KEYS }), false);
+  assert.equal(await saved("g2", current, { local: UBO_SNAPSHOT_KEYS.slice(2) }), false);
+  for (const older of UBO_ENGINE_KEY_SETS) {
+    assert.equal(await saved("g2", current, { local: older }), false);
+    assert.equal(await saved("g2", current, { older }), false);
+    assert.equal(await saved("g2", current, { local: older, older }), false);
+  }
 });

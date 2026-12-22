@@ -409,7 +409,6 @@ function snapshotRunner(js, name) {
         if (!session.fromSnapshot) await µb.loadFilterLists();
       },
       async changeLists(rev) {
-        µb.selfieManager.destroy();
         await local.set({ lists: rev });
         await µb.loadFilterLists();
       },
@@ -472,15 +471,19 @@ async function assertSnapshotStore(js, name) {
     session.engine.ext = session.engine.net = "never published";
     await session.µb.selfieManager.create();
   };
+  const editedBeforeReload = (disk) => disk.local.get("lists") === "r2" && disk.local.get(SNAPSHOT_POINTER) === saved.local.get(SNAPSHOT_POINTER);
+  let quitsBeforeReload = 0;
   for (const [what, actions] of Object.entries({ replace, resave })) {
     const total = (await run(copyDisk(saved), {}, actions)).writes();
     assert.ok(total >= 4, `${name}: ${what} writes three records and a pointer`);
     for (let quitAfter = 0; quitAfter < total; quitAfter++) {
       const disk = copyDisk(saved);
       await run(disk, { quitAfter }, actions);
-      await assertServes(disk, `${name}: quit after write ${quitAfter} of a ${what}`);
+      if (editedBeforeReload(disk)) quitsBeforeReload++;
+      else await assertServes(disk, `${name}: quit after write ${quitAfter} of a ${what}`);
     }
   }
+  assert.equal(quitsBeforeReload, 1, `${name}: the reload's first write drops the snapshot of the filters before the edit`);
 
   for (let at = 1; at <= 4; at++) {
     const disk = freshDisk();
@@ -545,14 +548,35 @@ async function assertSnapshotStore(js, name) {
   }
   legacy.idb.set("selfieMagic", { key: "selfieMagic", value: 174 });
   legacy.local.set("selfieMagic", "packed:174");
+  const seeded = copyDisk(legacy);
+  seeded.idb.clear();
+  for (const disk of [legacy, seeded]) disk.local.set("compiledMagic", "packed:174");
+  for (const engine of ["Main", "ExtFilteringEngine", "NetFilteringEngine"]) {
+    const key = `cache/selfie/staticArdia2${engine}`;
+    seeded.local.delete(`cache/selfie/static${engine}`);
+    seeded.idb.set(key, { key, value: { rev: "old" } });
+  }
   const old = (disk) => [...disk.local.keys(), ...disk.idb.keys()].filter((key) => SNAPSHOT_RECORD.test(key) && !key.includes("Ardia3"));
-  const upgrade = (await run(copyDisk(legacy), {}, startAndSave)).writes();
-  for (let quitAfter = 0; quitAfter <= upgrade; quitAfter++) {
-    const disk = copyDisk(legacy);
-    await run(disk, { quitAfter }, startAndSave);
-    await run(disk, {}, startAndSave);
-    assert.deepEqual(old(disk), [], `${name}: older snapshots are gone after an upgrade that quit after write ${quitAfter}`);
-    await assertServes(disk, `${name}: the launch after an upgrade`, true);
+  for (const [layout, before] of Object.entries({ seeded, legacy })) {
+    const upgrade = (await run(copyDisk(before), {}, startAndSave)).writes();
+    for (let quitAfter = 0; quitAfter <= upgrade; quitAfter++) {
+      const disk = copyDisk(before);
+      await run(disk, { quitAfter }, startAndSave);
+      await run(disk, {}, startAndSave);
+      assert.deepEqual(old(disk), [], `${name}: older ${layout} snapshots are gone after an upgrade that quit after write ${quitAfter}`);
+      await assertServes(disk, `${name}: the launch after a ${layout} upgrade`, true);
+    }
+    for (const faults of [{ open: "error" }, { open: "hangs" }, { transaction: true }, { removal: true }]) {
+      const disk = copyDisk(before);
+      const label = `${name}: a ${layout} upgrade that started with ${JSON.stringify(faults)}`;
+      for (let launches = 0; launches < 2; launches++) {
+        await run(disk, { faults }, startAndSave);
+        assert.notDeepEqual(old(disk), [], `${label} can't remove everything yet`);
+      }
+      await run(disk, {}, startAndSave);
+      assert.deepEqual([old(disk), snapshotRecords(disk).length], [[], 3], `${label} ends with one snapshot`);
+      await assertServes(disk, label, true);
+    }
   }
 
   const newer = copyDisk(saved);

@@ -2,6 +2,7 @@ use std::{
     borrow::Cow,
     ffi::{c_uint, c_void},
     mem::ManuallyDrop,
+    sync::Arc,
 };
 
 use anyhow::{Context, Result};
@@ -62,7 +63,7 @@ impl Drop for DirectWriteComponents {
 pub(crate) struct DirectWriteState {
     pub(crate) system_font_collection: IDWriteFontCollection1,
     pub(crate) custom_font_collection: IDWriteFontCollection1,
-    pub(crate) fonts: Vec<FontInfo>,
+    pub(crate) fonts: Vec<Arc<FontInfo>>,
     font_to_font_id: HashMap<Font, FontId>,
     font_info_cache: HashMap<usize, FontId>,
     pub(crate) text_formats: TextFormatCache,
@@ -162,7 +163,8 @@ impl PlatformTextSystem for DirectWriteTextSystem {
         &self,
         params: &RenderGlyphParams,
     ) -> anyhow::Result<Bounds<DevicePixels>> {
-        self.state.read().raster_bounds(&self.components, params)
+        let font = self.state.read().fonts[params.font_id.0].clone();
+        font.raster_bounds(&self.components, params)
     }
 
     fn rasterize_glyph(
@@ -170,9 +172,8 @@ impl PlatformTextSystem for DirectWriteTextSystem {
         params: &RenderGlyphParams,
         raster_bounds: Bounds<DevicePixels>,
     ) -> anyhow::Result<(Size<DevicePixels>, Vec<u8>)> {
-        self.state
-            .read()
-            .rasterize_glyph(&self.components, params, raster_bounds)
+        let font = self.state.read().fonts[params.font_id.0].clone();
+        font.rasterize_glyph(&self.components, params, raster_bounds)
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
@@ -214,7 +215,7 @@ impl DirectWriteState {
 
             let font_id = FontId(this.fonts.len());
             let font_face_key = info.font_face.cast::<IUnknown>().unwrap().as_raw().addr();
-            this.fonts.push(info);
+            this.fonts.push(Arc::new(info));
             this.font_info_cache.insert(font_face_key, font_id);
             Some(font_id)
         };
@@ -620,17 +621,31 @@ impl DirectWriteState {
         }
     }
 
+    fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId> {
+        let font_info = &self.fonts[font_id.0];
+        let codepoints = ch as u32;
+        let mut glyph_indices = 0u16;
+        unsafe {
+            font_info
+                .font_face
+                .GetGlyphIndices(&raw const codepoints, 1, &raw mut glyph_indices)
+                .log_err()
+        }
+        .map(|_| GlyphId(glyph_indices as u32))
+    }
+}
+
+impl FontInfo {
     fn with_glyph_run<R>(
         &self,
         params: &RenderGlyphParams,
         f: impl FnOnce(&DWRITE_GLYPH_RUN, Vector2) -> R,
     ) -> R {
-        let font = &self.fonts[params.font_id.0];
         let glyph_id = [params.glyph_id.0 as u16];
         let advance = [0.0];
         let offset = [DWRITE_GLYPH_OFFSET::default()];
         let glyph_run = DWRITE_GLYPH_RUN {
-            fontFace: ManuallyDrop::new(Some(unsafe { std::ptr::read(&***font.font_face) })),
+            fontFace: ManuallyDrop::new(Some(unsafe { std::ptr::read(&***self.font_face) })),
             fontEmSize: params.font_size.as_f32() * params.scale_factor,
             glyphCount: 1,
             glyphIndices: glyph_id.as_ptr(),
@@ -650,11 +665,10 @@ impl DirectWriteState {
         &self,
         params: &RenderGlyphParams,
     ) -> Result<(DWRITE_RENDERING_MODE1, DWRITE_GRID_FIT_MODE)> {
-        let font = &self.fonts[params.font_id.0];
         let mut rendering_mode = DWRITE_RENDERING_MODE1::default();
         let mut grid_fit_mode = DWRITE_GRID_FIT_MODE::default();
         unsafe {
-            font.font_face.GetRecommendedRenderingMode(
+            self.font_face.GetRecommendedRenderingMode(
                 params.font_size.as_f32() * params.scale_factor,
                 96.0,
                 96.0,
@@ -799,19 +813,6 @@ impl DirectWriteState {
         Ok(union.unwrap_or_default())
     }
 
-    fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId> {
-        let font_info = &self.fonts[font_id.0];
-        let codepoints = ch as u32;
-        let mut glyph_indices = 0u16;
-        unsafe {
-            font_info
-                .font_face
-                .GetGlyphIndices(&raw const codepoints, 1, &raw mut glyph_indices)
-                .log_err()
-        }
-        .map(|_| GlyphId(glyph_indices as u32))
-    }
-
     fn rasterize_glyph(
         &self,
         components: &DirectWriteComponents,
@@ -952,7 +953,9 @@ impl DirectWriteState {
         }
         Ok(bitmap.into_straight_bgra())
     }
+}
 
+impl DirectWriteState {
     fn get_typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>> {
         unsafe {
             let font = &self.fonts[font_id.0].font_face;

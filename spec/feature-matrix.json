@@ -539,7 +539,7 @@
       "windows": "shared",
       "linux": "shared",
       "iphone": "shared",
-      "android": "tracked:#11986",
+      "android": "shared",
       "mobileKey": "search.customSearchEngines"
     },
     "customSearchUrl": {

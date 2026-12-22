@@ -271,9 +271,8 @@ impl Vault<'_> {
                 return Claim::Done;
             }
             let available = state.remaining.saturating_sub(state.reserved);
-            let full_budget_single = job.size > 0 && job.size == state.remaining;
-            if (state.stale_metadata || job.size == 0 || full_budget_single) && state.in_flight > 0
-            {
+            let fills_available = job.size > 0 && job.size.saturating_add(1) >= available;
+            if (state.stale_metadata || job.size == 0 || fills_available) && state.in_flight > 0 {
                 state = match cvar.wait(state) {
                     Ok(guard) => guard,
                     Err(_) => return Claim::Done,
@@ -284,20 +283,25 @@ impl Vault<'_> {
             if fits {
                 let idx = state.next_index;
                 state.next_index += 1;
-                let exclusive = state.stale_metadata || job.size == 0 || full_budget_single;
+                let exclusive = state.stale_metadata || job.size == 0 || fills_available;
                 let cap = if exclusive {
                     self.limits.max_file_bytes
                 } else {
                     job.size.min(self.limits.max_file_bytes)
                 };
-                state.reserved = state.reserved.saturating_add(job.size);
+                let reserved = if exclusive {
+                    job.size
+                } else {
+                    job.size.saturating_add(1)
+                };
+                state.reserved = state.reserved.saturating_add(reserved);
                 state.in_flight += 1;
                 if exclusive {
                     state.exclusive_in_flight = true;
                 }
                 return Claim::Run(ClaimedJob {
                     idx,
-                    reserved: job.size,
+                    reserved,
                     max_bytes: cap,
                     exclusive,
                 });
@@ -406,7 +410,6 @@ impl Vault<'_> {
                 Some(ReadOutcome::Missing) => {}
                 Some(ReadOutcome::RetrySerial { .. } | ReadOutcome::TimedOut) | None => {
                     out.timed_out = true;
-                    return;
                 }
             }
         }
@@ -696,6 +699,141 @@ mod tests {
         assert_eq!(result.listing.files.len(), 2);
         assert_eq!(result.listing.pending.len(), ids.len() - 2);
         assert!(folder.bytes_read.load(Ordering::SeqCst) <= budget + 4096);
+        Ok(())
+    }
+
+    #[test]
+    fn corrupt_files_filling_budget_make_progress_to_damaged()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let keys = SyncKeys::from_entropy(&[8u8; 32])?;
+        let folder = MemoryFolder::new();
+        let cancel = CancelToken::new();
+        let vault = Vault {
+            folder: &folder,
+            keys: &keys,
+            cancel: &cancel,
+            limits: Limits {
+                max_file_bytes: 200,
+                max_read_bytes: 100,
+            },
+            now: 1_000,
+        };
+        vault.create_chain()?;
+        let scope_dir = vault.scope_path("global");
+        folder.create_directory(&scope_dir)?;
+        folder.write(
+            &format!("{scope_dir}/aaaaaaaaaaaaaaaaaaaaaaaaaa.nns"),
+            &[0xAA; 100],
+        )?;
+
+        let single = vault.read("global", &[])?;
+        assert!(!single.timed_out);
+        assert_eq!(single.listing.pending, Vec::<String>::new());
+        assert_eq!(single.listing.damaged.len(), 1);
+        assert_eq!(single.listing.damaged[0].0, "aaaaaaaaaaaaaaaaaaaaaaaaaa");
+
+        let folder2 = MemoryFolder::new();
+        let vault2 = Vault {
+            folder: &folder2,
+            keys: &keys,
+            cancel: &cancel,
+            limits: Limits {
+                max_file_bytes: 200,
+                max_read_bytes: 100,
+            },
+            now: 1_000,
+        };
+        vault2.create_chain()?;
+        folder2.create_directory(&scope_dir)?;
+        folder2.write(
+            &format!("{scope_dir}/aaaaaaaaaaaaaaaaaaaaaaaaaa.nns"),
+            &[0xAA; 60],
+        )?;
+        folder2.write(
+            &format!("{scope_dir}/bbbbbbbbbbbbbbbbbbbbbbbbbb.nns"),
+            &[0xBB; 40],
+        )?;
+
+        let first = vault2.read("global", &[])?;
+        assert!(!first.timed_out);
+        assert_eq!(first.listing.damaged.len(), 1);
+        assert_eq!(first.listing.damaged[0].0, "aaaaaaaaaaaaaaaaaaaaaaaaaa");
+        assert_eq!(
+            first.listing.pending,
+            vec!["bbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned()]
+        );
+
+        let second = vault2.read("global", &["aaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned()])?;
+        assert!(!second.timed_out);
+        assert_eq!(second.listing.pending, Vec::<String>::new());
+        assert_eq!(second.listing.damaged.len(), 1);
+        assert_eq!(second.listing.damaged[0].0, "bbbbbbbbbbbbbbbbbbbbbbbbbb");
+        Ok(())
+    }
+
+    struct TimeoutFirstFolder {
+        inner: MemoryFolder,
+        timeout_name: String,
+        barrier: Barrier,
+    }
+
+    impl SyncFolder for TimeoutFirstFolder {
+        fn list(&self, path: &str) -> Result<Vec<FolderEntry>, FolderError> {
+            self.inner.list(path)
+        }
+
+        fn read(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, FolderError> {
+            self.barrier.wait();
+            let name = path.rsplit('/').next().unwrap_or(path);
+            if name == self.timeout_name {
+                return Err(FolderError::TimedOut);
+            }
+            self.inner.read(path, max_bytes)
+        }
+
+        fn write(&self, path: &str, bytes: &[u8]) -> Result<(), FolderError> {
+            self.inner.write(path, bytes)
+        }
+
+        fn create_directory(&self, path: &str) -> Result<(), FolderError> {
+            self.inner.create_directory(path)
+        }
+
+        fn remove(&self, path: &str) -> Result<(), FolderError> {
+            self.inner.remove(path)
+        }
+    }
+
+    #[test]
+    fn timeout_on_earlier_job_preserves_later_completed_outcomes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let keys = SyncKeys::from_entropy(&[9u8; 32])?;
+        let folder = TimeoutFirstFolder {
+            inner: MemoryFolder::new(),
+            timeout_name: "aaaaaaaaaaaaaaaaaaaaaaaaaa.nns".to_owned(),
+            barrier: Barrier::new(2),
+        };
+        let cancel = CancelToken::new();
+        let vault = Vault {
+            folder: &folder,
+            keys: &keys,
+            cancel: &cancel,
+            limits: Limits::default(),
+            now: 1_000,
+        };
+        vault.create_chain()?;
+        vault.write("global", br#"{"n":1}"#, "aaaaaaaaaaaaaaaaaaaaaaaaaa")?;
+        vault.write("global", br#"{"n":2}"#, "bbbbbbbbbbbbbbbbbbbbbbbbbb")?;
+
+        let result = vault.read("global", &[])?;
+        assert!(result.timed_out);
+        assert_eq!(
+            result.listing.files,
+            vec![(
+                "bbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
+                r#"{"n":2}"#.to_owned()
+            )]
+        );
         Ok(())
     }
 }

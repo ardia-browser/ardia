@@ -53,7 +53,9 @@ internal class GoogleDriveClient(
     private var backoffEpoch = 0L
 
     fun resume() {
-        cancelled = false
+        synchronized(callLock) {
+            cancelled = false
+        }
         deadline = nanoTime() + CYCLE_BUDGET
         recoveryTimeLeft = RECOVERY_BUDGET
     }
@@ -71,8 +73,10 @@ internal class GoogleDriveClient(
     val isCancelled: Boolean get() = cancelled
 
     fun cancel() {
-        cancelled = true
-        val pending = synchronized(callLock) { activeCalls.toList() }
+        val pending = synchronized(callLock) {
+            cancelled = true
+            activeCalls.toList()
+        }
         pending.forEach(Call::cancel)
     }
 

@@ -958,8 +958,9 @@ test("the slow page holds its headers, then streams its body in chunks, so a loa
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type"), /^text\/html/);
     assert.deepEqual(delays, [120, 60, 60, 60]);
-    assert.match(body, /Chunk 3 of 3/);
-    assert.match(body, /Loaded\./);
+    assert.deepEqual(body.match(/Chunk \d+ of \d+|Loaded\./g), [
+      "Chunk 1 of 3", "Chunk 2 of 3", "Chunk 3 of 3", "Loaded.",
+    ]);
   } finally {
     served.close();
   }

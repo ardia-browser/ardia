@@ -507,7 +507,7 @@ test("the collapsed toolbar rides the hidden strip's peek like the card it repla
 test("macOS titlebar double-click reads AppleActionOnDoubleClick safely, guards native fullscreen, and toggles Fill back with _zoomUntile: (#13012)", () => {
   const macWindow = withoutComments(read("third_party/gpui/gpui_macos/src/window.rs"));
   const doubleClick = functionBody(macWindow, "titlebar_double_click") ?? "";
-  assert.match(doubleClick, /is_fullscreen\(\)/, "titlebar_double_click must guard native full screen");
+  assert.match(doubleClick, /after_window_callbacks[\s\S]*is_fullscreen\(\)/, "titlebar_double_click must guard native full screen inside the deferred callback");
   assert.match(doubleClick, /stringForKey:/, "titlebar_double_click must read AppleActionOnDoubleClick via stringForKey:");
   assert.doesNotMatch(doubleClick, /persistentDomainForName:/, "titlebar_double_click must not rely solely on persistentDomainForName:");
   const zoom = functionBody(macWindow, "zoom_window") ?? "";
@@ -519,7 +519,7 @@ test("macOS titlebar double-click reads AppleActionOnDoubleClick safely, guards 
   assert.match(strips, /strip_drag\(strip\.zooms\)/, "frame_drag_strips must select drag behavior from strip.zooms");
   const pressToDrag = withoutComments(read("crates/ardia-ui/src/sidebar/header/press_to_drag.rs"));
   const stripDrag = functionBody(pressToDrag, "strip_drag") ?? "";
-  assert.match(stripDrag, /if zooms[\s\S]*window_drag[\s\S]*frame_window_drag/, "strip_drag must route zooming top strips through window_drag");
+  assert.match(stripDrag, /if zooms \{\s*super::window_drag\s*\}\s*else\s*\{\s*super::frame_window_drag\s*\}/, "strip_drag must route zooming top strips through window_drag");
 });
 
 test("Linux hands a window move to the window manager only after a held drag past the slop (#12709)", () => {

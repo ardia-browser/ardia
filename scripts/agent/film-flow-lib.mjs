@@ -933,10 +933,10 @@ export const SCENARIOS = Object.freeze({
 
 export const SLOW_PAGE = Object.freeze({ headerDelayMs: 1500, chunks: 30, chunkMs: 200 });
 
-export function serveSlowPage({ headerDelayMs, chunks, chunkMs } = SLOW_PAGE) {
+export function serveSlowPage({ headerDelayMs, chunks, chunkMs } = SLOW_PAGE, clock = globalThis) {
   const timers = new Set();
   const later = (ms, run) => {
-    const timer = setTimeout(() => {
+    const timer = clock.setTimeout(() => {
       timers.delete(timer);
       run();
     }, ms);
@@ -961,7 +961,7 @@ export function serveSlowPage({ headerDelayMs, chunks, chunkMs } = SLOW_PAGE) {
       done({
         url: `http://127.0.0.1:${port}/`,
         close: () => {
-          for (const timer of timers) clearTimeout(timer);
+          for (const timer of timers) clock.clearTimeout(timer);
           timers.clear();
           server.closeAllConnections();
           server.close();

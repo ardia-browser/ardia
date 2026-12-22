@@ -467,7 +467,7 @@ internal fun SpaceSwitcherPill(
                                         val initialVelocity = velocity.coerceIn(-span * 12f, span * 12f)
                                         dragOffset.animateTo(target, settleSpring, initialVelocity)
                                     }
-                                    if (!switchGate.canCommit(token, latestCanCommit)) {
+                                    if (!switchGate.canCommit(token, latestCanCommit) || latestProfiles.none { it.id == nextId }) {
                                         dragOffset.snapTo(0f)
                                         dragPreviewId = null
                                         return@launch

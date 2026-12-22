@@ -20,7 +20,6 @@ concurrency:
 env:
   PDD_KIT_VERSION: "0.0.15"
   VERUS_RUST_TOOLCHAIN: "1.100.0"
-  CARGO_INCREMENTAL: "0"
 
 jobs:
   gate:
@@ -182,6 +181,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
           key: verus-cargo-v1-Linux-X64-${{ hashFiles('Cargo.lock') }}
+      - name: Prune incremental Verus target state
+        if: ${{ success() && steps.verus-target-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          [ ! -d "$HOME/.pdd-kit/verus/targets" ] || find "$HOME/.pdd-kit/verus/targets" -type d -name incremental -prune -exec rm -rf {} +
       - if: ${{ success() && steps.verus-target-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

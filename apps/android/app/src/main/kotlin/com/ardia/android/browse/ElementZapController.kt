@@ -118,6 +118,17 @@ private data class SavedRules(
     val clearedSite: Boolean = false,
 )
 
+internal enum class ZapCleanupResult {
+    Failed,
+    Cleaned,
+    CleanedWithIneffectiveRules,
+}
+
+internal fun parseZapCleanupResult(raw: String?): ZapCleanupResult = when (val applied = raw?.toIntOrNull()) {
+    null -> ZapCleanupResult.Failed
+    else -> if (applied < 0) ZapCleanupResult.CleanedWithIneffectiveRules else ZapCleanupResult.Cleaned
+}
+
 internal fun zapPageUpdates(shown: Page?): Flow<Triple<Page, String?, Long>?> =
     shown?.state?.map { Triple(shown, it.url, it.loadCompletions) }?.distinctUntilChanged() ?: flowOf(null)
 
@@ -288,6 +299,12 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     val state: StateFlow<ZapState?> = stateFlow.asStateFlow()
     private val countsFlow = MutableStateFlow<Map<String, Int>>(emptyMap())
     val hiddenCounts: StateFlow<Map<String, Int>> = countsFlow.asStateFlow()
+    private val overlayHeightFlow = MutableStateFlow(0)
+    val overlayHeight: StateFlow<Int> = overlayHeightFlow.asStateFlow()
+
+    fun noteOverlayHeight(heightPx: Int) {
+        overlayHeightFlow.value = heightPx.coerceAtLeast(0)
+    }
 
     private val writes = ZapWrites()
     internal val interruptedRestore = writes.interruptedRestore
@@ -382,7 +399,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         selectionEpoch++
         revision++
         current.pick(emptyList())
-        page?.let { evaluate(it, ZapScripts.mark(null)) {} }
+        page?.let { evaluate(it, ZapScripts.CLEAR) {} }
         publish(current, 0)
     }
 
@@ -412,8 +429,10 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
             } finally {
                 if (!committed) evaluate(target, ZapScripts.forDocument(url, ZapScripts.hide(previous))) {}
                 if (session === current && current.selector == selector) {
+                    selectionEpoch++
                     current.pick(emptyList())
                     revision++
+                    evaluate(target, ZapScripts.forDocument(url, ZapScripts.CLEAR)) {}
                     publish(current, 0)
                 }
             }
@@ -555,6 +574,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
         page?.let { finishPicker(it, state.value) }
         page = null
         session = null
+        overlayHeightFlow.value = 0
         stateFlow.value = null
     }
 
@@ -602,11 +622,15 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
                 return@launch
             }
             val rules = saved.filter(ZapSelector::isClean)
-            val script = ZapScripts.forDocument(url, "${ZapScripts.STOP}; (${ZapScripts.hide(rules)}) === ${rules.size}")
+            val script = ZapScripts.forDocument(url, "${ZapScripts.STOP}; ${ZapScripts.hide(rules)}")
             web.evaluateJavascript(script) { result ->
-                if (result != "true" || target.view.value !== web) {
+                val outcome = parseZapCleanupResult(result)
+                if (outcome == ZapCleanupResult.Failed || target.view.value !== web) {
                     complete(false)
                 } else {
+                    if (outcome == ZapCleanupResult.CleanedWithIneffectiveRules && showing(target, model.host)) {
+                        browser.notice("Some saved items are still visible on this page.")
+                    }
                     web.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
                         override fun onComplete(requestId: Long) {
                             complete(target.view.value === web && target.state.value.url == url)

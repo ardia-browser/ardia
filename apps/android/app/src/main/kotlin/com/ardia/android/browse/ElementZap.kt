@@ -160,11 +160,15 @@ object ZapScripts {
     var computed = window.getComputedStyle(matches[i]);
     if (computed.display === "none") continue;
     if (computed.display === "contents" || computed.opacity !== "0" || computed.visibility !== "hidden" || computed.pointerEvents !== "none") return -1;
-    var descendants = matches[i].querySelectorAll ? matches[i].querySelectorAll("*") : [];
-    for (var j = 0; j < descendants.length; j++) {
-      var child = window.getComputedStyle(descendants[j]);
+    var stack = matches[i].children ? Array.prototype.slice.call(matches[i].children) : [];
+    while (stack.length) {
+      var node = stack.pop();
+      var child = window.getComputedStyle(node);
       if (child.display === "none") continue;
       if (child.visibility !== "hidden" || child.pointerEvents !== "none") return -1;
+      if (node.children) {
+        for (var j = 0; j < node.children.length; j++) stack.push(node.children[j]);
+      }
     }
   }
   return valid.length;
@@ -310,6 +314,11 @@ object ZapScripts {
       chain = null;
       return result;
     },
+    clear: function () {
+      chain = null;
+      picked = null;
+      unmark();
+    },
     focus: function (el) {
       if (outlined.indexOf(el) < 0) {
         if (outlined.length >= 64) outlined.pop();
@@ -344,6 +353,7 @@ object ZapScripts {
 """.trim()
 
     const val POLL = "window.$MARKER ? window.$MARKER.poll() : null"
+    const val CLEAR = "window.$MARKER && window.$MARKER.clear()"
     const val STOP = "window.$MARKER && window.$MARKER.stop()"
 
     fun mark(selector: String?): String = "window.$MARKER ? window.$MARKER.mark(${jsString(selector.orEmpty())}) : 0"

@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -106,10 +107,16 @@ fun ElementZapOverlay(controller: ElementZapController) {
             else -> controller.done()
         }
     }
-    Box(Modifier.fillMaxSize().navigationBarsPadding().padding(Spacing.tight), contentAlignment = Alignment.BottomCenter) {
+    DisposableEffect(controller) {
+        onDispose { controller.noteOverlayHeight(0) }
+    }
+    Box(Modifier.fillMaxSize().navigationBarsPadding(), contentAlignment = Alignment.BottomCenter) {
         val visible = remember { MutableTransitionState(reduceMotion).apply { targetState = true } }
         AnimatedVisibility(
             visibleState = visible,
+            modifier = Modifier
+                .onSizeChanged { controller.noteOverlayHeight(it.height) }
+                .padding(Spacing.tight),
             enter = slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(160)),
         ) {
             Surface(

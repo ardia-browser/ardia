@@ -16,12 +16,14 @@ nonisolated public final class TabThumbnails: Sendable {
   }
 
   private let locate: Locate
+  private let wait: Duration
   private let fallback = Mutex<Locate?>(nil)
   private let cache: Mutex<CostCache<CGImage>>
   private let arrivals = Mutex(Arrivals())
 
-  public init(costLimit: Int = TabThumbnails.defaultCostLimit, locate: @escaping Locate = { _ in nil }) {
+  public init(costLimit: Int = TabThumbnails.defaultCostLimit, freshWait: Duration = TabThumbnails.freshWait, locate: @escaping Locate = { _ in nil }) {
     self.locate = locate
+    wait = freshWait
     cache = Mutex(CostCache(limit: costLimit))
   }
 
@@ -45,6 +47,10 @@ nonisolated public final class TabThumbnails: Sendable {
       return arrivals.waiters.removeValue(forKey: id) ?? [:]
     }
     for continuation in waiting.values { continuation.resume(returning: image) }
+  }
+
+  func isAwaited(_ id: String) -> Bool {
+    arrivals.withLock { $0.waiters[id]?.isEmpty == false }
   }
 
   public var totalCost: Int { cache.withLock { $0.totalCost } }
@@ -117,7 +123,7 @@ nonisolated public final class TabThumbnails: Sendable {
         }
       }
       group.addTask {
-        try? await Task.sleep(for: Self.freshWait)
+        try? await Task.sleep(for: self.wait)
         let waiter = self.arrivals.withLock { arrivals in
           arrivals.expected.remove(id)
           return arrivals.waiters[id]?.removeValue(forKey: ticket)

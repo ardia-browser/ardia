@@ -59,7 +59,9 @@ fn a_tab_someone_removed_from_a_shared_folder_goes_to_recently_closed() {
     let state = store.snapshot();
     assert!(state.tab(first.as_str()).is_none());
     let entry = state.newest_closed(Some(&window)).expect("an entry");
-    assert!(matches!(entry, ClosedEntry::Tab(c) if c.tab_id.as_ref() == Some(&first)));
+    assert!(
+        matches!(entry, ClosedEntry::Tab(c) if c.tab_id.as_ref() == Some(&first) && c.closed_elsewhere)
+    );
     store
         .dispatch(Action::CloseTabs {
             tabs: vec![second.clone()],
@@ -68,7 +70,9 @@ fn a_tab_someone_removed_from_a_shared_folder_goes_to_recently_closed() {
         .unwrap();
     let state = store.snapshot();
     let entry = state.newest_closed(Some(&window)).expect("an entry");
-    assert!(matches!(entry, ClosedEntry::Tab(c) if c.tab_id.as_ref() == Some(&second)));
+    assert!(
+        matches!(entry, ClosedEntry::Tab(c) if c.tab_id.as_ref() == Some(&second) && !c.closed_elsewhere)
+    );
 }
 
 #[test]

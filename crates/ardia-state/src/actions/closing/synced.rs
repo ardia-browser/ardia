@@ -37,7 +37,7 @@ impl Tx<'_> {
             .collect();
         self.close_tabs_recording(ids, false, false);
         if !entries.is_empty() {
-            self.closed_mut().push_tabs(entries);
+            self.closed_mut().push_closed_elsewhere(entries);
         }
     }
 }

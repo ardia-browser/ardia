@@ -1020,9 +1020,9 @@ test("desktop hosts open new tabs in the container the app asked for", () => {
     "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc",
     "scripts/windows/engine/src/ardia/win/host.cc",
   ]) {
-    const containers = [...read(file).matchAll(/\bOpenNewTab\(([^;]*)\);/g)].map((m) => m[1].split(",")[3]?.trim());
-    assert.ok(containers.length > 0, `${file} no longer opens tabs through DesktopHostCore::OpenNewTab`);
-    assert.deepEqual(containers.filter((arg) => arg !== "container"), [], `${file} drops the requested container`);
+    const calls = [...stripComments(read(file)).matchAll(/\bOpenNewTab\(\s*([^()]{0,60})/g)].map((m) => m[1]);
+    assert.ok(calls.length > 0, `${file} no longer opens tabs through DesktopHostCore::OpenNewTab`);
+    for (const args of calls) assert.match(args, /^browser,\s*key,\s*url,\s*container,/, `${file} drops the requested container`);
   }
 });
 

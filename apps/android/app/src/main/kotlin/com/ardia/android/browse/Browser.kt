@@ -696,16 +696,16 @@ class Browser(
             Surface.Browsing -> {
                 val page = shownPageState.value
                 val tab = selectedTab.value
-                when {
-                    page?.state?.value?.canGoBack == true -> page.goBack()
-                    tab != null && tab.id == openedFromApp -> {
+                val wentBack = page != null && (page.state.value.canGoBack || page.state.value.isLive) && page.goBack()
+                when (browsingBackAction(wentBack, tab != null && tab.id == openedFromApp)) {
+                    BrowsingBackAction.GoBack -> true
+                    BrowsingBackAction.CloseAndLeave -> {
                         openedFromApp = null
-                        closeTab(tab.id)
-                        return false
+                        tab?.let { closeTab(it.id) }
+                        false
                     }
-                    else -> showDeck()
+                    BrowsingBackAction.Leave -> false
                 }
-                true
             }
             Surface.Start -> false
         }
@@ -1091,6 +1091,14 @@ class Browser(
     companion object {
         private const val TAG = "ArdiaBrowser"
     }
+}
+
+internal enum class BrowsingBackAction { GoBack, CloseAndLeave, Leave }
+
+internal fun browsingBackAction(wentBack: Boolean, isOpenedFromApp: Boolean): BrowsingBackAction = when {
+    wentBack -> BrowsingBackAction.GoBack
+    isOpenedFromApp -> BrowsingBackAction.CloseAndLeave
+    else -> BrowsingBackAction.Leave
 }
 
 private const val LONGEST_STORED_URL_BYTES = 32 * 1024

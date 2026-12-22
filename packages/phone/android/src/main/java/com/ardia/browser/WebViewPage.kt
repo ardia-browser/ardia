@@ -927,7 +927,10 @@ internal class WebViewPage(
         url?.let { prepareAppNavigation(web, it) }
         pendingVisit = VisitKind.Restored
         val restored = web.restoreState(saved)
-        if (restored != null && restored.currentItem != null) return true
+        if (restored != null && restored.currentItem != null) {
+            update { it.copy(canGoBack = web.canGoBack(), canGoForward = web.canGoForward()) }
+            return true
+        }
         pendingVisit = null
         coverNavigation.restoreFailed()
         return false

@@ -21,17 +21,47 @@ class SearchWidgetStyleTest {
     }
 
     @Test
-    fun `managed rendering supersedes only the current basic attempt and keeps recovery scheduled`() {
+    fun `normal publication supersedes only the captured fallback token and rejects a token recorded mid-render`() {
         val prefs = MemorySharedPreferences()
+        val before = SearchWidgetStyleStore.snapshot(prefs, 7)
         SearchWidgetStyleStore.recordFallback(prefs, 7, "first") { true }
-        SearchWidgetStyleStore.normalRendered(prefs, 7)
-        assertTrue(SearchWidgetStyleStore.submitFallback(prefs, 7, "first") { error("already rendered") })
-        assertEquals(setOf(7), SearchWidgetStyleStore.recoveryIds(prefs))
+        assertEquals(false, SearchWidgetStyleStore.submit(prefs, 7, before) { error("stale") })
+        val captured = SearchWidgetStyleStore.snapshot(prefs, 7)
+        assertTrue(SearchWidgetStyleStore.submit(prefs, 7, captured) {})
+        assertTrue(SearchWidgetStyleStore.recoveryIds(prefs).isEmpty())
+        assertTrue(SearchWidgetStyleStore.submitFallback(prefs, 7, "first") { error("already recovered") })
         SearchWidgetStyleStore.recordFallback(prefs, 7, "second") { true }
         assertEquals(false, SearchWidgetStyleStore.submitFallback(prefs, 7, "first") { error("stale") })
         var published = false
         assertTrue(SearchWidgetStyleStore.submitFallback(prefs, 7, "second") { published = true; true })
         assertTrue(published)
+    }
+
+    @Test
+    fun `a failed commit keeps the retry path open even when the same edit is repeated`() {
+        val prefs = MemorySharedPreferences()
+        prefs.failCommits = true
+        val edit = { style: SearchWidgetStyle -> style.copy(transparency = 45) }
+        assertEquals(false, SearchWidgetStyleStore.update(prefs, 7, { true }, edit))
+        assertEquals(45, SearchWidgetStyle.fromJson(prefs.getString("widget_7", null)).transparency)
+        prefs.failCommits = false
+        assertTrue(SearchWidgetStyleStore.update(prefs, 7, { true }, edit))
+        assertEquals(false, SearchWidgetStyleStore.update(prefs, 7, { true }, edit))
+    }
+
+    @Test
+    fun `system color resources apply to system theme on api 31 and above`() {
+        val opaqueSystem = SearchWidgetStyle(theme = SearchWidgetTheme.System, transparency = 0)
+        val translucentSystem = SearchWidgetStyle(theme = SearchWidgetTheme.System, transparency = 25)
+        val light = SearchWidgetStyle(theme = SearchWidgetTheme.Light, transparency = 0)
+        assertEquals(false, WidgetColors.usesSystemInk(opaqueSystem, 30))
+        assertEquals(false, WidgetColors.usesSystemCapsule(opaqueSystem, 30))
+        assertTrue(WidgetColors.usesSystemInk(opaqueSystem, 31))
+        assertTrue(WidgetColors.usesSystemCapsule(opaqueSystem, 31))
+        assertTrue(WidgetColors.usesSystemInk(translucentSystem, 31))
+        assertEquals(false, WidgetColors.usesSystemCapsule(translucentSystem, 31))
+        assertEquals(false, WidgetColors.usesSystemInk(light, 31))
+        assertEquals(false, WidgetColors.usesSystemCapsule(light, 31))
     }
 
     @Test
@@ -166,27 +196,6 @@ class SearchWidgetStyleTest {
         val features = provider.getAttribute("android:widgetFeatures").split("|")
         assertTrue("configuration_optional" in features)
         assertTrue("reconfigurable" in features)
-    }
-
-    @Test
-    fun `background recovery still submits a direct snapshot when managed publish fails`() = runTest {
-        var managedCalls = 0
-        var snapshotCalls = 0
-        assertTrue(
-            recoverSearchWidget(
-                publishManaged = {
-                    managedCalls++
-                    false
-                },
-                submitSnapshot = {
-                    snapshotCalls++
-                    true
-                },
-            ),
-        )
-        assertEquals(1, managedCalls)
-        assertEquals(1, snapshotCalls)
-        assertEquals(false, recoverSearchWidget(publishManaged = { true }, submitSnapshot = { false }))
     }
 
     @Test

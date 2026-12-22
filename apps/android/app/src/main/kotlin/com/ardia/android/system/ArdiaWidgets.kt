@@ -14,6 +14,7 @@ import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
@@ -33,6 +34,7 @@ import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.components.CircleIconButton
+import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.updateAppWidgetState
@@ -63,7 +65,12 @@ import com.ardia.android.MainActivity
 import com.ardia.android.R
 import com.ardia.design.Monogram
 import com.ardia.design.ProfileLook
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class SearchWidgetUpgradeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -77,8 +84,21 @@ class SearchWidgetUpgradeReceiver : BroadcastReceiver() {
 
 object ArdiaWidgets {
     internal val REVISION = longPreferencesKey("ardia.widget.revision")
+    private val searchPublishLocks = ConcurrentHashMap<Int, Mutex>()
 
-    suspend fun refreshSearch(context: Context) = refresh(context, SearchWidget(), SearchWidgetReceiver::class.java)
+    private fun searchPublishLock(appWidgetId: Int): Mutex =
+        searchPublishLocks.computeIfAbsent(appWidgetId) { Mutex() }
+
+    fun releaseSearchLock(appWidgetId: Int) {
+        searchPublishLocks.remove(appWidgetId)
+    }
+
+    suspend fun refreshSearch(context: Context) {
+        val ids = runCatching {
+            AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, SearchWidgetReceiver::class.java))
+        }.getOrDefault(IntArray(0))
+        for (id in ids) publishSearch(context, id)
+    }
 
     fun isSearchWidget(context: Context, appWidgetId: Int): Boolean =
         appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID && runCatching {
@@ -86,20 +106,34 @@ object ArdiaWidgets {
                 ComponentName(context, SearchWidgetReceiver::class.java)
         }.getOrDefault(false)
 
-    suspend fun publishSearch(context: Context, appWidgetId: Int): Boolean {
-        if (!isSearchWidget(context, appWidgetId)) return false
-        return try {
-            val id = GlanceAppWidgetManager(context).getGlanceIdBy(appWidgetId)
-            updateRevision(context, id)
-            if (!isSearchWidget(context, appWidgetId)) return false
-            SearchWidget().update(context, id)
-            SearchWidgetStyleStore.normalRendered(context, appWidgetId)
-            true
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Log.w("ArdiaWidgets", "Could not publish search widget", error)
-            false
+    suspend fun publishSearch(context: Context, appWidgetId: Int): Boolean = withContext(Dispatchers.Default) {
+        if (!isSearchWidget(context, appWidgetId)) return@withContext false
+        searchPublishLock(appWidgetId).withLock {
+            try {
+                repeat(3) {
+                    if (!isSearchWidget(context, appWidgetId)) return@withLock false
+                    val snapshot = SearchWidgetStyleStore.snapshot(context, appWidgetId)
+                    val manager = AppWidgetManager.getInstance(context)
+                    val glanceId = GlanceAppWidgetManager(context).getGlanceIdBy(appWidgetId)
+                    val views = SearchWidget(snapshot.style).compose(
+                        context,
+                        glanceId,
+                        manager.getAppWidgetOptions(appWidgetId),
+                        state = emptyPreferences(),
+                    )
+                    if (!isSearchWidget(context, appWidgetId)) return@withLock false
+                    val submitted = SearchWidgetStyleStore.submit(context, appWidgetId, snapshot) {
+                        manager.updateAppWidget(appWidgetId, views)
+                    }
+                    if (submitted) return@withLock true
+                }
+                false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("ArdiaWidgets", "Could not publish search widget", error)
+                false
+            }
         }
     }
 
@@ -143,9 +177,6 @@ object ArdiaWidgets {
         try {
             updateRevision(context, id)
             widget.update(context, id)
-            if (widget is SearchWidget) {
-                SearchWidgetStyleStore.normalRendered(context, GlanceAppWidgetManager(context).getAppWidgetId(id))
-            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
@@ -236,8 +267,9 @@ private fun SearchWidgetContent(style: SearchWidgetStyle) {
     val look = SystemStore.shared(context).loadSnapshot().look
     ArdiaWidgets.logUpdate(context, "search", look)
     val colors = WidgetColors.search(context, look, style)
-    val inkProvider = ArdiaWidgets.both(colors) { it.ink }
-    val capsule = ArdiaWidgets.both(colors) { it.capsule }
+    val sdk = Build.VERSION.SDK_INT
+    val inkProvider = if (WidgetColors.usesSystemInk(style, sdk)) ColorProvider(R.color.widget_system_ink) else ArdiaWidgets.both(colors) { it.ink }
+    val capsule = if (WidgetColors.usesSystemCapsule(style, sdk)) ColorProvider(R.color.widget_system_capsule) else ArdiaWidgets.both(colors) { it.capsule }
     val searchBarHeight = 48.dp
     val openApp = Intent.makeMainActivity(ComponentName(context, MainActivity::class.java))
     Box(GlanceModifier.fillMaxSize().padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {

@@ -37,6 +37,12 @@ data class WidgetColors(
 
         fun resolver(sdkInt: Int): Resolver = if (sdkInt >= LAUNCHER_RESOLVES_FROM_SDK) Resolver.Launcher else Resolver.App
 
+        fun usesSystemInk(style: SearchWidgetStyle, sdkInt: Int): Boolean =
+            style.theme == SearchWidgetTheme.System && sdkInt >= LAUNCHER_RESOLVES_FROM_SDK
+
+        fun usesSystemCapsule(style: SearchWidgetStyle, sdkInt: Int): Boolean =
+            usesSystemInk(style, sdkInt) && style.transparency.coerceIn(0, 100) == 0
+
         fun dayNight(look: ProfileLook, themed: Boolean, softened: Boolean = false): DayNight =
             DayNight(of(look, dark = false, themed = themed, softened = softened), of(look, dark = true, themed = themed, softened = softened))
 

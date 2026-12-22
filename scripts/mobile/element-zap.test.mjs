@@ -100,8 +100,17 @@ test("concealed subtree rejects interactive or visible descendants", () => {
   const interactiveChild = { display: "block", visibility: "hidden", pointerEvents: "auto" };
   const visibleChild = { display: "block", visibility: "visible", pointerEvents: "none" };
   const inertChild = { display: "block", visibility: "hidden", pointerEvents: "none" };
+  const hiddenWrapper = { display: "none", visibility: "hidden", pointerEvents: "none", children: [visibleChild] };
   let children = [interactiveChild];
-  const container = { display: "flex", opacity: "0", visibility: "hidden", pointerEvents: "none", querySelectorAll: () => children };
+  const container = {
+    display: "flex",
+    opacity: "0",
+    visibility: "hidden",
+    pointerEvents: "none",
+    get children() {
+      return children;
+    },
+  };
   const context = {
     window: { getComputedStyle: element => element },
     document: {
@@ -115,6 +124,8 @@ test("concealed subtree rejects interactive or visible descendants", () => {
   children = [visibleChild];
   assert.equal(evalHide([".ad"], context, ".ad"), -1);
   children = [inertChild];
+  assert.equal(evalHide([".ad"], context, ".ad"), 1);
+  children = [hiddenWrapper];
   assert.equal(evalHide([".ad"], context, ".ad"), 1);
 });
 

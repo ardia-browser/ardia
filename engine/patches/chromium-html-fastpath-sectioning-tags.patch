@@ -1,5 +1,4 @@
 diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath.cc b/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath.cc
-index 1bc1f40..0210e38 100644
 --- a/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath.cc
 +++ b/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath.cc
 @@ -36,6 +36,8 @@
@@ -11,7 +10,7 @@ index 1bc1f40..0210e38 100644
  #include "third_party/blink/renderer/core/html/html_image_element.h"
  #include "third_party/blink/renderer/core/html/html_li_element.h"
  #include "third_party/blink/renderer/core/html/html_olist_element.h"
-@@ -310,30 +312,47 @@ bool SpanMatchesLowercase(base::span<const Char> span,
+@@ -310,30 +312,47 @@ bool SpanMatchesLowercase(base::span<con
  // free to reach out to owners of bug 1407201 for help.
  template <class Char, size_t n>
  constexpr uint32_t TagnameHash(base::span<const Char, n> s) {
@@ -82,7 +81,7 @@ index 1bc1f40..0210e38 100644
    bool inside_of_tag_li_ = false;
    // Used to limit how deep a hierarchy can be created. Also note that
    // HTMLConstructionSite ends up flattening when this depth is reached.
-@@ -655,6 +681,16 @@ class HTMLFastPathParser {
+@@ -645,6 +671,16 @@ class HTMLFastPathParser {
          : ContainsPhrasingContentTag<HTMLButtonElement,
                                       PermittedParents::kPhrasingOrFlowContent> {
        static constexpr auto tagname = base::span_from_cstring("button");
@@ -99,7 +98,7 @@ index 1bc1f40..0210e38 100644
      };
  
      struct Div : ContainerTag<HTMLDivElement, PermittedParents::kFlowContent> {
-@@ -759,6 +795,52 @@ class HTMLFastPathParser {
+@@ -749,6 +785,52 @@ class HTMLFastPathParser {
          return self.ParseSpecificElements<Li>();
        }
      };
@@ -152,7 +151,7 @@ index 1bc1f40..0210e38 100644
    };
  
    template <class ParentTag>
-@@ -799,6 +881,10 @@ class HTMLFastPathParser {
+@@ -789,6 +871,10 @@ class HTMLFastPathParser {
             ('0' <= c && c <= '9');
    }
  
@@ -163,7 +162,7 @@ index 1bc1f40..0210e38 100644
    bool IsCharAfterTagnameOrAttribute(Char c) {
      return c == ' ' || c == '>' || IsWhitespace(c) || c == '/';
    }
-@@ -955,7 +1041,7 @@ class HTMLFastPathParser {
+@@ -945,7 +1031,7 @@ class HTMLFastPathParser {
      while (pos_ != end_) {
        // SAFETY: safe when pos_ != end_.
        Char cur = UNSAFE_BUFFERS(source_.data()[pos_]);
@@ -172,7 +171,7 @@ index 1bc1f40..0210e38 100644
          break;
        }
        ++pos_;
-@@ -974,7 +1060,7 @@ class HTMLFastPathParser {
+@@ -964,7 +1050,7 @@ class HTMLFastPathParser {
          Char c = UNSAFE_BUFFERS(source_.data()[pos_]);
          if ('A' <= c && c <= 'Z') {
            c = c - ('A' - 'a');
@@ -181,7 +180,7 @@ index 1bc1f40..0210e38 100644
            break;
          }
          ++pos_;
-@@ -1576,6 +1662,11 @@ class HTMLFastPathParser {
+@@ -1537,6 +1623,11 @@ class HTMLFastPathParser {
          // This is for the "is" attribute case.
          return Fail(HtmlFastPathResult::kFailedParsingAttributes);
        }
@@ -193,7 +192,7 @@ index 1bc1f40..0210e38 100644
        if (GetNext() != '=') {
          SkipWhitespace();
        }
-@@ -1684,11 +1775,28 @@ class HTMLFastPathParser {
+@@ -1632,11 +1723,28 @@ class HTMLFastPathParser {
                             typename TagInfo::AWithPhrasingContent>();
          }
          break;
@@ -223,7 +222,7 @@ index 1bc1f40..0210e38 100644
        TAG_CASE(I)
        TAG_CASE(Input)
        case TagnameHash(TagInfo::Li::tagname):
-@@ -1709,12 +1817,17 @@ class HTMLFastPathParser {
+@@ -1657,12 +1765,17 @@ class HTMLFastPathParser {
          }
          break;
        TAG_CASE(Label)
@@ -241,7 +240,7 @@ index 1bc1f40..0210e38 100644
        TAG_CASE(Ul)
  #undef TAG_CASE
        default:
-@@ -1818,9 +1931,10 @@ bool CanUseFastPath(Document& document,
+@@ -1766,9 +1879,10 @@ bool CanUseFastPath(Document& document,
    // See HTMLConstructionSite::InitFragmentParsing() and
    // HTMLConstructionSite::CreateElement() for the corresponding code on the
    // slow-path.
@@ -256,10 +255,9 @@ index 1bc1f40..0210e38 100644
      return false;
    }
 diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath_test.cc b/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath_test.cc
-index 09cb0f2..a0936b9 100644
 --- a/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath_test.cc
 +++ b/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath_test.cc
-@@ -17,16 +17,19 @@
+@@ -14,16 +14,19 @@
  #include "third_party/blink/renderer/core/dom/text.h"
  #include "third_party/blink/renderer/core/editing/serializers/serialization.h"
  #include "third_party/blink/renderer/core/html/forms/form_controller.h"
@@ -279,10 +277,11 @@ index 09cb0f2..a0936b9 100644
  #include "third_party/blink/renderer/platform/testing/task_environment.h"
  #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
  
-@@ -426,6 +429,98 @@ TEST(HTMLDocumentParserFastpathTest, RepeatedAttributesMatchFreshParse) {
-       parse_results("<div><span title='&amp'>;</span>" + unterminated, "&"));
+@@ -352,6 +355,98 @@ TEST(HTMLDocumentParserFastpathTest, Cha
+     }
+   }
  }
- 
++
 +TEST(HTMLDocumentParserFastpathTest, HandlesSectioningHeadingAndPhrasingTags) {
 +  test::TaskEnvironment task_environment;
 +  ScopedNullExecutionContext execution_context;
@@ -374,7 +373,6 @@ index 09cb0f2..a0936b9 100644
 +    }
 +  }
 +}
-+
+ 
  TEST(HTMLDocumentParserFastpathTest, NullMappedToReplacementChar) {
    test::TaskEnvironment task_environment;
-   ScopedNullExecutionContext execution_context;

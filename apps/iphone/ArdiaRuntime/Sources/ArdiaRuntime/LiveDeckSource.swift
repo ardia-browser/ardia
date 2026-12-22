@@ -179,6 +179,7 @@ public final class LiveDeckSource: DeckSource {
       selectedId: deck.selectedId,
       spaces: spaces,
       currentSpaceId: current,
+      defaultSpaceId: defaultId,
       canReopen: deck.canReopen,
       syncOn: syncOn,
       devices: devices,

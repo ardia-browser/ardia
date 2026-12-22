@@ -13,7 +13,8 @@ or base directory instead.
 
 Each `chromium` line must apply with `git apply` and its exact context: a hunk that would need fuzz fails, naming the
 patch, its series line, the file and the hunk. Each `layer` line runs its apply.sh on the scratch copy. A file a patch
-changes that the archive lacks means the archive predates that patch: re-run series-base-pack.py on the builder.
+changes that the archive lacks means the archive predates that patch: pin the pristine file for that archive in
+scripts/engine/series-extensions.tsv, which is staged from Chromium's tag, or re-run series-base-pack.py on the builder.
 When a step fails, each hunk is checked alone against the file before the step, at its header's old-file line, so the
 lines its earlier hunks add or remove never show as an offset; a hunk that lands elsewhere is listed as an offset.
 
@@ -181,7 +182,7 @@ def missing_from_base(steps, present):
 
 
 def missing_messages(missing):
-    return [f"error: {path} (changed by {step}) isn't in the series base: {REPACK}" for path, step in sorted(missing.items())]
+    return [f"error: {path} (changed by {step}) isn't in the series base: pin it in scripts/engine/series-extensions.tsv, or {REPACK}" for path, step in sorted(missing.items())]
 
 
 def check_tree(steps, tree, env=None, report=print):

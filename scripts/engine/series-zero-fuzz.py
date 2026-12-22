@@ -308,9 +308,11 @@ def fetch_pinned(url, asset, digest, cache, sleep=None):
             raise series_base.Problem(f"{asset} has sha256 {got}, expected {digest}")
         os.replace(partial, path)
         return path
-    except BaseException:
+    except BaseException as error:
         if os.path.exists(partial):
             os.unlink(partial)
+        if isinstance(error, OSError):
+            raise series_base.Problem(f"couldn't cache {asset}: {error}") from error
         raise
 
 

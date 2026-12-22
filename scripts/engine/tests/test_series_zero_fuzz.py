@@ -1088,6 +1088,40 @@ class Extend(unittest.TestCase):
         self.assertEqual(pathlib.Path(unpacked, "components/store/new.cc").read_text(), "store\n")
         self.assertEqual(pathlib.Path(unpacked, "chrome/f.cc").read_text(), ORIGINAL)
 
+    def test_pinned_extensions_match_the_packed_files_only_for_their_parent(self):
+        _, archive = self.base_archive()
+        path = "components/store/new.cc"
+        commit = packer.git_head(self.src)
+        files = packer.pristine_extensions(self.src, self.checkouts, [path], commit)
+        extended, _ = packer.extend_archive(archive, files, self.dir, f"chromium {commit}", "def")
+        pins = pathlib.Path(self.dir, "pins.tsv")
+        pins.write_text(packer.extension_pins(extended, files, commit))
+        scratch = pathlib.Path(self.dir, "stage")
+        scratch.mkdir()
+        manifest = series_base.extract(archive, scratch)
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(files[path][0])) as download:
+            checker.stage_extensions({"sha256": "0" * 64}, manifest, scratch, self.dir, pins)
+            download.assert_not_called()
+            self.assertNotIn(path, manifest["files"])
+            checker.stage_extensions(extended["extended_from"], manifest, scratch, self.dir, pins)
+            self.assertEqual(download.call_args.args[0], f"https://raw.githubusercontent.com/chromium/chromium/{commit}/{path}")
+        self.assertEqual(manifest["files"], extended["files"])
+        self.assertEqual(manifest["extensions"], extended["extensions"])
+        self.assertEqual((scratch / path).read_bytes(), files[path][0])
+        self.assertEqual(series_base.normal_mode((scratch / path).stat().st_mode), files[path][1])
+
+    def test_extensions_reject_changed_bytes_unsafe_paths_and_preexisting_entries(self):
+        manifest, archive = self.base_archive()
+        digest = series_base.sha256_file(archive)
+        pins = pathlib.Path(self.dir, "pins.tsv")
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b"wrong")) as download:
+            for path in ("../escape", "chrome/f.cc", "ardia/layer.cc", "components/store/new.cc"):
+                pins.write_text(f"{digest}\t{'a' * 40}\t644\t{'0' * 64}\t{path}\n")
+                with self.subTest(path=path), self.assertRaises(series_base.Problem):
+                    checker.stage_extensions({"sha256": digest}, manifest, self.dir, self.dir, pins)
+            download.assert_called_once()
+        self.assertFalse(pathlib.Path(self.dir, "components/store/new.cc").exists())
+
     def test_a_file_the_base_already_holds_is_not_added_again(self):
         _, archive = self.base_archive()
         dest = os.path.join(self.dir, "extended")

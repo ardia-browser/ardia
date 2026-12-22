@@ -397,6 +397,12 @@ def extend_archive(archive, extensions, dest, origin, series_commit):
     return extended, out
 
 
+def extension_pins(extended, paths, commit):
+    parent = extended["extended_from"]["sha256"]
+    return "".join("\t".join((parent, commit, extended["files"][path]["mode"], extended["files"][path]["sha256"], path))
+                   + "\n" for path in sorted(paths))
+
+
 def fetch_pinned(row, cache):
     spec = importlib.util.spec_from_file_location("series_zero_fuzz", series_base.REPO / "scripts/engine/series-zero-fuzz.py")
     module = importlib.util.module_from_spec(spec)
@@ -512,6 +518,7 @@ def cmd_extend(args):
         digest = series_base.sha256_file(out)
         pathlib.Path(out + ".sha256").write_text(f"{digest}  {os.path.basename(out)}\n")
         pathlib.Path(out + ".manifest.json").write_text(json.dumps(extended, indent=1, sort_keys=True) + "\n")
+        pathlib.Path(out + ".extensions.tsv").write_text(extension_pins(extended, extensions, commit))
         print(f"extended {os.path.basename(archive)} with {len(extensions)} pristine files")
         print(out)
         print("\t".join([ident[key] for key in series_base.IDENTITY] + [series_base.tag_name(ident), os.path.basename(out),

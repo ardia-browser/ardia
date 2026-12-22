@@ -39,6 +39,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -266,13 +267,17 @@ def is_retryable_fetch_error(error):
 
 
 def fetch(row, cache, repo, sleep=None):
-    os.makedirs(cache, exist_ok=True)
-    path = os.path.join(cache, row["asset"])
-    if os.path.exists(path) and series_base.sha256_file(path) == row["sha256"]:
-        return path
     url = f"https://github.com/{repo}/releases/download/{row['tag']}/{row['asset']}"
+    return fetch_pinned(url, row["asset"], row["sha256"], cache, sleep)
+
+
+def fetch_pinned(url, asset, digest, cache, sleep=None):
+    os.makedirs(cache, exist_ok=True)
+    path = os.path.join(cache, asset)
+    if os.path.exists(path) and series_base.sha256_file(path) == digest:
+        return path
     wait = SLEEP if sleep is None else sleep
-    handle, partial = tempfile.mkstemp(prefix=row["asset"] + ".", suffix=".part", dir=cache)
+    handle, partial = tempfile.mkstemp(prefix=asset + ".", suffix=".part", dir=cache)
     os.close(handle)
     try:
         for attempt in range(FETCH_ATTEMPTS):
@@ -286,12 +291,12 @@ def fetch(row, cache, repo, sleep=None):
                 if attempt == FETCH_ATTEMPTS - 1 or not is_retryable_fetch_error(error):
                     raise series_base.Problem(f"couldn't download {url}: {error}")
                 delay = fetch_retry_delay(error, attempt)
-                print(f"series-zero-fuzz: retry {attempt + 1}/{FETCH_ATTEMPTS - 1} for {row['asset']} after {error} (sleep {delay:.1f}s)", file=sys.stderr)
+                print(f"series-zero-fuzz: retry {attempt + 1}/{FETCH_ATTEMPTS - 1} for {asset} after {error} (sleep {delay:.1f}s)", file=sys.stderr)
                 wait(delay)
         series_base.check_archive_size(partial)
         got = series_base.sha256_file(partial)
-        if got != row["sha256"]:
-            raise series_base.Problem(f"{row['asset']} has sha256 {got}, but series-bases.tsv pins {row['sha256']}")
+        if got != digest:
+            raise series_base.Problem(f"{asset} has sha256 {got}, expected {digest}")
         os.replace(partial, path)
         return path
     except BaseException:
@@ -354,6 +359,37 @@ def tarball_for(tarballs, platform):
     raise series_base.Problem(f"no --tarball for {platform}")
 
 
+def stage_extensions(row, manifest, scratch, cache, table=series_base.TABLE.with_name("series-extensions.tsv")):
+    if not table.exists():
+        return
+    for number, line in enumerate(table.read_text().splitlines(), 1):
+        fields = line.split("\t")
+        if len(fields) != 5:
+            raise series_base.Problem(f"{table}:{number}: expected five tab-separated fields")
+        parent, commit, mode, digest, path = fields
+        if parent != row["sha256"]:
+            continue
+        if not (re.fullmatch("[a-f0-9]{40}", commit) and re.fullmatch("[a-f0-9]{64}", digest)
+                and mode in ("644", "755") and series_base.safe_relative(path)):
+            raise series_base.Problem(f"{table}:{number}: invalid extension pin")
+        if path in manifest["files"] or path in manifest["absent"]:
+            raise series_base.Problem(f"{table}:{number}: the base already records {path}")
+        url = f"https://raw.githubusercontent.com/chromium/chromium/{commit}/{urllib.parse.quote(path)}"
+        source = fetch_pinned(url, f"chromium-{digest}", digest, cache)
+        target = pathlib.Path(scratch, path)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as out, open(source, "rb") as data:
+                copy_capped(data, out, series_base.MAX_MEMBER_BYTES)
+            if series_base.sha256_file(target) != digest:
+                raise series_base.Problem(f"{path} changed while staging the pinned extension")
+            target.chmod(int(mode, 8))
+        except OSError as error:
+            raise series_base.Problem(f"couldn't stage {path}: {error}") from error
+        manifest["files"][path] = {"sha256": digest, "mode": mode}
+        manifest.setdefault("extensions", []).append({"path": path, "sha256": digest, "origin": f"chromium {commit}"})
+
+
 def stage_base(args, ident, scratch):
     if args.base:
         for path in series_base.base_paths(args.steps)[0].keys() | series_base.base_paths(args.steps)[1].keys():
@@ -374,6 +410,8 @@ def stage_base(args, ident, scratch):
     for key in series_base.IDENTITY:
         if manifest.get(key) != ident[key]:
             raise series_base.Problem(f"{tarball} is for {key} {manifest.get(key)}, not {ident[key]}")
+    if not args.tarball:
+        stage_extensions(row, manifest, scratch, args.cache)
     return dict(manifest, source=tarball)
 
 

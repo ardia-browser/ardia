@@ -645,6 +645,12 @@ provenance and lists what it added under `extensions`, with the tag commit. Publ
 re-pack needs step 3 on a reset tree, which on the Mac costs a 17k to 80k-step rebuild, so use `extend` whenever it
 accepts the files.
 
+Contributors without release access can commit the generated `.extensions.tsv` rows for each platform in
+`scripts/engine/series-extensions.tsv`. Each row pins the published archive's SHA-256, Chromium commit, file mode,
+file SHA-256 and path. The checker downloads those files from Chromium's GitHub mirror only for that exact archive.
+It cannot replace existing files or paths recorded as absent. Local `--base` and `--tarball` checks still use only
+the input supplied. When publishing the extended archives, remove the rows for the superseded archives.
+
 Use `--platform linux` on the Linux builder, and set `AC_CHROMIUM_BUILD` for a tree outside `~/chromium-build`. Pack
 is read-only on the tree. It refuses unless:
 - `chrome/VERSION` is the pinned Chromium;

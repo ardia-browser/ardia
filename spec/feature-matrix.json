@@ -2001,6 +2001,11 @@
       "android": "shared",
       "mobileBasis": "mobile-store-tab-groups"
     },
+    "newTabInProfile": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-specific-command",
+      "android": "desktop-only:desktop-specific-command"
+    },
     "newWindow": {
       "macos": "implemented",
       "windows": "implemented",

@@ -1220,6 +1220,9 @@ impl BrowserWindowView {
                     self.switch_profile(profile, window, cx);
                 }
             }
+            Command::NewTabInProfile => {
+                self.open_new_tab_in_profile(arg, window, cx);
+            }
             Command::NextProfile => {
                 if let Some(profile) = self.profile_step(1) {
                     self.switch_profile(profile, window, cx);

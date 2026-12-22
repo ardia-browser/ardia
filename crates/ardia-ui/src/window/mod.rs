@@ -39,6 +39,7 @@ pub mod peek_stage;
 pub mod place_at;
 pub mod preview_hooks;
 pub mod profile_pager;
+pub(crate) mod profile_tabs;
 pub mod retiring_page;
 pub(crate) mod root_wake;
 pub mod saved_frame;

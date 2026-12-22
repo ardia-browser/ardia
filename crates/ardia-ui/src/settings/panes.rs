@@ -34,8 +34,8 @@ use crate::settings::shortcut_rows::{command_rows, expanded_rows, menu_anchor};
 mod shortcut_names;
 
 use crate::settings::subpages::Preferences;
-use shortcut_names::{PROFILE_ROW_KEYWORDS, fallback_path, menu_path_id, mouse_title};
 pub(crate) use shortcut_names::{conflict_names, profile_shortcut_rows};
+use shortcut_names::{fallback_path, menu_path_id, mouse_title, profile_row_keywords};
 
 pub const ROW_MIN_HEIGHT: f32 = row_metrics::MIN_HEIGHT;
 pub const ROW_PAD_X: f32 = space::L;
@@ -2328,7 +2328,7 @@ fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
                     .join("\n")
                     .to_lowercase()
             } else {
-                PROFILE_ROW_KEYWORDS.to_owned()
+                profile_row_keywords(&entry.id).to_owned()
             },
             entry,
         })

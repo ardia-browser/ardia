@@ -38,13 +38,13 @@ use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::opacity;
 use crate::primitives::unread::tile_unread;
 use crate::sidebar::drag::{self, DragKind, DropContext, Ghost, GridPlace, GridTarget};
-use crate::sidebar::drag_motion;
 use crate::sidebar::folders::{self, TileCell};
 use crate::sidebar::hover_card;
 use crate::sidebar::pinned_split::{self, SplitSeat};
 use crate::sidebar::row_look;
 use crate::sidebar::tab_row::{drag_payload, row_id, row_key};
 use crate::sidebar::tile_transition::{self, Surface, cell_key};
+use crate::sidebar::{drag_motion, dusk_look};
 use crate::window::chrome::{Chrome, TabDrag};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -483,12 +483,12 @@ pub(crate) fn tile_glyph(
         white.text_secondary = hsla(SPECULAR);
         return crate::primitives::favicon::letter_tile(*letter, 16., &white);
     }
-    let side = look.icon_points(16.);
-    let tab = glyph.tab;
+    let side = dusk_look::tile_icon_side(look);
+    let lift = row_look::favicon_lift(look, glyph.favicon);
     let white = white_selection
         .filter(|_| !glyph.custom_icon)
-        .and_then(|_| crate::primitives::favicon::white_glyph(glyph.favicon, side));
-    let lift = row_look::favicon_lift(look, glyph.favicon);
+        .and_then(|_| crate::primitives::favicon::white_glyph(glyph.favicon, side))
+        .or_else(|| dusk_look::white_favicon(&lift, glyph.favicon, side, glyph.custom_icon));
     let chip = white
         .is_none()
         .then(|| row_look::favicon_chip(&lift, side))
@@ -499,7 +499,7 @@ pub(crate) fn tile_glyph(
         .child(
             div()
                 .relative()
-                .when_some(tab, |this, tab| {
+                .when_some(glyph.tab, |this, tab| {
                     this.debug_selector(move || format!("tile-icon:{}", tab.as_str()))
                 })
                 .ml(px(crate::primitives::pixel_snap::centred_nudge(
@@ -702,7 +702,7 @@ fn tile(
             tab.page.is_asleep(),
         )
     } else {
-        let side = c.look.icon_points(16.);
+        let side = dusk_look::tile_icon_side(c.look);
         let glyph = |white: bool, primary: bool| {
             tile_glyph(
                 c.look,
@@ -920,7 +920,7 @@ fn tile(
         .child(crate::media::tab_badges::with_capture_frame(
             c,
             tab,
-            c.look.icon_points(16.),
+            dusk_look::tile_icon_side(c.look),
             div()
                 .relative()
                 .child(glyph)
@@ -1515,6 +1515,19 @@ mod tests {
             0,
         );
         crate::look::Look::new(&state, "missing", appearance).p
+    }
+
+    #[test]
+    fn dusk_draws_pinned_favicons_at_the_design_size() {
+        let state = ardia_state::BrowserState::default();
+        let look = crate::look::Look::new(&state, "missing", gpui::WindowAppearance::Dark);
+        assert_eq!(dusk_look::tile_icon_side(&look), 16.);
+        ardia_theme::dusk::with_enabled(|| {
+            assert_eq!(
+                dusk_look::tile_icon_side(&look),
+                ardia_theme::dusk::PINNED_ICON
+            );
+        });
     }
 
     #[test]

@@ -272,7 +272,9 @@ impl ConfigTheme {
         problems: &mut Vec<String>,
     ) -> Option<ThemeRoles> {
         let ThemeName::File(theme) = name else {
-            return None;
+            return ardia_theme::dusk::enabled()
+                .then(|| ardia_theme::dusk::palette().roles)
+                .flatten();
         };
         let file = format!("themes/{theme}.json");
         let key = dir.join(&file);

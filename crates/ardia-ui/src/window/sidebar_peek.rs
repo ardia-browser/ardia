@@ -474,6 +474,7 @@ impl BrowserWindowView {
             trailing: layout.trailing,
             width: layout.width,
             height: layout.height,
+            top: crate::window::caption_buttons::trailing_corner::edge_watch_top(layout),
         };
         if fresh {
             let (x, y) = crate::scale::logical_point(window.mouse_position());

@@ -1655,6 +1655,9 @@ pub fn fits_below_saved(fitted: [f32; 2], saved: [f64; 2]) -> bool {
 pub fn nav_left(frame: crate::window::caption_buttons::WindowFrame) -> f32 {
     let first = ardia_theme::layout::lights::LITTLE_ARDIA_CENTER;
     let platform = crate::window::caption_buttons::platform();
+    if crate::window::caption_buttons::trailing_corner::applies(platform) {
+        return small_chrome::SMALL_INSET;
+    }
     let after_lights =
         first[0] + 2.0 * TRAFFIC_LIGHT_PITCH + NAV_CENTER_PAST_ZOOM - SMALL_BAR_BUTTON / 2.0;
     let gap = SMALL_BAR_GAP * 3.0;

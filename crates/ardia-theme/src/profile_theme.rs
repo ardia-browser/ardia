@@ -1329,6 +1329,8 @@ impl Theme {
     ) -> Self {
         if incognito {
             Theme::incognito()
+        } else if crate::dusk::enabled() && app_dark && theme.is_none() {
+            crate::dusk::sidebar(color)
         } else {
             Theme::for_profile(color, theme, app_dark, source, adapt_text_to_color)
         }
@@ -1541,7 +1543,9 @@ impl Theme {
     }
 
     pub fn caret_color(&self, surface: FieldSurface) -> RgbaColor {
-        let preferred = if self.roles.dark {
+        let preferred = if self.roles.dark && crate::dusk::enabled() {
+            crate::dusk::CARET
+        } else if self.roles.dark {
             tokens::CARET_DARK
         } else {
             tokens::CARET_LIGHT

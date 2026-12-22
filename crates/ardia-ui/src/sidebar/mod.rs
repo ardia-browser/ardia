@@ -8,6 +8,7 @@ pub mod dock_drag;
 pub mod drag;
 pub mod drag_motion;
 pub mod drag_profiles;
+pub(crate) mod dusk_look;
 pub mod edge_peek;
 pub mod empty_field;
 pub mod folders;
@@ -420,15 +421,12 @@ fn address_field(c: &Chrome) -> AnyElement {
                         crate::primitives::glass_states::GlassBacking::Native,
                     ))
             } else {
+                let (rest, hover) = dusk_look::field_fill(&p);
                 crate::primitives::controls::TabControl::hover_wash(
-                    this.bg(if field_hovered {
-                        p.tab_hover
-                    } else {
-                        p.pinned_resting
-                    })
-                    .border(px(FIELD_BORDER))
-                    .border_color(p.pinned_resting_stroke),
-                    p.tab_hover,
+                    this.bg(if field_hovered { hover } else { rest })
+                        .border(px(FIELD_BORDER))
+                        .border_color(p.pinned_resting_stroke),
+                    hover,
                 )
             }
         })

@@ -1,5 +1,8 @@
 mod command_bar;
 mod link_options;
+mod when;
+
+pub use when::When;
 
 use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
@@ -144,52 +147,6 @@ pub enum Control {
     Custom(Custom),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum When {
-    Always,
-    Unavailable,
-    MacOnly,
-    Sidebar,
-    TopTabs,
-    GlassAvailable,
-    Glass,
-    Outlines,
-    StandardLayout,
-    SidebarAddress,
-    ToolbarAddress,
-    CentredCommandBar,
-    NewTabCommandBar,
-    CompactNewTabCommandBar,
-    Minimalism,
-    Framed,
-    NewTabPage,
-    RecentTabs,
-    NeverCleansUp,
-    NotDefaultBrowser,
-    LoginItems,
-    SharedDownloads,
-    SeparateDownloads,
-    KeptSites,
-    MemorySaver,
-    CalendarSource,
-    Calendar,
-    TabHoverMenu,
-    AppIcons,
-    WindowButtons,
-    SyncOn,
-    ExtensionSearch,
-    WebKitOffered,
-    AutomaticEngine,
-    WebKitInUse,
-    Updater,
-    OfficialPlugins,
-    OfficialCli,
-    NoOfficialCli,
-    OfficialAi,
-    GlobalShortcut,
-    Haptics,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct System {
     pub default_browser: Option<bool>,
@@ -272,6 +229,9 @@ impl Row {
             When::OfficialAi => system.official_ai,
             When::GlobalShortcut => system.input.global_shortcut,
             When::Haptics => system.input.haptics,
+            When::TabContainers => {
+                crate::popovers::tab_menu_extras::TAB_CONTAINERS || !ardia_theme::dusk::enabled()
+            }
             When::Always
             | When::Sidebar
             | When::TopTabs
@@ -330,7 +290,8 @@ impl Row {
             | When::NoOfficialCli
             | When::OfficialAi
             | When::GlobalShortcut
-            | When::Haptics => true,
+            | When::Haptics
+            | When::TabContainers => true,
             When::Sidebar => !top,
             When::TopTabs => top,
             When::Glass => settings.interface_style == InterfaceStyle::Glass,
@@ -773,7 +734,8 @@ pub const ROWS: &[Row] = &[
         .keys("container containers isolated site data separate cookies sign-ins accounts banking shopping work personal"),
     row("profiles.containerIndicator", Profiles, "Containers", "Tab indicator", Control::Custom(C::TabIndicator))
         .says("How a tab shows which container it belongs to.")
-        .keys("tab indicator container indicator tint lines glossy container color isolated site data"),
+        .keys("tab indicator container indicator tint lines glossy container color isolated site data")
+        .when(When::TabContainers, ""),
     row("profiles.passwordManager", Profiles, "Passwords and autofill", "Password manager", Control::Custom(C::PasswordManager))
         .says("Ardia's own, a plugin, or none for an extension.")
         .keys("password manager passwords app passkeys verification codes"),

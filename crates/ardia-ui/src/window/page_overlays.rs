@@ -269,7 +269,7 @@ pub struct WindowColors {
 
 pub fn window_colors(dark: bool) -> WindowColors {
     use crate::primitives::theme_bridge::hsla;
-    let p = ardia_theme::tokens::roles(dark);
+    let p = ardia_theme::dusk::surface_roles(dark);
     WindowColors {
         status_fill: hsla(p.popover_fill.with_alpha(opacity::status_fill(dark))),
         status_border: hsla(p.tooltip_text.with_alpha(opacity::STATUS_EDGE)),

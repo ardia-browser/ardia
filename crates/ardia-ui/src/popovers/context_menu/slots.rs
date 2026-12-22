@@ -71,6 +71,7 @@ pub(super) fn placed_menu(
         p: *c.p,
         emit: c.emit.clone(),
         takes_focus,
+        single_panel: target.is_some_and(super::single_panel),
         browser_owned: target.is_some(),
         placement: target
             .filter(|target| {

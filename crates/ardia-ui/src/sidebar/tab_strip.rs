@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::scale::px;
+use crate::sidebar::dusk_look::{self, lifted_favicon};
 use crate::sidebar::motion_clock;
 use crate::window::place_at::PlaceAt;
 use ardia_state::actions::{Action, GroupPatch};
@@ -383,7 +384,7 @@ pub(crate) fn selected_chip_lift(
     floating: bool,
 ) -> ardia_theme::FaviconLift {
     let fills = selected_fills(&look.p, band, container, floating);
-    row_look::favicon_lift_on(look, favicon, row_look::surfaces_under(look, &fills))
+    row_look::favicon_lift_on(&look.p, favicon, row_look::surfaces_under(look, &fills))
 }
 
 fn floating_tab_border(p: &crate::look::Palette) -> Hsla {
@@ -1449,13 +1450,11 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
             .when(marks.icon_dimmed(), |this| {
                 this.opacity(marks.icon_opacity(&lift))
             })
-            .children(row_look::favicon_chip(&lift, FAVICON))
-            .child(crate::media::tab_badges::with_badges(
-                c,
-                tab,
-                FAVICON,
-                render_favicon(&favicon, FAVICON, c.p),
-            ))
+            .map(|this| {
+                let (chip, glyph) = dusk_look::lifted_parts(&lift, &favicon, FAVICON, tab, c.p);
+                let badges = crate::media::tab_badges::with_badges(c, tab, FAVICON, glyph);
+                this.children(chip).child(badges)
+            })
             .when(
                 compact && speaker_frame.visible() && c.host.tab_capture(&tab.id).is_none(),
                 |this| {
@@ -1729,8 +1728,7 @@ fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
                         .when(marks.icon_dimmed(), |this| {
                             this.opacity(marks.icon_opacity(&lift))
                         })
-                        .children(row_look::favicon_chip(&lift, FAVICON))
-                        .child(render_favicon(&favicon, FAVICON, c.p))
+                        .children(lifted_favicon(&lift, &favicon, FAVICON, tab, c.p))
                 })
                 .child(
                     div()
@@ -2458,8 +2456,7 @@ fn dock_face_glyph(c: &Chrome, tab: &Tab, active: bool) -> AnyElement {
             .when(marks.icon_dimmed(), |this| {
                 this.opacity(marks.icon_opacity(&lift))
             })
-            .children(row_look::favicon_chip(&lift, FAVICON))
-            .child(render_favicon(&favicon, FAVICON, c.p))
+            .children(lifted_favicon(&lift, &favicon, FAVICON, tab, c.p))
             .into_any_element();
     }
     let tokens = crate::sidebar::row_look::tokens_of(c);

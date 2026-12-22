@@ -34,7 +34,7 @@ pub(super) fn tile_art(c: &Chrome, tab: &Tab, width: f32) -> TileArt {
         let glyph = match &letters {
             Some(letters) => letter_face(&look, style.tokens, letters.clone(), w, active, asleep),
             None => {
-                let side = look.icon_points(16.);
+                let side = super::dusk_look::tile_icon_side(&look);
                 tile_glyph(
                     &look,
                     w,

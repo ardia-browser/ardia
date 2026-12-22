@@ -477,8 +477,12 @@ pub fn menu_entries(c: &Chrome, target: &MenuTarget) -> Option<Vec<MenuEntry>> {
                 .get(&window.profile_id)
                 .cloned()
                 .unwrap_or_default();
-            let entries =
-                crate::sidebar::overflow_menu::overflow_menu_with(state, window, &devices);
+            let entries = crate::sidebar::overflow_menu::overflow_entries(
+                state,
+                window,
+                &devices,
+                single_panel(target),
+            );
             if *target == MenuTarget::StripOverflow {
                 crate::sidebar::overflow_menu::counting_strip_picks(entries)
             } else {
@@ -776,7 +780,11 @@ pub(crate) use slots::customized;
 use slots::placed_menu;
 
 pub fn takes_keyboard_focus(target: &MenuTarget) -> bool {
-    matches!(target, MenuTarget::App | MenuTarget::PaneToolbar(_))
+    matches!(target, MenuTarget::App | MenuTarget::PaneToolbar(_)) || single_panel(target)
+}
+
+fn single_panel(target: &MenuTarget) -> bool {
+    matches!(target, MenuTarget::SidebarOverflow) && ardia_theme::dusk::enabled()
 }
 
 struct CachedMenu {
@@ -1319,17 +1327,8 @@ fn sync_scrolls(
     );
 }
 
-fn stacked_levels(lefts: &[f32]) -> Vec<bool> {
-    let step = MENU_WIDTH - panel::ROW_INSET - SUBMENU_OVERLAP;
-    lefts
-        .iter()
-        .enumerate()
-        .map(|(depth, left)| {
-            let parent = if depth == 0 { 0.0 } else { lefts[depth - 1] };
-            (left - parent).abs() < step - 0.5
-        })
-        .collect()
-}
+mod placement;
+use placement::{stacked_levels, submenu_lefts};
 
 const NO_ROW: usize = usize::MAX;
 
@@ -1417,38 +1416,6 @@ fn note_hover(
 
 const MENU_MARGIN: f32 = ardia_theme::tokens::space::M;
 
-fn submenu_lefts(anchor_x: f32, viewport: f32, scale: f32, depths: usize) -> Vec<f32> {
-    let width = MENU_WIDTH * scale;
-    let margin = MENU_MARGIN * scale;
-    let lo = margin;
-    let hi = (viewport - margin - width).max(lo);
-    let root_left = anchor_x.clamp(lo, hi);
-    let step = (MENU_WIDTH - panel::ROW_INSET - SUBMENU_OVERLAP) * scale;
-    let fits = |left: f32| left >= lo && left <= hi;
-    let mut parent = root_left;
-    let mut leftward: Option<bool> = None;
-    let mut lefts = Vec::with_capacity(depths);
-    for _ in 0..depths {
-        let going_left = *leftward.get_or_insert_with(|| {
-            if fits(parent + step) {
-                false
-            } else if fits(parent - step) {
-                true
-            } else {
-                parent - lo > hi - parent
-            }
-        });
-        let left = if going_left {
-            (parent - step).clamp(lo, parent.max(lo))
-        } else {
-            (parent + step).clamp(parent.min(hi), hi)
-        };
-        parent = left;
-        lefts.push((left - root_left) / scale);
-    }
-    lefts
-}
-
 fn panel_height(entries: &[MenuEntry]) -> f32 {
     entries.iter().map(entry_height).sum::<f32>() + 2.0 * panel::LIST_PADDING
 }
@@ -1490,6 +1457,7 @@ struct MenuList {
     p: Palette,
     emit: Emit,
     takes_focus: bool,
+    single_panel: bool,
     browser_owned: bool,
     placement: Option<(ardia_state::WindowId, MenuTarget)>,
 }
@@ -1601,6 +1569,13 @@ impl RenderOnce for MenuList {
             subs.push((offset, sub));
             entries = &sub.children;
         }
+        let (root_entries, root_depth) = if self.single_panel {
+            let depth = subs.len();
+            subs.clear();
+            (entries, depth)
+        } else {
+            (self.entries.as_slice(), 0)
+        };
         let lefts = submenu_lefts(
             f32::from(self.at.x),
             f32::from(viewport.width),
@@ -1642,6 +1617,7 @@ impl RenderOnce for MenuList {
             .max(panel::ROW_HEIGHT);
         let ctx = MenuCtx {
             p: self.p,
+            single_panel: self.single_panel,
             emit: self.emit,
             open,
             alternates,
@@ -1666,7 +1642,13 @@ impl RenderOnce for MenuList {
                     });
                 }
             })
-            .child(level(&ctx, &self.entries, 0, "context-menu", false));
+            .child(level(
+                &ctx,
+                root_entries,
+                root_depth,
+                "context-menu",
+                root_depth > 0,
+            ));
         for (depth, (_, sub)) in subs.iter().enumerate() {
             let (Some(&left), Some(&top)) = (lefts.get(depth), tops.get(depth)) else {
                 break;
@@ -1731,6 +1713,7 @@ fn submenu_at<'a>(entries: &'a [MenuEntry], key: &SharedString) -> Option<(f32, 
 
 struct MenuCtx {
     p: Palette,
+    single_panel: bool,
     emit: Emit,
     open: gpui::Entity<OpenPath>,
     alternates: bool,
@@ -1812,7 +1795,7 @@ fn level(
     popover(
         SharedString::from(format!("{selector}:{depth}")),
         p.glass,
-        MENU_WIDTH,
+        placement::menu_width(),
         p,
     )
     .debug_selector(move || selector.into())
@@ -2114,6 +2097,8 @@ fn submenu_row(
     let open_on_click = ctx.open.clone();
     let key_on_click = sub.key.clone();
     let keys_on_click = ctx.keys.clone();
+    let single_panel = ctx.single_panel;
+    let child_path = single_panel.then(|| [parents.clone(), vec![index, NO_ROW]].concat());
     let row = row.on_click(move |event, window, cx| {
         open_on_click.update(cx, |open, cx| {
             open.1 = None;
@@ -2129,7 +2114,12 @@ fn submenu_row(
             cx,
         );
         keys_on_click.update(cx, |keys, _| {
-            keys.submenu_pointer = Some((depth, key_on_click.clone(), pos));
+            if let Some(path) = child_path.clone() {
+                keys.path = path;
+                keys.still = Some(pos);
+            } else {
+                keys.submenu_pointer = Some((depth, key_on_click.clone(), pos));
+            }
         });
     });
     let watched = keys.clone();
@@ -2195,7 +2185,7 @@ fn submenu_row(
                     }
                 });
             }
-            if *hovered && enabled && open.read(cx).1.as_ref() != Some(&key) {
+            if !single_panel && *hovered && enabled && open.read(cx).1.as_ref() != Some(&key) {
                 let now = crate::sidebar::motion_clock::now();
                 let opening_other = open.read(cx).0.get(depth) != Some(&key);
                 let aim = if opening_other {
@@ -2896,6 +2886,41 @@ mod menu_window_tests {
         browser.keys(cx, "right");
         let help = browser.bounds(cx, "context-submenu").expect("Help");
         assert!(help.top() >= gpui::px(0.0) && help.bottom() <= gpui::px(400.0));
+    }
+
+    #[gpui::test]
+    fn dusk_sidebar_overflow_keeps_one_panel_for_history_and_tab_search(cx: &mut TestAppContext) {
+        ardia_theme::dusk::with_enabled(|| {
+            let browser = Browser::open_on(cx, ardia_state::platform::Platform::Windows);
+            let tab = browser.new_tab(cx, "https://example.com/closed");
+            browser.close_tabs(cx, vec![tab]);
+            send(
+                &browser,
+                cx,
+                Msg::Menu(Some((
+                    MenuTarget::SidebarOverflow,
+                    gpui::point(gpui::px(100.0), gpui::px(80.0)),
+                ))),
+            );
+            let closed = browser.drawn(cx, "menu-closed");
+            assert!(browser.drawn(cx, "context-menu").size.width >= gpui::px(300.0));
+            assert!(browser.bounds(cx, "menu-search").is_none());
+            move_mouse(&browser, cx, closed.center());
+            assert!(browser.bounds(cx, "context-submenu").is_none());
+            assert!(browser.bounds(cx, "menu-back:1").is_none());
+            browser.click(cx, "menu-closed");
+            browser.drawn(cx, "menu-back:1");
+            browser.drawn(cx, "menu-clearClosed");
+            assert!(browser.bounds(cx, "context-submenu").is_none());
+            assert!(browser.bounds(cx, "menu-open").is_none());
+            browser.click(cx, "menu-back:1");
+            browser.keys(cx, "right");
+            browser.drawn(cx, "menu-back:1");
+            browser.keys(cx, "escape");
+            browser.click(cx, "menu-open");
+            browser.drawn(cx, "search-tabs");
+            assert_eq!(menu_open(&browser, cx), None);
+        });
     }
 
     #[gpui::test]

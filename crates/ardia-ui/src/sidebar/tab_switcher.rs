@@ -1330,7 +1330,7 @@ pub(crate) fn tab_glyph(c: &Chrome, tab: &Tab, side: f32, color: Hsla) -> AnyEle
             .child(icon(Icon::Globe, ICON_GLOBE, color))
             .into_any_element();
     }
-    crate::primitives::favicon::render_favicon(&c.favicon(tab), side, c.p)
+    super::dusk_look::panel_favicon(&c.favicon(tab), side, tab.custom_icon.is_some(), c.p)
 }
 
 pub(crate) fn highlight_on_move(

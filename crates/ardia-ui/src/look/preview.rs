@@ -1,7 +1,7 @@
 use ardia_theme::{LookSource, ProfileColor, Theme};
 use gpui::Hsla;
 
-use super::Look;
+use super::{Look, Palette};
 use crate::primitives::theme_bridge::hsla;
 
 impl Look {
@@ -76,13 +76,24 @@ impl Look {
             .map_or((ProfileColor::Plum, None), |profile| {
                 (profile.color.preset(), profile.theme.as_ref())
             });
-        Theme::for_profile(
+        Theme::scoped(
+            false,
             color,
             custom,
             dark,
             LookSource::Utility,
             self.key.settings.adapt_text_to_color,
         )
+    }
+}
+
+impl Palette {
+    pub(crate) fn link_ink(&self, stock: Hsla) -> Hsla {
+        if self.dark && ardia_theme::dusk::enabled() {
+            self.panel_text.link
+        } else {
+            stock
+        }
     }
 }
 

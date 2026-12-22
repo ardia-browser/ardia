@@ -104,7 +104,7 @@ pub fn page_action(c: &Chrome, tab: &Tab) -> PageAction {
             action(
                 "url-bookmark",
                 "field-bookmark",
-                glyph,
+                crate::sidebar::dusk_look::bookmark_mark(glyph),
                 title,
                 "bookmarkPage",
             )

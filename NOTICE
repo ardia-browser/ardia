@@ -42,6 +42,7 @@ Ardia builds on and ships third-party software under its own licenses, including
   (third_party/liquid-glass/engine.ts and dom-snapshot.ts), draw the web Liquid Glass
   of ardia.dev's demo and of the pre-Tahoe Mac app; its glass-layer.tsx mount is adapted in
   packages/demo/src/shims/web/liquidGlass.tsx
+- Inter by The Inter Project Authors (SIL OFL 1.1, see assets/dusk/OFL.txt), https://github.com/rsms/inter
 - React Native and React Native macOS (MIT)
 - Phonon 31M (Apache-2.0), copyright Gradium, https://huggingface.co/gradium/phonon-31m-en, with its voices from
   https://huggingface.co/gradium/phonon-voices (Apache-2.0), run through Gradium's ptts package (MIT or Apache-2.0),

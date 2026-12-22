@@ -58,7 +58,11 @@ pub const fn small_window_frame(dark: bool) -> SmallWindowFrame {
 }
 
 pub fn bar_trailing(window_edge_radius: f32) -> f32 {
-    SMALL_INSET.max(window_edge_radius)
+    use crate::window::caption_buttons::{WindowFrame, platform, trailing_corner};
+    match trailing_corner::utility_width(platform(), WindowFrame::OWN) {
+        captions if captions > 0.0 => captions + SMALL_INSET,
+        _ => SMALL_INSET.max(window_edge_radius),
+    }
 }
 
 pub fn buttons_width(count: usize) -> f32 {

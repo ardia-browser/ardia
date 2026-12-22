@@ -127,7 +127,15 @@ impl PanelText {
                 foreground(label, label, &[roles.row_hover.over(group)])
             },
             supporting: foreground(roles.text_secondary, stock.text_secondary, &[group]),
-            link: foreground(roles.form_accent, stock.form_accent, &[group]),
+            link: foreground(
+                roles.form_accent,
+                if ardia_theme::dusk::enabled() {
+                    roles.form_accent
+                } else {
+                    stock.form_accent
+                },
+                &[group],
+            ),
             destructive: foreground(
                 roles.destructive,
                 stock.destructive,

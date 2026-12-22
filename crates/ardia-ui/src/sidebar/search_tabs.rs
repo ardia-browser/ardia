@@ -821,7 +821,7 @@ fn row_icon(c: &Chrome, row: &Row) -> AnyElement {
         &row.title,
     );
     let favicon = c.resolve_page_favicon(favicon, &row.url, &c.window.profile_id);
-    crate::primitives::favicon::render_favicon(&favicon, 16.0, c.p)
+    super::dusk_look::panel_favicon(&favicon, 16.0, row.icon.is_some(), c.p)
 }
 
 fn result_row(c: &Chrome, row: &Row, index: usize, selected: bool) -> AnyElement {

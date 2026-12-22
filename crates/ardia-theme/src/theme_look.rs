@@ -541,9 +541,14 @@ pub fn themed_metrics() -> Option<LookMetrics> {
 }
 
 pub fn home_sidebar_width() -> f32 {
+    let default = if crate::dusk::enabled() {
+        crate::dusk::SIDEBAR_WIDTH
+    } else {
+        crate::layout::DEFAULT_SIDEBAR_WIDTH
+    };
     crate::dev_tokens::value(crate::dev_tokens::TokenSlot::MetricsSidebarWidth)
         .or_else(|| with_look(|look| look?.sidebar_width))
-        .map_or(crate::layout::DEFAULT_SIDEBAR_WIDTH, f32::round)
+        .map_or(default, f32::round)
 }
 
 #[cfg(test)]
@@ -607,6 +612,7 @@ mod tests {
         let _inherit = Inherit;
         set_thread_look(ThreadLook::Clear);
         assert_eq!(home_sidebar_width(), crate::layout::DEFAULT_SIDEBAR_WIDTH);
+        crate::dusk::with_enabled(|| assert_eq!(home_sidebar_width(), crate::dusk::SIDEBAR_WIDTH));
         for (given, home) in [
             (236.0, 236.0),
             (236.4, 236.0),

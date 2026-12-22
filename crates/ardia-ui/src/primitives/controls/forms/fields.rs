@@ -96,7 +96,11 @@ pub(crate) fn search_box(
     input: Option<&Entity<TextInput>>,
     content: impl IntoElement,
 ) -> gpui::Div {
-    let corner = capsule(field_metrics::TEXT_HEIGHT);
+    let corner = if ardia_theme::dusk::enabled() {
+        radius::toolbar()
+    } else {
+        capsule(field_metrics::TEXT_HEIGHT)
+    };
     match input {
         Some(field) => input_box(field, p, false, corner),
         None => field_frame(p, corner),

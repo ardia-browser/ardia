@@ -89,6 +89,14 @@ fn dashes(color: gpui::Hsla) -> AnyElement {
     .into_any_element()
 }
 
+fn rule(color: gpui::Hsla) -> AnyElement {
+    if ardia_theme::dusk::enabled() {
+        div().size_full().bg(color).into_any_element()
+    } else {
+        dashes(color)
+    }
+}
+
 pub fn reveal_when(slot: gpui::Div, shown: bool) -> gpui::Div {
     slot.when(!shown, |slot| slot.w(px(0.)).overflow_hidden().opacity(0.))
 }
@@ -220,7 +228,7 @@ pub fn clear_divider(c: &Chrome, profile: &ardia_state::ProfileId, clearable: us
                 .flex_1()
                 .h(px(1.))
                 .overflow_hidden()
-                .child(dashes(c.p.divider)),
+                .child(rule(c.p.divider)),
         )
         .when(tidy || clear, |this| {
             this.child(

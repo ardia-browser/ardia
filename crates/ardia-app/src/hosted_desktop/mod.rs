@@ -94,6 +94,11 @@ pub fn start(
     config: LaunchConfig,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(!is_running(), "the app already runs on this thread");
+    if ardia_platform::OsKind::current().is_windows()
+        && std::env::var("ARDIA_DUSK").as_deref() != Ok("0")
+    {
+        ardia_theme::dusk::activate();
+    }
     crate::boot::prepare_environment(&config);
     platform::remember_own_executable();
     let instance = prepare_profile(&config)?;
@@ -117,7 +122,19 @@ pub fn start(
     let installing = coordinator.clone();
     let app = app
         .with_quit_mode(gpui::QuitMode::Explicit)
-        .run_embedded(move |cx| shell::install(cx, installing, wakes, ShellMode::Hosted));
+        .run_embedded(move |cx| {
+            if ardia_theme::dusk::enabled() {
+                cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
+                let inter = include_bytes!("../../../../assets/dusk/Inter.ttf");
+                if let Err(error) = cx
+                    .text_system()
+                    .add_fonts(vec![std::borrow::Cow::Borrowed(inter)])
+                {
+                    log::warn!("Could not load Inter: {error}");
+                }
+            }
+            shell::install(cx, installing, wakes, ShellMode::Hosted);
+        });
     HOSTED.with_borrow_mut(|slot| {
         *slot = Some(Hosted {
             instance,

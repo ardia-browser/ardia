@@ -220,7 +220,7 @@ pub struct Palette {
 impl Palette {
     pub fn canvas(&self) -> Hsla {
         if self.dark {
-            self.panel.blend(hsla(tokens::DESIGN_CANVAS_SHADE))
+            self.panel.blend(hsla(ardia_theme::dusk::canvas_shade()))
         } else {
             self.panel
         }
@@ -239,7 +239,7 @@ impl Palette {
                 role(roles)
             }
         };
-        let theme_panel = crate::primitives::controls::theme_panel_fill(treatment);
+        let theme_panel = crate::primitives::controls::theme_panel_fill(theme, treatment);
         Palette {
             page_css: register_page_css(roles),
             text: c(roles.text_primary),
@@ -658,6 +658,54 @@ mod tests {
 
     fn state() -> BrowserState {
         BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0)
+    }
+
+    #[test]
+    fn dusk_defaults_leave_web_content_and_saved_preferences_alone() {
+        ardia_theme::dusk::with_enabled(|| {
+            let state = state();
+            let settings = &state.settings;
+            assert!(state.app_dark(false));
+            assert!(!settings.adaptive_dark_mode);
+            assert_eq!(
+                settings.sidebar_side,
+                ardia_state::model::SidebarSide::Right
+            );
+            assert_eq!(
+                settings.address_bar,
+                ardia_state::settings::AddressBar::Sidebar
+            );
+            assert_eq!(settings.sidebar_width, 356.0);
+            assert!(!settings.element_outlines);
+            let saved = Settings::from_value(Some(&serde_json::json!({
+                "sidebarSide": "left", "appearance": "light", "sidebarWidth": 222
+            })));
+            assert_eq!(saved.sidebar_side, ardia_state::model::SidebarSide::Left);
+            assert_eq!(saved.appearance, Appearance::Light);
+            assert_eq!(saved.sidebar_width, 222.0);
+        });
+    }
+
+    #[test]
+    fn dusk_panels_share_one_ink_and_keep_links_readable() {
+        ardia_theme::dusk::with_enabled(|| {
+            let parsed = ardia_theme::dusk::palette();
+            let _palette = ardia_theme::theme_file::base_theme_here(parsed.roles);
+            let p = Look::new(&state(), "missing", WindowAppearance::Dark).p;
+            assert_eq!(p.theme_panel, p.popover_fill);
+            let roles = ardia_theme::theme_file::base_roles(true);
+            let contrast = |ink: Hsla, ground: RgbaColor| {
+                crate::primitives::theme_bridge::theme_color(ink)
+                    .over(ground)
+                    .contrast_ratio(ground)
+            };
+            let group = roles.group_fill.over(roles.panel);
+            for ground in [roles.panel, roles.popover_fill, group] {
+                assert!(contrast(p.panel_text.link, ground) >= 4.5, "{ground:?}");
+                assert!(contrast(p.form_accent, ground) >= 3.0, "{ground:?}");
+            }
+            assert!(roles.on_accent.contrast_ratio(roles.form_accent) >= 4.5);
+        });
     }
 
     #[test]

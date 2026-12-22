@@ -253,10 +253,10 @@ fn preview(shown: &ShownLook, top: bool, right: bool) -> AnyElement {
 }
 
 pub(super) fn preview_page_fill(dark: bool) -> Hsla {
-    let roles = ardia_theme::tokens::roles(dark);
+    let roles = ardia_theme::dusk::surface_roles(dark);
     let panel = hsla(roles.panel);
     if dark {
-        panel.blend(hsla(ardia_theme::tokens::DESIGN_CANVAS_SHADE))
+        panel.blend(hsla(ardia_theme::dusk::canvas_shade()))
     } else {
         panel.blend(hsla(roles.group_fill))
     }

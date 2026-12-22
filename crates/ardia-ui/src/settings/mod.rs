@@ -16,6 +16,7 @@ pub mod keyword_phrases;
 mod leaving_key;
 pub(crate) mod memo;
 pub mod mini_window;
+mod nav_look;
 mod navigation;
 pub mod panes;
 mod platform_rows;
@@ -55,7 +56,7 @@ use crate::primitives::icons::Icon;
 use crate::primitives::reveal_highlight;
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::tokens::typography::TextRole;
-use crate::primitives::tokens::{line_height, radius, space, type_size};
+use crate::primitives::tokens::{line_height, space, type_size};
 use crate::primitives::{controls::NavigationCapsule, list::ListRow};
 use crate::settings::rows::Pane;
 use crate::store_link::StoreLink;
@@ -2288,28 +2289,7 @@ impl SettingsWindowView {
                     .selected(*pane == self.pane)
                     .height(PANE_ROW_HEIGHT)
                     .on_press_in(self.emit.on(Msg::SettingsPane(index)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(PANE_TILE))
-                            .rounded(px(radius::badge()))
-                            .bg(crate::primitives::theme_bridge::hsla(
-                                pane.tint().spec().swatch,
-                            ))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(crate::icon_picker::symbols::symbol(
-                                &*self.host,
-                                pane.symbol(),
-                                PANE_SYMBOL,
-                                PANE_TILE,
-                                crate::icon_picker::symbols::SymbolWeight::Semibold,
-                                crate::primitives::theme_bridge::hsla(
-                                    ardia_theme::RgbaColor::WHITE,
-                                ),
-                            )),
-                    )
+                    .child(nav_look::pane_icon(self, *pane, *pane == self.pane))
                     .child(pane.label());
                 div()
                     .debug_selector(move || format!("settings-pane:{}", pane.title()))
@@ -2569,7 +2549,7 @@ impl SettingsWindowView {
         let searching = !self.query.trim().is_empty();
         crate::sidebar::header::window_drag(div())
             .id("settings-nav")
-            .bg(self.look.p.canvas().blend(self.look.p.group_fill))
+            .bg(nav_look::ground(&self.look.p))
             .flex_none()
             .w(px(NAV_WIDTH))
             .h_full()
@@ -2611,6 +2591,7 @@ impl SettingsWindowView {
             .on_mouse_down(MouseButton::Left, |event, window, _| {
                 crate::sidebar::header::titlebar_press(event, window)
             })
+            .children(nav_look::title_ground(&p))
             .child(NavigationCapsule {
                 id: "settings-navigation",
                 p,
@@ -2633,8 +2614,8 @@ impl SettingsWindowView {
                     .apply(div())
                     .debug_selector(|| "settings-title".into())
                     .absolute()
-                    .left(px(TITLEBAR * 2.))
-                    .right(px(TITLEBAR * 2.))
+                    .left(px(nav_look::title_inset()))
+                    .right(px(nav_look::title_inset()))
                     .h_full()
                     .flex()
                     .items_center()

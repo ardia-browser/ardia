@@ -458,7 +458,7 @@ fn pill_face_with_id(
     } else {
         p.theme_panel
     };
-    let lift = row_look::favicon_lift_on(look, favicon, row_look::surfaces_under(look, &[fill]));
+    let lift = row_look::favicon_lift_on(p, favicon, row_look::surfaces_under(look, &[fill]));
     let arrow_ink = if look.glass { p.text } else { p.icon };
     pill_surface(element_id, look.glass, HEIGHT, PAD_LEFT, PAD_RIGHT, p)
         .a11y_button(match side {

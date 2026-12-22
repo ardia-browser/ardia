@@ -418,7 +418,7 @@ impl super::PushButton {
             .cursor_pointer()
             .text_size(px(TypeSize::Caption.points()))
             .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(p.accent)
+            .text_color(p.link_ink(p.accent))
             .hover(|s| s.underline())
             .child(crate::i18n::t(label))
     }

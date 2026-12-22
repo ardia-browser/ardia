@@ -1,5 +1,5 @@
 use super::controls::CommandOptionLook;
-use super::favicon::{favicon_of, render_favicon, resolve_page_favicon};
+use super::favicon::{favicon_of, resolve_page_favicon};
 use super::icons::{Icon, icon};
 use super::list::ListRow;
 use super::theme_bridge::hsla;
@@ -138,9 +138,10 @@ pub fn leading(
             ..
         } => {
             let shown = favicon_of(url, favicon.as_deref(), None, title);
-            render_favicon(
+            crate::sidebar::dusk_look::panel_favicon(
                 &resolve_page_favicon(shown, url, host, profile),
                 ROW_ICON_BOX,
+                false,
                 p,
             )
         }

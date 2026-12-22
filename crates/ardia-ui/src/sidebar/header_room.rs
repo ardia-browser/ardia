@@ -4,12 +4,15 @@ use super::{
 };
 use crate::primitives::tokens::{Curve, Tween, duration};
 use crate::sidebar::header::{
-    DOWNLOADS_GAP, DOWNLOADS_SIZE, HEADER_RIGHT, INDICATOR_ICON_WIDTH, INDICATOR_X,
-    indicator_wanted,
+    DOWNLOADS_GAP, DOWNLOADS_SIZE, FULL_SCREEN_TOGGLE_X, HEADER_RIGHT, INDICATOR_ICON_WIDTH,
+    INDICATOR_X, TOOLS_BUTTON, TOOLS_EDGE, TOOLS_PITCH, indicator_wanted,
 };
-use crate::window::caption_buttons::{CORNER_INSET, Spot, corner_room, placement, platform};
+use crate::window::caption_buttons::{
+    CORNER_INSET, MOST_CONTROLS, Spot, corner_room, placement, platform, trailing_corner,
+};
 use crate::window::chrome::Chrome;
 use crate::window::layout::ChromeLayout;
+use ardia_theme::layout::{lights::CENTER, sidebar::HEADER};
 
 fn downloads_room(downloads_in_header: bool) -> f32 {
     if downloads_in_header {
@@ -40,7 +43,32 @@ pub fn centred_leading(update_width: f32, downloads_in_header: bool) -> f32 {
     HEADER_RIGHT + trailing_width(update_width, downloads_in_header)
 }
 
+pub(crate) fn caption_share(layout: &ChromeLayout) -> Option<(f32, f32)> {
+    if !trailing_corner::drawn()
+        || !layout.trailing
+        || layout.sidebar_width < ardia_theme::layout::SIDEBAR_MIN_WIDTH
+        || layout.window_frame.full_screen
+        || layout.controls.is_none()
+    {
+        return None;
+    }
+    let width = layout.sidebar_width;
+    let edges = FULL_SCREEN_TOGGLE_X + TOOLS_EDGE + TOOLS_BUTTON / 2.0;
+    let nav = (width / 2.0)
+        .clamp(edges + TOOLS_BUTTON, edges + 3.0 * TOOLS_PITCH)
+        .min(width - 24.0 * MOST_CONTROLS as f32 + TOOLS_EDGE);
+    let button = ((width - nav) / MOST_CONTROLS as f32)
+        .floor()
+        .clamp(24.0, HEADER);
+    Some((nav, button))
+}
+
 pub fn corner_over_peek(layout: &ChromeLayout) -> Option<[f32; 2]> {
+    if trailing_corner::drawn() {
+        let (_, button) = caption_share(layout).filter(|_| !layout.sidebar_shows_address())?;
+        let row = layout.header - (HEADER - CENTER[1]);
+        return Some([MOST_CONTROLS as f32 * button, row]);
+    }
     if !layout.trailing || layout.sidebar.is_some() || layout.peek.is_none() {
         return None;
     }

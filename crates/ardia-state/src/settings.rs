@@ -335,7 +335,7 @@ macro_rules! settings {
 
         impl Default for Settings {
             fn default() -> Self {
-                Settings { $($field: $default,)+ extra: Fields::new() }
+                crate::dusk_defaults::over(Settings { $($field: $default,)+ extra: Fields::new() })
             }
         }
 

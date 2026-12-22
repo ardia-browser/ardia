@@ -511,7 +511,13 @@ pub fn hover_card_frame<E: Styled>(
     }
 }
 
-pub(crate) fn theme_panel_fill(treatment: &ardia_theme::WindowTreatment) -> gpui::Hsla {
+pub(crate) fn theme_panel_fill(
+    theme: &ardia_theme::Theme,
+    treatment: &ardia_theme::WindowTreatment,
+) -> gpui::Hsla {
+    if theme.dark() && theme.custom.is_none() && ardia_theme::dusk::enabled() {
+        return crate::primitives::theme_bridge::hsla(theme.roles.popover_fill);
+    }
     let size = crate::primitives::theme_bridge::NOMINAL_BACKDROP_SIZE;
     crate::window::backdrop_fallback::FallbackBackdrop {
         spec: crate::primitives::theme_bridge::backdrop_spec(treatment, true),

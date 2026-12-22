@@ -28,6 +28,7 @@ use crate::primitives::unread::unread_count;
 use crate::sidebar::away_title;
 use crate::sidebar::drag::{self, DragKind, DropContext, DropSpot, Ghost, RowTarget};
 use crate::sidebar::drag_motion;
+use crate::sidebar::dusk_look::lifted_favicon;
 use crate::sidebar::hover_card;
 use crate::sidebar::list_motion;
 use crate::sidebar::row_look::{self, RowFill};
@@ -465,8 +466,7 @@ fn icon_face(
         .when(marks.icon_dimmed(), |this| {
             this.opacity(marks.icon_opacity(&lift))
         })
-        .children(row_look::favicon_chip(&lift, size))
-        .child(render_favicon(favicon, size, c.p))
+        .children(lifted_favicon(&lift, favicon, size, tab, c.p))
         .children(row_look::engine_mark(c, tab, size));
     let resettable =
         !matches!(&tab.pin, Some(pin) if pin.is_tile()) && hover_card::away_from_pin(tab);
@@ -1737,8 +1737,7 @@ fn split_pane(
                     .when(marks.icon_dimmed(), |this| {
                         this.opacity(marks.icon_opacity(&lift))
                     })
-                    .children(row_look::favicon_chip(&lift, icon_size))
-                    .child(render_favicon(&favicon, icon_size, c.p)),
+                    .children(lifted_favicon(&lift, &favicon, icon_size, tab, c.p)),
             )
         })
         .when(leads.speaker, |this| {

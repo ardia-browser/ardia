@@ -171,6 +171,7 @@ pub struct IconButton {
     icon: Icon,
     glyph: f32,
     square: f32,
+    cell: Option<[f32; 2]>,
     radius: f32,
     color: Hsla,
     custom_color: bool,
@@ -322,6 +323,7 @@ impl IconButton {
             icon,
             glyph: ROW_GLYPH,
             square: icon_button::TOOLBAR.box_size,
+            cell: None,
             radius: radius::toolbar().min(capsule(icon_button::TOOLBAR.box_size)),
             color: p.icon,
             custom_color: false,
@@ -422,6 +424,12 @@ impl IconButton {
     pub fn glyph(mut self, glyph: f32) -> Self {
         self.glyph = glyph;
         self
+    }
+
+    pub fn titlebar_cell(self, width: f32, height: f32, radius: f32, drop: f32) -> Self {
+        let mut cell = self.square(width, radius);
+        cell.cell = Some([height, drop]);
+        cell
     }
 
     pub fn square(mut self, square: f32, radius: f32) -> Self {
@@ -563,6 +571,9 @@ impl IconButton {
             .relative()
             .flex_none()
             .size(px(self.square))
+            .when_some(self.cell, |this, [height, drop]| {
+                this.h(px(height)).pt(px(drop))
+            })
             .rounded(px(self.radius))
             .flex()
             .items_center()

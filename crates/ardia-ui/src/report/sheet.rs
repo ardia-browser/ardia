@@ -376,7 +376,7 @@ impl ReportSheetView {
                     .child(
                         TextRole::BodyEmphasis
                             .apply(div())
-                            .text_color(p.form_accent)
+                            .text_color(p.link_ink(p.form_accent))
                             .child(crate::i18n::t("Preview")),
                     )
                     .child(symbol(

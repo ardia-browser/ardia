@@ -43,10 +43,11 @@ impl RenderOnce for NavigationCapsule {
                 return view.into_any_element();
             }
         }
+        let plain = ardia_theme::dusk::enabled();
         let button = |index: usize, glyph, selector| {
             let navigate = self.on_navigate.clone();
             div()
-                .size(px(height))
+                .size(px(if plain { size.box_size } else { height }))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -54,7 +55,7 @@ impl RenderOnce for NavigationCapsule {
                     IconButton::new((self.id, index), glyph, &self.p)
                         .selector(selector)
                         .size(size)
-                        .capsule()
+                        .map(|button| if plain { button } else { button.capsule() })
                         .disabled(!self.enabled[index])
                         .tooltip(self.labels[index], &self.p)
                         .on_click(move |_, window, cx| navigate(index, window, cx)),
@@ -63,8 +64,7 @@ impl RenderOnce for NavigationCapsule {
         div()
             .flex_none()
             .flex()
-            .rounded_full()
-            .bg(self.p.prompt_fill)
+            .when(!plain, |this| this.rounded_full().bg(self.p.prompt_fill))
             .child(button(0, Icon::ChevronLeft, "settings-back"))
             .child(button(1, Icon::ChevronRight, "settings-forward"))
             .into_any_element()

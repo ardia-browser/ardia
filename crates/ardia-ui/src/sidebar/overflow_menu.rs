@@ -305,9 +305,18 @@ pub fn overflow_menu_with(
     window: &BrowserWindow,
     devices: &[crate::sync_api::RemoteTabs],
 ) -> Vec<MenuEntry> {
+    overflow_entries(state, window, devices, false)
+}
+
+pub(crate) fn overflow_entries(
+    state: &BrowserState,
+    window: &BrowserWindow,
+    devices: &[crate::sync_api::RemoteTabs],
+    single_panel: bool,
+) -> Vec<MenuEntry> {
     let order = sections_of(state, window.id.as_str()).ordered_tabs();
     let active = state.active_tab(window.id.as_str()).map(|t| t.id.clone());
-    let open: Vec<MenuEntry> = order
+    let open = order
         .iter()
         .filter_map(|id| state.tab(id.as_str()))
         .map(|tab| {
@@ -319,8 +328,29 @@ pub fn overflow_menu_with(
             .checked(active.as_ref() == Some(&tab.id))
             .msg(Msg::SwitchToTab(tab.id.clone()))
             .entry()
-        })
-        .collect();
+        });
+    let mut entries = Vec::new();
+    if single_panel {
+        entries.push(
+            MenuItem::new("open", "Open Tabs")
+                .symbol("square.stack")
+                .shortcut(hint(state, "searchTabs"))
+                .msg(Msg::command("searchTabs"))
+                .entry(),
+        );
+    } else {
+        entries.extend([
+            MenuItem::new("search", "Search Tabs…")
+                .symbol("magnifyingglass")
+                .shortcut(hint(state, "searchTabs"))
+                .msg(Msg::command("searchTabs"))
+                .entry(),
+            MenuEntry::Separator,
+            MenuEntry::submenu("open", "Open Tabs", None, open.collect())
+                .symbol("square.stack")
+                .enabled(!order.is_empty()),
+        ]);
+    }
     let history = history_entries(state, window);
     let history_enabled = !history.is_empty();
     let history = if history.is_empty() {
@@ -336,37 +366,28 @@ pub fn overflow_menu_with(
     if !duplicates.is_empty() {
         close_duplicates = close_duplicates.msg(Msg::command("closeDuplicateTabs"));
     }
-    vec![
-        MenuItem::new("search", "Search Tabs…")
-            .symbol("magnifyingglass")
-            .shortcut(hint(state, "searchTabs"))
-            .msg(Msg::command("searchTabs"))
-            .entry(),
-        MenuEntry::Separator,
-        MenuEntry::submenu("open", "Open Tabs", None, open)
-            .symbol("square.stack")
-            .enabled(!order.is_empty()),
-    ]
-    .into_iter()
-    .chain(synced_devices_entry(&window.profile_id, devices))
-    .chain([
-        MenuEntry::submenu("closed", "Recently Closed", None, history)
-            .symbol("clock.arrow.circlepath")
-            .enabled(history_enabled),
-        MenuEntry::Separator,
-        MenuItem::new("clean", "Clean Up Tabs")
-            .symbol("wand.and.stars")
-            .shortcut(hint(state, "cleanUpTabs"))
-            .msg(Msg::command("cleanUpTabs"))
-            .entry(),
-        close_duplicates.entry(),
-        MenuItem::new("closeAll", "Close All Tabs")
-            .symbol("xmark")
-            .shortcut(hint(state, "closeAllTabs"))
-            .msg(Msg::command("closeAllTabs"))
-            .entry(),
-    ])
-    .collect()
+    entries
+        .into_iter()
+        .chain(synced_devices_entry(&window.profile_id, devices))
+        .chain([
+            MenuEntry::submenu("closed", "Recently Closed", None, history)
+                .symbol("clock.arrow.circlepath")
+                .enabled(history_enabled),
+            MenuEntry::Separator,
+            MenuItem::new("clean", "Clean Up Tabs")
+                .symbol("wand.and.stars")
+                .shortcut(hint(state, "cleanUpTabs"))
+                .msg(Msg::command("cleanUpTabs"))
+                .entry(),
+            close_duplicates.entry(),
+            MenuItem::new("closeAll", "Close All Tabs")
+                .destructive(single_panel)
+                .symbol("xmark")
+                .shortcut(hint(state, "closeAllTabs"))
+                .msg(Msg::command("closeAllTabs"))
+                .entry(),
+        ])
+        .collect()
 }
 
 #[cfg(test)]

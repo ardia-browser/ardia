@@ -28,9 +28,9 @@ pub fn strip_left(frame: WindowFrame, menu: bool) -> f32 {
 }
 
 pub fn full_screen_menu_right(frame: WindowFrame) -> f32 {
-    use crate::window::caption_buttons::{caption_metrics_of, control_center, platform};
+    use crate::window::caption_buttons::{control_center, menu_metrics, platform};
     control_center(ardia_theme::layout::lights::TOP_STRIP_CENTER, 0, frame)[0]
-        + caption_metrics_of(platform()).button / 2.0
+        + menu_metrics(platform(), frame).button / 2.0
 }
 
 pub fn strip_right(controls: f32) -> f32 {

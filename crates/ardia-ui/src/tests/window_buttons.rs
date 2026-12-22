@@ -77,7 +77,7 @@ impl Row<'_> {
             );
             assert!(
                 (a.center().y - b.center().y).abs() < gpui::px(1.0),
-                "{}: {} and {} share a row",
+                "{}: {} {a:?} and {} {b:?} share a row",
                 self.case,
                 names[0],
                 names[1]
@@ -93,6 +93,44 @@ fn middle(browser: &Browser, cx: &mut TestAppContext) -> Pixels {
 
 fn sidebar_right(browser: &Browser, cx: &mut TestAppContext) -> Pixels {
     browser.drawn(cx, "sidebar-header").right()
+}
+
+#[gpui::test]
+fn dusk_windows_captions_follow_navigation_to_the_right_edge(cx: &mut TestAppContext) {
+    ardia_theme::dusk::with_enabled(|| {
+        let _platform = super::support::DrawnPlatform::on(cx, Platform::Windows);
+        let browser = Browser::open(cx);
+        for width in [160, 190, 240, 320, 356, 400] {
+            super::support::apply_settings_and_redraw(
+                &browser,
+                cx,
+                SettingsPatch::new()
+                    .set("sidebarSide", "right")
+                    .set("addressBar", "sidebar")
+                    .set("sidebarWidth", width),
+            );
+            let row = Row {
+                browser: &browser,
+                case: format!("Dusk {width}"),
+            };
+            let mut shown = vec!["arc-sidebar-toggle"];
+            shown.extend(NAV.into_iter().filter(|s| browser.bounds(cx, s).is_some()));
+            assert!(shown.contains(&"arc-reload"));
+            if width >= 320 {
+                assert_eq!(&shown[1..], NAV);
+            }
+            shown.push("app-menu");
+            shown.extend(CAPTIONS);
+            row.left_to_right(cx, &shown);
+            let close = row.at(cx, "caption-close");
+            assert_eq!(close.right(), sidebar_right(&browser, cx));
+            assert_eq!(close.top(), gpui::px(0.0));
+            assert!(close.size.width >= gpui::px(24.0));
+            if width >= 356 {
+                assert_eq!(close.size.width, gpui::px(46.0));
+            }
+        }
+    });
 }
 
 #[gpui::test]

@@ -123,12 +123,14 @@ pub struct PointerWatch {
     pub trailing: bool,
     pub width: f32,
     pub height: f32,
+    pub top: f32,
 }
 
 impl PointerWatch {
     pub fn over(&self, x: f32, y: f32) -> bool {
         let slack = if self.holding { EDGE_REACH } else { 0.0 };
-        if y < -slack || y >= self.height + slack {
+        let top = if self.holding { -slack } else { self.top };
+        if y < top || y >= self.height + slack {
             return false;
         }
         let column = if self.holding {
@@ -529,8 +531,8 @@ pub fn edge_watch(
         move |_, window, _| {
             if over_page == EdgeStripOverPages::InputRegion {
                 let strip = gpui::Bounds::new(
-                    gpui::point(px(watch.strip_left()), px(0.0)),
-                    gpui::size(px(watch.band), px(watch.height)),
+                    gpui::point(px(watch.strip_left()), px(watch.top)),
+                    gpui::size(px(watch.band), px(watch.height - watch.top)),
                 );
                 window.insert_hitbox(strip, gpui::HitboxBehavior::Normal);
             }
@@ -582,9 +584,9 @@ pub fn edge_watch(
     div()
         .absolute()
         .left(px(watch.strip_left()))
-        .top(px(0.0))
+        .top(px(watch.top))
         .w(px(watch.band))
-        .h(px(watch.height))
+        .h(px(watch.height - watch.top))
         .child(crate::content::web_slot::page_hole(0.0))
         .child(listener)
         .into_any_element()
@@ -610,6 +612,7 @@ mod tests {
             trailing: false,
             width: 1000.0,
             height: 700.0,
+            top: 0.0,
         }
     }
 
@@ -1060,6 +1063,7 @@ mod tests {
             trailing: false,
             width: 1000.0,
             height: 600.0,
+            top: 0.0,
         };
         assert!(leading.left_past_outer_edge(-4.0, 300.0));
         assert!(leading.left_past_outer_edge(-80.0, 300.0));

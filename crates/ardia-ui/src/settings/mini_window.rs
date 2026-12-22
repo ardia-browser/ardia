@@ -567,7 +567,7 @@ pub fn tab_layout(p: &Palette, top: bool, right: bool) -> AnyElement {
 
 pub fn mode(theme: &ardia_theme::Theme, corners: (f32, f32)) -> AnyElement {
     let page = super::theme_section::preview_page_fill(theme.dark());
-    let window = hsla(theme.window_tint[0]);
+    let window = super::nav_look::preview_ground(theme);
     let line = hsla(theme.sidebar_ink().roles.row_selected);
     MiniWindow::new(
         Layout::Side,

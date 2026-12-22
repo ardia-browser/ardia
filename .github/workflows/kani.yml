@@ -100,13 +100,16 @@ jobs:
             /rust-toolchain.toml
             /apps/browser/official-plugins.json
             /crates/
+            /engine/ardiacore/src/ardia/core/
             /engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js
+            /engine/chromium/src/chrome/browser/ardia/
             /extras/plugins/opencode-sidechat/plugin.json
             /extras/plugins/zen-tiling-shell/plugin.json
             /packages/core-rs/
             /packages/core/src/bangList.json
             /packages/core/src/tlds.ts
             /scripts/ci/kani*
+            /scripts/lib/cargo-path.sh
             /scripts/linux/rpm/
             /scripts/release/windows-feeds.sh
             /scripts/windows/sign-update.mjs

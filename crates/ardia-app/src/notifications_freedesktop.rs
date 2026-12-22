@@ -1199,14 +1199,15 @@ async fn withdrawals_loop(
                     .filter_map(|(&server, &at)| (at <= now).then_some(server))
                     .collect();
                 due_servers.sort_unstable();
-                let owner = state.service.lock().owner.clone();
+                let service = state.service.lock();
                 let mut tracked = state.tracked.lock();
                 for server in due_servers {
                     if tracked.closing_requests.contains_key(&server) {
                         due.remove(&server);
                         continue;
                     }
-                    let Some(owner) = owner
+                    let Some(owner) = service
+                        .owner
                         .clone()
                         .filter(|_| tracked.withdrawals.contains_key(&server))
                     else {
@@ -3246,6 +3247,26 @@ mod tests {
         env.tracked(Desktop).queue_withdrawal(42, "new".into());
         withdrawals.schedule(Desktop, Instant::now());
         replacement.close_in(SHORT_WAIT, 42);
+        env.wait_withdrawals(Desktop);
+    }
+
+    #[test]
+    fn the_service_owner_cannot_change_while_a_close_is_being_claimed() {
+        let env = Env::single(Desktop, false);
+        let conn = env.conn();
+        env.adopt(&conn, Desktop);
+        let mut withdrawals =
+            Withdrawals::start(env.notifier.shared.clone(), Arc::default(), conn).unwrap();
+        let service = &env.notifier.shared.state(Desktop).service;
+        std::thread::scope(|scope| {
+            let mut tracked = env.tracked(Desktop);
+            tracked.queue_withdrawal(42, "closing".into());
+            scope.spawn(|| withdrawals.schedule_servers(Desktop, &[42], Instant::now()));
+            wait_until(CALL_WAIT, || service.is_locked());
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(service.is_locked());
+        });
+        env.heard.close(42);
         env.wait_withdrawals(Desktop);
     }
 

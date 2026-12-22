@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { requirePackage } from "../lib/packages.cjs";
 
 const YAML = requirePackage("yaml");
+
 const here = dirname(fileURLToPath(import.meta.url));
 const workflow = YAML.parse(readFileSync(join(here, "../../.github/workflows/agent-check.yml"), "utf8"));
 const job = workflow.jobs.run;

@@ -57,7 +57,8 @@ async function download(target, attempts = 3) {
       if (signal.aborted) break;
     }
   }
-  throw new OfflineError(`couldn't download uBlock Origin ${UBLOCK_VERSION} (${reasons.join(", ")})`);
+  const DownloadError = process.env.CI ? Error : OfflineError;
+  throw new DownloadError(`couldn't download uBlock Origin ${UBLOCK_VERSION} (${reasons.join(", ")})`);
 }
 
 export async function verifiedZip(root = ROOT) {

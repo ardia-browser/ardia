@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -65,24 +65,42 @@ esac
   for (const file of [zip, `${zip}.part`, join(vendor, "ubo", ".version")]) assert.equal(existsSync(file), false);
 });
 
-test("the release, asset fallback and retry wait share one download deadline", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "ubo-offline-"));
+test("the test downloader removes corrupt fallback bytes from its cache", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ubo-corrupt-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const deadline = new AbortController();
-  const timers = t.mock.method(AbortSignal, "timeout", (ms) => {
-    assert.equal(ms, 60_000);
-    return deadline.signal;
-  });
-  const requests = t.mock.method(globalThis, "fetch", async (url, { signal }) => {
-    assert.equal(signal, deadline.signal);
+  const repo = pinOf(sources.ardiacore, "UBO_REPO");
+  const id = pinOf(sources.ardiacore, "UBO_ASSET_ID");
+  t.mock.method(globalThis, "fetch", async (url, options) => {
     if (url.startsWith("https://github.com/")) return new Response(null, { status: 403 });
-    setImmediate(() => deadline.abort());
-    return new Response(null, { status: 503 });
+    assert.equal(url, `https://api.github.com/repos/${repo}/releases/assets/${id}`);
+    assert.equal(options.headers.Accept, "application/octet-stream");
+    return new Response("corrupt");
   });
-  await assert.rejects(verifiedZip(root), OfflineError);
-  assert.equal(timers.mock.callCount(), 1);
-  assert.equal(requests.mock.callCount(), 2);
+  await assert.rejects(verifiedZip(root), { constructor: Error, message: /downloaded with SHA-256/ });
+  assert.deepEqual(readdirSync(join(root, "apps/browser/node_modules/.cache/ublock")), []);
 });
+
+for (const ci of [false, true]) {
+  test(`the shared download deadline ${ci ? "fails CI" : "allows an offline skip locally"}`, async (t) => {
+    t.mock.property(process, "env", { ...process.env, CI: ci ? "true" : "" });
+    const root = mkdtempSync(join(tmpdir(), "ubo-offline-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const deadline = new AbortController();
+    const timers = t.mock.method(AbortSignal, "timeout", (ms) => {
+      assert.equal(ms, 60_000);
+      return deadline.signal;
+    });
+    const requests = t.mock.method(globalThis, "fetch", async (url, { signal }) => {
+      assert.equal(signal, deadline.signal);
+      if (url.startsWith("https://github.com/")) return new Response(null, { status: 403 });
+      setImmediate(() => deadline.abort());
+      return new Response(null, { status: 503 });
+    });
+    await assert.rejects(verifiedZip(root), { constructor: ci ? Error : OfflineError, message: /HTTP 503/ });
+    assert.equal(timers.mock.callCount(), 1);
+    assert.equal(requests.mock.callCount(), 2);
+  });
+}
 
 test("the patched uBlock Origin passes details.requestId to browser.dns.resolve", async (t) => {
   let zip;

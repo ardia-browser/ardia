@@ -723,6 +723,12 @@ int main() {
             after,
             'only a normal window that can never show its location bar waits',
         )
+        self.assertIn(
+            '      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_BODY_3_EMPHASIS);\n'
+            '  size_t index = ',
+            after,
+            'the icons keep the label font Init gave them',
+        )
         unbuilt = after[after.index('  if (!unbuilt_content_setting_models_.empty()) {'):]
         unbuilt = unbuilt[: unbuilt.index('    return visibility_changed;\n  }')]
         self.assertEqual(

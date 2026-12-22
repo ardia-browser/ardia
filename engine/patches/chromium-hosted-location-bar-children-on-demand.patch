@@ -57,7 +57,7 @@
  
 +void LocationBarView::BuildContentSettingViews() {
 +  const gfx::FontList& font_list = views::TypographyProvider::Get().GetFont(
-+      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);
++      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_BODY_3_EMPHASIS);
 +  size_t index = GetIndexOf(selected_keyword_view_.get()).value() + 1;
 +  for (auto& model : unbuilt_content_setting_models_) {
 +    auto image_view = std::make_unique<ContentSettingImageView>(

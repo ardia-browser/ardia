@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -105,9 +106,11 @@ enum class ToastOutcome {
 data class ToastAction(
     val title: String,
     val perform: () -> Unit,
-) {
-    override fun equals(other: Any?): Boolean = other is ToastAction && other.title == title
-    override fun hashCode(): Int = title.hashCode()
+)
+
+enum class ToastHoldReason {
+    Drag,
+    Lifecycle,
 }
 
 @Immutable
@@ -139,6 +142,7 @@ data class ArdiaToast(
 class ToastCenter(
     private val scope: CoroutineScope,
     private val sleep: suspend (Long) -> Unit = { delay(it) },
+    private val resolveTimeout: (Long, Boolean) -> Long = { base, _ -> base },
     private val onHaptic: (ToastOutcome) -> Unit = {},
 ) {
     var current by mutableStateOf<ArdiaToast?>(null)
@@ -150,40 +154,55 @@ class ToastCenter(
     var generation by mutableIntStateOf(0)
         private set
 
+    private val queue = ArrayDeque<ArdiaToast>()
+    private val holds = mutableSetOf<ToastHoldReason>()
     private var timer: Job? = null
 
     fun show(toast: ArdiaToast) {
-        val isUpdate = current?.key == toast.key
-        current = toast
-        generation += 1
-        val outcome = toast.outcome
-        if (outcome != null && !isUpdate) onHaptic(outcome)
-        if (!isHeld) startTimer()
+        val active = current
+        if (active == null) {
+            present(toast, isUpdate = false)
+            return
+        }
+        if (active.key == toast.key) {
+            present(toast, isUpdate = true)
+            return
+        }
+        val queuedIndex = queue.indexOfFirst { it.key == toast.key }
+        if (queuedIndex >= 0) {
+            queue[queuedIndex] = toast
+        } else {
+            queue.addLast(toast)
+        }
     }
 
     fun dismiss() {
         timer?.cancel()
         timer = null
-        isHeld = false
-        current = null
+        holds.remove(ToastHoldReason.Drag)
+        isHeld = holds.isNotEmpty()
+        advance()
     }
 
     fun dismiss(key: String) {
-        if (current?.key != key) return
-        dismiss()
+        if (current?.key == key) {
+            dismiss()
+            return
+        }
+        queue.removeAll { it.key == key }
     }
 
-    fun hold() {
-        if (current == null) return
+    fun hold(reason: ToastHoldReason = ToastHoldReason.Drag) {
+        holds.add(reason)
         isHeld = true
         timer?.cancel()
         timer = null
     }
 
-    fun release() {
-        if (!isHeld) return
-        isHeld = false
-        if (current != null) startTimer()
+    fun release(reason: ToastHoldReason = ToastHoldReason.Drag) {
+        if (!holds.remove(reason)) return
+        isHeld = holds.isNotEmpty()
+        if (!isHeld && current != null) startTimer()
     }
 
     fun runAction() {
@@ -192,15 +211,33 @@ class ToastCenter(
         action.perform()
     }
 
+    private fun present(toast: ArdiaToast, isUpdate: Boolean) {
+        current = toast
+        generation += 1
+        val outcome = toast.outcome
+        if (outcome != null && !isUpdate) onHaptic(outcome)
+        if (!isHeld) startTimer()
+    }
+
+    private fun advance() {
+        val next = queue.removeFirstOrNull()
+        if (next != null) {
+            present(next, isUpdate = false)
+        } else {
+            current = null
+        }
+    }
+
     private fun startTimer() {
         timer?.cancel()
         val toast = current ?: return
         val expected = generation
+        val timeout = resolveTimeout(toast.durationMillis, toast.action != null)
         timer = scope.launch {
-            sleep(toast.durationMillis)
+            sleep(timeout)
             if (generation != expected || isHeld) return@launch
-            current = null
             timer = null
+            advance()
         }
     }
 }
@@ -263,10 +300,20 @@ private val ToastHandoffSpring = ArdiaSpring(response = 0.3f, dampingFraction = 
 fun rememberToastCenter(): ToastCenter {
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    val accessibility = LocalAccessibilityManager.current
     val latestHaptics by rememberUpdatedState(haptics)
+    val latestAccessibility by rememberUpdatedState(accessibility)
     return remember(scope) {
         ToastCenter(
             scope = scope,
+            resolveTimeout = { base, hasAction ->
+                latestAccessibility?.calculateRecommendedTimeoutMillis(
+                    originalTimeoutMillis = base,
+                    containsIcons = true,
+                    containsText = true,
+                    containsControls = hasAction,
+                ) ?: base
+            },
             onHaptic = { outcome ->
                 val type = when (outcome) {
                     ToastOutcome.Success -> HapticFeedbackType.TextHandleMove
@@ -306,13 +353,16 @@ fun ArdiaToastHost(
     DisposableEffect(lifecycleOwner, center) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> center.release()
-                Lifecycle.Event.ON_PAUSE -> center.hold()
+                Lifecycle.Event.ON_RESUME -> center.release(ToastHoldReason.Lifecycle)
+                Lifecycle.Event.ON_PAUSE -> center.hold(ToastHoldReason.Lifecycle)
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            center.release(ToastHoldReason.Lifecycle)
+        }
     }
 
     val placeAtTop = keyboardWasUpOnArrival && keyboardHeightDp > 0.dp
@@ -366,8 +416,8 @@ fun ArdiaToastHost(
                     corner = ToastTokens.defaultCorner,
                     onAction = { center.runAction() },
                     onDismiss = { center.dismiss() },
-                    onHold = { center.hold() },
-                    onRelease = { center.release() },
+                    onHold = { center.hold(ToastHoldReason.Drag) },
+                    onRelease = { center.release(ToastHoldReason.Drag) },
                 )
             }
         }
@@ -405,40 +455,48 @@ fun ArdiaToastCard(
     val dragModifier = if (onDismiss != null) {
         Modifier.pointerInput(toast.key, distancePx, projectionPx) {
             var totalY = 0f
+            var dragging = false
             val tracker = VelocityTracker()
-            detectVerticalDragGestures(
-                onDragStart = {
-                    totalY = 0f
-                    tracker.resetTracking()
-                    latestOnHold?.invoke()
-                },
-                onDragEnd = {
-                    val velocity = tracker.calculateVelocity().y
-                    val projected = velocity * ToastTokens.projectionFactor
-                    if (toastShouldDismiss(totalY, projected, distancePx, projectionPx)) {
-                        latestOnDismiss?.invoke()
-                    } else {
+            try {
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        totalY = 0f
+                        dragging = true
+                        tracker.resetTracking()
+                        latestOnHold?.invoke()
+                    },
+                    onDragEnd = {
+                        dragging = false
+                        val velocity = tracker.calculateVelocity().y
+                        val projected = velocity * ToastTokens.projectionFactor
+                        if (toastShouldDismiss(totalY, projected, distancePx, projectionPx)) {
+                            latestOnDismiss?.invoke()
+                        } else {
+                            scope.launch {
+                                val spec = if (reduceMotion) tween<Float>(150, easing = SwiftEasing.easeOut) else ToastHandoffSpring.spec<Float>()
+                                dragOffset.animateTo(0f, spec)
+                            }
+                            latestOnRelease?.invoke()
+                        }
+                        totalY = 0f
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        totalY = 0f
                         scope.launch {
                             val spec = if (reduceMotion) tween<Float>(150, easing = SwiftEasing.easeOut) else ToastHandoffSpring.spec<Float>()
                             dragOffset.animateTo(0f, spec)
                         }
                         latestOnRelease?.invoke()
-                    }
-                    totalY = 0f
-                },
-                onDragCancel = {
-                    totalY = 0f
-                    scope.launch {
-                        val spec = if (reduceMotion) tween<Float>(150, easing = SwiftEasing.easeOut) else ToastHandoffSpring.spec<Float>()
-                        dragOffset.animateTo(0f, spec)
-                    }
-                    latestOnRelease?.invoke()
-                },
-            ) { change, dragAmount ->
-                change.consume()
-                totalY += dragAmount
-                tracker.addPosition(change.uptimeMillis, Offset(0f, totalY))
-                scope.launch { dragOffset.snapTo(toastDragOffset(totalY)) }
+                    },
+                ) { change, dragAmount ->
+                    change.consume()
+                    totalY += dragAmount
+                    tracker.addPosition(change.uptimeMillis, Offset(0f, totalY))
+                    scope.launch { dragOffset.snapTo(toastDragOffset(totalY)) }
+                }
+            } finally {
+                if (dragging) latestOnRelease?.invoke()
             }
         }
     } else {

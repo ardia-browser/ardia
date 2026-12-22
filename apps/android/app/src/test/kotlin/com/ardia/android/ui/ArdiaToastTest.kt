@@ -110,4 +110,133 @@ class ArdiaToastTest {
         assertEquals(ToastTone.Warning, failed.tone)
         assertEquals(ArdiaSymbols.exclamationmarkTriangleFill, failed.shownIcon)
     }
+
+    @Test
+    fun sameKeyActionUpdateReplacesCallbackEvenWithIdenticalTitleAndLabel() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gates = ArrayDeque<CompletableDeferred<Unit>>()
+            val center = ToastCenter(
+                scope = scope,
+                sleep = {
+                    val gate = CompletableDeferred<Unit>()
+                    gates.addLast(gate)
+                    gate.await()
+                },
+            )
+            var called = ""
+            center.show(ArdiaToast(key = "tidy", title = "Grouped 2 tabs", action = ToastAction("Undo") { called = "first" }))
+            center.show(ArdiaToast(key = "tidy", title = "Grouped 2 tabs", action = ToastAction("Undo") { called = "second" }))
+
+            center.runAction()
+            assertEquals("second", called)
+            assertNull(center.current)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun distinctToastsQueueFifoAndPreserveActionableUndo() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gates = ArrayDeque<CompletableDeferred<Unit>>()
+            val center = ToastCenter(
+                scope = scope,
+                sleep = {
+                    val gate = CompletableDeferred<Unit>()
+                    gates.addLast(gate)
+                    gate.await()
+                },
+            )
+            var undone = false
+            val undo = ArdiaToast(key = "tidy", title = "Grouped 3 tabs", action = ToastAction("Undo") { undone = true })
+            val notice = noticeToToast("Link Copied")
+            val download = ArdiaToast(key = "download:file.pdf", title = "Downloaded file.pdf", icon = ArdiaSymbols.arrowDownCircleFill)
+
+            center.show(undo)
+            center.show(notice)
+            center.show(download)
+
+            assertEquals("tidy", center.current?.key)
+            center.runAction()
+            assertTrue(undone)
+            assertEquals(notice.key, center.current?.key)
+
+            gates.removeLast().complete(Unit)
+            assertEquals(download.key, center.current?.key)
+
+            gates.removeLast().complete(Unit)
+            assertNull(center.current)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun accessibilityTimeoutResolverExtendsToastDuration() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val slept = mutableListOf<Long>()
+            val resolvedFlags = mutableListOf<Pair<Long, Boolean>>()
+            val gates = ArrayDeque<CompletableDeferred<Unit>>()
+            val center = ToastCenter(
+                scope = scope,
+                sleep = { ms ->
+                    slept += ms
+                    val gate = CompletableDeferred<Unit>()
+                    gates.addLast(gate)
+                    gate.await()
+                },
+                resolveTimeout = { base, hasAction ->
+                    resolvedFlags += base to hasAction
+                    if (hasAction) base * 3 else base * 2
+                },
+            )
+
+            center.show(ArdiaToast(key = "plain", title = "Copied Link"))
+            gates.removeLast().complete(Unit)
+            center.show(ArdiaToast(key = "undo", title = "Closed 2 tabs", action = ToastAction("Undo") {}))
+
+            assertEquals(listOf(2400L to false, 5000L to true), resolvedFlags)
+            assertEquals(listOf(4800L, 15000L), slept)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun dragAndLifecycleHoldsAreTrackedIndependently() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gates = ArrayDeque<CompletableDeferred<Unit>>()
+            val center = ToastCenter(
+                scope = scope,
+                sleep = {
+                    val gate = CompletableDeferred<Unit>()
+                    gates.addLast(gate)
+                    gate.await()
+                },
+            )
+
+            center.hold(ToastHoldReason.Lifecycle)
+            center.show(ArdiaToast(key = "paused", title = "Downloaded file.pdf"))
+            assertTrue(center.isHeld)
+            assertEquals(0, gates.size)
+
+            center.hold(ToastHoldReason.Drag)
+            center.release(ToastHoldReason.Drag)
+            assertTrue(center.isHeld)
+            assertEquals(0, gates.size)
+
+            center.release(ToastHoldReason.Lifecycle)
+            assertFalse(center.isHeld)
+            assertEquals(1, gates.size)
+
+            gates.removeLast().complete(Unit)
+            assertNull(center.current)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

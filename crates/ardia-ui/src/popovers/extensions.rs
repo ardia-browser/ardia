@@ -10,6 +10,7 @@ use gpui::{
 use crate::host_data::ExtensionPopupView;
 use crate::primitives::controls::{CardTone, card_surface};
 use crate::scale::px;
+use crate::site::seat::{PanelColumn, PanelPlace};
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 use ardia_theme::tokens::radius;
@@ -126,32 +127,34 @@ pub fn popup_origin(anchor: (f32, f32, f32, f32), width: f32, window_width: f32)
 
 pub fn fallback_anchor(
     layout: &crate::window::layout::ChromeLayout,
+    page: Rect,
     width: f32,
     window_width: f32,
 ) -> (f32, f32, f32, f32) {
-    let right = layout.page().right() - panel::POPOVER_MARGIN;
-    page_anchor(layout, right, width, window_width)
+    let right = page.right() - panel::POPOVER_MARGIN;
+    page_anchor(layout, page, right, width, window_width)
 }
 
 pub fn sidebar_side_anchor(
     layout: &crate::window::layout::ChromeLayout,
+    page: Rect,
     width: f32,
     window_width: f32,
 ) -> (f32, f32, f32, f32) {
     if layout.trailing {
-        return fallback_anchor(layout, width, window_width);
+        return fallback_anchor(layout, page, width, window_width);
     }
-    let right = layout.page().x + panel::POPOVER_MARGIN + width;
-    page_anchor(layout, right, width, window_width)
+    let right = page.x + panel::POPOVER_MARGIN + width;
+    page_anchor(layout, page, right, width, window_width)
 }
 
 fn page_anchor(
     layout: &crate::window::layout::ChromeLayout,
+    page: Rect,
     right: f32,
     width: f32,
     window_width: f32,
 ) -> (f32, f32, f32, f32) {
-    let page = layout.page();
     let (left, _) = popup_origin((right, page.y - POPUP_GAP, 0.0, 0.0), width, window_width);
     let edge =
         crate::window::caption_buttons::page_top_clear_of_corner(layout, left, width, page.y);
@@ -203,6 +206,7 @@ pub(crate) fn popup_body(
 pub fn extension_popup(
     c: &Chrome,
     popup: &ExtensionPopupView,
+    column: PanelColumn,
     window_width: f32,
     window_scale: f32,
     body: Option<AnyElement>,
@@ -230,12 +234,17 @@ pub fn extension_popup(
             })
     };
     use crate::content::toolbar::extension_row::{PopupPlace, popup_place};
-    let anchor = match popup_place(c, &popup.extension_id) {
+    let place = popup_place(c, &popup.extension_id);
+    let clicked = match place {
         PopupPlace::Icon => icon(),
         PopupPlace::UnderRow(row) => Some(row),
-        PopupPlace::ClosedSidebar => Some(sidebar_side_anchor(c.layout, width, window_width)),
-    }
-    .unwrap_or_else(|| fallback_anchor(c.layout, width, window_width));
+        PopupPlace::ClosedSidebar => None,
+    };
+    let seat = match place {
+        PopupPlace::ClosedSidebar => sidebar_side_anchor,
+        _ => fallback_anchor,
+    };
+    let anchor = clicked.unwrap_or_else(|| seat(c.layout, column.page, width, window_width));
     let (left, top) = popup_origin(anchor, width, window_width);
     let top = fitted_top(top, height, c.layout.height);
     let height = fitted_height(height, top, c.layout.height);
@@ -264,12 +273,19 @@ pub fn extension_popup(
     } else {
         card.into_any_element()
     };
-    div()
-        .absolute()
-        .left(px(left))
-        .top(px(top))
-        .child(card)
-        .into_any_element()
+    let drop = if clicked.is_some() {
+        0.0
+    } else {
+        column.drop_from(top)
+    };
+    let place = PanelPlace {
+        left,
+        top,
+        drop,
+        bottom: c.layout.height - POPUP_EDGE,
+        from_right: true,
+    };
+    place.hold(card)
 }
 
 #[cfg(test)]

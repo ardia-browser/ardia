@@ -91,6 +91,8 @@ object DeckMenuWords {
     fun closedDuplicates(count: Int): String = if (count == 1) "Closed 1 duplicate tab" else "Closed $count duplicate tabs"
 
     fun movedToSpace(name: String): String = "Moved to $name"
+
+    fun movedToSpaceGroupFailed(name: String): String = "Moved to $name, but couldn’t remove from group"
 }
 
 data class DeckCardMenuModel(
@@ -130,14 +132,28 @@ fun deckCardMenuModel(
     )
 }
 
+internal enum class MoveToSpaceResult { Failed, Moved, MovedButGroupRemovalFailed }
+
+internal fun moveTabToSpaceResult(moved: Boolean, groupRemoval: Boolean?): MoveToSpaceResult {
+    if (!moved) return MoveToSpaceResult.Failed
+    return if (groupRemoval == null) MoveToSpaceResult.MovedButGroupRemovalFailed else MoveToSpaceResult.Moved
+}
+
+internal fun moveTabToSpaceNotice(result: MoveToSpaceResult, targetName: String): String? = when (result) {
+    MoveToSpaceResult.Failed -> null
+    MoveToSpaceResult.Moved -> DeckMenuWords.movedToSpace(targetName)
+    MoveToSpaceResult.MovedButGroupRemovalFailed -> DeckMenuWords.movedToSpaceGroupFailed(targetName)
+}
+
 internal fun moveTabToSpace(browser: Browser, tab: Tab, target: ViewProfile): Boolean {
     if (tab.isPrivate) return false
     val change = browser.store.apply(TabAction.MoveToSpace(tab.id, target.syncId))
     val moved = change?.upserted?.any { it.id == tab.id } == true
     if (!moved) return false
-    browser.removeFromTabGroups(listOf(tab.id))
-    browser.notice(DeckMenuWords.movedToSpace(target.name))
-    return true
+    val groupRemoval = browser.store.attemptGroups { it.removeTabs(listOf(tab.id)) }
+    val result = moveTabToSpaceResult(moved = true, groupRemoval = groupRemoval)
+    moveTabToSpaceNotice(result, target.name)?.let(browser::notice)
+    return result == MoveToSpaceResult.Moved
 }
 
 private enum class DeckCardMenuPage { Main, SendToDevice, MoveToSpace, AddToGroup }

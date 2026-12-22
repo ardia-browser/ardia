@@ -201,4 +201,22 @@ class DeckCardMenuTest {
         assertFalse(SendToDevice.accepts(view, "unknown", mac.id))
         assertFalse(SendToDevice.accepts(null, "personal", mac.id))
     }
+
+    @Test
+    fun `move to space distinguishes ungrouped no-op from group removal error`() {
+        assertEquals(MoveToSpaceResult.Failed, moveTabToSpaceResult(moved = false, groupRemoval = null))
+        assertNull(moveTabToSpaceNotice(MoveToSpaceResult.Failed, "Work"))
+
+        assertEquals(MoveToSpaceResult.Moved, moveTabToSpaceResult(moved = true, groupRemoval = false))
+        assertEquals("Moved to Work", moveTabToSpaceNotice(MoveToSpaceResult.Moved, "Work"))
+
+        assertEquals(MoveToSpaceResult.Moved, moveTabToSpaceResult(moved = true, groupRemoval = true))
+        assertEquals("Moved to Work", moveTabToSpaceNotice(MoveToSpaceResult.Moved, "Work"))
+
+        assertEquals(MoveToSpaceResult.MovedButGroupRemovalFailed, moveTabToSpaceResult(moved = true, groupRemoval = null))
+        assertEquals(
+            "Moved to Work, but couldn’t remove from group",
+            moveTabToSpaceNotice(MoveToSpaceResult.MovedButGroupRemovalFailed, "Work"),
+        )
+    }
 }

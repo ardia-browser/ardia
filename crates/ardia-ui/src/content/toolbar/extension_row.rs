@@ -1,8 +1,11 @@
-use super::{ActionCell, Bar, ToolbarAction, action_button, ink_for, sidebar_field_row};
-use crate::content::toolbar_extensions::{ExtensionDrag, feed_from_host, grid_drag_ended};
+use super::{Bar, ToolbarAction, action_button, ink_for, sidebar_field_row};
+use crate::content::toolbar_extensions::{
+    ExtensionDrag, feed_from_host, grid_drag_ended, grid_shift,
+};
 use crate::msg::Msg;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
+use ardia_state::WindowId;
 use ardia_theme::tokens::space;
 use gpui::{AnyElement, Bounds, MouseButton, Pixels, div, prelude::*};
 
@@ -38,6 +41,23 @@ impl ExtensionGrid {
 
     fn pitch(self) -> (f32, f32) {
         (self.cell_width + CELL_GAP, CELL_HEIGHT + CELL_GAP)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ActionCell {
+    pub(super) size: (f32, f32),
+    pitch: (f32, f32),
+    columns: usize,
+}
+
+impl ActionCell {
+    pub(super) fn shift(self, window: &WindowId, index: usize, count: usize) -> (f32, f32) {
+        grid_shift(window, index, self.columns, self.pitch, count)
+    }
+
+    pub(super) fn badge_inset(self, button: f32) -> (f32, f32) {
+        ((self.size.0 - button) / 2.0, (self.size.1 - button) / 2.0)
     }
 }
 

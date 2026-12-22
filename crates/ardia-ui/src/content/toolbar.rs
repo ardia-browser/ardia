@@ -1065,20 +1065,13 @@ fn address(
     (field.into_any_element(), overflow)
 }
 
-#[derive(Clone, Copy)]
-struct ActionCell {
-    size: (f32, f32),
-    pitch: (f32, f32),
-    columns: usize,
-}
-
 fn action_button(
     bar: &Bar,
     tab: &TabId,
     action: &ToolbarAction,
     slot: (usize, usize),
     reorderable: bool,
-    cell: Option<ActionCell>,
+    cell: Option<extension_row::ActionCell>,
 ) -> AnyElement {
     let c = bar.c;
     let row = bar.row;
@@ -1086,24 +1079,13 @@ fn action_button(
     let (index, count) = slot;
     let pitch = row.extension_button + row.item_gap;
     let (shift, lift) = match cell {
-        Some(cell) => crate::content::toolbar_extensions::grid_shift(
-            &c.window.id,
-            index,
-            cell.columns,
-            cell.pitch,
-            count,
-        ),
+        Some(cell) => cell.shift(&c.window.id, index, count),
         None => (
             crate::content::toolbar_extensions::slot_shift(&c.window.id, index, pitch, count),
             0.0,
         ),
     };
-    let badge_inset = cell.map_or((0.0, 0.0), |cell| {
-        (
-            (cell.size.0 - row.extension_button) / 2.0,
-            (cell.size.1 - row.extension_button) / 2.0,
-        )
-    });
+    let badge_inset = cell.map_or((0.0, 0.0), |cell| cell.badge_inset(row.extension_button));
     let dim = if action.enabled {
         1.0
     } else {

@@ -1,0 +1,35 @@
+Scrolls over the app's own surfaces never reach a page. Chromium's wl_pointer shares its wl_display with the GPUI app,
+so it also hears the axis events meant for the app's sidebar. WaylandEventSource queued those as scrolls with no page
+under the pointer to send them to, and replayed the whole queue into the next page the pointer entered: a swipe between
+profiles over the sidebar then went back or forward in the page. Axis events are now dropped unless one of Chromium's
+own windows has the pointer.
+--- a/ui/ozone/platform/wayland/host/wayland_pointer.cc
++++ b/ui/ozone/platform/wayland/host/wayland_pointer.cc
+@@ -22,6 +22,7 @@
+ #include "ui/ozone/platform/wayland/host/wayland_serial_tracker.h"
+ #include "ui/ozone/platform/wayland/host/wayland_window.h"
+ #include "ui/ozone/platform/wayland/host/wayland_window_drag_controller.h"
++#include "ui/ozone/platform/wayland/host/wayland_window_manager.h"
+ 
+ namespace ui {
+ 
+@@ -225,6 +226,9 @@
+                                 uint32_t time,
+                                 uint32_t axis) {
+   auto* self = static_cast<WaylandPointer*>(data);
++  if (!self->connection_->window_manager()->GetCurrentPointerFocusedWindow()) {
++    return;
++  }
+   self->delegate_->OnPointerAxisStopEvent(
+       axis, wl::EventMillisecondsToTimeTicks(time));
+ }
+@@ -255,6 +259,9 @@
+                                 uint32_t axis,
+                                 std::optional<base::TimeTicks> timestamp,
+                                 bool is_high_resolution) {
++  if (!connection_->window_manager()->GetCurrentPointerFocusedWindow()) {
++    return;
++  }
+   gfx::Vector2dF offset;
+   if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+     offset.set_y(delta);

@@ -77,6 +77,16 @@ class WaylandHostTests(unittest.TestCase):
         self.assertIn('drag->offer->Receive(TabDrag::kMime)', device)
         self.assertIn('drag->offer->FinishOffer()', device)
 
+    def test_scrolls_over_the_app_are_dropped_instead_of_queued_for_the_next_page(self):
+        patch = PATCH.with_name('chromium-linux-wayland-app-scrolls.patch').read_text()
+        pointer = '\n'.join(line[1:] for line in file_sections(patch)['ui/ozone/platform/wayland/host/wayland_pointer.cc']
+                            if line[:1] in (' ', '+'))
+        unfocused = 'connection_->window_manager()->GetCurrentPointerFocusedWindow()) {\n    return;\n  }\n'
+        self.assertIn('if (!self->' + unfocused + '  self->delegate_->OnPointerAxisStopEvent(', pointer)
+        self.assertIn('bool is_high_resolution) {\n  if (!' + unfocused + '  gfx::Vector2dF offset;', pointer)
+        series = (REPO / 'engine/patches/series').read_text()
+        self.assertIn('chromium chromium-linux-wayland-app-scrolls.patch linux\n', series)
+
     def test_only_unhandled_drags_can_become_desktop_drops(self):
         patch = PATCH.with_name('chromium-linux-wayland-tab-drag.patch').read_text()
         device = added_lines(patch, 'ui/ozone/platform/wayland/host/wayland_data_device.cc')

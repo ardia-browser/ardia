@@ -35,6 +35,19 @@ sign_as() {
   die "couldn't sign ${*: -1}"
 }
 
+sign_chromium_helper() {
+  local identity="$1" helper="$2" signing="$ardiacore/scripts/signing" options=restrict,kill,runtime
+  case "${helper##*/}" in
+    "Chromium Helper.app"|"Chromium Helper (Aperitif).app")
+      if [ "${helper##*/}" = "Chromium Helper (Aperitif).app" ]; then options=kill,runtime; fi
+      sign_as "$identity" --options "$options" --entitlements "$signing/widevine.entitlements" \
+        --enforce-constraint-validity --library-constraint "$signing/widevine.plist" "$helper" ;;
+    *"Renderer).app") sign_as "$identity" --options "$options" --entitlements "$signing/renderer.entitlements" "$helper" ;;
+    *"GPU).app") sign_as "$identity" --options "$options" --entitlements "$signing/gpu.entitlements" "$helper" ;;
+    *) sign_as "$identity" --options restrict,library,kill,runtime "$helper" ;;
+  esac
+}
+
 grants_browser_passkeys() {
   security cms -D -i "$1" 2>/dev/null \
     | plutil -extract 'Entitlements.com\.apple\.developer\.web-browser\.public-key-credential' raw -o - - 2>/dev/null | grep -qx true

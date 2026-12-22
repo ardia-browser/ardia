@@ -130,7 +130,8 @@ fun deckCardMenuModel(
 
 internal fun moveTabToSpace(browser: Browser, tab: Tab, target: ViewProfile): Boolean {
     if (tab.isPrivate) return false
-    val moved = browser.store.apply(TabAction.MoveToSpace(tab.id, target.syncId)) != null
+    val change = browser.store.apply(TabAction.MoveToSpace(tab.id, target.syncId))
+    val moved = change?.upserted?.any { it.id == tab.id } == true
     if (!moved) return false
     browser.removeFromTabGroups(listOf(tab.id))
     browser.notice(DeckMenuWords.movedToSpace(target.name))

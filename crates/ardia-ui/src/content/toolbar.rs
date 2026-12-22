@@ -26,6 +26,7 @@ use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
 mod actions;
+mod band;
 mod edge_motion;
 mod incognito;
 mod little_extensions;
@@ -39,6 +40,8 @@ pub use actions::{PageAction, page_action, send_all, translate_tooltip};
 use crate::chrome_slots::{self, SlotId};
 use trailing::{leading_width, slot_needed, trailing, trailing_row};
 
+use band::Band;
+pub use band::{BAND_MOTION, band_corners, card_top_fill, top_rounded_fill};
 pub use incognito::{
     IncognitoCuePlacement, floating_incognito_overlay, incognito_cue_placement,
     inline_incognito_pill, pane_owns_incognito, shows_incognito_badge,
@@ -1379,93 +1382,6 @@ pub fn field_load_color_on(c: &Chrome, backdrop: Hsla) -> Hsla {
 }
 
 pub const DIM_MOTION: std::time::Duration = crate::primitives::tokens::duration::BASE;
-pub const BAND_MOTION: std::time::Duration = crate::primitives::tokens::duration::BASE;
-
-#[derive(Clone, Copy)]
-struct Eased {
-    from: Hsla,
-    to: Hsla,
-    start: Option<std::time::Instant>,
-}
-
-pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
-    let (a, b) = (from.to_rgb(), to.to_rgb());
-    gpui::Rgba {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-    .into()
-}
-
-#[derive(IntoElement)]
-struct Band {
-    key: SharedString,
-    color: Option<Hsla>,
-    top_left: f32,
-    top_right: f32,
-}
-
-impl gpui::RenderOnce for Band {
-    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
-        let now = motion_clock::now();
-        let clear = Hsla::transparent_black();
-        let target = self.color.unwrap_or(clear);
-        let state = window.use_keyed_state(self.key, cx, |_, _| Eased {
-            from: target,
-            to: target,
-            start: None,
-        });
-        let reduce = cx.reduce_motion();
-        let shown = state.update(cx, |eased, _| {
-            let want = match self.color {
-                Some(color) => color,
-                None => eased.to.opacity(0.0),
-            };
-            if want != eased.to {
-                let t = eased.start.map_or(1.0, |start| {
-                    crate::primitives::tokens::ease::out_cubic(
-                        now.saturating_duration_since(start).as_secs_f32()
-                            / BAND_MOTION.as_secs_f32(),
-                    )
-                });
-                eased.from = mix(eased.from, eased.to, t);
-                eased.to = want;
-                eased.start = (!reduce).then_some(now);
-            }
-            match eased.start {
-                Some(start) if now.saturating_duration_since(start) < BAND_MOTION => {
-                    let t = now.saturating_duration_since(start).as_secs_f32()
-                        / BAND_MOTION.as_secs_f32();
-                    (
-                        mix(
-                            eased.from,
-                            eased.to,
-                            crate::primitives::tokens::ease::out_cubic(t),
-                        ),
-                        true,
-                    )
-                }
-                _ => (eased.to, false),
-            }
-        });
-        if shown.1 {
-            window.request_animation_frame();
-        }
-        div()
-            .absolute()
-            .inset_0()
-            .rounded_tl(px(self.top_left))
-            .rounded_tr(px(self.top_right))
-            .bg(shown.0)
-    }
-}
-
-pub fn band_corners(radius: f32) -> (f32, f32) {
-    (radius, radius)
-}
-
 #[derive(IntoElement)]
 struct Dimmed {
     key: SharedString,
@@ -1519,6 +1435,7 @@ pub enum PaneRow {
 pub struct PaneBar<'a> {
     pub tab: Option<&'a Arc<Tab>>,
     pub left: f32,
+    pub top: f32,
     pub width: f32,
     pub row: PaneRow,
     pub owns_incognito: bool,
@@ -1895,12 +1812,16 @@ fn stock_pane_bar(
         .w(px(pane.width))
         .h(px(row.height))
         .child({
-            let (top_left, top_right) = band_corners(c.layout.frame.radius);
+            let (top_left, top_right) = band_corners(
+                c.layout,
+                Rect::new(pane.left, pane.top, pane.width, row.height),
+            );
             Band {
                 key: SharedString::from(format!("toolbar-band:{key}")),
                 color: bar.ink.fill,
                 top_left,
                 top_right,
+                continuous: c.layout.frame.rounds_window_corner(),
             }
         })
         .child(Dimmed {
@@ -1953,6 +1874,7 @@ pub fn lower_pane(c: &Chrome, tab: &TabId, rect: Rect, content: AnyElement) -> A
             PaneBar {
                 tab: Some(shown),
                 left: 0.0,
+                top: rect.y,
                 width: rect.w,
                 row: PaneRow::Lower,
                 owns_incognito,
@@ -1986,6 +1908,7 @@ pub fn toolbar(c: &Chrome, card: Rect, collapsed_height: Option<f32>) -> AnyElem
                     PaneBar {
                         tab: Some(active),
                         left: 0.0,
+                        top: 0.0,
                         width: card.w,
                         row: PaneRow::Leading,
                         owns_incognito: pane_owns_incognito(c, Some(active.as_ref()), true),
@@ -2004,6 +1927,7 @@ pub fn toolbar(c: &Chrome, card: Rect, collapsed_height: Option<f32>) -> AnyElem
             PaneBar {
                 tab: None,
                 left: 0.0,
+                top: 0.0,
                 width: card.w,
                 row: PaneRow::Leading,
                 owns_incognito: pane_owns_incognito(c, None, true),
@@ -2019,6 +1943,7 @@ pub fn toolbar(c: &Chrome, card: Rect, collapsed_height: Option<f32>) -> AnyElem
             PaneBar {
                 tab: Some(active),
                 left: 0.0,
+                top: 0.0,
                 width: card.w,
                 row: PaneRow::Leading,
                 owns_incognito: pane_owns_incognito(c, Some(active.as_ref()), true),
@@ -2050,6 +1975,7 @@ pub fn toolbar(c: &Chrome, card: Rect, collapsed_height: Option<f32>) -> AnyElem
                         PaneBar {
                             tab: Some(tab),
                             left: rect.x,
+                            top: rect.y,
                             width: rect.w,
                             row: if lead.as_ref() == Some(&id) {
                                 PaneRow::Leading
@@ -2111,8 +2037,60 @@ mod tests {
 
     #[test]
     fn the_site_color_band_rounds_only_the_corners_that_touch_the_card() {
-        assert_eq!(band_corners(8.5), (8.5, 8.5));
-        assert_eq!(band_corners(0.0), (0.0, 0.0));
+        let layout = |inset: f32, rounded: bool| {
+            crate::window::layout::chrome_layout(crate::window::layout::LayoutInput {
+                width: 1200.0,
+                height: 800.0,
+                layout: ardia_state::model::EffectiveLayout::TopStrip,
+                inset,
+                sidebar_width: 0.0,
+                trailing: false,
+                dock: 0.0,
+                peek: 0.0,
+                compact: false,
+                full_screen: false,
+                titled_by_desktop: false,
+                page_full_screen: false,
+                has_sidebar: false,
+                address: crate::window::layout::AddressChrome::Field,
+                corners: crate::window::layout::PageCorners {
+                    rounded_at_no_frame: rounded,
+                    ..crate::window::layout::PageCorners::square(16.0)
+                },
+            })
+        };
+        let framed = layout(9.0, true);
+        let w = framed.card.w;
+        assert_eq!(
+            band_corners(&framed, Rect::new(0.0, 0.0, w, 40.0)),
+            (7.0, 7.0)
+        );
+        assert_eq!(
+            band_corners(&framed, Rect::new(w / 2.0, 300.0, w / 2.0, 40.0)),
+            (7.0, 7.0)
+        );
+        let square = layout(0.0, false);
+        assert_eq!(
+            band_corners(&square, Rect::new(0.0, 0.0, 1200.0, 40.0)),
+            (0.0, 0.0)
+        );
+        let rounded = layout(0.0, true);
+        assert_eq!(
+            band_corners(&rounded, Rect::new(0.0, 0.0, 1200.0, 40.0)),
+            (16.0, 16.0)
+        );
+        assert_eq!(
+            band_corners(&rounded, Rect::new(0.0, 0.0, 599.0, 40.0)),
+            (16.0, 0.0)
+        );
+        assert_eq!(
+            band_corners(&rounded, Rect::new(601.0, 0.0, 599.0, 40.0)),
+            (0.0, 16.0)
+        );
+        assert_eq!(
+            band_corners(&rounded, Rect::new(601.0, 401.0, 599.0, 40.0)),
+            (0.0, 0.0)
+        );
     }
 
     #[test]

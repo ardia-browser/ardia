@@ -194,6 +194,7 @@ chromium chromium-blink-memory-monitor-off.patch
 chromium chromium-selector-token-collector-fast-path.patch
 chromium chromium-html-fastpath-attribute-reuse.patch
 chromium chromium-viz-compositor-hang-watchdog.patch
+chromium chromium-value-store-bloom-filter.patch
 
 layer engine/chromium
 layer engine/ardiacore mac

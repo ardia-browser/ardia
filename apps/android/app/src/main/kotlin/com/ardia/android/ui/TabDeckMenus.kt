@@ -415,17 +415,21 @@ internal fun SpaceSwitcherPill(
                     var totalX = 0f
                     var totalY = 0f
                     var lockedHorizontal: Boolean? = null
-                    var activeGesture = false
+                    var gestureToken: Int? = null
                     val tracker = VelocityTracker()
                     detectDragGestures(
                         onDragStart = {
                             if (!latestActive) {
-                                activeGesture = false
+                                gestureToken = null
                                 return@detectDragGestures
                             }
-                            activeGesture = true
+                            val token = switchGate.begin()
+                            if (token == null) {
+                                gestureToken = null
+                                return@detectDragGestures
+                            }
+                            gestureToken = token
                             settleJob?.cancel()
-                            switchGate.invalidate()
                             totalX = 0f
                             totalY = 0f
                             lockedHorizontal = null
@@ -438,9 +442,13 @@ internal fun SpaceSwitcherPill(
                             dragging = true
                         },
                         onDragEnd = {
-                            if (!activeGesture) return@detectDragGestures
-                            activeGesture = false
+                            val token = gestureToken
+                            gestureToken = null
                             val horizontal = lockedHorizontal ?: dragHorizontal
+                            totalX = 0f
+                            totalY = 0f
+                            lockedHorizontal = null
+                            if (token == null || !latestActive || !switchGate.canCommit(token)) return@detectDragGestures
                             val currentOffset = liveOffset
                             val velocity = tracker.calculateVelocity().let { if (horizontal) it.x else it.y }
                             val directionHint = if (currentOffset != 0f) currentOffset else velocity
@@ -448,12 +456,11 @@ internal fun SpaceSwitcherPill(
                             val flick = abs(velocity) >= flickVelocity && (currentOffset == 0f || velocity * currentOffset > 0f)
                             val commit = abs(currentOffset) >= swipeThreshold || flick
                             val nextId = if (commit) stepSpaceId(latestProfiles, latestCurrentId, delta) else null
-                            val token = if (nextId != null) switchGate.begin() else null
                             val span = activeSpan(horizontal, latestCurrentId, nextId ?: dragPreviewId, delta > 0)
                             settleJob = scope.launch {
                                 dragOffset.snapTo(currentOffset)
                                 dragging = false
-                                if (nextId != null && token != null) {
+                                if (nextId != null) {
                                     dragPreviewId = nextId
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (!latestReduceMotion) {
@@ -474,17 +481,15 @@ internal fun SpaceSwitcherPill(
                                     dragPreviewId = null
                                 }
                             }
-                            totalX = 0f
-                            totalY = 0f
-                            lockedHorizontal = null
                         },
                         onDragCancel = {
-                            if (!activeGesture) return@detectDragGestures
-                            activeGesture = false
-                            val currentOffset = liveOffset
+                            val token = gestureToken
+                            gestureToken = null
                             totalX = 0f
                             totalY = 0f
                             lockedHorizontal = null
+                            if (token == null || !switchGate.canCommit(token)) return@detectDragGestures
+                            val currentOffset = liveOffset
                             settleJob = scope.launch {
                                 dragOffset.snapTo(currentOffset)
                                 dragging = false
@@ -494,7 +499,11 @@ internal fun SpaceSwitcherPill(
                             }
                         },
                     ) { change, dragAmount ->
-                        if (!activeGesture) return@detectDragGestures
+                        val token = gestureToken
+                        if (token == null || !latestActive || !switchGate.canCommit(token)) {
+                            gestureToken = null
+                            return@detectDragGestures
+                        }
                         change.consume()
                         totalX += dragAmount.x
                         totalY += dragAmount.y

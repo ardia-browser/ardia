@@ -293,6 +293,96 @@ struct CoreRuntimeTests {
     await runtime.close()
   }
 
+  @Test("Searches use the Mac's engine while sync provides one the phone knows, and the phone's own otherwise")
+  func searchesUseTheSyncedEngine() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    func sync(_ engineId: String, custom: [CustomEngine] = []) {
+      runtime.setSyncView(
+        SyncView(
+          devices: [], profiles: [], logins: [], loginsTruncated: false,
+          search: SyncSearch(engineId: engineId, customUrl: nil, customEngines: custom), look: nil))
+    }
+    try client.settings.set(key: .searchEngine, value: .text("duckduckgo"))
+    runtime.setSyncView(nil)
+    #expect(client.omnibox.currentEngine().id == "duckduckgo")
+
+    sync("kagi")
+    #expect(client.omnibox.currentEngine().id == "kagi")
+    sync("mine", custom: [CustomEngine(id: "mine", name: "Mine", keyword: "m", url: "https://mine.example/?q=%s")])
+    #expect(client.omnibox.currentEngine().id == "mine")
+    sync("unknown")
+    #expect(client.omnibox.currentEngine().id == "duckduckgo")
+
+    sync("kagi")
+    runtime.setSyncView(nil)
+    #expect(client.omnibox.currentEngine().id == "duckduckgo")
+    await runtime.close()
+  }
+
+  @Test("Typed tab deltas keep the cached snapshot identical to the store across mutations")
+  func typedDeltasMatchSnapshot() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+
+    let first = try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
+    let a = try #require(first.selectedId)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+    #expect(first == CoreMapping.snapshot(client.tabs.snapshot()))
+
+    let second = try runtime.apply(.open(url: "https://b.example/", isPrivate: false, fromAnotherApp: false), nowMs: 2)
+    let b = try #require(second.selectedId)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+
+    let third = try runtime.apply(.open(url: "https://c.example/", isPrivate: false, fromAnotherApp: false), nowMs: 3)
+    let c = try #require(third.selectedId)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+
+    let selected = try runtime.apply(.select(id: a), nowMs: 4)
+    #expect(selected.selectedId == a)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+
+    _ = try runtime.applyMobile(
+      .update(
+        id: a,
+        patch: TabPatch(url: "https://a.example/updated", title: "Updated A", faviconUrl: nil, themeColor: nil, snapshotFile: nil, pinnedKey: nil)),
+      nowMs: 5)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+    #expect(runtime.tabsSnapshot().selected?.title == "Updated A")
+
+    _ = try runtime.applyMobile(.move(id: c, before: a), nowMs: 6)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+    #expect(runtime.tabsSnapshot().tabs.map(\.id) == [c, a, b])
+
+    let afterClose = try runtime.apply(.close(id: b), nowMs: 7)
+    #expect(afterClose == CoreMapping.snapshot(client.tabs.snapshot()))
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+    #expect(runtime.cachedTabsSnapshot?.archivedCount == 1)
+    #expect(runtime.cachedTabsSnapshot?.canReopen == true)
+
+    _ = try runtime.applyMobile(.reopenLastClosed, nowMs: 8)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+    #expect(runtime.cachedTabsSnapshot?.archivedCount == 0)
+    #expect(runtime.cachedTabsSnapshot?.canReopen == false)
+    #expect(runtime.tabsSnapshot().tabs.contains { $0.id == b })
+
+    let withPrivate = try runtime.apply(.open(url: "https://private.example/", isPrivate: true, fromAnotherApp: false), nowMs: 9)
+    let privateId = try #require(withPrivate.selectedId)
+    #expect(withPrivate == CoreMapping.snapshot(client.tabs.snapshot()))
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+
+    let withoutPrivate = try runtime.apply(.close(id: privateId), nowMs: 10)
+    #expect(withoutPrivate == CoreMapping.snapshot(client.tabs.snapshot()))
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+
+    await runtime.close()
+  }
+
   @Test("Incognito tabs keep the snapshot cache and every private change refreshes it")
   func incognitoSnapshotCache() async throws {
     let scratch = try Scratch()

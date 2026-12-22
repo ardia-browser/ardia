@@ -22,8 +22,8 @@ use crate::WgpuAtlas;
 use crate::fast::frame::{FrameHost, FrameState, FrameTarget};
 use crate::fast::layers::TileCache;
 use crate::wgpu_renderer::{
-    GammaParams, GlobalParams, RenderingParameters, WgpuBindGroupLayouts, WgpuPipelines,
-    WgpuRendererCore,
+    GammaParams, GlobalParams, INITIAL_INSTANCE_DATA_SIZE, RenderingParameters,
+    WgpuBindGroupLayouts, WgpuPipelines, WgpuRendererCore,
 };
 
 /// Reuse a target and wait for GPU completion, excluding pixel readback.
@@ -927,8 +927,6 @@ pub(super) fn pixel(pixels: &[u8], width: usize, x: usize, y: usize) -> [u8; 4] 
     [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]]
 }
 
-const INITIAL_INSTANCE_CAPACITY: u64 = 2 * 1024 * 1024;
-
 /// Draws scenes into textures without a surface, through the renderer's
 /// pipelines and frame recording.
 pub(super) struct Harness {
@@ -1014,7 +1012,7 @@ impl Harness {
             mapped_at_creation: false,
         });
         let instance_alignment = device.limits().min_storage_buffer_offset_alignment as u64;
-        let instance_buffer = create_instance_buffer(&device, INITIAL_INSTANCE_CAPACITY);
+        let instance_buffer = create_instance_buffer(&device, INITIAL_INSTANCE_DATA_SIZE);
         let atlas = WgpuAtlas::new(device.clone(), queue.clone(), color_texture_format);
 
         Some(Harness {
@@ -1029,7 +1027,7 @@ impl Harness {
             globals_buffer,
             gamma_offset,
             instance_buffer,
-            instance_capacity: INITIAL_INSTANCE_CAPACITY,
+            instance_capacity: INITIAL_INSTANCE_DATA_SIZE,
             instance_alignment,
             state: FrameState::default(),
             dynamic_textures: crate::fast::dynamic_textures::TextureStore::default(),

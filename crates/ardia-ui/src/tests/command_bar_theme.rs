@@ -286,3 +286,38 @@ fn selection_highlight_follows_the_keyboard_without_moving_results_or_rendering_
     assert_eq!(browser.bounds(cx, "suggestion-0"), Some(first));
     assert_eq!(browser.bounds(cx, "suggestion-1"), Some(next));
 }
+
+#[gpui::test]
+fn a_one_colour_site_icon_sits_on_the_white_tile_when_its_row_is_selected(cx: &mut TestAppContext) {
+    const DOT: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const ICON: &str = "https://docs.example/favicon.ico";
+    let _theme = base_theme_here(None);
+    for appearance in ["dark", "light"] {
+        let browser = Browser::open(cx);
+        let settings = SettingsPatch::new().set("appearance", appearance);
+        browser.patch(cx, settings);
+        let image = crate::primitives::favicon::decode_data_uri(DOT).expect("a png");
+        let inked = image.clone();
+        browser.host.set_favicon_image(ICON, image);
+        let inker = crate::primitives::favicon::FaviconInker::new(move |_| Some(inked.clone()));
+        browser.host.set_favicon_inker(ICON, inker);
+        let docs = browser.new_tab(cx, "https://docs.example/");
+        browser.act(
+            cx,
+            Action::UpdatePage {
+                tab: docs,
+                update: ardia_state::PageUpdate {
+                    favicon: Some(Some(ICON.to_owned())),
+                    ..Default::default()
+                },
+            },
+        );
+        browser.new_tab(cx, "https://other.example/");
+        show_results(&browser, "docs.example", cx);
+
+        let tile = fill_of(&browser, cx, "suggestion-icon-0");
+        let white = hsla(ardia_theme::tokens::COMMAND_BAR_SELECTED_TILE);
+        assert!(same(tile, white), "{appearance}: {tile:?}");
+        close(&browser, cx);
+    }
+}

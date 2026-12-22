@@ -458,7 +458,7 @@ fn tile_favicon(c: &Chrome, favicon: Favicon, selected: bool) -> (Favicon, Optio
     } else {
         c.classic_dark(favicon)
     };
-    let photo = matches!(favicon, Favicon::Emoji(_))
+    let photo = matches!(favicon, Favicon::Emoji(_) | Favicon::Template { .. })
         || crate::primitives::favicon::drawn_image(&favicon, c.p).is_some();
     let white = selected && photo;
     let fill = if white {

@@ -204,3 +204,48 @@ fn only_a_program_inside_a_plugin_version_folder_is_an_installed_program() {
         );
     }
 }
+
+#[test]
+fn a_nix_store_program_keeps_its_approval_when_only_its_store_path_changes() {
+    let old_path = "/nix/store/4ibsk34g43k2c45bqqglcj85lwc95qjm-ardia-0.2.52-nightly.7/lib/ardia-cli/0.2.52-nightly.7/bin/ardia-core";
+    let new_path = "/nix/store/67dijw5m8j7gviv34hc9jcpylj72vgdg-ardia-0.2.53-nightly.3/lib/ardia-cli/0.2.53-nightly.3/bin/ardia-core";
+    let old = format!("code:c0ffee:{old_path}");
+    let peer = peer_at(new_path, "c0ffee");
+    let policy = Policy::default();
+
+    assert_eq!(
+        policy.verdict_reading(&peer, &[stored(&old, None)], 0.0, &installed_at(None)),
+        Verdict::Approved(old.clone()),
+        "the saved key stays the one that's revoked"
+    );
+    assert_eq!(
+        policy.verdict_reading(
+            &peer,
+            &[stored(&old, Some(10.0))],
+            20.0,
+            &installed_at(None)
+        ),
+        Verdict::Ask(peer.approval_key()),
+        "an expired half hour doesn't carry over"
+    );
+    let rebuilt = peer_at(new_path, "decade");
+    assert_eq!(
+        policy.verdict_reading(&rebuilt, &[stored(&old, None)], 0.0, &installed_at(None)),
+        Verdict::Ask(rebuilt.approval_key()),
+        "changed code asks again"
+    );
+
+    for stranger in [
+        old_path,
+        "/nix/store/67dijw5m8j7gviv34hc9jcpylj72vgdg-ardia-0.2.53-nightly.3/bin/other",
+        "/nix/store/not-a-32-char-nix-hash-ardia/bin/ardia-core",
+        "/nix/store/67dijw5m8j7gviv34hc9jcpylj72vgdg-ardia/bin/../bin/ardia-core",
+        "/tmp/ardia-0.2.53-nightly.3/bin/ardia-core",
+    ] {
+        let now = format!("code:c0ffee:{stranger}");
+        assert!(
+            !carries_over(&old, &now, &installed_at(None)),
+            "{old} -> {now}"
+        );
+    }
+}

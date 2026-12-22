@@ -207,6 +207,16 @@ test("the workflow installs the registry's Kani and starts on every folder a pro
   const folders = workflow.on.pull_request.paths.filter((path) => path.endsWith("/**")).map((path) => path.slice(0, -2));
   const outside = declaredHarnesses(REPO, trackedFiles()).filter(({ file }) => !folders.some((folder) => file.startsWith(folder)));
   assert.deepEqual(outside, []);
+  const proveSteps = workflow.jobs.prove.steps;
+  const proveCheckout = proveSteps.find((step) => String(step.uses).startsWith("actions/checkout@"));
+  assert.equal(proveCheckout.with.filter, "blob:none");
+  assert.match(proveCheckout.with["sparse-checkout"], /\/crates\//);
+  assert.match(proveCheckout.with["sparse-checkout"], /\/packages\/core-rs\//);
+  assert.match(proveCheckout.with["sparse-checkout"], /\/third_party\/gpui\//);
+  const kaniCache = proveSteps.find((step) => step.id === "kani-cache");
+  assert.equal(kaniCache.with.key, "kani-tool-v1-Linux-X64-${{ env.KANI_VERSION }}");
+  const install = proveSteps.find((step) => step.name === "Install Kani");
+  assert.equal(install.if, "steps.kani-cache.outputs.cache-hit != 'true'");
 });
 
 test("each suite builds one command, and only its own scope", () => {

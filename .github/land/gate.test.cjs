@@ -368,7 +368,7 @@ test("a PR waiting to land needs a merge check that really ran on its head", () 
     assert.equal(verdict(...checks).state, "pending");
     const reason = verdict(...checks).reasons.join("\n");
     assert.match(reason, /Merge check hasn't tested this head/);
-    assert.match(reason, /update the branch from `main` or push/);
+    assert.match(reason, /update the branch from `main` or push a new commit/);
     assert.doesNotMatch(reason, /remove `land` and add it again/);
   }
   assert.deepEqual([verdict(older).state, verdict(mergeCheck({ status: "IN_PROGRESS", conclusion: "" })).state, verdict(older, mergeCheck({ id: 90, suiteId: 90 })).state], ["failure", "pending", "success"]);

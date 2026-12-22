@@ -36,6 +36,21 @@ const SNAPSHOT_FRESH_FOR: Duration = Duration::from_millis(500);
 
 type Stamp = Option<(SystemTime, u64)>;
 
+#[derive(Clone)]
+enum ApprovalChange {
+    Approve(ApprovalRule, f64),
+    Remove(String),
+}
+
+impl ApprovalChange {
+    fn apply(&self, approvals: &mut Approvals) {
+        match self {
+            ApprovalChange::Approve(rule, at) => approvals.approve(rule.clone(), *at),
+            ApprovalChange::Remove(key) => approvals.remove(key),
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 struct Loaded {
     hooks_stamp: Stamp,
@@ -43,6 +58,8 @@ struct Loaded {
     problems: Vec<String>,
     approvals_stamp: Stamp,
     approvals: Approvals,
+    approvals_unread: bool,
+    unsaved_approvals: Vec<ApprovalChange>,
     read: bool,
     refreshed_at: Option<Instant>,
     generation: u64,
@@ -129,20 +146,30 @@ fn read_snapshot<R>(
 
 fn refresh_detached(slot: &Mutex<Option<Loaded>>, config_dir: &Path, data_dir: &Path) {
     let copy = slot.lock().clone().unwrap_or_default();
-    commit_refresh(slot, reread(copy, config_dir, data_dir));
+    commit_refresh(slot, reread(copy, config_dir, data_dir), data_dir);
+}
+
+fn seen(loaded: &Loaded) -> (bool, Stamp, Stamp, bool) {
+    (
+        loaded.read,
+        loaded.hooks_stamp,
+        loaded.approvals_stamp,
+        loaded.approvals_unread,
+    )
 }
 
 fn reread(mut copy: Loaded, config_dir: &Path, data_dir: &Path) -> (Loaded, u64, bool) {
     let generation = copy.generation;
-    let before = (copy.read, copy.hooks_stamp, copy.approvals_stamp);
+    let before = seen(&copy);
     refresh(&mut copy, config_dir, data_dir);
-    let changed = before != (copy.read, copy.hooks_stamp, copy.approvals_stamp);
+    let changed = before != seen(&copy);
     (copy, generation, changed)
 }
 
 fn commit_refresh(
     slot: &Mutex<Option<Loaded>>,
     (mut copy, generation, changed): (Loaded, u64, bool),
+    data_dir: &Path,
 ) {
     let mut guard = slot.lock();
     let current = guard.get_or_insert_with(Loaded::default);
@@ -153,6 +180,7 @@ fn commit_refresh(
     copy.folders_stale = current.folders_stale || changed;
     copy.generation = generation + 1;
     *current = copy;
+    save_approval_changes(current, &data_dir.join(APPROVALS_DOC));
 }
 
 fn stamp_of(path: &Path) -> Stamp {
@@ -185,18 +213,59 @@ fn read_text(path: &Path, limit: u64) -> Result<String, String> {
     }
 }
 
-fn read_approvals(path: &Path) -> Approvals {
-    crate::state_files::read_recovering(
+fn read_approvals(path: &Path) -> std::io::Result<Approvals> {
+    let recovered = crate::state_files::read_recovering(
         path,
         MAX_APPROVALS_BYTES,
         crate::state_files::json_object,
         crate::state_files::Restore::Queued,
-    )
-    .ok()
-    .and_then(|recovered| recovered.bytes)
-    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-    .map(|doc| Approvals::from_value(&doc))
-    .unwrap_or_default()
+    )?;
+    Ok(recovered
+        .bytes
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .map(|doc| Approvals::from_value(&doc))
+        .unwrap_or_default())
+}
+
+fn refresh_approvals(loaded: &mut Loaded, path: &Path) {
+    let stamp = stamp_of(path);
+    let changed = stamp != loaded.approvals_stamp && !ardia_fs::durable::is_pending(path);
+    if loaded.read && !loaded.approvals_unread && !changed {
+        return;
+    }
+    match read_approvals(path) {
+        Ok(mut approvals) => {
+            for change in &loaded.unsaved_approvals {
+                change.apply(&mut approvals);
+            }
+            loaded.approvals = approvals;
+            loaded.approvals_stamp = stamp;
+            loaded.approvals_unread = false;
+        }
+        Err(problem) => {
+            if !loaded.approvals_unread {
+                log::warn!("[automation] {APPROVALS_DOC} can't be read yet: {problem}");
+            }
+            loaded.approvals_unread = true;
+        }
+    }
+}
+
+fn save_approval_changes(loaded: &mut Loaded, path: &Path) {
+    if loaded.approvals_unread || loaded.unsaved_approvals.is_empty() {
+        return;
+    }
+    match serde_json::to_vec(&loaded.approvals.to_value()) {
+        Ok(bytes) => {
+            ardia_fs::durable::save_later(
+                path.to_path_buf(),
+                bytes,
+                ardia_fs::durable::Options::keeping_backup(crate::state_files::json_object),
+            );
+            loaded.unsaved_approvals.clear();
+        }
+        Err(problem) => log::warn!("[automation] couldn't save the approvals: {problem}"),
+    }
 }
 
 fn refresh(loaded: &mut Loaded, config_dir: &Path, data_dir: &Path) {
@@ -238,15 +307,7 @@ fn refresh(loaded: &mut Loaded, config_dir: &Path, data_dir: &Path) {
             },
         }
     }
-    let approvals_path = data_dir.join(APPROVALS_DOC);
-    let approvals_stamp = stamp_of(&approvals_path);
-    if !loaded.read
-        || (approvals_stamp != loaded.approvals_stamp
-            && !ardia_fs::durable::is_pending(&approvals_path))
-    {
-        loaded.approvals_stamp = approvals_stamp;
-        loaded.approvals = read_approvals(&approvals_path);
-    }
+    refresh_approvals(loaded, &data_dir.join(APPROVALS_DOC));
     loaded.read = true;
     loaded.refreshed_at = Some(Instant::now());
 }
@@ -320,12 +381,12 @@ impl AppCoordinator {
         let (result, changed) = {
             let mut guard = slot.loaded.lock();
             let loaded = guard.get_or_insert_with(Loaded::default);
-            let before = (loaded.read, loaded.hooks_stamp, loaded.approvals_stamp);
+            let before = seen(loaded);
             refresh(loaded, &config, &data);
+            save_approval_changes(loaded, &data.join(APPROVALS_DOC));
             loaded.generation += 1;
             let folders_stale = std::mem::take(&mut loaded.folders_stale);
-            let changed = folders_stale
-                || before != (loaded.read, loaded.hooks_stamp, loaded.approvals_stamp);
+            let changed = folders_stale || before != seen(loaded);
             (read(loaded), changed.then(|| download_folders(loaded)))
         };
         if let Some(folders) = changed {
@@ -527,7 +588,7 @@ impl AppCoordinator {
             .unwrap_or(false)
     }
 
-    fn change_approvals(&self, change: impl FnOnce(&mut Approvals, &[ApprovalRule])) {
+    fn change_approvals(&self, change: impl FnOnce(Vec<ApprovalRule>) -> Option<ApprovalChange>) {
         let Some((config, data)) = self.rule_dirs() else {
             return;
         };
@@ -538,16 +599,12 @@ impl AppCoordinator {
             let loaded = guard.get_or_insert_with(Loaded::default);
             refresh(loaded, &config, &data);
             let offered = self.offered_rules(loaded);
-            change(&mut loaded.approvals, &offered);
-            loaded.generation += 1;
-            match serde_json::to_vec(&loaded.approvals.to_value()) {
-                Ok(bytes) => ardia_fs::durable::save_later(
-                    path.clone(),
-                    bytes,
-                    ardia_fs::durable::Options::keeping_backup(crate::state_files::json_object),
-                ),
-                Err(problem) => log::warn!("[automation] couldn't save the approvals: {problem}"),
+            if let Some(change) = change(offered) {
+                change.apply(&mut loaded.approvals);
+                loaded.unsaved_approvals.push(change);
             }
+            loaded.generation += 1;
+            save_approval_changes(loaded, &path);
         }
         let folders = slot.loaded.lock().as_mut().map(|loaded| {
             loaded.approvals_stamp = stamp_of(&path);
@@ -561,15 +618,14 @@ impl AppCoordinator {
     }
 
     pub(crate) fn approve_rule(&self, key: &str) {
-        self.change_approvals(|approvals, offered| {
-            if let Some(rule) = offered.iter().find(|r| r.key == key) {
-                approvals.approve(rule.clone(), now_ms());
-            }
+        self.change_approvals(|offered| {
+            let rule = offered.into_iter().find(|rule| rule.key == key)?;
+            Some(ApprovalChange::Approve(rule, now_ms()))
         });
     }
 
     pub(crate) fn revoke_approved_rule(&self, key: &str) {
-        self.change_approvals(|approvals, _| approvals.remove(key));
+        self.change_approvals(|_| Some(ApprovalChange::Remove(key.to_owned())));
     }
 }
 
@@ -658,14 +714,109 @@ pub(crate) mod tests {
             &path,
             Duration::from_secs(10)
         ));
-        let saved = read_approvals(&path);
+        let saved = read_approvals(&path).expect("read");
         assert!(keys.iter().all(|key| saved.is_approved(key)));
         let text = std::fs::read(&path).expect("saved");
         std::fs::write(&path, &text[..text.len() / 2]).expect("tear");
-        let restored = read_approvals(&path);
+        let restored = read_approvals(&path).expect("read");
         assert!(
             restored.is_approved(&keys[0]),
             "the approval saved before the torn write survives"
+        );
+    }
+
+    #[test]
+    fn a_read_error_keeps_every_approval_and_saves_changes_once_the_file_reads_again() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (dir, app) = coordinator_with_hooks(two_hooks());
+        let keys = pending_keys(&app);
+        let path = dir.path().join(APPROVALS_DOC);
+        let landed = || {
+            assert!(ardia_fs::durable::flush_path(
+                &path,
+                Duration::from_secs(10)
+            ))
+        };
+        app.approve_rule(&keys[0]);
+        landed();
+        app.loaded_hooks();
+        let mut elsewhere = read_approvals(&path).expect("read");
+        elsewhere.approve(launch_action_approval("duplicateTab").expect("rule"), 1.0);
+        let newer = elsewhere.to_value().to_string();
+        std::fs::write(&path, &newer).expect("newer");
+        let unread = ardia_fs::durable::refuse_reads_of(&path);
+        app.loaded_hooks();
+        assert!(app.is_automation_approved(&keys[0]), "still allowed");
+        app.approve_rule(&keys[1]);
+        app.revoke_approved_rule(&keys[0]);
+        assert!(!app.is_automation_approved(&keys[0]), "removed at once");
+        assert!(app.is_automation_approved(&keys[1]));
+        landed();
+        assert_eq!(std::fs::read_to_string(&path).expect("file"), newer);
+        drop(unread);
+        app.loaded_hooks();
+        landed();
+        let saved = read_approvals(&path).expect("read");
+        assert!(!saved.is_approved(&keys[0]) && saved.is_approved(&keys[1]));
+        assert_eq!(
+            saved.approved_rules().len(),
+            2,
+            "the newer file's own rule stays"
+        );
+    }
+
+    #[test]
+    fn a_read_error_at_launch_allows_nothing_until_the_file_reads_again() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dir = tempfile::tempdir().expect("dir");
+        let rule = launch_action_approval("duplicateTab").expect("rule");
+        let mut approvals = Approvals::default();
+        approvals.approve(rule.clone(), 1.0);
+        let path = dir.path().join(APPROVALS_DOC);
+        std::fs::write(&path, approvals.to_value().to_string()).expect("approvals");
+        let unread = ardia_fs::durable::refuse_reads_of(&path);
+        let mut loaded = Loaded::default();
+        refresh(&mut loaded, dir.path(), dir.path());
+        assert!(!loaded.approvals.is_approved(&rule.key));
+        drop(unread);
+        refresh(&mut loaded, dir.path(), dir.path());
+        assert!(loaded.approvals.is_approved(&rule.key));
+    }
+
+    #[test]
+    fn a_background_refresh_saves_the_changes_made_while_the_file_could_not_be_read() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dir = tempfile::tempdir().expect("dir");
+        let kept = launch_action_approval("duplicateTab").expect("rule");
+        let added = launch_action_approval("bookmarkPage").expect("rule");
+        let path = dir.path().join(APPROVALS_DOC);
+        let mut saved = Approvals::default();
+        saved.approve(kept.clone(), 1.0);
+        std::fs::write(&path, saved.to_value().to_string()).expect("approvals");
+        let slot = Mutex::new(None);
+        let unread = ardia_fs::durable::refuse_reads_of(&path);
+        refresh_detached(&slot, dir.path(), dir.path());
+        if let Some(loaded) = slot.lock().as_mut() {
+            let change = ApprovalChange::Approve(added.clone(), 2.0);
+            change.apply(&mut loaded.approvals);
+            loaded.unsaved_approvals.push(change);
+            loaded.approvals_stamp = stamp_of(&path);
+        }
+        read_snapshot(&slot, |_| ()).expect("a snapshot");
+        drop(unread);
+        refresh_detached(&slot, dir.path(), dir.path());
+        let recovered = read_snapshot(&slot, |_| ()).expect("a snapshot");
+        assert!(recovered.folders.is_some(), "the folders are sent again");
+        assert!(ardia_fs::durable::flush_path(
+            &path,
+            Duration::from_secs(10)
+        ));
+        let on_disk = read_approvals(&path).expect("read");
+        assert!(on_disk.is_approved(&kept.key) && on_disk.is_approved(&added.key));
+        assert!(
+            slot.lock()
+                .as_ref()
+                .is_some_and(|loaded| loaded.unsaved_approvals.is_empty())
         );
     }
 
@@ -694,7 +845,7 @@ pub(crate) mod tests {
             &path,
             Duration::from_secs(10)
         ));
-        let on_disk = read_approvals(&path);
+        let on_disk = read_approvals(&path).expect("read");
         for key in &keys {
             assert_eq!(
                 on_disk.is_approved(key),
@@ -775,7 +926,7 @@ pub(crate) mod tests {
             loaded.generation += 1;
             loaded.problems = vec!["saved meanwhile".into()];
         }
-        commit_refresh(&slot, reread);
+        commit_refresh(&slot, reread, dir.path());
         assert_eq!(
             slot.lock().as_ref().map(|loaded| loaded.problems.clone()),
             Some(vec!["saved meanwhile".to_owned()])
@@ -802,16 +953,16 @@ pub(crate) mod tests {
             loaded.generation += 1;
         }
         assert_eq!(slot.lock().as_ref().map(|l| l.hooks.len()), Some(1));
-        commit_refresh(&slot, older);
+        commit_refresh(&slot, older, dir.path());
         assert_eq!(
             slot.lock().as_ref().map(|l| l.hooks.len()),
             Some(1),
             "the older reread is dropped"
         );
         let fresh = reread(slot.lock().clone().expect("loaded"), &config, dir.path());
-        commit_refresh(&slot, fresh);
+        commit_refresh(&slot, fresh, dir.path());
         let again = reread(slot.lock().clone().expect("loaded"), &config, dir.path());
-        commit_refresh(&slot, again);
+        commit_refresh(&slot, again, dir.path());
         assert_eq!(slot.lock().as_ref().map(|l| l.hooks.len()), Some(1));
     }
 

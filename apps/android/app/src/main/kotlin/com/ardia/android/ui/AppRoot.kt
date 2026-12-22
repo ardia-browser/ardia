@@ -246,7 +246,11 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
                     val pageFrame = DeckRect(0f, 0f, rootSize.width.toFloat(), rootSize.height.toFloat())
                     val grid = (values[SettingKey.DECK_GRID] as? SettingValue.Bool)?.v1 == true
                     val (cardFrame, cardCornerDp, cardElevationDp) = if (grid) {
-                        val g = TabGridGeometry.of(with(density) { rootSize.width.toDp().value }, with(density) { rootSize.height.toDp().value })
+                        val g = TabGridGeometry.of(
+                            with(density) { rootSize.width.toDp().value },
+                            with(density) { rootSize.height.toDp().value },
+                            with(density) { statusBarPx.toDp().value },
+                        )
                         val tileW = with(density) { g.columnWidth.dp.toPx() }
                         val tileH = with(density) { g.faceHeight.dp.toPx() }
                         Triple(DeckRect((rootSize.width - tileW) / 2f, (rootSize.height - tileH) / 2f, tileW, tileH), g.corner, 6f)

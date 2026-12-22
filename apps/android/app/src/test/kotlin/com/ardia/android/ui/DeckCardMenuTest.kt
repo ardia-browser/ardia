@@ -1,6 +1,7 @@
 package com.ardia.android.ui
 
 import com.ardia.mobile.DeviceKind
+import com.ardia.mobile.SyncView
 import com.ardia.mobile.Tab
 import com.ardia.mobile.TabGroup
 import com.ardia.mobile.TabOrigin
@@ -39,14 +40,14 @@ class DeckCardMenuTest {
         receivedFromDevice = null,
     )
 
-    private fun profile(id: String, name: String, isDefault: Boolean = false) = ViewProfile(
+    private fun profile(id: String, name: String, isDefault: Boolean = false, sendTargets: List<String> = emptyList()) = ViewProfile(
         syncId = id,
         name = name,
         color = null,
         icon = null,
         isDefault = isDefault,
         theme = null,
-        sendTargets = emptyList(),
+        sendTargets = sendTargets,
         deviceTabs = emptyList(),
         pinned = ViewPinned(emptyList(), emptyList()),
         bookmarks = emptyList(),
@@ -179,5 +180,25 @@ class DeckCardMenuTest {
             groups = emptyList(),
         )
         assertEquals(listOf(work), unknown.otherSpaces)
+    }
+
+    @Test
+    fun `send recipient validation rejects device not allowed for bound profile`() {
+        val mac = device("mac-1", "MacBook Pro")
+        val personal = profile("personal", "Personal", isDefault = true, sendTargets = listOf(mac.id))
+        val school = profile("school", "School", sendTargets = emptyList())
+        val view = SyncView(
+            devices = listOf(mac),
+            profiles = listOf(personal, school),
+            logins = emptyList(),
+            loginsTruncated = false,
+            search = null,
+            look = null,
+        )
+
+        assertTrue(SendToDevice.accepts(view, "personal", mac.id))
+        assertFalse(SendToDevice.accepts(view, "school", mac.id))
+        assertFalse(SendToDevice.accepts(view, "unknown", mac.id))
+        assertFalse(SendToDevice.accepts(null, "personal", mac.id))
     }
 }

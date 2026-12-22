@@ -171,7 +171,7 @@ internal fun DeckCardMenu(
     val sendTo: (ViewDevice) -> Unit = { device ->
         val targets = sendTargets
         if (targets != null) {
-            SendToDevice.send(browser, targets.sync, targets.app.scope, tab, tab.url, tab.title.ifBlank { tab.url }, device)
+            SendToDevice.send(browser, targets.sync, targets.app.scope, tab, tab.url, tab.title.ifBlank { tab.url }, device, targets.profileId)
         }
     }
     ExpressiveMenu(expanded = expanded, onDismissRequest = onDismiss) {

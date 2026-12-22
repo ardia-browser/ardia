@@ -17,7 +17,7 @@ impl ColorChoice {
     pub fn preset(&self) -> ProfileColor {
         match self {
             ColorChoice::Preset(color) => *color,
-            ColorChoice::Other(_) => ProfileColor::Plum,
+            ColorChoice::Other(_) => ProfileColor::Green,
         }
     }
 
@@ -31,8 +31,23 @@ impl ColorChoice {
 
 impl Default for ColorChoice {
     fn default() -> Self {
-        ColorChoice::Preset(ProfileColor::Plum)
+        ColorChoice::Preset(ProfileColor::Green)
     }
+}
+
+pub(crate) fn next_profile_color(profiles: &IndexMap<ProfileId, Arc<Profile>>) -> ProfileColor {
+    let cycle = ProfileColor::NEW_PROFILE_CYCLE;
+    let from = profiles.len() % cycle.len();
+    let taken = |c: &ProfileColor| profiles.values().any(|p| p.color.preset() == *c);
+    cycle
+        .iter()
+        .cycle()
+        .skip(from)
+        .take(cycle.len())
+        .copied()
+        .chain([ProfileColor::Green, ProfileColor::Neutral])
+        .find(|c| !taken(c))
+        .unwrap_or(cycle[from])
 }
 
 impl From<ProfileColor> for ColorChoice {
@@ -298,7 +313,7 @@ impl Profile {
         Profile::new(
             ProfileId::new(DEFAULT_PROFILE_ID),
             "Personal",
-            ProfileColor::Plum,
+            ProfileColor::Green,
             0,
         )
     }
@@ -401,11 +416,11 @@ mod tests {
     }
 
     #[test]
-    fn unknown_colors_survive_and_render_as_plum() {
+    fn unknown_colors_survive_and_render_as_green() {
         let profile: Profile =
             serde_json::from_value(json!({"id": "p", "name": "x", "color": "teal"})).unwrap();
         assert_eq!(profile.color, ColorChoice::Other("teal".into()));
-        assert_eq!(profile.color.preset(), ProfileColor::Plum);
+        assert_eq!(profile.color.preset(), ProfileColor::Green);
         assert_eq!(
             serde_json::to_value(&profile).unwrap()["color"],
             json!("teal")
@@ -416,7 +431,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             (bad.name.as_str(), bad.color.preset(), bad.theme.is_none()),
-            ("", ProfileColor::Plum, true)
+            ("", ProfileColor::Green, true)
         );
     }
 

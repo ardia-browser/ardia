@@ -8,7 +8,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -87,7 +86,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.TabGroupLayout
-import com.ardia.android.browse.TabGroupWords
 import com.ardia.android.browse.parseTone
 import com.ardia.android.theme.LocalAppDark
 import com.ardia.android.theme.LocalMaterialDesign
@@ -602,6 +600,7 @@ private fun GridTile(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     var menu by remember(tab.id) { mutableStateOf(false) }
+    var menuOffset by remember(tab.id) { mutableStateOf(Offset.Zero) }
     val swipe = remember(tab.id) { Animatable(0f) }
     val reduceMotion = LocalReduceMotion.current
     LaunchedEffect(exiting, swipe) {
@@ -688,22 +687,39 @@ private fun GridTile(
                     .semantics {
                         contentDescription = "$title, ${shownHost(tab.url)}"
                         this.selected = selected
-                    }
-                    .combinedClickable(
-                        onClickLabel = "Open",
-                        onLongClickLabel = TabGroupWords.groupMenu,
-                        onLongClick = {
+                        onClick(label = "Open") {
                             if (!exiting) {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val rect = tileBoundsRef[0]
+                                if (rect != null) onOpenTab(tab, rect, g.corner, 6f) else browser.showTab(tab.id)
+                            }
+                            true
+                        }
+                        onLongClick(label = DeckMenuWords.tabOptions) {
+                            if (!exiting) {
+                                menuOffset = Offset.Zero
                                 menu = true
                             }
-                        },
-                    ) {
-                        if (!exiting) {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val rect = tileBoundsRef[0]
-                            if (rect != null) onOpenTab(tab, rect, g.corner, 6f) else browser.showTab(tab.id)
+                            true
                         }
+                    }
+                    .pointerInput(tab.id, exiting) {
+                        detectTapGestures(
+                            onTap = {
+                                if (!exiting) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val rect = tileBoundsRef[0]
+                                    if (rect != null) onOpenTab(tab, rect, g.corner, 6f) else browser.showTab(tab.id)
+                                }
+                            },
+                            onLongPress = { offset ->
+                                if (!exiting) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    menuOffset = offset
+                                    menu = true
+                                }
+                            },
+                        )
                     },
             ) {
                 val shown = picture
@@ -713,7 +729,9 @@ private fun GridTile(
                     TabFace(tab, title, tone)
                 }
                 groupName?.let { GroupBadge(it, Modifier.align(Alignment.BottomStart)) }
-                TabGroupMenu(menu, { menu = false }, browser, tab, groups, onNewGroup)
+                Box(Modifier.offset { IntOffset(menuOffset.x.roundToInt(), menuOffset.y.roundToInt()) }) {
+                    DeckCardMenu(menu, { menu = false }, browser, tab, groups, onNewGroup, onClose)
+                }
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -783,6 +801,7 @@ private fun DeckCard(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     var menu by remember(tab.id) { mutableStateOf(false) }
+    var menuOffset by remember(tab.id) { mutableStateOf(Offset.Zero) }
     val edge = with(density) { 16.dp.toPx() }
     val visible = { relative().let { r -> min(g.visible(r, isLast), max(0f, g.width - g.leading(r) - edge)) } }
     val reduceMotion = LocalReduceMotion.current
@@ -822,17 +841,21 @@ private fun DeckCard(
                     .semantics {
                         contentDescription = "$title, ${shownHost(tab.url)}"
                         onClick(label = "Open") { openCard(); true }
-                        onLongClick(label = TabGroupWords.groupMenu) {
-                            if (!exiting) menu = true
+                        onLongClick(label = DeckMenuWords.tabOptions) {
+                            if (!exiting) {
+                                menuOffset = Offset.Zero
+                                menu = true
+                            }
                             true
                         }
                     }
                     .pointerInput(tab.id, exiting) {
                         detectTapGestures(
                             onTap = { latestOpen() },
-                            onLongPress = {
+                            onLongPress = { offset ->
                                 if (!exiting) {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    menuOffset = offset
                                     menu = true
                                 }
                             },
@@ -868,7 +891,9 @@ private fun DeckCard(
                     TabFace(tab, title, tone)
                 }
                 groupName?.let { GroupBadge(it, Modifier.align(Alignment.BottomStart)) }
-                TabGroupMenu(menu, { menu = false }, browser, tab, groups, onNewGroup)
+                Box(Modifier.offset { IntOffset(menuOffset.x.roundToInt(), menuOffset.y.roundToInt()) }) {
+                    DeckCardMenu(menu, { menu = false }, browser, tab, groups, onNewGroup, onClose)
+                }
             }
         }
     }

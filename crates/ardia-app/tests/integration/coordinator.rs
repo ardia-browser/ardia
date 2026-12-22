@@ -4172,7 +4172,7 @@ fn a_window_offers_its_active_page_to_other_devices_until_it_leaves_the_web() {
 
     h.engine.emit(EngineEvent::UrlChanged {
         tab: engine_tab,
-        url: "https://one.example/read".into(),
+        url: "https://reader:hunter2@one.example/read".into(),
     });
     h.engine.emit(EngineEvent::TitleChanged {
         tab: engine_tab,
@@ -4182,7 +4182,7 @@ fn a_window_offers_its_active_page_to_other_devices_until_it_leaves_the_web() {
     assert_eq!(
         offers(&h, &window).last(),
         Some(&page("https://one.example/read", "One")),
-        "a page that navigates by itself is offered under its new address"
+        "a page that navigates by itself is offered under its new address, without the sign-in in it"
     );
 
     let settled = offers(&h, &window).len();

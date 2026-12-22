@@ -218,12 +218,12 @@ mod appkit {
         for (url, title) in [
             ("https://one.example/read", "One"),
             ("https://one.example/read", "One, renamed"),
-            ("https://two.example/", "Two"),
+            ("https://two.example/", "Two\0parts"),
         ] {
             platform::set_handoff(&handle, Some((url, title))).map_err(|e| e.to_string())?;
             let now = offered();
             ensure(
-                now == Some((url.into(), title.into(), true)),
+                now == Some((url.into(), title.replace('\0', " "), true)),
                 format!("the window offers {url} as {title}, got {now:?}"),
             )?;
         }

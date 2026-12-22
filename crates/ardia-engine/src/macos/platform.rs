@@ -170,7 +170,7 @@ pub fn set_handoff(window: &NativeWindow, page: Option<(&str, &str)>) -> EngineR
         .map(|(url, title)| {
             Ok((
                 c_string(url, "the handoff URL")?,
-                c_string(title, "the handoff title")?,
+                c_string(&title.replace('\0', " "), "the handoff title")?,
             ))
         })
         .transpose()?;

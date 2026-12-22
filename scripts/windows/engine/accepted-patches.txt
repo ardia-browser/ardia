@@ -130,6 +130,7 @@ chromium-selector-token-collector-fast-path.patch
 chromium-html-fastpath-attribute-reuse.patch
 chromium-viz-compositor-hang-watchdog.patch
 chromium-value-store-bloom-filter.patch
+chromium-selection-direction-fast-return.patch
 chromium-win-rtl-unittest-domsub.patch
 chromium-win-mac-host-sdk-any-toolchain.patch
 chromium-win-app-message-pump.patch

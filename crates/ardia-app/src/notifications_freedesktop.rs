@@ -3222,7 +3222,7 @@ mod tests {
         env.tracked(Desktop).queue_withdrawal(2000, "live".into());
         let mut withdrawals =
             Withdrawals::start(env.notifier.shared.clone(), Arc::default(), conn).unwrap();
-        let retired = 1..=MAX_IN_FLIGHT_CLOSES as u32;
+        let retired = 1..=MAX_TRACKED as u32;
         let servers: Vec<u32> = retired.chain([2000]).collect();
         withdrawals.schedule_servers(Desktop, &servers, Instant::now());
         env.heard.close_in(SHORT_WAIT, 2000);

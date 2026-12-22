@@ -1370,9 +1370,16 @@ test("Mac release checkouts omit unrelated media and skip release videos before 
     "scripts/ci/rustup.sh", "scripts/ci/xcode-cache-build.sh", "scripts/ci/metal-inputs.py",
     "scripts/ci/metal-toolchain.sh", "scripts/ci/metal-fallback/xcrun",
     "packages/ardiacore/prebuilt-engines.tsv", "packages/ardiacore/prebuilt-engines-mac-x64.tsv",
-    ...tracked().filter((path) => path.startsWith("engine/") && !path.startsWith("engine/ardiacore-linux/") && !path.startsWith("engine/ardiacore-desktop/")),
+    ...tracked().filter((path) => (
+      (path.startsWith("engine/") && !path.startsWith("engine/ardiacore-linux/") && !path.startsWith("engine/ardiacore-desktop/"))
+      || ((path.startsWith("engine/") || path.startsWith("scripts/windows/engine/")) && /(?:^|\/)(?:BUILD\.gn|[^/]+\.gni|copies\.tsv)$/.test(path))
+    )),
   ];
-  const required = ["Cargo.toml", "rust-toolchain.toml", ".github/release/pack-build.sh", "scripts/release.sh", "apps/site/src/content/release-notes/0.2.46.md", "apps/browser/official-plugins.json", ...embeddedInputs().inputs.flatMap((input) => input.reads)];
+  const engineMetadata = tracked().filter((path) => (
+    (path.startsWith("engine/") || path.startsWith("scripts/windows/engine/"))
+    && /(?:^|\/)(?:BUILD\.gn|[^/]+\.gni|copies\.tsv)$/.test(path)
+  ));
+  const required = ["Cargo.toml", "rust-toolchain.toml", ".github/release/pack-build.sh", "scripts/release.sh", "apps/site/src/content/release-notes/0.2.46.md", "apps/browser/official-plugins.json", ...engineMetadata, ...embeddedInputs().inputs.flatMap((input) => input.reads)];
   for (const id of ["build", "intel-build"]) {
     const excluded = [
       "apps/videos/test.mp4",

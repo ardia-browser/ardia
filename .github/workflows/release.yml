@@ -611,9 +611,30 @@ jobs:
             /packages/ardiacore/prebuilt-engines.tsv
             /packages/ardiacore/prebuilt-engines-mac-x64.tsv
             /packages/core-rs/
+            /scripts/windows/engine/src/ardia/win/BUILD.gn
             /engine/
-            !/engine/ardiacore-linux/
-            !/engine/ardiacore-desktop/
+            !/engine/ardiacore-linux/*
+            /engine/ardiacore-linux/copies.tsv
+            /engine/ardiacore-linux/src/
+            !/engine/ardiacore-linux/src/*
+            /engine/ardiacore-linux/src/ardia/
+            !/engine/ardiacore-linux/src/ardia/*
+            /engine/ardiacore-linux/src/ardia/*/
+            !/engine/ardiacore-linux/src/ardia/*/*
+            /engine/ardiacore-linux/**/BUILD.gn
+            /engine/ardiacore-linux/**/*.gni
+            !/engine/ardiacore-desktop/*
+            /engine/ardiacore-desktop/src/
+            !/engine/ardiacore-desktop/src/*
+            /engine/ardiacore-desktop/src/ardia/
+            !/engine/ardiacore-desktop/src/ardia/*
+            /engine/ardiacore-desktop/src/ardia/desktop/
+            !/engine/ardiacore-desktop/src/ardia/desktop/*
+            /engine/ardiacore-desktop/src/ardia/desktop/BUILD.gn
+            /engine/ardiacore-desktop/src/ardia/desktop/renderer/
+            !/engine/ardiacore-desktop/src/ardia/desktop/renderer/*
+            /engine/ardiacore-desktop/src/ardia/desktop/renderer/BUILD.gn
+            /engine/ardiacore-desktop/**/*.gni
       - &mac-zstd
         name: Ensure zstd is available
         run: command -v zstd >/dev/null || brew install -q zstd
@@ -639,7 +660,16 @@ jobs:
             /apps/site/src/content/
             !/apps/site/src/content/*
             /apps/site/src/content/release-notes/
-            !/engine/ardiacore-linux/
+            !/engine/ardiacore-linux/*
+            /engine/ardiacore-linux/copies.tsv
+            /engine/ardiacore-linux/src/
+            !/engine/ardiacore-linux/src/*
+            /engine/ardiacore-linux/src/ardia/
+            !/engine/ardiacore-linux/src/ardia/*
+            /engine/ardiacore-linux/src/ardia/*/
+            !/engine/ardiacore-linux/src/ardia/*/*
+            /engine/ardiacore-linux/**/BUILD.gn
+            /engine/ardiacore-linux/**/*.gni
             !/engine/ardiacore-desktop/*
             /engine/ardiacore-desktop/src/
             !/engine/ardiacore-desktop/src/*
@@ -647,9 +677,12 @@ jobs:
             !/engine/ardiacore-desktop/src/ardia/*
             /engine/ardiacore-desktop/src/ardia/desktop/
             !/engine/ardiacore-desktop/src/ardia/desktop/*
+            /engine/ardiacore-desktop/src/ardia/desktop/BUILD.gn
             /engine/ardiacore-desktop/src/ardia/desktop/renderer/
             !/engine/ardiacore-desktop/src/ardia/desktop/renderer/*
+            /engine/ardiacore-desktop/src/ardia/desktop/renderer/BUILD.gn
             /engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js
+            /engine/ardiacore-desktop/**/*.gni
             !/extras/plugins/pdf-viewer/
             !/infra/
             !/packages/import/
@@ -664,6 +697,15 @@ jobs:
             /scripts/linux/rpm/
             !/scripts/windows/*
             /scripts/windows/sign-update.mjs
+            /scripts/windows/engine/
+            !/scripts/windows/engine/*
+            /scripts/windows/engine/src/
+            !/scripts/windows/engine/src/*
+            /scripts/windows/engine/src/ardia/
+            !/scripts/windows/engine/src/ardia/*
+            /scripts/windows/engine/src/ardia/win/
+            !/scripts/windows/engine/src/ardia/win/*
+            /scripts/windows/engine/src/ardia/win/BUILD.gn
             !/spec/
       - id: paths
         run: |

@@ -88,10 +88,11 @@ fun deckHeaderState(
     return DeckHeaderState.SpaceMenu(current, profiles)
 }
 
-fun chooseSpace(browser: Browser, spaces: List<ViewProfile>, id: String) {
-    val fallback = spaces.firstOrNull { it.isDefault } ?: spaces.firstOrNull() ?: return
-    runCatching { browser.store.tabs.setSpaces(TabSpaces(current = id, defaultId = fallback.syncId, known = spaces.map { it.syncId })) }
+fun chooseSpace(browser: Browser, spaces: List<ViewProfile>, id: String): Boolean {
+    val fallback = spaces.firstOrNull { it.isDefault } ?: spaces.firstOrNull() ?: return false
+    val saved = runCatching { browser.store.tabs.setSpaces(TabSpaces(current = id, defaultId = fallback.syncId, known = spaces.map { it.syncId })) }.isSuccess
     browser.store.refreshTabs()
+    return saved
 }
 
 fun stepSpaceId(profiles: List<ViewProfile>, currentId: String, delta: Int): String? {

@@ -942,6 +942,12 @@ impl WaylandNativeViews {
         placements: &[(NativeViewId, NativeViewFrame)],
     ) -> Vec<NativeViewId> {
         let mut mapped = Vec::new();
+        let resize_waits_for_window_buffer = self.synchronized.get()
+            || self
+                .views
+                .borrow()
+                .iter()
+                .any(|attached| attached.resize.synced);
         let input_stop = self.input_stop.borrow();
         let above = input_stop
             .as_ref()
@@ -962,7 +968,7 @@ impl WaylandNativeViews {
             attached.positioned_by_next_parent_commit = true;
             mapped.push(attached.id);
         }
-        if !mapped.is_empty() {
+        if !mapped.is_empty() && !resize_waits_for_window_buffer {
             self.parent.commit();
         }
         mapped
@@ -2558,6 +2564,58 @@ mod tests {
             "KWin shows a new subsurface at once, over the window at its origin, and holds the \
              window's buffer commit until the GPU has drawn it, so a page has to be placed and \
              stacked by a commit that waits for no buffer"
+        );
+    }
+
+    #[test]
+    fn a_page_arriving_beside_a_finished_resize_leaves_the_resized_buffer_to_the_window_commit() {
+        let mut window = RecordedWindow::with_pages(2);
+        let [(resized, _), (arriving, _)] = window.pages[..] else {
+            unreachable!()
+        };
+        let parent_commits = |window: &mut RecordedWindow| {
+            window.tree();
+            window
+                .requests
+                .iter()
+                .filter(|(object, opcode, _)| *object == window.parent && *opcode == 6)
+                .count()
+        };
+        window.views.place_pages(placed_at(resized, 800));
+        window.parent_surface.commit();
+        window.views.after_commit();
+        let split: Vec<_> = placed_at(resized, 400)
+            .into_iter()
+            .chain(placed_at(arriving, 400))
+            .collect();
+        window
+            .views
+            .hold_pages(split.clone(), std::time::Instant::now());
+        let resize = window.views.views.borrow()[0].placements_sent;
+        window.views.note_committed(resized, resize);
+        let before = parent_commits(&mut window);
+        window.views.place_pages(split);
+        assert_eq!(
+            parent_commits(&mut window),
+            before,
+            "a commit before the window's buffer would show the resized page ahead of its chrome"
+        );
+        window.parent_surface.commit();
+        window.views.after_commit();
+        window.views.place_pages(placed_at(resized, 400));
+        window.parent_surface.commit();
+        window.views.after_commit();
+        let settled = parent_commits(&mut window);
+        window.views.place_pages(
+            placed_at(resized, 400)
+                .into_iter()
+                .chain(placed_at(arriving, 400))
+                .collect(),
+        );
+        assert_eq!(
+            parent_commits(&mut window),
+            settled + 1,
+            "once the resize is presented, an arriving page is placed ahead of the buffer again"
         );
     }
 

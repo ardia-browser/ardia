@@ -1209,6 +1209,31 @@ fn a_restored_tab_joins_its_group_where_this_mac_moved_it() {
 }
 
 #[test]
+fn a_restored_tab_that_navigated_keeps_the_new_pages_title() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("n", 1);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("n1")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    b.restore_closed("https://n1.example/", true, "wB");
+    let restored = {
+        let s = b.state();
+        let tab = s.tabs.values().find(|t| t.pin_key() == "n1").unwrap();
+        tab.id.clone()
+    };
+    b.edit_tab(restored.as_str(), |t| {
+        t.url = "https://next.example/".into();
+        t.title = "next".into();
+        t.page = TabPage::LOADED;
+    });
+    b.sync(&folder);
+    assert_eq!(b.state().tabs[&restored].title, "next");
+    let record = b.record(&format!("{OPEN_TAB}n1"));
+    assert_eq!(record["u"], json!("https://next.example/"));
+    assert_eq!(record["t"], json!("next"));
+}
+
+#[test]
 fn a_restored_tab_pinned_before_the_install_keeps_its_own_details() {
     let (folder, mut a, mut b, _) = open_tabs_with_idle("p", 1);
     b.dispatch(Action::CleanUpTabs {

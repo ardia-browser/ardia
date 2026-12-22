@@ -157,9 +157,7 @@ fn a_huge_remote_close_keeps_tabs_this_mac_closed_itself() {
         );
     }
     store
-        .dispatch(Action::CloseTabsClosedElsewhere {
-            tabs: vec![later.clone()],
-        })
+        .dispatch(Action::CloseTabsClosedElsewhere { tabs: vec![later] })
         .unwrap();
     assert_eq!(store.snapshot().closed.tabs.len(), 111);
 }

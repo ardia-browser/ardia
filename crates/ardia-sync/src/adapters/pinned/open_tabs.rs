@@ -453,7 +453,8 @@ fn with_recorded_details(
         let Some(tab) = s.tabs.get(id) else {
             continue;
         };
-        if tab.title != value.t
+        if tab.url == value.u
+            && tab.title != value.t
             && let Some(tab) = Arc::make_mut(&mut next.tabs).get_mut(id)
         {
             Arc::make_mut(tab).title = value.t.clone();

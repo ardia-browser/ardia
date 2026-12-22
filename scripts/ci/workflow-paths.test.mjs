@@ -1277,6 +1277,9 @@ test("publish and AUR keep their scripts and keys and forward only verified tarb
 
 test("preflight and both signing jobs expand sparse checkouts for release videos before reading notes", () => {
   const { jobs } = YAML.parse(workflow("release.yml"));
+  for (const id of ["build", "intel-build"]) {
+    assert.equal(jobs[id].steps.some((step) => step.run?.includes("release-videos")), false, `${id} does not fetch release videos`);
+  }
   for (const id of ["preflight", "sign-package", "intel-sign-package"]) {
     const { steps } = jobs[id];
     const checkout = steps.findIndex((step) => step.uses?.startsWith("actions/checkout@"));

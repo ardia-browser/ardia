@@ -1,8 +1,8 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use ardia_state::{TabId, WindowId};
-use gpui::{Hsla, SharedString, rgb, rgba};
+use gpui::{App, Hsla, MouseDownEvent, SharedString, Window, rgb, rgba};
 
 use crate::content::toolbar::{ToolbarAction, ToolbarFeed};
 use crate::host::UiHost;
@@ -97,6 +97,13 @@ struct DragState {
 
 thread_local! {
     static DRAG: RefCell<Option<DragState>> = const { RefCell::new(None) };
+    static PRESSED: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
+}
+
+pub fn drag_pressed(event: &MouseDownEvent, _: &mut Window, cx: &mut App) {
+    let points = crate::scale::points;
+    PRESSED.set(Some((points(event.position.x), points(event.position.y))));
+    cx.stop_propagation();
 }
 
 pub fn drag_started(window: &WindowId, id: &str, from: usize) {
@@ -105,7 +112,7 @@ pub fn drag_started(window: &WindowId, id: &str, from: usize) {
             window: window.clone(),
             id: id.to_owned(),
             from,
-            start: None,
+            start: PRESSED.take(),
             dx: 0.0,
             dy: 0.0,
         })

@@ -1161,7 +1161,10 @@ fn action_button(
             },
         )
     })
-    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    .on_mouse_down(
+        MouseButton::Left,
+        crate::content::toolbar_extensions::drag_pressed,
+    )
     .on_mouse_down(MouseButton::Right, {
         let emit = c.emit.clone();
         let id = action.id.clone();

@@ -156,6 +156,7 @@ pub enum When {
     Outlines,
     StandardLayout,
     SidebarAddress,
+    AddressInSidebar,
     ToolbarAddress,
     CentredCommandBar,
     NewTabCommandBar,
@@ -277,6 +278,7 @@ impl Row {
             | When::TopTabs
             | When::Outlines
             | When::SidebarAddress
+            | When::AddressInSidebar
             | When::StandardLayout
             | When::ToolbarAddress
             | When::CentredCommandBar
@@ -336,6 +338,9 @@ impl Row {
             When::Glass => settings.interface_style == InterfaceStyle::Glass,
             When::Outlines => settings.element_outlines,
             When::SidebarAddress => !top && !settings.minimalism_mode,
+            When::AddressInSidebar => {
+                !top && !settings.minimalism_mode && settings.address_bar == AddressBar::Sidebar
+            }
             When::StandardLayout => !settings.minimalism_mode,
             When::ToolbarAddress => {
                 !settings.minimalism_mode && (top || settings.address_bar == AddressBar::Toolbar)
@@ -858,7 +863,7 @@ pub const ROWS: &[Row] = &[
     row("tabs.sidebarExtensionRow", Tabs, "Tabs and Top Apps", "Show pinned extensions above Top Apps", Toggle("sidebarExtensionRow"))
         .says("Pinned extensions get their own row in the sidebar instead of the address bar.")
         .keys("extensions pinned extensions icons row sidebar toolbar arc zen address bar")
-        .when(When::Sidebar, ""),
+        .when(When::AddressInSidebar, "Put the address in the sidebar and turn off Minimalism mode"),
     row("tabs.topAppFolders", Tabs, "Tabs and Top Apps", "Make folders in Top Apps", Toggle("topAppFolders"))
         .says("Hold one Top App over another to make a folder.")
         .keys("folder folders top apps pinned tiles favorites group tile folder stack"),

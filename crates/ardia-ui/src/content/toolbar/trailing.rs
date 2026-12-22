@@ -329,25 +329,27 @@ fn extension_actions(
                     action_button(bar, &tab.id, action, (index, shown), reorderable, None)
                 })
         })
-        .on_drop({
-            let emit = c.emit.clone();
-            let pitch = row.extension_button + row.item_gap;
-            let shown = items.actions.min(actions.len());
-            move |_: &crate::content::toolbar_extensions::ExtensionDrag, window, cx| {
-                if let Some((id, from, dx)) = crate::content::toolbar_extensions::drag_ended()
-                    && let Some(to) =
-                        crate::content::toolbar_extensions::drop_target(from, dx, pitch, shown)
-                {
-                    ardia_telemetry::counts::count("toolbar_extension_moves");
-                    emit.send(Msg::MoveExtension { extension: id, to }, window, cx);
+        .when(!actions.is_empty(), |this| {
+            this.on_drop({
+                let emit = c.emit.clone();
+                let pitch = row.extension_button + row.item_gap;
+                let shown = items.actions.min(actions.len());
+                move |_: &crate::content::toolbar_extensions::ExtensionDrag, window, cx| {
+                    if let Some((id, from, dx)) = crate::content::toolbar_extensions::drag_ended()
+                        && let Some(to) =
+                            crate::content::toolbar_extensions::drop_target(from, dx, pitch, shown)
+                    {
+                        ardia_telemetry::counts::count("toolbar_extension_moves");
+                        emit.send(Msg::MoveExtension { extension: id, to }, window, cx);
+                    }
+                    window.refresh();
                 }
-                window.refresh();
-            }
-        })
-        .on_mouse_up_out(MouseButton::Left, |_, window, _| {
-            if crate::content::toolbar_extensions::drag_ended().is_some() {
-                window.refresh();
-            }
+            })
+            .on_mouse_up_out(MouseButton::Left, |_, window, _| {
+                if crate::content::toolbar_extensions::drag_ended().is_some() {
+                    window.refresh();
+                }
+            })
         })
         .when(items.overflow, |this| {
             this.child(extensions_menu_button(bar, &tab.id))

@@ -283,6 +283,128 @@ fn every_extension_opens_on_the_sidebar_side_without_opening_a_closed_sidebar(
     }
 }
 
+fn row_of_three(cx: &mut TestAppContext) -> (Browser, ardia_state::TabId) {
+    use super::support::setting;
+    let browser = Browser::open_with(cx, |host| {
+        host.set_extensions(
+            ["a", "b", "c"]
+                .into_iter()
+                .zip(0..)
+                .map(|(id, slot)| ExtensionItem {
+                    pinned_index: Some(slot),
+                    ..pinned(id)
+                })
+                .collect(),
+        )
+    });
+    let tab = browser.new_tab(cx, "https://example.com/");
+    setting(&browser, cx, "addressBar", "sidebar");
+    setting(&browser, cx, "addressBarButtons", "always");
+    setting(&browser, cx, "sidebarWidth", 249);
+    setting(&browser, cx, "sidebarExtensionRow", true);
+    browser.redraw(cx);
+    (browser, tab)
+}
+
+#[gpui::test]
+fn the_extension_row_reorders_while_the_tab_casts(cx: &mut TestAppContext) {
+    use crate::host_data::{CastDevice, CastDeviceState, CastPanel};
+    let sharing = sharing_on("extension-row-casting");
+    let (browser, tab) = row_of_three(cx);
+    for casts in [false, true] {
+        browser.host.set_cast_panel(
+            tab.clone(),
+            casts.then(|| CastPanel {
+                devices: vec![CastDevice {
+                    state: CastDeviceState::Connected,
+                    route_id: "route".into(),
+                    ..CastDevice::default()
+                }],
+                ..CastPanel::default()
+            }),
+        );
+        browser.redraw(cx);
+        assert_eq!(
+            browser.bounds(cx, "sidebar-field-extensions").is_some(),
+            casts
+        );
+        let _ = sharing.taken();
+        let from = browser.drawn(cx, "toolbar-action:a").center();
+        let to = browser.drawn(cx, "toolbar-action:c").center();
+        let mut visual = browser.visual(cx);
+        visual.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+        for step in 1..=8 {
+            let at = gpui::point(from.x + (to.x - from.x) * (step as f32 / 8.0), from.y);
+            visual.simulate_mouse_move(at, gpui::MouseButton::Left, Modifiers::none());
+            visual.run_until_parked();
+        }
+        super::support::release(&mut visual, to);
+        assert_eq!(
+            sharing.take_one("toolbar_extension_moves"),
+            1,
+            "casting: {casts}"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_flicked_extension_lands_where_it_is_dropped(cx: &mut TestAppContext) {
+    let sharing = sharing_on("extension-row-flick");
+    let (browser, _) = row_of_three(cx);
+    let from = browser.drawn(cx, "toolbar-action:c").center();
+    let to = browser.drawn(cx, "toolbar-action:a").center();
+    let _ = sharing.taken();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+    for _ in 0..2 {
+        visual.simulate_mouse_move(to, gpui::MouseButton::Left, Modifiers::none());
+        visual.run_until_parked();
+    }
+    super::support::release(&mut visual, to);
+    assert_eq!(sharing.take_one("toolbar_extension_moves"), 1);
+}
+
+#[gpui::test]
+fn one_click_still_switches_popups_after_the_sidebar_resizes(cx: &mut TestAppContext) {
+    use super::support::setting;
+    let (browser, tab) = row_of_three(cx);
+    setting(&browser, cx, "sidebarSide", "right");
+    browser.redraw(cx);
+    browser.host.set_extension_popup(
+        browser.window.clone(),
+        Some(crate::host_data::ExtensionPopupView {
+            extension_id: "b".into(),
+            anchor: None,
+            name: "b".into(),
+            view: None,
+            size: (300.0, 200.0),
+            content_scale: None,
+            sized: true,
+        }),
+    );
+    cx.run_until_parked();
+    let before = browser.drawn(cx, "toolbar-action:a");
+    browser.patch(
+        cx,
+        ardia_state::settings::SettingsPatch::new().set("sidebarWidth", 400),
+    );
+    super::support::advance_frames(&browser, cx, 1);
+    let after = browser.drawn(cx, "toolbar-action:a");
+    assert!(after.right() < before.left(), "{before:?} {after:?}");
+    let mut visual = browser.visual(cx);
+    visual.simulate_click(after.center(), Modifiers::none());
+    visual.run_until_parked();
+    assert!(
+        browser
+            .host
+            .calls()
+            .contains(&crate::mock::HostCall::Extension {
+                tab,
+                extension: "a".into(),
+            })
+    );
+}
+
 #[gpui::test]
 fn sidebar_pins_fit_beside_the_address_at_regular_widths(cx: &mut TestAppContext) {
     use super::support::setting;

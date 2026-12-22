@@ -33,7 +33,8 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         When::Glass => "appearance.interfaceStyle",
         When::Outlines => "appearance.elementOutlines",
         When::Sidebar => "tabs.layout",
-        When::SidebarAddress if top => "tabs.layout",
+        When::SidebarAddress | When::AddressInSidebar if top => "tabs.layout",
+        When::AddressInSidebar if !minimalism => "appearance.addressBar",
         When::ToolbarAddress if !minimalism => "appearance.addressBar",
         When::CentredCommandBar if !minimalism => "appearance.commandBarPlacement",
         When::Framed if !minimalism => "appearance.pageFrame",
@@ -52,6 +53,7 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         When::Minimalism
         | When::StandardLayout
         | When::SidebarAddress
+        | When::AddressInSidebar
         | When::ToolbarAddress
         | When::CentredCommandBar
         | When::Framed
@@ -100,6 +102,21 @@ mod tests {
             enabler(When::Framed, &settings, &system),
             Some("appearance.pageFrame")
         );
+        for (minimalism_mode, tab_layout, first) in [
+            (true, TabLayout::Top, "tabs.layout"),
+            (true, TabLayout::Sidebar, "appearance.minimalismMode"),
+            (false, TabLayout::Sidebar, "appearance.addressBar"),
+        ] {
+            let blocked = Settings {
+                minimalism_mode,
+                tab_layout,
+                address_bar: ardia_state::settings::AddressBar::Toolbar,
+                ..Settings::default()
+            };
+            let row = rows::find("tabs.sidebarExtensionRow").unwrap();
+            assert!(!row.shown_in(&blocked, &system));
+            assert_eq!(enabler(row.when, &blocked, &system), Some(first));
+        }
         assert_eq!(
             target("general.syncFolder", &settings, &system).map(|row| row.id),
             Some("general.sync")

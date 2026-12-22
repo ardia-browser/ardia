@@ -150,8 +150,8 @@ class SyncedSpaceRowsTest {
         val outerColumn = pinnedTile.substringAfter("Column(")
         assertTrue("PinnedTile inner tile Box not found", "Box(" in outerColumn)
         val outerColumnHeader = outerColumn.substringBefore("Box(")
-        val allCornersClip = Regex("""\.clip\(\s*Corners\.(?:control|tile|field|card|panel|sheet|pill)\s*\)""")
-        assertFalse("PinnedTile outer Column must not clip bottom corners over the label", allCornersClip.containsMatchIn(outerColumnHeader))
+        val clipCalls = Regex("""\.clip\s*\(""").findAll(outerColumnHeader).count()
+        assertEquals("PinnedTile outer Column must only clip with pinnedTileContainerShape", 1, clipCalls)
         assertTrue("PinnedTile outer Column must use pinnedTileContainerShape", ".clip(pinnedTileContainerShape)" in outerColumnHeader)
     }
 }

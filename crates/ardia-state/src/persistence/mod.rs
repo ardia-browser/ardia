@@ -1,12 +1,37 @@
 pub mod documents;
 pub mod guard;
+mod locked;
 pub mod migrations;
 pub mod pin_guard;
 pub mod session;
+pub(crate) mod written;
 
+#[cfg(unix)]
+#[path = "unix.rs"]
+mod platform;
+#[cfg(not(unix))]
+#[path = "non_unix.rs"]
+mod platform;
+
+#[cfg_attr(
+    any(target_os = "macos", target_os = "linux"),
+    path = "rename_exclusive.rs"
+)]
+mod rename;
+
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod directory_sync;
+#[cfg(not(windows))]
+#[path = "sync_folder.rs"]
+mod directory_sync;
+
+use directory_sync::sync_dir;
+use platform::private_new_file;
+use rename::rename_no_replace;
 use serde_json::Value;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -120,6 +145,7 @@ fn pause_here(slot: &parking_lot::Mutex<Vec<RenamePause>>, root: &Path) {
 pub struct DataDir {
     root: PathBuf,
     fence: std::sync::Arc<WriteFence>,
+    locks: locked::LockWait,
 }
 
 impl PartialEq for DataDir {
@@ -134,42 +160,11 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 static ASIDE_COUNTER: AtomicU64 = AtomicU64::new(0);
 const ASIDE_ATTEMPTS: usize = 16;
 
-fn not_regular() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, "not a regular file")
-}
-
-fn open_regular(path: &Path) -> io::Result<Option<File>> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
-    }
-    match options.open(path) {
-        Ok(file) if file.metadata()?.is_file() => Ok(Some(file)),
-        Ok(_) => Err(not_regular()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-
 pub fn aside_name(name: &str, now: i64, n: u64) -> String {
     format!(
         "{}-unreadable-{now}-{n}.json",
         name.strip_suffix(".json").unwrap_or(name)
     )
-}
-
-fn private_new_file() -> OpenOptions {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(PRIVATE_FILE_MODE);
-    }
-    options
 }
 
 fn create_private_root(root: &Path) -> io::Result<()> {
@@ -180,25 +175,11 @@ fn create_private_root(root: &Path) -> io::Result<()> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
     {
-        let mut parents = fs::DirBuilder::new();
-        parents.recursive(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            parents.mode(SHARED_PARENT_MODE);
-        }
-        parents.create(parent)?;
+        platform::directory(SHARED_PARENT_MODE)
+            .recursive(true)
+            .create(parent)?;
     }
-    #[cfg(unix)]
-    let builder = {
-        use std::os::unix::fs::DirBuilderExt;
-        let mut builder = fs::DirBuilder::new();
-        builder.mode(PRIVATE_FOLDER_MODE);
-        builder
-    };
-    #[cfg(not(unix))]
-    let builder = fs::DirBuilder::new();
-    match builder.create(root) {
+    match platform::directory(PRIVATE_FOLDER_MODE).create(root) {
         Err(problem) if problem.kind() != io::ErrorKind::AlreadyExists => Err(problem),
         _ => Ok(()),
     }
@@ -221,31 +202,12 @@ fn keep_aside_link(from: &Path, to: &Path) -> io::Result<()> {
     fs::hard_link(from, to)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    rustix::fs::renameat_with(
-        rustix::fs::CWD,
-        from,
-        rustix::fs::CWD,
-        to,
-        rustix::fs::RenameFlags::NOREPLACE,
-    )
-    .map_err(io::Error::from)
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn rename_no_replace(_from: &Path, _to: &Path) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "atomic no-replace rename unsupported on this platform",
-    ))
-}
-
 impl DataDir {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         DataDir {
             root: root.into(),
             fence: std::sync::Arc::default(),
+            locks: Default::default(),
         }
     }
 
@@ -274,11 +236,9 @@ impl DataDir {
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn read(&self, name: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, PersistError> {
         ardia_profile::strict::blocking(ardia_profile::strict::Blocking::File);
-        let Some(file) = open_regular(&self.path(name)?)? else {
+        let Some(bytes) = self.locks.read(&self.path(name)?, max_bytes as u64 + 1)? else {
             return Ok(None);
         };
-        let mut bytes = Vec::new();
-        file.take(max_bytes as u64 + 1).read_to_end(&mut bytes)?;
         if bytes.len() > max_bytes {
             return Err(PersistError::Json(JsonProblem::TooLarge));
         }
@@ -451,7 +411,7 @@ impl DataDir {
         R: Fn(&Path, &Path) -> io::Result<()>,
     {
         ardia_profile::strict::blocking(ardia_profile::strict::Blocking::File);
-        let Some(mut source) = open_regular(&self.path(name)?)? else {
+        let Some(mut source) = self.locks.open(&self.path(name)?)? else {
             return Ok(None);
         };
         let temp = self.root.join(format!(
@@ -543,30 +503,6 @@ impl DataDir {
             .collect();
         names.sort();
         names
-    }
-}
-
-fn sync_dir(root: &Path) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        let _ = root;
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        let dir = File::open(root)?;
-        match dir.sync_all() {
-            Ok(()) => Ok(()),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
-                ) =>
-            {
-                Ok(())
-            }
-            Err(e) => Err(e),
-        }
     }
 }
 
@@ -738,8 +674,7 @@ mod tests {
                 "hard links unsupported",
             ))
         };
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        {
+        if rename::SUPPORTS_NO_REPLACE {
             let aside = data
                 .keep_aside_with("session.json", 42, unsupported, rename_no_replace)
                 .unwrap()

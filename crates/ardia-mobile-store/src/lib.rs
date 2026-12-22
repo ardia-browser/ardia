@@ -63,12 +63,23 @@ pub const LONGEST_TAB_STATE: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum StoreEvent {
-    TabsChanged { revision: u64 },
-    HistoryChanged { change: history::HistoryChange },
+    TabsChanged {
+        revision: u64,
+        change: Option<Box<TabsOutcome>>,
+    },
+    HistoryChanged {
+        change: history::HistoryChange,
+    },
     BookmarksChanged,
-    DownloadsChanged { change: downloads::DownloadsChange },
-    SettingsChanged { keys: Vec<SettingKey> },
-    Problem { error: StoreError },
+    DownloadsChanged {
+        change: downloads::DownloadsChange,
+    },
+    SettingsChanged {
+        keys: Vec<SettingKey>,
+    },
+    Problem {
+        error: StoreError,
+    },
 }
 
 pub type Listener = Arc<dyn Fn(StoreEvent) + Send + Sync>;
@@ -120,6 +131,7 @@ pub enum TabAction {
     },
     RunAutoArchive {
         interval: AutoArchiveInterval,
+        in_use: Vec<String>,
     },
 }
 
@@ -132,6 +144,7 @@ pub struct TabsOutcome {
     pub selected_id: Option<String>,
     pub archived_count: u64,
     pub can_reopen: bool,
+    pub spaces: Option<TabSpaces>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -149,6 +162,7 @@ pub struct TabsSnapshot {
 pub struct TabsDeck {
     pub revision: u64,
     pub order: Vec<Tab>,
+    pub stack: Vec<String>,
     pub selected_id: Option<String>,
     pub can_reopen: bool,
     pub spaces: TabSpaces,
@@ -202,7 +216,7 @@ impl Store {
                 rows::archived_count(conn)?,
                 rows::received_receipts(conn)?,
                 history::max_id(conn)?,
-                settings::Settings::load(conn)?,
+                settings::load(conn)?,
             ))
         })?;
         let now = now_ms();
@@ -229,6 +243,12 @@ impl Store {
 
     pub fn with_tabs<R>(&self, f: impl FnOnce(&TabsData) -> R) -> R {
         f(&self.tabs.read())
+    }
+
+    #[cfg(feature = "lock-probe")]
+    #[must_use]
+    pub fn tabs_are_locked(&self) -> bool {
+        self.tabs.is_locked()
     }
 
     #[must_use]

@@ -1,10 +1,15 @@
+use std::io::{BufRead, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
+use super::archive::BLOCK;
 use super::*;
+use crate::plugins::folders::PinEntry;
 
 pub struct Entry<'a> {
     pub path: &'a str,
@@ -729,4 +734,34 @@ fn a_stricter_store_never_reuses_a_looser_stores_verified_stamp() {
         "a pin verified under looser limits never stands for a stricter store"
     );
     assert!(loose.verified_copy("kit", &entry.sha256, true).is_ok());
+}
+
+#[test]
+fn removing_an_official_copy_counts_only_a_missing_folder_as_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("OfficialPlugins"));
+    assert!(store.remove("kit"), "a folder that was never there is gone");
+    let folder = store.plugin_folder("kit");
+    std::fs::create_dir_all(folder.join("copy")).unwrap();
+    std::fs::write(folder.join("copy").join("plugin.json"), "{}").unwrap();
+    assert!(store.remove("kit"));
+    assert!(std::fs::symlink_metadata(&folder).is_err());
+
+    for kind in [
+        std::io::ErrorKind::NotFound,
+        std::io::ErrorKind::NotADirectory,
+    ] {
+        assert!(folder_absent(&std::io::Error::from(kind)), "{kind:?}");
+    }
+    for kind in [
+        std::io::ErrorKind::PermissionDenied,
+        std::io::ErrorKind::TimedOut,
+        std::io::ErrorKind::Interrupted,
+        std::io::ErrorKind::Other,
+    ] {
+        assert!(
+            !folder_absent(&std::io::Error::from(kind)),
+            "{kind:?} says nothing about whether the folder is there"
+        );
+    }
 }

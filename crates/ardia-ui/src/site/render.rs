@@ -7,10 +7,12 @@ use gpui::{
 
 use crate::HostCommand;
 use crate::site::controls::{
-    hidden_elements_panel, site_button_place, site_controls_panel, zoom_panel,
+    PanelPlace, hidden_elements_panel, site_button_place, site_controls_panel, zoom_panel,
 };
 use crate::site::model::SitePage;
-use crate::site::parts::{HIDDEN_ELEMENTS_WIDTH, SETTING_HEIGHT, SITE_PANEL_WIDTH, ZOOM_WIDTH};
+use crate::site::parts::{
+    HIDDEN_ELEMENTS_WIDTH, SETTING_HEIGHT, SITE_PANEL_WIDTH, ZOOM_BAR, ZOOM_WIDTH,
+};
 use crate::site::prompts::{PromptPlace, blocked_popups_prompt, page_prompts};
 use crate::site::selection::selection_popover;
 use crate::site::{PAGE_MARGIN, PageAnchor, SiteUi};
@@ -19,14 +21,14 @@ use crate::window::layout::Rect;
 
 pub const HIDDEN_ELEMENTS_POPOVER: &str = "hiddenElements";
 
-pub fn page_anchor(c: &Chrome, sidebar_toggle: bool) -> PageAnchor {
+pub fn page_anchor(c: &Chrome, page: Rect, sidebar_toggle: bool) -> PageAnchor {
     let has_toolbar = c.layout.toolbar > 0.0 && !c.layout.sidebar_shows_address();
-    let page = c.layout.page();
+    let row = ardia_theme::layout::toolbar::row(c.state.settings.compact_toolbar);
+    let in_lower_row = page.y > c.layout.page().y + 0.5;
     PageAnchor {
-        url_left: has_toolbar.then(|| {
-            c.layout.card.x + crate::content::toolbar::breadcrumb_x(sidebar_toggle)
-                - crate::content::toolbar::FIELD_TEXT_LEFT
-                - page.x
+        url_left: has_toolbar.then(|| match in_lower_row {
+            true => row.field_left(false),
+            false => c.layout.card.x + row.field_left(sidebar_toggle) - page.x,
         }),
         sidebar_right: c.layout.trailing,
     }
@@ -70,13 +72,13 @@ pub fn page_layer(
     page: Rect,
     tab: &Tab,
     sidebar_toggle: bool,
-    new_tab_shown: bool,
 ) -> Option<AnyElement> {
     let place = PromptPlace {
         page: popover_page(c, page),
-        anchor: page_anchor(c, sidebar_toggle),
+        anchor: page_anchor(c, page, sidebar_toggle),
+        toolbar_button: None,
         corner_plate: crate::window::caption_buttons::page_corner_plate(c.layout),
-        new_tab_shown,
+        new_tab_shown: crate::content::toolbar::is_new_tab_page(Some(tab)),
     };
     let panel_open = c.window.chrome.popover.as_ref().is_some_and(|popover| {
         *popover == Popover::SiteControls
@@ -114,6 +116,7 @@ pub fn viewport_prompt_layer(
             url_left: None,
             sidebar_right: false,
         },
+        toolbar_button: None,
         corner_plate: crate::window::caption_buttons::page_corner_plate(c.layout),
         new_tab_shown,
     };
@@ -129,8 +132,43 @@ pub fn viewport_prompt_layer(
     )
 }
 
-fn popover_place(c: &Chrome, page: Rect, popover: &Popover, sidebar_toggle: bool) -> PromptPlace {
+fn popover_place(
+    c: &Chrome,
+    page: Rect,
+    popover: &Popover,
+    sidebar_toggle: bool,
+    toolbar_anchor: Option<Rect>,
+) -> PromptPlace {
+    let toolbar_button = toolbar_anchor.map(|anchor| {
+        let margin = ardia_theme::layout::panel::POPOVER_MARGIN;
+        let y = match popover {
+            Popover::SiteControls => {
+                let min_height = 3.0 * SETTING_HEIGHT + 2.0 * margin;
+                anchor
+                    .bottom()
+                    .min((c.layout.height - min_height).max(margin))
+            }
+            Popover::BlockedPopups => {
+                let min_height = 260.0 + 2.0 * margin;
+                anchor
+                    .bottom()
+                    .min((c.layout.height - min_height).max(margin))
+            }
+            Popover::Zoom => {
+                let min_height = crate::site::parts::ZOOM_BAR + 2.0 * margin;
+                anchor
+                    .bottom()
+                    .min((c.layout.height - min_height).max(margin))
+            }
+            _ => anchor.bottom(),
+        };
+        (anchor.x + anchor.w / 2.0, y)
+    });
     let mut page = popover_page(c, page);
+    if toolbar_button.is_some() {
+        page.x = 0.0;
+        page.w = c.layout.width;
+    }
     if *popover == Popover::SiteControls {
         page.w = page.w.max(SITE_PANEL_WIDTH + 2.0 * PAGE_MARGIN);
         page.x = page.x.min(c.layout.width - page.w);
@@ -139,30 +177,46 @@ fn popover_place(c: &Chrome, page: Rect, popover: &Popover, sidebar_toggle: bool
     }
     PromptPlace {
         page,
-        anchor: page_anchor(c, sidebar_toggle),
+        anchor: page_anchor(c, c.layout.page(), sidebar_toggle),
+        toolbar_button,
         corner_plate: crate::window::caption_buttons::page_corner_plate(c.layout),
         new_tab_shown: false,
     }
 }
 
-fn recorded_button_anchor(c: &Chrome) -> Option<Rect> {
-    let in_sidebar = c.layout.sidebar_shows_address();
-    let button = crate::window::hover_hold::site_button_bounds(c.window.id.as_str(), in_sidebar)?;
+pub(crate) fn toolbar_button_anchor(c: &Chrome, popover: &Popover) -> Option<Rect> {
+    let (tab, kind, anchor) = c.ui.toolbar_popover.as_ref()?;
+    (!c.layout.sidebar_shows_address() && kind == popover && c.is_active(tab))
+        .then(|| logical_anchor(anchor.bounds(c.window.id.as_str(), tab)))
+}
+
+fn logical_anchor(button: gpui::Bounds<gpui::Pixels>) -> Rect {
     let point = |value| crate::scale::points(value);
-    Some(Rect::new(
+    Rect::new(
         point(button.left()),
         point(button.top()),
-        point(button.size.width),
-        point(button.size.height),
-    ))
+        point(button.size.width).max(1.0),
+        point(button.size.height).max(1.0),
+    )
 }
 
 pub fn native_site_anchor(c: &Chrome, page: Rect, sidebar_toggle: bool) -> Rect {
     const ARROW_INSET: f32 = 14.0;
-    if let Some(anchor) = recorded_button_anchor(c) {
+    if let Some(anchor) = toolbar_button_anchor(c, &Popover::SiteControls) {
         return anchor;
     }
-    let place = popover_place(c, page, &Popover::SiteControls, sidebar_toggle);
+    let window = c.window.id.as_str();
+    let measured = if c.layout.sidebar_shows_address() {
+        crate::window::hover_hold::sidebar_site_button_bounds(window)
+    } else {
+        c.active
+            .filter(|tab| c.state.split_of(tab.id.as_str()).is_none())
+            .and_then(|tab| crate::window::hover_hold::single_site_button_bounds(window, &tab.id))
+    };
+    if let Some(button) = measured {
+        return logical_anchor(button);
+    }
+    let place = popover_place(c, page, &Popover::SiteControls, sidebar_toggle, None);
     let at = site_button_place(&place, SITE_PANEL_WIDTH);
     let x = if at.from_right {
         at.left + SITE_PANEL_WIDTH - ARROW_INSET
@@ -187,6 +241,36 @@ pub fn native_site_wanted(
     crate::native_popover::site_wanted(c, &spec, native_site_anchor(c, page, sidebar_toggle))
 }
 
+pub fn zoom_room() -> (f32, f32) {
+    let margin = ardia_theme::layout::panel::POPOVER_MARGIN;
+    let bar = ZOOM_BAR + 2.0 * crate::primitives::controls::POPOVER_BORDER;
+    (ZOOM_WIDTH + 2.0 * PAGE_MARGIN, bar + 2.0 * margin)
+}
+
+pub fn zoom_rect(c: &Chrome, page: Rect, sidebar_toggle: bool) -> Rect {
+    let place = popover_place(
+        c,
+        page,
+        &Popover::Zoom,
+        sidebar_toggle,
+        toolbar_button_anchor(c, &Popover::Zoom),
+    );
+    let at = site_button_place(&place, ZOOM_WIDTH);
+    Rect::new(
+        at.left,
+        at.top,
+        ZOOM_WIDTH,
+        ZOOM_BAR + 2.0 * crate::primitives::controls::POPOVER_BORDER,
+    )
+}
+
+pub struct PopoverMotion {
+    pub exit: f32,
+    pub zoom_shift: f32,
+    pub toolbar_anchor: Option<Rect>,
+    pub open: bool,
+}
+
 pub fn popover_layer(
     c: &Chrome,
     ui: &SiteUi,
@@ -194,10 +278,26 @@ pub fn popover_layer(
     tab: &Tab,
     popover: &Popover,
     sidebar_toggle: bool,
-    exit: f32,
+    PopoverMotion {
+        exit,
+        zoom_shift,
+        toolbar_anchor,
+        open,
+    }: PopoverMotion,
 ) -> Option<AnyElement> {
-    let place = popover_place(c, page, popover, sidebar_toggle);
-    let at = |width: f32| site_button_place(&place, width);
+    let place = popover_place(c, page, popover, sidebar_toggle, toolbar_anchor);
+    let shift = if *popover == Popover::Zoom {
+        zoom_shift
+    } else {
+        0.0
+    };
+    let at = |width: f32| {
+        let placed = site_button_place(&place, width);
+        PanelPlace {
+            top: placed.top + shift,
+            ..placed
+        }
+    };
     let origin = |width: f32| {
         let placed = at(width);
         (
@@ -214,7 +314,6 @@ pub fn popover_layer(
         }
         _ => None,
     };
-    let open = c.window.chrome.popover.as_ref() == Some(popover);
     let element = match popover {
         Popover::SiteControls => {
             if open && ui.note_panel_open(&tab.id) {
@@ -222,7 +321,14 @@ pub fn popover_layer(
                 c.host.send(HostCommand::RefreshSitePanel(tab.id.clone()));
             }
             let data = c.host.site_panel(&tab.id);
-            site_controls_panel(c, ui, tab, &data, at(SITE_PANEL_WIDTH))
+            let place = at(SITE_PANEL_WIDTH);
+            let height = c.layout.height - place.top - ardia_theme::layout::panel::POPOVER_MARGIN;
+            div()
+                .absolute()
+                .left(crate::scale::px(place.left))
+                .top(crate::scale::px(place.top))
+                .child(site_controls_panel(c, ui, tab, &data, height))
+                .into_any_element()
         }
         Popover::Zoom => {
             let tab = ui
@@ -250,6 +356,13 @@ pub fn popover_layer(
         Some((x, y, from_right)) => panel_pose(c, element, (x, y), from_right, exit),
         None => element,
     };
+    let element = if open {
+        element
+    } else {
+        crate::primitives::presence::inert(element)
+    };
+    let owner = gpui::SharedString::from(format!("site-panel-owner:{}", tab.id.as_str()));
+    let element = div().id(owner).absolute().inset_0().child(element);
     Some(deferred(element).with_priority(2).into_any_element())
 }
 

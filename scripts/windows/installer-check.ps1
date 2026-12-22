@@ -53,8 +53,74 @@ function Restore-RegistryValue([string]$key, [string]$name, $saved) {
 }
 
 function Invoke-Quietly([string]$program, [string]$what) {
+  $elapsed = [Diagnostics.Stopwatch]::StartNew()
   $run = Start-Process -FilePath $program -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+  Write-Host "installer-check: $what took $($elapsed.ElapsedMilliseconds) ms"
   if ($run.ExitCode -ne 0) { throw "$what exited with $($run.ExitCode)" }
+}
+
+function Stop-InstalledCopy {
+  $deadline = (Get-Date).AddSeconds(30)
+  do {
+    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$folder\", [StringComparison]::OrdinalIgnoreCase) })
+    foreach ($process in $running) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 300
+  } while ($running.Count -and (Get-Date) -lt $deadline)
+  if ($running.Count) { throw "the reopened Ardia didn't stop: $($running.Name -join ', ')" }
+}
+
+function Invoke-Update([string]$installer) {
+  $data = Join-Path ([System.IO.Path]::GetTempPath()) "ardia-installer-check-$([guid]::NewGuid().ToString('N'))"
+  $saved = @{ ARDIA_DATA_DIR = $env:ARDIA_DATA_DIR; ARDIA_BACKGROUND = $env:ARDIA_BACKGROUND }
+  New-Item -ItemType Directory -Path $data | Out-Null
+  try {
+    $env:ARDIA_DATA_DIR = $data
+    $env:ARDIA_BACKGROUND = "1"
+    $run = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/relaunch=1" -PassThru
+    $null = $run.Handle
+    if (-not $run.WaitForExit(300000)) { $run.Kill(); throw "the update didn't end in 5 minutes" }
+    return $run.ExitCode
+  } finally {
+    foreach ($name in $saved.Keys) { if ($null -eq $saved[$name]) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue } else { Set-Item "Env:$name" $saved[$name] } }
+    Stop-InstalledCopy
+    Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Check-UpdateWhileFilesAreOpen([string]$installer) {
+  $launcher = Join-Path $folder "Ardia.exe"
+  $stamp = [DateTime]::new(2001, 2, 3, 4, 5, 6, [DateTimeKind]::Utc)
+  $load = @'
+$load = Add-Type -PassThru -Name Load -Namespace InstallerCheck -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryExW(string name, IntPtr unused, uint flags);'
+if ($load::LoadLibraryExW($env:ARDIA_CHECK_LAUNCHER, [IntPtr]::Zero, 1) -eq [IntPtr]::Zero) { exit 3 }
+'@
+  $cases = @(
+    @{ Who = "a scanner reads Ardia.exe"; Installs = $true; Code = 0; Hold = '$held = [System.IO.File]::Open($env:ARDIA_CHECK_LAUNCHER, "Open", "Read", "Read, Delete")' }
+    @{ Who = "a program keeps Ardia.exe from being replaced"; Installs = $false; Code = 7; Hold = '$held = [System.IO.File]::Open($env:ARDIA_CHECK_LAUNCHER, "Open", "Read", "Read")' }
+    @{ Who = "Ardia.exe runs"; Installs = $false; Code = 7; Hold = $load }
+  )
+  foreach ($case in $cases) {
+    $ready = Join-Path ([System.IO.Path]::GetTempPath()) "ardia-installer-check-$([guid]::NewGuid().ToString('N')).ready"
+    [System.IO.File]::SetLastWriteTimeUtc($launcher, $stamp)
+    $env:ARDIA_CHECK_LAUNCHER = $launcher
+    $env:ARDIA_CHECK_READY = $ready
+    $script = "`$ErrorActionPreference = 'Stop'`n$($case.Hold)`n[System.IO.File]::WriteAllText(`$env:ARDIA_CHECK_READY, 'ready')`nStart-Sleep 300"
+    $holder = Start-Process pwsh -ArgumentList "-NoProfile", "-EncodedCommand", ([Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($script))) -PassThru -WindowStyle Hidden
+    try {
+      $deadline = (Get-Date).AddSeconds(60)
+      while (-not (Test-Path -LiteralPath $ready) -and -not $holder.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+      if (-not (Test-Path -LiteralPath $ready)) { throw "the test couldn't set up '$($case.Who)'" }
+      $code = Invoke-Update $installer
+      $replaced = [System.IO.File]::GetLastWriteTimeUtc($launcher) -ne $stamp
+      if ($code -ne $case.Code -or $replaced -ne $case.Installs) { throw "while $($case.Who), the update exited with $code and replaced Ardia.exe: $replaced" }
+      if ($holder.HasExited) { throw "while $($case.Who), the update closed that program" }
+      Write-Host "installer-check: while $($case.Who), the update exits with $code, replaced: $replaced, and leaves that program running"
+    } finally {
+      if (-not $holder.HasExited) { $holder.Kill(); $holder.WaitForExit() }
+      Remove-Item Env:ARDIA_CHECK_LAUNCHER, Env:ARDIA_CHECK_READY, $ready -ErrorAction SilentlyContinue
+    }
+  }
+  Invoke-Quietly $installer "the install after the update checks"
 }
 
 if (-not (Test-Path -LiteralPath $Setup -PathType Leaf)) { throw "'$Setup' does not exist" }
@@ -151,14 +217,25 @@ try {
 
   $verifier = Join-Path (Split-Path -Parent $PSScriptRoot) "verify-packaged-features.mjs"
   $featuresOut = Join-Path ([System.IO.Path]::GetTempPath()) "ardia-installed-features"
+  $featureTime = [Diagnostics.Stopwatch]::StartNew()
   & node $verifier --app $folder --platform windows --only updates.configured --expect-updates configured --out $featuresOut | ForEach-Object { Write-Host $_ }
   if ($LASTEXITCODE -ne 0) { throw "the installed copy's Settings › Updates isn't set up (packaged feature check updates.configured, $featuresOut)" }
+  Write-Host "installer-check: installed launch, feature verification and shutdown took $($featureTime.ElapsedMilliseconds) ms"
   $quitDeadline = (Get-Date).AddSeconds(30)
-  while ((Get-Date) -lt $quitDeadline -and @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($folder, [StringComparison]::OrdinalIgnoreCase) }).Count) { Start-Sleep -Milliseconds 500 }
-  $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($folder, [StringComparison]::OrdinalIgnoreCase) })
+  do {
+    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($folder, [StringComparison]::OrdinalIgnoreCase) })
+    if (-not $running.Count -or (Get-Date) -ge $quitDeadline) { break }
+    Start-Sleep -Milliseconds 100
+  } while ($true)
   if ($running.Count) { throw "Ardia processes from $folder still run after the feature check: $(($running | ForEach-Object { "$($_.Name) $($_.Id)" }) -join ', ')" }
   Write-Host "installer-check: the installed copy's Settings › Updates is set up"
 
+  $manifest = Join-Path $folder $GpuiLayout.Manifest
+  $previous = [System.IO.File]::ReadAllLines($manifest)
+  if ($previous.Length -gt 1) {
+    $previous[0], $previous[-1] = $previous[-1], $previous[0]
+    [System.IO.File]::WriteAllLines($manifest, $previous, [System.Text.Encoding]::UTF8)
+  }
   $legacyAsset = "ardia-ui\locked-asset.js"
   $legacyPath = Join-Path $folder $legacyAsset
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $legacyPath) | Out-Null
@@ -171,7 +248,10 @@ try {
     $lock.Dispose()
   }
   if (-not (Test-Path -LiteralPath $legacyPath -PathType Leaf)) { throw "the upgrade removed $legacyAsset while it was locked" }
-  $owned = @(Get-Content -LiteralPath (Join-Path $folder $GpuiLayout.Manifest) | ForEach-Object { $_.Trim() })
+  foreach ($path in $previous) {
+    if (-not [System.IO.File]::Exists([System.IO.Path]::Combine($folder, $path))) { throw "the upgrade removed a file still in the package: $path" }
+  }
+  $owned = @(Get-Content -LiteralPath $manifest | ForEach-Object { $_.Trim() })
   $pending = @((Get-ItemProperty -LiteralPath "HKCU:\Software\Ardia\PendingOwnFiles" -ErrorAction SilentlyContinue).($folder.ToLowerInvariant()))
   if (-not ($owned -contains $legacyAsset) -and -not ($pending -contains $legacyAsset)) { throw "the upgrade lost the retry record for the locked $legacyAsset" }
   if (Test-Path -LiteralPath (Join-Path $folder "ardia-webui-files.txt")) { throw "the upgrade recorded $legacyAsset but kept ardia-webui-files.txt" }
@@ -180,9 +260,11 @@ try {
   if (Test-Path -LiteralPath (Join-Path $folder "ardia-ui")) { throw "the next upgrade left the emptied ardia-ui folder" }
   Write-Host "installer-check: a locked legacy asset keeps its retry record and goes with the next upgrade"
 
+  Check-UpdateWhileFilesAreOpen (Resolve-Path -LiteralPath $Setup).Path
+
   Invoke-Quietly (Join-Path $folder "unins000.exe") "the uninstaller"
   $deadline = (Get-Date).AddSeconds(30)
-  while ((Get-Date) -lt $deadline -and ((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $entry))) { Start-Sleep -Milliseconds 500 }
+  while ((Get-Date) -lt $deadline -and ((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $entry))) { Start-Sleep -Milliseconds 100 }
   if (Test-Path -LiteralPath $folder) { throw "the uninstaller left $(@(Get-ChildItem -LiteralPath $folder -Recurse -File).Count) files in $folder" }
   if (Test-Path -LiteralPath $entry) { throw "the uninstaller left its uninstall entry" }
   if (Test-Path -LiteralPath $shortcut) { throw "the uninstaller left the Start Menu shortcut" }

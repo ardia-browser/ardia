@@ -536,6 +536,7 @@ inline constexpr char kThemeScript[] = R"JS((() => {
     apply(clearTimer, window, [routeSettle]);
     routeSettle = after(() => whenIdle(scheduleTheme), ROUTE_SETTLE_MS);
   });
+  api.resend = guard(resendTheme);
 })();
 )JS";
 

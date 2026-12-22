@@ -3,7 +3,9 @@ mod clipboard;
 mod display;
 mod event;
 mod frame_timer;
+mod kept_above_family;
 mod native_views;
+mod pointer_icons;
 mod window;
 mod xim_handler;
 

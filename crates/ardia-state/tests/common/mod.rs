@@ -2,9 +2,11 @@
 
 use ardia_state::actions::{Action, ActionError, NewTab, Outcome};
 use ardia_state::ids::{IdGen, ProfileId, TabId, WindowId};
-use ardia_state::model::Millis;
+use ardia_state::model::{Millis, TabPin};
 use ardia_state::persistence::session::{LoadOptions, SessionData, session_from_doc};
+use ardia_state::settings::SettingsPatch;
 use ardia_state::state::BrowserState;
+use ardia_state::tabs::Tab;
 use ardia_state::windows::WindowKind;
 use std::collections::HashSet;
 
@@ -118,12 +120,58 @@ impl World {
         self.state.profile_order[0].clone()
     }
 
+    pub fn create_profile(&mut self, name: &str) -> ProfileId {
+        self.act(Action::CreateProfile {
+            name: name.into(),
+            color: None,
+            icon: None,
+        })
+        .profile
+        .expect("a profile")
+    }
+
+    pub fn set_pin(&mut self, tab: &TabId, pin: Option<TabPin>) -> Outcome {
+        self.act(Action::SetPin {
+            tab: tab.clone(),
+            pin,
+        })
+    }
+
+    pub fn set_setting(&mut self, key: &str, value: impl serde::Serialize) -> Outcome {
+        self.act(Action::UpdateSettings {
+            patch: SettingsPatch::new().set(key, value),
+            from_sync: false,
+        })
+    }
+
+    pub fn tab_in(&mut self, window: &WindowId, profile: &ProfileId, url: &str) -> TabId {
+        self.act(Action::NewTab {
+            window: window.clone(),
+            tab: NewTab {
+                url: Some(url.into()),
+                profile: Some(profile.clone()),
+                background: true,
+                ..NewTab::default()
+            },
+        })
+        .tab
+        .expect("a tab")
+    }
+
     pub fn close(&mut self, tabs: &[&TabId]) -> Outcome {
         self.act(Action::CloseTabs {
             tabs: tabs.iter().map(|t| (*t).clone()).collect(),
             last_closes_window: false,
         })
     }
+}
+
+pub fn counted(counts: &[(&'static str, u64)], field: &str) -> u64 {
+    counts
+        .iter()
+        .filter(|(name, _)| *name == field)
+        .map(|(_, n)| n)
+        .sum()
 }
 
 pub fn reloaded(state: &BrowserState, now: Millis) -> BrowserState {
@@ -134,6 +182,77 @@ pub fn reloaded(state: &BrowserState, now: Millis) -> BrowserState {
     let (data, dropped) = session_from_doc(doc, LoadOptions::default());
     assert_eq!(dropped, 0, "a saved session dropped rows on reload");
     BrowserState::from_session(data, now)
+}
+
+fn forgets_on_purpose(action: &Action, tab: &Tab) -> bool {
+    match action {
+        Action::ForgetTabs { .. }
+        | Action::CancelFreshTab { .. }
+        | Action::RemoveEmptySplitPane { .. } => true,
+        Action::DeleteProfile { profile } => {
+            tab.profile_id == *profile || tab.profile_id.incognito_original() == *profile
+        }
+        _ => false,
+    }
+}
+
+pub fn lost_for_good(
+    before: &BrowserState,
+    action: &Action,
+    after: &BrowserState,
+    now: Millis,
+) -> Vec<TabId> {
+    let family = |tab: &Tab| (tab.profile_id.clone(), tab.pin_key().to_owned());
+    let closed = &after.closed;
+    let recorded = |tab: &Tab| {
+        closed
+            .tabs
+            .iter()
+            .chain(closed.all_cleaned())
+            .any(|c| c.tab_id.as_ref() == Some(&tab.id))
+            || closed.windows.iter().any(|w| {
+                w.closed_at == now
+                    && w.tabs.iter().any(|t| {
+                        t.snapshot.url == tab.url && t.snapshot.profile_id == tab.profile_id
+                    })
+            })
+            || closed
+                .groups
+                .iter()
+                .chain(&closed.deleted_groups)
+                .any(|g| g.closed_tab_ids.contains(&tab.id))
+            || after
+                .persisted
+                .parked_pins
+                .get(&tab.profile_id)
+                .is_some_and(|park| park.tabs.iter().any(|p| p.id == tab.pin_key()))
+    };
+    let shown_in_new_window_profile = |tab: &Tab| {
+        matches!(action, Action::SwitchProfile { .. })
+            && after.tabs.values().any(|t| {
+                t.window_id == tab.window_id
+                    && t.url == tab.url
+                    && !before.tabs.contains_key(t.id.as_str())
+            })
+    };
+    let kept: HashSet<_> = before
+        .tabs
+        .values()
+        .filter(|tab| after.tabs.contains_key(tab.id.as_str()) || recorded(tab))
+        .map(|tab| family(tab))
+        .collect();
+    before
+        .tabs
+        .values()
+        .filter(|tab| !after.tabs.contains_key(tab.id.as_str()))
+        .filter(|tab| !tab.url.is_empty() && !tab.live.peek)
+        .filter(|tab| {
+            !tab.profile_id.is_incognito() || after.windows.contains_key(tab.window_id.as_str())
+        })
+        .filter(|tab| !kept.contains(&family(tab)))
+        .filter(|tab| !forgets_on_purpose(action, tab) && !shown_in_new_window_profile(tab))
+        .map(|tab| tab.id.clone())
+        .collect()
 }
 
 pub fn check_invariants(state: &BrowserState) {

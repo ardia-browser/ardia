@@ -18,6 +18,7 @@ pub(super) fn menu_slot(target: &MenuTarget) -> Option<(SlotId, Option<&str>)> {
         | MenuTarget::PaneToolbar(_)
         | MenuTarget::DownloadsButton
         | MenuTarget::Extensions
+        | MenuTarget::ToolbarExtensions(..)
         | MenuTarget::SplitPane(_) => (SlotId::MenusToolbar, None),
         _ => return None,
     })
@@ -70,6 +71,7 @@ pub(super) fn placed_menu(
         p: *c.p,
         emit: c.emit.clone(),
         takes_focus,
+        browser_owned: target.is_some(),
         placement: target
             .filter(|target| {
                 menu_slot(target).is_some_and(|(slot, key)| {
@@ -115,11 +117,11 @@ pub(super) fn stock_owns_keys(keys: &super::MenuKeys, window: &Window, cx: &gpui
 pub(super) fn focus_menu(
     keys: &gpui::Entity<super::MenuKeys>,
     emit: &crate::msg::Emit,
+    browser_owned: bool,
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
     if !keys.read(cx).focused {
-        let restore = window.focused(cx);
         let focus = keys.read(cx).focus.clone();
         let watched = focus.clone();
         let emit = emit.clone();
@@ -132,10 +134,12 @@ pub(super) fn focus_menu(
             keys.focused = true;
             keys.blur = Some(blur);
         });
-        let window_id = window.window_handle().window_id();
-        super::FOCUS_BACK.with_borrow_mut(|back| {
-            back.insert(window_id, (focus.clone(), restore));
-        });
+        if browser_owned {
+            let window_id = window.window_handle().window_id();
+            super::FOCUS_BACK.with_borrow_mut(|back| {
+                back.insert(window_id, (focus.clone(), window.focused(cx)));
+            });
+        }
         window.defer(cx, move |window, cx| window.focus(&focus, cx));
     }
 }

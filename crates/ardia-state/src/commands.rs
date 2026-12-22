@@ -1,5 +1,8 @@
 use crate::macros::string_enum;
 
+mod availability;
+pub use availability::*;
+
 string_enum!(Command {
     NewTab = "newTab",
     NewWindow = "newWindow",
@@ -192,6 +195,7 @@ pub struct CommandSpec {
     pub toggles: Option<&'static str>,
     pub chooses: Option<&'static str>,
     pub variants: &'static [Variant],
+    pub availability: Availability,
 }
 
 const fn spec(command: Command, title: &'static str) -> CommandSpec {
@@ -207,6 +211,7 @@ const fn spec(command: Command, title: &'static str) -> CommandSpec {
         toggles: None,
         chooses: None,
         variants: &[],
+        availability: Availability::of(command),
     }
 }
 
@@ -807,6 +812,12 @@ pub const DESKTOP_KEYS: &[(&str, &[&str])] = &[
     ("forceReload", &["⇧⌘R", "⇧F5"]),
     ("devTools", &["⇧⌘I", "⌥⌘I"]),
     ("emailPageLocation", &[]),
+    ("showHistory", &["⌘H"]),
+    ("viewSource", &["⌘U"]),
+    ("clearBrowsingData", &["⇧⌘⌦"]),
+    ("manageBookmarks", &["⇧⌘O"]),
+    ("findNext", &["⌘G", "F3"]),
+    ("findPrevious", &["⇧⌘G", "⇧F3"]),
     ("jumpToSelection", &[]),
     ("downloads", &["⌘J", "⌥⌘L"]),
     ("javaScriptConsole", &["⇧⌘J", "⌥⌘J"]),
@@ -827,9 +838,6 @@ pub const DESKTOP_KEYS: &[(&str, &[&str])] = &[
     ("tabSwitcher:backward", &["⇧⌘⇥"]),
     ("std:quit:", &["⇧⌘Q"]),
     ("std:toggleFullScreen:", &["F11"]),
-    ("std:hide:", &[]),
-    ("std:hideOtherApplications:", &[]),
-    ("std:unhideAllApplications:", &[]),
     ("std:performMiniaturize:", &[]),
     ("std:miniaturizeAll:", &[]),
 ];

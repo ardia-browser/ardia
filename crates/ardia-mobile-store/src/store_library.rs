@@ -254,6 +254,24 @@ impl Store {
         Ok(removed)
     }
 
+    pub fn for_each_shown_page(&self, mut show: impl FnMut(&str, Option<&str>)) -> StoreResult<()> {
+        self.flush()?;
+        self.db.read(|conn| {
+            let mut statement = conn.prepare_cached(
+                "SELECT url, favicon_url FROM tabs \
+                 UNION ALL SELECT DISTINCT url, NULL FROM visits \
+                 UNION ALL SELECT url, NULL FROM bookmarks WHERE url IS NOT NULL \
+                 UNION ALL SELECT url, NULL FROM reading_list",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let icon: Option<String> = row.get(1)?;
+                show(&row.get::<_, String>(0)?, icon.as_deref());
+            }
+            Ok(())
+        })
+    }
+
     pub fn replace_bookmarks(
         &self,
         space_id: Option<String>,
@@ -397,10 +415,10 @@ impl Store {
                     rows::open_tabs(conn)?,
                     rows::archived_count(conn)?,
                     rows::received_receipts(conn)?,
-                    settings::Settings::load(conn)?,
+                    settings::load(conn)?,
                 ))
             })?;
-            {
+            let revision = {
                 let mut data = self.tabs.write();
                 let privates = std::mem::take(&mut data.privates);
                 let spaces = data.spaces.clone();
@@ -416,13 +434,15 @@ impl Store {
                     fresh.selected_id = selected_private;
                 }
                 *data = fresh;
-            }
+                self.revision
+                    .fetch_add(1, Ordering::AcqRel)
+                    .saturating_add(1)
+            };
             *self.settings.write() = loaded;
-            let revision = self
-                .revision
-                .fetch_add(1, Ordering::AcqRel)
-                .saturating_add(1);
-            self.emit(StoreEvent::TabsChanged { revision });
+            self.emit(StoreEvent::TabsChanged {
+                revision,
+                change: None,
+            });
             self.emit(StoreEvent::HistoryChanged {
                 change: history::HistoryChange::Reset,
             });

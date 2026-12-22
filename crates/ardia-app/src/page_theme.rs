@@ -98,7 +98,7 @@ impl AppCoordinator {
             runtime.engine.theme.picture = next_picture_generation();
             runtime.engine.theme.picture_shown = false;
         }
-        if !cfg!(target_os = "macos") {
+        if !Self::USES_PAGE_SCRIPT_TINT {
             return;
         }
         let had_theme = self
@@ -131,7 +131,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn read_picture_theme_when_shown(&self, tab: &TabId) {
-        if !cfg!(target_os = "macos") {
+        if !Self::USES_PAGE_SCRIPT_TINT {
             return;
         }
         let unread = self
@@ -156,7 +156,7 @@ impl AppCoordinator {
     }
 
     fn read_picture_theme(&self, tab: TabId, engine_tab: EngineTabId, generation: u64) {
-        if !cfg!(target_os = "macos") {
+        if !Self::USES_PAGE_SCRIPT_TINT {
             return;
         }
         let Some(engine) = self.engine() else {

@@ -402,7 +402,7 @@ public final class WebSession {
     do {
       let validated = try model.core.validateExternalUrl(url.absoluteString, source: .page)
       let previous = model.selectedTab?.id
-      model.openPage(validated, isPrivate: tab.isPrivate)
+      model.openPage(validated, isPrivate: tab.isPrivate, openerId: tab.id)
       if background, let previous { model.selectTab(id: previous) }
     } catch {
       model.toasts.show(.noAppCanOpen())

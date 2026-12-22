@@ -386,7 +386,8 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     state.withLock { $0.newTabSpaceId = id }
   }
 
-  private func newTabSpace(in client: CoreClient) -> String? {
+  private func newTabSpace(in client: CoreClient, openerId: String?) -> String? {
+    if let openerId, let opener = currentTabsSnapshot(client).open.first(where: { $0.id == openerId }) { return opener.spaceId }
     guard let id = state.withLock({ $0.newTabSpaceId }) else { return nil }
     return client.tabs.spaces().contains(where: { $0.id == id }) ? id : nil
   }
@@ -396,11 +397,11 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     guard let client else { throw .storage(code: .busy) }
     let mobile: TabAction =
       switch action {
-      case .open(let url, let isPrivate, let fromAnotherApp):
+      case .open(let url, let isPrivate, let fromAnotherApp, let openerId):
         .open(
           request: OpenRequest(
             url: url, title: nil, origin: fromAnotherApp ? .link : .typed, isPrivate: isPrivate, after: nil, selecting: true,
-            spaceId: isPrivate ? nil : newTabSpace(in: client), received: nil, pinnedKey: nil))
+            spaceId: isPrivate ? nil : newTabSpace(in: client, openerId: openerId), received: nil, pinnedKey: nil))
       case .select(let id): .select(id: id)
       case .close(let id): .close(id: id)
       case .closeAll: .closeAll

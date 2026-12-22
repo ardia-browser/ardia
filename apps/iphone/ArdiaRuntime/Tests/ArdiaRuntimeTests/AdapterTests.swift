@@ -148,6 +148,34 @@ struct AdapterTests {
     await runtime.close()
   }
 
+  @Test("A link opens in the Space of the page it is on, whichever Space is being viewed")
+  func linkOpensInTheSpaceOfItsPage() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    let model = AppModel(core: runtime)
+    let source = LiveDeckSource(runtime: runtime, model: model)
+    let web = WebSession(
+      snapshots: TabSnapshotStore(directory: nil), downloads: DownloadCenter(directory: nil), sessions: SessionStateStore(directory: nil))
+    web.attach(model)
+    _ = try client.tabs.setSpaces(spaces: TabSpaces(current: nil, defaultId: "home", known: ["home", "work"]))
+    let request = OpenRequest(
+      url: "https://work.example/", title: nil, origin: .typed, isPrivate: false, after: nil, selecting: true, spaceId: "work",
+      received: nil, pinnedKey: nil)
+    _ = try runtime.applyMobile(.open(request: request), nowMs: 1)
+    model.refreshTabs()
+    let page = web.show(try #require(model.selectedTab), owner: UUID())
+    let space = { (url: String) in runtime.tabsSnapshot().tabs.first { $0.url == url }?.spaceId }
+
+    web.openInNewTab(try #require(URL(string: "https://unviewed.example/")), from: page, background: true)
+    #expect(space("https://unviewed.example/") == "work")
+    #expect(source.perform(.selectSpace(id: "home")))
+    web.openInNewTab(try #require(URL(string: "https://viewed.example/")), from: page, background: true)
+    #expect(space("https://viewed.example/") == "work")
+    await runtime.close()
+  }
+
   @Test("Moving a tab to a Space succeeds only when the tab lands there")
   func moveToSpaceReportsTheStoredOutcome() async throws {
     let scratch = try Scratch()

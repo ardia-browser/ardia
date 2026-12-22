@@ -166,9 +166,10 @@ public final class AppModel {
   }
 
   @discardableResult
-  public func openPage(_ url: ValidatedUrl, isPrivate: Bool = false) -> Bool {
+  public func openPage(_ url: ValidatedUrl, isPrivate: Bool = false, openerId: String? = nil) -> Bool {
     do {
-      tabs = try core.apply(.open(url: url.url, isPrivate: isPrivate, fromAnotherApp: url.fromAnotherApp), nowMs: wallClockMs())
+      tabs = try core.apply(
+        .open(url: url.url, isPrivate: isPrivate, fromAnotherApp: url.fromAnotherApp, openerId: openerId), nowMs: wallClockMs())
       send(.showSelectedTab(hasPage: true))
       return true
     } catch {

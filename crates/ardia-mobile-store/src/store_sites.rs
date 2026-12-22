@@ -170,6 +170,60 @@ impl Store {
             .write(move |tx| hidden_elements::remove(tx, &host, &selector))
     }
 
+    pub fn restore_hidden_selectors(
+        &self,
+        host: &str,
+        selectors: Vec<String>,
+        now: i64,
+    ) -> StoreResult<(bool, Vec<String>)> {
+        if selectors.len()
+            > usize::try_from(hidden_elements::MOST_SELECTORS_PER_HOST).unwrap_or(usize::MAX)
+        {
+            return Err(StoreError::TooLarge {
+                field: "hidden elements",
+                limit: u64::from(hidden_elements::MOST_SELECTORS_PER_HOST),
+            });
+        }
+        let host = host.to_owned();
+        self.db.write(move |tx| {
+            let before = tx.total_changes();
+            for selector in selectors {
+                hidden_elements::add(tx, &host, &selector, now)?;
+            }
+            let items = hidden_elements::list(tx, &host)?;
+            let inserted = tx.total_changes() != before;
+            Ok((
+                inserted,
+                items.into_iter().map(|item| item.selector).collect(),
+            ))
+        })
+    }
+
+    pub fn remove_hidden_selector_and_list(
+        &self,
+        host: &str,
+        selector: String,
+    ) -> StoreResult<(bool, Vec<String>)> {
+        let host = host.to_owned();
+        self.db.write(move |tx| {
+            let removed = hidden_elements::remove(tx, &host, &selector)?;
+            let items = hidden_elements::list(tx, &host)?;
+            Ok((
+                removed,
+                items.into_iter().map(|item| item.selector).collect(),
+            ))
+        })
+    }
+
+    pub fn take_hidden_selectors(&self, host: &str) -> StoreResult<Vec<String>> {
+        let host = host.to_owned();
+        self.db.write(move |tx| {
+            let items = hidden_elements::list(tx, &host)?;
+            hidden_elements::clear_host(tx, &host)?;
+            Ok(items.into_iter().map(|item| item.selector).collect())
+        })
+    }
+
     pub fn clear_hidden_elements(&self, host: &str) -> StoreResult<u64> {
         let host = host.to_owned();
         self.db

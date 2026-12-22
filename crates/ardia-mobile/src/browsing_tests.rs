@@ -276,8 +276,45 @@ async fn reading_list_and_hidden_elements_round_trip_through_the_core() {
     assert_eq!(hidden.list("site.example".into()).await.unwrap().len(), 1);
     assert_eq!(hidden.hosts().await.unwrap(), ["site.example"]);
     assert_eq!(
+        hidden.take_for_host("site.example".into()).await.unwrap(),
+        ["div.cookie-wall"]
+    );
+    assert_eq!(hidden.list("site.example".into()).await.unwrap(), vec![]);
+    assert!(
+        hidden
+            .restore_for_host(
+                "site.example".into(),
+                vec!["#promo".into(), "</style>".into()]
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(hidden.list("site.example".into()).await.unwrap(), vec![]);
+    hidden
+        .add("site.example".into(), "#existing".into())
+        .await
+        .unwrap();
+    let saved = hidden
+        .restore_for_host("site.example".into(), vec!["#promo".into(), ".ad".into()])
+        .await
+        .unwrap();
+    assert!(saved.inserted);
+    assert_eq!(saved.selectors, ["#existing", "#promo", ".ad"]);
+    let duplicate = hidden
+        .restore_for_host("site.example".into(), vec!["#promo".into()])
+        .await
+        .unwrap();
+    assert!(!duplicate.inserted);
+    assert_eq!(duplicate.selectors, saved.selectors);
+    let removal = hidden
+        .remove_and_list("site.example".into(), "#promo".into())
+        .await
+        .unwrap();
+    assert!(removal.removed);
+    assert_eq!(removal.remaining, ["#existing", ".ad"]);
+    assert_eq!(
         hidden.clear_for_host("site.example".into()).await.unwrap(),
-        1
+        2
     );
     core.close().await.unwrap();
 }

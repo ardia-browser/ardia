@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.ElementZapController
 import com.ardia.android.browse.Surface
 import com.ardia.android.browse.selected
 import com.ardia.android.browse.parseTone
@@ -237,6 +238,10 @@ private fun BrowsingScaffold(
     content: @Composable () -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
+    val zap = remember(browser) { ElementZapController.of(browser) }
+    val zapState = zap.state.collectAsState()
+    val zapOverlayHeight by zap.overlayHeight.collectAsState()
+    val zapping = zapState.value != null
     val trayScheme = LocalBarLook.current.scheme ?: MaterialTheme.colorScheme
     var lastTrayColor by remember { mutableStateOf(trayColor) }
     if (docked) lastTrayColor = trayColor
@@ -246,6 +251,12 @@ private fun BrowsingScaffold(
     val navigation = WindowInsets.navigationBars
     val navigationBottom by remember(density, ime, navigation) {
         derivedStateOf { if (ime.getBottom(density) > 0) 0 else navigation.getBottom(density) }
+    }
+    val miniPlayerHeightPx = with(density) { miniPlayerRoom(miniPlayer, Surface.Browsing, false).roundToPx() }
+    val pickerInset = if (zapping && zapOverlayHeight > 0) {
+        zapOverlayHeight + navigationBottom + miniPlayerHeightPx
+    } else {
+        0
     }
     val expandedHeight = Bar.height + Bar.inset * 2 + miniPlayerRoom(miniPlayer, Surface.Browsing, false)
     val clearance = expandedHeight.value + navigationBottom / density.density
@@ -262,7 +273,13 @@ private fun BrowsingScaffold(
     Layout(
         modifier = Modifier
             .fillMaxSize()
-            .then(if (docked) Modifier.background(background) else Modifier)
+            .then(
+                when {
+                    docked -> Modifier.background(background)
+                    zapping -> Modifier.background(trayScheme.surface)
+                    else -> Modifier
+                },
+            )
             .windowInsetsPadding(ime)
             .onSizeChanged { pager.width = it.width.toFloat() },
         content = {
@@ -274,23 +291,23 @@ private fun BrowsingScaffold(
                     .background(background),
             )
             Box(Modifier.fillMaxWidth()) {
-                BrowsingBar(browser, page, miniPlayer, pager, docked = docked, dockProgress = dockProgress)
+                BrowsingBar(browser, page, miniPlayer, pager, docked = docked, dockProgress = dockProgress, barHidden = zapping)
             }
         },
     ) { children, constraints ->
         val bar = children[2].measure(constraints.copy(minHeight = 0))
         val barTop = constraints.maxHeight - bar.height
-        val pageHeight = if (docked) {
-            (constraints.maxHeight - (bar.height * dockProgress).roundToInt()).coerceAtLeast(0)
-        } else {
-            constraints.maxHeight
+        val pageHeight = when {
+            zapping -> (constraints.maxHeight - pickerInset).coerceAtLeast(0)
+            docked -> (constraints.maxHeight - (bar.height * dockProgress).roundToInt()).coerceAtLeast(0)
+            else -> constraints.maxHeight
         }
         val viewport = children[0].measure(Constraints.fixed(constraints.maxWidth, pageHeight))
         val tray = children[1].measure(Constraints.fixed(constraints.maxWidth, bar.height))
         layout(constraints.maxWidth, constraints.maxHeight) {
             viewport.place(0, 0)
-            if (dockProgress > 0.001f) tray.place(0, barTop)
-            bar.place(0, barTop)
+            if (dockProgress > 0.001f && !zapping) tray.place(0, barTop)
+            if (!zapping) bar.place(0, barTop)
         }
     }
 }
@@ -406,6 +423,7 @@ fun BrowsingBar(
     pager: TabSwipeController? = null,
     docked: Boolean = false,
     dockProgress: Float = if (docked) 1f else 0f,
+    barHidden: Boolean = false,
 ) {
     val snapshot by browser.snapshot.collectAsState()
     val tab = snapshot.selected() ?: return
@@ -488,7 +506,7 @@ fun BrowsingBar(
     }
     if (presentation == BarPresentation.HIDDEN && !finding) return
     val collapsed = presentation == BarPresentation.FOLDED
-    ReportBarCollapsed(browser, collapsed)
+    ReportBarCollapsed(browser, collapsed && !barHidden)
     val recent = remember(snapshot, tab.id) {
         line.filter { it.id != tab.id }.sortedByDescending { it.lastActiveMs }.take(5).map { it.id to it.title.ifBlank { shownHost(it.url) } }
     }

@@ -243,6 +243,7 @@ class Browser(
         blocking.startPreparing()
         NativePictureInPicture.bind({ engine }, { hostActivity?.get() }, ::handlePictureInPictureEvent, ::handleVideoAssistantUsage)
         engine.onPrivateBrowsingEnded = {
+            ElementZapController.endPrivateSession(this)
             blocking.endPrivateBrowsing()
             clearPrivateSession()
             scope.launch { store.apply(TabAction.CloseAllPrivate) }
@@ -342,6 +343,7 @@ class Browser(
     }
 
     fun showDeck() {
+        ElementZapController.closePicker(this)
         endPeek(lingers = false)
         val page = shownPageState.value
         if (page != null) capture(page)
@@ -369,6 +371,7 @@ class Browser(
     }
 
     fun showStart() {
+        ElementZapController.closePicker(this)
         endPeek(lingers = false)
         closeTransient()
         surfaceState.value = Surface.Start
@@ -528,6 +531,7 @@ class Browser(
         val tab = tab(id)
         if (wasSelected && next != null) store.apply(TabAction.Select(next))
         store.apply(TabAction.Close(id))
+        if (tab?.isPrivate == true && store.snapshot.value.privates.isEmpty()) ElementZapController.endPrivateSession(this)
         forgetPage(id)
         pictures.forget(id)
         if (!wasSelected) return
@@ -540,6 +544,7 @@ class Browser(
     fun closeAll() {
         val privately = incognito.value
         val ids = visibleTabs(privately).map { it.id }
+        if (privately) ElementZapController.endPrivateSession(this)
         store.apply(if (privately) TabAction.CloseAllPrivate else TabAction.CloseAll)
         ids.forEach { forgetPage(it); pictures.forget(it) }
         if (privately) {
@@ -555,6 +560,7 @@ class Browser(
     }
 
     fun closeIncognito() {
+        ElementZapController.endPrivateSession(this)
         val ids = store.snapshot.value.privates.map { it.id }
         store.apply(TabAction.CloseAllPrivate)
         ids.forEach { forgetPage(it); pictures.forget(it) }
@@ -814,6 +820,7 @@ class Browser(
         reading.closeSummary()
         val ids = (store.snapshot.value.open + store.snapshot.value.privates).map { it.id }
         val tabsGone = store.apply(TabAction.ForgetAll) != null
+        ElementZapController.endPrivateSession(this)
         ids.forEach { forgetPage(it); pictures.forget(it) }
         surfaceState.value = Surface.Start
         searchState.value = null
@@ -840,8 +847,14 @@ class Browser(
         val id = page.id
         scope.launch {
             val started = pictures.imageGeneration
+            if (!ElementZapController.readyForCapture(this@Browser, page)) return@launch
+            val epoch = ElementZapController.captureEpoch(this@Browser, page)
             val width = TabPictures.captureWidth(page.view.value)
             val shot = runCatching { page.snapshot(width, true) }.getOrNull() ?: return@launch
+            if (epoch != ElementZapController.captureEpoch(this@Browser, page)) {
+                shot.bitmap.recycle()
+                return@launch
+            }
             val file = pictures.save(id, shot.bitmap, started) ?: return@launch
             if (tab(id)?.snapshotFile != file) patch(id, TabPatch(url = null, title = null, faviconUrl = null, themeColor = null, snapshotFile = file, pinnedKey = null))
         }

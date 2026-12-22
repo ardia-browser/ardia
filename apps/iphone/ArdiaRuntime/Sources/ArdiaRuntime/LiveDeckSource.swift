@@ -28,7 +28,9 @@ public final class LiveDeckSource: DeckSource {
     self.wallClockMs = wallClockMs
     model.followSpace = { [weak self] id, atLaunch in
       guard let self, !atLaunch || currentSpaceId == nil else { return }
+      let previous = currentSpaceId
       followSpace(of: id)
+      if currentSpaceId != previous { self.model?.refreshSpaceScope() }
     }
     followSpace(of: model.tabs.selectedId)
   }

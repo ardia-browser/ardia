@@ -197,6 +197,8 @@ struct AdapterTests {
     let model = AppModel(core: runtime)
     let source = LiveDeckSource(runtime: runtime, model: model)
     #expect(source.snapshot.currentSpaceId == "work")
+    let deck = DeckController(app: model, source: source)
+    #expect(model.spaceScope.current == "work")
     let open = { (url: String, isPrivate: Bool) throws -> CoreTab? in
       model.openPage(try runtime.validateExternalUrl(url, source: .typed), isPrivate: isPrivate)
       return model.selectedTab
@@ -208,8 +210,11 @@ struct AdapterTests {
     #expect(source.snapshot.currentSpaceId == "home")
     let home = try #require(try open("https://home.example/", false))
     #expect(home.spaceId == "home")
+    deck.deck.refresh()
+    #expect(model.spaceScope.current == "home")
     model.selectTab(id: work)
     #expect(source.snapshot.currentSpaceId == "work")
+    #expect(model.spaceScope.current == "work")
     #expect(try open("https://picked.example/", false)?.spaceId == "work")
 
     _ = try open("https://private.example/", true)

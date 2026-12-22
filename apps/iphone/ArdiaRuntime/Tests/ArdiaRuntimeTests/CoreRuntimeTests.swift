@@ -209,13 +209,13 @@ struct CoreRuntimeTests {
     }
     try client.settings.set(key: .switchToOpenTab, value: .bool(false))
     #expect(client.settings.get(key: .switchToOpenTab) == .bool(false))
-    runtime.configureOmnibox(client, customEngines: [])
+    runtime.configureOmnibox(client)
     let searchFirst = try await omnibox.suggest("quarterly", options: options)
     if case .page(_, _, _, _, let matchedTabId) = searchFirst.items.first {
       #expect(matchedTabId == nil)
     }
     try client.settings.set(key: .switchToOpenTab, value: .bool(true))
-    runtime.configureOmnibox(client, customEngines: [])
+    runtime.configureOmnibox(client)
     _ = try runtime.apply(.close(id: tabId), nowMs: 40)
     let closedHistory = try await omnibox.suggest("quarterly", options: options)
     if case .search = closedHistory.items.first {
@@ -223,7 +223,7 @@ struct CoreRuntimeTests {
       Issue.record("Expected closed history to keep web search first when websiteFirst is false, got \(closedHistory.items)")
     }
     try client.settings.set(key: .switchToOpenTab, value: .bool(false))
-    runtime.configureOmnibox(client, customEngines: [])
+    runtime.configureOmnibox(client)
     await runtime.close()
     let (reopened, report) = await scratch.openRuntime()
     try #require(report.phase == .open)
@@ -311,14 +311,19 @@ struct CoreRuntimeTests {
 
     sync("kagi")
     #expect(client.omnibox.currentEngine().id == "kagi")
+    #expect(runtime.syncedEngineName == "Kagi")
     sync("mine", custom: [CustomEngine(id: "mine", name: "Mine", keyword: "m", url: "https://mine.example/?q=%s")])
     #expect(client.omnibox.currentEngine().id == "mine")
+    #expect(runtime.syncedEngineName == "Mine")
     sync("unknown")
     #expect(client.omnibox.currentEngine().id == "duckduckgo")
+    #expect(runtime.syncedEngineName == nil)
 
     sync("kagi")
+    #expect(client.settings.get(key: .searchEngine) == .text("duckduckgo"))
     runtime.setSyncView(nil)
     #expect(client.omnibox.currentEngine().id == "duckduckgo")
+    #expect(runtime.syncedEngineName == nil)
     await runtime.close()
   }
 

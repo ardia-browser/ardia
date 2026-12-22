@@ -109,7 +109,7 @@ public final class LiveSettings: SettingsServices {
       return
     }
     switch key {
-    case .searchEngine, .searchSuggestions, .switchToOpenTab: runtime.configureOmnibox(client, customEngines: runtime.syncView?.search?.customEngines ?? [])
+    case .searchEngine, .searchSuggestions, .switchToOpenTab: runtime.configureOmnibox(client)
     case .blockingAds, .blockingTrackers, .blockingCookieBanners: hooks.refreshBlocking()
     case .nightShade: hooks.nightShadeChanged()
     case .talkToMe, .talkToMeVoice, .talkToMeSpeed: SettingsBridge.updateOldTalkToMe(key, to: self.value(key), defaults: .standard)
@@ -290,10 +290,7 @@ public final class LiveSettings: SettingsServices {
     runtime.client?.omnibox.engines().map { SearchEngineRow(id: $0.id, name: $0.name) } ?? []
   }
 
-  public var syncedEngine: String? {
-    guard let id = runtime.syncView?.search?.engineId else { return nil }
-    return engines.first { $0.id == id }?.name
-  }
+  public var syncedEngine: String? { runtime.syncedEngineName }
 
   public private(set) var appIcon = AppIcon(alternateName: UIApplication.shared.alternateIconName)
 

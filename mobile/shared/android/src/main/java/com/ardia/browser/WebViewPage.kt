@@ -62,7 +62,13 @@ internal class WebViewPage(
 ) : Page, DiscardablePage {
     override var id: String = id
         private set
-    private val mutableState = MutableStateFlow(PageState(url = setup.url, title = setup.title))
+    private var savedBundle: Bundle? = setup.savedState?.let(PageStateBundles::read)
+        set(value) {
+            field = value
+            val has = value != null
+            if (mutableState.value.hasSavedHistory != has) update { it.copy(hasSavedHistory = has) }
+        }
+    private val mutableState = MutableStateFlow(PageState(url = setup.url, title = setup.title, hasSavedHistory = savedBundle != null))
     private val mutableView = MutableStateFlow<View?>(null)
     private val mutableRequest = MutableStateFlow<PageRequest?>(null)
     private val mutableFind = MutableStateFlow<FindResult?>(null)
@@ -948,7 +954,10 @@ internal class WebViewPage(
         url?.let { prepareAppNavigation(web, it) }
         pendingVisit = VisitKind.Restored
         val restored = web.restoreState(saved)
-        if (restored != null && restored.currentItem != null) return true
+        if (restored != null && restored.currentItem != null) {
+            update { it.copy(canGoBack = web.canGoBack(), canGoForward = web.canGoForward()) }
+            return true
+        }
         pendingVisit = null
         coverNavigation.restoreFailed()
         return false

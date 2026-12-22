@@ -32,7 +32,7 @@ const UNVOUCHED = "vouch:unvouched";
 const DENOUNCED = "vouch:denounced";
 const PR_EVENTS = new Set(["pull_request", "pull_request_target"]);
 const LAND_WORKFLOW = "land.yml";
-const ACTIVE_RUN_STATUSES = new Set(["queued", "in_progress", "pending", "waiting", "requested"]);
+const ACTIVE_RUN_STATUSES = ["in_progress", "queued", "pending"];
 const MAX_WAKE_NUMBERS = 20;
 const CACHES_WORKFLOW = "caches.yml";
 const CACHE_USAGE_ROUTE = "GET /repos/{owner}/{repo}/actions/cache/usage";
@@ -523,11 +523,13 @@ async function wakeLand(github, repo, defaultBranch, target, core, dryRun) {
       core.warning("land wake: github.rest.actions is unavailable");
       return null;
     }
-    const { data } = await actionsApi.listWorkflowRuns({ owner: repo.owner, repo: repo.repo, workflow_id: LAND_WORKFLOW, per_page: 5 });
-    const active = (data && data.workflow_runs || []).find((run) => run && ACTIVE_RUN_STATUSES.has(run.status));
-    if (active) {
-      core.info(`Land run ${active.id} (${active.status}) is already active: nothing to wake for ${target.head.slice(0, 9)}.`);
-      return null;
+    for (const status of ACTIVE_RUN_STATUSES) {
+      const { data } = await actionsApi.listWorkflowRuns({ owner: repo.owner, repo: repo.repo, workflow_id: LAND_WORKFLOW, status, per_page: 1 });
+      const active = ((data && data.workflow_runs) || [])[0];
+      if (active) {
+        core.info(`Land run ${active.id} (${active.status || status}) is already active: nothing to wake for ${target.head.slice(0, 9)}.`);
+        return null;
+      }
     }
     if (!dryRun) {
       await actionsApi.createWorkflowDispatch({

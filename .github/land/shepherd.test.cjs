@@ -257,7 +257,9 @@ function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(st
       listWorkflowRuns: async (params) => {
         if (landRunsError) throw landRunsError;
         calls.push({ kind: "listWorkflowRuns", params });
-        return { data: { total_count: landRuns.length, workflow_runs: landRuns } };
+        const matched = params.status ? landRuns.filter((run) => run.status === params.status) : landRuns;
+        const page = params.per_page ? matched.slice(0, params.per_page) : matched;
+        return { data: { total_count: matched.length, workflow_runs: page } };
       },
       createWorkflowDispatch: async (params) => {
         if (dispatchError) throw dispatchError;
@@ -942,7 +944,9 @@ test("the cache-usage guard uses the real REST route, falls back to getActionsCa
         listWorkflowRuns: async (params) => {
         if (landRunsError) throw landRunsError;
         calls.push({ kind: "listWorkflowRuns", params });
-        return { data: { total_count: landRuns.length, workflow_runs: landRuns } };
+        const matched = params.status ? landRuns.filter((run) => run.status === params.status) : landRuns;
+        const page = params.per_page ? matched.slice(0, params.per_page) : matched;
+        return { data: { total_count: matched.length, workflow_runs: page } };
       },
       createWorkflowDispatch: async (params) => {
           fallbackCalls.push({ kind: "dispatch", params });
@@ -980,9 +984,10 @@ test("the shepherd wakes Land when a PR verdict drifted or waits with no active 
   );
   assert.deepEqual(driftedBoard.actions, [{ action: "wake-land", head: driftedPr.headRefOid, numbers: [7], reason: "drifted" }]);
 
-  const busy = fakeGithub({ pages: [[driftedPr]], landRuns: [{ id: 901, status: "in_progress" }] });
+  const busy = fakeGithub({ pages: [[driftedPr]], landRuns: [...Array.from({ length: 6 }, (_, i) => ({ id: 800 + i, status: "completed" })), { id: 901, status: "in_progress" }] });
   const busyBoard = await shepherd.run({ github: busy, context, core, now: NOW, appToken: "" });
   assert.deepEqual(busy.calls.filter((call) => call.kind === "dispatch"), []);
+  assert.deepEqual(busy.calls.filter((call) => call.kind === "listWorkflowRuns").map((call) => call.params.status), ["in_progress"]);
   assert.deepEqual(busyBoard.actions, []);
 
   const runningNode = { ...failedNode, status: "IN_PROGRESS", conclusion: null };

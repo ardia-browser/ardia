@@ -1,9 +1,9 @@
 use std::os::unix::fs::PermissionsExt;
 
-use super::linux::{linux_config_root, open_private_folder, sync_linux_hosts};
 use super::stamp::warm::{LaunchSyncOutcome, sync_hosts_if_stale, warm_launch_probe};
 use super::system::{app_bundle_of, known};
 use super::*;
+use crate::platform::linux_hosts::{linux_config_root, open_private_folder, sync_linux_hosts};
 
 struct Scratch {
     _root: tempfile::TempDir,
@@ -896,9 +896,6 @@ fn unknown_linux_config_root_keeps_existing_registrations() {
     assert_eq!(sync_linux_hosts(&s.data, None), Probe::default());
     assert_eq!(manifest(&s, name), Some(before));
 }
-
-#[cfg(target_os = "macos")]
-mod macos;
 
 #[test]
 fn stamp_invalidates_and_syncs_synchronously_across_source_and_target_changes() {

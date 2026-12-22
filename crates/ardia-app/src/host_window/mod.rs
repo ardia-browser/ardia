@@ -18,7 +18,7 @@ pub(crate) mod windows_frame;
 #[cfg(test)]
 pub(crate) use crate::platform::window_corners::linux_corner_sample;
 #[cfg(test)]
-mod conformance;
+pub(crate) mod conformance;
 #[cfg(test)]
 pub mod fake;
 
@@ -236,9 +236,10 @@ impl AppCoordinator {
     pub(crate) fn unregister_gpui_bridge(&self, window: &WindowId) -> bool {
         let mut bridge = self.bridge.lock();
         bridge.app_windows.remove(window);
-        #[cfg(not(any(target_os = "macos", windows)))]
         bridge.gpui_geometry.remove(window);
-        bridge.gpui.remove(window).is_some()
+        let removed = bridge.gpui.remove(window).is_some();
+        bridge.mirror_escape_facts(window);
+        removed
     }
 
     #[cfg(test)]

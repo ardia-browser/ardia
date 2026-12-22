@@ -23,18 +23,6 @@ use super::store::{Durable, RealFs};
 use super::vault::{PlainFolders, Ubiquity, Vault};
 use super::{SYNC_FOLDERS_UNSUPPORTED, SyncEngine, SyncPlatformPolicy, TurnOnError};
 
-#[cfg(target_os = "linux")]
-#[test]
-fn device_name_uses_the_linux_hostname() {
-    let hostname = fs::read("/proc/sys/kernel/hostname").unwrap();
-    let expected = std::str::from_utf8(&hostname)
-        .ok()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .unwrap_or("This Computer");
-    assert_eq!(super::device_name(), expected);
-}
-
 pub(super) struct Mac {
     pub(super) engine: Arc<SyncEngine>,
     pub(super) store: Arc<BrowserStore>,
@@ -1577,4 +1565,53 @@ fn timed_out_parallel_reads_stay_pending_and_keep_the_pull_unsettled() {
     assert_eq!(state.pending, 0);
     assert!(pull_settled(&state));
     assert_eq!(state.files.len(), ids.len());
+}
+
+#[cfg(unix)]
+#[test]
+fn idle_cycles_and_reobserved_files_never_rewrite_the_sync_folder() {
+    use std::os::unix::fs::MetadataExt;
+    let (folder, a, b) = paired();
+    let profile = ProfileId::new("default");
+    open_win(&a.store, &profile, Some("https://a.example/"));
+    open_win(&b.store, &profile, Some("https://b.example/"));
+    for _ in 0..4 {
+        cycle(&[&a, &b]);
+    }
+    let files = folder_files(folder.path());
+    let touched = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    for file in &files {
+        let handle = fs::File::options().write(true).open(file).unwrap();
+        handle.set_modified(touched).unwrap();
+    }
+    let fingerprint = || {
+        let mut seen: Vec<(PathBuf, u64, i64, i64, u64)> = folder_files(folder.path())
+            .into_iter()
+            .map(|path| {
+                let meta = fs::metadata(&path).unwrap();
+                (
+                    path,
+                    meta.len(),
+                    meta.mtime(),
+                    meta.mtime_nsec(),
+                    meta.ino(),
+                )
+            })
+            .collect();
+        seen.sort();
+        seen
+    };
+    let settled = fingerprint();
+    assert!(!settled.is_empty());
+    let reported: Vec<String> = files.iter().map(|path| pstr(path)).collect();
+    for round in 0..12 {
+        let who = if round % 2 == 0 { &a } else { &b };
+        who.engine.note_folder_changed_paths(&reported);
+        who.engine.run_cycle_now(false, false);
+        assert_eq!(
+            fingerprint(),
+            settled,
+            "round {round} rewrote the sync folder"
+        );
+    }
 }

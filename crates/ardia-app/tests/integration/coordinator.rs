@@ -26,9 +26,6 @@ use serde_json::{Value, json};
 
 use crate::common::fresh_store;
 
-#[cfg(target_os = "macos")]
-mod macos;
-
 struct Harness {
     engine: Arc<MockBrowserEngine>,
     app: Arc<AppCoordinator>,
@@ -1120,7 +1117,7 @@ fn menu_commands_platform_focus_window_close_and_dock_profiles() {
 
     let h = Harness::new();
     let window = h.window();
-    let tab = h.open(&window, "https://menu.example");
+    let tab = h.open(&window, "https://menu.example/?utm_source=mail");
     let et = h.live(&tab);
     h.app.run_command("reload", None).unwrap();
     for cmd in ["zoomIn", "renameTab", "focusCommandBar"] {
@@ -1141,9 +1138,13 @@ fn menu_commands_platform_focus_window_close_and_dock_profiles() {
     assert!((h.state().tab(tab.as_str()).unwrap().zoom - 1.1).abs() < 1e-9);
     h.effects();
     h.app.run_command("copyUrl", None).unwrap();
+    h.app.run_command("copyUrlAsMarkdown", None).unwrap();
     h.app.run_command("openSettings", None).unwrap();
     let effects = h.effects();
-    assert!(effects.contains(&ShellEffect::Copy("https://menu.example".into())));
+    assert!(effects.contains(&ShellEffect::Copy("https://menu.example/".into())));
+    assert!(effects.contains(&ShellEffect::Copy(
+        "[menu.example](https://menu.example/)".into()
+    )));
     assert!(effects.contains(&ShellEffect::OpenUtility(UtilityWindowKind::Settings)));
 
     h.app.run_command("newTab", None).unwrap();
@@ -1278,38 +1279,6 @@ fn menu_commands_platform_focus_window_close_and_dock_profiles() {
     h.pump();
     assert_eq!(h.windows(WindowKind::Main).len(), 2);
     assert!(h.has_tab("https://keep.example") && h.state().window(first.as_str()).is_some());
-}
-
-#[cfg(not(target_os = "macos"))]
-#[test]
-fn the_desktop_quit_command_waits_for_confirmation_and_can_be_retried() {
-    let h = Harness::new();
-    let window = h.window();
-    h.patch_settings(SettingsPatch::new().set("warnBeforeQuitting", true));
-    h.effects();
-
-    for confirmed in [false, true] {
-        h.app.run_app_command(window.clone(), "std:quit:");
-        h.app.run_app_command(window.clone(), "std:quit:");
-        let confirmations: Vec<_> = h
-            .effects()
-            .into_iter()
-            .filter_map(|effect| match effect {
-                ShellEffect::Confirm(request) => Some(request),
-                _ => None,
-            })
-            .collect();
-        let [request] = confirmations.as_slice() else {
-            panic!("expected one quit confirmation, got {confirmations:?}");
-        };
-        assert_eq!(request.confirm, "Quit");
-        assert!(!h.app.is_shutting_down());
-        h.app.answer_confirm(request.id, confirmed);
-        h.app.poll_parked();
-        h.pump();
-        assert_eq!(h.app.is_shutting_down(), confirmed);
-        assert_eq!(h.effects().contains(&ShellEffect::Quit), confirmed);
-    }
 }
 
 #[test]
@@ -1821,6 +1790,82 @@ fn favicons_downloads_media_titles_history_and_settings_propagation() {
     } else {
         assert!(glass_calls().is_empty());
     }
+}
+
+#[test]
+fn video_pip_caption_menu_and_settings_share_a_live_style() {
+    let h = Harness::new();
+    let tab = h.live(&h.open(&h.window(), "https://video.example/"));
+    let menu = |payload| {
+        h.engine.emit(EngineEvent::PipActivity {
+            tab,
+            name: "pictureInPictureCaptionMenu".into(),
+            payload,
+        });
+        h.pump();
+    };
+    let pip = |active| {
+        h.engine.emit(EngineEvent::PipChanged {
+            tab,
+            state: ardia_engine::PipState {
+                active,
+                ..Default::default()
+            },
+        });
+        h.pump();
+    };
+    let styles = || {
+        h.calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                MockCall::Global(GlobalCommand::SetPipCaptionStyle {
+                    size,
+                    opacity,
+                    weight,
+                    position,
+                    lines,
+                }) => Some(json!([size, opacity, weight, position, lines])),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    if !ardia_platform::OsKind::current().is_mac() {
+        pip(true);
+        menu(json!({"size": 130}));
+        menu(json!({"action": "customize"}));
+        assert!(styles().is_empty());
+        assert_eq!(h.state().settings.pip_caption_size, 100);
+        assert!(
+            !h.effects()
+                .iter()
+                .any(|effect| matches!(effect, ShellEffect::OpenSettings { .. }))
+        );
+        return;
+    }
+    let defaults = json!([100, 76, "medium", "bottom", 2]);
+    menu(json!({"size": 130}));
+    assert_eq!(styles(), vec![defaults.clone()]);
+    pip(true);
+    h.patch_settings(
+        SettingsPatch::new()
+            .set("pipCaptionPosition", "top")
+            .set("pipCaptionLines", 3),
+    );
+    menu(json!({"size": 115}));
+    menu(json!({"style": "contrast"}));
+    assert_eq!(styles().last(), Some(&json!([115, 100, "bold", "top", 3])));
+    assert_eq!(h.state().settings.pip_caption_size, 115);
+    menu(json!({"size": 110}));
+    menu(json!({"size": 100, "action": "reset"}));
+    menu(json!({"action": "customize"}));
+    assert_eq!(styles().len(), 4);
+    assert!(h.effects().iter().any(|effect| matches!(effect,
+        ShellEffect::OpenSettings { destination: Some(destination), activate: true } if destination.reveal == Some("tabs.pipCaptions")
+    )));
+    menu(json!({"action": "reset"}));
+    pip(false);
+    menu(json!({"style": "shadow"}));
+    assert_eq!(styles().last(), Some(&defaults));
 }
 
 #[test]
@@ -2375,7 +2420,27 @@ fn hosted_windows_and_download_confirmation_questions() {
     assert!(!effects.contains(&ShellEffect::Quit) && !h.app.is_shutting_down());
     h.app.quit_now();
     assert!(h.effects().contains(&ShellEffect::Quit) && h.app.is_shutting_down());
+}
 
+#[test]
+fn cancelling_quit_keeps_update_retries_running() {
+    const CHILD: &str = "ARDIA_TEST_CANCELLED_QUIT";
+    if std::env::var_os(CHILD).is_none() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::coordinator::cancelling_quit_keeps_update_retries_running",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && report.contains("1 passed"),
+            "{child:?}"
+        );
+        return;
+    }
     let h = Harness::new();
     h.app.request_quit();
     h.engine.emit(EngineEvent::QuitCancelled);

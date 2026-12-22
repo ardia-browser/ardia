@@ -412,14 +412,23 @@ struct LiveConnection {
     grant: Grant,
     issued_token: bool,
     retired: bool,
-    peer: PeerHandle,
+    peer: Option<PeerHandle>,
 }
 
 impl LiveConnection {
     fn new(grant: Grant, peer: PeerHandle) -> Self {
         Self {
             grant,
-            peer,
+            peer: Some(peer),
+            issued_token: false,
+            retired: false,
+        }
+    }
+
+    fn remote(grant: Grant) -> Self {
+        Self {
+            grant,
+            peer: None,
             issued_token: false,
             retired: false,
         }
@@ -427,7 +436,9 @@ impl LiveConnection {
 
     fn retire(&mut self) {
         self.retired = true;
-        self.peer.hang_up();
+        if let Some(peer) = &self.peer {
+            peer.hang_up();
+        }
     }
 }
 
@@ -461,7 +472,7 @@ impl std::fmt::Debug for ControlGate {
     }
 }
 
-fn now_seconds() -> f64 {
+pub(crate) fn now_seconds() -> f64 {
     ardia_state::store::now_ms() as f64 / 1000.0
 }
 
@@ -513,4 +524,4 @@ pub fn shown_window_unavailable(background: bool, policy: &Policy) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -27,7 +27,9 @@ fn next_picture_generation() -> u64 {
 }
 
 const PROBE_Y_POINTS: f64 = 1.0;
-const UNIFORM_SPREAD: u8 = 8;
+const MAX_CHANNEL_SPREAD: u8 = 64;
+const MAX_LUMA_SPREAD: f32 = 16.0;
+const LUMA_WEIGHTS: [f32; 3] = [0.2126, 0.7152, 0.0722];
 
 pub(crate) fn top_band_picture_color(frame: &CaptureFrame) -> Option<RgbaColor> {
     if !frame.is_whole() || frame.points_width <= 0.0 {
@@ -43,17 +45,19 @@ pub(crate) fn top_band_picture_color(frame: &CaptureFrame) -> Option<RgbaColor> 
         [frame.bgra[at + 2], frame.bgra[at + 1], frame.bgra[at]]
     });
     let mut mean = [0u8; 3];
+    let mut luma_spread = 0.0;
     for channel in 0..3 {
         let values = pixels.map(|pixel| pixel[channel]);
         let low = *values.iter().min()?;
         let high = *values.iter().max()?;
-        if high - low > UNIFORM_SPREAD {
+        if high - low > MAX_CHANNEL_SPREAD {
             return None;
         }
+        luma_spread += LUMA_WEIGHTS[channel] * f32::from(high - low);
         let sum: u32 = values.iter().map(|&value| u32::from(value)).sum();
         mean[channel] = ((sum + values.len() as u32 / 2) / values.len() as u32) as u8;
     }
-    Some(RgbaColor::rgb8(mean[0], mean[1], mean[2]))
+    (luma_spread <= MAX_LUMA_SPREAD).then(|| RgbaColor::rgb8(mean[0], mean[1], mean[2]))
 }
 
 impl AppCoordinator {
@@ -328,6 +332,41 @@ mod tests {
             top_band_picture_color(&frame),
             Some(RgbaColor::hex(0x03041f))
         );
+    }
+
+    fn five_points(points: [u32; 5]) -> CaptureFrame {
+        strip(401, 4, 401.0, move |x, _| {
+            let point = points[(x as usize + 50) / 100];
+            [(point >> 16) as u8, (point >> 8) as u8, point as u8]
+        })
+    }
+
+    #[test]
+    fn the_discord_hero_as_measured_gives_the_colour_dia_shows() {
+        let wide = five_points([0x000002, 0x01010f, 0x02021e, 0x050632, 0x090a3a]);
+        assert_eq!(
+            top_band_picture_color(&wide),
+            Some(RgbaColor::hex(0x03041f))
+        );
+        for narrower in [
+            [0x000003, 0x010111, 0x03021f, 0x05062f, 0x080b3b],
+            [0x000001, 0x000108, 0x010112, 0x030425, 0x05062f],
+            [0x000002, 0x01010b, 0x010112, 0x030320, 0x05062d],
+        ] {
+            assert!(top_band_picture_color(&five_points(narrower)).is_some());
+        }
+    }
+
+    #[test]
+    fn a_visible_change_across_the_width_is_not_uniform() {
+        for points in [
+            [0x000000, 0x080808, 0x101010, 0x181818, 0x202020],
+            [0x000000, 0x000020, 0x000040, 0x000060, 0x000080],
+            [0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xdddddd],
+            [0x600000, 0x600000, 0x003000, 0x003000, 0x003000],
+        ] {
+            assert_eq!(top_band_picture_color(&five_points(points)), None);
+        }
     }
 
     #[test]

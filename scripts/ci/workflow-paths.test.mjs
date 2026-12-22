@@ -5585,6 +5585,9 @@ test("rust.yml parallelizes checkouts, overlaps fmt with clippy, and narrows cor
     "packages/core-rs/crates/ardia-update-core/Cargo.toml",
     "packages/core-rs/tests/c/smoke.c",
     "packages/core-rs/tests/import-netscape/test_import_netscape.py",
+    "packages/core-rs/tests/import-netscape-vectors.json",
+    "packages/core-rs/tests/import-bookmarks/test_import_bookmarks.py",
+    "packages/core-rs/tests/import-bookmarks-vectors.json",
     "packages/import/ios/Core/NetscapeBookmarks.swift",
     "scripts/lib/cargo-path.sh",
   ]) {

@@ -121,6 +121,7 @@ chromium-hidden-document-pip-focus.patch
 chromium-extension-tab-opener.patch
 chromium-user-script-listener-per-profile.patch
 chromium-hidden-window-navigate.patch
+chromium-hosted-location-bar-children-on-demand.patch
 chromium-isolated-world-trusted-events.patch
 chromium-lazy-subframe-input-hook.patch
 chromium-blink-memory-monitor-off.patch

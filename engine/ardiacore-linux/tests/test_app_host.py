@@ -671,6 +671,67 @@ int main() {
         )
         self.assertNotIn('DeprecatedLayoutImmediately', added, 'no second layout per pass')
 
+    def test_a_hosted_window_builds_its_content_setting_icons_on_demand(self):
+        name = 'chromium-hosted-location-bar-children-on-demand.patch'
+        patch = (REPO / 'engine/patches' / name).read_text()
+        self.assertIn(f'chromium {name} linux,win\n', (REPO / 'engine/patches/series').read_text())
+        self.assertIn(f'{name}\n', (REPO / 'scripts/windows/engine/accepted-patches.txt').read_text())
+        self.assertEqual(
+            re.findall(r'(?m)^\+\+\+ b/(\S+)', patch),
+            [
+                'chrome/browser/ui/views/location_bar/location_bar_view.h',
+                'chrome/browser/ui/views/location_bar/location_bar_view.cc',
+                'chrome/browser/ui/views/location_bar/content_setting_image_view.h',
+                'chrome/browser/ui/views/location_bar/content_setting_image_view.cc',
+                'chrome/browser/ui/views/location_bar/BUILD.gn',
+            ],
+        )
+        self.assertIn('+      "//chrome/browser/ui/window_feature_controller",', patch)
+        self.assertFalse(
+            [line for line in patch.splitlines() if line[:1] in '+-' and 'page_action_container' in line],
+            'page actions bind to the tab controller and stay built in Init',
+        )
+        after = '\n'.join(
+            line[1:] for line in patch.splitlines() if line[:1] in ('+', ' ') and not line.startswith('+++')
+        )
+        self.assertNotIn('g_ardia_', after, 'Linux and Windows share one rule')
+        self.assertIn(
+            '  if (!browser_ ||\n'
+            '      browser_->GetType() != BrowserWindowInterface::TYPE_NORMAL ||\n'
+            '      WindowFeatureController::From(browser_.get())\n'
+            '          ->CanSupportWindowFeature(\n'
+            '              WindowFeatureController::WindowFeature::kFeatureLocationBar)) {\n'
+            '    BuildContentSettingViews();\n'
+            '  }',
+            after,
+            'only a normal window that can never show its location bar waits',
+        )
+        unbuilt = after[after.index('  if (!unbuilt_content_setting_models_.empty()) {'):]
+        unbuilt = unbuilt[: unbuilt.index('    return visibility_changed;\n  }')]
+        self.assertEqual(
+            re.findall(r'->Update\(|->UpdateFromModel\(\)', unbuilt),
+            ['->Update(', '->Update(', '->UpdateFromModel()'],
+            'each model updates once a pass: the icon reads the model the pass already updated',
+        )
+        self.assertNotIn('v->Update()', unbuilt)
+        self.assertIn(
+            '  content_setting_image_model_->Update(force_hide ? nullptr : web_contents);\n'
+            '  UpdateFromModel();\n'
+            '}\n'
+            '\n'
+            'void ContentSettingImageView::UpdateFromModel() {\n'
+            '  content::WebContents* web_contents =\n'
+            '      delegate_->GetContentSettingWebContents();\n',
+            after,
+        )
+        self.assertIn('GetPermissionDashboardController()->Update(model.get())', unbuilt)
+        self.assertIn('GetIndexOf(selected_keyword_view_.get()).value() + 1', after)
+        self.assertLess(
+            patch.index('unbuilt_content_setting_models_;'),
+            patch.index('permission_dashboard_controller_;'),
+            'the models outlive the dashboard controller that points at one',
+        )
+
     def test_app_host_wires_v2_api_never_dlcloses_and_hooks_lifecycle(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         self.assertIn('dlopen(library_path.value().c_str(), RTLD_NOW | RTLD_LOCAL)', host)

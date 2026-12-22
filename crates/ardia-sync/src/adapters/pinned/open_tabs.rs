@@ -342,8 +342,24 @@ fn still_where_restored(groups: &Groups, tab: &TabId, cleaned: Option<&ClosedGro
     match (groups::innermost_group_of(groups, tab.as_str()), cleaned) {
         (Some(group), Some(info)) => group == info.id,
         (Some(_), None) => false,
-        (None, cleaned) => cleaned.is_none_or(|info| info.auto_ungroup),
+        (None, None) => true,
+        (None, Some(info)) => info.auto_ungroup && !groups.contains_key(&info.id),
     }
+}
+
+fn details_wait(
+    cx: &CycleContext,
+    profile: &ProfileId,
+    s: &BrowserState,
+    open_at_extract: &HashSet<String>,
+) -> bool {
+    let cleaned_now = cleaned_up_here(s, profile);
+    with_pages(cx, profile, |pages| {
+        pages
+            .cleaned_last
+            .keys()
+            .any(|key| open_at_extract.contains(key) && !cleaned_now.contains(key))
+    })
 }
 
 fn cleaned_key(c: &ardia_state::closed::ClosedTab) -> Option<String> {
@@ -1066,8 +1082,13 @@ impl Adapter for OpenTabsAdapter {
             Mode::Off => false,
             Mode::Retire => !switched_later(records.state(), true, self.flag.as_deref()),
             Mode::On => {
+                let s = self.cx.host.state();
                 if self.off(records.state())
-                    || !holds_open_tabs(&self.cx.host.state(), &self.profile)
+                    || !holds_open_tabs(&s, &self.profile)
+                    || self
+                        .open_at_extract
+                        .as_ref()
+                        .is_some_and(|open| details_wait(&self.cx, &self.profile, &s, open))
                 {
                     return false;
                 }

@@ -1300,6 +1300,76 @@ fn a_restored_tab_is_not_published_until_its_live_details_are_installed() {
 }
 
 #[test]
+fn a_restored_tab_taken_out_of_an_automatic_group_stays_out() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("o", 3);
+    let group = create_group(&b, "o1", "Opened");
+    b.dispatch(Action::AddToGroup {
+        tabs: vec![TabId::new("o2"), TabId::new("o3")],
+        group: group.clone(),
+    });
+    b.edit(|s| {
+        let group = Arc::make_mut(&mut s.groups).get_mut(&group).unwrap();
+        Arc::make_mut(group).auto_ungroup = true;
+    });
+    sync_both(&folder, &mut b, &mut a);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("o3")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    b.restore_closed("https://o3.example/", true, "wB");
+    let restored = {
+        let s = b.state();
+        let tab = s.tabs.values().find(|t| t.pin_key() == "o3").unwrap();
+        tab.id.clone()
+    };
+    assert_eq!(
+        b.state().group_of(restored.as_str()).map(|g| g.id.clone()),
+        Some(group)
+    );
+    b.dispatch(Action::RemoveFromGroups {
+        tabs: vec![restored.clone()],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    assert!(b.state().group_of(restored.as_str()).is_none());
+    assert!(a.state().group_of("o3").is_none());
+}
+
+#[test]
+fn a_waiting_restored_tab_keeps_its_new_group_when_another_tab_changes() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("v", 2);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("v1")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    a.edit_tab("v1", |t| t.title = "remote".into());
+    sync_both(&folder, &mut a, &mut b);
+    b.restore_closed("https://v1.example/", true, "wB");
+    let restored = {
+        let s = b.state();
+        let tab = s.tabs.values().find(|t| t.pin_key() == "v1").unwrap();
+        tab.id.clone()
+    };
+    create_group(&b, restored.as_str(), "Mine");
+    create_group(&a, "v2", "Theirs");
+    a.sync(&folder);
+    let mut stale = ardia_sync::host::STALE_TRIES;
+    *b.cx.host.before_install.lock() = Some(Box::new(move |store: &BrowserStore| {
+        if stale > 0 {
+            stale -= 1;
+            store.replace((*store.snapshot()).clone());
+        }
+    }));
+    b.sync(&folder);
+    *b.cx.host.before_install.lock() = None;
+    sync_both(&folder, &mut b, &mut a);
+    for (device, tab) in [(&b, restored.as_str()), (&a, "v1")] {
+        let s = device.state();
+        assert_eq!(s.group_of(tab).map(|g| g.name.as_str()), Some("Mine"));
+        assert_eq!(s.group_of("v2").map(|g| g.name.as_str()), Some("Theirs"));
+    }
+}
+
+#[test]
 fn a_restored_tab_grouped_before_the_next_sync_stays_in_its_new_group() {
     let (folder, mut a, mut b, _) = open_tabs_with_idle("r", 1);
     b.dispatch(Action::CleanUpTabs {

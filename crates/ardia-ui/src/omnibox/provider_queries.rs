@@ -2,17 +2,20 @@ use std::sync::Arc;
 
 use ardia_state::omnibox::SuggestRequest;
 use ardia_state::omnibox::providers::{PluginProvider, ProviderRow};
+use ardia_state::omnibox::suggest::RemoteRows;
 use ardia_state::{BrowserState, ProfileId, WindowId};
 use futures::FutureExt as _;
 use gpui::{Context, Window};
 
 use crate::host::UiHost;
+use crate::omnibox::engine_reply::EngineReply;
 use crate::omnibox::hero::{HOOK_PROVIDER_PREFIX, PROVIDER_DEADLINE_MS};
 use crate::omnibox::{
     ActiveProvider, CommandPanel, ProviderAnswer, ProviderQuery, active_providers,
 };
 
 pub const REMOTE_DEBOUNCE_MS: u64 = 120;
+pub const REMOTE_GIVE_UP_MS: u64 = 1_000;
 
 pub fn discover_providers(
     host: &dyn UiHost,
@@ -44,6 +47,11 @@ pub struct RemoteAsk {
 }
 
 impl CommandPanel {
+    pub fn asking_the_engine(mut self) -> Self {
+        self.engine_reply = EngineReply::NotDue;
+        self
+    }
+
     pub(crate) fn begin_remote(
         &mut self,
         state: &BrowserState,
@@ -59,6 +67,21 @@ impl CommandPanel {
         })
     }
 
+    pub(super) fn engine_rows(&self, state: &BrowserState, window: &WindowId) -> RemoteRows {
+        let typed = self.remote_key();
+        let awaited = self.scope.is_none()
+            && self.engine_reply.is_due(&typed)
+            && !self.remote_fits_typed()
+            && self.remote_request(state, window).is_some();
+        if awaited {
+            RemoteRows::Awaited
+        } else if self.engine_reply.is_late(&typed) {
+            RemoteRows::Late
+        } else {
+            RemoteRows::Settled
+        }
+    }
+
     pub(super) fn cancel_remote(&mut self) {
         self.remote_round = self.remote_round.wrapping_add(1);
         self.remote_task = None;
@@ -72,21 +95,30 @@ pub fn query_engine<V: 'static>(
     panel: &mut CommandPanel,
     window: &mut Window,
     cx: &mut Context<V>,
-    deliver: impl FnOnce(&mut V, &RemoteAsk, Option<&str>, &mut Context<V>) + 'static,
+    deliver: impl Fn(&mut V, &RemoteAsk, Option<&str>, &mut Context<V>) + 'static,
 ) {
     let Some(ask) = panel.begin_remote(state, window_id) else {
         return;
     };
+    let holds_pages_back = panel.engine_rows(state, window_id) == RemoteRows::Awaited;
     let host = Arc::clone(host);
     let task = cx.spawn_in(window, async move |view, cx| {
         cx.background_executor()
             .timer(std::time::Duration::from_millis(REMOTE_DEBOUNCE_MS))
             .await;
-        let body = host
-            .search_suggestions(ask.profile.clone(), ask.request.clone())
-            .await
-            .ok()
-            .flatten();
+        let reply = host.search_suggestions(ask.profile.clone(), ask.request.clone());
+        let hold = cx
+            .background_executor()
+            .timer(std::time::Duration::from_millis(REMOTE_GIVE_UP_MS));
+        let reply = match futures::future::select(reply, hold).await {
+            futures::future::Either::Left((reply, _)) => reply,
+            futures::future::Either::Right(((), reply)) if !holds_pages_back => reply.await,
+            futures::future::Either::Right(((), reply)) => {
+                let _ = view.update(cx, |view, cx| deliver(view, &ask, None, cx));
+                reply.await
+            }
+        };
+        let body = reply.ok().flatten();
         let _ = view.update(cx, |view, cx| deliver(view, &ask, body.as_deref(), cx));
     });
     panel.remote_task = Some(task);

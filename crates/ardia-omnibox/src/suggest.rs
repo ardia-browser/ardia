@@ -10,13 +10,17 @@ mod matches;
 mod page_key;
 mod page_use;
 mod ranked;
+mod remote_rows;
 mod session;
 mod top;
 use matches::{Planes, QueryFilter};
 pub use page_key::{document_key, page_key, route_of, with_root_slash};
 use page_key::{plain_fragment, with_host_case};
-use page_use::{UNUSED_PAGE, USED_AS_BOOKMARK, USED_AS_TAB, page_score, recency, visit_weight};
+use page_use::{UNUSED_PAGE, USED_AS_BOOKMARK, USED_AS_TAB, page_score, visit_weight};
+use page_use::{days_since, log_visits, recency};
 use ranked::{Floors, Ranked, Source};
+pub use remote_rows::RemoteRows;
+use remote_rows::remote_searches;
 pub use session::SuggestionSession;
 use session::{Hit, Queries, Tabs};
 use std::ops::Range;
@@ -43,7 +47,6 @@ use crate::url::{
 };
 use std::collections::{HashMap, HashSet};
 
-const DAY_MS: f64 = 86_400_000.0;
 const MAX_INDEXED_SHOWN: usize = 2048;
 const MAX_INDEXED_TITLE: usize = 512;
 const LEADING_PAGE_ROWS: usize = 3;
@@ -225,14 +228,6 @@ pub struct OpenTabRow<'a> {
     pub favicon: Option<&'a str>,
 }
 
-fn visit_age_ms(now: Millis, last: Millis) -> Millis {
-    now.saturating_sub(last).max(0)
-}
-
-fn log_visits(visits: u32) -> f64 {
-    (1.0 + f64::from(visits)).log2() * 8.0
-}
-
 #[derive(Clone, Debug, PartialEq)]
 struct Candidate {
     url: Arc<str>,
@@ -357,6 +352,7 @@ pub struct SuggestOptions<'a> {
     pub website_first: bool,
     pub remote: &'a [String],
     pub remote_sites: &'a [(String, String)],
+    pub remote_rows: RemoteRows,
     pub actions: &'a [CommandAction],
     pub prepared_actions: &'a [Arc<PreparedAction>],
     pub exact_group_opens: &'a [CommandAction],
@@ -380,6 +376,7 @@ impl<'a> SuggestOptions<'a> {
             website_first: true,
             remote: &[],
             remote_sites: &[],
+            remote_rows: RemoteRows::Settled,
             actions: &[],
             prepared_actions: &[],
             exact_group_opens: &[],
@@ -645,15 +642,6 @@ impl Output {
     }
 }
 
-fn dedupe_remote<'r>(remote: &'r [String], query: &str) -> Vec<&'r str> {
-    let mut seen = HashSet::from([query.trim().to_lowercase()]);
-    remote
-        .iter()
-        .map(|r| r.trim())
-        .filter(|r| !r.is_empty() && seen.insert(r.to_lowercase()))
-        .collect()
-}
-
 fn is_subsequence(needle: &str, haystack: &str) -> bool {
     let mut rest = haystack.chars();
     needle.chars().all(|n| rest.any(|h| h == n))
@@ -731,14 +719,8 @@ fn suggest(
             suggested: false,
             bang: false,
         });
-        for remote in dedupe_remote(options.remote, text).into_iter().take(4) {
-            out.push(Suggestion::Search {
-                query: remote.to_owned(),
-                url: engine.search_url(remote),
-                engine: engine.name.clone(),
-                suggested: true,
-                bang: false,
-            });
+        for row in remote_searches(options.remote, text, engine) {
+            out.push(row);
         }
         return SuggestionResult {
             items: out.items,
@@ -790,11 +772,7 @@ fn suggest(
         let current = current_key.as_deref() == Some(c.key.as_ref());
         let derank = if current { CURRENT_PAGE_DERANK } else { 0.0 };
         let last = if c.fresh { options.now } else { c.last_visit };
-        let age = if last > 0 {
-            (visit_age_ms(options.now, last) as f64 / DAY_MS).min(30.0)
-        } else {
-            10.0
-        };
+        let age = days_since(options.now, last).min(30.0);
         let s = m + c.visit_score - age
             + if c.bookmarked { BOOKMARK_BONUS } else { 0.0 }
             + if tab.is_some() { OPEN_TAB_BONUS } else { 0.0 }
@@ -1216,13 +1194,12 @@ fn suggest(
         };
         out.push(tag(switch_row(r.c, r.tab), via));
     }
-    for (url, title) in options
+    let sites: Vec<Suggestion> = options
         .remote_sites
         .iter()
         .take(2)
         .filter(|(url, _)| guessed.as_ref().is_none_or(|g| !same_address(url, g)))
-    {
-        let row = match known(url) {
+        .map(|(url, title)| match known(url) {
             Some((row, is_literal)) => tag(row, literal(is_literal)),
             None => tag(
                 Suggestion::Page {
@@ -1235,19 +1212,13 @@ fn suggest(
                 },
                 Some(SuggestionVia::EngineSite),
             ),
-        };
-        out.push(row);
-    }
+        })
+        .collect();
+    let searches = remote_searches(options.remote, query, engine);
+    let (on_time, late) = options.remote_rows.placed(sites, searches);
+    on_time.sites.into_iter().for_each(|row| out.push(row));
     let provider_at = out.items.len();
-    for remote in dedupe_remote(options.remote, query).into_iter().take(4) {
-        out.push(Suggestion::Search {
-            query: remote.to_owned(),
-            url: engine.search_url(remote),
-            engine: engine.name.clone(),
-            suggested: true,
-            bang: false,
-        });
-    }
+    on_time.searches.into_iter().for_each(|row| out.push(row));
     let trailing: Vec<Suggestion> = listed
         .iter()
         .filter(|r| !lead.iter().any(|l| l.c.key == r.c.key))
@@ -1277,7 +1248,8 @@ fn suggest(
         .iter()
         .filter_map(|r| r.url().map(page_key))
         .collect();
-    for row in trailing {
+    let waiting = options.remote_rows == RemoteRows::Awaited;
+    for row in trailing.into_iter().filter(|_| !waiting) {
         let tab = matches!(
             row,
             Suggestion::Page {
@@ -1286,6 +1258,11 @@ fn suggest(
             }
         );
         if tab || row.url().is_none_or(|u| !offered.contains(&page_key(u))) {
+            out.push(row);
+        }
+    }
+    for row in late.sites.into_iter().chain(late.searches) {
+        if row.url().is_none_or(|u| !offered.contains(&page_key(u))) {
             out.push(row);
         }
     }
@@ -1355,6 +1332,7 @@ fn scoped_suggestions(
         scope: None,
         remote: &[],
         remote_sites: &[],
+        remote_rows: RemoteRows::Settled,
         actions: &[],
         prepared_actions: &[],
         exact_group_opens: &[],

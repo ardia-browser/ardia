@@ -1,4 +1,5 @@
 pub mod chosen;
+mod engine_reply;
 pub mod enter_keys;
 pub mod frame;
 pub mod hero;
@@ -256,6 +257,7 @@ pub struct CommandPanel {
     remote_sites: Vec<(String, String)>,
     remote_for: String,
     remote_round: u64,
+    engine_reply: engine_reply::EngineReply,
     remote_task: Option<gpui::Task<()>>,
     typed: String,
     edited: bool,
@@ -518,6 +520,7 @@ impl CommandPanel {
             remote_sites: Vec::new(),
             remote_for: String::new(),
             remote_round: 0,
+            engine_reply: engine_reply::EngineReply::default(),
             remote_task: None,
             typed: String::new(),
             edited: false,
@@ -650,6 +653,7 @@ impl CommandPanel {
         self.provider_enter = None;
         self.remote_sites.clear();
         self.remote_for.clear();
+        self.engine_reply.reset();
         self.cancel_remote();
         self.shown_rows_key = None;
         self.waiting_rows = None;
@@ -869,6 +873,7 @@ impl CommandPanel {
         if !self.remote_fits_typed() || self.remote_request(state, window).is_none() {
             self.forget_remote();
         }
+        self.engine_reply.expect(self.remote_key());
         let prevent = deleting || selection::inserted_many(&before, &self.typed);
         self.rebuild(state, window, prevent, now, cx);
     }
@@ -1003,6 +1008,14 @@ impl CommandPanel {
         self.show_waiting_rows(cx);
     }
 
+    fn waiting_rows_add_below(&self) -> bool {
+        let shown = &self.result.items;
+        self.waiting_rows
+            .as_ref()
+            .and_then(|rows| rows.result.items.get(..shown.len()))
+            .is_some_and(|start| same_rows(shown, start))
+    }
+
     fn show_waiting_rows(&mut self, cx: &mut gpui::App) {
         let Some(rows) = self.waiting_rows.take() else {
             return;
@@ -1082,6 +1095,7 @@ impl CommandPanel {
                 options.remote_sites = &self.remote_sites;
             }
         }
+        options.remote_rows = self.engine_rows(state, window);
         if let Some(engine) = &scoped_engine {
             options.engine = engine;
         }
@@ -1714,6 +1728,7 @@ impl CommandPanel {
             self.drop_remote(state, window, now, cx);
             return;
         }
+        self.engine_reply.came(self.remote_key());
         self.remote = parsed.queries;
         self.remote_sites = parsed.sites;
         self.remote_for = ask.key.clone();
@@ -1721,6 +1736,7 @@ impl CommandPanel {
     }
 
     fn forget_remote(&mut self) {
+        self.engine_reply.stop_waiting();
         self.remote.clear();
         self.remote_sites.clear();
         self.remote_for.clear();
@@ -1733,13 +1749,14 @@ impl CommandPanel {
         now: i64,
         cx: &mut gpui::App,
     ) {
-        if self.remote_for.is_empty() {
-            return;
-        }
+        let held_back = self.scope.is_none() && self.engine_reply.is_due(&self.remote_key());
         let shown = self.remote_fits_typed();
+        self.engine_reply.never_came();
         self.forget_remote();
-        if shown {
+        if shown || held_back {
             self.rebuild_for_remote(state, window, now, cx);
+        }
+        if shown || self.waiting_rows_add_below() {
             self.show_waiting_rows(cx);
         }
     }

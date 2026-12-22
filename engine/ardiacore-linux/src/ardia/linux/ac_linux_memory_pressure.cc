@@ -165,35 +165,41 @@ std::string_view LinuxMemoryLevelName(LinuxMemoryLevel level) {
 
 LinuxMemoryLevel LinuxMemoryPressureTracker::Observe(const LinuxPsiTotals& totals, uint64_t now_us,
                                                       bool triggered) {
-  if (samples_.empty()) {
+  bool restarts = samples_.empty();
+  if (restarts) {
     level_ = Classify({totals.some_avg10 / 100.0, totals.full_avg10.value_or(0) / 100.0}, level_);
-    samples_.emplace_back(totals, now_us);
-    measuring_ = triggered;
-    return level_;
+  } else {
+    const auto went_back = [&](const std::pair<LinuxPsiTotals, uint64_t>& sample) {
+      const auto& [last, last_us] = sample;
+      return totals.some < last.some || (totals.full && last.full && *totals.full < *last.full) ||
+             now_us < last_us;
+    };
+    restarts = went_back(measured_) || went_back(samples_.back());
   }
-  const auto& [base, base_us] = samples_.back();
-  if (totals.some < base.some || (totals.full && base.full && *totals.full < *base.full) || now_us < base_us) {
+  if (restarts) {
     samples_.clear();
     samples_.emplace_back(totals, now_us);
+    measured_ = {totals, now_us};
     measuring_ = triggered;
     return level_;
   }
+  const auto& [base, base_us] = measured_;
   const uint64_t window = now_us - base_us;
-  if (window >= kShortestWindowUs) {
+  const bool measures = window >= kShortestWindowUs;
+  if (measures) {
     Stall stall;
     stall.some = static_cast<double>(totals.some - base.some) / static_cast<double>(window);
     if (totals.full && base.full)
       stall.full = static_cast<double>(*totals.full - *base.full) / static_cast<double>(window);
     level_ = Classify(stall, level_);
-  } else if (!triggered) {
-    return level_;
   }
   const uint64_t horizon = now_us - std::min(now_us, kTriggerWindowUs);
   while (samples_.size() > 1 && samples_[1].second <= horizon) samples_.pop_front();
   if (triggered && totals.some - samples_.front().first.some >= kTriggerStallUs)
     level_ = std::max(level_, LinuxMemoryLevel::kWarning);
   samples_.emplace_back(totals, now_us);
-  measuring_ = triggered;
+  if (measures) measured_ = {totals, now_us};
+  if (measures || triggered) measuring_ = triggered;
   return level_;
 }
 

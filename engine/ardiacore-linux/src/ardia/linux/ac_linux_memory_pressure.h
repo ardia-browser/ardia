@@ -33,6 +33,7 @@ class LinuxMemoryPressureTracker {
   int NextWaitMs(bool armed) const;
 
  private:
+  std::pair<LinuxPsiTotals, uint64_t> measured_;
   std::deque<std::pair<LinuxPsiTotals, uint64_t>> samples_;
   bool measuring_ = false;
   LinuxMemoryLevel level_ = LinuxMemoryLevel::kNormal;

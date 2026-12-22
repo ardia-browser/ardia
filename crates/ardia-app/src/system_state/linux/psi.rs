@@ -106,6 +106,7 @@ fn classify_averages(totals: PsiTotals, current: MemoryPressure) -> MemoryPressu
 #[derive(Debug, Default)]
 pub(super) struct PsiTracker {
     level: MemoryPressure,
+    measured: Option<(PsiTotals, u64)>,
     samples: Vec<(PsiTotals, u64)>,
     measuring: bool,
 }
@@ -117,30 +118,34 @@ impl PsiTracker {
         now_us: u64,
         triggered: bool,
     ) -> MemoryPressure {
-        let Some(&(base, base_us)) = self.samples.last() else {
-            self.level = classify_averages(totals, self.level);
+        let went_back = self
+            .measured
+            .iter()
+            .chain(self.samples.last())
+            .any(|(last, last_us)| {
+                totals.some < last.some
+                    || matches!((totals.full, last.full), (Some(now), Some(then)) if now < then)
+                    || now_us < *last_us
+            });
+        let Some((base, base_us)) = self.measured.filter(|_| !went_back) else {
+            if self.samples.is_empty() {
+                self.level = classify_averages(totals, self.level);
+            }
+            self.samples.clear();
             self.samples.push((totals, now_us));
+            self.measured = Some((totals, now_us));
             self.measuring = triggered;
             return self.level;
         };
-        let full_went_back =
-            matches!((totals.full, base.full), (Some(now), Some(then)) if now < then);
-        if totals.some < base.some || full_went_back || now_us < base_us {
-            self.samples.clear();
-            self.samples.push((totals, now_us));
-            self.measuring = triggered;
-            return self.level;
-        }
         let window = now_us - base_us;
-        if window >= SHORTEST_WINDOW_US {
+        let measures = window >= SHORTEST_WINDOW_US;
+        if measures {
             let stall = |now: u64, then: u64| (now - then) as f64 / window as f64;
             let full = match (totals.full, base.full) {
                 (Some(now), Some(then)) => stall(now, then),
                 _ => 0.0,
             };
             self.level = classify(stall(totals.some, base.some), full, self.level);
-        } else if !triggered {
-            return self.level;
         }
         let horizon = now_us.saturating_sub(TRIGGER_WINDOW_US);
         let expired = self.samples[1..].partition_point(|&(_, at)| at <= horizon);
@@ -149,7 +154,12 @@ impl PsiTracker {
             self.level = worse(self.level, MemoryPressure::Warning);
         }
         self.samples.push((totals, now_us));
-        self.measuring = triggered;
+        if measures {
+            self.measured = Some((totals, now_us));
+        }
+        if measures || triggered {
+            self.measuring = triggered;
+        }
         self.level
     }
 
@@ -388,6 +398,12 @@ mod tests {
             (1_500_164, 45_300_000, false, normal, ARMED_WAIT_MS),
             (7, 46_000_000, true, normal, MEASURE_WAIT_MS),
             (7, 47_000_000, false, normal, ARMED_WAIT_MS),
+            (7, 50_000_000, false, normal, ARMED_WAIT_MS),
+            (120_007, 50_400_000, false, normal, ARMED_WAIT_MS),
+            (120_007, 51_400_000, false, normal, ARMED_WAIT_MS),
+            (150_007, 52_401_000, true, normal, MEASURE_WAIT_MS),
+            (210_007, 52_801_000, true, normal, MEASURE_WAIT_MS),
+            (295_007, 53_801_000, false, warning, ELEVATED_WAIT_MS),
         ];
         let mut tracker = PsiTracker::default();
         for (step, (some, now_us, triggered, level, wait)) in steps.into_iter().enumerate() {
@@ -397,6 +413,22 @@ mod tests {
                 "{step}"
             );
             assert_eq!(tracker.wait_ms(true), wait, "{step}");
+        }
+    }
+
+    #[test]
+    fn a_counter_that_drops_behind_a_partial_reading_restarts_the_count() {
+        let reading = |full| PsiTotals {
+            full,
+            ..totals(0, 0.0, 0)
+        };
+        let mut tracker = PsiTracker::default();
+        for (step, full) in [Some(900), None, Some(5)].into_iter().enumerate() {
+            assert_eq!(
+                tracker.observe(reading(full), step as u64 * 400_000, false),
+                MemoryPressure::Normal,
+                "{step}"
+            );
         }
     }
 

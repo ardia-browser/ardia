@@ -78,9 +78,9 @@ void Levels() {
          LinuxMemoryLevel::kNormal);
   assert(tracker.Observe(*ParseLinuxPsi(Psi(0, 1790000 + 400000, 0, 190000)), 6100000, false) ==
          LinuxMemoryLevel::kNormal);
-  assert(tracker.Observe(*ParseLinuxPsi(Psi(0, 2190000, 0, 190000)), 36100000, true) == LinuxMemoryLevel::kWarning);
+  assert(tracker.Observe(*ParseLinuxPsi(Psi(0, 2190000 + 150000, 0, 190000)), 36100000, true) == LinuxMemoryLevel::kWarning);
   assert(tracker.NextWaitMs(true) == 1000);
-  assert(tracker.Observe(*ParseLinuxPsi(Psi(0, 2190000 + 5000, 0, 190000)), 37100000, false) == LinuxMemoryLevel::kNormal);
+  assert(tracker.Observe(*ParseLinuxPsi(Psi(0, 2340000 + 5000, 0, 190000)), 37100000, false) == LinuxMemoryLevel::kNormal);
   LinuxMemoryPressureTracker first;
   assert(first.Observe(*ParseLinuxPsi(Psi(55.0, 1, 2.0, 1)), 0, false) == LinuxMemoryLevel::kCritical);
   LinuxMemoryPressureTracker averages;
@@ -112,11 +112,25 @@ void Levels() {
       {1500164, 45300000, false, normal, 30000},
       {7, 46000000, true, normal, 1000},
       {7, 47000000, false, normal, 30000},
+      {7, 50000000, false, normal, 30000},
+      {120007, 50400000, false, normal, 30000},
+      {120007, 51400000, false, normal, 30000},
+      {150007, 52401000, true, normal, 1000},
+      {210007, 52801000, true, normal, 1000},
+      {295007, 53801000, false, warning, 2000},
   };
   LinuxMemoryPressureTracker triggers;
   for (const Step& step : steps) {
     assert(triggers.Observe(*ParseLinuxPsi(Psi(0, step.some, 0, 0)), step.now_us, step.triggered) == step.level);
     assert(triggers.NextWaitMs(true) == step.wait_ms);
+  }
+  LinuxMemoryPressureTracker partial;
+  LinuxPsiTotals reading;
+  uint64_t now_us = 0;
+  for (const std::optional<uint64_t> full : {std::optional<uint64_t>(900), std::optional<uint64_t>(), std::optional<uint64_t>(5)}) {
+    reading.full = full;
+    assert(partial.Observe(reading, now_us, false) == normal);
+    now_us += 400000;
   }
 }
 

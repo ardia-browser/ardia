@@ -68,11 +68,7 @@ impl ActionIconCache {
         Some(Arc::clone(existing))
     }
 
-    pub(super) fn insert_or_get(
-        &mut self,
-        url: &str,
-        image: Arc<gpui::Image>,
-    ) -> Arc<gpui::Image> {
+    pub(super) fn insert_or_get(&mut self, url: &str, image: Arc<gpui::Image>) -> Arc<gpui::Image> {
         self.insert_or_get_capped(url, image, MAX_ACTION_ICONS)
     }
 

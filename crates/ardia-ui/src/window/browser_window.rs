@@ -292,7 +292,10 @@ fn plugin_key_interceptor(
     let before_page = cx.take_keys_before_native_views(move |event, window, cx| {
         !event.is_held && take_plugin_key(me, &window_id, &event.keystroke, window, cx)
     });
-    Subscription::join(intercepted, before_page)
+    let interrupted = window.on_key_sequence_interrupted(move |_, cx| {
+        keybindings::plugins::cancel_pending(Some(me), cx);
+    });
+    Subscription::join(Subscription::join(intercepted, before_page), interrupted)
 }
 
 fn take_plugin_key(

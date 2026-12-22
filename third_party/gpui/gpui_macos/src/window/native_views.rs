@@ -3283,9 +3283,9 @@ pub(super) unsafe fn route_send_event(
         reclaim_root_input_before_key_down(&window_state, this, event);
         if let Some(key_down) = key_down_for_native_view(&window_state, this, event) {
             let key_code: u16 = msg_send![event, keyCode];
-            if !native_editor_accepts_option(this, &key_down)
-                && offer_key_down_before_native_view(&window_state, key_down)
-            {
+            if native_editor_accepts_option(this, &key_down) {
+                pass_input_to_gpui(&window_state, PlatformInput::KeySequenceInterrupted);
+            } else if offer_key_down_before_native_view(&window_state, key_down) {
                 note_key_taken_before_view(&window_state, key_code, true);
                 return;
             }
@@ -3805,6 +3805,9 @@ pub(super) unsafe fn route_perform_key_equivalent(
             performed = call_super();
         }
         window_state.lock().native_views.routing_key_equivalent = false;
+        if editing && performed.as_bool() && !delivering_key_down {
+            pass_input_to_gpui(&window_state, PlatformInput::KeySequenceInterrupted);
+        }
         if performed.as_bool() || delivering_key_down {
             return performed;
         }

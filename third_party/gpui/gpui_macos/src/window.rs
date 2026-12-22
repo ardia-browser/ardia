@@ -5065,8 +5065,9 @@ extern "C" fn handle_key_event(
             // (e.g. typing 'ji' should produce 'じ', not 'jい'). If the IME doesn't handle the key,
             // it calls `doCommandBySelector:` which routes it back to keybinding matching.
             let key = &key_down_event.keystroke;
+            let printable = crate::fast::ime_key::printable(key);
             let is_ime_printable_key = !is_composing
-                && crate::fast::ime_key::printable(key)
+                && printable
                 && (key.modifiers.alt || unsafe { is_ime_input_source_active() })
                 && with_input_handler(this, |handler| {
                     crate::fast::ime_key::ime_sees_key_first(key, || {
@@ -5074,6 +5075,9 @@ extern "C" fn handle_key_event(
                     }) && handler.query_prefers_ime_for_printable_keys()
                 })
                 .unwrap_or(false);
+            if key.modifiers.alt && printable && (is_ime_printable_key || is_composing) {
+                run_callback(PlatformInput::KeySequenceInterrupted);
+            }
 
             let owned_by_composition = is_composing
                 && !key_down_event.keystroke.modifiers.platform

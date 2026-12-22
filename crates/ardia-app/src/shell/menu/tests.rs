@@ -54,6 +54,55 @@ fn a_paused_pager_only_holds_the_menu_while_its_window_is_on_screen(cx: &mut gpu
 }
 
 #[gpui::test]
+fn hosted_menu_restores_option_shortcuts_only_while_windowless(cx: &mut gpui::TestAppContext) {
+    use ardia_state::actions::Action;
+    use ardia_state::shortcuts::Shortcut;
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let app = &world.app;
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
+    app.dispatch_action(Action::SetShortcut {
+        id: "newWindow".into(),
+        shortcut: Shortcut::parse_glyphs("⌥N"),
+    })
+    .unwrap();
+    let mut check = |cx: &mut gpui::TestAppContext, windowless| {
+        let mut installed = None;
+        cx.update(|cx| {
+            shell.sync_menu_with(cx, |bar, _, changed, _| {
+                assert!(changed);
+                let keys = crate::menu_bridge::native::commands_with_keys(bar);
+                installed = Some(
+                    keys.iter()
+                        .any(|(id, _, key)| id == "newWindow" && key == "alt-n"),
+                );
+                true
+            })
+        });
+        assert_eq!(installed, Some(windowless));
+    };
+    check(cx, false);
+    let window = app.store().snapshot().window_order[0].clone();
+    app.dispatch_action(Action::CloseWindow { window }).unwrap();
+    world.pump();
+    assert!(app.store().snapshot().window_order.is_empty());
+    check(cx, true);
+    app.follow_key_utility(Some(ardia_ui::UtilityWindowKind::Settings));
+    check(cx, false);
+    app.follow_key_utility(None);
+    check(cx, true);
+    app.dispatch_action(Action::OpenWindow {
+        kind: ardia_state::windows::WindowKind::Main,
+        profile: None,
+        url: None,
+        frame: None,
+    })
+    .unwrap();
+    check(cx, false);
+}
+
+#[gpui::test]
 fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpui::TestAppContext) {
     use ardia_state::actions::{Action, PageUpdate};
     use ardia_state::settings::SettingsPatch;

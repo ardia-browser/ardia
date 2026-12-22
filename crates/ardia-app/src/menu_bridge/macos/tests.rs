@@ -312,7 +312,7 @@ fn page_menu(
     }
     let map = ShortcutMap::resolve_on(&default_sources(Platform::Mac, &[]), &overrides, layer);
     let mut bar = native::menu_bar(&MenuContext::default());
-    native::apply_shortcuts_on(&mut bar, &map, layer);
+    native::apply_shortcuts_on(&mut bar, &map, layer, false);
     assert!(
         bar.shortcut_conflicts().is_empty(),
         "{:?}",

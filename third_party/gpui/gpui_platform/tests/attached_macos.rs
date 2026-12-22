@@ -3266,9 +3266,13 @@ mod macos {
         let host_window = host_window(forwarding_window_class());
         let (window, gpui_view) = open_hosted(&platform, 83, &host_window, None);
         let keys = Rc::new(RefCell::new(Vec::new()));
+        let (interruptions, mut interrupt) = counter();
         window.on_input(Box::new({
             let keys = keys.clone();
             move |input| {
+                if matches!(input, PlatformInput::KeySequenceInterrupted) {
+                    interrupt();
+                }
                 if let PlatformInput::KeyDown(key_down) = input {
                     keys.borrow_mut().push(key_down.keystroke.key.clone());
                 }
@@ -3375,6 +3379,7 @@ mod macos {
         );
         assert_eq!(text_view_string(&page), "hello @");
         assert_eq!(shortcuts.get(), 0, "the editor gets the character first");
+        assert_eq!(interruptions.get(), 1, "typing interrupts a pending chord");
         assert_eq!(
             *keys.borrow(),
             ["backspace"],
@@ -3388,6 +3393,7 @@ mod macos {
         assert!(ptr::eq(first_responder, &*page));
         assert!(press_option_l());
         assert_eq!(shortcuts.get(), 1, "the read-only page leaves the shortcut");
+        assert_eq!(interruptions.get(), 1, "the shortcut can finish a chord");
         assert_eq!(text_view_string(&page), "hello @");
 
         drop(attachment);

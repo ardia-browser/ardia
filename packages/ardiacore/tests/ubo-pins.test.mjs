@@ -65,6 +65,25 @@ esac
   for (const file of [zip, `${zip}.part`, join(vendor, "ubo", ".version")]) assert.equal(existsSync(file), false);
 });
 
+test("the release, asset fallback and retry wait share one download deadline", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ubo-offline-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const deadline = new AbortController();
+  const timers = t.mock.method(AbortSignal, "timeout", (ms) => {
+    assert.equal(ms, 60_000);
+    return deadline.signal;
+  });
+  const requests = t.mock.method(globalThis, "fetch", async (url, { signal }) => {
+    assert.equal(signal, deadline.signal);
+    if (url.startsWith("https://github.com/")) return new Response(null, { status: 403 });
+    setImmediate(() => deadline.abort());
+    return new Response(null, { status: 503 });
+  });
+  await assert.rejects(verifiedZip(root), OfflineError);
+  assert.equal(timers.mock.callCount(), 1);
+  assert.equal(requests.mock.callCount(), 2);
+});
+
 test("the patched uBlock Origin passes details.requestId to browser.dns.resolve", async (t) => {
   let zip;
   try {

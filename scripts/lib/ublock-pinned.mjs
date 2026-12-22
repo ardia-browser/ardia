@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -12,7 +13,6 @@ const UBLOCK_REPO = /^UBO_REPO="([^"]+)"/m.exec(uboScript)?.[1] ?? "imputnet/uBl
 const UBLOCK_VERSION = /^UBO_VERSION="([^"]+)"/m.exec(uboScript)[1];
 const UBLOCK_ASSET_ID = /^UBO_ASSET_ID="([0-9]+)"/m.exec(uboScript)[1];
 const UBLOCK_SHA256 = /^UBO_SHA256="([0-9a-f]{64})"/m.exec(uboScript)[1];
-const UBLOCK_CACHE = join(ROOT, "apps/browser/node_modules/.cache/ublock");
 export const HIDING_CLEANUP = /^hiding_cleanup = r'''\n([\s\S]*?)^'''$/m.exec(uboScript)?.[1];
 
 const ZIP = `uBlock0_${UBLOCK_VERSION}.chromium.zip`;
@@ -26,10 +26,8 @@ const HOST_MODULES = {
 export class OfflineError extends Error {}
 
 const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function downloadOnce(target) {
-  const signal = AbortSignal.timeout(60_000);
+async function downloadOnce(target, signal) {
   let response = await fetch(URL_OF_ZIP, { signal });
   if (response.status === 403) {
     await response.body?.cancel();
@@ -45,30 +43,33 @@ async function downloadOnce(target) {
 }
 
 async function download(target, attempts = 3) {
+  const signal = AbortSignal.timeout(60_000);
   const reasons = [];
   for (let i = 0; i < attempts; i++) {
-    if (i) await pause(2000 * i);
     try {
-      const { transient } = await downloadOnce(target);
+      if (i) await pause(2000 * i, undefined, { signal });
+      const { transient } = await downloadOnce(target, signal);
       if (!transient) return;
       reasons.push(transient);
     } catch (error) {
       if (error.name !== "TypeError" && error.name !== "TimeoutError" && error.name !== "AbortError") throw error;
       reasons.push(error.cause?.code ?? error.message);
+      if (signal.aborted) break;
     }
   }
   throw new OfflineError(`couldn't download uBlock Origin ${UBLOCK_VERSION} (${reasons.join(", ")})`);
 }
 
-export async function verifiedZip() {
-  const vendored = join(ROOT, `packages/ardiacore/vendor/ubo/${ZIP}`);
+export async function verifiedZip(root = ROOT) {
+  const vendored = join(root, `packages/ardiacore/vendor/ubo/${ZIP}`);
   if (existsSync(vendored) && sha256(vendored) === UBLOCK_SHA256) return vendored;
-  const cached = join(UBLOCK_CACHE, `${UBLOCK_SHA256}.zip`);
+  const cache = join(root, "apps/browser/node_modules/.cache/ublock");
+  const cached = join(cache, `${UBLOCK_SHA256}.zip`);
   if (existsSync(cached)) {
     if (sha256(cached) === UBLOCK_SHA256) return cached;
     rmSync(cached, { force: true });
   }
-  mkdirSync(UBLOCK_CACHE, { recursive: true });
+  mkdirSync(cache, { recursive: true });
   const partial = `${cached}.${process.pid}.${randomUUID()}`;
   try {
     await download(partial);

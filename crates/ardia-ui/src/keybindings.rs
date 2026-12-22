@@ -338,7 +338,7 @@ pub fn typed_keystroke_on(
     keystroke_on(platform, &typed)
 }
 
-fn keystrokes_on(platform: Platform, shortcut: &Shortcut, layer: &ShiftLayer) -> Vec<String> {
+pub fn keystrokes_on(platform: Platform, shortcut: &Shortcut, layer: &ShiftLayer) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(3);
     for keys in keystroke_on(platform, shortcut)
         .into_iter()

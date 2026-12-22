@@ -54,7 +54,7 @@ fn a_paused_pager_only_holds_the_menu_while_its_window_is_on_screen(cx: &mut gpu
 }
 
 #[gpui::test]
-fn hosted_menu_restores_option_shortcuts_when_no_window_can_receive_keys(
+fn hosted_menu_restores_option_shortcuts_when_no_page_can_receive_keys(
     cx: &mut gpui::TestAppContext,
 ) {
     use ardia_state::actions::Action;
@@ -91,14 +91,19 @@ fn hosted_menu_restores_option_shortcuts_when_no_window_can_receive_keys(
         check(cx, Some(has_key), windowless);
         check(cx, Some(has_key), windowless);
     }
+    for kind in [
+        ardia_ui::UtilityWindowKind::Settings,
+        ardia_ui::UtilityWindowKind::PluginInspector,
+    ] {
+        app.follow_key_utility(Some(kind));
+        check(cx, Some(true), true);
+        app.follow_key_utility(None);
+        check(cx, Some(true), false);
+    }
     let window = app.store().snapshot().window_order[0].clone();
     app.dispatch_action(Action::CloseWindow { window }).unwrap();
     world.pump();
     assert!(app.store().snapshot().window_order.is_empty());
-    check(cx, None, true);
-    app.follow_key_utility(Some(ardia_ui::UtilityWindowKind::Settings));
-    check(cx, None, false);
-    app.follow_key_utility(None);
     check(cx, None, true);
     app.dispatch_action(Action::OpenWindow {
         kind: ardia_state::windows::WindowKind::Main,

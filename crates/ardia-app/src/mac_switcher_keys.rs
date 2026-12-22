@@ -61,7 +61,13 @@ pub(crate) fn option_character_command(
     command: &str,
     shortcut: &ardia_state::shortcuts::Shortcut,
 ) -> bool {
-    ardia_ui::settings::menu_keys::types_a_character(shortcut)
+    use ardia_state::shortcuts::Key;
+    let modifiers = shortcut.modifiers;
+    modifiers.option
+        && !modifiers.command
+        && !modifiers.control
+        && !modifiers.function
+        && matches!(shortcut.key, Key::Char(_) | Key::Space)
         && !ardia_ui::keybindings::handled_by_platform(command)
 }
 

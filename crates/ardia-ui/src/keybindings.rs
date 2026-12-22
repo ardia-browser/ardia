@@ -338,7 +338,7 @@ pub fn typed_keystroke_on(
     keystroke_on(platform, &typed)
 }
 
-pub fn keystrokes_on(platform: Platform, shortcut: &Shortcut, layer: &ShiftLayer) -> Vec<String> {
+fn keystrokes_on(platform: Platform, shortcut: &Shortcut, layer: &ShiftLayer) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(3);
     for keys in keystroke_on(platform, shortcut)
         .into_iter()
@@ -702,7 +702,6 @@ fn install_on(
     let mut bindings = fixed_bindings_for(platform);
     bindings.extend(command_bindings_on(platform, sources, map, cx));
     bindings.extend(profile_window_bindings_on(platform, sources, map, cx));
-    bindings.extend(crate::settings::menu_keys::bindings_on(platform, map, cx));
     let kept: Vec<_> = cx
         .key_bindings()
         .borrow()

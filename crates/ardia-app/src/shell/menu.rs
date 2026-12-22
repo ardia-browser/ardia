@@ -235,14 +235,11 @@ impl Shell {
         let menu_revision = self.coordinator.menu_revision();
         let state = self.coordinator.store().snapshot();
         let key = self.menu_sync_key(menu_revision, &state);
-        let windowless = match active_has_key_window {
-            Some(has_key_window) => !has_key_window,
-            None => {
-                state.window_order.is_empty()
-                    && !self.coordinator.has_key_utility()
-                    && cx.windows().is_empty()
-            }
-        };
+        let windowless = self.coordinator.has_key_utility()
+            || match active_has_key_window {
+                Some(has_key_window) => !has_key_window,
+                None => state.window_order.is_empty() && cx.windows().is_empty(),
+            };
         let window_changed = self
             .menus
             .signature

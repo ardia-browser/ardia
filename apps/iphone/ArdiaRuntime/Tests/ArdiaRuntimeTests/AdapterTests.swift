@@ -130,6 +130,24 @@ struct AdapterTests {
     await runtime.close()
   }
 
+  @Test("A new tab opens in the Space being viewed and a private tab has none")
+  func newTabOpensInTheViewedSpace() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    let model = AppModel(core: runtime)
+    let source = LiveDeckSource(runtime: runtime, model: model)
+    _ = try client.tabs.setSpaces(spaces: TabSpaces(current: nil, defaultId: "home", known: ["home", "work"]))
+    model.refreshTabs()
+    #expect(source.perform(.selectSpace(id: "work")))
+    let id = try #require(try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1).selectedId)
+    #expect(runtime.tabsSnapshot().tabs.first { $0.id == id }?.spaceId == "work")
+    let privateId = try #require(try runtime.apply(.open(url: "https://b.example/", isPrivate: true, fromAnotherApp: false), nowMs: 2).selectedId)
+    #expect(runtime.tabsSnapshot().tabs.first { $0.id == privateId }?.spaceId == nil)
+    await runtime.close()
+  }
+
   @Test("Moving a tab to a Space succeeds only when the tab lands there")
   func moveToSpaceReportsTheStoredOutcome() async throws {
     let scratch = try Scratch()

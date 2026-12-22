@@ -15,7 +15,9 @@ public final class LiveDeckSource: DeckSource {
   @ObservationIgnored private var cached: Cache?
   @ObservationIgnored private var hosts: [String: String] = [:]
   @ObservationIgnored private(set) var fullReads = 0
-  public private(set) var currentSpaceId: String?
+  public private(set) var currentSpaceId: String? {
+    didSet { runtime.setNewTabSpace(currentSpaceId) }
+  }
   public var syncOn = false
   public var devices: [String] = []
   public var spaceLooks: [String: SpaceLook] = [:]

@@ -4,6 +4,8 @@ pub(crate) mod account_secrets;
 pub(crate) mod child_counters;
 #[path = "../child_cpu/windows.rs"]
 pub(crate) mod child_cpu;
+#[path = "../telemetry_events/platform/chip/windows.rs"]
+pub(crate) mod chip_name;
 #[path = "../cli/windows.rs"]
 pub(crate) mod cli;
 #[path = "../control_peer/backend.rs"]

@@ -51,8 +51,9 @@ struct Operation {
 
 constexpr Operation kOperations[] = {
     {Source::kGithub, "graphql", true, true},       {Source::kGithub, "deviceCode", true, false},
-    {Source::kBitbucket, "pullRequests", true, true}, {Source::kBitbucket, "statuses", true, true},
-    {Source::kBitbucket, "pullRequest", true, true},  {Source::kBitbucket, "user", false, true},
+    {Source::kBitbucket, "workspaces", true, true},   {Source::kBitbucket, "pullRequests", true, true},
+    {Source::kBitbucket, "statuses", true, true},     {Source::kBitbucket, "pullRequest", true, true},
+    {Source::kBitbucket, "user", false, true},
     {Source::kNotion, "search", true, true},          {Source::kNotion, "users", true, true},
     {Source::kNotion, "me", false, true},             {Source::kConfluence, "search", true, true},
     {Source::kConfluence, "current", false, true},    {Source::kGdrive, "files", true, true},
@@ -88,13 +89,14 @@ bool Charset(std::string_view text, size_t max, std::string_view extra) {
   return true;
 }
 
+bool PathSegment(std::string_view segment) {
+  return Charset(segment, 128, "._-{}") && segment != "." && segment != "..";
+}
+
 bool RepoName(std::string_view repo) {
   const size_t slash = repo.find('/');
   if (slash == std::string_view::npos || repo.find('/', slash + 1) != std::string_view::npos) return false;
-  const auto workspace = repo.substr(0, slash);
-  const auto slug = repo.substr(slash + 1);
-  return Charset(workspace, 128, "._-{}") && Charset(slug, 128, "._-{}") && workspace != "." && workspace != ".." &&
-         slug != "." && slug != "..";
+  return PathSegment(repo.substr(0, slash)) && PathSegment(repo.substr(slash + 1));
 }
 
 const std::string* Text(const JsonValue& object, std::string_view key) {
@@ -617,10 +619,15 @@ std::optional<HttpRequest> BuildRequest(Source source, std::string_view operatio
       std::string url;
       if (operation == "user") {
         url = std::string(kBitbucket) + "/user";
+      } else if (operation == "workspaces") {
+        url = std::string(kBitbucket) + "/user/workspaces?pagelen=100";
       } else if (operation == "pullRequests") {
+        const std::string* workspace = Text(params, "workspace");
         const std::string* user = Text(params, "user");
+        if (!workspace || !PathSegment(*workspace)) return refuse("A Bitbucket workspace is required");
         if (!user || !Charset(*user, 128, ":{}_-")) return refuse("A Bitbucket account is required");
-        url = std::string(kBitbucket) + "/pullrequests/" + PercentEncode(*user) + "?state=OPEN&pagelen=50";
+        url = std::string(kBitbucket) + "/workspaces/" + *workspace + "/pullrequests/" + PercentEncode(*user) +
+              "?state=OPEN&pagelen=50";
       } else {
         const std::string* repo = Text(params, "repo");
         const auto id = PositiveInteger(params, "id");

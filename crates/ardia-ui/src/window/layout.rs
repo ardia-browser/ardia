@@ -9,6 +9,7 @@ pub use docked_sidebar::FloatMorph;
 use crate::content::held_viewport::HeldPageSpans;
 use crate::window::caption_buttons::WindowFrame;
 use ardia_state::model::EffectiveLayout;
+use ardia_state::shortcuts::Platform;
 use ardia_theme::layout::{PageFrame, lights, sidebar, tab_strip, toolbar};
 
 pub use ardia_theme::layout::DEFAULT_WINDOW_CORNER_RADIUS as WINDOW_CORNER_RADIUS;
@@ -93,6 +94,8 @@ pub struct ChromeLayout {
     pub lights: Option<[f32; 2]>,
     pub controls: Option<[f32; 2]>,
     pub caption_corner: Option<[f32; 2]>,
+    pub caption_reveal: f32,
+    pub windows_strip: Option<Rect>,
     pub peek: Option<Rect>,
     pub edge_band: f32,
     pub resize: Option<Rect>,
@@ -124,7 +127,16 @@ impl ChromeLayout {
                 .max(crate::window::caption_buttons::corner_floor());
         }
         self.card.w = narrowed;
+        self.refresh_windows_strip();
         self.held.reserve_side_panel(undocked_room);
+    }
+
+    pub(crate) fn refresh_windows_strip(&mut self) {
+        self.windows_strip = if self.page_full_screen || self.uses_windows_caption_drawer() {
+            None
+        } else {
+            windows_toolbar_strip(self.card, self.window_frame)
+        };
     }
 
     fn reserve_dock_room_with_side_room(
@@ -174,6 +186,7 @@ impl ChromeLayout {
             inner_w,
             (card.h - top - bottom).max(0.0),
         );
+        self.refresh_windows_strip();
         if let Some(corner) = self.caption_corner.as_mut().filter(|at| at[1] >= card.y) {
             corner[0] = (corner[0] - (card.right() - self.card.right()))
                 .max(crate::window::caption_buttons::corner_floor());
@@ -249,6 +262,55 @@ impl ChromeLayout {
         } else {
             Rect::new(0.0, 0.0, peek.right().max(0.0), self.height)
         })
+    }
+
+    pub fn uses_windows_caption_drawer(&self) -> bool {
+        self.layout == EffectiveLayout::ArcSidebar
+            && self.toolbar_place != ToolbarPlace::AbovePage
+            && !self.window_frame.full_screen
+            && !self.page_full_screen
+            && crate::window::caption_buttons::platform() == Platform::Windows
+    }
+
+    pub fn apply_caption_reveal(&mut self, progress: f32) {
+        let progress = progress.clamp(0.0, 1.0);
+        let can_reveal = self.uses_windows_caption_drawer();
+        self.caption_reveal = if can_reveal { progress } else { 0.0 };
+        if !can_reveal || progress <= 0.0 {
+            return;
+        }
+        let hidden = self.frame.inset;
+        let target = hidden.max(crate::window::caption_buttons::WINDOWS_BUTTON_HEIGHT);
+        let shift = (target - hidden) * progress;
+        if shift <= 0.0 {
+            return;
+        }
+        let undocked = self.held.undocked_width();
+        self.card.y += shift;
+        self.card.h = (self.card.h - shift).max(0.0);
+        self.held = HeldPageSpans::new(self.card, undocked);
+    }
+
+    pub fn caption_reveal_right(&self) -> f32 {
+        if self.trailing && self.sidebar.is_some() {
+            self.card.right()
+        } else {
+            self.width
+        }
+    }
+
+    pub fn caption_reveal_strip(&self) -> Option<Rect> {
+        if self.caption_reveal <= 0.0 || !self.uses_windows_caption_drawer() {
+            return None;
+        }
+        let right = self.caption_reveal_right();
+        let left = self.card.x.min(right);
+        Some(Rect::new(
+            left,
+            0.0,
+            (right - left).max(0.0),
+            self.card.y.max(0.0),
+        ))
     }
 
     pub fn shown_sidebar(&self) -> Option<Rect> {
@@ -381,7 +443,22 @@ pub fn chrome_layout_morphing(input: LayoutInput, morph: FloatMorph) -> ChromeLa
     out.lights = None;
     out.controls = None;
     out.caption_corner = None;
+    out.caption_reveal = 0.0;
+    out.windows_strip = None;
     out
+}
+
+fn windows_toolbar_strip(card: Rect, frame: WindowFrame) -> Option<Rect> {
+    use crate::window::caption_buttons::{WINDOWS_BUTTON_HEIGHT, WINDOWS_STRIP_WIDTH, platform};
+    if platform() != Platform::Windows || frame.full_screen {
+        return None;
+    }
+    Some(Rect::new(
+        card.right() - WINDOWS_STRIP_WIDTH,
+        card.y,
+        WINDOWS_STRIP_WIDTH,
+        WINDOWS_BUTTON_HEIGHT,
+    ))
 }
 
 fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
@@ -474,6 +551,8 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
                 _ => caption_corner(card, row, input.full_screen),
             })
             .flatten(),
+            caption_reveal: 0.0,
+            windows_strip: windows_toolbar_strip(card, window_frame),
             peek: None,
             edge_band: frame.edge_watch_band(),
             resize: None,
@@ -578,6 +657,12 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         )
         .then(|| caption_corner(card, row, input.full_screen))
         .flatten(),
+        caption_reveal: 0.0,
+        windows_strip: if arc {
+            None
+        } else {
+            windows_toolbar_strip(card, window_frame)
+        },
         peek: peek_rect,
         edge_band: frame.edge_watch_band(),
         resize,

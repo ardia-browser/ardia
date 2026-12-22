@@ -51,18 +51,37 @@ use crate::host_data::{HostLink, HostTopics, SyncStatus};
 use crate::keybindings::{self, Dismiss, RunCommand, RunReservedCommand};
 use crate::look::{Look, ui_font};
 use crate::msg::{Emit, Msg};
+use crate::primitives::controls::NavigationCapsule;
 use crate::primitives::icons::Icon;
+use crate::primitives::list::ListRow;
 use crate::primitives::reveal_highlight;
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::tokens::typography::TextRole;
 use crate::primitives::tokens::{line_height, radius, space, type_size};
-use crate::primitives::{controls::NavigationCapsule, list::ListRow};
 use crate::settings::rows::Pane;
 use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
 
 pub const TITLEBAR: f32 = 52.0;
+pub const WINDOWS_TOOLBAR_PAD: f32 = space::M;
 pub const NAV_WIDTH: f32 = 208.;
+
+pub fn titlebar_height() -> f32 {
+    if crate::window::caption_buttons::platform() == Platform::Windows {
+        crate::window::caption_buttons::WINDOWS_BUTTON_HEIGHT + WINDOWS_TOOLBAR_PAD
+    } else {
+        TITLEBAR
+    }
+}
+
+pub fn toolbar_top_pad() -> f32 {
+    if crate::window::caption_buttons::platform() == Platform::Windows {
+        WINDOWS_TOOLBAR_PAD
+    } else {
+        0.0
+    }
+}
+
 pub const PANE_ROW_HEIGHT: f32 = 32.;
 pub const PANE_TILE: f32 = 20.0;
 pub const PANE_SYMBOL: f32 = 11.0;
@@ -867,7 +886,7 @@ impl SettingsWindowView {
             let room = reveal_highlight::reveal_outset();
             self.scroll.scroll_to_item_with_insets(
                 index,
-                px(TITLEBAR + room),
+                px(titlebar_height() + room),
                 px(panes::PANE_BOTTOM + room),
             );
         } else {
@@ -2590,8 +2609,28 @@ impl SettingsWindowView {
             .into_any_element()
     }
 
-    fn toolbar(&self) -> AnyElement {
+    fn toolbar(&self, window: &Window) -> AnyElement {
         let p = self.look.p;
+        let windows = crate::window::caption_buttons::platform() == Platform::Windows;
+        let frame = crate::window::caption_buttons::WindowFrame::of(window, window.is_fullscreen());
+        let corner =
+            crate::window::layout::window_corner_in(self.host.window_corner(window)).current;
+        let radius = if window.is_maximized() || window.is_fullscreen() {
+            0.0
+        } else {
+            corner
+        };
+        let controls = windows
+            .then(|| {
+                crate::window::caption_buttons::windows_caption_strip(
+                    window.is_maximized(),
+                    frame,
+                    crate::window::caption_buttons::CaptionInk::of_palette(&p),
+                    crate::window::caption_buttons::removes_the_window(),
+                    radius,
+                )
+            })
+            .flatten();
         div()
             .id("settings-toolbar")
             .debug_selector(|| "settings-toolbar".into())
@@ -2601,12 +2640,20 @@ impl SettingsWindowView {
             .right_0()
             .block_mouse_except_scroll()
             .flex_none()
-            .h(px(TITLEBAR))
+            .h(px(titlebar_height()))
+            .pt(px(toolbar_top_pad()))
             .px(px(space::L))
+            .when(windows, |this| this.pr(px(0.)))
             .flex()
             .items_center()
             .gap(px(space::XXS))
             .on_mouse_down(MouseButton::Left, |event, window, _| {
+                if crate::window::caption_buttons::pointer_over_windows_controls(
+                    event.position,
+                    window,
+                ) {
+                    return;
+                }
                 crate::sidebar::header::titlebar_press(event, window)
             })
             .child(NavigationCapsule {
@@ -2634,12 +2681,23 @@ impl SettingsWindowView {
                     .left(px(TITLEBAR * 2.))
                     .right(px(TITLEBAR * 2.))
                     .h_full()
+                    .pt(px(toolbar_top_pad()))
                     .flex()
                     .items_center()
                     .justify_center()
                     .truncate()
                     .child(self.title()),
             )
+            .when_some(controls, |this, controls| {
+                this.child(
+                    div()
+                        .debug_selector(|| "settings-window-controls".into())
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .child(controls),
+                )
+            })
             .into_any_element()
     }
 
@@ -2733,6 +2791,17 @@ impl SettingsWindowView {
                     },
                 ))
             })
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .w(px(NAV_WIDTH))
+                    .h(px(titlebar_height()))
+                    .on_mouse_down(MouseButton::Left, |event, window, _| {
+                        crate::sidebar::header::titlebar_press(event, window)
+                    }),
+            )
             .child(self.nav(window, cx))
             .child(crate::primitives::shapes::Divider::vertical(&p).thick())
             .child(
@@ -2747,7 +2816,7 @@ impl SettingsWindowView {
                     .bg(p.canvas())
                     .relative()
                     .child(self.pane_content(blocks))
-                    .child(self.toolbar()),
+                    .child(self.toolbar(window)),
             )
             .when_some(self.clean_up_sheet, |this, (unit, invalid)| {
                 this.child(panes::clean_up_sheet(self, unit, invalid))
@@ -2761,14 +2830,23 @@ impl SettingsWindowView {
                 this.child(panes::rename_sheet(self))
             })
             .children(containers::sheet(self))
-            .children(crate::window::caption_buttons::caption_buttons(
-                ardia_theme::layout::lights::SETTINGS_CENTER,
-                &p,
-                crate::window::caption_buttons::platform(),
-                window.is_maximized(),
-                crate::window::caption_buttons::WindowFrame::of(window, window.is_fullscreen()),
-                crate::window::caption_buttons::removes_the_window(),
-            ))
+            .children(
+                if crate::window::caption_buttons::platform() == Platform::Windows {
+                    Vec::new()
+                } else {
+                    crate::window::caption_buttons::caption_buttons(
+                        ardia_theme::layout::lights::SETTINGS_CENTER,
+                        &p,
+                        crate::window::caption_buttons::platform(),
+                        window.is_maximized(),
+                        crate::window::caption_buttons::WindowFrame::of(
+                            window,
+                            window.is_fullscreen(),
+                        ),
+                        crate::window::caption_buttons::removes_the_window(),
+                    )
+                },
+            )
             .children(subpages::sheet(self, cx))
             .children(sync_sheets::sheet(self, cx))
             .child(self.people.clone())

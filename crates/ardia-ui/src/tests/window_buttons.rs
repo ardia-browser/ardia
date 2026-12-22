@@ -29,6 +29,22 @@ impl Drop for DrawnAsLinux {
     }
 }
 
+struct DrawnAsWindows;
+
+impl DrawnAsWindows {
+    fn on() -> DrawnAsWindows {
+        draw_as(Some(Platform::Windows));
+        DrawnAsWindows
+    }
+}
+
+impl Drop for DrawnAsWindows {
+    fn drop(&mut self) {
+        draw_as(None);
+        crate::sidebar::motion_clock::run_freely();
+    }
+}
+
 fn set(browser: &Browser, cx: &mut TestAppContext, key: &str, value: &str) {
     browser.patch(cx, SettingsPatch::new().set(key, value));
     browser.redraw(cx);
@@ -1830,6 +1846,1554 @@ fn check_mac_header(
             "{}",
             row.case
         );
+    }
+}
+
+fn viewport_size(browser: &Browser, cx: &mut TestAppContext) -> gpui::Size<Pixels> {
+    browser
+        .handle
+        .update(cx, |_, window, _| window.viewport_size())
+        .expect("the window is open")
+}
+
+fn only_page_slot(browser: &Browser) -> ardia_engine::Rect {
+    let slots = browser.host.measured_page_slots();
+    assert_eq!(slots.len(), 1, "one measured page slot: {slots:?}");
+    slots[0].1
+}
+
+fn page_device_scale(browser: &Browser, cx: &mut TestAppContext) -> f64 {
+    let dpi = browser
+        .handle
+        .update(cx, |_, window, _| window.scale_factor())
+        .expect("the window is open");
+    f64::from(crate::scale::current() * dpi)
+}
+
+fn reveal_windows_captions(browser: &Browser, cx: &mut TestAppContext, at: gpui::Point<Pixels>) {
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    crate::sidebar::motion_clock::advance(
+        crate::window::caption_drawer::OPEN_DURATION + std::time::Duration::from_millis(20),
+    );
+    browser.redraw(cx);
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn windows_arc_sidebar_reveals_captions_in_a_top_strip_and_slides_the_page_down(
+    cx: &mut TestAppContext,
+) {
+    use crate::window::caption_buttons::{
+        WINDOWS_BUTTON_HEIGHT, WINDOWS_BUTTON_WIDTH, WINDOWS_STRIP_WIDTH,
+    };
+    use gpui::WindowControlArea;
+    let _windows = DrawnAsWindows::on();
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open_with(cx, |host| host.enable_page_slots());
+    browser.new_tab(cx, "https://example.com/");
+    set(&browser, cx, "addressBar", "sidebar");
+    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    visual.simulate_scale_factor_change(1.0);
+    browser.redraw(cx);
+    cx.run_until_parked();
+    let layout = browser.view(cx, |view| view.chrome_layout().expect("layout"));
+    assert_eq!(
+        layout.layout,
+        ardia_state::model::EffectiveLayout::ArcSidebar
+    );
+    assert_eq!(layout.toolbar, 0.0);
+    let sidebar_selectors = [
+        "sidebar",
+        "sidebar-header",
+        "app-menu",
+        "arc-sidebar-toggle",
+        "arc-back",
+        "arc-forward",
+        "arc-reload",
+        "arc-address",
+    ];
+    let sidebar_before: Vec<Option<Bounds<Pixels>>> = sidebar_selectors
+        .iter()
+        .map(|selector| browser.bounds(cx, selector))
+        .collect();
+    assert!(sidebar_before[0].is_some(), "the sidebar is drawn");
+    assert!(sidebar_before[1].is_some(), "the sidebar header is drawn");
+    assert!(
+        sidebar_before[2].is_some(),
+        "the sidebar holds the menu button"
+    );
+    for selector in [
+        "windows-caption-reveal",
+        "windows-caption-toolbar",
+        "windows-caption-strip",
+        "caption-minimize",
+        "caption-maximize",
+        "caption-close",
+    ] {
+        assert!(
+            browser.bounds(cx, selector).is_none(),
+            "{selector} is hidden until the pointer approaches an edge"
+        );
+    }
+    assert!(
+        browser.host.measured_page_holes().is_empty(),
+        "hidden captions cut no page hole"
+    );
+    let device = page_device_scale(&browser, cx);
+    let before_page = only_page_slot(&browser);
+    assert!(
+        (before_page.y - f64::from(layout.page().y) * device).abs() <= 1.0,
+        "the page sits at the card top: {before_page:?} vs {:?}",
+        layout.page()
+    );
+    let radius = f64::from(layout.frame.radius) * device;
+    assert!(radius > 0.0, "the Windows page has a rounded radius");
+    assert!(
+        (browser.host.measured_page_radius() - radius).abs() < 0.01,
+        "the hosted page follows the chrome radius: {} vs {radius}",
+        browser.host.measured_page_radius()
+    );
+    assert!(
+        (browser.host.measured_page_top_radius() - radius).abs() < 0.01,
+        "the page top corners round like the chrome: {} vs {radius}",
+        browser.host.measured_page_top_radius()
+    );
+
+    let viewport = viewport_size(&browser, cx);
+    let width = f32::from(viewport.width);
+    let height = f32::from(viewport.height);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    for at in [
+        gpui::point(gpui::px(layout.card.x - 20.0), gpui::px(2.0)),
+        gpui::point(gpui::px(width - 2.0), gpui::px(height / 2.0)),
+    ] {
+        visual.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        visual.run_until_parked();
+        crate::sidebar::motion_clock::advance(
+            crate::window::caption_drawer::OPEN_DURATION + std::time::Duration::from_millis(20),
+        );
+        browser.redraw(cx);
+        cx.run_until_parked();
+        assert!(
+            browser.bounds(cx, "windows-caption-reveal").is_none(),
+            "the pointer at {at:?} does not reveal the captions"
+        );
+    }
+    let top_edge = gpui::point(gpui::px(width / 2.0), gpui::px(2.0));
+    visual.simulate_mouse_move(top_edge, None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "windows-caption-reveal").is_none(),
+        "the strip starts hidden at progress zero"
+    );
+    crate::sidebar::motion_clock::advance(crate::window::caption_drawer::OPEN_DURATION / 2);
+    browser.redraw(cx);
+    cx.run_until_parked();
+    let opening = browser
+        .bounds(cx, "windows-caption-reveal")
+        .expect("approaching the top edge reveals the strip");
+    assert_eq!(opening.top(), gpui::px(0.0));
+    assert_eq!(opening.left(), crate::scale::px(layout.card.x));
+    assert_eq!(opening.right(), crate::scale::px(layout.width));
+    assert!(
+        opening.size.height > crate::scale::px(layout.frame.inset)
+            && opening.size.height < crate::scale::px(WINDOWS_BUTTON_HEIGHT),
+        "the reveal strip grows as the page slides down: {opening:?}"
+    );
+    let mid_page = only_page_slot(&browser);
+    let final_page_y = before_page.y + f64::from(WINDOWS_BUTTON_HEIGHT - layout.card.y) * device;
+    assert!(
+        mid_page.y > before_page.y && mid_page.y < final_page_y,
+        "the page slides down with the reveal: {mid_page:?} between {before_page:?} and {final_page_y}"
+    );
+    crate::sidebar::motion_clock::advance(crate::window::caption_drawer::OPEN_DURATION);
+    browser.redraw(cx);
+    cx.run_until_parked();
+    let revealed_layout = browser.view(cx, |view| view.chrome_layout().expect("layout"));
+    assert_eq!(revealed_layout.card.y, WINDOWS_BUTTON_HEIGHT);
+    assert_eq!(revealed_layout.sidebar, layout.sidebar);
+    assert_eq!(revealed_layout.controls, layout.controls);
+    assert_eq!(revealed_layout.lights, layout.lights);
+    let strip_rect = revealed_layout
+        .caption_reveal_strip()
+        .expect("the reveal strip");
+    let reveal = browser
+        .bounds(cx, "windows-caption-reveal")
+        .expect("the revealed strip settles");
+    assert_eq!(reveal.left(), crate::scale::px(strip_rect.x));
+    assert_eq!(reveal.top(), crate::scale::px(strip_rect.y));
+    assert_eq!(reveal.right(), crate::scale::px(strip_rect.right()));
+    assert_eq!(reveal.size.width, crate::scale::px(strip_rect.w));
+    assert_eq!(reveal.size.height, crate::scale::px(WINDOWS_BUTTON_HEIGHT));
+    assert_eq!(reveal.top(), gpui::px(0.0));
+    assert_eq!(reveal.right(), crate::scale::px(revealed_layout.width));
+
+    let minimize = browser
+        .bounds(cx, "caption-minimize")
+        .expect("minimize is drawn");
+    let maximize = browser
+        .bounds(cx, "caption-maximize")
+        .expect("maximize is drawn");
+    let close = browser.bounds(cx, "caption-close").expect("close is drawn");
+    for (selector, button) in [
+        ("caption-minimize", minimize),
+        ("caption-maximize", maximize),
+        ("caption-close", close),
+    ] {
+        assert_eq!(
+            button.size.width,
+            crate::scale::px(WINDOWS_BUTTON_WIDTH),
+            "{selector}"
+        );
+        assert_eq!(
+            button.size.height,
+            crate::scale::px(WINDOWS_BUTTON_HEIGHT),
+            "{selector}"
+        );
+        assert_eq!(button.top(), reveal.top(), "{selector}");
+        assert_eq!(button.bottom(), reveal.bottom(), "{selector}");
+    }
+    assert_eq!(
+        minimize.left(),
+        crate::scale::px(revealed_layout.width - WINDOWS_STRIP_WIDTH)
+    );
+    assert_eq!(maximize.left(), minimize.right());
+    assert_eq!(close.left(), maximize.right());
+    assert_eq!(close.right(), reveal.right());
+
+    let sidebar_after: Vec<Option<Bounds<Pixels>>> = sidebar_selectors
+        .iter()
+        .map(|selector| browser.bounds(cx, selector))
+        .collect();
+    assert_eq!(
+        sidebar_after, sidebar_before,
+        "the reveal leaves every sidebar control in place"
+    );
+
+    let revealed_page = only_page_slot(&browser);
+    let shift = f64::from(WINDOWS_BUTTON_HEIGHT - layout.card.y) * device;
+    assert!(
+        (revealed_page.y - (before_page.y + shift)).abs() <= 1.0,
+        "the page top lands under the caption strip: {revealed_page:?} from {before_page:?} shift {shift}"
+    );
+    assert!(
+        (revealed_page.height - (before_page.height - shift)).abs() <= 1.0,
+        "the page shrinks by the reveal height: {revealed_page:?} from {before_page:?}"
+    );
+    assert_eq!(revealed_page.x, before_page.x);
+    assert_eq!(revealed_page.width, before_page.width);
+    assert!(
+        (browser.host.measured_page_radius() - radius).abs() < 0.01,
+        "the revealed page keeps the rounded radius"
+    );
+    assert!(
+        (browser.host.measured_page_top_radius() - radius).abs() < 0.01,
+        "the revealed page keeps rounded top corners"
+    );
+    assert!(
+        browser.host.measured_page_holes().is_empty(),
+        "the reveal cuts no page hole"
+    );
+    assert!(
+        browser.bounds(cx, "windows-caption-toolbar").is_none(),
+        "ArcSidebar uses the reveal strip rather than a permanent toolbar strip"
+    );
+
+    for (selector, area, bounds) in [
+        ("caption-minimize", WindowControlArea::Min, minimize),
+        ("caption-maximize", WindowControlArea::Max, maximize),
+        ("caption-close", WindowControlArea::Close, close),
+    ] {
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::none());
+        visual.run_until_parked();
+        assert_eq!(
+            visual.window_control_under_mouse(),
+            Some(area),
+            "{selector} is a native window control"
+        );
+    }
+
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.update(|window, _| window.zoom_window());
+    browser.redraw(cx);
+    let restore = browser
+        .bounds(cx, "caption-restore")
+        .expect("a maximized window shows restore");
+    assert!(browser.bounds(cx, "caption-maximize").is_none());
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(restore.center(), None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(
+        visual.window_control_under_mouse(),
+        Some(WindowControlArea::Max),
+        "restore keeps the maximize control area"
+    );
+}
+
+#[gpui::test]
+fn windows_arc_sidebar_groups_menu_toggle_and_navigation_at_the_top_left(cx: &mut TestAppContext) {
+    let _windows = DrawnAsWindows::on();
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://example.com/");
+    set(&browser, cx, "addressBar", "sidebar");
+    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    visual.simulate_scale_factor_change(1.0);
+    browser.redraw(cx);
+    cx.run_until_parked();
+    let sidebar = browser.drawn(cx, "sidebar");
+    let selectors = [
+        "app-menu",
+        "arc-sidebar-toggle",
+        "arc-back",
+        "arc-forward",
+        "arc-reload",
+    ];
+    let placed: Vec<Bounds<Pixels>> = selectors
+        .iter()
+        .map(|selector| browser.drawn(cx, selector))
+        .collect();
+    let plate = crate::scale::px(crate::sidebar::header::TOOLS_PLATE);
+    let pitch = crate::scale::px(crate::sidebar::header::TOOLS_PITCH);
+    for (selector, bounds) in selectors.iter().zip(&placed) {
+        assert_eq!(bounds.size.width, plate, "{selector}");
+        assert_eq!(bounds.size.height, plate, "{selector}");
+        assert!(
+            (bounds.center().y - placed[0].center().y).abs() < gpui::px(0.5),
+            "{selector} shares the tool row"
+        );
+    }
+    let edge = placed[0].left() - sidebar.left();
+    assert!(
+        (edge - crate::scale::px(crate::sidebar::header::TOOLS_EDGE)).abs() < gpui::px(0.5),
+        "the menu sits at the sidebar leading edge: {edge:?} from {sidebar:?}"
+    );
+    for (pair, names) in placed.windows(2).zip(selectors.windows(2)) {
+        let step = pair[1].center().x - pair[0].center().x;
+        assert!(
+            (step - pitch).abs() < gpui::px(0.5),
+            "{} to {} step {step:?}",
+            names[0],
+            names[1]
+        );
+    }
+    browser.patch(cx, SettingsPatch::new().set("sidebarWidth", 160.0));
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "app-menu").is_some());
+    assert!(browser.bounds(cx, "arc-sidebar-toggle").is_some());
+    assert!(browser.bounds(cx, "arc-back").is_some());
+    assert!(browser.bounds(cx, "arc-forward").is_none());
+    assert!(browser.bounds(cx, "arc-reload").is_some());
+}
+
+#[gpui::test]
+fn windows_toolbar_layouts_keep_caption_buttons_permanently_in_the_top_right(
+    cx: &mut TestAppContext,
+) {
+    use crate::window::caption_buttons::{
+        WINDOWS_BUTTON_HEIGHT, WINDOWS_BUTTON_WIDTH, WINDOWS_STRIP_WIDTH,
+    };
+    use gpui::WindowControlArea;
+    let _windows = DrawnAsWindows::on();
+    let browser = Browser::open_with(cx, |host| host.enable_page_slots());
+    browser.new_tab(cx, "https://example.com/");
+    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    visual.simulate_scale_factor_change(1.0);
+    browser.redraw(cx);
+    cx.run_until_parked();
+    let mut checked_areas = false;
+    for (tabs, address, name) in [
+        ("sidebar", "toolbar", "toolbar"),
+        ("top", "toolbar", "top strip"),
+        ("top", "sidebar", "top strip from sidebar address setting"),
+    ] {
+        set(&browser, cx, "tabLayout", tabs);
+        set(&browser, cx, "addressBar", address);
+        browser.redraw(cx);
+        cx.run_until_parked();
+        let layout = browser.view(cx, |view| view.chrome_layout().expect("layout"));
+        let rect = layout
+            .windows_strip
+            .unwrap_or_else(|| panic!("{name}: a permanent caption strip"));
+        assert_eq!(layout.caption_reveal_strip(), None, "{name}");
+        assert_eq!(layout.caption_corner, None, "{name}");
+        let toolbar_strip = browser
+            .bounds(cx, "windows-caption-toolbar")
+            .unwrap_or_else(|| panic!("{name}: permanent captions are drawn immediately"));
+        let strip = browser
+            .bounds(cx, "windows-caption-strip")
+            .unwrap_or_else(|| panic!("{name}: caption strip"));
+        assert_eq!(toolbar_strip.left(), crate::scale::px(rect.x), "{name}");
+        assert_eq!(toolbar_strip.top(), crate::scale::px(rect.y), "{name}");
+        assert_eq!(
+            toolbar_strip.size.width,
+            crate::scale::px(WINDOWS_STRIP_WIDTH),
+            "{name}"
+        );
+        assert_eq!(
+            toolbar_strip.size.height,
+            crate::scale::px(WINDOWS_BUTTON_HEIGHT),
+            "{name}"
+        );
+        assert_eq!(strip.left(), toolbar_strip.left(), "{name}");
+        assert_eq!(strip.top(), toolbar_strip.top(), "{name}");
+        assert_eq!(
+            toolbar_strip.right(),
+            crate::scale::px(layout.card.right()),
+            "{name}: flush with the card's right edge"
+        );
+        assert_eq!(
+            toolbar_strip.top(),
+            crate::scale::px(layout.card.y),
+            "{name}: flush with the card's top edge"
+        );
+        assert!(
+            browser.bounds(cx, "windows-caption-reveal").is_none(),
+            "{name}: no auto-hide reveal"
+        );
+        let minimize = browser
+            .bounds(cx, "caption-minimize")
+            .unwrap_or_else(|| panic!("{name}: minimize"));
+        let maximize = browser
+            .bounds(cx, "caption-maximize")
+            .unwrap_or_else(|| panic!("{name}: maximize"));
+        let close = browser
+            .bounds(cx, "caption-close")
+            .unwrap_or_else(|| panic!("{name}: close"));
+        for (selector, button) in [
+            ("caption-minimize", minimize),
+            ("caption-maximize", maximize),
+            ("caption-close", close),
+        ] {
+            assert_eq!(
+                button.size.width,
+                crate::scale::px(WINDOWS_BUTTON_WIDTH),
+                "{name}: {selector}"
+            );
+            assert_eq!(
+                button.size.height,
+                crate::scale::px(WINDOWS_BUTTON_HEIGHT),
+                "{name}: {selector}"
+            );
+            assert_eq!(button.top(), toolbar_strip.top(), "{name}: {selector}");
+            assert_eq!(
+                button.bottom(),
+                toolbar_strip.bottom(),
+                "{name}: {selector}"
+            );
+        }
+        assert_eq!(minimize.left(), toolbar_strip.left(), "{name}");
+        assert_eq!(maximize.left(), minimize.right(), "{name}");
+        assert_eq!(close.left(), maximize.right(), "{name}");
+        assert_eq!(close.right(), toolbar_strip.right(), "{name}");
+        let field = browser
+            .bounds(cx, "url-field")
+            .unwrap_or_else(|| panic!("{name}: url field"));
+        assert!(
+            field.right() <= toolbar_strip.left(),
+            "{name}: url field {field:?} clears the caption strip {toolbar_strip:?}"
+        );
+        if !checked_areas {
+            checked_areas = true;
+            for (selector, area, bounds) in [
+                ("caption-minimize", WindowControlArea::Min, minimize),
+                ("caption-maximize", WindowControlArea::Max, maximize),
+                ("caption-close", WindowControlArea::Close, close),
+            ] {
+                let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+                visual.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::none());
+                visual.run_until_parked();
+                assert_eq!(
+                    visual.window_control_under_mouse(),
+                    Some(area),
+                    "{name}: {selector} is a native window control"
+                );
+            }
+        }
+        browser.redraw(cx);
+        cx.run_until_parked();
+        let page_before = only_page_slot(&browser);
+        let viewport = viewport_size(&browser, cx);
+        let width = f32::from(viewport.width);
+        let height = f32::from(viewport.height);
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.simulate_mouse_move(
+            gpui::point(gpui::px(width / 2.0), gpui::px(2.0)),
+            None,
+            gpui::Modifiers::none(),
+        );
+        visual.simulate_mouse_move(
+            gpui::point(gpui::px(width - 2.0), gpui::px(height / 2.0)),
+            None,
+            gpui::Modifiers::none(),
+        );
+        visual.run_until_parked();
+        browser.redraw(cx);
+        cx.run_until_parked();
+        assert_eq!(
+            only_page_slot(&browser),
+            page_before,
+            "{name}: permanent captions never slide the page"
+        );
+        assert_eq!(
+            browser.bounds(cx, "windows-caption-toolbar"),
+            Some(toolbar_strip),
+            "{name}: toolbar captions stay put near the window edges"
+        );
+        assert!(
+            browser.bounds(cx, "windows-caption-reveal").is_none(),
+            "{name}: no reveal strip on toolbar layouts"
+        );
+    }
+    browser
+        .handle
+        .update(cx, |view, window, cx| {
+            view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
+            view.dock.snap(0.0);
+        })
+        .expect("the window is open");
+    set(&browser, cx, "tabLayout", "sidebar");
+    set(&browser, cx, "addressBar", "toolbar");
+    browser.redraw(cx);
+    cx.run_until_parked();
+    let hidden_sidebar = browser.view(cx, |view| view.chrome_layout().expect("layout"));
+    assert!(hidden_sidebar.toolbar > 0.0);
+    assert!(
+        hidden_sidebar.windows_strip.is_some(),
+        "a hidden-sidebar toolbar still hosts permanent captions"
+    );
+    assert!(
+        browser.bounds(cx, "caption-close").is_some(),
+        "captions stay visible with the sidebar hidden"
+    );
+}
+
+#[gpui::test]
+fn windows_caption_reveal_waits_before_hiding_and_reveals_only_from_the_top_edge(
+    cx: &mut TestAppContext,
+) {
+    use crate::window::caption_buttons::WINDOWS_BUTTON_HEIGHT;
+    let _windows = DrawnAsWindows::on();
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open_with(cx, |host| host.enable_page_slots());
+    browser.new_tab(cx, "https://example.com/");
+    set(&browser, cx, "addressBar", "sidebar");
+    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    visual.simulate_scale_factor_change(1.0);
+    browser.redraw(cx);
+    cx.run_until_parked();
+    let layout = browser.view(cx, |view| view.chrome_layout().expect("layout"));
+    let device = page_device_scale(&browser, cx);
+    let before_page = only_page_slot(&browser);
+    let viewport = viewport_size(&browser, cx);
+    let width = f32::from(viewport.width);
+    let height = f32::from(viewport.height);
+    reveal_windows_captions(
+        &browser,
+        cx,
+        gpui::point(gpui::px(width - 1.0), gpui::px(1.0)),
+    );
+    let reveal = browser
+        .bounds(cx, "windows-caption-reveal")
+        .expect("approaching the corner reveals the strip");
+    assert_eq!(reveal.left(), crate::scale::px(layout.card.x));
+    assert_eq!(reveal.right(), crate::scale::px(layout.width));
+    assert_eq!(reveal.size.height, crate::scale::px(WINDOWS_BUTTON_HEIGHT));
+    let revealed_page = only_page_slot(&browser);
+    let shift = f64::from(WINDOWS_BUTTON_HEIGHT - layout.card.y) * device;
+    assert!((revealed_page.y - (before_page.y + shift)).abs() <= 1.0);
+    assert!(browser.host.measured_page_holes().is_empty());
+
+    let outside = gpui::point(gpui::px(width / 2.0), gpui::px(height / 2.0));
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(outside, None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "windows-caption-reveal").is_some(),
+        "leaving the zone keeps the strip briefly"
+    );
+    crate::sidebar::motion_clock::advance(
+        crate::window::caption_drawer::LEAVE_DELAY - std::time::Duration::from_millis(1),
+    );
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "windows-caption-reveal").is_some());
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(2));
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "windows-caption-reveal").is_some(),
+        "the strip animates closed"
+    );
+    crate::sidebar::motion_clock::advance(crate::window::caption_drawer::CLOSE_DURATION / 2);
+    browser.redraw(cx);
+    let closing = browser
+        .bounds(cx, "windows-caption-reveal")
+        .expect("the closing strip is still drawn");
+    assert!(
+        closing.size.height > crate::scale::px(layout.frame.inset)
+            && closing.size.height < crate::scale::px(WINDOWS_BUTTON_HEIGHT),
+        "the closing strip shrinks with the page: {closing:?}"
+    );
+    crate::sidebar::motion_clock::advance(
+        crate::window::caption_drawer::CLOSE_DURATION + std::time::Duration::from_millis(20),
+    );
+    browser.redraw(cx);
+    cx.run_until_parked();
+    assert!(browser.bounds(cx, "windows-caption-reveal").is_none());
+    assert!(browser.bounds(cx, "caption-close").is_none());
+    let restored_page = only_page_slot(&browser);
+    assert!(
+        (restored_page.y - before_page.y).abs() <= 1.0,
+        "the closed reveal gives the page back its height: {restored_page:?} vs {before_page:?}"
+    );
+    assert!(
+        (restored_page.height - before_page.height).abs() <= 1.0,
+        "{restored_page:?} vs {before_page:?}"
+    );
+    assert!(
+        browser.host.measured_page_holes().is_empty(),
+        "a closed reveal leaves the page hole-free"
+    );
+
+    for at in [
+        gpui::point(gpui::px(width - 2.0), gpui::px(height / 2.0)),
+        gpui::point(gpui::px(layout.card.x - 20.0), gpui::px(2.0)),
+    ] {
+        reveal_windows_captions(&browser, cx, at);
+        assert!(
+            browser.bounds(cx, "windows-caption-reveal").is_none(),
+            "the pointer at {at:?} does not reveal the strip"
+        );
+    }
+    reveal_windows_captions(
+        &browser,
+        cx,
+        gpui::point(gpui::px(width / 2.0), gpui::px(2.0)),
+    );
+    let reveal = browser
+        .bounds(cx, "windows-caption-reveal")
+        .expect("approaching the top edge over the page reveals the strip");
+    assert_eq!(reveal.left(), crate::scale::px(layout.card.x));
+    assert_eq!(reveal.right(), crate::scale::px(layout.width));
+    assert_eq!(reveal.top(), gpui::px(0.0));
+    assert_eq!(reveal.size.height, crate::scale::px(WINDOWS_BUTTON_HEIGHT));
+    let close = browser
+        .bounds(cx, "caption-close")
+        .expect("close is drawn in the reveal");
+    assert_eq!(close.right(), reveal.right());
+    let strip = browser
+        .bounds(cx, "windows-caption-strip")
+        .expect("the caption strip is drawn");
+    assert_eq!(strip.right(), reveal.right());
+    assert_eq!(
+        reveal.size.width,
+        crate::scale::px(layout.width - layout.card.x)
+    );
+}
+
+#[gpui::test]
+fn windows_trailing_sidebar_reveal_clears_the_sidebar_and_stays_while_hovered(
+    cx: &mut TestAppContext,
+) {
+    use crate::window::caption_buttons::WINDOWS_BUTTON_HEIGHT;
+    let _windows = DrawnAsWindows::on();
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open_with(cx, |host| host.enable_page_slots());
+    browser.new_tab(cx, "https://example.com/");
+    set(&browser, cx, "addressBar", "sidebar");
+    set(&browser, cx, "sidebarSide", "right");
+    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    visual.simulate_scale_factor_change(1.0);
+    browser.redraw(cx);
+    cx.run_until_parked();
+    let layout = browser.view(cx, |view| view.chrome_layout().expect("layout"));
+    assert!(layout.trailing);
+    let sidebar = layout.sidebar.expect("a trailing sidebar");
+    let sidebar_selectors = [
+        "sidebar",
+        "sidebar-header",
+        "app-menu",
+        "arc-sidebar-toggle",
+        "arc-back",
+        "arc-forward",
+        "arc-reload",
+        "arc-address",
+    ];
+    let sidebar_before: Vec<Option<Bounds<Pixels>>> = sidebar_selectors
+        .iter()
+        .map(|selector| browser.bounds(cx, selector))
+        .collect();
+    assert!(sidebar_before[0].is_some(), "the trailing sidebar is drawn");
+    assert!(sidebar_before[1].is_some(), "the trailing header is drawn");
+    assert!(
+        sidebar_before[2].is_some(),
+        "the trailing sidebar holds the menu button"
+    );
+    let viewport = viewport_size(&browser, cx);
+    let width = f32::from(viewport.width);
+    let height = f32::from(viewport.height);
+    for at in [
+        gpui::point(gpui::px(width - 2.0), gpui::px(height / 2.0)),
+        gpui::point(gpui::px(width - 20.0), gpui::px(2.0)),
+    ] {
+        reveal_windows_captions(&browser, cx, at);
+        assert!(
+            browser.bounds(cx, "windows-caption-reveal").is_none(),
+            "the pointer at {at:?} does not reveal the captions"
+        );
+    }
+    reveal_windows_captions(
+        &browser,
+        cx,
+        gpui::point(
+            gpui::px((layout.card.x + layout.card.right()) / 2.0),
+            gpui::px(2.0),
+        ),
+    );
+    let open = browser.view(cx, |view| view.chrome_layout().expect("layout"));
+    let reveal = browser
+        .bounds(cx, "windows-caption-reveal")
+        .expect("approaching the top edge over the page reveals the captions");
+    assert_eq!(reveal.left(), crate::scale::px(open.card.x));
+    assert_eq!(reveal.right(), crate::scale::px(open.card.right()));
+    assert!(
+        reveal.right() <= crate::scale::px(sidebar.x),
+        "the reveal never covers the trailing sidebar: {reveal:?} vs {sidebar:?}"
+    );
+    assert_eq!(reveal.size.height, crate::scale::px(WINDOWS_BUTTON_HEIGHT));
+    let close = browser
+        .bounds(cx, "caption-close")
+        .expect("close is drawn in the trailing reveal");
+    assert_eq!(close.right(), reveal.right());
+    let strip = browser
+        .bounds(cx, "windows-caption-strip")
+        .expect("the caption strip is drawn");
+    assert_eq!(strip.right(), reveal.right());
+    let sidebar_after: Vec<Option<Bounds<Pixels>>> = sidebar_selectors
+        .iter()
+        .map(|selector| browser.bounds(cx, selector))
+        .collect();
+    assert_eq!(sidebar_after, sidebar_before);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(close.center(), None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    crate::sidebar::motion_clock::advance(
+        crate::window::caption_drawer::LEAVE_DELAY + std::time::Duration::from_millis(80),
+    );
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "windows-caption-reveal").is_some(),
+        "hovering the trailing reveal keeps it open"
+    );
+}
+
+#[gpui::test]
+fn windows_arc_caption_drawer_stays_available_with_auxiliary_bars(cx: &mut TestAppContext) {
+    use crate::media::share::TabShare;
+    use crate::window::caption_buttons::WINDOWS_BUTTON_HEIGHT;
+    let _windows = DrawnAsWindows::on();
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open_with(cx, |host| host.enable_page_slots());
+    let tab = browser.new_tab(cx, "https://example.com/");
+    let capturer = browser.new_tab(cx, "https://meet.example/room");
+    browser.activate_tab(cx, &tab);
+    set(&browser, cx, "addressBar", "sidebar");
+    let profile = super::support::active_profile(&browser);
+    let store = browser.host.store();
+    crate::pages::bookmarks::edits::add_url_to_bar(
+        store,
+        &profile,
+        "Alpha",
+        "https://alpha.example/",
+    )
+    .expect("the bookmark joins the bar");
+    browser.host.set_share_bar(
+        &tab,
+        &capturer,
+        TabShare {
+            id: 1,
+            switchable: true,
+            captured: tab.clone(),
+            origin: "https://meet.example".into(),
+            dismissed: Default::default(),
+        },
+    );
+    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    visual.simulate_scale_factor_change(1.0);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    browser.patch(cx, SettingsPatch::new().set("bookmarksBar", "always"));
+    browser.redraw(cx);
+    cx.run_until_parked();
+    cx.update(|cx| cx.set_reduce_motion(false));
+    browser.redraw(cx);
+    cx.run_until_parked();
+    assert!(
+        browser.bounds(cx, "bookmarks-bar").is_some(),
+        "the bookmarks bar is shown"
+    );
+    assert!(
+        browser.bounds(cx, "share-bar").is_some(),
+        "the share bar is shown"
+    );
+    let layout = browser.view(cx, |view| view.chrome_layout().expect("layout"));
+    assert!(layout.toolbar > 0.0, "the auxiliary bars raise the page");
+    assert!(layout.uses_windows_caption_drawer());
+    assert_eq!(
+        layout.windows_strip, None,
+        "ArcSidebar keeps no permanent strip"
+    );
+    assert!(browser.bounds(cx, "windows-caption-toolbar").is_none());
+    let page_of = |tab: &ardia_state::TabId| {
+        browser
+            .host
+            .measured_page_slots()
+            .into_iter()
+            .find(|(id, _)| id == tab)
+            .map(|(_, rect)| rect)
+            .expect("the active page slot")
+    };
+    let page_before = page_of(&tab);
+    reveal_windows_captions(
+        &browser,
+        cx,
+        gpui::point(gpui::px(layout.card.x + layout.card.w / 2.0), gpui::px(2.0)),
+    );
+    let reveal = browser
+        .bounds(cx, "windows-caption-reveal")
+        .expect("the top edge reveals captions with auxiliary bars");
+    assert_eq!(reveal.left(), crate::scale::px(layout.card.x));
+    assert_eq!(reveal.right(), crate::scale::px(layout.width));
+    assert_eq!(reveal.size.height, crate::scale::px(WINDOWS_BUTTON_HEIGHT));
+    let revealed_layout = browser.view(cx, |view| view.chrome_layout().expect("layout"));
+    assert_eq!(revealed_layout.card.y, WINDOWS_BUTTON_HEIGHT);
+    assert_eq!(
+        revealed_layout.caption_reveal_strip().map(|strip| strip.h),
+        Some(WINDOWS_BUTTON_HEIGHT)
+    );
+    let page_after = page_of(&tab);
+    let shift = f64::from(WINDOWS_BUTTON_HEIGHT - layout.card.y) * page_device_scale(&browser, cx);
+    assert!(
+        (page_after.y - (page_before.y + shift)).abs() <= 1.0,
+        "the page slides under the revealed strip: {page_after:?} from {page_before:?}"
+    );
+    assert!(
+        browser.bounds(cx, "windows-caption-toolbar").is_none(),
+        "the drawer stays the only caption surface"
+    );
+}
+
+#[gpui::test]
+fn windows_caption_strip_follows_the_card_beside_an_extension_side_panel(cx: &mut TestAppContext) {
+    use crate::window::caption_buttons::WINDOWS_STRIP_WIDTH;
+    let _windows = DrawnAsWindows::on();
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open_with(cx, |host| host.enable_page_slots());
+    browser.new_tab(cx, "https://example.com/");
+    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    visual.simulate_scale_factor_change(1.0);
+    browser.redraw(cx);
+    cx.run_until_parked();
+    browser.host.set_side_panel(
+        browser.window.clone(),
+        Some(crate::host_data::SidePanelView {
+            extension_id: "a".into(),
+            title: "Alpha".into(),
+            icon: None,
+            view: None,
+        }),
+    );
+    for _ in 0..4 {
+        crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(400));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        browser.redraw(cx);
+    }
+    cx.run_until_parked();
+    for (tabs, address, name) in [
+        ("sidebar", "toolbar", "toolbar"),
+        ("top", "toolbar", "top strip"),
+    ] {
+        set(&browser, cx, "tabLayout", tabs);
+        set(&browser, cx, "addressBar", address);
+        browser.redraw(cx);
+        cx.run_until_parked();
+        let layout = browser.view(cx, |view| view.chrome_layout().expect("layout"));
+        let strip = layout
+            .windows_strip
+            .unwrap_or_else(|| panic!("{name}: a permanent caption strip"));
+        assert_eq!(
+            strip.right(),
+            layout.card.right(),
+            "{name}: strip follows card"
+        );
+        assert_eq!(strip.y, layout.card.y, "{name}: strip keeps card top");
+        let panel = browser.drawn(cx, "extension-side-panel");
+        let close_panel = browser.drawn(cx, "side-panel-close");
+        let toolbar_strip = browser
+            .bounds(cx, "windows-caption-toolbar")
+            .unwrap_or_else(|| panic!("{name}: caption strip is drawn"));
+        assert_eq!(toolbar_strip.left(), crate::scale::px(strip.x), "{name}");
+        assert_eq!(toolbar_strip.top(), crate::scale::px(strip.y), "{name}");
+        assert_eq!(
+            toolbar_strip.size.width,
+            crate::scale::px(WINDOWS_STRIP_WIDTH),
+            "{name}"
+        );
+        assert_eq!(
+            toolbar_strip.right(),
+            crate::scale::px(layout.card.right()),
+            "{name}: captions move left with the narrowed card"
+        );
+        assert!(
+            !overlap(toolbar_strip, panel),
+            "{name}: captions {toolbar_strip:?} stay off the side panel {panel:?}"
+        );
+        assert!(
+            !overlap(toolbar_strip, close_panel),
+            "{name}: captions {toolbar_strip:?} stay off the close button {close_panel:?}"
+        );
+        let field = browser.drawn(cx, "url-field");
+        assert!(
+            field.right() <= toolbar_strip.left() + gpui::px(0.5),
+            "{name}: the narrowed toolbar clears the moved captions: {field:?} vs {toolbar_strip:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn windows_permanent_captions_cut_the_page_when_minimalism_or_compact_toolbar_reaches_them(
+    cx: &mut TestAppContext,
+) {
+    use crate::window::caption_buttons::{
+        WINDOWS_BUTTON_HEIGHT, WINDOWS_BUTTON_WIDTH, WINDOWS_STRIP_WIDTH,
+    };
+    let _windows = DrawnAsWindows::on();
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open_with(cx, |host| host.enable_page_slots());
+    let tab = browser.new_tab(cx, "https://example.com/");
+    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    visual.simulate_scale_factor_change(1.0);
+    browser.redraw(cx);
+    cx.run_until_parked();
+    for (name, minimalism, compact, tabs) in [
+        ("minimalist toolbar", true, false, "sidebar"),
+        ("minimalist top strip", true, false, "top"),
+        ("compact toolbar", false, true, "sidebar"),
+        ("compact top strip", false, true, "top"),
+    ] {
+        browser.patch(
+            cx,
+            SettingsPatch::new()
+                .set("minimalismMode", minimalism)
+                .set("compactToolbar", compact)
+                .set("tabLayout", tabs)
+                .set("addressBar", "toolbar"),
+        );
+        browser.redraw(cx);
+        cx.run_until_parked();
+        let layout = browser.view(cx, |view| view.chrome_layout().expect("layout"));
+        let strip = layout
+            .windows_strip
+            .unwrap_or_else(|| panic!("{name}: the caption strip"));
+        assert_eq!(strip.w, WINDOWS_STRIP_WIDTH, "{name}");
+        assert_eq!(strip.h, WINDOWS_BUTTON_HEIGHT, "{name}");
+        assert!(
+            layout.page().y < strip.y + strip.h,
+            "{name}: the page top {} reaches the caption strip {strip:?}",
+            layout.page().y
+        );
+        let device = page_device_scale(&browser, cx);
+        let holes = browser.host.measured_page_holes_for(&tab);
+        let left = f64::from(strip.x) * device;
+        let top = f64::from(strip.y) * device;
+        let width = f64::from(strip.w) * device;
+        let height = f64::from(strip.h) * device;
+        let cut = holes.iter().find(|hole| {
+            hole.radius == 0.0
+                && (hole.frame.x - left).abs() <= 1.0
+                && (hole.frame.y - top).abs() <= 1.0
+                && (hole.frame.width - width).abs() <= 2.0
+                && (hole.frame.height - height).abs() <= 2.0
+        });
+        assert!(
+            cut.is_some(),
+            "{name}: the caption strip must cut its page hole at {left},{top} {width}x{height}: {holes:?}"
+        );
+        let toolbar = browser
+            .bounds(cx, "windows-caption-toolbar")
+            .unwrap_or_else(|| panic!("{name}: the caption strip is drawn"));
+        assert_eq!(toolbar.left(), crate::scale::px(strip.x), "{name}");
+        assert_eq!(toolbar.top(), crate::scale::px(strip.y), "{name}");
+        assert_eq!(
+            toolbar.size.width,
+            crate::scale::px(WINDOWS_STRIP_WIDTH),
+            "{name}"
+        );
+        assert_eq!(
+            toolbar.size.height,
+            crate::scale::px(WINDOWS_BUTTON_HEIGHT),
+            "{name}"
+        );
+        let close = browser.bounds(cx, "caption-close").expect("close");
+        assert_eq!(
+            close.size.width,
+            crate::scale::px(WINDOWS_BUTTON_WIDTH),
+            "{name}"
+        );
+        assert_eq!(close.right(), toolbar.right(), "{name}");
+    }
+}
+
+#[gpui::test]
+fn windows_zero_inset_arc_sidebar_reveals_captions_above_the_page(cx: &mut TestAppContext) {
+    use crate::window::caption_buttons::WINDOWS_BUTTON_HEIGHT;
+    let _windows = DrawnAsWindows::on();
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open_with(cx, |host| host.enable_page_slots());
+    browser.new_tab(cx, "https://example.com/");
+    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    visual.simulate_scale_factor_change(1.0);
+    browser.redraw(cx);
+    cx.run_until_parked();
+    for (name, page_frame, borderless) in
+        [("pageFrame=0", 0u8, false), ("borderlessMode", 9u8, true)]
+    {
+        browser.patch(
+            cx,
+            SettingsPatch::new()
+                .set("pageFrame", page_frame)
+                .set("borderlessMode", borderless)
+                .set("addressBar", "sidebar"),
+        );
+        browser.redraw(cx);
+        cx.run_until_parked();
+        let layout = browser.view(cx, |view| view.chrome_layout().expect("layout"));
+        assert_eq!(layout.frame.inset, 0.0, "{name}: zero frame inset");
+        assert_eq!(layout.card.y, 0.0, "{name}: card meets the top edge");
+        assert_eq!(layout.page().y, 0.0, "{name}: page owns the top edge");
+        let before_page = only_page_slot(&browser);
+        assert!(
+            before_page.y.abs() <= 1.0,
+            "{name}: the native page covers the trigger band: {before_page:?}"
+        );
+        reveal_windows_captions(&browser, cx, gpui::point(gpui::px(600.0), gpui::px(2.0)));
+        let reveal = browser
+            .bounds(cx, "windows-caption-reveal")
+            .unwrap_or_else(|| panic!("{name}: the top edge reveals captions"));
+        assert_eq!(reveal.top(), gpui::px(0.0), "{name}");
+        assert_eq!(
+            reveal.size.height,
+            crate::scale::px(WINDOWS_BUTTON_HEIGHT),
+            "{name}"
+        );
+        let after_page = only_page_slot(&browser);
+        let shift = f64::from(WINDOWS_BUTTON_HEIGHT) * page_device_scale(&browser, cx);
+        assert!(
+            (after_page.y - (before_page.y + shift)).abs() <= 1.0,
+            "{name}: the revealed captions slide the page down: {after_page:?} from {before_page:?}"
+        );
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.simulate_mouse_move(
+            gpui::point(gpui::px(600.0), gpui::px(400.0)),
+            None,
+            gpui::Modifiers::none(),
+        );
+        visual.run_until_parked();
+        crate::sidebar::motion_clock::advance(
+            crate::window::caption_drawer::LEAVE_DELAY + std::time::Duration::from_millis(20),
+        );
+        browser.redraw(cx);
+        crate::sidebar::motion_clock::advance(
+            crate::window::caption_drawer::CLOSE_DURATION + std::time::Duration::from_millis(20),
+        );
+        browser.redraw(cx);
+        cx.run_until_parked();
+        assert!(
+            browser.bounds(cx, "windows-caption-reveal").is_none(),
+            "{name}: the drawer closes again before the next case"
+        );
+    }
+}
+
+#[gpui::test]
+fn windows_settings_puts_native_caption_buttons_in_the_top_right_toolbar(cx: &mut TestAppContext) {
+    use crate::window::caption_buttons::{
+        WINDOWS_BUTTON_HEIGHT, WINDOWS_BUTTON_WIDTH, WINDOWS_STRIP_WIDTH,
+    };
+    let sharing = super::usage_sharing::sharing_on("windows-settings-toolbar");
+    let _windows = DrawnAsWindows::on();
+    let (_host, settings) = super::support::open_settings(cx);
+    _host.set_window_corner(Some(crate::WindowCorner {
+        current: 8.0,
+        windowed: 16.0,
+    }));
+    let window: gpui::AnyWindowHandle = settings.into();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(650.0)));
+    visual.simulate_scale_factor_change(1.0);
+    settings
+        .update(cx, |_, window, cx| {
+            window.refresh();
+            cx.notify();
+        })
+        .expect("settings stays open");
+    visual.run_until_parked();
+    let bounds = |visual: &mut VisualTestContext, selector: &'static str| {
+        visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    };
+    let controls = bounds(&mut visual, "settings-window-controls");
+    let strip = bounds(&mut visual, "windows-caption-strip");
+    let minimize = bounds(&mut visual, "caption-minimize");
+    let maximize = bounds(&mut visual, "caption-maximize");
+    let close = bounds(&mut visual, "caption-close");
+    let back = bounds(&mut visual, "settings-back");
+    let forward = bounds(&mut visual, "settings-forward");
+    let title = bounds(&mut visual, "settings-title");
+    let search = bounds(&mut visual, "settings-search");
+    let general = bounds(&mut visual, "settings-pane:General");
+    let card = bounds(&mut visual, "settings-card");
+    let viewport = visual.update(|window, _| window.viewport_size());
+
+    assert_eq!(strip.size.width, gpui::px(WINDOWS_STRIP_WIDTH));
+    assert_eq!(strip.size.height, gpui::px(WINDOWS_BUTTON_HEIGHT));
+    assert_eq!(controls.size.width, gpui::px(WINDOWS_STRIP_WIDTH));
+    assert_eq!(controls.size.height, gpui::px(WINDOWS_BUTTON_HEIGHT));
+    assert_eq!(controls.top(), gpui::px(0.0));
+    assert_eq!(controls.right(), gpui::px(f32::from(viewport.width)));
+    assert_eq!(strip.top(), gpui::px(0.0));
+    assert_eq!(strip.right(), gpui::px(f32::from(viewport.width)));
+    assert_eq!(controls.bottom(), gpui::px(WINDOWS_BUTTON_HEIGHT));
+    for (selector, button) in [
+        ("caption-minimize", minimize),
+        ("caption-maximize", maximize),
+        ("caption-close", close),
+    ] {
+        assert_eq!(
+            button.size.width,
+            gpui::px(WINDOWS_BUTTON_WIDTH),
+            "{selector}"
+        );
+        assert_eq!(
+            button.size.height,
+            gpui::px(WINDOWS_BUTTON_HEIGHT),
+            "{selector}"
+        );
+        assert_eq!(button.top(), gpui::px(0.0), "{selector}");
+        assert_eq!(
+            button.bottom(),
+            gpui::px(WINDOWS_BUTTON_HEIGHT),
+            "{selector}"
+        );
+        assert!(button.left() >= controls.left(), "{selector}");
+        assert!(button.right() <= controls.right(), "{selector}");
+    }
+    assert_eq!(minimize.left(), controls.left());
+    assert_eq!(maximize.left(), minimize.right());
+    assert_eq!(close.left(), maximize.right());
+    assert_eq!(close.right(), controls.right());
+    assert!(
+        controls.left() >= title.center().x && controls.left() > forward.right(),
+        "caption buttons stay right of back, forward and the centered pane title"
+    );
+    assert!(back.right() <= forward.left());
+    assert!(forward.right() <= title.left());
+    let pad = crate::settings::WINDOWS_TOOLBAR_PAD;
+    let row_center = WINDOWS_BUTTON_HEIGHT / 2.0 + pad;
+    assert!(
+        (f32::from(back.center().y) - row_center).abs() < 0.5,
+        "back centers in the padded Windows Settings toolbar row: {back:?}"
+    );
+    assert!(
+        (f32::from(title.center().y) - row_center).abs() <= 1.0,
+        "the pane title centers in the padded Windows Settings toolbar row: {title:?}"
+    );
+    assert!(
+        (f32::from(controls.center().y) - WINDOWS_BUTTON_HEIGHT / 2.0).abs() < 0.5,
+        "caption buttons stay centered in the 32px caption row at the top edge: {controls:?}"
+    );
+
+    assert!(
+        search.right() <= card.left(),
+        "search stays in the left column: {search:?} vs {card:?}"
+    );
+    assert!(
+        (f32::from(search.top()) - (pad + 2.5)).abs() <= 0.5,
+        "search sits inside the padded top row: {search:?}"
+    );
+    assert!(
+        (f32::from(search.center().y) - f32::from(title.center().y)).abs() <= 1.0,
+        "search aligns with the pane title: {search:?} vs {title:?}"
+    );
+    assert!(
+        general.top() > search.bottom() && general.top() < gpui::px(80.0),
+        "navigation sections rise below the search field: {general:?}"
+    );
+
+    visual.simulate_scale_factor_change(1.25);
+    settings
+        .update(cx, |_, window, cx| {
+            window.refresh();
+            cx.notify();
+        })
+        .expect("settings stays open");
+    visual.run_until_parked();
+    let controls_hi = bounds(&mut visual, "settings-window-controls");
+    let strip_hi = bounds(&mut visual, "windows-caption-strip");
+    let minimize_hi = bounds(&mut visual, "caption-minimize");
+    let maximize_hi = bounds(&mut visual, "caption-maximize");
+    let close_hi = bounds(&mut visual, "caption-close");
+    let title_hi = bounds(&mut visual, "settings-title");
+    let search_hi = bounds(&mut visual, "settings-search");
+    let viewport_hi = visual.update(|window, _| window.viewport_size());
+    assert_eq!(controls_hi.top(), gpui::px(0.0));
+    assert_eq!(strip_hi.top(), gpui::px(0.0));
+    assert_eq!(controls_hi.right(), gpui::px(f32::from(viewport_hi.width)));
+    assert_eq!(strip_hi.right(), controls_hi.right());
+    assert_eq!(close_hi.right(), controls_hi.right());
+    assert_eq!(minimize_hi.left(), controls_hi.left());
+    assert_eq!(maximize_hi.left(), minimize_hi.right());
+    assert_eq!(close_hi.left(), maximize_hi.right());
+    assert!(
+        (f32::from(search_hi.center().y) - f32::from(title_hi.center().y)).abs() <= 1.0,
+        "search aligns with the pane title at 125%: {search_hi:?} vs {title_hi:?}"
+    );
+    visual.simulate_scale_factor_change(1.0);
+    settings
+        .update(cx, |_, window, cx| {
+            window.refresh();
+            cx.notify();
+        })
+        .expect("settings stays open");
+    visual.run_until_parked();
+
+    let _ = sharing.taken();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_mouse_down(
+        maximize.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    visual.simulate_mouse_up(
+        maximize.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    visual.run_until_parked();
+    assert!(
+        !sharing.taken().contains_key("window_drags_native"),
+        "pressing a Windows caption button never starts a toolbar drag"
+    );
+
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_click(search.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert!(
+        settings
+            .update(cx, |view, window, cx| view
+                .search
+                .read(cx)
+                .is_focused(window))
+            .expect("settings stays open"),
+        "search is reachable at its raised position"
+    );
+}
+
+#[gpui::test]
+fn windows_little_ardia_puts_native_caption_buttons_in_the_top_right_corner(
+    cx: &mut TestAppContext,
+) {
+    use crate::window::caption_buttons::{
+        WINDOWS_BUTTON_HEIGHT, WINDOWS_BUTTON_WIDTH, WINDOWS_STRIP_WIDTH,
+    };
+    use ardia_state::windows::WindowKind;
+    use gpui::WindowControlArea;
+    use std::sync::Arc;
+
+    let _windows = DrawnAsWindows::on();
+    let sharing = super::usage_sharing::sharing_on("windows-little-ardia-caption");
+    let host = crate::mock::MockUiHost::fresh();
+    host.set_window_corner(Some(crate::WindowCorner {
+        current: 8.0,
+        windowed: 16.0,
+    }));
+    let id = host
+        .open_window(WindowKind::LittleArdia, Some("https://news.example/story"))
+        .expect("a little window");
+    let shared: Arc<dyn UiHost> = host;
+    let little = cx
+        .update(|cx| {
+            crate::open_little_ardia_window(
+                shared,
+                crate::OpenWindowTarget {
+                    window_id: id,
+                    ..crate::OpenWindowTarget::default()
+                },
+                cx,
+            )
+        })
+        .expect("little ardia opens")
+        .downcast::<crate::little_ardia::LittleArdiaWindowView>()
+        .expect("little view");
+    let window: gpui::AnyWindowHandle = little.into();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(640.0)));
+    visual.simulate_scale_factor_change(1.0);
+    little
+        .update(cx, |_, window, cx| {
+            window.refresh();
+            cx.notify();
+        })
+        .expect("little ardia stays open");
+    visual.run_until_parked();
+    let bounds = |visual: &mut VisualTestContext, selector: &'static str| {
+        visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    };
+    let controls = bounds(&mut visual, "little-ardia-window-controls");
+    let strip = bounds(&mut visual, "windows-caption-strip");
+    let minimize = bounds(&mut visual, "caption-minimize");
+    let maximize = bounds(&mut visual, "caption-maximize");
+    let close = bounds(&mut visual, "caption-close");
+    let back = bounds(&mut visual, "little-back");
+    let forward = bounds(&mut visual, "little-forward");
+    let address = bounds(&mut visual, "little-ardia-address");
+    let copy = bounds(&mut visual, "little-copy");
+    let open = bounds(&mut visual, "little-open");
+    let bar = bounds(&mut visual, "little-ardia-bar");
+    let viewport = visual.update(|window, _| window.viewport_size());
+
+    assert_eq!(strip.size.width, gpui::px(WINDOWS_STRIP_WIDTH));
+    assert_eq!(strip.size.height, gpui::px(WINDOWS_BUTTON_HEIGHT));
+    assert_eq!(controls.size.width, gpui::px(WINDOWS_STRIP_WIDTH));
+    assert_eq!(controls.size.height, gpui::px(WINDOWS_BUTTON_HEIGHT));
+    assert_eq!(controls.top(), gpui::px(0.0));
+    assert_eq!(controls.right(), gpui::px(f32::from(viewport.width)));
+    assert_eq!(strip.top(), gpui::px(0.0));
+    assert_eq!(strip.right(), gpui::px(f32::from(viewport.width)));
+    assert_eq!(controls.bottom(), gpui::px(WINDOWS_BUTTON_HEIGHT));
+    assert_eq!(bar.top(), gpui::px(0.0));
+    for (selector, button) in [
+        ("caption-minimize", minimize),
+        ("caption-maximize", maximize),
+        ("caption-close", close),
+    ] {
+        assert_eq!(
+            button.size.width,
+            gpui::px(WINDOWS_BUTTON_WIDTH),
+            "{selector}"
+        );
+        assert_eq!(
+            button.size.height,
+            gpui::px(WINDOWS_BUTTON_HEIGHT),
+            "{selector}"
+        );
+        assert_eq!(button.top(), gpui::px(0.0), "{selector}");
+        assert_eq!(
+            button.bottom(),
+            gpui::px(WINDOWS_BUTTON_HEIGHT),
+            "{selector}"
+        );
+        assert!(button.left() >= controls.left(), "{selector}");
+        assert!(button.right() <= controls.right(), "{selector}");
+    }
+    assert_eq!(minimize.left(), controls.left());
+    assert_eq!(maximize.left(), minimize.right());
+    assert_eq!(close.left(), maximize.right());
+    assert_eq!(close.right(), controls.right());
+    assert_eq!(
+        back.left(),
+        gpui::px(crate::little_ardia::small_chrome::SMALL_INSET),
+        "the old top-left controls are gone, so navigation starts at the bar inset"
+    );
+    assert!(back.right() <= forward.left());
+    assert!(forward.right() <= address.left());
+    assert!(
+        address.right() <= copy.left(),
+        "the address clears the trailing buttons: {address:?} vs {copy:?}"
+    );
+    assert!(copy.right() <= open.left());
+    assert!(
+        open.right() <= controls.left(),
+        "the trailing buttons clear the caption strip: {open:?} vs {controls:?}"
+    );
+    assert!(
+        visual.debug_bounds("caption-close-glyph").is_none(),
+        "the old inked close glyph is not drawn on Windows"
+    );
+    assert!(
+        visual.debug_bounds("caption-close-mark").is_some(),
+        "the native Windows close mark is drawn"
+    );
+
+    for (selector, area, button) in [
+        ("caption-minimize", WindowControlArea::Min, minimize),
+        ("caption-maximize", WindowControlArea::Max, maximize),
+        ("caption-close", WindowControlArea::Close, close),
+    ] {
+        visual.simulate_mouse_move(button.center(), None, gpui::Modifiers::none());
+        visual.run_until_parked();
+        assert_eq!(
+            visual.window_control_under_mouse(),
+            Some(area),
+            "{selector} is a native window control"
+        );
+    }
+
+    visual.simulate_scale_factor_change(1.25);
+    little
+        .update(cx, |_, window, cx| {
+            window.refresh();
+            cx.notify();
+        })
+        .expect("little ardia stays open");
+    visual.run_until_parked();
+    let controls_hi = bounds(&mut visual, "little-ardia-window-controls");
+    let strip_hi = bounds(&mut visual, "windows-caption-strip");
+    let minimize_hi = bounds(&mut visual, "caption-minimize");
+    let maximize_hi = bounds(&mut visual, "caption-maximize");
+    let close_hi = bounds(&mut visual, "caption-close");
+    let address_hi = bounds(&mut visual, "little-ardia-address");
+    let copy_hi = bounds(&mut visual, "little-copy");
+    let viewport_hi = visual.update(|window, _| window.viewport_size());
+    assert_eq!(controls_hi.top(), gpui::px(0.0));
+    assert_eq!(strip_hi.top(), gpui::px(0.0));
+    assert_eq!(controls_hi.right(), gpui::px(f32::from(viewport_hi.width)));
+    assert_eq!(strip_hi.right(), controls_hi.right());
+    assert_eq!(close_hi.right(), controls_hi.right());
+    assert_eq!(minimize_hi.left(), controls_hi.left());
+    assert_eq!(maximize_hi.left(), minimize_hi.right());
+    assert_eq!(close_hi.left(), maximize_hi.right());
+    assert!(
+        address_hi.right() <= copy_hi.left() && copy_hi.right() <= controls_hi.left(),
+        "the bar clears the caption strip at 125%: {address_hi:?}, {copy_hi:?}, {controls_hi:?}"
+    );
+
+    visual.simulate_scale_factor_change(1.0);
+    visual.simulate_resize(gpui::size(gpui::px(420.0), gpui::px(300.0)));
+    little
+        .update(cx, |_, window, cx| {
+            window.refresh();
+            cx.notify();
+        })
+        .expect("little ardia stays open");
+    visual.run_until_parked();
+    let controls_min = bounds(&mut visual, "little-ardia-window-controls");
+    let back_min = bounds(&mut visual, "little-back");
+    let address_min = bounds(&mut visual, "little-ardia-address");
+    let copy_min = bounds(&mut visual, "little-copy");
+    assert!(back_min.right() <= address_min.left());
+    assert!(
+        address_min.right() <= copy_min.left() && copy_min.right() <= controls_min.left(),
+        "the bar stays clear of the caption strip at the minimum width"
+    );
+
+    let _ = sharing.taken();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(640.0)));
+    little
+        .update(cx, |_, window, cx| {
+            window.refresh();
+            cx.notify();
+        })
+        .expect("little ardia stays open");
+    visual.run_until_parked();
+    let maximize = bounds(&mut visual, "caption-maximize");
+    visual.simulate_mouse_down(
+        maximize.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    visual.simulate_mouse_up(
+        maximize.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    visual.run_until_parked();
+    assert!(
+        !sharing.taken().contains_key("window_drags_native"),
+        "pressing a Windows caption button never starts a window drag"
+    );
+}
+
+#[gpui::test]
+fn windows_little_ardia_command_bar_stays_clear_of_the_caption_buttons(cx: &mut TestAppContext) {
+    use ardia_state::windows::WindowKind;
+    use std::sync::Arc;
+
+    let _windows = DrawnAsWindows::on();
+    let _clock = super::support::SteppedClock::start();
+    let host = crate::mock::MockUiHost::fresh();
+    let id = host
+        .open_window(WindowKind::LittleArdia, Some("https://news.example/story"))
+        .expect("a little window");
+    let shared: Arc<dyn UiHost> = host;
+    let little = cx
+        .update(|cx| {
+            crate::open_little_ardia_window(
+                shared,
+                crate::OpenWindowTarget {
+                    window_id: id,
+                    ..crate::OpenWindowTarget::default()
+                },
+                cx,
+            )
+        })
+        .expect("little ardia opens")
+        .downcast::<crate::little_ardia::LittleArdiaWindowView>()
+        .expect("little view");
+    let window: gpui::AnyWindowHandle = little.into();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(640.0)));
+    visual.simulate_scale_factor_change(1.0);
+    little
+        .update(cx, |_, window, cx| {
+            window.refresh();
+            cx.notify();
+        })
+        .expect("little ardia stays open");
+    visual.run_until_parked();
+    let field = visual
+        .debug_bounds("little-ardia-address")
+        .expect("the address field");
+    visual.simulate_click(field.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    let step = std::time::Duration::from_millis(200);
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    crate::sidebar::motion_clock::advance(step);
+    visual.executor().advance_clock(step);
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    let panel = visual
+        .debug_bounds("command-panel")
+        .expect("the command bar opens from the address field");
+    let controls = visual
+        .debug_bounds("little-ardia-window-controls")
+        .expect("the caption controls");
+    assert!(
+        panel.right() <= controls.left(),
+        "the command bar stops before the caption buttons: {panel:?} vs {controls:?}"
+    );
+    for selector in CAPTIONS {
+        let button = visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} stays visible beside the command bar"));
+        assert!(button.right() <= controls.right(), "{selector}");
     }
 }
 

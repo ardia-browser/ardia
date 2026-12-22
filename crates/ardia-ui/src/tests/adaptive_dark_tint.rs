@@ -29,6 +29,10 @@ fn show_site(browser: &Browser, cx: &mut TestAppContext, url: &str, tint: RgbaCo
 }
 
 fn active_ink(browser: &Browser, cx: &mut TestAppContext) -> ToolbarInk {
+    toolbar_ink(browser, cx, false)
+}
+
+fn toolbar_ink(browser: &Browser, cx: &mut TestAppContext, through_wallpaper: bool) -> ToolbarInk {
     browser.view(cx, |view| {
         let state = browser.state();
         let window = state.window(browser.window.as_str()).expect("window");
@@ -51,7 +55,11 @@ fn active_ink(browser: &Browser, cx: &mut TestAppContext) -> ToolbarInk {
             sections: &sections,
             toast_focus: None,
         };
-        ink_for(&c, Some(&tab))
+        if through_wallpaper {
+            ink_for(&c.ink(), Some(&tab))
+        } else {
+            ink_for(&c, Some(&tab))
+        }
     })
 }
 
@@ -132,4 +140,43 @@ fn a_light_app_appearance_leaves_the_light_toolbar_alone(cx: &mut TestAppContext
     set(&browser, cx, "adaptiveDarkMode", serde_json::json!(true));
     show_site(&browser, cx, LIGHT_SITE, RgbaColor::WHITE);
     assert!(fill_is_light(&active_ink(&browser, cx)));
+}
+
+#[gpui::test]
+fn a_reader_toolbar_follows_the_app_appearance_under_a_dark_wallpaper_tint(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    set(&browser, cx, "appearance", serde_json::json!("light"));
+    set(&browser, cx, "extendWebsiteColor", serde_json::json!(true));
+    show_site(&browser, cx, LIGHT_SITE, RgbaColor::WHITE);
+    browser.host.set_reader(
+        browser.active(),
+        crate::pages::reader::ReaderStatus {
+            available: true,
+            active: true,
+        },
+    );
+    let host: Arc<dyn crate::host::UiHost> = browser.host.clone();
+    let profile = browser.profile();
+    cx.update(|cx| {
+        crate::wallpaper::change(
+            &host,
+            &profile,
+            |prefs| {
+                prefs.mode = crate::wallpaper::Mode::Solid;
+                prefs.tint = Some(0x000000);
+                prefs.window_background = true;
+                prefs.match_colors = false;
+            },
+            cx,
+        )
+    });
+    browser.redraw(cx);
+    assert!(browser.view(cx, |view| view.look.ink().dark));
+    let light_reader = Some(crate::primitives::theme_bridge::hsla(
+        crate::pages::reader::reader_ground(false).opaque(),
+    ));
+    assert_eq!(toolbar_ink(&browser, cx, true).fill, light_reader);
+    assert_eq!(toolbar_ink(&browser, cx, false).fill, light_reader);
 }

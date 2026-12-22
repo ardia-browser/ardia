@@ -374,6 +374,9 @@ pub fn collapsed_bar(
                         |this| {
                             this.rounded_t(px(c.layout.frame.radius))
                                 .bg(ink.fill.unwrap_or_else(|| c.p.card.alpha(1.0)))
+                                .when(ink.fill.is_none(), |this| {
+                                    this.children(crate::wallpaper::paint::toolbar(c, row_height))
+                                })
                                 .occlude()
                                 .on_hover(move |hovered, window, _| {
                                     with_motion(&leave, |m| {

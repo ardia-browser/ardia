@@ -5673,6 +5673,27 @@ test("every DirectWrite glyph run is placed by its bidi level, so right-to-left 
   }
 });
 
+test("Rust unit tests read crate assets at run time only where every GPUI test runner checks them out", () => {
+  const workflow = read(".github/workflows/gpui.yml");
+  const lists = [...workflow.matchAll(/(?:sparse-checkout|WINDOWS_SOURCES): \|\n((?:[ \t]+\S[^\n]*\n)+)/g)]
+    .map((match) => match[1].split("\n").map((line) => line.trim()))
+    .filter((lines) => lines.includes("/crates/*/src/"));
+  assert.ok(lists.length >= 2, "the Linux and Windows test runners list their sparse sources");
+  const served = (crate) => lists.every((lines) => lines.includes(`/crates/${crate}/assets/`));
+  const crates = readdirSync(join(root, "crates"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && existsSync(join(root, "crates", entry.name, "src")))
+    .map((entry) => entry.name);
+  const offenders = crates.flatMap((crate) =>
+    files(`crates/${crate}/src`, (path) => path.endsWith(".rs")).flatMap((path) => {
+      const text = withoutComments(read(path));
+      return [...text.matchAll(/env!\("CARGO_MANIFEST_DIR"\)[^;]*?["/]assets\//g)]
+        .filter((match) => !/include_(?:bytes|str)!\(\s*(?:concat!\(\s*)?$/.test(text.slice(Math.max(0, match.index - 40), match.index)))
+        .filter(() => !served(crate))
+        .map((match) => `${path}:${text.slice(0, match.index).split("\n").length}`);
+    }));
+  assert.deepEqual(offenders, [], "embed the fixture with include_bytes! or add /crates/<crate>/assets/ to every GPUI test checkout");
+});
+
 test("the Mac Peek's Genie plays the numbers spec/peek-motion.md gives it", () => {
   const genie = readFileSync(join(root, "crates/ardia-ui/src/content/peek_genie.rs"), "utf8");
   const motion = readFileSync(join(root, "crates/ardia-ui/src/content/peek_motion.rs"), "utf8");

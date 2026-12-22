@@ -1049,7 +1049,7 @@ fn card_for(c: &Chrome, tab: &Arc<Tab>) -> Option<AnyElement> {
             let measured = with_state(key, |s| s.card);
             let origin = [x / scale, y / scale];
             let frame = super::peek_backdrop::measured_panel(measured, origin, width);
-            let body = crate::chrome_surfaces::hover(c, &tab.id, tab_card(c, tab));
+            let body = crate::chrome_surfaces::hover(&surface, &tab.id, tab_card(&surface, tab));
             sidebar_surface(panel, c, frame, body)
         }
     };

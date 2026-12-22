@@ -136,12 +136,14 @@ pub fn ink(c: &Chrome) -> ToolbarInk {
 }
 
 pub fn ink_for(c: &Chrome, tab: Option<&Tab>) -> ToolbarInk {
-    let p = c.p;
+    let p = c.toolbar_palette();
     let site = tab
         .filter(|tab| c.state.settings.extend_website_color && !tab.url.is_empty())
         .and_then(|tab| {
             if c.host.reader_status(&tab.id).active {
-                Some(crate::pages::reader::reader_ground(c.look.dark))
+                Some(crate::pages::reader::reader_ground(
+                    c.look.app_dark(c.state),
+                ))
             } else {
                 ardia_state::adaptive_dark::page_tint(c.state, tab, c.look.app_dark(c.state))
             }
@@ -1979,15 +1981,8 @@ pub fn lower_pane(c: &Chrome, tab: &TabId, rect: Rect, content: AnyElement) -> A
     div()
         .size_full()
         .relative()
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .top(px(bar))
-                .bottom_0()
-                .child(content),
-        )
+        .children(crate::wallpaper::paint::toolbar(c, bar))
+        .child(div().absolute().inset_0().top(px(bar)).child(content))
         .child(pane_bar(
             c,
             PaneBar {

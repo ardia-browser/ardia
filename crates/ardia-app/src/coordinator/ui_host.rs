@@ -12,15 +12,15 @@ use ardia_ui::host_data::{
 use ardia_ui::{HostCommand, HostTabView, UiHost, UtilityWindowKind};
 use gpui::AnyWindowHandle;
 
+use crate::plugins::v3::settings_route::Route;
+
 use super::{AppCoordinator, PAGE_DRAW_STATE_SCRIPT, ShellEffect, platform, top_app};
 
-fn plugin_route(
-    v3: Option<&Arc<crate::plugins::v3::Manager>>,
-) -> crate::plugins::v3::settings_route::Route<'_> {
-    crate::plugins::v3::settings_route::Route { v3 }
-}
-
 impl UiHost for AppCoordinator {
+    fn wallpapers(&self) -> &Arc<ardia_ui::wallpaper::Wallpapers> {
+        &self.wallpapers
+    }
+
     fn store(&self) -> &Arc<BrowserStore> {
         &self.store
     }
@@ -680,7 +680,7 @@ impl UiHost for AppCoordinator {
 
     fn plugin_rows(&self) -> Vec<ardia_ui::host::PluginRow> {
         let v3 = self.plugins_v3();
-        let route = plugin_route(v3.as_ref());
+        let route = Route { v3: v3.as_ref() };
         route
             .user_plugins()
             .into_iter()
@@ -696,7 +696,7 @@ impl UiHost for AppCoordinator {
     fn turn_plugin_off(&self, name: String) {
         let controls = self.is_control_plugin(&name);
         let v3 = self.plugins_v3();
-        plugin_route(v3.as_ref()).turn_off(&name);
+        Route { v3: v3.as_ref() }.turn_off(&name);
         if controls {
             self.stop_program_control_now();
         }
@@ -712,19 +712,19 @@ impl UiHost for AppCoordinator {
                 self.sync_control_server();
             }
         } else {
-            plugin_route(v3.as_ref()).turn_on(&name, &reviewed);
+            Route { v3: v3.as_ref() }.turn_on(&name, &reviewed);
         }
         self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
     }
 
     fn plugin_programs(&self) -> Vec<ardia_ui::plugins::model::PluginPrograms> {
         let v3 = self.plugins_v3();
-        plugin_route(v3.as_ref()).plugin_programs()
+        Route { v3: v3.as_ref() }.plugin_programs()
     }
 
     fn relink_programs(&self, plugin: &str) -> Result<(), String> {
         let v3 = self.plugins_v3();
-        let outcome = plugin_route(v3.as_ref()).relink_programs(plugin);
+        let outcome = Route { v3: v3.as_ref() }.relink_programs(plugin);
         self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
         outcome
     }
@@ -1453,7 +1453,7 @@ impl UiHost for AppCoordinator {
 
     fn plugin_detail(&self, name: &str) -> Option<ardia_ui::host::PluginDetail> {
         let v3 = self.plugins_v3();
-        let mut detail = plugin_route(v3.as_ref()).detail(name)?;
+        let mut detail = Route { v3: v3.as_ref() }.detail(name)?;
         if name == crate::plugins::v3::CONTROL_PLUGIN && detail.official {
             let control_on = self.program_control_on();
             if control_on && !detail.enabled && !detail.active && detail.problems.is_empty() {
@@ -1472,7 +1472,7 @@ impl UiHost for AppCoordinator {
         name: &str,
     ) -> Option<ardia_ui::plugins::model::RemovalIdentity> {
         let v3 = self.plugins_v3();
-        plugin_route(v3.as_ref()).removal_identity(name)
+        Route { v3: v3.as_ref() }.removal_identity(name)
     }
 
     fn remove_confirmed_plugin(
@@ -1482,7 +1482,7 @@ impl UiHost for AppCoordinator {
     ) -> ardia_ui::plugins::model::PluginRemoval {
         let controls = self.is_control_plugin(name);
         let v3 = self.plugins_v3();
-        let removal = plugin_route(v3.as_ref()).remove(name, confirmed);
+        let removal = Route { v3: v3.as_ref() }.remove(name, confirmed);
         if removal.removed && controls {
             self.stop_program_control_now();
         }
@@ -1563,7 +1563,7 @@ impl UiHost for AppCoordinator {
 
     fn linked_programs(&self, plugin: String) -> Vec<ardia_ui::host::LinkedProgram> {
         let v3 = self.plugins_v3();
-        plugin_route(v3.as_ref()).linked_programs(&plugin)
+        Route { v3: v3.as_ref() }.linked_programs(&plugin)
     }
 
     fn extensions(&self, window_id: &WindowId) -> ExtensionList {

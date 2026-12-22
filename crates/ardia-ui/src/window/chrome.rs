@@ -144,6 +144,19 @@ impl<'a> Chrome<'a> {
         }
     }
 
+    pub(crate) fn toolbar_palette(&self) -> &Palette {
+        if self
+            .look
+            .wallpaper
+            .as_ref()
+            .is_some_and(|layer| layer.tint.is_some())
+        {
+            &self.look.ink().p
+        } else {
+            self.p
+        }
+    }
+
     pub fn surface(&self) -> Chrome<'a> {
         let look = self.look.surface();
         Chrome {

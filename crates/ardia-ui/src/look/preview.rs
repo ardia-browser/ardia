@@ -21,6 +21,19 @@ impl Look {
             *cached = None;
             return;
         };
+        if self
+            .wallpaper
+            .as_ref()
+            .is_some_and(|layer| layer.background.theme.is_some())
+        {
+            *cached = None;
+            return;
+        }
+        let wallpaper = |look: &Look| {
+            look.wallpaper
+                .as_ref()
+                .map(|layer| (layer.background.clone(), layer.tint.is_some()))
+        };
         let adaptive = state.settings.adapt_text_to_color;
         let tint = shown.look.look.opaque_tint(shown.dark);
         let matches = |look: &Look| {
@@ -34,10 +47,9 @@ impl Look {
             *cached = None;
             return;
         }
-        if cached
-            .as_deref()
-            .is_some_and(|look| look.key.same(&self.key) && matches(look))
-        {
+        if cached.as_deref().is_some_and(|look| {
+            look.key.same(&self.key) && matches(look) && wallpaper(look) == wallpaper(self)
+        }) {
             return;
         }
         let source = if state.settings.spaces_follow_appearance {
@@ -49,12 +61,11 @@ impl Look {
         if self.high_contrast {
             theme = theme.high_contrast();
         }
-        *cached = Some(Box::new(Self::with_theme(
-            state,
-            self.key.clone(),
-            theme,
-            false,
-        )));
+        let mut preview = Self::with_theme(state, self.key.clone(), theme, false);
+        if let Some(layer) = &self.wallpaper {
+            preview.attach_wallpaper(state, layer.background.clone(), layer.tint.is_some());
+        }
+        *cached = Some(Box::new(preview));
     }
 
     pub fn profile_accent(&self) -> Hsla {
@@ -190,6 +201,65 @@ mod tests {
             crate::theme_editor::LiveTheme::clear(owner, cx);
             look.preview_chrome(&state, cx, &mut cached);
             assert!(cached.is_none(), "the preview ends with the drag");
+        });
+    }
+
+    #[gpui::test]
+    fn dragging_a_theme_control_keeps_the_new_tab_wallpaper(cx: &mut gpui::TestAppContext) {
+        let host = crate::mock::MockUiHost::fresh();
+        let profile = host.store().snapshot().last_active_profile();
+        let state = host.store().snapshot();
+        let backdrop = |matched: bool| crate::wallpaper::Backdrop {
+            image: None,
+            size: (1, 1),
+            color: 0x14161b,
+            contain: false,
+            frame: crate::wallpaper::Frame::default(),
+            window_background: true,
+            tint: None,
+            strength: 0.76,
+            theme: matched.then(|| Arc::new(crate::theme_editor::image_theme([0x14161b; 2], true))),
+        };
+        let source = if state.settings.spaces_follow_appearance {
+            LookSource::App
+        } else {
+            LookSource::Own
+        };
+        let app_dark = state.app_dark(true);
+        let mut draft = crate::theme_editor::preset_starting_theme(ardia_theme::RgbaColor::WHITE);
+        draft.look.intensity = 0.8;
+        let draft = Arc::new(draft);
+        let subject = gpui::SharedString::from(profile.as_str().to_owned());
+        cx.update(|cx| {
+            let owner = cx.new(|_| ()).entity_id();
+            crate::theme_editor::LiveTheme::show(
+                owner,
+                &subject,
+                Arc::clone(&draft),
+                draft.shown(app_dark, source),
+                cx,
+            );
+            let mut look = Look::new(&state, "", WindowAppearance::Dark);
+            look.sync_wallpaper(&state, "", Some(backdrop(false)), false);
+            let mut cached = None;
+            look.preview_chrome(&state, cx, &mut cached);
+            let preview = cached.as_deref().expect("the draft previews the chrome");
+            let layer = preview
+                .wallpaper
+                .as_ref()
+                .expect("the wallpaper stays up while the control is dragged");
+            assert!(layer.background == backdrop(false));
+            let (ink, tint) =
+                crate::wallpaper::paint::chrome_theme(&preview.theme, &backdrop(false), false);
+            assert_eq!(layer.tint, Some(tint), "the tint follows the draft");
+            assert_eq!(preview.ink().theme.roles.text_tab, ink.roles.text_tab);
+            look.sync_wallpaper(&state, "", Some(backdrop(true)), false);
+            look.preview_chrome(&state, cx, &mut cached);
+            assert!(
+                cached.is_none(),
+                "a wallpaper that sets the window's colors keeps them while the profile theme is edited"
+            );
+            crate::theme_editor::LiveTheme::clear(owner, cx);
         });
     }
 }

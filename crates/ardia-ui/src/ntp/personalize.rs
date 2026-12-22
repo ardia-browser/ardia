@@ -1,3 +1,6 @@
+mod background;
+mod panel;
+
 use crate::primitives::a11y::Accessible;
 use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
@@ -24,13 +27,13 @@ pub const GLYPH: f32 = bar_button::ICON_GLYPH;
 pub const GLYPH_DROP: f32 = 1.5;
 pub const PANEL_WIDTH: f32 = 432.0;
 pub const PANEL_PRIORITY: usize = 3;
-pub const PANEL_GAP_ABOVE_BUTTON: f32 = space::M;
 pub const PANEL_PAD: f32 = ardia_theme::tokens::space::XL;
 pub const LAYOUT_PREVIEW: f32 = 64.0;
 pub const SIDE: &str = "Sidebar on the";
 
 struct PersonalizeUi {
     open: bool,
+    background: bool,
     selected: usize,
     focus: gpui::FocusHandle,
 }
@@ -46,6 +49,8 @@ pub fn open_on_launch(cx: &mut App) {
 #[derive(IntoElement)]
 pub struct PersonalizeCorner {
     window: WindowId,
+    page: crate::window::layout::Rect,
+    window_aspect: f32,
     profile: Option<ProfileId>,
     chosen: Option<ProfileColor>,
     stored: Option<ardia_theme::ProfileTheme>,
@@ -55,12 +60,17 @@ pub struct PersonalizeCorner {
     side: SidebarSide,
     app_dark: bool,
     follows_app: bool,
+    plate: Option<gpui::Hsla>,
     p: Palette,
     emit: Emit,
 }
 
 impl PersonalizeCorner {
-    pub fn new(c: &Chrome) -> Self {
+    fn panel_width(&self) -> f32 {
+        (self.page.w - INSET * 2.).clamp(0., PANEL_WIDTH)
+    }
+
+    pub fn new(c: &Chrome, page: crate::window::layout::Rect) -> Self {
         let profile = c.window.profile_id.clone();
         let shown = c.state.profile(profile.as_str());
         let stored = shown.and_then(|p| p.theme.as_deref().cloned());
@@ -71,6 +81,8 @@ impl PersonalizeCorner {
             .map(|shown| shown.color.preset());
         PersonalizeCorner {
             window: c.window.id.clone(),
+            page,
+            window_aspect: c.layout.width / c.layout.height.max(1.),
             profile: c.state.profile(profile.as_str()).map(|_| profile),
             chosen,
             stored,
@@ -80,6 +92,11 @@ impl PersonalizeCorner {
             side: c.state.settings.sidebar_side,
             app_dark: c.look.app_dark(c.state),
             follows_app: c.state.settings.spaces_follow_appearance,
+            plate: c
+                .look
+                .wallpaper
+                .as_ref()
+                .map(|_| gpui::Hsla { a: 1., ..c.p.card }),
             p: *c.p,
             emit: c.emit.clone(),
         }
@@ -466,64 +483,6 @@ fn theme_editor(
     .render()
 }
 
-fn panel(
-    corner: &PersonalizeCorner,
-    height: gpui::Pixels,
-    selected: usize,
-    ui: gpui::Entity<PersonalizeUi>,
-    focus: gpui::FocusHandle,
-    close: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let p = &corner.p;
-    let catcher = crate::primitives::controls::PushButton::press_target(
-        "personalize-catcher",
-        "Close Personalize",
-        move |_, window, cx| {
-            cx.stop_propagation();
-            close(window, cx);
-        },
-    )
-    .absolute()
-    .inset_0()
-    .occlude();
-    let sheet = p
-        .popover_panel("personalize-panel", radius::card())
-        .debug_selector(|| "personalize-panel".into())
-        .absolute()
-        .right(px(INSET))
-        .bottom(px(INSET + BUTTON + PANEL_GAP_ABOVE_BUTTON))
-        .w(px(PANEL_WIDTH))
-        .occlude()
-        .track_focus(&focus)
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            if !window.default_prevented() && focus.contains_focused(window, cx) {
-                window.focus(&focus, cx);
-            }
-            cx.stop_propagation();
-        })
-        .child(
-            div()
-                .id("personalize-scroll")
-                .max_h(height - px(INSET * 2. + BUTTON + PANEL_GAP_ABOVE_BUTTON))
-                .overflow_y_scroll()
-                .child(
-                    div()
-                        .p(px(PANEL_PAD))
-                        .flex()
-                        .flex_col()
-                        .gap(px(PANEL_PAD))
-                        .child(theme_editor(corner, selected, ui))
-                        .child(tab_position(corner)),
-                ),
-        );
-    div()
-        .absolute()
-        .inset_0()
-        .child(catcher)
-        .child(sheet)
-        .into_any_element()
-}
-
 impl RenderOnce for PersonalizeCorner {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(
@@ -534,29 +493,55 @@ impl RenderOnce for PersonalizeCorner {
             cx,
             |_, cx| PersonalizeUi {
                 open: cx.has_global::<OpenOnLaunch>(),
+                background: false,
                 selected: 0,
                 focus: cx.focus_handle(),
             },
         );
         let open = state.read(cx).open;
-        let selected = state.read(cx).selected;
-        let panel_focus = state.read(cx).focus.clone();
         let editor_ui = state.clone();
         let p = self.p;
         let toggle = state.clone();
         let close = state;
-        let glyph = if open { p.icon } else { p.text_tertiary };
+        let glyph = if open || self.plate.is_some() {
+            p.icon
+        } else {
+            p.text_tertiary
+        };
+        let button = IconButton::toolbar_surface(
+            "ntp-customize",
+            "Personalize",
+            BUTTON,
+            capsule(BUTTON),
+            open,
+            &p,
+        )
+        .aria_expanded(open)
+        .debug_selector(|| "ntp-customize".into())
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            toggle.update(cx, |open, cx| {
+                open.open = !open.open;
+                open.background = false;
+                cx.notify();
+            })
+        })
+        .tooltip(tooltip("Personalize".into(), &p))
+        .child(icon(Icon::Palette, GLYPH, glyph));
+        let height = window.viewport_size().height;
         div()
             .absolute()
             .inset_0()
             .when(open, |this| {
                 this.child(
-                    gpui::deferred(panel(
+                    gpui::deferred(panel::panel(
                         &self,
-                        window.viewport_size().height,
-                        selected,
+                        height,
                         editor_ui,
-                        panel_focus,
+                        window,
+                        cx,
                         move |_, cx| {
                             close.update(cx, |open, cx| {
                                 open.open = false;
@@ -568,30 +553,13 @@ impl RenderOnce for PersonalizeCorner {
                 )
             })
             .child(
-                IconButton::toolbar_surface(
-                    "ntp-customize",
-                    "Personalize",
-                    BUTTON,
-                    capsule(BUTTON),
-                    open,
-                    &p,
-                )
-                .aria_expanded(open)
-                .debug_selector(|| "ntp-customize".into())
-                .absolute()
-                .right(px(INSET))
-                .bottom(px(INSET - GLYPH_DROP))
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    toggle.update(cx, |open, cx| {
-                        open.open = !open.open;
-                        cx.notify();
-                    })
-                })
-                .tooltip(tooltip("Personalize".into(), &p))
-                .child(icon(Icon::Palette, GLYPH, glyph)),
+                div()
+                    .absolute()
+                    .right(px(INSET))
+                    .bottom(px(INSET - GLYPH_DROP))
+                    .rounded(px(capsule(BUTTON)))
+                    .when_some(self.plate, |plate, card| plate.bg(card))
+                    .child(button),
             )
             .into_any_element()
     }

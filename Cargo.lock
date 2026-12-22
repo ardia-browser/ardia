@@ -900,6 +900,7 @@ dependencies = [
  "anyhow",
  "ardia-dev-dylib",
  "ardia-engine",
+ "ardia-fs",
  "ardia-profile",
  "ardia-shell",
  "ardia-state",

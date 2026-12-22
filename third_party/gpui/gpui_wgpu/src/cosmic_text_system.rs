@@ -1,3 +1,4 @@
+use crate::fast::glyph_raster::{GlyphFace, GlyphRasterizer};
 use anyhow::{Context as _, Ok, Result};
 use collections::HashMap;
 use cosmic_text::{
@@ -6,22 +7,21 @@ use cosmic_text::{
 };
 use gpui::{
     Bounds, DevicePixels, FallbackFontClass, Font, FontFallbacks, FontFeatures, FontId,
-    FontMetrics, FontRun, GlyphId, IsZero as _, LineLayout, MissingGlyph, MissingGlyphSink, Pixels,
-    PlatformTextSystem, RenderGlyphParams, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ShapedGlyph,
-    ShapedRun, SharedString, Size, TextRenderingMode, point, size,
+    FontMetrics, FontRun, GlyphId, LineLayout, MissingGlyph, MissingGlyphSink, Pixels,
+    PlatformTextSystem, RenderGlyphParams, ShapedGlyph, ShapedRun, SharedString, Size,
+    TextRenderingMode, point, size,
 };
 
 use itertools::Itertools;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use smallvec::SmallVec;
 use std::{borrow::Cow, ops::Range, sync::Arc};
-use swash::{
-    scale::{Render, ScaleContext, Source, StrikeWith},
-    zeno::{Format, Vector},
-};
 use unicode_segmentation::UnicodeSegmentation;
 
-pub struct CosmicTextSystem(pub(crate) RwLock<CosmicTextSystemState>); // crate::fast::synthetic_italic's tests read the state
+pub struct CosmicTextSystem(
+    pub(crate) RwLock<CosmicTextSystemState>,
+    pub(crate) Mutex<GlyphRasterizer>,
+);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct FontKey {
@@ -49,8 +49,6 @@ struct LoadedFontKey {
 pub(crate) struct CosmicTextSystemState {
     pub(crate) font_system: FontSystem,
     scratch: ShapeBuffer,
-    swash_scale_context: ScaleContext,
-    pending_glyph_image: Option<(RenderGlyphParams, swash::scale::image::Image)>,
     /// Contains all already loaded fonts, including all faces. Indexed by `FontId`.
     pub(crate) loaded_fonts: Vec<LoadedFont>,
     loaded_font_ids_by_key: HashMap<LoadedFontKey, FontId>,
@@ -195,21 +193,22 @@ impl CosmicTextSystem {
     }
 
     pub fn with_font_system(font_system: FontSystem, system_font_fallback: &str) -> Self {
-        Self(RwLock::new(CosmicTextSystemState {
-            font_system,
-            scratch: ShapeBuffer::default(),
-            swash_scale_context: ScaleContext::new(),
-            pending_glyph_image: None,
-            loaded_fonts: Vec::new(),
-            loaded_font_ids_by_key: HashMap::default(),
-            variable_fonts: HashMap::default(),
-            fallback_faces: HashMap::default(),
-            synthetic_italic: crate::fast::synthetic_italic::Twins::default(),
-            font_ids_by_family_cache: HashMap::default(),
-            system_font_fallback: system_font_fallback.to_string(),
-            missing_glyph_sink: None,
-            color_emoji_font: None,
-        }))
+        Self(
+            RwLock::new(CosmicTextSystemState {
+                font_system,
+                scratch: ShapeBuffer::default(),
+                loaded_fonts: Vec::new(),
+                loaded_font_ids_by_key: HashMap::default(),
+                variable_fonts: HashMap::default(),
+                fallback_faces: HashMap::default(),
+                synthetic_italic: crate::fast::synthetic_italic::Twins::default(),
+                font_ids_by_family_cache: HashMap::default(),
+                system_font_fallback: system_font_fallback.to_string(),
+                missing_glyph_sink: None,
+                color_emoji_font: None,
+            }),
+            Mutex::new(GlyphRasterizer::new()),
+        )
     }
 
     pub fn new_without_system_fonts(system_font_fallback: &str) -> Self {
@@ -316,7 +315,8 @@ impl PlatformTextSystem for CosmicTextSystem {
     }
 
     fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-        self.0.write().raster_bounds(params)
+        let face = self.0.read().glyph_face(params);
+        self.1.lock().raster_bounds(&face, params)
     }
 
     fn rasterize_glyph(
@@ -324,7 +324,8 @@ impl PlatformTextSystem for CosmicTextSystem {
         params: &RenderGlyphParams,
         raster_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
-        self.0.write().rasterize_glyph(params, raster_bounds)
+        let face = self.0.read().glyph_face(params);
+        self.1.lock().rasterize(&face, params, raster_bounds)
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
@@ -725,107 +726,21 @@ impl CosmicTextSystemState {
         }
     }
 
-    fn raster_bounds(&mut self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-        let image = self.render_glyph_image(params)?;
-        let bounds = Bounds {
-            origin: point(image.placement.left.into(), (-image.placement.top).into()),
-            size: size(image.placement.width.into(), image.placement.height.into()),
-        };
-        self.pending_glyph_image = (!bounds.is_zero() && image.data.capacity() <= 1024 * 1024)
-            .then(|| (params.clone(), image));
-        Ok(bounds)
-    }
-
-    #[profiling::function]
-    fn rasterize_glyph(
-        &mut self,
-        params: &RenderGlyphParams,
-        glyph_bounds: Bounds<DevicePixels>,
-    ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
-        if glyph_bounds.size.width.0 == 0 || glyph_bounds.size.height.0 == 0 {
-            anyhow::bail!("glyph bounds are empty");
+    fn glyph_face(&self, params: &RenderGlyphParams) -> GlyphFace {
+        let loaded = self.loaded_font(params.font_id);
+        GlyphFace {
+            font: Arc::clone(&loaded.font),
+            emoji_index: if params.is_emoji {
+                self.font_system
+                    .db()
+                    .face(loaded.font.id())
+                    .map(|face| face.index)
+            } else {
+                None
+            },
+            coords: loaded.coords.clone(),
+            slanted: self.synthetic_italic.is_twin(params.font_id),
         }
-
-        let mut image = match self.pending_glyph_image.take_if(|(key, _)| key == params) {
-            Some((_, image)) => image,
-            None => self.render_glyph_image(params)?,
-        };
-        let bitmap_size = glyph_bounds.size;
-        match image.content {
-            swash::scale::image::Content::Color | swash::scale::image::Content::SubpixelMask => {
-                // Convert from RGBA to BGRA.
-                for pixel in image.data.chunks_exact_mut(4) {
-                    pixel.swap(0, 2);
-                }
-                Ok((bitmap_size, image.data))
-            }
-            swash::scale::image::Content::Mask => {
-                if params.subpixel_rendering {
-                    // We must always return RGBA data when subpixel rendering is requested.
-                    let expanded = image.data.iter().flat_map(|&a| [a, a, a, a]).collect();
-                    Ok((bitmap_size, expanded))
-                } else {
-                    Ok((bitmap_size, image.data))
-                }
-            }
-        }
-    }
-
-    fn render_glyph_image(
-        &mut self,
-        params: &RenderGlyphParams,
-    ) -> Result<swash::scale::image::Image> {
-        let loaded_font = &self.loaded_fonts[params.font_id.0];
-        let font_ref = loaded_font.font.as_swash();
-        let pixel_size = f32::from(params.font_size);
-
-        let subpixel_offset = Vector::new(
-            params.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32 / params.scale_factor,
-            params.subpixel_variant.y as f32 / SUBPIXEL_VARIANTS_Y as f32 / params.scale_factor,
-        );
-
-        if params.is_emoji // crate::fast::colr_v1 draws the COLRv1 emoji swash leaves blank
-            && let Some(image) =
-                crate::fast::colr_v1::for_params(&loaded_font.font, self.font_system.db(), params)
-        {
-            return Ok(image);
-        }
-
-        let mut scaler = self
-            .swash_scale_context
-            .builder(font_ref)
-            .size(pixel_size * params.scale_factor)
-            .normalized_coords(&loaded_font.coords)
-            .hint(true)
-            .build();
-
-        let sources: &[Source] = if params.is_emoji {
-            &[
-                Source::ColorOutline(0),
-                Source::ColorBitmap(StrikeWith::BestFit),
-                Source::Outline,
-            ]
-        } else {
-            &[Source::Bitmap(StrikeWith::ExactSize), Source::Outline]
-        };
-
-        let sources =
-            crate::fast::synthetic_italic::sources(&self.synthetic_italic, params, sources);
-        let mut renderer = Render::new(sources);
-        if params.subpixel_rendering {
-            // There seems to be a bug in Swash where the B and R values are swapped.
-            renderer
-                .format(Format::subpixel_bgra())
-                .offset(subpixel_offset);
-        } else {
-            renderer.format(Format::Alpha).offset(subpixel_offset);
-        }
-        crate::fast::synthetic_italic::slant(&self.synthetic_italic, params, &mut renderer);
-
-        let glyph_id: u16 = params.glyph_id.0.try_into()?;
-        renderer
-            .render(&mut scaler, glyph_id)
-            .with_context(|| format!("unable to render glyph via swash for {params:?}"))
     }
 
     /// This is used when cosmic_text has chosen a fallback font instead of using the requested
@@ -1765,8 +1680,7 @@ mod tests {
             system.glyph_raster_bounds(&params(n))?;
         }
         assert_eq!(system.rasterize_glyph(&first, bounds)?, expected);
-        let state = system.0.read();
-        assert_eq!(state.pending_glyph_image.as_ref().unwrap().0, params(128));
+        assert_eq!(system.1.lock().pending_params(), Some(&params(128)));
         Ok(())
     }
 

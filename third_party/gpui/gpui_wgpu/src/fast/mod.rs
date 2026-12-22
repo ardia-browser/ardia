@@ -19,6 +19,7 @@ pub(crate) mod emoji_fonts;
 pub(crate) mod error_scopes;
 pub(crate) mod frame;
 pub(crate) mod globals;
+pub(crate) mod glyph_raster;
 pub(crate) mod layers;
 pub(crate) mod limits;
 pub(crate) mod pass_state;

@@ -1808,8 +1808,8 @@ test("GPUI WGPU frame completion is independent of the queue submission index", 
 test("GPUI text caches bound raster keys, idle wrappers and character widths", () => {
   const text = production(read("third_party/gpui/gpui/src/text_system.rs"));
   const wrapper = production(read("third_party/gpui/gpui/src/text_system/line_wrapper.rs"));
-  const wgpu = production(read("third_party/gpui/gpui_wgpu/src/cosmic_text_system.rs"));
-  assert.match(wgpu, /pending_glyph_image:\s*Option<\(RenderGlyphParams,/);
+  const raster = production(read("third_party/gpui/gpui_wgpu/src/fast/glyph_raster.rs"));
+  assert.match(raster, /pending_glyph_image:\s*Option<\(RenderGlyphParams,/);
   assert.match(text, /raster_bounds:\s*RwLock<TextCache<RenderGlyphParams,\s*Bounds<DevicePixels>,\s*MAX_RASTER_BOUNDS>>/);
   assert.match(text, /wrapper_pool:\s*Mutex<TextCache<FontIdWithSize,\s*Option<CharWidthCache>,\s*MAX_WRAPPER_SIZES>>/);
   assert.match(wrapper, /other:\s*TextCache<char,\s*Pixels,\s*\w+>/);
@@ -1835,6 +1835,17 @@ test("Apple glyph rasterization releases the text system lock before CoreGraphic
   const raster = rustFns(text).find((fn) => fn.name === "rasterize_glyph" && /font: &CTFont/.test(fn.body))?.body ?? "";
   assert.match(raster, /\bfont\.draw_glyphs\(/);
   assert.doesNotMatch(raster, /\bself\b|synthetic_italic::sized\(/, "the rasterizer must draw with the kept font and never reach back into the locked state");
+});
+
+test("Linux glyph rasterization releases the text system lock before swash draws", () => {
+  const text = production(read("third_party/gpui/gpui_wgpu/src/cosmic_text_system.rs"));
+  for (const [name, method] of [["glyph_raster_bounds", "raster_bounds"], ["rasterize_glyph", "rasterize"]]) {
+    const body = rustFns(text).find((fn) => fn.name === name)?.body ?? "";
+    assert.match(body, new RegExp(`let face = self\\.0\\.read\\(\\)\\.glyph_face\\(params\\);\\s*self\\.1\\.lock\\(\\)\\.${method}\\(&face,`), `${name} must copy the face under the read guard and drop the guard before drawing`);
+  }
+  assert.doesNotMatch(text, /\bScaleContext\b|\bRender::new\(/, "swash draws in fast/glyph_raster.rs, behind the rasterizer's own lock, never inside the locked text system state");
+  const raster = production(read("third_party/gpui/gpui_wgpu/src/fast/glyph_raster.rs"));
+  assert.doesNotMatch(raster, /CosmicTextSystem/, "the rasterizer must draw from its GlyphFace and never reach back into the locked state");
 });
 
 test("the software window backdrop rasterizes a small fixed grid and batches few swipe rasters", () => {

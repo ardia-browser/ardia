@@ -30,13 +30,12 @@ use tiny_skia::{
 /// Palette index COLR uses for "the current text color".
 const FOREGROUND_PALETTE_INDEX: u16 = 0xFFFF;
 
-/// The hook `render_glyph_image` calls for emoji glyphs.
+/// The hook `GlyphRasterizer::render` calls for emoji glyphs.
 pub(crate) fn for_params(
     font: &cosmic_text::Font,
-    db: &cosmic_text::fontdb::Database,
+    index: u32,
     params: &gpui::RenderGlyphParams,
 ) -> Option<Image> {
-    let index = db.face(font.id())?.index;
     let glyph_id = u16::try_from(params.glyph_id.0).ok()?;
     // Same offset swash gets for every other glyph.
     let offset = (

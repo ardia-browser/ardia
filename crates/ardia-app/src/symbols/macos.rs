@@ -2,7 +2,7 @@ use std::ffi::CString;
 use std::ptr::null_mut;
 
 use ardia_ui::icon_picker::symbols::{SymbolRequest, SymbolWeight};
-use ardia_ui::primitives::symbol_glyphs::{SymbolMask, SymbolRaster, ink_offset};
+use ardia_ui::primitives::symbol_glyphs::{SymbolMask, SymbolRaster, ink_offset, symbol_fit};
 use objc2::encode::{Encode, Encoding};
 use objc2::rc::autoreleasepool;
 use objc2::runtime::{AnyObject, Bool};
@@ -271,6 +271,36 @@ pub fn image_view_ink_width(
     })
 }
 
+fn loses_ink(mask: &SymbolMask, side: f32, scale: f32) -> bool {
+    let wide = mask.pixels_wide as usize;
+    let outside = |pixel: usize, length: f32| {
+        let margin = (length - side) / 2.0;
+        let start = pixel as f32 / scale;
+        start < margin || start + 1.0 / scale > margin + side
+    };
+    mask.alpha.iter().enumerate().any(|(at, &alpha)| {
+        alpha > 0 && (outside(at % wide, mask.width) || outside(at / wide, mask.height))
+    })
+}
+
+unsafe fn uncropped_fit(request: &SymbolRequest<'_>, natural: Size) -> f64 {
+    let side = request.box_size;
+    let fit = symbol_fit(natural.width as f32, natural.height as f32, side, side);
+    if fit >= 1.0 {
+        return 1.0;
+    }
+    let raster = SymbolRaster {
+        name: request.name,
+        point_size: request.point_size,
+        weight: request.weight,
+        scale: PIXEL_SCALE as f32,
+    };
+    match unsafe { draw_mask(&raster, 1.0) } {
+        Some(mask) if !loses_ink(&mask, side, raster.scale) => 1.0,
+        _ => f64::from(fit),
+    }
+}
+
 unsafe fn draw(request: &SymbolRequest<'_>) -> Option<Vec<u8>> {
     unsafe {
         let name = ns_string(request.name);
@@ -298,8 +328,13 @@ unsafe fn draw(request: &SymbolRequest<'_>) -> Option<Vec<u8>> {
         if image.is_null() {
             return None;
         }
-        let glyph: Size = msg_send![image, size];
+        let natural: Size = msg_send![image, size];
         let side = f64::from(request.box_size);
+        let fit = uncropped_fit(request, natural);
+        let glyph = Size {
+            width: natural.width * fit,
+            height: natural.height * fit,
+        };
         let pixels = (side * PIXEL_SCALE).round().max(1.0) as isize;
         let space = ns_string("NSDeviceRGBColorSpace");
         let allocated: *mut AnyObject = msg_send![class!(NSBitmapImageRep), alloc];
@@ -383,7 +418,8 @@ mod tests {
     use crate::symbols::{
         fitted_symbol_mask, ink_width, symbol_image, symbol_mask, tests::request,
     };
-    use ardia_ui::icon_picker::symbols::SymbolWeight;
+    use ardia_ui::content::toolbar::{FIELD_GLYPH, capture_symbol};
+    use ardia_ui::icon_picker::symbols::{SymbolRequest, SymbolWeight};
     use ardia_ui::primitives::symbol_glyphs::SymbolRaster;
     use objc2::runtime::{AnyObject, Imp, Sel};
     use objc2::{class, sel};
@@ -464,6 +500,88 @@ mod tests {
         let image = symbol_image(request("house.fill")).expect("house.fill renders");
         assert!(image.bytes().starts_with(&[0x89, b'P', b'N', b'G']));
         assert!(symbol_image(request("not.a.real.symbol.name")).is_none());
+    }
+
+    #[test]
+    fn address_field_symbols_fit_their_button_without_clipping() {
+        for row in [
+            &ardia_theme::layout::toolbar::COMPACT,
+            &ardia_theme::layout::toolbar::REGULAR,
+        ] {
+            let side = row.field_button;
+            for name in [
+                "translate",
+                capture_symbol(false, true),
+                capture_symbol(true, false),
+                capture_symbol(false, false),
+            ] {
+                let image = symbol_image(SymbolRequest {
+                    name,
+                    point_size: FIELD_GLYPH,
+                    box_size: side,
+                    weight: SymbolWeight::Regular,
+                    rgba: 0xffff_ffff,
+                })
+                .unwrap_or_else(|| panic!("{name} renders"));
+                let pixels = image::load_from_memory(image.bytes())
+                    .expect("a PNG")
+                    .to_rgba8();
+                let wide = pixels.width() as usize;
+                let alpha = pixels.pixels().map(|pixel| pixel[3]).collect::<Vec<_>>();
+                assert!(
+                    alpha
+                        .chunks_exact(wide)
+                        .all(|line| line[0] == 0 && line[wide - 1] == 0),
+                    "{name} touches the side of its {side} pt button"
+                );
+                let ink = ink_width(&alpha, wide, 2.0).expect("ink");
+                let raster = SymbolRaster {
+                    name,
+                    point_size: FIELD_GLYPH,
+                    weight: SymbolWeight::Regular,
+                    scale: 2.0,
+                };
+                let reference = image_view_ink_width(&raster, f64::from(side), f64::from(side))
+                    .expect("AppKit");
+                assert!(
+                    (ink - reference).abs() <= 1.0,
+                    "{name} in {side} pt: {ink} vs AppKit {reference}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn symbols_whose_ink_fits_keep_their_size() {
+        for (name, point_size, side) in [
+            (capture_symbol(true, false), FIELD_GLYPH, 18.0),
+            (capture_symbol(false, true), FIELD_GLYPH, 18.0),
+            ("square.and.arrow.up", 13.0, 16.0),
+        ] {
+            let raster = SymbolRaster {
+                name,
+                point_size,
+                weight: SymbolWeight::Regular,
+                scale: 2.0,
+            };
+            let natural = symbol_mask(&raster).expect("natural size");
+            assert!(natural.width > side || natural.height > side, "{name}");
+            let image = symbol_image(SymbolRequest {
+                name,
+                point_size,
+                box_size: side,
+                weight: SymbolWeight::Regular,
+                rgba: 0xffff_ffff,
+            })
+            .expect("renders");
+            let pixels = image::load_from_memory(image.bytes())
+                .expect("a PNG")
+                .to_rgba8();
+            let alpha = pixels.pixels().map(|pixel| pixel[3]).collect::<Vec<_>>();
+            let drawn = ink_width(&alpha, pixels.width() as usize, 2.0).expect("ink");
+            let whole = ink_width(&natural.alpha, natural.pixels_wide as usize, 2.0).expect("ink");
+            assert!((drawn - whole).abs() <= 0.5, "{name}: {drawn} vs {whole}");
+        }
     }
 
     #[test]

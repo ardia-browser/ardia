@@ -491,7 +491,13 @@ impl AppCoordinator {
             Action::CloseTabsClosedElsewhere { .. } => Action::CloseTabsClosedElsewhere { tabs },
             _ => Action::CloseTabs {
                 tabs,
-                last_closes_window: matches!(action, Action::CloseTabs { last_closes_window: true, .. }),
+                last_closes_window: matches!(
+                    action,
+                    Action::CloseTabs {
+                        last_closes_window: true,
+                        ..
+                    }
+                ),
             },
         };
         let everything = close(expected.to_vec());

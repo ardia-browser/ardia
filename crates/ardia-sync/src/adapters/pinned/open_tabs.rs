@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use ardia_state::actions::Action;
-use ardia_state::groups::{self, ClosedGroupInfo, GroupColor, Groups, TabGroup};
+use ardia_state::groups::{self, GroupColor, Groups, TabGroup};
 use ardia_state::model::{PageKind, TabPage};
 use ardia_state::state::order_sections;
 use ardia_state::sync_engine::canonical;
@@ -209,7 +209,7 @@ pub fn regular_chain(all: &Groups, tab: &str) -> Vec<Arc<TabGroup>> {
 pub struct Pages {
     pub seen: HashMap<String, String>,
     pub from_sync: HashMap<String, HashSet<String>>,
-    pub cleaned_last: HashMap<String, Option<ClosedGroupInfo>>,
+    pub cleaned_last: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -323,28 +323,21 @@ fn switched_later(state: &ScopeState, on: bool, flag: Option<&str>) -> bool {
 }
 
 pub fn cleaned_up_here(s: &BrowserState, profile: &ProfileId) -> HashSet<String> {
-    cleaned_groups(s, profile).into_keys().collect()
-}
-
-fn cleaned_groups(
-    s: &BrowserState,
-    profile: &ProfileId,
-) -> HashMap<String, Option<ClosedGroupInfo>> {
     s.closed
         .cleaned_tabs
         .iter()
         .filter(|c| c.tab.profile_id == *profile)
-        .filter_map(|c| Some((cleaned_key(c)?, c.group.clone())))
+        .filter_map(cleaned_key)
         .collect()
 }
 
-fn still_where_restored(groups: &Groups, tab: &TabId, cleaned: Option<&ClosedGroupInfo>) -> bool {
-    match (groups::innermost_group_of(groups, tab.as_str()), cleaned) {
-        (Some(group), Some(info)) => group == info.id,
-        (Some(_), None) => false,
-        (None, None) => true,
-        (None, Some(info)) => info.auto_ungroup && !groups.contains_key(&info.id),
-    }
+fn still_where_restored(groups: &Groups, copies: &[Arc<Tab>]) -> bool {
+    copies.iter().any(|tab| {
+        tab.live
+            .restored_place
+            .as_ref()
+            .is_some_and(|place| groups::innermost_group_of(groups, tab.id.as_str()) == place.group)
+    })
 }
 
 fn details_wait(
@@ -357,7 +350,7 @@ fn details_wait(
     with_pages(cx, profile, |pages| {
         pages
             .cleaned_last
-            .keys()
+            .iter()
             .any(|key| open_at_extract.contains(key) && !cleaned_now.contains(key))
     })
 }
@@ -484,7 +477,8 @@ fn with_recorded_details(
         let Some(tab) = s.tabs.get(id) else {
             continue;
         };
-        if tab.url == value.u
+        if unloaded(tab)
+            && tab.url == value.u
             && tab.title != value.t
             && let Some(tab) = Arc::make_mut(&mut next.tabs).get_mut(id)
         {
@@ -510,7 +504,7 @@ fn with_recorded_details(
 fn with_restored_details(
     s: &BrowserState,
     profile: &ProfileId,
-    restored: &HashMap<String, (OpenTabValue, Option<ClosedGroupInfo>)>,
+    restored: &HashMap<String, OpenTabValue>,
     group_values: &IndexMap<String, OpenGroupValue>,
 ) -> Option<BrowserState> {
     let local = local_open_tabs(s, profile);
@@ -518,10 +512,8 @@ fn with_restored_details(
         .by_key
         .iter()
         .filter_map(|(key, copies)| Some((copies, restored.get(key)?)))
-        .flat_map(|(copies, (value, cleaned))| {
-            let takes_group = copies
-                .iter()
-                .any(|tab| still_where_restored(&s.groups, &tab.id, cleaned.as_ref()));
+        .flat_map(|(copies, value)| {
+            let takes_group = still_where_restored(&s.groups, copies);
             copies
                 .iter()
                 .map(move |tab| (tab.id.clone(), value, takes_group))
@@ -532,18 +524,17 @@ fn with_restored_details(
 
 fn take_live_details(cx: &CycleContext, profile: &ProfileId, state: &ScopeState) {
     let s = cx.host.state();
-    let cleaned_now = cleaned_groups(&s, profile);
-    let restored: HashMap<String, (OpenTabValue, Option<ClosedGroupInfo>)> =
-        with_pages(cx, profile, |pages| {
-            std::mem::replace(&mut pages.cleaned_last, cleaned_now.clone())
-        })
-        .into_iter()
-        .filter(|(key, _)| !cleaned_now.contains_key(key))
-        .filter_map(|(key, group)| {
-            let record = state.records.get(&format!("{OPEN_TAB}{key}"))?;
-            Some((key, (open_tab_value(Some(&record.v))?, group)))
-        })
-        .collect();
+    let cleaned_now = cleaned_up_here(&s, profile);
+    let restored: HashMap<String, OpenTabValue> = with_pages(cx, profile, |pages| {
+        std::mem::replace(&mut pages.cleaned_last, cleaned_now.clone())
+    })
+    .into_iter()
+    .filter(|key| !cleaned_now.contains(key))
+    .filter_map(|key| {
+        let record = state.records.get(&format!("{OPEN_TAB}{key}"))?;
+        Some((key, open_tab_value(Some(&record.v))?))
+    })
+    .collect();
     if restored.is_empty() {
         return;
     }
@@ -553,8 +544,7 @@ fn take_live_details(cx: &CycleContext, profile: &ProfileId, state: &ScopeState)
         .update_state(|s| (with_restored_details(s, profile, &restored, &groups), ()));
     if installed.is_none() {
         with_pages(cx, profile, |pages| {
-            let waiting = restored.into_iter().map(|(key, (_, group))| (key, group));
-            pages.cleaned_last.extend(waiting);
+            pages.cleaned_last.extend(restored.into_keys());
         });
     }
 }
@@ -623,9 +613,10 @@ fn adopted_tabs(
         .iter()
         .flat_map(|(key, to)| {
             let value = value_of[to.as_str()];
-            local.by_key[key]
-                .iter()
-                .map(move |tab| (tab.id.clone(), value, true))
+            local.by_key[key].iter().map(move |tab| {
+                let ungrouped = groups::innermost_group_of(&s.groups, tab.id.as_str()).is_none();
+                (tab.id.clone(), value, ungrouped)
+            })
         })
         .collect();
     Some(with_recorded_details(&next, &updates, &recorded_groups(state)).unwrap_or(next))
@@ -879,7 +870,7 @@ impl OpenTabsAdapter {
                 }
             }
             for (key, tab) in &local.synced {
-                let details_waiting = pages.cleaned_last.contains_key(key);
+                let details_waiting = pages.cleaned_last.contains(key);
                 if details_waiting && !cleaned_now.contains(key) {
                     continue;
                 }
@@ -1115,8 +1106,12 @@ impl Adapter for OpenTabsAdapter {
     }
 }
 
+fn unloaded(t: &Tab) -> bool {
+    matches!(t.page.kind, PageKind::Idle | PageKind::Asleep)
+}
+
 fn synced(t: &Tab, v: &OpenTabValue) -> Option<Tab> {
-    let unloaded = matches!(t.page.kind, PageKind::Idle | PageKind::Asleep);
+    let unloaded = unloaded(t);
     let mut next = t.clone();
     let mut changed = false;
     if unloaded && t.url != v.u {

@@ -2,7 +2,7 @@ mod snapshot;
 
 pub use snapshot::TabSnapshot;
 
-use crate::ids::{ContainerId, ProfileId, TabId, WindowId};
+use crate::ids::{ContainerId, GroupId, ProfileId, TabId, WindowId};
 use crate::json::{self, Fields};
 use crate::macros::string_enum;
 use crate::model::{LiveItem, Millis, PageEngine, TabPage, TabPin, page_from_disk, pin_from_disk};
@@ -103,6 +103,12 @@ pub struct TabLive {
     pub opened_by_page: bool,
     pub opening_started_at: Option<Millis>,
     pub split_half: SplitHalf,
+    pub restored_place: Option<RestoredPlace>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RestoredPlace {
+    pub group: Option<GroupId>,
 }
 
 mod compare;

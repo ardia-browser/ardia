@@ -12,9 +12,6 @@ impl Tx<'_> {
             .filter(|id| self.s.tabs.contains_key(*id) && !self.s.in_pinned_container(id.as_str()))
             .cloned()
             .collect();
-        if regular.is_empty() {
-            return;
-        }
         self.close_tabs_with_mode(&regular, false, RecordClosed::Elsewhere, &HashSet::new());
     }
 

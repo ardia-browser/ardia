@@ -2580,7 +2580,6 @@ fn a_tab_pinned_during_a_leave_prompt_keeps_the_remote_close_guard() {
             },
             &[pinned.clone(), other.clone()],
             &[],
-            false,
         )
         .expect("the tab that is still unpinned closes");
     assert!(
@@ -2602,7 +2601,6 @@ fn a_tab_pinned_during_a_leave_prompt_keeps_the_remote_close_guard() {
             },
             std::slice::from_ref(&leave),
             std::slice::from_ref(&stay),
-            false,
         )
         .expect("the tab that is leaving still closes");
     assert!(

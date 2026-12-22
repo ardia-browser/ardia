@@ -1138,7 +1138,10 @@ fn a_restored_or_adopted_tab_takes_the_live_records_title_and_group() {
         }
     });
     b.add_regular("wB", "mine", "https://d1.example/");
-    b.edit_tab("mine", |t| t.title = "stale".into());
+    b.edit_tab("mine", |t| {
+        t.title = "stale".into();
+        t.page = TabPage::IDLE;
+    });
     sync_both(&folder, &mut b, &mut a);
     let b_state = b.state();
     let adopted = b_state
@@ -1154,6 +1157,29 @@ fn a_restored_or_adopted_tab_takes_the_live_records_title_and_group() {
     let a_state = a.state();
     assert_eq!(a_state.tabs["d1"].title, "fresh");
     assert_eq!(a_state.group_of("d1").map(|g| g.name.as_str()), Some("Now"));
+}
+
+#[test]
+fn a_tab_opened_in_a_group_here_stays_there_when_it_takes_a_live_record() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("d", 1);
+    create_group(&a, "d1", "Theirs");
+    sync_both(&folder, &mut a, &mut b);
+    b.edit(|s| {
+        Arc::make_mut(&mut s.tabs).shift_remove("d1");
+        Arc::make_mut(&mut s.groups).clear();
+        if let Some(w) = Arc::make_mut(&mut s.windows).get_mut("wB") {
+            Arc::make_mut(w).tab_ids.retain(|id| id.as_str() != "d1");
+        }
+    });
+    b.add_regular("wB", "mine", "https://d1.example/");
+    create_group(&b, "mine", "Ours");
+    sync_both(&folder, &mut b, &mut a);
+    let b_state = b.state();
+    assert_eq!(b_state.tabs["mine"].pin_key(), "d1");
+    assert_eq!(
+        b_state.group_of("mine").map(|g| g.name.as_str()),
+        Some("Ours")
+    );
 }
 
 fn create_group(device: &Device, tab: &str, name: &str) -> GroupId {
@@ -1251,28 +1277,33 @@ fn a_restored_tab_whose_group_is_past_the_depth_limit_joins_the_deepest_one_kept
 }
 
 #[test]
-fn a_restored_tab_that_navigated_keeps_the_new_pages_title() {
-    let (folder, mut a, mut b, _) = open_tabs_with_idle("n", 1);
-    b.dispatch(Action::CleanUpTabs {
-        tabs: vec![TabId::new("n1")],
-    });
-    sync_both(&folder, &mut b, &mut a);
-    b.restore_closed("https://n1.example/", true, "wB");
-    let restored = {
-        let s = b.state();
-        let tab = s.tabs.values().find(|t| t.pin_key() == "n1").unwrap();
-        tab.id.clone()
-    };
-    b.edit_tab(restored.as_str(), |t| {
-        t.url = "https://next.example/".into();
-        t.title = "next".into();
-        t.page = TabPage::LOADED;
-    });
-    b.sync(&folder);
-    assert_eq!(b.state().tabs[&restored].title, "next");
-    let record = b.record(&format!("{OPEN_TAB}n1"));
-    assert_eq!(record["u"], json!("https://next.example/"));
-    assert_eq!(record["t"], json!("next"));
+fn a_restored_tab_that_navigated_or_loaded_keeps_its_pages_title() {
+    for (url, page) in [
+        ("https://next.example/", TabPage::IDLE),
+        ("https://n1.example/", TabPage::LOADED),
+    ] {
+        let (folder, mut a, mut b, _) = open_tabs_with_idle("n", 1);
+        b.dispatch(Action::CleanUpTabs {
+            tabs: vec![TabId::new("n1")],
+        });
+        sync_both(&folder, &mut b, &mut a);
+        b.restore_closed("https://n1.example/", true, "wB");
+        let restored = {
+            let s = b.state();
+            let tab = s.tabs.values().find(|t| t.pin_key() == "n1").unwrap();
+            tab.id.clone()
+        };
+        b.edit_tab(restored.as_str(), |t| {
+            t.url = url.into();
+            t.title = "next".into();
+            t.page = page.clone();
+        });
+        b.sync(&folder);
+        assert_eq!(b.state().tabs[&restored].title, "next");
+        let record = b.record(&format!("{OPEN_TAB}n1"));
+        assert_eq!(record["u"], json!(url));
+        assert_eq!(record["t"], json!("next"));
+    }
 }
 
 #[test]
@@ -1301,6 +1332,11 @@ fn a_restored_tab_is_not_published_until_its_live_details_are_installed() {
 
 #[test]
 fn a_restored_tab_taken_out_of_an_automatic_group_stays_out() {
+    stays_out_of_an_automatic_group(|tab, _| Action::RemoveFromGroups { tabs: vec![tab] });
+    stays_out_of_an_automatic_group(|_, group| Action::Ungroup { group });
+}
+
+fn stays_out_of_an_automatic_group(leave: fn(TabId, GroupId) -> Action) {
     let (folder, mut a, mut b, _) = open_tabs_with_idle("o", 3);
     let group = create_group(&b, "o1", "Opened");
     b.dispatch(Action::AddToGroup {
@@ -1324,11 +1360,9 @@ fn a_restored_tab_taken_out_of_an_automatic_group_stays_out() {
     };
     assert_eq!(
         b.state().group_of(restored.as_str()).map(|g| g.id.clone()),
-        Some(group)
+        Some(group.clone())
     );
-    b.dispatch(Action::RemoveFromGroups {
-        tabs: vec![restored.clone()],
-    });
+    b.dispatch(leave(restored.clone(), group));
     sync_both(&folder, &mut b, &mut a);
     assert!(b.state().group_of(restored.as_str()).is_none());
     assert!(a.state().group_of("o3").is_none());

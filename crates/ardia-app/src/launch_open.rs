@@ -128,6 +128,11 @@ fn launch_window_target(input: &str, search: &str) -> Option<String> {
     crate::links::admit_incoming_url(&ardia_state::omnibox::url::resolve_input(input, search))
 }
 
+enum LaunchSource {
+    LegacySocket,
+    InProcess(ardia_engine::LinkActivation),
+}
+
 #[derive(Default)]
 struct LaunchProgress {
     profile: Option<ProfileId>,
@@ -314,11 +319,15 @@ impl LaunchProgress {
         private: bool,
         targets: Vec<String>,
         counters: &'static [&'static str],
-        activation: ardia_engine::LinkActivation,
+        source: LaunchSource,
     ) -> Result<Value, ControlError> {
         let app = || {
             weak.upgrade()
                 .ok_or_else(|| ControlError::new("failed", QUITTING))
+        };
+        let (activation, legacy_reply) = match source {
+            LaunchSource::LegacySocket => (ardia_engine::LinkActivation::Normal, true),
+            LaunchSource::InProcess(activation) => (activation, false),
         };
         let mut progress = Self {
             activation,
@@ -326,7 +335,10 @@ impl LaunchProgress {
         };
         for url in targets {
             if let Err(error) = progress.decide_link(&weak, private, url, counters, 0).await {
-                if progress.links > 0 && matches!(error.code, PROFILE_CHANGED | "no_window") {
+                if legacy_reply
+                    && progress.links > 0
+                    && matches!(error.code, PROFILE_CHANGED | "no_window")
+                {
                     break;
                 }
                 return Err(error);
@@ -439,7 +451,7 @@ impl AppCoordinator {
                 private,
                 targets,
                 &[WINDOWS_OPENED],
-                ardia_engine::LinkActivation::Normal,
+                LaunchSource::LegacySocket,
                 done,
             ),
         }
@@ -450,7 +462,7 @@ impl AppCoordinator {
         private: bool,
         targets: Vec<String>,
         counters: &'static [&'static str],
-        activation: ardia_engine::LinkActivation,
+        source: LaunchSource,
         done: impl FnOnce(Result<Value, ControlError>) + 'static,
     ) {
         let weak = self.weak();
@@ -459,7 +471,7 @@ impl AppCoordinator {
             private,
             targets,
             counters,
-            activation,
+            source,
         ));
         if let Some(answer) = launch.as_mut().now_or_never() {
             done(answer);
@@ -527,11 +539,17 @@ impl AppCoordinator {
                 urls.len() - targets.len()
             );
         }
-        self.start_launch_window(private, targets, counters, activation, |answer| {
-            if let Err(problem) = answer {
-                log::warn!("a launch's window couldn't open: {}", problem.message);
-            }
-        });
+        self.start_launch_window(
+            private,
+            targets,
+            counters,
+            LaunchSource::InProcess(activation),
+            |answer| {
+                if let Err(problem) = answer {
+                    log::warn!("a launch's window couldn't open: {}", problem.message);
+                }
+            },
+        );
     }
 
     fn opened_as_settings(&self, url: &str, activate: bool) -> bool {
@@ -1781,6 +1799,33 @@ mod tests {
         );
         assert!(!main_urls(&app).contains(&"https://b.test/".to_owned()));
         assert!(!main_urls(&app).contains(&"https://later.test/".to_owned()));
+    }
+
+    #[test]
+    fn in_process_launch_reports_a_close_after_an_earlier_link_opened() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = json!({"hooks":[{"name":"Ask","on":"tab.opening","match":["*://b.test/*"],"run":["/bin/cat"]}]});
+        let app = app_with_hooks(dir.path(), hooks.clone());
+        let runner = Runner::serve(&app, &hooks, 9389008);
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.start_launch_window(
+            false,
+            vec!["https://a.test/".into(), "https://b.test/".into()],
+            &[super::SWITCH_WINDOWS_OPENED],
+            super::LaunchSource::InProcess(ardia_engine::LinkActivation::Normal),
+            move |reply| tx.send(reply).unwrap(),
+        );
+        settle(&app);
+        runner.asked("https://b.test/");
+        let window = app.store().snapshot().window_order.last().unwrap().clone();
+        let (_, urls) = windows(&app, WindowKind::Main).pop().unwrap();
+        assert_eq!(urls, ["https://a.test/"]);
+        app.dispatch_action(ardia_state::actions::Action::CloseWindow { window })
+            .unwrap();
+        settle(&app);
+        runner.answer(&app, "https://b.test/", json!({}));
+        assert_eq!(rx.try_recv().unwrap().unwrap_err().code, "no_window");
     }
 
     #[test]

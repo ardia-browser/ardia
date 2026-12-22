@@ -5331,7 +5331,7 @@ test("Engine CI and PGO blobless checkouts use sparse checkout covering every en
       name: "engine-seed-tree.yml:chunk",
       step: seedTree.jobs.chunk.steps.find((s) => s.uses?.startsWith("actions/checkout@")),
     },
-    ...["pack-linux", "pack-mac"].map((id) => ({
+    ...["pack-linux", "pack-mac", "publish"].map((id) => ({
       name: `engine-series-base.yml:${id}`,
       step: seriesBase.jobs[id].steps.find((s) => s.uses?.startsWith("actions/checkout@")),
     })),

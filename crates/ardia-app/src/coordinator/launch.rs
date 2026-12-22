@@ -161,6 +161,7 @@ impl AppCoordinator {
         self.effect(ShellEffect::InstallMenu);
         self.start_live();
         self.start_tab_lifecycle();
+        self.schedule_startup_memory_trim();
         let saved = self
             .config
             .data_dir

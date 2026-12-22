@@ -5327,6 +5327,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn startup_memory_trim_schedules_trim_after_delay_and_skips_during_shutdown() {
+        let world = World::new(1);
+        world
+            .app
+            .schedule_startup_memory_trim_after(Duration::from_millis(1));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !world.app.bridge.lock().lifecycle.memory_trim.pending && Instant::now() < deadline {
+            world.pump();
+            std::thread::yield_now();
+        }
+        assert!(
+            world.app.bridge.lock().lifecycle.memory_trim.pending,
+            "startup memory trim should arm the debounced memory trim once its delay fires"
+        );
+
+        let closing = World::new(1);
+        closing.app.begin_shutdown();
+        closing
+            .app
+            .schedule_startup_memory_trim_after(Duration::from_millis(1));
+        closing.pump();
+        assert!(
+            !closing.app.bridge.lock().lifecycle.memory_trim.pending,
+            "startup memory trim must not arm once shutdown has begun"
+        );
+    }
+
+    #[test]
     fn unused_sweep_schedules_yielded_continuation_when_slice_budget_exhausts() {
         let world = World::new(3);
         let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;

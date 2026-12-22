@@ -78,7 +78,7 @@ if ! installed; then
   mv "$ubo/unzip/uBlock0.chromium" "$ubo/ext.new"
   rm -rf "$ubo/unzip"
   "$py" -I - "$ubo/ext.new" "$UBO_KEY" "$UBO_PATCH" <<'PY'
-import json, os, sys
+import json, os, struct, sys
 ext, key, level = sys.argv[1], sys.argv[2], sys.argv[3]
 path = os.path.join(ext, "manifest.json")
 with open(path, encoding="utf-8") as handle:
@@ -155,6 +155,64 @@ for key in (
 with open(assets_path, "w", encoding="utf-8", newline="\n") as handle:
     json.dump(assets_registry, handle, indent=2, ensure_ascii=False)
     handle.write("\n")
+def prebuild_urlhaus():
+    rel_txt = os.path.join("assets", "thirdparties", "urlhaus-filter", "urlhaus-filter-online.txt")
+    rel_bin = os.path.join("assets", "thirdparties", "urlhaus-filter", "ardia-ghdoc.bin")
+    txt_path = os.path.join(ext, rel_txt)
+    bin_path = os.path.join(ext, rel_bin)
+    with open(txt_path, encoding="utf-8") as handle:
+        raw_text = handle.read()
+    init = (0x811C9DC5, 0x9E3779B9, 0x01000193, 0x7F4A7C15)
+    p0, p1, p2, p3 = (0x01000193, 0x85EBCA6B, 0xC2B2AE35, 0x9E3779B1)
+    mask = 0xFFFFFFFF
+    keep = ["! ardia-ghdoc: prebuilt"]
+    hashes = []
+    for raw in raw_text.split("\n"):
+        line = raw[:-1] if raw.endswith("\r") else raw
+        if not (line.startswith("||") and line.endswith("^$document")):
+            keep.append(raw)
+            continue
+        body = line[2:-10]
+        if "*" in body or "^" in body:
+            keep.append(raw)
+            continue
+        if body.startswith("raw.githubusercontent.com/"):
+            host_id = 0x72
+            path = body[len("raw.githubusercontent.com"):]
+        elif body.startswith("github.com/"):
+            host_id = 0x67
+            path = body[len("github.com"):]
+        else:
+            keep.append(raw)
+            continue
+        h0, h1, h2, h3 = init
+        h0 = ((h0 ^ host_id) * p0) & mask
+        h1 = ((h1 ^ host_id) * p1) & mask
+        h2 = ((h2 ^ host_id) * p2) & mask
+        h3 = ((h3 ^ host_id) * p3) & mask
+        for ch in path.lower():
+            c = ord(ch)
+            h0 = ((h0 ^ c) * p0) & mask
+            h1 = ((h1 ^ c) * p1) & mask
+            h2 = ((h2 ^ c) * p2) & mask
+            h3 = ((h3 ^ c) * p3) & mask
+        hashes.append((h0, h1, h2, h3))
+    hashes.sort()
+    dedup = []
+    prev = None
+    for item in hashes:
+        if item != prev:
+            dedup.append(item)
+            prev = item
+    buf = bytearray(len(dedup) * 16)
+    pack_into = struct.pack_into
+    for idx, (h0, h1, h2, h3) in enumerate(dedup):
+        pack_into("<4I", buf, idx * 16, h0, h1, h2, h3)
+    with open(bin_path, "wb") as handle:
+        handle.write(buf)
+    with open(txt_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n".join(keep))
+prebuild_urlhaus()
 def patch(rel, old, new):
     path = os.path.join(ext, rel)
     with open(path, encoding="utf-8") as handle:
@@ -403,8 +461,8 @@ patch("js/storage.js",
       "                .map(lang => (/^[a-z]+/.exec(lang) || [])[0]).filter(Boolean));\n"
       "            if ( langs.size !== 0 ) {\n"
       "                re = new RegExp('\\\\b(?:' + Array.from(langs).join('|') + ')\\\\b');")
-patch("js/background.js", "        compiledMagic: 72,", "        compiledMagic: 174,")
-patch("js/background.js", "        selfieMagic: 72,", "        selfieMagic: 174,")
+patch("js/background.js", "        compiledMagic: 72,", "        compiledMagic: 175,")
+patch("js/background.js", "        selfieMagic: 72,", "        selfieMagic: 175,")
 for engine in ("Main", "ExtFilteringEngine", "NetFilteringEngine"):
     for call in ("toCache", "fromCache"):
         patch("js/storage.js", f"io.{call}('selfie/static{engine}'", f"io.{call}('selfie/staticArdia2{engine}'")
@@ -656,6 +714,296 @@ patch("js/storage.js",
       "\n"
       "µb.compileFilters = function(rawText, details = {}) {\n"
       "    rawText = µb.ardiaWithListFixes(rawText, details.assetKey);\n")
+ghdoc_table = r'''
+const ardiaGhDocListKey = 'urlhaus-1';
+const ardiaGhDocCacheKey = 'compiled/ardia-ghdoc-urlhaus-1';
+const ardiaGhDocBinPath = 'assets/thirdparties/urlhaus-filter/ardia-ghdoc.bin';
+const ardiaGhDocMagic = 'ghdoc1';
+const ardiaGhDocInit = new Uint32Array([ 0x811c9dc5, 0x9e3779b9, 0x01000193, 0x7f4a7c15 ]);
+const ardiaGhDocPrime = new Uint32Array([ 0x01000193, 0x85ebca6b, 0xc2b2ae35, 0x9e3779b1 ]);
+const ardiaGhDocSep = new Uint8Array(128);
+for ( let i = 0; i < 128; i++ ) {
+    if ( /[^%.0-9a-z_-]/.test(String.fromCharCode(i)) ) { ardiaGhDocSep[i] = 1; }
+}
+const ardiaGhDocIsSep = c => c < 128 && ardiaGhDocSep[c] === 1;
+const ardiaGhDocFeed = (h, c) => {
+    h[0] = Math.imul(h[0] ^ c, ardiaGhDocPrime[0]) >>> 0;
+    h[1] = Math.imul(h[1] ^ c, ardiaGhDocPrime[1]) >>> 0;
+    h[2] = Math.imul(h[2] ^ c, ardiaGhDocPrime[2]) >>> 0;
+    h[3] = Math.imul(h[3] ^ c, ardiaGhDocPrime[3]) >>> 0;
+};
+µb.ardiaGhDoc = null;
+
+µb.ardiaGhDocLoadPrebuilt = async function() {
+    try {
+        const resp = await fetch(vAPI.getURL(ardiaGhDocBinPath));
+        if ( resp.ok === false ) { return false; }
+        const buf = await resp.arrayBuffer();
+        if ( buf.byteLength === 0 || (buf.byteLength & 15) !== 0 ) { return false; }
+        const table = new Uint32Array(buf);
+        µb.ardiaGhDoc = { table, count: table.length >>> 2 };
+        return true;
+    } catch {
+        return false;
+    }
+};
+
+µb.ardiaGhDocExtract = function(text) {
+    if ( text.startsWith('! ardia-ghdoc: prebuilt') ) {
+        if ( µb.ardiaGhDoc === null ) {
+            µb.ardiaGhDocLoadPrebuilt().then(( ) => µb.ardiaGhDocSyncCounts()).catch(( ) => {});
+        }
+        return text;
+    }
+    const keep = [];
+    const lines = text.split('\n');
+    const keys = new Uint32Array(lines.length * 4);
+    let kn = 0;
+    const h = new Uint32Array(4);
+    for ( let li = 0; li < lines.length; li++ ) {
+        const raw = lines[li];
+        const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+        if ( line.startsWith('||') === false || line.endsWith('^$document') === false ) {
+            keep.push(raw);
+            continue;
+        }
+        const body = line.slice(2, -10);
+        if ( body.includes('*') || body.includes('^') ) {
+            keep.push(raw);
+            continue;
+        }
+        let id = 0, path = '';
+        if ( body.startsWith('raw.githubusercontent.com/') ) {
+            id = 0x72;
+            path = body.slice('raw.githubusercontent.com'.length);
+        } else if ( body.startsWith('github.com/') ) {
+            id = 0x67;
+            path = body.slice('github.com'.length);
+        } else {
+            keep.push(raw);
+            continue;
+        }
+        h[0] = ardiaGhDocInit[0];
+        h[1] = ardiaGhDocInit[1];
+        h[2] = ardiaGhDocInit[2];
+        h[3] = ardiaGhDocInit[3];
+        ardiaGhDocFeed(h, id);
+        path = path.toLowerCase();
+        for ( let i = 0; i < path.length; i++ ) {
+            ardiaGhDocFeed(h, path.charCodeAt(i));
+        }
+        keys[kn] = h[0];
+        keys[kn + 1] = h[1];
+        keys[kn + 2] = h[2];
+        keys[kn + 3] = h[3];
+        kn += 4;
+    }
+    const n = kn >>> 2;
+    const order = new Uint32Array(n);
+    for ( let i = 0; i < n; i++ ) { order[i] = i; }
+    order.sort((a, b) => {
+        const oa = a * 4, ob = b * 4;
+        if ( keys[oa] !== keys[ob] ) { return keys[oa] < keys[ob] ? -1 : 1; }
+        if ( keys[oa + 1] !== keys[ob + 1] ) { return keys[oa + 1] < keys[ob + 1] ? -1 : 1; }
+        if ( keys[oa + 2] !== keys[ob + 2] ) { return keys[oa + 2] < keys[ob + 2] ? -1 : 1; }
+        if ( keys[oa + 3] !== keys[ob + 3] ) { return keys[oa + 3] < keys[ob + 3] ? -1 : 1; }
+        return 0;
+    });
+    const table = new Uint32Array(n * 4);
+    let m = 0;
+    for ( let i = 0; i < n; i++ ) {
+        const o = order[i] * 4;
+        if ( m !== 0 ) {
+            const p = (m - 1) * 4;
+            if (
+                table[p] === keys[o] &&
+                table[p + 1] === keys[o + 1] &&
+                table[p + 2] === keys[o + 2] &&
+                table[p + 3] === keys[o + 3]
+            ) {
+                continue;
+            }
+        }
+        const d = m * 4;
+        table[d] = keys[o];
+        table[d + 1] = keys[o + 1];
+        table[d + 2] = keys[o + 2];
+        table[d + 3] = keys[o + 3];
+        m += 1;
+    }
+    const trimmed = m === n ? table : table.slice(0, m * 4);
+    µb.ardiaGhDoc = { table: trimmed, count: m };
+    Promise.resolve(io.toCache(ardiaGhDocCacheKey, {
+        magic: ardiaGhDocMagic,
+        table: trimmed,
+        count: m,
+    })).catch(( ) => {});
+    return keep.join('\n');
+};
+
+µb.ardiaGhDocCompile = function(rawText, assetKey) {
+    if ( typeof rawText !== 'string' || assetKey !== ardiaGhDocListKey ) { return rawText; }
+    return µb.ardiaGhDocExtract(rawText);
+};
+
+µb.ardiaGhDocHas = function(h) {
+    const t = µb.ardiaGhDoc;
+    if ( t === null || t.count === 0 ) { return false; }
+    const tbl = t.table;
+    const h0 = h[0], h1 = h[1], h2 = h[2], h3 = h[3];
+    let lo = 0, hi = t.count - 1;
+    while ( lo <= hi ) {
+        const mid = (lo + hi) >>> 1;
+        const o = mid * 4;
+        let c = 0;
+        const x0 = tbl[o];
+        if ( x0 !== h0 ) { c = x0 < h0 ? -1 : 1; }
+        else {
+            const x1 = tbl[o + 1];
+            if ( x1 !== h1 ) { c = x1 < h1 ? -1 : 1; }
+            else {
+                const x2 = tbl[o + 2];
+                if ( x2 !== h2 ) { c = x2 < h2 ? -1 : 1; }
+                else {
+                    const x3 = tbl[o + 3];
+                    if ( x3 !== h3 ) { c = x3 < h3 ? -1 : 1; }
+                }
+            }
+        }
+        if ( c === 0 ) { return true; }
+        if ( c < 0 ) { lo = mid + 1; } else { hi = mid - 1; }
+    }
+    return false;
+};
+
+µb.ardiaGhDocTest = function(url) {
+    if ( µb.ardiaGhDoc === null ) { return ''; }
+    if ( µb.availableFilterLists?.[ardiaGhDocListKey]?.off === true ) { return ''; }
+    const u = url.toLowerCase();
+    const i = u.indexOf('://');
+    if ( i === -1 ) { return ''; }
+    const a = i + 3, s = u.indexOf('/', a);
+    if ( s === -1 ) { return ''; }
+    const auth = u.slice(a, s);
+    if ( auth.includes(':') || auth.includes('@') ) { return ''; }
+    let id = 0, matchedHost = '';
+    if ( auth === 'raw.githubusercontent.com' || auth.endsWith('.raw.githubusercontent.com') ) {
+        id = 0x72;
+        matchedHost = 'raw.githubusercontent.com';
+    } else if ( auth === 'github.com' || auth.endsWith('.github.com') ) {
+        id = 0x67;
+        matchedHost = 'github.com';
+    } else {
+        return '';
+    }
+    const rest = u.slice(s);
+    const h = new Uint32Array(ardiaGhDocInit);
+    ardiaGhDocFeed(h, id);
+    for ( let j = 1; j <= rest.length; j++ ) {
+        ardiaGhDocFeed(h, rest.charCodeAt(j - 1));
+        if ( j !== rest.length && ardiaGhDocIsSep(rest.charCodeAt(j)) === false ) { continue; }
+        if ( µb.ardiaGhDocHas(h) ) {
+            return `||${matchedHost}${rest.slice(0, j)}^$document`;
+        }
+    }
+    return '';
+};
+
+µb.ardiaGhDocSyncCounts = function() {
+    const entry = µb.availableFilterLists?.[ardiaGhDocListKey];
+    if ( entry === undefined ) { return; }
+    if ( entry.off === true ) {
+        µb.ardiaGhDoc = null;
+        return;
+    }
+    if ( µb.ardiaGhDoc ) {
+        const added = Number.isInteger(entry.ardiaGhCountAdded) ? entry.ardiaGhCountAdded : 0;
+        const wanted = µb.ardiaGhDoc.count;
+        const delta = wanted - added;
+        if ( delta !== 0 && typeof entry.entryCount === 'number' ) {
+            entry.entryCount += delta;
+            entry.entryUsedCount += delta;
+            entry.ardiaGhCountAdded = wanted;
+        }
+    }
+};
+
+µb.ardiaGhDocRestore = async function() {
+    if ( µb.availableFilterLists?.[ardiaGhDocListKey]?.off === true ) {
+        µb.ardiaGhDoc = null;
+        return;
+    }
+    if ( µb.ardiaGhDoc === null ) {
+        const cached = await io.fromCache(ardiaGhDocCacheKey).catch(( ) => undefined);
+        if (
+            cached &&
+            cached.magic === ardiaGhDocMagic &&
+            cached.table instanceof Uint32Array &&
+            Number.isInteger(cached.count) &&
+            cached.count >= 0 &&
+            cached.count * 4 === cached.table.length
+        ) {
+            µb.ardiaGhDoc = { table: cached.table, count: cached.count };
+        } else {
+            await µb.ardiaGhDocLoadPrebuilt();
+        }
+    }
+    µb.ardiaGhDocSyncCounts();
+};
+'''
+patch("js/storage.js",
+      "µb.compileFilters = function(rawText, details = {}) {\n",
+      ghdoc_table.lstrip("\n") +
+      "\n"
+      "µb.compileFilters = function(rawText, details = {}) {\n"
+      "    rawText = µb.ardiaGhDocCompile(rawText, details.assetKey);\n")
+patch("js/storage.js",
+      "        if ( Object.hasOwn(µb.availableFilterLists, assetKey) ) {\n"
+      "            const entry = µb.availableFilterLists[assetKey];\n"
+      "            entry.entryCount = snfe.acceptedCount + sxfe.acceptedCount -\n"
+      "                acceptedCount;\n"
+      "            entry.entryUsedCount = entry.entryCount -\n"
+      "                (snfe.discardedCount + sxfe.discardedCount - discardedCount);\n"
+      "        }\n",
+      "        if ( Object.hasOwn(µb.availableFilterLists, assetKey) ) {\n"
+      "            const entry = µb.availableFilterLists[assetKey];\n"
+      "            const extraGh = assetKey === ardiaGhDocListKey && µb.ardiaGhDoc ? µb.ardiaGhDoc.count : 0;\n"
+      "            entry.entryCount = snfe.acceptedCount + sxfe.acceptedCount -\n"
+      "                acceptedCount + extraGh;\n"
+      "            entry.entryUsedCount = entry.entryCount -\n"
+      "                (snfe.discardedCount + sxfe.discardedCount - discardedCount);\n"
+      "            if ( assetKey === ardiaGhDocListKey ) {\n"
+      "                entry.ardiaGhCountAdded = extraGh;\n"
+      "            }\n"
+      "        }\n")
+patch("js/messaging.js",
+      "        netFilterCount: staticNetFilteringEngine.getFilterCount(),\n",
+      "        netFilterCount: staticNetFilteringEngine.getFilterCount() + (\n"
+      "            µb.availableFilterLists?.['urlhaus-1']?.off !== true && µb.ardiaGhDoc ? µb.ardiaGhDoc.count : 0\n"
+      "        ),\n")
+patch("js/traffic.js",
+      "    // Explicit filtering: `document` option\n"
+      "    const rs = snfe.matchRequest(fctxt, 0b0011);\n"
+      "    const is = rs === 1 && snfe.isBlockImportant();\n"
+      "    let lds;\n"
+      "    if ( rs !== 0 || loggerEnabled ) {\n"
+      "        lds = snfe.toLogData();\n"
+      "    }\n",
+      "    // Explicit filtering: `document` option\n"
+      "    let rs = snfe.matchRequest(fctxt, 0b0011);\n"
+      "    const rsEngine = rs;\n"
+      "    let lds;\n"
+      "    if ( rs !== 0 || loggerEnabled ) {\n"
+      "        lds = snfe.toLogData();\n"
+      "    }\n"
+      "    if ( rs === 0 ) {\n"
+      "        const ardiaRaw = µb.ardiaGhDocTest(fctxt.url);\n"
+      "        if ( ardiaRaw !== '' ) {\n"
+      "            rs = 1;\n"
+      "            lds = { engine: 'static', source: 'static', result: 1, raw: ardiaRaw };\n"
+      "        }\n"
+      "    }\n"
+      "    const is = rs === 1 && rsEngine === 1 && snfe.isBlockImportant();\n")
 patch("js/start.js",
       "    // Prime the filtering engines before first use.\n",
       "    await µb.ardiaRemoveSplitHidingRules();\n"
@@ -789,6 +1137,7 @@ patch("js/start.js",
       "µb.isReadyPromise = (async function start() {\n")
 patch("js/start.js",
       "    µb.readyToFilter = true;\n",
+      "    await µb.ardiaGhDocRestore();\n"
       "    µb.readyToFilter = true;\n"
       "    ardiaFilteringReady();\n")
 patch("js/messaging.js",

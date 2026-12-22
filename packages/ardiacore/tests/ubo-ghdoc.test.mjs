@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+import vm from "node:vm";
+
+import { OfflineError, patchedUblock } from "../../../scripts/lib/ublock-pinned.mjs";
+
+const SCRIPTS = {
+  ardiacore: new URL("../scripts/ubo.sh", import.meta.url),
+  gpui: new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url),
+};
+
+const ghdocBlockOf = (script) => /^ghdoc_table = r'''\n([\s\S]*?)^'''$/m.exec(script)?.[1];
+
+function loadGhdoc(script, { fetchImpl, cached } = {}) {
+  const source = ghdocBlockOf(script);
+  assert.ok(source, "ubo.sh has the ghdoc_table block");
+  const written = [];
+  const io = {
+    async fromCache(key) {
+      return cached?.[key];
+    },
+    async toCache(key, value) {
+      written.push({ key, value });
+    },
+  };
+  const vAPI = { getURL: (rel) => `chrome-extension://test/${rel}` };
+  const µb = {
+    availableFilterLists: {
+      "urlhaus-1": { off: false, entryCount: 3000, entryUsedCount: 3000 },
+    },
+  };
+  const context = vm.createContext({
+    µb,
+    io,
+    vAPI,
+    fetch: fetchImpl ?? (async () => ({ ok: false })),
+    Uint32Array,
+    Uint8Array,
+    Promise,
+    Number,
+    Math,
+    String,
+  });
+  vm.runInContext(source, context, { timeout: 5000 });
+  return { µb, written };
+}
+
+const scripts = Object.fromEntries(Object.entries(SCRIPTS).map(([name, url]) => [name, readFileSync(url, "utf8")]));
+
+test("both ubo.sh copies ship the same URLhaus GitHub document table patch", () => {
+  assert.equal(ghdocBlockOf(scripts.gpui), ghdocBlockOf(scripts.ardiacore));
+  for (const [name, script] of Object.entries(scripts)) {
+    assert.match(script, /def prebuild_urlhaus\(\):/, name);
+    assert.match(script, /await µb\.ardiaGhDocRestore\(\);/, name);
+    assert.match(script, /µb\.ardiaGhDocTest\(fctxt\.url\)/, name);
+  }
+});
+
+test("dynamic extraction compacts GitHub document rules and preserves all other filters", () => {
+  const { µb, written } = loadGhdoc(scripts.gpui);
+  const raw = [
+    "! Title: Malicious URL Blocklist",
+    "||github.com/MalwareUser/BadRepo/raw/main/drop.exe^$document",
+    "||raw.githubusercontent.com/MalwareUser/BadRepo/main/payload.zip^$document",
+    "||github.com/MalwareUser/BadRepo/raw/main/drop.exe^$document",
+    "||github.com/Wildcard*/repo^$document",
+    "||github.com/Sub^Path^$document",
+    "@@||github.com/MalwareUser/BadRepo/raw/main/drop.exe^$document",
+    "||evil.example/malware.exe^$document",
+  ].join("\n");
+
+  const kept = µb.ardiaGhDocCompile(raw, "urlhaus-1");
+  assert.equal(µb.ardiaGhDoc.count, 2);
+  assert.equal(µb.ardiaGhDoc.table.length, 8);
+  assert.equal(written.length, 1);
+  assert.equal(written[0].key, "compiled/ardia-ghdoc-urlhaus-1");
+  assert.equal(written[0].value.count, 2);
+  assert.ok(!kept.includes("/drop.exe^$document\n||raw.githubusercontent.com"));
+  assert.ok(kept.includes("||github.com/Wildcard*/repo^$document"));
+  assert.ok(kept.includes("||github.com/Sub^Path^$document"));
+  assert.ok(kept.includes("@@||github.com/MalwareUser/BadRepo/raw/main/drop.exe^$document"));
+  assert.ok(kept.includes("||evil.example/malware.exe^$document"));
+  assert.equal(µb.ardiaGhDocCompile(raw, "easylist"), raw);
+});
+
+test("URL matching respects case folding, subdomains, separators, ports, and off state", () => {
+  const { µb } = loadGhdoc(scripts.gpui);
+  µb.ardiaGhDocExtract([
+    "||github.com/BadActor/Kit/blob/main/run.sh^$document",
+    "||raw.githubusercontent.com/BadActor/Kit/main/bin.dat^$document",
+  ].join("\n"));
+
+  assert.equal(
+    µb.ardiaGhDocTest("https://github.com/BadActor/Kit/blob/main/run.sh"),
+    "||github.com/badactor/kit/blob/main/run.sh^$document",
+  );
+  assert.equal(
+    µb.ardiaGhDocTest("HTTP://GITHUB.COM/BADACTOR/KIT/BLOB/MAIN/RUN.SH?download=1#top"),
+    "||github.com/badactor/kit/blob/main/run.sh^$document",
+  );
+  assert.equal(
+    µb.ardiaGhDocTest("https://gist.github.com/BadActor/Kit/blob/main/run.sh/extra"),
+    "||github.com/badactor/kit/blob/main/run.sh^$document",
+  );
+  assert.equal(
+    µb.ardiaGhDocTest("https://raw.githubusercontent.com/BadActor/Kit/main/bin.dat"),
+    "||raw.githubusercontent.com/badactor/kit/main/bin.dat^$document",
+  );
+
+  assert.equal(µb.ardiaGhDocTest("https://github.com/BadActor/Kit/blob/main/run.sh.txt"), "");
+  assert.equal(µb.ardiaGhDocTest("https://github.com/BadActor/Kit/blob/main/run.sh-old"), "");
+  assert.equal(µb.ardiaGhDocTest("https://github.com:443/BadActor/Kit/blob/main/run.sh"), "");
+  assert.equal(µb.ardiaGhDocTest("https://user@github.com/BadActor/Kit/blob/main/run.sh"), "");
+  assert.equal(µb.ardiaGhDocTest("https://github.com.evil.example/BadActor/Kit/blob/main/run.sh"), "");
+  assert.equal(µb.ardiaGhDocTest("https://notgithub.com/BadActor/Kit/blob/main/run.sh"), "");
+  assert.equal(µb.ardiaGhDocTest("https://github.com/torvalds/linux"), "");
+
+  µb.availableFilterLists["urlhaus-1"].off = true;
+  assert.equal(µb.ardiaGhDocTest("https://github.com/BadActor/Kit/blob/main/run.sh"), "");
+  µb.ardiaGhDocSyncCounts();
+  assert.equal(µb.ardiaGhDoc, null);
+});
+
+test("restore validates cached tables, falls back to prebuilt binary, and syncs counts once", async () => {
+  const { µb: donor } = loadGhdoc(scripts.gpui);
+  donor.ardiaGhDocExtract("||github.com/Bad/One^$document\n||github.com/Bad/Two^$document");
+  const validBin = donor.ardiaGhDoc.table.buffer.slice(0);
+
+  const { µb } = loadGhdoc(scripts.gpui, {
+    cached: {
+      "compiled/ardia-ghdoc-urlhaus-1": { magic: "ghdoc1", table: new Uint32Array(4), count: 999 },
+    },
+    fetchImpl: async () => ({ ok: true, arrayBuffer: async () => validBin }),
+  });
+
+  await µb.ardiaGhDocRestore();
+  assert.equal(µb.ardiaGhDoc.count, 2);
+  assert.equal(µb.availableFilterLists["urlhaus-1"].entryCount, 3002);
+  assert.equal(µb.availableFilterLists["urlhaus-1"].entryUsedCount, 3002);
+
+  µb.ardiaGhDocSyncCounts();
+  assert.equal(µb.availableFilterLists["urlhaus-1"].entryCount, 3002);
+});
+
+test("patched uBlock Origin prebuilds ardia-ghdoc.bin and matches bundled GitHub rules", async (t) => {
+  let built;
+  try {
+    built = await patchedUblock(SCRIPTS.gpui);
+  } catch (error) {
+    if (error instanceof OfflineError) return t.skip(error.message);
+    throw error;
+  }
+  try {
+    const binPath = new URL("assets/thirdparties/urlhaus-filter/ardia-ghdoc.bin", built.ext);
+    const txtPath = new URL("assets/thirdparties/urlhaus-filter/urlhaus-filter-online.txt", built.ext);
+    assert.equal(existsSync(binPath), true, "ardia-ghdoc.bin is generated");
+    const bin = readFileSync(binPath);
+    assert.equal(bin.byteLength % 16, 0, "table is 16-byte aligned");
+    const count = bin.byteLength / 16;
+    assert.ok(count > 100_000, `expected >100k prebuilt GitHub rules, got ${count}`);
+    const txt = readFileSync(txtPath, "utf8");
+    assert.ok(txt.startsWith("! ardia-ghdoc: prebuilt\n"), "urlhaus text is marked prebuilt");
+    assert.ok(!txt.includes("\n||github.com/"), "standard github.com $document rules moved to binary table");
+
+    const { µb } = loadGhdoc(scripts.gpui, {
+      fetchImpl: async () => ({
+        ok: true,
+        arrayBuffer: async () => bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength),
+      }),
+    });
+    await µb.ardiaGhDocRestore();
+    assert.equal(µb.ardiaGhDoc.count, count);
+    assert.equal(µb.ardiaGhDocTest("https://github.com/torvalds/linux"), "");
+  } finally {
+    built.remove();
+  }
+});

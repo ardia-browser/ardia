@@ -182,12 +182,18 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
                 )
             } else if (showPreview) {
                 selected?.let { tab ->
+                    var restorePicture by remember(tab.id, tab.isPrivate) {
+                        mutableStateOf(if (tab.isPrivate) null else browser.pictures.cached(tab.id))
+                    }
+                    LaunchedEffect(tab.id, tab.isPrivate, tab.snapshotFile, pictureRevision) {
+                        restorePicture = if (tab.isPrivate) null else browser.pictures.load(tab.id, tab.snapshotFile)
+                    }
                     Box(
                         Modifier.fillMaxSize().background(scheme.surface).blockPreviewTouches(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (!tab.isPrivate && tab.snapshotFile != null) {
-                            TabSwipeCard(browser, tab, pictureRevision)
+                        if (restorePicture != null) {
+                            TabSwipeCard(browser, tab, pictureRevision, initialPicture = restorePicture)
                         } else {
                             CircularProgressIndicator()
                         }

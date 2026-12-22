@@ -75,6 +75,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "showClearButton",
     "tidyTabs",
     "balancedTopApps",
+    "sidebarExtensionRow",
     "selectedTabGlow",
     "interfaceScale",
     "language",

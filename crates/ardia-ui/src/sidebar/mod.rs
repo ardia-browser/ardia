@@ -1142,7 +1142,7 @@ fn sidebar_top_gap(c: &Chrome) -> f32 {
     }
 }
 
-fn sidebar_inner_width(c: &Chrome) -> f32 {
+pub(crate) fn sidebar_inner_width(c: &Chrome) -> f32 {
     (c.layout.sidebar_width - 2.0 * sidebar::INSET).max(0.0)
 }
 

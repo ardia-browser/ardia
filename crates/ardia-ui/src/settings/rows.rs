@@ -855,6 +855,10 @@ pub const ROWS: &[Row] = &[
         .says("Up to four per row, sized to the sidebar, like Arc.")
         .keys("pinned tiles favorites grid columns rows arc")
         .when(When::Sidebar, ""),
+    row("tabs.sidebarExtensionRow", Tabs, "Tabs and Top Apps", "Show pinned extensions above Top Apps", Toggle("sidebarExtensionRow"))
+        .says("Pinned extensions get their own row in the sidebar instead of the address bar.")
+        .keys("extensions pinned extensions icons row sidebar toolbar arc zen address bar")
+        .when(When::Sidebar, ""),
     row("tabs.topAppFolders", Tabs, "Tabs and Top Apps", "Make folders in Top Apps", Toggle("topAppFolders"))
         .says("Hold one Top App over another to make a folder.")
         .keys("folder folders top apps pinned tiles favorites group tile folder stack"),
@@ -1253,34 +1257,6 @@ pub use addresses::*;
 
 pub fn rows_for(pane: Pane) -> impl Iterator<Item = &'static Row> {
     ROWS.iter().filter(move |row| row.pane == pane)
-}
-
-pub const SETTING_ALIASES: &[(&str, &str)] = &[
-    ("profiles.searchControlled", "general.searchControlled"),
-    ("profiles.searchEngine", "general.searchEngine"),
-    ("profiles.otherEngines", "general.otherEngines"),
-    ("profiles.siteSearch", "general.siteSearch"),
-    ("profiles.suggestWhileTyping", "general.suggestWhileTyping"),
-    (
-        "profiles.showSelectionSearch",
-        "general.showSelectionSearch",
-    ),
-    (
-        "tabs.hideToolbarWhileScrolling",
-        "appearance.hideToolbarWhileScrolling",
-    ),
-    ("advanced.showFullUrl", "appearance.showFullUrl"),
-    ("plugins.commandLine", "plugins.cli"),
-    ("appearance.ctrlTab", "tabs.ctrlTab"),
-    ("appearance.tabSwitcherView", "tabs.tabSwitcherView"),
-    ("appearance.afterClosingTab", "tabs.afterClosingTab"),
-];
-
-pub fn resolve_id(id: &str) -> &str {
-    SETTING_ALIASES
-        .iter()
-        .find(|(from, _)| *from == id)
-        .map_or(id, |(_, to)| *to)
 }
 
 pub fn address_bar_choice(settings: &Settings) -> (&'static str, &'static str) {

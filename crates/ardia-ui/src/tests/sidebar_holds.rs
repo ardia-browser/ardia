@@ -158,6 +158,132 @@ fn narrow_sidebar_keeps_pinned_extensions_reachable(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_extension_row_holds_every_pin_between_the_address_and_top_apps(cx: &mut TestAppContext) {
+    let pins = || {
+        (0..9).map(|slot| ExtensionItem {
+            pinned_index: Some(slot),
+            ..pinned(["a", "b", "c", "d", "e", "f", "g", "h", "i"][slot as usize])
+        })
+    };
+    let browser = Browser::open_with(cx, |host| host.set_extensions(pins().collect()));
+    let tab = browser.new_tab(cx, "https://github.com/ardia-browser/ardia");
+    browser.patch(
+        cx,
+        ardia_state::settings::SettingsPatch::new()
+            .set("addressBar", "sidebar")
+            .set("addressBarButtons", "always")
+            .set("sidebarWidth", 249.0),
+    );
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "sidebar-extension-row").is_none());
+    browser.patch(
+        cx,
+        ardia_state::settings::SettingsPatch::new().set("sidebarExtensionRow", true),
+    );
+    browser.redraw(cx);
+    let field = browser.drawn(cx, "arc-address");
+    let row = browser.drawn(cx, "sidebar-extension-row");
+    let first = browser.drawn(cx, "toolbar-action:a");
+    let eighth = browser.drawn(cx, "toolbar-action:h");
+    let ninth = browser.drawn(cx, "toolbar-action:i");
+    assert!(first.top() >= field.bottom());
+    assert_eq!(first.top(), eighth.top());
+    assert!((eighth.right() - field.right()).abs() < gpui::px(1.0));
+    assert_eq!(ninth.left(), first.left());
+    assert!(ninth.top() > first.bottom() && ninth.bottom() <= row.bottom());
+    assert!(browser.bounds(cx, "toolbar-extensions").is_none());
+    browser.click(cx, "toolbar-action:i");
+    assert!(
+        browser
+            .host
+            .calls()
+            .contains(&crate::mock::HostCall::Extension {
+                tab,
+                extension: "i".into(),
+            })
+    );
+    let window = browser.window.clone();
+    browser.host.set_extension_popup(
+        window,
+        Some(crate::host_data::ExtensionPopupView {
+            extension_id: "i".into(),
+            anchor: None,
+            name: "i".into(),
+            view: None,
+            size: (300.0, 200.0),
+            content_scale: None,
+            sized: true,
+        }),
+    );
+    browser.redraw(cx);
+    let popup = browser.drawn(cx, "extension-popup");
+    assert!(popup.top() >= ninth.bottom() && popup.top() - ninth.bottom() < gpui::px(16.0));
+    assert!(popup.left() < ninth.right());
+}
+
+#[gpui::test]
+fn every_extension_opens_on_the_sidebar_side_without_opening_a_closed_sidebar(
+    cx: &mut TestAppContext,
+) {
+    use super::support::setting;
+    let browser = Browser::open_with(cx, |host| {
+        host.set_extensions(vec![
+            pinned("pin"),
+            ExtensionItem {
+                pinned: false,
+                pinned_index: None,
+                ..pinned("loose")
+            },
+        ])
+    });
+    browser.new_tab(cx, "https://example.com/");
+    setting(&browser, cx, "addressBar", "sidebar");
+    setting(&browser, cx, "sidebarWidth", 249);
+    setting(&browser, cx, "sidebarExtensionRow", true);
+    let open = |cx: &mut TestAppContext, id: &str| {
+        browser.host.set_extension_popup(
+            browser.window.clone(),
+            Some(crate::host_data::ExtensionPopupView {
+                extension_id: id.into(),
+                anchor: None,
+                name: id.into(),
+                view: None,
+                size: (300.0, 200.0),
+                content_scale: None,
+                sized: true,
+            }),
+        );
+        browser.redraw(cx);
+        browser.drawn(cx, "extension-popup")
+    };
+    let icon = browser.drawn(cx, "toolbar-action:pin");
+    let under_pin = open(cx, "pin");
+    let under_row = open(cx, "loose");
+    assert!((under_pin.top() - icon.bottom()).abs() < gpui::px(16.0));
+    assert!((under_row.top() - under_pin.top()).abs() < gpui::px(2.0));
+    assert!(under_row.left() < icon.right());
+    browser.click(cx, "toolbar-action:pin");
+    assert!(browser.host.calls().iter().any(|call| matches!(
+        call,
+        crate::mock::HostCall::Extension { extension, .. } if extension == "pin"
+    )));
+    browser
+        .host
+        .set_extension_popup(browser.window.clone(), None);
+    browser.keys(cx, "cmd-s");
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "arc-address").is_none());
+    for id in ["pin", "loose"] {
+        let popup = open(cx, id);
+        assert!(popup.left() < gpui::px(40.0), "{id}: {popup:?}");
+        assert!(popup.top() < gpui::px(60.0), "{id}: {popup:?}");
+        assert!(browser.bounds(cx, "peek-sidebar").is_none(), "{id}");
+        assert!(browser.bounds(cx, "arc-address").is_none(), "{id}");
+    }
+}
+
+#[gpui::test]
 fn sidebar_pins_fit_beside_the_address_at_regular_widths(cx: &mut TestAppContext) {
     use super::support::setting;
     let browser = Browser::open(cx);

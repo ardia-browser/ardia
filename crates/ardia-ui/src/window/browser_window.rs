@@ -5988,12 +5988,15 @@ impl BrowserWindowView {
             && popover.as_ref().is_some_and(|popover| {
                 crate::site::render::closes_on_outside_press(popover, self.site.zoom_bubble())
             });
-        let toolbar_controls = self.split_toolbar_control_openings(
+        let mut toolbar_controls = self.split_toolbar_control_openings(
             active.as_ref(),
             catcher_closes_popover,
             page_full,
             popover.as_ref(),
         );
+        toolbar_controls.extend(crate::content::toolbar::extension_row::switch_openings(
+            &chrome,
+        ));
         let history_buttons = {
             let centers = ardia_theme::layout::toolbar::row(state.settings.compact_toolbar)
                 .icon_centers(sidebar_toggle);

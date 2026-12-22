@@ -27,6 +27,7 @@ use crate::window::layout::Rect;
 
 mod actions;
 mod edge_motion;
+pub mod extension_row;
 mod incognito;
 mod little_extensions;
 mod new_tab;
@@ -1064,19 +1065,45 @@ fn address(
     (field.into_any_element(), overflow)
 }
 
+#[derive(Clone, Copy)]
+struct ActionCell {
+    size: (f32, f32),
+    pitch: (f32, f32),
+    columns: usize,
+}
+
 fn action_button(
     bar: &Bar,
     tab: &TabId,
     action: &ToolbarAction,
     slot: (usize, usize),
     reorderable: bool,
+    cell: Option<ActionCell>,
 ) -> AnyElement {
     let c = bar.c;
     let row = bar.row;
     let ink = bar.ink;
     let (index, count) = slot;
     let pitch = row.extension_button + row.item_gap;
-    let shift = crate::content::toolbar_extensions::slot_shift(&c.window.id, index, pitch, count);
+    let (shift, lift) = match cell {
+        Some(cell) => crate::content::toolbar_extensions::grid_shift(
+            &c.window.id,
+            index,
+            cell.columns,
+            cell.pitch,
+            count,
+        ),
+        None => (
+            crate::content::toolbar_extensions::slot_shift(&c.window.id, index, pitch, count),
+            0.0,
+        ),
+    };
+    let badge_inset = cell.map_or((0.0, 0.0), |cell| {
+        (
+            (cell.size.0 - row.extension_button) / 2.0,
+            (cell.size.1 - row.extension_button) / 2.0,
+        )
+    });
     let dim = if action.enabled {
         1.0
     } else {
@@ -1098,7 +1125,7 @@ fn action_button(
     let action_selector = format!("toolbar-action:{}", action.id);
     IconButton::toolbar_surface_on(
         div(),
-        SharedString::from(action_selector.clone()),
+        SharedString::from(format!("{action_selector}@{index}")),
         "",
         row.extension_button,
         row.button_radius,
@@ -1109,6 +1136,9 @@ fn action_button(
     .a11y_raw(crate::primitives::a11y::Role::Button, action.title.clone())
     .aria_disabled(!action.enabled)
     .left(px(shift))
+    .when_some(cell, |this, cell| {
+        this.top(px(lift)).flex_1().min_w_0().h(px(cell.size.1))
+    })
     .when(reorderable, |this| {
         let drag = crate::content::toolbar_extensions::ExtensionDrag {
             window: c.window.id.clone(),
@@ -1123,9 +1153,10 @@ fn action_button(
             |event: &gpui::DragMoveEvent<crate::content::toolbar_extensions::ExtensionDrag>,
              window,
              _| {
-                crate::content::toolbar_extensions::drag_moved(crate::scale::points(
-                    event.event.position.x,
-                ));
+                crate::content::toolbar_extensions::drag_moved(
+                    crate::scale::points(event.event.position.x),
+                    crate::scale::points(event.event.position.y),
+                );
                 window.refresh();
             },
         )
@@ -1134,8 +1165,12 @@ fn action_button(
     .on_mouse_down(MouseButton::Right, {
         let emit = c.emit.clone();
         let id = action.id.clone();
+        let popup_shown = c.host.extension_popup(&c.window.id).is_some();
         move |event, window, cx| {
             cx.stop_propagation();
+            if popup_shown {
+                emit.send(Msg::CloseExtensionPopup, window, cx);
+            }
             emit.send(
                 Msg::Menu(Some((
                     crate::msg::MenuTarget::Extension(id.clone()),
@@ -1178,8 +1213,8 @@ fn action_button(
                 action.badge_ink.unwrap_or(c.p.text_tab),
             )
             .absolute()
-            .right(px(1.))
-            .bottom(px(3.)),
+            .right(px(1. + badge_inset.0))
+            .bottom(px(3. + badge_inset.1)),
         )
     })
     .into_any_element()
@@ -1232,7 +1267,9 @@ pub fn sidebar_field_has_accessories(c: &Chrome, menu: bool) -> bool {
         &c.window.id,
         Some(&tab.id),
     );
-    menu || feed.casting.contains(&tab.id) || !feed.actions_of(&c.window.profile_id).is_empty()
+    menu || feed.casting.contains(&tab.id)
+        || (!extension_row::holds_extensions(c)
+            && !feed.actions_of(&c.window.profile_id).is_empty())
 }
 
 pub fn sidebar_field_accessories(
@@ -1252,6 +1289,7 @@ pub fn sidebar_field_accessories(
     });
     let actions = feed
         .as_ref()
+        .filter(|_| !extension_row::holds_extensions(c))
         .map_or(&[][..], |feed| feed.actions_of(&c.window.profile_id));
     let casting = feed
         .as_ref()

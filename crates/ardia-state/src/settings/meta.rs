@@ -25,6 +25,14 @@ pub struct SettingsMeta {
     choice_revisions: IndexMap<String, u64>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppliedPatch {
+    pub keys: Vec<String>,
+    pub rejected: Vec<String>,
+    pub auto_hide_changed: bool,
+    pub tab_layout_changed: bool,
+}
+
 fn chosen_at<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<IndexMap<String, f64>, D::Error> {

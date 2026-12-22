@@ -129,8 +129,29 @@ pub fn fallback_anchor(
     width: f32,
     window_width: f32,
 ) -> (f32, f32, f32, f32) {
+    let right = layout.page().right() - panel::POPOVER_MARGIN;
+    page_anchor(layout, right, width, window_width)
+}
+
+pub fn sidebar_side_anchor(
+    layout: &crate::window::layout::ChromeLayout,
+    width: f32,
+    window_width: f32,
+) -> (f32, f32, f32, f32) {
+    if layout.trailing {
+        return fallback_anchor(layout, width, window_width);
+    }
+    let right = layout.page().x + panel::POPOVER_MARGIN + width;
+    page_anchor(layout, right, width, window_width)
+}
+
+fn page_anchor(
+    layout: &crate::window::layout::ChromeLayout,
+    right: f32,
+    width: f32,
+    window_width: f32,
+) -> (f32, f32, f32, f32) {
     let page = layout.page();
-    let right = page.right() - panel::POPOVER_MARGIN;
     let (left, _) = popup_origin((right, page.y - POPUP_GAP, 0.0, 0.0), width, window_width);
     let edge =
         crate::window::caption_buttons::page_top_clear_of_corner(layout, left, width, page.y);
@@ -188,26 +209,33 @@ pub fn extension_popup(
 ) -> AnyElement {
     let (width, height) = popup_size(popup, window_scale);
     let width = fitted_width(width, window_width);
-    let active = c.active;
-    let in_split = active.is_some_and(|tab| c.state.split_of(tab.id.as_str()).is_some());
-    let live = (!in_split || c.layout.sidebar_shows_address())
-        .then(|| anchor_of(&c.window.id, &popup.extension_id))
-        .flatten()
-        .map(|bounds| {
-            (
-                crate::scale::points(bounds.origin.x),
-                crate::scale::points(bounds.origin.y),
-                crate::scale::points(bounds.size.width),
-                crate::scale::points(bounds.size.height),
-            )
-        });
-    let anchor = live
-        .or_else(|| {
-            popup
-                .anchor
-                .map(|anchor| (anchor.x, anchor.y, anchor.w, anchor.h))
-        })
-        .unwrap_or_else(|| fallback_anchor(c.layout, width, window_width));
+    let icon = || {
+        let active = c.active;
+        let in_split = active.is_some_and(|tab| c.state.split_of(tab.id.as_str()).is_some());
+        (!in_split || c.layout.sidebar_shows_address())
+            .then(|| anchor_of(&c.window.id, &popup.extension_id))
+            .flatten()
+            .map(|bounds| {
+                (
+                    crate::scale::points(bounds.origin.x),
+                    crate::scale::points(bounds.origin.y),
+                    crate::scale::points(bounds.size.width),
+                    crate::scale::points(bounds.size.height),
+                )
+            })
+            .or_else(|| {
+                popup
+                    .anchor
+                    .map(|anchor| (anchor.x, anchor.y, anchor.w, anchor.h))
+            })
+    };
+    use crate::content::toolbar::extension_row::{PopupPlace, popup_place};
+    let anchor = match popup_place(c, &popup.extension_id) {
+        PopupPlace::Icon => icon(),
+        PopupPlace::UnderRow(row) => Some(row),
+        PopupPlace::ClosedSidebar => Some(sidebar_side_anchor(c.layout, width, window_width)),
+    }
+    .unwrap_or_else(|| fallback_anchor(c.layout, width, window_width));
     let (left, top) = popup_origin(anchor, width, window_width);
     let top = fitted_top(top, height, c.layout.height);
     let height = fitted_height(height, top, c.layout.height);

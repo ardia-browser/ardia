@@ -104,6 +104,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("showClearButton", "must be true or false"),
     ("tidyTabs", "must be true or false"),
     ("balancedTopApps", "must be true or false"),
+    ("sidebarExtensionRow", "must be true or false"),
     ("selectedTabGlow", "must be full, soft or off"),
     (
         "interfaceScale",

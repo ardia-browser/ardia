@@ -326,7 +326,7 @@ fn extension_actions(
                 .take(items.actions)
                 .enumerate()
                 .map(move |(index, action)| {
-                    action_button(bar, &tab.id, action, (index, shown), reorderable)
+                    action_button(bar, &tab.id, action, (index, shown), reorderable, None)
                 })
         })
         .on_drop({

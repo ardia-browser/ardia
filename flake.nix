@@ -111,6 +111,27 @@
           hooksText = fullHm.config.xdg.configFile."ardia/hooks.json".text;
           workConfigText = fullHm.config.xdg.dataFile."ardia-instances/work/config/config.json".text;
           mimeHttps = fullHm.config.xdg.mimeApps.defaultApplications."x-scheme-handler/https";
+          stubPkg =
+            let
+              stubBin = pkgs.writeScript "ardia" ''
+                #!${pkgs.bash}/bin/bash
+                printf '%s\n' "$@"
+              '';
+            in
+            pkgs.runCommandLocal "ardia-stub-0.0.0" { } ''
+              mkdir -p "$out/bin" "$out/share/applications"
+              ln -s "${stubBin}" "$out/bin/ardia"
+              printf '[Desktop Entry]\nName=Ardia\nExec=%s/bin/ardia %%U\n' "$out" > "$out/share/applications/ardia.desktop"
+            '';
+          stubHm = evalHm {
+            enable = true;
+            package = stubPkg;
+            commandLineArgs = [
+              "--ozone-platform=x11"
+              "--disable-gpu"
+            ];
+          };
+          stubWrapped = builtins.head stubHm.config.home.packages;
           hm-module = pkgs.runCommandLocal "ardia-hm-module-check" { } ''
             test "${fullPkg.name}" = "ardia-wrapped-${ardia.version}"
             test "${builtins.unsafeDiscardStringContext minimalPkg.drvPath}" != "${builtins.unsafeDiscardStringContext ardia.drvPath}"
@@ -122,8 +143,11 @@
             test "${builtins.head mimeHttps}" = "ardia.desktop"
             test "${builtins.toString (minimalHm.config.xdg.configFile ? "ardia/config.json")}" = ""
             grep -qF "Exec=${fullPkg}/bin/ardia " "${fullPkg}"/share/applications/*.desktop
-            grep -qF -- "--ozone-platform=x11" "${fullPkg}/bin/ardia"
-            grep -qF -- "--disable-gpu" "${fullPkg}/bin/ardia"
+            grep -qF "Exec=${stubWrapped}/bin/ardia %U" "${stubWrapped}/share/applications/ardia.desktop"
+            test "$("${stubWrapped}/bin/ardia" --help)" = "--help"
+            test "$("${stubWrapped}/bin/ardia" tabs)" = "tabs"
+            test "$("${stubWrapped}/bin/ardia" --json tabs)" = "$(printf '%s\n%s' --json tabs)"
+            test "$("${stubWrapped}/bin/ardia" https://example.com)" = "$(printf '%s\n%s\n%s' --ozone-platform=x11 --disable-gpu https://example.com)"
             touch "$out"
           '';
         in

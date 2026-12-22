@@ -7,12 +7,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -21,15 +19,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -78,15 +72,19 @@ object DeckMenuWords {
 @Composable
 internal fun DeckTopBar(browser: Browser, incognito: Boolean, groups: List<TabGroup>, tabIds: List<String>, onRenameGroup: (TabGroup) -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val scope = rememberCoroutineScope()
-    val undo = remember { SnackbarHostState() }
+    val toasts = LocalToastCenter.current
+    DisposableEffect(toasts) {
+        onDispose {
+            toasts?.dismiss("tidy")
+            toasts?.dismiss("close-duplicates")
+        }
+    }
     val snapshot by browser.snapshot.collectAsState()
     var menu by remember { mutableStateOf(false) }
     var closedSheet by remember { mutableStateOf(false) }
     var groupsSheet by remember { mutableStateOf(false) }
     LaunchedEffect(groups.isEmpty()) { if (groups.isEmpty()) groupsSheet = false }
     val duplicates = remember(snapshot, menu) { if (menu && !incognito) browser.duplicateTabIds().size else 0 }
-    val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(Modifier.fillMaxSize()) {
         Row(
             Modifier
@@ -110,16 +108,20 @@ internal fun DeckTopBar(browser: Browser, incognito: Boolean, groups: List<TabGr
                         menuItem(text = { Text(TabGroupWords.tidyTabs) }, leadingIcon = { Symbol(ArdiaSymbols.sparkles) }, onClick = {
                             menu = false
                             val grouped = browser.tidyTabs(tabIds)
-                            scope.launch {
-                                undo.currentSnackbarData?.dismiss()
-                                if (grouped == null) {
-                                    undo.showSnackbar(TabGroupWords.tidyFailed)
-                                } else if (grouped.isEmpty()) {
-                                    undo.showSnackbar(TabGroupWords.nothingToTidy)
-                                } else {
-                                    val result = undo.showSnackbar(TabGroupWords.grouped(grouped.size), DeckMenuWords.undo, duration = SnackbarDuration.Long)
-                                    if (result == SnackbarResult.ActionPerformed) browser.undoTidy(grouped)
-                                }
+                            if (grouped == null) {
+                                toasts?.show(ArdiaToast(key = "tidy", title = TabGroupWords.tidyFailed, tone = ToastTone.Warning, outcome = ToastOutcome.Warning))
+                            } else if (grouped.isEmpty()) {
+                                toasts?.show(ArdiaToast(key = "tidy", title = TabGroupWords.nothingToTidy, icon = ArdiaSymbols.sparkles))
+                            } else {
+                                toasts?.show(
+                                    ArdiaToast(
+                                        key = "tidy",
+                                        title = TabGroupWords.grouped(grouped.size),
+                                        icon = ArdiaSymbols.sparkles,
+                                        action = ToastAction(DeckMenuWords.undo) { browser.undoTidy(grouped) },
+                                        outcome = ToastOutcome.Success,
+                                    ),
+                                )
                             }
                         })
                     }
@@ -133,11 +135,15 @@ internal fun DeckTopBar(browser: Browser, incognito: Boolean, groups: List<TabGr
                                 menu = false
                                 val closed = browser.closeDuplicateTabs()
                                 if (closed.isNotEmpty()) {
-                                    scope.launch {
-                                        undo.currentSnackbarData?.dismiss()
-                                        val result = undo.showSnackbar(DeckMenuWords.closedDuplicates(closed.size), DeckMenuWords.undo, duration = SnackbarDuration.Long)
-                                        if (result == SnackbarResult.ActionPerformed) browser.restoreClosedTabs(closed)
-                                    }
+                                    toasts?.show(
+                                        ArdiaToast(
+                                            key = "close-duplicates",
+                                            title = DeckMenuWords.closedDuplicates(closed.size),
+                                            icon = ArdiaSymbols.squareOnSquare,
+                                            action = ToastAction(DeckMenuWords.undo) { browser.restoreClosedTabs(closed) },
+                                            outcome = ToastOutcome.Success,
+                                        ),
+                                    )
                                 }
                             })
                         }
@@ -152,10 +158,6 @@ internal fun DeckTopBar(browser: Browser, incognito: Boolean, groups: List<TabGr
                 }
             }
         }
-        SnackbarHost(
-            hostState = undo,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = navigation + Bar.inset + Bar.height + 12.dp),
-        ) { Snackbar(it) }
     }
     if (closedSheet) {
         RecentlyClosedSheet(browser, onDismiss = { closedSheet = false })

@@ -127,6 +127,7 @@ chromium-hosted-location-bar-children-on-demand.patch
 chromium-isolated-world-trusted-events.patch
 chromium-lazy-subframe-input-hook.patch
 chromium-link-to-copy.patch
+chromium-open-link-in-little-ardia.patch
 chromium-hosted-omnibox-keyword-provider-only.patch
 chromium-blink-memory-monitor-off.patch
 chromium-selector-token-collector-fast-path.patch

@@ -159,6 +159,7 @@ pub enum MenuCommand {
         url: String,
         place: OpenMode,
     },
+    OpenInLittleArdia(String),
     Share(Value),
     Search {
         text: String,
@@ -409,6 +410,10 @@ pub fn pick_label(pick: &str) -> Option<&str> {
 mod tests {
     use super::*;
 
+    fn build(target: &Target) -> Vec<Entry> {
+        super::build(target, false)
+    }
+
     fn titles_of(entries: &[Entry]) -> Vec<&str> {
         entries.iter().map(Entry::title).collect()
     }
@@ -440,6 +445,7 @@ mod tests {
             titles_of(&menu),
             [
                 "Open Link in New Tab",
+                "Open Link in Little Ardia",
                 "Open Link in Split View",
                 "Open Link in",
                 "",
@@ -450,12 +456,21 @@ mod tests {
                 "Inspect",
             ]
         );
-        let Entry::Submenu { children, .. } = &menu[2] else {
+        let Entry::Submenu { children, .. } = &menu[3] else {
             panic!("Open Link in is a submenu");
         };
         assert_eq!(titles_of(children), ["New Window", "Incognito Window"]);
         assert_eq!(
             menu[1],
+            item(
+                "Open Link in Little Ardia",
+                Act::Command(MenuCommand::OpenInLittleArdia(
+                    "https://example.com/next".into()
+                ))
+            )
+        );
+        assert_eq!(
+            menu[2],
             item(
                 "Open Link in Split View",
                 Act::Command(MenuCommand::Open {
@@ -467,7 +482,7 @@ mod tests {
         let Entry::Item {
             act: Act::Command(MenuCommand::Share(share)),
             ..
-        } = &menu[6]
+        } = &menu[7]
         else {
             panic!("the share item shares the link");
         };
@@ -477,16 +492,34 @@ mod tests {
     }
 
     #[test]
+    fn little_ardia_is_absent_for_private_pages_and_non_web_links() {
+        for (private, url) in [
+            (true, "https://example.com/next"),
+            (false, "mailto:someone@example.com"),
+            (false, "file:///tmp/next.html"),
+            (false, "javascript:alert(1)"),
+            (false, "https://"),
+        ] {
+            let target = Target {
+                link: Some(url.into()),
+                ..page()
+            };
+            let menu = super::build(&target, private);
+            assert!(!titles_of(&menu).contains(&"Open Link in Little Ardia"));
+        }
+    }
+
+    #[test]
     fn a_linked_image_lists_both_and_names_each_share() {
         let target = Target {
-            link: Some("https://example.com/next".into()),
+            link: Some("http://example.com/next".into()),
             image: Some("https://example.com/a.png".into()),
             ..page()
         };
         let menu = titles_of(&build(&target)).join(" | ");
         assert_eq!(
             menu,
-            "Open Link in New Tab | Open Link in Split View | Open Link in |  | Save Link As… | Copy Link Address | Share Link… |  | Open Image in New Tab | Save Image As… | Copy Image | Copy Image Address | Share Image… |  | Inspect"
+            "Open Link in New Tab | Open Link in Little Ardia | Open Link in Split View | Open Link in |  | Save Link As… | Copy Link Address | Share Link… |  | Open Image in New Tab | Save Image As… | Copy Image | Copy Image Address | Share Image… |  | Inspect"
         );
     }
 

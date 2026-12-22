@@ -62,6 +62,7 @@ impl MenuAction {
 struct Ctx {
     mtm: MainThreadMarker,
     emit: Emit,
+    private: bool,
     web: Weak<WKWebView>,
     frame: Option<Retained<WKFrameInfo>>,
     page: Option<String>,
@@ -481,7 +482,7 @@ fn dump_and_pick(file: &std::path::Path, target: &Target, menu: &NSMenu) -> Opti
 }
 
 fn finish(ctx: &Rc<Ctx>, proposed: &NSMenu, target: &Target, reply: Reply) {
-    let entries = build(target);
+    let entries = build(target, ctx.private);
     crate::telemetry::note_webkit_count("contextMenu");
     let mut natives = take_natives(proposed);
     let menu = to_menu(ctx, "", &entries, &mut natives);
@@ -578,6 +579,7 @@ pub(crate) fn present(
     handler: &block2::DynBlock<dyn Fn(*mut AnyObject)>,
     emit: Emit,
     tab_can_go_back: bool,
+    private: bool,
 ) {
     let handler = handler.copy();
     let reply: Reply = Answer::new(
@@ -600,6 +602,7 @@ pub(crate) fn present(
     let ctx = Rc::new(Ctx {
         mtm,
         emit,
+        private,
         web: Weak::new(web),
         frame,
         page: target.page.clone(),

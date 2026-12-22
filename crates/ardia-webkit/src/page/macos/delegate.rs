@@ -191,6 +191,7 @@ crate::context_menu::mac::present(
                     handler,
                     emit,
                     tab_can_go_back,
+                    known_safety(self, |s| s.private).unwrap_or(true),
                 );
             }
 

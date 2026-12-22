@@ -33,6 +33,24 @@ def gn_sources(text):
 
 
 class DesktopLayerTests(unittest.TestCase):
+    def test_link_menu_opens_the_filtered_link_in_little_ardia_on_all_desktops(self):
+        patches = REPO / 'engine/patches'
+        name = 'chromium-open-link-in-little-ardia.patch'
+        self.assertIn('chromium ' + name, (patches / 'series').read_text().splitlines())
+        patch = (patches / name).read_text()
+        self.assertLess(patch.index('AddItemWithOptionalIcon(IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW'),
+                        patch.index('AddItem(kOpenLinkInLittleArdia, u"Open Link in Little Ardia")'))
+        self.assertIn('!GetProfile()->IsOffTheRecord()', patch)
+        self.assertIn('params_.link_url.SchemeIsHTTPOrHTTPS()', patch)
+        self.assertIn('IsCommandIdEnabled(IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW)', patch)
+        self.assertIn('g_ardia_open_link_in_little_ardia(source_web_contents_, &params_.link_url)', patch)
+        mac = REPO / 'engine/ardiacore/src/ardia/core/ac_context_menu.mm'
+        for host in (mac, DESKTOP / 'ac_desktop_tab_observer.cc'):
+            with self.subTest(host=host.name):
+                source = host.read_text()
+                self.assertIn('g_ardia_open_link_in_little_ardia =', source)
+                self.assertIn('"openLinkInLittleArdia"', source)
+
     def test_both_hosts_resolve_extension_source_at_open(self):
         for path, arg, window in ((LINUX / 'ac_linux_app_host.cc', 'StringArg', 'window_handle'),
                                   (WIN / 'host.cc', 'Text', 'parent')):

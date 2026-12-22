@@ -44,7 +44,11 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/geometry/size.h"
+#include "url/gurl.h"
 #include "url/origin.h"
+
+extern bool (*g_ardia_open_link_in_little_ardia)(content::WebContents*,
+                                                 const GURL*);
 
 namespace ardia::desktop {
 
@@ -178,6 +182,22 @@ DesktopTabObserver* DesktopTabObserver::Attach(
   }
   if (observer) {
     static base::NoDestructor<PageQuestionObserver> page_questions;
+    g_ardia_open_link_in_little_ardia = [](content::WebContents* source,
+                                          const GURL* link) {
+      auto* tab = DesktopTabObserver::FromWebContents(source);
+      if (!tab || tab->key_.empty() || !tab->delegate_.send) {
+        return false;
+      }
+      if (link) {
+        base::DictValue event;
+        event.Set("event", "contextMenuCommand");
+        event.Set("key", tab->key_);
+        event.Set("item", "openLinkInLittleArdia");
+        event.Set("text", link->spec());
+        tab->delegate_.send.Run("bridge", std::move(event));
+      }
+      return true;
+    };
     DevToolsWindow::ardia_devtools_changed = [](content::WebContents* tab) {
       if (auto* bound = DesktopTabObserver::FromWebContents(tab)) {
         bound->SetDevToolsOpen(

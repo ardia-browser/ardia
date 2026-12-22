@@ -925,8 +925,8 @@ exec /usr/bin/xcrun "$@"
   const first = pack("out-1");
   assert.equal(first.status, 0, first.stderr);
   assert.equal(readFileSync(actoolLog, "utf8").trim().split("\n").length, 1);
-  const iconRoot = join(targetDir, "gpui-app-icon");
-  const generations = () => readdirSync(iconRoot).filter((entry) => entry.startsWith("styled-AppIcon-Dev-"));
+  const iconRoot = join(targetDir, "gpui-app-icon", "styled", "AppIcon-Dev");
+  const generations = () => readdirSync(iconRoot).filter((entry) => !entry.startsWith("."));
   assert.equal(generations().length, 1);
   const cacheDir = join(iconRoot, generations()[0]);
   assert.equal(readFileSync(join(cacheDir, "Assets.car"), "utf8"), "car-bytes");
@@ -936,10 +936,13 @@ exec /usr/bin/xcrun "$@"
   assert.equal(readFileSync(actoolLog, "utf8").trim().split("\n").length, 1);
   assert.equal(readFileSync(join(work, "out-2", "Ardia.app", "Contents", "Resources", "Assets.car"), "utf8"), "car-bytes");
   rmSync(cacheDir, { recursive: true, force: true });
-  mkdirSync(join(iconRoot, "styled-AppIcon-Dev-stale"), { recursive: true });
+  mkdirSync(join(iconRoot, "stale"), { recursive: true });
+  const siblingRelease = join(targetDir, "gpui-app-icon", "styled", "AppIcon", "keep");
+  mkdirSync(siblingRelease, { recursive: true });
   const third = pack("out-3");
   assert.equal(third.status, 0, third.stderr);
   assert.equal(readFileSync(actoolLog, "utf8").trim().split("\n").length, 2);
-  assert.equal(existsSync(join(iconRoot, "styled-AppIcon-Dev-stale")), false);
+  assert.equal(existsSync(join(iconRoot, "stale")), false);
+  assert.equal(existsSync(siblingRelease), true);
   assert.equal(generations().length, 1);
 });

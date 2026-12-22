@@ -38,6 +38,7 @@ pub struct DockMount {
     pub id: String,
     pub title: String,
     pub edge: DockEdge,
+    pub window: Option<String>,
 }
 
 pub struct SlotMount {
@@ -242,6 +243,7 @@ impl UiState {
                     id,
                     title,
                     edge,
+                    window,
                 } = *mount;
                 let (owner, shown) = mount_view(view, cx);
                 let panel = DockPanel {
@@ -249,6 +251,7 @@ impl UiState {
                     title: title.into(),
                     owner: owner.clone().into(),
                     view: shown.clone().into(),
+                    window: window.map(Into::into),
                 };
                 let outcome = chrome_slots::register_dock_panel_checked(edge, panel, cx)
                     .map(|handle| self.keep(owner, handle, Some(shown), Some(id)));

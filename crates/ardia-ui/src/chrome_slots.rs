@@ -201,6 +201,13 @@ pub struct DockPanel {
     pub title: SharedString,
     pub owner: SharedString,
     pub view: AnyView,
+    pub window: Option<SharedString>,
+}
+
+impl DockPanel {
+    pub fn shows_in(&self, window: &str) -> bool {
+        self.window.as_deref().is_none_or(|target| target == window)
+    }
 }
 
 #[derive(Clone)]
@@ -1628,6 +1635,7 @@ mod tests {
                     title: "Files".into(),
                     owner: "p".into(),
                     view,
+                    window: None,
                 },
                 cx,
             );
@@ -1656,6 +1664,7 @@ mod tests {
             title: id.into(),
             owner: "p".into(),
             view: cx.new(|_| Blank).into(),
+            window: None,
         }
     }
 
@@ -1953,6 +1962,7 @@ mod tests {
                     title: "Chat".into(),
                     owner: "plugin:granted".into(),
                     view: cx.new(|_| Blank).into(),
+                    window: None,
                 },
                 cx,
             );
@@ -1963,6 +1973,7 @@ mod tests {
                     title: "Files".into(),
                     owner: "plugin:withheld".into(),
                     view: cx.new(|_| Blank).into(),
+                    window: None,
                 },
                 cx,
             );

@@ -966,6 +966,7 @@ pub(crate) fn open_dock(
             title: id.into(),
             owner: "plugin:test".into(),
             view,
+            window: None,
         };
         crate::chrome_slots::register_dock_panel(e, p, cx)
     });

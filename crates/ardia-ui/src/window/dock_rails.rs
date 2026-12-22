@@ -33,7 +33,7 @@ impl RailPlan {
     }
 }
 
-pub fn plan(docks: &Docks, private: bool) -> Vec<RailPlan> {
+pub fn plan(docks: &Docks, window: &str, private: bool) -> Vec<RailPlan> {
     let any_entries = DockEdge::ALL
         .into_iter()
         .any(|edge| chrome_slots::contributed_in(SlotId::dock(edge), private));
@@ -51,7 +51,7 @@ pub fn plan(docks: &Docks, private: bool) -> Vec<RailPlan> {
             }
             let here: Vec<(u64, &DockPanel)> = shown
                 .iter()
-                .filter(|(at, _, _)| *at == edge)
+                .filter(|(at, _, panel)| *at == edge && panel.shows_in(window))
                 .map(|(_, handle, panel)| (*handle, panel))
                 .collect();
             if here.is_empty() && !chrome_slots::contributed_in(slot, private) {
@@ -300,6 +300,7 @@ mod tests {
                 title: "Chat".into(),
                 owner: "plugin:p".into(),
                 view: cx.new(|_| Blank).into(),
+                window: None,
             };
             let handle = chrome_slots::register_dock_panel(DockEdge::Right, panel, cx);
             let row = chrome_slots::dock_panels(cx)[0].id;
@@ -308,7 +309,7 @@ mod tests {
                 handle.id(),
                 "the Inspector row carries the dock handle"
             );
-            let plans = plan(&Docks::default(), false);
+            let plans = plan(&Docks::default(), "w1", false);
             let rail = plans
                 .iter()
                 .find(|rail| rail.edge == DockEdge::Right)
@@ -320,6 +321,54 @@ mod tests {
             assert_eq!(rail.lit(Some(row + 1)), None, "other rows leave it alone");
             assert!(chrome_slots::set_highlight(None, cx));
             assert!(handle.dispose(cx));
+        });
+    }
+
+    #[gpui::test]
+    fn a_dock_panel_for_one_window_leaves_no_rail_in_the_others(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let panel = |id: &'static str, window: Option<&'static str>, cx: &mut App| DockPanel {
+                id: id.into(),
+                title: id.into(),
+                owner: "plugin:p".into(),
+                view: cx.new(|_| Blank).into(),
+                window: window.map(Into::into),
+            };
+            let rails = |window: &str| -> Vec<(DockEdge, Vec<String>)> {
+                plan(&Docks::default(), window, false)
+                    .into_iter()
+                    .map(|rail| {
+                        let ids = rail.panels.iter().map(|panel| panel.id.to_string());
+                        (rail.edge, ids.collect())
+                    })
+                    .collect()
+            };
+            let first = panel("p.first", Some("w1"), cx);
+            let first = chrome_slots::register_dock_panel(DockEdge::Right, first, cx);
+            let second = panel("p.second", Some("w2"), cx);
+            let second = chrome_slots::register_dock_panel(DockEdge::Left, second, cx);
+            assert_eq!(rails("w1"), [(DockEdge::Right, vec!["p.first".to_owned()])]);
+            assert_eq!(rails("w2"), [(DockEdge::Left, vec!["p.second".to_owned()])]);
+            assert!(rails("w3").is_empty());
+
+            let shared = panel("p.shared", None, cx);
+            let shared = chrome_slots::register_dock_panel(DockEdge::Right, shared, cx);
+            assert_eq!(
+                rails("w3"),
+                [(DockEdge::Right, vec!["p.shared".to_owned()])]
+            );
+
+            let moved = panel("p.first", Some("w3"), cx);
+            let moved = chrome_slots::register_dock_panel(DockEdge::Left, moved, cx);
+            assert!(!first.dispose(cx));
+            assert_eq!(
+                rails("w1"),
+                [(DockEdge::Right, vec!["p.shared".to_owned()])]
+            );
+            assert_eq!(rails("w3").len(), 2);
+            for handle in [second, shared, moved] {
+                assert!(handle.dispose(cx));
+            }
         });
     }
 }

@@ -14,6 +14,7 @@ mod keyword_phrase_table;
 pub mod keyword_phrases;
 mod leaving_key;
 pub(crate) mod memo;
+pub mod menu_keys;
 pub mod mini_window;
 mod navigation;
 pub mod panes;

@@ -108,16 +108,7 @@ pub fn deferred_fullscreen_deadline_fires(any_still_in_fullscreen: bool) -> bool
 }
 
 pub fn is_settings_menu_command(command: &str, arg: Option<&str>) -> bool {
-    arg.is_none()
-        && matches!(
-            command,
-            "findInPage"
-                | "focusCommandBar"
-                | "searchTabs"
-                | "closeTab"
-                | "closeWindow"
-                | "std:closeWindow:"
-        )
+    arg.is_none() && ardia_ui::settings::menu_keys::MENU_COMMANDS.contains(&command)
 }
 
 impl AppCoordinator {

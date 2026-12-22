@@ -702,6 +702,7 @@ fn install_on(
     let mut bindings = fixed_bindings_for(platform);
     bindings.extend(command_bindings_on(platform, sources, map, cx));
     bindings.extend(profile_window_bindings_on(platform, sources, map, cx));
+    bindings.extend(crate::settings::menu_keys::bindings_on(platform, map, cx));
     let kept: Vec<_> = cx
         .key_bindings()
         .borrow()

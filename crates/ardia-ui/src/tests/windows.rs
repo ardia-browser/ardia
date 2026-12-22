@@ -1417,6 +1417,17 @@ fn mac_settings_search_filters_shortcuts_lists_app_menu_and_reveals_rows(cx: &mu
     let also = s.shortcut("toggleSidebar").expect("listed").also;
     assert_eq!(also, ["⇧⌘L", "⇧⌘F"]);
 
+    let mut s = Win::settings_on(cx, "settings-pane:Shortcuts");
+    s.dispatch(Action::SetShortcut {
+        id: "findInPage".into(),
+        shortcut: ardia_state::shortcuts::Shortcut::parse_glyphs("⌥F"),
+    });
+    let st = s.state();
+    s.app_update(|cx| keybindings::sync(&st, cx));
+    assert!(!s.update(|v, window, cx| v.search.read(cx).is_focused(window)));
+    s.keys("alt-f");
+    assert!(s.update(|v, window, cx| v.search.read(cx).is_focused(window)));
+
     let s = Win::settings_on(cx, "settings-pane:Shortcuts");
     let ids: Vec<_> = s.read(|v| {
         shortcut_entries(v)

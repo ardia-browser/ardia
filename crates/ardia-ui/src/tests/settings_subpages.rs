@@ -1002,8 +1002,31 @@ fn search_controls_target_the_profile_that_owns_the_extension(cx: &mut TestAppCo
     click(cx, handle.into(), "settings-pane:Profiles");
     handle.with_view(cx, |view, _, cx| view.reveal("profiles.searchEngine", cx));
     cx.run_until_parked();
+    let disabled = |host: &MockUiHost| {
+        host.settings_calls()
+            .iter()
+            .any(|call| matches!(call, SettingsCall::SetExtensionEnabled { .. }))
+    };
+    let select = |cx: &mut TestAppContext, profile: &ardia_state::ProfileId| {
+        handle.with_view(cx, |view, _, cx| {
+            view.profile = Some(profile.clone());
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+
+    select(cx, &profile(&host));
+    assert_ne!(shown_profile(cx, handle), Some(owner.clone()));
+    assert!(!shown(
+        cx,
+        handle.into(),
+        "setting:general.searchControlled"
+    ));
+    send(cx, handle, "settings:sub:searchController:disable");
+    assert!(!disabled(&host));
+
+    select(cx, &owner);
     assert!(shown(cx, handle.into(), "setting:general.searchControlled"));
-    assert_ne!(profile(&host), owner);
     send(cx, handle, "settings:sub:searchController:disable");
     let profile = owner;
     assert!(

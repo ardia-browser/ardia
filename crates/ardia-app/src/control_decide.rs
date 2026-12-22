@@ -1463,6 +1463,7 @@ impl AppCoordinator {
                     &input,
                     &state.default_search_engine(&listed.profile_id).url,
                 );
+                let asked = url.clone();
                 let ask = OpeningAsk {
                     url,
                     via: "typed",
@@ -1473,19 +1474,32 @@ impl AppCoordinator {
                 let later_tab = tab.clone();
                 let later_input = input.clone();
                 let settled = self.decide_now_or_later(ask, move |me, verdict| {
-                    let input = match verdict {
-                        Some(Opening::Cancel) => return,
-                        Some(Opening::Url(target)) => target,
-                        None => later_input,
+                    let state = me.store().snapshot();
+                    let Some(listed) = state.tab(later_tab.as_str()) else {
+                        return;
                     };
-                    if me.store().snapshot().tab(later_tab.as_str()).is_some() {
-                        let _ = passing_gate(|| {
-                            me.dispatch_action(Action::Navigate {
-                                tab: later_tab,
-                                input,
-                            })
-                        });
-                    }
+                    let (input, still_answered) = match verdict {
+                        Some(Opening::Cancel) => return,
+                        Some(Opening::Url(target)) => (target, true),
+                        None => {
+                            let engine = state.default_search_engine(&listed.profile_id);
+                            let url =
+                                ardia_state::omnibox::url::resolve_input(&later_input, &engine.url);
+                            (later_input, url == asked)
+                        }
+                    };
+                    let navigate = || {
+                        me.dispatch_action(Action::Navigate {
+                            tab: later_tab,
+                            input,
+                        })
+                    };
+
+                    let _ = if still_answered {
+                        passing_gate(navigate)
+                    } else {
+                        navigate()
+                    };
                 });
                 match settled {
                     None => Gated::Done(Box::default()),

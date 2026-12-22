@@ -1,6 +1,7 @@
 use crate::primitives::controls::flow_buttons;
 use std::collections::HashSet;
 
+use ardia_state::omnibox::engines::SearchEngine;
 use ardia_state::omnibox::url::host_of;
 use ardia_state::{BrowserState, WindowId};
 use ardia_theme::tokens::space;
@@ -841,9 +842,20 @@ impl OnboardingWindowView {
         section_layout("Pick a theme color", None, body, &ink)
     }
 
+    pub(crate) fn chosen_engine(&self, fcx: &flow::Context) -> SearchEngine {
+        let chosen = self.flow.resolve_str("searchEngine", fcx);
+        let profile = self.state.last_active_profile();
+
+        self.state
+            .search_engines(&profile)
+            .into_iter()
+            .find(|e| e.id == chosen)
+            .unwrap_or_else(|| self.state.default_search_engine(&profile))
+    }
+
     fn engine_section(&mut self, fcx: &flow::Context, cx: &mut Context<Self>) -> AnyElement {
         let ink = self.ink();
-        let current = self.flow.resolve_str("searchEngine", fcx);
+        let current = self.chosen_engine(fcx).id;
         #[expect(
             clippy::needless_collect,
             reason = "the collect ends the borrow of self before the &mut self and cx calls below"
@@ -1339,13 +1351,7 @@ impl OnboardingWindowView {
                 Vec::new(),
             ),
             QuestionId::Engine => {
-                let current = s("searchEngine");
-                let name = self
-                    .state
-                    .search_engines(&self.state.last_active_profile())
-                    .into_iter()
-                    .find(|e| e.id == current)
-                    .map_or_else(|| "your engine".to_owned(), |e| e.name);
+                let name = self.chosen_engine(&fcx).name;
                 (
                     flow::pick(flow, &["searchEngine"], &fcx),
                     vec![format!("Search with {name}")],

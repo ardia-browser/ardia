@@ -13,9 +13,7 @@ pub fn offered_engines(view: &SettingsWindowView) -> Vec<SearchEngine> {
 }
 
 pub fn choice_locked(view: &SettingsWindowView) -> bool {
-    view.state
-        .controlling_search_extension(&search_profile(view))
-        .is_some()
+    controlling_extension(view).is_some()
 }
 
 pub fn default_engine(view: &SettingsWindowView) -> SearchEngine {
@@ -25,11 +23,4 @@ pub fn default_engine(view: &SettingsWindowView) -> SearchEngine {
 pub fn controlling_extension(view: &SettingsWindowView) -> Option<&ExtensionSearchEngine> {
     view.state
         .controlling_search_extension(&search_profile(view))
-        .or_else(|| {
-            view.state
-                .settings
-                .extension_search_engines
-                .iter()
-                .find(|engine| engine.is_default)
-        })
 }

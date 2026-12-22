@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -72,6 +73,12 @@ object DeckMenuWords {
 internal fun DeckTopBar(browser: Browser, incognito: Boolean, groups: List<TabGroup>, tabIds: List<String>, onRenameGroup: (TabGroup) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val toasts = LocalToastCenter.current
+    DisposableEffect(toasts) {
+        onDispose {
+            toasts?.dismiss("tidy")
+            toasts?.dismiss("close-duplicates")
+        }
+    }
     val snapshot by browser.snapshot.collectAsState()
     var menu by remember { mutableStateOf(false) }
     var closedSheet by remember { mutableStateOf(false) }

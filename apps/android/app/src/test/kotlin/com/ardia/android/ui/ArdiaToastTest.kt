@@ -239,4 +239,109 @@ class ArdiaToastTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun actionableToastPreemptsInformationalToastAndPreservesItInQueue() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gates = ArrayDeque<CompletableDeferred<Unit>>()
+            val center = ToastCenter(
+                scope = scope,
+                sleep = {
+                    val gate = CompletableDeferred<Unit>()
+                    gates.addLast(gate)
+                    gate.await()
+                },
+            )
+            var undone = false
+            val notice = noticeToToast("Link Copied")
+            val download = ArdiaToast(key = "download:file.pdf", title = "Downloaded file.pdf")
+            val undo = ArdiaToast(key = "tidy", title = "Grouped 3 tabs", action = ToastAction("Undo") { undone = true })
+
+            center.show(notice)
+            center.show(download)
+            center.show(undo)
+
+            assertEquals("tidy", center.current?.key)
+            center.runAction()
+            assertTrue(undone)
+            assertEquals(notice.key, center.current?.key)
+
+            gates.removeLast().complete(Unit)
+            assertEquals(download.key, center.current?.key)
+
+            gates.removeLast().complete(Unit)
+            assertNull(center.current)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun staleGenerationActionAndDismissAreIgnored() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gates = ArrayDeque<CompletableDeferred<Unit>>()
+            val center = ToastCenter(
+                scope = scope,
+                sleep = {
+                    val gate = CompletableDeferred<Unit>()
+                    gates.addLast(gate)
+                    gate.await()
+                },
+            )
+            var firstCalled = false
+            var secondCalled = false
+            center.show(ArdiaToast(key = "tidy", title = "Grouped 2 tabs", action = ToastAction("Undo") { firstCalled = true }))
+            val firstGen = center.generation
+            center.show(ArdiaToast(key = "close-duplicates", title = "Closed 2 duplicate tabs", action = ToastAction("Undo") { secondCalled = true }))
+
+            gates.removeLast().complete(Unit)
+            assertEquals("close-duplicates", center.current?.key)
+            val secondGen = center.generation
+
+            center.runAction(firstGen)
+            center.dismiss(firstGen)
+            assertFalse(firstCalled)
+            assertFalse(secondCalled)
+            assertEquals("close-duplicates", center.current?.key)
+
+            center.runAction(secondGen)
+            assertTrue(secondCalled)
+            assertNull(center.current)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun windowOccludedHoldPausesExpiryAndDismissByKeyClearsQueuedUndo() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gates = ArrayDeque<CompletableDeferred<Unit>>()
+            val center = ToastCenter(
+                scope = scope,
+                sleep = {
+                    val gate = CompletableDeferred<Unit>()
+                    gates.addLast(gate)
+                    gate.await()
+                },
+            )
+
+            center.hold(ToastHoldReason.WindowOccluded)
+            center.show(ArdiaToast(key = "tidy", title = "Grouped 2 tabs", action = ToastAction("Undo") {}))
+            center.show(ArdiaToast(key = "close-duplicates", title = "Closed 2 duplicate tabs", action = ToastAction("Undo") {}))
+            assertTrue(center.isHeld)
+            assertEquals(0, gates.size)
+
+            center.dismiss("close-duplicates")
+            center.dismiss("tidy")
+            assertNull(center.current)
+
+            center.release(ToastHoldReason.WindowOccluded)
+            assertFalse(center.isHeld)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

@@ -198,11 +198,11 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     }
     LaunchedEffect(browser) { browser.notices.collect { toasts.show(noticeToToast(it)) } }
     LaunchedEffect(browser) {
-        browser.downloads.finished.collect {
+        browser.downloads.finished.collect { finished ->
             toasts.show(
                 ArdiaToast(
-                    key = "download:$it",
-                    title = "Downloaded $it",
+                    key = if (finished.isPrivate) "download:private" else "download:${finished.fileName}",
+                    title = if (finished.isPrivate) "Download complete" else "Downloaded ${finished.fileName}",
                     icon = ArdiaSymbols.arrowDownCircleFill,
                     outcome = ToastOutcome.Success,
                 ),

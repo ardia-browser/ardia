@@ -30,13 +30,68 @@ let
     if cfg.commandLineArgs == [ ] then
       basePackage
     else
+      let
+        wrappedBin = pkgs.writeScript "ardia" ''
+          #!${pkgs.bash}/bin/bash
+          command_word='^[abcdefghijklmnopqrstuvwxyz][abcdefghijklmnopqrstuvwxyz0123456789-]*$'
+          names_a_command() {
+            local argument
+            while [ "$#" -gt 0 ]; do
+              argument=$1
+              shift
+              case "$argument" in
+                --skill | --version | --help | -h) return 0 ;;
+                --port | --ws | --timeout | --data-dir) [ "$#" -gt 0 ] && case "$1" in -*) ;; *) shift ;; esac ;;
+                --port=* | --ws=* | --timeout=* | --json | --data-dir=*) ;;
+                *) [[ "$argument" =~ $command_word && ! -f "$argument" ]]; return ;;
+              esac
+            done
+            return 1
+          }
+          if [ "$(id -u)" -ne 0 ] && names_a_command "$@"; then
+            exec ${lib.escapeShellArg "${basePackage}/bin/ardia"} "$@"
+          fi
+          exec ${lib.escapeShellArg "${basePackage}/bin/ardia"} ${lib.escapeShellArgs cfg.commandLineArgs} "$@"
+        '';
+      in
       pkgs.symlinkJoin {
         name = "ardia-wrapped-${basePackage.version or "0"}";
         paths = [ basePackage ];
-        nativeBuildInputs = [ pkgs.makeWrapper ];
         postBuild = ''
-          wrapProgram "$out/bin/ardia" \
-            --add-flags ${lib.escapeShellArgs cfg.commandLineArgs}
+          if [ -L "$out/bin" ]; then
+            rm "$out/bin"
+            mkdir -p "$out/bin"
+            for entry in "${basePackage}"/bin/*; do
+              name=$(basename "$entry")
+              if [ "$name" != "ardia" ]; then
+                ln -s "$entry" "$out/bin/$name"
+              fi
+            done
+          else
+            rm -f "$out/bin/ardia"
+          fi
+          ln -s "${wrappedBin}" "$out/bin/ardia"
+          if [ -L "$out/share" ]; then
+            rm "$out/share"
+            mkdir -p "$out/share"
+            for entry in "${basePackage}"/share/*; do
+              name=$(basename "$entry")
+              if [ "$name" != "applications" ]; then
+                ln -s "$entry" "$out/share/$name"
+              fi
+            done
+          elif [ -L "$out/share/applications" ]; then
+            rm "$out/share/applications"
+          fi
+          mkdir -p "$out/share/applications"
+          for desktop in "${basePackage}"/share/applications/*.desktop; do
+            name=$(basename "$desktop")
+            rm -f "$out/share/applications/$name"
+            cp "$desktop" "$out/share/applications/$name"
+            chmod u+w "$out/share/applications/$name"
+            substituteInPlace "$out/share/applications/$name" \
+              --replace-fail "Exec=${basePackage}/bin/ardia " "Exec=$out/bin/ardia "
+          done
         '';
         meta = basePackage.meta or { };
       };
@@ -50,14 +105,14 @@ let
         // lib.optionalAttrs (mergedSettings != { }) { settings = mergedSettings; };
     in
     lib.optionalAttrs (configJson != { }) {
-      "${prefix}/config/config.json".text = builtins.toJSON configJson;
+      "${prefix}/config.json".text = builtins.toJSON configJson;
     }
     // lib.optionalAttrs (instanceCfg.hooks != { }) {
-      "${prefix}/config/hooks.json".text = builtins.toJSON instanceCfg.hooks;
+      "${prefix}/hooks.json".text = builtins.toJSON instanceCfg.hooks;
     }
     // lib.mapAttrs' (
       name: themeCfg:
-      lib.nameValuePair "${prefix}/config/themes/${name}.json" {
+      lib.nameValuePair "${prefix}/themes/${name}.json" {
         text = builtins.toJSON themeCfg;
       }
     ) instanceCfg.themes;
@@ -180,20 +235,6 @@ in
       '';
     };
 
-    # Reserved for future Folder Sync integration (requires an active
-    # org.freedesktop.secrets Secret Service and xdg-desktop-portal).
-    # folder-sync = {
-    #   enable = lib.mkOption {
-    #     type = lib.types.bool;
-    #     default = true;
-    #     description = ''
-    #       Enable Folder Sync support on Linux. Requires a running
-    #       `org.freedesktop.secrets` Secret Service (e.g. `gnome-keyring` or
-    #       `kwallet`) and `xdg-desktop-portal`.
-    #     '';
-    #   };
-    # };
-
     instances = lib.mkOption {
       type = lib.types.attrsOf (
         lib.types.submodule (
@@ -224,9 +265,12 @@ in
   config = lib.mkIf cfg.enable {
     home.packages = [ wrappedPackage ];
 
+    xdg.configFile = mkConfigFiles "ardia" cfg;
+
     xdg.dataFile = lib.mkMerge (
-      [ (mkConfigFiles "ardia-gpui" cfg) ]
-      ++ lib.mapAttrsToList (_: instanceCfg: mkConfigFiles instanceCfg.dataDir instanceCfg) cfg.instances
+      lib.mapAttrsToList (
+        _: instanceCfg: mkConfigFiles "${instanceCfg.dataDir}/config" instanceCfg
+      ) cfg.instances
     );
 
     xdg.mimeApps.defaultApplications = lib.mkIf cfg.defaultBrowser {

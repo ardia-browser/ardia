@@ -54,6 +54,10 @@
                     type = pkgs.lib.types.listOf pkgs.lib.types.package;
                     default = [ ];
                   };
+                  options.xdg.configFile = pkgs.lib.mkOption {
+                    type = pkgs.lib.types.attrsOf pkgs.lib.types.anything;
+                    default = { };
+                  };
                   options.xdg.dataFile = pkgs.lib.mkOption {
                     type = pkgs.lib.types.attrsOf pkgs.lib.types.anything;
                     default = { };
@@ -70,7 +74,10 @@
           fullHm = evalHm {
             enable = true;
             defaultBrowser = true;
-            commandLineArgs = [ "--ozone-platform=x11" ];
+            commandLineArgs = [
+              "--ozone-platform=x11"
+              "--disable-gpu"
+            ];
             ublock.settings = {
               blockAutoplayEverywhere = true;
             };
@@ -99,9 +106,9 @@
           fullPkg = builtins.head fullHm.config.home.packages;
           minimalPkg = builtins.head minimalHm.config.home.packages;
           nightlyPkg = builtins.head nightlyHm.config.home.packages;
-          configText = fullHm.config.xdg.dataFile."ardia-gpui/config/config.json".text;
-          themeText = fullHm.config.xdg.dataFile."ardia-gpui/config/themes/nord.json".text;
-          hooksText = fullHm.config.xdg.dataFile."ardia-gpui/config/hooks.json".text;
+          configText = fullHm.config.xdg.configFile."ardia/config.json".text;
+          themeText = fullHm.config.xdg.configFile."ardia/themes/nord.json".text;
+          hooksText = fullHm.config.xdg.configFile."ardia/hooks.json".text;
           workConfigText = fullHm.config.xdg.dataFile."ardia-instances/work/config/config.json".text;
           mimeHttps = fullHm.config.xdg.mimeApps.defaultApplications."x-scheme-handler/https";
           hm-module = pkgs.runCommandLocal "ardia-hm-module-check" { } ''
@@ -113,7 +120,10 @@
             test '${hooksText}' = '{"hooks":[]}'
             test '${workConfigText}' = '{"settings":{"tabLayout":"top"},"theme":"work"}'
             test "${builtins.head mimeHttps}" = "ardia.desktop"
-            test "${builtins.toString (minimalHm.config.xdg.dataFile ? "ardia-gpui/config/config.json")}" = ""
+            test "${builtins.toString (minimalHm.config.xdg.configFile ? "ardia/config.json")}" = ""
+            grep -qF "Exec=${fullPkg}/bin/ardia " "${fullPkg}"/share/applications/*.desktop
+            grep -qF -- "--ozone-platform=x11" "${fullPkg}/bin/ardia"
+            grep -qF -- "--disable-gpu" "${fullPkg}/bin/ardia"
             touch "$out"
           '';
         in

@@ -5,6 +5,7 @@ vendor="$(cd "$(dirname "$0")/.." && pwd)/vendor"
 
 UBO_REPO="imputnet/uBlock"
 UBO_VERSION="1.77.4-5"
+UBO_ASSET_ID="850907705"
 UBO_SHA256="68c7014112b227071e2c754e3fe840d6f6c224b487584227abd6e2a4aba749da"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
 UBO_PATCH="51"
@@ -18,16 +19,26 @@ fi
 if ! installed; then
   mkdir -p "$ubo"
   zip="$ubo/uBlock0_$UBO_VERSION.chromium.zip"
+  archive="$zip"
   if [ ! -f "$zip" ]; then
     url="https://github.com/$UBO_REPO/releases/download/$UBO_VERSION/uBlock0_$UBO_VERSION.chromium.zip"
     echo "Downloading $url"
-    curl -fL --connect-timeout 15 --max-time 300 --speed-limit 1024 --speed-time 30 --retry 3 -o "$zip.part" "$url"
-    mv "$zip.part" "$zip"
+    archive="$zip.part"
+    trap 'rm -f "$zip.part"' EXIT
+    download=(curl -fL --connect-timeout 15 --max-time 300 --speed-limit 1024 --speed-time 30 --retry 3 -o "$archive")
+    if ! status="$("${download[@]}" -w '%{http_code}' "$url")"; then
+      [ "$status" = 403 ] || exit 1
+      "${download[@]}" -H 'Accept: application/octet-stream' "https://api.github.com/repos/$UBO_REPO/releases/assets/$UBO_ASSET_ID"
+    fi
   fi
   if command -v sha256sum >/dev/null 2>&1; then
-    echo "$UBO_SHA256  $zip" | sha256sum -c -
+    echo "$UBO_SHA256  $archive" | sha256sum -c -
   else
-    echo "$UBO_SHA256  $zip" | shasum -a 256 -c -
+    echo "$UBO_SHA256  $archive" | shasum -a 256 -c -
+  fi
+  if [ "$archive" != "$zip" ]; then
+    mv "$archive" "$zip"
+    trap - EXIT
   fi
   rm -rf "$ubo/unzip" "$ubo/ext.new" "$ubo/ext.old"
   py="$(command -v python3 || command -v python)"

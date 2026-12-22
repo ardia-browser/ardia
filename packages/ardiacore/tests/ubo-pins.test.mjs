@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,7 +13,7 @@ const SCRIPTS = {
   gpui: fileURLToPath(new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url)),
 };
 const UPDATE_UBO = fileURLToPath(new URL("../../../scripts/update-ubo.sh", import.meta.url));
-const PIN_NAMES = ["UBO_REPO", "UBO_VERSION", "UBO_SHA256", "UBO_KEY", "UBO_PATCH"];
+const PIN_NAMES = ["UBO_REPO", "UBO_VERSION", "UBO_ASSET_ID", "UBO_SHA256", "UBO_KEY", "UBO_PATCH"];
 const DNS_RESOLVE_WITH_REQUEST_ID = "browser.dns.resolve(hn, [ 'canonical_name' ], details.url, details.requestId)";
 
 const sources = Object.fromEntries(Object.entries(SCRIPTS).map(([name, path]) => [name, readFileSync(path, "utf8")]));
@@ -26,6 +26,7 @@ test("both ubo.sh copies pin the same uBlock Origin build and patch it the same 
     assert.ok(ardiacore, `ardiacore ubo.sh sets ${name}`);
     assert.equal(pinOf(sources.gpui, name), ardiacore, `${name} matches across both ubo.sh copies`);
   }
+  assert.match(pinOf(sources.ardiacore, "UBO_ASSET_ID"), /^[0-9]+$/);
   assert.match(pinOf(sources.ardiacore, "UBO_SHA256"), /^[0-9a-f]{64}$/);
   const withoutVendorLine = (source) => source.replace(/^vendor=.*$/m, "");
   assert.equal(withoutVendorLine(sources.gpui), withoutVendorLine(sources.ardiacore), "the copies differ only in where they vendor uBlock Origin");
@@ -36,6 +37,32 @@ test("the pinned uBlock Origin is at least 1.77.4-5, the first build that hands 
   const floor = versionKey("1.77.4-5");
   const cmp = pinned.map((part, i) => part - (floor[i] ?? 0)).find((delta) => delta !== 0) ?? pinned.length - floor.length;
   assert.ok(cmp >= 0, `UBO_VERSION ${pinOf(sources.ardiacore, "UBO_VERSION")} predates 1.77.4-5`);
+});
+
+test("a refused release download falls back to the pinned asset and rejects corrupt bytes", (t) => {
+  const vendor = mkdtempSync(join(tmpdir(), "ubo-download-"));
+  t.after(() => rmSync(vendor, { recursive: true, force: true }));
+  const repo = pinOf(sources.gpui, "UBO_REPO");
+  const id = pinOf(sources.gpui, "UBO_ASSET_ID");
+  const zip = join(vendor, "ubo", `uBlock0_${pinOf(sources.gpui, "UBO_VERSION")}.chromium.zip`);
+  writeFileSync(join(vendor, "curl"), `#!/bin/sh
+case "$*" in
+  *github.com/${repo}/releases/download/*) printf 403; exit 22 ;;
+  *"Accept: application/octet-stream"*"https://api.github.com/repos/${repo}/releases/assets/${id}")
+    while [ "$1" != -o ]; do shift; done
+    printf corrupt > "$2"
+    echo "received pinned asset" ;;
+  *) exit 2 ;;
+esac
+`, { mode: 0o755 });
+  const run = spawnSync("bash", [SCRIPTS.gpui], {
+    env: { ...process.env, PATH: `${vendor}:${process.env.PATH}`, UBO_VENDOR_DIR: vendor, UBO_LOCKED: "1" },
+    encoding: "utf8",
+  });
+  assert.match(run.stdout, /received pinned asset/);
+  assert.match(run.stdout, /FAILED/);
+  assert.notEqual(run.status, 0);
+  for (const file of [zip, `${zip}.part`, join(vendor, "ubo", ".version")]) assert.equal(existsSync(file), false);
 });
 
 test("the patched uBlock Origin passes details.requestId to browser.dns.resolve", async (t) => {
@@ -67,7 +94,7 @@ test("update-ubo.sh picks the highest stable release, not the one GitHub flags a
       tag_name: tag,
       prerelease: false,
       draft: false,
-      assets: [{ name: `uBlock0_${tag}.chromium.zip`, browser_download_url: `https://example.invalid/${tag}.zip`, digest: `sha256:${"0".repeat(64)}` }],
+      assets: [{ id: 123, name: `uBlock0_${tag}.chromium.zip`, browser_download_url: `https://example.invalid/${tag}.zip`, digest: `sha256:${"0".repeat(64)}` }],
       ...extra,
     });
     const releases = [release("1.77.4-4"), release("99.0.0-2"), release("99.0.0-10"), release("100.0.0rc1"), release("200.0.0", { prerelease: true }), release("300.0.0", { draft: true })];

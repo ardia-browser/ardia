@@ -10,6 +10,7 @@ const uboScript = readFileSync(join(ROOT, "packages/ardiacore/scripts/ubo.sh"), 
 
 const UBLOCK_REPO = /^UBO_REPO="([^"]+)"/m.exec(uboScript)?.[1] ?? "imputnet/uBlock";
 const UBLOCK_VERSION = /^UBO_VERSION="([^"]+)"/m.exec(uboScript)[1];
+const UBLOCK_ASSET_ID = /^UBO_ASSET_ID="([0-9]+)"/m.exec(uboScript)[1];
 const UBLOCK_SHA256 = /^UBO_SHA256="([0-9a-f]{64})"/m.exec(uboScript)[1];
 const UBLOCK_CACHE = join(ROOT, "apps/browser/node_modules/.cache/ublock");
 export const HIDING_CLEANUP = /^hiding_cleanup = r'''\n([\s\S]*?)^'''$/m.exec(uboScript)?.[1];
@@ -28,7 +29,15 @@ const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest(
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function downloadOnce(target) {
-  const response = await fetch(URL_OF_ZIP, { signal: AbortSignal.timeout(60_000) });
+  const signal = AbortSignal.timeout(60_000);
+  let response = await fetch(URL_OF_ZIP, { signal });
+  if (response.status === 403) {
+    await response.body?.cancel();
+    response = await fetch(`https://api.github.com/repos/${UBLOCK_REPO}/releases/assets/${UBLOCK_ASSET_ID}`, {
+      signal,
+      headers: { Accept: "application/octet-stream" },
+    });
+  }
   if (response.status === 429 || response.status >= 500) return { transient: `HTTP ${response.status}` };
   if (!response.ok) throw new Error(`downloading uBlock Origin ${UBLOCK_VERSION}: HTTP ${response.status}`);
   writeFileSync(target, Buffer.from(await response.arrayBuffer()));

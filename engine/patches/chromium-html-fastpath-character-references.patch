@@ -63,7 +63,7 @@ index 9a2e4da..35978e7 100644
  #include "third_party/blink/renderer/core/keywords.h"
  #include "third_party/blink/renderer/core/testing/null_execution_context.h"
  #include "third_party/blink/renderer/core/xml/dom_parser.h"
-@@ -315,6 +316,43 @@ TEST(HTMLDocumentParserFastpathTest, HandlesLi) {
+@@ -315,6 +316,45 @@ TEST(HTMLDocumentParserFastpathTest, HandlesLi) {
                                        HtmlFastPathResult::kSucceeded, 1);
  }
  
@@ -84,6 +84,8 @@ index 9a2e4da..35978e7 100644
 +      {"<span title='&amp=1;'>&amp=1;</span>", "&amp=1;", "&=1;"},
 +      {"<span title='&amp\xE9;'>&amp\xE9;</span>", "&\xE9;", "&\xE9;"},
 +      {"<span title='&ampx'>;</span>", "&ampx", ";"},
++      {"<span title='?id=1&copy=gift'>Gift; copy</span>", "?id=1&copy=gift",
++       "Gift; copy"},
 +      {"<span title='&#x;'>&#X;</span>", "&#x;", "&#X;"},
 +      {"<span title='&#65'>&#x41</span>", "A", "A"},
 +      {"<span title='&quot;&#39;&amp;'>&lt;&#x3E;</span>", "\"'&", "<>"},

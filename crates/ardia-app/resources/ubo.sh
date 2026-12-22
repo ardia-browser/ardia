@@ -8,7 +8,7 @@ UBO_VERSION="1.77.4-5"
 UBO_ASSET_ID="850907705"
 UBO_SHA256="68c7014112b227071e2c754e3fe840d6f6c224b487584227abd6e2a4aba749da"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="53"
+UBO_PATCH="54"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 py="$(command -v python3 || command -v python)"
@@ -164,26 +164,90 @@ def patch(rel, old, new):
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(source.replace(old, new))
 patch("js/cachestorage.js",
+      "let fastCache = 'indexedDB';\n",
+      """let fastCache = 'indexedDB';
+
+const snapshotKeys = [
+    'cache/selfie/staticArdia3Main',
+    'cache/selfie/staticArdia3ExtFilteringEngine',
+    'cache/selfie/staticArdia3NetFilteringEngine',
+];
+const snapshotPointer = 'ardiaSnapshotGeneration';
+let snapshotEpoch = 0;
+let snapshotWork = Promise.resolve();
+""")
+patch("js/cachestorage.js",
       "        select(api) {",
-      """        async seedFilteringEngines(storage) {
+      """        saveSnapshot(parts) {
+            const epoch = snapshotEpoch;
+            const generation = crypto.randomUUID();
+            const records = {};
+            for ( const [ i, key ] of snapshotKeys.entries() ) {
+                records[key] = { generation, part: parts[i] };
+            }
+            snapshotWork = snapshotWork.then(async ( ) => {
+                if ( await idbStorage.set(records) !== true ) { return false; }
+                if ( epoch !== snapshotEpoch ) { return false; }
+                await extensionStorage.set({ [snapshotPointer]: generation });
+                return epoch === snapshotEpoch;
+            }).catch(reason => {
+                ubolog(reason);
+                return false;
+            });
+            return snapshotWork;
+        },
+
+        async loadSnapshot() {
+            const { [snapshotPointer]: generation } = await extensionStorage.get(snapshotPointer);
+            if ( typeof generation !== 'string' ) { return []; }
+            const bin = await idbStorage.get(snapshotKeys);
+            const records = snapshotKeys.map(key => bin[key]);
+            if ( records.some(record => record?.generation !== generation) ) { return []; }
+            return records.map(record => record.part);
+        },
+
+        invalidateSnapshot() {
+            snapshotEpoch += 1;
+            const unpublished = extensionStorage.remove(snapshotPointer).catch(ubolog);
+            snapshotWork = Promise.all([ snapshotWork, unpublished ]).then(( ) =>
+                idbStorage.remove(snapshotKeys)
+            );
+            return snapshotWork;
+        },
+
+        async seedFilteringEngines(storage) {
             const engines = {};
-            const keys = [ 'Main', 'ExtFilteringEngine', 'NetFilteringEngine' ]
-                .map(name => 'cache/selfie/staticArdia2' + name);
+            const settings = { ...storage };
+            for ( const key of snapshotKeys ) {
+                engines[key] = storage[key];
+                delete settings[key];
+            }
             const [ saved, ...decoded ] = await Promise.allSettled([
-                extensionStorage.set(storage),
-                ...keys.map(key => {
-                    engines[key] = storage[key];
-                    return decompress(engines, key);
-                }),
+                extensionStorage.set(settings),
+                ...snapshotKeys.map(key => decompress(engines, key)),
             ]);
             if ( saved.status === 'rejected' ) { throw saved.reason; }
             if ( decoded.some(result => result.status === 'rejected') ) { return; }
-            if ( keys.every(key => engines[key] instanceof Object) ) {
-                await idbStorage.set(engines);
+            const parts = snapshotKeys.map(key => engines[key]);
+            if ( parts.every(part => part instanceof Object) ) {
+                await api.saveSnapshot(parts);
             }
         },
 
         select(api) {""")
+patch("js/cachestorage.js",
+      """                entries.push({ key, value: inbin[key] });
+            }
+            const transaction = db.transaction(STORAGE_NAME, 'readwrite');
+            transaction.oncomplete =
+""",
+      """                entries.push({ key, value: inbin[key] });
+            }
+            const transaction = db.transaction(STORAGE_NAME, 'readwrite');
+            transaction.oncomplete = ( ) => {
+                resolve(true);
+            };
+""")
 patch("js/cachestorage.js",
       """            const results = await Promise.all([
                 cacheAPIs[fastCache].keys(regex),
@@ -274,8 +338,11 @@ patch("js/start.js",
       "    redirectEngine.invalidateResourcesSelfie(io);\n"
       "    µb.ardiaRecompileUserFilters = true;\n"
       "    if ( lastVersionInt < vAPI.app.intFromVersion('1.77.4b45') ) { µb.compiledFormatChanged = true; }\n"
-      "    µb.selfieManager.destroy();\n"
       "};\n")
+patch("js/start.js",
+      "    vAPI.storage.set({\n        version: vAPI.app.version,\n",
+      "    µb.selfieManager.destroy();\n"
+      "    vAPI.storage.set({\n        version: vAPI.app.version,\n")
 patch("js/vapi-background.js",
       "    if ( webext.storage.managed instanceof Object === false ) {\n        return {",
       "    if ( true ) {\n        return {")
@@ -405,16 +472,86 @@ patch("js/storage.js",
       "            if ( langs.size !== 0 ) {\n"
       "                re = new RegExp('\\\\b(?:' + Array.from(langs).join('|') + ')\\\\b');")
 patch("js/background.js", "        compiledMagic: 72,", "        compiledMagic: 174,")
-patch("js/background.js", "        selfieMagic: 72,", "        selfieMagic: 174,")
-for engine in ("Main", "ExtFilteringEngine", "NetFilteringEngine"):
-    for call in ("toCache", "fromCache"):
-        patch("js/storage.js", f"io.{call}('selfie/static{engine}'", f"io.{call}('selfie/staticArdia2{engine}'")
+patch("js/background.js", "        selfieMagic: 72,", "        selfieMagic: 175,")
 patch("js/storage.js",
-      "            r = await Promise.all([\n"
-      "                loadMain(),\n",
-      "            if ( await loadMain() !== true ) { throw new Error('Filtering engine selfie main is not valid'); }\n"
-      "            r = await Promise.all([\n"
-      "                true,\n")
+      "import cosmeticFilteringEngine from './cosmetic-filtering.js';\n",
+      "import cacheStorage from './cachestorage.js';\n"
+      "import cosmeticFilteringEngine from './cosmetic-filtering.js';\n")
+patch("js/storage.js",
+      """        await Promise.all([
+            io.toCache('selfie/staticMain', {
+                magic: µb.systemSettings.selfieMagic,
+                availableFilterLists: µb.availableFilterLists,
+            }),
+            io.toCache('selfie/staticExtFilteringEngine',
+                staticExtFilteringEngine.toSelfie()
+            ),
+            io.toCache('selfie/staticNetFilteringEngine',
+                staticNetFilteringEngine.toSelfie()
+            ),
+        ]);
+""",
+      """        const saved = await cacheStorage.saveSnapshot([
+            {
+                magic: µb.systemSettings.selfieMagic,
+                availableFilterLists: µb.availableFilterLists,
+            },
+            staticExtFilteringEngine.toSelfie(),
+            staticNetFilteringEngine.toSelfie(),
+        ]);
+        if ( saved !== true ) { return; }
+""")
+patch("js/storage.js",
+      """    const loadMain = async function() {
+        const selfie = await io.fromCache('selfie/staticMain');
+""",
+      """    const loadMain = function(selfie) {
+""")
+patch("js/storage.js",
+      """            r = await Promise.all([
+                loadMain(),
+                io.fromCache('selfie/staticExtFilteringEngine').then(selfie =>
+                    staticExtFilteringEngine.fromSelfie(selfie)
+                ),
+                io.fromCache('selfie/staticNetFilteringEngine').then(selfie =>
+                    staticNetFilteringEngine.fromSelfie(selfie)
+                ),
+            ]);
+            return r.every(v => v);
+""",
+      """            const [ main, ext, net ] = await cacheStorage.loadSnapshot();
+            if ( loadMain(main) !== true ) { throw new Error('Filtering engine selfie main is not valid'); }
+            r = await Promise.all([
+                staticExtFilteringEngine.fromSelfie(ext),
+                staticNetFilteringEngine.fromSelfie(net),
+            ]);
+            return r.every(v => v) && µb.selfieIsInvalid === false;
+""")
+patch("js/storage.js",
+      """        if ( µb.selfieIsInvalid === false ) {
+            io.remove(/^selfie\\/static/, options);
+            µb.selfieIsInvalid = true;
+            ubolog('Filtering engine selfie marked for invalidation');
+        }
+""",
+      """        µb.selfieIsInvalid = true;
+        const invalidated = Promise.all([
+            cacheStorage.invalidateSnapshot(),
+            options.janitor && io.remove(/^selfie\\/static(?!Ardia3)/, options),
+        ]);
+        ubolog('Filtering engine selfie marked for invalidation');
+""")
+patch("js/storage.js",
+      """        createTimer.offon({ sec: µb.hiddenSettings.selfieDelayInSeconds });
+    };
+""",
+      """        createTimer.offon({ sec: µb.hiddenSettings.selfieDelayInSeconds });
+        return invalidated;
+    };
+""")
+patch("js/start.js",
+      "    µb.selfieManager.destroy({ janitor: true });\n",
+      "    await µb.selfieManager.destroy({ janitor: true });\n")
 hiding_cleanup = r'''
 const ardiaOldHidingRule = /^[a-z0-9.-]+##[^+^\s][^\n{}]*$/;
 const ardiaOldHidingRuleLength = 1024;
@@ -1317,19 +1454,17 @@ patch("js/storage.js",
       "        if ( µb.inMemoryFilters.length !== 0 ) { return; }\n")
 patch("js/storage.js",
       "                availableFilterLists: µb.availableFilterLists,\n"
-      "            }),\n",
+      "            },\n",
       "                availableFilterLists: µb.availableFilterLists,\n"
       "                builtFrom: µb.ardiaBuiltFrom,\n"
-      "            }),\n")
+      "            },\n")
 patch("js/storage.js",
-      "        const selfie = await io.fromCache('selfie/staticArdia2Main');\n"
       "        if ( selfie instanceof Object === false ) { return false; }\n"
       "        if ( selfie.magic !== µb.systemSettings.selfieMagic ) { return false; }\n"
       "        if ( selfie.availableFilterLists instanceof Object === false ) { return false; }\n"
       "        if ( Object.keys(selfie.availableFilterLists).length === 0 ) { return false; }\n"
       "        µb.availableFilterLists = selfie.availableFilterLists;\n"
       "        return true;\n",
-      "        const selfie = await io.fromCache('selfie/staticArdia2Main');\n"
       "        if ( selfie instanceof Object === false ) { return; }\n"
       "        if ( selfie.magic !== µb.systemSettings.selfieMagic ) { return; }\n"
       "        if ( selfie.availableFilterLists instanceof Object === false ) { return; }\n"
@@ -1340,17 +1475,17 @@ patch("js/storage.js",
       "        µb.availableFilterLists = selfie.availableFilterLists;\n"
       "        return builtFrom;\n")
 patch("js/storage.js",
-      "            if ( await loadMain() !== true ) { throw new Error('Filtering engine selfie main is not valid'); }\n",
-      "            const builtFrom = await loadMain();\n"
+      "            if ( loadMain(main) !== true ) { throw new Error('Filtering engine selfie main is not valid'); }\n",
+      "            const builtFrom = loadMain(main);\n"
       "            if ( builtFrom === undefined ) { throw new Error('Filtering engine selfie main is not valid'); }\n")
 patch("js/storage.js",
-      "            return r.every(v => v);\n"
+      "            return r.every(v => v) && µb.selfieIsInvalid === false;\n"
       "        }\n"
       "        catch (reason) {\n"
       "            ubolog(reason);\n"
       "        }\n"
       "        ubolog('Filtering engine selfie not available');\n",
-      "            if ( r.every(v => v) === false ) { return false; }\n"
+      "            if ( r.every(v => v) === false || µb.selfieIsInvalid ) { return false; }\n"
       "            µb.ardiaBuiltFrom = builtFrom;\n"
       "            return true;\n"
       "        }\n"

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { FIXTURE_APP_VERSION, fixtureSeed, writeSeededBlocker } from "./fixture.mjs";
+import { FIXTURE_APP_VERSION, FIXTURE_ENV, FIXTURE_KEYS as SELFIE_KEYS, fixtureSeed, writeSeededBlocker } from "./fixture.mjs";
 import { blockerSeedProblems, browserArguments, launchPlan, testEngine, WINDOWS_TEST_BUILD_MARKER, defaultLists, envProblems, headfulUserAgent, loaderProblems, parse, patchStart, saved, seed, SEED_LOADER_CALL, SEED_PATH, seedDocument, seedLoaderPatch, seedProblems, seedStorage, selfieKeys, UBO_SCRIPT, uboAppVersion } from "./seed.mjs";
 
 const UBO_SCRIPTS = [UBO_SCRIPT, fileURLToPath(new URL("../../packages/ardiacore/scripts/ubo.sh", import.meta.url))];
@@ -19,17 +20,20 @@ const ASSETS = {
 };
 const VERSION = "1.76.0b25";
 const ENV = ["ublock", "webext", "ipaddress", "devbuild", "native_css_has", "chromium"];
-const SELFIE_KEYS = ["Main", "NetFilteringEngine", "ExtFilteringEngine"].map((component) => `cache/selfie/staticArdia2${component}`);
-const STORAGE_SOURCE = SELFIE_KEYS.map((key) => `io.toCache('${key.slice("cache/".length)}', {});`).join("\n");
+const CACHE_SOURCE = SELFIE_KEYS.map((key) => `'${key}',`).join("\n");
 
 function storage(overrides = {}) {
-  const base = { version: VERSION, selectedFilterLists: ["user-filters", "ublock-filters", "easylist"], "cache/easylist": "raw", "cache/compiled/easylist": "compiled", "cache/compiled/ublock-filters": "compiled", "cache/assets.json": "{}", assetCacheRegistry: `UOSC_1 ${SELFIE_KEYS.map((key) => key.slice("cache/".length)).join(" ")}`, ardiaReloadPending: true };
+  const base = { version: VERSION, selectedFilterLists: ["user-filters", "ublock-filters", "easylist"], "cache/easylist": "raw", "cache/compiled/easylist": "compiled", "cache/compiled/ublock-filters": "compiled", "cache/assets.json": "{}", assetCacheRegistry: "UOSC_1 easylist assets.json", ardiaReloadPending: true };
   for (const key of SELFIE_KEYS) base[key] = `selfie ${key} builtFrom`;
   return { ...base, ...overrides };
 }
 
+function settings() {
+  return Object.fromEntries(Object.entries(storage()).filter(([key]) => !SELFIE_KEYS.includes(key)));
+}
+
 function cachePatch(script) {
-  return script.match(/"""( +async seedFilteringEngines\(storage\) \{[\s\S]*?\n        \},)\n/)[1];
+  return script.match(/( +async seedFilteringEngines\(storage\) \{[\s\S]*?\n        \},)\n/)[1];
 }
 
 async function runLoader({ failure, stored = {}, seed = { env: ENV, storage: storage() }, languages = ["en"], appVersion = VERSION, env = ENV, seedMissing = false } = {}) {
@@ -37,7 +41,7 @@ async function runLoader({ failure, stored = {}, seed = { env: ENV, storage: sto
   const writes = [];
   const fetched = [];
   const cached = [];
-  const cache = new Function("extensionStorage", "decompress", "idbStorage", `return { ${cachePatch(UBO)} }`);
+  const cache = new Function("extensionStorage", "decompress", "snapshotKeys", "api", `return { ${cachePatch(UBO)} }`);
   const cacheStorage = cache({
     async set(bin) {
       if (failure === "save") throw new Error("storage full");
@@ -46,12 +50,7 @@ async function runLoader({ failure, stored = {}, seed = { env: ENV, storage: sto
   }, async (bin, key) => {
     if (failure === key) throw new Error("decode failed");
     bin[key] = bin[key] && { decoded: bin[key] };
-  }, {
-    async set(bin) {
-      if (failure === "cache") throw new Error("no IndexedDB");
-      cached.push(bin);
-    },
-  });
+  }, SELFIE_KEYS, { saveSnapshot: async (parts) => cached.push(parts) });
   const vAPI = { T0: 0, app: { version: appVersion }, webextFlavor: { get env() { return [...env]; } }, storage: { get: async () => stored } };
   const µb = { listMatchesEnvironment: (list) => typeof list.lang === "string" && list.lang.split(/\s+/).some((lang) => languages.includes(lang)) };
   const fetch = async (path) => {
@@ -85,20 +84,19 @@ test("an empty profile in an English locale takes the seed", async () => {
   const { writes } = await runLoader();
   assert.equal(writes.length, 1);
   assert.equal(writes[0].version, VERSION);
-  assert.equal(writes[0][SELFIE_KEYS[0]], storage()[SELFIE_KEYS[0]]);
 });
 
-test("the package primes IndexedDB with only the decoded engines and keeps the serialized fallback", async () => {
+test("the package saves its decoded engines as the snapshot and leaves no copy of them in storage.local", async () => {
   const { writes, cached } = await runLoader();
-  assert.deepEqual(writes, [storage()]);
-  assert.deepEqual(cached, [Object.fromEntries(SELFIE_KEYS.map((key) => [key, { decoded: storage()[key] }]))]);
+  assert.deepEqual(writes, [settings()]);
+  assert.deepEqual(cached, [SELFIE_KEYS.map((key) => ({ decoded: storage()[key] }))]);
 });
 
 test("a failed save or incomplete decode never publishes a partial engine cache", async () => {
-  for (const failure of ["save", "cache", ...SELFIE_KEYS]) {
+  for (const failure of ["save", ...SELFIE_KEYS]) {
     const { writes, cached } = await runLoader({ failure });
     assert.deepEqual(cached, []);
-    assert.deepEqual(writes, failure === "save" ? [] : [storage()]);
+    assert.deepEqual(writes, failure === "save" ? [] : [settings()]);
   }
   for (const key of SELFIE_KEYS) {
     const seed = { env: ENV, storage: storage({ [key]: undefined }) };
@@ -141,10 +139,10 @@ test("the default selection is user filters and every list not off by default", 
 });
 
 test("the seed discovers the bundled snapshot keys and requires one key per component", () => {
-  assert.deepEqual(selfieKeys(STORAGE_SOURCE), SELFIE_KEYS);
-  assert.deepEqual(selfieKeys(STORAGE_SOURCE.replaceAll("Ardia2", "")), SELFIE_KEYS.map((key) => key.replace("Ardia2", "")));
-  assert.throws(() => selfieKeys(STORAGE_SOURCE.replace("ExtFilteringEngine", "Other")), /exactly one selfie key for ExtFilteringEngine/);
-  assert.throws(() => selfieKeys(STORAGE_SOURCE.repeat(2)), /exactly one selfie key for Main/);
+  assert.deepEqual(selfieKeys(CACHE_SOURCE), SELFIE_KEYS);
+  assert.deepEqual(selfieKeys(CACHE_SOURCE.replaceAll("Ardia3", "Ardia4")), SELFIE_KEYS.map((key) => key.replace("Ardia3", "Ardia4")));
+  assert.throws(() => selfieKeys(CACHE_SOURCE.replace("ExtFilteringEngine", "Other")), /exactly one selfie key for ExtFilteringEngine/);
+  assert.throws(() => selfieKeys(CACHE_SOURCE.repeat(2)), /exactly one selfie key for Main/);
 });
 
 test("a seed must hold a saved engine compiled from every default list and no other", () => {
@@ -155,7 +153,7 @@ test("a seed must hold a saved engine compiled from every default list and no ot
   assert.deepEqual(validate(storage({ selectedFilterLists: ["user-filters", "ublock-filters", "easylist", "DEU-0"], "cache/compiled/DEU-0": "x" })), ["selects lists beyond the defaults: DEU-0"]);
   assert.deepEqual(validate(storage({ selectedFilterLists: ["user-filters", "easylist"] })), ["misses default lists: ublock-filters"]);
   assert.deepEqual(validate(storage({ "cache/compiled/ublock-filters": undefined })), ["never compiled ublock-filters (no packaged copy?)"]);
-  assert.deepEqual(validate(storage({ assetCacheRegistry: "UOSC_1 selfie/staticArdia2Main" })), [`the asset cache registry doesn't list ${SELFIE_KEYS.slice(1).join(", ")}, so uBlock Origin would ignore it`]);
+  assert.deepEqual(validate(storage({ assetCacheRegistry: "UOSC_1 easylist" })), ["the asset cache registry doesn't list cache/assets.json, so uBlock Origin would ignore it"]);
   assert.deepEqual(validate({}), ["no version", ...SELFIE_KEYS.map((key) => `no ${key}`), "no selectedFilterLists"]);
 });
 
@@ -184,12 +182,11 @@ test("the seed engine runs headless and offline, but tells uBlock Origin it is d
   assert.ok(!browserArguments({ profile: "/p", platform: "win32" }).some((arg) => arg.startsWith("--load-extension")));
 });
 
-test("the engine counts as saved only once uBlock Origin filters and every snapshot part is written and registered", () => {
-  const registered = [true, true, true];
-  assert.equal(saved({ ready: true, selfie: [1, 2, 3], registered }), true);
-  assert.equal(saved({ ready: false, selfie: [1, 2, 3], registered }), false);
-  assert.equal(saved({ ready: true, selfie: [1, 0, 3], registered }), false);
-  assert.equal(saved({ ready: true, selfie: [1, 2, 3], registered: [true, false, true] }), false);
+test("the engine counts as saved only once uBlock Origin filters, its snapshot loads and every cached list is registered", () => {
+  assert.equal(saved({ ready: true, parts: 3, unregistered: [] }), true);
+  assert.equal(saved({ ready: false, parts: 3, unregistered: [] }), false);
+  assert.equal(saved({ ready: true, parts: 0, unregistered: [] }), false);
+  assert.equal(saved({ ready: true, parts: 3, unregistered: ["cache/easylist"] }), false);
   assert.equal(saved(null), false);
 });
 
@@ -222,7 +219,7 @@ test("a packaged blocker counts as seeded only with the loader and a seed the lo
   assert.deepEqual(await blockerSeedProblems(blockerDir(t, { loader: false })), ["js/start.js doesn't load the package seed (rebuild it with crates/ardia-app/resources/ubo.sh)"]);
   assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: fixtureSeed({ version: "1.77.4b46" }) })), [`the seed is for uBlock Origin 1.77.4b46, not ${FIXTURE_APP_VERSION}`]);
   assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: { ...fixtureSeed(), env: ["ublock", "webext"] } })), ["the environment lacks chromium (is the user agent still HeadlessChrome?)"]);
-  assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: fixtureSeed({ assetCacheRegistry: "UOSC_1" }) })), ["the asset cache registry doesn't list cache/selfie/staticArdia2Main, cache/selfie/staticArdia2NetFilteringEngine, cache/selfie/staticArdia2ExtFilteringEngine, so uBlock Origin would ignore it"]);
+  assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: fixtureSeed({ assetCacheRegistry: "UOSC_1" }) })), ["the asset cache registry doesn't list cache/assets.json, so uBlock Origin would ignore it"]);
   assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: fixtureSeed({ selectedFilterLists: ["user-filters"] }) })), ["misses default lists: easylist"]);
   assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: "{" })), [`no readable ${SEED_PATH}`]);
   assert.deepEqual(await blockerSeedProblems(blockerDir(t, { seed: fixtureSeed({ selectedFilterLists: "all" }) })), ["no selectedFilterLists"]);
@@ -234,6 +231,46 @@ test("--if-unseeded keeps a seed that already fits this build and never starts t
   assert.equal(await seed({ chrome: "/nonexistent/engine", blocker, ifUnseeded: true, log: (line) => logged.push(line) }), join(blocker, SEED_PATH));
   assert.match(logged.join("\n"), /already seeds this uBlock Origin build/);
   await assert.rejects(seed({ chrome: "/nonexistent/engine", blocker: blockerDir(t, { seed: fixtureSeed({ version: "1.77.4b46" }) }), ifUnseeded: true, timeoutMs: 1000, log: () => {} }), /DevTools port|ENOENT|exited/);
+});
+
+test("the command line writes a fresh seed the packaged loader takes and exits cleanly", { skip: process.platform === "win32" }, (t) => {
+  const blocker = blockerDir(t, { seed: null });
+  const parts = JSON.stringify(SELFIE_KEYS).replaceAll('"', "'");
+  writeFileSync(join(blocker, "js/cachestorage.js"), `if (!self.µBlock) throw new Error("loaded before uBlock Origin started");\nexport default { loadSnapshot: async () => ${parts} };`);
+  writeFileSync(join(blocker, "js/s14e-serializer.js"), "export const serialize = (part, { compress }) => compress ? `packed ${part}` : `${part} builtFrom`;");
+  const local = { ...settings(), version: FIXTURE_APP_VERSION, selectedFilterLists: ["user-filters", "easylist"], "cache/compiled/ublock-filters": undefined, assetCacheRegistry: "UOSC_1 easylist assets.json compiled/easylist", ardiaSnapshotGeneration: "g1" };
+  const chrome = join(dirname(blocker), "engine.mjs");
+  writeFileSync(chrome, `#!${process.execPath}
+import { mkdirSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { silentDevtools } from "${new URL("../lib/fake-devtools.mjs", import.meta.url)}";
+const option = (name) => process.argv.find((arg) => arg.startsWith(name))?.slice(name.length);
+const root = option("--load-extension=") && pathToFileURL(option("--load-extension="));
+Object.assign(globalThis, { self: {}, vAPI: { webextFlavor: { env: ${JSON.stringify(FIXTURE_ENV)} } }, chrome: { storage: { local: { get: async () => (${JSON.stringify(local)}) } } } });
+let runs = 0;
+const evaluate = async (seen, { expression }) => {
+  const source = "export const run = " + ++runs + "; export default await " + expression.replaceAll('import("/', 'import("' + root + "/");
+  const { default: value } = await import("data:text/javascript," + encodeURIComponent(source));
+  self.µBlock = { readyToFilter: true };
+  return { result: { value } };
+};
+const { port } = await silentDevtools({
+  userAgent: "Mozilla/5.0 HeadlessChrome/143.0.0.0 Safari/537.36",
+  targets: [{ id: "ubo", type: "background_page", url: "chrome-extension://ubo/background.html" }],
+  answers: { "Runtime.evaluate": evaluate, "Browser.close": () => void setTimeout(() => process.exit(0), 20) },
+});
+mkdirSync(option("--user-data-dir="), { recursive: true });
+writeFileSync(option("--user-data-dir=") + "/DevToolsActivePort", String(port));
+`, { mode: 0o755 });
+  const script = fileURLToPath(new URL("./seed.mjs", import.meta.url));
+  const made = spawnSync(process.execPath, [script, "--chrome", chrome, "--blocker", blocker, "--timeout-ms", "20000"], { encoding: "utf8" });
+  assert.equal(made.status, 0, made.stderr);
+  assert.equal(made.stdout.trim(), join(blocker, SEED_PATH));
+  assert.match(made.stderr, new RegExp(`^ubo-seed: \\d+ bytes, uBlock Origin ${FIXTURE_APP_VERSION}, environment ${FIXTURE_ENV.join(" ")}, \\d+ ms\n$`));
+  const { storage: shipped } = JSON.parse(readFileSync(join(blocker, SEED_PATH), "utf8"));
+  assert.deepEqual(SELFIE_KEYS.map((key) => shipped[key]), SELFIE_KEYS.map((key, i) => i ? `packed ${key}` : `${key} builtFrom`));
+  assert.ok(!("ardiaSnapshotGeneration" in shipped), "the seed carries no generation, so a profile only gets one from its own save");
+  assert.equal(spawnSync(process.execPath, [script, "--check", "--blocker", blocker]).status, 0);
 });
 
 test("Windows launches open their DevTools port through the engine's test gate: a scratch ARDIA_DATA_DIR whose Chromium folder is the profile", () => {

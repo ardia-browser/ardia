@@ -7,6 +7,8 @@ export const UBO_IDS = [UBO_ID, LEGACY_UBO_ID];
 export const UBO_ORIGINS = new Set(UBO_IDS.map((id) => `chrome-extension://${id}`));
 export const UBO_ENGINE_KEY_SETS = ["", "Ardia2"].map((infix) => ["Main", "NetFilteringEngine", "ExtFilteringEngine"].map((engine) => `cache/selfie/static${infix}${engine}`));
 export const UBO_ENGINE_KEYS = UBO_ENGINE_KEY_SETS[0];
+export const UBO_SNAPSHOT_KEYS = ["Main", "ExtFilteringEngine", "NetFilteringEngine"].map((engine) => `cache/selfie/staticArdia3${engine}`);
+export const UBO_SNAPSHOT_POINTER = "ardiaSnapshotGeneration";
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -47,8 +49,10 @@ export const uboSettled = (dataDir) => uboLogBytes(dataDir) < UBO_LOG_FLUSHED_BY
 
 const UBO_IDB_NAME = "uBlock0CacheStorage";
 
-export const engineSaved = ({ local = [], indexedDB = [] } = {}) =>
-  UBO_ENGINE_KEY_SETS.some((keys) => keys.every((key) => local.includes(key) && indexedDB.includes(key)));
+export const snapshotSaved = ({ pointer, generations = [] } = {}) => typeof pointer === "string" && generations.every((generation) => generation === pointer);
+
+export const engineSaved = ({ local = [], indexedDB = [], ...snapshot } = {}) =>
+  snapshotSaved(snapshot) || UBO_ENGINE_KEY_SETS.some((keys) => keys.every((key) => local.includes(key) && indexedDB.includes(key)));
 
 export const STORED_KEYS = `(async () => {
   const wanted = ${JSON.stringify(UBO_ENGINE_KEY_SETS.flat())};
@@ -56,6 +60,7 @@ export const STORED_KEYS = `(async () => {
   const local = typeof area.getKeys === "function"
     ? (await area.getKeys()).filter((key) => wanted.includes(key))
     : Object.keys(await area.get(wanted));
+  const pointer = (await area.get(${JSON.stringify(UBO_SNAPSHOT_POINTER)}))[${JSON.stringify(UBO_SNAPSHOT_POINTER)}];
   const names = (await indexedDB.databases()).map((d) => d.name);
   if (!names.includes(${JSON.stringify(UBO_IDB_NAME)})) return { local, indexedDB: [] };
   const db = await new Promise((ok, fail) => { const r = indexedDB.open(${JSON.stringify(UBO_IDB_NAME)}); r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error); });
@@ -63,7 +68,8 @@ export const STORED_KEYS = `(async () => {
     if (!db.objectStoreNames.contains(${JSON.stringify(UBO_IDB_NAME)})) return { local, indexedDB: [] };
     const store = db.transaction(${JSON.stringify(UBO_IDB_NAME)}, "readonly").objectStore(${JSON.stringify(UBO_IDB_NAME)});
     const found = await Promise.all(wanted.map((key) => new Promise((ok) => { const q = store.getKey(key); q.onsuccess = () => ok(q.result === undefined ? null : key); q.onerror = () => ok(null); })));
-    return { local, indexedDB: found.filter(Boolean) };
+    const generations = await Promise.all(${JSON.stringify(UBO_SNAPSHOT_KEYS)}.map((key) => new Promise((ok) => { const q = store.get(key); q.onsuccess = () => ok(q.result?.value?.generation ?? null); q.onerror = () => ok(null); })));
+    return { local, indexedDB: found.filter(Boolean), pointer, generations };
   } finally {
     db.close();
   }
@@ -107,7 +113,7 @@ export async function waitForUboEngine({ port, dataDir, deadlineMs = 120_000, qu
     saved = engineSaved(stored ?? undefined);
     if (!saved) await sleep(pollMs);
   }
-  if (!saved) throw new Error(`uBlock Origin didn't save its compiled engine to both of its stores within ${deadlineMs / 1000} s (${JSON.stringify(stored)}); the template would start every run on a cold or fallback uBO cache`);
+  if (!saved) throw new Error(`uBlock Origin didn't save its compiled engine within ${deadlineMs / 1000} s (${JSON.stringify(stored)}); the template would start every run on a cold or fallback uBO cache`);
   let signature = uboSignature(dataDir);
   let still = Date.now();
   while (Date.now() - still < quietMs || !uboSettled(dataDir)) {

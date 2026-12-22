@@ -98,6 +98,15 @@ test("an app that ships uBO's compiled engine keeps no compiled lists, so its se
   assert.deepEqual(sidesProblems([seeded(15.6, 9.9), seeded(22)]), []);
 });
 
+test("an app that stores uBO's compiled engine once may keep a small store, but only with a snapshot the browser would load", () => {
+  const once = (uboStoreMB, uboBlobsMB, generation = "g1") => ({ ...good, uboSelfies: { pointer: "g1", generations: ["g1", "g1", generation] }, sizes: { ...good.sizes, uboStoreMB, uboBlobsMB } });
+  assert.deepEqual(templateProblems(once(9.5, 18.4)), []);
+  assert.deepEqual(templateProblems(once(0.29, 9.9)), []);
+  assert.match(templateProblems(once(0.1, 18.4)).join(), /outside 0\.2–70 MB/);
+  assert.match(templateProblems(once(9.5, 7.8)).join(), /blobs are 7\.8 MB, outside 9–40 MB/);
+  assert.match(templateProblems(once(9.5, 18.4, "g0")).join(), /outside 25–85 MB/);
+});
+
 test("sides straddling the Helium uBO switch pass, a half-seeded side is still refused", () => {
   assert.deepEqual(sidesProblems([good, withStore(36)]), []);
   assert.deepEqual(sidesProblems([withStore(65.5), withStore(49.1)]), []);

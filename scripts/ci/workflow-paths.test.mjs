@@ -5335,13 +5335,19 @@ test("Engine CI and PGO blobless checkouts use sparse checkout covering every en
     "apps/browser/assets/offline-game/index.html",
     ".github/engine-ci/age-recipient.txt",
   ]);
+  const repoFiles = tracked();
   for (const platform of ["macos", "linux", "win"]) {
     const out = spawnSync(join(REPO, "engine/engine-key.sh"), ["--platform", platform, "--paths"], { cwd: REPO, encoding: "utf8" });
     assert.equal(out.status, 0, out.stderr);
     for (const line of out.stdout.split("\n")) {
       if (!line || line.startsWith(":(")) continue;
-      if (!line.includes(".")) engineInputs.add(`${line}/probe.txt`);
-      else engineInputs.add(line);
+      const prefix = `${line}/`;
+      const matchedFiles = repoFiles.filter((file) => file === line || file.startsWith(prefix));
+      if (matchedFiles.length > 0) {
+        for (const file of matchedFiles) engineInputs.add(file);
+      } else {
+        engineInputs.add(`${line}/probe.txt`);
+      }
     }
   }
   const required = [...engineInputs];

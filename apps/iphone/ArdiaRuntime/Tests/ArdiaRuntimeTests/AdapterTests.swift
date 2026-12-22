@@ -181,6 +181,42 @@ struct AdapterTests {
     await runtime.close()
   }
 
+  @Test("The Space being viewed follows the page, at launch and when another tab is opened or picked")
+  func viewedSpaceFollowsThePage() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    _ = try client.tabs.setSpaces(spaces: TabSpaces(current: nil, defaultId: "home", known: ["home", "work"]))
+    let request = OpenRequest(
+      url: "https://work.example/", title: nil, origin: .typed, isPrivate: false, after: nil, selecting: true, spaceId: "work",
+      received: nil, pinnedKey: nil)
+    let work = try #require(try runtime.applyMobile(.open(request: request), nowMs: 1).opened?.id)
+
+    let model = AppModel(core: runtime)
+    let source = LiveDeckSource(runtime: runtime, model: model)
+    #expect(source.snapshot.currentSpaceId == "work")
+    let open = { (url: String, isPrivate: Bool) throws -> CoreTab? in
+      model.openPage(try runtime.validateExternalUrl(url, source: .typed), isPrivate: isPrivate)
+      return model.selectedTab
+    }
+    #expect(try open("https://launch.example/", false)?.spaceId == "work")
+
+    #expect(source.perform(.selectSpace(id: "home")))
+    let home = try #require(try open("https://home.example/", false))
+    #expect(home.spaceId == "home")
+    model.selectTab(id: work)
+    #expect(source.snapshot.currentSpaceId == "work")
+    #expect(try open("https://picked.example/", false)?.spaceId == "work")
+
+    _ = try open("https://private.example/", true)
+    #expect(source.snapshot.currentSpaceId == "work")
+    #expect(source.perform(.selectSpace(id: "home")))
+    model.closeTab(id: home.id)
+    #expect(source.snapshot.currentSpaceId == "home")
+    await runtime.close()
+  }
+
   @Test("Moving a tab to a Space succeeds only when the tab lands there")
   func moveToSpaceReportsTheStoredOutcome() async throws {
     let scratch = try Scratch()

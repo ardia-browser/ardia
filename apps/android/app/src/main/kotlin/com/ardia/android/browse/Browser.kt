@@ -696,9 +696,10 @@ class Browser(
             Surface.Browsing -> {
                 val page = shownPageState.value
                 val tab = selectedTab.value
-                val wentBack = page != null && (page.state.value.canGoBack || page.state.value.isLive) && page.goBack()
-                when (browsingBackAction(wentBack, tab != null && tab.id == openedFromApp)) {
-                    BrowsingBackAction.GoBack -> true
+                val awaitingRestore = (tab != null && page == null) || page?.state?.value?.isRestoringHistory == true
+                val wentBack = !awaitingRestore && page != null && (page.state.value.canGoBack || page.state.value.isLive) && page.goBack()
+                when (browsingBackAction(wentBack, awaitingRestore, tab != null && tab.id == openedFromApp)) {
+                    BrowsingBackAction.GoBack, BrowsingBackAction.WaitForRestore -> true
                     BrowsingBackAction.CloseAndLeave -> {
                         openedFromApp = null
                         tab?.let { closeTab(it.id) }
@@ -1093,10 +1094,11 @@ class Browser(
     }
 }
 
-internal enum class BrowsingBackAction { GoBack, CloseAndLeave, Leave }
+internal enum class BrowsingBackAction { GoBack, WaitForRestore, CloseAndLeave, Leave }
 
-internal fun browsingBackAction(wentBack: Boolean, isOpenedFromApp: Boolean): BrowsingBackAction = when {
+internal fun browsingBackAction(wentBack: Boolean, awaitingRestore: Boolean, isOpenedFromApp: Boolean): BrowsingBackAction = when {
     wentBack -> BrowsingBackAction.GoBack
+    awaitingRestore -> BrowsingBackAction.WaitForRestore
     isOpenedFromApp -> BrowsingBackAction.CloseAndLeave
     else -> BrowsingBackAction.Leave
 }

@@ -1338,6 +1338,21 @@ class Extend(unittest.TestCase):
 
 
 class FetchRetry(unittest.TestCase):
+    def test_close_failure_reports_the_asset_and_removes_the_partial_file(self):
+        @contextlib.contextmanager
+        def fail_on_close(handle, mode):
+            with open(handle, mode) as sink:
+                yield sink
+            raise OSError("disk full")
+
+        payload = b"archive-bytes"
+        digest = hashlib.sha256(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as cache, mock.patch("os.fdopen", fail_on_close), \
+                mock.patch("urllib.request.urlopen", return_value=io.BytesIO(payload)):
+            with self.assertRaisesRegex(series_base.Problem, r"base\.tar\.xz.*disk full"):
+                checker.fetch_pinned("https://example/base.tar.xz", "base.tar.xz", digest, cache)
+            self.assertEqual(os.listdir(cache), [])
+
     def test_fetch_retries_transient_errors_and_fails_fast_on_404(self):
         import email.message
         import urllib.error

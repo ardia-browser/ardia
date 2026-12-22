@@ -306,6 +306,18 @@ fn row_of_three(cx: &mut TestAppContext) -> (Browser, ardia_state::TabId) {
     (browser, tab)
 }
 
+fn moves(browser: &Browser) -> Vec<(String, usize)> {
+    browser
+        .host
+        .take_calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            crate::mock::HostCall::MoveExtension(extension, to) => Some((extension, to)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[gpui::test]
 fn the_extension_row_reorders_while_the_tab_casts(cx: &mut TestAppContext) {
     use crate::host_data::{CastDevice, CastDeviceState, CastPanel};
@@ -344,6 +356,7 @@ fn the_extension_row_reorders_while_the_tab_casts(cx: &mut TestAppContext) {
             1,
             "casting: {casts}"
         );
+        assert_eq!(moves(&browser), [("a".to_owned(), 2)], "casting: {casts}");
     }
 }
 
@@ -362,6 +375,7 @@ fn a_flicked_extension_lands_where_it_is_dropped(cx: &mut TestAppContext) {
     }
     super::support::release(&mut visual, to);
     assert_eq!(sharing.take_one("toolbar_extension_moves"), 1);
+    assert_eq!(moves(&browser), [("c".to_owned(), 0)]);
 }
 
 #[gpui::test]

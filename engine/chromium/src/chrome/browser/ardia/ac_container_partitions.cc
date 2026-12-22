@@ -506,8 +506,11 @@ void DeleteContainerPartition(Profile* profile,
   using Scope = content::ArdiaContainerDeletion::Scope;
   const content::ArdiaContainerDeletion deletion =
       content::ArdiaStartContainerDeletion(profile, config->partition_domain());
+  const bool usable =
+      deletion.scope != Scope::kData ||
+      content::ArdiaUseContainer(profile, config->partition_domain());
   content::StoragePartition* loaded = profile->GetStoragePartition(
-      *config, deletion.scope == Scope::kData);
+      *config, deletion.scope == Scope::kData && usable);
   OutcomesCallback finish = base::BindOnce(
       &FinishObliterating, std::move(obliterating), std::move(done));
   if (loaded && deletion.scope == Scope::kFolder) {
@@ -520,7 +523,8 @@ void DeleteContainerPartition(Profile* profile,
                             *config, std::move(finish));
   }
   base::RepeatingCallback<void(bool)> finished =
-      base::BarrierCallback<bool>(2, std::move(finish));
+      base::BarrierCallback<bool>(3, std::move(finish));
+  finished.Run(usable);
   if (loaded) {
     ClearPartition(loaded, 0, true, base::Time(), base::Time::Max(),
                    std::string(), finished);

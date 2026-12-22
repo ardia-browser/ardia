@@ -563,6 +563,42 @@ void AnOldNoteThatStaysLeavesOnlyTheDataToClear() {
   }
 }
 
+void ADeletionThatCantTouchTheOldNoteLoadsNothing() {
+  const GURL url("https://a.test/");
+  for (const bool loaded : {false, true}) {
+    const std::string scenario = std::string("deleting again a ") + (loaded ? "loaded" : "unloaded") +
+                                 " container whose old note and mark can't be changed";
+    DeletedAndStillLoaded earlier;
+    Profile later;
+    Profile& profile = loaded ? earlier.profile : later;
+    ardia::NewContainerContents(&profile, "home", url);
+    const content::StoragePartition* home =
+        profile.GetStoragePartition(*ardia::ContainerPartitionConfig(&profile, "home"), false);
+    const content::StoragePartition* regular =
+        profile.GetStoragePartition(content::StoragePartitionConfig::CreateDefault(&profile));
+    const std::set<std::string> folders = fake::ContainerFoldersOnDisk();
+    NoteOf("work").note_stays = true;
+    NoteOf("work").mark_fails = true;
+    Expect(Delete(profile, "work") == false, scenario, "it reports a failure");
+    const content::StoragePartitionConfig config = *ardia::ContainerPartitionConfig(&profile, "work");
+    const content::StoragePartition* storage = profile.GetStoragePartition(config, false);
+    if (loaded) {
+      Expect(storage == earlier.storage && storage->cleared, scenario, "what is loaded is still cleared");
+    } else {
+      Expect(!storage, scenario, "no storage is loaded, not even beside the folder");
+    }
+    Expect(!home->cleared && !regular->cleared, scenario, "nothing else is cleared");
+    Expect(fake::ContainerFoldersOnDisk() == folders && IsNoted("work"), scenario, "the folder and its note stay");
+    Expect(!ardia::ContainerSiteInstance(&profile, "work", url), scenario, "it still can't be opened");
+    NoteOf("work").note_stays = false;
+    NoteOf("work").mark_fails = false;
+    const auto page = ardia::NewContainerContents(&profile, "work", url);
+    const content::StoragePartition* back = profile.GetStoragePartition(config, false);
+    Expect(page && back && !back->unsaved && !IsNoted("work"), scenario,
+           "once the disk works again it opens in its own folder, without a note");
+  }
+}
+
 void ALinkInPlaceOfAFolderIsLeftAlone() {
   const std::string scenario = "deleting a container whose folder is a link";
   StartWithoutNotes();
@@ -704,6 +740,7 @@ int main() {
   AFailedClearDataDropsTheNote();
   ClearDataNeverNotesALivingContainer();
   AnOldNoteThatStaysLeavesOnlyTheDataToClear();
+  ADeletionThatCantTouchTheOldNoteLoadsNothing();
   ALinkInPlaceOfAFolderIsLeftAlone();
   DeletingALoadedContainerClearsOnlyItsOwnNetworkData();
   DeletingAnUnloadedContainerNeverLoadsIt();

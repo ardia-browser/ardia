@@ -58,9 +58,10 @@ never import `platform/` or call native functions directly — they call actions
   offer it.
 - List the engine ops and adapters an item can't work without under `needs` (`op:tab.callPage`, `stub:<module>#<symbol>`),
   so claiming an OS that refuses or stubs one fails the check.
-- Every silent no-op in a non-macOS fallback (`platform.rs`, `stub.rs`, `inactive.rs`, `unsupported.rs`) is listed in its own
-  `spec/desktop-stubs/<module>.json` as `tracked:#N` or `desktop-only:<reason>`. Implement a stub on Linux and Windows and
-  delete its entry: these baselines only shrink.
+- Every function or constant that Linux or Windows builds, macOS doesn't, and that does nothing is listed in its own
+  `spec/desktop-stubs/<module>.json`, whatever its file is called, as `tracked:#N` (an issue about that gap, never one from
+  `scripts/umbrella-issues.json`) or `desktop-only:<reason>`. Implement a stub on Linux and Windows and delete its entry:
+  these baselines only shrink.
 - Shared logic lives in one core (`crates/ardia-browsing-core`, `crates/ardia-omnibox`, `crates/ardia-mobile`). A raw
   `target_os` split outside an adapter file fails the `os-split-outside-adapter` ast-grep rule.
 

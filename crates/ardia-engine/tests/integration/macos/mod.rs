@@ -3,6 +3,7 @@ mod pip_harness;
 
 mod auto_pip_hold;
 mod code_range;
+mod full_screen_zoom;
 mod host_answers;
 mod instant_sheets;
 mod kept_panels;

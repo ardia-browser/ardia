@@ -12,6 +12,7 @@
 #import "capture/ACCapture.h"
 #import "sheets/instant_sheets.h"
 #import "sheets/kept_panels.h"
+#import "full_screen/ACFullScreenZoom.h"
 #import "tab_adopt.h"
 
 @interface ACPageCover : NSView
@@ -28,7 +29,7 @@
 + (void)coverTab:(ArdiaCoreTab *)tab keepingShape:(BOOL)keepsShape then:(void (^)(uint64_t cover))then {
   static uint64_t lastSerial = 0;
   NSView *page = tab.view;
-  if (!page.window || page.isHiddenOrHasHiddenAncestor) return then(0);
+  if (!page.window || page.isHiddenOrHasHiddenAncestor || [ACFullScreenZoom hides:tab]) return then(0);
   __weak ArdiaCoreTab *weakTab = tab;
   __weak NSWindow *weakWindow = page.window;
   __weak NSView *weakHost = page.superview;
@@ -1747,7 +1748,8 @@ static void RevealInsertedTab(ArdiaCoreWindow *window, ArdiaCoreTab *tab, ArdiaC
 
 - (void)window:(ArdiaCoreWindow *)window tab:(ArdiaCoreTab *)tab didChangeFullscreen:(BOOL)fullscreen {
   objc_setAssociatedObject(tab, kPageFullscreenKey, @(fullscreen), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  Emit(@{@"event" : @"fullscreen", @"window" : @(WindowIdent(window)), @"tab" : @(TabIdent(tab)), @"fullscreen" : @(fullscreen)});
+  NSDictionary *event = @{@"event" : @"fullscreen", @"window" : @(WindowIdent(window)), @"tab" : @(TabIdent(tab)), @"fullscreen" : @(fullscreen)};
+  [ACFullScreenZoom tab:tab inWindow:window.window changes:fullscreen then:^{ Emit(event); }];
 }
 
 - (void)window:(ArdiaCoreWindow *)window passwordPrompt:(NSDictionary<NSString *, id> *)prompt forTab:(ArdiaCoreTab *)tab {
@@ -1851,6 +1853,10 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
                    origin:(NSString *)origin {
   if ([kind isEqualToString:@"pipCaptions"]) {
     [[ACPiPSource existingForTab:tab] receiveCaptions:json frame:frameId ?: @"" main:main];
+    return;
+  }
+  if ([kind isEqualToString:@"fullScreenPlace"]) {
+    if (main) [ACFullScreenZoom tab:tab placed:json];
     return;
   }
   if ([kind isEqualToString:@"nowPlaying"]) ardia_pip::NoteMediaFrame(tab, frameId ?: @"", main);
@@ -2953,6 +2959,7 @@ NSDictionary<NSString *, TabOp> *TabOps() {
             [(ACPageCover *)view uncover:Flag(a, @"fade")];
         return nil;
       },
+      @"pageZooming" : ^id(ArdiaCoreTab *tab, NSDictionary *) { return @([ACFullScreenZoom hides:tab]); },
       @"exitFullscreen" : TAB_VOID([tab exitFullscreen]),
       @"exitExclusiveAccess" : TAB_VOID([tab exitExclusiveAccess]),
       @"openBlockedPopup" : TAB_VOID([tab openBlockedPopup:Str(a, @"popupId") always:Flag(a, @"always")]),

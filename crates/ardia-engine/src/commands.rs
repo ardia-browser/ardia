@@ -174,6 +174,7 @@ pub enum TabAction {
         passwords: bool,
     },
     StopCapture,
+    PageZooming,
     HasLiveFrame {
         frame: String,
     },

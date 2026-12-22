@@ -647,8 +647,10 @@ accepts the files.
 
 Contributors without release access can commit the generated `.extensions.tsv` rows for each platform in
 `scripts/engine/series-extensions.tsv`. Each row pins the published archive's SHA-256, Chromium commit, file mode,
-file SHA-256 and path. The checker downloads those files from Chromium's GitHub mirror only for that exact archive.
-It cannot replace existing files or paths recorded as absent. Local `--base` and `--tarball` checks still use only
+file SHA-256 and path. For that exact archive, the checker verifies the commit against the Chromium pin and runs
+the packer's step 3 exclusions against the pinned Helium repositories. It checks the file mode and Git blob ID
+against the Chromium tag on Gitiles, even for cached files. Missing files come from Chromium's GitHub mirror.
+Extensions cannot replace existing files or paths recorded as absent. Local `--base` and `--tarball` checks use only
 the input supplied. When publishing the extended archives, remove the rows for the superseded archives.
 
 Use `--platform linux` on the Linux builder, and set `AC_CHROMIUM_BUILD` for a tree outside `~/chromium-build`. Pack

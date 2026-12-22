@@ -516,7 +516,10 @@ test("macOS titlebar double-click reads AppleActionOnDoubleClick safely, guards 
   assert.match(zoom, /frame_fills_screen/, "zoom_window must recognize tiled-margin filled frames");
   const header = withoutComments(read("crates/ardia-ui/src/sidebar/header.rs"));
   const strips = functionBody(header, "frame_drag_strips") ?? "";
-  assert.match(strips, /if strip\.zooms[\s\S]*window_drag[\s\S]*frame_window_drag/, "frame_drag_strips must route zooming top strips through window_drag");
+  assert.match(strips, /strip_drag\(strip\.zooms\)/, "frame_drag_strips must select drag behavior from strip.zooms");
+  const pressToDrag = withoutComments(read("crates/ardia-ui/src/sidebar/header/press_to_drag.rs"));
+  const stripDrag = functionBody(pressToDrag, "strip_drag") ?? "";
+  assert.match(stripDrag, /if zooms[\s\S]*window_drag[\s\S]*frame_window_drag/, "strip_drag must route zooming top strips through window_drag");
 });
 
 test("Linux hands a window move to the window manager only after a held drag past the slop (#12709)", () => {

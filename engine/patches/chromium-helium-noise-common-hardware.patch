@@ -1,0 +1,223 @@
+SPDX-License-Identifier: GPL-3.0-only
+Changes Helium's hardware-concurrency patch and noise flags (The Helium Authors).
+
+Use common CPU counts across sites, even after a frame loses its execution context.
+Keep Apple's ANGLE format and distinguish the M1 and M2 feature sets from M3 and
+later. The hardware noise switch controls both values. DevTools overrides still win.
+
+--- a/chrome/browser/helium_flag_entries.h
++++ b/chrome/browser/helium_flag_entries.h
+@@ -47,9 +47,10 @@
+      "fingerprinting. Ardia flag.",
+      kOsAll, FEATURE_VALUE_TYPE(blink::features::kHeliumNoiseAudio)},
+     {helium::kHeliumNoiseCpuCoresCommandLine,
+-     "[Ardia Noise] Randomize number of CPU cores",
+-     "Randomizes the number of cores returned by "
+-     "`navigator.hardwareConcurrency` in a reasonable range. Ardia flag.",
++     "[Ardia Noise] Common CPU core count and GPU name",
++     "Reports a common number of cores (8, 4 or 2) in "
++     "`navigator.hardwareConcurrency` and a common Apple GPU name in WebGL "
++     "instead of this machine's. Ardia flag.",
+      kOsAll, FEATURE_VALUE_TYPE(blink::features::kHeliumNoiseCpuCores)},
+     // core/network
+     {helium::kDisableEchCommandLine, "Disable Encrypted Client Hello (ECH)",
+--- a/third_party/blink/renderer/core/helium_noise/build.gni
++++ b/third_party/blink/renderer/core/helium_noise/build.gni
+@@ -3,6 +3,7 @@
+ # the terms of the GPL-3.0 license that can be found in the LICENSE file.
+
+ blink_core_sources_helium_noise = [
++  "hardware_noise.h",
+   "helium_noise_hash.cc",
+   "helium_noise_hash.h",
+   "canvas_noising_helper.cc",
+--- /dev/null
++++ b/third_party/blink/renderer/core/helium_noise/hardware_noise.h
+@@ -0,0 +1,20 @@
++#ifndef THIRD_PARTY_BLINK_RENDERER_CORE_HELIUM_NOISE_HARDWARE_NOISE_H_
++#define THIRD_PARTY_BLINK_RENDERER_CORE_HELIUM_NOISE_HARDWARE_NOISE_H_
++
++#include "base/feature_list.h"
++#include "third_party/blink/public/common/features.h"
++#include "third_party/blink/public/common/helium_noise/noise_token.h"
++#include "third_party/blink/renderer/core/execution_context/execution_context.h"
++
++namespace blink {
++
++inline bool ShouldReduceHardwareInfo(const ExecutionContext* context) {
++  return base::FeatureList::IsEnabled(features::kHeliumNoise) &&
++         base::FeatureList::IsEnabled(features::kHeliumNoiseCpuCores) &&
++         (!context || context->GetHeliumNoiseTokens().contains(
++                          HeliumNoiseFeature::kHardware));
++}
++
++}
++
++#endif
+--- a/third_party/blink/renderer/core/execution_context/navigator_base.cc
++++ b/third_party/blink/renderer/core/execution_context/navigator_base.cc
+@@ -9,7 +9,7 @@
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/renderer/core/execution_context/execution_context.h"
+ #include "third_party/blink/renderer/core/frame/navigator_concurrent_hardware.h"
+-#include "third_party/blink/renderer/core/helium_noise/helium_noise_hash.h"
++#include "third_party/blink/renderer/core/helium_noise/hardware_noise.h"
+ #include "third_party/blink/renderer/core/probe/core_probes.h"
+ #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
+@@ -57,51 +57,13 @@
+ #endif
+ }
+
+-constexpr const unsigned kMinNoisedCores = 2;
+-constexpr const unsigned kMaxNoisedCores = 16;
+-
+-std::vector<unsigned> PossibleValuesForCoreCount(unsigned n) {
+-  // Clamp the number of cores between [2..=16], as other
+-  // configurations are less common.
+-  n = std::clamp(n, kMinNoisedCores, kMaxNoisedCores);
+-
+-  // A machine with a odd number of CPUs is very uncommon.
+-  // Floor it to the lower even number.
+-  if (n % 2) {
+-    n -= 1;
+-  }
+-
+-  // If we can subtract some amount and still end up with
+-  // a common CPU count (which is the case for most configurations)
+-  // let's add it to the list of possible values.
+-  std::vector<unsigned> candidates = {n};
+-  if (n > 4) {
+-    candidates.push_back(n - 4);
+-  }
+-
+-  if (n > 2) {
+-    candidates.push_back(n - 2);
+-  }
+-
+-  return candidates;
++constexpr unsigned CommonCoreCount(unsigned cores) {
++  return cores >= 8 ? 8 : cores >= 4 ? 4 : 2;
+ }
+
+-unsigned MaybeNoiseCoreCount(ExecutionContext* execution_context, unsigned n) {
+-  if (!base::FeatureList::IsEnabled(blink::features::kHeliumNoiseCpuCores) ||
+-      !execution_context ||
+-      !execution_context->GetHeliumNoiseTokens().contains(
+-          HeliumNoiseFeature::kHardware)) {
+-    return n;
+-  }
+-
+-  auto token_hash =
+-      HeliumNoiseHash(execution_context->GetHeliumNoiseTokens().at(
+-          HeliumNoiseFeature::kHardware));
+-  token_hash.Update(n);
+-
+-  auto values = PossibleValuesForCoreCount(n);
+-  return values[token_hash.GetValueBelow(static_cast<int>(values.size()))];
+-}
++static_assert(CommonCoreCount(1) == 2 && CommonCoreCount(3) == 2);
++static_assert(CommonCoreCount(4) == 4 && CommonCoreCount(7) == 4);
++static_assert(CommonCoreCount(8) == 8 && CommonCoreCount(18) == 8);
+
+ }  // namespace
+
+@@ -137,9 +99,12 @@
+   unsigned int hardware_concurrency =
+       NavigatorConcurrentHardware::hardwareConcurrency();
+
++  if (ShouldReduceHardwareInfo(GetExecutionContext())) {
++    hardware_concurrency = CommonCoreCount(hardware_concurrency);
++  }
+   probe::ApplyHardwareConcurrencyOverride(
+       probe::ToCoreProbeSink(GetExecutionContext()), hardware_concurrency);
+-  return MaybeNoiseCoreCount(GetExecutionContext(), hardware_concurrency);
++  return hardware_concurrency;
+ }
+
+ ExecutionContext* NavigatorBase::GetUAExecutionContext() const {
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -81,6 +81,7 @@
+ #include "third_party/blink/renderer/core/frame/settings.h"
+ #include "third_party/blink/renderer/core/frame/web_feature.h"
+ #include "third_party/blink/renderer/core/geometry/dom_rect_read_only.h"
++#include "third_party/blink/renderer/core/helium_noise/hardware_noise.h"
+ #include "third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.h"
+ #include "third_party/blink/renderer/core/html/canvas/html_canvas_element.h"
+ #include "third_party/blink/renderer/core/html/canvas/image_data.h"
+@@ -163,6 +164,7 @@
+ #include "third_party/blink/renderer/platform/scheduler/public/thread_scheduler.h"
+ #include "third_party/blink/renderer/platform/wtf/cross_thread_functional.h"
+ #include "third_party/blink/renderer/platform/wtf/functional.h"
++#include "third_party/blink/renderer/platform/wtf/text/ascii_ctype.h"
+ #include "third_party/blink/renderer/platform/wtf/text/format.h"
+ #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
+ #include "third_party/blink/renderer/platform/wtf/text/string_utf8_adaptor.h"
+@@ -418,6 +420,25 @@
+   return *TryForciblyEvictedContexts(/*create_if_absent=*/true);
+ }
+
++String CommonRendererName(const ExecutionContext* context,
++                          const String& renderer) {
++  constexpr char kPrefix[] = "ANGLE (Apple, ANGLE Metal Renderer: Apple M";
++  constexpr wtf_size_t kStart = sizeof(kPrefix) - 1;
++  if (!renderer.starts_with(kPrefix) || !ShouldReduceHardwareInfo(context)) {
++    return renderer;
++  }
++  const wtf_size_t end = renderer.find(", ", kStart);
++  if (end == String::npos || end == kStart || !IsAsciiDigit(renderer[kStart]) ||
++      renderer[kStart] == '0') {
++    return renderer;
++  }
++  const bool single_digit = !IsAsciiDigit(renderer[kStart + 1]);
++  const char* chip = single_digit && renderer[kStart] == '1' ? "1"
++                     : single_digit && renderer[kStart] == '2' ? "2"
++                                                                : "4";
++  return StrCat({kPrefix, chip, StringView(renderer, end)});
++}
++
+ }  // namespace
+
+ ScopedRGBEmulationColorMask::ScopedRGBEmulationColorMask(
+@@ -765,6 +786,7 @@
+ }
+
+ static String ExtractWebGLContextCreationError(
++    ExecutionContext* execution_context,
+     const Platform::WebGLContextInfo& info) {
+   StringBuilder builder;
+   builder.Append("Could not create a WebGL context");
+@@ -775,7 +797,9 @@
+       "DEVICE", info.device_id ? Format("0x{:04x}", info.device_id) : "0xffff",
+       builder);
+   FormatWebGLStatusString("GL_VENDOR", info.vendor_info, builder);
+-  FormatWebGLStatusString("GL_RENDERER", info.renderer_info, builder);
++  FormatWebGLStatusString(
++      "GL_RENDERER", CommonRendererName(execution_context, info.renderer_info),
++      builder);
+   FormatWebGLStatusString("GL_VERSION", info.driver_version, builder);
+   FormatWebGLStatusString("Sandboxed", info.sandboxed ? "yes" : "no", builder);
+   FormatWebGLStatusString("Optimus", info.optimus ? "yes" : "no", builder);
+@@ -823,7 +847,7 @@
+     g_should_fail_context_creation_for_testing = false;
+     host->HostDispatchEvent(WebGLContextEvent::Create(
+         event_type_names::kWebglcontextcreationerror,
+-        ExtractWebGLContextCreationError(*context_info)));
++        ExtractWebGLContextCreationError(execution_context, *context_info)));
+     return nullptr;
+   }
+   gpu::gles2::GLES2Interface* gl = context_provider->ContextGL();
+@@ -4357,8 +4381,10 @@
+       if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
+         if (base::FeatureList::IsEnabled(blink::features::kSpoofWebGLInfo))
+           return WebGLAny(script_state, String(blink::features::kSpoofWebGLRendererParam.Get()));
+-        return WebGLAny(script_state,
+-                        String(ContextGL()->GetString(GL_RENDERER)));
++        return WebGLAny(
++            script_state,
++            CommonRendererName(ExecutionContext::From(script_state),
++                               String(ContextGL()->GetString(GL_RENDERER))));
+       }
+       SynthesizeGLError(
+           GL_INVALID_ENUM, "getParameter",

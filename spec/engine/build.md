@@ -51,6 +51,8 @@ What the build adds:
 | `chromium-helium-context-menu-cast.patch` | The page's context menu keeps Cast…, as in 0.2.39: it reverts the `AppendPageItems` hunk of Helium's `degoogle-context-menu`. Cast works through `chromium-cast-dialog-hook.patch`, with mDNS on | Helium's `degoogle-context-menu` keeps Cast…, or Ardia drops Cast from the page menu |
 | `chromium-helium-devtools-inspect-shortcut.patch` | DevTools' Select an Element (`elements.toggle-element-search`) is ⇧⌘C again, as in Chrome and 0.2.39: it reverts the `elements-meta.ts` hunk of Helium's `keyboard-shortcuts`, which moved it to ⇧⌘E, so ⇧⌘C in a focused DevTools fell through to the app's Copy URL. Helium's other changes there (`IDC_COPY_OR_INSPECT_SHORTCUT`, its reserved commands and global shortcut table) don't reach ArdiaCore's windows, whose keys go through ArdiaCore's own command dispatcher and the app's menu | Helium's `keyboard-shortcuts` leaves DevTools' ⇧⌘C alone |
 | `chromium-helium-canvas-noise-keeps-channel-limits.patch` | Canvas readback noise (Helium's `canvas_noising_helper.cc`, behind getImageData, toDataURL, toBlob and convertToBlob) leaves a colour or alpha channel at exactly 0 or 255 as it is, and never moves another channel onto 0 or 255. Helium held only alpha there, so the opaque black stretch markers of Google Maps' 9-patch road shields came back as (2,0,1) and the like, the 9-patch didn't parse, and the shields were drawn blurry at about twice their size. Every other channel gets the same noise as before, from the same hash sequence; the float readbacks follow the same rule for channels in [0, 1] that quantize to 0 or 255, and extended-range channels keep Helium's noise | Helium's canvas noise leaves 0 and 255 alone, or Helium drops canvas noise |
+| `chromium-helium-noise-common-hardware.patch` | With hardware noise on, pages and workers see 2, 4 or 8 cores. A detached frame can no longer expose the raw count. WebGL reports Apple M1 for M1 chips, M2 for M2 chips and M4 for later generations, including in context creation errors. Other renderers stay unchanged. | Helium provides equivalent hardware protection for these surfaces |
+| `chromium-device-memory-cap.patch` | Blink caps `navigator.deviceMemory`, `Device-Memory` and `Sec-CH-Device-Memory` at 8 GiB independently of the noise settings. | Chromium caps all three at 8 GiB or lower |
 | `chromium-password-bubble-hook.patch` | Chromium queues save and update offers for ArdiaCore's password bubble (`g_ardia_password_bubble`) even when Helium removes the password toolbar action and its page-action controller. Chromium still decides when to open the bubble for web forms, HTTP auth and proxy auth. | Ardia uses Chrome's password bubble |
 | `chromium-extension-install-prompt-hook.patch` | ArdiaCore may replace Chrome's extension install dialog (`g_ardia_extension_install_prompt`) | Never: Ardia feature (its own install dialog) |
 | `chromium-branding.patch` | Ardia's bundle and team id (`branding_file_path`), for the passkey and payments keychain access groups; product names stay "Chromium" | Never: Ardia's bundle and team id |
@@ -901,6 +903,12 @@ Helium host; `helium-check-build.py` fails a build whose binary or paks name one
 - `chromium-helium-rlz-for-cdm-storage-id`, `chromium-angle-metal-shader-cache`: what Helium's applied ungoogled
   patches took that we need (Widevine's storage id input, ANGLE's Metal shader cache).
 
+**Hardware fingerprinting.** Ardia replaces Helium's per-site core counts with common values. Live sites exempt
+from hardware noise keep their CPU and GPU readings. With no remaining site context, a detached navigator uses
+the global flags. A site that sizes a worker pool from the reported count can use fewer workers on a large CPU.
+Run `node packages/ardiacore/scripts/fingerprint-check.mjs <Ardia.app>` on a macOS build outside Applications.
+It uses a temporary profile and two loopback origins to check pages, frames, a worker, WebGL and memory headers.
+
 **Local history is kept in full.** Helium's applied ungoogled patch `add-flag-to-disable-local-history-expiration`
 (with Helium's `history-expiration-threshold` on top) lets the `keep-old-history` switch stop Chromium's 90-day expiry
 pass and its refusal of older visits when rows are added. `ac_main_delegate.cc` appends the switch to the browser
@@ -910,7 +918,7 @@ process, so an imported Arc history keeps its old pages and the app reads up to 
 Chromium's automatic mode (ungoogled's `doh-changes` isn't applied; Helium's `dns-providers` adds providers to the
 upgrade table), WebRTC uses `default_public_interface_only` (`webrtc-default-handling-policy`), FedCM is on, and EV
 certificates show as in Chrome (ungoogled's `disable-fedcm-by-default` and `Remove-EV-certificates` aren't applied).
-Helium also adds fingerprinting noise (canvas, audio, hardware concurrency), reduced Accept-Language headers, a Global
+Helium also adds canvas and audio noise, reduced Accept-Language headers, a Global
 Privacy Control pref (off by default) and flags for ECH and QUIC v2, and turns `InfiniteTabsFreezing` on by default.
 HTTPS-First in its balanced mode turns itself on by default (`HttpsFirstBalancedModeAutoEnable`): Helium's
 `prefer-https-by-default` did that until Chromium 157 made it the default. Inox's prefs, Safe Browsing compiled out (`safe_browsing_mode=0`), MV2 and no

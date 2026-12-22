@@ -13,9 +13,18 @@ pub(crate) fn printable(keystroke: &Keystroke) -> bool {
 
 pub(crate) fn ime_sees_key_first(
     keystroke: &Keystroke,
+    composing: bool,
     focused_editor: impl FnOnce() -> bool,
+    interrupt: impl FnOnce(),
+    prefers_ime: impl FnOnce() -> bool,
 ) -> bool {
-    !keystroke.modifiers.alt || focused_editor()
+    if keystroke.modifiers.alt {
+        if !composing && !focused_editor() {
+            return false;
+        }
+        interrupt();
+    }
+    composing || prefers_ime()
 }
 
 #[cfg(test)]
@@ -32,28 +41,39 @@ mod tests {
         }
     }
 
+    fn offered(key: &Keystroke, focused: bool) -> bool {
+        ime_sees_key_first(key, false, || focused, || {}, || true)
+    }
+
+    #[test]
+    fn option_input_interrupts_a_pending_chord_before_checking_ime_preference() {
+        let stroke = key(Modifiers::alt(), "l", "@");
+        for (focused, composing, expected) in [
+            (false, false, false),
+            (true, false, true),
+            (false, true, true),
+        ] {
+            let pending = std::cell::Cell::new(true);
+            let routed = ime_sees_key_first(
+                &stroke,
+                composing,
+                || focused,
+                || pending.set(false),
+                || !pending.get(),
+            );
+            assert_eq!(routed, expected);
+            assert_eq!(pending.get(), !expected);
+        }
+    }
+
     #[test]
     fn option_shortcuts_skip_the_ime_outside_editors() {
-        assert!(ime_sees_key_first(
-            &key(Modifiers::none(), "a", "a"),
-            || false
-        ));
-        assert!(ime_sees_key_first(
-            &key(Modifiers::shift(), "a", "A"),
-            || false
-        ));
-        assert!(!ime_sees_key_first(
-            &key(Modifiers::alt(), "g", "\u{a9}"),
-            || false
-        ));
-        let shift_option = Modifiers {
-            shift: true,
-            alt: true,
-            ..Modifiers::none()
-        };
-        assert!(!ime_sees_key_first(
-            &key(shift_option, "o", "\u{d8}"),
-            || false
+        assert!(offered(&key(Modifiers::none(), "a", "a"), false));
+        assert!(offered(&key(Modifiers::shift(), "a", "A"), false));
+        assert!(!offered(&key(Modifiers::alt(), "g", "©"), false));
+        assert!(!offered(
+            &key(Modifiers::shift() | Modifiers::alt(), "o", "Ø"),
+            false
         ));
     }
 
@@ -63,11 +83,11 @@ mod tests {
         for (base, text) in [("l", "@"), ("e", "€"), ("n", "")] {
             let stroke = key(alt, base, text);
             assert!(printable(&stroke));
-            assert!(ime_sees_key_first(&stroke, || true));
+            assert!(offered(&stroke, true));
         }
         let shifted = key(alt | Modifiers::shift(), "o", "Ø");
         assert!(printable(&shifted));
-        assert!(ime_sees_key_first(&shifted, || true));
+        assert!(offered(&shifted, true));
         for other in [
             Modifiers::command(),
             Modifiers::control(),

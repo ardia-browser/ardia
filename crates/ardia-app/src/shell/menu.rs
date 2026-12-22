@@ -210,12 +210,17 @@ impl Shell {
     }
 
     pub(in crate::platform::app_shell) fn sync_menu(&mut self, cx: &mut App) {
-        self.sync_menu_with(cx, install_hosted);
+        let active_has_key_window = objc2::MainThreadMarker::new().and_then(|mtm| {
+            let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+            app.isActive().then(|| app.keyWindow().is_some())
+        });
+        self.sync_menu_with(cx, active_has_key_window, install_hosted);
     }
 
     pub(super) fn sync_menu_with(
         &mut self,
         cx: &mut App,
+        active_has_key_window: Option<bool>,
         install: impl FnOnce(
             &ardia_engine::macos::menu::MenuBar,
             &ardia_engine::macos::menu::Menu,
@@ -230,9 +235,14 @@ impl Shell {
         let menu_revision = self.coordinator.menu_revision();
         let state = self.coordinator.store().snapshot();
         let key = self.menu_sync_key(menu_revision, &state);
-        let windowless = state.window_order.is_empty()
-            && !self.coordinator.has_key_utility()
-            && cx.windows().is_empty();
+        let windowless = match active_has_key_window {
+            Some(has_key_window) => !has_key_window,
+            None => {
+                state.window_order.is_empty()
+                    && !self.coordinator.has_key_utility()
+                    && cx.windows().is_empty()
+            }
+        };
         let window_changed = self
             .menus
             .shortcuts

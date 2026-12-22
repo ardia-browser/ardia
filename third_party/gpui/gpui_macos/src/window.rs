@@ -5066,18 +5066,20 @@ extern "C" fn handle_key_event(
             // it calls `doCommandBySelector:` which routes it back to keybinding matching.
             let key = &key_down_event.keystroke;
             let printable = crate::fast::ime_key::printable(key);
-            let is_ime_printable_key = !is_composing
-                && printable
-                && (key.modifiers.alt || unsafe { is_ime_input_source_active() })
-                && with_input_handler(this, |handler| {
-                    crate::fast::ime_key::ime_sees_key_first(key, || {
-                        handler.query_accepts_focused_text_input()
-                    }) && handler.query_prefers_ime_for_printable_keys()
-                })
-                .unwrap_or(false);
-            if key.modifiers.alt && printable && (is_ime_printable_key || is_composing) {
-                run_callback(PlatformInput::KeySequenceInterrupted);
-            }
+            let query = |f: fn(&mut PlatformInputHandler) -> bool| {
+                with_input_handler(this, f).unwrap_or(false)
+            };
+            let is_ime_printable_key = printable
+                && (key.modifiers.alt || !is_composing && unsafe { is_ime_input_source_active() })
+                && crate::fast::ime_key::ime_sees_key_first(
+                    key,
+                    is_composing,
+                    || query(PlatformInputHandler::query_accepts_focused_text_input),
+                    || {
+                        run_callback(PlatformInput::KeySequenceInterrupted);
+                    },
+                    || query(PlatformInputHandler::query_prefers_ime_for_printable_keys),
+                );
 
             let owned_by_composition = is_composing
                 && !key_down_event.keystroke.modifiers.platform

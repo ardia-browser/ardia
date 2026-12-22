@@ -54,7 +54,9 @@ fn a_paused_pager_only_holds_the_menu_while_its_window_is_on_screen(cx: &mut gpu
 }
 
 #[gpui::test]
-fn hosted_menu_restores_option_shortcuts_only_while_windowless(cx: &mut gpui::TestAppContext) {
+fn hosted_menu_restores_option_shortcuts_when_no_window_can_receive_keys(
+    cx: &mut gpui::TestAppContext,
+) {
     use ardia_state::actions::Action;
     use ardia_state::shortcuts::Shortcut;
 
@@ -67,10 +69,10 @@ fn hosted_menu_restores_option_shortcuts_only_while_windowless(cx: &mut gpui::Te
         shortcut: Shortcut::parse_glyphs("⌥N"),
     })
     .unwrap();
-    let mut check = |cx: &mut gpui::TestAppContext, windowless| {
+    let mut check = |cx: &mut gpui::TestAppContext, active_has_key_window, windowless| {
         let mut installed = None;
         cx.update(|cx| {
-            shell.sync_menu_with(cx, |bar, _, changed, _| {
+            shell.sync_menu_with(cx, active_has_key_window, |bar, _, changed, _| {
                 assert!(changed);
                 let keys = crate::menu_bridge::native::commands_with_keys(bar);
                 installed = Some(
@@ -82,16 +84,18 @@ fn hosted_menu_restores_option_shortcuts_only_while_windowless(cx: &mut gpui::Te
         });
         assert_eq!(installed, Some(windowless));
     };
-    check(cx, false);
+    check(cx, None, false);
+    check(cx, Some(false), true);
+    check(cx, Some(true), false);
     let window = app.store().snapshot().window_order[0].clone();
     app.dispatch_action(Action::CloseWindow { window }).unwrap();
     world.pump();
     assert!(app.store().snapshot().window_order.is_empty());
-    check(cx, true);
+    check(cx, None, true);
     app.follow_key_utility(Some(ardia_ui::UtilityWindowKind::Settings));
-    check(cx, false);
+    check(cx, None, false);
     app.follow_key_utility(None);
-    check(cx, true);
+    check(cx, None, true);
     app.dispatch_action(Action::OpenWindow {
         kind: ardia_state::windows::WindowKind::Main,
         profile: None,
@@ -99,7 +103,7 @@ fn hosted_menu_restores_option_shortcuts_only_while_windowless(cx: &mut gpui::Te
         frame: None,
     })
     .unwrap();
-    check(cx, false);
+    check(cx, None, false);
 }
 
 #[gpui::test]
@@ -115,7 +119,7 @@ fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpu
     let installs = std::cell::Cell::new(0);
     let sync = |shell: &mut super::Shell, cx: &mut gpui::TestAppContext| {
         cx.update(|cx| {
-            shell.sync_menu_with(cx, |bar, _, changed, _| {
+            shell.sync_menu_with(cx, None, |bar, _, changed, _| {
                 assert_eq!(changed, installs.get() != 1);
                 let stop = bar
                     .commands()

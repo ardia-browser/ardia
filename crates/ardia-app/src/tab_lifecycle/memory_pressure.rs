@@ -312,7 +312,18 @@ impl AppCoordinator {
     pub(super) fn sweep_unused_if_due(&self, now: Millis) {
         let state = self.store().snapshot();
         let after_ms = super::unused_after_ms(&state.settings);
-        if self.bridge.lock().lifecycle.unused_sweep_due(after_ms, now) {
+        let due = {
+            let mut bridge = self.bridge.lock();
+            let book = &bridge.lifecycle;
+            let too_early = book.unused_swept_at.is_some()
+                && after_ms.is_some_and(|after_ms| {
+                    book.unused_sweep_needs_main(after_ms, now)
+                        && Self::earliest_unused_eligible_at(&bridge, &state, after_ms)
+                            .is_none_or(|at| at > now)
+                });
+            !too_early && bridge.lifecycle.unused_sweep_due(after_ms, now)
+        };
+        if due {
             self.sleep_unused_tabs(now);
         }
     }

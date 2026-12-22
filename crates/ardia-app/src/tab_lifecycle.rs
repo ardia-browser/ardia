@@ -814,7 +814,7 @@ impl LifecycleBook {
     pub fn unused_sweep_needs_main(&self, after_ms: Millis, now: Millis) -> bool {
         let every = unused_sweep_ms(after_ms);
         self.unused_swept_at
-            .is_none_or(|at| now.div_euclid(every) > at.div_euclid(every))
+            .is_none_or(|at| now.div_euclid(every) != at.div_euclid(every))
     }
 
     pub fn unused_sweep_due(&mut self, after_ms: Option<Millis>, now: Millis) -> bool {
@@ -5816,8 +5816,23 @@ pub(crate) mod tests {
             assert!(needs_main(due));
         }
         world.engine.take_calls();
-        assert_eq!(world.app.sleep_unused_tabs(due), vec![tab.clone()]);
+        world.app.lifecycle_tick_at(steady, None, due - 5_000);
+        world.pump();
+        assert_eq!(world.unused_asks(), vec![]);
+        world.app.lifecycle_tick_at(steady, None, due);
+        world.pump();
         assert_eq!(world.unused_asks(), vec![(world.engine_tab(tab), 300.0)]);
+    }
+
+    #[test]
+    fn a_clock_set_back_does_not_hold_up_the_next_unused_sweep() {
+        let mut book = LifecycleBook::default();
+        let day = 24 * 60 * MINUTE_MS;
+        let after = Some(5 * MINUTE_MS);
+        assert!(!book.unused_sweep_due(after, 10 * day));
+        assert!(book.unused_sweep_due(after, 9 * day));
+        assert!(!book.unused_sweep_due(after, 9 * day + 1));
+        assert!(book.unused_sweep_due(after, 9 * day + 5 * MINUTE_MS));
     }
 
     #[test]

@@ -173,6 +173,11 @@ struct AdapterTests {
     #expect(source.perform(.selectSpace(id: "home")))
     web.openInNewTab(try #require(URL(string: "https://viewed.example/")), from: page, background: true)
     #expect(space("https://viewed.example/") == "work")
+    web.peek(try #require(URL(string: "https://peek.example/")), from: page)
+    let peek = try #require(web.peek).tab
+    web.openInNewTab(try #require(URL(string: "https://peeked.example/")), from: peek, background: true)
+    #expect(space("https://peeked.example/") == "work")
+    web.closePeek()
     await runtime.close()
   }
 
